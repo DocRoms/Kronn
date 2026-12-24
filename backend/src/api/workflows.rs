@@ -8310,13 +8310,16 @@ pub async fn admit_step_agents(
         .filter(|step| resolved.contains_key(step.id.as_deref().unwrap_or(&step.name)))
     {
         let settings = step.agent_settings.clone().unwrap_or_default();
-        let runtime_target = settings
-            .connection_id
-            .as_deref()
-            .map(crate::db::model_catalog::http_runtime_target_id);
+        let runtime_target = crate::core::model_catalog::launch_runtime_target_id(
+            &state.db,
+            settings.connection_id.as_deref(),
+            &step.agent,
+        )
+        .await;
+        crate::core::uplink_state::refresh_stale_http_catalog(state, &runtime_target).await;
         if let Err(failure) = crate::core::model_catalog::preflight_resolve(
             &state.db,
-            runtime_target.as_deref(),
+            Some(&runtime_target),
             step.agent.clone(),
             settings.tier.unwrap_or_default(),
             settings.model.as_deref(),

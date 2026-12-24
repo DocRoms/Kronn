@@ -883,6 +883,28 @@ fn set_refresh_log(
     Ok(())
 }
 
+/// KT-2058 — an automatic re-read got no answer: the rows and the last verdict
+/// stay as they were, and the next attempt waits for the TTL.
+pub fn note_refresh_attempt(conn: &Connection, runtime_target_id: &str) -> Result<()> {
+    conn.execute(
+        "UPDATE model_catalog_refresh_log SET last_attempt_at = ?1 WHERE runtime_target_id = ?2",
+        params![Utc::now().to_rfc3339(), runtime_target_id],
+    )?;
+    Ok(())
+}
+
+/// Forget the refusals recorded on a target: its operator tested the connection
+/// again, so its models get another try. The next refused call flags them again.
+pub fn forget_model_refusals(conn: &Connection, runtime_target_id: &str) -> Result<()> {
+    conn.execute(
+        "UPDATE model_catalog_entries SET availability = 'available', unavailable_reason = NULL, \
+         unavailable_detail = NULL, updated_at = ?1 WHERE runtime_target_id = ?2 \
+         AND unavailable_reason IN ('not_found','access_denied')",
+        params![Utc::now().to_rfc3339(), runtime_target_id],
+    )?;
+    Ok(())
+}
+
 pub fn get_refresh_log(conn: &Connection, runtime_target_id: &str) -> Result<Option<RefreshLog>> {
     Ok(conn
         .query_row(

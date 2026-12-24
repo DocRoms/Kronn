@@ -2026,3 +2026,74 @@ async fn a_project_being_deleted_starts_neither_a_run_nor_an_agent() {
     assert!(prompts_of(&fx.main_prompts).is_empty());
     assert!(fx.state.agent_runtime_registry.lock().unwrap().is_empty());
 }
+
+/// KT-2058 — a shadow on a model known unavailable sends nothing: it is skipped
+/// with the model and the reason, and the main step goes on.
+#[tokio::test]
+async fn a_shadow_on_an_unavailable_model_is_skipped_with_its_reason() {
+    let fx = fixture("proj-shadow-model-gone", scripted("the review")).await;
+    fx.state
+        .db
+        .with_conn(|conn| {
+            use crate::db::model_catalog as store;
+            let connection = crate::models::ExternalApiConnection {
+                id: "conn-a".into(),
+                display_name: "Provider A".into(),
+                mention_alias: "provider-a".into(),
+                endpoint: Some("https://provider.invalid".into()),
+                credential_slug: "conn-provider-a".into(),
+                origin_preset: crate::models::ExternalApiConnectionPreset::Other,
+                economy_model: None,
+                default_model: None,
+                reasoning_model: None,
+                image_model: None,
+                video_model: None,
+                decision_model: None,
+                tools_enabled: None,
+                media_endpoint: None,
+                created_at: chrono::Utc::now(),
+                updated_at: chrono::Utc::now(),
+            };
+            crate::db::external_api_connections::insert(conn, &connection)?;
+            store::reconcile_live(
+                conn,
+                "http:conn-a",
+                &AgentType::Custom,
+                &[store::DiscoveredModel {
+                    model_id: "retired".into(),
+                    display_name: "retired".into(),
+                    resolved_model: None,
+                    description: None,
+                    capabilities: vec!["chat".into()],
+                    reasoning_modes: Vec::new(),
+                    default_reasoning_mode: None,
+                }],
+            )?;
+            store::mark_unavailable(
+                conn,
+                "http:conn-a",
+                "retired",
+                crate::models::ModelUnavailableReason::NotFound,
+                Some("Gone."),
+            )
+        })
+        .await
+        .unwrap();
+    let mut shadow = shadow_of("gone");
+    shadow.agent = Some(ShadowAgent {
+        agent: AgentType::Custom,
+        model: Some("retired".into()),
+        connection_id: Some("conn-a".into()),
+        reasoning_effort: None,
+    });
+    let wf = fx.workflow(vec![shadow]);
+    let run = fx.run(&wf, "run-shadow-model-gone").await;
+    assert_eq!(run.status, RunStatus::Success, "{:?}", run.step_results);
+    let rows = fx.settled("run-shadow-model-gone", 1).await;
+    assert_eq!(rows[0].status, ShadowStatus::Skipped, "{:?}", rows[0]);
+    let why = rows[0].stopped.clone().unwrap_or_default();
+    assert!(
+        why.contains("`retired`") && why.contains("Provider A") && why.contains("Gone."),
+        "{why}"
+    );
+}

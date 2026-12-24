@@ -402,15 +402,19 @@ pub async fn orchestrate(
             }
             None => None,
         };
-        let runtime_target_id = connection
-            .as_ref()
-            .map(|connection| crate::db::model_catalog::http_runtime_target_id(&connection.id));
+        let runtime_target_id = crate::core::model_catalog::launch_runtime_target_id(
+            &state.db,
+            connection.as_ref().map(|connection| connection.id.as_str()),
+            &participant.agent_type,
+        )
+        .await;
+        crate::core::uplink_state::refresh_stale_http_catalog(&state, &runtime_target_id).await;
         let model_override = connection.as_ref().and_then(|connection| {
             crate::http_transport::connection_tier_model(connection, participant_tier)
         });
         if let Err(failure) = crate::core::model_catalog::preflight_resolve(
             &state.db,
-            runtime_target_id.as_deref(),
+            Some(&runtime_target_id),
             participant.agent_type.clone(),
             participant_tier,
             model_override.as_deref(),
@@ -841,6 +845,12 @@ pub async fn orchestrate(
                 if debate_cancel.token.is_cancelled() {
                     return;
                 }
+                let launched_model = runner::effective_model_flag(
+                    round_model_override.as_deref(),
+                    agent_type,
+                    agent_tier,
+                    Some(&model_tiers_config),
+                );
                 match runner::start_agent_with_config(runner::AgentStartConfig {
                     project_id: orch_project_id.as_deref(),
                     work_dir: orch_workspace_path.as_deref(),
@@ -896,6 +906,7 @@ pub async fn orchestrate(
                 .await
                 {
                     Ok(process) => {
+                        let refused_turn = process.http_failure.clone();
                         let meta = AgentStreamMeta {
                             agent_name: agent_name.clone(),
                             agent_type: agent_type.clone(),
@@ -924,6 +935,25 @@ pub async fn orchestrate(
                         let is_empty_response = trimmed.is_empty()
                             || trimmed == "[No response]"
                             || trimmed.starts_with("[Agent exited with error]");
+                        if let Some(failure) = refused_turn.get() {
+                            crate::api::lite_llm::note_refused_turn(
+                                &state.db,
+                                agent_type,
+                                connection.as_ref().map(|c| c.id.as_str()),
+                                launched_model.as_deref(),
+                                failure,
+                            )
+                            .await;
+                        }
+                        if result.success && !is_empty_response {
+                            crate::api::lite_llm::note_answered_launch(
+                                &state.db,
+                                agent_type,
+                                connection.as_ref().map(|c| c.id.as_str()),
+                                launched_model.as_deref(),
+                            )
+                            .await;
+                        }
                         if is_empty_response {
                             tracing::warn!(
                                 target: "kronn::orchestration",
@@ -952,12 +982,7 @@ pub async fn orchestrate(
                             // model) when set, else the tier alone (never
                             // disc.model: it belongs to the primary agent, not to
                             // every debate participant).
-                            let round_model = runner::effective_model_flag(
-                                round_model_override.as_deref(),
-                                agent_type,
-                                agent_tier,
-                                Some(&model_tiers_config),
-                            );
+                            let round_model = launched_model.clone();
                             let msg = DiscussionMessage {
                                 recovered_partial: false,
                                 session_tokens_at_message: None,
@@ -1006,6 +1031,14 @@ pub async fn orchestrate(
                     }
                     Err(e) => {
                         tracing::error!("Orchestration: agent {} failed: {}", agent_name, e);
+                        crate::api::lite_llm::note_refused_launch(
+                            &state.db,
+                            agent_type,
+                            connection.as_ref().map(|c| c.id.as_str()),
+                            launched_model.as_deref(),
+                            &e,
+                        )
+                        .await;
                         let e = native_start_error(e, agent_type, &disc_language);
                         let err_text = format!("[Erreur: {}]", e);
                         this_round.push((agent_name.clone(), err_text));
@@ -1417,7 +1450,7 @@ pub fn detect_agent_error_hint(
     if crate::agents::runner::is_http_chat_agent(agent_type) {
         if let Some(status) = output
             .lines()
-            .filter_map(super::streaming::agent_http_status)
+            .filter_map(crate::api::lite_llm::agent_http_status)
             .find(|n| (400..600).contains(n))
         {
             return Some(format!("⚠️ **HTTP provider returned {status}.**"));

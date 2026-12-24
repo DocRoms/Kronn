@@ -330,6 +330,47 @@ fn probe_client() -> reqwest::Client {
         .unwrap_or_default()
 }
 
+/// The provider's own listing, its capability catalogues included. Free of any
+/// model call.
+async fn read_listing(
+    endpoint: &str,
+    api_key: Option<&str>,
+    origin_preset: Option<ExternalApiConnectionPreset>,
+) -> TestConnectionResponse {
+    let is_open_router = origin_preset == Some(ExternalApiConnectionPreset::OpenRouter);
+    let mut catalogue = fetch_catalogue(endpoint, api_key).await;
+    if catalogue.ok && is_open_router {
+        // OpenRouter leaves decision models out of its default listing; they
+        // are only returned when asked for by output modality.
+        let (images, videos, decisions) = tokio::join!(
+            fetch_capability_catalogue(endpoint, api_key, "/v1/images/models", "image"),
+            fetch_capability_catalogue(endpoint, api_key, "/v1/videos/models", "video"),
+            fetch_capability_catalogue(
+                endpoint,
+                api_key,
+                "/v1/models?output_modalities=decisions",
+                "chat",
+            ),
+        );
+        let (image_models, image_reached) = images;
+        let (video_models, video_reached) = videos;
+        merge_catalog(&mut catalogue.catalog, image_models);
+        merge_catalog(&mut catalogue.catalog, video_models);
+        // Only what declares the modality: a server ignoring the filter must
+        // not turn its chat models into decision models.
+        let (mut decision_models, _) = decisions;
+        decision_models.retain(|model| model.capabilities.iter().any(|c| c == "decision"));
+        merge_catalog(&mut catalogue.catalog, decision_models);
+        // A capability endpoint that answered is authoritative on its own,
+        // even if it listed zero models this time (state C: proven, not
+        // merely unfiltered) — independent of whatever the chat catalogue's
+        // `architecture` field said.
+        catalogue.image_capability_known |= image_reached;
+        catalogue.video_capability_known |= video_reached;
+    }
+    catalogue
+}
+
 /// Validate a connection in two bounded phases:
 ///
 /// 1. discover the OpenAI-compatible catalogue via `GET /v1/models`;
@@ -365,36 +406,7 @@ async fn probe_models(
         }
     }
 
-    let mut catalogue = fetch_catalogue(endpoint, api_key).await;
-    if catalogue.ok && is_open_router {
-        // OpenRouter leaves decision models out of its default listing; they
-        // are only returned when asked for by output modality.
-        let (images, videos, decisions) = tokio::join!(
-            fetch_capability_catalogue(endpoint, api_key, "/v1/images/models", "image"),
-            fetch_capability_catalogue(endpoint, api_key, "/v1/videos/models", "video"),
-            fetch_capability_catalogue(
-                endpoint,
-                api_key,
-                "/v1/models?output_modalities=decisions",
-                "chat",
-            ),
-        );
-        let (image_models, image_reached) = images;
-        let (video_models, video_reached) = videos;
-        merge_catalog(&mut catalogue.catalog, image_models);
-        merge_catalog(&mut catalogue.catalog, video_models);
-        // Only what declares the modality: a server ignoring the filter must
-        // not turn its chat models into decision models.
-        let (mut decision_models, _) = decisions;
-        decision_models.retain(|model| model.capabilities.iter().any(|c| c == "decision"));
-        merge_catalog(&mut catalogue.catalog, decision_models);
-        // A capability endpoint that answered is authoritative on its own,
-        // even if it listed zero models this time (state C: proven, not
-        // merely unfiltered) — independent of whatever the chat catalogue's
-        // `architecture` field said.
-        catalogue.image_capability_known |= image_reached;
-        catalogue.video_capability_known |= video_reached;
-    }
+    let mut catalogue = read_listing(endpoint, api_key, origin_preset).await;
     if catalogue.ok {
         let is_nvidia = origin_preset == Some(ExternalApiConnectionPreset::Nvidia);
         if (is_nvidia || is_open_router) && api_key.filter(|key| !key.trim().is_empty()).is_none() {
@@ -1565,6 +1577,116 @@ fn model_ids_from_body(body: &serde_json::Value) -> Option<Vec<String>> {
     })
 }
 
+fn connection_agent(preset: ExternalApiConnectionPreset) -> AgentType {
+    match preset {
+        ExternalApiConnectionPreset::LiteLlm => AgentType::LiteLlm,
+        ExternalApiConnectionPreset::Nvidia => AgentType::Nvidia,
+        ExternalApiConnectionPreset::OpenRouter | ExternalApiConnectionPreset::Other => {
+            AgentType::Custom
+        }
+    }
+}
+
+fn discovered_models(response: &TestConnectionResponse) -> Vec<catalog_store::DiscoveredModel> {
+    response
+        .catalog
+        .iter()
+        .map(|model| catalog_store::DiscoveredModel {
+            model_id: model.id.clone(),
+            display_name: model.display_name.clone(),
+            resolved_model: None,
+            description: None,
+            capabilities: model.capabilities.clone(),
+            reasoning_modes: Vec::new(),
+            default_reasoning_mode: None,
+        })
+        .collect()
+}
+
+inventory::submit! {
+    crate::core::uplink_state::HttpCatalogRefresh(|state, id| {
+        Box::pin(async move {
+            if let Err(error) = refresh_stale_listing(&state, &id).await {
+                tracing::warn!("HTTP model catalogue of connection {id} not read again: {error}");
+            }
+        })
+    })
+}
+
+/// KT-2058 — read a connection's listing again once it is older than the CLI
+/// catalogues' TTL. Only one that a test already read: before that, nothing
+/// says the endpoint lists its models. No model is called, and a listing that
+/// fails or comes back empty leaves the known one in place.
+async fn refresh_stale_listing(state: &AppState, connection_id: &str) -> anyhow::Result<()> {
+    let target = catalog_store::http_runtime_target_id(connection_id);
+    let _guard = state.db.lock_catalog_refresh(&target).await?;
+    let (id, log_target) = (connection_id.to_string(), target.clone());
+    let (connection, log) = state
+        .db
+        .with_read_conn(move |conn| {
+            Ok((
+                store::get(conn, &id)?,
+                catalog_store::get_refresh_log(conn, &log_target)?,
+            ))
+        })
+        .await?;
+    let (Some(connection), Some(log)) = (connection, log) else {
+        return Ok(());
+    };
+    let age = chrono::Utc::now().signed_duration_since(log.last_attempt_at);
+    if age.to_std().unwrap_or_default() <= crate::core::model_catalog::LIVE_CATALOG_TTL {
+        return Ok(());
+    }
+    let Some(endpoint) = connection.endpoint.clone() else {
+        return Ok(());
+    };
+    let key_of = |config: &crate::models::AppConfig| {
+        config
+            .tokens
+            .active_key_for(&connection.credential_slug)
+            .filter(|key| !key.trim().is_empty())
+            .map(str::to_string)
+    };
+    let key = key_of(&*state.config.read().await);
+    let preset = connection.origin_preset;
+    let mut listing = read_listing(&endpoint, key.as_deref(), Some(preset)).await;
+    if preset == ExternalApiConnectionPreset::LiteLlm && listing.ok {
+        if let Some((_, modes)) = lite_llm_model_modes(&endpoint, key.as_deref()).await {
+            apply_model_modes(&mut listing, &modes);
+        }
+    }
+    let models = discovered_models(&listing);
+    // Held until the commit, as in `test`: the key cannot change meanwhile.
+    let config = state.config.read().await;
+    let usable = listing.ok && !models.is_empty() && key_of(&config) == key;
+    state
+        .db
+        .with_conn(move |conn| {
+            let transaction = conn.unchecked_transaction()?;
+            // A Test that ended while this listing was read is newer: it wins.
+            let current = catalog_store::get_refresh_log(&transaction, &target)?;
+            if current.map(|now| now.last_attempt_at) != Some(log.last_attempt_at)
+                || store::get(&transaction, &connection.id)?.as_ref() != Some(&connection)
+            {
+                return Ok(());
+            }
+            if usable {
+                let agent = connection_agent(preset);
+                catalog_store::reconcile_live(&transaction, &target, &agent, &models)?;
+            } else {
+                catalog_store::note_refresh_attempt(&transaction, &target)?;
+            }
+            transaction.commit()?;
+            Ok(())
+        })
+        .await?;
+    drop(config);
+    if usable {
+        crate::core::model_catalog::refresh_runtime_cache(&state.db).await?;
+    }
+    Ok(())
+}
+
 /// POST /api/external-api/connections/test
 ///
 /// Validate the OpenAI-compatible models endpoint without saving form data.
@@ -1710,27 +1832,9 @@ pub async fn test(
         // connection edits/deletion are checked inside the same transaction.
         let config = state.config.read().await;
         if config.tokens.active_key_for(&connection.credential_slug) == stored_key.as_deref() {
-            let agent_type = match connection.origin_preset {
-                ExternalApiConnectionPreset::LiteLlm => AgentType::LiteLlm,
-                ExternalApiConnectionPreset::Nvidia => AgentType::Nvidia,
-                ExternalApiConnectionPreset::OpenRouter | ExternalApiConnectionPreset::Other => {
-                    AgentType::Custom
-                }
-            };
+            let agent_type = connection_agent(connection.origin_preset);
             let target = catalog_store::http_runtime_target_id(&connection.id);
-            let models: Vec<_> = response
-                .catalog
-                .iter()
-                .map(|model| catalog_store::DiscoveredModel {
-                    model_id: model.id.clone(),
-                    display_name: model.display_name.clone(),
-                    resolved_model: None,
-                    description: None,
-                    capabilities: model.capabilities.clone(),
-                    reasoning_modes: Vec::new(),
-                    default_reasoning_mode: None,
-                })
-                .collect();
+            let models = discovered_models(&response);
             let reason = match response.status.as_str() {
                 "auth_error" | "credential_required" => ModelUnavailableReason::AuthRequired,
                 "timeout" => ModelUnavailableReason::Timeout,
@@ -1753,6 +1857,11 @@ pub async fn test(
                     }
                     if success {
                         catalog_store::reconcile_live(&transaction, &target, &agent_type, &models)?;
+                        // A LiteLLM test calls every model and records each
+                        // answer; elsewhere a passing test gives them a new try.
+                        if connection.origin_preset != ExternalApiConnectionPreset::LiteLlm {
+                            catalog_store::forget_model_refusals(&transaction, &target)?;
+                        }
                         // After the reconcile, so a verdict from a real call
                         // wins over "the proxy lists it" (KT-941).
                         record_tier_verdicts(&transaction, &target, &tier_checks)?;
@@ -2355,6 +2464,10 @@ mod model_id_guard_tests {
         );
     }
 }
+
+#[cfg(all(test, feature = "full-tests"))]
+#[path = "external_api_connections_refresh_test.rs"]
+mod refresh_tests;
 
 #[cfg(all(test, feature = "full-tests"))]
 mod tests {

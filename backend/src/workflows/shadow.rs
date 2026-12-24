@@ -211,7 +211,7 @@ async fn identity_of_step(state: &AppState, step: &WorkflowStep) -> ExecutionIde
 /// Runs the step on the shadow's agent: its agent, model, effort and
 /// connection change; tier and the other settings stay, except what the new
 /// agent cannot apply, which is dropped.
-pub(super) fn apply_shadow_agent(step: &mut WorkflowStep, choice: &ShadowAgent) {
+pub fn apply_shadow_agent(step: &mut WorkflowStep, choice: &ShadowAgent) {
     let settings = step
         .agent_settings
         .get_or_insert_with(crate::models::AgentSettings::default);
@@ -1521,6 +1521,59 @@ fn time_limit(
         .unwrap_or(crate::models::DEFAULT_GUARD_TIMEOUT_SECS)
 }
 
+/// KT-2058 — why the shadow's model cannot run, read before any request. Its
+/// other refusals (a connection that is gone, a missing key…) stay failures.
+async fn unavailable_model(
+    state: &AppState,
+    varied: &WorkflowStep,
+    input: &ShadowInput,
+) -> Option<String> {
+    use crate::models::ModelUnavailableReason as Reason;
+    if varied.step_type != crate::models::StepType::Agent {
+        return None;
+    }
+    let connection = super::steps::resolve_step_connection(varied, Some(&state.db))
+        .await
+        .ok()?;
+    let target = crate::core::model_catalog::launch_runtime_target_id(
+        &state.db,
+        connection.as_ref().map(|connection| connection.id.as_str()),
+        &varied.agent,
+    )
+    .await;
+    crate::core::uplink_state::refresh_stale_http_catalog(state, &target).await;
+    let model = super::steps::step_model_override(varied, connection.as_ref());
+    let failure = crate::core::model_catalog::launch_verdict(
+        &state.db,
+        Some(&target),
+        varied.agent.clone(),
+        varied
+            .agent_settings
+            .as_ref()
+            .and_then(|settings| settings.tier)
+            .unwrap_or_default(),
+        model.as_deref(),
+        Some(&input.agents.model_tiers),
+    )
+    .await
+    .err()?;
+    matches!(
+        failure.reason,
+        Reason::NotFound | Reason::AccessDenied | Reason::Disappeared
+    )
+    .then(|| {
+        format!(
+            "Not run: the model `{}` is unavailable on {}. {}",
+            failure.model_id.as_deref().unwrap_or_default(),
+            connection.map_or_else(
+                || crate::agents::runner::agent_settings_label(&varied.agent).to_string(),
+                |connection| connection.display_name
+            ),
+            failure.detail
+        )
+    })
+}
+
 /// One shadow: prepares its copy of the step, runs it under its time budget and
 /// records how it ended.
 async fn run_one(
@@ -1576,6 +1629,17 @@ async fn run_one(
     if let Err(error) = hydrated {
         row.status = ShadowStatus::Failed;
         row.output = error.to_string();
+        row.duration_ms = Some(started.elapsed().as_millis() as u64);
+        row.finished_at = Some(now());
+        let _ = state
+            .db
+            .with_conn(move |conn| step_shadows::finish(conn, &row))
+            .await;
+        return;
+    }
+    if let Some(reason) = unavailable_model(state, &varied, input).await {
+        row.status = ShadowStatus::Skipped;
+        row.stopped = Some(reason);
         row.duration_ms = Some(started.elapsed().as_millis() as u64);
         row.finished_at = Some(now());
         let _ = state

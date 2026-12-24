@@ -323,6 +323,11 @@ Release notes for 0.9.3 and earlier are available in the
   known context limit, the agent answers with what it has (KT-2207).
 - If an HTTP turn fails after using tools, the room asks before
   restarting the turn and warns that actions could run twice (KT-1855).
+- A model that an HTTP provider has retired is no longer called at every run. Kronn
+  reads a connection's model list again before a launch when it is over 10 minutes
+  old, and remembers a 404 or 410 from any discussion, debate, workflow step or
+  shadow. The workflow check then names the step, the model and the connection, and
+  a shadow on such a model is skipped with the reason (KT-2058).
 
 ### Internal
 

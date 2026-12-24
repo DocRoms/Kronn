@@ -175,6 +175,7 @@ pub fn assess_in_db(
         crate::core::access_launch::step_runs_unconfined(conn, &origin, agent, switch)
             .unwrap_or(false)
     };
+    let unavailable_model = |step: &WorkflowStep| unavailable_model(conn, &connections, step);
     walk_all(
         root,
         Sources {
@@ -184,10 +185,63 @@ pub fn assess_in_db(
             apis: &apis,
             decision_models: decision_models.as_ref(),
             connections: Some(&connections),
+            unavailable_model: Some(&unavailable_model),
         },
         &mut |wf| repository_approval_refusal(conn, wf),
     )
 }
+
+/// KT-2058 — why the catalogue refuses the model `step` would run on, read as
+/// its launch reads it. A catalogue that cannot be read refuses nothing.
+fn unavailable_model(
+    conn: &rusqlite::Connection,
+    connections: &HashMap<String, ExternalApiConnection>,
+    step: &WorkflowStep,
+) -> Option<UnavailableModel> {
+    use crate::db::model_catalog::{agent_runtime_target_id, http_runtime_target_id};
+    let named = super::steps::step_connection_id(step);
+    // A connection that is gone has its own blocker.
+    let connection = match named {
+        Some(id) => Some(connections.get(id)?.clone()),
+        None => crate::db::external_api_connections::legacy_connection_for_agent(conn, &step.agent)
+            .ok()?,
+    };
+    let target = connection.as_ref().map_or_else(
+        || agent_runtime_target_id(&step.agent),
+        |connection| http_runtime_target_id(&connection.id),
+    );
+    let tier = step
+        .agent_settings
+        .as_ref()
+        .and_then(|settings| settings.tier)
+        .unwrap_or_default();
+    let model = super::steps::step_model_override(step, connection.as_ref());
+    let failure = crate::core::model_catalog::known_unavailable_model(
+        conn,
+        &target,
+        &step.agent,
+        tier,
+        model.as_deref(),
+    )
+    .ok()??;
+    Some(UnavailableModel {
+        model: failure.model_id.clone().unwrap_or_default(),
+        on: connection.map_or_else(
+            || crate::agents::runner::agent_settings_label(&step.agent).to_string(),
+            |connection| connection.display_name,
+        ),
+        why: failure.detail.clone(),
+    })
+}
+
+/// A model the catalogue knows unavailable, where, and its reason.
+struct UnavailableModel {
+    model: String,
+    on: String,
+    why: String,
+}
+
+type ModelCheck<'a> = &'a dyn Fn(&WorkflowStep) -> Option<UnavailableModel>;
 
 /// KT-2451 — whether `agent` runs at Accès complet in a run of `workflow`.
 pub type NativeLevel<'a> = &'a dyn Fn(&Workflow, &AgentType) -> bool;
@@ -202,6 +256,8 @@ struct Sources<'a> {
     decision_models: Option<&'a DecisionModels>,
     /// The stored named connections; `None` = not read, no pair check.
     connections: Option<&'a HashMap<String, ExternalApiConnection>>,
+    /// The model check of an Agent step; `None` = catalogue not read, no check.
+    unavailable_model: Option<ModelCheck<'a>>,
 }
 
 /// The API plugins with at least one saved configuration, by the host their
@@ -269,6 +325,7 @@ pub fn assess_walk(
             apis,
             decision_models,
             connections: None,
+            unavailable_model: None,
         },
         approval,
     )
@@ -286,6 +343,7 @@ fn walk_all(
         quick_execs: sources.quick_execs,
         apis: sources.apis,
         connections: sources.connections,
+        unavailable_model: sources.unavailable_model,
         root,
         path: Vec::new(),
         checked: Vec::new(),
@@ -350,6 +408,8 @@ struct Walk<'a, 'b> {
     decision_models: Option<&'a DecisionModels>,
     /// The stored named connections; `None` = not read, no pair check.
     connections: Option<&'a HashMap<String, ExternalApiConnection>>,
+    /// The model check of an Agent step; `None` = catalogue not read, no check.
+    unavailable_model: Option<ModelCheck<'a>>,
     /// The repository-import gate every run of a checked workflow passes.
     approval: &'a mut ApprovalCheck<'b>,
     /// The workflow visited is launched by a TriggerWorkflow step: a run of
@@ -703,6 +763,68 @@ impl Walk<'_, '_> {
         }
     }
 
+    /// KT-2058 — an Agent step on a model known unavailable is refused by the
+    /// run; a shadow on one is skipped, so it only warns.
+    fn model_findings(&mut self, wf: &Workflow, step: &WorkflowStep, on_failure: bool) {
+        let Some(check) = self.unavailable_model else {
+            return;
+        };
+        if step.step_type != StepType::Agent {
+            return;
+        }
+        if let Some(found) = check(step) {
+            self.blockers.push(WorkflowBlocker {
+                workflow_id: wf.id.clone(),
+                workflow_name: wf.name.clone(),
+                step: Some(step.name.clone()),
+                on_failure,
+                kind: WorkflowBlockerKind::MisconfiguredStep,
+                phase: None,
+                source_alias: None,
+                reason: Some("model_unavailable".into()),
+                message: format!(
+                    "This step runs on the model `{}` of {}, which is known to be unavailable: {}",
+                    found.model, found.on, found.why
+                ),
+                action: format!(
+                    "Choose another model than `{}` for this step (workflow_update), or test {} \
+                     again in Settings once it serves this model.",
+                    found.model, found.on
+                ),
+                human_only: false,
+                disabled_sub_workflow: None,
+                quick_exec: None,
+            });
+        }
+        for shadow in &step.shadows {
+            let Some(choice) = shadow.agent.as_ref() else {
+                continue;
+            };
+            let mut varied = step.clone();
+            super::shadow::apply_shadow_agent(&mut varied, choice);
+            let Some(found) = check(&varied) else {
+                continue;
+            };
+            self.warnings.push(WorkflowWarning {
+                workflow_id: wf.id.clone(),
+                workflow_name: wf.name.clone(),
+                steps: vec![step.name.clone()],
+                kind: WorkflowWarningKind::ShadowModelUnavailable,
+                message: format!(
+                    "The shadow « {} » runs on the model `{}` of {}, which is known to be \
+                     unavailable: {} It is skipped at each run.",
+                    shadow.display_label(),
+                    found.model,
+                    found.on,
+                    found.why
+                ),
+                action: "Ask the user to choose another model for this shadow in the workflow \
+                         editor (the step's \"Shadows\"). An agent cannot change a shadow."
+                    .into(),
+            });
+        }
+    }
+
     /// KT-2339 — a SubWorkflow foreach in a scheduled workflow whose runs get
     /// no git worktree fails every time.
     fn foreach_worktree_blocker(&mut self, wf: &Workflow, project: Option<&str>) {
@@ -847,6 +969,7 @@ impl Walk<'_, '_> {
                     self.full_access_blockers(wf, step, on_failure);
                     self.decision_blockers(wf, step, on_failure);
                     self.connection_blockers(wf, step, on_failure);
+                    self.model_findings(wf, step, on_failure);
                 }
             }
         }

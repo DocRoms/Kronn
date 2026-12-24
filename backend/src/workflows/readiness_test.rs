@@ -1218,3 +1218,100 @@ fn a_workflow_reached_under_two_projects_is_checked_under_both() {
     assert!(alone > 0);
     assert_eq!(approvals(&readiness), alone);
 }
+
+/// KT-2058 — a model the catalogue knows unavailable blocks its step, with the
+/// model, the connection and the way out; on a shadow it only warns.
+#[test]
+fn a_model_known_unavailable_blocks_its_step_and_warns_for_a_shadow() {
+    use crate::db::model_catalog as store;
+    let conn = rusqlite::Connection::open_in_memory().unwrap();
+    crate::db::migrations::run(&conn).unwrap();
+    let connection = crate::models::ExternalApiConnection {
+        id: "conn-a".into(),
+        display_name: "Provider A".into(),
+        mention_alias: "provider-a".into(),
+        endpoint: Some("https://provider.invalid".into()),
+        credential_slug: "conn-provider-a".into(),
+        origin_preset: crate::models::ExternalApiConnectionPreset::Other,
+        economy_model: None,
+        default_model: Some("kept".into()),
+        reasoning_model: None,
+        image_model: None,
+        video_model: None,
+        decision_model: None,
+        tools_enabled: None,
+        media_endpoint: None,
+        created_at: chrono::Utc::now(),
+        updated_at: chrono::Utc::now(),
+    };
+    crate::db::external_api_connections::insert(&conn, &connection).unwrap();
+    let models = ["kept", "retired"].map(|id| store::DiscoveredModel {
+        model_id: id.into(),
+        display_name: id.into(),
+        resolved_model: None,
+        description: None,
+        capabilities: vec!["chat".into()],
+        reasoning_modes: Vec::new(),
+        default_reasoning_mode: None,
+    });
+    store::reconcile_live(&conn, "http:conn-a", &AgentType::Custom, &models).unwrap();
+    store::mark_unavailable(
+        &conn,
+        "http:conn-a",
+        "retired",
+        crate::models::ModelUnavailableReason::NotFound,
+        Some("Gone."),
+    )
+    .unwrap();
+    let step = |name: &str, model: Option<&str>| WorkflowStep {
+        name: name.into(),
+        step_type: StepType::Agent,
+        agent: AgentType::Custom,
+        prompt_template: "Review.".into(),
+        agent_settings: Some(crate::models::AgentSettings {
+            connection_id: Some("conn-a".into()),
+            model: model.map(str::to_string),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let mut shadowed = step("fine", None);
+    shadowed.shadows = vec![crate::models::StepShadow {
+        id: "s1".into(),
+        agent: Some(crate::models::ShadowAgent {
+            agent: AgentType::Custom,
+            model: Some("retired".into()),
+            connection_id: Some("conn-a".into()),
+            reasoning_effort: None,
+        }),
+        ..Default::default()
+    }];
+    let wf = workflow(
+        "models",
+        vec![shadowed.clone(), step("gone", Some("retired"))],
+        vec![],
+    );
+    let readiness = assess_in_db(&conn, &wf, &HashMap::new());
+    assert!(!readiness.ready);
+    let blocked: Vec<_> = readiness
+        .blockers
+        .iter()
+        .filter(|b| b.reason.as_deref() == Some("model_unavailable"))
+        .collect();
+    assert_eq!(blocked.len(), 1, "{:?}", readiness.blockers);
+    assert_eq!(blocked[0].step.as_deref(), Some("gone"));
+    for part in ["`retired`", "Provider A", "Gone."] {
+        assert!(blocked[0].message.contains(part), "{}", blocked[0].message);
+    }
+    assert!(blocked[0].action.contains("Choose another model"));
+
+    let only_shadow = workflow("shadow-model", vec![shadowed], vec![]);
+    let readiness = assess_in_db(&conn, &only_shadow, &HashMap::new());
+    assert!(readiness.ready, "{:?}", readiness.blockers);
+    assert_eq!(readiness.warnings.len(), 1, "{:?}", readiness.warnings);
+    assert_eq!(
+        readiness.warnings[0].kind,
+        crate::models::WorkflowWarningKind::ShadowModelUnavailable
+    );
+    assert!(readiness.warnings[0].message.contains("Provider A"));
+}

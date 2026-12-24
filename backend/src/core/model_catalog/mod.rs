@@ -1199,7 +1199,8 @@ pub async fn populate_reference_alerts(
 /// Serve the current snapshot, refreshing first when it is stale (or when
 /// `force` requests an explicit recheck). Ollama only probes its HTTP endpoint
 /// on a forced recheck; ordinary reads/preflight use its durable rows. Named
-/// HTTP connections are refreshed by their connection-test boundary instead.
+/// HTTP connections are refreshed by their connection test and, when stale,
+/// before a launch (`uplink_state::refresh_stale_http_catalog`).
 pub async fn refresh_if_stale(
     db: &Database,
     agent_type: AgentType,
@@ -1277,6 +1278,55 @@ pub async fn legacy_runtime_target_id(db: &Database, agent_type: &AgentType) -> 
             None
         }
     }
+}
+
+/// The catalogue namespace a launch reads and writes: its named connection's,
+/// else the canonical connection of a legacy HTTP agent, else the agent's own.
+pub async fn launch_runtime_target_id(
+    db: &Database,
+    connection_id: Option<&str>,
+    agent_type: &AgentType,
+) -> String {
+    if let Some(id) = connection_id.map(str::trim).filter(|id| !id.is_empty()) {
+        return db::http_runtime_target_id(id);
+    }
+    legacy_runtime_target_id(db, agent_type)
+        .await
+        .unwrap_or_else(|| db::agent_runtime_target_id(agent_type))
+}
+
+/// KT-2058 — why the durable catalogue refuses `model_override` (or the tier's
+/// own model) on `runtime_target_id`, for the workflow readiness check. What a
+/// launch refuses for sure only: a CLI catalogue is read again by the launch,
+/// which can bring a disappeared model back or replace it.
+pub fn known_unavailable_model(
+    conn: &rusqlite::Connection,
+    runtime_target_id: &str,
+    agent_type: &AgentType,
+    tier: ModelTier,
+    model_override: Option<&str>,
+) -> anyhow::Result<Option<Box<CatalogPreflightFailure>>> {
+    let entries = db::list_for_target(conn, runtime_target_id)?;
+    let Some(model) = requested_model(agent_type, tier, model_override, None, &entries) else {
+        return Ok(None);
+    };
+    let http = crate::agents::runner::is_http_chat_agent(agent_type);
+    Ok(decide_model(
+        agent_type,
+        tier,
+        runtime_target_id,
+        model,
+        None,
+        &entries,
+        None,
+    )
+    .err()
+    .filter(|failure| {
+        matches!(
+            failure.reason,
+            ModelUnavailableReason::NotFound | ModelUnavailableReason::AccessDenied
+        ) || (http && failure.reason == ModelUnavailableReason::Disappeared)
+    }))
 }
 
 /// Whether the refresh state of `runtime_target_id` takes part in the
@@ -1604,9 +1654,8 @@ pub async fn preflight_resolve(
     };
 
     // A launch is a freshness trigger, not a blind read. CLI discovery is
-    // bounded by `DISCOVERY_TIMEOUT`; named HTTP targets consume the latest
-    // bounded connection-test result because credentials remain owned by the
-    // external-connection subsystem.
+    // bounded by `DISCOVERY_TIMEOUT`; a stale HTTP target was read again by the
+    // caller (`uplink_state::refresh_stale_http_catalog`), which holds the key.
     let refresh_view = if is_catalog_managed(&agent_type)
         && runtime_target_id == db::agent_runtime_target_id(&agent_type)
     {

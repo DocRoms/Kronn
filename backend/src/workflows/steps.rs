@@ -1878,8 +1878,12 @@ async fn preflight_workflow_launch(
             notice_code: None,
         });
     };
-    let runtime_target_id = connection
-        .map(|connection| crate::db::model_catalog::http_runtime_target_id(&connection.id));
+    let runtime_target_id = crate::core::model_catalog::launch_runtime_target_id(
+        database,
+        connection.map(|connection| connection.id.as_str()),
+        &step.agent,
+    )
+    .await;
     let tier = step
         .agent_settings
         .as_ref()
@@ -1887,7 +1891,7 @@ async fn preflight_workflow_launch(
         .unwrap_or_default();
     let resolution = crate::core::model_catalog::preflight_resolve(
         database,
-        runtime_target_id.as_deref(),
+        Some(&runtime_target_id),
         step.agent.clone(),
         tier,
         effective_model,
@@ -2018,6 +2022,7 @@ async fn run_agent_with_timeout(
     };
     // Read after a failure: the turns already reported were billed.
     let mut meter: Option<runner::ToolActivityProbe> = None;
+    let mut refused_turn = None;
     let result = async {
         let (catalog_skill_ids, repository_skills) =
             step_skills(&step.skill_ids, project_id, run_id)?;
@@ -2102,9 +2107,22 @@ async fn run_agent_with_timeout(
                 }
             },
             None => launch.await,
+        };
+        // KT-2058 — a model its provider no longer serves is remembered on its
+        // connection, so the next launch names it instead of calling again.
+        if let (Err(error), Some(db)) = (&agent_process, catalog_db) {
+            crate::api::lite_llm::note_refused_launch(
+                db,
+                &step.agent,
+                step_connection_id(step),
+                effective_model,
+                error,
+            )
+            .await;
         }
-        .map_err(|e| anyhow::anyhow!(e))?;
+        let agent_process = agent_process.map_err(|e| anyhow::anyhow!(e))?;
         meter = Some(agent_process.tool_activity_probe());
+        refused_turn = Some(agent_process.http_failure.clone());
 
         // 0.8.8 — the post-spawn consumption loop + finalize is extracted into
         // `drive_agent_to_output` (generic over `runner::AgentIo`) so it's
@@ -2125,6 +2143,28 @@ async fn run_agent_with_timeout(
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .clone();
+    let refused_turn = refused_turn.as_ref().and_then(|failure| failure.get());
+    if let (Some(failure), Some(db)) = (refused_turn, catalog_db) {
+        crate::api::lite_llm::note_refused_turn(
+            db,
+            &step.agent,
+            step_connection_id(step),
+            effective_model,
+            failure,
+        )
+        .await;
+    }
+    if let (Ok(output), Some(db)) = (&result, catalog_db) {
+        if !output.text.trim().is_empty() {
+            crate::api::lite_llm::note_answered_launch(
+                db,
+                &step.agent,
+                step_connection_id(step),
+                effective_model,
+            )
+            .await;
+        }
+    }
     let id = provenance.attempts.len() as u32 + 1;
     let (cost_usd, cost_unknown_reason, tokens_used) = match &result {
         Ok(output) => {
@@ -4609,6 +4649,10 @@ mod owner_browser_wiring;
 #[cfg(all(test, feature = "full-tests"))]
 #[path = "steps_attempt_session_test.rs"]
 mod attempt_session_tests;
+
+#[cfg(all(test, feature = "full-tests"))]
+#[path = "steps_model_unavailable_test.rs"]
+mod model_unavailable_tests;
 
 #[cfg(all(test, feature = "full-tests"))]
 #[path = "steps_connection_rule_test.rs"]
