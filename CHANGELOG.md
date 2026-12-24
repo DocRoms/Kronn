@@ -363,6 +363,9 @@ Release notes for 0.9.3 and earlier are available in the
   (KT-1521).
 - On macOS, tests that need a local socket or a process lookup now
   check whether the sandbox allows that operation (KT-2042).
+- Developers can run a short selection of prebuilt tests before
+  Clippy with scripts/check-prebuilt.sh. Both checks run even if the tests
+  fail (KT-2640).
 
 ## [0.15.4] - 2026-12-20
 
