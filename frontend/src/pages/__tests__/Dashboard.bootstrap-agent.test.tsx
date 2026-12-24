@@ -86,7 +86,7 @@ describe('Dashboard — bootstrap agent picker', () => {
     await waitFor(() => expect(trigger.textContent).toContain('Codex'));
 
     fillForm();
-    await act(async () => { fireEvent.click(submitButton()); });
+    await act(async () => { submitButton().click(); submitButton().click(); });
 
     expect(bootstrap).toHaveBeenCalledTimes(1);
     expect(bootstrap.mock.calls[0][0]).toMatchObject({
@@ -308,8 +308,8 @@ describe('Dashboard — new project toasts (KT-2335)', () => {
     await act(async () => { fireEvent.click(document.querySelector<HTMLElement>('[data-tour-id="tab-clone"]')!); });
     fireEvent.change(screen.getByPlaceholderText('https://github.com/... ou git@github.com:...'), { target: { value: 'https://github.com/acme/site.git' } });
     expect(submitButton().disabled).toBe(false);
-    await act(async () => { fireEvent.click(submitButton()); });
-    expect(clone).toHaveBeenCalledWith({ url: 'https://github.com/acme/site.git', name: null });
+    await act(async () => { submitButton().click(); submitButton().click(); });
+    expect(clone).toHaveBeenCalledExactlyOnceWith({ url: 'https://github.com/acme/site.git', name: null });
     expect(await screen.findByText('Dépôt cloné avec succès')).toBeTruthy();
   });
 });

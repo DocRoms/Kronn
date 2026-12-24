@@ -10,7 +10,7 @@ roots. [src: file: backend/src/api/mcps.rs:2537-2544#sync_pids]
 [src: file: backend/src/api/mcps.rs:3819-3830#secrets_changed]
 [src: file: backend/src/api/mcps.rs:4078-4085#cfg]
 [src: file: backend/src/api/agents.rs:6-22#resync_mcp_configs_after_install]
-[src: file: backend/src/core/mcp_scanner.rs:3238-3241#registry]
+[src: file: backend/src/core/mcp_scanner.rs:3242-3245#registry]
 [src: file: backend/src/core/mcp_scanner.rs:4572-4582#sync_all_projects]
 
 `backend/tests/api_tests.rs` is a module of the single integration binary
