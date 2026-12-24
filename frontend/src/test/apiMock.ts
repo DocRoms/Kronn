@@ -692,7 +692,7 @@ export function buildApiMock(overrides: PartialDeep<DefaultMock> = {}): DefaultM
     rtk: {
       version: resolve({
         available: false, installed: null, latest_known: null, checked_at: null,
-        check_error: null, update_available: false, update_command: '',
+        check_error: null, update_available: false, update_command: '', host: null,
         ccusage: { installed: null, latest: null, checked_at: null, check_error: null, update_available: false, update_command: null },
       } satisfies RtkVersionInfo),
       activate: resolve({ success: true, stdout: '', stderr: '' }),
