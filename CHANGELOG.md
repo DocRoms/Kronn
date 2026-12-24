@@ -486,6 +486,8 @@ Release notes for 0.9.3 and earlier are available in the
   lines still call them. Mark intentional references with `#symbol@use` (KT-2294).
 - Skip JSON decoding and copying for clean workflow histories during
   the migration 293 credential check (KT-2477).
+- Refuse unknown MCP arguments before acting, including a mistyped
+  discussion selector. Each append receipt names the destination discussion (KT-2008).
 
 ### Internal
 
