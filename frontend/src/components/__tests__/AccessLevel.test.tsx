@@ -270,6 +270,22 @@ describe('AccessLevelControl', () => {
     expect(select().value).toBe('inherit');
   });
 
+  it('keeps the warning about exposed data when Docker cannot isolate an agent', async () => {
+    const docker = overview(false, false);
+    docker.proof.in_docker = true;
+    docker.sandbox.available = false;
+    docker.sandbox.reason = 'namespace probe failed';
+    trustMock.overview.mockResolvedValue(docker);
+    trustMock.get.mockResolvedValue(view(null, 'standard', 'instance'));
+    trustMock.set.mockImplementation(gated(view('trusted', 'trusted', 'room')));
+    render(<AccessLevelControl target={ROOM} />);
+    expect(await screen.findByText('trust.control.containerUnavailable')).toBeTruthy();
+    fireEvent.change(select(), { target: { value: 'trusted' } });
+    const dialog = within(await screen.findByRole('alertdialog'));
+    expect(dialog.getByText('trust.vault.containerUnavailable')).toBeTruthy();
+    expect(dialog.getByText('access.raise.unconfined')).toBeTruthy();
+  });
+
   it('names an unprotected vault, and the raise acknowledges it', async () => {
     trustMock.overview.mockResolvedValue(overview(false, false));
     trustMock.get.mockResolvedValue(view(null, 'standard', 'instance'));
@@ -741,6 +757,8 @@ describe('the words of the raise confirmation, in every locale', () => {
     for (const [locale, text] of Object.entries(await load())) {
       expect(text['access.raise.unconfined'], locale).toMatch(/Docker.*Kubernetes/);
       expect(text['trust.notEnforced'], locale).toBeTruthy();
+      expect(text['trust.vault.containerUnavailable'], locale).toMatch(/Docker.*bwrap/);
+      expect(text['trust.control.containerUnavailable'], locale).toContain('Docker');
     }
   });
 

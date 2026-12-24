@@ -248,7 +248,7 @@ guards: only attached, not-already-scheduled targets can run, delegation depth
 remains bounded and local handoffs retain a fixed ceiling. A typed wake to a
 joined CLI never silently substitutes a native responder.
 [src: file: backend/src/models/setup.rs:1287-1298#agent_handoff_paid_limit]
-[src: file: backend/src/db/discussions.rs:2049-2050#MAX_AGENT_HANDOFF_DEPTH]
+[src: file: backend/src/db/discussions.rs:2051-2052#MAX_AGENT_HANDOFF_DEPTH]
 [src: file: backend/src/db/discussions.rs:2056-2091#agent_handoff_root]
 [src: file: backend/src/db/discussions.rs:2299-2339#cli_mention_targets]
 [src: file: backend/src/db/discussions.rs:2379-2422#already_scheduled]

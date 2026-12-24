@@ -64,6 +64,31 @@ describe('TrustSection vault status', () => {
     expect(status.textContent).toContain('`bwrap` is not installed');
   });
 
+  it('explains unavailable container isolation and keeps the original probe detail', async () => {
+    trustMock.overview.mockResolvedValue({
+      ...OVERVIEW,
+      proof: { ...OVERVIEW.proof, in_docker: true },
+      sandbox: { available: false, reason: 'namespace probe failed', protect_vault: true, protected: false },
+    });
+    render_();
+    const status = await screen.findByTestId('trust-vault-status');
+    expect(status.textContent).toContain('Docker');
+    expect(status.textContent).toContain('bwrap');
+    expect(status.querySelector('details')?.textContent).toContain('namespace probe failed');
+  });
+
+  it('distinguishes an owner setting from a failed probe even in Docker', async () => {
+    trustMock.overview.mockResolvedValue({
+      ...OVERVIEW,
+      proof: { ...OVERVIEW.proof, in_docker: true },
+      sandbox: { available: false, reason: 'namespace probe failed', protect_vault: false, protected: false },
+    });
+    render_();
+    const status = await screen.findByTestId('trust-vault-status');
+    expect(status.getAttribute('data-state')).toBe('off');
+    expect(status.textContent).not.toContain('bwrap');
+  });
+
   it('reports the protection as turned off when the owner chose so', async () => {
     trustMock.overview.mockResolvedValue(withSandbox({
       available: true, protect_vault: false, protected: false, missing: 'off',

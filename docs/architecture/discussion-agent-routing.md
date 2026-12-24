@@ -15,7 +15,7 @@ responders may all be Codex without being interchangeable:
 `message_targets` preserves those identities in textual order.
 `messages.target_agent` and `target_agents` remain compatibility projections
 for older clients and peers.
-[src: file: backend/src/models/discussions.rs:836-862#MessageTargetKind]
+[src: file: backend/src/models/discussions.rs:839-865#MessageTargetKind]
 [src: file: backend/src/db/sql/099_typed_message_targets.sql:1-37#message_targets]
 
 The composer parses prose once and submits the typed target list. The backend
@@ -62,7 +62,7 @@ discussion agent sets `discussions.no_agent` without pausing, removing, or
 hiding joined peers. The mode switch retires pending native dispatches in the
 same transaction, and the dispatcher's final claim also checks that native
 mode is still enabled.
-[src: file: backend/src/db/discussions.rs:1222-1241#set_disc_no_agent_within_tx]
+[src: file: backend/src/db/discussions.rs:1224-1243#set_disc_no_agent_within_tx]
 [src: file: backend/src/db/agent_dispatch.rs:1126-1214#claim_with_limits]
 [src: file: backend/src/db/agent_dispatch.rs:1418-1436#mark_agent_started]
 
@@ -190,7 +190,7 @@ transaction. Exact CLI identities create no local runner: the addressed session
 receives the Agent turn through its next poll, while every unrelated CLI skips
 it and advances its cursor. Bulk imports, historical appends, duplicates and
 appends without a live JOIN session never start a runner.
-[src: file: backend/src/db/discussions.rs:1862-1881#insert_message_with_targets_and_dispatches]
+[src: file: backend/src/db/discussions.rs:1864-1883#insert_message_with_targets_and_dispatches]
 [src: file: backend/src/api/disc_invite.rs:1791-1810#addressed_to_caller]
 
 Every verified live MCP append also records its exact author session in
@@ -247,7 +247,7 @@ starts. A delivery after that turn has started queues the next one. A pinned
 CLI principal is woken through its session, a delegation step reviews on its
 own resume, and a review held by a decision card waits for the card.
 [src: file: backend/src/db/agent_dispatch.rs:396-463#enqueue_coalescing_peer_wake]
-[src: file: backend/src/db/discussions.rs:1905-1968#insert_message_with_targets_and_dispatches_within_tx]
+[src: file: backend/src/db/discussions.rs:1907-1970#insert_message_with_targets_and_dispatches_within_tx]
 
 ## When a start is refused
 
@@ -349,7 +349,7 @@ the model its tier maps to.
 - A backend restart resets a claimed durable job to pending for the boot drain.
 - A watchdog timeout is a completed failed attempt, not a restart. Its message
   names the elapsed deadline and offers an explicit retry.
-[src: file: backend/src/db/discussions.rs:1818-1861#insert_message_with_targeted_dispatch]
+[src: file: backend/src/db/discussions.rs:1820-1863#insert_message_with_targeted_dispatch]
   [src: file: backend/src/api/discussions/messaging.rs:121-164#enqueue_dispatches_for_trigger]
 [src: file: backend/src/db/agent_dispatch.rs:1231-1405#recover_after_restart]
 [src: file: backend/src/api/discussions/streaming.rs:783-799#timeout_notice]

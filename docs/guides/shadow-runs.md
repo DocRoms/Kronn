@@ -252,7 +252,7 @@ a discussion preview holds. The Artifact shows what the execution wrote at that
 time.
 [src: file: backend/src/api/step_artifacts.rs:200-208#redact_agent_output_ahead]
 [src: file: backend/src/core/redact.rs:4559-4608#redact_agent_output]
-[src: file: backend/src/db/discussions.rs:3368-3377#mask_agent_output]
+[src: file: backend/src/db/discussions.rs:3370-3379#mask_agent_output]
 It lives in the
 Artifact library like any other, in a folder of its run (see
 [the Artifacts architecture](../architecture/live-pages.md#run-folders-kt-1990)).
@@ -288,7 +288,7 @@ rest of the workflow. Measured on the pull-request review above, two different
 first passes merged find more than either alone; but a shadow on a small local
 model may invent a finding, so the merge **verifies every point before it keeps
 it**.
-[src: file: backend/src/workflows/shadow_merge.rs:1185-1190#merge_step]
+[src: file: backend/src/workflows/shadow_merge.rs:1196-1201#merge_step]
 
 - **Which shadows merge**: one, several or all of the step's shadows
   (`shadows`, empty means all). The others still run and are compared.

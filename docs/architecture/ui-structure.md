@@ -516,7 +516,7 @@ human user bubbles. Their card spans the full message column like a discussion
 note. The first meaningful line stays visible as a compact summary while the
 full operational payload is collapsed behind “Show details” by default; that
 toggle lives in the fixed card header so expanding it never moves the pointer
-target. `[src: file: backend/src/db/discussions.rs:4110-4186#tombstone_message]`
+target. `[src: file: backend/src/db/discussions.rs:4116-4192#tombstone_message]`
 `[src: file: frontend/src/components/MessageBubble.tsx:570-582#orchestratorPreview]`
 `[src: file: frontend/src/components/MessageBubble.tsx:1079-1091#disc-msg-orchestrator-toggle]`
 
