@@ -656,46 +656,14 @@ impl AcpTransport for ClaudeAcpAdapter {
                 tracing::warn!(
                     "Claude result flagged is_error although the turn completed; keeping its answer"
                 );
-                // Earlier progress is no answer: the final one reaches the
-                // step once, after it, unless the deltas already ended with it.
-                // A final message cut mid-stream (an envelope's opening marker
-                // and half its JSON) is completed, never repeated: a second
-                // marker would make the envelope unreadable.
-                let streamed_part = final_message.trim_start();
-                let rest = failure
-                    .text
-                    .strip_prefix(streamed_part)
-                    .filter(|_| !streamed_part.is_empty());
-                if let Some(rest) = rest {
-                    // The rest continues the streamed message, even after its
-                    // block stopped: no block separator, or a cut inside a
-                    // JSON string would carry two newlines into the value.
-                    if !rest.is_empty() {
-                        let _ = events
-                            .send(AcpSessionEvent::TextDelta(rest.to_string()))
-                            .await;
-                    }
-                } else if !streamed_answer.trim_end().ends_with(failure.text.trim()) {
-                    text_blocks.block_ended();
-                    let text = text_blocks.join(failure.text);
-                    let _ = events.send(AcpSessionEvent::TextDelta(text)).await;
-                }
-                // The result carries the turn's totals, as a successful one does.
-                if failure.input_tokens > 0 || failure.output_tokens > 0 {
-                    let _ = events
-                        .send(AcpSessionEvent::Usage {
-                            input_tokens: failure.input_tokens,
-                            output_tokens: failure.output_tokens,
-                            prompt_cache: failure.prompt_cache,
-                        })
-                        .await;
-                }
-                if let Some(usd_micros) = failure
-                    .cost_usd
-                    .and_then(crate::agents::chat_codec::usd_to_micros)
-                {
-                    let _ = events.send(AcpSessionEvent::Cost { usd_micros }).await;
-                }
+                send_final_answer(
+                    failure,
+                    &final_message,
+                    &streamed_answer,
+                    &mut text_blocks,
+                    &events,
+                )
+                .await;
             }
         } else if let Some(mut failure) = failure {
             // A result that gave no reason: Claude's stderr usually has it.
@@ -704,7 +672,23 @@ impl AcpTransport for ClaudeAcpAdapter {
                     failure.text = reason;
                 }
             }
-            return Err(AcpError::Transport(failure.user_message()));
+            if failure.is_provider_error() {
+                return Err(AcpError::Transport(failure.user_message()));
+            }
+            // KT-2338 — no provider refused anything: the answer given so far
+            // is kept, and the error says why the turn stopped.
+            let notice = failure.stop_notice();
+            if failure.text_is_result && !cli_line_seen {
+                send_final_answer(
+                    failure,
+                    &final_message,
+                    &streamed_answer,
+                    &mut text_blocks,
+                    &events,
+                )
+                .await;
+            }
+            return Err(AcpError::Transport(notice));
         } else if !status.success() {
             return Err(stderr
                 .into_error("claude", format!("claude exited with status {status}"))
@@ -726,6 +710,57 @@ impl AcpTransport for ClaudeAcpAdapter {
 
     async fn shutdown(&self) -> Result<(), AcpError> {
         self.process.cancel().await
+    }
+}
+
+/// Emits the answer a result carries, once, after what was already streamed,
+/// then the turn's usage and cost.
+async fn send_final_answer(
+    failure: crate::agents::runner::StreamJsonFailure,
+    final_message: &str,
+    streamed_answer: &str,
+    text_blocks: &mut crate::agents::runner::TextBlockJoiner,
+    events: &mpsc::Sender<AcpSessionEvent>,
+) {
+    // Earlier progress is no answer: the final one reaches the
+    // step once, after it, unless the deltas already ended with it.
+    // A final message cut mid-stream (an envelope's opening marker
+    // and half its JSON) is completed, never repeated: a second
+    // marker would make the envelope unreadable.
+    let streamed_part = final_message.trim_start();
+    let rest = failure
+        .text
+        .strip_prefix(streamed_part)
+        .filter(|_| !streamed_part.is_empty());
+    if let Some(rest) = rest {
+        // The rest continues the streamed message, even after its
+        // block stopped: no block separator, or a cut inside a
+        // JSON string would carry two newlines into the value.
+        if !rest.is_empty() {
+            let _ = events
+                .send(AcpSessionEvent::TextDelta(rest.to_string()))
+                .await;
+        }
+    } else if !streamed_answer.trim_end().ends_with(failure.text.trim()) {
+        text_blocks.block_ended();
+        let text = text_blocks.join(failure.text);
+        let _ = events.send(AcpSessionEvent::TextDelta(text)).await;
+    }
+    // The result carries the turn's totals, as a successful one does.
+    if failure.input_tokens > 0 || failure.output_tokens > 0 {
+        let _ = events
+            .send(AcpSessionEvent::Usage {
+                input_tokens: failure.input_tokens,
+                output_tokens: failure.output_tokens,
+                prompt_cache: failure.prompt_cache,
+            })
+            .await;
+    }
+    if let Some(usd_micros) = failure
+        .cost_usd
+        .and_then(crate::agents::chat_codec::usd_to_micros)
+    {
+        let _ = events.send(AcpSessionEvent::Cost { usd_micros }).await;
     }
 }
 
@@ -1302,7 +1337,6 @@ exit 1"#;
         for result_line in [
             r#"{"type":"result","is_error":true,"result":"You've hit your session limit","api_error_status":429,"terminal_reason":"api_error"}"#,
             r#"{"type":"result","is_error":true,"result":"You've hit your session limit","terminal_reason":"completed"}"#,
-            r#"{"type":"result","is_error":true,"result":"partial answer","terminal_reason":"max_turns"}"#,
             r#"{"type":"result","is_error":true,"terminal_reason":"completed"}"#,
             r#"{"type":"result","is_error":true,"result":"API Error: 529 Overloaded","terminal_reason":"completed"}"#,
             r#"{"type":"result","is_error":true,"result":"Invalid API key · Please run /login","terminal_reason":"completed"}"#,
@@ -1319,6 +1353,45 @@ exit 1"#;
                 "{result_line}: {result:?}"
             );
         }
+    }
+
+    /// KT-2338 — a turn the CLI cut itself keeps its answer, once, and the
+    /// error names the limit, never a provider.
+    #[tokio::test]
+    async fn a_turn_cut_at_its_limit_keeps_its_answer_and_names_the_limit() {
+        let body = r#"cat >/dev/null
+printf '%s\n' '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"The API answers 429 rate limit"}}}'
+printf '%s\n' '{"type":"result","subtype":"error_max_turns","is_error":true,"result":"The API answers 429 rate limit exceeded.","terminal_reason":"max_turns","usage":{"input_tokens":12,"output_tokens":3}}'
+exit 1"#;
+        let (result, events) = prompt_fixture(body).await;
+        assert_eq!(
+            streamed(&events),
+            "The API answers 429 rate limit exceeded."
+        );
+        assert!(events
+            .iter()
+            .any(|event| matches!(event, AcpSessionEvent::Usage { .. })));
+        let error = result.unwrap_err().to_string();
+        assert!(error.contains("turn limit"), "{error}");
+        assert!(!error.contains("provider error"), "{error}");
+        // The agent's own words are never read as a refusal.
+        let shown = format!("{}\n\n{error}", streamed(&events));
+        assert!(crate::core::quota_text::classify(&shown, chrono::Utc::now()).is_none());
+    }
+
+    #[tokio::test]
+    async fn an_error_no_provider_gave_says_so_in_the_interface_language() {
+        let _french = crate::core::config::test_ui_language::set("fr");
+        let body = r#"cat >/dev/null
+printf '%s\n' '{"type":"result","subtype":"error_during_execution","is_error":true,"errors":["No conversation found"]}'
+exit 1"#;
+        let (result, _) = prompt_fixture(body).await;
+        let error = result.unwrap_err().to_string();
+        assert!(
+            error.contains("Claude Code a terminé ce tour en erreur. No conversation found"),
+            "{error}"
+        );
+        assert!(!error.contains("provider error"), "{error}");
     }
 
     #[tokio::test]

@@ -6607,12 +6607,7 @@ pub(super) async fn make_agent_stream_inner(
                 }
 
                 if let Some(failure) = stream_json_failure.as_ref() {
-                    let notice = failure.user_message();
-                    if full_response.is_empty() {
-                        full_response = notice;
-                    } else {
-                        full_response.push_str(&format!("\n\n---\n{notice}"));
-                    }
+                    failure.append_to(&mut full_response);
                 }
 
                 let http_failure = process.http_failure.get().filter(|_| {
@@ -6665,6 +6660,17 @@ pub(super) async fn make_agent_stream_inner(
                             "[Agent exited with error] ({})\n\n{}",
                             exit_info, stderr_text
                         );
+                    }
+                }
+
+                // KT-2338 — the CLI ended the turn itself: the answer it had
+                // given stays, followed by the reason.
+                let stopped_early = (!success)
+                    .then(|| runner::stopped_early_notice(&stderr_lines))
+                    .flatten();
+                if let Some(notice) = stopped_early {
+                    if !full_response.contains(notice) {
+                        full_response.push_str(&format!("\n\n---\n{notice}"));
                     }
                 }
 
@@ -8075,15 +8081,13 @@ pub(super) async fn run_agent_streaming(
         .join("\n");
 
     if let Some(failure) = stream_json_failure.as_ref() {
-        let notice = failure.user_message();
-        if full_response.is_empty() {
-            full_response = notice;
-        } else {
-            full_response.push_str(&format!("\n\n---\n{notice}"));
-        }
+        failure.append_to(&mut full_response);
     }
 
     let answered = success && timeout_reason.is_none() && stream_json_failure.is_none();
+    let stopped_early = (!success)
+        .then(|| runner::stopped_early_notice(&stderr))
+        .flatten();
     // KT-80 — a deliberate kill at the deadline is explained first: an exit code
     // of `None` describes the signal, not the cause, and the reader cannot tell
     // a crash from a watchdog.
@@ -8097,6 +8101,14 @@ pub(super) async fn run_agent_streaming(
     } else if let Some(notice) = model_stall_notice(&stderr) {
         full_response = if full_response.is_empty() {
             notice
+        } else {
+            format!("{full_response}\n\n---\n{notice}")
+        };
+    } else if let Some(notice) = stopped_early {
+        // KT-2338 — the CLI ended the turn itself: the answer it had given
+        // stays, followed by the reason.
+        full_response = if full_response.is_empty() {
+            notice.to_string()
         } else {
             format!("{full_response}\n\n---\n{notice}")
         };
@@ -9638,6 +9650,51 @@ mod run_agent_streaming_tests {
             .filter(|e| matches!(e, AgentStreamEvent::Chunk { .. }))
             .count();
         assert_eq!(chunks, 2, "one Chunk per raw line");
+    }
+
+    /// KT-2338 — an answer the CLI cut stays, once, with the reason after it, and
+    /// its own words get no error hint.
+    #[tokio::test]
+    async fn a_cut_answer_stays_with_its_reason_and_no_provider_hint() {
+        let answer = "The API answers 401 unauthorized";
+        let notice = format!(
+            "{} Claude Code reached its turn limit. (terminal_reason=max_turns)",
+            crate::agents::runner::AGENT_STOPPED_EARLY
+        );
+        let acp = ScriptedProcess::raw([answer])
+            .with_exit(false, Some(1))
+            .with_stderr([format!("ACP prompt failed: {notice}")]);
+        let result = serde_json::json!({
+            "type": "result", "is_error": true, "result": answer, "terminal_reason": "max_turns",
+        });
+        // The direct route streamed all of it, or only its start.
+        let direct = [answer, "The API answers 4"].map(|streamed| {
+            ScriptedProcess::stream_json([text_delta(streamed), result.to_string()])
+                .with_exit(false, Some(1))
+        });
+        for proc in std::iter::once(acp).chain(direct) {
+            let (tx, _rx) = tokio::sync::mpsc::channel(100);
+            let res = run_agent_streaming(
+                proc,
+                &tx,
+                &meta(),
+                &AgentType::ClaudeCode,
+                TEST_GLOBAL_TIMEOUT,
+            )
+            .await;
+            assert_eq!(res.response.matches(answer).count(), 1, "{}", res.response);
+            assert!(
+                res.response.starts_with(&format!(
+                    "{answer}\n\n---\n{}",
+                    crate::agents::runner::AGENT_STOPPED_EARLY
+                )),
+                "{}",
+                res.response
+            );
+            assert!(!res.success, "a cut answer is no proof the model works");
+            assert!(!res.response.contains("/login"), "{}", res.response);
+            assert!(!res.response.contains("provider error"), "{}", res.response);
+        }
     }
 
     #[tokio::test]

@@ -12,6 +12,7 @@ const ROOM: &str = "level-refusal-room";
 struct Turn {
     argv: String,
     system: Vec<String>,
+    replies: Vec<String>,
     outcome: super::AgentExecutionOutcome,
 }
 
@@ -39,13 +40,26 @@ async fn room_turn(
     unread: bool,
     language: &str,
 ) -> Turn {
+    let result = r#"{"type":"result","subtype":"success","is_error":false,"result":"done","usage":{"input_tokens":1,"output_tokens":1}}"#;
+    room_turn_ending(agent, project, workspace, unread, language, result).await
+}
+
+/// [`room_turn`] whose stand-in ends on `result`, its last output line.
+async fn room_turn_ending(
+    agent: &str,
+    project: Option<&Path>,
+    workspace: Option<&Path>,
+    unread: bool,
+    language: &str,
+    result: &str,
+) -> Turn {
     let bin = tempfile::tempdir().unwrap();
     let log = bin.path().join("argv.log");
     let script = bin.path().join("claude");
     crate::core::test_mode::write_executable(
         &script,
         format!(
-            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\ncat >/dev/null\nprintf '%s\\n' '{{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"done\",\"usage\":{{\"input_tokens\":1,\"output_tokens\":1}}}}'\n",
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\ncat >/dev/null\nprintf '%s\\n' '{result}'\n",
             log.display()
         ),
     );
@@ -121,18 +135,23 @@ async fn room_turn(
     .await
     .expect("bounded turn")
     .expect("SSE body");
-    let system = state
+    let messages = state
         .db
         .with_read_conn(|conn| crate::db::discussions::list_messages(conn, ROOM))
         .await
-        .unwrap()
-        .into_iter()
-        .filter(|message| message.role == MessageRole::System)
-        .map(|message| message.content)
-        .collect();
+        .unwrap();
+    let said_by = |role: MessageRole| -> Vec<String> {
+        messages
+            .iter()
+            .filter(|message| message.role == role)
+            .map(|message| message.content.clone())
+            .collect()
+    };
+    let (system, replies) = (said_by(MessageRole::System), said_by(MessageRole::Agent));
     Turn {
         argv: std::fs::read_to_string(&log).unwrap_or_default(),
         system,
+        replies,
         outcome: rx.await.unwrap(),
     }
 }
@@ -233,4 +252,28 @@ async fn a_project_less_native_turn_is_not_refused_for_its_folder() {
         "{:?}",
         turn.system
     );
+}
+
+/// KT-2338 — a room turn, a worker's included, cut at the CLI's turn limit
+/// posts its answer once, then why it stopped, with no provider error.
+#[tokio::test]
+#[serial_test::serial] // HOME is process-wide
+#[serial_test::serial(acp_adapter_env_toggle, kronn_templates_env)]
+async fn a_room_turn_cut_at_its_limit_keeps_its_answer_and_says_why() {
+    let _home = crate::agents::runner::ScratchHome::enter();
+    let project = tempfile::tempdir().unwrap();
+    let project = project.path().canonicalize().unwrap();
+    let answer = "The API answers 401 unauthorized, then 429 rate limit exceeded.";
+    let result = serde_json::json!({
+        "type": "result", "subtype": "error_max_turns", "is_error": true, "result": answer,
+    })
+    .to_string();
+    let turn = room_turn_ending("ClaudeCode", Some(&project), None, false, "en", &result).await;
+    let [reply] = &turn.replies[..] else {
+        panic!("one reply: {:?} {:?}", turn.replies, turn.system);
+    };
+    assert_eq!(reply.matches(answer).count(), 1, "{reply}");
+    assert!(reply.contains("reached its turn limit"), "{reply}");
+    assert!(!reply.contains("provider error"), "{reply}");
+    assert!(!reply.contains("/login"), "{reply}");
 }

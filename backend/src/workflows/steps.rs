@@ -148,10 +148,12 @@ impl std::error::Error for AnswerCut {}
 pub const ANSWER_CUT_NOTE: &str = "[answer cut: the model reached its output budget]";
 
 fn answer_cut_outcome(step: &WorkflowStep, cut: &AnswerCut) -> StepOutcome {
-    let mut outcome = refusal_outcome(
-        step,
-        format!("{}\n\n{ANSWER_CUT_NOTE}\n{}", cut.partial, cut.reason),
-    );
+    let output = if cut.reason.starts_with(runner::AGENT_STOPPED_EARLY) {
+        format!("{}\n\n{}", cut.partial, cut.reason)
+    } else {
+        format!("{}\n\n{ANSWER_CUT_NOTE}\n{}", cut.partial, cut.reason)
+    };
+    let mut outcome = refusal_outcome(step, output);
     outcome.result.tokens_used = cut.tokens_used;
     outcome
 }
@@ -2570,7 +2572,24 @@ pub async fn drive_agent_to_output_bounded(
     let stderr_lines = process.captured_stderr_flushed().await;
 
     if let Some(failure) = stream_json_failure {
-        anyhow::bail!(failure.user_message());
+        // KT-2338 — a turn limit cuts the answer: what was given is kept.
+        if !failure.is_provider_error()
+            && failure.terminal_reason.as_deref() == Some(runner::TURN_LIMIT_REASON)
+        {
+            failure.complete_answer(&mut output);
+            return Err(AnswerCut {
+                reason: failure.stop_notice(),
+                partial: output,
+                tokens_used: Some(failure.input_tokens + failure.output_tokens)
+                    .filter(|tokens| *tokens > 0),
+            }
+            .into());
+        }
+        if failure.is_provider_error() {
+            anyhow::bail!(failure.user_message());
+        }
+        failure.append_to(&mut output);
+        anyhow::bail!(output);
     }
 
     let denied: Vec<String> = process
@@ -2604,6 +2623,19 @@ pub async fn drive_agent_to_output_bounded(
                 tokens_used: process.reported_token_usage().filter(|tokens| *tokens > 0),
             }
             .into());
+        }
+        // KT-2338 — the CLI ended the turn itself: the answer it had given is
+        // kept. Another attempt would meet the same turn limit.
+        if let Some(notice) = runner::stopped_early_notice(&stderr_lines) {
+            if notice.contains(runner::TURN_LIMIT_REASON) {
+                return Err(AnswerCut {
+                    reason: notice.to_string(),
+                    partial: output.clone(),
+                    tokens_used: process.reported_token_usage().filter(|tokens| *tokens > 0),
+                }
+                .into());
+            }
+            anyhow::bail!("{}\n\n{notice}", output.trim_end());
         }
         let denied: String = denied.iter().map(|line| format!("\n{line}")).collect();
         if !stderr_tail.is_empty() {
@@ -4439,6 +4471,63 @@ mod drive_agent_to_output_tests {
             Some(150),
             "tokens come from the stream-json Usage event"
         );
+    }
+
+    /// KT-2338 — a turn limit keeps the answer and its tokens, on the ACP route
+    /// (notice on stderr) and on the direct one (terminal result).
+    #[tokio::test]
+    async fn a_turn_limit_keeps_the_answer_on_both_claude_routes() {
+        let notice = format!(
+            "ACP prompt failed: {} Claude Code reached its turn limit. (terminal_reason=max_turns)",
+            crate::agents::runner::AGENT_STOPPED_EARLY
+        );
+        let acp = ScriptedProcess::raw(["half the work"])
+            .with_exit(false, Some(1))
+            .with_reported_usage(12)
+            .with_stderr([notice]);
+        let direct = ScriptedProcess::stream_json([
+            text_delta("half the work"),
+            r#"{"type":"result","is_error":true,"result":"half the work","terminal_reason":"max_turns","usage":{"input_tokens":10,"output_tokens":2}}"#.to_string(),
+        ])
+        .with_exit(false, Some(1));
+        for proc in [acp, direct] {
+            let error =
+                drive_agent_to_output(proc, None, None, LONG, &AgentType::ClaudeCode, "review")
+                    .await
+                    .unwrap_err();
+            let cut = error
+                .downcast_ref::<super::AnswerCut>()
+                .expect("a cut answer");
+            assert_eq!(cut.partial, "half the work");
+            assert_eq!(cut.tokens_used, Some(12));
+            assert!(cut
+                .reason
+                .starts_with(crate::agents::runner::AGENT_STOPPED_EARLY));
+            assert!(cut.reason.contains("turn limit"), "{}", cut.reason);
+        }
+    }
+
+    /// Any other stop keeps the answer in the step's error, on both routes.
+    #[tokio::test]
+    async fn a_turn_ended_in_error_keeps_its_answer_on_both_claude_routes() {
+        let stopped = crate::agents::runner::AGENT_STOPPED_EARLY;
+        let acp = ScriptedProcess::raw(["half the work"])
+            .with_exit(false, Some(1))
+            .with_stderr([format!("ACP prompt failed: {stopped} Claude Code ended.")]);
+        let direct = ScriptedProcess::stream_json([
+            text_delta("half the work"),
+            r#"{"type":"result","is_error":true,"result":"half the work","terminal_reason":"error_during_execution"}"#.to_string(),
+        ])
+        .with_exit(false, Some(1));
+        for proc in [acp, direct] {
+            let error =
+                drive_agent_to_output(proc, None, None, LONG, &AgentType::ClaudeCode, "review")
+                    .await
+                    .unwrap_err()
+                    .to_string();
+            assert_eq!(error.matches("half the work").count(), 1, "{error}");
+            assert!(error.contains(stopped), "{error}");
+        }
     }
 
     /// KT-795 — the direct `--print` route: the cache counts of the final

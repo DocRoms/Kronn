@@ -1677,3 +1677,15 @@ fn a_native_switch_never_counts_as_unconfined() {
     assert!(!switch_unconfined(&agents, &AgentType::GeminiCli));
     assert!(!switch_unconfined(&agents, &AgentType::Codex));
 }
+
+/// KT-2338 — a turn the CLI ended itself may quote a refusal: it moves nobody.
+#[test]
+fn the_words_of_a_turn_the_cli_stopped_trigger_no_fallback() {
+    let quoted = "The API answers 429 Too Many Requests: rate limit exceeded, then Overloaded.";
+    assert!(classify_trigger(quoted).is_some());
+    let stopped = format!(
+        "{quoted}\n\n{} Claude Code reached its turn limit.",
+        crate::agents::runner::AGENT_STOPPED_EARLY
+    );
+    assert_eq!(classify_trigger(&stopped), None);
+}

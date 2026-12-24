@@ -1893,10 +1893,104 @@ pub struct StreamJsonFailure {
     pub cost_usd: Option<f64>,
 }
 
+pub use crate::core::quota_text::AGENT_STOPPED_EARLY;
+
+/// The turn limit of the CLI, as its result names it.
+pub const TURN_LIMIT_REASON: &str = "max_turns";
+
+/// The stop notice among a run's diagnostics, without what precedes it.
+pub fn stopped_early_notice(lines: &[String]) -> Option<&str> {
+    lines
+        .iter()
+        .find_map(|line| line.find(AGENT_STOPPED_EARLY).map(|at| &line[at..]))
+}
+
 impl StreamJsonFailure {
+    /// Whether a provider (or the CLI's own login) refused the call, as opposed
+    /// to a turn the CLI ended with an error for its own reason.
+    pub fn is_provider_error(&self) -> bool {
+        self.api_error_status.is_some()
+            || match self.terminal_reason.as_deref() {
+                None | Some("completed") => {
+                    crate::core::quota_text::is_quota_refusal(&self.text)
+                        || is_known_provider_error_text(&self.text)
+                }
+                Some(reason) => reason == "api_error",
+            }
+    }
+
+    /// Adds to `answer` what the result holds beyond it: the end of a message
+    /// cut mid-stream, or a message that was never streamed.
+    pub fn complete_answer(&self, answer: &mut String) {
+        let result = self.text.trim();
+        if !self.text_is_result || answer.trim_end().ends_with(result) {
+            return;
+        }
+        // The streamed start of that message is the end of `answer`, from a line.
+        let started = std::iter::once(0)
+            .chain(answer.match_indices('\n').map(|(at, _)| at + 1))
+            .find_map(|at| result.strip_prefix(answer[at..].trim_start()))
+            .filter(|rest| rest.len() < result.len());
+        match started {
+            Some(rest) => answer.push_str(rest),
+            None if answer.trim().is_empty() => *answer = result.to_string(),
+            None => answer.push_str(&format!("\n\n{result}")),
+        }
+    }
+
+    /// Ends `answer` with this failure. A turn no provider refused keeps its
+    /// whole answer, once.
+    pub fn append_to(&self, answer: &mut String) {
+        let notice = if self.is_provider_error() {
+            self.user_message()
+        } else {
+            self.complete_answer(answer);
+            self.stop_notice()
+        };
+        if answer.is_empty() {
+            *answer = notice;
+        } else {
+            answer.push_str(&format!("\n\n---\n{notice}"));
+        }
+    }
+
+    /// Why the turn stopped, in the interface's language. The answer it had
+    /// given, if any, is not repeated here.
+    pub fn stop_notice(&self) -> String {
+        use crate::core::room_lang::RoomLang;
+        let lang = RoomLang::from_code(&crate::core::config::saved_ui_language());
+        let reason = self.terminal_reason.as_deref();
+        let why = if reason == Some(TURN_LIMIT_REASON) {
+            lang.pick(
+                "Claude Code a atteint sa limite de tours : la réponse est incomplète.",
+                "Claude Code reached its turn limit: the answer is incomplete.",
+                "Claude Code alcanzó su límite de turnos: la respuesta está incompleta.",
+                "Claude Code 已达到轮次上限：回答不完整。",
+            )
+            .to_string()
+        } else {
+            let ended = lang.pick(
+                "Claude Code a terminé ce tour en erreur.",
+                "Claude Code ended this turn with an error.",
+                "Claude Code terminó este turno con un error.",
+                "Claude Code 以错误结束了本轮。",
+            );
+            if self.text_is_result {
+                ended.to_string()
+            } else {
+                format!("{ended} {}", self.text)
+            }
+        };
+        let detail = reason
+            .map(|reason| format!(" (terminal_reason={reason})"))
+            .unwrap_or_default();
+        format!("{AGENT_STOPPED_EARLY} {why}{detail}")
+    }
+
     /// Concise durable rendering used by discussions, workflows and audits.
     /// The original provider text remains verbatim while structured metadata
     /// stays visible enough for deterministic quota/error classification.
+    /// The provider's refusal, as shown to the user.
     pub fn user_message(&self) -> String {
         let mut details = Vec::new();
         if let Some(status) = self.api_error_status {
@@ -17627,7 +17721,12 @@ pub fn parse_claude_stream_line(line: &str) -> StreamJsonEvent {
                     terminal_reason: json
                         .get("terminal_reason")
                         .and_then(|v| v.as_str())
-                        .map(str::to_string),
+                        .map(str::to_string)
+                        // Some results name the limit in their subtype only.
+                        .or_else(|| {
+                            let subtype = json.get("subtype")?.as_str()?;
+                            (subtype == "error_max_turns").then(|| TURN_LIMIT_REASON.to_string())
+                        }),
                     input_tokens: input,
                     output_tokens: output,
                     prompt_cache: json
