@@ -263,6 +263,15 @@ pub async fn canonical_targets(
     for target in candidates {
         let canonical = match target.kind {
             MessageTargetKind::DiscussionAgent => {
+                // KT-2399 — never answered by the room's agent in place of the one named.
+                if target.agent_type != discussion.agent {
+                    let named = crate::agents::agent_display_name(&target.agent_type);
+                    return Err(format!(
+                        "this discussion's agent is {}, not {named}: address {named} with a \
+                         target of kind `agent`, or make it the discussion's agent first",
+                        crate::agents::agent_display_name(&discussion.agent)
+                    ));
+                }
                 let mut canonical = MessageTarget::discussion_agent(discussion.agent.clone());
                 // KT-545 — the implicit "reply as the discussion's own agent"
                 // target must carry the discussion's sticky connection, or a
@@ -2589,6 +2598,35 @@ mod tests {
                 MessageTarget::agent(AgentType::Codex).with_tier(ModelTier::Default),
             ]
         );
+    }
+
+    // KT-2399 — a target naming another agent was answered by the room's, silently.
+    #[tokio::test]
+    async fn a_discussion_agent_target_naming_another_agent_is_refused() {
+        let disc = "d-other-agent";
+        let state = make_state_with_disc(disc).await;
+        state
+            .db
+            .with_conn(move |conn| {
+                crate::db::discussions::update_discussion_agent(conn, disc, &AgentType::ClaudeCode)
+            })
+            .await
+            .unwrap();
+        let resolve = |target| canonical_targets(&state, disc, vec![target], false);
+
+        let refusal = resolve(MessageTarget::discussion_agent(AgentType::LiteLlm))
+            .await
+            .unwrap_err();
+        assert!(
+            refusal.contains("LiteLLM") && refusal.contains("kind `agent`"),
+            "{refusal}"
+        );
+        for target in [
+            MessageTarget::discussion_agent(AgentType::ClaudeCode),
+            MessageTarget::agent(AgentType::LiteLlm),
+        ] {
+            assert_eq!(resolve(target.clone()).await.unwrap(), vec![target]);
+        }
     }
 
     #[tokio::test]

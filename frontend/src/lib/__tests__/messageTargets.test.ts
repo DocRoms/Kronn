@@ -5,6 +5,7 @@ import {
   messagesInConversationOrder,
   nativeDiscussionTargets,
   pendingAgentReplies,
+  targetsForCurrentAgent,
   targetsFromComposerText,
 } from '../messageTargets';
 import type { Discussion, ParticipantView } from '../../types/generated';
@@ -409,5 +410,18 @@ describe('composerMentions with external connections', () => {
     const before = composerMentions('ClaudeCode', ['ClaudeCode'], [], labels);
     const after = composerMentions('ClaudeCode', ['ClaudeCode'], [], labels, []);
     expect(after).toEqual(before);
+  });
+});
+
+describe('targetsForCurrentAgent', () => {
+  it('addresses the agent the discussion has now, and leaves the others alone', () => {
+    const punctual = { kind: 'agent', agent_type: 'ClaudeCode', cli_session_id: null } as const;
+    expect(targetsForCurrentAgent([
+      { kind: 'discussion_agent', agent_type: 'ClaudeCode', cli_session_id: null, connection_id: 'old', tier: 'reasoning' },
+      punctual,
+    ], { agent: 'Codex', connection_id: null })).toEqual([
+      { kind: 'discussion_agent', agent_type: 'Codex', cli_session_id: null, connection_id: null, tier: 'reasoning' },
+      punctual,
+    ]);
   });
 });

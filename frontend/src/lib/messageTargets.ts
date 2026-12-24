@@ -224,6 +224,17 @@ export function nativeDiscussionTargets(
     }));
 }
 
+/** The targets of a message sent again: « the discussion's agent » is the one it
+ *  has now, which a switch may have changed since the message was written. */
+export function targetsForCurrentAgent(
+  targets: readonly MessageTarget[],
+  discussion: Pick<Discussion, 'agent' | 'connection_id'>,
+): MessageTarget[] {
+  return targets.map(target => target.kind === 'discussion_agent' && target.agent_type !== discussion.agent
+    ? { ...target, agent_type: discussion.agent, connection_id: discussion.connection_id ?? null }
+    : target);
+}
+
 /** Whether a recovered draft may stand in for the turn now streaming.
  *
  *  The streaming bubble picks the longest of three texts: the live stream, an

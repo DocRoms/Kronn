@@ -122,7 +122,7 @@ import {
   composerMentions,
   messagesInConversationOrder,
   pendingAgentReplies,
-  targetsFromComposerText, draftBelongsToTurn } from '../lib/messageTargets';
+  targetsForCurrentAgent, targetsFromComposerText, draftBelongsToTurn } from '../lib/messageTargets';
 import { inertAgentMentions, inertMentionsFor } from '../lib/agentDelegation';
 import { externalConnectionForDiscussion } from '../lib/externalAgentIdentity';
 import { safeGetItem, safeSetItem } from '../lib/safeStorage';
@@ -3434,7 +3434,7 @@ export function DiscussionsPage({
     editingMsgInFlightRef.current = true;
     const idempotencyKey = retryRevisionKeyRef.current ?? newClientMessageId();
     retryRevisionKeyRef.current = idempotencyKey;
-    const targets = activeDiscussion.message_targets?.[targetMessage.id] ?? [];
+    const targets = targetsForCurrentAgent(activeDiscussion.message_targets?.[targetMessage.id] ?? [], activeDiscussion);
     const targetAgent = targets[0]?.agent_type;
     const controller = new AbortController();
     registerAbortController(abortControllers, discId, controller);
