@@ -459,6 +459,8 @@ Release notes for 0.9.3 and earlier are available in the
 - An audit reads the repositories linked to its project, read-only and without
   their secrets. One it cannot open is named once with the reason, and the audit
   goes on. At Full access the agent is not limited by Kronn (KT-2457).
+- Before a push, the repository hook checks the outgoing branches for
+  documentation citations displaced by a late edit (KT-2590).
 
 ### Internal
 
