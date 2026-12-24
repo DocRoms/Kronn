@@ -99,12 +99,12 @@ check and catalogue request do not select a paid model.
 [src: file: backend/src/api/external_api_connections.rs:269-280#validate_credential_format]
 [src: file: backend/src/api/external_api_connections.rs:612-623#probe_openrouter_credential]
 
-OpenRouter remains a named external connection internally. Agent selectors show
-its display name and current tier model, and Quick Prompt comparisons persist
+Every connection but the native LiteLLM and NVIDIA ones is a named external
+connection internally. Agent selectors show its display name and current tier model, and Quick Prompt comparisons persist
 the stable connection identifier. Re-running a comparison keeps the provider
 and reasoning tier while resolving the model currently mapped to that tier, so
 an unavailable or deliberately replaced model is not forced back into a retry.
-[src: file: frontend/src/pages/WorkflowsPage.tsx:155-168#externalConnectionSwitchTarget]
+[src: file: frontend/src/lib/externalAgentIdentity.ts:66-82#externalAgentTargets]
 [src: file: backend/src/models/quick.rs:509-513#connection_id]
 [src: file: frontend/src/lib/compareTargets.ts:5-9#CompareTarget]
 [src: file: backend/src/db/batch_launch.rs:469-518#connection_tier_model]
@@ -331,7 +331,7 @@ those tokens ahead of the call.
   generation accepts the connection's id, alias or display name; a refusal
   lists the connections that can generate the requested modality.
   [src: file: backend/src/api/orchestration.rs:25051-25060#task_worker_catalogue]
-  [src: file: backend/scripts/disc-introspection-mcp.py:6395-6410#call_agent_list]
+  [src: file: backend/scripts/disc-introspection-mcp.py:6418-6433#call_agent_list]
   [src: file: backend/src/db/external_api_connections.rs:190-208#resolve]
   [src: file: backend/src/api/media.rs:150-206#ConnectionReference]
   [src: file: backend/src/api/media.rs:463-492#usable_connections]

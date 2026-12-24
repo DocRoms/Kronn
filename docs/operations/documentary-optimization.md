@@ -18,7 +18,7 @@ safety ceilings still apply: 800 adapter words, 1,200 `docs/AGENTS.md` words,
 2,000 mandatory-path words, four initially routed documents, and a 2,000-word
 large-inventory threshold.
 [src: file: backend/src/core/document_optimization.rs:31-41#DocumentBudgets@use]
-[src: file: backend/src/core/document_optimization.rs:291-328#validate_budgets]
+[src: file: backend/src/core/document_optimization.rs:294-331#validate_budgets]
 
 The report includes bytes, words, estimated tokens, routed documents and the
 five largest contributors for each detected adapter. [src: file: backend/src/core/document_optimization.rs:58-67#AgentLoadPath] [src: file: backend/src/core/document_optimization.rs:202-213#top_contributors]

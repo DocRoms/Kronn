@@ -22,7 +22,7 @@ const agent: AgentDetection = { agent_type: 'LiteLlm', name: 'LiteLLM', installe
   path: null, version: null, latest_version: null, origin: 'host', install_command: null,
   host_managed: false, host_label: null, runtime_available: true, rtk_available: false, rtk_hook_configured: false };
 const connection: ExternalApiConnectionView = { id: 'team-a', display_name: 'Équipe A', mention_alias: 'team-a',
-  endpoint: 'https://example.invalid/v1', credential_slug: 'fixture-only', origin_preset: 'other',
+  endpoint: 'https://example.invalid/v1', credential_slug: 'fixture-only', origin_preset: 'lite_llm',
   economy_model: null, default_model: 'same-id', reasoning_model: null, has_credential: false,
   created_at: '2026-09-09T00:00:00Z', updated_at: '2026-09-09T00:00:00Z' };
 function model(runtime: string, patch: Partial<CatalogModelEntry> = {}): CatalogModelEntry {
@@ -41,7 +41,7 @@ function familyConfig(): ModelTiersConfig {
   const empty = () => ({ economy: null, default: null, reasoning: null });
   return { claude_code: empty(), codex: empty(), open_code: empty(), vibe: empty(), gemini_cli: empty(),
     kiro: empty(), copilot_cli: empty(), ollama: empty(), nvidia: empty(),
-    lite_llm: { economy: 'foreign-family', default: 'foreign-family', reasoning: 'foreign-family' } };
+    lite_llm: { economy: 'family-model', default: 'family-model', reasoning: 'family-model' } };
 }
 async function showChat(
   savedModel?: string,
@@ -57,7 +57,7 @@ async function showChat(
     onTtsToggle={vi.fn()} onWorktreeErrorDismiss={vi.fn()} onWorktreeRetry={vi.fn()}
     isAgentRestricted={() => false} toast={vi.fn()} t={t} />)}</>);
   const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
-  await act(async () => { fireEvent.change(textarea, { target: { value: '@litellm' } }); });
+  await act(async () => { fireEvent.change(textarea, { target: { value: '@team-a' } }); });
   return { textarea, onSend };
 }
 async function showNew(connectionPatch: Partial<ExternalApiConnectionView> = {}) {
@@ -81,7 +81,7 @@ describe('composer mentions — shared exact catalogue contract', () => {
     fireEvent.change(textarea, { target: { value: '@bureau' } });
     expect(document.querySelector('.disc-mention-popover')).toBeInTheDocument();
     fireEvent.keyDown(textarea, { key: 'Enter' });
-    expect(textarea).toHaveValue(mode === 'chat' ? '@litellm ' : '@team-a ');
+    expect(textarea).toHaveValue('@team-a ');
   });
 
   it.each(['chat', 'new'] as const)('keeps a valid keyboard index while catalogue search results arrive (%s)', async mode => {
@@ -94,7 +94,7 @@ describe('composer mentions — shared exact catalogue contract', () => {
     await act(async () => { resolve(snapshot()); });
     expect(tierButton('default')).toBeInTheDocument();
     fireEvent.keyDown(textarea, { key: 'Enter' });
-    expect(textarea).toHaveValue(mode === 'chat' ? '@litellm ' : '@team-a ');
+    expect(textarea).toHaveValue('@team-a ');
   });
 
   it.each(['chat', 'new'] as const)('searches model aliases and exact IDs without refetch or preference changes (%s)', async mode => {
@@ -110,7 +110,7 @@ describe('composer mentions — shared exact catalogue contract', () => {
     expect(document.querySelector('.disc-mention-popover')).toBeNull();
     fireEvent.change(textarea, { target: { value: '@equipe' } });
     fireEvent.keyDown(textarea, { key: 'Enter' });
-    expect(textarea).toHaveValue(mode === 'chat' ? '@litellm ' : '@team-a ');
+    expect(textarea).toHaveValue('@team-a ');
     expect(loadDiscussionRoutingPreferences('catalog-mentions')).toEqual({});
   });
 
@@ -121,7 +121,7 @@ describe('composer mentions — shared exact catalogue contract', () => {
     expect(document.querySelector('.disc-mention-popover')).toBeInTheDocument();
     expect(tierButton('default')).toHaveTextContent('modelCatalog.notInCatalog');
     fireEvent.keyDown(textarea, { key: 'Enter' });
-    expect(textarea).toHaveValue(mode === 'chat' ? '@litellm ' : '@team-a ');
+    expect(textarea).toHaveValue('@team-a ');
     expect(list).toHaveBeenCalledTimes(1);
   });
 
@@ -158,7 +158,32 @@ describe('composer mentions — shared exact catalogue contract', () => {
     expect(tierButton('reasoning')).toHaveAttribute('title', expect.stringContaining('Modèle équipe A'));
     expect(tierButton('reasoning')).toHaveAccessibleDescription(expect.stringContaining('modelCatalog.provenance.cached'));
     expect(document.querySelector('.disc-mention-popover')).not.toHaveTextContent('Foreign model');
-    expect(tierButton('reasoning').title).not.toContain('foreign-family');
+    expect(tierButton('reasoning').title).not.toContain('family-model');
+  });
+
+  // KT-2670 — the room runs on the named connection: the native LiteLLM is offered, not active.
+  it('lists the named principal as active and the native agent of its type as available', async () => {
+    const { textarea } = await showChat();
+    await act(async () => { fireEvent.change(textarea, { target: { value: '@' } }); });
+    const text = document.querySelector('.disc-mention-popover')!.textContent!;
+    const at = ['disc.routingActiveAgents', '@team-a', 'disc.routingAvailableAgents', '@litellm'].map(part => text.indexOf(part));
+    expect(at.every(position => position >= 0)).toBe(true);
+    expect(at).toEqual([...at].sort((a, b) => a - b));
+  });
+
+  it('sends each connection of one agent type with its own tier', async () => {
+    const { textarea, onSend } = await showChat();
+    fireEvent.mouseDown(tierButton('reasoning'));
+    expect(document.querySelector('.disc-composer-routing-chip')).toHaveTextContent('@team-a');
+    await act(async () => { fireEvent.change(textarea, { target: { value: '@team-a @litellm go' } }); });
+    await act(async () => { fireEvent.keyDown(textarea, { key: 'Escape' }); });
+    await act(async () => { fireEvent.keyDown(textarea, { key: 'Enter' }); });
+    expect(onSend).toHaveBeenCalledTimes(1);
+    const targets = (onSend.mock.calls[0] as unknown[]).flat().filter(item => Boolean((item as { agent_type?: string })?.agent_type));
+    expect(targets).toEqual([
+      expect.objectContaining({ connection_id: 'team-a', tier: 'reasoning' }),
+      expect.objectContaining({ kind: 'agent', agent_type: 'LiteLlm', tier: 'default' }),
+    ]);
   });
 
   it('resolves an HTTP mention’s empty tier from its own default and displays provenance in the new form', async () => {
@@ -177,7 +202,7 @@ describe('composer mentions — shared exact catalogue contract', () => {
     expect(tierButton('default').title).toContain('Modèle équipe A');
     expect(document.querySelector('.kr-agent-switch-tier-choices')).toHaveAttribute('aria-label', expect.stringContaining('saved-unknown'));
     fireEvent.keyDown(textarea, { key: 'Enter' });
-    expect(textarea).toHaveValue('@litellm ');
+    expect(textarea).toHaveValue('@team-a ');
     expect(document.querySelector('.disc-composer-routing-chips')).toBeNull();
     expect(loadDiscussionRoutingPreferences('catalog-mentions')).toEqual({});
   });
@@ -189,8 +214,8 @@ describe('composer mentions — shared exact catalogue contract', () => {
     await act(async () => { fireEvent.click(document.querySelector<HTMLButtonElement>('.disc-create-btn')!); });
     expect(onSubmit).toHaveBeenCalledTimes(1);
     expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({
-      agent: 'Custom', tier: 'reasoning', initialTargets: [{
-        kind: 'discussion_agent', agent_type: 'Custom', connection_id: 'team-a', tier: 'reasoning',
+      agent: 'LiteLlm', tier: 'reasoning', initialTargets: [{
+        kind: 'discussion_agent', agent_type: 'LiteLlm', connection_id: 'team-a', tier: 'reasoning',
       }],
     }));
   });
@@ -210,7 +235,7 @@ describe('composer mentions — shared exact catalogue contract', () => {
     fireEvent.keyDown(textarea, { key: 'ArrowRight' });
     expect(tierButton('reasoning')).toHaveAttribute('data-keyboard-selected', 'true');
     fireEvent.keyDown(textarea, { key: 'Enter' });
-    expect(loadDiscussionRoutingPreferences('catalog-mentions')).toEqual({ LiteLlm: 'reasoning' });
+    expect(loadDiscussionRoutingPreferences('catalog-mentions')).toEqual({ 'team-a': 'reasoning' });
   });
 
   it.each(['chat', 'new'] as const)('disables a known unavailable identity and refuses implicit keyboard/mouse selection (%s)', async mode => {
@@ -271,12 +296,12 @@ describe('composer mentions — shared exact catalogue contract', () => {
   it('fetches once while typing and retains stale identities with an explicit reload error', async () => {
     const { textarea } = await showChat();
     await waitFor(() => expect(list).toHaveBeenCalledTimes(1));
-    fireEvent.change(textarea, { target: { value: '@litell' } });
-    fireEvent.change(textarea, { target: { value: '@litellm' } });
+    fireEvent.change(textarea, { target: { value: '@tea' } });
+    fireEvent.change(textarea, { target: { value: '@team-a' } });
     expect(list).toHaveBeenCalledTimes(1);
     fireEvent.keyDown(textarea, { key: 'Escape' });
     list.mockRejectedValue(new Error('fixture offline'));
-    await act(async () => { fireEvent.change(textarea, { target: { value: '@lite' } }); });
+    await act(async () => { fireEvent.change(textarea, { target: { value: '@team' } }); });
     expect(await screen.findByText('modelCatalog.loadError')).toBeVisible();
     expect(tierButton('reasoning')).toHaveAccessibleDescription(expect.stringContaining('modelCatalog.provenance.cached'));
   });

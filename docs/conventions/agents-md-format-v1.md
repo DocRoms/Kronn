@@ -194,7 +194,7 @@ line, so the markers after it are still read. A `<kind>: <text>` marker whose ki
 closed list of non-file kinds (`command`, `shell`, `test-run`, `output`, `query`, `tool`, …;
 `[src: command: git log --oneline]`) is *unverifiable*: it is never resolved as a path, it counts
 in `unverified_count`, and a section citing only such a marker is not reported as outdated. When its text starts with
-a source file or a path with a line (`[src: tool: src/a.rs:1]`), that file is verified instead. Any
+a source file or a path with a line (`tool: src/a.rs:1`), that file is verified instead. Any
 other word is not trusted as a kind: if its text can be a path (it holds a `/`, a file extension, a
 `:line` spec, or is a single token) the marker is verified as a file and is **fabricated** when
 the file is missing, so a marker written with a mistyped kind (`fil:`, `path:`, `source:`) over a missing

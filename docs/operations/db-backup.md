@@ -66,9 +66,9 @@ The pre-migration copy is a file copy of the checkpointed database to
 `kronn.db.backup.tmp`, synced, then renamed over `kronn.db.backup`. If the
 disk lacks room or the copy fails, boot stops before any migration with a
 message saying so. `KRONN_MIGRATION_BACKUP=0` upgrades without a backup; use
-it only after taking a copy by hand. `[src: file: backend/src/db/migrations.rs:1514-1577#backup_before_migration]`
+it only after taking a copy by hand. `[src: file: backend/src/db/migrations.rs:1528-1585#backup_before_migration]`
 The copy is taken only when a migration is pending, after the WAL is folded in
-and pinned. `[src: file: backend/src/db/migrations.rs:1708-1718#has_pending]`
+and pinned. `[src: file: backend/src/db/migrations.rs:1712-1722#has_pending]`
 
 ## Run retention and compaction
 
@@ -186,7 +186,7 @@ and the progress. `[src: file: backend/src/db/run_retention.rs:468-470#retention
 Migration 221 (and every other) runs once: `_migrations` keeps one receipt.
 The "Running migration" lines repeated at each boot came from the schema check,
 which builds an in-memory reference base; that build no longer logs them.
-`[src: file: backend/src/db/migrations.rs:1507-1510#build_reference_schema]`
+`[src: file: backend/src/db/migrations.rs:1511-1514#build_reference_schema]`
 
 ### Runs without changes (KT-1100)
 
@@ -244,7 +244,7 @@ previews cannot be expanded. The MCP tool `workflow_run_get` also applies
 its own 1,500-character display budget and uses the same preview fields.
 [src: file: backend/src/state/recent_run_outputs.rs:8-9#MAX_BYTES]
 [src: file: backend/src/workflows/run_effect.rs:282-310#record]
-[src: file: backend/scripts/disc-introspection-mcp.py:8927-8946#output_truncated]
+[src: file: backend/scripts/disc-introspection-mcp.py:8945-8964#output_truncated]
 
 ### Measured on a generated base
 

@@ -35,6 +35,7 @@ import {
 import {
   loadDiscussionRoutingPreferences,
   saveDiscussionRoutingPreferences,
+  targetTierKey,
   type DiscussionRoutingPreferences,
 } from '../lib/discussionRoutingPreferences';
 import { quoteMultilinePaste } from '../lib/quoteMultilinePaste';
@@ -85,7 +86,7 @@ import { detectDelegation, type DelegationProposal } from '../lib/agentDelegatio
 import { useAsyncGuard } from '../hooks/useAsyncGuard';
 import { useStableCallback } from '../hooks/useStableCallback';
 import { findAgentMentionQuery, mentionMatchRank, type AgentMentionQuery } from '../lib/mention-autocomplete';
-import { externalAgentTargets } from '../lib/externalAgentIdentity';
+import { discussionConnectionId, externalAgentTargets } from '../lib/externalAgentIdentity';
 import { ContextPicker } from './ContextPicker';
 
 /** Recommended for a debate, offered first and ticked when it opens. */
@@ -611,7 +612,7 @@ export function ChatInput({
 
   const applyMentionSuggestion = useCallback((
     trigger: string,
-    agentType?: AgentType,
+    tierKey?: string,
     tier?: ModelTier,
   ) => {
     const range = mentionRangeRef.current;
@@ -622,16 +623,16 @@ export function ChatInput({
     const next = `${current.slice(0, range.start)}${trigger}${spacer}${trailing}`;
     const cursor = range.start + trigger.length + spacer.length;
     updateChatInput(next);
-    if (agentType) {
+    if (tierKey) {
       const nextTiers = { ...mentionTierOverridesRef.current };
-      const effectiveTier = tier ?? preferredTiersRef.current[agentType];
-      if (effectiveTier) nextTiers[agentType] = effectiveTier;
-      else delete nextTiers[agentType];
+      const effectiveTier = tier ?? preferredTiersRef.current[tierKey];
+      if (effectiveTier) nextTiers[tierKey] = effectiveTier;
+      else delete nextTiers[tierKey];
       updateMentionTierOverrides(nextTiers);
       if (tier) {
         updatePreferredTiers({
           ...preferredTiersRef.current,
-          [agentType]: tier,
+          [tierKey]: tier,
         });
       }
     }
@@ -764,6 +765,7 @@ export function ChatInput({
         all: t('disc.targetAll'),
       },
       externalAgentTargets(externalConnections),
+      discussionConnectionId(discussion),
     );
   }, [discussion, installedAgentsList, cliParticipants, externalConnections, t]);
   const MENTION_OPTIONS = useMemo(() => {
@@ -782,6 +784,8 @@ export function ChatInput({
         || mention.target?.kind === 'cli'
         || (
           mention.target?.kind === 'agent'
+          // Same type as the principal, other connection: participants cannot tell them apart.
+          && mention.target.agent_type !== discussion.agent
           && discussion.participants.includes(mention.target.agent_type)
         );
       (isActive ? active : available).push(mention);
@@ -807,7 +811,8 @@ export function ChatInput({
   const mentionTierResolution = useCallback((mention: (typeof AGENT_MENTIONS)[number], tier: ModelTier, explicitModel?: string | null) => {
     const agent = mention.target?.agent_type ?? mention.type;
     if (!agent) throw new Error('Only agent mentions resolve a model');
-    const connectionId = mention.target?.kind === 'discussion_agent' ? discussion?.connection_id : null;
+    const connectionId = mention.target?.connection_id
+      ?? (mention.target?.kind === 'discussion_agent' ? discussion?.connection_id : null);
     const connection = connectionId ? externalConnections.find(item => item.id === connectionId) : undefined;
     return resolveCatalogTier(catalog, {
       agent,
@@ -818,14 +823,15 @@ export function ChatInput({
   const mentionMatchesQuery = useCallback((mention: (typeof AGENT_MENTIONS)[number], query: string) => {
     const agent = mention.target?.agent_type ?? mention.type;
     const principal = mention.target?.kind === 'discussion_agent';
-    const connection = principal ? externalConnections.find(item => item.id === discussion?.connection_id) : undefined;
+    const connectionId = mention.target?.connection_id ?? (principal ? discussion?.connection_id : null);
+    const connection = connectionId ? externalConnections.find(item => item.id === connectionId) : undefined;
     // An external CLI owns its model: never search it through native tier assignments.
     const tiers = agent && mention.target?.kind !== 'cli'
       ? MENTION_TIER_CHOICES.map(tier => mentionTierResolution(mention, tier)) : [];
     return matchesCatalogSearch(query, [mention.trigger, mention.label, agent ? AGENT_LABELS[agent] : null,
       connection?.display_name, connection?.mention_alias,
       principal ? discussion?.model : null,
-      ...(agent ? catalogTargetSearchTerms({ agent, connectionId: principal ? discussion?.connection_id : null }, tiers) : []),
+      ...(agent ? catalogTargetSearchTerms({ agent, connectionId }, tiers) : []),
     ]);
   }, [discussion, externalConnections, mentionTierResolution]);
   const filteredMentionOptions = useMemo(
@@ -854,8 +860,8 @@ export function ChatInput({
         title: t('disc.routingCliModelManaged'),
       };
     }
-    const selectedTier = mentionTierOverrides[target.agent_type]
-      ?? preferredTiers[target.agent_type];
+    const selectedTier = mentionTierOverrides[targetTierKey(target)]
+      ?? preferredTiers[targetTierKey(target)];
     const isPrincipal = target.kind === 'discussion_agent';
     const tier = selectedTier
       ?? (isPrincipal ? discussion.tier : target.tier ?? 'default');
@@ -907,30 +913,33 @@ export function ChatInput({
   const selectMention = (mention: (typeof AGENT_MENTIONS)[number], tier?: ModelTier) => {
     const unavailable = tier ? mentionTierResolution(mention, tier).unavailable : mentionRoutingMode(mention)?.unavailable;
     if (unavailable) return;
-    applyMentionSuggestion(mention.trigger, mention.target?.kind === 'cli' ? undefined : mention.type, tier);
+    applyMentionSuggestion(mention.trigger, mention.target && mention.target.kind !== 'cli' ? targetTierKey(mention.target) : undefined, tier);
   };
   const pruneMentionTierOverrides = useCallback((text: string) => {
-    const activeAgents = new Set(
+    const activeKeys = new Set(
       targetsFromComposerText(text, AGENT_MENTIONS).targets
         .filter(target => target.kind !== 'cli')
-        .map(target => target.agent_type),
+        .map(targetTierKey),
     );
     const next = Object.fromEntries(
       Object.entries(mentionTierOverridesRef.current)
-        .filter(([agent]) => activeAgents.has(agent as AgentType)),
+        .filter(([key]) => activeKeys.has(key)),
     ) as DraftRoutingTiers;
     if (Object.keys(next).length !== Object.keys(mentionTierOverridesRef.current).length) {
       updateMentionTierOverrides(next);
     }
   }, [AGENT_MENTIONS, updateMentionTierOverrides]);
-  const mentionTierChoiceTitle = useCallback((agent: AgentType, tier: ModelTier) => {
-    const mention = AGENT_MENTIONS.find(item => item.type === agent && item.target?.kind !== 'cli');
+  const mentionForTierKey = useCallback((key: string) => AGENT_MENTIONS.find(item => (
+    item.target && item.target.kind !== 'cli' && targetTierKey(item.target) === key
+  )), [AGENT_MENTIONS]);
+  const mentionTierChoiceTitle = useCallback((key: string, tier: ModelTier) => {
+    const mention = mentionForTierKey(key);
     return t(
       'disc.routingInvokeTier',
       t(`disc.tier.${tier}`),
       (mention ? mentionTierResolution(mention, tier).model : '') || t('disc.defaultAgentModel'),
     );
-  }, [AGENT_MENTIONS, mentionTierResolution, t]);
+  }, [mentionForTierKey, mentionTierResolution, t]);
   const routingHelp = useMemo(() => {
     if (!discussion) {
       return {
@@ -1035,8 +1044,8 @@ export function ChatInput({
     // implicit fan-out: only an explicit mention or @all can address them.
     const targets = routedTargets.map(target => {
       if (target.kind === 'cli') return target;
-      const tier = mentionTierOverridesRef.current[target.agent_type]
-        ?? preferredTiersRef.current[target.agent_type];
+      const tier = mentionTierOverridesRef.current[targetTierKey(target)]
+        ?? preferredTiersRef.current[targetTierKey(target)];
       return tier ? { ...target, tier } : target;
     });
     const targetAll = parsedTargets.targetAll;
@@ -1123,7 +1132,7 @@ export function ChatInput({
   const refreshDraftTargets = useCallback((text: string) => {
     const next = sendAsNote ? [] : targetsFromComposerText(text, AGENT_MENTIONS).targets;
     const key = (list: MessageTarget[]) => list
-      .map(target => `${target.kind}:${target.agent_type}:${target.cli_session_id ?? ''}`)
+      .map(target => `${target.kind}:${target.agent_type}:${target.cli_session_id ?? ''}:${target.connection_id ?? ''}`)
       .join('|');
     setDraftTargets(current => (key(current) === key(next) ? current : next));
   }, [AGENT_MENTIONS, sendAsNote]);
@@ -1995,19 +2004,18 @@ export function ChatInput({
             className="disc-composer-routing-chips"
             aria-label={t('disc.routingOverrides')}
           >
-            {Object.entries(mentionTierOverrides).map(([agent, tier]) => {
-              const agentType = agent as AgentType;
-              const trigger = ALL_AGENT_MENTIONS.find(
-                mention => mention.type === agentType,
-              )?.trigger ?? agent;
-              const title = mentionTierChoiceTitle(agentType, tier);
+            {Object.entries(mentionTierOverrides).map(([key, tier]) => {
+              const mention = mentionForTierKey(key)
+                ?? ALL_AGENT_MENTIONS.find(item => item.type === key);
+              const trigger = mention?.trigger ?? key;
+              const title = mentionTierChoiceTitle(key, tier);
               return (
                 <span
-                  key={agent}
+                  key={key}
                   className="disc-composer-routing-chip"
                   title={title}
                 >
-                  <span style={{ color: agentTextColor(agentType) }}>{trigger}</span>
+                  <span style={{ color: mention?.type ? agentTextColor(mention.type) : undefined }}>{trigger}</span>
                   <span>{MODEL_TIER_ICONS[tier]} {t(`disc.tier.${tier}`)}</span>
                   <button
                     type="button"
@@ -2015,10 +2023,10 @@ export function ChatInput({
                     title={t('disc.routingResetTier', trigger)}
                     onClick={() => {
                       const nextOverrides = { ...mentionTierOverridesRef.current };
-                      delete nextOverrides[agentType];
+                      delete nextOverrides[key];
                       updateMentionTierOverrides(nextOverrides);
                       const nextPreferences = { ...preferredTiersRef.current };
-                      delete nextPreferences[agentType];
+                      delete nextPreferences[key];
                       updatePreferredTiers(nextPreferences);
                       scheduleDraftSave(chatInputValueRef.current);
                     }}

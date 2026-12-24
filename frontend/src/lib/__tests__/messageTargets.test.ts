@@ -373,6 +373,7 @@ describe('typed composer targets', () => {
 
 describe('composerMentions with external connections', () => {
   const target = (alias: string, id = 'conn-1') => ({
+    agent: 'Custom' as const,
     connectionId: id,
     label: 'OpenRouter',
     trigger: `@${alias}`,
@@ -399,6 +400,37 @@ describe('composerMentions with external connections', () => {
     ]);
     expect(mentions.find(m => m.trigger === '@openrouter')?.target?.connection_id).toBe('conn-1');
     expect(mentions.find(m => m.trigger === '@groq')?.target?.connection_id).toBe('conn-2');
+  });
+
+  it('keeps two distinct LiteLLM targets and deduplicates only repeated aliases', () => {
+    const team = { ...target('litellm-team', 'conn-9'), agent: 'LiteLlm' as const };
+    const mentions = composerMentions('ClaudeCode', ['ClaudeCode', 'LiteLlm'], [], labels, [team]);
+    const selected = targetsFromComposerText('@litellm @litellm-team @litellm-team go', mentions).targets;
+    expect(selected.map(t => t.connection_id ?? null)).toEqual([null, 'conn-9']);
+  });
+
+  it('never sends a native mention to an unavailable named principal', () => {
+    const mentions = composerMentions('LiteLlm', ['LiteLlm'], [], labels, [], 'conn-9');
+    const selected = targetsFromComposerText('@litellm go', mentions).targets;
+    expect(selected[0]?.kind).toBe('agent');
+  });
+
+  // KT-2670 — both run the LiteLLM agent: each alias keeps its own endpoint,
+  // whichever of the two leads the room.
+  it('tells a second LiteLLM connection from the native LiteLLM', () => {
+    const team = { ...target('litellm-team', 'conn-9'), agent: 'LiteLlm' as const };
+    for (const [principal, native, named] of [
+      [null, 'discussion_agent', 'agent'],
+      ['conn-9', 'agent', 'discussion_agent'],
+    ] as const) {
+      const mentions = composerMentions('LiteLlm', ['LiteLlm'], [], labels, [team], principal);
+      expect(targetsFromComposerText('@litellm-team go', mentions).targets).toEqual([
+        expect.objectContaining({ kind: named, agent_type: 'LiteLlm', connection_id: 'conn-9' }),
+      ]);
+      const [target] = targetsFromComposerText('@litellm go', mentions).targets;
+      expect(target).toMatchObject({ kind: native, agent_type: 'LiteLlm' });
+      expect(target.connection_id).toBeUndefined();
+    }
   });
 
   it('keeps native agents and @all untouched', () => {

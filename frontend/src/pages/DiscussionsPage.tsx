@@ -124,7 +124,9 @@ import {
   pendingAgentReplies,
   targetsForCurrentAgent, targetsFromComposerText, draftBelongsToTurn } from '../lib/messageTargets';
 import { inertAgentMentions, inertMentionsFor } from '../lib/agentDelegation';
-import { externalConnectionForDiscussion } from '../lib/externalAgentIdentity';
+import {
+  discussionConnectionId, externalAgentTargets, externalConnectionForDiscussion,
+} from '../lib/externalAgentIdentity';
 import { safeGetItem, safeSetItem } from '../lib/safeStorage';
 import {
   BATCH_CHILD_RUNNING, batchDeleteRefusal, batchDeleteToast, isBatchGone, pruneLiveRuns, stopBatch, withRun,
@@ -1220,12 +1222,10 @@ export function DiscussionsPage({
     ));
 
     return Object.fromEntries(allDiscussions.map(discussion => {
-      if (discussion.agent !== 'Custom') return [discussion.id, readableAgentName(discussion.agent)];
       const detailed = detailedById.get(discussion.id);
-      const durable = detailed
-        ? externalConnectionForDiscussion(detailed, customConnections)
-        : null;
+      const durable = externalConnectionForDiscussion(detailed ?? discussion, externalConnections);
       if (durable) return [discussion.id, durable.display_name];
+      if (discussion.agent !== 'Custom') return [discussion.id, readableAgentName(discussion.agent)];
 
       // List rows intentionally omit messages for performance. Until the row
       // is hydrated, generated compare titles and the concrete model provide a
@@ -3895,6 +3895,8 @@ export function DiscussionsPage({
         cli: t('disc.targetCli'),
         all: t('disc.targetAll'),
       },
+      externalAgentTargets(externalConnections),
+      discussionConnectionId(activeDiscussion),
     );
     const { targets, targetAll } = targetsFromComposerText(editingText, mentionOptions);
     const targetAgent = targets[0]?.agent_type;

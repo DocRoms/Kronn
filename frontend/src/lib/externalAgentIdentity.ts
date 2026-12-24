@@ -1,4 +1,5 @@
 import type { ExternalApiConnectionView } from './api';
+import { connectionAgent } from './auditLaunchChoice';
 import type {
   AgentType,
   Discussion,
@@ -26,10 +27,13 @@ export interface UnusableExternalAgentTarget {
   reason: 'no_model' | 'no_endpoint';
 }
 
-function isDynamicConnection(connection: ExternalApiConnectionView): boolean {
-  // Native LiteLLM/NVIDIA configurations already have their own AgentType and
-  // must not be duplicated in selectors.
-  return connection.origin_preset === 'open_router' || connection.origin_preset === 'other';
+/** The connections the native LiteLLM and NVIDIA agents run on (the ids of
+ * `db/external_api_connections.rs`): those agents are already in every selector. */
+const NATIVE_CONNECTION_IDS: readonly string[] = ['external-api-litellm', 'external-api-nvidia'];
+
+/** Whether a connection is an agent of its own, under its own name. */
+export function isNamedConnection(connection: Pick<ExternalApiConnectionView, 'id'>): boolean {
+  return !NATIVE_CONNECTION_IDS.includes(connection.id);
 }
 
 function hasModel(connection: ExternalApiConnectionView): boolean {
@@ -37,8 +41,8 @@ function hasModel(connection: ExternalApiConnectionView): boolean {
 }
 
 /** Whether Kronn can route a run to this connection as it stands. */
-export function isUsableExternalConnection(connection: ExternalApiConnectionView): boolean {
-  return isDynamicConnection(connection) && Boolean(connection.endpoint) && hasModel(connection);
+function isUsableExternalConnection(connection: ExternalApiConnectionView): boolean {
+  return isNamedConnection(connection) && Boolean(connection.endpoint) && hasModel(connection);
 }
 
 /**
@@ -49,7 +53,7 @@ export function unusableExternalAgentTargets(
   connections: ExternalApiConnectionView[],
 ): UnusableExternalAgentTarget[] {
   return connections
-    .filter(connection => isDynamicConnection(connection) && !(Boolean(connection.endpoint) && hasModel(connection)))
+    .filter(connection => isNamedConnection(connection) && !(Boolean(connection.endpoint) && hasModel(connection)))
     .map(connection => ({
       connectionId: connection.id,
       label: connection.display_name,
@@ -57,16 +61,15 @@ export function unusableExternalAgentTargets(
     }));
 }
 
-/** Dynamic OpenAI-compatible connections use AgentType::Custom on the wire.
- * Native LiteLLM/NVIDIA configurations already have their own AgentType and
- * must not be duplicated in selectors. */
+/** The named connections Kronn can run, each with the agent type its preset has
+ * on the wire. */
 export function externalAgentTargets(
   connections: ExternalApiConnectionView[],
 ): ExternalAgentTarget[] {
   return connections
     .filter(isUsableExternalConnection)
     .map(connection => ({
-      agent: 'Custom',
+      agent: connectionAgent(connection),
       connectionId: connection.id,
       label: connection.display_name,
       trigger: `@${connection.mention_alias}`,
@@ -85,8 +88,9 @@ export function externalAgentTargets(
 export function discussionConnectionId(
   discussion: DiscussionWithMessageTargets,
 ): string | null {
+  const own = discussion.connection_id;
+  if (own && isNamedConnection({ id: own })) return own;
   if (discussion.agent !== 'Custom') return null;
-  if (discussion.connection_id) return discussion.connection_id;
 
   const targetsForMessage = (messageId: string): MessageTarget[] =>
     discussion.message_targets?.[messageId] ?? [];
@@ -120,8 +124,8 @@ export function externalConnectionForDiscussion(
 
 /** Brand colour for a message written by an external connection.
  *
- *  `Custom` is the wire type of EVERY external connection, so AGENT_COLORS
- *  cannot hold it — it would need one entry per connection the operator
+ *  Named connections share their wire type (`Custom`, or their provider's), so
+ *  AGENT_COLORS cannot tell them apart — it would need one entry per connection the operator
  *  creates. Left alone, every provider rendered in the same fallback violet
  *  and two of them were indistinguishable at a glance.
  *

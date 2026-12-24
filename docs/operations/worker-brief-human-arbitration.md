@@ -38,5 +38,5 @@ runtime-bound one) while `disc_question_list` always resolves `_disc_id()` and
 ignores any id argument.
 [src: file: backend/scripts/disc-introspection-mcp.py:233-235#disc_question_list]
 [src: file: backend/scripts/disc-introspection-mcp.py:692-694#disc_append]
-[src: file: backend/scripts/disc-introspection-mcp.py:5706-5774#call_disc_append]
-[src: file: backend/scripts/disc-introspection-mcp.py:4765-4775#call_disc_question_list]
+[src: file: backend/scripts/disc-introspection-mcp.py:5740-5808#call_disc_append]
+[src: file: backend/scripts/disc-introspection-mcp.py:4803-4813#call_disc_question_list]

@@ -130,8 +130,8 @@ model (KT-1994).
 [src: file: frontend/src/hooks/useModelCatalogSnapshot.ts:32-93#useModelCatalogSnapshot]
 [src: file: frontend/src/lib/modelCatalogSelection.ts:112-115#catalogModelProvenance]
 [src: file: frontend/src/components/ChatHeader.tsx:357#customModel]
-[src: file: frontend/src/pages/WorkflowsPage.tsx:2132-2163#changeQuickPromptAgent]
-[src: file: frontend/src/pages/WorkflowsPage.tsx:4030-4031#currentModel]
+[src: file: frontend/src/pages/WorkflowsPage.tsx:2112-2143#changeQuickPromptAgent]
+[src: file: frontend/src/pages/WorkflowsPage.tsx:4010-4011#currentModel]
 
 KT-627 separately removed the HTTP runner's embedded fallback and qualified
 production-library resolution/preflight. The final migration and cross-surface
@@ -185,8 +185,8 @@ and an explicit error; typing within an open palette does not refetch.
 [src: file: frontend/src/hooks/useModelCatalogSnapshot.ts:32-93#useModelCatalogSnapshot]
 [src: file: frontend/src/components/AgentSwitchPicker.tsx:215-217#AgentPickerTierChoices]
 [src: file: frontend/src/components/AgentSwitchPicker.tsx:126#lastChecked]
-[src: file: frontend/src/components/ChatInput.tsx:578#useModelCatalogSnapshot]
-[src: file: frontend/src/components/ChatInput.tsx:803-813#mentionTierResolution]
+[src: file: frontend/src/components/ChatInput.tsx:579#useModelCatalogSnapshot]
+[src: file: frontend/src/components/ChatInput.tsx:807-818#mentionTierResolution]
 [src: file: frontend/src/components/NewDiscussionForm.tsx:211#useModelCatalogSnapshot]
 
 Untouched principal insertion preserves its saved model override and does not
@@ -201,7 +201,7 @@ connection and explicitly selected tier.
 [src: file: frontend/src/components/NewDiscussionForm.tsx:541-547#applyMentionSuggestion]
 [src: file: frontend/src/components/NewDiscussionForm.tsx:684-691#initialTargets]
 [src: file: frontend/src/components/__tests__/ComposerMentionCatalog.test.tsx:192-200#untouched]
-[src: file: frontend/src/components/__tests__/ComposerMentionCatalog.test.tsx:176-187#persists]
+[src: file: frontend/src/components/__tests__/ComposerMentionCatalog.test.tsx:201-212#persists]
 [src: file: frontend/src/components/__tests__/ComposerMentionCatalog.test.tsx:246-273#cli_ordinal]
 
 The new regressions use API fixtures, including colliding IDs in two HTTP
@@ -218,7 +218,7 @@ explicitly unverified. A joined CLI's results never inherit a native catalogue
 tier. Canonical alias prefixes rank before additional substring matches, so
 typing `@co` still highlights Codex before a Claude Code substring result.
 [src: file: frontend/src/lib/modelCatalogSelection.ts:75-84#matchesCatalogSearch]
-[src: file: frontend/src/components/ChatInput.tsx:814-831#mentionMatchesQuery]
+[src: file: frontend/src/components/ChatInput.tsx:819-837#mentionMatchesQuery]
 [src: file: frontend/src/components/NewDiscussionForm.tsx:244-247#matchingMentionTargets]
 [src: file: frontend/src/lib/mention-autocomplete.ts:7-10#mentionMatchRank]
 
@@ -253,7 +253,7 @@ prompt, a change of agent, connection or tier is saved immediately and
 clears the previous model and reasoning overrides. Editing the text keeps
 the current header selection and its saved settings, including any token
 limit. Configure tier mappings in agent settings.
-[src: file: frontend/src/pages/WorkflowsPage.tsx:2132-2154#changeQuickPromptAgent]
+[src: file: frontend/src/pages/WorkflowsPage.tsx:2112-2134#changeQuickPromptAgent]
 [src: file: frontend/src/components/workflows/QuickPromptForm.tsx:161-180#handleSave]
 [src: file: frontend/src/components/workflows/QuickPromptForm.tsx:195-208#onTargetSelectionChange]
 
@@ -283,8 +283,8 @@ same agent family and tier is still a real target change, not a no-op. Merely
 opening, editing or rereading the catalogue preserves the saved overrides.
 [src: file: frontend/src/lib/agentSelection.ts:3-16#agentSettingsForSelection]
 [src: file: frontend/src/components/workflows/WorkflowWizard.tsx:460-489#renderAgentTierPicker]
-[src: file: frontend/src/pages/WorkflowsPage.tsx:1567-1599#changeStepAgent]
-[src: file: frontend/src/pages/WorkflowsPage.tsx:2132-2163#changeQuickPromptAgent]
+[src: file: frontend/src/pages/WorkflowsPage.tsx:1547-1579#changeStepAgent]
+[src: file: frontend/src/pages/WorkflowsPage.tsx:2112-2143#changeQuickPromptAgent]
 
 The creation wizard, full editor, inline inspector, pipeline and QP card receive
 the configured named targets. Their selectors display the saved explicit model

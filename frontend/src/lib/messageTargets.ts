@@ -38,12 +38,17 @@ export function composerMentions(
    *  which is a static list of the ten native providers — so without this a
    *  connection was unmentionable whatever its alias or configuration. */
   externalTargets: ReadonlyArray<{
+    agent: AgentType;
     connectionId: string;
     label: string;
     trigger: string;
   }> = [],
+  /** The named connection the discussion runs on: that one is the principal,
+   *  not the native agent of the same type. */
+  principalConnectionId: string | null = null,
 ): ComposerMention[] {
   const installed = new Set(installedAgentTypes);
+  const principalIsNamed = principalConnectionId !== null;
   const options: ComposerMention[] = [{
     trigger: '@all',
     displayTrigger: '@all',
@@ -53,7 +58,7 @@ export function composerMentions(
 
   for (const mention of AGENT_MENTIONS) {
     if (!installed.has(mention.type)) continue;
-    const isPrincipal = mention.type === discussionAgent;
+    const isPrincipal = mention.type === discussionAgent && !principalIsNamed;
     options.push({
       trigger: mention.trigger,
       displayTrigger: mention.trigger,
@@ -69,16 +74,17 @@ export function composerMentions(
   }
 
   for (const external of externalTargets) {
+    const isPrincipal = external.connectionId === principalConnectionId;
     options.push({
       trigger: external.trigger,
       displayTrigger: external.trigger,
-      label: external.label,
-      type: 'Custom',
+      label: isPrincipal ? `${external.label} · ${labels.discussionAgent}` : external.label,
+      type: external.agent,
       target: {
-        kind: 'agent',
-        agent_type: 'Custom',
+        kind: isPrincipal ? 'discussion_agent' : 'agent',
+        agent_type: external.agent,
         cli_session_id: null,
-        tier: 'default',
+        tier: isPrincipal ? null : 'default',
         connection_id: external.connectionId,
       },
     });
@@ -191,6 +197,7 @@ export function positionedTargetsFromComposerText(
       mention.target.kind,
       mention.target.agent_type,
       mention.target.cli_session_id ?? '',
+      mention.target.connection_id ?? '',
     ].join(':');
     if (seen.has(key)) continue;
     seen.add(key);
