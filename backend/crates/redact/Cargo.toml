@@ -15,6 +15,7 @@ default = ["full-tests"]
 full-tests = []
 
 [dependencies]
+aho-corasick = { workspace = true }
 regex-lite = { workspace = true }
 reqwest = { workspace = true }
 serde = { workspace = true }

@@ -484,6 +484,8 @@ Release notes for 0.9.3 and earlier are available in the
   concurrent reconnect and skip unreadable rooms without losing healthy ones (KT-2445).
 - Documentation checks locate moved definitions even when the previous
   lines still call them. Mark intentional references with `#symbol@use` (KT-2294).
+- Skip JSON decoding and copying for clean workflow histories during
+  the migration 293 credential check (KT-2477).
 
 ### Internal
 

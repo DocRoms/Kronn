@@ -13,6 +13,7 @@
 //! readable, just less precise). False negatives = leaked credentials.
 //! We err on the side of hiding.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::LazyLock;
@@ -4618,13 +4619,74 @@ fn agent_keeps(value: &str) -> bool {
         || value.ends_with('…')
 }
 
+/// KT-2477 — test the migration's raw bytes once before building a JSON tree.
+/// Keep case-sensitive gates separate: e.g. "tokens_used" appears in most
+/// run histories but cannot match the "Token" gate.
+struct HistoryGates {
+    exact: aho_corasick::AhoCorasick,
+    folded: aho_corasick::AhoCorasick,
+}
+
+impl HistoryGates {
+    fn build() -> Option<Self> {
+        // Unicode and escaped slashes can hide ordinary gate bytes. Other JSON
+        // escapes decode to a control byte, a backslash or a quote. Include the
+        // JSON spelling of each literal as well as its plain spelling.
+        let mut exact = vec![r"\u".to_owned(), r"\/".to_owned()];
+        let mut folded = Vec::new();
+        for &(_, _, gate) in RAW_PATTERNS {
+            let group = if matches!(gate, Gate::ContainsAsciiCi(_)) {
+                &mut folded
+            } else {
+                &mut exact
+            };
+            for &literal in gate.literals()? {
+                if literal.contains('\\') || literal.chars().any(char::is_control) {
+                    return None;
+                }
+                group.push(literal.to_owned());
+                if literal.contains('"') {
+                    group.push(literal.replace('"', "\\\""));
+                }
+            }
+        }
+        Some(Self {
+            exact: aho_corasick::AhoCorasick::new(exact).ok()?,
+            folded: aho_corasick::AhoCorasickBuilder::new()
+                .ascii_case_insensitive(true)
+                .build(folded)
+                .ok()?,
+        })
+    }
+
+    fn needs_scan(&self, input: &str) -> bool {
+        self.exact.is_match(input)
+            || self.folded.is_match(input)
+            // Deep JSON masks every string even without a vendor pattern.
+            || (input.trim_start().starts_with(['{', '['])
+                && nesting_depth(input) > JSON_MAX_DEPTH)
+    }
+}
+
+static HISTORY_GATES: LazyLock<Option<HistoryGates>> = LazyLock::new(HistoryGates::build);
+
 /// KT-1656 — the credentials of a **known shape** only, for rewriting history
 /// that was stored unmasked: a vendor-prefixed token, a JWT, an `Authorization`
 /// or `Bearer` value, a connection-string password, a `"password": "…"` field,
 /// each left as written when it is a placeholder. No secret-named assignment or
 /// JSON key is read, and no JSON key masks its value, so a message that only
 /// names a token is never touched.
-pub fn redact_known_shapes(input: &str) -> String {
+pub fn redact_known_shapes(input: &str) -> Cow<'_, str> {
+    if HISTORY_GATES
+        .as_ref()
+        .is_some_and(|gates| !gates.needs_scan(input))
+    {
+        return Cow::Borrowed(input);
+    }
+    Cow::Owned(scan_known_shapes(input))
+}
+
+fn scan_known_shapes(input: &str) -> String {
     redact_json_aware_with(
         input,
         |text| {
@@ -7804,6 +7866,41 @@ mod tests {
         "github_pat_11ABCDEFG0abcdefghijkl_0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijk";
     const AWS_STS: &str = "ASIAY34FZKBOKMUTVV7A";
 
+    #[test]
+    fn kt2477_clean_history_is_borrowed_before_json_decoding() {
+        let step = format!(
+            r#"{{"tokens_used":8,"output":"{}"}}"#,
+            "compiled modules ".repeat(8)
+        );
+        let history = format!("[{}]", vec![step.as_str(); 15_000].join(","));
+        assert!(matches!(redact_known_shapes(&history), Cow::Borrowed(_)));
+    }
+
+    #[test]
+    fn kt2477_history_keeps_the_full_scan_for_every_gate_and_escaped_values() {
+        let gates = HISTORY_GATES.as_ref().unwrap();
+        for &(_, _, gate) in RAW_PATTERNS {
+            for &literal in gate.literals().unwrap() {
+                assert!(gates.needs_scan(literal), "{literal}");
+                let json = serde_json::to_string(&[literal]).unwrap();
+                assert!(gates.needs_scan(&json), "{json}");
+            }
+        }
+        let deep = format!("{}\"kept private\"{}", "[".repeat(130), "]".repeat(130));
+        for text in [
+            r#"["\u0067hp_abcdefghijklmnopqrstuvwxyz1234567890"]"#,
+            r#"["redis:\/\/user:v4lue42xy5@host"]"#,
+            r#"["aUthOriZaTion: Bearer abcdefghijklmnopqrstuvwxyz"]"#,
+            r#"["{\"password\":\"v4lue42xy5\"}"]"#,
+            r#"["-----BEGIN PRIVATE KEY-----","synthetic","-----END PRIVATE KEY-----"]"#,
+            &deep,
+        ] {
+            let expected = scan_known_shapes(text);
+            assert_ne!(expected, text);
+            assert_eq!(redact_known_shapes(text), expected);
+        }
+    }
+
     fn login_shapes() -> [&'static str; 4] {
         [GOOGLE_ACCESS, GOOGLE_REFRESH, GITHUB_FINE_GRAINED, AWS_STS]
     }
@@ -7815,7 +7912,7 @@ mod tests {
             for out in [
                 redact_secrets(&text),
                 redact_agent_output(&text),
-                redact_known_shapes(&text),
+                redact_known_shapes(&text).into_owned(),
             ] {
                 assert!(!out.contains(secret), "{secret} survived: {out}");
                 assert!(out.contains("***REDACTED***"), "{out}");
@@ -7839,7 +7936,7 @@ mod tests {
         for text in [creds, renamed] {
             for out in [
                 redact_agent_output(&text),
-                redact_known_shapes(&text),
+                redact_known_shapes(&text).into_owned(),
                 redact_secrets(&text),
             ] {
                 for secret in login_shapes() {
