@@ -56,8 +56,100 @@ pub fn warnings(wf: &Workflow, apis: &[ConfiguredApi]) -> Vec<WorkflowWarning> {
         .collect();
     let mut found = duplicated_scripts(wf, &execs);
     found.extend(plugin_bypasses(wf, &execs, apis));
+    found.extend(
+        execs
+            .iter()
+            .filter_map(|step| bash_heredoc_warning(wf, step)),
+    );
     found.extend(unreachable_signals(wf));
     found
+}
+
+/// KT-2483 — Bash 3.2 reads the enclosing command substitution before
+/// recognizing the heredoc. Even quoting its delimiter cannot protect a
+/// Markdown backtick. Inspect common Bash -c scripts without running them.
+fn bash_heredoc_warning(wf: &Workflow, step: &WorkflowStep) -> Option<WorkflowWarning> {
+    let program = step.exec_command.as_deref()?.rsplit('/').next()?;
+    if program != "bash" {
+        return None;
+    }
+    let mut args = step.exec_args.iter();
+    let script = loop {
+        let options = args.next()?.strip_prefix('-')?;
+        if options.is_empty() || !options.bytes().all(|b| b.is_ascii_alphabetic()) {
+            return None;
+        }
+        if options.contains('c') {
+            break args.next()?;
+        }
+    };
+    nested_heredoc_with_odd_backticks(script).then(|| warning(
+        wf,
+        vec![step.name.clone()],
+        WorkflowWarningKind::BashHeredocSubstitution,
+        format!("Bash 3.2 on macOS may reject step `{}`: a heredoc inside $(…) contains an odd number of backticks.", step.name),
+        "Move the heredoc outside $(…) or run the interpreter directly, for example python3 with -c.",
+    ))
+}
+
+/// Recognize simple heredoc delimiters in a substitution, including a quoted
+/// assignment and a header on the following line. Ignore each body's shell-like
+/// text until its delimiter. This advisory check does not parse arbitrary Bash.
+fn nested_heredoc_with_odd_backticks(script: &str) -> bool {
+    if !script.contains("$(") || !script.contains("<<") || !script.contains('`') {
+        return false;
+    }
+    let mut lines = script.lines();
+    let mut depth = 0usize;
+    while let Some(line) = lines.next() {
+        let mut chars = line.char_indices().peekable();
+        while let Some((i, c)) = chars.next() {
+            match c {
+                '\\' => {
+                    chars.next();
+                }
+                '\'' => {
+                    chars.find(|(_, c)| *c == '\'');
+                }
+                '#' if i == 0 || line[..i].ends_with(char::is_whitespace) => break,
+                '$' if chars.next_if(|(_, c)| *c == '(').is_some() => depth += 1,
+                ')' => depth = depth.saturating_sub(1),
+                '<' if chars.next_if(|(_, c)| *c == '<').is_some() => {
+                    let tabs = chars.next_if(|(_, c)| *c == '-').is_some();
+                    let tail = &line[i + 2 + usize::from(tabs)..];
+                    let Some(word) = tail.split_whitespace().next() else {
+                        break;
+                    };
+                    let delimiter = word.trim_matches(['\'', '"', '\\']);
+                    if delimiter.is_empty()
+                        || !delimiter
+                            .bytes()
+                            .all(|c| c.is_ascii_alphanumeric() || c == b'_')
+                    {
+                        break;
+                    }
+                    let mut odd = false;
+                    for body in lines.by_ref() {
+                        let body = if tabs {
+                            body.trim_start_matches('\t')
+                        } else {
+                            body
+                        };
+                        if body == delimiter {
+                            if depth > 0 && odd {
+                                return true;
+                            }
+                            break;
+                        }
+                        odd ^= body.matches('`').count() % 2 == 1;
+                    }
+                    break;
+                }
+                _ => {}
+            }
+        }
+    }
+    false
 }
 
 /// KT-2482 — whether `step` can end its output with `[SIGNAL: <signal>]`, the

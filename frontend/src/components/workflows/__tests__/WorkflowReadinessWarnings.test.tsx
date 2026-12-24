@@ -17,6 +17,15 @@ const warning = {
 describe('WorkflowReadinessWarnings (the editor)', () => {
   beforeEach(() => readiness.mockReset());
 
+  it('names the affected Bash step and offers a localized fix', async () => {
+    readiness.mockResolvedValue({ warnings: [{ ...warning, kind: 'bash_heredoc_substitution', steps: ['sanitize'] }] });
+    render(<WorkflowReadinessWarnings workflow={{ id: 'wf-1', updated_at: 't1' }} />);
+    const panel = await screen.findByTestId('readiness-warnings');
+    expect(panel.textContent).toContain('wf.warnings.bash_heredoc_substitution.title');
+    expect(panel.textContent).toContain('sanitize');
+    expect(panel.textContent).toContain('wf.warnings.bash_heredoc_substitution.fix');
+  });
+
   it('shows the warning while editing, and drops it once the saved step is fixed', async () => {
     readiness
       .mockResolvedValueOnce({ warnings: [warning] })

@@ -84,6 +84,7 @@ fn score(workflow: &Workflow, apis: &[ConfiguredApi]) -> ChainScore {
             crate::models::WorkflowWarningKind::DuplicatedExecScript => score.copied_scripts += 1,
             crate::models::WorkflowWarningKind::ForeachParentInOtherProject
             | crate::models::WorkflowWarningKind::UnreachableSignal
+            | crate::models::WorkflowWarningKind::BashHeredocSubstitution
             | crate::models::WorkflowWarningKind::MissingStepData
             | crate::models::WorkflowWarningKind::ShadowModelUnavailable => {}
         }

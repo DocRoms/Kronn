@@ -6924,6 +6924,8 @@ const zh: TranslationDict = {
   "wf.warnings.missing_step_data.fix": "请为变量添加默认值（例如 ?? \"null\"），或在此路径上跳过读取该变量的步骤。",
   "wf.warnings.shadow_model_unavailable.title": "某个影子使用的模型不可用",
   "wf.warnings.shadow_model_unavailable.fix": "请在该步骤的影子设置中选择其他模型。在此之前，每次运行都会跳过它。",
+  "wf.warnings.bash_heredoc_substitution.title": "macOS 上的 Bash 3.2 可能会拒绝此脚本",
+  "wf.warnings.bash_heredoc_substitution.fix": "$(…) 中的 heredoc 包含奇数个反引号。请将 heredoc 移到 $(…) 外，或直接运行解释器，例如使用 python3 的 -c 参数。",
   "wf.warnings.unreachable_signal.title": "某条规则等待其步骤永远不会发出的信号",
   "wf.warnings.unreachable_signal.fix": "改为依据该步骤会发出的信号分支：规则只识别末尾的 [SIGNAL: 值] 行。对于 Exec 步骤，请用专用退出码结束，并依据 exit_<代码> 分支。",
   "wf.unsafeSetup": "setup",

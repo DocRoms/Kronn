@@ -469,6 +469,8 @@ Release notes for 0.9.3 and earlier are available in the
   Failed Vitest runs through npm and pnpm show the error before the file counts (KT-1985).
 - Agent cards show why a model is on cooldown and when it will return.
   Operators can clear one pause without affecting other models or a renewed pause (KT-2128).
+- The workflow editor warns when a Bash command substitution contains a
+  heredoc that macOS Bash 3.2 may reject because of an unmatched backtick (KT-2483).
 
 ### Internal
 

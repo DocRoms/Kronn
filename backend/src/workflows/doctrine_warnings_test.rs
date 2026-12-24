@@ -44,6 +44,45 @@ fn exec(name: &str, command: &str, args: &[&str]) -> WorkflowStep {
     }
 }
 
+#[test]
+fn bash_32_can_reject_a_quoted_heredoc_in_a_substitution() {
+    let script = "out=$(python3 - <<'PY'\nprint(\"x ` y\")\nPY\n)\necho \"$out\"";
+    let mut wf = workflow(vec![exec("sanitize", "bash", &["-c", script])]);
+    wf.on_failure.push(exec(
+        "rollback",
+        "/bin/bash",
+        &["-lc", "out=\"$(\ncat <<-\"TXT\"\n\t`\n\tTXT\n)\""],
+    ));
+    let found = warnings(&wf, &[]);
+    assert_eq!(found.len(), 2, "{found:?}");
+    assert_eq!(found[0].steps, ["sanitize"]);
+    assert_eq!(found[1].steps, ["rollback"]);
+    assert!(found[0].message.contains("Bash 3.2"));
+    assert!(found[0].action.contains("python3"));
+}
+
+#[test]
+fn only_warn_about_odd_backticks_in_a_bash_command_substitution() {
+    let wf = workflow(vec![
+        exec("even", "bash", &["-c", "out=$(cat <<EOF\n`two`\nEOF\n)"]),
+        exec("plain", "bash", &["-c", "x=$(date)\ncat <<'EOF'\n`\nEOF"]),
+        exec("other", "python3", &["-c", "out=$(cat <<EOF\n`\nEOF\n)"]),
+        exec(
+            "argument",
+            "bash",
+            &["file.sh", "-c", "out=$(cat <<EOF\n`\nEOF\n)"],
+        ),
+        exec("comment", "bash", &["-c", "# out=$(cat <<EOF\n`\nEOF\n)"]),
+        exec("string", "bash", &["-c", "out=$(cat <<<EOF\n`\nEOF\n)"]),
+        exec(
+            "quoted",
+            "bash",
+            &["-c", "echo 'out=$(cat <<EOF\n`\nEOF\n)'"],
+        ),
+    ]);
+    assert!(warnings(&wf, &[]).is_empty());
+}
+
 fn github() -> ConfiguredApi {
     ConfiguredApi::from_base_url("GitHub", "https://api.github.com").unwrap()
 }
