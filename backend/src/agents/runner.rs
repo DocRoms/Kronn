@@ -2598,6 +2598,7 @@ pub struct ScriptedProcess {
     reported_usage: Option<u64>,
     reported_cost_usd_micros: Option<u64>,
     reported_prompt_cache: PromptCacheUsage,
+    raw_tokens: bool,
     activity_watched: bool,
     first_line_after: Option<Duration>,
 }
@@ -2621,7 +2622,16 @@ impl ScriptedProcess {
             reported_cost_usd_micros: None,
             reported_prompt_cache: PromptCacheUsage::default(),
             activity_watched: false,
+            raw_tokens: false,
             first_line_after: None,
+        }
+    }
+
+    /// Text fragments to concatenate as they are, as an HTTP agent streams them.
+    pub fn raw_tokens(fragments: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        Self {
+            raw_tokens: true,
+            ..Self::raw(fragments)
         }
     }
 
@@ -2642,6 +2652,7 @@ impl ScriptedProcess {
             reported_cost_usd_micros: None,
             reported_prompt_cache: PromptCacheUsage::default(),
             activity_watched: false,
+            raw_tokens: false,
             first_line_after: None,
         }
     }
@@ -2709,6 +2720,10 @@ impl ScriptedProcess {
 #[cfg(any(test, feature = "test-support"))]
 #[async_trait::async_trait]
 impl AgentIo for ScriptedProcess {
+    fn raw_token_stream(&self) -> bool {
+        self.raw_tokens
+    }
+
     async fn next_line(&mut self) -> Option<String> {
         if self.hangs_forever {
             std::future::pending::<()>().await;
@@ -10271,6 +10286,68 @@ pub fn strip_leading_thinking_blocks(input: &str) -> String {
     let mut visible = filter.push(input);
     visible.push_str(&filter.finish());
     visible
+}
+
+/// The answer of an HTTP agent once its run is over: only the text after a
+/// closing think tag the model never opened (KT-1939). The stream cannot know:
+/// the reasoning is already shown when the tag arrives.
+pub fn settle_http_answer(agent_type: &AgentType, answer: String) -> String {
+    if !is_http_chat_agent(agent_type) {
+        return answer;
+    }
+    let answer = strip_leading_thinking_blocks(&answer);
+    match unopened_thinking_end(&answer) {
+        Some((tag, after)) if answer[after..].trim().is_empty() => {
+            // Nothing follows: the text before the tag is all there is.
+            answer[..tag].trim_end().to_string()
+        }
+        Some((_, after)) => strip_leading_thinking_blocks(answer[after..].trim_start()),
+        None => answer,
+    }
+}
+
+/// Start and end of the last closing think tag that no opening tag precedes.
+/// A tag quoted in code, in JSON or in a step envelope is content.
+fn unopened_thinking_end(answer: &str) -> Option<(usize, usize)> {
+    if answer.trim_start().starts_with(['{', '[']) {
+        return None;
+    }
+    let mut fenced = false;
+    let mut offset = 0;
+    let mut end = None;
+    for line in answer.split_inclusive('\n') {
+        let start = offset;
+        offset += line.len();
+        let marker = line.trim_start();
+        if marker.starts_with("```") || marker.starts_with("~~~") {
+            fenced = !fenced;
+            continue;
+        }
+        if fenced {
+            continue;
+        }
+        if line.contains("---STEP_OUTPUT---") {
+            break;
+        }
+        let lower = line.to_ascii_lowercase();
+        let outside_code = |at: usize| lower[..at].matches('`').count() % 2 == 0;
+        let opens = LeadingThinkingFilter::OPEN_TAGS
+            .iter()
+            .filter_map(|tag| lower.find(tag))
+            .filter(|at| outside_code(*at))
+            .min();
+        for tag in LeadingThinkingFilter::CLOSE_TAGS {
+            for (at, _) in lower.match_indices(tag) {
+                if outside_code(at) && opens.is_none_or(|open| at < open) {
+                    end = end.max(Some((start + at, start + at + tag.len())));
+                }
+            }
+        }
+        if opens.is_some() {
+            break;
+        }
+    }
+    end
 }
 
 /// Bytes of an attempt's text held back while a replay may still follow. A

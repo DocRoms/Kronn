@@ -2613,6 +2613,7 @@ pub async fn drive_agent_to_output_bounded(
         output = cleaned;
         count.filter(|count| *count > 0)
     };
+    let output = runner::settle_http_answer(agent, output);
 
     match tokens_used {
         Some(tokens) => tracing::info!("Step '{}' finished — {} tokens used", step_name, tokens),
@@ -4457,6 +4458,16 @@ mod drive_agent_to_output_tests {
             .expect("clean exit");
         assert!(out.text.contains("first"));
         assert!(out.text.contains("second"));
+    }
+
+    #[tokio::test]
+    async fn an_http_step_keeps_no_reasoning_before_an_unopened_closing_tag() {
+        // KT-1939: the shadow comparison and the merge read this output.
+        let proc = ScriptedProcess::raw_tokens(["17 is", " prime.\n</th", "ink>\n\nYes."]);
+        let out = drive_agent_to_output(proc, None, None, LONG, &AgentType::Ollama, "step-think")
+            .await
+            .expect("clean exit");
+        assert_eq!(out.text, "Yes.");
     }
 
     #[tokio::test]

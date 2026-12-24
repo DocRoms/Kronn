@@ -1970,6 +1970,39 @@ fn leading_thinking_filter_drops_unclosed_private_reasoning() {
 }
 
 #[test]
+fn an_unopened_closing_think_tag_keeps_only_the_text_after_it() {
+    let settle = |text: &str| settle_http_answer(&AgentType::Ollama, text.to_string());
+    // KT-1939: the output seen on qwen3.8.
+    assert_eq!(
+        settle("Yes, 17 is a prime number.\n</think>\n\nYes, 17 is a prime number."),
+        "Yes, 17 is a prime number."
+    );
+    assert_eq!(settle("a</think>b</THINKING>réponse"), "réponse");
+    assert_eq!(settle("a</think><think>b</think>réponse"), "réponse");
+    // Reasoning only: the text stays, the tag goes.
+    assert_eq!(
+        settle("Le résultat est 4.\n</think>\n"),
+        "Le résultat est 4."
+    );
+}
+
+#[test]
+fn a_think_tag_that_is_content_stays_in_the_answer() {
+    for text in [
+        "Fermez avec `</think>` puis répondez.",
+        "Exemple :\n```\nraisonnement\n</think>\n```\nFin.",
+        "Un bloc <think>exemple</think> complet.",
+        r#"{"text":"avant</think>après"}"#,
+        "Fait.\n---STEP_OUTPUT---\n{\"data\":\"a</think>b\"}\n---END_STEP_OUTPUT---",
+    ] {
+        assert_eq!(settle_http_answer(&AgentType::Ollama, text.into()), text);
+    }
+    // A CLI agent has its own reasoning channel: its text is never cut.
+    let cli = "avant</think>après";
+    assert_eq!(settle_http_answer(&AgentType::ClaudeCode, cli.into()), cli);
+}
+
+#[test]
 fn text_encoded_tool_call_never_reaches_the_visible_message() {
     // KT-1543: LiteLLM (Gemini) wrote its call into `content`.
     let run = |chunks: &[&str]| {

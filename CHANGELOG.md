@@ -307,6 +307,10 @@ Release notes for 0.9.3 and earlier are available in the
 - A new push retires older CI tests and builds on the same pull
   request. The room explains when a job never got a runner and reports
   any later test failure on the same commit (KT-2592).
+- A local or HTTP model that writes its reasoning before a lone closing think tag
+  no longer leaves it in the saved answer, in discussions, workflow steps and
+  debates. The summary made before a debate no longer breaks its lines between
+  words (KT-1939).
 
 ### Internal
 

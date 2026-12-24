@@ -1005,6 +1005,7 @@ pub async fn generate_summary_on_demand(
         }
     }
     let _ = process.child.wait().await;
+    let out = runner::settle_http_answer(&disc.agent, out);
 
     if out.trim().is_empty() {
         return Err("Agent returned an empty summary".into());
