@@ -7678,6 +7678,10 @@ access_policies: Array<ApiAccessPolicyEntry>,
  */
 security: Array<McpSecurityStatus>,
 /**
+ * Docker cannot add kronn-internal to project files shared with host CLIs.
+ */
+internal_bridge_missing?: boolean,
+/**
  * KT-2333 — names two plugins share in one file, left out of it.
  */
 name_clashes?: Array<McpNameClash>,
@@ -9649,7 +9653,7 @@ export type ProjectLanguageStat = { language: string, bytes: number, };
 
 export type ProjectMcpSyncReport = { status: ProjectMcpSyncStatus, detail?: string | null, synced_at: string, };
 
-export type ProjectMcpSyncStatus = "Written" | "Unchanged" | "ReadOnly" | "MissingSecrets" | "NameClash" | "Failed";
+export type ProjectMcpSyncStatus = "Written" | "Unchanged" | "ReadOnly" | "MissingSecrets" | "MissingBridge" | "NameClash" | "Failed";
 
 export type ProjectRepositoryResource = { id: string, name: string, slug: string, kind: ProjectRepositoryResourceKind, level: ProjectRepositoryResourceLevel, adr_level: ResourceAdrLevel, status: ProjectRepositoryResourceStatus, approval_required: boolean, approved: boolean, repository_paths: Array<string>,
 /**

@@ -53,6 +53,14 @@ const reviewRun = {
 
 const scenarios: Record<string, Scenario> = {
   default: { responses: {} },
+  'missing-bridge': {
+    responses: {
+      '/api/mcps': {
+        servers: [], configs: [], customized_contexts: [], incompatibilities: [],
+        incomplete_configs: [], access_policies: [], security: [], internal_bridge_missing: true,
+      },
+    },
+  },
   'quota-room': {
     responses: {
       '/api/workflows': [{ ...reviewWorkflow, trigger_type: 'Manual', step_count: 1 }],

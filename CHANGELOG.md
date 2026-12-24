@@ -422,6 +422,9 @@ Release notes for 0.9.3 and earlier are available in the
 - Docker startup preserves an explicit `KRONN_DOCKER_SOCKET=1` when it
   regenerates `.env`. An environment setting takes precedence, and only
   `1` enables the socket (KT-2485).
+- When Docker cannot share the internal MCP script with the host, project
+  registration and the Plugins page now explain which file to mount and
+  how to set `KRONN_INTROSPECTION_PUBLIC_PATH` (KT-2581).
 
 ### Internal
 

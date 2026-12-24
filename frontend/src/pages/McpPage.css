@@ -35,10 +35,11 @@
 .mcp-warning-banner-title {
   font-size: var(--kr-fs-sm);
   font-weight: 700;
-  color: var(--kr-warning, #fbbf24);
+  color: var(--kr-warning-ink);
   margin-bottom: var(--kr-sp-2);
 }
 .mcp-warning-banner-hint {
+  overflow-wrap: anywhere;
   font-size: var(--kr-fs-xs);
   color: var(--kr-text-secondary);
   margin: 0 0 var(--kr-sp-3) 0;

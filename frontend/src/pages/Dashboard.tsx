@@ -1276,8 +1276,11 @@ export function Dashboard({ onReset }: DashboardProps) {
                   if (!folderPath.trim() || folderLoading) return;
                   setFolderLoading(true);
                   try {
-                    await projectsApi.addFolder({ path: folderPath.trim(), name: folderName.trim() || undefined });
+                    const project = await projectsApi.addFolder({ path: folderPath.trim(), name: folderName.trim() || undefined });
                     toast(t('projects.folder.success'), 'success');
+                    if (project.mcp_sync_report?.status === 'MissingBridge') {
+                      toast(`${t('mcp.missingBridge.title')}. ${t('mcp.missingBridge.hint')}`, 'warning');
+                    }
                     setShowBootstrap(false);
                     setFolderPath('');
                     setFolderName('');

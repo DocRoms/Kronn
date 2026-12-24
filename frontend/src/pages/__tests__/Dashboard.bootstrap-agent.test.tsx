@@ -214,6 +214,15 @@ describe('Dashboard — add a local folder (KT-2335)', () => {
     expect(addFolder).toHaveBeenCalledWith({ path: '/home/me/notes', name: undefined });
   });
 
+  it('warns when the folder was added without the Docker bridge', async () => {
+    addFolder.mockResolvedValue({ mcp_sync_report: { status: 'MissingBridge' } });
+    await openBootstrap([]);
+    const path = screen.getByTestId('add-folder-path');
+    fireEvent.change(path, { target: { value: '/home/me/notes' } });
+    await act(async () => { fireEvent.submit(path.closest('form')!); });
+    expect(screen.getByText(/KRONN_INTROSPECTION_PUBLIC_PATH/)).toBeInTheDocument();
+  });
+
   it('fills the path from the folder picker, and its Escape leaves the modal open', async () => {
     browse.mockResolvedValue({
       path: '/home/me', parent: '/home', roots: [],

@@ -187,6 +187,10 @@ async fn a_project_added_through_the_api_gets_the_kronn_tools_at_once() {
             .await
         };
         assert!(created.0.success, "{:?}", created.0.error);
+        assert!(
+            created.0.data.as_ref().unwrap().mcp_sync_report.is_some(),
+            "{name}: missing sync receipt"
+        );
         let written = std::fs::read_to_string(dir.join(".mcp.json"))
             .unwrap_or_else(|e| panic!("{name}: no .mcp.json after creation: {e}"));
         assert!(written.contains("kronn-internal"), "{name}: {written}");

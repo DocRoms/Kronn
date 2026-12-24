@@ -762,7 +762,7 @@ export function ProjectCard({
   const mcpSyncTone = proj.mcp_sync_report?.status === 'Written' || proj.mcp_sync_report?.status === 'Unchanged'
     ? 'success'
     : proj.mcp_sync_report?.status === 'ReadOnly' || proj.mcp_sync_report?.status === 'MissingSecrets'
-      || proj.mcp_sync_report?.status === 'NameClash'
+      || proj.mcp_sync_report?.status === 'NameClash' || proj.mcp_sync_report?.status === 'MissingBridge'
       ? 'warning'
       : 'error';
   // 0.8.2 — Tracker-MCP hint. The audit Phase 3 + AutoPilot workflow get
@@ -1615,7 +1615,9 @@ export function ProjectCard({
         <span className="project-status-chip" data-tone="warning"><AlertTriangle size={10} /> {t('projects.writeAccess.readOnlyShort')}</span>
       )}
       {proj.mcp_sync_report && (
-        <span className="project-status-chip" data-tone={mcpSyncTone} title={proj.mcp_sync_report.detail ?? undefined}>
+        <span className="project-status-chip" data-tone={mcpSyncTone} title={
+          proj.mcp_sync_report.status === 'MissingBridge' ? t('mcp.missingBridge.hint') : proj.mcp_sync_report.detail ?? undefined
+        }>
           <Plug size={10} /> {t(`projects.mcpSync.${proj.mcp_sync_report.status}`)}
         </span>
       )}

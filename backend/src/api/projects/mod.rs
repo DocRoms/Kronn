@@ -370,26 +370,34 @@ pub async fn new_folder(
 /// opened in it by hand finds Kronn's tools without waiting for a restart or
 /// a first discussion (KT-1981). Best-effort, like every other sync. A path
 /// that is no directory yet gets nothing: the sync would create it.
-pub async fn sync_new_project(state: &AppState, project_id: &str, project_path: &str) {
+pub async fn sync_new_project(
+    state: &AppState,
+    project_id: &str,
+    project_path: &str,
+) -> Option<crate::models::ProjectMcpSyncReport> {
     if !crate::core::scanner::resolve_host_path(project_path).is_dir() {
-        return;
+        return None;
     }
     let Some(secret) = state.config.read().await.encryption_secret.clone() else {
         tracing::debug!(
             "Skipping MCP sync for new project {project_id}: no encryption secret configured"
         );
-        return;
+        return None;
     };
     let pid = project_id.to_string();
-    if let Err(e) = state
+    match state
         .db
         .with_conn(move |conn| {
             crate::core::mcp_scanner::sync_project_with_report(conn, &pid, &secret);
-            Ok::<_, anyhow::Error>(())
+            Ok(crate::db::projects::get_project(conn, &pid)?.and_then(|p| p.mcp_sync_report))
         })
         .await
     {
-        tracing::warn!("MCP sync failed for new project {project_id}: {e}");
+        Ok(report) => report,
+        Err(e) => {
+            tracing::warn!("MCP sync failed for new project {project_id}: {e}");
+            None
+        }
     }
 }
 

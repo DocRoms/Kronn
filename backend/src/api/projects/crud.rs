@@ -448,7 +448,8 @@ pub async fn create(
             crate::core::task_worker_lane_settings::register_project(std::path::Path::new(
                 &project.path,
             ));
-            super::sync_new_project(&state, &project.id, &project.path).await;
+            project.mcp_sync_report =
+                super::sync_new_project(&state, &project.id, &project.path).await;
             Json(ApiResponse::ok(project))
         }
         Err(e) => Json(ApiResponse::err(format!("DB error: {}", e))),
@@ -632,7 +633,8 @@ pub async fn add_folder(
             crate::core::task_worker_lane_settings::register_project(std::path::Path::new(
                 &project.path,
             ));
-            super::sync_new_project(&state, &project.id, &project.path).await;
+            project.mcp_sync_report =
+                super::sync_new_project(&state, &project.id, &project.path).await;
             Json(ApiResponse::ok(project))
         }
         Err(e) => Json(ApiResponse::err(format!("DB error: {}", e))),

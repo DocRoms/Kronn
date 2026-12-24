@@ -35,6 +35,13 @@ export function McpPage(props: McpPageProps) {
         />
       )}
 
+      {mcpOverview.internal_bridge_missing && (
+        <div className="mcp-warning-banner" role="status" data-testid="mcp-missing-bridge">
+          <div className="mcp-warning-banner-title">{t('mcp.missingBridge.title')}</div>
+          <p className="mcp-warning-banner-hint">{t('mcp.missingBridge.hint')}</p>
+        </div>
+      )}
+
       {/* Incomplete-config warning banner. Lists the MCPs whose env_keys
           are declared but values are missing/empty — those would fail
           handshake at agent boot and slow down every Kronn-spawned run.

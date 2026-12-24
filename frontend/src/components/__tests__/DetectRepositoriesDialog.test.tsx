@@ -59,6 +59,15 @@ describe('Detect repositories', () => {
     expect(projectsApi.create).not.toHaveBeenCalled();
   });
 
+  it('warns once when several added projects cannot use the Docker bridge', async () => {
+    const { toast, onAdded } = await openDialog();
+    vi.mocked(projectsApi.create).mockResolvedValue({ mcp_sync_report: { status: 'MissingBridge' } } as never);
+    await act(async () => { fireEvent.click(screen.getByTestId('detect-repos-add')); });
+    expect(toast.mock.calls.filter(([, tone]) => tone === 'warning')).toHaveLength(1);
+    expect(toast).toHaveBeenCalledWith(expect.stringContaining('KRONN_INTROSPECTION_PUBLIC_PATH'), 'warning');
+    expect(onAdded).toHaveBeenCalledTimes(1);
+  });
+
   it('adds only the repositories that stay checked', async () => {
     const { onAdded, onClose, toast } = await openDialog();
     fireEvent.click(screen.getByRole('checkbox', { name: 'beta' }));
