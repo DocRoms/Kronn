@@ -1129,7 +1129,7 @@ fn build_tool_catalogue() -> Vec<Value> {
             "type": "function",
             "function": {
                 "name": "task_update",
-                "description": "Patch one Planning task by KT reference or UUID. Only supplied fields change. A `definition_of_done` edit answers with `dod_adoption`: per live execution, whether it adopted the new Definition of Done (an execution under review keeps its launch-time one until request_changes adopts the current one).",
+                "description": "Patch one Planning task by KT reference or UUID. Only supplied fields change. `add_tags`/`remove_tags` keep the other tags; `tags` replaces them all. A `definition_of_done` edit answers with `dod_adoption`: per live execution, whether it adopted the new Definition of Done (an execution under review keeps its launch-time one until request_changes adopts the current one).",
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -1143,6 +1143,8 @@ fn build_tool_catalogue() -> Vec<Value> {
                         "rank": { "type": "integer" },
                         "project_ids": { "type": "array", "items": { "type": "string" } },
                         "tags": { "type": "array", "items": { "type": "string" } },
+                        "add_tags": { "type": "array", "items": { "type": "string" } },
+                        "remove_tags": { "type": "array", "items": { "type": "string" } },
                         "definition_of_done": { "type": "array", "items": { "type": "object" } },
                         "links": { "type": "array", "items": { "type": "object" } }
                     },

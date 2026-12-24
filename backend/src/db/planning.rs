@@ -1957,6 +1957,8 @@ fn pin_only(request: &UpdatePlanningTaskRequest) -> Option<bool> {
         rank,
         project_ids,
         tags,
+        add_tags,
+        remove_tags,
         definition_of_done,
         links,
         pinned,
@@ -1971,6 +1973,8 @@ fn pin_only(request: &UpdatePlanningTaskRequest) -> Option<bool> {
         && rank.is_none()
         && project_ids.is_none()
         && tags.is_none()
+        && add_tags.is_none()
+        && remove_tags.is_none()
         && definition_of_done.is_none()
         && links.is_none();
     pinned.filter(|_| nothing_else)
@@ -2024,9 +2028,28 @@ pub fn update_task(
         .as_ref()
         .map(|tags| normalize_tags(tags))
         .transpose()?;
+    let edits_tags = request.add_tags.is_some() || request.remove_tags.is_some();
+    if edits_tags && tags.is_some() {
+        bail!("`tags` replaces every tag: use it alone, or `add_tags` and `remove_tags`");
+    }
+    let added = normalize_tags(request.add_tags.as_deref().unwrap_or_default())?;
+    let removed = normalize_tags(request.remove_tags.as_deref().unwrap_or_default())?;
+    if let Some(both) = added
+        .iter()
+        .find(|tag| removed.iter().any(|gone| gone.eq_ignore_ascii_case(tag)))
+    {
+        bail!("Tag `{both}` is both added and removed");
+    }
 
     let transaction = NestableTx::begin(conn)?;
     let existing = get_task(&transaction, task_id)?.context("Planning task not found")?;
+    if edits_tags {
+        // Computed on what this very transaction reads: nothing is lost.
+        let mut merged = existing.summary.tags.clone();
+        merged.retain(|tag| !removed.iter().any(|gone| gone.eq_ignore_ascii_case(tag)));
+        merged.extend(added);
+        tags = Some(normalize_tags(&merged)?);
+    }
     let archives = request.status == Some(PlanningTaskStatus::Archived)
         && existing.summary.status != PlanningTaskStatus::Archived;
     if archives {
@@ -2152,9 +2175,14 @@ pub fn update_task(
         // KT-2243 — what « Restore » brings the task back to.
         changes["previous_status"] = serde_json::to_value(existing.summary.status)?;
     }
-    if let Some(tags) = tags.as_ref().filter(|_| !kept_board_tags.is_empty()) {
+    if let Some(tags) = tags
+        .as_ref()
+        .filter(|_| edits_tags || !kept_board_tags.is_empty())
+    {
         // The tags written, the board tags kept included (KT-2210).
         changes["tags"] = serde_json::to_value(tags)?;
+    }
+    if !kept_board_tags.is_empty() {
         changes["kept_board_tags"] = serde_json::to_value(&kept_board_tags)?;
     }
     if !removed_dod.is_empty() {
@@ -3782,6 +3810,48 @@ mod tests {
         assert!(tasks_by_idempotency_prefix(&conn, "").is_err());
     }
 
+    /// KT-799 — two writers that both read the task before writing: each one's
+    /// tag stays, and a removal touches its own tag only.
+    #[test]
+    fn tags_added_by_two_writers_are_both_kept() {
+        let conn = connection();
+        let mut create = request("Tagged");
+        create.tags = vec!["bug".into(), "phase:plan".into()];
+        let id = create_task(&conn, &create).unwrap().summary.id;
+        let edit = |add: &[&str], remove: &[&str]| {
+            let list = |tags: &[&str]| {
+                (!tags.is_empty()).then(|| tags.iter().map(|t| t.to_string()).collect())
+            };
+            UpdatePlanningTaskRequest {
+                add_tags: list(add),
+                remove_tags: list(remove),
+                ..update_request()
+            }
+        };
+        let phase = edit(&["phase:code"], &["phase:plan"]);
+        let agent = edit(&["needs-review", "BUG"], &[]);
+        update_task(&conn, &id, &phase).unwrap();
+        let mut tags = update_task(&conn, &id, &agent).unwrap().summary.tags;
+        tags.sort();
+        assert_eq!(tags, ["bug", "needs-review", "phase:code"]);
+        let changes: String = conn
+            .query_row(
+                "SELECT changes_json FROM planning_task_events
+                  WHERE task_id = ?1 ORDER BY rowid DESC LIMIT 1",
+                [&id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(changes.contains("needs-review"), "{changes}");
+
+        let mut mixed = edit(&["x"], &[]);
+        mixed.tags = Some(vec![]);
+        assert!(update_task(&conn, &id, &mixed).is_err());
+        assert!(update_task(&conn, &id, &edit(&["x"], &["X"])).is_err());
+        let kept = get_task(&conn, &id).unwrap().unwrap().summary.tags;
+        assert_eq!(kept.len(), 3, "a refused edit changes nothing");
+    }
+
     fn update_request() -> UpdatePlanningTaskRequest {
         UpdatePlanningTaskRequest {
             pinned: None,
@@ -3794,6 +3864,8 @@ mod tests {
             rank: None,
             project_ids: None,
             tags: None,
+            add_tags: None,
+            remove_tags: None,
             definition_of_done: None,
             links: None,
             actor: PlanningActor::default(),
@@ -4006,6 +4078,8 @@ mod tests {
             rank: None,
             project_ids: None,
             tags: None,
+            add_tags: None,
+            remove_tags: None,
             definition_of_done: None,
             links: None,
             actor: PlanningActor::default(),
@@ -4168,6 +4242,8 @@ mod tests {
                 rank: None,
                 project_ids: None,
                 tags: None,
+                add_tags: None,
+                remove_tags: None,
                 definition_of_done: None,
                 links: None,
                 actor: PlanningActor::default(),
@@ -4432,6 +4508,8 @@ mod tests {
             rank: None,
             project_ids: None,
             tags: None,
+            add_tags: None,
+            remove_tags: None,
             definition_of_done: None,
             links: None,
             actor: PlanningActor::default(),

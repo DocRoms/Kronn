@@ -607,8 +607,18 @@ pub struct UpdatePlanningTaskRequest {
     pub rank: Option<i64>,
     #[serde(default)]
     pub project_ids: Option<Vec<String>>,
+    /// Replaces every tag of the task.
     #[serde(default)]
     pub tags: Option<Vec<String>>,
+    /// Adds these tags and leaves the others as they are now (KT-799), so two
+    /// writers never erase each other's. Not with `tags`.
+    #[serde(default)]
+    #[ts(optional)]
+    pub add_tags: Option<Vec<String>>,
+    /// Removes these tags only. Not with `tags`.
+    #[serde(default)]
+    #[ts(optional)]
+    pub remove_tags: Option<Vec<String>>,
     #[serde(default)]
     pub definition_of_done: Option<Vec<CreatePlanningDodItem>>,
     #[serde(default)]

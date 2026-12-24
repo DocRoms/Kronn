@@ -264,6 +264,8 @@ fn update(
         rank: None,
         project_ids: None,
         tags: None,
+        add_tags: None,
+        remove_tags: None,
         definition_of_done: None,
         links: None,
         actor: actor.clone(),
@@ -984,6 +986,8 @@ mod tests {
                 rank: None,
                 project_ids: None,
                 tags: Some(tags.iter().map(|tag| tag.to_string()).collect()),
+                add_tags: None,
+                remove_tags: None,
                 definition_of_done: None,
                 links: None,
                 actor: PlanningActor {

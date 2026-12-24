@@ -627,6 +627,8 @@ fn empty_update() -> UpdatePlanningTaskRequest {
         rank: None,
         project_ids: None,
         tags: None,
+        add_tags: None,
+        remove_tags: None,
         definition_of_done: None,
         links: None,
         actor: Default::default(),

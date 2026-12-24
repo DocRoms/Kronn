@@ -38,6 +38,8 @@ fn update_request() -> UpdatePlanningTaskRequest {
         rank: None,
         project_ids: None,
         tags: None,
+        add_tags: None,
+        remove_tags: None,
         definition_of_done: None,
         links: None,
         actor: PlanningActor::default(),

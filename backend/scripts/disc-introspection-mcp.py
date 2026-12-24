@@ -452,11 +452,11 @@ TOOLS = [
                 "title": {"type": "string"},
                 "discussion_id": {
                     "type": "string",
-                    "description": "Existing discussion to receive the task. Defaults to the discussion bound to this MCP runtime.",
+                    "description": "Existing discussion that receives the task. Default: this one.",
                 },
                 "idempotency_key": {
                     "type": "string",
-                    "description": "Stable key for this one logical create, scoped to the target discussion; see tool_manual.",
+                    "description": "Stable key of this create, per discussion; see tool_manual.",
                 },
                 "description": {"type": "string"},
                 "status": {
@@ -500,10 +500,10 @@ TOOLS = [
     {
         "name": "task_update",
         "description": (
-            "Patch one planning task by KT reference or UUID. Only supplied "
-            "fields change. Set parent_id or blocked_reason to null to clear "
-            "it. Full-array fields (projects, tags, DoD, links) replace their "
-            "current collection."
+            "Patch a planning task by KT reference or UUID. Only supplied "
+            "fields change; null clears parent_id, blocked_reason. "
+            "Projects, tags, DoD and links replace theirs; "
+            "add_tags/remove_tags keep the others."
         ),
         "inputSchema": {
             "type": "object",
@@ -524,6 +524,8 @@ TOOLS = [
                 "rank": {"type": "integer"},
                 "project_ids": {"type": "array", "items": {"type": "string"}},
                 "tags": {"type": "array", "items": {"type": "string"}},
+                "add_tags": {"type": "array", "items": {"type": "string"}},
+                "remove_tags": {"type": "array", "items": {"type": "string"}},
                 "definition_of_done": {"type": "array", "items": {"type": "object"}},
                 "links": {"type": "array", "items": {"type": "object"}},
                 "source_message_id": {"type": "string"},
@@ -534,9 +536,8 @@ TOOLS = [
     {
         "name": "task_link_discussion",
         "description": (
-            "Add a task to one discussion's plan, as active or later, "
-            "optionally as its single primary objective. Defaults to the "
-            "current discussion."
+            "Add a task to a discussion's plan (default: this one), "
+            "optionally as its single primary objective."
         ),
         "inputSchema": {
             "type": "object",
@@ -555,8 +556,8 @@ TOOLS = [
         "name": "task_unlink_discussion",
         "description": (
             "The reverse: take a task out of a discussion's plan. The task, "
-            "its history and its other discussions are kept; unlinking twice "
-            "is not an error."
+            "its history and its other discussions are kept; repeating it "
+            "is fine."
         ),
         "inputSchema": {
             "type": "object",
@@ -5114,6 +5115,7 @@ def call_task_update(args):
     for key in (
         "title", "description", "status", "priority", "parent_id",
         "blocked_reason", "rank", "project_ids", "tags",
+        "add_tags", "remove_tags",
         "definition_of_done", "links",
     ):
         if key in args:
@@ -11367,6 +11369,8 @@ TOOL_MANUALS["task_create"] = (
     "human, opens it in write."
 )
 TOOL_MANUALS["task_update"] = (
+    "To change one tag, use `add_tags` and `remove_tags`: they leave every other tag as "
+    "it is, so two writers never erase each other's. "
     "`tags` replaces the task's tags, with one exception: a tag of a task board the "
     "open task is a card of stays, so a board row's tags written back never take it "
     "off its board. The receipt then names it in `kept_board_tags` with a note. The "
