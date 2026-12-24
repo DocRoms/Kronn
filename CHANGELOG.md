@@ -391,6 +391,8 @@ Release notes for 0.9.3 and earlier are available in the
   A rejected message reports the validation error directly (KT-2593).
 - Room receipts distinguish missing sources from broken citations and
   locate them in the submitted text without quoting private content (KT-2589).
+- Rooms recognize registered checkout paths and report existing access
+  without opening an unnecessary approval card (KT-2459).
 
 ### Internal
 

@@ -541,7 +541,11 @@ owning public object is the addressable boundary.
   (one sub-task per repository), `room_scope()` shows what the room reaches and
   `room_scope({project, access, reason})` asks the human for it (`access` is
   `read`, `plan` or `code`; the stored and wire value `write` of older versions
-  is read as `plan`). Standard requires human approval. Trusted can grant
+  is read as `plan`). Identify a project by ID, unique name or registered absolute
+  checkout path. For the primary project and existing grants, `already_granted`
+  reports the room's access level without opening a new card. Agent file
+  permissions still apply (KT-2459). Standard requires human approval for
+  new grants. Trusted can grant
   `read` and `plan` automatically. Only Full can also grant `code` automatically.
   Check for `granted_by_trust`. A pending request already has an approval
   card in the room. Skip any duplicate question. With `plan` or `code`,

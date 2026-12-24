@@ -31,6 +31,40 @@ fn room() -> Vec<String> {
 }
 
 #[test]
+fn scope_paths_only_match_one_registered_checkout() {
+    let conn = connection();
+    conn.execute(
+        "UPDATE projects SET path = '/repos/café' WHERE id = 'p1'",
+        [],
+    )
+    .unwrap();
+    conn.execute(
+        "UPDATE projects SET name = '/repos/café' WHERE id = 'p2'",
+        [],
+    )
+    .unwrap();
+    let resolve = |value| resolve_project(&conn, value).unwrap();
+    assert_eq!(resolve("/repos/café/").as_deref(), Some("p1"));
+    assert_eq!(resolve("p2").as_deref(), Some("p2"));
+    for unknown in [
+        "/repos",
+        "/repos/café/src",
+        "/repos/else/../café",
+        "/repos/café-copy",
+    ] {
+        assert_eq!(resolve(unknown), None);
+    }
+    conn.execute(
+        "UPDATE projects SET path = '/repos/café/' WHERE id = 'p3'",
+        [],
+    )
+    .unwrap();
+    assert_eq!(resolve("/repos/café"), None);
+    conn.execute("UPDATE projects SET path = id", []).unwrap();
+    assert_eq!(resolve("/repos/café"), None, "path-shaped name");
+}
+
+#[test]
 fn full_room_runs_workers_everywhere_without_rewriting_saved_grants() {
     use crate::models::{TrustLevel, TrustScope};
     let conn = connection();
@@ -281,7 +315,7 @@ fn a_request_stays_pending_until_a_human_decides() {
             "@claude"
         )
         .unwrap(),
-        Filed::AlreadyGranted
+        Filed::AlreadyGranted(ScopeAccess::Plan)
     ));
 }
 
@@ -1278,7 +1312,7 @@ fn a_code_request_waits_for_a_human_who_may_narrow_it_to_plan() {
             "@claude"
         )
         .unwrap(),
-        Filed::AlreadyGranted
+        Filed::AlreadyGranted(ScopeAccess::Code)
     ));
 }
 

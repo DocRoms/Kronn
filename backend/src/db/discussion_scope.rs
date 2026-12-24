@@ -340,7 +340,9 @@ fn project_exists(conn: &Connection, project_id: &str) -> Result<bool> {
         .is_some())
 }
 
-/// A project named by id or, failing that, by its unique name.
+/// Prefer a registered id, then a unique absolute checkout path or name.
+/// A path is an identifier only. Never probe an agent-supplied path, follow
+/// symlinks, infer a project from a descendant, or use it as a grant root.
 pub fn resolve_project(conn: &Connection, project: &str) -> Result<Option<String>> {
     let project = project.trim();
     if project.is_empty() {
@@ -348,6 +350,23 @@ pub fn resolve_project(conn: &Connection, project: &str) -> Result<Option<String
     }
     if project_exists(conn, project)? {
         return Ok(Some(project.to_owned()));
+    }
+    let path = std::path::Path::new(project);
+    if path.is_absolute() || project.starts_with('/') {
+        let mut statement = conn.prepare("SELECT id, path FROM projects WHERE path IS NOT NULL")?;
+        let mut rows = statement.query([])?;
+        let mut found = None;
+        while let Some(row) = rows.next()? {
+            let registered: String = row.get(1)?;
+            if path == std::path::Path::new(&registered) {
+                if found.is_some() {
+                    return Ok(None);
+                }
+                found = Some(row.get(0)?);
+            }
+        }
+        // A path-shaped name cannot shadow a checkout or resolve a missing one.
+        return Ok(found);
     }
     let mut statement = conn.prepare("SELECT id FROM projects WHERE name = ?1 LIMIT 2")?;
     let ids: Vec<String> = statement
@@ -1063,7 +1082,7 @@ pub enum Filed {
     /// The same project is already pending: that request stands.
     AlreadyPending(DiscussionScopeRequest),
     /// The room already reaches the project at that level.
-    AlreadyGranted,
+    AlreadyGranted(ScopeAccess),
 }
 
 fn request_by_id(conn: &Connection, request_id: &str) -> Result<Option<DiscussionScopeRequest>> {
@@ -1125,18 +1144,20 @@ pub fn file_request(
     };
     if let Some(project_id) = project_id {
         if primary == project_id {
-            return Ok(Filed::AlreadyGranted);
+            return Ok(Filed::AlreadyGranted(ScopeAccess::Code));
         }
         let granted = granted_projects(conn, &[discussion_id.to_owned()])?;
-        let reached = match access {
-            ScopeAccess::Read => granted.all.is_some() || granted.read.contains(project_id),
-            ScopeAccess::Plan => {
-                granted.all.is_some_and(|all| all.plans()) || granted.write.contains(project_id)
-            }
-            ScopeAccess::Code => granted.code.contains(project_id),
+        let held = if granted.code.contains(project_id) {
+            Some(ScopeAccess::Code)
+        } else if granted.write.contains(project_id) || granted.all.is_some_and(|all| all.plans()) {
+            Some(ScopeAccess::Plan)
+        } else if granted.read.contains(project_id) {
+            Some(ScopeAccess::Read)
+        } else {
+            granted.all
         };
-        if reached {
-            return Ok(Filed::AlreadyGranted);
+        if let Some(level) = held.filter(|level| level.covers(access)) {
+            return Ok(Filed::AlreadyGranted(level));
         }
     }
     let pending: Option<String> = conn
