@@ -25,7 +25,7 @@ import { NotInCatalogField } from '../NotInCatalogField';
 import { SearchableSelect } from '../SearchableSelect';
 import { useApi } from '../../hooks/useApi';
 import { useModelCatalogSnapshot } from '../../hooks/useModelCatalogSnapshot';
-import type { AgentConfig, AgentDetection, AgentsConfig, AgentType, FallbackMode, ModelTier, ModelTierConfig, ModelTiersConfig, UsageReport } from '../../types/generated';
+import type { AgentConfig, AgentDetection, AgentsConfig, AgentType, Cooldown, FallbackMode, ModelTier, ModelTierConfig, ModelTiersConfig, UsageReport } from '../../types/generated';
 
 /** Where each agent's config lives, and how many runs it allows by default.
  *  `null` = unlimited: a remote endpoint someone else scales is not this
@@ -289,6 +289,21 @@ export function AgentsSection({
   // KT-1693 — the fallback of every mode row, the cooldowns still running, and
   // everything a fallback can be.
   const fallbackData = useFallbackData(agents);
+  const clearCooldown = useAsyncGuard(async (row: Cooldown) => {
+    const scope = row.model || t('usage.filter.allModels');
+    if (!(await confirm({
+      title: t('agents.clearCooldownConfirm', AGENT_LABELS[row.agent], scope),
+      confirmLabel: t('agents.clearCooldown'),
+      tone: 'primary',
+    }))) return;
+    try {
+      const cleared = await configApi.clearAgentCooldown(row);
+      fallbackData.refetch();
+      if (!cleared) toast(t('agents.cooldownChanged'), 'info');
+    } catch (error) {
+      toast(t('common.actionFailed', userError(error)), 'error');
+    }
+  });
   // KT-1706 — the media sources an image or video fallback can be: ComfyUI and the named connections.
   const [mediaConnections, setMediaConnections] = useState<ExternalApiConnectionView[]>([]);
   const [comfyMedia, setComfyMedia] = useState<ComfyMediaSource | null>(null);
@@ -768,7 +783,8 @@ export function AgentsSection({
         hint={slots.hint}
         options={options}
         chains={overview?.chains ?? []}
-        cooldown={overview?.cooldowns.find((cooldown) => cooldown.agent === agentType)}
+        cooldowns={overview?.cooldowns.filter((cooldown) => cooldown.agent === agentType)}
+        onClearCooldown={clearCooldown}
         onOpenAgent={(source) => {
           setExpandedAgents((current) => new Set(current).add(source));
           document.querySelector(`[data-agent-type="${source}"]`)?.scrollIntoView?.({ block: 'center', behavior: 'smooth' });

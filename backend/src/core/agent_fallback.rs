@@ -1166,11 +1166,13 @@ pub fn stop_notice_in(
 
 // ─── Cooldown ────────────────────────────────────────────────────────────
 
-/// An agent left alone until `until`: new turns go straight to its fallback.
-#[derive(Debug, Clone, PartialEq, serde::Serialize, ts_rs::TS)]
+/// New turns within this scope go to the fallback until `until`.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, ts_rs::TS)]
 #[ts(export)]
 pub struct Cooldown {
     pub agent: AgentType,
+    /// An empty model means every model of this agent.
+    pub model: String,
     pub until: DateTime<Utc>,
     /// A [`Trigger::code`].
     pub reason: String,
@@ -1242,22 +1244,27 @@ pub fn active_cooldown_for(
     now: DateTime<Utc>,
 ) -> anyhow::Result<Option<Cooldown>> {
     let mut statement = conn.prepare(
-        "SELECT until, reason FROM agent_fallback_cooldowns
+        "SELECT until, reason, model FROM agent_fallback_cooldowns
          WHERE agent = ?1 AND model IN ('', ?2)",
     )?;
     let rows = statement
         .query_map(params![key(agent), model], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+            ))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows
         .into_iter()
-        .filter_map(|(until, reason)| {
+        .filter_map(|(until, reason, model)| {
             let until = DateTime::parse_from_rfc3339(&until)
                 .ok()?
                 .with_timezone(&Utc);
             (until > now).then_some(Cooldown {
                 agent: agent.clone(),
+                model,
                 until,
                 reason,
             })
@@ -1309,34 +1316,51 @@ pub fn any_cooldown_running(conn: &Connection, now: DateTime<Utc>) -> anyhow::Re
     }))
 }
 
-/// Every agent-wide cooldown still running, for the agent cards. A model-scoped
-/// one is not an agent-wide one: the other models of the agent keep answering.
+/// Every active scope on the agent cards, agent-wide first for each agent.
 pub fn list_cooldowns(conn: &Connection, now: DateTime<Utc>) -> anyhow::Result<Vec<Cooldown>> {
-    let mut statement =
-        conn.prepare("SELECT agent, until, reason FROM agent_fallback_cooldowns WHERE model = ''")?;
+    let mut statement = conn.prepare(
+        "SELECT agent, until, reason, model FROM agent_fallback_cooldowns ORDER BY agent, model",
+    )?;
     let rows = statement
         .query_map([], |row| {
             Ok((
                 row.get::<_, String>(0)?,
                 row.get::<_, String>(1)?,
                 row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
             ))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows
         .into_iter()
-        .filter_map(|(agent, until, reason)| {
+        .filter_map(|(agent, until, reason, model)| {
             let agent = crate::db::orchestration::agent_type_from_db(&agent).ok()?;
             let until = DateTime::parse_from_rfc3339(&until)
                 .ok()?
                 .with_timezone(&Utc);
             (until > now).then_some(Cooldown {
                 agent,
+                model,
                 until,
                 reason,
             })
         })
         .collect())
+}
+
+/// An operator can lift just the displayed refusal. Do not clear another
+/// model or a new deadline that arrived while the card was open.
+pub fn clear_displayed_cooldown(conn: &Connection, row: &Cooldown) -> anyhow::Result<bool> {
+    Ok(conn.execute(
+        "DELETE FROM agent_fallback_cooldowns
+         WHERE agent = ?1 AND model = ?2 AND until = ?3 AND reason = ?4",
+        params![
+            key(&row.agent),
+            row.model,
+            row.until.to_rfc3339(),
+            row.reason
+        ],
+    )? == 1)
 }
 
 /// The provider answers again (a re-check, a login, a new key): the agent is

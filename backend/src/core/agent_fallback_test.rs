@@ -1578,8 +1578,7 @@ fn the_notice_dates_a_reset_that_is_not_today() {
     assert_eq!(stamp_from(today, now), "19:00 UTC");
 }
 
-/// KT-2048 — a model-scoped cooldown is not an agent-wide one: the agent cards
-/// and the fallback choice of other links do not see it, the scoped read does.
+/// KT-2048 / KT-2128 — show the scope without changing the fallback choice.
 #[test]
 fn a_scoped_cooldown_holds_its_model_and_nothing_else() {
     let connection = connection();
@@ -1593,7 +1592,11 @@ fn a_scoped_cooldown_holds_its_model_and_nothing_else() {
         now,
     )
     .unwrap();
-    assert!(list_cooldowns(&connection, now).unwrap().is_empty());
+    let rows = list_cooldowns(&connection, now).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].model, "claude-fable-5-2[1m]");
+    assert_eq!(rows[0].until, at(20));
+    assert_eq!(rows[0].reason, "rate_limit");
     assert!(active_cooldown(&connection, &AgentType::ClaudeCode, now)
         .unwrap()
         .is_none());
@@ -1626,7 +1629,25 @@ fn a_scoped_cooldown_holds_its_model_and_nothing_else() {
             .unwrap()
             .is_some()
     );
-    assert_eq!(list_cooldowns(&connection, now).unwrap().len(), 1);
+    let rows = list_cooldowns(&connection, now).unwrap();
+    assert_eq!(rows.len(), 2);
+    assert!(rows[0].model.is_empty());
+    let stale = &rows[1];
+    set_scoped_cooldown(
+        &connection,
+        &AgentType::ClaudeCode,
+        &stale.model,
+        Trigger::RateLimit,
+        Some(at(21)),
+        now,
+    )
+    .unwrap();
+    assert!(!clear_displayed_cooldown(&connection, stale).unwrap());
+    let current = list_cooldowns(&connection, now).unwrap();
+    assert!(clear_displayed_cooldown(&connection, &current[1]).unwrap());
+    assert_eq!(list_cooldowns(&connection, now).unwrap(), [rows[0].clone()]);
+    assert!(clear_displayed_cooldown(&connection, &rows[0]).unwrap());
+    assert!(list_cooldowns(&connection, now).unwrap().is_empty());
 }
 
 /// KT-2117 — "hit your limit" with a reset minutes away is a rate limit the

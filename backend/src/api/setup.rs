@@ -7601,6 +7601,25 @@ pub async fn get_agent_fallback(
     )))
 }
 
+/// POST /api/config/agent-fallback/clear-cooldown (operator only).
+/// Only affects future fallback choices. A quota-paused run needs its own rearm.
+pub async fn clear_agent_cooldown(
+    State(state): State<AppState>,
+    Json(row): Json<crate::core::agent_fallback::Cooldown>,
+) -> Json<ApiResponse<bool>> {
+    match state
+        .db
+        .with_conn(move |conn| crate::core::agent_fallback::clear_displayed_cooldown(conn, &row))
+        .await
+    {
+        Ok(cleared) => Json(ApiResponse::ok(cleared)),
+        Err(_) => Json(ApiResponse::err_coded(
+            ApiErrorCode::Internal,
+            "Could not clear the cooldown",
+        )),
+    }
+}
+
 /// POST /api/config/connection-fallback
 /// KT-1706 — sets (or, with `fallback: null`, removes) the fallback of one mode of
 /// a named HTTP connection (its id) or, for image and video, of ComfyUI

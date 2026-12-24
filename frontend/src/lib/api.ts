@@ -131,6 +131,7 @@ import type {
   AgentFallback,
   FallbackMode,
   FallbackOverview,
+  Cooldown,
   SetAgentMentionColorRequest,
   AgentsConfig,
   AgentEffectiveAccess,
@@ -1115,6 +1116,8 @@ export const config = {
   setAgentConcurrency: (req: { agent: AgentType; concurrency: number | null }) => api<void>('POST', '/config/agent-concurrency', req),
   /** KT-1693 — every mode row that has a fallback, and the cooldowns still running. */
   getAgentFallback: () => api<FallbackOverview>('GET', '/config/agent-fallback'),
+  clearAgentCooldown: (row: Cooldown) =>
+    api<boolean>('POST', '/config/agent-fallback/clear-cooldown', row),
   /** Sets the whole chain of agents that take over, in order, when this one is unavailable (empty cuts it); a loop, an over-long chain or a broader access is refused with the reason. */
   setAgentFallback: (req: SetAgentFallbackRequest) =>
     api<FallbackOverview>('POST', '/config/agent-fallback', req),

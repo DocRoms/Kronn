@@ -3,6 +3,8 @@ import type { ReactNode } from 'react';
 import { useT } from '../../lib/I18nContext';
 import type { AgentFallback, AgentType, ChainView, Cooldown, FallbackMode } from '../../types/generated';
 import { inheritedAfter, type FallbackOption } from '../../lib/fallbackChain';
+import { hopReason } from '../../lib/fallbackNotice';
+import { Button } from '../ui/Button';
 import { FallbackRow } from './FallbackRow';
 import './AgentFallbackControl.css';
 
@@ -33,23 +35,21 @@ interface Props {
   options: FallbackOption[];
   /** Every mode row that has a fallback, as the backend resolved it (inherited links, gaps, refusals). */
   chains: ChainView[];
-  /** Set while this agent's provider is refusing: new turns go to the fallback. */
-  cooldown?: Cooldown;
+  cooldowns?: Cooldown[];
+  onClearCooldown?: (row: Cooldown) => Promise<void>;
   /** Sets (or, with `null`, removes) the fallback of one mode row; a refusal (loop, depth, kind, access) rejects with its reason. */
   onChange: (mode: FallbackMode, next: AgentFallback | null) => Promise<void>;
   /** A click on an inherited pill: open the card of the agent that holds that fallback. */
   onOpenAgent?: (agent: AgentType) => void;
 }
 
-const clockTime = (iso: string, locale: string) =>
-  new Date(iso).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' });
-
-const REASONS: Record<string, string> = {
-  quota_exhausted: 'quota exhausted',
-  rate_limit: 'rate limited',
-  outage: 'provider unavailable',
-  not_authenticated: 'not authenticated',
-};
+function resetTime(iso: string, locale: string) {
+  const until = new Date(iso);
+  const time = until.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' });
+  if (until.toDateString() === new Date().toDateString()) return time;
+  const date = until.toLocaleDateString(locale, { day: 'numeric', month: 'short' });
+  return `${date} ${time}`;
+}
 
 /** Settings > Agents: the one « Models and fallbacks » block of a card, one row
  *  per mode — the label on the left, one column on the right: the model picker,
@@ -58,7 +58,7 @@ const REASONS: Record<string, string> = {
  *  The model picker sets the mode's model; the fallback is what takes over when
  *  the provider cannot serve it. A discussion or a workflow step can override a
  *  mode; with no override this one applies. */
-export function AgentFallbackControl({ agentType, modes, pickers, extras, tools, hint, extraRows, options, chains, cooldown, onChange, onOpenAgent }: Props) {
+export function AgentFallbackControl({ agentType, modes, pickers, extras, tools, hint, extraRows, options, chains, cooldowns = [], onClearCooldown, onChange, onOpenAgent }: Props) {
   const { t, locale } = useT();
   return (
     <div className="set-agent-fallback" data-testid={`agent-fallback-${agentType}`}>
@@ -97,11 +97,24 @@ export function AgentFallbackControl({ agentType, modes, pickers, extras, tools,
         );
       })}
       {extraRows}
-      {cooldown && (
-        <div className="set-agent-fallback-cooldown" data-testid={`agent-fallback-cooldown-${agentType}`}>
-          {t('agents.fallbackCooldown', clockTime(cooldown.until, locale), REASONS[cooldown.reason] ?? cooldown.reason)}
-        </div>
-      )}
+      {cooldowns.map(row => {
+        const scope = row.model || t('usage.filter.allModels');
+        return (
+          <div className="set-agent-fallback-cooldown" key={row.model || ''}
+            data-testid={`agent-fallback-cooldown-${agentType}${row.model ? '-' + row.model : ''}`}>
+            <span>
+              <strong>{scope}</strong>{' · '}
+              {t('agents.fallbackCooldown', resetTime(row.until, locale), hopReason(row.reason, t))}
+            </span>
+            {onClearCooldown && (
+              <Button size="sm" onClick={() => void onClearCooldown(row)}
+                aria-label={`${t('agents.clearCooldown')} · ${scope}`}>
+                {t('agents.clearCooldown')}
+              </Button>
+            )}
+          </div>
+        );
+      })}
     </div>
   );
 }
