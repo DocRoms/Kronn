@@ -32,8 +32,50 @@ const reviewRoom = {
   created_at: stamp, updated_at: stamp, active_agent_dispatches: [], active_workflow_steps: [], default_targets: [],
 };
 
+const reviewWorkflow = {
+  id: 'review', name: 'Relecture du guide', enabled: true, trigger: { type: 'Manual' },
+  steps: [{
+    id: 'draft', name: 'Relire le guide', step_type: { type: 'Agent' }, agent: 'ClaudeCode',
+    room_id: 'review', prompt_template: 'Relire le guide.', mode: { type: 'Normal' },
+    output_format: { type: 'FreeText' }, mcp_config_ids: [], on_result: [], skill_ids: [],
+    directive_ids: [], profile_ids: [], batch_chain_prompt_ids: [],
+  }],
+  actions: [], safety: { sandbox: false, require_approval: false }, created_at: stamp, updated_at: stamp,
+};
+const reviewRun = {
+  id: 'paused', workflow_id: 'review', status: 'WaitingQuota', started_at: stamp,
+  tokens_used: 0, produced_branches: [],
+  step_results: [{
+    step_name: 'Relire le guide', step_agent: 'ClaudeCode', status: 'WaitingQuota', output: '', duration_ms: 0,
+    started_at: stamp, quota_wait: { id: 'limit', attempt: 1 }, tokens_used: 0,
+  }],
+};
+
 const scenarios: Record<string, Scenario> = {
   default: { responses: {} },
+  'quota-room': {
+    responses: {
+      '/api/workflows': [{ ...reviewWorkflow, trigger_type: 'Manual', step_count: 1 }],
+      '/api/workflows/review': reviewWorkflow,
+      '/api/workflows/review/runs': [reviewRun],
+      '/api/workflows/review/runs/count': 1,
+      '/api/workflows/review/runs/paused': reviewRun,
+      '/api/workflow-runs/paused/quota-agent': {
+        current: 'ClaudeCode', requires_room: true, requires_claude: false, requires_tools: false, requires_http: false,
+      },
+      '/api/agents': ['ClaudeCode', 'Codex', 'OpenCode'].map(agent_type => ({
+        name: agent_type, agent_type, installed: true, enabled: true, runtime_available: true,
+      })),
+      '/api/config/agent-fallback': {
+        chains: [{ agent: 'ClaudeCode', mode: 'standard', links: [{ agent: 'OpenCode' }] }],
+      },
+    },
+    ready: async page => {
+      const picker = page.getByTestId('quota-agent-switch');
+      await picker.waitFor({ state: 'visible', timeout: 5000 });
+      await picker.evaluate(node => node.scrollIntoView({ block: 'center' }));
+    },
+  },
   'pending-cli-reply': {
     responses: {
       '/api/discussions': [reviewRoom],

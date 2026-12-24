@@ -613,6 +613,9 @@ export function buildApiMock(overrides: PartialDeep<DefaultMock> = {}): DefaultM
       cancelRun: resolve({ run_cancelled: false, child_discs_cancelled: 0 }),
       resumeRun: resolve({ run_id: '', new_status: 'Running' }),
       activeRuns: resolve([]),
+      quotaAgentRequirements: resolve({
+        current: 'ClaudeCode', requires_room: false, requires_claude: false, requires_tools: false, requires_http: false,
+      }),
       switchQuotaAgent: resolve({ run_id: '', step_name: '', agent: 'ClaudeCode' }),
       testBatchStep: resolve({ eligible_items: [], sample_rendered_prompts: [], warnings: [] }),
       suggestions: resolve([]),

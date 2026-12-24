@@ -55,9 +55,9 @@ function Harness({ onChange }: { onChange: (next: StepAgentChoices) => void }) {
   return <WorkflowStepAgents workflowId="wf" value={value} onChange={next => { onChange(next); setValue(next); }} />;
 }
 
-async function openStep(tier: ModelTier, model?: string) {
+async function openStep(tier: ModelTier, model?: string, room_id?: string) {
   mocks.workflow.mockResolvedValue({ id: 'wf', steps: [{
-    id: 'step-1', name: 'Draft', step_type: { type: 'Agent' }, agent: 'Codex',
+    id: 'step-1', name: 'Draft', step_type: { type: 'Agent' }, agent: 'Codex', room_id,
     agent_settings: { tier, ...(model ? { model } : {}) },
   }] });
   const changed = vi.fn();
@@ -87,6 +87,30 @@ describe('KT-1095 — the launch card follows the step tier with the real catalo
       expect(changed).not.toHaveBeenCalled();
     },
   );
+
+  it.each([undefined, '{{ room }}'])('filters the launch menu by room_id %s', async room => {
+    await openStep('default', undefined, room);
+    fireEvent.click(screen.getByRole('button', { name: 'disc.action.stepAgents.agentFor' }));
+    const labels = screen.getAllByRole('menuitem').map(item => item.textContent).join(' ');
+    expect(labels).toMatch(/claude/i);
+    expect(/copilot/i.test(labels)).toBe(!room);
+  });
+
+  it('keeps the launch menu on HTTP agents for a retained token budget', async () => {
+    mocks.detect.mockResolvedValue(['ClaudeCode', 'LiteLlm', 'Ollama'].map(agent_type => ({
+      agent_type, enabled: true, installed: true, runtime_available: true,
+    })));
+    mocks.workflow.mockResolvedValue({ steps: [{
+      id: 'step-1', name: 'Draft', step_type: { type: 'Agent' }, agent: 'Ollama',
+      agent_settings: { max_tokens: 100 },
+    }] });
+    render(<Harness onChange={vi.fn()} />);
+    fireEvent.click((await screen.findByTestId('action-card-step-agents')).querySelector('summary')!);
+    fireEvent.click(screen.getByRole('button', { name: 'disc.action.stepAgents.agentFor' }));
+    const labels = screen.getAllByRole('menuitem').map(item => item.textContent).join(' ');
+    expect(labels).toMatch(/liteLLM/i);
+    expect(labels).not.toMatch(/claude/i);
+  });
 
   it('lets an explicit step model win over its tier', async () => {
     await openStep('reasoning', 'fixture-economy');

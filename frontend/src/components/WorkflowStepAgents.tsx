@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { RotateCcw } from 'lucide-react';
 import { agents as agentsApi, config as configApi, workflows as workflowsApi } from '../lib/api';
 import { requiresFullAccessToRun } from '../lib/agentFullAccess';
+import { stepRequirements, supportsStep } from '../lib/stepAgentRequirements';
 import { AGENT_LABELS } from '../lib/constants';
 import { useT } from '../lib/I18nContext';
 import { userError } from '../lib/userError';
@@ -99,8 +100,10 @@ export function WorkflowStepAgents({ workflowId, value, onChange, disabled = fal
             const current = value[key] ?? plan;
             // A named HTTP connection belongs to the step's own agent only.
             const connectionId = current.agent === step.agent ? step.agent_settings?.connection_id : null;
+            const needs = stepRequirements(step);
             const agents = Array.from(new Set<AgentType>([step.agent, current.agent, ...available]))
-              .filter(agent => agent !== 'Custom' || agent === step.agent);
+              .filter(agent => agent !== 'Custom' || agent === step.agent)
+              .filter(agent => supportsStep(agent, needs));
             const plannedLabel = [
               AGENT_LABELS[plan.agent] ?? plan.agent,
               plan.model || t('config.defaultModel'),

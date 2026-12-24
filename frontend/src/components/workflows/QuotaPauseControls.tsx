@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Clock, Loader2, RotateCcw } from 'lucide-react';
 import { agents as agentsApi, config as configApi, workflows as workflowsApi } from '../../lib/api';
+import { supportsStep } from '../../lib/stepAgentRequirements';
 import { AGENT_LABELS } from '../../lib/constants';
 import { useT } from '../../lib/I18nContext';
 import { quotaPauseLabel, type QuotaWakeInfo } from '../../lib/quotaPause';
@@ -80,14 +81,13 @@ export function QuotaPauseNotice({
  */
 export function QuotaAgentSwitch({
   runId,
-  current,
   onSwitched,
 }: {
   runId: string;
-  current?: AgentType | null;
   onSwitched?: () => void;
 }) {
   const { t } = useT();
+  const [current, setCurrent] = useState<AgentType | null>(null);
   const [choices, setChoices] = useState<AgentType[]>([]);
   const [picked, setPicked] = useState('');
   const [busy, setBusy] = useState(false);
@@ -95,19 +95,22 @@ export function QuotaAgentSwitch({
 
   useEffect(() => {
     let cancelled = false;
-    void Promise.resolve().then(() => agentsApi.detect()).then(
-      (list) => {
+    // A mirrored wait can belong to a child on a different agent and revision.
+    void Promise.all([agentsApi.detect(), workflowsApi.quotaAgentRequirements(runId)]).then(
+      ([list, step]) => {
         if (cancelled) return;
+        setCurrent(step.current);
         setChoices(
           (list ?? [])
             .filter(d => (d.installed || d.runtime_available) && d.enabled && d.agent_type !== 'Custom')
-            .map(d => d.agent_type),
+            .map(d => d.agent_type)
+            .filter(agent => supportsStep(agent, step)),
         );
       },
       () => { /* no list: the switch simply offers nothing */ },
     );
     return () => { cancelled = true; };
-  }, []);
+  }, [runId]);
 
   // KT-1518 — the agent's own fallback is the alternative to waiting: its
   // first link is offered first, and preselected until the person picks another.
@@ -140,7 +143,10 @@ export function QuotaAgentSwitch({
     setBusy(true);
     setMessage(null);
     try {
-      await workflowsApi.switchQuotaAgent(runId, { agent: selected as AgentType });
+      const switched = await workflowsApi.switchQuotaAgent(runId, { agent: selected as AgentType });
+      setCurrent(switched.agent);
+      setPicked('');
+      setFallbackAgent(null);
       setMessage({ kind: 'ok', text: t('wf.quota.switched', label(selected)) });
       onSwitched?.();
     } catch (e) {

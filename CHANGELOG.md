@@ -414,6 +414,9 @@ Release notes for 0.9.3 and earlier are available in the
   A recent reader can keep working without a warning (KT-2591).
 - When an ETag disappears during a deferred Watch change, projects that
   already processed it skip the duplicate while the remaining project catches up (KT-1142).
+- Workflow launches, quota switches and automatic fallbacks now keep the
+  room, browser, tools and token budget an Agent step requires. An incompatible
+  choice leaves the paused run unchanged (KT-2090).
 
 ### Internal
 

@@ -675,6 +675,22 @@ async fn a_paused_run_whose_provider_still_refuses_is_offered_the_same_chain() {
     );
 }
 
+#[tokio::test]
+async fn a_room_step_cannot_fall_back_to_an_agent_without_a_bridge() {
+    let (state, agents) = state_with(Some(link(AgentType::OpenCode)));
+    let mut draft = step();
+    let usable = Some(vec![AgentType::ClaudeCode, AgentType::OpenCode]);
+    assert!(
+        link_for_waiting_step_among(&state, &agents, &draft, usable.clone())
+            .await
+            .is_some()
+    );
+    draft.room_id = Some("review".into());
+    assert!(link_for_waiting_step_among(&state, &agents, &draft, usable)
+        .await
+        .is_none());
+}
+
 /// A step that drives the owner's browser stays on Claude Code, the only agent
 /// with the adapter: a fallback link is never applied to it, like declared tools.
 #[tokio::test]

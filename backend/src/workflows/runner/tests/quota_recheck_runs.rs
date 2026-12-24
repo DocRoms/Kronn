@@ -524,6 +524,57 @@ fn a_run_waiting_on_a_refused_model_is_not_released_by_the_cli_default() {
 }
 
 #[tokio::test]
+async fn quota_agent_switch_preserves_a_waiting_run_when_the_step_requires_a_room() {
+    let fx = fixture("recheck-room", &session_limit(), 1, THREE_DAYS).await;
+    let id = "run-recheck-room";
+    run_until_paused(&fx, id).await;
+    let state = restarted(&fx.state);
+    let mut saved = fx.workflow.clone();
+    saved.steps[1].room_id = Some("room".into());
+    let saved_agent = saved.steps[1].agent.clone();
+    state
+        .db
+        .with_conn(move |conn| {
+            crate::db::workflow_run_pins::purge(conn, id)?;
+            crate::db::workflows::update_workflow(conn, &saved)
+        })
+        .await
+        .unwrap();
+    let requirements = crate::api::workflows::quota_agent_requirements(
+        axum::extract::State(state.clone()),
+        axum::extract::Path(id.into()),
+    )
+    .await
+    .0
+    .data
+    .unwrap();
+    assert!(requirements.requires_room);
+    assert_eq!(requirements.current, saved_agent);
+    let before = stored(&state, id).await;
+    let error = crate::api::workflows::switch_quota_agent_inner(
+        &state,
+        id.into(),
+        StepAgentOverride {
+            agent: AgentType::OpenCode,
+            model: None,
+            reasoning_effort: None,
+        },
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        error.contains("room_id") && error.contains("OpenCode"),
+        "{error}"
+    );
+    let after = stored(&state, id).await;
+    assert_eq!(
+        serde_json::to_value(after).unwrap(),
+        serde_json::to_value(before).unwrap()
+    );
+    assert_eq!(fx.prompt_markers(), vec!["prepare", "analyse"]);
+}
+
+#[tokio::test]
 async fn switching_the_agent_is_refused_unless_the_run_is_paused_on_a_quota_and_the_agent_is_valid()
 {
     let fx = fixture("recheck-refuse", &session_limit(), 1, THREE_DAYS).await;
