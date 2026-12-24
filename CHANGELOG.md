@@ -163,6 +163,9 @@ Release notes for 0.9.3 and earlier are available in the
 
 ### Fixed
 
+- Discussions: a discussion where a CLI session worked can be deleted even
+  when messages of another discussion address that session; those messages
+  keep the trace of their addressee (KT-2086).
 - Task workers: a worker whose computer went to sleep is no longer interrupted
   for silence when it wakes: its clock moves by the time slept, and a worker
   process lost to the sleep is started again once, with a notice (KT-2236).

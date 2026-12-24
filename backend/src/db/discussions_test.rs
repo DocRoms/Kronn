@@ -2663,6 +2663,41 @@ mod tests {
         );
     }
 
+    // KT-2086 — a message of another discussion addressed to its CLI sessions kept a
+    // room from being deleted. Two sessions of one agent: each keeps its own trace.
+    #[test]
+    fn a_room_whose_cli_sessions_are_addressed_elsewhere_can_be_deleted() {
+        let conn = test_conn();
+        conn.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
+        for id in ["d-room", "d-sub"] {
+            insert_discussion(&conn, &make_discussion(id)).unwrap();
+        }
+        let targets: Vec<MessageTarget> = ["s-1", "s-2"]
+            .into_iter()
+            .map(|session| {
+                let id = crate::db::discussion_sessions::create_session(
+                    &conn,
+                    "d-room",
+                    "ClaudeCode",
+                    Some(session),
+                    "peer",
+                )
+                .unwrap();
+                MessageTarget::cli(AgentType::ClaudeCode, id)
+            })
+            .collect();
+        insert_message(
+            &conn,
+            "d-sub",
+            &make_message("m-sub", MessageRole::User, None),
+        )
+        .unwrap();
+        replace_message_targets(&conn, "m-sub", &targets).unwrap();
+
+        assert!(delete_discussion(&conn, "d-room").unwrap());
+        assert_eq!(list_message_targets(&conn, "m-sub").unwrap(), targets);
+    }
+
     #[test]
     fn context_files_cascade_on_discussion_delete() {
         let conn = test_conn();
