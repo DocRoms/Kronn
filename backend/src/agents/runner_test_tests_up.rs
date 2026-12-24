@@ -7436,6 +7436,7 @@ async fn provider_after_a_write(
     let writes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let process = start_ollama_http_with_idle(
         &AgentType::LiteLlm,
+        None,
         "write once",
         "",
         "test-model",
@@ -7529,6 +7530,7 @@ async fn retry_after_on_initial_request_can_be_cancelled_before_process_creation
     let start = tokio::spawn(async move {
         start_ollama_http_with_idle(
             &AgentType::LiteLlm,
+            None,
             "hello",
             "",
             "test-model",
@@ -20551,6 +20553,7 @@ async fn an_http_launch_publishes_its_calls_on_its_activity_sink_by_category() {
     let progress = crate::agents::run_progress::RunProgress::new();
     let mut process = start_ollama_http_with_idle(
         &AgentType::LiteLlm,
+        None,
         "read the audit document",
         "",
         "test-model",
@@ -21994,4 +21997,35 @@ fn a_turn_limit_named_by_its_subtype_is_no_provider_error() {
         failure.complete_answer(&mut answer);
         assert_eq!(answer, whole, "once");
     }
+}
+
+/// KT-2514 — a step attached to a room is no discussion turn.
+#[test]
+fn a_workflow_step_in_a_room_has_no_discussion_tier() {
+    let tokens = TokensConfig {
+        anthropic: None,
+        openai: None,
+        google: None,
+        keys: Vec::new(),
+        disabled_overrides: Vec::new(),
+    };
+    let step = workflow_step_context();
+    let config = |discussion_id, workflow_step_context| AgentStartConfig {
+        tier: ModelTier::Reasoning,
+        discussion_id,
+        workflow_step_context,
+        ..AgentStartConfig::new(
+            &AgentType::Ollama,
+            "",
+            "",
+            &tokens,
+            RegisteredProjects::Known(Vec::new()),
+        )
+    };
+    assert_eq!(
+        config(Some("room"), None).discussion_tier(),
+        Some(ModelTier::Reasoning)
+    );
+    assert_eq!(config(Some("room"), Some(&step)).discussion_tier(), None);
+    assert_eq!(config(None, None).discussion_tier(), None);
 }

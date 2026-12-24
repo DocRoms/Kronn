@@ -331,6 +331,11 @@ Release notes for 0.9.3 and earlier are available in the
   known context limit, the agent answers with what it has (KT-2207).
 - If an HTTP turn fails after using tools, the room asks before
   restarting the turn and warns that actions could run twice (KT-1855).
+- Ollama discussions on the Reasoning tier let the model use its default
+  thinking mode when tools are available. Replies may take longer and use
+  more tokens. Qwen could propose a task instead
+  of calling a file tool. Named HTTP connections now describe Planning tools
+  when the run can use them (KT-2514).
 
 ### Internal
 

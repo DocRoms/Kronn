@@ -541,14 +541,17 @@ can select: a 198 KB answer, the full catalogue and a 32,768-token window ended 
    per-model ceiling. Diagnose with `ollama ps` (PROCESSOR column → want 100%
    GPU) and `kronn logs | grep ollama` (the requested `num_ctx` is logged on
    target `kronn::ollama`).
-2. **qwen3 reasoning** — qwen3 are hybrid-reasoning. The Ollama `think:false`
-   API flag is **NOT honored** on `/api/chat` (verified: `message.content`
-   still carries reasoning, untagged). The only reliable switch is the qwen
-   `/no_think` control token in a dedicated system message
-   (`ollama_disables_thinking`, applied to any `qwen3*` tag), which routes
-   reasoning into a separate `thinking` field and keeps `content` clean. The
-   `strip_thinking_leaks` regex is only a secondary net (widened to catch the
-   short `<think>` tag; it can't catch untagged reasoning).
+2. **Reasoning and file tools (KT-2514)** — In a discussion on the Reasoning
+   tier with tools attached, Kronn leaves the native model's thinking setting
+   at its default. This can take more time and tokens. On Ollama 0.40.21 with
+   `qwen4:35b-a3b-nvfp4`, forcing `think:false` produced tool calls on three
+   of eight file requests. Four replies proposed planning actions and one
+   asked for confirmation. Removing only that field produced tool calls on
+   all eight. These counts measure the first response, not file completion.
+   Other tiers, tool-free answers, workflow steps, workers and audits keep
+   the existing policy. Kronn disables thinking when the model declares the
+   capability, falling back to the `qwen3` prefix if capabilities are missing.
+   For older servers that need it, Kronn also sends `/no_think` to Qwen3.
 3. **Long MLX tool loops** — Ollama's MLX engine currently re-prefills the
    growing conversation on every `/api/chat` turn and can retain KV memory
    across requests. On `qwen3.8:27b-mlx`, a real worker stayed responsive for

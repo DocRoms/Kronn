@@ -359,6 +359,7 @@ async fn start_native(
 ) -> Result<AgentProcess, String> {
     start_ollama_http_with_idle(
         &AgentType::Ollama,
+        None,
         "think about it",
         "",
         "sim-model",
@@ -620,6 +621,7 @@ async fn a_local_tool_running_longer_than_the_idle_delay_is_not_mistaken_for_a_s
         std::sync::Arc::new(SlowTool { busy: idle * 3 });
     let mut running = start_ollama_http_with_idle(
         &AgentType::Ollama,
+        None,
         "run the slow tool",
         "",
         "sim-model",
@@ -2179,6 +2181,7 @@ fn spawn_with_progress(
     tokio::spawn(async move {
         start_ollama_http_with_idle(
             &AgentType::Ollama,
+            None,
             "think about it",
             "",
             "sim-model",
@@ -2357,6 +2360,7 @@ async fn a_disconnected_post_after_a_tool_resends_only_the_model_request() {
     gate.notify_one();
     let mut process = start_ollama_http_with_idle(
         &AgentType::LiteLlm,
+        None,
         "hello",
         "",
         "model",
@@ -2662,6 +2666,7 @@ async fn run_with_total(
     let ollama = SimulatedOllama::start(vec![LONGER_THAN_TOTAL]).await;
     let mut running = start_ollama_http_with_idle(
         &AgentType::Ollama,
+        None,
         "think about it",
         "",
         "sim-model",

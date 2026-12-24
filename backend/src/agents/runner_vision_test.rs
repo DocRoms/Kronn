@@ -75,6 +75,7 @@ async fn run(
 ) -> serde_json::Value {
     let mut process = start_ollama_http_with_idle(
         agent,
+        None,
         "what is in the picture?",
         "=== CONTEXT FILES ===\n\nnotes",
         model,

@@ -5916,7 +5916,7 @@ mod tests {
     }
 
     #[test]
-    fn the_three_http_providers_get_the_same_catalogue() {
+    fn http_providers_share_the_native_planning_contract() {
         // Romu's question in one assertion: NVIDIA, LiteLLM and Ollama must not drift
         // apart. They share one execution path, so the catalogue is decided by
         // is_http_chat_agent, never by naming a provider — this pins that.
@@ -5924,6 +5924,7 @@ mod tests {
             crate::models::AgentType::Ollama,
             crate::models::AgentType::LiteLlm,
             crate::models::AgentType::Nvidia,
+            crate::models::AgentType::Custom,
         ] {
             assert!(
                 crate::agents::runner::is_http_chat_agent(&agent),
