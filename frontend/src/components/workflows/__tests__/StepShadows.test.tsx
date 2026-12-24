@@ -416,6 +416,9 @@ describe('StepShadowCompare (KT-1459)', () => {
   const qwen = ollama('qwen');
   const renderCompare = () => render(<I18nProvider><StepShadowCompare workflowId="wf" runId="r1" runStatus="Success" /></I18nProvider>);
 
+  beforeEach(() => {
+    vi.mocked(workflowsApi.stepShadows).mockReset().mockResolvedValue([]);
+  });
   afterEach(() => { vi.useRealTimers(); });
 
   it('shows nothing for a run whose steps ran no shadow', async () => {

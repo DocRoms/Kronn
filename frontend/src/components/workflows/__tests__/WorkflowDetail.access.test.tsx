@@ -1,17 +1,12 @@
 // KT-2103, KT-2185 — a workflow's « Accès » is a header chip that opens the
 // same side panel as a room's: the level control, then the projects opened.
-import { describe, it, expect, vi, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup, within, waitFor, fireEvent } from '@testing-library/react';
 import { buildApiMock } from '../../../test/apiMock';
 
 vi.mock('../../../lib/api', () => buildApiMock({
   workflows: { listBatchRunSummaries: vi.fn().mockResolvedValue([]) },
-  trust: {
-    get: vi.fn().mockResolvedValue({
-      setting: { scope: 'workflow', scope_id: 'wf-1', grants: true },
-      effective: { level: 'standard', source: 'instance', explicit: false },
-    }),
-  },
+  trust: { get: vi.fn() },
 }));
 
 import { WorkflowDetail } from '../WorkflowDetail';
@@ -34,6 +29,20 @@ const workflow = {
   updated_at: '2026-10-01T00:00:00Z',
 } as unknown as Workflow;
 
+/** Inherited workflow access, optionally with a Claude Code exception. */
+const accessWith = (level?: TrustLevel): TrustScopeView => ({
+  setting: { scope: 'workflow', scope_id: 'wf-1', grants: true },
+  effective: { level: 'standard', source: 'instance', explicit: false },
+  agents: level ? [{
+    agent: 'ClaudeCode', level, source: 'workflow', source_id: 'wf-1', exception: true, migrated: false, reach_level: 'standard', grants: true,
+  }] : [],
+  instance_level_explicit: false,
+  migration_rows: [],
+});
+
+beforeEach(() => {
+  vi.mocked(trustApi.get).mockReset().mockResolvedValue(accessWith());
+});
 afterEach(() => cleanup());
 
 const renderDetail = (wf: Workflow = workflow) => render(
@@ -100,17 +109,6 @@ describe('WorkflowDetail — Accès', () => {
   });
 });
 
-/** The workflow's access, with Claude Code at `level` (an exception). */
-const accessWith = (level: TrustLevel): TrustScopeView => ({
-  setting: { scope: 'workflow', scope_id: 'wf-1', grants: true },
-  effective: { level: 'standard', source: 'instance', explicit: false },
-  agents: [{
-    agent: 'ClaudeCode', level, source: 'workflow', source_id: 'wf-1', exception: true, migrated: false, reach_level: 'standard', grants: true,
-  }],
-  instance_level_explicit: false,
-  migration_rows: [],
-});
-
 const claudeStep = {
   name: 'analyse', step_type: { type: 'Agent' }, agent: 'ClaudeCode', prompt_template: 'go',
   mode: { type: 'Normal' }, output_format: { type: 'FreeText' }, mcp_config_ids: [], on_result: [],
@@ -119,8 +117,6 @@ const claudeStep = {
 const renderWithStep = () => renderDetail({ ...workflow, steps: [claudeStep] } as Workflow);
 
 describe('WorkflowDetail — a Claude Code step below Accès complet', () => {
-  afterEach(() => vi.mocked(trustApi.get).mockReset());
-
   it('warns that the step runs confined, from the workflow access', async () => {
     vi.mocked(trustApi.get).mockResolvedValue(accessWith('trusted'));
     renderWithStep();
@@ -146,8 +142,6 @@ describe('WorkflowDetail — a Claude Code step below Accès complet', () => {
 });
 
 describe('WorkflowDetail — a Codex step under Docker', () => {
-  afterEach(() => vi.mocked(trustApi.get).mockReset());
-
   const codexStep = { ...claudeStep, agent: 'Codex' } as WorkflowStep;
   const renderInContainer = () => render(
     <InContainerContext.Provider value>
