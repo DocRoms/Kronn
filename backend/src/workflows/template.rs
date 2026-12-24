@@ -525,6 +525,11 @@ impl TemplateContext {
                         "Unknown resource reference `{{{{{path}}}}}`: nothing of that kind and slug exists in this run's project or the global scope (or the slug is ambiguous)"
                     );
                 } else if strict {
+                    if path.starts_with("current_task.") {
+                        anyhow::bail!(
+                            "Unknown workflow template variable `{key}`. For one manual iteration, supply variables.current_task as a JSON object encoded as a string with the requested field."
+                        );
+                    }
                     anyhow::bail!("Unknown workflow template variable `{key}`");
                 } else {
                     // Preview: leave the unknown placeholder visible.

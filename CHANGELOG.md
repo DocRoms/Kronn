@@ -476,6 +476,8 @@ Release notes for 0.9.3 and earlier are available in the
 - The current execution principal can set and clear live checks from the
   bridge and verify them from an HTTP discussion. A refusal explains who
   can act when a check still needs evidence (KT-1961).
+- A manual workflow launch can supply a single foreach item as JSON in
+  `variables.current_task`. Its fields resolve in step templates (KT-2133).
 
 ### Internal
 
