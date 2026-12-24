@@ -27,7 +27,7 @@ use crate::core::yaml_lite::{self, Node};
 const MAX_FILE: u64 = 512 * 1024;
 const MAX_WORKFLOWS: usize = 12;
 const MAX_JOBS: usize = 12;
-/// The most the block may weigh: it rides in four step prompts.
+/// The most the block may weigh across audit prompts.
 const BUDGET: usize = 4_200;
 const CONDITION_CAP: usize = 150;
 
@@ -488,7 +488,7 @@ fn is_jenkins_path(path: &str) -> bool {
 }
 
 /// A file name that may be shown in a prompt.
-fn printable(path: &str) -> bool {
+pub(super) fn printable(path: &str) -> bool {
     path.len() <= 120
         && path
             .chars()
