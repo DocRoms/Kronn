@@ -17,6 +17,7 @@ import { useProjectDrift } from '../hooks/useProjectDrift';
 import { unseenBasis } from '../lib/discussionUiUtils';
 import { detectStaleStreams, abortStaleStreams } from '../lib/stream-watchdog';
 import { useIsMobile } from '../hooks/useMediaQuery';
+import { useAsyncGuard } from '../hooks/useAsyncGuard';
 import { useWebSocket } from '../hooks/useWebSocket';
 import { AGENT_LABELS, AGENT_MENTIONS, isUsable } from '../lib/constants';
 import { fullAccessRequiredText } from '../lib/serverReason';
@@ -547,7 +548,7 @@ export function Dashboard({ onReset }: DashboardProps) {
     && requiresFullAccessToRun(agentAccess, selectedBootstrapAgent);
   const bootstrapReady = selectedBootstrapAgent !== null && !bootstrapNeedsFullAccess;
 
-  const handleBootstrap = async () => {
+  const handleBootstrap = useAsyncGuard(async () => {
     if (!bootstrapName.trim() || !bootstrapDesc.trim() || !bootstrapReady) return;
     const agent = selectedBootstrapAgent;
     if (!agent) return;
@@ -594,9 +595,9 @@ export function Dashboard({ onReset }: DashboardProps) {
     } finally {
       setBootstrapLoading(false);
     }
-  };
+  });
 
-  const handleClone = async () => {
+  const handleClone = useAsyncGuard(async () => {
     if (!cloneUrl.trim()) return;
     setCloneLoading(true);
     try {
@@ -612,7 +613,27 @@ export function Dashboard({ onReset }: DashboardProps) {
     } finally {
       setCloneLoading(false);
     }
-  };
+  });
+
+  const handleAddFolder = useAsyncGuard(async () => {
+    if (!folderPath.trim()) return;
+    setFolderLoading(true);
+    try {
+      const project = await projectsApi.addFolder({ path: folderPath.trim(), name: folderName.trim() || undefined });
+      toast(t('projects.folder.success'), 'success');
+      if (project.mcp_sync_report?.status === 'MissingBridge') {
+        toast(`${t('mcp.missingBridge.title')}. ${t('mcp.missingBridge.hint')}`, 'warning');
+      }
+      setShowBootstrap(false);
+      setFolderPath('');
+      setFolderName('');
+      refetch();
+    } catch (err) {
+      toast(userError(err), 'error');
+    } finally {
+      setFolderLoading(false);
+    }
+  });
 
   const handleDiscoverRepos = async (sourceIds?: string[]) => {
     setDiscoverLoading(true);
@@ -650,7 +671,7 @@ export function Dashboard({ onReset }: DashboardProps) {
     }
   };
 
-  const handleCloneDiscovered = async (repo: RemoteRepo) => {
+  const handleCloneDiscovered = useAsyncGuard(async (repo: RemoteRepo) => {
     setCloneLoading(true);
     try {
       await projectsApi.clone({ url: repo.clone_url, name: repo.name });
@@ -663,7 +684,7 @@ export function Dashboard({ onReset }: DashboardProps) {
     } finally {
       setCloneLoading(false);
     }
-  };
+  });
 
   // The start-up screen stays until the first projects and discussions are
   // in (or failed, so the page can say so); then every tab is fetched in the
@@ -1271,26 +1292,7 @@ export function Dashboard({ onReset }: DashboardProps) {
               // A form: Enter in either field adds the folder (KT-2335).
               <form
                 data-testid="add-folder-form"
-                onSubmit={async e => {
-                  e.preventDefault();
-                  if (!folderPath.trim() || folderLoading) return;
-                  setFolderLoading(true);
-                  try {
-                    const project = await projectsApi.addFolder({ path: folderPath.trim(), name: folderName.trim() || undefined });
-                    toast(t('projects.folder.success'), 'success');
-                    if (project.mcp_sync_report?.status === 'MissingBridge') {
-                      toast(`${t('mcp.missingBridge.title')}. ${t('mcp.missingBridge.hint')}`, 'warning');
-                    }
-                    setShowBootstrap(false);
-                    setFolderPath('');
-                    setFolderName('');
-                    refetch();
-                  } catch (err) {
-                    toast(userError(err), 'error');
-                  } finally {
-                    setFolderLoading(false);
-                  }
-                }}
+                onSubmit={e => { e.preventDefault(); void handleAddFolder(); }}
               >
                 <p className="text-sm text-muted mb-4">{t('projects.folder.hint')}</p>
                 <div className="dash-field">

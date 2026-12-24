@@ -14,6 +14,7 @@ import { SearchField } from './ui/SearchField';
 import { Select } from './ui/Select';
 import { Switch } from './ui/Switch';
 import { Tooltip } from './ui/Tooltip';
+import { useAsyncGuard } from '../hooks/useAsyncGuard';
 import { useT } from '../lib/I18nContext';
 import { useListFoldedByWidePanel } from '../lib/widePanel';
 import './CollectionShell.css';
@@ -480,7 +481,7 @@ export function CollectionShell<TItem>({
     requestAnimationFrame(() => menuTriggerRef.current?.focus());
   }, [onSelectedIdsChange]);
 
-  const executeAction = useCallback(async (action: CollectionAction<TItem>, targets: TItem[]) => {
+  const executeAction = useAsyncGuard(async (action: CollectionAction<TItem>, targets: TItem[]) => {
     if (!action.onSelect) return;
     setBusyActionId(action.id);
     try {
@@ -492,7 +493,7 @@ export function CollectionShell<TItem>({
     } finally {
       setBusyActionId(null);
     }
-  }, [leaveSelectionMode]);
+  });
 
   const runAction = (action: CollectionAction<TItem>) => {
     if (busyActionId != null || action.disabled?.(selectedItems) || !action.onSelect) return;

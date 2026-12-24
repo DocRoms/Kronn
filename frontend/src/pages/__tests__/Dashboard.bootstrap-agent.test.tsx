@@ -214,6 +214,21 @@ describe('Dashboard — add a local folder (KT-2335)', () => {
     expect(addFolder).toHaveBeenCalledWith({ path: '/home/me/notes', name: undefined });
   });
 
+  // KT-1070 — two events before React renders again: `disabled` is still stale.
+  it('adds the folder once when submitted twice at once', async () => {
+    addFolder.mockResolvedValue({});
+    await openBootstrap([]);
+    const path = screen.getByTestId('add-folder-path');
+    fireEvent.change(path, { target: { value: '/home/me/notes' } });
+    addFolder.mockClear();
+    await act(async () => {
+      const form = path.closest('form')!;
+      fireEvent.submit(form);
+      fireEvent.submit(form);
+    });
+    expect(addFolder).toHaveBeenCalledTimes(1);
+  });
+
   it('warns when the folder was added without the Docker bridge', async () => {
     addFolder.mockResolvedValue({ mcp_sync_report: { status: 'MissingBridge' } });
     await openBootstrap([]);

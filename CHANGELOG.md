@@ -163,6 +163,8 @@ Release notes for 0.9.3 and earlier are available in the
 
 ### Fixed
 
+- Projects and lists: two quick clicks no longer create, clone, migrate or delete
+  twice (KT-1070).
 - Access: an agent held at a lower level by the former full-access setting shows
   that level, no longer « not confined ». The discussion's badge names the agents
   that run below its level (KT-2205).

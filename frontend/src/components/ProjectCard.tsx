@@ -18,6 +18,7 @@ import { AuditTimeline, OVERRIDE_REQUIRED_PREFIX } from './AuditTimeline';
 import { TemplateMergeOfferSlot } from './TemplateMergePanel';
 import { PlaceholderDocsBadge, TemplateReinstall } from './TemplateReinstall';
 import { TemplateUpdateBadge, TemplateUpdateNotice } from './TemplateUpdateNotice';
+import { useAsyncGuard } from '../hooks/useAsyncGuard';
 import { useTemplateMergeOffer } from '../hooks/useTemplateMergeOffer';
 import type { AuditKind } from '../types/AuditKind';
 import { ProjectLinkedRepos } from './ProjectLinkedRepos';
@@ -791,7 +792,7 @@ export function ProjectCard({
 
   const closeDeleteDialog = () => { setDeleteConfirmId(null); setDeleteConfirmInput(''); };
 
-  const handleDeleteProject = async (id: string, hard: boolean) => {
+  const handleDeleteProject = useAsyncGuard(async (id: string, hard: boolean) => {
     try {
       await projectsApi.delete(id, hard);
     } catch (e) {
@@ -802,14 +803,14 @@ export function ProjectCard({
     setDeleteConfirmId(null);
     setDeleteConfirmInput('');
     onRefetch();
-  };
+  });
 
   // Trigger the ai/ → docs/ migration. Backend handles git mv + ref
   // rewriting + optional symlink. On success we hold the banner in
   // a "✓ Migré" state for ~1.6s, THEN refetch so the operator sees
   // confirmation before the banner disappears entirely (without the
   // dwell, the banner vanishes faster than a toast registers).
-  const handleMigrateDocs = async () => {
+  const handleMigrateDocs = useAsyncGuard(async () => {
     setMigrating(true);
     setMigrationError(null);
     setMigrationSuccess(null);
@@ -835,7 +836,7 @@ export function ProjectCard({
     } finally {
       setMigrating(false);
     }
-  };
+  });
 
   // Point the project at a new directory. The backend validates the path
   // exists (and rejects `..` traversal) before updating the row, so a bad

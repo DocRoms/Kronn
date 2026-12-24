@@ -1,6 +1,6 @@
 import type { ComponentProps } from 'react';
 import { beforeEach, describe, it, expect, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { buildApiMock } from '../../test/apiMock';
 import { clearCachedResources } from '../../hooks/useCachedResource';
 
@@ -350,8 +350,11 @@ describe('ProjectCard — repository overview', () => {
     const dialog = screen.getByRole('alertdialog', { name: /projects\.master\.deleteTitle/ });
     // The hard delete still waits for the typed name.
     expect(within(dialog).getByRole('button', { name: 'projects.deleteHard' })).toBeDisabled();
-    fireEvent.click(within(dialog).getByRole('button', { name: 'projects.deleteSoft' }));
+    const soft = within(dialog).getByRole('button', { name: 'projects.deleteSoft' });
+    vi.mocked(projectsApi.delete).mockClear();
+    act(() => { soft.click(); soft.click(); });
     await waitFor(() => expect(projectsApi.delete).toHaveBeenCalledWith(PROJECT.id, false));
+    expect(projectsApi.delete).toHaveBeenCalledTimes(1);
     expect(onRefetch).toHaveBeenCalled();
   });
 
