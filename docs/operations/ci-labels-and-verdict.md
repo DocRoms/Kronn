@@ -86,7 +86,7 @@ Security of the re-arm (it has a write token, as every `workflow_run`): it
 checks out the **default branch** only (`scripts/ci`, no credentials kept),
 never a pull-request ref; the pull-request job of `ci-verdict.yml` stays the only
 one touching PR code. Permissions are `actions: write` (re-run) and
-`contents: read` (that checkout). The upstream name and head SHA enter through
+`contents: read` (that checkout). The upstream workflow path and head SHA enter through
 `env` only, never inline in a `run:`, and the script validates the SHA as 40 hex
 characters. `tests/bats/rearm_verdict.bats` pins this shape.
 
@@ -111,12 +111,35 @@ Every label guard now calls
 - a push or a dispatch has no label to require.
 
 In the two gates (`ci-quality-gates`, `ci-build-gates`) only a label check that
-**ran and failed** (`needs.<job>.result == 'failure'`) is "label missing". A
+failed with the explicit `missing=true` output means "label missing". A
 check that was skipped or cancelled (a reopened pull request replacing the run)
 used to read as an empty `outputs.run`, so as a missing label; it now fails the
 gate with its own step, "Fail when the label check did not run", and a message
 that does not blame the label. It still fails: a gate must never pass because
 nothing ran. `tests/bats/require_label.bats` pins the script and this wiring.
+
+## Retiring obsolete checks (KT-2592)
+
+CI Tests and CI Build compare the event head with the live head in the first
+job. On an obsolete rerun only the required gate follows the guard. It
+blocks the SHA with a dedicated step so branch protection cannot count a
+skipped gate as a pass if that SHA returns. A missing head
+blocks the gate. Reruns of the current revision still read the live labels.
+
+Only a new `pull_request_target` synchronize event runs
+`ci-supersede.yml`. A `workflow_run` event would identify a run but would
+not establish which PR action started it. The cancellation job checks out
+only `scripts/ci` from the default branch and keeps no checkout credentials.
+It executes no PR code.
+[src: url: https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#pull_request_target]
+
+For each workflow, `supersede_pr_checks.sh` looks for an actual replacement
+among the 100 most recent PR runs on the branch. It matches the source
+repository ID, branch and PR number. Where the API gives no PR association,
+the exact PR run name is required. Only active runs of a different SHA
+with IDs below the replacement may be cancelled. The script rechecks the
+live head before each POST. An unreadable head or missing replacement leaves
+the other runs alone. Main pushes and manual dispatches are outside this list.
 
 ## A newer head supersedes an older verdict
 
@@ -193,7 +216,9 @@ A cancelled job is not a failure of the code, but nothing passed either:
 - If a gate job was cancelled before deciding, CI Verdict looks at earlier runs
   for the same state, and asks for a re-run of the cancelled one if none decided.
 - If a gate failed because one of its jobs was cancelled (a runner shutdown, a
-  cancelled macOS portability job), the error names those jobs. Use
+  cancelled macOS portability job), the error names those jobs. A job with
+  runner ID zero, empty runner name and no steps is identified as waiting
+  for a runner, even when GitHub set its start time. Use
   "Re-run failed jobs" on that run; CI Verdict then repeats the new attempt.
 
 `tests/bats/previous_gate_verdict.bats` runs the verdict script against a stub

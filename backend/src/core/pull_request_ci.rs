@@ -37,6 +37,7 @@ struct Failure {
     name: String,
     url: Option<String>,
     others: usize,
+    cancelled: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -166,16 +167,32 @@ fn read_checks(reported: &Reported, now: DateTime<Utc>) -> Verdict {
             last_end = last_end.max(Some(at.with_timezone(&Utc)));
         }
     };
+    // A gate reports a non-success when a required job was cancelled.
+    // Keep that aggregate behind the job that explains the cancellation.
+    let cancelled_suites: HashSet<_> = latest
+        .values()
+        .filter(|check| check.outcome == Outcome::Cancelled && !check.replaced)
+        .filter_map(|check| check.run["check_suite"]["id"].as_u64())
+        .collect();
+    let mut aggregate_gates = HashSet::new();
     let mut failed: Vec<(Option<&str>, Failure)> = Vec::new();
-    let failure = |id, name: &str, url: Option<&str>| Failure {
+    let failure = |id, name: &str, url: Option<&str>, cancelled| Failure {
         id,
         name: name.to_string(),
         url: url.map(str::to_string),
         others: 0,
+        cancelled,
     };
     for ((_, name), check) in &latest {
         let ended = check.run["completed_at"].as_str();
         ended_at(ended);
+        if matches!(name.as_str(), "ci-quality-gates" | "ci-build-gates")
+            && check.run["check_suite"]["id"]
+                .as_u64()
+                .is_some_and(|id| cancelled_suites.contains(&id))
+        {
+            aggregate_gates.extend(check.run["id"].as_u64());
+        }
         match check.outcome {
             Outcome::Pending => pending = true,
             Outcome::Passed => passed += 1,
@@ -188,6 +205,7 @@ fn read_checks(reported: &Reported, now: DateTime<Utc>) -> Verdict {
                     check.run["id"].as_u64(),
                     name,
                     check.run["html_url"].as_str(),
+                    check.outcome == Outcome::Cancelled,
                 ),
             )),
         }
@@ -208,6 +226,7 @@ fn read_checks(reported: &Reported, now: DateTime<Utc>) -> Verdict {
                     None,
                     run["name"].as_str().unwrap_or("workflow"),
                     run["html_url"].as_str(),
+                    run["conclusion"] == "cancelled",
                 ),
             )),
             _ => {}
@@ -225,6 +244,7 @@ fn read_checks(reported: &Reported, now: DateTime<Utc>) -> Verdict {
                     None,
                     status["context"].as_str().unwrap_or("status"),
                     status["target_url"].as_str(),
+                    false,
                 ),
             )),
         }
@@ -236,7 +256,13 @@ fn read_checks(reported: &Reported, now: DateTime<Utc>) -> Verdict {
     let others = failed.len().saturating_sub(1);
     let first = failed
         .into_iter()
-        .min_by(|a, b| a.0.unwrap_or("~").cmp(b.0.unwrap_or("~")))
+        .min_by_key(|(end, failure)| {
+            (
+                failure.id.is_some_and(|id| aggregate_gates.contains(&id)),
+                failure.cancelled,
+                end.unwrap_or("~"),
+            )
+        })
         .map(|(_, failure)| Failure { others, ..failure });
     let settled = last_end.is_some_and(|end| (now - end).num_seconds() >= QUIET_SECS);
     let state = if first.is_some() {
@@ -364,15 +390,34 @@ impl Client<'_> {
 
     /// The step a job failed at and the first failure it reported, when GitHub
     /// has them. The job's log is never read.
-    async fn failure_detail(&self, slug: &str, id: u64) -> (Option<String>, Option<String>) {
+    async fn failure_detail(&self, slug: &str, id: u64, cancelled: bool) -> Detail {
         let job = self.get(&format!("repos/{slug}/actions/jobs/{id}")).await;
-        let step = job.ok().flatten().and_then(|job| {
+        if cancelled {
+            return Detail {
+                unassigned: job.ok().flatten().as_ref().is_some_and(no_runner),
+                ..Detail::default()
+            };
+        }
+        let job = job.ok().flatten();
+        let failed_step = job.as_ref().and_then(|job| {
             job["steps"]
                 .as_array()?
                 .iter()
                 .find(|step| step["conclusion"] == "failure")
-                .and_then(|step| quoted(step["name"].as_str()?))
+                .and_then(|step| step["name"].as_str())
         });
+        if failed_step == Some("Block obsolete revision")
+            && matches!(
+                job.as_ref().and_then(|job| job["name"].as_str()),
+                Some("ci-quality-gates" | "ci-build-gates")
+            )
+        {
+            return Detail {
+                obsolete: true,
+                ..Detail::default()
+            };
+        }
+        let step = failed_step.and_then(quoted);
         let annotations = self
             .get(&format!("repos/{slug}/check-runs/{id}/annotations"))
             .await;
@@ -389,7 +434,11 @@ impl Client<'_> {
                 .find(|text| !text.starts_with("Process completed with exit code"))
                 .and_then(quoted)
         });
-        (step, first)
+        Detail {
+            step,
+            first,
+            ..Detail::default()
+        }
     }
 }
 
@@ -565,20 +614,31 @@ fn record(
 ) -> anyhow::Result<bool> {
     let known = conn
         .query_row(
-            "SELECT head_sha, state FROM pull_request_ci
+            "SELECT head_sha, state, cancelled FROM pull_request_ci
               WHERE discussion_id = ?1 AND repository = ?2 AND number = ?3",
             params![room, pull.repository, pull.number],
-            |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?)),
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, Option<String>>(1)?,
+                    row.get::<_, bool>(2)?,
+                ))
+            },
         )
         .optional()?;
     let state = seen.verdict.state;
+    let cancelled = seen
+        .verdict
+        .failure
+        .as_ref()
+        .is_some_and(|failure| failure.cancelled);
     let changed = match (&known, state) {
         (None, _) => {
             conn.execute(
                 "INSERT INTO pull_request_ci
                    (discussion_id, repository, number, head_sha, state, closed, changed_at,
-                    checked_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)",
+                    checked_at, cancelled)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7, ?8)",
                 params![
                     room,
                     pull.repository,
@@ -586,20 +646,23 @@ fn record(
                     seen.head,
                     state.map(CiState::as_str),
                     !seen.open,
-                    now
+                    now,
+                    cancelled
                 ],
             )?;
             return Ok(false);
         }
         (Some(_), None) => false,
-        (Some((head, before)), Some(state)) => {
-            *head != seen.head || before.as_deref() != Some(state.as_str())
+        (Some((head, before, was_cancelled)), Some(state)) => {
+            *head != seen.head
+                || before.as_deref() != Some(state.as_str())
+                || *was_cancelled != cancelled
         }
     };
     if changed {
         conn.execute(
             "UPDATE pull_request_ci
-                SET head_sha = ?4, state = ?5, closed = 0, changed_at = ?6, checked_at = ?6
+                SET head_sha = ?4, state = ?5, closed = 0, changed_at = ?6, checked_at = ?6, cancelled = ?7
               WHERE discussion_id = ?1 AND repository = ?2 AND number = ?3",
             params![
                 room,
@@ -607,7 +670,8 @@ fn record(
                 pull.number,
                 seen.head,
                 state.map(CiState::as_str),
-                now
+                now,
+                cancelled
             ],
         )?;
     } else {
@@ -620,9 +684,21 @@ fn record(
     Ok(changed)
 }
 
+// A queued job can have a started_at timestamp even when no runner took it.
+// Be explicit only when GitHub supplies all three pieces of evidence.
+fn no_runner(job: &Value) -> bool {
+    job["conclusion"] == "cancelled"
+        && job["runner_id"] == 0
+        && job["runner_name"] == ""
+        && job["steps"].as_array().is_some_and(Vec::is_empty)
+}
+
+#[derive(Default)]
 struct Detail {
     step: Option<String>,
     first: Option<String>,
+    unassigned: bool,
+    obsolete: bool,
 }
 
 fn notice(lang: RoomLang, pull: &Pull, seen: &Observation, detail: &Detail) -> String {
@@ -645,12 +721,43 @@ fn notice(lang: RoomLang, pull: &Pull, seen: &Observation, detail: &Detail) -> S
                 Some(url) => format!("[{name}]({url})"),
                 None => name,
             };
-            let mut text = lang.pick(
-                format!("❌ **CI en échec** : {link} (`{head}`), {at}. Job en échec : {job}"),
-                format!("❌ **CI failed**: {link} (`{head}`), {at}. Failing job: {job}"),
-                format!("❌ **CI con errores**: {link} (`{head}`), {at}. Job con error: {job}"),
-                format!("❌ **CI 失败**：{link}（`{head}`），{at}。失败的任务：{job}"),
-            );
+            let mut text = if detail.obsolete {
+                lang.pick(
+                    format!("⏸ **Révision dépassée** sur {link} (`{head}`), {at}. {job} a bloqué cette révision. Consultez les contrôles du dernier commit"),
+                    format!("⏸ **Obsolete revision** on {link} (`{head}`), {at}. {job} blocked this revision. Check the latest commit"),
+                    format!("⏸ **Revisión obsoleta** en {link} (`{head}`), {at}. {job} bloqueó esta revisión. Consulta el último commit"),
+                    format!("⏸ **旧版本** {link}（`{head}`），{at}。{job} 已阻止此版本合并。请查看最新提交的检查"),
+                )
+            } else if failure.cancelled {
+                let mut message = lang.pick(
+                    format!("⏸ **CI bloquée** sur {link} (`{head}`), {at}. GitHub a annulé {job}"),
+                    format!("⏸ **CI blocked** on {link} (`{head}`), {at}. GitHub cancelled {job}"),
+                    format!("⏸ **CI bloqueada** en {link} (`{head}`), {at}. GitHub canceló {job}"),
+                    format!("⏸ **CI 受阻** {link}（`{head}`），{at}。GitHub 已取消 {job}"),
+                );
+                if detail.unassigned {
+                    message += lang.pick(
+                        " avant l’attribution d’un runner",
+                        " before a runner was assigned",
+                        " antes de asignar un runner",
+                        "，尚未分配运行器",
+                    );
+                }
+                message += lang.pick(
+                    ". Relancez le workflow dans GitHub Actions",
+                    ". Re-run the workflow in GitHub Actions",
+                    ". Vuelve a ejecutar el flujo de trabajo en GitHub Actions",
+                    "。请在 GitHub Actions 中重新运行工作流",
+                );
+                message
+            } else {
+                lang.pick(
+                    format!("❌ **CI en échec** : {link} (`{head}`), {at}. Job en échec : {job}"),
+                    format!("❌ **CI failed**: {link} (`{head}`), {at}. Failing job: {job}"),
+                    format!("❌ **CI con errores**: {link} (`{head}`), {at}. Job con error: {job}"),
+                    format!("❌ **CI 失败**：{link}（`{head}`），{at}。失败的任务：{job}"),
+                )
+            };
             if let Some(step) = &detail.step {
                 text += &lang.pick(
                     format!(", étape {step}"),
@@ -671,10 +778,10 @@ fn notice(lang: RoomLang, pull: &Pull, seen: &Observation, detail: &Detail) -> S
             if failure.others > 0 {
                 let others = failure.others;
                 text += &lang.pick(
-                    format!("\n\nAutres jobs en échec : {others}."),
-                    format!("\n\nOther failing jobs: {others}."),
-                    format!("\n\nOtros jobs con error: {others}."),
-                    format!("\n\n其他失败的任务：{others}。"),
+                    format!("\n\nAutres contrôles bloquants : {others}."),
+                    format!("\n\nOther blocking checks: {others}."),
+                    format!("\n\nOtros controles que bloquean la fusión: {others}."),
+                    format!("\n\n其他阻止合并的检查：{others}。"),
                 );
             }
             text
@@ -789,15 +896,19 @@ async fn check_once(
             .db
             .with_conn(move |conn| is_news(conn, &ask, &observed))
             .await?;
-        let failed = seen.verdict.failure.as_ref().and_then(|failure| failure.id);
-        let (step, first) = match failed.filter(|_| news) {
-            Some(id) => client.failure_detail(&repository, id).await,
-            None => (None, None),
+        let failed = seen
+            .verdict
+            .failure
+            .as_ref()
+            .and_then(|failure| failure.id.map(|id| (id, failure.cancelled)));
+        let detail = match failed.filter(|_| news) {
+            Some((id, cancelled)) => client.failure_detail(&repository, id, cancelled).await,
+            None => Detail::default(),
         };
         let verdict = seen.verdict.state;
         let told = state
             .db
-            .with_conn(move |conn| tell_rooms(conn, &linked, &seen, &Detail { step, first }))
+            .with_conn(move |conn| tell_rooms(conn, &linked, &seen, &detail))
             .await?;
         for discussion_id in told {
             if let Some(ci) = verdict {

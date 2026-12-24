@@ -9,7 +9,8 @@
 # own exit code, so nobody is told to add a label that is there.
 #
 # Exit codes: 0 label present (or not a pull request), 1 label absent,
-# 2 labels unreadable.
+# 2 labels unreadable. With EXPECTED_HEAD the first job of CI Tests/Build
+# retires an obsolete revision with the obsolete=true output before testing.
 #
 # Usage: require_label.sh <label> <message when the label is absent>
 # Environment: GH_TOKEN, GITHUB_REPOSITORY, PR_NUMBER; optional EVENT_NAME (any
@@ -33,11 +34,25 @@ fi
 
 attempt=1
 while :; do
-  if labels="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq '.labels[].name' 2>/dev/null)"; then
+  if pull="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" 2>/dev/null)" &&
+     labels="$(jq -r '.labels[].name' <<< "$pull" 2>/dev/null)"; then
+    if [ -n "${EXPECTED_HEAD:-}" ]; then
+      current="$(jq -r '.head.sha // empty' <<< "$pull")"
+      if [ -z "$current" ]; then
+        echo "::error::CI infrastructure could not verify the current PR head. Re-run this job."
+        exit 2
+      fi
+      if [ "$current" != "$EXPECTED_HEAD" ]; then
+        echo "PR #$PR_NUMBER has moved on. Skipping this obsolete revision."
+        echo "obsolete=true" >> "${GITHUB_OUTPUT:?}"
+        exit 0
+      fi
+    fi
     if printf '%s\n' "$labels" | grep -qxF "$label"; then
       echo "Pull request #$PR_NUMBER carries the $label label."
       exit 0
     fi
+    if [ -n "${EXPECTED_HEAD:-}" ]; then echo "missing=true" >> "${GITHUB_OUTPUT:?}"; fi
     echo "::error::$message"
     exit 1
   fi

@@ -32,21 +32,23 @@
 # API only. It reads no pull-request file and runs no pull-request code; the
 # head SHA is data, validated before use.
 #
-# Environment: GH_TOKEN, GITHUB_REPOSITORY, UPSTREAM_NAME ("CI Tests" or
-# "CI Build"), HEAD_SHA; optional REARM_WAIT_SECONDS (default 900),
+# Environment: GH_TOKEN, GITHUB_REPOSITORY, UPSTREAM_PATH (workflow file),
+# HEAD_SHA; optional REARM_WAIT_SECONDS (default 900),
 # REARM_POLL_SECONDS (default 15), REARM_MAX_ATTEMPTS (default 3),
 # VERDICT_WORKFLOW (default ci-verdict.yml).
 set -uo pipefail
 
-: "${GITHUB_REPOSITORY:?}" "${UPSTREAM_NAME:?}" "${HEAD_SHA:?}"
+: "${GITHUB_REPOSITORY:?}" "${UPSTREAM_PATH:?}" "${HEAD_SHA:?}"
 repo="repos/$GITHUB_REPOSITORY"
 workflow="${VERDICT_WORKFLOW:-ci-verdict.yml}"
 
-case "$UPSTREAM_NAME" in
-  "CI Tests") gate=ci-quality-gates ;;
-  "CI Build") gate=ci-build-gates ;;
+# GitHub can append the ref (for example ci-test.yml@main).
+upstream="${UPSTREAM_PATH%%@*}"
+case "$upstream" in
+  .github/workflows/ci-test.yml) gate=ci-quality-gates ;;
+  .github/workflows/ci-build.yml) gate=ci-build-gates ;;
   *)
-    echo "$UPSTREAM_NAME has no gate in $workflow: nothing to re-arm."
+    echo "This workflow has no gate in $workflow: nothing to re-arm."
     exit 0
     ;;
 esac
@@ -90,7 +92,7 @@ while :; do
       exit 0
     fi
     if gh api -X POST "$repo/actions/jobs/${job%% *}/rerun" >/dev/null 2>&1; then
-      echo "Re-ran $gate of CI Verdict run $run: $UPSTREAM_NAME completed for head $HEAD_SHA."
+      echo "Re-ran $gate of CI Verdict run $run: $upstream completed for head $HEAD_SHA."
       exit 0
     fi
     echo "Could not re-run $gate of run $run yet."

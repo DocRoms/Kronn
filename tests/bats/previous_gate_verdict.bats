@@ -421,3 +421,30 @@ unlabelled() {
     [ "$(sleeps)" -eq 0 ]
     no_post
 }
+
+@test "verdict: an unassigned current job blocks success until its own rerun passes" {
+    runs 200 100
+    jobs 100 cancelled
+    jobs 200 failure "test-backend-portability (macos-latest)"
+    # CI Build run 50775212078, attempt 1. GitHub sets started_at even when
+    # the job waited in the queue until its cancellation.
+    jq '.jobs[1] += {runner_id:0,runner_name:"",steps:[],started_at:"2026-12-21T10:01:49Z"}' \
+        "$FIXTURES/actions_runs_200_jobs.json" > "$FIXTURES/tmp"
+    mv "$FIXTURES/tmp" "$FIXTURES/actions_runs_200_jobs.json"
+    verdict
+    assert_failure 1
+    assert_output --partial "test-backend-portability (macos-latest) (no runner assigned)"
+    assert_output --partial "Re-run them: https://github.com/o/r/actions/runs/200"
+    no_call "actions/runs/100/"
+    no_post
+
+    jobs 200 success
+    for part in actions_runs_200 actions_runs_200_jobs; do
+        sed 's/"run_attempt":1/"run_attempt":2/g' "$FIXTURES/$part.json" > "$FIXTURES/tmp"
+        mv "$FIXTURES/tmp" "$FIXTURES/$part.json"
+    done
+    verdict
+    assert_success
+    assert_output --partial "Run 200 passed"
+    no_post
+}

@@ -1,4 +1,7 @@
 name: CI Tests
+# Identify the PR even when the API omits pull_requests on a fork run.
+run-name: >-
+  ${{ github.event_name == 'pull_request' && format('CI Tests · PR #{0}', github.event.number) || '' }}
 
 # The fast loop, run on every push of a pull request labelled `ci-test`. The
 # app builds (portability, desktop, Windows exporter) live in ci-build.yml
@@ -61,7 +64,9 @@ jobs:
     permissions:
       pull-requests: read
     outputs:
-      run: ${{ steps.label.outputs.run }}
+      run: ${{ steps.label.outcome == 'success' && steps.label.outputs.obsolete != 'true' }}
+      obsolete: ${{ steps.label.outputs.obsolete }}
+      missing: ${{ steps.label.outputs.missing }}
     steps:
       # Sparse: the script is all this job needs.
       - uses: actions/checkout@v7
@@ -73,11 +78,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           EVENT_NAME: ${{ github.event_name }}
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
         # Labels are read live: a re-run replays the original event payload.
         run: |
           scripts/ci/require_label.sh ci-test "This PR has no 'ci-test' label — every CI job was SKIPPED (green-by-skip). Add the label to run the suite."
-          echo "run=true" >> "$GITHUB_OUTPUT"
 
   # The backend suite runs once, split in three: one job compiles the
   # coverage-instrumented test binaries into a nextest archive, three shards
@@ -1109,13 +1114,22 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      # Only a label check that ran and failed means "label missing". One that
-      # was skipped or cancelled (a reopened pull request replacing the run) says
-      # nothing about the label: the next step fails on it without blaming it.
+      # A skipped required check would satisfy protection if this SHA returns.
+      - name: Block obsolete revision
+        if: needs.require-ci-label.outputs.obsolete == 'true'
+        run: |
+          echo "::error::Obsolete revision. No tests or builds ran. Check the current PR head."
+          exit 1
+      # Only an explicit missing label permits CI Verdict to rearm this run.
       - name: Require the ci-test label
-        if: needs.require-ci-label.result == 'failure'
+        if: needs.require-ci-label.result == 'failure' && needs.require-ci-label.outputs.missing == 'true'
         run: |
           echo "::error::Add the ci-test label: it runs the suite this check requires."
+          exit 1
+      - name: Fail when the label could not be verified
+        if: needs.require-ci-label.result == 'failure' && needs.require-ci-label.outputs.missing != 'true'
+        run: |
+          echo "::error::CI infrastructure could not verify the PR head or label. Re-run this workflow."
           exit 1
       - name: Fail when the label check did not run
         if: needs.require-ci-label.result != 'success' && needs.require-ci-label.result != 'failure'

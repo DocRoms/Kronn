@@ -37,6 +37,7 @@ if [ "$method" = POST ]; then
     done
     exit 0
 fi
+if [ -f "$FIXTURES/$key.hook" ]; then . "$FIXTURES/$key.hook"; fi
 jq -r "$filter" "$FIXTURES/$key.json"
 GH
     cat > "$TEST_TMPDIR/bin/date" <<'DATE'

@@ -304,6 +304,9 @@ Release notes for 0.9.3 and earlier are available in the
 - CI retries temporary GitHub read errors before reporting an
   infrastructure problem. If the current revision cannot be verified,
   the check blocks the merge (KT-2600).
+- A new push retires older CI tests and builds on the same pull
+  request. The room explains when a job never got a runner and reports
+  any later test failure on the same commit (KT-2592).
 
 ### Internal
 
