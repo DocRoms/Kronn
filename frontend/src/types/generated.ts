@@ -1018,12 +1018,17 @@ tts_voices?: Record<string, string>, disabled_agents: Array<AgentType>,
  */
 workers: WorkersConfig, };
 
+export type AppendLintDiagnostic = { kind: string, reason: string,
 /**
- * Compact lint feedback echoed to the POSTING agent (tool result), so it can
- * self-correct unverifiable `[src:]` citations in its next message. The full
- * report rides the stored message (UI badge), same as streaming replies.
+ * One-based line and Unicode scalar column in the submitted text.
  */
-export type AppendLintSummary = { fabricated_count: number, unsourced_count: number, note: string, };
+line?: number, column?: number,
+/**
+ * One-based ordinal among formal, unquoted source markers.
+ */
+marker?: number, };
+
+export type AppendLintSummary = { fabricated_count: number, unsourced_count: number, note: string, diagnostics: Array<AppendLintDiagnostic>, omitted_count: number, };
 
 /**
  * Body of `POST /api/mcps/configs/{id}/approve-launch`: the launch the owner

@@ -342,16 +342,8 @@ struct NativeRunnerTurn {
     root_turn_agents: Vec<AgentType>,
 }
 
-/// Compact lint feedback echoed to the POSTING agent (tool result), so it can
-/// self-correct unverifiable `[src:]` citations in its next message. The full
-/// report rides the stored message (UI badge), same as streaming replies.
-#[derive(Debug, Clone, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct AppendLintSummary {
-    pub fabricated_count: u32,
-    pub unsourced_count: u32,
-    pub note: String,
-}
+mod append_lint;
+pub use append_lint::AppendLintSummary;
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -867,18 +859,9 @@ pub async fn disc_append(
                     &project_path,
                     &linked,
                 );
-                // Echo a summary only when something actually FAILED — a
-                // report with soft signals but zero failures would pair a
-                // scary note with 0/0 counts (caught by live dogfooding).
-                if let Some(ref r) = live_lint_report {
-                    if r.fabricated_count > 0 || r.unsourced_count > 0 {
-                        lint_summary = Some(AppendLintSummary {
-                            fabricated_count: r.fabricated_count,
-                            unsourced_count: r.unsourced_count,
-                            note: "Some citations in your message could not be verified against the discussion's project tree — re-check the [src:] paths/lines and correct in your next message if needed.".into(),
-                        });
-                    }
-                }
+                lint_summary = live_lint_report
+                    .as_ref()
+                    .and_then(|report| append_lint::summarize(&req.messages[0].content, report));
             }
         }
     }
@@ -4671,6 +4654,76 @@ mod tests {
                 "valid citation must not read as fabricated: {l:?}"
             );
         }
+    }
+
+    #[tokio::test]
+    #[serial]
+    async fn live_lint_locates_claims_and_citations_without_exposing_text() {
+        let _mode = crate::core::anti_halluc::ModeOverride::set("warn");
+        let (state, tmp) = lint_state(true).await;
+        let claim = "La fonction de cache se trouve dans le coeur du serveur résilient.";
+        let good = "[src: file: src/real.rs:1]";
+        let bad = format!("[src: file: {}/private-name.rs:23]", tmp.path().display());
+        let clean = append(&state, vec![agent_msg("clean", good)]).await;
+        assert!(clean.lint.is_none());
+
+        let prose = format!("{good}\n  {claim}");
+        let out = append(&state, vec![agent_msg("prose", &prose)]).await;
+        assert_eq!(out.appended, 1);
+        assert!(out.last_message_id.is_some());
+        let lint = out.lint.unwrap();
+        assert_eq!((lint.fabricated_count, lint.unsourced_count), (0, 1));
+        assert!(!lint.note.contains("citation"));
+        assert_eq!(lint.diagnostics.len(), 1);
+        let diagnostic = &lint.diagnostics[0];
+        assert_eq!(diagnostic.kind, "claim");
+        assert_eq!((diagnostic.line, diagnostic.column), (Some(2), Some(3)));
+        assert!(diagnostic.marker.is_none());
+
+        for (id, prefix, claims) in [("only", good, 0), ("both", prose.as_str(), 1)] {
+            let text = format!("{prefix}\nÉ🦀 {bad} {good}");
+            let out = append(&state, vec![agent_msg(id, &text)]).await;
+            assert_eq!(out.appended, 1);
+            assert!(out.last_message_id.is_some());
+            let lint = out.lint.unwrap();
+            assert_eq!((lint.fabricated_count, lint.unsourced_count), (1, claims));
+            assert_eq!(lint.diagnostics.len(), 1 + claims as usize);
+            let citation = &lint.diagnostics[0];
+            assert_eq!(citation.kind, "citation");
+            assert_eq!(citation.marker, Some(2));
+            assert_eq!(citation.line, Some(2 + claims as usize));
+            assert_eq!(citation.column, Some(4));
+            assert!(!citation.reason.is_empty());
+            assert_eq!(lint.omitted_count, 0);
+            let json = serde_json::to_string(&lint).unwrap();
+            for private in [
+                tmp.path().to_str().unwrap(),
+                "private-name",
+                "real.rs",
+                "résilient",
+                "fn real",
+            ] {
+                assert!(!json.contains(private), "{json}");
+            }
+        }
+    }
+
+    #[test]
+    fn live_lint_bounds_receipt_and_reports_ambiguous_locations_as_unknown() {
+        let claim = "The retry logic is implemented with an exponential backoff loop.";
+        let text = format!("{claim}\n").repeat(40);
+        let report = crate::core::anti_halluc::lint_assertions(&text);
+        let lint = append_lint::summarize(&text, &report).unwrap();
+        assert_eq!(lint.unsourced_count, 40);
+        assert_eq!(lint.diagnostics.len(), 6);
+        assert_eq!(lint.omitted_count, 34);
+        assert!(lint
+            .diagnostics
+            .iter()
+            .all(|d| d.line.is_none() && d.column.is_none()));
+        assert!(!serde_json::to_string(&lint)
+            .unwrap()
+            .contains("exponential"));
     }
 
     #[tokio::test]

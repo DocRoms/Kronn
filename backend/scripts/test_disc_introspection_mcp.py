@@ -4247,6 +4247,17 @@ class DiscAppendSimpleModeTests(unittest.TestCase):
                 post.assert_called_once()
                 self.assertLessEqual(now[0], 1 if why == "budget" else 2)
 
+    def test_append_returns_lint_location_with_the_original_receipt(self):
+        receipt = {"appended": 1, "last_message_id": "original", "lint": {
+            "unsourced_count": 1, "fabricated_count": 0, "omitted_count": 0,
+            "diagnostics": [{"kind": "claim", "line": 2, "column": 4,
+                             "reason": "no source detected"}],
+        }}
+        with mock.patch.object(self.mod, "_http", return_value={"success": True, "data": receipt}) as send:
+            result = self.mod.call_disc_append({"content": "😀\n   A claim", "wait_for_reply": False})
+        send.assert_called_once()
+        self.assertEqual(result, receipt)
+
     def test_simple_mode_content_alone_succeeds(self):
         with mock.patch.object(self.mod, "_http") as mock_http:
             mock_http.return_value = {

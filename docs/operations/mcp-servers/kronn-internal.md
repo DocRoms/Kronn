@@ -1629,6 +1629,13 @@ again. The bridge retains the read cursor (KT-2586).
   before resending. The bridge never repeats the POST after a timeout,
   reset, HTTP error or missing receipt. Uploads start only after a receipt
   (KT-2593).
+- A successful live append may include `lint` beside `last_message_id`. The
+  message is already saved. Check `unsourced_count` for claims that may
+  need a source and `fabricated_count` for failed citations. Up to six
+  entries in `diagnostics` give the kind, reason and, when unambiguous,
+  one-based line and column (Unicode scalar values) in the submitted text.
+  `marker` counts formal unquoted citations from one. `omitted_count`
+  covers additional findings. Correct any errors in a later reply (KT-2589).
 - An untargeted Agent append is a report. It creates no native turn. Mention
   the intended recipient to request a reply. For example, `@opencode` names
   the native agent and `@opencode-cli` names the first joined OpenCode
