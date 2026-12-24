@@ -570,6 +570,7 @@ pub async fn store_quick_exec_by(
                         &grant.subject,
                         grant.project_id.as_deref(),
                         crate::db::trust::TrustObject::quick_exec(&saved.id),
+                        saved.name.trim(),
                         still,
                         write,
                     )
@@ -2266,22 +2267,25 @@ pub fn refuse_saved_line_at_run(
     conn: &rusqlite::Connection,
     item: &QuickExec,
 ) -> anyhow::Result<()> {
-    let withdraw = |why: &str| -> anyhow::Result<()> {
+    let withdraw = |why: &str, reason: crate::models::TrustWithdrawal| -> anyhow::Result<()> {
         if item.approved_by_trust != Some(true) {
             return Ok(());
         }
         let object = crate::db::trust::TrustObject::quick_exec(&item.id);
         if conn.is_autocommit() {
             let tx = conn.unchecked_transaction()?;
-            crate::db::trust::withdraw_object(&tx, &object, why)?;
+            crate::db::trust::withdraw_object(&tx, &object, why, reason)?;
             tx.commit()?;
         } else {
-            crate::db::trust::withdraw_object(conn, &object, why)?;
+            crate::db::trust::withdraw_object(conn, &object, why, reason)?;
         }
         Ok(())
     };
     if let Some(refusal) = stale_quick_exec_refusal(item) {
-        withdraw("its stored command no longer passes the save rules")?;
+        withdraw(
+            "its stored command no longer passes the save rules",
+            crate::models::TrustWithdrawal::SaveRules,
+        )?;
         anyhow::bail!(refusal);
     }
     // Rounds 12-13: a level never approves a line whose argument names a
@@ -2291,10 +2295,10 @@ pub fn refuse_saved_line_at_run(
     // program a level-approved line runs is always its command, the one the
     // block check below reads, and always under the vault sandbox.
     let held = (item.approved_by_trust == Some(true))
-        .then(|| crate::core::argv_roles::level_refusal_reason(&item.command, &item.args))
+        .then(|| crate::core::argv_roles::level_refusal(&item.command, &item.args))
         .flatten();
-    if let Some(reason) = held {
-        withdraw(reason)?;
+    if let Some((reason, kind)) = held {
+        withdraw(reason, kind)?;
         anyhow::bail!(
             "Quick Exec « {} » refused: `{}` — {reason}, so the trust level no longer approves \
              it. Nothing ran; a human must activate it.",

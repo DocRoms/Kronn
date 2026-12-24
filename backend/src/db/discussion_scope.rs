@@ -1351,17 +1351,19 @@ pub fn file_request_as(
         no_file_tools,
     ) {
         Ok((decided, Some(granted))) => {
+            let project_name = clean_line(&request.requested_name, 120);
             let subject = format!(
                 "Room scope {} on \u{201c}{}\u{201d}",
                 access.as_str(),
-                clean_line(&request.requested_name, 120)
+                project_name
             );
             // The journal names the grant: lowering the level revokes it.
-            crate::db::trust::grant(
+            crate::db::trust::grant_named(
                 conn,
                 &origin,
                 approval,
                 &subject,
+                Some(&project_name),
                 Some(project),
                 Some(crate::db::trust::TrustObject::room_scope_grant(
                     &granted.id,

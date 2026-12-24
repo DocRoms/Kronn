@@ -29,7 +29,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::models::{
     EffectiveTrust, TrustApproval, TrustAuditEntry, TrustLevel, TrustProofKind, TrustProofRefusal,
-    TrustScope, TrustSetBy, TrustSetting,
+    TrustScope, TrustSetBy, TrustSetting, TrustWithdrawal,
 };
 
 /// Who is asking a gate: the rooms and the workflow run of an agent's launch.
@@ -151,7 +151,7 @@ pub fn set_level_as(
     // A write that changes nothing leaves the row and the journal as
     // they are, so repeating it cannot push older lines out.
     if previous.level == Some(level) && previous.grants == grants {
-        return withdraw(conn, set_by);
+        return withdraw_for_level(conn, set_by, Some(set_by));
     }
     let key = scope_key(scope, scope_id);
     let now = Utc::now().to_rfc3339();
@@ -184,7 +184,7 @@ pub fn set_level_as(
             ..Entry::default()
         },
     )?;
-    withdraw(conn, set_by)
+    withdraw_for_level(conn, set_by, Some(set_by))
 }
 
 /// A human drops a scope's own setting, as a gated write: it inherits again.
@@ -237,7 +237,7 @@ pub fn clear_level_withdrawing(
                 ..Entry::default()
             },
         )?;
-        withdrawn = withdraw(conn, cleared_by)?;
+        withdrawn = withdraw_for_level(conn, cleared_by, Some(cleared_by))?;
     }
     Ok((removed > 0, withdrawn))
 }
@@ -1742,6 +1742,20 @@ pub fn grant(
     project_id: Option<&str>,
     object: Option<TrustObject>,
 ) -> Result<Option<EffectiveTrust>> {
+    grant_named(conn, origin, approval, subject, None, project_id, object)
+}
+
+/// Also keep the unformatted name at the time of the grant. The approval and
+/// object reference identify how to word it in the reader's language.
+pub fn grant_named(
+    conn: &Connection,
+    origin: &TrustOrigin,
+    approval: TrustApproval,
+    subject: &str,
+    name: Option<&str>,
+    project_id: Option<&str>,
+    object: Option<TrustObject>,
+) -> Result<Option<EffectiveTrust>> {
     let Some(trust) = level_grants(conn, origin, approval)? else {
         return Ok(None);
     };
@@ -1767,7 +1781,10 @@ pub fn grant(
             object: object.as_ref(),
             active: object.is_some(),
             agent: None,
-            facts: None,
+            facts: name.map(|name| Facts {
+                grant_name: Some(name.to_owned()),
+                ..Facts::default()
+            }),
         },
     )?;
     Ok(Some(trust))
@@ -1814,6 +1831,7 @@ pub fn grant_or_hold_and_write(
     subject: &str,
     project_id: Option<&str>,
     object: TrustObject,
+    name: &str,
     still: impl FnOnce(&Connection) -> Result<bool>,
     write: impl FnOnce(&Connection, bool) -> Result<()>,
 ) -> Result<bool> {
@@ -1823,7 +1841,15 @@ pub fn grant_or_hold_and_write(
         tx.commit()?;
         return Ok(true);
     }
-    let granted = grant(&tx, origin, approval, subject, project_id, Some(object))?;
+    let granted = grant_named(
+        &tx,
+        origin,
+        approval,
+        subject,
+        Some(name),
+        project_id,
+        Some(object),
+    )?;
     if granted.is_none() {
         return Ok(false);
     }
@@ -1851,6 +1877,7 @@ struct ActiveGrant {
     object_id: Option<String>,
     reference: Option<String>,
     subject: String,
+    grant_name: Option<String>,
     level: String,
     source: String,
     source_id: Option<String>,
@@ -1864,6 +1891,12 @@ struct ActiveGrant {
 }
 
 impl ActiveGrant {
+    // Unreadable journal metadata must never prevent an approval being withdrawn.
+    fn grant_name(row: &rusqlite::Row<'_>) -> Option<String> {
+        let json = row.get::<_, String>("facts").ok()?;
+        serde_json::from_str::<Facts>(&json).ok()?.grant_name
+    }
+
     /// The rooms the grant came from: the full set when journalled, else the
     /// single room older rows kept.
     fn rooms(&self) -> Vec<String> {
@@ -1882,10 +1915,14 @@ impl ActiveGrant {
 /// takes back what it got from the instance, and a room with a setting of its
 /// own keeps what it was granted when the instance level goes down.
 pub fn withdraw(conn: &Connection, by: &str) -> Result<Vec<Withdrawn>> {
+    withdraw_for_level(conn, by, None)
+}
+
+fn withdraw_for_level(conn: &Connection, by: &str, owner: Option<&str>) -> Result<Vec<Withdrawn>> {
     let mut statement = conn.prepare(
         "SELECT id, approval, object_kind, object_id, object_ref, subject, level, \
                 source, source_id, discussion_id, workflow_id, project_id, discussion_ids, \
-                workflow_run_id \
+                workflow_run_id, facts \
          FROM trust_audit_log \
          WHERE event = 'grant' AND active = 1 \
          ORDER BY at, rowid",
@@ -1899,6 +1936,7 @@ pub fn withdraw(conn: &Connection, by: &str) -> Result<Vec<Withdrawn>> {
                 object_id: row.get(3)?,
                 reference: row.get(4)?,
                 subject: row.get(5)?,
+                grant_name: ActiveGrant::grant_name(row),
                 level: row.get(6)?,
                 source: row.get(7)?,
                 source_id: row.get(8)?,
@@ -1962,7 +2000,17 @@ pub fn withdraw(conn: &Connection, by: &str) -> Result<Vec<Withdrawn>> {
                 object: object.as_ref(),
                 active: false,
                 agent: None,
-                facts: None,
+                facts: Some(Facts {
+                    grant_name: grant.grant_name.clone(),
+                    withdrawal: Some(TrustWithdrawal::Level {
+                        level: in_force.level,
+                        source: in_force.source,
+                        by: owner
+                            .filter(|name| !matches!(*name, "" | "human"))
+                            .map(str::to_owned),
+                    }),
+                    ..Facts::default()
+                }),
             },
         )?;
         let room = (grant.kind.as_deref() == Some(TrustObject::ROOM_SCOPE_GRANT))
@@ -1985,11 +2033,16 @@ pub fn withdraw(conn: &Connection, by: &str) -> Result<Vec<Withdrawn>> {
 /// (an object a human approved since keeps it: [`take_back`]), each active
 /// grant of it stops being active, and a `withdrawn` line names `why`.
 /// Returns how many active grants were withdrawn.
-pub fn withdraw_object(conn: &Connection, object: &TrustObject, why: &str) -> Result<usize> {
+pub fn withdraw_object(
+    conn: &Connection,
+    object: &TrustObject,
+    why: &str,
+    reason: TrustWithdrawal,
+) -> Result<usize> {
     take_back(conn, object.kind, &object.id, object.reference.as_deref())?;
     let mut statement = conn.prepare(
         "SELECT id, approval, subject, level, source, source_id, discussion_id, workflow_id, \
-                project_id, discussion_ids, workflow_run_id \
+                project_id, discussion_ids, workflow_run_id, facts \
          FROM trust_audit_log \
          WHERE event = 'grant' AND active = 1 \
            AND object_kind = ?1 AND object_id = ?2 AND object_ref IS ?3 \
@@ -2006,6 +2059,7 @@ pub fn withdraw_object(conn: &Connection, object: &TrustObject, why: &str) -> Re
                     object_id: Some(object.id.clone()),
                     reference: object.reference.clone(),
                     subject: row.get(2)?,
+                    grant_name: ActiveGrant::grant_name(row),
                     level: row.get(3)?,
                     source: row.get(4)?,
                     source_id: row.get(5)?,
@@ -2044,7 +2098,11 @@ pub fn withdraw_object(conn: &Connection, object: &TrustObject, why: &str) -> Re
                 object: Some(object),
                 active: false,
                 agent: None,
-                facts: None,
+                facts: Some(Facts {
+                    grant_name: grant.grant_name.clone(),
+                    withdrawal: Some(reason.clone()),
+                    ..Facts::default()
+                }),
             },
         )?;
     }
@@ -2195,6 +2253,7 @@ impl Kept {
 /// in [`audit_entries`].
 const KEPT_AS: &str = "(CASE \
      WHEN facts IS NULL OR NOT json_valid(facts) THEN 'general' \
+     WHEN json_extract(facts, '$.grant_name') IS NOT NULL OR json_extract(facts, '$.withdrawal') IS NOT NULL THEN 'general' \
      WHEN json_extract(facts, '$.proof_kind') IS NULL THEN \
        CASE WHEN json_extract(facts, '$.gated') = 1 THEN 'owner' ELSE 'unproven' END \
      WHEN json_extract(facts, '$.proof_refusal') IS NULL THEN 'owner' \
@@ -2209,6 +2268,10 @@ fn kept_as(facts: Option<&Facts>) -> Kept {
     let Some(facts) = facts else {
         return Kept::General;
     };
+    // Adding display facts must not move grants or withdrawals to the settings cap.
+    if facts.grant_name.is_some() || facts.withdrawal.is_some() {
+        return Kept::General;
+    }
     // Exhaustive so a new proof or refusal kind must be placed here and in `KEPT_AS`.
     match (facts.proof_kind, facts.proof_refusal) {
         (None, _) if facts.gated => Kept::Owner,
@@ -2271,6 +2334,10 @@ struct Entry<'a> {
 /// the reader's language, where `subject` and `detail` stay English.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct Facts {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    grant_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    withdrawal: Option<TrustWithdrawal>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     set_by: Option<TrustSetBy>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2582,6 +2649,8 @@ pub fn audit_entries(conn: &Connection, limit: usize) -> Result<Vec<TrustAuditEn
             project_id: row.get(9)?,
             subject: row.get(10)?,
             detail: row.get(11)?,
+            grant_name: facts.grant_name,
+            withdrawal: facts.withdrawal,
             object_kind: row.get(12)?,
             object_id: row.get(13)?,
             object_ref: row.get(14)?,

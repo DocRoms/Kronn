@@ -537,6 +537,9 @@ Release notes for 0.9.3 and earlier are available in the
 - In a shared discussion, a contact can attach a file only to a message it
   delivered. Names and titles from contacts lose invisible characters and
   padding (KT-2445).
+- The access journal explains approvals and withdrawals in the interface
+  language. It keeps the original names and shows older entries even when
+  the details needed for a translation were never recorded (KT-2161).
 
 ### Internal
 

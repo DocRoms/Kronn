@@ -1,6 +1,7 @@
 //! KT-1492 — storage, resolution (narrowest explicit setting wins) and journal.
 use super::*;
 use crate::db::migrations;
+use crate::models::TrustWithdrawal;
 
 fn connection() -> Connection {
     let connection = Connection::open_in_memory().unwrap();
@@ -307,6 +308,39 @@ fn withdrawn_logged(conn: &Connection) -> Vec<crate::models::TrustAuditEntry> {
 }
 
 #[test]
+fn the_journal_keeps_the_granted_name_and_the_reason_for_a_withdrawal() {
+    let conn = connection();
+    set(&conn, TrustScope::Instance, None, TrustLevel::Trusted);
+    quick_exec_row(&conn, "qe1", true, true);
+    let object = TrustObject::quick_exec("qe1");
+    grant_named(
+        &conn,
+        &TrustOrigin::room("room"),
+        TrustApproval::QuickExecLine,
+        "English subject",
+        Some("Mesures « A »"),
+        None,
+        Some(object.clone()),
+    )
+    .unwrap();
+    let reason = TrustWithdrawal::BinaryBlocked {
+        binary: "curl".into(),
+    };
+    assert_eq!(
+        withdraw_object(&conn, &object, "English reason", reason.clone()).unwrap(),
+        1
+    );
+    let rows = audit_entries(&conn, 2).unwrap();
+    assert_eq!(rows[0].withdrawal.as_ref(), Some(&reason));
+    assert_eq!(rows[1].withdrawal, None);
+    assert_eq!(rows[0].detail, "withdrawn: English reason");
+    for row in rows {
+        assert!(!row.active);
+        assert_eq!(row.grant_name.as_deref(), Some("Mesures « A »"));
+    }
+}
+
+#[test]
 fn a_grant_names_its_object_and_stays_active_until_withdrawn() {
     let conn = connection();
     set(&conn, TrustScope::Instance, None, TrustLevel::Trusted);
@@ -336,11 +370,12 @@ fn lowering_the_level_takes_back_the_quick_exec_approval_and_the_journal_lists_i
     let conn = connection();
     set(&conn, TrustScope::Instance, None, TrustLevel::Trusted);
     quick_exec_row(&conn, "qe1", true, true);
-    grant(
+    grant_named(
         &conn,
         &TrustOrigin::room("room"),
         TrustApproval::QuickExecLine,
         "Quick Exec « exec qe1 »",
+        Some("exec qe1"),
         Some("p1"),
         Some(TrustObject::quick_exec("qe1")),
     )
@@ -373,6 +408,15 @@ fn lowering_the_level_takes_back_the_quick_exec_approval_and_the_journal_lists_i
         journal[0].detail.contains("withdrawn by Romu"),
         "{}",
         journal[0].detail
+    );
+    assert_eq!(journal[0].grant_name.as_deref(), Some("exec qe1"));
+    assert_eq!(
+        journal[0].withdrawal,
+        Some(TrustWithdrawal::Level {
+            by: Some("Romu".into()),
+            level: TrustLevel::Standard,
+            source: TrustScope::Instance,
+        })
     );
     // The grant itself is no longer active: a second lowering finds nothing.
     assert!(set_level(

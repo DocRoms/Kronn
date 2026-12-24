@@ -14393,6 +14393,10 @@ export type TrustAuditEntry = { id: string, at: string,
  */
 event: string, approval?: TrustApproval, level: TrustLevel, source: TrustScope, source_id?: string, discussion_id?: string, workflow_id?: string, project_id?: string, subject: string, detail: string,
 /**
+ * Name at grant time, even if the command, project or workflow was renamed.
+ */
+grant_name?: string, withdrawal?: TrustWithdrawal,
+/**
  * What the grant approved: `quick_exec`, `workflow_step`, `room_scope_grant`.
  */
 object_kind?: string, object_id?: string,
@@ -14623,6 +14627,11 @@ export type TrustSetting = { scope: TrustScope, scope_id?: string, level?: Trust
  * without it. True when no level is set.
  */
 grants: boolean, };
+
+/**
+ * Why an approval ended. Older journal lines only carry the stored detail.
+ */
+export type TrustWithdrawal = { "kind": "level", level: TrustLevel, source: TrustScope, by: string | null, } | { "kind": "line_refused" } | { "kind": "binary_blocked", binary: string, } | { "kind": "save_rules" } | { "kind": "runtime" } | { "kind": "argument_program" };
 
 /**
  * A doc whose every section is unanchored, and when an agent pass last
