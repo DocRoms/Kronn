@@ -20,12 +20,9 @@ test-support = ["dep:tempfile", "kronn-host/test-support", "kronn-models/test-su
 tempfile = { workspace = true, optional = true }
 kronn-host = { path = "../host", default-features = false }
 kronn-models = { path = "../models", default-features = false }
-anyhow = { workspace = true }
 directories = { workspace = true }
-futures = { workspace = true }
 inventory = { workspace = true }
 libc = { workspace = true }
-reqwest = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
@@ -33,7 +30,6 @@ tokio = { workspace = true }
 tokio-util = { workspace = true }
 toml = { workspace = true }
 tracing = { workspace = true }
-ts-rs = { workspace = true }
 uuid = { workspace = true }
 
 [dev-dependencies]
@@ -41,6 +37,5 @@ kronn-host = { path = "../host", default-features = false, features = ["test-sup
 kronn-models = { path = "../models", default-features = false, features = ["test-support"] }
 serial_test = { workspace = true }
 tempfile = { workspace = true }
-wiremock = { workspace = true }
 walkdir = { workspace = true }
 which = { workspace = true }
