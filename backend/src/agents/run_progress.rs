@@ -19,7 +19,7 @@ use std::time::Duration;
 use tokio::sync::watch;
 use tokio::time::Instant;
 
-use super::activity::{RecentActivity, ToolActivityUpdate};
+use super::activity::{CallChange, RecentActivity, ToolActivityUpdate};
 use crate::models::{
     AgentRunPhase, AgentRunPhaseMark, AgentRunProgress, AgentRunStop, AgentType, WsMessage,
 };
@@ -252,8 +252,10 @@ impl RunProgress {
     pub fn tool(&self, update: &ToolActivityUpdate) {
         self.update(|state, now| {
             state.last_alive = now;
-            if !state.recent.apply(update) {
-                return Some(false);
+            match state.recent.observe(update) {
+                CallChange::Started => {}
+                CallChange::Refined { .. } => return Some(true),
+                CallChange::Nothing => return Some(false),
             }
             state.tool_calls = state.tool_calls.saturating_add(1);
             if state.phase != AgentRunPhase::Tool {

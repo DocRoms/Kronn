@@ -7332,15 +7332,17 @@ pub async fn run_acp_session(
                     }
                     AcpSessionEvent::ToolActivity(update) => {
                         // Counted once per call, whatever its progress updates.
-                        let started = task_usage
-                            .lock()
-                            .map(|mut usage| usage.recent.apply(&update))
-                            .unwrap_or(false);
-                        if started {
-                            super::activity::tool_started(
-                                activity.as_ref(),
-                                update.category().unwrap_or_default(),
-                            );
+                        use super::activity::{tool_refined, tool_started, CallChange};
+                        let change = task_usage.lock().map_or(CallChange::Nothing, |mut usage| {
+                            usage.recent.observe(&update)
+                        });
+                        let category = update.category().unwrap_or_default();
+                        match change {
+                            CallChange::Started => tool_started(activity.as_ref(), category),
+                            CallChange::Refined { latest: true } => {
+                                tool_refined(activity.as_ref(), category)
+                            }
+                            CallChange::Refined { latest: false } | CallChange::Nothing => {}
                         }
                     }
                     AcpSessionEvent::ToolTrace(trace) => {

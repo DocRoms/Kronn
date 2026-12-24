@@ -18,8 +18,6 @@ pub type AgentActivitySink = tokio::sync::watch::Sender<Option<AgentActivity>>;
 
 /// Entries kept by [`RecentActivity`].
 pub const RECENT_MAX_ENTRIES: usize = 15;
-/// Call ids remembered to count each call once, well past the display buffer.
-const SEEN_CALLS_MAX: usize = 4096;
 
 /// One more tool call of `category`, counted where every call passes: a
 /// reader polling the sink would miss the calls between two reads.
@@ -35,6 +33,20 @@ pub fn tool_started(sink: Option<&AgentActivitySink>, category: ActivityCategory
                 at: chrono::Utc::now(),
                 calls,
             });
+        });
+    }
+}
+
+/// The latest call turned out to be of `category`: it was counted before its
+/// kind arrived.
+pub fn tool_refined(sink: Option<&AgentActivitySink>, category: ActivityCategory) {
+    if let Some(sink) = sink {
+        sink.send_if_modified(|current| match current {
+            Some(latest) if latest.category != category => {
+                latest.category = category;
+                true
+            }
+            _ => false,
         });
     }
 }
@@ -217,50 +229,66 @@ impl ToolActivityUpdate {
     }
 }
 
+/// What one update changed in [`RecentActivity`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CallChange {
+    /// A call not seen before.
+    Started,
+    /// The category of a call already counted; `latest` when no other call
+    /// started since.
+    Refined {
+        latest: bool,
+    },
+    Nothing,
+}
+
 /// The latest tool calls of a running agent, shown to users. In memory only.
 /// Which calls were already counted is tracked apart from the 15 shown, so a
 /// call's later update never counts it again once its entry scrolled away.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct RecentActivity {
     entries: VecDeque<(Option<u64>, AuditActivityEntry)>,
+    /// One hash per call of the run, never dropped: a forgotten call would be
+    /// counted again by its next update.
     seen: HashSet<u64>,
-    seen_order: VecDeque<u64>,
 }
 
 impl RecentActivity {
-    /// Apply one update; `true` when it announced a call not seen before. A
-    /// call first seen without a kind counts, as `Other`.
+    /// Apply one update; `true` when it announced a call not seen before.
     pub fn apply(&mut self, update: &ToolActivityUpdate) -> bool {
-        match update.id {
-            Some(id) if self.seen.contains(&id) => {
-                if let (Some(category), Some((_, entry))) = (
-                    update.category,
-                    self.entries
-                        .iter_mut()
-                        .find(|(known, _)| *known == Some(id)),
-                ) {
-                    entry.category = category;
-                }
-                false
+        self.observe(update) == CallChange::Started
+    }
+
+    /// Apply one update and say what it changed. A call first seen without a
+    /// kind counts, as `Other`.
+    pub fn observe(&mut self, update: &ToolActivityUpdate) -> CallChange {
+        match (update.id, update.category) {
+            (Some(id), category) if self.seen.insert(id) => {
+                self.push(Some(id), category.unwrap_or_default());
+                CallChange::Started
             }
-            Some(id) => {
-                if self.seen_order.len() == SEEN_CALLS_MAX {
-                    if let Some(oldest) = self.seen_order.pop_front() {
-                        self.seen.remove(&oldest);
+            (Some(id), Some(category)) => {
+                let newest = self.entries.len().saturating_sub(1);
+                let entry = self
+                    .entries
+                    .iter_mut()
+                    .enumerate()
+                    .find(|(_, (known, _))| *known == Some(id));
+                match entry {
+                    Some((index, (_, entry))) if entry.category != category => {
+                        entry.category = category;
+                        CallChange::Refined {
+                            latest: index == newest,
+                        }
                     }
+                    _ => CallChange::Nothing,
                 }
-                self.seen.insert(id);
-                self.seen_order.push_back(id);
-                self.push(Some(id), update.category.unwrap_or_default());
-                true
             }
-            None => match update.category {
-                Some(category) => {
-                    self.push(None, category);
-                    true
-                }
-                None => false,
-            },
+            (None, Some(category)) => {
+                self.push(None, category);
+                CallChange::Started
+            }
+            (_, None) => CallChange::Nothing,
         }
     }
 
