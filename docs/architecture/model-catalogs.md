@@ -289,7 +289,7 @@ or importing a QP preserves its editable `agent_settings`, while it does not
 reconstruct historic discussion launch overrides.
 [src: file: backend/src/db/discussion_effort.rs:1#Immutable]
 [src: file: backend/src/models/quick.rs:956-966#QuickPromptExportEnvelope]
-[src: file: backend/src/api/quick_prompts.rs:394-469#export_qp]
+[src: file: backend/src/api/quick_prompts.rs:426-506#export_qp]
 
 Settings → Agents exposes an effort selector per tier for Claude and Codex.
 It derives choices from the selected model's catalog entry, retains an invalid saved value only as an

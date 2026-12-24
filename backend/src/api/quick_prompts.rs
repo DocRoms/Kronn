@@ -6,6 +6,7 @@ use chrono::Utc;
 use serde::Deserialize;
 use uuid::Uuid;
 
+use super::quick_save::{validate_name, Refusal};
 use crate::models::*;
 use crate::AppState;
 
@@ -13,10 +14,13 @@ async fn validate_connection_target(
     state: &AppState,
     agent: &AgentType,
     connection_id: Option<String>,
-) -> Result<Option<String>, String> {
+) -> Result<Option<String>, Refusal> {
     let Some(connection_id) = connection_id else {
         return if *agent == AgentType::Custom {
-            Err("A custom external API agent requires a connection".into())
+            Err(Refusal::new(
+                ApiErrorCode::QuickConnectionInvalid,
+                "A custom external API agent requires a connection",
+            ))
         } else {
             Ok(None)
         };
@@ -26,11 +30,19 @@ async fn validate_connection_target(
         .db
         .with_read_conn(move |conn| crate::db::external_api_connections::get(conn, &lookup_id))
         .await
-        .map_err(|error| format!("DB error: {error}"))?
-        .ok_or_else(|| "External API connection not found".to_string())?;
+        .map_err(|error| Refusal::new(ApiErrorCode::QuickSaveFailed, format!("DB error: {error}")))?
+        .ok_or_else(|| {
+            Refusal::new(
+                ApiErrorCode::QuickConnectionInvalid,
+                "External API connection not found",
+            )
+        })?;
     let target = crate::db::external_api_connections::target_for_connection(&connection);
     if target.agent_type != *agent {
-        return Err("The external API connection does not match the selected agent".into());
+        return Err(Refusal::new(
+            ApiErrorCode::QuickConnectionInvalid,
+            "The external API connection does not match the selected agent",
+        ));
     }
     Ok(Some(connection_id))
 }
@@ -73,6 +85,35 @@ pub(crate) fn known_directives(ids: &[String], kept: &[String]) -> Result<(), St
     }
 }
 
+fn validate_prompt_save(
+    req: &CreateQuickPromptRequest,
+    existing: Option<&QuickPrompt>,
+) -> Result<(), Refusal> {
+    // An empty string on update keeps the stored field. Validate replacements only.
+    if existing.is_none() || !req.name.is_empty() {
+        validate_name(&req.name)?;
+    }
+    if (existing.is_none() || !req.prompt_template.is_empty())
+        && req.prompt_template.trim().is_empty()
+    {
+        return Err(Refusal::new(
+            ApiErrorCode::QuickPromptEmpty,
+            "Prompt template cannot be empty",
+        ));
+    }
+    validate_prompt_variables(&req.variables)
+        .map_err(|e| Refusal::new(ApiErrorCode::QuickVariablesInvalid, e))?;
+    crate::core::skill_versions::validate_pins(&req.skill_ids)
+        .map_err(|e| Refusal::new(ApiErrorCode::QuickSkillsInvalid, e))?;
+    known_directives(
+        &req.directive_ids,
+        existing.map_or(&[], |qp| qp.directive_ids.as_slice()),
+    )
+    .map_err(|e| Refusal::new(ApiErrorCode::QuickDirectivesInvalid, e))?;
+    check_agent_settings_model(req.agent_settings.as_ref())
+        .map_err(|e| Refusal::new(ApiErrorCode::QuickModelInvalid, e).with_max(MAX_MODEL_ID_CHARS))
+}
+
 /// [`create`] naming the creating agent, if any: a resource an agent creates
 /// can shadow a shared `ref:` and so disable the workflows using it.
 pub async fn create_as(
@@ -80,29 +121,13 @@ pub async fn create_as(
     req: CreateQuickPromptRequest,
     creator_agent: Option<String>,
 ) -> Json<ApiResponse<QuickPrompt>> {
-    if req.name.is_empty() || req.name.len() > 200 {
-        return Json(ApiResponse::err("Name must be 1-200 characters"));
+    if let Err(error) = validate_prompt_save(&req, None) {
+        return Json(error.response());
     }
-    if req.prompt_template.is_empty() {
-        return Json(ApiResponse::err("Prompt template cannot be empty"));
-    }
-    if let Err(error) = validate_prompt_variables(&req.variables) {
-        return Json(ApiResponse::err(error));
-    }
-    if let Err(error) = crate::core::skill_versions::validate_pins(&req.skill_ids) {
-        return Json(ApiResponse::err(error));
-    }
-    if let Err(error) = known_directives(&req.directive_ids, &[]) {
-        return Json(ApiResponse::err(error));
-    }
-    if let Err(error) = check_agent_settings_model(req.agent_settings.as_ref()) {
-        return Json(ApiResponse::err(error));
-    }
-
     let agent = req.agent.unwrap_or(AgentType::ClaudeCode);
     let connection_id = match validate_connection_target(&state, &agent, req.connection_id).await {
         Ok(connection_id) => connection_id,
-        Err(error) => return Json(ApiResponse::err(error)),
+        Err(error) => return Json(error.response()),
     };
     let now = Utc::now();
     let qp = QuickPrompt {
@@ -139,7 +164,10 @@ pub async fn create_as(
         .await
     {
         Ok(()) => Json(ApiResponse::ok(qp)),
-        Err(e) => Json(ApiResponse::err(format!("DB error: {}", e))),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::QuickSaveFailed,
+            format!("DB error: {e}"),
+        )),
     }
 }
 
@@ -187,27 +215,28 @@ pub async fn update_as(
         .await
     {
         Ok(Some(qp)) => qp,
-        Ok(None) => return Json(ApiResponse::err("Quick prompt not found")),
-        Err(e) => return Json(ApiResponse::err(format!("DB error: {}", e))),
+        Ok(None) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::QuickMissing,
+                "Quick prompt not found",
+            ))
+        }
+        Err(e) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::QuickSaveFailed,
+                format!("DB error: {e}"),
+            ))
+        }
     };
-    if let Err(error) = validate_prompt_variables(&req.variables) {
-        return Json(ApiResponse::err(error));
-    }
-    if let Err(error) = crate::core::skill_versions::validate_pins(&req.skill_ids) {
-        return Json(ApiResponse::err(error));
-    }
-    if let Err(error) = known_directives(&req.directive_ids, &existing.directive_ids) {
-        return Json(ApiResponse::err(error));
-    }
-    if let Err(error) = check_agent_settings_model(req.agent_settings.as_ref()) {
-        return Json(ApiResponse::err(error));
+    if let Err(error) = validate_prompt_save(&req, Some(&existing)) {
+        return Json(error.response());
     }
     let before = quick_prompt_execution(&existing);
 
     let agent = req.agent.unwrap_or(existing.agent.clone());
     let connection_id = match validate_connection_target(&state, &agent, req.connection_id).await {
         Ok(connection_id) => connection_id,
-        Err(error) => return Json(ApiResponse::err(error)),
+        Err(error) => return Json(error.response()),
     };
     let updated = QuickPrompt {
         id: existing.id,
@@ -257,7 +286,10 @@ pub async fn update_as(
         .await
     {
         Ok(()) => Json(ApiResponse::ok(updated)),
-        Err(e) => Json(ApiResponse::err(format!("DB error: {}", e))),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::QuickSaveFailed,
+            format!("DB error: {e}"),
+        )),
     }
 }
 
@@ -457,35 +489,43 @@ pub async fn import_qp(
 ) -> Json<ApiResponse<QuickPrompt>> {
     let envelope: QuickPromptExportEnvelope = match serde_json::from_str(&req.content) {
         Ok(env) => env,
-        Err(e) => return Json(ApiResponse::err(format!("JSON invalide : {}", e))),
+        Err(e) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::QuickImportInvalid,
+                format!("JSON invalide : {}", e),
+            ))
+        }
     };
 
     if envelope.kind != QP_EXPORT_KIND {
-        return Json(ApiResponse::err(format!(
+        return Json(ApiResponse::err_coded(ApiErrorCode::QuickImportInvalid, format!(
             "Type incorrect : attendu `{}`, reçu `{}`. Vérifiez que vous importez bien un Quick Prompt exporté depuis Kronn.",
             QP_EXPORT_KIND, envelope.kind
         )));
     }
     if envelope.version > QP_EXPORT_VERSION {
-        return Json(ApiResponse::err(format!(
+        return Json(ApiResponse::err_coded(ApiErrorCode::QuickImportInvalid, format!(
             "Version d'export non supportée ({} > {} max). Mettez à jour Kronn pour importer ce fichier.",
             envelope.version, QP_EXPORT_VERSION
         )));
     }
 
     let mut qp = envelope.quick_prompt;
-    if qp.name.trim().is_empty() {
-        return Json(ApiResponse::err(
-            "Le Quick Prompt importé n'a pas de nom — fichier corrompu ?",
-        ));
+    if let Err(error) = validate_name(&qp.name) {
+        return Json(error.response());
     }
     if qp.prompt_template.trim().is_empty() {
-        return Json(ApiResponse::err(
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::QuickPromptEmpty,
             "Le Quick Prompt importé n'a pas de prompt template — fichier corrompu ?",
         ));
     }
     if let Err(error) = check_agent_settings_model(qp.agent_settings.as_ref()) {
-        return Json(ApiResponse::err(error));
+        return Json(
+            Refusal::new(ApiErrorCode::QuickModelInvalid, error)
+                .with_max(MAX_MODEL_ID_CHARS)
+                .response(),
+        );
     }
 
     let now = Utc::now();
@@ -505,7 +545,10 @@ pub async fn import_qp(
         .await
     {
         Ok(()) => Json(ApiResponse::ok(qp)),
-        Err(e) => Json(ApiResponse::err(format!("DB error: {}", e))),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::QuickSaveFailed,
+            format!("DB error: {}", e),
+        )),
     }
 }
 
@@ -1888,6 +1931,7 @@ mod model_id_guard_tests {
     async fn model_id_guard_quick_prompt_save_refuses_a_dash_led_model() {
         let state = state();
         let Json(refused) = create_as(state.clone(), request("--help"), None).await;
+        assert_eq!(refused.error_code.as_deref(), Some("quick_model_invalid"));
         let error = refused.error.expect("create refuses a dash-led model");
         assert!(error.contains("must not start with '-'"), "{error}");
         assert!(stored(&state).await.is_empty(), "create wrote nothing");
@@ -1899,6 +1943,7 @@ mod model_id_guard_tests {
         let id = created.id.clone();
 
         let Json(refused) = update_as(state.clone(), id.clone(), request(" -c"), None).await;
+        assert_eq!(refused.error_code.as_deref(), Some("quick_model_invalid"));
         assert!(refused.error.expect("update refuses").contains("'-'"));
         let kept = state
             .db

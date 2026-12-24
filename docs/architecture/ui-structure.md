@@ -366,7 +366,7 @@ command fails or the configured output parser rejects its stdout. A process
 that exits 0 but returns invalid JSON still has a failed run and exit code 0.
 Old records are not backfilled with invented process metadata; timeouts and
 spawn failures have no captured exit code. Signal deaths keep a null code.
-[src: file: backend/src/api/quick_execs.rs:1132-1181#exit_code]
+[src: file: backend/src/api/quick_execs.rs:1161-1210#exit_code]
 [src: file: backend/src/models/shared_runs.rs:37-61#exec_details]
 [src: file: backend/src/db/sql/187_shared_run_exec_details.sql:1-3#exec_details_json]
 [src: file: frontend/src/components/RunStatusCard.tsx:353-368#execDetails]

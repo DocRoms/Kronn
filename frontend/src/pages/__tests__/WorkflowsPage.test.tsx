@@ -2,6 +2,7 @@ import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { useState } from 'react';
 import { render, screen, act, cleanup, fireEvent, waitFor, within } from '@testing-library/react';
 import { I18nProvider } from '../../lib/I18nContext';
+import { ApiRequestError } from '../../lib/apiRequestError';
 import {
   discussions as discussionsApi,
   mcps as mcpsApi,
@@ -3528,10 +3529,15 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
   });
 
   it('routes Quick Prompt and Quick Exec files through their existing import APIs', async () => {
-    vi.mocked(quickPromptsApi.importQp).mockResolvedValueOnce({ id: 'qp-imported' } as never);
+    const toast = vi.fn();
+    const raw = 'Name must be 1-200 characters';
+    const refused = new ApiRequestError(raw, 'quick_name_invalid', {
+      success: false, error: raw, error_code: 'quick_name_invalid', error_params: { max: '200' },
+    });
+    vi.mocked(quickPromptsApi.importQp).mockRejectedValueOnce(refused).mockResolvedValueOnce({ id: 'qp-imported' } as never);
     vi.mocked(quickExecsApi.import).mockResolvedValueOnce({ id: 'qe-imported' } as never);
     await wrap(
-      <WorkflowsPage projects={[]} installedAgentTypes={[]} agentAccess={fullConfig} />,
+      <WorkflowsPage projects={[]} installedAgentTypes={[]} agentAccess={fullConfig} toast={toast} />,
     );
 
     const importFile = async (content: string, filename: string, expectedTitle: string) => {
@@ -3553,6 +3559,12 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
       kind: 'kronn.quick_prompt', quick_prompt: { name: 'Imported prompt', variables: [] },
     });
     await importFile(qpContent, 'prompt.json', 'Importer un Quick Prompt');
+    expect(toast).toHaveBeenCalledWith(fr['refusal.quickNameInvalid'].replace('{0}', '200'), 'error');
+    const modal = screen.getByRole('heading', { name: 'Importer un Quick Prompt' }).closest('[role="dialog"]');
+    await act(async () => {
+      fireEvent.click(within(modal as HTMLElement).getByRole('button', { name: 'Importer' }));
+    });
+    expect(quickPromptsApi.importQp).toHaveBeenCalledTimes(2);
     await waitFor(() => expect(quickPromptsApi.importQp).toHaveBeenCalledWith({
       content: qpContent,
       project_id: null,

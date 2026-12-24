@@ -1017,6 +1017,7 @@ fn every_batch_refusal_code_has_a_sentence_in_the_interface() {
         .filter_map(|arm| arm.split('"').next())
         .filter(|code| {
             code.starts_with("batch_")
+                || code.starts_with("quick_")
                 || code.starts_with("contact_")
                 || code.starts_with("commit_")
                 || code.starts_with("docs_dir_")
@@ -1034,7 +1035,7 @@ fn every_batch_refusal_code_has_a_sentence_in_the_interface() {
                     "snapshot_key_unavailable",
                     "variable_unavailable",
                     "variable_reveal_failed",
-                    "quick_exec_block_already_lifted",
+                    "changed_meanwhile",
                 ]
                 .contains(code)
         })

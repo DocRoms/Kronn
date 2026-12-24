@@ -205,7 +205,7 @@ describe('QuickExecForm', () => {
     expect((container.querySelector('textarea.qe-args') as HTMLTextAreaElement).value)
       .toBe('/data/recovery.key');
     expect((screen.getByLabelText('qe.name *') as HTMLInputElement).value).toBe('Read');
-    expect(screen.getByRole('alert').textContent).toContain('a changé');
+    expect(screen.getByRole('alert').textContent).toContain('refusal.changedMeanwhile');
     expect(screen.getByTestId('qe-reloaded')).toBeDefined();
   });
 

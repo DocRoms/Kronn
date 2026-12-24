@@ -40,6 +40,7 @@ pub mod api {
     pub mod quick_apis;
     pub mod quick_execs;
     pub mod quick_prompts;
+    mod quick_save;
     pub mod workflows;
 }
 pub mod core {
