@@ -2,7 +2,7 @@ import { Fragment, memo, useState, useRef, useMemo, useEffect, useCallback } fro
 import { RunRetentionBanner, RETENTION_FOCUS_TARGET } from '../components/settings/RunRetentionBanner';
 import { type BundleImportIntent, automationPath, reviewTargetFromHash, sameAutomationSelection, SHADOW_SECTION_HASH, type AutomationSelection, type AutomationTab, type SelectionReason } from '../lib/routes';
 import { writeAutomationLastVisit, type AutomationLastVisit } from '../lib/automationNavigation';
-import { isUsableExternalConnection, unusableExternalAgentTargets } from '../lib/externalAgentIdentity';
+import { externalAgentTargets, unusableExternalAgentTargets } from '../lib/externalAgentIdentity';
 import { appendLiveBuffer } from '../lib/workflowUiUtils';
 import { AGENT_SETTINGS_ANCHOR, agentBlockText, agentLaunchBlock, quickPromptLaunchRefusal, configRefusalText, runFailureText, workflowLaunchRefusal, type AgentLaunchState } from '../lib/agentLaunch';
 import type { ToastOptions } from '../hooks/toastTypes';
@@ -12,7 +12,6 @@ import { useT } from '../lib/I18nContext';
 import { isNoOpRun, isWorkflowRunning } from '../lib/runFilters';
 import { workflows as workflowsApi, discussions as discussionsApi, quickPrompts as quickPromptsApi, quickApis as quickApisApi, quickExecs as quickExecsApi, mcps as mcpsApi, skills as skillsApi, projects as projectsApi, profiles as profilesApi, directives as directivesApi, externalApi as externalApiConnections, autoTriggersApi } from '../lib/api';
 import { isAgentCode, sameQuickExecVersion } from '../lib/quickExecActivation';
-import type { ExternalApiConnectionView } from '../lib/api';
 import { localizedRefusal, userError } from '../lib/userError';
 import { requireIsolationAndEnable } from '../lib/workflowIsolation';
 import { useApi } from '../hooks/useApi';
@@ -155,21 +154,6 @@ import { LoadingState } from '../components/LoadingState';
 import { safeSetItem } from '../lib/safeStorage';
 import { DEFAULT_SKILL_ICON, skillIcon } from '../lib/skillIcon';
 import { isStrongDeclined } from '../lib/strongConfirm';
-
-function externalConnectionSwitchTarget(
-  connection: ExternalApiConnectionView,
-): AgentSwitchTarget {
-  return {
-    agent: 'Custom',
-    connectionId: connection.id,
-    label: connection.display_name,
-    modelTiers: {
-      economy: connection.economy_model,
-      default: connection.default_model,
-      reasoning: connection.reasoning_model,
-    },
-  };
-}
 
 type AutomationResource = {
   id: string;
@@ -510,15 +494,11 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
   // (moved from Settings): toggled from the skill's sheet.
   const { data: disabledAutoSkillList, refetch: refetchDisabledAutoSkills } = useApi(() => autoTriggersApi.listDisabled(), []);
   const disabledAutoSkills = useMemo(() => new Set(disabledAutoSkillList ?? []), [disabledAutoSkillList]);
-  const externalAgentTargets = useMemo<AgentSwitchTarget[]>(() =>
-    (externalConnectionList ?? [])
-      .filter(isUsableExternalConnection)
-      .map(externalConnectionSwitchTarget),
-  [externalConnectionList]);
   const compareAgentChoices = useMemo<AgentSwitchTarget[]>(() => [
     ...(installedAgentTypes ?? []).map(agent => ({ agent })),
-    ...externalAgentTargets,
-  ], [externalAgentTargets, installedAgentTypes]);
+    ...externalAgentTargets(externalConnectionList ?? [])
+      .map(({ agent, connectionId, label, modelTiers }) => ({ agent, connectionId, label, modelTiers })),
+  ], [externalConnectionList, installedAgentTypes]);
   // Show unavailable connections with their reason instead of hiding them.
   const unusableCompareChoices = useMemo(
     () => unusableExternalAgentTargets(externalConnectionList ?? []),

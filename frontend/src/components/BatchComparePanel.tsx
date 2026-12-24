@@ -71,9 +71,9 @@ function compareAgentLabel(
   discussion: Discussion,
   externalConnections: ExternalApiConnectionView[],
 ) {
-  if (discussion.agent !== 'Custom') return AGENT_LABELS[discussion.agent] ?? discussion.agent;
   const connection = externalConnectionForDiscussion(discussion, externalConnections);
   if (connection) return connection.display_name;
+  if (discussion.agent !== 'Custom') return AGENT_LABELS[discussion.agent] ?? discussion.agent;
   // Rolling compatibility for comparison children created before connection
   // identity was persisted in message_targets.
   // Compare child titles are generated as "QP · connection · tier". Reading

@@ -169,7 +169,7 @@ keep calling the originals.
 [src: file: backend/src/api/artifact_portability/import.rs:1052-1055#identical]
 [src: file: frontend/src/components/ExportCitedDialog.tsx:41-50#ExportCitedDialog]
 [src: file: frontend/src/hooks/useExportFile.tsx:95-95#rebuild]
-[src: file: backend/scripts/disc-introspection-mcp.py:9068-9083#call_workflow_clone]
+[src: file: backend/scripts/disc-introspection-mcp.py:9086-9101#call_workflow_clone]
 [src: file: backend/src/api/artifact_portability/import.rs:802-804#approved_quick_exec_ids]
 [src: file: backend/src/api/artifact_portability/import.rs:1220-1222#digest]
 [src: file: frontend/src/components/ArtifactImportDialog.tsx:105#setApprovedExecIds]
@@ -268,7 +268,7 @@ Workflow run when that provenance still exists. A publication that changes no
 dataset at all writes no ledger entry (KT-1819), so the timeline lists data
 updates; the "Synced" time next to it is the Artifact's `last_published_at`, which
 every successful publication moves, changed or not.
-`[src: file: frontend/src/pages/PagesPage.tsx:1147-1148#lastRefreshAt]`
+`[src: file: frontend/src/pages/PagesPage.tsx:1162-1163#lastRefreshAt]`
 Every enabled linked Workflow also exposes a compact run
 action in this control; disabled Workflows remain visible but cannot be launched
 until the operator enables them from the Workflow screen.
@@ -367,7 +367,7 @@ shown, and while the library search holds a query, as the project groups do),
 its « … » menu offers **Open in mosaic** and **Delete the folder**. Its
 count is the rows it lists (search applied, archived Artifacts left out).
 [src: file: frontend/src/lib/stepArtifacts.ts:29-43#visibleRunFolders]
-[src: file: frontend/src/pages/PagesPage.tsx:1113-1139#runSections@use]
+[src: file: frontend/src/pages/PagesPage.tsx:1128-1154#runSections@use]
 
 **Lifetime.** Deleting one Artifact drops its link (foreign key `ON DELETE
 CASCADE`), and the run view offers the button again. Deleting a run, all the
@@ -502,7 +502,7 @@ block and the workflow definition), so approvals stay valid; deleting a dataset
 a button binds needs `force`, after which that button fails at launch.
 `[src: file: backend/src/api/live_pages.rs:779-811#delete_dataset]`
 `[src: file: backend/src/api/live_pages.rs:815-848#update_dataset]`
-`[src: file: backend/scripts/disc-introspection-mcp.py:8406-8413#call_page_delete_dataset]`
+`[src: file: backend/scripts/disc-introspection-mcp.py:8424-8431#call_page_delete_dataset]`
 
 CSV export normalizes that retained JSON into tabular rows: top-level arrays
 become rows, a single array inside an object envelope is expanded while scalar
@@ -512,7 +512,7 @@ normalization per observation and retain `observed_at` plus
 `workflow_run_id`. `[src: file: frontend/src/lib/live-page-csv.ts:1-106#ExportCell]` The
 export uses a semicolon for French and Spanish UI locales so spreadsheet tools
 configured with those regional separators open columns directly; other locales
-keep the standard comma. `[src: file: frontend/src/pages/PagesPage.tsx:797-821#exportDatasetCsv]`
+keep the standard comma. `[src: file: frontend/src/pages/PagesPage.tsx:812-836#exportDatasetCsv]`
 
 ## Theme and refresh behavior
 
@@ -696,9 +696,9 @@ the HTTP-agent tools, a repository import) is never refused: the last save
 wins, as before.
 `[src: file: backend/src/db/live_pages.rs:569-628#update_live_page_html_from]`
 `[src: file: backend/src/api/live_pages.rs:527-544#update_html_route]`
-`[src: file: frontend/src/pages/PagesPage.tsx:720-730#toggleHtmlEditor]`
+`[src: file: frontend/src/pages/PagesPage.tsx:735-745#toggleHtmlEditor]`
 `[src: file: frontend/src/pages/PagesPage.tsx:736-763#persistHtml@use]`
-`[src: file: frontend/src/pages/PagesPage.tsx:668-685#readConflictingHtml]`
+`[src: file: frontend/src/pages/PagesPage.tsx:683-700#readConflictingHtml]`
 
 ## Dressing the action card (`kronn-action-skin`)
 
@@ -1187,9 +1187,9 @@ Agents learn this contract where they write Artifact HTML: the MCP manuals of
 `data-kronn-action-state`, what the card shows), `page_update_html` adds that a
 block's reference must stay stable across revisions since it ties a button to
 its past launches, and the `workflow-architect` skill carries the same rules.
-`[src: file: backend/scripts/disc-introspection-mcp.py:10533-10575#_PAGE_HTML_CONTRACT]`
-`[src: file: backend/scripts/disc-introspection-mcp.py:11063#page_update_html]`
-`[src: file: backend/src/skills/workflow-architect.md:396-403#data-kronn-action-state]`
+`[src: file: backend/scripts/disc-introspection-mcp.py:10549-10591#_PAGE_HTML_CONTRACT]`
+`[src: file: backend/scripts/disc-introspection-mcp.py:11079#page_update_html]`
+`[src: file: backend/src/skills/workflow-architect.md:406-413#data-kronn-action-state]`
 Active and terminal execution rendering delegates to the common
 `RunStatusCard` contract used by Discussions. A Quick Prompt result records
 both the action's result-discussion anchor and the existing Page-to-discussion
@@ -1630,7 +1630,7 @@ object or array is stored as that value, by `page_create` and `page_add_dataset`
 in the native tools and the bridge alike; any other string stays a string. Stored
 as text, a model's double-encoded rows would reach the Artifact as one string.
 [src: file: backend/src/api/agent_page_tools.rs:54-66#unwrap_dataset_json_text]
-[src: file: backend/scripts/disc-introspection-mcp.py:8265-8281#_unwrap_dataset_json_text]
+[src: file: backend/scripts/disc-introspection-mcp.py:8283-8299#_unwrap_dataset_json_text]
 
 ## Scope sequence
 

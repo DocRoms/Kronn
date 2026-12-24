@@ -23,8 +23,8 @@ The same word therefore names TWO different identities depending on the
 room: `@claude` is the discussion agent in a ClaudeCode-configured room
 and a punctual spawn everywhere else. This is intentional and the
 autocomplete must always show which one is being picked (KT-211).
-[src: file: frontend/src/lib/messageTargets.ts:54-68#isPrincipal]
-[src: file: backend/scripts/disc-introspection-mcp.py:5427-5435#principal]
+[src: file: frontend/src/lib/messageTargets.ts:59-73#isPrincipal]
+[src: file: backend/scripts/disc-introspection-mcp.py:5461-5469#principal]
 
 ## 2. Alias resolution, exactly
 
@@ -34,14 +34,14 @@ autocomplete must always show which one is being picked (KT-211).
   `-cli[-N]` ordinals. `targetsFromComposerText` matches triggers in
   prose only (code, quotations and blockquotes are documentation), keeps
   textual order, deduplicates identical targets.
-  [src: file: frontend/src/lib/messageTargets.ts:26-125#composerMentions] [src: file: frontend/src/lib/messageTargets.ts:131-145#proseOnly] [src: file: frontend/src/lib/messageTargets.ts:177-208#positionedTargetsFromComposerText]
+  [src: file: frontend/src/lib/messageTargets.ts:26-125#composerMentions] [src: file: frontend/src/lib/messageTargets.ts:137-151#proseOnly] [src: file: frontend/src/lib/messageTargets.ts:177-208#positionedTargetsFromComposerText]
 - **MCP append (agent)**: `_structured_message_targets` parses the same
   grammar from prose (code stripped first). `@x-cli-N` resolves against
   the live participants list and RAISES when the ordinal does not
   identify a joined CLI — an agent cannot invent a session. A short
   alias resolves to `discussion_agent` when principal, else `agent`.
   Multiple mentions fan out once per identity, in textual order.
-  [src: file: backend/scripts/disc-introspection-mcp.py:5348-5434#_structured_message_targets]
+  [src: file: backend/scripts/disc-introspection-mcp.py:5382-5468#_structured_message_targets]
 - **No presence-based substitution.** A short alias never silently
   reroutes to a joined CLI (and never refuses to spawn) just because a
   same-provider CLI is present: the punctual agent and the CLI are
@@ -74,7 +74,7 @@ Awareness batches are bounded (20/wake), explicitly flagged
 never end a quiet wait. The bridge itself does not return merely because one
 server poll was quiet.
 [src: file: backend/src/api/disc_invite.rs:1232-1236#AWARENESS_MAX_MESSAGES] [src: file: backend/src/api/disc_invite.rs:1229-1236#awareness]
-[src: file: backend/src/api/disc_invite.rs:2275-2294#load_awareness_batch] [src: file: backend/scripts/disc-introspection-mcp.py:7554-7565#_WAIT_MIN_QUIET_POLL_SECS]
+[src: file: backend/src/api/disc_invite.rs:2275-2294#load_awareness_batch] [src: file: backend/scripts/disc-introspection-mcp.py:7574-7585#_WAIT_MIN_QUIET_POLL_SECS]
 [src: file: docs/architecture/discussion-agent-routing.md:88-100#awareness_offered_upto]
 
 ## 3 bis — Bridge guarantee vs host capability
@@ -112,7 +112,7 @@ the CLI alias.
 [src: file: backend/src/db/discussions.rs:2441-2444#reply_author]
 [src: file: backend/src/api/disc_invite.rs:2253-2273#addressed_to_session]
 [src: file: backend/src/api/disc_invite.rs:1797-1807#addressed_to_caller]
-[src: file: backend/scripts/disc-introspection-mcp.py:12019-12029#attention_required]
+[src: file: backend/scripts/disc-introspection-mcp.py:12038-12048#attention_required]
 [src: file: backend/src/api/discussions/streaming.rs:3149-3197#punctual_identity_notice]
 [src: file: backend/src/api/disc_prompts.rs:334-352#transcript_agent_label]
 [src: file: backend/src/api/disc_invite.rs:1831-1839#reply_target]
@@ -132,7 +132,7 @@ the author or alias cannot be verified, with a refusal that never
 fabricates an ordinal. A deliberate fan-out that lists the exact replied
 CLI alongside its native identity passes untouched, and outside a reply
 context the short alias stays free (both identities may be wanted).
-[src: file: backend/scripts/disc-introspection-mcp.py:5524-5607#_reject_short_alias_reply_to_cli_author]
+[src: file: backend/scripts/disc-introspection-mcp.py:5558-5641#_reject_short_alias_reply_to_cli_author]
 
 ## 6. Presence, fallback, reload
 
@@ -163,4 +163,4 @@ identities first (discussion agent, then joined CLIs, then punctual agents
 already in the room), and never present two identities under one
 undifferentiated label. The menu is a disambiguation device, not a shortcut:
 picking an entry always yields exactly the identity it names.
-[src: file: frontend/src/components/ChatInput.tsx:764-795#MENTION_OPTIONS] [src: file: frontend/src/lib/messageTargets.ts:107-121#displayTrigger]
+[src: file: frontend/src/components/ChatInput.tsx:771-802#MENTION_OPTIONS] [src: file: frontend/src/lib/messageTargets.ts:107-121#displayTrigger]

@@ -30,13 +30,13 @@ alone does not establish a user-visible duration.
    key. [src: file: backend/src/db/sql/082_message_sequence.sql:14-15#idx_messages_discussion_sort_order_unique]
 4. The frontend polls `GET /api/discussions/{id}/poll` on active-discussion
    changes, immediately and then every five seconds.
-   [src: file: frontend/src/pages/DiscussionsPage.tsx:1165-1173#fetchActive]
-   [src: file: frontend/src/pages/DiscussionsPage.tsx:987-1020#reloadDiscussion]
+   [src: file: frontend/src/pages/DiscussionsPage.tsx:1167-1175#fetchActive]
+   [src: file: frontend/src/pages/DiscussionsPage.tsx:989-1022#reloadDiscussion]
    The server builds the complete detail on every poll and omits it only when
    its revision matches the one the client holds; a changed response replaces
    that discussion's cached detail object.
    [src: file: backend/src/api/discussions/crud.rs:214-244#poll]
-   [src: file: frontend/src/pages/DiscussionsPage.tsx:958-959#reconcileLoadedDiscussion]
+   [src: file: frontend/src/pages/DiscussionsPage.tsx:960-961#reconcileLoadedDiscussion]
 5. The detail response also queries all message targets belonging to the
    discussion and groups them in a map.
    [src: file: backend/src/db/discussions.rs:3573-3617#list_discussion_message_targets]
@@ -49,16 +49,16 @@ alone does not establish a user-visible duration.
 1. The active transcript is rendered as the complete `activeDiscussion.messages`
    collection inside one scrolling container; this code does not window or
    paginate visible message rows.
-   [src: file: frontend/src/pages/DiscussionsPage.tsx:4058-4078#transcriptElements]
+   [src: file: frontend/src/pages/DiscussionsPage.tsx:4060-4080#transcriptElements]
    Each normal item creates a
    `MessageBubble`; tool groups create `ToolCallsGroup`.
-   [src: file: frontend/src/pages/DiscussionsPage.tsx:4231-4290#MessageBubble]
+   [src: file: frontend/src/pages/DiscussionsPage.tsx:4233-4292#MessageBubble]
 2. Before mapping rows, the page filters notes, projects messages into
    conversation order and builds lookup maps, memoized per transcript change;
    the memoized element list then makes several more passes to calculate
    metadata and reply/turn anchors.
    [src: file: frontend/src/pages/DiscussionsPage.tsx:3377-3394#transcriptIndex]
-   [src: file: frontend/src/pages/DiscussionsPage.tsx:4058-4131#transcriptElements]
+   [src: file: frontend/src/pages/DiscussionsPage.tsx:4060-4133#transcriptElements]
 3. The conversation-order projection maps every message and sorts the resulting
    array; resolving a reply chain can walk up to 16 links for an eligible row.
    [src: file: frontend/src/lib/messageTargets.ts:333-381#messagesInConversationOrder]

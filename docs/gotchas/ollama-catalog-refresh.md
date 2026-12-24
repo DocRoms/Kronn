@@ -49,7 +49,7 @@ shown as disabled or uninstalled, with the composer locked, although it served.
 Only an answer naming a version counts. The setup wizard reads such an agent as
 « server reachable », with nothing to install. A test reaches an Ollama only at
 an endpoint it set in `OLLAMA_HOST`, never the machine's own (KT-1189).
-[src: file: backend/src/agents/mod.rs:1205-1237#probe_ollama_server]
+[src: file: backend/src/agents/mod.rs:1234-1266#probe_ollama_server]
 [src: file: backend/src/core/ollama_endpoint.rs:12-26#ollama_base_url]
 
 The installed-inventory endpoint intentionally retains its compatibility

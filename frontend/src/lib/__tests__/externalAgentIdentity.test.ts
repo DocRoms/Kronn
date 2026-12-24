@@ -71,9 +71,23 @@ describe('external agent targets', () => {
   });
 
   it('leaves a native preset out of both lists: it already has its own agent', () => {
-    const native = connection({ id: 'conn-4', origin_preset: 'lite_llm', default_model: null });
-    expect(externalAgentTargets([native])).toEqual([]);
-    expect(unusableExternalAgentTargets([native])).toEqual([]);
+    for (const native of [
+      connection({ id: 'external-api-litellm', origin_preset: 'lite_llm' }),
+      connection({ id: 'external-api-nvidia', origin_preset: 'nvidia', default_model: null }),
+    ]) {
+      expect(externalAgentTargets([native])).toEqual([]);
+      expect(unusableExternalAgentTargets([native])).toEqual([]);
+    }
+  });
+
+  // KT-2670 — any other connection of these providers is an agent of its own.
+  it('offers a second LiteLLM or NVIDIA connection, with the agent the server expects', () => {
+    const second = connection({ id: 'conn-5', origin_preset: 'lite_llm', display_name: 'Team proxy', mention_alias: 'team' });
+    const nvidia = connection({ id: 'conn-6', origin_preset: 'nvidia', display_name: 'NVIDIA lab', mention_alias: 'lab' });
+    expect(externalAgentTargets([second, nvidia]).map(({ agent, connectionId, label, trigger }) => [agent, connectionId, label, trigger]))
+      .toEqual([['LiteLlm', 'conn-5', 'Team proxy', '@team'], ['Nvidia', 'conn-6', 'NVIDIA lab', '@lab']]);
+    expect(unusableExternalAgentTargets([{ ...second, endpoint: '' }]))
+      .toEqual([{ connectionId: 'conn-5', label: 'Team proxy', reason: 'no_endpoint' }]);
   });
 });
 
@@ -90,8 +104,11 @@ describe('discussionConnectionId', () => {
 
   it('prefers the connection the discussion was switched to over an earlier turn\'s', () => {
     expect(discussionConnectionId(discussion({ connection_id: 'conn-now' }))).toBe('conn-now');
-    // A discussion saved without one still reads its turns; a native agent has none.
+    // A discussion saved without one still reads its turns.
     expect(discussionConnectionId(discussion({ connection_id: null }))).toBe('conn-first');
-    expect(discussionConnectionId(discussion({ agent: 'LiteLlm', connection_id: 'conn-now' }))).toBeNull();
+    // KT-2670 — a second LiteLLM connection is the discussion's; the native one is its agent.
+    expect(discussionConnectionId(discussion({ agent: 'LiteLlm', connection_id: 'conn-now' }))).toBe('conn-now');
+    expect(discussionConnectionId(discussion({ agent: 'LiteLlm', connection_id: 'external-api-litellm' }))).toBeNull();
+    expect(discussionConnectionId(discussion({ agent: 'LiteLlm', connection_id: null }))).toBeNull();
   });
 });

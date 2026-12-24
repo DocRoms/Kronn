@@ -167,6 +167,10 @@ Release notes for 0.9.3 and earlier are available in the
   to a debate without `litellm` installed on the machine, and shows as soon as
   it is saved. A debate also refuses an agent switched off in Settings
   (KT-2478).
+- External APIs: a second LiteLLM or NVIDIA connection can be chosen like any
+  other: new discussion, agent switch, `@alias`, comparison, workflows,
+  assistants and debt review. In a room it leads, its alias stays the room's
+  agent and `@litellm` the native one; each keeps its own mode (KT-2670).
 - Audits: a `url:` citation is checked for LiteLLM, Ollama and other HTTP models
   too, a page that failed to open backs nothing, and a resumed audit remembers
   the pages read before the interruption. The final check and the cross-agent

@@ -71,9 +71,9 @@ function compareAgentLabel(
   discussion: Discussion,
   externalConnections: ExternalApiConnectionView[],
 ) {
-  if (discussion.agent !== 'Custom') return AGENT_LABELS[discussion.agent] ?? discussion.agent;
   const connection = externalConnectionForDiscussion(discussion, externalConnections);
   if (connection) return connection.display_name;
+  if (discussion.agent !== 'Custom') return AGENT_LABELS[discussion.agent] ?? discussion.agent;
   const segments = discussion.title.split(' · ');
   return segments.length >= 3 ? segments.at(-2) || discussion.agent : discussion.agent;
 }

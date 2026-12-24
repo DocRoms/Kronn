@@ -1,5 +1,5 @@
 /**
- * Last explicit reasoning mode selected for each native agent in a discussion.
+ * Last explicit reasoning mode selected for each agent in a discussion.
  *
  * This is a composer convenience, not application configuration: changing a
  * mode from an `@alias` must not rewrite the agent defaults or another room.
@@ -7,12 +7,18 @@
  * is sent; this local preference only decides what the next invocation uses.
  */
 
-import type { AgentType, ModelTier } from '../types/generated';
+import type { MessageTarget, ModelTier } from '../types/generated';
 
 const KEY_PREFIX = 'kronn:discRouting:';
 const VALID_TIERS = new Set<ModelTier>(['economy', 'default', 'reasoning']);
 
-export type DiscussionRoutingPreferences = Partial<Record<AgentType, ModelTier>>;
+/** By `targetTierKey`. */
+export type DiscussionRoutingPreferences = Record<string, ModelTier>;
+
+/** Two connections can run the same agent type: each keeps its own mode. */
+export function targetTierKey(target: Pick<MessageTarget, 'agent_type' | 'connection_id'>): string {
+  return target.connection_id ?? target.agent_type;
+}
 
 function storageKey(discussionId: string): string {
   return `${KEY_PREFIX}${discussionId}`;
@@ -21,7 +27,7 @@ function storageKey(discussionId: string): string {
 function validated(value: unknown): DiscussionRoutingPreferences {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
   return Object.fromEntries(
-    Object.entries(value).filter((entry): entry is [AgentType, ModelTier] => (
+    Object.entries(value).filter((entry): entry is [string, ModelTier] => (
       typeof entry[1] === 'string' && VALID_TIERS.has(entry[1] as ModelTier)
     )),
   );

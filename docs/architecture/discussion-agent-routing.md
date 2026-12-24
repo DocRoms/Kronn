@@ -21,7 +21,7 @@ for older clients and peers.
 The composer parses prose once and submits the typed target list. The backend
 validates that every CLI session belongs to the discussion before accepting
 the message; it never reparses Markdown to guess an owner.
-[src: file: frontend/src/lib/messageTargets.ts:176-208#positionedTargetsFromComposerText]
+[src: file: frontend/src/lib/messageTargets.ts:182-215#positionedTargetsFromComposerText]
 [src: file: backend/src/api/discussions/messaging.rs:197-331#canonical_targets]
 
 ## Human turn (UI): complete target matrix
@@ -43,8 +43,8 @@ Mentions inside inline code or fenced code are examples, not dispatch requests.
 This is the supported escape hatch when a human or agent needs to discuss the
 syntax itself (write `` `@codex` `` rather than a live mention). The UI composer
 and MCP bridge apply the same exemption before resolving targets.
-[src: file: frontend/src/lib/messageTargets.ts:131-147#proseOnly]
-[src: file: backend/scripts/disc-introspection-mcp.py:5348-5359#_structured_message_targets]
+[src: file: frontend/src/lib/messageTargets.ts:137-153#proseOnly]
+[src: file: backend/scripts/disc-introspection-mcp.py:5382-5393#_structured_message_targets]
 
 | Room mode | Target state | Result |
 |---|---|---|
@@ -87,8 +87,8 @@ time, so any other Kronn call ends that wait; the call's result carries
 host needs an out-of-band push capability.
 [src: file: backend/src/api/disc_invite.rs:1807-1876#addressed_to_caller]
 [src: file: backend/src/api/disc_invite.rs:1232-1236#AWARENESS_MAX_MESSAGES]
-[src: file: backend/scripts/disc-introspection-mcp.py:7638-7669#_WAIT_PREEMPTED_NOTICE]
-[src: file: backend/scripts/disc-introspection-mcp.py:13040-13047#_with_wait_preempted@use]
+[src: file: backend/scripts/disc-introspection-mcp.py:7667-7698#_WAIT_PREEMPTED_NOTICE]
+[src: file: backend/scripts/disc-introspection-mcp.py:13065-13072#_with_wait_preempted@use]
 
 Awareness delivery follows a scan / offer / ack contract with two durable
 per-session cursors. When a wake response attaches a batch, the server
@@ -182,7 +182,7 @@ from exact joined aliases (`@codex-cli`, `@codex-cli-2`, …) using the
 discussion's participant order. Several mentions fan out once per durable
 identity. The legacy single `target_agent` field remains accepted during
 rolling upgrades, with its historical provider-level semantics.
-[src: file: backend/scripts/disc-introspection-mcp.py:5348-5434#_structured_message_targets]
+[src: file: backend/scripts/disc-introspection-mcp.py:5382-5468#_structured_message_targets]
 [src: file: backend/src/api/disc_source.rs:471-491#legacy_requested_target]
 
 For each native identity, the message and its dispatch obligation commit in one
