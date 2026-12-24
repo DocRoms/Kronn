@@ -1138,7 +1138,7 @@ fn build_tool_catalogue() -> Vec<Value> {
             "type": "function",
             "function": {
                 "name": "task_update",
-                "description": "Patch one Planning task by KT reference or UUID. Only supplied fields change. `add_tags`/`remove_tags` keep the other tags; `tags` replaces them all. A `definition_of_done` edit answers with `dod_adoption`: per live execution, whether it adopted the new Definition of Done (an execution under review keeps its launch-time one until request_changes adopts the current one).",
+                "description": "Patch one Planning task by KT reference or UUID. Below Full access, agents can only read a task without a project. Each supplied list (`tags`, `project_ids`, `definition_of_done`, `links`) replaces the whole list. Omitted fields stay unchanged. Use `add_tags`/`remove_tags` for individual tags. Open tasks keep their board tags. A `definition_of_done` edit answers with `dod_adoption`: per live execution, whether it adopted the new Definition of Done (an execution under review keeps its launch-time one until request_changes adopts the current one).",
                 "parameters": {
                     "type": "object",
                     "properties": {

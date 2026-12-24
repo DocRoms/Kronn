@@ -90,6 +90,8 @@ Runs a binary listed in `Workflow.exec_allowlist` directly from the Rust engine,
 
 **Exec is for logic, not for reaching a service that has a plugin.** An `Exec` running `gh api`, `curl` or an HTTP library against GitHub, Jira or any configured plugin costs zero tokens but bypasses the plugin's credentials (the machine's own login serves), the API call log and the no-change classification Kronn infers from a GET/HEAD `ApiCall`: use `ApiCall`, `BatchApiCall` or `CollectApiData`. Never paste one script into several `Exec` steps: share it through `exec_script_files` (below) or a saved Quick Exec (a `CollectApiData` source) and pass the variant as an argument. Pass state between steps through their outputs, not through a file. See the Authoring doctrine.
 
+**Calls back to Kronn.** Use a native workflow step or a declared Kronn tool. Never use an Exec script to call the local API with the owner's rights. If the operation is unavailable, ask the owner. Every Quick Exec line an agent creates, imports or changes needs human activation, even with fixed arguments, unless Trusted or Full access approves it. Editing the line clears its activation and disables workflows that use it.
+
 **Keep credentials in connections or secret variables, and never name an ordinary code variable after a secret** (`pin`, `token`, `password`, `secret`, `api_key`): an export masks what looks like a secret, so a script argument that assigns a value to such a name is replaced whole by the marker and the imported step no longer runs.
 **Security invariants** (mention them when proposing Exec — users want to know):
 - Allowlist is per-workflow (not global). Empty list = Exec disabled. Match is exact on the bare binary name.
@@ -142,6 +144,14 @@ Pauses the run with `RunStatus::WaitingApproval` until a human decides via UI or
 **Constraint** : `Gate` cannot live inside `on_failure` (rollback chain) — the run is already `Failed`, no resume path exists. The wizard rejects it server-side.
 
 ### 5. `BatchQuickPrompt` — fan out a Quick Prompt over a list
+
+**Launch a saved Quick Prompt in a new room.** In the MCP bridge, use `qp_list` to check the required variables, then call `qp_run` with the saved `qp_id`. Kronn renders `vars` into the prompt, keeps the Quick Prompt link and starts its agent in the new room. Sending the template as a message does none of this.
+
+```json
+{"qp_id":"<saved-id>","vars":{"ticket":"OPS-42"},"workspace_mode":"Isolated","base_branch":"main"}
+```
+
+`Direct` uses the project's checkout by default. `Isolated` requires a project and opens a separate Git worktree before the agent starts. Only this mode accepts `base_branch`, which defaults to the project's default branch. For several rooms use `qp_batch_run` with `items: [{ "vars": { "ticket": "OPS-42" } }]` and the same workspace options. Each isolated child gets its own worktree.
 
 When you need to run the same task on N items in parallel (e.g. "review each PR", "audit each ticket"). Spawns N child discussions; each gets one item. Optionally chain follow-up Quick Prompts.
 
@@ -522,6 +532,10 @@ Use it when a plan is already split into subtasks (each with its DoD, order, blo
 
 Reads or changes the planning tasks sharing one `tag` as a board with three columns (`todo`, `in_progress`, `done`) and an order Kronn stores. `operation`: `read`, `add` (`title`, `description`, `tags` comma separated), `toggle` (`task`), `move` (`task`, `before` = a task id or `__col_<column>__`, `column`), `edit` (`task`, `title`, `description`), `discuss` (`task`; creates and links one discussion with the step's `agent`). It never touches a task without the tag. `data.rows` is the whole board, ready for `PublishPageData` (`value_from: steps.<name>.data.rows`). Kronn's default « Ma Todo » page is built on it.
 
+In a project workflow, `add` and `discuss` attach the task and its room to the project. Below Full access, agents can only read a task without a project. Ask the owner to attach it to the project before updating it.
+
+With `task_update`, each supplied list (`tags`, `project_ids`, `definition_of_done`, `links`) replaces the whole list. Omit lists you want to keep. To change individual tags use `add_tags` or `remove_tags` instead of `tags`. A board tag kept on an open task appears in `kept_board_tags`.
+
 ```json
 {
   "name": "board",
@@ -623,16 +637,19 @@ A workflow is created via `POST /api/workflows` with this JSON structure:
   "steps": [ ...WorkflowStep ],
   "actions": [],
   "safety": { "sandbox": false, "require_approval": false },
+  "workspace_config": { "require_isolation": true, "base_ref": "origin/main" },
   "concurrency_limit": 1
 }
 ```
+
+The optional `workspace_config` controls the run's checkout. Set `require_isolation: true` to require a worktree and fail if it cannot be created. `base_ref` also requests a worktree and selects its starting commit (otherwise HEAD). A remote branch is fetched first. Omit both for the usual shared checkout. Set `main_tree_read_only` only if the workflow never writes there.
 
 ### WorkflowStep — common fields (all step types)
 
 | Field | Type | Description |
 |-------|------|-------------|
 | `name` | string | Unique step identifier (kebab-case, e.g. `collect-tickets`) |
-| `step_type` | `{ "type": "Agent" \| "ApiCall" \| "Notify" \| "BatchQuickPrompt" \| "BatchApiCall" \| "Gate" \| "Exec" \| "JsonData" \| "CollectApiData" \| "TransformData" \| "PublishPageData" \| "SubWorkflow" \| "TriggerWorkflow" \| "DelegateSubtasks" }` | Decides what the engine runs. Default: `Agent`. |
+| `step_type` | object | Set `type` to one of <!-- kronn:step-types -->. Default: `Agent`. |
 | `agent` | string | `ClaudeCode`, `Codex`, `GeminiCli`, `Kiro`, `Vibe`, `CopilotCli`. Required by schema but ignored when `step_type ≠ Agent` (set to `ClaudeCode`). |
 | `prompt_template` | string | Required by schema. For non-Agent steps, set to `""` — the engine doesn't read it. |
 | `mode` | object | Always `{ "type": "Normal" }` |

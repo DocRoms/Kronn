@@ -490,6 +490,8 @@ Release notes for 0.9.3 and earlier are available in the
   discussion selector. Each append receipt names the destination discussion (KT-2008).
 - Refresh the visible Artifacts list every ten seconds and on return
   to the tab, without reloading the open panels more often (KT-2574).
+- The workflow guide lists every supported step type and explains isolated
+  Quick Prompt runs. Both task update manuals describe which lists are replaced (KT-2211).
 
 ### Internal
 
