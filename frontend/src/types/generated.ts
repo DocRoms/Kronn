@@ -719,7 +719,11 @@ silent_ms: number,
 /**
  * The silence after which Kronn stops the agent, when one applies now.
  */
-idle_limit_ms: number | null, stopped: AgentRunStop | null, };
+idle_limit_ms: number | null,
+/**
+ * Time from the start of this run to the next provider attempt.
+ */
+provider_retry_at_ms?: number, stopped: AgentRunStop | null, };
 
 /**
  * Why a run's live progress ended.

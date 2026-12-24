@@ -220,8 +220,8 @@ adapter supports thread resume. Claude supports resume on both routes. Effort
 is transmitted on every supported fresh/resumed invocation; this feature does
 not add resume to the direct Codex runner. Delegated task workers take the
 same route as ordinary turns, with their isolated worker arguments.
-[src: file: backend/src/agents/runner.rs:15725-15765#reasoning_effort]
-[src: file: backend/src/agents/runner.rs:15861-15892#model_reasoning_effort]
+[src: file: backend/src/agents/runner.rs:15741-15781#reasoning_effort]
+[src: file: backend/src/agents/runner.rs:15877-15908#model_reasoning_effort]
 [src: file: backend/src/acp/claude_adapter.rs:399-412#reasoning_effort]
 [src: file: backend/src/acp/codex_adapter.rs:688-717#model_reasoning_effort]
 [src: file: backend/src/agents/runner.rs:6136-6164#adapter_task_worker_args]

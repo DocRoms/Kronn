@@ -44,6 +44,16 @@ afterEach(() => {
 });
 
 describe('AgentRunProgressPanel', () => {
+  it('counts down to the next provider attempt without an idle warning', () => {
+    vi.useFakeTimers();
+    renderPanel(liveRun({
+      phase: 'waiting_next_answer', elapsed_ms: 10_000, provider_retry_at_ms: 130_000,
+      idle_limit_ms: null, silent_ms: 35_000,
+    }));
+    expect(screen.getByTestId('run-phase')).toHaveTextContent('En attente du fournisseur · nouvel essai dans 120 s');
+    expect(screen.queryByTestId('run-idle-countdown')).toBeNull();
+  });
+
   it('shows the startup steps and the time spent before the first token', () => {
     vi.useFakeTimers();
     renderPanel(liveRun({}));

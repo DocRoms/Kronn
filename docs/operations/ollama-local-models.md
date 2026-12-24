@@ -303,9 +303,9 @@ call. Its command-builder branch is a non-inference `echo` sentinel,
 like the other HTTP families; it cannot choose or invoke an embedded model.
 This is based on the caller's control flow, not an assumption from its comment.
 [src: file: backend/src/agents/runner.rs:3754-3759#is_http_chat_agent]
-[src: file: backend/src/agents/runner.rs:11068-11101#start_ollama_http_with_idle]
-[src: file: backend/src/agents/runner.rs:15751-15764#agent_command_with_task_worker_policy]
-[src: file: backend/src/agents/runner.rs:16090-16095#Ollama]
+[src: file: backend/src/agents/runner.rs:11179-11212#start_ollama_http_with_idle]
+[src: file: backend/src/agents/runner.rs:15768-15781#agent_command_with_task_worker_policy]
+[src: file: backend/src/agents/runner.rs:16106-16111#Ollama]
 
 Preflight checks the exact durable target/tier assignment, including unavailable
 rows, before using any HTTP Default assignment. Otherwise the launch cache's
@@ -685,8 +685,8 @@ policy is unchanged: `Fail` rejects output that remains invalid, while
 `Continue` may keep invalid raw output. Prompt-based output is not a guarantee
 of schema compliance. Repeated launches, including a repair launch, negotiate
 the capability independently; no persistent capability cache is written.
-`[src: file: backend/src/agents/runner.rs:10786-10820#rejects_structured_output]`
-`[src: file: backend/src/agents/runner.rs:11621-11660#format_fallback_notice]`
+`[src: file: backend/src/agents/runner.rs:10814-10848#rejects_structured_output]`
+`[src: file: backend/src/agents/runner.rs:11657-11696#format_fallback_notice]`
 `[src: file: backend/src/workflows/steps.rs:1592-1615#ollama_envelope_format]`
 
 **Quality escalation** (`steps.rs::escalation_step`): if a LOCAL (Ollama)

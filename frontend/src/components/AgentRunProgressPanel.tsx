@@ -46,6 +46,8 @@ export function AgentRunProgressPanel({ run, agentLabel }: { run: LiveRun; agent
   const startup = progress.timeline;
   const beforeOutput = startup.some(mark => mark.phase === progress.phase);
   const remaining = idleRemainingMs(run, now);
+  const retryAt = progress.provider_retry_at_ms;
+  const retryIn = retryAt == null ? null : Math.max(0, retryAt - runElapsedMs(run, now));
   const silent = silentMs(run, now);
   const showCountdown = remaining !== null && silent >= IDLE_COUNTDOWN_AFTER_MS;
   const entries = progress.activity;
@@ -55,7 +57,8 @@ export function AgentRunProgressPanel({ run, agentLabel }: { run: LiveRun; agent
       <div className="disc-run-progress-head">
         {/* Only the phase is announced; its ticking time is not read aloud. */}
         <span className="disc-run-progress-phase" role="status" aria-live="polite" data-testid="run-phase">
-          {phaseLabel(progress.phase)}
+          {retryIn === null ? phaseLabel(progress.phase)
+            : t('runProgress.providerRetry', Math.ceil(retryIn / 1000))}
           {progress.phase === 'opening_session' && progress.mcp_servers
             ? ` · ${tp('runProgress.mcpServers', progress.mcp_servers)}`
             : ''}

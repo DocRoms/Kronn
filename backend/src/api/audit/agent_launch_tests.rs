@@ -681,7 +681,8 @@ async fn assert_http_failure_is_persisted(after_write: bool) {
         sse_events(&stream, "step_error").len(),
         usize::from(!after_write)
     );
-    assert_eq!(*requests.lock().unwrap(), 2);
+    // A 429 after the write sends the same request three times; a 401 once.
+    assert_eq!(*requests.lock().unwrap(), if after_write { 4 } else { 2 });
     let step_done = sse_events(&stream, "step_done");
     assert_eq!(step_done.len(), 1);
     assert_eq!(

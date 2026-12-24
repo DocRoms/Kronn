@@ -49,6 +49,7 @@ struct State {
     tool_calls: u32,
     last_alive: Instant,
     idle_limit: Option<Duration>,
+    provider_retry_at: Option<Duration>,
     stopped: Option<(AgentRunStop, Instant)>,
 }
 
@@ -101,6 +102,7 @@ impl RunProgress {
                 tool_calls: 0,
                 last_alive: origin,
                 idle_limit: None,
+                provider_retry_at: None,
                 stopped: None,
             }),
             revision: watch::channel(Revision::default()).0,
@@ -174,7 +176,8 @@ impl RunProgress {
             } else {
                 AgentRunPhase::WaitingNextAnswer
             };
-            let changed = state.phase != phase || state.idle_limit != limit;
+            let retrying = state.provider_retry_at.take().is_some();
+            let changed = retrying || state.phase != phase || state.idle_limit != limit;
             if state.phase != phase {
                 set_phase(state, phase, now, self.0.origin);
             }
@@ -194,8 +197,12 @@ impl RunProgress {
     }
 
     /// Kronn waits before retrying a request: no inactivity bound runs meanwhile.
-    pub fn backoff(&self) {
-        self.idle_limit(None);
+    pub fn backoff(&self, delay: Duration) {
+        self.update(|state, now| {
+            state.idle_limit = None;
+            state.provider_retry_at = Some(now.saturating_duration_since(self.0.origin) + delay);
+            Some(true)
+        });
     }
 
     /// The significant states so far, in order; for tests.
@@ -261,6 +268,7 @@ impl RunProgress {
         self.update(|state, now| {
             state.stopped = Some((reason, now));
             state.idle_limit = None;
+            state.provider_retry_at = None;
             Some(true)
         });
     }
@@ -287,6 +295,7 @@ impl RunProgress {
             tool_calls: state.tool_calls,
             silent_ms: millis(now.saturating_duration_since(state.last_alive)),
             idle_limit_ms: state.idle_limit.map(millis),
+            provider_retry_at_ms: state.provider_retry_at.map(millis),
             stopped: state.stopped.map(|(reason, _)| reason),
         }
     }

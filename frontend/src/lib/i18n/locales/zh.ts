@@ -9278,6 +9278,7 @@ const zh: TranslationDict = {
   "runProgress.mcpServers.other": "{0} 个 MCP 服务器",
   "runProgress.total": "共 {0}",
   "runProgress.steps": "启动步骤",
+  "runProgress.providerRetry": "正在等待服务提供商 · {0} 秒后重试",
   "runProgress.idleLeft": "已静默 {0} · {1} 后因无活动停止",
   "runProgress.stop.idle": "Kronn 在 {1} 无活动后停止了 {0}。",
   "runProgress.stop.timed_out": "Kronn 停止了 {0}：在“{1}”阶段超时。",

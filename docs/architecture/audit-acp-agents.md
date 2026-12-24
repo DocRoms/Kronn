@@ -147,7 +147,7 @@ not before.
 - **Where the cost comes from.** Only what a runtime reports itself: Claude
   Code's `total_cost_usd` (its stream-json `result` line, or the adapter's
   `Cost` event) and OpenRouter's `usage.cost`, summed per response
-  [src: file: backend/src/agents/chat_codec.rs:153-162#cost_usd_micros] [src: file: backend/src/agents/runner.rs:17224-17230#total_cost_usd] [src: file: backend/src/agents/runner.rs:7124-7126#usd_micros] [src: file: backend/src/agents/runner.rs:12090-12096#cost_usd_micros].
+  [src: file: backend/src/agents/chat_codec.rs:153-162#cost_usd_micros] [src: file: backend/src/agents/runner.rs:17240-17246#total_cost_usd] [src: file: backend/src/agents/runner.rs:7124-7126#usd_micros] [src: file: backend/src/agents/runner.rs:12126-12132#cost_usd_micros].
   The recorded cost is never recomputed from a rate table; a finished step
   whose agent reported none is priced on read by `core::pricing` for the served
   model and shown as an estimate, never as a reported cost

@@ -1412,6 +1412,17 @@ pub fn detect_agent_error_hint(
     output: &str,
     agent_type: &crate::models::AgentType,
 ) -> Option<String> {
+    // A provider that answered with 504 was reached. Its status takes
+    // precedence over words like "timeout" anywhere in its response.
+    if crate::agents::runner::is_http_chat_agent(agent_type) {
+        if let Some(status) = output
+            .lines()
+            .filter_map(super::streaming::agent_http_status)
+            .find(|n| (400..600).contains(n))
+        {
+            return Some(format!("⚠️ **HTTP provider returned {status}.**"));
+        }
+    }
     let lower = output.to_lowercase();
 
     // MCP configuration errors
@@ -2953,6 +2964,19 @@ mod error_hint_tests {
         assert!(
             hint.contains("KRONN_REPOS_DIR") || hint.contains("Docker"),
             "should give actionable Docker/repos guidance: {hint}"
+        );
+    }
+
+    #[test]
+    fn a_gateway_timeout_is_an_http_response() {
+        let hint = detect_agent_error_hint(
+            "LiteLLM error 504 Gateway Timeout after 3 attempts: service unavailable",
+            &AgentType::LiteLlm,
+        )
+        .unwrap();
+        assert!(
+            hint.contains("504") && !hint.contains("Network error"),
+            "{hint}"
         );
     }
 
