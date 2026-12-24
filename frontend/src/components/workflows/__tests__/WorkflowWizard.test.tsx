@@ -859,6 +859,32 @@ describe('WorkflowWizard — step list handlers', () => {
     expect(isolation).toBeChecked();
   });
 
+  it('lets a human add the references in scope to an enabled workflow before saving', async () => {
+    skillListMock.mockResolvedValue([
+      { id: 'custom-review', name: 'Review', project_id: 'proj-1' },
+      { id: 'custom-other', name: 'Other', project_id: 'proj-2' },
+      { id: 'custom-retry', name: 'Retry', project_id: null },
+    ]);
+    const prompt = 'Read custom-review and custom-other.';
+    renderWizard({ editWorkflow: mkWorkflow({
+      steps: [mkStep({ prompt_template: prompt }), mkStep({ name: 'review' })],
+      on_failure: [mkStep({ name: 'fallback', prompt_template: 'Use custom-retry' })],
+    }) });
+    for (let n = 0; n < 3; n++) fireEvent.click(screen.getByText('wiz.next'));
+    fireEvent.click(await screen.findByTestId('adopt-refs'));
+    expect(updateMock).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText('wiz.next'));
+    fireEvent.click(screen.getByText('wiz.save'));
+    await waitFor(() => expect(updateMock).toHaveBeenCalledTimes(1));
+    const saved = updateMock.mock.calls[0][1];
+    expect(saved.refs).toEqual({
+      skill_review: { kind: 'skill', id: 'custom-review' },
+      skill_retry: { kind: 'skill', id: 'custom-retry' },
+    });
+    expect(saved.steps[0].prompt_template).toBe(prompt);
+    expect(saved).not.toHaveProperty('enabled');
+  });
+
   it('keeps a workflow declared as not writing the checkout when it is saved', async () => {
     renderWizard({ editWorkflow: mkWorkflow({
       steps: [mkStep(), mkStep({ name: 'review' })],

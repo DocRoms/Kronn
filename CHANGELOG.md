@@ -516,6 +516,9 @@ Release notes for 0.9.3 and earlier are available in the
   and recognise explicit Bash and sh commands that stop on failure (KT-1393).
 - Audits trace API versions to request handling code and compare older
   CI pipelines with tracked files and runtime requirements (KT-1419).
+- Workflow editors can add suggested references together after reviewing
+  the environment variables that Exec steps will receive. The suggestions
+  leave scripts and data unchanged (KT-1843).
 
 ### Internal
 
