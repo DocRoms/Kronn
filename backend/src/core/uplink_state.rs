@@ -66,3 +66,20 @@ pub struct CompleteReviewedBriefing(
     ) -> Async<'_, Result<(), String>>,
 );
 inventory::collect!(CompleteReviewedBriefing);
+
+/// Reads the model list of a named HTTP connection again when it is stale
+/// (KT-2058): (state, connection id).
+pub struct HttpCatalogRefresh(pub fn(AppState, String) -> Async<'static, ()>);
+inventory::collect!(HttpCatalogRefresh);
+
+/// Before a launch on `runtime_target_id`: a stale HTTP catalogue is read again,
+/// as a CLI's is. Anything else, and a provider that does not answer, changes
+/// nothing: the launch decides on what is known.
+pub async fn refresh_stale_http_catalog(state: &AppState, runtime_target_id: &str) {
+    let Some(id) = runtime_target_id.strip_prefix("http:") else {
+        return;
+    };
+    if let Some(hook) = crate::core::uplink::linked::<HttpCatalogRefresh>() {
+        (hook.0)(state.clone(), id.to_string()).await;
+    }
+}

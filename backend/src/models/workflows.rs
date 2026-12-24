@@ -3270,6 +3270,8 @@ pub enum WorkflowWarningKind {
     UnreachableSignal,
     /// A route can reach a reader before its input is available.
     MissingStepData,
+    /// A shadow runs on a model known unavailable: each run skips it.
+    ShadowModelUnavailable,
 }
 
 /// An advisory finding: the workflow can still start, but it was built against

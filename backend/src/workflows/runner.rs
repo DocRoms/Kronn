@@ -2118,13 +2118,18 @@ async fn execute_run_body(
                         continue;
                     }
                 };
-                let runtime_target_id = connection.as_ref().map(|connection| {
-                    crate::db::model_catalog::http_runtime_target_id(&connection.id)
-                });
+                let runtime_target_id = crate::core::model_catalog::launch_runtime_target_id(
+                    &state.db,
+                    connection.as_ref().map(|connection| connection.id.as_str()),
+                    &step.agent,
+                )
+                .await;
+                crate::core::uplink_state::refresh_stale_http_catalog(&state, &runtime_target_id)
+                    .await;
                 let model = step_model_override(step, connection.as_ref());
                 let resolution = crate::core::model_catalog::preflight_resolve(
                     &state.db,
-                    runtime_target_id.as_deref(),
+                    Some(&runtime_target_id),
                     step.agent.clone(),
                     tier,
                     model.as_deref(),

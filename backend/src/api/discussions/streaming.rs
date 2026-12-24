@@ -35,6 +35,7 @@ use crate::api::disc_helpers::{
     estimate_extra_context_len, extract_agent_handoff_markers,
 };
 use crate::api::disc_prompts::build_agent_prompt;
+use crate::api::lite_llm::agent_http_status;
 
 type QuickPromptSnapshot = (
     std::collections::HashMap<String, String>,
@@ -1833,18 +1834,6 @@ fn insert_failure_message(
         )?;
     }
     Ok(order)
-}
-
-/// The HTTP status of an HTTP-agent failure. The runner writes
-/// `<backend> error <status>[ after N attempts]: Provider response: …`, so the
-/// status is followed by a colon whenever the call was not retried — parsing
-/// `404:` as a number failed, and every real provider error then read as "no
-/// status", skipping the model diagnostics below (KT-941).
-pub(super) fn agent_http_status(error: &str) -> Option<u16> {
-    error
-        .split_once(" error ")
-        .and_then(|(_, suffix)| suffix.split_whitespace().next())
-        .and_then(|status| status.trim_end_matches(':').parse::<u16>().ok())
 }
 
 /// KT-1607 — whether an HTTP agent failure is the model refusing the prompt as
@@ -5314,6 +5303,7 @@ pub(super) async fn make_agent_stream_inner(
         }));
         return Sse::new(prepend_initial_event(stream, initial_event.take()));
     }
+    crate::core::uplink_state::refresh_stale_http_catalog(&state, &catalog_target_id).await;
     let preflight = match crate::core::model_catalog::preflight_resolve(
         &state.db,
         runtime_target_id.as_deref(),
@@ -6957,6 +6947,25 @@ pub(super) async fn make_agent_stream_inner(
                     };
                 }
                 tracked_execution_succeeded = child_run_was_success;
+                // KT-2058 — refused after a tool, the model is no more servable
+                // than when its first request is.
+                if let Some(failure) = http_failure.filter(|failure| {
+                    agent_type != AgentType::Ollama
+                        && !is_prompt_size_refusal(failure.status, &failure.detail)
+                }) {
+                    if let (Some(status), Some(model)) =
+                        (failure.status, attempted_model.as_deref())
+                    {
+                        crate::api::lite_llm::flag_unreachable_model(
+                            &state.db,
+                            &catalog_target_id,
+                            model,
+                            status,
+                            &failure.detail,
+                        )
+                        .await;
+                    }
+                }
                 // An HTTP model that replied is proven servable, which a
                 // provider's listing alone never shows.
                 if child_run_was_success && runner::is_http_chat_agent(&agent_type) {
@@ -7618,7 +7627,10 @@ pub(super) async fn make_agent_stream_inner(
                 let size_refusal = runner::is_http_chat_agent(&agent_type)
                     && start_timeout.is_none()
                     && is_prompt_size_refusal(agent_http_status(&e), &e);
-                if agent_type == AgentType::LiteLlm && !size_refusal {
+                if runner::is_http_chat_agent(&agent_type)
+                    && agent_type != AgentType::Ollama
+                    && !size_refusal
+                {
                     if let (Some(status), Some(model)) =
                         (agent_http_status(&e), attempted_model.as_deref())
                     {
@@ -7636,7 +7648,7 @@ pub(super) async fn make_agent_stream_inner(
                             &e,
                         )
                         .await;
-                        if matches!(status, 400 | 404 | 422) {
+                        if agent_type == AgentType::LiteLlm && matches!(status, 400 | 404 | 422) {
                             let endpoint = crate::api::lite_llm::resolve_base_url_pub(
                                 http_endpoints.lite_llm.as_deref(),
                             );
@@ -7915,6 +7927,8 @@ pub(super) struct AgentStreamMeta {
 pub(super) struct AgentRunResult {
     pub(super) response: String,
     pub(super) tokens_used: u64,
+    /// The process ended normally: neither a failure, a timeout nor a cut.
+    pub(super) success: bool,
 }
 
 /// Run an agent process to completion, streaming output via tx.
@@ -8069,6 +8083,7 @@ pub(super) async fn run_agent_streaming(
         }
     }
 
+    let answered = success && timeout_reason.is_none() && stream_json_failure.is_none();
     // KT-80 — a deliberate kill at the deadline is explained first: an exit code
     // of `None` describes the signal, not the cause, and the reader cannot tell
     // a crash from a watchdog.
@@ -8138,6 +8153,7 @@ pub(super) async fn run_agent_streaming(
     AgentRunResult {
         response: full_response,
         tokens_used,
+        success: answered,
     }
 }
 
@@ -9616,6 +9632,7 @@ mod run_agent_streaming_tests {
         .await;
         drop(tx);
         assert_eq!(res.response, "line one\nline two");
+        assert!(res.success);
         let chunks = drain(rx)
             .into_iter()
             .filter(|e| matches!(e, AgentStreamEvent::Chunk { .. }))
@@ -11673,6 +11690,66 @@ mod http_run_progress_tests {
             db,
             crate::DEFAULT_MAX_CONCURRENT_AGENTS,
         )
+    }
+
+    /// KT-2058 — a model answered, ran a tool, then was refused: the refusal is
+    /// remembered like the one of a first request.
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn a_model_refused_after_a_tool_is_remembered_as_unavailable() {
+        use crate::db::model_catalog as catalog;
+        use axum::response::IntoResponse;
+        use wiremock::{matchers::method, Mock, MockServer, ResponseTemplate};
+        let _home = crate::agents::runner::ScratchHome::enter();
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(|request: &wiremock::Request| {
+                if String::from_utf8_lossy(&request.body).contains("\"role\":\"tool\"") {
+                    return ResponseTemplate::new(410).set_body_string("reached its end of life");
+                }
+                let delta = serde_json::json!({"tool_calls":[{"index":0,"id":"call","function":{"name":"mcp_list","arguments":"{}"}}]});
+                let frame = serde_json::json!({"choices":[{"index":0,"delta":delta}]});
+                ResponseTemplate::new(200).set_body_string(format!("data: {frame}\n\ndata: [DONE]\n\n"))
+            })
+            .mount(&server)
+            .await;
+        let state = discussion_at_proxy(server.uri()).await;
+        let db = state.db.clone();
+        let agent = crate::models::AgentType::LiteLlm;
+        let target = crate::core::model_catalog::legacy_runtime_target_id(&db, &agent)
+            .await
+            .unwrap_or_else(|| catalog::agent_runtime_target_id(&agent));
+        let listed = target.clone();
+        db.with_conn(move |conn| {
+            let model = catalog::DiscoveredModel {
+                model_id: "proxy-model".into(),
+                display_name: "proxy-model".into(),
+                resolved_model: None,
+                description: None,
+                capabilities: vec!["chat".into()],
+                reasoning_modes: Vec::new(),
+                default_reasoning_mode: None,
+            };
+            catalog::reconcile_live(conn, &listed, &agent, &[model])
+        })
+        .await
+        .unwrap();
+        let response =
+            super::make_agent_stream_inner(state, "http-disc".into(), None, None, None, None, None)
+                .await
+                .into_response();
+        axum::body::to_bytes(response.into_body(), 256 * 1024)
+            .await
+            .unwrap();
+        let entries = db
+            .with_conn(move |conn| catalog::list_for_target(conn, &target))
+            .await
+            .unwrap();
+        assert_eq!(
+            entries[0].unavailable_reason,
+            Some(crate::models::ModelUnavailableReason::NotFound),
+            "{entries:?}"
+        );
     }
 
     #[tokio::test]

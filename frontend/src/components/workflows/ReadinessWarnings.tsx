@@ -13,6 +13,7 @@ const KNOWN_KINDS: readonly string[] = [
   'foreach_parent_in_other_project',
   'unreachable_signal',
   'missing_step_data',
+  'shadow_model_unavailable',
 ];
 
 interface ReadinessWarningsProps {

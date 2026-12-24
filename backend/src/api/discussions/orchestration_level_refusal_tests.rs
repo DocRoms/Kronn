@@ -21,6 +21,8 @@ struct Debate {
     argv: String,
     cards: Vec<String>,
     http_replies: usize,
+    /// Why the HTTP debater's model reads unavailable afterwards, if it does.
+    http_model: Option<crate::models::ModelUnavailableReason>,
 }
 
 struct Restore(Vec<(&'static str, Option<std::ffi::OsString>)>);
@@ -63,6 +65,13 @@ fn http_debater(endpoint: String) -> ExternalApiConnection {
 /// argv), through the route.
 /// `unread` drops the per-agent level rows once the level is set.
 async fn claude_debate(project: &Path, unread: bool, language: &str) -> Debate {
+    let debate = debate_answered(project, unread, language, false).await;
+    assert!(debate.http_replies > 0);
+    debate
+}
+
+/// `refused`: the HTTP model's first answer is cut, then it is refused (410).
+async fn debate_answered(project: &Path, unread: bool, language: &str, refused: bool) -> Debate {
     let bin = tempfile::tempdir().unwrap();
     let log = bin.path().join("argv.log");
     let script = bin.path().join("claude");
@@ -92,6 +101,15 @@ async fn claude_debate(project: &Path, unread: bool, language: &str) -> Debate {
         Path::new(crate::BACKEND_DIR).join("../templates"),
     );
     let server = MockServer::start().await;
+    if refused {
+        for (answer, times) in [(200, 1), (410, u64::MAX)] {
+            Mock::given(method("POST"))
+                .respond_with(ResponseTemplate::new(answer).set_body_string(""))
+                .up_to_n_times(times)
+                .mount(&server)
+                .await;
+        }
+    }
     let frame = serde_json::json!({"choices":[{"index":0,"delta":{"content":"http says"}}]});
     Mock::given(method("POST"))
         .and(path("/v1/chat/completions"))
@@ -188,7 +206,14 @@ async fn claude_debate(project: &Path, unread: bool, language: &str) -> Debate {
         .iter()
         .filter(|m| m.agent_type == Some(AgentType::Custom) && m.content.contains("http says"))
         .count();
-    assert!(http_replies > 0, "{}", String::from_utf8_lossy(&body));
+    assert!(!body.is_empty());
+    let http_model = state
+        .db
+        .with_conn(|conn| crate::db::model_catalog::list_for_target(conn, "http:c-http"))
+        .await
+        .unwrap()
+        .remove(0)
+        .unavailable_reason;
     Debate {
         argv: std::fs::read_to_string(&log).unwrap_or_default(),
         cards: messages
@@ -198,7 +223,27 @@ async fn claude_debate(project: &Path, unread: bool, language: &str) -> Debate {
             .filter(|content| content.starts_with("[kronn:agent-error]"))
             .collect(),
         http_replies,
+        http_model,
     }
+}
+
+/// KT-2058 — a model refused once its debate turn had started is remembered on
+/// its connection; an answered one is not flagged.
+#[tokio::test]
+#[serial_test::serial] // HOME is process-wide
+#[serial_test::serial(acp_adapter_env_toggle, kronn_templates_env)]
+async fn a_model_refused_during_a_debate_turn_is_remembered() {
+    let _home = crate::agents::runner::ScratchHome::enter();
+    let project = tempfile::tempdir().unwrap();
+    let project = project.path().canonicalize().unwrap();
+    let debate = debate_answered(&project, false, "en", true).await;
+    assert_eq!(debate.http_replies, 0);
+    assert_eq!(
+        debate.http_model,
+        Some(crate::models::ModelUnavailableReason::NotFound)
+    );
+    let answered = claude_debate(&project, false, "en").await;
+    assert_eq!(answered.http_model, None);
 }
 
 /// Claude Code started nothing, and the room holds one refusal card in its words.

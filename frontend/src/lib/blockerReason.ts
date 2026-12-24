@@ -29,6 +29,7 @@ const BLOCKER_REASON_KEY: Record<string, string> = {
   decision_model_not_installed: 'wf.blockerReason.decision_model_not_installed',
   decision_model_missing: 'wf.blockerReason.decision_model_missing',
   connection_agent_mismatch: 'wf.blockerReason.connection_agent_mismatch',
+  model_unavailable: 'wf.blockerReason.model_unavailable',
   connection_missing: 'wf.blockerReason.connection_missing',
   sub_workflow_foreach_needs_worktree: 'wf.blockerReason.sub_workflow_foreach_needs_worktree',
   sub_workflow_foreach_needs_project: 'wf.blockerReason.sub_workflow_foreach_needs_project',

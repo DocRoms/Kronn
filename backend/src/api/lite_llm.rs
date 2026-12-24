@@ -42,6 +42,14 @@ const MODEL_DENIAL_MARKERS: [&str; 4] = [
 /// plain 401/403 (the key itself may be wrong).
 pub fn classify_model_failure(status: u16, body: &str) -> Option<ModelUnavailableReason> {
     match status {
+        // OpenRouter's 404 about what THIS request asked for (tools, a
+        // parameter): the model still answers other requests.
+        404 if body
+            .to_ascii_lowercase()
+            .contains("no endpoints found that support") =>
+        {
+            None
+        }
         404 | 410 => Some(ModelUnavailableReason::NotFound),
         401 | 403 => {
             let body = body.to_ascii_lowercase();
@@ -95,6 +103,74 @@ pub async fn flag_unreachable_model(
         let _ = crate::core::model_catalog::refresh_runtime_cache(db).await;
     }
     flagged
+}
+
+/// The HTTP status of an HTTP-agent failure. The runner writes
+/// `<backend> error <status>[ after N attempts]: Provider response: …`, so the
+/// status is followed by a colon whenever the call was not retried — parsing
+/// `404:` as a number failed, and every real provider error then read as "no
+/// status", skipping the model diagnostics (KT-941).
+pub fn agent_http_status(error: &str) -> Option<u16> {
+    error
+        .split_once(" error ")
+        .and_then(|(_, suffix)| suffix.split_whitespace().next())
+        .and_then(|status| status.trim_end_matches(':').parse::<u16>().ok())
+}
+
+/// KT-2058 — what a refused launch of an HTTP chat agent says about its model,
+/// remembered on the connection it ran on, whatever launched it. Ollama is left
+/// out: its catalogue is what is installed, and a pull brings the model back.
+pub async fn note_refused_launch(
+    db: &crate::db::Database,
+    agent: &AgentType,
+    connection_id: Option<&str>,
+    model: Option<&str>,
+    error: &str,
+) {
+    if *agent == AgentType::Ollama || !crate::agents::runner::is_http_chat_agent(agent) {
+        return;
+    }
+    if let (Some(status), Some(model)) = (agent_http_status(error), model) {
+        let target =
+            crate::core::model_catalog::launch_runtime_target_id(db, connection_id, agent).await;
+        flag_unreachable_model(db, &target, model, status, error).await;
+    }
+}
+
+/// [`note_refused_launch`] for a turn the provider refused once started: its
+/// first answer came, then the model was refused after a tool.
+pub async fn note_refused_turn(
+    db: &crate::db::Database,
+    agent: &AgentType,
+    connection_id: Option<&str>,
+    model: Option<&str>,
+    failure: &crate::agents::runner::HttpTurnFailure,
+) {
+    if *agent == AgentType::Ollama {
+        return;
+    }
+    if let (Some(status), Some(model)) = (failure.status, model) {
+        let target =
+            crate::core::model_catalog::launch_runtime_target_id(db, connection_id, agent).await;
+        flag_unreachable_model(db, &target, model, status, &failure.detail).await;
+    }
+}
+
+/// The counterpart of [`note_refused_launch`]: the model answered.
+pub async fn note_answered_launch(
+    db: &crate::db::Database,
+    agent: &AgentType,
+    connection_id: Option<&str>,
+    model: Option<&str>,
+) {
+    if !crate::agents::runner::is_http_chat_agent(agent) {
+        return;
+    }
+    if let Some(model) = model {
+        let target =
+            crate::core::model_catalog::launch_runtime_target_id(db, connection_id, agent).await;
+        clear_unreachable_model(db, &target, model).await;
+    }
 }
 
 /// The counterpart of [`flag_unreachable_model`]: the model just answered.
@@ -870,6 +946,20 @@ mod tests {
         assert_eq!(
             probe_model_for_retry(&server.uri(), None, "disabled-model").await,
             ModelRetryProbe::NotInCatalogue
+        );
+    }
+
+    /// OpenRouter answers 404 when no endpoint takes the tools or a parameter of
+    /// one request: that says nothing about the model.
+    #[test]
+    fn a_404_about_the_request_is_no_verdict_on_the_model() {
+        assert_eq!(
+            classify_model_failure(404, "No endpoints found that support tool use."),
+            None
+        );
+        assert_eq!(
+            classify_model_failure(404, "No endpoints found for vendor/model."),
+            Some(ModelUnavailableReason::NotFound)
         );
     }
 }

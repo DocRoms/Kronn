@@ -45,6 +45,24 @@ does not make a hidden hard-coded fallback reappear.
 [src: file: backend/src/api/model_catalog.rs:275-301#delete_manual]
 [src: file: backend/src/agents/runner.rs:3914-3933#resolve_model_flag]
 
+A named HTTP connection that was read once is read again before a launch when
+its listing is older than the CLI catalogues' TTL (KT-2058). This read calls no
+model. A listing that fails or is empty changes no row and refuses no launch:
+the next attempt waits for the TTL.
+[src: file: backend/src/api/external_api_connections.rs#refresh_stale_listing]
+
+A 404, a 410 or a proxy's own denial from an HTTP chat agent marks the model
+unavailable on the connection it ran on, whatever launched it: a discussion, a
+debate, a workflow step, a shadow or a merge. An answer clears the mark, and so
+does a passing « Test » of the connection. Ollama is left out, because its list
+is what is installed.
+[src: file: backend/src/api/lite_llm.rs#note_refused_launch]
+
+Workflow readiness reports `model_unavailable` for an Agent step on such a
+model, and the run refuses it before any request. A shadow on one gives the
+`shadow_model_unavailable` warning and is skipped with that reason.
+[src: file: backend/src/workflows/readiness.rs#model_findings]
+
 ## Discovery boundaries
 
 - ACP runtimes negotiate a throwaway session and read its configuration
