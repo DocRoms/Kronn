@@ -639,6 +639,48 @@ fn a_registry_lock_is_scanned_and_re_serialised() {
     assert!(scan.lock.contains("sha512-abc+/="));
 }
 
+/// What pnpm 12 writes first when the repository pins its package manager.
+const PNPM_OWN_LOCK: &str = "---\nlockfileVersion: '9.0'\n\nimporters:\n\n  .:\n    \
+    configDependencies: {}\n    packageManagerDependencies:\n      pnpm:\n        \
+    specifier: 12.30.1\n        version: 12.30.1\n\npackages:\n\n  pnpm@12.30.1:\n    \
+    resolution: {integrity: sha512-own+/=}\n\nsnapshots:\n\n  pnpm@12.30.1: {}\n\n---\n";
+
+// KT-2676
+#[test]
+fn the_project_is_read_after_the_document_that_locks_pnpm_itself() {
+    let alone = scan_pnpm_lock(PNPM_LOCK_OK).unwrap().unwrap();
+    let both = scan_pnpm_lock(&format!("{PNPM_OWN_LOCK}{PNPM_LOCK_OK}"));
+    assert_eq!(both.unwrap().unwrap(), alone);
+    // Its own packages are not the project's.
+    let empty = format!("{PNPM_OWN_LOCK}lockfileVersion: '9.0'\n");
+    assert_eq!(scan_pnpm_lock(&empty).unwrap(), None);
+    // The lock of this repository, as pnpm writes it.
+    let ours = include_str!("../../../frontend/pnpm-lock.yaml");
+    assert_eq!(ours.lines().filter(|line| *line == "---").count(), 2);
+    let ours = scan_pnpm_lock(ours).unwrap().unwrap();
+    assert!(ours.lock.contains("vite@") && !ours.lock.contains("@pnpm/exe"));
+}
+
+#[test]
+fn one_refused_document_refuses_the_whole_lock() {
+    let bad = lock_with_resolution("resolution: {tarball: https://evil.example/x.tgz}");
+    let bad_own = PNPM_OWN_LOCK.replace("integrity: sha512-own+/=", "directory: ../x");
+    assert_ne!(bad_own, PNPM_OWN_LOCK);
+    for lock in [
+        format!("{bad_own}{PNPM_LOCK_OK}"),
+        format!("{PNPM_OWN_LOCK}{bad}"),
+        format!("{PNPM_OWN_LOCK}!x {{lockfileVersion: '9.0'}}\n"),
+        format!("{PNPM_OWN_LOCK}- a list\n"),
+        format!("{PNPM_OWN_LOCK}packages: [}}\n"),
+        // Two documents where the first is not pnpm's own, and three.
+        format!("{PNPM_LOCK_OK}---\n{PNPM_LOCK_OK}"),
+        format!("{PNPM_OWN_LOCK}{PNPM_LOCK_OK}---\n{PNPM_LOCK_OK}"),
+        format!("{PNPM_OWN_LOCK}{PNPM_OWN_LOCK}{PNPM_LOCK_OK}"),
+    ] {
+        assert!(scan_pnpm_lock(&lock).is_err(), "{lock}");
+    }
+}
+
 #[test]
 fn a_registry_tarball_on_the_npm_host_is_allowed() {
     let lock = lock_with_resolution(

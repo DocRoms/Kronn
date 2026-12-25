@@ -276,7 +276,18 @@ fn pnpm_version(raw: &str) -> Option<String> {
 /// list importers (`.` is the root); v5 and single-project v6 list the
 /// sections at the top, with the version as the bare value.
 fn parse_pnpm_importer(content: &str, importer: &str) -> HashMap<String, String> {
-    let tree = parse_yaml_mappings(content);
+    // pnpm 12 may lock itself in a first document: the project's is the last.
+    let mut start = 0;
+    let mut at = 0;
+    for line in content.split_inclusive('\n') {
+        at += line.len();
+        // Also with Windows line ends or a comment.
+        let marker = line.strip_prefix("---");
+        if marker.is_some_and(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace)) {
+            start = at;
+        }
+    }
+    let tree = parse_yaml_mappings(&content[start..]);
     let project = match tree.get("importers") {
         Some(importers) => match importers.get(importer) {
             Some(project) => project,
@@ -577,6 +588,24 @@ lodash@^3.10.1:\n  version \"3.10.1\"\n\n\
             load(temp.path()).version("lodash", None).as_deref(),
             Some("3.10.1")
         );
+    }
+
+    // KT-2676
+    #[test]
+    fn a_pnpm_lock_is_read_after_the_document_that_locks_pnpm_itself() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let lock = include_str!("../../../frontend/pnpm-lock.yaml");
+        // As pnpm writes it, as a Windows checkout can hold it, and commented.
+        for lock in [
+            lock.to_string(),
+            lock.replace('\n', "\r\n"),
+            lock.replace("\n---\n", "\n--- # project\n"),
+        ] {
+            write(temp.path(), "pnpm-lock.yaml", &lock);
+            let lock = load(temp.path());
+            assert!(lock.version("react", None).is_some());
+            assert!(lock.version("vite", None).is_some());
+        }
     }
 
     #[test]
