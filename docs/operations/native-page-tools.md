@@ -9,7 +9,7 @@ exists on the MCP bridge only; native discussion agents do not get it. See
 objects, not an HTML preview.
 [src: file: backend/src/api/agent_tools.rs:2097-2099#execute_page_tool]
 [src: file: backend/src/api/agent_page_tools.rs:199-412#execute_page_tool]
-[src: file: backend/scripts/disc-introspection-mcp.py:8429-8435#call_page_delete_dataset]
+[src: file: backend/scripts/disc-introspection-mcp.py:8431-8437#call_page_delete_dataset]
 
 Native and bridge access are two policies, not one:
 

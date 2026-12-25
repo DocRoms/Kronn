@@ -8905,6 +8905,27 @@ class WorkflowRunHistoryTests(unittest.TestCase):
             ("POST", "/api/workflow-runs/r5/resume", {"failure_occurrence": "occ-1"}),
         )
 
+    def test_workflow_resume_run_from_start_launches_a_new_run(self):
+        fake = mock.MagicMock(return_value=self._env({"run_id": "r6"}))
+        with mock.patch.object(self.mod, "_http", fake):
+            self.mod.call_workflow_resume_run(
+                {"run_id": "r5", "from_start": True, "variables": {"count": 3}}
+            )
+            self.assertEqual(
+                fake.call_args.args,
+                ("POST", "/api/workflow-runs/r5/relaunch", {"variables": {"count": "3"}}),
+            )
+            fake.reset_mock()
+            for wrong in (
+                {"variables": {"count": 3}},
+                {"from_start": "true"},
+                {"from_start": True, "variables": "count=3"},
+                {"from_start": True, "failure_occurrence": "occ-1"},
+            ):
+                with self.assertRaises(RuntimeError):
+                    self.mod.call_workflow_resume_run({"run_id": "r5", **wrong})
+        fake.assert_not_called()
+
     def test_run_history_tools_registered(self):
         names = [t["name"] for t in self.mod.TOOLS]
         for n in ["workflow_runs", "workflow_run_get", "workflow_cancel_run"]:

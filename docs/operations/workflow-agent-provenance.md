@@ -114,9 +114,9 @@ step with no recorded provenance (older runs, non-Agent steps) exposes nothing:
 `render_strict` fails on these paths rather than inventing an author from the
 current configuration.
 
-[src: file: backend/src/models/workflows.rs:2546-2654#WorkflowAgentProvenance]
+[src: file: backend/src/models/workflows.rs:2552-2660#WorkflowAgentProvenance]
 [src: file: backend/src/workflows/steps.rs:2146-2216#WorkflowAgentAttempt]
-[src: file: backend/src/workflows/runner.rs:6223-6241#record_step_completion]
+[src: file: backend/src/workflows/runner.rs:6235-6253#record_step_completion]
 [src: file: backend/src/agents/provenance.rs:36-101#observe_model]
 [src: file: backend/src/agents/runner.rs:6227-6233#claude_observed_model]
 [src: file: backend/src/workflows/template.rs:224-265#set_step_provenance]

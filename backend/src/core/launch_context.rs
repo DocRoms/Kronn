@@ -18,6 +18,11 @@ pub struct LaunchContext {
     pub context: HashMap<String, String>,
     /// The workflow run whose `TriggerWorkflow` step is launching this one.
     pub triggered_by_run_id: Option<String>,
+    /// The finished run this launch relaunches from its start (KT-2088).
+    pub relaunched_from_run_id: Option<String>,
+    /// What the trigger gave that run beside its variables (a tracker's issue,
+    /// a watch's event), given again.
+    pub trigger_fields: serde_json::Map<String, serde_json::Value>,
     /// A project chosen explicitly for a multi-project workflow (KT-851);
     /// unlike `project_id`, refused when the workflow does not serve it.
     pub requested_project_id: Option<String>,
@@ -32,6 +37,8 @@ impl LaunchContext {
             project_id,
             context: HashMap::new(),
             triggered_by_run_id: None,
+            relaunched_from_run_id: None,
+            trigger_fields: Default::default(),
             requested_project_id: None,
             step_agents: Default::default(),
         }
@@ -46,6 +53,8 @@ impl LaunchContext {
             project_id,
             context: HashMap::new(),
             triggered_by_run_id: None,
+            relaunched_from_run_id: None,
+            trigger_fields: Default::default(),
             requested_project_id: None,
             step_agents: Default::default(),
         }

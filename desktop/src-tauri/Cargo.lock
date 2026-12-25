@@ -3098,7 +3098,6 @@ version = "0.15.4"
 dependencies = [
  "anyhow",
  "chrono",
- "inventory",
  "kronn-host",
  "kronn-redact",
  "reqwest",

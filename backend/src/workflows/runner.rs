@@ -608,14 +608,26 @@ pub fn record_side_effect_intent(
     step_index: usize,
     reaches_effect: bool,
 ) -> Result<bool> {
-    let reaches_effect = reaches_effect && step.step_type == StepType::SubWorkflow;
-    let step_type = match uncertain_side_effect_type(&step.step_type) {
-        Some(step_type) => step_type.to_string(),
-        None if step.external_effect || reaches_effect => format!("{:?}", step.step_type),
-        None => return Ok(false),
+    let Some(step_type) = step_effect_type(step, reaches_effect) else {
+        return Ok(false);
     };
     insert_side_effect_intent(run, &step.name, step_index, step_type)?;
     Ok(true)
+}
+
+/// The type of `step` when running it again may repeat an external effect.
+pub(crate) fn step_effect_type(step: &WorkflowStep, reaches_effect: bool) -> Option<String> {
+    let reaches_effect = reaches_effect && step.step_type == StepType::SubWorkflow;
+    match uncertain_side_effect_type(&step.step_type) {
+        Some(step_type) => Some(step_type.to_string()),
+        None if step.external_effect || reaches_effect => Some(format!("{:?}", step.step_type)),
+        None => None,
+    }
+}
+
+/// The step (name, type) `run` was in when it ended, if it may have had its effect.
+pub(crate) fn uncertain_step(run: &WorkflowRun) -> Option<(String, String)> {
+    uncertain_side_effect_intent(run).map(|intent| (intent.step_name, intent.step_type))
 }
 
 fn insert_side_effect_intent(
@@ -8143,6 +8155,8 @@ mod tests {
             produced_branches: vec![],
             concurrency_key: None,
             triggered_by_run_id: None,
+            relaunched_from_run_id: None,
+            relaunched_as_run_id: None,
             project_id: None,
             parent_workflow_id: None,
             parent_workflow_name: None,

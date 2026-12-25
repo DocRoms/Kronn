@@ -1506,8 +1506,8 @@ TOOLS = [
     {
         "name": "workflow_resume_run",
         "description": (
-            "Resume an INTERRUPTED run, or a FAILED one from its failed step "
-            "(earlier steps reused, never rerun). "
+            "Resume an INTERRUPTED run, or a FAILED one from its failed step; "
+            "`from_start`: as a new run. "
             "See tool_manual({tool: \"workflow_resume_run\"})."
         ),
         "inputSchema": {
@@ -1515,6 +1515,8 @@ TOOLS = [
             "properties": {
                 "run_id": {"type": "string"},
                 "failure_occurrence": {"type": "string"},
+                "from_start": {"type": "boolean"},
+                "variables": {"type": "object"},
             },
             "required": ["run_id"],
         },
@@ -2493,13 +2495,13 @@ TOOLS = [
     {
         "name": "workflow_trigger",
         "description": (
-            "Launch a Kronn workflow run, like the UI's Trigger button. "
+            "Launch a Kronn workflow run. "
             "Returns `{run_id, workflow_id, "
             "workflow_name, status, started_at, expected_duration_ms?, "
             "samples, next_check}`. The workflow must be enabled.\n\n"
             "⚠ Honour `next_check.wait_seconds` before calling "
-            "`workflow_run_status`: naive 10s polling on a 2-min workflow "
-            "burns ~13× more tokens.\n\n"
+            "`workflow_run_status`: polling burns ~13× more "
+            "tokens.\n\n"
             "Variables, agents, confidence: "
             "`tool_manual({tool: \"workflow_trigger\"})`."
         ),
@@ -9037,6 +9039,22 @@ def call_workflow_resume_run(args):
             "confirms replaying a step whose external effect may already have happened, "
             "from the run's view; tell them which step and why"
         )
+    if args.get("from_start") is True:
+        if "failure_occurrence" in args:
+            raise RuntimeError(
+                "workflow_resume_run: failure_occurrence is for a resume, not for from_start"
+            )
+        variables = args.get("variables")
+        if variables is not None and not isinstance(variables, dict):
+            raise RuntimeError("workflow_resume_run: variables must be an object")
+        # Strings on the wire, as for workflow_trigger.
+        changed = {str(k): str(v) for k, v in (variables or {}).items()}
+        return _unwrap(_http("POST", f"/api/workflow-runs/{rid}/relaunch", {"variables": changed}))
+    if args.get("from_start") not in (None, False) or args.get("variables") is not None:
+        raise RuntimeError(
+            "workflow_resume_run: a resume keeps the run's own values; to change them pass "
+            "from_start: true, which launches a new run"
+        )
     body = {}
     if "failure_occurrence" in args:
         occurrence = args["failure_occurrence"]
@@ -10899,6 +10917,17 @@ TOOL_MANUALS = {
         "candidate, and the integration lands if they pass."
     ),
     "workflow_resume_run": (
+        "**`from_start: true`** (KT-2088): a new run of the same workflow from its first step, "
+        "for a top-level run that is Failed, Cancelled or StoppedByGuard. It gets the values "
+        "the run was launched with; `variables` replaces some of them. Returns the new "
+        "`run_id`, linked both ways (`relaunched_from_run_id`, `relaunched_as_run_id`); the "
+        "discussion card that launched the run follows it. Refused, each with its `error_code`: "
+        "steps that may already have had their external effect (`run_relaunch_effects`, "
+        "`error_params.steps`: only a human confirms them, from the run's view), values that "
+        "look secret (`run_relaunch_secrets`: give them in `variables`, or a human relaunches), "
+        "values no longer kept (`run_relaunch_values_gone`), already relaunched "
+        "(`run_relaunch_already`, `error_params.run_id` is the run to relaunch), any other status (`run_relaunch_state`), a sub-workflow or "
+        "batch run (`run_relaunch_child`). Without `from_start`, the run itself resumes:\n\n"
         "**Interrupted run** (a backend restart or crash killed it mid-flight): it continues "
         "from the step after the last completed one, re-attached to its preserved worktree; a "
         "foreach step reruns only the items not done yet.\n\n"

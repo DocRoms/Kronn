@@ -103,6 +103,11 @@ Release notes for 0.9.3 and earlier are available in the
 - Export: masked values are listed one by one, and you can keep the ones you choose in
   clear, notification URLs included. It takes a confirmation code, and the import says
   the file holds secrets in clear (KT-2580).
+- Runs: a failed, cancelled or guard-stopped run can start again from the
+  beginning, from its view, its discussion card or an agent. The dialog shows
+  the original values, which you can edit, and names the steps that may repeat
+  an external effect; only you can confirm those. The two runs link to each
+  other (KT-2088, KT-2577).
 
 ### Changed
 

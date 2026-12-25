@@ -10,7 +10,7 @@ import type { WorkflowRun, WorkflowStep, DecideRunRequest, ProducedBranch, Quota
 import { formatCost, runSpend } from '../../lib/shadowRuns';
 import { quotaPauseLabel } from '../../lib/quotaPause';
 import { QuotaAgentSwitch } from './QuotaPauseControls';
-import { Trash2, ChevronRight, Square, Loader2, Plug, Send, Layers, Shield, Hand, Check, X, RotateCcw, Terminal, GitBranch, Copy, FlaskConical, AlertTriangle, CornerDownRight, Database, Shuffle, Clock } from 'lucide-react';
+import { Trash2, ChevronRight, Square, Loader2, Plug, Send, Layers, Shield, Hand, Check, X, RotateCcw, Terminal, GitBranch, Copy, FlaskConical, AlertTriangle, CornerDownRight, Database, Shuffle, Clock, ListRestart } from 'lucide-react';
 import { AGENT_LABELS, agentTextColor } from '../../lib/constants';
 import { AgentProvenanceDetails, StepModelBadge } from './AgentProvenance';
 import { StepTokensBadge } from './StepTokens';
@@ -39,8 +39,9 @@ import {
   tryParseTriageManifest,
   type TriageManifest,
 } from '../../lib/workflowUiUtils';
-import { isSubWorkflowIntent, uncertainSideEffectIntent } from '../../lib/failedRunResume';
+import { canRelaunch, isSubWorkflowIntent, uncertainSideEffectIntent } from '../../lib/failedRunResume';
 import { ResumeFailedRunButton } from './ResumeFailedRunButton';
+import { RelaunchRunButton } from './RelaunchRunButton';
 import '../../pages/WorkflowsPage.css';
 
 export type GateDecisionKind = 'approve' | 'request_changes' | 'reject';
@@ -136,6 +137,8 @@ export interface RunDetailProps {
   /** A2 — resume an Interrupted run. Button is only rendered for Interrupted
    *  status, on a run that is no sub-workflow child. */
   onResume?: (retryUncertainEffect?: boolean) => void;
+  /** KT-2088 — the run started again as this new one. */
+  onRelaunched?: (runId: string) => void;
   /** KT-2088 — open the root run of a sub-workflow child, which is the one
    *  that resumes it, with its own decision about effects to replay. */
   onOpenRootRun?: () => void;
@@ -850,7 +853,7 @@ function ProducedBranchesPanel({
   );
 }
 
-export function RunDetail({ run, workflowSteps, shadowSteps, onDelete, onCancel, onResume, onOpenRootRun, onDecide, onNavigateToWorkflow, onNavigateToRun }: RunDetailProps) {
+export function RunDetail({ run, workflowSteps, shadowSteps, onDelete, onCancel, onResume, onRelaunched, onOpenRootRun, onDecide, onNavigateToWorkflow, onNavigateToRun }: RunDetailProps) {
   const { t, tp, locale } = useT();
   const formatBytes = useFormatBytes();
   const formatSeconds = (ms: number) => formatTenthsOfSecond(ms, locale);
@@ -943,6 +946,22 @@ export function RunDetail({ run, workflowSteps, shadowSteps, onDelete, onCancel,
             )}
           </button>
         )}
+        {([
+          ['wf.relaunch.from', run.relaunched_from_run_id],
+          ['wf.relaunch.as', run.relaunched_as_run_id],
+        ] as const).map(([label, linked]) => linked && (
+          <button
+            key={label}
+            type="button"
+            className="wf-run-provenance"
+            disabled={!onNavigateToRun}
+            onClick={(e) => { e.stopPropagation(); onNavigateToRun?.(run.workflow_id, linked); }}
+            title={linked}
+          >
+            <ListRestart size={11} />
+            <span className="wf-run-provenance-name">{t(label, linked.slice(0, 8))}</span>
+          </button>
+        ))}
         {spend.tokens > 0 && (
           // 0.8.2 — Explicit "total" scope. Pre-fix this badge sat next to
           // the gate's `0 tokens consumed` and read as a contradiction
@@ -982,7 +1001,7 @@ export function RunDetail({ run, workflowSteps, shadowSteps, onDelete, onCancel,
           // KT-2088 — a sub-workflow run resumes with its root run, whose view
           // shows what that resume may replay: the decision is read there.
           <button
-            className="wf-run-cancel-btn"
+            className="wf-run-again-btn"
             data-testid="resume-from-root-run"
             onClick={(e) => {
               e.stopPropagation();
@@ -996,7 +1015,7 @@ export function RunDetail({ run, workflowSteps, shadowSteps, onDelete, onCancel,
         )}
         {(run.status === 'Interrupted' || run.status === 'WaitingQuota') && run.run_type !== 'batch' && !run.parent_run_id && onResume && (
           <button
-            className="wf-run-cancel-btn"
+            className="wf-run-again-btn"
             onClick={(e) => {
               e.stopPropagation();
               if (uncertainEffect) {
@@ -1022,6 +1041,7 @@ export function RunDetail({ run, workflowSteps, shadowSteps, onDelete, onCancel,
           </button>
         )}
         {onResume && <ResumeFailedRunButton run={run} onResume={onResume} />}
+        {onRelaunched && canRelaunch(run) && <RelaunchRunButton runId={run.id} onRelaunched={onRelaunched} />}
         <button
           className="wf-run-delete-btn"
           onClick={(e) => { e.stopPropagation(); onDelete(); }}

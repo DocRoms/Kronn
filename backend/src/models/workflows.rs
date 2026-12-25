@@ -2396,6 +2396,12 @@ pub struct WorkflowRun {
     /// `parent_run_id`, the two runs have independent lifecycles.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub triggered_by_run_id: Option<String>,
+    /// KT-2088 — the finished run this one relaunches from its start.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relaunched_from_run_id: Option<String>,
+    /// Derived when read, never stored: the last run that relaunched this one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relaunched_as_run_id: Option<String>,
     /// The project resolved at launch: the workflow's own, or the launcher's
     /// for a global workflow. Resume and worktree cleanup read it first.
     #[serde(default, skip_serializing_if = "Option::is_none")]

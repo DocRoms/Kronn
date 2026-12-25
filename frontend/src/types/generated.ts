@@ -10715,6 +10715,49 @@ human_validated: boolean, };
 export type ReinstallKind = "damaged_or_template" | "filled";
 
 /**
+ * A step of the run that may already have had its external effect.
+ */
+export type RelaunchEffect = { step_name: string, step_type: string, };
+
+/**
+ * What a human reads before relaunching a run.
+ */
+export type RelaunchPlan = { workflow_id: string,
+/**
+ * The values given at its launch, shown and editable.
+ */
+values: Record<string, string>,
+/**
+ * The values that look secret: given again unless replaced, never shown.
+ */
+hidden: Array<string>,
+/**
+ * The values Kronn no longer keeps, to type again.
+ */
+gone: Array<string>,
+/**
+ * The data its trigger gave it, given again as it was.
+ */
+trigger_fields: Array<string>,
+/**
+ * The steps that may already have had their external effect.
+ */
+effects: Array<RelaunchEffect>, };
+
+export type RelaunchRunRequest = {
+/**
+ * The values that replace those of the run; a value left out is given
+ * again as it was.
+ */
+variables?: Record<string, string>,
+/**
+ * A human read which steps may repeat their external effect.
+ */
+effects_confirmed?: boolean, };
+
+export type RelaunchRunResponse = { run_id: string, workflow_id: string, relaunched_from_run_id: string, };
+
+/**
  * What is measured, over every section of every doc.
  */
 export type RelevanceCounts = { sections: number, anchors_intact: number, outdated: number, no_longer_relevant: number, unanchored: number,
@@ -15985,6 +16028,14 @@ concurrency_key?: string | null,
  * `parent_run_id`, the two runs have independent lifecycles.
  */
 triggered_by_run_id?: string | null,
+/**
+ * KT-2088 — the finished run this one relaunches from its start.
+ */
+relaunched_from_run_id?: string | null,
+/**
+ * Derived when read, never stored: the last run that relaunched this one.
+ */
+relaunched_as_run_id?: string | null,
 /**
  * The project resolved at launch: the workflow's own, or the launcher's
  * for a global workflow. Resume and worktree cleanup read it first.

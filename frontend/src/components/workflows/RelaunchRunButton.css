@@ -1,0 +1,28 @@
+/* KT-2088 — the relaunch dialog of a finished run. */
+.relaunch-run-fields {
+  display: grid;
+  gap: var(--kr-space-3);
+  margin-top: var(--kr-space-3);
+}
+
+.relaunch-run-field {
+  display: grid;
+  gap: var(--kr-space-1);
+}
+
+.relaunch-run-label {
+  font-size: var(--kr-fs-sm);
+  font-weight: 500;
+  color: var(--kr-text-primary);
+}
+
+.relaunch-run-hint {
+  margin: 0;
+  font-size: var(--kr-fs-xs);
+  color: var(--kr-text-muted);
+}
+
+.relaunch-run-steps {
+  margin: var(--kr-space-1) 0 0;
+  padding-left: var(--kr-space-4);
+}

@@ -49,6 +49,13 @@ export function resumableFailure(run: ResumeState): { step_name: string; occurre
   }
 }
 
+/** KT-2088 — whether a finished run may start again from the beginning, as a new run. */
+export function canRelaunch(run: Pick<WorkflowRun, 'status' | 'run_type' | 'parent_run_id' | 'relaunched_as_run_id'>): boolean {
+  // Relaunched already: the chain goes on from its last run.
+  return !run.relaunched_as_run_id && ['Failed', 'Cancelled', 'StoppedByGuard'].includes(run.status)
+    && run.run_type !== 'batch' && run.run_type !== 'subworkflow' && !run.parent_run_id;
+}
+
 /** KT-2088 — the resume request of a run: a Failed one names the failure read. */
 export function resumeRequest(
   run: ResumeState,

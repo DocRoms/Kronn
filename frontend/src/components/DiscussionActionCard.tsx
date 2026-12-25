@@ -13,6 +13,7 @@ import type { DiscussionAction, DiscussionActionValue, LivePageAction, PromptVar
 import { PromptVariableInput } from './workflows/PromptVariableInput';
 import { RunStatusCard } from './RunStatusCard';
 import { FailedRunResume } from './workflows/FailedRunResume';
+import { RelaunchRunButton } from './workflows/RelaunchRunButton';
 import { RunOutcomePanel } from './RunOutcomePanel';
 import { PendingActivationNotice } from './QuickExecActivation';
 import { usePendingActivations } from '../hooks/usePendingActivations';
@@ -488,6 +489,18 @@ export function KronnActionCard<T extends KronnAction>({
           runId={current.shared_run_id}
           onResumed={() => void operations.get(current.id).then(onChanged)}
         />
+      )}
+      {/* KT-2088 — a run that did not succeed starts again, and this card follows
+          the new run. A Page offers its own launch again instead. */}
+      {open && current.kind === 'workflow' && !relaunch && current.shared_run_id
+        && (failed || current.state === 'cancelled') && (
+        <div className="discussion-action-card__resume">
+          <RelaunchRunButton
+            runId={current.shared_run_id}
+            className="discussion-action-card__resume-btn"
+            onRelaunched={() => void operations.get(current.id).then(onChanged)}
+          />
+        </div>
       )}
       {open && showOutcome && (
         // A result discussion is the product itself (a Quick Prompt); a run
