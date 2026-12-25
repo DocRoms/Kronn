@@ -376,7 +376,7 @@ transaction as the runs; the confirmations count them apart from the run's
 working files. `DELETE /api/workflows/{id}/runs/{run_id}` deletes only a run of
 workflow `id`: a run of another workflow, or an unknown one, answers `Run not
 found` and nothing is deleted.
-[src: file: backend/src/api/workflows.rs:10676-10702#delete_run]
+[src: file: backend/src/api/workflows.rs:10718-10744#delete_run]
 A link names its run in `run_retention::REFERENCING_COLUMNS`, so retention
 never trims nor deletes such a run.
 [src: file: backend/src/db/step_artifacts.rs:198-207#delete]
@@ -590,6 +590,29 @@ An Artifact without the tag costs no request and learns nothing about the
 project's workflows. Datasets stay the place for history and aggregates; the
 run list only says what is happening now.
 `[src: file: frontend/src/hooks/useLivePageRuns.ts:35-53#useLivePageRuns]`
+
+### What a read sends (KT-2073)
+
+`GET /api/pages/{id}`, its `/data` and `/revisions/{revision_id}` go through
+`page_reads`:
+
+- **Nothing new, nothing sent.** The answer carries a weak `ETag`, a digest of
+  the whole answer: a rename or a data point changes it without a new HTML
+  revision. A matching `If-None-Match` gets a 304. `Cache-Control: private,
+  no-cache` makes the browser ask before each use, so it never shows an old
+  Artifact. `fetch` sends the validator by itself; the UI has no code for it.
+  The access check comes before: a revoked reader is refused, even with a valid
+  `ETag`. The copy the browser stored earlier stays on that reader's disk.
+- **Compressed for another machine only**, from 1 KB. On the same machine,
+  compressing takes longer than sending. Under Docker, nginx already compresses.
+- **A refusal is neither kept (`no-store`) nor compressed.** Only routes whose successful
+  answer never repeats the request may use `page_reads`: the compressed size of
+  an answer that echoes its input can reveal a secret placed next to it.
+
+The database read is the same: this saves the transfer, not the query. Reopening
+a 16 MB Artifact in Chromium (25/12/2026) sends 0 bytes instead of 16 MB: 0.4 s
+instead of 3.0 s at 50 Mb/s, and no real change on the same machine.
+`[src: file: backend/src/api/page_transfer.rs:34-47#page_reads]`
 
 ### Incremental read (KT-1819)
 

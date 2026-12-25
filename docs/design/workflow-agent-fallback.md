@@ -282,7 +282,7 @@ property of each surface, not of an agent being installed. [src: file: backend/s
 concrete `model`. `StepResult` already has `step_agent` and `step_model`, and
 Run Detail renders them. [src: file: backend/src/models/discussions.rs:367-415#DiscussionMessage]
 [src: file: backend/src/models/workflows.rs:2790-2803#step_agent]
-[src: file: frontend/src/components/workflows/RunDetail.tsx:1391-1398#StepModelBadge]
+[src: file: frontend/src/components/workflows/RunDetail.tsx:1420#StepModelBadge]
 
 Workflow Agent steps also keep a per-attempt trail (`StepResult.agent_provenance`:
 every retry, repair, escalation and review/author turn, with the requested and
@@ -292,7 +292,7 @@ fallback purpose, failure kind or effect state, so it is a foundation rather
 than enough for fallback, and discussions have no equivalent.
 [src: file: backend/src/models/workflows.rs:2546-2625#WorkflowAgentProvenance]
 [src: file: backend/src/workflows/steps.rs:2146-2192#WorkflowAgentAttempt]
-[src: file: backend/src/workflows/runner.rs:6246-6268#selected_attempt]
+[src: file: backend/src/workflows/runner.rs:6276-6298#selected_attempt]
 
 Persist an `AgentAttempt` record (table or versioned run JSON) with:
 

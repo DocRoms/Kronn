@@ -567,6 +567,9 @@ Release notes for 0.9.3 and earlier are available in the
   reruns the chosen step without executing the skipped steps. Approving
   the next review continues past the Gate. Contributed by Barbé Rémi
   (KT-2474).
+- Reopening an Artifact that has not changed no longer downloads it again. From
+  another machine, a 16 MB Artifact reopens in 0.4 s instead of 3 s at 50 Mb/s,
+  and Artifacts travel compressed (KT-2073).
 
 ### Internal
 
