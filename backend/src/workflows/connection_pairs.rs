@@ -135,7 +135,7 @@ pub fn refusals(
 }
 
 /// [`refusals`] against the connections stored in `conn`.
-pub fn refusals_in_db(
+pub(crate) fn refusals_in_db(
     conn: &rusqlite::Connection,
     steps: &[WorkflowStep],
 ) -> anyhow::Result<Vec<PairRefusal>> {

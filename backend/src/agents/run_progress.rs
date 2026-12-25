@@ -275,14 +275,6 @@ impl RunProgress {
         });
     }
 
-    pub fn is_stopped(&self) -> bool {
-        self.0
-            .state
-            .lock()
-            .map(|state| state.stopped.is_some())
-            .unwrap_or(true)
-    }
-
     /// The progress as a frame carries it, measured now (or at the stop).
     pub fn snapshot(&self) -> AgentRunProgress {
         let state = self.0.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -304,7 +296,7 @@ impl RunProgress {
 
     /// The number of the last frame published; a snapshot carries it, so a
     /// reader never takes it for newer than a frame it already has.
-    pub fn published_seq(&self) -> u32 {
+    pub(crate) fn published_seq(&self) -> u32 {
         self.0.seq.load(Ordering::Acquire)
     }
 

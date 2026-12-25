@@ -76,12 +76,12 @@ impl PageState {
     }
 
     /// Worth giving back without being asked.
-    pub fn freed_a_lot(&self) -> bool {
+    pub(crate) fn freed_a_lot(&self) -> bool {
         self.free_bytes() >= RECLAIM_MIN_FREE_BYTES && self.free_bytes() * 4 >= self.file_bytes()
     }
 
     /// Seconds a full `VACUUM` of this base should take.
-    pub fn vacuum_estimate_secs(&self) -> u64 {
+    pub(crate) fn vacuum_estimate_secs(&self) -> u64 {
         (self.live_bytes() / VACUUM_BYTES_PER_SEC).max(1)
     }
 }
@@ -100,7 +100,7 @@ pub fn ensure_free_space(dir: &Path, required: u64, available: u64) -> anyhow::R
 }
 
 /// The `.db` file and its WAL, in bytes.
-pub fn file_sizes(path: &Path) -> (u64, u64) {
+pub(crate) fn file_sizes(path: &Path) -> (u64, u64) {
     let size = |p: &Path| std::fs::metadata(p).map(|m| m.len()).unwrap_or(0);
     (
         size(path),
@@ -165,7 +165,7 @@ pub async fn compact_database_with(
 
 /// Give back every free page of an incremental base, [`INCREMENTAL_PAGES`] at
 /// a time with `pause` between steps. Returns the bytes given back.
-pub async fn incremental_reclaim(db: &Database, pause: Duration) -> anyhow::Result<u64> {
+pub(crate) async fn incremental_reclaim(db: &Database, pause: Duration) -> anyhow::Result<u64> {
     let mut reclaimed = 0;
     loop {
         let (before, after) = db

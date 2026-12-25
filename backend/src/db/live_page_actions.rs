@@ -187,7 +187,7 @@ pub fn page_action_block_ranges(html: &str) -> Vec<(String, std::ops::Range<usiz
     blocks
 }
 
-pub fn extract_page_action_blocks(html: &str) -> Vec<(String, String)> {
+pub(crate) fn extract_page_action_blocks(html: &str) -> Vec<(String, String)> {
     page_action_block_ranges(html)
         .into_iter()
         .map(|(reference, range)| (reference, html[range].trim().to_string()))

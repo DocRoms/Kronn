@@ -620,14 +620,14 @@ pub enum MessageKind {
 }
 
 impl MessageKind {
-    pub fn is_standard(&self) -> bool {
+    pub(crate) fn is_standard(&self) -> bool {
         matches!(self, MessageKind::Standard)
     }
 
     /// Id prefixes the orchestrator has always minted its room messages with.
     /// Only the fallback for rows stored before `messages.kind` existed; new
     /// posts set the kind explicitly.
-    pub fn from_legacy_id(id: &str) -> Self {
+    pub(crate) fn from_legacy_id(id: &str) -> Self {
         if id.starts_with("orch-") || id.starts_with("delivery-summary:") {
             MessageKind::Orchestration
         } else {
@@ -1128,7 +1128,7 @@ pub enum AgentRunPhase {
 
 impl AgentRunPhase {
     /// Phases before the model's first output.
-    pub fn is_startup(self) -> bool {
+    pub(crate) fn is_startup(self) -> bool {
         self <= Self::WaitingModel
     }
 }

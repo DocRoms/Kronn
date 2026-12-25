@@ -120,7 +120,7 @@ pub fn enabled() -> bool {
 }
 
 /// [`enabled`] for a given Settings value and environment value.
-pub fn enabled_with(setting: bool, env: Option<&std::ffi::OsStr>) -> bool {
+pub(crate) fn enabled_with(setting: bool, env: Option<&std::ffi::OsStr>) -> bool {
     setting && !disabled_by(env)
 }
 
@@ -191,7 +191,7 @@ pub enum LauncherCheck {
 
 /// `plan`, with its launcher kept only when the host is known to run it. An
 /// unchecked launcher is not used: a worker must never fail to start for it.
-pub fn apply_check(mut plan: Plan, check: LauncherCheck) -> Plan {
+pub(crate) fn apply_check(mut plan: Plan, check: LauncherCheck) -> Plan {
     if check != LauncherCheck::Works {
         plan.launcher = None;
     }
@@ -296,7 +296,7 @@ pub async fn check_launcher_at_boot() {
 
 /// [`check_launcher_at_boot`]'s body: blocks on a child process, so it never
 /// runs on an async worker thread.
-pub fn check_launcher_blocking() {
+pub(crate) fn check_launcher_blocking() {
     let Some(launcher) = launcher_for(HostOs::CURRENT, |path| Path::new(path).is_file()) else {
         return;
     };

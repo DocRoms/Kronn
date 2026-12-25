@@ -29,7 +29,7 @@ pub fn minimum_level(approval: TrustApproval) -> TrustLevel {
 /// one place to ask, and the panel says it is not enforced yet. Code write on
 /// other projects is asked by `db::discussion_scope::file_request_with_trust`
 /// (KT-1491).
-pub fn is_enforced(approval: TrustApproval) -> bool {
+pub(crate) fn is_enforced(approval: TrustApproval) -> bool {
     !matches!(approval, TrustApproval::HostAccess)
 }
 

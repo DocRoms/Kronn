@@ -55,7 +55,7 @@ impl ExecutionFacts {
     /// because a runtime never reported its tier would hide an accepted
     /// delivery behind an unrelated defect. The model is the one the runtime
     /// reported serving; the requested one stands in only when none was.
-    pub fn from_execution(
+    pub(crate) fn from_execution(
         execution: &TaskExecution,
         served_model: Option<&str>,
         duration_ms: u64,
@@ -170,7 +170,7 @@ pub const EVIDENCE_NOT_PROVIDED: &str = "evidence not provided by the worker";
 /// delivery with no report at all. A missing proof therefore degrades the
 /// report — the validation is published with an explicit "not provided" marker
 /// and an attention point naming it — rather than suppressing it.
-pub fn summary_from_manifest(
+pub(crate) fn summary_from_manifest(
     task_reference: &str,
     execution_id: &str,
     manifest: &DeliveryManifestV1,
@@ -543,7 +543,7 @@ fn worker_spend(
 /// approval that never went through delivery has nothing to report, and that
 /// is not an error here (the approve guard is where a missing manifest is
 /// refused).
-pub async fn publish_accepted_delivery(
+pub(crate) async fn publish_accepted_delivery(
     db: &crate::db::Database,
     execution: &TaskExecution,
 ) -> anyhow::Result<Option<crate::db::delivery_summaries::Published>> {

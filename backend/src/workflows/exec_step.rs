@@ -600,7 +600,7 @@ pub fn refused_outcome(step: &WorkflowStep, refusal: String) -> StepOutcome {
 /// not run while a human's block holds the binary of its command, its setup or
 /// an inline source in the workflow's project, even if its grant won a race
 /// with the block. A step a human approved runs.
-pub fn level_block_refusal(
+pub(crate) fn level_block_refusal(
     conn: &rusqlite::Connection,
     step: &WorkflowStep,
     project_id: Option<&str>,
@@ -854,7 +854,11 @@ pub async fn execute_workflow_exec_step(
 }
 
 /// The setup line's allowlist and path rules, the same as the main command's.
-pub fn setup_config_refusal(step: &str, setup_cmd: &str, allowlist: &[String]) -> Option<String> {
+pub(crate) fn setup_config_refusal(
+    step: &str,
+    setup_cmd: &str,
+    allowlist: &[String],
+) -> Option<String> {
     if !allowlist.iter().any(|a| a == setup_cmd) {
         return Some(format!(
             "Exec step `{step}`: setup binary `{setup_cmd}` not in allowlist [{}].",
@@ -870,7 +874,12 @@ pub fn setup_config_refusal(step: &str, setup_cmd: &str, allowlist: &[String]) -
 }
 
 /// The refusal of an irreversible invocation, on the rendered arguments.
-pub fn destructive_refusal(step: &str, cmd: &str, args: &[String], setup: bool) -> Option<String> {
+pub(crate) fn destructive_refusal(
+    step: &str,
+    cmd: &str,
+    args: &[String],
+    setup: bool,
+) -> Option<String> {
     let reason = destructive_reason(cmd, args)?;
     Some(if setup {
         format!(

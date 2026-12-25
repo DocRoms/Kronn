@@ -1772,7 +1772,7 @@ fn store_capabilities(
 /// fail. Everything offered now comes from the provider's own answer.
 /// One media source by id: the local ComfyUI for its reserved id (when a
 /// slot is set), else the stored connection.
-pub async fn connection_by_id(
+pub(crate) async fn connection_by_id(
     state: &AppState,
     id: &str,
 ) -> anyhow::Result<Option<crate::models::ExternalApiConnection>> {

@@ -1610,7 +1610,7 @@ pub fn detect_agent_error_hint(
 /// cut, the string SAYS so — a summariser told its history is partial can
 /// qualify its answer; one told nothing presents a fragment as the whole
 /// conversation.
-pub fn build_debate_context(prior_msgs: &[crate::models::DiscussionMessage]) -> String {
+pub(crate) fn build_debate_context(prior_msgs: &[crate::models::DiscussionMessage]) -> String {
     if prior_msgs.is_empty() {
         return String::new();
     }

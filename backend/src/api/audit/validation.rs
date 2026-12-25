@@ -82,7 +82,7 @@ pub fn target_snapshot(project_path: &Path, target_file: &str) -> Result<TargetS
 }
 
 /// SHA-256 of the content after newline + trailing-whitespace normalization.
-pub fn normalized_content_hash(content: &str) -> String {
+pub(crate) fn normalized_content_hash(content: &str) -> String {
     use sha2::{Digest, Sha256};
     let mut hasher = Sha256::new();
     for line in content.replace("\r\n", "\n").lines() {
@@ -106,7 +106,7 @@ const COVERAGE_WARNING_PREFIX: &str = super::step_guard::COVERAGE_FRAGMENT;
 
 /// Recompute the coverage failure from the current index, including on resume.
 /// This is feedback for the agent, never a relaxation or an in-place repair.
-pub fn coverage_repair_feedback(project_path: &Path, target_file: &str) -> Option<String> {
+pub(crate) fn coverage_repair_feedback(project_path: &Path, target_file: &str) -> Option<String> {
     if DocsRoot::of(project_path).strip(target_file) != Some("inconsistencies-tech-debt.md") {
         return None;
     }
@@ -132,7 +132,7 @@ pub use crate::core::audit_steps::{companion_docs, companion_owner};
 /// KT-2473 — the template pages a partial refresh step was asked to fill that
 /// are not filled, or `None` when each is. Filled means read, non-empty and
 /// free of what the validation refuses: a missing or emptied page is not.
-pub fn unfilled_template_pages(project_path: &Path, pages: &[String]) -> Option<String> {
+pub(crate) fn unfilled_template_pages(project_path: &Path, pages: &[String]) -> Option<String> {
     let left: Vec<&str> = pages
         .iter()
         .filter(|page| {
@@ -153,7 +153,7 @@ pub fn unfilled_template_pages(project_path: &Path, pages: &[String]) -> Option<
 
 /// What a partial refresh step is told about the template pages it fills
 /// besides its target (KT-2473).
-pub fn template_pages_block(pages: &[String]) -> String {
+pub(crate) fn template_pages_block(pages: &[String]) -> String {
     if pages.is_empty() {
         return String::new();
     }
@@ -172,7 +172,10 @@ pub fn template_pages_block(pages: &[String]) -> String {
 
 /// The targeted correction for [`unfilled_template_pages`], within the step's
 /// attempt budget.
-pub fn template_pages_repair_feedback(project_path: &Path, pages: &[String]) -> Option<String> {
+pub(crate) fn template_pages_repair_feedback(
+    project_path: &Path,
+    pages: &[String],
+) -> Option<String> {
     let reason = unfilled_template_pages(project_path, pages)?;
     Some(format!(
         "## Template pages — targeted correction required\n\n\
@@ -190,7 +193,7 @@ const FILL_HINT: &str = "<!-- Fill:";
 /// Why a companion document of `target_file` is still the template (a raw
 /// `{{...}}` placeholder, the template banner or a `<!-- Fill: -->` hint), or
 /// `None` when each is filled or absent (a project without it owes nothing).
-pub fn unfilled_companion(project_path: &Path, target_file: &str) -> Option<String> {
+pub(crate) fn unfilled_companion(project_path: &Path, target_file: &str) -> Option<String> {
     let root = DocsRoot::of(project_path);
     let within = root.strip(target_file)?;
     for companion in companion_docs(within) {
@@ -225,7 +228,7 @@ pub fn unfilled_companion(project_path: &Path, target_file: &str) -> Option<Stri
 
 /// The targeted correction for [`unfilled_companion`], given back to the step
 /// within its attempt budget.
-pub fn companion_repair_feedback(project_path: &Path, target_file: &str) -> Option<String> {
+pub(crate) fn companion_repair_feedback(project_path: &Path, target_file: &str) -> Option<String> {
     let reason = unfilled_companion(project_path, target_file)?;
     Some(format!(
         "## Commit conventions — targeted correction required\n\n\
@@ -577,7 +580,7 @@ fn unaddressed_in_output<'a>(
 
 /// [`check_detector_disposition`] with the retry feedback naming the signals
 /// still to dispose of.
-pub fn detector_disposition_gap(
+pub(crate) fn detector_disposition_gap(
     project_path: &Path,
     signals: &[crate::core::audit_detectors::DetectedSignal],
 ) -> Option<DispositionGap> {
@@ -676,7 +679,7 @@ fn unproven_gap(
 /// the step stands instead of failing the whole run over an omission. Returns
 /// how many signals it listed; `None` when nothing was left unaddressed or the
 /// index could not be written (the caller then keeps the failure).
-pub fn settle_unaddressed_signals(
+pub(crate) fn settle_unaddressed_signals(
     project_path: &Path,
     signals: &[crate::core::audit_detectors::DetectedSignal],
 ) -> Option<usize> {
@@ -704,7 +707,7 @@ pub fn settle_unaddressed_signals(
 }
 
 /// The reason of a step whose output is cut short (size floor).
-pub fn truncated_reason(target_file: &str, dst_size: u64, template_size: u64) -> String {
+pub(crate) fn truncated_reason(target_file: &str, dst_size: u64, template_size: u64) -> String {
     format!(
         "step output {}: `{}` is {} B but template is {} B (< {}% threshold)",
         super::step_guard::TRUNCATED_FRAGMENT,
@@ -716,12 +719,12 @@ pub fn truncated_reason(target_file: &str, dst_size: u64, template_size: u64) ->
 }
 
 /// The reason of a step whose dimension coverage matrix is incomplete.
-pub fn coverage_reason(target_file: &str, detail: &str) -> String {
+pub(crate) fn coverage_reason(target_file: &str, detail: &str) -> String {
     format!("{COVERAGE_WARNING_PREFIX} in `{target_file}`: {detail} (Step 8 will be re-run)")
 }
 
 /// The reason of a step that left detector signals undisposed.
-pub fn undisposed_reason(count: usize, list: &str) -> String {
+pub(crate) fn undisposed_reason(count: usize, list: &str) -> String {
     format!(
         "{} {} in the tech-debt output: {} — emit a TD, a baseline note, or a matrix citation for each (Step 8 will be re-run)",
         count,
@@ -733,7 +736,7 @@ pub fn undisposed_reason(count: usize, list: &str) -> String {
 /// The reason of a step that dismissed detector signals without proof. It
 /// carries the detector fragment so the accept flow reads it as an
 /// undisposed signal too.
-pub fn unproven_reason(count: usize, list: &str) -> String {
+pub(crate) fn unproven_reason(count: usize, list: &str) -> String {
     format!(
         "{} {} with proof: dismissed as resolved / mitigated / false alarm / not applicable without citing the code, in the tech-debt output: {} — {} (Step 8 will be re-run)",
         count,
@@ -747,7 +750,7 @@ pub use crate::core::anti_halluc::{count_raw_placeholders, raw_placeholder_names
 
 /// Placeholders whose value Kronn knows for certain, not the model: filled
 /// by the pipeline so a step never fails on a date it could not see.
-pub fn fill_kronn_owned_placeholders(content: &str, today: &str) -> String {
+pub(crate) fn fill_kronn_owned_placeholders(content: &str, today: &str) -> String {
     content
         .replace("{{DATE}}", today)
         .replace("{{ DATE }}", today)
@@ -759,7 +762,7 @@ pub fn fill_kronn_owned_placeholders(content: &str, today: &str) -> String {
 /// read and the replace go through the rooted primitive under the project, so
 /// a link at the name or in a parent (swapped in or pre-planted) is refused,
 /// never read nor written through. The replace is optimistic on the bytes read.
-pub fn fill_step_owned_placeholders(project_path: &Path, target_file: &str, today: &str) {
+pub(crate) fn fill_step_owned_placeholders(project_path: &Path, target_file: &str, today: &str) {
     if !DocsRoot::of(project_path).contains(target_file) {
         return;
     }
@@ -1011,7 +1014,7 @@ fn split_two_column_row(row: &str) -> Option<String> {
 
 /// KT-1364 — the matrix with its unambiguous 2-column rows split. `None` when
 /// no row needed it.
-pub fn repaired_coverage_matrix(content: &str) -> Option<String> {
+pub(crate) fn repaired_coverage_matrix(content: &str) -> Option<String> {
     let sec_start = content.find("## Dimension coverage")?;
     let body = coverage_section(content)?;
     let body_end = sec_start + body.len();
@@ -1069,7 +1072,7 @@ fn with_dependencies_source(row: &str) -> Option<String> {
 
 /// Apply [`repaired_coverage_matrix`] to the tech-debt index of this step.
 /// Returns whether the file was rewritten.
-pub fn repair_coverage_rows(project_path: &Path, target_file: &str) -> bool {
+pub(crate) fn repair_coverage_rows(project_path: &Path, target_file: &str) -> bool {
     if DocsRoot::of(project_path).strip(target_file) != Some("inconsistencies-tech-debt.md") {
         return false;
     }

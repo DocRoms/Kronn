@@ -99,7 +99,7 @@ pub fn normalize(
 }
 
 /// [`normalize`], then the last commit date of every location.
-pub async fn normalize_with_dates(
+pub(crate) async fn normalize_with_dates(
     root: &std::path::Path,
     answers: &BriefingDocsAnswers,
 ) -> Result<BriefingDocsAnswers, String> {

@@ -223,7 +223,7 @@ fn rewrite(
 
 /// Migration 293: mask the vendor-shaped credentials every [`TARGETS`] column
 /// holds. Returns what it rewrote.
-pub fn scrub_known_shapes(conn: &Connection) -> Result<Rewritten> {
+pub(crate) fn scrub_known_shapes(conn: &Connection) -> Result<Rewritten> {
     let mut report = Rewritten::default();
     for target in TARGETS {
         let condition = target.generic_where.unwrap_or("1 = 1");
@@ -247,7 +247,7 @@ pub fn scrub_known_shapes(conn: &Connection) -> Result<Rewritten> {
 
 /// The id of the discussion `reference` names: the exact id, or a prefix of at
 /// least eight characters that only one discussion starts with.
-pub fn resolve_discussion(conn: &Connection, reference: &str) -> Result<String> {
+pub(crate) fn resolve_discussion(conn: &Connection, reference: &str) -> Result<String> {
     let reference = reference.trim();
     if reference.len() < 8 || !reference.chars().all(|c| c.is_ascii_hexdigit() || c == '-') {
         bail!("give a discussion id: the full id, or at least its first 8 characters");

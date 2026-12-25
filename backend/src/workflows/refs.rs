@@ -14,7 +14,7 @@ const MAX_NAME_TAIL: usize = 40;
 const MAX_ID_LEN: usize = 128;
 
 /// `[a-z][a-z0-9_]{0,40}`.
-pub fn is_valid_name(name: &str) -> bool {
+pub(crate) fn is_valid_name(name: &str) -> bool {
     let mut chars = name.chars();
     chars.next().is_some_and(|c| c.is_ascii_lowercase())
         && name.len() <= MAX_NAME_TAIL + 1
@@ -24,7 +24,7 @@ pub fn is_valid_name(name: &str) -> bool {
 /// `[A-Za-z0-9][A-Za-z0-9_-]{0,127}`: no character a shell, an interpreter
 /// or a URL reads as syntax, and never an option (`-x`), which is what lets
 /// inline code take `{{refs.<name>}}`.
-pub fn is_safe_id(id: &str) -> bool {
+pub(crate) fn is_safe_id(id: &str) -> bool {
     id.len() <= MAX_ID_LEN
         && id.bytes().next().is_some_and(|b| b.is_ascii_alphanumeric())
         && id
@@ -87,7 +87,7 @@ fn collect_strings<'a>(value: &'a serde_json::Value, out: &mut Vec<&'a str>) {
 }
 
 /// Every `refs.<name>` the steps render, by name.
-pub fn used_names(steps: &[WorkflowStep]) -> BTreeSet<String> {
+pub(crate) fn used_names(steps: &[WorkflowStep]) -> BTreeSet<String> {
     let mut names = BTreeSet::new();
     for step in steps {
         let Ok(value) = serde_json::to_value(step) else {

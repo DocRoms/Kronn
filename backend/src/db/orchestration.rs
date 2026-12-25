@@ -813,7 +813,7 @@ pub fn disk_owner_of_workspace(
 /// state that cannot answer: all fail closed). A lane no row names — rows of
 /// finished executions are retired with their path cleared — is an orphan.
 /// KT-1256.
-pub fn live_lane_claims(
+pub(crate) fn live_lane_claims(
     conn: &Connection,
     project_id: &str,
 ) -> Result<std::collections::HashMap<String, String>> {
@@ -2027,7 +2027,7 @@ impl TokenBudgetStop {
 /// reassignment) is checked against it, so no round limit, however generous or
 /// absent, can keep a correction loop alive past the budget. A run without a
 /// `token_budget` (every single-task launch) never stops here.
-pub fn execution_token_budget_stop(
+pub(crate) fn execution_token_budget_stop(
     conn: &Connection,
     exec_id: &str,
 ) -> Result<Option<TokenBudgetStop>> {
@@ -2286,7 +2286,7 @@ pub fn principal_attention(conn: &Connection, run_id: &str) -> Result<PrincipalA
 
 /// The language the orchestrator speaks about an execution: its principal
 /// (parent) room's language (KT-1316).
-pub fn execution_room_lang(conn: &Connection, exec_id: &str) -> RoomLang {
+pub(crate) fn execution_room_lang(conn: &Connection, exec_id: &str) -> RoomLang {
     conn.query_row(
         "SELECT d.language FROM task_executions e \
          JOIN discussions d ON d.id = e.parent_discussion_id WHERE e.id = ?1",
@@ -2368,7 +2368,10 @@ fn validate_worker_connection(conn: &Connection, execution: &TaskExecution) -> R
 
 /// Native HTTP worker configuration is resolved by provider type. A dynamic
 /// `Custom` target, in contrast, must retain its external connection pin.
-pub fn validate_task_worker_connection(conn: &Connection, target: &MessageTarget) -> Result<()> {
+pub(crate) fn validate_task_worker_connection(
+    conn: &Connection,
+    target: &MessageTarget,
+) -> Result<()> {
     validate_worker_connection_fields(
         conn,
         Some(&target.agent_type),
@@ -3513,7 +3516,7 @@ pub fn provider_has_open_quota_exhaustion(
 /// [`provider_has_open_quota_exhaustion`] at an explicit instant. An
 /// escalation stops counting once the reset the provider announced has passed
 /// (KT-1564): the outage is over, whatever happened to the escalated row.
-pub fn provider_has_open_quota_exhaustion_at(
+pub(crate) fn provider_has_open_quota_exhaustion_at(
     conn: &Connection,
     provider: &str,
     exclude_exec_id: Option<&str>,
@@ -3977,7 +3980,7 @@ pub fn fallback_executions_past_origin_reset(
 /// The worker a fallback left, once its announced reset has passed. `None`
 /// when the execution has no such origin: its own current worker is then the
 /// one a same-provider return goes back to.
-pub fn due_quota_origin(
+pub(crate) fn due_quota_origin(
     conn: &Connection,
     exec_id: &str,
     now: DateTime<Utc>,
@@ -9146,7 +9149,7 @@ fn awaits_a_delivery(execution: &TaskExecution) -> bool {
 /// Do two DoD versions ask the worker for something different? Ticks and
 /// evidence are progress, not requirements, so they are ignored; a reworded
 /// sentence or another verification kind is a change even under the same id.
-pub fn dod_requirements_differ(
+pub(crate) fn dod_requirements_differ(
     before: &[crate::models::PlanningDodItem],
     after: &[crate::models::PlanningDodItem],
 ) -> bool {
@@ -9163,7 +9166,7 @@ pub fn dod_requirements_differ(
 /// `requirements_changed` covers an edit that keeps every id (a reworded
 /// sentence): the snapshot is then unchanged but the worker must still be told.
 /// Returns whether anything changed.
-pub fn readopt_dod_snapshot(
+pub(crate) fn readopt_dod_snapshot(
     conn: &Connection,
     exec_id: &str,
     dod_ids: &[String],
@@ -9212,7 +9215,7 @@ pub fn readopt_dod_snapshot(
 /// cannot see and the whole turn is lost. `before` is the DoD as it stood
 /// before the edit, so a reworded sentence under an unchanged id is noticed too.
 /// Returns the adopting execution ids.
-pub fn adopt_task_dod_into_live_executions(
+pub(crate) fn adopt_task_dod_into_live_executions(
     conn: &Connection,
     task_id: &str,
     before: &[crate::models::PlanningDodItem],
@@ -10423,7 +10426,7 @@ pub const DEFAULT_QUEUE_TIMEOUT_SECS: u32 = 6 * 60 * 60;
 const QUEUE_TIMEOUT_ENV: &str = "KRONN_TASK_QUEUE_TIMEOUT_SECS";
 
 /// Global queue deadline (`KRONN_TASK_QUEUE_TIMEOUT_SECS`).
-pub fn default_queue_timeout_secs() -> u32 {
+pub(crate) fn default_queue_timeout_secs() -> u32 {
     timeout_secs_from_env(QUEUE_TIMEOUT_ENV, DEFAULT_QUEUE_TIMEOUT_SECS)
 }
 

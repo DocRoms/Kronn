@@ -37,7 +37,7 @@ const LEGACY_DIR_NAME: &str = "run-artifacts";
 const MIGRATING_PREFIX: &str = ".migrating-";
 
 /// Whether a run in `status` may still execute and read its directory.
-pub fn keeps_directory(
+pub(crate) fn keeps_directory(
     status: &RunStatus,
     started_at: chrono::DateTime<chrono::Utc>,
     interrupted_ttl_days: u32,

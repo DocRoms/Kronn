@@ -198,7 +198,7 @@ pub struct ParticipantView {
 /// `frontend/src/lib/constants.ts` — the two MUST agree so an alias the backend
 /// hands an agent matches what the composer autocompletes. Unknown providers
 /// return `None` (no alias rather than a guessed one).
-pub fn cli_trigger_stem(agent_type: &str) -> Option<&'static str> {
+pub(crate) fn cli_trigger_stem(agent_type: &str) -> Option<&'static str> {
     Some(match agent_type {
         "ClaudeCode" => "claude",
         "Codex" => "codex",
@@ -290,18 +290,6 @@ pub fn resolve_cli_session_mentions(content: &str, sessions: &[JoinedCliSession]
         }
     }
     pks
-}
-
-/// Human label paired with [`cli_session_alias`]: `CLI` for the first session,
-/// `CLI 2`, `CLI 3`… afterwards. Used in the message header so a human can tell
-/// two same-provider CLIs apart at a glance.
-pub fn cli_session_label(ordinal: Option<i64>) -> Option<String> {
-    let ordinal = ordinal?;
-    Some(if ordinal > 1 {
-        format!("CLI {ordinal}")
-    } else {
-        "CLI".to_string()
-    })
 }
 
 /// The stable ordinal of ONE session (see [`ParticipantView::cli_ordinal`]):
@@ -402,7 +390,7 @@ const RECENTLY_SEEN_WINDOW: Duration = Duration::minutes(30);
 /// Pure honest-presence derivation (unit-testable without a DB). `activity` is
 /// the ALREADY read-time-expired value (`None` once its TTL passed).
 #[allow(clippy::too_many_arguments)]
-pub fn derive_presence_state(
+pub(crate) fn derive_presence_state(
     status: &str,
     activity: Option<&str>,
     next_poll_at: Option<&str>,
@@ -2123,29 +2111,10 @@ pub fn sha256_hex(input: &str) -> String {
     out
 }
 
-/// KT-157 — was this exact session still an eligible responder at `now`?
-/// Read BEFORE the wait's heartbeat bump: a `false` here means the session
-/// had lapsed (its listening lease or polling promise expired), i.e. the
-/// room may have routed untargeted User turns to the native in its absence —
-/// exactly the window the one-shot catch-up covers.
-pub fn session_is_eligible_now(conn: &Connection, session_pk: i64) -> Result<bool> {
-    let now = Utc::now().to_rfc3339();
-    let sql = format!(
-        "SELECT COUNT(*) FROM discussion_sessions
-          WHERE id = ?3 AND {RESPONDER_ELIGIBLE_PREDICATE}"
-    );
-    let n: i64 = conn.query_row(
-        &sql,
-        params![now, NEXT_POLL_GRACE.num_seconds(), session_pk],
-        |r| r.get(0),
-    )?;
-    Ok(n > 0)
-}
-
 /// KT-157 — how many CLI sessions currently belong to the room, regardless
 /// of wait eligibility. Untargeted User turns dispatched to the native while
 /// this is > 0 are marked for one-shot catch-up delivery to returning CLIs.
-pub fn count_cli_sessions(conn: &Connection, disc_id: &str) -> Result<i64> {
+pub(crate) fn count_cli_sessions(conn: &Connection, disc_id: &str) -> Result<i64> {
     let n: i64 = conn.query_row(
         "SELECT COUNT(*) FROM discussion_sessions
           WHERE disc_id = ?1 AND status = 'active'",

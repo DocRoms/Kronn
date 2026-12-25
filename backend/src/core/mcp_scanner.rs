@@ -1416,7 +1416,9 @@ fn enrolled_whitelist_gate(owned: BTreeSet<String>) -> Option<BTreeSet<String>> 
 /// One entry per name: a name two entries share is left out whole, since one
 /// would replace the other and a revoked credential could come back. Every
 /// other entry is kept, and the names left out are returned (KT-2333).
-pub fn unique_entries<V>(entries: Vec<(String, V)>) -> (HashMap<String, V>, BTreeSet<String>) {
+pub(crate) fn unique_entries<V>(
+    entries: Vec<(String, V)>,
+) -> (HashMap<String, V>, BTreeSet<String>) {
     let mut counts: HashMap<&str, usize> = HashMap::new();
     for (name, _) in &entries {
         *counts.entry(name.as_str()).or_default() += 1;
@@ -1534,7 +1536,7 @@ fn host_clashing_labels(
 
 /// The names two or more of `configs` would write into one file, by `key`:
 /// those configs are left out of it, whatever else a writer skips (KT-2333).
-pub fn clashing_names<'a>(
+pub(crate) fn clashing_names<'a>(
     configs: impl IntoIterator<Item = &'a crate::models::McpConfig>,
     server_map: &HashMap<String, &crate::models::McpServer>,
     key: impl Fn(&str) -> String,
@@ -1555,7 +1557,7 @@ pub fn clashing_names<'a>(
 /// failed: the caller keeps that entry on disk as it is and writes the rest
 /// (KT-2333). Writing it with `env: {}` or dropping it would clobber good
 /// secrets (the 2026-06-30 incident class). No expected keys: an empty map.
-pub fn decrypt_env_strict(
+pub(crate) fn decrypt_env_strict(
     config: &crate::models::McpConfig,
     secret: &str,
 ) -> Result<HashMap<String, String>, String> {
@@ -3791,7 +3793,7 @@ const BACKUP_ROTATION_SLOTS: usize = 5;
 /// corruptions = first backup lost. Rotation gives the user a recovery
 /// window of N corruption events instead of one. See
 /// `TD-20260427-host-sync-backup-rotation` (now resolved).
-pub fn rotate_backup(path: &Path, max_n: usize) -> Option<PathBuf> {
+pub(crate) fn rotate_backup(path: &Path, max_n: usize) -> Option<PathBuf> {
     if max_n == 0 {
         return None;
     }
@@ -7682,7 +7684,10 @@ bearer_token_env_var = "FAKE_TOKEN"
 /// Identify the *same* stdio launch on both sides of host sync. Codex merges
 /// per-turn overrides into its host config. Return only keys, never env values.
 /// A stale entry, an ambiguous slug or a user-managed server is not a match.
-pub fn synced_codex_project_keys(project: &str, file: &McpJsonFile) -> HashMap<String, String> {
+pub(crate) fn synced_codex_project_keys(
+    project: &str,
+    file: &McpJsonFile,
+) -> HashMap<String, String> {
     let owned_path = ownership_state_path(project);
     if refuse_project_symlink_chain(project, &owned_path, "MCP ownership state").is_err() {
         return HashMap::new();

@@ -162,7 +162,7 @@ pub fn desired_agent_template_paths(
 /// the repository. Unlike the docs skeleton, emitted adapter files must never
 /// carry raw `{{...}}` placeholders: many agents load them before the audit
 /// gets a chance to refine `docs/AGENTS.md`.
-pub fn render_agent_template(project_root: &Path, template: &str) -> Result<String, String> {
+pub(crate) fn render_agent_template(project_root: &Path, template: &str) -> Result<String, String> {
     // Kronn's own text points at the project's docs root (KT-1192); the
     // repository facts substituted below are left as they are.
     let docs_root = crate::core::docs_location::DocsRoot::of(project_root);
@@ -453,7 +453,7 @@ pub fn inject_or_update(
 }
 
 /// `inject_or_update` with the block pointing at `docs_root` (KT-1192).
-pub fn inject_or_update_in(
+pub(crate) fn inject_or_update_in(
     target_path: &Path,
     template_body: Option<&str>,
     docs_root: &crate::core::docs_location::DocsRoot,

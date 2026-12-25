@@ -172,7 +172,7 @@ pub struct ApiCallLog {
 
 /// Truncate a payload to <= EXCERPT_BYTES_CAP bytes on a char boundary.
 /// Returns `None` for empty inputs to avoid storing meaningless rows.
-pub fn truncate_excerpt(s: Option<&str>) -> Option<String> {
+pub(crate) fn truncate_excerpt(s: Option<&str>) -> Option<String> {
     let s = s?.trim();
     if s.is_empty() {
         return None;

@@ -74,7 +74,7 @@ pub fn pattern_kind_label(kind: ProjectRulePatternKind) -> &'static str {
 }
 
 /// Every hit of every checked ban; empty without one, and then no walk.
-pub fn detect_ban_violations(root: &Path, rules: &[ProjectRule]) -> Vec<DetectedSignal> {
+pub(crate) fn detect_ban_violations(root: &Path, rules: &[ProjectRule]) -> Vec<DetectedSignal> {
     let bans = checked_bans(rules);
     if bans.is_empty() {
         return Vec::new();
@@ -598,7 +598,7 @@ pub fn glob_matches(pattern: &str, path: &str) -> bool {
 }
 
 /// A glob without `/` matches a file name at any depth, as in `.gitignore`.
-pub fn glob_hit(pattern: &str, rel: &str) -> bool {
+pub(crate) fn glob_hit(pattern: &str, rel: &str) -> bool {
     if pattern.contains('/') {
         glob_matches(pattern, rel)
     } else {

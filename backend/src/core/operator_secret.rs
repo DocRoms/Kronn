@@ -225,7 +225,7 @@ pub fn rotate(conn: &rusqlite::Connection) -> Result<Delivered> {
 /// longer authenticate, and to nobody who cannot already take everything.
 const RECOVERY_REQUEST_FILE: &str = "recover-admin-secret";
 
-pub fn recovery_request_path() -> Result<PathBuf> {
+pub(crate) fn recovery_request_path() -> Result<PathBuf> {
     Ok(crate::core::config::config_dir()?.join(RECOVERY_REQUEST_FILE))
 }
 

@@ -9,7 +9,7 @@ use crate::core::context_audit::ContextAudit;
 ///
 /// Read + write happen in one SQLite transaction so concurrent refreshes cannot
 /// both compare against the same stale baseline and then lose one observation.
-pub fn load_or_create_snapshot(
+pub(crate) fn load_or_create_snapshot(
     conn: &Connection,
     project_id: &str,
     current: &ContextAudit,
@@ -39,7 +39,11 @@ pub fn load_or_create_snapshot(
 }
 
 /// Explicitly accept the current observation as the new baseline.
-pub fn replace_snapshot(conn: &Connection, project_id: &str, current: &ContextAudit) -> Result<()> {
+pub(crate) fn replace_snapshot(
+    conn: &Connection,
+    project_id: &str,
+    current: &ContextAudit,
+) -> Result<()> {
     let current_json = serde_json::to_string(current).context("serialize context audit")?;
     conn.execute(
         "INSERT INTO context_audit_snapshots (project_id, audit_json, captured_at)

@@ -285,7 +285,11 @@ impl Budget {
 
 /// Remove the entry `name` of `dir` (a tree included) within `budget`: each
 /// batch of names listed is charged, past the bound the rest is left in place.
-pub fn remove_bounded(dir: &Dir, name: impl AsRef<OsStr>, budget: &mut Budget) -> io::Result<()> {
+pub(crate) fn remove_bounded(
+    dir: &Dir,
+    name: impl AsRef<OsStr>,
+    budget: &mut Budget,
+) -> io::Result<()> {
     dir.remove_child_bounded(name, &mut |n| budget.entries(n))
 }
 
@@ -745,7 +749,7 @@ impl Matcher {
 
 /// Whether `error` says the disk is full or the quota spent: it says nothing of
 /// what was being copied or rewritten.
-pub fn out_of_space(error: &io::Error) -> bool {
+pub(crate) fn out_of_space(error: &io::Error) -> bool {
     #[cfg(unix)]
     if let Some(code) = error
         .raw_os_error()
@@ -791,7 +795,7 @@ pub fn relocate(
 /// units it would drop. Tests only: Kronn surveys through an opened `debug/`
 /// ([`survey_with`]).
 #[cfg(test)]
-pub fn survey(debug: &Path, to_target: &Path) -> io::Result<RelocationReport> {
+pub(crate) fn survey(debug: &Path, to_target: &Path) -> io::Result<RelocationReport> {
     match open_debug(debug)? {
         Some(dir) => survey_in(&dir, to_target, Limits::default()),
         None => Ok(RelocationReport::default()),
@@ -799,7 +803,7 @@ pub fn survey(debug: &Path, to_target: &Path) -> io::Result<RelocationReport> {
 }
 
 /// [`relocate`] of an opened `debug/`, within `limits`.
-pub fn relocate_in(
+pub(crate) fn relocate_in(
     debug: &Dir,
     to_target: &Path,
     durability: Durability,
@@ -812,7 +816,7 @@ pub fn relocate_in(
 /// [`relocate_in`] spending `budget`, which other passes of one check share.
 /// The report says what was done even when the pass fails part-way: the files
 /// rewritten and the units dropped before it stopped stay so.
-pub fn relocate_with(
+pub(crate) fn relocate_with(
     debug: &Dir,
     to_target: &Path,
     durability: Durability,
@@ -827,7 +831,7 @@ pub fn survey_in(debug: &Dir, to_target: &Path, limits: Limits) -> io::Result<Re
 }
 
 /// [`survey_in`] spending `budget`.
-pub fn survey_with(
+pub(crate) fn survey_with(
     debug: &Dir,
     to_target: &Path,
     budget: &mut Budget,

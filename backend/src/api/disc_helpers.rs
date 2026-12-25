@@ -67,7 +67,7 @@ pub fn agent_handoff_budget_instruction(
 /// Per-agent prompt budget in characters.
 /// Leaves room for the agent's response within its context window.
 /// Conservative estimates — better to truncate safely than crash.
-pub fn agent_prompt_budget(agent_type: &AgentType) -> usize {
+pub(crate) fn agent_prompt_budget(agent_type: &AgentType) -> usize {
     match agent_type {
         AgentType::ClaudeCode => 400_000, // ~100K tokens, 200K+ window
         AgentType::GeminiCli => 800_000,  // ~200K tokens, 1M window
@@ -162,7 +162,7 @@ pub fn extract_agent_handoff_markers(content: &str) -> (String, Vec<AgentType>) 
 /// Truncate text at the last sentence boundary before `max_len`, falling
 /// back to the last word boundary. Uses `floor_char_boundary` to avoid
 /// panicking on multi-byte UTF-8 (accents, emoji, CJK).
-pub fn smart_truncate(text: &str, max_len: usize) -> String {
+pub(crate) fn smart_truncate(text: &str, max_len: usize) -> String {
     if text.len() <= max_len {
         return text.to_string();
     }
@@ -189,7 +189,7 @@ pub fn is_compact_agent(agent_type: &AgentType) -> bool {
 /// Language-lock header appended to agent prompts. Some models drift to
 /// English without an explicit instruction, even when the conversation is
 /// in another language.
-pub fn language_instruction(lang: &str) -> &'static str {
+pub(crate) fn language_instruction(lang: &str) -> &'static str {
     match lang {
         "fr" => "[IMPORTANT] Vous DEVEZ répondre en français. Toutes vos réponses doivent être en français.",
         "en" => "[IMPORTANT] You MUST respond in English. All your responses must be in English.",

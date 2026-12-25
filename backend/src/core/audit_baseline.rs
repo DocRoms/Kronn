@@ -109,7 +109,7 @@ fn is_github_workflow(root: &Path, path: &Path) -> bool {
 }
 
 /// Bounded read of a walked file. Walk entries are never symlinks.
-pub fn read_walked(path: &Path) -> Option<String> {
+pub(crate) fn read_walked(path: &Path) -> Option<String> {
     let meta = std::fs::symlink_metadata(path).ok()?;
     if !meta.is_file() || meta.len() > MAX_READ_BYTES {
         return None;
@@ -123,7 +123,7 @@ fn read_root_file(root: &Path, rel: &str) -> Option<String> {
     read_walked(&resolved)
 }
 
-pub fn rel_display(root: &Path, path: &Path) -> String {
+pub(crate) fn rel_display(root: &Path, path: &Path) -> String {
     path.strip_prefix(root)
         .unwrap_or(path)
         .to_string_lossy()
@@ -186,7 +186,7 @@ impl Capped {
 }
 
 /// Every baseline detector over a collected inventory.
-pub fn run_baseline(root: &Path, inv: &Inventory) -> Vec<DetectedSignal> {
+pub(crate) fn run_baseline(root: &Path, inv: &Inventory) -> Vec<DetectedSignal> {
     let dockerfiles: Vec<(String, Vec<Instr>)> = inv
         .dockerfiles
         .iter()
@@ -221,7 +221,7 @@ pub struct Instr {
 
 /// Joins `\` continuations and drops comments. Heredoc bodies are not
 /// interpreted (documented limit).
-pub fn dockerfile_instructions(content: &str) -> Vec<Instr> {
+pub(crate) fn dockerfile_instructions(content: &str) -> Vec<Instr> {
     let mut out = Vec::new();
     let mut current: Option<(usize, String)> = None;
     for (idx, raw) in content.lines().enumerate() {
@@ -629,7 +629,7 @@ static ENV_TEMPLATE_SUFFIXES: &[&str] =
 
 /// A tracked `.env` / `.env.<name>` / `<name>.env` that is not a template.
 /// Filename only: the content is never opened.
-pub fn detect_tracked_dotenv(listing: &[u8]) -> Vec<DetectedSignal> {
+pub(crate) fn detect_tracked_dotenv(listing: &[u8]) -> Vec<DetectedSignal> {
     let mut sink = Capped::new("tracked-dotenv", "Security", Severity::High);
     for raw in listing.split(|b| *b == 0) {
         let Ok(path) = std::str::from_utf8(raw) else {
@@ -645,7 +645,7 @@ pub fn detect_tracked_dotenv(listing: &[u8]) -> Vec<DetectedSignal> {
     sink.finish()
 }
 
-pub fn is_tracked_env_file(path: &str) -> bool {
+pub(crate) fn is_tracked_env_file(path: &str) -> bool {
     let name = path.rsplit('/').next().unwrap_or_default().to_lowercase();
     let suffix = if name == ".env" {
         return true;
@@ -811,7 +811,7 @@ static OSS_ITEMS: &[(&str, &str, Severity)] = &[
 ];
 
 /// Disposition keyword for an `oss-community-standards` signal title.
-pub fn oss_anchor(title: &str) -> Option<&'static str> {
+pub(crate) fn oss_anchor(title: &str) -> Option<&'static str> {
     OSS_ITEMS
         .iter()
         .find(|(_, t, _)| *t == title)

@@ -177,7 +177,7 @@ pub fn hidden(running: Option<AgentFamily>, reach: Reach) -> Vec<PathBuf> {
 
 /// [`hidden`] for the given home directory, with the environment of the Kronn
 /// process.
-pub fn hidden_in(home: &Path, running: Option<AgentFamily>, reach: Reach) -> Vec<PathBuf> {
+pub(crate) fn hidden_in(home: &Path, running: Option<AgentFamily>, reach: Reach) -> Vec<PathBuf> {
     hidden_with(home, running, reach, &|name| {
         crate::core::child_env::var_os(name)
     })

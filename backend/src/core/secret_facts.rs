@@ -590,7 +590,7 @@ impl Literals {
 }
 
 /// What one text file holds. Pure: nothing of the matched text is returned.
-pub fn scan_text(path: &str, text: &str) -> Vec<Kind> {
+pub(crate) fn scan_text(path: &str, text: &str) -> Vec<Kind> {
     let mut kinds = Vec::new();
     if has_private_key_block(text) {
         kinds.push(Kind::PrivateKeyBlock);

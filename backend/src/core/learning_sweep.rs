@@ -52,7 +52,7 @@ impl LearningSweep {
     }
 
     /// One sweep pass. Returns the number of rows newly marked stale.
-    pub async fn sweep_once(&self) -> anyhow::Result<usize> {
+    pub(crate) async fn sweep_once(&self) -> anyhow::Result<usize> {
         let cutoff = (Utc::now() - ChronoDuration::days(STALE_AFTER_DAYS)).to_rfc3339();
         let n = self
             .db

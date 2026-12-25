@@ -49,7 +49,7 @@ Kronn sends the same model request again when the provider is temporarily
 unavailable. The request already contains the results of the tools. The
 sender cannot call a tool or restart the step. The same rule applies when
 Kronn asks for the final answer without tools.
-[src: file: backend/src/agents/runner.rs:11318-11472#send_http_agent_request]
+[src: file: backend/src/agents/runner.rs:11327-11481#send_http_agent_request]
 [src: file: backend/src/agents/runner_test_tests_up.rs:7466-7511#retry_after_tool_keeps_the_request_bytes_and_does_not_repeat_the_write]
 
 There are at most three attempts. Without a valid `Retry-After` the waits
@@ -58,8 +58,8 @@ would use up the 180-second retry budget ends the request. The room shows
 the countdown and the user can stop the run during the wait. An HTTP 402
 qualifies only for `in_flight_budget_exhausted`. Permanent quota failures
 and context overflow stop immediately.
-[src: file: backend/src/agents/runner.rs:11093-11139#is_transient_provider_failure]
-[src: file: backend/src/agents/runner.rs:11480-11484#retry_fits]
+[src: file: backend/src/agents/runner.rs:11102-11148#is_transient_provider_failure]
+[src: file: backend/src/agents/runner.rs:11489-11493#retry_fits]
 
 ## When a discussion cannot finish
 
@@ -75,7 +75,7 @@ can withdraw the tools and shorten large results while keeping the brief
 and the call identifiers. A hosted endpoint's advertised window takes
 precedence over the model family estimate. Unknown windows skip this
 check. Workers and audits keep their own delivery rules.
-[src: file: backend/src/agents/runner.rs:10023-10043#finish_at_context_limit]
+[src: file: backend/src/agents/runner.rs:10030-10050#finish_at_context_limit]
 [src: file: backend/src/agents/runner_test_tests_up.rs:7623-7680#discussion_context_pressure_moves_a_small_window_to_a_real_answer]
 
 ## Why a boundary exists at all
@@ -85,8 +85,8 @@ MCP bridge. HTTP agents have none of that: they are a request/response loop, and
 capability they appear to have is a **tool Kronn executes server-side on their behalf**.
 
 The MCP bridge is deliberately not one of those capabilities. The HTTP path returns before
-any MCP environment is built [src: file: backend/src/agents/runner.rs:11574-11611#start_ollama_http_with_idle], and
-`--mcp-config` is a CLI-only argument [src: file: backend/src/agents/runner.rs:16044-16061#insert_claude_mcp_config].
+any MCP environment is built [src: file: backend/src/agents/runner.rs:11583-11620#start_ollama_http_with_idle], and
+`--mcp-config` is a CLI-only argument [src: file: backend/src/agents/runner.rs:16048-16065#insert_claude_mcp_config].
 So "add a tool to the MCP server" never reaches an HTTP agent. Anything they must be able to
 do has to exist as a **native tool in Kronn's own catalogue**.
 
@@ -207,9 +207,9 @@ that project. Omit the id for the room's own repository. Copy an available
 `worker` into `task_exec_prepare`, including the exact session id for a CLI.
 A named connection can be reachable and offer media while lacking the scoped
 workspace and commit tools for task delivery. Check `media` separately.
-[src: file: backend/src/api/orchestration.rs:24959-24989#target_aware_task_worker_catalogue_for_discussion]
+[src: file: backend/src/api/orchestration.rs:24966-24996#target_aware_task_worker_catalogue_for_discussion]
 [src: file: backend/src/core/agent_fallback.rs:340-343#worker_static_refusal]
-[src: file: backend/src/api/orchestration.rs:29264-29265#a_reachable_connection_keeps_its_models_without_claiming_task_delivery]
+[src: file: backend/src/api/orchestration.rs:29273-29274#a_reachable_connection_keeps_its_models_without_claiming_task_delivery]
 
 ## The one capability that spends money
 
@@ -308,9 +308,9 @@ attempt history. The execution waits in `ChangesRequested` and the parent
 discussion receives a request to select a worker with Git access through
 `task_exec_reassign`. The hold survives restarts. Choosing another HTTP worker
 is refused for this attempt. A failed validation can still return to the same worker.
-[src: file: backend/src/db/orchestration.rs:11924-11926#awaiting_git_worker]
-[src: file: backend/src/api/orchestration.rs:10237-10389#send_merge_conflict]
-[src: file: backend/src/db/orchestration.rs:6983-7088#commit_integration_rework]
+[src: file: backend/src/db/orchestration.rs:11927-11929#awaiting_git_worker]
+[src: file: backend/src/api/orchestration.rs:10244-10396#send_merge_conflict]
+[src: file: backend/src/db/orchestration.rs:6986-7091#commit_integration_rework]
 
 The general HTTP agent can check `git_status` up to 24 times by default, enough to check
 each repository before and after the 12 possible commits. Workers and audits retain the
@@ -366,7 +366,7 @@ rest of the discussion, or keep the partial answer.
 * **In a discussion, the round ceiling is no longer a failure.** The round's calls are
   refused, the model answers with what it has, and the question follows. A workflow step or
   a worker still fails with its reason: there is no one there to answer.
-  [src: file: backend/src/agents/runner.rs:13295-13410#ask_on_ceiling]
+  [src: file: backend/src/agents/runner.rs:13304-13419#ask_on_ceiling]
   [src: file: backend/src/api/discussions/ceilings.rs:117-205#ceiling_question]
 
 ## Saved Quick Prompt generation settings (KT-670)
@@ -390,7 +390,7 @@ context fitting; an explicit thinking request removes Kronn's older Qwen
 round trips, rather than defining a total run budget. The provider may refuse
 a setting its selected model does not support. Kronn does not retry by dropping
 the saved control. [src: file: backend/src/agents/generation_settings.rs:39-71#apply_http]
-[src: file: backend/src/agents/runner.rs:12017#apply_http]
+[src: file: backend/src/agents/runner.rs:12026#apply_http]
 [src: url: https://docs.ollama.com/api/chat]
 [src: url: https://docs.ollama.com/capabilities/thinking]
 [src: url: https://docs.litellm.ai/docs/completion/input]
@@ -404,7 +404,7 @@ overrides are outside this single-launch snapshot change.
 [src: file: backend/src/api/agent_quick_prompt_tests.rs:437-490#quick_prompt_unsupported_saved_limit_refuses_without_a_child_or_dispatch_job]
 [src: file: backend/src/agents/generation_settings.rs:5-28#validate]
 [src: file: backend/src/workflows/steps.rs:2071-2075#reasoning_effort_override]
-[src: file: backend/src/agents/runner.rs:15443-15447#validate]
+[src: file: backend/src/agents/runner.rs:15456-15460#validate]
 
 The HTTP regression launches through the native QP tool and the discussion
 stream, edits the template while the job is queued, then inspects both requests
@@ -456,7 +456,7 @@ NVIDIA and Custom [src: file: backend/src/core/cross_audit.rs:62-76#agent_can_au
 Vibe is refused because it has no file tools. Both launch endpoints (Full and
 partial) share the gate and its refusal message, which lists the accepted agents
 and is pinned to the gate by a test
-[src: file: backend/src/api/audit/mod.rs:1236-1262#a_refused_agent_is_told_who_is_accepted_and_the_message_matches_the_gate].
+[src: file: backend/src/api/audit/mod.rs:1239-1265#a_refused_agent_is_told_who_is_accepted_and_the_message_matches_the_gate].
 A hosted HTTP agent (NVIDIA, a Custom endpoint) receives the repository content the
 audit reads, so choosing one is choosing what leaves the machine.
 
@@ -559,8 +559,8 @@ shipping it. Three things changed:
   on a later turn keeps it. A result that was already an extract gets no paths,
   which would not apply to the response the next `extract` runs on, and is told to
   select less. Other tools are shortened exactly as before
-  [src: file: backend/src/agents/runner.rs:8986-9014#shape_of]
-  [src: file: backend/src/agents/runner.rs:9016-9056#working_extract_examples].
+  [src: file: backend/src/agents/runner.rs:8993-9021#shape_of]
+  [src: file: backend/src/agents/runner.rs:9023-9063#working_extract_examples].
 - **A call that differs only by its `extract` or its query is not a repeat.** The
   duplicate guard compares the tool name and every argument, sorted by key, so an
   identical call is still replayed once and then refused, and a call with another
@@ -605,7 +605,7 @@ response>, "excerpt": "<start of the original>", "note": "…"}`, with the large
 excerpt that keeps the envelope inside the budget once embedded in `messages`. An
 envelope shortened again keeps the original size it reports. Content that is not
 JSON keeps the plain cut and its note
-[src: file: backend/src/agents/runner.rs:9452-9459#truncated_json_envelope]
+[src: file: backend/src/agents/runner.rs:9459-9466#truncated_json_envelope]
 [src: file: backend/src/agents/runner_test_tests_up.rs:3848-3851#the_plain_text_cut_of_a_json_result_is_still_a_valid_truncation_envelope].
 
 What this does not show: how often a model writes the extract it is shown, or
@@ -633,7 +633,7 @@ Cron and Tracker drafts default to concurrency 1. The existing workflow HTTP
 handlers validate steps, references, allowlists and stored command bindings.
 [src: file: backend/src/api/agent_workflow_tools.rs:63-120#draft_patch]
 [src: file: backend/src/api/agent_workflow_tools.rs:217-219#enabled]
-[src: file: backend/src/api/workflows.rs:4329-4392#validate_step_references]
+[src: file: backend/src/api/workflows.rs:4339-4402#validate_step_references]
 
 The canonical schema lives in `workflow_step_schema.json`. MCP reads the complete
 contract from `GET /api/workflows/step-schema`; native agents receive the same
@@ -652,7 +652,7 @@ undergo the existing clamping. This protects a protocol contract;
 it does not establish model authoring quality. The measured attempts and their
 execution checks are recorded in
 [`native-workflow-2026-09-22.md`](../research/native-workflow-2026-09-22.md).
-[src: file: backend/src/agents/runner.rs:9423-9440#workflow_step_schema]
+[src: file: backend/src/agents/runner.rs:9430-9447#workflow_step_schema]
 [src: file: backend/src/agents/runner_test_tests_up.rs:2900-2967#authoring_schemas_survive_clamping_when_tool_history_fills_the_window]
 
 ### Further capabilities

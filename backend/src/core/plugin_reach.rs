@@ -28,7 +28,7 @@ fn claude_top_level(config: &McpConfig) -> bool {
 /// Whether `after` takes the plugin where `before` did not: a flag turned on,
 /// the host sync raised, a project added, or Claude's host sync then writing it
 /// for every Claude session.
-pub fn reach_widens(before: &McpConfig, after: &McpConfig) -> bool {
+pub(crate) fn reach_widens(before: &McpConfig, after: &McpConfig) -> bool {
     let turned_on = |after: bool, before: bool| after && !before;
     turned_on(after.is_global, before.is_global)
         || turned_on(after.include_general, before.include_general)
@@ -42,7 +42,7 @@ pub fn reach_widens(before: &McpConfig, after: &McpConfig) -> bool {
 
 /// `PATCH /api/mcps/configs/{id}`, its links included. The label, the pin, the
 /// interface, the env and the arguments take the plugin to no new place.
-pub fn config_widens(stored: &McpConfig, requested: &UpdateMcpConfigRequest) -> bool {
+pub(crate) fn config_widens(stored: &McpConfig, requested: &UpdateMcpConfigRequest) -> bool {
     let mut after = stored.clone();
     after.is_global = requested.is_global.unwrap_or(stored.is_global);
     after.include_general = requested.include_general.unwrap_or(stored.include_general);
@@ -56,7 +56,7 @@ pub fn config_widens(stored: &McpConfig, requested: &UpdateMcpConfigRequest) -> 
 }
 
 /// `PATCH /api/mcps/configs/{id}/projects`, judged on the whole stored row.
-pub fn links_widen(stored: &McpConfig, requested: &[String]) -> bool {
+pub(crate) fn links_widen(stored: &McpConfig, requested: &[String]) -> bool {
     let after = McpConfig {
         project_ids: requested.to_vec(),
         ..stored.clone()
@@ -76,7 +76,7 @@ fn widens_as_written(stored: &McpConfig, mut after: McpConfig) -> bool {
 
 /// `PUT /api/mcps/custom/{server_id}` under a stored access policy: the broker
 /// calls only declared endpoints, so one the stored spec lacked opens a path.
-pub fn spec_widens(stored: &[ApiEndpoint], requested: &[ApiEndpoint]) -> bool {
+pub(crate) fn spec_widens(stored: &[ApiEndpoint], requested: &[ApiEndpoint]) -> bool {
     requested.iter().any(|endpoint| {
         !stored.iter().any(|before| {
             before
@@ -133,7 +133,7 @@ fn same_endpoint(a: &ApiEndpointAccess, b: &ApiEndpointAccess) -> bool {
 /// endpoint's rule admits more, when an endpoint is added with any rule but
 /// `Blocked` (it declares its paths), or when one is removed whose rule was not
 /// `All` (its paths fall back to the plugin's rule).
-pub fn policy_widens(
+pub(crate) fn policy_widens(
     stored: Option<&ApiAccessPolicy>,
     requested: Option<&ApiAccessPolicy>,
 ) -> bool {

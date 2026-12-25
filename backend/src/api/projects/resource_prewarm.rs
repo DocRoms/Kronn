@@ -106,7 +106,7 @@ pub fn spawn(db: Arc<Database>, shutdown: CancellationToken) -> JoinHandle<()> {
     spawn_with(db, shutdown, Timings::default(), Arc::default())
 }
 
-pub fn spawn_with(
+pub(crate) fn spawn_with(
     db: Arc<Database>,
     shutdown: CancellationToken,
     timings: Timings,
@@ -192,7 +192,7 @@ async fn warm_all(
 /// Renders the resources of one project into the render memo: the same ones,
 /// under the same slugs, as its listing renders. Returns how many were handed
 /// to the renderer.
-pub async fn warm_project(
+pub(crate) async fn warm_project(
     db: &Arc<Database>,
     project_id: &str,
     shutdown: &CancellationToken,

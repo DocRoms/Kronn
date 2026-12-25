@@ -81,7 +81,7 @@ impl LegacyMigrationReport {
 /// `true` when `docs/AGENTS.md` exists and its first non-empty line
 /// matches a known Kronn signature. False otherwise (including when
 /// `docs/AGENTS.md` is missing entirely).
-pub fn is_kronn_managed_docs(docs_dir: &Path) -> bool {
+pub(crate) fn is_kronn_managed_docs(docs_dir: &Path) -> bool {
     let agents = docs_dir.join("AGENTS.md");
     let Ok(content) = fs::read_to_string(&agents) else {
         return false;
@@ -161,7 +161,7 @@ pub fn migrate_user_docs_to_legacy_in(
 /// the folder looks Kronn-managed: the caller decided (the briefing's explicit
 /// choice on a folder `docs_folder` reads as a human's, even when its entry
 /// file carries Kronn's signature, KT-1299).
-pub fn move_user_docs_to_legacy_in(
+pub(crate) fn move_user_docs_to_legacy_in(
     root: &Path,
     docs_dir: &Path,
     docs_root: &crate::core::docs_location::DocsRoot,

@@ -124,7 +124,7 @@ impl Scan {
     }
 
     /// A scan of content Kronn itself authored: its valid markers are skipped.
-    pub fn kronn_authored() -> Self {
+    pub(crate) fn kronn_authored() -> Self {
         Self {
             trust_markers: true,
             ..Self::new()
@@ -663,7 +663,7 @@ impl Scan {
 }
 
 /// Two reports about one subject: the findings of both, the worst state.
-pub fn merge_reports(first: ScanReport, second: ScanReport) -> ScanReport {
+pub(crate) fn merge_reports(first: ScanReport, second: ScanReport) -> ScanReport {
     let mut scan = Scan::new();
     for finding in first.findings.into_iter().chain(second.findings) {
         if scan.findings.len() >= MAX_FINDINGS {
@@ -723,7 +723,7 @@ pub fn visible(text: &str) -> String {
 }
 
 /// [`visible`] with another bound.
-pub fn visible_text(text: &str, limit: usize) -> String {
+pub(crate) fn visible_text(text: &str, limit: usize) -> String {
     let mut out = String::new();
     for (count, c) in text.chars().enumerate() {
         if count >= limit {
@@ -2075,7 +2075,7 @@ fn names_unpinned_latest(text: &str) -> Option<&str> {
         })
 }
 
-pub fn scan_mcp_launch(scan: &mut Scan, launch: &McpLaunch<'_>) {
+pub(crate) fn scan_mcp_launch(scan: &mut Scan, launch: &McpLaunch<'_>) {
     let masking = std::mem::replace(&mut scan.mask_urls, true);
     scan_launch_parts(scan, launch);
     scan.mask_urls = masking;
@@ -2295,7 +2295,7 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
 /// The tools of a `tools/list` answer as they are pinned: sorted by name, so
 /// the order a server lists them in is not a change. The hash covers every
 /// field of every tool.
-pub fn pin_tools(tools: &[serde_json::Value]) -> (String, Vec<PinnedTool>) {
+pub(crate) fn pin_tools(tools: &[serde_json::Value]) -> (String, Vec<PinnedTool>) {
     let mut pinned: Vec<(String, PinnedTool)> = tools
         .iter()
         .map(|tool| {
@@ -2338,7 +2338,7 @@ pub const MAX_DRIFT_ENTRIES: usize = 50;
 
 /// What changed from the pinned tools to the latest ones. A tool whose
 /// description and schema both changed is in both lists.
-pub fn diff_tools(pinned: &[PinnedTool], latest: &[PinnedTool]) -> ToolsDrift {
+pub(crate) fn diff_tools(pinned: &[PinnedTool], latest: &[PinnedTool]) -> ToolsDrift {
     let mut drift = ToolsDrift::default();
     let mut omitted = 0usize;
     fn keep<T>(list: &mut Vec<T>, item: T, omitted: &mut usize) {
@@ -2396,7 +2396,7 @@ pub fn diff_tools(pinned: &[PinnedTool], latest: &[PinnedTool]) -> ToolsDrift {
 
 /// Scan every string a `tools/list` answer puts in front of an agent: names,
 /// descriptions, and every key and value of the schemas.
-pub fn scan_tools(scan: &mut Scan, tools: &[serde_json::Value]) {
+pub(crate) fn scan_tools(scan: &mut Scan, tools: &[serde_json::Value]) {
     for (index, tool) in tools.iter().enumerate() {
         let name = tool.get("name").and_then(serde_json::Value::as_str);
         let label = match name {
@@ -2487,7 +2487,11 @@ fn mentions_tool(description: &str, name: &str) -> Option<usize> {
 /// or a description that names a tool only another server has. The work is
 /// bounded: past the findings cap or the comparison budget the report is
 /// marked incomplete.
-pub fn scan_shadowing(scan: &mut Scan, subject: &ServerTools<'_>, others: &[ServerTools<'_>]) {
+pub(crate) fn scan_shadowing(
+    scan: &mut Scan,
+    subject: &ServerTools<'_>,
+    others: &[ServerTools<'_>],
+) {
     let own: std::collections::HashSet<&str> = subject
         .tools
         .iter()
@@ -2928,7 +2932,7 @@ fn used_labels(text: &str, definitions: &[(usize, usize)]) -> std::collections::
 }
 
 /// A reference that leaves the skill: absolute, home-relative or climbing out.
-pub fn reference_leaves_skill(path: &str) -> bool {
+pub(crate) fn reference_leaves_skill(path: &str) -> bool {
     let mut depth: i32 = 0;
     if path.starts_with(['/', '~', '\\'])
         || path.get(1..3) == Some(":\\")
@@ -2953,7 +2957,7 @@ pub fn reference_leaves_skill(path: &str) -> bool {
 
 /// Scan a skill: its SKILL.md, then every other file given. `missing` are the
 /// referenced files that could not be read.
-pub fn scan_skill(scan: &mut Scan, skill_md: &[u8], files: &[SkillFile<'_>]) {
+pub(crate) fn scan_skill(scan: &mut Scan, skill_md: &[u8], files: &[SkillFile<'_>]) {
     scan.bytes("SKILL.md", skill_md, Kind::Prose);
     let markdown = String::from_utf8_lossy(&skill_md[..skill_md.len().min(MAX_INPUT_BYTES)]);
     // A code span is often an example (`../lib.rs`); a link is a file the

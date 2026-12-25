@@ -195,7 +195,7 @@ fn temp_roots() -> Vec<PathBuf> {
 /// Decide which `entries` to keep. Only Kronn's footprint goes: temp-dir
 /// entries, worktrees of Kronn that are gone, and repeated copies. `*`, relative
 /// paths and every other directory stay, in their original order.
-pub fn plan_cleanup(
+pub(crate) fn plan_cleanup(
     entries: &[String],
     temp_roots: &[PathBuf],
     exists: impl Fn(&Path) -> bool,
@@ -263,7 +263,7 @@ fn backup(file: &Path) -> std::io::Result<PathBuf> {
 /// Rewrite the `safe.directory` entries of `file` to `keep`, after a backup
 /// (returned). Git itself edits the file, so every other key, comment and
 /// section stays as it was; on any failure the backup is restored.
-pub fn apply_cleanup(file: &Path, keep: &[String]) -> Result<PathBuf, String> {
+pub(crate) fn apply_cleanup(file: &Path, keep: &[String]) -> Result<PathBuf, String> {
     let saved = backup(file).map_err(|e| format!("backup failed, nothing changed: {e}"))?;
     let rewrite = || -> Result<(), String> {
         // lane-git-allow: rewrites the named global config file, never a worktree.

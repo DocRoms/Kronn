@@ -205,7 +205,7 @@ this degrades and continues.
   runs. While an audit of the project shows progress, such an agent is not
   started: its dispatch goes back to the queue with its attempts intact. A
   run clears its progress before it spawns its own validation agent.
-  [src: file: backend/src/api/audit/full.rs:770-772#stop_validation_agents] [src: file: backend/src/api/discussions/validation.rs:7-22#stop_validation_agents] [src: file: backend/src/core/docs_write.rs:105-132#active_validation_rooms] [src: file: backend/src/api/discussions/runtime.rs:2428-2431#hold_validation_during_audit] [src: file: backend/src/api/discussions/runtime.rs:2428-2431#hold_validation_during_audit] [src: file: backend/src/api/discussions/runtime.rs:2431-2452#progress] [src: file: backend/src/api/audit/full.rs:3883-3886#clear_progress]
+  [src: file: backend/src/api/audit/full.rs:770-772#stop_validation_agents] [src: file: backend/src/api/discussions/validation.rs:7-22#stop_validation_agents] [src: file: backend/src/core/docs_write.rs:105-132#active_validation_rooms] [src: file: backend/src/api/discussions/runtime.rs:2423-2426#hold_validation_during_audit] [src: file: backend/src/api/discussions/runtime.rs:2423-2426#hold_validation_during_audit] [src: file: backend/src/api/discussions/runtime.rs:2431-2452#progress] [src: file: backend/src/api/audit/full.rs:3883-3886#clear_progress]
 - **Cancel.** A cancel waits for the worker to acknowledge it. Without that
   acknowledgement it answers with an error, and the UI keeps the audit shown,
   marked "cancel pending". It deletes only the validation discussion linked to
@@ -439,7 +439,7 @@ committed provenance nor a matching timestamp replaces this local proof.
 Historical runs without fingerprints require a new audit before signoff.
 [src: file: backend/src/core/audit_documents.rs:11-45#capture]
 [src: file: backend/src/core/audit_documents.rs:51-65#verify]
-[src: file: backend/src/db/discussions.rs:2241-2278#insert_native_agent_message_with_audit_documents]
+[src: file: backend/src/db/discussions.rs:2210-2247#insert_native_agent_message_with_audit_documents]
 [src: file: backend/src/api/discussions/streaming.rs:6424-6463#validation_documents]
 [src: file: backend/src/db/sql/260_audit_document_fingerprints.sql:1-3#final_doc_fingerprints_json]
 

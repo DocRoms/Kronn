@@ -331,7 +331,7 @@ pub fn report(failures: &[(PathBuf, DocCitationFailure)]) -> String {
 
 /// A repo-relative path the gate reads: a `.md` under a doc root, outside
 /// the historical release notes.
-pub fn is_checked_doc(path: &str) -> bool {
+pub(crate) fn is_checked_doc(path: &str) -> bool {
     let under = |dir: &str| path.strip_prefix(dir).is_some_and(|r| r.starts_with('/'));
     path.ends_with(".md")
         && DOC_ROOTS.iter().any(|dir| under(dir))
@@ -351,7 +351,7 @@ pub enum Scope {
 
 impl Scope {
     /// The scope of a pull request from the paths it changes, one per line.
-    pub fn for_changes(changed: &str) -> Scope {
+    pub(crate) fn for_changes(changed: &str) -> Scope {
         let paths: Vec<&str> = changed
             .lines()
             .map(str::trim)
@@ -424,7 +424,7 @@ impl Verdict {
 
     /// The command that repairs what blocks, limited to the blocking docs
     /// when the scope is.
-    pub fn repair_command(&self) -> String {
+    pub(crate) fn repair_command(&self) -> String {
         match self.scope {
             Scope::Files(_) => {
                 let docs: BTreeSet<String> = self
@@ -780,7 +780,7 @@ fn reanchor_doc(
 
 /// Re-anchors the targeted docs of the corpus in place. Only files the gate
 /// reads are ever written.
-pub fn reanchor_corpus(
+pub(crate) fn reanchor_corpus(
     root: &Path,
     target: &ReanchorTarget,
     base: Option<&str>,

@@ -73,7 +73,7 @@ Three Docker services behind nginx gateway:
   content is withheld even when tags are split across chunks or never closed;
   once visible answer content starts, identically named literal tags are
   preserved. The same final sanitizer runs on persisted discussion output.
-  [src: file: backend/src/agents/runner.rs:10355-10465#LeadingThinkingFilter]
+  [src: file: backend/src/agents/runner.rs:10362-10472#LeadingThinkingFilter]
   [src: file: backend/src/api/discussions/streaming.rs:6759-6770#strip_leading_thinking_blocks]
 
 ### Discussions
@@ -118,7 +118,7 @@ Three Docker services behind nginx gateway:
   9. Agents leave via `disc_leave()` — marks `status='left'`, idempotent. The bridge clears its local `_CURRENT_DISC_ID`. `(agent_type, session_id)` pair is stable per bridge lifetime (`_BRIDGE_SESSION_ID` module-level, 2026-05-21 fix — was regenerated per call, broke disc_leave).
   10. UI header shows live participant chips per agent_type (🤖 Claude, 💠 Codex, ✨ Gemini, 🐙 Kiro, 💻 Copilot, 🐱 Vibe, 🦙 Ollama, ⚙️ Custom, 👤 Unknown), polled every 5 s. Messages auto-refresh every 5 s on the active disc. A multi-model turn renders one placeholder per active dispatch, keyed by `(trigger_message_id, agent_type)` rather than agent type alone; overlapping turns can therefore each wait for Ollama without collapsing their indicators. In the discussion detail response, `active_agent_dispatches` includes `Pending` and `Running` jobs plus any terminal `Failed` jobs for the latest trigger. A poller should wait until no jobs are pending or running. A failed job stays visible so readers can see why a participant did not answer. [src: file: backend/src/db/agent_dispatch.rs:147-172#list_active_for_discussion] [src: file: backend/src/models/discussions.rs:48-61#ActiveAgentDispatch] [src: file: backend/src/api/discussions/crud.rs:101-102#active_agent_dispatches] When the foreground SSE model settles, only its dispatch placeholder is removed and background responders remain visible. Tracked dispatch completion owns the final `awaiting_agent` transition, preventing a false-idle gap between sequential jobs. [src: file: frontend/src/lib/messageTargets.ts:282-297#pendingAgentReplies] [src: file: backend/src/api/discussions/streaming.rs:2207-2220#clear_awaiting_after_terminal]
   11. Native replies keep immutable append-only `sort_order`, but also persist `reply_to_message_id` from their durable dispatch trigger. The UI projects Agent/System replies into that source conversational turn, so a slow answer to turn N renders before a later User question N+1 even when it completed afterward; human threaded replies remain chronological. Migration 109 backfills existing native replies through `agent_dispatch_job_id`, without renumbering the message ledger. [src: file: backend/src/api/discussions/streaming.rs:3580-3582#dispatch_trigger_message_id] [src: file: backend/src/api/discussions/streaming.rs:7038-7067#agent_msg] [src: file: backend/src/db/sql/109_agent_reply_turn_links.sql:1-18#reply_to_message_id] [src: file: frontend/src/lib/messageTargets.ts:337-388#messagesInConversationOrder]
-  12. **Generated agent collaboration is explicit, configurable and opt-in.** When the global `agent_handoffs_enabled` setting is on, a successful native reply can ask another agent already attached to the room for help through a hidden `<!-- kronn:handoff @alias -->` marker; a plain alias in prose or code stays inert. Self-mentions, unattached or operator-blocked targets, and failed/partial runs do not dispatch. The reply, typed targets and child dispatch jobs commit atomically. Every chain rooted at one User message shares a paid-or-unknown allowance of 0–5 starts, or no financial limit when the operator explicitly selects unlimited; LiteLLM remains cost-unknown because the proxy can hide its provider. The prompt tells each running agent which allowed aliases are available and how much paid allowance remains, while database admission remains authoritative under concurrent replies. Ollama uses a separate fixed ceiling of eight local starts, and generated chains stop after two hops even in unlimited mode. The feature defaults off globally. A discussion can inherit the global allowance, block collaboration locally, or exceptionally remove its financial limit; none of those discussion choices bypasses the global master switch, per-agent blocks or structural loop guards. Joined CLI agents that append through MCP do not pass through this native-reply detector: they are neither counted nor blocked by this setting, and an alias in their appended message does not automatically launch another agent. Both configuration surfaces state this distinction. System/native-tool rows retain their parent link for deterministic turn ordering but are excluded from user-visible reply headers and backlinks. [src: file: backend/src/api/disc_helpers.rs:120-159#extract_agent_handoff_markers] [src: file: backend/src/db/discussions.rs:2050-2051#MAX_LOCAL_AGENT_HANDOFFS_PER_TURN] [src: file: backend/src/api/discussions/streaming.rs:7002-7012#candidate_handoffs] [src: file: backend/src/models/setup.rs:1280-1296#agent_handoffs_enabled] [src: file: backend/src/api/discussions/crud.rs:269-305#agent_handoff_mode] [src: file: frontend/src/components/settings/AgentsSection.tsx:1907-1908#config.agentHandoffCliTitle] [src: file: frontend/src/components/DiscussionSettingsPanel.tsx:262-312#disc.agentHandoffCliUnaffected] [src: file: frontend/src/components/MessageBubble.tsx:1104-1119#reply_to_message_id]
+  12. **Generated agent collaboration is explicit, configurable and opt-in.** When the global `agent_handoffs_enabled` setting is on, a successful native reply can ask another agent already attached to the room for help through a hidden `<!-- kronn:handoff @alias -->` marker; a plain alias in prose or code stays inert. Self-mentions, unattached or operator-blocked targets, and failed/partial runs do not dispatch. The reply, typed targets and child dispatch jobs commit atomically. Every chain rooted at one User message shares a paid-or-unknown allowance of 0–5 starts, or no financial limit when the operator explicitly selects unlimited; LiteLLM remains cost-unknown because the proxy can hide its provider. The prompt tells each running agent which allowed aliases are available and how much paid allowance remains, while database admission remains authoritative under concurrent replies. Ollama uses a separate fixed ceiling of eight local starts, and generated chains stop after two hops even in unlimited mode. The feature defaults off globally. A discussion can inherit the global allowance, block collaboration locally, or exceptionally remove its financial limit; none of those discussion choices bypasses the global master switch, per-agent blocks or structural loop guards. Joined CLI agents that append through MCP do not pass through this native-reply detector: they are neither counted nor blocked by this setting, and an alias in their appended message does not automatically launch another agent. Both configuration surfaces state this distinction. System/native-tool rows retain their parent link for deterministic turn ordering but are excluded from user-visible reply headers and backlinks. [src: file: backend/src/api/disc_helpers.rs:120-159#extract_agent_handoff_markers] [src: file: backend/src/db/discussions.rs:2019-2020#MAX_LOCAL_AGENT_HANDOFFS_PER_TURN] [src: file: backend/src/api/discussions/streaming.rs:7002-7012#candidate_handoffs] [src: file: backend/src/models/setup.rs:1280-1296#agent_handoffs_enabled] [src: file: backend/src/api/discussions/crud.rs:269-305#agent_handoff_mode] [src: file: frontend/src/components/settings/AgentsSection.tsx:1907-1908#config.agentHandoffCliTitle] [src: file: frontend/src/components/DiscussionSettingsPanel.tsx:262-312#disc.agentHandoffCliUnaffected] [src: file: frontend/src/components/MessageBubble.tsx:1104-1119#reply_to_message_id]
   - Validated live 2026-05-21 on a tennis-roleplay smoke test (3 agents, 14 min, 59 messages, 1 point played over a 20-stroke rally). Pattern marketing-friendly : *"le cerveau partagé de tes CLI IA"*. Foundation for future delegation pattern (`agent_delegate({to, task, context})`, cf. `project_multi_agent_orchestrator`).
   - Routes: `POST /api/discussions/:id/invite-peer`, `GET /api/discussions/:id/participants`, `POST /api/discussions/peer-join`, `POST /api/discussions/peer-leave`, `GET /api/discussions/:id/wait`.
   - New MCP tools: `disc_join`, `disc_wait_for_peer`, `disc_leave`. `disc_append` extended with simple-mode `{content: "..."}` ; bulk-mode `{disc_id, messages: […]}` still works for cross-agent-memory transcript replay.
@@ -237,7 +237,7 @@ ceiling; saves refuse `0` and anything over 86400 s (24 h). Set it below the
 run's own guard so the step is cut on its own instead of the whole run being
 stopped.
 [src: file: backend/src/models/setup.rs:1407-1420#MAX_AGENT_GLOBAL_TIMEOUT_MIN]
-[src: file: backend/src/api/setup.rs:1930-1937#clamp_stall_timeout_min]
+[src: file: backend/src/api/setup.rs:1942-1949#clamp_stall_timeout_min]
 [src: file: backend/src/api/discussions/streaming.rs:5674-5685#agent_stall_timeout_min]
 [src: file: backend/src/api/discussions/orchestration.rs:323-337#configured_agent_global_timeout]
 
@@ -273,9 +273,9 @@ is still cut, by its own (wider) bound, with a reason naming the tool instead
 of accusing the model of a silence it never had.
 [src: file: backend/src/agents/idle_watchdog.rs:45-58#TOOL_TIMEOUT_MULTIPLIER] [src: file: backend/src/agents/idle_watchdog.rs:131-170#begin_tool]
 [src: file: backend/src/agents/idle_watchdog.rs:297-310#tool_stall_reason]
-[src: file: backend/src/agents/runner.rs:7254#IdleWatchdog] [src: file: backend/src/agents/runner.rs:7326-7341#begin_tool]
+[src: file: backend/src/agents/runner.rs:7257#IdleWatchdog] [src: file: backend/src/agents/runner.rs:7326-7341#begin_tool]
 [src: file: backend/src/agents/runner_idle_test.rs:2086-2213#a_long_silent_acp_tool_call_is_not_mistaken_for_a_dead_model]
-[src: file: backend/src/acp.rs:1794-1808#ToolCallEnded] [src: file: backend/src/acp.rs:619-624#Activity]
+[src: file: backend/src/acp.rs:1779-1793#ToolCallEnded] [src: file: backend/src/acp.rs:601-606#Activity]
 
 **Input validation**: title ≤ 500 chars, content ≤ 100KB, workflow ≤ 20 steps, workflow name ≤ 200 chars.
 
@@ -435,7 +435,7 @@ pass (a frequent schedule adds no fire during the repeated hour).
   CLI's own sandbox and permission rules
   ([Workflow Agent read-only repositories](../operations/workflow-read-only-repos.md)).
 - Agent steps can use `mode: debate` for a multi-agent discussion.
-- Context flows between steps via Kronn's purpose-built `{{variable}}` syntax: `{{issue.title}}`, `{{issue.body}}`, `{{issue.number}}`, `{{issue.url}}`, `{{issue.labels}}`, `{{previous_step.output}}`, `{{steps.<name>.output}}`, `{{run.id}}`. It is not Liquid; its only filters are the run-anchored `time.now` grammar and `|sh`, which renders a value as one POSIX single-quoted shell word. Runtime rendering rejects unknown variables, filters and unclosed placeholders before executing the step, while preview rendering keeps them visible. `{{path ?? "text"}}` (or `'text'`) is the one explicit fallback: it renders the literal when the path is absent or JSON null, such as a step a `Goto` skipped, or when it names an optional launch variable left blank (omitted, or submitted `""` by a launch form or action card); a present empty value from anything else stays empty. An `Exec` step's `---STATE:` and `---ARTIFACT:` markers are read from its raw stdout, where a `STATE` value may span lines. `[src: file: backend/src/workflows/template.rs:439-457#render] [src: file: backend/src/workflows/runner.rs:2598#set_launch_variables]`
+- Context flows between steps via Kronn's purpose-built `{{variable}}` syntax: `{{issue.title}}`, `{{issue.body}}`, `{{issue.number}}`, `{{issue.url}}`, `{{issue.labels}}`, `{{previous_step.output}}`, `{{steps.<name>.output}}`, `{{run.id}}`. It is not Liquid; its only filters are the run-anchored `time.now` grammar and `|sh`, which renders a value as one POSIX single-quoted shell word. Runtime rendering rejects unknown variables, filters and unclosed placeholders before executing the step, while preview rendering keeps them visible. `{{path ?? "text"}}` (or `'text'`) is the one explicit fallback: it renders the literal when the path is absent or JSON null, such as a step a `Goto` skipped, or when it names an optional launch variable left blank (omitted, or submitted `""` by a launch form or action card); a present empty value from anything else stays empty. An `Exec` step's `---STATE:` and `---ARTIFACT:` markers are read from its raw stdout, where a `STATE` value may span lines. `[src: file: backend/src/workflows/template.rs:439-457#render] [src: file: backend/src/workflows/runner.rs:2602#set_launch_variables]`
 - Deterministic Artifact pipelines can fan out over saved Quick APIs and
   shell-free, allowlisted CLI collectors with `CollectApiData`, reshape typed JSON with a bounded JSONPath recipe in
   `TransformData`, then atomically publish datasets with `PublishPageData`.
@@ -483,7 +483,7 @@ pass (a frequent schedule adds no fire during the repeated hour).
   `require_isolation`, hooks or `base_ref`, for workflows that never write the
   checkout (KT-787); no separate mode exists for it.
   [src: file: backend/src/workflows/runner.rs:534-543#workflow_requests_workspace]
-  [src: file: backend/src/workflows/runner.rs:2352-2361#writes_main_tree]
+  [src: file: backend/src/workflows/runner.rs:2356-2365#writes_main_tree]
 - **Starting point (`workspace_config.base_ref`, KT-798).** Without it a
   worktree starts from the main checkout's HEAD, which may lag its remote.
   With it (`origin/main`, a tag, a SHA), a value naming a configured remote's
@@ -705,8 +705,8 @@ pass (a frequent schedule adds no fire during the repeated hour).
   prunable entries under `<repo>/.kronn/`. Boot repeats that prune for every
   project. It never runs a blanket `git worktree prune`: that would also drop
   a user's own worktree on an unmounted drive.
-  [src: file: backend/src/core/worktree.rs:3067-3075#remove_nested_worktrees]
-  [src: file: backend/src/core/worktree.rs:3108-3118#prune_kronn_worktrees]
+  [src: file: backend/src/core/worktree.rs:3043-3051#remove_nested_worktrees]
+  [src: file: backend/src/core/worktree.rs:3084-3094#prune_kronn_worktrees]
   [src: file: backend/src/workflows/workspace.rs:1149-1167#prune_orphan_worktrees]
   Kronn removes the checkout and its registration itself, as above; the run's own
   `kronn/…` branch is deleted only when fully integrated, by compare-and-swap
@@ -1084,8 +1084,8 @@ approval check, so a Gate approval or an interrupted resume — which reload the
 definition from the database — keep it, and the step provenance names the agent
 actually used. Only agent, model and effort are replaced; tier, budget, tools
 stay, and a named connection stays only while the agent does.
-`[src: file: backend/src/workflows/step_agents.rs:91-155#validate]` `[src: file: backend/src/workflows/step_agents.rs:253-310#apply_to_step]` `[src: file: backend/src/workflows/runner.rs:1703-1723#apply_from_run]`
-`[src: file: backend/src/api/workflows.rs:8356-8358#admit_step_agents]` `[src: file: backend/src/api/workflows.rs:8355-8414#admit_step_agents]` `[src: file: backend/src/api/workflows.rs:8126#TRIGGER_CONTEXT_KEY]`
+`[src: file: backend/src/workflows/step_agents.rs:91-155#validate]` `[src: file: backend/src/workflows/step_agents.rs:253-310#apply_to_step]` `[src: file: backend/src/workflows/runner.rs:1707-1727#apply_from_run]`
+`[src: file: backend/src/api/workflows.rs:8440-8442#admit_step_agents]` `[src: file: backend/src/api/workflows.rs:8439-8498#admit_step_agents]` `[src: file: backend/src/api/workflows.rs:8210#TRIGGER_CONTEXT_KEY]`
 
 **Run preflight and the connection/key rule (KT-2045, KT-2055).** A fresh run
 (not a resume) is checked before anything runs, its `before_run` hook included:
@@ -1105,5 +1105,5 @@ resumed run, a key removed while a Gate waits, shadows and the shadow-merge
 condenser, `on_failure` steps, fallback links (a link the rule refuses is
 skipped like one that cannot launch). The refusal names the step and, for a
 child, the sub-workflow it lives in.
-`[src: file: backend/src/workflows/run_preflight.rs:311-449#planned_agent_steps]` `[src: file: backend/src/workflows/runner.rs:1987#planned_agent_steps]` `[src: file: backend/src/workflows/step_agents.rs:190-200#step_can_launch]`
+`[src: file: backend/src/workflows/run_preflight.rs:311-449#planned_agent_steps]` `[src: file: backend/src/workflows/runner.rs:1991#planned_agent_steps]` `[src: file: backend/src/workflows/step_agents.rs:190-200#step_can_launch]`
 `[src: file: backend/src/workflows/steps.rs:1818-1833#step_connection_refusal]` `[src: file: backend/src/workflows/steps.rs:1839-1851#provider_key_refusal]` `[src: file: backend/src/workflows/steps.rs:323-353#connection_refusal_outcome]` `[src: file: backend/src/core/agent_fallback.rs:963-969#select_refusing]`

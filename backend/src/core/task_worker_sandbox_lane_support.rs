@@ -5,7 +5,7 @@ pub use crate::core::task_worker_sandbox::test_support::*;
 use crate::core::task_worker_sandbox::{Mechanism, SandboxPolicy, SandboxedProbeRunner};
 use std::sync::Arc;
 
-pub fn policy_of(layout: &Layout) -> SandboxPolicy {
+pub(crate) fn policy_of(layout: &Layout) -> SandboxPolicy {
     SandboxPolicy::for_worktree::<WorkerLane>(&layout.worktree).unwrap()
 }
 

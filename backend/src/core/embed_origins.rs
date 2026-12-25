@@ -45,7 +45,7 @@ fn parse_web_url(raw: &str) -> Option<Url> {
 
 /// The origin (`scheme://host[:port]`) an embed URL loads from, or `None` when
 /// it is not an http(s) URL Kronn would ever draw.
-pub fn embed_url_origin(raw: &str) -> Option<String> {
+pub(crate) fn embed_url_origin(raw: &str) -> Option<String> {
     parse_web_url(raw).map(|url| url.origin().ascii_serialization())
 }
 

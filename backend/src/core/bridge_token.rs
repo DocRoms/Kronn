@@ -58,7 +58,7 @@ impl BridgeScope {
             && self.workflow_run_id.is_none()
     }
 
-    pub fn owns_discussion(&self, id: &str) -> bool {
+    pub(crate) fn owns_discussion(&self, id: &str) -> bool {
         self.discussion_ids.iter().any(|own| own == id)
     }
 }
@@ -81,7 +81,7 @@ pub struct BridgeGrant {
 
 impl BridgeGrant {
     /// The launch's own discussions, plus the ones it created.
-    pub fn owns_discussion(&self, id: &str) -> bool {
+    pub(crate) fn owns_discussion(&self, id: &str) -> bool {
         self.scope.owns_discussion(id)
             || self
                 .adopted
@@ -310,7 +310,7 @@ pub fn mint(scope: BridgeScope) -> Result<BridgeTokenGuard, String> {
 }
 
 /// [`mint`] with an explicit lifetime.
-pub fn mint_with_lifetime(
+pub(crate) fn mint_with_lifetime(
     scope: BridgeScope,
     lifetime: Duration,
 ) -> Result<BridgeTokenGuard, String> {
@@ -1540,7 +1540,7 @@ const USER_KEYED_KEYS: &[&str] = &[
 const TARGET_KEYS: &[&str] = &["task_execution_id", "execution_id", "offer_id", "parent_id"];
 
 /// Whether a key looks like it holds an id.
-pub fn looks_like_id(key: &str) -> bool {
+pub(crate) fn looks_like_id(key: &str) -> bool {
     matches!(key, "id" | "ref")
         || ["_id", "_ids", "_ref", "_refs", "_reference", "_references"]
             .iter()
@@ -2050,21 +2050,10 @@ fn owns(grant: &BridgeGrant, kind: Kind, id: &str) -> bool {
 }
 
 /// Whether a token may see a resource: its own, its project's, or shared
-/// (project-less discussions excepted: they are private to their launches).
-pub fn visible_for_read(
-    grant: &BridgeGrant,
-    kind: Kind,
-    id: &str,
-    place: &Residence,
-    bound: Option<&str>,
-) -> bool {
-    visible_for_read_in(grant, kind, id, place, &Reach::bound_only(bound))
-}
-
-/// [`visible_for_read`] with the room grants: a granted project reads like
-/// the token's own, except its credentials, which stay its own project's below
-/// Accès complet.
-pub fn visible_for_read_in(
+/// (project-less discussions excepted: they are private to their launches). A
+/// project granted to the room reads like the token's own, except its
+/// credentials, which stay its own project's below Accès complet.
+pub(crate) fn visible_for_read_in(
     grant: &BridgeGrant,
     kind: Kind,
     id: &str,
@@ -2607,7 +2596,7 @@ pub fn resolve_grant_project(
     resolve_scope_project(conn, &grant.scope, &adopted)
 }
 
-pub fn resolve_scope_project(
+pub(crate) fn resolve_scope_project(
     conn: &rusqlite::Connection,
     scope: &BridgeScope,
     adopted: &[String],
@@ -2937,7 +2926,7 @@ fn is_project_key(key: &str) -> bool {
 }
 
 /// The scoped resource an id-resolver answer names (`/api/resolve/{id}`).
-pub fn resolved_resource(data: &serde_json::Value) -> Option<(Kind, String)> {
+pub(crate) fn resolved_resource(data: &serde_json::Value) -> Option<(Kind, String)> {
     let kind = data.get("kind")?.as_str()?;
     let id = data.get("id")?.as_str()?.to_owned();
     let parent = || {

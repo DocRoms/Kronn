@@ -51,7 +51,7 @@ fn line_end(line: &str) -> &'static str {
 /// The skill file without `allowed-tools`: that list pre-approves tools in the
 /// agents' native skill files, a choice an imported file never makes here.
 /// Fails when the stripped file still declares tools, whatever its spelling.
-pub fn without_allowed_tools(raw: &str) -> Result<String, String> {
+pub(crate) fn without_allowed_tools(raw: &str) -> Result<String, String> {
     let lines: Vec<&str> = raw.split_inclusive('\n').collect();
     let stripped = match frontmatter(&lines) {
         None => raw.to_string(),
@@ -90,7 +90,7 @@ pub fn without_allowed_tools(raw: &str) -> Result<String, String> {
 
 /// The skill file without its project scope: a scope names a project of the
 /// exporting Kronn, meaningless elsewhere.
-pub fn portable_content(raw: &str) -> String {
+pub(crate) fn portable_content(raw: &str) -> String {
     let lines: Vec<&str> = raw.split_inclusive('\n').collect();
     let Some((open, close)) = frontmatter(&lines) else {
         return raw.to_string();
@@ -169,7 +169,7 @@ fn renamed(raw: &str, name: &str) -> Option<String> {
 
 /// The bundle entry of custom skill `id`, `None` for any other skill or a
 /// custom skill that no longer exists.
-pub fn bundle_skill(id: &str) -> Option<BundledSkill> {
+pub(crate) fn bundle_skill(id: &str) -> Option<BundledSkill> {
     // A pinned version travels as its own file, named apart from the current
     // one so an import holding both never mistakes one for the other.
     let pinned = super::skill_versions::split_pin(id)
@@ -248,7 +248,7 @@ fn checked(skill: &BundledSkill) -> Result<String, String> {
 }
 
 /// Where every `8-4-4-4-12` hexadecimal id written in `text` starts.
-pub fn uuid_starts(text: &str) -> Vec<usize> {
+pub(crate) fn uuid_starts(text: &str) -> Vec<usize> {
     const GROUPS: [usize; 5] = [8, 4, 4, 4, 12];
     let bytes = text.as_bytes();
     let hex = |at: usize| bytes.get(at).is_some_and(u8::is_ascii_hexdigit);
@@ -281,14 +281,14 @@ pub fn uuid_starts(text: &str) -> Vec<usize> {
 pub type Pasted<'a> = &'a dyn Fn(&str, &str) -> bool;
 
 /// No earlier import made a copy of anything.
-pub fn no_copies(_: &str, _: &str) -> bool {
+pub(crate) fn no_copies(_: &str, _: &str) -> bool {
     false
 }
 
 /// KT-2206 — whether `local` is `file`, but where `file` pastes the id of an
 /// object it carries and `local` writes a live copy an earlier import made
 /// of that very object (`copy_of`). Any other id differs.
-pub fn same_but_pasted(file: &str, local: &str, copy_of: Pasted<'_>) -> bool {
+pub(crate) fn same_but_pasted(file: &str, local: &str, copy_of: Pasted<'_>) -> bool {
     if file == local {
         return true;
     }
@@ -515,7 +515,7 @@ pub fn remap_ids(ids: &mut [String], remap: &HashMap<String, String>) {
 /// (`custom-x`, `custom-x@N`): a script that loads skills by the ids its
 /// configuration lists needs them as much as a step's `skill_ids`. Export
 /// bundles those that exist; any other string is left out.
-pub fn ids_in_payload(payload: &serde_json::Value, out: &mut BTreeSet<String>) {
+pub(crate) fn ids_in_payload(payload: &serde_json::Value, out: &mut BTreeSet<String>) {
     match payload {
         serde_json::Value::String(text) => {
             if text.starts_with("custom-")
@@ -535,7 +535,7 @@ pub fn ids_in_payload(payload: &serde_json::Value, out: &mut BTreeSet<String>) {
 /// a script, a prompt, a key (KT-1843). A whole id only, as its characters
 /// bound it: the caller keeps those that name an existing skill, so a prefix
 /// a script tests (`startswith('custom-pr')`) carries nothing.
-pub fn ids_in_text(text: &str, out: &mut BTreeSet<String>) {
+pub(crate) fn ids_in_text(text: &str, out: &mut BTreeSet<String>) {
     let part = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
     let mut from = 0;
     while let Some(found) = text[from..].find("custom-") {
@@ -581,7 +581,7 @@ pub fn ids_named_in_step(step: &crate::models::WorkflowStep, out: &mut BTreeSet<
 
 /// Where each whole custom id written in `text` sits, pin excluded: the
 /// ranges [`ids_in_text`] reads, for a rewrite.
-pub fn custom_id_spans(text: &str) -> Vec<std::ops::Range<usize>> {
+pub(crate) fn custom_id_spans(text: &str) -> Vec<std::ops::Range<usize>> {
     let part = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
     let mut spans = Vec::new();
     let mut from = 0;

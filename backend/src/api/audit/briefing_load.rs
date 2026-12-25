@@ -26,7 +26,7 @@ pub const ADDITIONAL_NONE: &str = "None.";
 /// next heading listed here or in [`QUESTION_HEADINGS`]; any other heading
 /// stays inside the answer, so a section the form does not know survives a
 /// re-save. A new form section must be added here.
-pub fn form_section_headings() -> [&'static str; 4] {
+pub(crate) fn form_section_headings() -> [&'static str; 4] {
     [
         super::project_doc::FACTS_HEADING,
         super::briefing_docs::DOCS_HEADING,
@@ -64,7 +64,7 @@ fn reads_as_structure(line: &str) -> bool {
 
 /// Prefix such lines with `\` so an answer can never split the briefing or
 /// switch an option on; [`unescape_answer`] gives the typed text back.
-pub fn escape_answer(answer: &str) -> String {
+pub(crate) fn escape_answer(answer: &str) -> String {
     answer
         .split('\n')
         .map(|line| {
@@ -118,7 +118,7 @@ fn question_bodies(notes: &str) -> [Option<String>; 6] {
 
 /// Parse a briefing into the form's answers. Missing or malformed parts are
 /// left empty; nothing here fails.
-pub fn parse_saved_briefing(notes: &str) -> SavedBriefing {
+pub(crate) fn parse_saved_briefing(notes: &str) -> SavedBriefing {
     let bodies = question_bodies(notes);
     let answer = |k: usize| {
         bodies[k]

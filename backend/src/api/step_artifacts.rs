@@ -128,7 +128,7 @@ pub fn execution_label(execution: &ShadowExecution) -> String {
 }
 
 /// `<workflow> · <step> · <execution label>`, at most 200 characters.
-pub fn artifact_title(workflow: &str, step: &str, label: &str) -> String {
+pub(crate) fn artifact_title(workflow: &str, step: &str, label: &str) -> String {
     let title = format!("{} · {} · {}", workflow.trim(), step.trim(), label);
     title
         .chars()

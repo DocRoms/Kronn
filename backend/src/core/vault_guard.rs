@@ -291,7 +291,7 @@ pub fn is_scratch_dir(dir: &Path) -> bool {
 /// binds only what exists, so the launch could create it there.
 /// Named by its folder, never its path (the room may not have been granted it),
 /// in the saved UI language.
-pub fn missing_closed_refusal(path: &Path) -> String {
+pub(crate) fn missing_closed_refusal(path: &Path) -> String {
     let name = path
         .file_name()
         .unwrap_or(path.as_os_str())
@@ -299,7 +299,7 @@ pub fn missing_closed_refusal(path: &Path) -> String {
     missing_closed_refusal_in(&name, &crate::core::saved_language::saved_ui_language())
 }
 
-pub fn missing_closed_refusal_in(name: &str, language: &str) -> String {
+pub(crate) fn missing_closed_refusal_in(name: &str, language: &str) -> String {
     match language {
         "fr" => format!("refusé : le projet « {name} » est enregistré dans Kronn mais absent du disque, sous un dossier que ce lancement peut écrire, et le bac à sable ne peut pas le garder fermé. Restaurez-le, ou retirez-le de Kronn, puis réessayez"),
         "es" => format!("rechazado: el proyecto «{name}» está registrado en Kronn pero falta en el disco, bajo una carpeta que este lanzamiento puede escribir, y el sandbox no puede mantenerlo cerrado. Restáuralo, o quítalo de Kronn, y vuelve a intentarlo"),
@@ -1279,7 +1279,7 @@ pub fn launch_confinement() -> Option<LevelConfinement> {
 /// The data directory as Claude's rules name it: `Read(//abs/path/**)`, the
 /// double slash being Claude's spelling of a path from the filesystem root.
 /// `Err` for a path that is not UTF-8 (KT-2273): a lossy rule denies nothing.
-pub fn claude_rule(tool: &str, dir: &Path) -> Result<String, String> {
+pub(crate) fn claude_rule(tool: &str, dir: &Path) -> Result<String, String> {
     Ok(format!(
         "{tool}(/{}/**)",
         claude_rule_text(dir)?.trim_end_matches('/')
@@ -1426,7 +1426,7 @@ impl ClaudeSandboxPath {
 
 /// Settings entries in order, one per (kind, path): a literal never swallows a
 /// glob of the same spelling, nor the reverse.
-pub fn claude_sandbox_entries<'a>(
+pub(crate) fn claude_sandbox_entries<'a>(
     paths: impl IntoIterator<Item = &'a ClaudeSandboxPath>,
 ) -> serde_json::Value {
     let mut entries: Vec<serde_json::Value> = Vec::new();

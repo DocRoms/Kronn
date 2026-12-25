@@ -93,7 +93,7 @@ fn strings(value: Option<&Value>) -> Vec<String> {
 }
 
 /// Reads the flat video-catalogue entry.
-pub fn video_capabilities(entry: &Value) -> MediaModelCapabilities {
+pub(crate) fn video_capabilities(entry: &Value) -> MediaModelCapabilities {
     MediaModelCapabilities {
         model: entry
             .get("id")
@@ -127,7 +127,7 @@ pub fn video_capabilities(entry: &Value) -> MediaModelCapabilities {
 }
 
 /// Reads the nested image-catalogue entry, whose parameters are typed.
-pub fn image_capabilities(entry: &Value) -> MediaModelCapabilities {
+pub(crate) fn image_capabilities(entry: &Value) -> MediaModelCapabilities {
     let parameters = entry.get("supported_parameters");
     let aspect_ratios = parameters
         .and_then(|parameters| parameters.get("aspect_ratio"))

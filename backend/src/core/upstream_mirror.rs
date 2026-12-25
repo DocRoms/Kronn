@@ -155,7 +155,7 @@ fn ensure_bare(dir: &Path) -> Result<(), String> {
 /// holds no ref and is never fetched into: it only gives the scan a git
 /// directory of its own (no `shallow`, grafts, replace refs or config written
 /// by a worker), the worker's repository lending its objects.
-pub fn scan_dir(data_dir: &Path) -> PathBuf {
+pub(crate) fn scan_dir(data_dir: &Path) -> PathBuf {
     data_dir.join("upstream-mirrors").join("scan.git")
 }
 
@@ -164,7 +164,7 @@ pub fn scan_dir(data_dir: &Path) -> PathBuf {
 /// wrote into the shared `shallow` file, replace refs or grafts. A history the
 /// worker's objects cannot complete (parents missing, as in a shallow clone)
 /// is an error: the caller fails closed.
-pub fn commit_messages_private(
+pub(crate) fn commit_messages_private(
     worktree: &Path,
     scan: &Path,
     base: &str,
@@ -290,7 +290,7 @@ fn tip_of(mirror: &Path, reference: &str) -> Result<String, String> {
 /// config, the worker's repository only lending its objects, so nothing the
 /// worker can write steers it. Replacement refs are never read and grafts are
 /// switched off.
-pub fn commit_messages_outside(
+pub(crate) fn commit_messages_outside(
     worktree: &Path,
     mirror: &Path,
     base: &str,

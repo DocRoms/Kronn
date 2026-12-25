@@ -882,7 +882,7 @@ pub fn withhold_where(keep: impl Fn(&OsStr) -> bool) {
 
 /// Remove from a built command every credential it carries: provider keys,
 /// GitHub variables and any secret-looking name, owned by its route or not.
-pub fn drop_credentials(command: &mut std::process::Command) {
+pub(crate) fn drop_credentials(command: &mut std::process::Command) {
     let names: Vec<OsString> = command
         .get_envs()
         .filter(|(_, value)| value.is_some())

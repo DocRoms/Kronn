@@ -55,7 +55,7 @@ impl CliSessionTelemetry {
 
     /// The four counters apart, for a signal that must tell the cache from the
     /// real input (KT-894). Absence stays absence.
-    pub fn traffic_breakdown(&self) -> crate::core::session_budget::TrafficBreakdown {
+    pub(crate) fn traffic_breakdown(&self) -> crate::core::session_budget::TrafficBreakdown {
         crate::core::session_budget::TrafficBreakdown {
             input_tokens: self.input_tokens,
             cache_write_tokens: self.cache_creation_tokens,

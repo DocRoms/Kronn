@@ -32,7 +32,7 @@ pub const CAPABILITY_CHAT: &str = "chat";
 /// regardless of which named connection backs it. One function, one
 /// decision — mirrors `acp::resolve_acp_route` being the sole ACP route
 /// decision point.
-pub fn resolve_chat_codec(agent_type: &AgentType) -> Box<dyn ChatCodec> {
+pub(crate) fn resolve_chat_codec(agent_type: &AgentType) -> Box<dyn ChatCodec> {
     if crate::agents::runner::is_openai_wire_agent(agent_type) {
         Box::new(OpenAiCodec)
     } else {
@@ -46,7 +46,7 @@ pub fn resolve_chat_codec(agent_type: &AgentType) -> Box<dyn ChatCodec> {
 /// with `model_catalog::preflight_check`'s "unknown is not blocked" policy,
 /// only a *positive* mismatch (the entry lists capabilities and this one is
 /// not among them) refuses.
-pub fn entry_supports_capability(entry: &CatalogModelEntry, capability: &str) -> bool {
+pub(crate) fn entry_supports_capability(entry: &CatalogModelEntry, capability: &str) -> bool {
     entry.capabilities.is_empty() || entry.capabilities.iter().any(|c| c.as_str() == capability)
 }
 

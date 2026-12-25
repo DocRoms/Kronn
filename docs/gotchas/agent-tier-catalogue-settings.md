@@ -75,7 +75,7 @@ an unassigned tier in the exact runtime namespace; it does not overwrite a
 manual/live row or compete with an unavailable existing assignment.
 [src: file: backend/src/core/model_catalog/mod.rs:200-320#migrate_hardcoded_catalog_once]
 [src: file: backend/src/core/model_catalog/mod.rs:322-345#seed_configured_tiers]
-[src: file: backend/src/db/model_catalog.rs:983-1031#insert_migrated_seed_for_target]
+[src: file: backend/src/db/model_catalog.rs:973-1021#insert_migrated_seed_for_target]
 
 Bootstrap records its durable marker in the same database operation. Reopening
 the database and invoking bootstrap again leaves rows and timestamps unchanged,
@@ -130,8 +130,8 @@ model (KT-1994).
 [src: file: frontend/src/hooks/useModelCatalogSnapshot.ts:32-93#useModelCatalogSnapshot]
 [src: file: frontend/src/lib/modelCatalogSelection.ts:112-115#catalogModelProvenance]
 [src: file: frontend/src/components/ChatHeader.tsx:357#customModel]
-[src: file: frontend/src/pages/WorkflowsPage.tsx:2112-2143#changeQuickPromptAgent]
-[src: file: frontend/src/pages/WorkflowsPage.tsx:4010-4011#currentModel]
+[src: file: frontend/src/pages/WorkflowsPage.tsx:2134-2165#changeQuickPromptAgent]
+[src: file: frontend/src/pages/WorkflowsPage.tsx:4032-4033#currentModel]
 
 KT-627 separately removed the HTTP runner's embedded fallback and qualified
 production-library resolution/preflight. The final migration and cross-surface
@@ -253,7 +253,7 @@ prompt, a change of agent, connection or tier is saved immediately and
 clears the previous model and reasoning overrides. Editing the text keeps
 the current header selection and its saved settings, including any token
 limit. Configure tier mappings in agent settings.
-[src: file: frontend/src/pages/WorkflowsPage.tsx:2112-2134#changeQuickPromptAgent]
+[src: file: frontend/src/pages/WorkflowsPage.tsx:2134-2156#changeQuickPromptAgent]
 [src: file: frontend/src/components/workflows/QuickPromptForm.tsx:161-180#handleSave]
 [src: file: frontend/src/components/workflows/QuickPromptForm.tsx:203-216#onTargetSelectionChange]
 
@@ -283,8 +283,8 @@ same agent family and tier is still a real target change, not a no-op. Merely
 opening, editing or rereading the catalogue preserves the saved overrides.
 [src: file: frontend/src/lib/agentSelection.ts:3-16#agentSettingsForSelection]
 [src: file: frontend/src/components/workflows/WorkflowWizard.tsx:460-489#renderAgentTierPicker]
-[src: file: frontend/src/pages/WorkflowsPage.tsx:1547-1579#changeStepAgent]
-[src: file: frontend/src/pages/WorkflowsPage.tsx:2112-2143#changeQuickPromptAgent]
+[src: file: frontend/src/pages/WorkflowsPage.tsx:1569-1601#changeStepAgent]
+[src: file: frontend/src/pages/WorkflowsPage.tsx:2134-2165#changeQuickPromptAgent]
 
 The creation wizard, full editor, inline inspector, pipeline and QP card receive
 the configured named targets. Their selectors display the saved explicit model
@@ -320,9 +320,9 @@ clear the old override only when the persisted agent, tier or connection
 actually changes. Each setter updates its field and clears the model in the
 same SQL statement. Resending an unchanged selection preserves its override;
 ordinary title edits and historical message models remain untouched.
-[src: file: backend/src/db/discussions.rs:1383-1391#update_discussion_tier]
-[src: file: backend/src/db/discussions.rs:1431-1462#update_discussion_agent]
-[src: file: backend/src/db/discussions.rs:1477-1492#update_discussion_connection]
+[src: file: backend/src/db/discussions.rs:1373-1381#update_discussion_tier]
+[src: file: backend/src/db/discussions.rs:1421-1452#update_discussion_agent]
+[src: file: backend/src/db/discussions.rs:1467-1482#update_discussion_connection]
 
 An explicit JSON `connection_id: null` is distinct from an absent field.
 Clearing a connection is validated against the effective agent before any
@@ -333,7 +333,7 @@ merely to compare targets.
 [src: file: backend/src/models/discussions.rs:673-682#connection_id]
 [src: file: backend/src/api/discussions/crud.rs:1146-1176#validate_connection_target]
 [src: file: backend/src/api/discussions/crud.rs:1212-1236#invalidate_summary_cache]
-[src: file: backend/src/db/discussions.rs:1372-1381#get_discussion_agent]
+[src: file: backend/src/db/discussions.rs:1362-1371#get_discussion_agent]
 
 Seven isolated Router/SQLite regressions cover changed and unchanged targets,
 null versus absent, invalid-target refusal and historical answer preservation.

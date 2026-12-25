@@ -340,7 +340,7 @@ pub(super) fn system_notice(
 /// limit, waited out once on the same agent (KT-1992).
 /// KT-1991 — on every path a task worker without a prelocalised scope asks for
 /// a shell, so its chain never moves it to an HTTP model.
-pub async fn intercept_failed_turn(
+pub(crate) async fn intercept_failed_turn(
     state: &AppState,
     job: &AgentDispatchJob,
     response: &str,
@@ -439,7 +439,7 @@ pub async fn intercept_failed_turn_among(
 /// The task worker's quota refusal, once its settlement and the campaign's own
 /// fallback have been looked at: the agent chain. `Ok(true)`: the execution
 /// moved to the next link.
-pub async fn worker_after_quota(
+pub(crate) async fn worker_after_quota(
     state: &AppState,
     job: &AgentDispatchJob,
     error: &str,

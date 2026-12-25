@@ -208,7 +208,7 @@ pub fn save_blob(dir: &Path, blob: &RecoveryBlob) -> std::io::Result<()> {
 
 /// Like [`save_blob`] under another file name (imported blobs never replace
 /// this machine's `recovery.key`).
-pub fn save_blob_as(dir: &Path, filename: &str, blob: &RecoveryBlob) -> std::io::Result<()> {
+pub(crate) fn save_blob_as(dir: &Path, filename: &str, blob: &RecoveryBlob) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
     static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);

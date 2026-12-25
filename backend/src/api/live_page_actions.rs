@@ -615,7 +615,7 @@ async fn action_profiles(
 /// Every current offer of a Page with its eligibility and human approval.
 /// On the writer: an approval found out of date is invalidated as it is read,
 /// against the repository profiles as they are now.
-pub async fn trusts_for_live_page(
+pub(crate) async fn trusts_for_live_page(
     State(state): State<AppState>,
     Path(page_id): Path<String>,
 ) -> Json<ApiResponse<Vec<LivePageActionTrustState>>> {
@@ -705,7 +705,7 @@ pub async fn trust(
 }
 
 /// Withdraw an approval; the next click opens the card again.
-pub async fn revoke_trust(
+pub(crate) async fn revoke_trust(
     State(state): State<AppState>,
     bridge: Option<axum::Extension<crate::core::bridge_token::BridgeCaller>>,
     marker: crate::core::bridge_token::AgentMark,

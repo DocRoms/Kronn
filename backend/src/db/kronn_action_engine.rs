@@ -66,7 +66,7 @@ pub struct ActionCompletion {
     pub diagnostic: Option<String>,
 }
 
-pub fn state_db_str(state: DiscussionActionState) -> &'static str {
+pub(crate) fn state_db_str(state: DiscussionActionState) -> &'static str {
     match state {
         DiscussionActionState::Proposed => "proposed",
         DiscussionActionState::Launching => "launching",
@@ -321,7 +321,7 @@ pub fn cancel(conn: &Connection, table: ActionTable, id: &str) -> Result<()> {
 }
 
 /// Drop the values a launch only hands over in memory, as a claimed row stores them.
-pub fn scrub_runtime_values(values: &mut [DiscussionActionValue]) {
+pub(crate) fn scrub_runtime_values(values: &mut [DiscussionActionValue]) {
     for value in values {
         if value.allow_manual_override
             || matches!(

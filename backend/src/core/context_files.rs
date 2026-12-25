@@ -178,7 +178,7 @@ pub struct AttachmentDirs {
 
 /// `AttachmentDirs` from the discussion's recorded paths; `fallback` is the
 /// durable dir without a project.
-pub fn attachment_dirs_for(
+pub(crate) fn attachment_dirs_for(
     workspace_path: Option<&str>,
     project_path: Option<&str>,
     fallback: std::path::PathBuf,
@@ -370,7 +370,7 @@ fn safe_component(value: &str) -> bool {
 }
 
 /// `<file id>_<sanitized name>`: the full id keeps names collision-free.
-pub fn federated_file_name(file_id: &str, filename: &str) -> Result<String> {
+pub(crate) fn federated_file_name(file_id: &str, filename: &str) -> Result<String> {
     if !safe_component(file_id) {
         bail!("invalid file id");
     }
@@ -567,7 +567,7 @@ pub fn nul_safe_prompt(text: String) -> String {
 
 /// Extract text content from a file's raw bytes.
 /// Returns the extracted text or an error for unsupported/binary files.
-pub fn extract_text(filename: &str, data: &[u8]) -> Result<String> {
+pub(crate) fn extract_text(filename: &str, data: &[u8]) -> Result<String> {
     let ext = filename.rsplit('.').next().unwrap_or("").to_lowercase();
 
     // Also match extensionless files by known names

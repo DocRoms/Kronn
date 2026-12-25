@@ -150,7 +150,11 @@ fn normalized_title(title: &str) -> String {
 
 /// The rejected or accepted sheet a finding repeats: same file, same problem.
 /// Deliberately strict, so a flag is never a guess.
-pub fn settled_match<'a>(area: &str, title: &str, sheets: &'a [TdSheet]) -> Option<&'a TdSheet> {
+pub(crate) fn settled_match<'a>(
+    area: &str,
+    title: &str,
+    sheets: &'a [TdSheet],
+) -> Option<&'a TdSheet> {
     let (area, title) = (normalized_area(area), normalized_title(title));
     if area.is_empty() || area == "unknown" || title.is_empty() {
         return None;

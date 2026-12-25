@@ -320,7 +320,7 @@ fn env_flag_enabled(var: &str) -> bool {
 
 /// Per-agent runtime override, read for each launch. Unset means adapted ACP;
 /// `0` or `false` selects the explicit direct-CLI compatibility route.
-pub fn acp_adapter_enabled(agent: &AgentType) -> bool {
+pub(crate) fn acp_adapter_enabled(agent: &AgentType) -> bool {
     match agent {
         AgentType::Codex => env_flag_enabled("KRONN_ACP_ADAPTER_CODEX"),
         AgentType::ClaudeCode => env_flag_enabled("KRONN_ACP_ADAPTER_CLAUDE"),
@@ -342,7 +342,7 @@ pub fn resolve_acp_route(agent: &AgentType) -> AcpProductionRoute {
 /// runtime. Kept pure so the command surface is unit-tested without spawning a
 /// process. An agent with no verified command returns `None` and stays on the
 /// observable direct-CLI migration route rather than guessing a flag.
-pub fn native_acp_command(agent: AcpAgent) -> Option<(&'static str, Vec<&'static str>)> {
+pub(crate) fn native_acp_command(agent: AcpAgent) -> Option<(&'static str, Vec<&'static str>)> {
     match agent {
         AcpAgent::OpenCode => Some(("opencode", vec!["acp"])),
         AcpAgent::GeminiCli => Some(("gemini", vec!["--acp"])),
@@ -366,7 +366,7 @@ fn native_agent_type(agent: AcpAgent) -> AgentType {
     }
 }
 
-pub fn acp_agent(agent: &AgentType) -> Option<AcpAgent> {
+pub(crate) fn acp_agent(agent: &AgentType) -> Option<AcpAgent> {
     match agent {
         AgentType::OpenCode => Some(AcpAgent::OpenCode),
         AgentType::GeminiCli => Some(AcpAgent::GeminiCli),
@@ -406,24 +406,6 @@ impl AcpRuntimeProfile {
             .contains(&capability)
             .then_some(())
             .ok_or(AcpError::CapabilityUnavailable { capability })
-    }
-}
-
-/// Product defaults are intentionally conservative. A runtime's initialize
-/// response remains authoritative for a concrete session.
-pub fn runtime_profile(agent: AcpAgent) -> AcpRuntimeProfile {
-    let runtime = match agent {
-        AcpAgent::OpenCode
-        | AcpAgent::GeminiCli
-        | AcpAgent::CopilotCli
-        | AcpAgent::Kiro
-        | AcpAgent::Vibe => AcpRuntime::Native,
-        AcpAgent::Codex | AcpAgent::ClaudeCode => AcpRuntime::Adapter,
-    };
-    AcpRuntimeProfile {
-        agent,
-        runtime,
-        advertised_capabilities: BTreeSet::new(),
     }
 }
 
@@ -570,7 +552,7 @@ fn collect_config_values(values: &[Value], out: &mut Vec<AcpConfigValue>) {
 /// ACP does not standardize which option carries the model catalogue, so a
 /// runtime's option is the catalogue when its id names a model. Shared by
 /// discovery (what to list) and launch (what a chosen model must be found in).
-pub fn is_model_option_id(id: &str) -> bool {
+pub(crate) fn is_model_option_id(id: &str) -> bool {
     id.to_lowercase().contains("model")
 }
 
@@ -721,7 +703,7 @@ pub trait AcpTransport: Send + Sync {
 /// Whether an adapter's stdout line is a JSON frame from the runtime, as
 /// opposed to blank or stray text: a frame is progress even when it carries
 /// nothing to show.
-pub fn is_runtime_frame(line: &str) -> bool {
+pub(crate) fn is_runtime_frame(line: &str) -> bool {
     serde_json::from_str::<Value>(line.trim()).is_ok_and(|value| value.is_object())
 }
 
@@ -1180,7 +1162,7 @@ impl AcpJsonRpcTransport {
     /// Start a runtime whose ACP subprocess command is documented by its
     /// vendor. Agents without a verified command remain on the observable
     /// direct-CLI migration route instead of guessing a flag.
-    pub async fn spawn_native(
+    pub(crate) async fn spawn_native(
         agent: AcpAgent,
         cwd: &str,
         full_access: bool,
@@ -1578,7 +1560,7 @@ fn session_bridge_id(agent: AcpAgent) -> String {
 
 /// The bridge among a session's servers: the one declared under the session's
 /// own name, never a project server that merely resembles it.
-pub fn session_bridge<'a>(
+pub(crate) fn session_bridge<'a>(
     servers: &'a [AcpMcpServer],
     bridge_id: &str,
 ) -> Option<&'a AcpMcpServer> {
@@ -1587,7 +1569,7 @@ pub fn session_bridge<'a>(
 
 /// `kronn-internal` and any `kronn-internal*` name, whatever its case: only the
 /// runtime supplies the bridge, a project server named like it is dropped.
-pub fn is_bridge_like(id: &str) -> bool {
+pub(crate) fn is_bridge_like(id: &str) -> bool {
     id.to_ascii_lowercase().starts_with("kronn-internal")
 }
 
@@ -1596,7 +1578,10 @@ pub fn is_bridge_like(id: &str) -> bool {
 /// workspace's `.mcp.json`/`.github/mcp.json`, where a server may be named
 /// `kronn-internal`. So the well-known name is disabled and the session's
 /// bridge, with its step tool list, is added under its per-launch name.
-pub fn native_mcp_launch_args(agent: AcpAgent, bridge: Option<&AcpMcpServer>) -> Vec<String> {
+pub(crate) fn native_mcp_launch_args(
+    agent: AcpAgent,
+    bridge: Option<&AcpMcpServer>,
+) -> Vec<String> {
     if agent != AcpAgent::CopilotCli {
         return Vec::new();
     }
@@ -2192,7 +2177,7 @@ impl AcpHost {
     /// Whether the current session lists models at all. A chosen model that is
     /// absent from such a list will not be the one the agent runs; against a
     /// session that lists none, `select_model` keeps its deliberate no-op.
-    pub async fn offers_model_catalogue(&self) -> bool {
+    pub(crate) async fn offers_model_catalogue(&self) -> bool {
         self.transport
             .config_options()
             .await
@@ -2209,7 +2194,7 @@ impl AcpHost {
     /// catalogue-less agent keeps its own default rather than receiving a
     /// spurious selection. A caller that must run exactly the chosen model
     /// checks `offers_model_catalogue` before accepting `false`.
-    pub async fn select_model(
+    pub(crate) async fn select_model(
         &self,
         target: &AcpSessionTarget,
         model: &str,
@@ -2261,14 +2246,14 @@ impl AcpHost {
         self.transport.permission_denials()
     }
 
-    pub fn missing_signal(&self) -> Option<&'static str> {
+    pub(crate) fn missing_signal(&self) -> Option<&'static str> {
         self.transport.missing_signal()
     }
 
     /// Refuse an optional session feature unless the runtime negotiated it.
     /// Callers use this for declarations which must never be silently ignored
     /// (for example, Kronn's project-scoped MCP registry).
-    pub fn require_capability(&self, capability: AcpCapability) -> Result<(), AcpError> {
+    pub(crate) fn require_capability(&self, capability: AcpCapability) -> Result<(), AcpError> {
         self.require(capability)
     }
 

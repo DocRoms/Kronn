@@ -168,7 +168,7 @@ impl CrossStepReport {
     /// Holds what the agents wrote to what the run read: each citation it cannot
     /// back is replaced before Kronn writes the documents. Returns how many
     /// findings were corrected.
-    pub fn settle_provenance(&mut self, run: &RunProvenance) -> usize {
+    pub(crate) fn settle_provenance(&mut self, run: &RunProvenance) -> usize {
         fn settle(run: &RunProvenance, value: &mut serde_json::Value) -> bool {
             match value {
                 serde_json::Value::String(text) => match run.without_unbacked(text) {
@@ -415,7 +415,7 @@ pub async fn run_cross_step(
     Ok(report)
 }
 
-pub fn heading_for(
+pub(crate) fn heading_for(
     target_file: &str,
     docs_root: &crate::core::docs_location::DocsRoot,
 ) -> &'static str {

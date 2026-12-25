@@ -3521,7 +3521,7 @@ pub fn mask_endpoint_secrets(url: &str) -> std::borrow::Cow<'_, str> {
 
 /// Drops the query string and userinfo of every URL in `text`: both may
 /// carry a credential, and a diagnostic only needs the endpoint.
-pub fn strip_url_secrets(text: &str) -> String {
+pub(crate) fn strip_url_secrets(text: &str) -> String {
     URL_IN_TEXT
         .replace_all(text, |caps: &regex_lite::Captures<'_>| {
             let raw = &caps[0];

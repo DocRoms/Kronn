@@ -219,7 +219,7 @@ pub fn dispute_target(
 }
 
 /// Stores a finding after a human decided its dispute.
-pub fn update_record(conn: &Connection, target: &DisputeTarget) -> Result<()> {
+pub(crate) fn update_record(conn: &Connection, target: &DisputeTarget) -> Result<()> {
     conn.execute(
         "UPDATE audit_cross_findings SET record_json = ?4
           WHERE audit_run_id = ?1 AND step_index = ?2 AND group_id = ?3",

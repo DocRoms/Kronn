@@ -86,7 +86,7 @@ pub fn lint_step_file(content: &str, roots: &[&Path]) -> CitationVerdict {
 
 /// [`lint_step_file`], with every `deps:` marker checked against the dependency
 /// watch the audit injected (KT-1000): a row it does not hold is fabricated.
-pub fn lint_step_file_with_deps(
+pub(crate) fn lint_step_file_with_deps(
     content: &str,
     roots: &[&Path],
     deps: Option<&DependencySnapshot>,
@@ -142,7 +142,7 @@ Do NOT invent a path just to pass the check. Re-write the file, then finish.\n",
 /// Idempotently stamp `audit="<today>"` on every audit-owned section opener.
 /// Template v2 emits `owner="audit"`; legacy `curated="ai"` markers remain
 /// accepted. A human-owned marker always wins if both attributes are present.
-pub fn stamp_curated_audit_dates(content: &str, today: &str) -> Option<String> {
+pub(crate) fn stamp_curated_audit_dates(content: &str, today: &str) -> Option<String> {
     let today_attr = format!("audit=\"{today}\"");
     let mut changed = false;
     let mut lines: Vec<String> = content.lines().map(String::from).collect();
@@ -189,7 +189,7 @@ pub fn stamp_curated_audit_dates(content: &str, today: &str) -> Option<String> {
 /// parent (swapped in after the agent, or pre-planted) is refused, never read
 /// nor written through. The replace is optimistic on the bytes read. `Ok(true)`
 /// when dates were stamped, `Ok(false)` when there was nothing to stamp.
-pub fn stamp_target_audit_dates(
+pub(crate) fn stamp_target_audit_dates(
     project_path: &Path,
     target_path: &Path,
     today: &str,
@@ -1004,7 +1004,7 @@ pub enum EnforceGateOutcome {
     Pass { written: String },
 }
 
-pub fn evaluate_enforce_gate(
+pub(crate) fn evaluate_enforce_gate(
     enforce_mode: bool,
     step_success_so_far: bool,
     target_file: &str,
@@ -1040,7 +1040,7 @@ pub fn evaluate_enforce_gate(
 
 /// The reason of a step that still holds fabricated citations once its
 /// attempts are spent.
-pub fn enforce_failure_reason(count: usize, max_attempts: usize) -> String {
+pub(crate) fn enforce_failure_reason(count: usize, max_attempts: usize) -> String {
     format!(
         "{} {}(s) still present after {} attempts (enforce mode)",
         count,

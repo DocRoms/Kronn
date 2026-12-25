@@ -1390,7 +1390,7 @@ fn is_nextest_summary(line: &str) -> bool {
 /// KT-1727 — a run's [`build_measure`], only from whole output of a run that
 /// ended on its own: a cut stream or a stopped run would sum part of its phases
 /// as the total. A collected payload is data, never read for cargo's lines.
-pub fn run_build_measure(
+pub(crate) fn run_build_measure(
     summariser: Summariser,
     stdout: &str,
     stderr: &str,
@@ -1406,7 +1406,7 @@ pub fn run_build_measure(
 
 /// KT-1727 — the compile and test phases of a cargo command, read from cargo's
 /// status lines and the test runners' summaries; `None` when it printed none.
-pub fn build_measure(stdout: &str, stderr: &str) -> Option<BuildMeasure> {
+pub(crate) fn build_measure(stdout: &str, stderr: &str) -> Option<BuildMeasure> {
     let (stdout, stderr) = (strip_ansi(stdout), strip_ansi(stderr));
     let mut measure = BuildMeasure::default();
     let mut seen = false;

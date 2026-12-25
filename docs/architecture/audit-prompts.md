@@ -23,4 +23,4 @@ prompt is separate from the deterministic drift API.
 
 Prompt contract tests continue to exercise the embedded strings rather than
 separate copies of the Markdown content.
-[src: file: backend/src/api/audit/mod.rs:700-712#drift_kind_consumes_checksums]
+[src: file: backend/src/api/audit/mod.rs:703-715#drift_kind_consumes_checksums]

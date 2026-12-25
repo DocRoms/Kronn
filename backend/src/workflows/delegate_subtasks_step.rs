@@ -1807,7 +1807,7 @@ fn reviewer_step(step: &WorkflowStep) -> WorkflowStep {
 
 /// Runner entry point.
 #[allow(clippy::too_many_arguments)]
-pub async fn execute_delegate_subtasks_step(
+pub(crate) async fn execute_delegate_subtasks_step(
     state: &AppState,
     step: &WorkflowStep,
     run_id: &str,
@@ -1895,7 +1895,7 @@ pub async fn execute_delegate_subtasks_step(
 }
 
 /// `on_failure` cannot delegate: a rollback must not launch new work.
-pub fn forbidden_in_rollback(step: &WorkflowStep) -> StepOutcome {
+pub(crate) fn forbidden_in_rollback(step: &WorkflowStep) -> StepOutcome {
     finish(
         step,
         Instant::now(),

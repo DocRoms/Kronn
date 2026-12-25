@@ -505,7 +505,7 @@ pub fn detect(project: &Path, tracked: Option<&[String]>) -> Vec<Workflow> {
 /// repository removed from the CI text before it is read: a gate that compares
 /// a detected token (`contains(env.X, '<token>')`, `'<token>' == env.X`) keeps
 /// its shape and loses the token, whatever the form of the condition.
-pub fn detect_scrubbed(
+pub(crate) fn detect_scrubbed(
     project: &Path,
     tracked: Option<&[String]>,
     literals: &Literals,

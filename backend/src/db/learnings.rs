@@ -143,7 +143,7 @@ pub fn list(
 }
 
 /// Count of pending candidates (for the global badge).
-pub fn count_pending(conn: &Connection) -> Result<i64> {
+pub(crate) fn count_pending(conn: &Connection) -> Result<i64> {
     Ok(conn.query_row(
         "SELECT COUNT(*) FROM learnings WHERE status = 'pending'",
         [],
@@ -152,7 +152,7 @@ pub fn count_pending(conn: &Connection) -> Result<i64> {
 }
 
 /// Pending candidates for one discussion (manual-archive modal).
-pub fn disc_pending(conn: &Connection, disc_id: &str) -> Result<Vec<Learning>> {
+pub(crate) fn disc_pending(conn: &Connection, disc_id: &str) -> Result<Vec<Learning>> {
     let sql = format!(
         "SELECT {COLS} FROM learnings WHERE discussion_id = ?1 AND status = 'pending' \
          ORDER BY created_at DESC"
@@ -175,7 +175,7 @@ pub fn set_faithfulness(conn: &Connection, id: &str, f: Faithfulness) -> Result<
 /// via CAS. Returns true iff this caller won the claim. Blocks concurrent
 /// validate (second claim 0-rows) AND reject (reject requires pending). Must be
 /// called BEFORE the file write.
-pub fn claim_for_promotion(conn: &Connection, id: &str) -> Result<bool> {
+pub(crate) fn claim_for_promotion(conn: &Connection, id: &str) -> Result<bool> {
     let n = conn.execute(
         "UPDATE learnings SET status = 'promoting' WHERE id = ?1 AND status = 'pending'",
         params![id],
@@ -185,7 +185,7 @@ pub fn claim_for_promotion(conn: &Connection, id: &str) -> Result<bool> {
 
 /// Phase 2 (success) — `promoting → promoted` + route scope/target. Conditional
 /// on `status='promoting'` so it only finalizes a row WE claimed.
-pub fn finalize_promotion(
+pub(crate) fn finalize_promotion(
     conn: &Connection,
     id: &str,
     scope: LearningScope,
@@ -208,7 +208,7 @@ pub fn finalize_promotion(
 
 /// Phase 2 (failure) — `promoting → pending`, so a failed file write doesn't
 /// strand the row (a retry of validate can re-claim it).
-pub fn revert_promotion(conn: &Connection, id: &str) -> Result<()> {
+pub(crate) fn revert_promotion(conn: &Connection, id: &str) -> Result<()> {
     conn.execute(
         "UPDATE learnings SET status = 'pending' WHERE id = ?1 AND status = 'promoting'",
         params![id],
@@ -221,7 +221,7 @@ pub fn revert_promotion(conn: &Connection, id: &str) -> Result<()> {
 /// that claimed it died before finalize/revert), and there's no in-flight
 /// validate to race with. Re-validation is idempotent (`promote_to_file` keys on
 /// `lc_id`), so a half-written file self-heals. Returns rows recovered.
-pub fn recover_stranded_promoting(conn: &Connection) -> Result<usize> {
+pub(crate) fn recover_stranded_promoting(conn: &Connection) -> Result<usize> {
     let n = conn.execute(
         "UPDATE learnings SET status = 'pending' WHERE status = 'promoting'",
         [],
@@ -243,7 +243,7 @@ pub fn reject(conn: &Connection, id: &str) -> Result<bool> {
 /// Mark stale every pending/validated row not (re)validated since `cutoff`
 /// (RFC-3339). Baseline = COALESCE(last_validated_at, created_at) — a pending
 /// candidate untouched for 7d gets the nudge too (spec §8). Returns rows touched.
-pub fn mark_stale_before(conn: &Connection, cutoff_rfc3339: &str) -> Result<usize> {
+pub(crate) fn mark_stale_before(conn: &Connection, cutoff_rfc3339: &str) -> Result<usize> {
     let n = conn.execute(
         "UPDATE learnings SET status = 'stale' \
          WHERE status IN ('pending','validated') \
@@ -255,7 +255,7 @@ pub fn mark_stale_before(conn: &Connection, cutoff_rfc3339: &str) -> Result<usiz
 
 /// Record a rejection by claim hash; returns the new cumulative count
 /// (safeguard #6a: caller auto-rejects once it reaches the threshold).
-pub fn record_rejection(conn: &Connection, claim_hash: &str, reason: &str) -> Result<i64> {
+pub(crate) fn record_rejection(conn: &Connection, claim_hash: &str, reason: &str) -> Result<i64> {
     conn.execute(
         "INSERT INTO learning_rejections (claim_hash, reason, count, last_at) \
          VALUES (?1, ?2, 1, ?3) \
@@ -270,7 +270,7 @@ pub fn record_rejection(conn: &Connection, claim_hash: &str, reason: &str) -> Re
 }
 
 /// Passe D (export v5) — every rejection counter row, for DB export.
-pub fn list_rejections(conn: &Connection) -> Result<Vec<crate::models::LearningRejection>> {
+pub(crate) fn list_rejections(conn: &Connection) -> Result<Vec<crate::models::LearningRejection>> {
     let mut stmt =
         conn.prepare("SELECT claim_hash, reason, count, last_at FROM learning_rejections")?;
     let rows = stmt.query_map([], |r| {
@@ -287,7 +287,7 @@ pub fn list_rejections(conn: &Connection) -> Result<Vec<crate::models::LearningR
 
 /// Passe D (import v5) — restore a rejection row VERBATIM (count and last_at
 /// preserved — `record_rejection` would restart the counter at 1).
-pub fn insert_rejection_row(
+pub(crate) fn insert_rejection_row(
     conn: &Connection,
     rej: &crate::models::LearningRejection,
 ) -> Result<()> {
@@ -300,7 +300,7 @@ pub fn insert_rejection_row(
     Ok(())
 }
 
-pub fn rejection_count(conn: &Connection, claim_hash: &str) -> Result<i64> {
+pub(crate) fn rejection_count(conn: &Connection, claim_hash: &str) -> Result<i64> {
     Ok(conn
         .query_row(
             "SELECT count FROM learning_rejections WHERE claim_hash = ?1",

@@ -79,7 +79,7 @@ pub async fn discover(agent_type: &AgentType) -> DiscoveryOutcome {
 /// providers per working directory — the user-level config plus the
 /// `opencode.json[c]` found for that directory — so a provider only a project
 /// declares (typically a local Ollama) is listed here and not by `discover`.
-pub async fn discover_in(agent_type: &AgentType, dir: &Path) -> DiscoveryOutcome {
+pub(crate) async fn discover_in(agent_type: &AgentType, dir: &Path) -> DiscoveryOutcome {
     let Some(acp_agent_id) = acp_agent(agent_type) else {
         return DiscoveryOutcome::Unsupported;
     };

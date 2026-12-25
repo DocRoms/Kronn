@@ -7,7 +7,7 @@
 
 use crate::models::learnings::{LearningKind, LearningScope};
 
-pub fn route_scope(kind: LearningKind, project_id: Option<&str>) -> LearningScope {
+pub(crate) fn route_scope(kind: LearningKind, project_id: Option<&str>) -> LearningScope {
     match kind {
         LearningKind::Preference => LearningScope::User,
         LearningKind::Fact | LearningKind::Inference => {
@@ -21,7 +21,7 @@ pub fn route_scope(kind: LearningKind, project_id: Option<&str>) -> LearningScop
 }
 
 /// The dedicated promotion file for a scope (never an audited file).
-pub fn promotion_target(scope: LearningScope) -> &'static str {
+pub(crate) fn promotion_target(scope: LearningScope) -> &'static str {
     match scope {
         LearningScope::Project => "docs/learnings.md",
         LearningScope::User => "learnings.md", // under ~/.kronn/user-context/

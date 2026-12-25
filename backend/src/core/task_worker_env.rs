@@ -127,7 +127,7 @@ const VITEST_CONFIG_PROBE_FILTER: &str = "kronn-lane-config-probe-no-such-test";
 /// not parallel-safe does (docker or iso targets run through `make`), so unlike
 /// a thread count it is not a pure throttle. Kronn neither sets nor forwards it:
 /// a project that wants parallel `make` puts `-j` in its own Makefile or scripts.
-pub fn build_budget_env(jobs: u32) -> Vec<(&'static str, OsString)> {
+pub(crate) fn build_budget_env(jobs: u32) -> Vec<(&'static str, OsString)> {
     let jobs = jobs.max(1).to_string();
     vec![
         (CARGO_BUILD_JOBS_ENV, OsString::from(&jobs)),
@@ -163,7 +163,7 @@ pub fn compiler_temp_env_for(macos: bool) -> Vec<(&'static str, OsString)> {
 
 /// [`build_budget_env`] with the host's budget
 /// ([`crate::core::task_worker_lane_settings::worker_build_jobs`]).
-pub fn host_build_budget_env() -> Vec<(&'static str, OsString)> {
+pub(crate) fn host_build_budget_env() -> Vec<(&'static str, OsString)> {
     build_budget_env(crate::core::task_worker_lane_settings::worker_build_jobs())
 }
 
@@ -171,7 +171,7 @@ pub fn host_build_budget_env() -> Vec<(&'static str, OsString)> {
 /// line points at `<common git dir>/worktrees/<name>`. A main checkout has a
 /// `.git` directory; a submodule (`.git/modules/<name>`) and a clone made with
 /// `--separate-git-dir` also have a `.git` file, but are not worktrees.
-pub fn is_linked_worktree(dir: &Path) -> bool {
+pub(crate) fn is_linked_worktree(dir: &Path) -> bool {
     let Ok(pointer) = std::fs::read_to_string(dir.join(".git")) else {
         return false;
     };
@@ -229,7 +229,7 @@ pub fn apply_build_budget(command: &mut std::process::Command, work_dir: &Path) 
 
 /// [`apply_build_budget`] with the budget and the operator's environment
 /// injected. A name the command already carries, or the operator set, wins.
-pub fn apply_build_budget_with(
+pub(crate) fn apply_build_budget_with(
     command: &mut std::process::Command,
     work_dir: &Path,
     budget: Vec<(&'static str, OsString)>,
@@ -375,7 +375,7 @@ impl WorkerLane {
     }
 
     /// Create `dir` of a write root, its missing parents too, never through a link.
-    pub fn create_in_write_root(&self, dir: &Path) -> std::io::Result<()> {
+    pub(crate) fn create_in_write_root(&self, dir: &Path) -> std::io::Result<()> {
         #[cfg(unix)]
         {
             self.open_in_write_root(dir, true).map(|_| ())
@@ -593,7 +593,11 @@ impl WorkerLane {
 
     /// [`WorkerLane::provision`] with the `CARGO_HOME` choice made explicit:
     /// `private_cargo_home` keeps KT-1246's lane-private home.
-    pub fn provision_with(&self, caches: &SharedCaches, private_cargo_home: bool) -> Provisioned {
+    pub(crate) fn provision_with(
+        &self,
+        caches: &SharedCaches,
+        private_cargo_home: bool,
+    ) -> Provisioned {
         let mut warnings = Vec::new();
         // A lane target beside the repo must never make the main checkout look
         // dirty: the integration preflight refuses a dirty target. A project
@@ -963,7 +967,7 @@ impl SharedCaches {
     }
 
     /// Pure resolution: only directories that exist are kept.
-    pub fn from_roots(
+    pub(crate) fn from_roots(
         home: Option<&Path>,
         cargo_home: Option<&Path>,
         pnpm_home: Option<&Path>,
@@ -1003,14 +1007,14 @@ impl SharedCaches {
         }
     }
 
-    pub fn cargo_registry(&self) -> Option<PathBuf> {
+    pub(crate) fn cargo_registry(&self) -> Option<PathBuf> {
         self.cargo_home
             .as_ref()
             .map(|home| home.join("registry"))
             .filter(|path| path.is_dir())
     }
 
-    pub fn cargo_git(&self) -> Option<PathBuf> {
+    pub(crate) fn cargo_git(&self) -> Option<PathBuf> {
         self.cargo_home
             .as_ref()
             .map(|home| home.join("git"))
@@ -1206,7 +1210,7 @@ pub fn set_bash_timeouts(workers: &crate::models::WorkersConfig) {
 }
 
 /// The two variables Kronn sets on a Claude task worker, as `(name, value)`.
-pub fn bash_timeout_env(default_ms: u64, max_ms: u64) -> [(&'static str, String); 2] {
+pub(crate) fn bash_timeout_env(default_ms: u64, max_ms: u64) -> [(&'static str, String); 2] {
     [
         (BASH_DEFAULT_TIMEOUT_ENV, default_ms.min(max_ms).to_string()),
         (BASH_MAX_TIMEOUT_ENV, max_ms.to_string()),
@@ -1320,7 +1324,7 @@ pub fn smoke_check(
 
 /// [`smoke_check`] with the loopback bind injected, so a test never depends on
 /// the host letting it bind a port.
-pub fn smoke_check_with(
+pub(crate) fn smoke_check_with(
     lane: &WorkerLane,
     provisioned: &Provisioned,
     loopback_binding_allowed: bool,

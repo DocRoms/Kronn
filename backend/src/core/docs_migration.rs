@@ -563,7 +563,7 @@ fn rewrite_root_redirectors(project_path: &Path) -> usize {
 }
 
 /// Pure-text path rewrite. Exposed for unit tests.
-pub fn rewrite_refs_in_text(text: &str) -> String {
+pub(crate) fn rewrite_refs_in_text(text: &str) -> String {
     let mut t = text.to_string();
     // Specific rename first (most specific).
     t = t.replace("ai/index.md", "docs/AGENTS.md");
@@ -673,7 +673,7 @@ pub fn prefill_files(project_path: &Path, files: &[std::path::PathBuf]) -> usize
 /// Build the (placeholder → value) map from filesystem heuristics.
 /// Only emits entries for placeholders we can answer with confidence;
 /// unknown ones stay as `{{...}}` for the agent to fill during bootstrap.
-pub fn compute_replacements(project_path: &Path) -> Vec<(&'static str, String)> {
+pub(crate) fn compute_replacements(project_path: &Path) -> Vec<(&'static str, String)> {
     let mut out: Vec<(&'static str, String)> = Vec::new();
 
     // PROJECT_NAME — directory basename, Title-Cased + dashes/underscores → spaces.
@@ -858,7 +858,7 @@ impl StackSignals {
     }
 }
 
-pub fn detect_stack_signals(project_path: &Path) -> StackSignals {
+pub(crate) fn detect_stack_signals(project_path: &Path) -> StackSignals {
     detect_stack(project_path, true)
 }
 

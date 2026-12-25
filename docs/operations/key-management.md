@@ -35,7 +35,7 @@ The running process still reads `config.tokens.keys` and
 writes `config.toml` without them. A failure there fails the save and leaves
 the previous file untouched.
 [src: file: backend/src/core/credential_store.rs:346-403#sync_for_save]
-[src: file: backend/src/core/config.rs:759-793#save]
+[src: file: backend/src/core/config.rs:748-782#save]
 
 ## Boot order
 
@@ -374,7 +374,7 @@ Safe to interrupt at any point; a rerun converges:
    for another kind does not open.
 
 `credential_store::read_backup(path, key)` decrypts the backup.
-[src: file: backend/src/core/credential_store.rs:750-754#read_backup]
+[src: file: backend/src/core/credential_store.rs:753-757#read_backup]
 
 Not migrated in this release: rows that do not decrypt with the current key
 are kept untouched (logged as locked) and never deleted by later saves.
@@ -444,7 +444,7 @@ all back, so local MCP secrets are never lost to a half import. GitHub
 connections are not exported; those of projects that come back by id are
 kept (the `projects` cascade no longer drops their tokens), and the report
 counts the ones whose project is gone.
-[src: file: backend/src/api/setup.rs:2812-2865#import_clear_statements]
+[src: file: backend/src/api/setup.rs:2826-2879#import_clear_statements]
 [src: file: backend/src/db/github_connections.rs:84-107#restore_rows]
 
 ## Reset

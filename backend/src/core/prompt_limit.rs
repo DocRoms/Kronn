@@ -241,7 +241,7 @@ fn responders(
 
 /// `tightest_limit`, with the windows of the local models already asked.
 #[allow(clippy::too_many_arguments)]
-pub fn tightest_limit_with_local_windows(
+pub(crate) fn tightest_limit_with_local_windows(
     targets: &[MessageTarget],
     fallback_agent: &AgentType,
     discussion_tier: ModelTier,
@@ -358,7 +358,7 @@ pub async fn hard_ceiling(state: &crate::AppState) -> usize {
 
 /// The hard ceiling as saved in config.toml, for a caller that holds no
 /// `AppState` (a workflow step runs below the HTTP layer).
-pub fn saved_hard_ceiling() -> usize {
+pub(crate) fn saved_hard_ceiling() -> usize {
     crate::core::config::saved_max_prompt_bytes()
         .unwrap_or(crate::models::setup::DEFAULT_MAX_PROMPT_BYTES)
         .max(MIN_MAX_PROMPT_BYTES)

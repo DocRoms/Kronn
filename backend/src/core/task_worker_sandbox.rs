@@ -405,7 +405,7 @@ fn protected_path(path: &Path) -> PathBuf {
 
 /// KT-2273 — `path` as the text a sandbox argument or profile carries. A path that
 /// is not UTF-8 has no exact text, and a lossy one would confine another path.
-pub fn sandbox_text(path: &Path) -> Result<&str, String> {
+pub(crate) fn sandbox_text(path: &Path) -> Result<&str, String> {
     path.to_str()
         .ok_or_else(|| crate::agents::read_only_repos::not_utf8_refusal(path))
 }
@@ -444,7 +444,7 @@ pub fn seatbelt_profile(writable: &[PathBuf]) -> Result<String, String> {
 
 /// [`seatbelt_profile`], plus outbound connections to `docker_socket` alone,
 /// by its path and by the real path behind it.
-pub fn seatbelt_profile_with(
+pub(crate) fn seatbelt_profile_with(
     writable: &[PathBuf],
     docker_socket: Option<&Path>,
 ) -> Result<String, String> {
@@ -512,7 +512,7 @@ pub fn bubblewrap_args(writable: &[PathBuf]) -> Result<Vec<String>, String> {
 
 /// [`bubblewrap_args`], plus `docker_socket` bound back at its path: a Unix
 /// socket is reached by path, so the empty network namespace does not cut it.
-pub fn bubblewrap_args_with(
+pub(crate) fn bubblewrap_args_with(
     writable: &[PathBuf],
     docker_socket: Option<&Path>,
 ) -> Result<Vec<String>, String> {
@@ -524,7 +524,7 @@ pub fn bubblewrap_args_with(
 /// every bind (so the tmpfs stays on top) and before the namespace flags and
 /// the `--` sentinel: no caller splices into a finished list, and the command
 /// pushed after it can never be taken for an option.
-pub fn bubblewrap_args_hiding(
+pub(crate) fn bubblewrap_args_hiding(
     writable: &[PathBuf],
     docker_socket: Option<&Path>,
     hidden: &[PathBuf],
@@ -541,7 +541,7 @@ pub fn bubblewrap_args_hiding(
 /// (KT-2311): a socket or key under the home is reached by path, and the empty
 /// network namespace does not cut it. The given `docker_socket` is bound back
 /// after the masks.
-pub fn bubblewrap_args_masking(
+pub(crate) fn bubblewrap_args_masking(
     writable: &[PathBuf],
     docker_socket: Option<&Path>,
     hidden: &[PathBuf],
@@ -595,7 +595,7 @@ pub fn bubblewrap_args_masking(
 /// The runtime channels a lane masks (KT-2311): all but the socket it was given,
 /// and none under `/run` or `/tmp`, which the lane already empties, unless a
 /// `writable` root binds it back.
-pub fn lane_runtime_channels(
+pub(crate) fn lane_runtime_channels(
     runtimes: &crate::core::trust_sandbox::RuntimeChannels,
     docker_socket: Option<&Path>,
     writable: &[PathBuf],
@@ -760,7 +760,7 @@ pub fn seatbelt_regex_escape(path: &Path) -> Result<String, String> {
 
 /// `text` as the literal text of a Seatbelt regular expression; `Err` for a
 /// control character, which no profile spells as itself.
-pub fn seatbelt_regex_escape_text(text: &str) -> Result<String, String> {
+pub(crate) fn seatbelt_regex_escape_text(text: &str) -> Result<String, String> {
     refuse_control(Path::new(text), text)?;
     let mut escaped = String::new();
     for c in text.chars() {
@@ -813,7 +813,7 @@ pub fn nested_git_entries(root: &Path) -> Vec<PathBuf> {
 /// `args` with each existing `read_only` file bound read-only over itself, before
 /// the namespace flags. A file that does not exist is left out: `bwrap` refuses a
 /// bind whose source is missing.
-pub fn bubblewrap_args_read_only(
+pub(crate) fn bubblewrap_args_read_only(
     mut args: Vec<String>,
     read_only: &[PathBuf],
     git_under: &[PathBuf],

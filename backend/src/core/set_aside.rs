@@ -571,7 +571,7 @@ fn scan(text: &str) -> Scan {
 /// The credentials the encrypted store can hold that a config.toml text
 /// carries in clear (the provider keys and the auth token); see [`scan`] for
 /// the stricter reading the set-aside files get.
-pub fn clear_credentials_in(text: &str) -> Vec<ClearCredential> {
+pub(crate) fn clear_credentials_in(text: &str) -> Vec<ClearCredential> {
     scan(text)
         .credentials
         .into_iter()
@@ -587,7 +587,7 @@ fn key_in(text: &str) -> Option<String> {
 }
 
 /// The `(kind, value)` pairs `stored_credentials` holds and `key` decrypts.
-pub async fn stored_values(db: &Database, key: &str) -> Result<HashSet<(String, String)>> {
+pub(crate) async fn stored_values(db: &Database, key: &str) -> Result<HashSet<(String, String)>> {
     let key = crypto::parse_secret(key).map_err(anyhow::Error::msg)?;
     let stored = db.with_conn(rows::list).await?;
     Ok(stored
@@ -623,7 +623,7 @@ pub async fn verify(
 
 /// A vault, or the config.toml in use, still keeps `key`: computed now, from
 /// the disk and the vaults (a rekey since the boot is seen).
-pub fn key_kept_elsewhere(dir: &Path, store: &KeyStore, key: &str) -> bool {
+pub(crate) fn key_kept_elsewhere(dir: &Path, store: &KeyStore, key: &str) -> bool {
     store.copies_of(key) >= 1
         || rooted_io::read_capped(dir, Path::new("config.toml"), MAX_FILE)
             .ok()

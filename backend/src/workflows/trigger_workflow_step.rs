@@ -17,7 +17,7 @@ use super::template::TemplateContext;
 /// spending tokens forever.
 pub const MAX_TRIGGER_CHAIN: usize = 20;
 
-pub async fn execute_trigger_workflow_step(
+pub(crate) async fn execute_trigger_workflow_step(
     state: &crate::AppState,
     workflow: &Workflow,
     run_id: &str,

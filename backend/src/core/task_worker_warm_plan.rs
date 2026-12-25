@@ -57,11 +57,14 @@ impl WarmPlan {
     }
 
     /// Whether `root` keeps the default warm-up.
-    pub fn keeps_default(&self, root: &str) -> bool {
+    pub(crate) fn keeps_default(&self, root: &str) -> bool {
         self.default_roots.iter().any(|kept| kept == root)
     }
 
-    pub fn builds_of<'a>(&'a self, root: &'a str) -> impl Iterator<Item = &'a PlannedBuild> + 'a {
+    pub(crate) fn builds_of<'a>(
+        &'a self,
+        root: &'a str,
+    ) -> impl Iterator<Item = &'a PlannedBuild> + 'a {
         self.builds.iter().filter(move |build| build.root == root)
     }
 }

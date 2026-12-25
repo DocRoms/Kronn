@@ -87,7 +87,7 @@ pub struct SettleTurnsReply {
 
 /// Settles, for `session_pk` alone, the turns it owes among `message_ids`. A
 /// human's turn and one carrying a pending decision card stay open.
-pub fn settle_turns(
+pub(crate) fn settle_turns(
     conn: &rusqlite::Connection,
     disc_id: &str,
     session_pk: i64,

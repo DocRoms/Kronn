@@ -170,7 +170,7 @@ pub fn plan(
 
 /// [`plan`] where `codex_confined` says Kronn's workspace-write profile carries
 /// a Codex launch: its checkouts are opened like Claude Code's.
-pub fn plan_with(
+pub(crate) fn plan_with(
     agent: &AgentType,
     work_dir: Option<&Path>,
     full_access: bool,
@@ -782,7 +782,7 @@ pub fn launch_flags(confinement: crate::core::access::Confinement) -> (bool, boo
 
 /// The plan an HTTP agent's file tools follow: Kronn's own tools carry the
 /// launch, as a broker does for a native one.
-pub fn http_plan(
+pub(crate) fn http_plan(
     agent: &crate::models::AgentType,
     work_dir: &std::path::Path,
     every_project: bool,

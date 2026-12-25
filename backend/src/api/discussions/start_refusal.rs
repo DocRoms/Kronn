@@ -40,7 +40,7 @@ pub fn launch_endpoint(
 
 /// The transport verdict for a launch, bounded by `START_BUDGET` and served
 /// from the KT-697 cache when an observation is fresh.
-pub async fn unreachable_endpoint(
+pub(crate) async fn unreachable_endpoint(
     agent_type: &AgentType,
     external_endpoint: Option<&str>,
     endpoints: &HttpEndpoints,
@@ -156,7 +156,7 @@ fn unreachable_phrase(language: &str, reason: UnreachableReason) -> &'static str
 
 /// The VPN card for an endpoint nothing answers at. The address stays out of
 /// it, as it stays out of every KT-697 result.
-pub fn unreachable_card(
+pub(crate) fn unreachable_card(
     label: &str,
     language: &str,
     tier: ModelTier,
@@ -187,7 +187,7 @@ pub fn unreachable_card(
 }
 
 /// One line for `last_error`, so a refused start is diagnosable from the job.
-pub fn unreachable_diagnostic(refusal: &StartRefusal) -> String {
+pub(crate) fn unreachable_diagnostic(refusal: &StartRefusal) -> String {
     format!(
         "endpoint unreachable before start ({}), observed {}",
         refusal.reason.as_str(),
@@ -269,7 +269,7 @@ fn remedy(language: &str, action: &str, settings: &str) -> String {
 /// The sentence a catalogue refusal reads as: which model, why, since when,
 /// and the one step that applies. The date is the catalogue's own, so a
 /// refusal remembered from days ago says so.
-pub fn preflight_refusal_summary(
+pub(crate) fn preflight_refusal_summary(
     agent_type: &AgentType,
     language: &str,
     failure: &CatalogPreflightFailure,
@@ -322,7 +322,7 @@ fn detail_http_status(detail: &str) -> Option<u16> {
     (digits.len() == 3).then(|| digits.parse().ok()).flatten()
 }
 
-pub fn preflight_refusal_card(
+pub(crate) fn preflight_refusal_card(
     summary: &str,
     tier: ModelTier,
     failure: &CatalogPreflightFailure,
@@ -361,7 +361,7 @@ pub fn preflight_refusal_card(
 /// it as too large (HTTP 413, or a 400/422 naming the context window). It
 /// states the size, the limit it is held against and what to do, instead of the
 /// "model not found" a bare 400 used to read as.
-pub fn prompt_too_large_card(
+pub(crate) fn prompt_too_large_card(
     language: &str,
     status: Option<u16>,
     prompt_bytes: usize,
@@ -420,7 +420,7 @@ pub fn prompt_too_large_card(
 /// KT-1607 — the card for a run that ended with nothing written to the
 /// discussion: no reply and no refusal card of its own. `reason` is the
 /// diagnostic the dispatch settled on.
-pub fn unexplained_end_card(
+pub(crate) fn unexplained_end_card(
     language: &str,
     reason: &str,
     tier: ModelTier,
@@ -455,7 +455,7 @@ pub fn unexplained_end_card(
 /// not a paraphrase), says when the limit resets if the provider announced it, and
 /// names the two ways out: another agent for this room, or a retry once the quota
 /// is back.
-pub fn quota_exhausted_card(
+pub(crate) fn quota_exhausted_card(
     language: &str,
     provider: &str,
     provider_message: &str,
@@ -503,7 +503,7 @@ pub fn quota_exhausted_card(
 
 /// KT-2056 — the card of a turn Kronn did not send, because the provider
 /// refused an earlier one and is not due yet.
-pub fn agent_on_hold_card(
+pub(crate) fn agent_on_hold_card(
     language: &str,
     provider: &str,
     trigger: crate::core::agent_fallback::Trigger,
@@ -609,7 +609,7 @@ impl LevelRefusal {
 
 /// The card of a launch refused before its level decided anything. A retry
 /// can meet a readable level, never a folder that moved off Kronn's data.
-pub fn level_refusal_card(
+pub(crate) fn level_refusal_card(
     refusal: LevelRefusal,
     language: &str,
     tier: ModelTier,
@@ -669,7 +669,11 @@ pub fn refusal_message(start: &RefusedStart<'_>, content: String) -> DiscussionM
 
 /// Write the card linked to its dispatch, federated, and clearing an untracked
 /// awaiting flag.
-pub async fn record_refusal_card(state: &AppState, start: RefusedStart<'_>, content: String) {
+pub(crate) async fn record_refusal_card(
+    state: &AppState,
+    start: RefusedStart<'_>,
+    content: String,
+) {
     let message = refusal_message(&start, content);
     let discussion_id = start.discussion_id.to_string();
     let dispatch_id = start.dispatch_id.map(str::to_string);

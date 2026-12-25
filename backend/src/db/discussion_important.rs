@@ -226,7 +226,7 @@ pub fn parse_spec(body: &str) -> Option<ImportantSpec> {
     validate_spec(&spec).then_some(spec)
 }
 
-pub fn validate_spec(spec: &ImportantSpec) -> bool {
+pub(crate) fn validate_spec(spec: &ImportantSpec) -> bool {
     let action_ok = if spec.action_required.required {
         nonempty_bounded(spec.action_required.action.as_deref().unwrap_or(""), 500)
             && nonempty_bounded(spec.action_required.owner.as_deref().unwrap_or(""), 200)
@@ -334,7 +334,7 @@ fn is_newest_message(conn: &Connection, discussion_id: &str, message_id: &str) -
         .unwrap_or(false))
 }
 
-pub fn find_id_by_dedup_key(
+pub(crate) fn find_id_by_dedup_key(
     conn: &Connection,
     discussion_id: &str,
     dedup_key: &str,

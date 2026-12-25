@@ -2944,7 +2944,7 @@ pub fn check_dod_carrier(
 /// the carrier. The event is written even when the item already left the task
 /// (the principal removed it before approving); a second carry of an item that
 /// already has its event leaves no duplicate.
-pub fn detach_carried_dod(
+pub(crate) fn detach_carried_dod(
     conn: &Connection,
     task_id: &str,
     execution_id: &str,

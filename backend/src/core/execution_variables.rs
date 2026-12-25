@@ -187,7 +187,7 @@ pub fn expiry(resolved_at: DateTime<Utc>, retention_days: u32) -> Option<DateTim
 
 /// Resolve the product retention precedence without reading secret material.
 /// A discussion override, including zero, wins over the global setting.
-pub fn effective_retention_days(
+pub(crate) fn effective_retention_days(
     conn: &rusqlite::Connection,
     discussion_id: Option<&str>,
     global_days: u32,

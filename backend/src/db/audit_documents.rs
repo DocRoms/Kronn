@@ -34,7 +34,11 @@ pub fn record(conn: &Connection, run_id: &str, fingerprints: &str) -> Result<()>
 
 /// The caller persists this proof atomically with the successful terminal
 /// validation reply. An unlinked/title-only discussion certifies no run.
-pub fn finish_validation(conn: &Connection, discussion_id: &str, fingerprints: &str) -> Result<()> {
+pub(crate) fn finish_validation(
+    conn: &Connection,
+    discussion_id: &str,
+    fingerprints: &str,
+) -> Result<()> {
     let _: Fingerprints = serde_json::from_str(fingerprints)?;
     conn.execute(
         "UPDATE audit_runs SET final_doc_fingerprints_json = ?2

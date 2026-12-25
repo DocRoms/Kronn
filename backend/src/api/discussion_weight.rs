@@ -88,7 +88,7 @@ pub async fn list(
 
 /// Weight of one discussion. An empty discussion answers with zeros rather
 /// than a 404, since the caller named it explicitly.
-pub async fn get_one(
+pub(crate) async fn get_one(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Json<ApiResponse<DiscussionWeightView>> {

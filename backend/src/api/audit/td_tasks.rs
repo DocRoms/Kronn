@@ -17,7 +17,7 @@ use crate::AppState;
 
 /// Loads the sheets off the async runtime, then converts them in one
 /// transaction.
-pub async fn convert_project_tds(
+pub(crate) async fn convert_project_tds(
     db: &Arc<crate::db::Database>,
     project_id: String,
     project_path: PathBuf,
@@ -33,7 +33,7 @@ pub async fn convert_project_tds(
 }
 
 /// The file is authoritative; DB notes only cover a file not installed yet.
-pub fn briefing_option_set(file_notes: Option<&str>, db_notes: Option<&str>) -> bool {
+pub(crate) fn briefing_option_set(file_notes: Option<&str>, db_notes: Option<&str>) -> bool {
     file_notes
         .or(db_notes)
         .is_some_and(td_tasks::briefing_wants_td_tasks)
@@ -41,7 +41,7 @@ pub fn briefing_option_set(file_notes: Option<&str>, db_notes: Option<&str>) -> 
 
 /// The conversion that closes a successful Full audit, when the briefing
 /// asked for it. `None` when it does not apply.
-pub async fn convert_after_audit(
+pub(crate) async fn convert_after_audit(
     db: &Arc<crate::db::Database>,
     kind: AuditKind,
     fully_succeeded: bool,
@@ -73,7 +73,7 @@ pub async fn convert_after_audit(
 
 /// Puts back the human TD decisions a run undid and flags new sheets that
 /// repeat a settled one (KT-1208); the SSE event reports what it did.
-pub async fn guard_decisions(
+pub(crate) async fn guard_decisions(
     project_path: &FsPath,
     before: crate::core::td_decisions::DecisionSnapshot,
 ) -> Option<axum::response::sse::Event> {
@@ -125,7 +125,7 @@ pub async fn guard_decisions(
 }
 
 /// After any audit: the tasks of sheets that left the active list are closed.
-pub async fn close_after_audit(
+pub(crate) async fn close_after_audit(
     db: &Arc<crate::db::Database>,
     project_id: &str,
     project_path: &FsPath,

@@ -164,7 +164,7 @@ pub fn bubblewrap_args_closing(
 /// (a linked `$HOME`, a `KRONN_DATA_DIR` through a link) would leave the real
 /// directory readable through its canonical path. A directory that does not
 /// exist holds nothing to read and is left out.
-pub fn bubblewrap_mount_points(protected: &[PathBuf]) -> Result<Vec<String>, String> {
+pub(crate) fn bubblewrap_mount_points(protected: &[PathBuf]) -> Result<Vec<String>, String> {
     let mut points: Vec<String> = protected
         .iter()
         .map(|dir| real_path(dir))
@@ -179,7 +179,7 @@ pub fn bubblewrap_mount_points(protected: &[PathBuf]) -> Result<Vec<String>, Str
 /// Where bubblewrap masks a protected **file** (KT-1656: `~/.npmrc`,
 /// `~/.claude.json`): each existing one resolved, once. A tmpfs only covers a
 /// directory; a file is bound over with `/dev/null`.
-pub fn bubblewrap_file_mask_points(protected: &[PathBuf]) -> Result<Vec<String>, String> {
+pub(crate) fn bubblewrap_file_mask_points(protected: &[PathBuf]) -> Result<Vec<String>, String> {
     let mut points: Vec<String> = protected
         .iter()
         .map(|path| real_path(path))
@@ -194,7 +194,7 @@ pub fn bubblewrap_file_mask_points(protected: &[PathBuf]) -> Result<Vec<String>,
 /// The `bwrap` mounts that hide `protected`: an empty tmpfs over each
 /// directory, `/dev/null` over each file. Emitted after every bind so the mask
 /// stays on top, and where `/dev` is already mounted.
-pub fn bubblewrap_hide_args(protected: &[PathBuf]) -> Result<Vec<String>, String> {
+pub(crate) fn bubblewrap_hide_args(protected: &[PathBuf]) -> Result<Vec<String>, String> {
     let mut args = Vec::new();
     for dir in bubblewrap_mount_points(protected)? {
         args.extend(["--tmpfs".to_string(), dir]);
@@ -208,7 +208,7 @@ pub fn bubblewrap_hide_args(protected: &[PathBuf]) -> Result<Vec<String>, String
 /// The Seatbelt deny rules of the protected directories alone, appended to a
 /// stricter profile (a Docker validation keeps its worker sandbox and also
 /// loses the data directory).
-pub fn seatbelt_hide_rules(protected: &[PathBuf]) -> Result<String, String> {
+pub(crate) fn seatbelt_hide_rules(protected: &[PathBuf]) -> Result<String, String> {
     if protected.is_empty() {
         return Ok(String::new());
     }
@@ -223,7 +223,7 @@ pub fn seatbelt_hide_rules(protected: &[PathBuf]) -> Result<String, String> {
 
 /// KT-2311 — every directory above `paths`, as given and as resolved, `/`
 /// excepted, once each.
-pub fn ancestors_of(paths: &[PathBuf]) -> Vec<PathBuf> {
+pub(crate) fn ancestors_of(paths: &[PathBuf]) -> Vec<PathBuf> {
     let mut above: Vec<PathBuf> = paths
         .iter()
         .flat_map(|path| [path.clone(), real_path(path)])
@@ -247,7 +247,7 @@ pub const ANCESTOR_OPERATIONS: &[&str] = &["file-write-unlink", "file-clone"];
 /// Seatbelt matches paths, so renaming or swapping one would move what they
 /// close to a path no rule names, and an APFS clone of one copies them out
 /// whole; a chmod, a touch, a `mkdir -p` and any file inside still work.
-pub fn seatbelt_ancestor_rules(paths: &[PathBuf]) -> Result<String, String> {
+pub(crate) fn seatbelt_ancestor_rules(paths: &[PathBuf]) -> Result<String, String> {
     let ancestors = ancestors_of(paths);
     if ancestors.is_empty() {
         return Ok(String::new());
@@ -319,14 +319,14 @@ pub struct RuntimeHost {
 }
 
 impl RuntimeHost {
-    pub fn of_this_process() -> Self {
+    pub(crate) fn of_this_process() -> Self {
         Self::of_variables(|name| crate::core::child_env::var_os(name))
     }
 
     /// The host as the variables `var` reads describe it. KT-2273: each value
     /// is kept as bytes, so one that is not UTF-8 reaches the writers, which
     /// refuse it, instead of being dropped with the channel it names.
-    pub fn of_variables(var: impl Fn(&str) -> Option<std::ffi::OsString>) -> Self {
+    pub(crate) fn of_variables(var: impl Fn(&str) -> Option<std::ffi::OsString>) -> Self {
         let text = |name: &str| {
             var(name).filter(|value| !value.as_encoded_bytes().trim_ascii().is_empty())
         };
@@ -453,7 +453,7 @@ pub fn runtime_channels() -> RuntimeChannels {
 /// daemons' fixed paths, the runtimes and Kubernetes credentials of the home,
 /// the podman machines' keys and sockets and, under the user's runtime
 /// directory, the rootless runtimes.
-pub fn runtime_channels_of(host: &RuntimeHost) -> RuntimeChannels {
+pub(crate) fn runtime_channels_of(host: &RuntimeHost) -> RuntimeChannels {
     let mut files: Vec<PathBuf> = SYSTEM_RUNTIME_SOCKETS.iter().map(PathBuf::from).collect();
     let mut dirs: Vec<PathBuf> = SYSTEM_RUNTIME_DIRS.iter().map(PathBuf::from).collect();
     let mut read_only = Vec::new();
@@ -740,7 +740,7 @@ fn link_targets(dir: &Path) -> Vec<PathBuf> {
 /// socket or of a directory above it would reach the daemon by a path no rule
 /// names: the file deny refuses the first, the unlink deny on each parent the
 /// second. Unlink alone also refuses a swap, and leaves chmod, mkdir and touch.
-pub fn seatbelt_runtime_rules(runtimes: &RuntimeChannels) -> Result<String, String> {
+pub(crate) fn seatbelt_runtime_rules(runtimes: &RuntimeChannels) -> Result<String, String> {
     let mut rules = String::new();
     // An empty deny would close every connection: each block only with entries.
     if !runtimes.files.is_empty() || !runtimes.dirs.is_empty() {
@@ -781,7 +781,7 @@ pub fn seatbelt_runtime_rules(runtimes: &RuntimeChannels) -> Result<String, Stri
 /// read-only folder bound back read-only, then `/dev/null` over each existing
 /// socket or key and an empty tmpfs over each existing directory, each
 /// resolved. A file inside a masked directory is already gone.
-pub fn bubblewrap_runtime_args(runtimes: &RuntimeChannels) -> Result<Vec<String>, String> {
+pub(crate) fn bubblewrap_runtime_args(runtimes: &RuntimeChannels) -> Result<Vec<String>, String> {
     let dirs = bubblewrap_mount_points(&runtimes.dirs)?;
     let files: Vec<PathBuf> = runtimes
         .files
@@ -824,7 +824,7 @@ pub fn argv_reaches_protected(
 }
 
 /// [`argv_reaches_protected`] with the home directory given.
-pub fn argv_reaches_protected_from(
+pub(crate) fn argv_reaches_protected_from(
     argv: &[String],
     protected: &[PathBuf],
     cwd: &Path,
@@ -1056,7 +1056,7 @@ pub fn level_confinement() -> Option<LevelConfinement> {
 /// the setting off it hides no Kronn data, but still exists, so that the
 /// credential stores of the home (`~/.gemini`, `~/.ssh`, …) can be hidden from
 /// an agent that is not their owner. `None` only when the host has no sandbox.
-pub fn credential_confinement() -> Option<LevelConfinement> {
+pub(crate) fn credential_confinement() -> Option<LevelConfinement> {
     let mechanism = host_mechanism().ok()?;
     let protected = if protect_vault_setting() {
         protected_dirs()
@@ -1122,14 +1122,14 @@ impl LevelConfinement {
     }
 
     /// This confinement with `runtimes` closed as well (KT-2295).
-    pub fn closing_runtimes(mut self, runtimes: RuntimeChannels) -> Self {
+    pub(crate) fn closing_runtimes(mut self, runtimes: RuntimeChannels) -> Self {
         self.runtimes = runtimes;
         self
     }
 
     /// This confinement with `more` hidden as well (KT-1656: the credential
     /// stores of the home that the agent being launched does not own).
-    pub fn hiding_also(&self, more: Vec<PathBuf>) -> Self {
+    pub(crate) fn hiding_also(&self, more: Vec<PathBuf>) -> Self {
         let mut protected = self.protected.clone();
         protected.extend(more);
         protected.sort();

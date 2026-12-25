@@ -141,7 +141,7 @@ pub fn hash_secret(secret: &str) -> String {
 /// Whether `presented` is the secret whose [`hash_secret`] is `stored_hash`,
 /// compared in constant time over the digests (neither content nor length of the
 /// presented value leaks).
-pub fn secret_matches(stored_hash: &str, presented: &str) -> bool {
+pub(crate) fn secret_matches(stored_hash: &str, presented: &str) -> bool {
     let presented = hash_secret(presented);
     let (a, b) = (stored_hash.as_bytes(), presented.as_bytes());
     a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
@@ -287,7 +287,7 @@ pub fn set_pairing_secrets(
 /// KT-2370 — a re-pair in place: new secrets for a contact that may hold some,
 /// when they are still `expected` (None: none were set), so a pairing that won
 /// a race is never overwritten. A refused contact is left untouched.
-pub fn replace_pairing_secrets(
+pub(crate) fn replace_pairing_secrets(
     conn: &Connection,
     contact_id: &str,
     expected_inbound_hash: Option<&str>,
@@ -393,7 +393,7 @@ fn purge_expired_offers(conn: &Connection) -> Result<()> {
 
 /// The live offer `secret` belongs to. Every offer is compared in constant time
 /// and the scan never stops early.
-pub fn find_pairing_offer(conn: &Connection, secret: &str) -> Result<Option<PairingOffer>> {
+pub(crate) fn find_pairing_offer(conn: &Connection, secret: &str) -> Result<Option<PairingOffer>> {
     purge_expired_offers(conn)?;
     let mut stmt =
         conn.prepare("SELECT id, secret_hash, contact_id FROM contact_pairing_offers")?;
@@ -418,7 +418,7 @@ pub fn find_pairing_offer(conn: &Connection, secret: &str) -> Result<Option<Pair
 
 /// A pairing code is spent by the first peer that completes the pairing. The
 /// number of rows removed is what enforces that: exactly 1, or the pairing is void.
-pub fn delete_pairing_offer(conn: &Connection, id: &str) -> Result<usize> {
+pub(crate) fn delete_pairing_offer(conn: &Connection, id: &str) -> Result<usize> {
     Ok(conn.execute(
         "DELETE FROM contact_pairing_offers WHERE id = ?1",
         params![id],
@@ -658,7 +658,7 @@ pub fn normalize_public_origin(origin: &str) -> Option<String> {
 
 /// `host:port` in canonical form, or None unless it is exactly a DNS name,
 /// an IPv4 address or a bracketed IPv6 address followed by a port.
-pub fn canonical_authority(authority: &str) -> Option<String> {
+pub(crate) fn canonical_authority(authority: &str) -> Option<String> {
     let (host, port) = if let Some(rest) = authority.strip_prefix('[') {
         let (v6, tail) = rest.split_once(']')?;
         v6.parse::<std::net::Ipv6Addr>().ok()?;
@@ -703,7 +703,7 @@ pub fn contact_base_url(kronn_url: &str) -> Option<String> {
 }
 
 /// [`contact_base_url`] with the opt-in given.
-pub fn dialable_base_url(kronn_url: &str, allow_plain_lan: bool) -> Option<String> {
+pub(crate) fn dialable_base_url(kronn_url: &str, allow_plain_lan: bool) -> Option<String> {
     let (scheme, authority) = kronn_url.trim_end_matches('/').split_once("://")?;
     let scheme = scheme.to_ascii_lowercase();
     if scheme != "http" && scheme != "https" {
@@ -860,7 +860,7 @@ pub fn deleted_member_pseudo(member: &str) -> Option<String> {
 }
 
 /// Replace the member `from` by `to` in every shared discussion; the count changed.
-pub fn rewrite_member(conn: &Connection, from: &str, to: &str) -> Result<usize> {
+pub(crate) fn rewrite_member(conn: &Connection, from: &str, to: &str) -> Result<usize> {
     let mut stmt = conn.prepare(
         "SELECT id, shared_with_json FROM discussions
          WHERE shared_id IS NOT NULL AND shared_with_json != '[]'",

@@ -214,7 +214,7 @@ pub fn build_openai_chat_body(
 /// Copy of an OpenAI-wire body asking LiteLLM to mark Anthropic cache
 /// breakpoints on the system prompt and the last message. Anthropic caches only
 /// marked prefixes; `None` for other models, which cache implicitly or not at all.
-pub fn with_prompt_cache_hints(body: &Value) -> Option<Value> {
+pub(crate) fn with_prompt_cache_hints(body: &Value) -> Option<Value> {
     let model = body.get("model")?.as_str()?;
     if !model.to_ascii_lowercase().contains("claude") {
         return None;

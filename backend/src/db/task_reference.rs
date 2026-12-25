@@ -2,7 +2,7 @@
 use anyhow::{bail, Context, Result};
 use rusqlite::{Connection, OptionalExtension};
 
-pub fn ensure_task_exists(conn: &Connection, task_id: &str) -> Result<()> {
+pub(crate) fn ensure_task_exists(conn: &Connection, task_id: &str) -> Result<()> {
     let exists: bool = conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM planning_tasks WHERE id = ?1)",
         [task_id],
@@ -14,7 +14,7 @@ pub fn ensure_task_exists(conn: &Connection, task_id: &str) -> Result<()> {
     Ok(())
 }
 
-pub fn resolve_task_id(conn: &Connection, reference: &str) -> Result<String> {
+pub(crate) fn resolve_task_id(conn: &Connection, reference: &str) -> Result<String> {
     if let Some(number) = reference
         .strip_prefix("KT-")
         .or_else(|| reference.strip_prefix("kt-"))

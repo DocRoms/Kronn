@@ -76,7 +76,7 @@ impl From<MissingWorktree> for ConfigCause {
 
 /// The cause a scheduled run of `wf` would fail on before its first step
 /// could help; `lookup` reads a workflow by id.
-pub fn static_cause(
+pub(crate) fn static_cause(
     wf: &Workflow,
     lookup: &dyn Fn(&str) -> Option<Workflow>,
 ) -> Option<ConfigCause> {
@@ -89,7 +89,7 @@ pub fn static_cause(
 }
 
 /// [`static_cause`] read against the stored workflows.
-pub async fn static_cause_now(
+pub(crate) async fn static_cause_now(
     state: &AppState,
     wf: &Workflow,
 ) -> anyhow::Result<Option<ConfigCause>> {
@@ -109,7 +109,7 @@ fn runs_sub_workflows(wf: &Workflow) -> bool {
 }
 
 /// Every stored workflow, by id.
-pub async fn workflows_by_id(state: &AppState) -> anyhow::Result<HashMap<String, Workflow>> {
+pub(crate) async fn workflows_by_id(state: &AppState) -> anyhow::Result<HashMap<String, Workflow>> {
     let all = state
         .db
         .with_read_conn(crate::db::workflows::list_workflows)
@@ -118,7 +118,7 @@ pub async fn workflows_by_id(state: &AppState) -> anyhow::Result<HashMap<String,
 }
 
 /// The configuration cause a finished run failed on, if it failed on one.
-pub fn run_cause(run: &WorkflowRun) -> Option<ConfigCause> {
+pub(crate) fn run_cause(run: &WorkflowRun) -> Option<ConfigCause> {
     if run.status != RunStatus::Failed {
         return None;
     }
@@ -130,7 +130,7 @@ pub fn run_cause(run: &WorkflowRun) -> Option<ConfigCause> {
 }
 
 /// The stored summary of a pause after failed runs; the interface parses it.
-pub fn summary_after_runs(runs: usize, cause: ConfigCause) -> String {
+pub(crate) fn summary_after_runs(runs: usize, cause: ConfigCause) -> String {
     format!(
         "paused after {runs} scheduled runs failed: {}",
         cause.code()
@@ -138,7 +138,7 @@ pub fn summary_after_runs(runs: usize, cause: ConfigCause) -> String {
 }
 
 /// The stored summary of a pause before a run that could only fail.
-pub fn summary_before_run(cause: ConfigCause) -> String {
+pub(crate) fn summary_before_run(cause: ConfigCause) -> String {
     format!("paused before its scheduled run: {}", cause.code())
 }
 
@@ -182,7 +182,11 @@ pub async fn pause(state: &AppState, wf: &Workflow, cause: ConfigCause, summary:
 /// After a scheduled run: when it and the runs before it, up to
 /// [`PAUSE_AFTER_FAILED_RUNS`], all failed on the same configuration cause,
 /// the schedule is paused. Returns whether it was.
-pub async fn after_scheduled_run(state: &AppState, wf: &Workflow, run: &WorkflowRun) -> bool {
+pub(crate) async fn after_scheduled_run(
+    state: &AppState,
+    wf: &Workflow,
+    run: &WorkflowRun,
+) -> bool {
     let Some(cause) = run_cause(run) else {
         return false;
     };

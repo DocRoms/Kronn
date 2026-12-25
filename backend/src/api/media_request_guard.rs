@@ -152,7 +152,7 @@ pub async fn resolve_connection_id(state: &crate::AppState, named: &str) -> Opti
 }
 
 /// Whether a dispatch is the answer to a Stop: its row is Cancelled.
-pub fn dispatch_was_stopped(conn: &Connection, dispatch_id: &str) -> Result<bool> {
+pub(crate) fn dispatch_was_stopped(conn: &Connection, dispatch_id: &str) -> Result<bool> {
     Ok(crate::db::agent_dispatch::get(conn, dispatch_id)?
         .is_some_and(|job| job.status == DispatchStatus::Cancelled))
 }

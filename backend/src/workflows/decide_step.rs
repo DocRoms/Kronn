@@ -48,7 +48,7 @@ pub const MAX_QUESTIONS: usize = 64;
 /// A cold model loads in 8 to 25 s; a warm answer takes under a second.
 const CALL_TIMEOUT: Duration = Duration::from_secs(180);
 
-pub fn default_min_confidence(kind: DecideKind) -> f32 {
+pub(crate) fn default_min_confidence(kind: DecideKind) -> f32 {
     match kind {
         DecideKind::Noul => DEFAULT_MIN_CONFIDENCE_NOUL,
         DecideKind::Choice => DEFAULT_MIN_CONFIDENCE_CHOICE,
@@ -464,7 +464,10 @@ pub fn interpret(
 }
 
 /// The first rule, in rule order, whose signal the step emitted.
-pub fn action_for(rules: &[StepConditionRule], signals: &[String]) -> Option<ConditionAction> {
+pub(crate) fn action_for(
+    rules: &[StepConditionRule],
+    signals: &[String],
+) -> Option<ConditionAction> {
     rules
         .iter()
         .filter(|rule| !rule.contains.is_empty())
@@ -492,7 +495,7 @@ pub async fn execute_decide_step(
 }
 
 /// The step on an already resolved route.
-pub async fn run_decide_step(
+pub(crate) async fn run_decide_step(
     step: &WorkflowStep,
     ctx: &TemplateContext,
     route: &Route,

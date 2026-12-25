@@ -55,7 +55,7 @@ pub enum KronnMarker {
 /// would false-positive on prose like "the agent said KRONN:DISC_META
 /// in the previous turn", which is a real failure mode on long Vibe
 /// replies. Only markers on their own line count.
-pub fn parse_markers(reply: &str) -> Vec<KronnMarker> {
+pub(crate) fn parse_markers(reply: &str) -> Vec<KronnMarker> {
     // Compile once. The unwrap is safe — pattern is a const string;
     // a panic here would mean a refactor introduced a typo and we
     // want to know in tests, not silently skip parsing in prod.
@@ -102,7 +102,7 @@ pub fn parse_markers(reply: &str) -> Vec<KronnMarker> {
 /// failure) yields a System message describing the error rather than
 /// dropping the whole batch. Each resolved marker bumps the disc's
 /// `introspection_call_count` so the UI pill stays in sync.
-pub async fn resolve_markers(
+pub(crate) async fn resolve_markers(
     state: &AppState,
     disc_id: &str,
     markers: &[KronnMarker],

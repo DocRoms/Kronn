@@ -160,7 +160,7 @@ pub fn ollama_show_vision(show: &Value) -> ImageSupport {
 /// LiteLLM: `/model/info` carries `model_info.supports_vision` per deployment.
 /// A deployment LiteLLM does not know leaves it false or absent, which is "not
 /// declared", not "text-only" — hence `Unknown`, never `Unsupported`.
-pub fn litellm_model_info_vision(info: &Value, alias: &str) -> ImageSupport {
+pub(crate) fn litellm_model_info_vision(info: &Value, alias: &str) -> ImageSupport {
     let declared = info["data"].as_array().is_some_and(|entries| {
         entries.iter().any(|entry| {
             entry["model_name"] == alias && entry["model_info"]["supports_vision"] == true

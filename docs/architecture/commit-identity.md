@@ -33,7 +33,7 @@ override.
 settings, what the project inherits (`detected`: repository → Settings › Workers →
 machine), what Kronn commits with (`effective`), where each answer comes from, and
 `global_identity`.
-[src: file: backend/src/api/projects/commit_policy.rs:75#get]
+[src: file: backend/src/api/projects/commit_policy.rs:78#get]
 When that call fails the card says so in the user's language, keeps the form
 editable (the saved settings are read from the workspace) and disables only
 *Utiliser les valeurs détectées*, with the reason as its title.
@@ -77,7 +77,7 @@ but:
   worker commits (`orch-commit-identity:<execution>:worker|principal`, so a resume
   cannot post it twice): *Ce projet n'a pas d'identité de commit : Kronn utilise
   `<email>`. Réglez-la dans la carte du projet.*
-  [src: file: backend/src/api/orchestration.rs:19559-19563#announce_global_commit_identity]
+  [src: file: backend/src/api/orchestration.rs:19566-19570#announce_global_commit_identity]
 - the project card shows the same warning (`global_identity`).
 
 An identity set in Settings › Workers is a decision, so it raises no notice.
@@ -89,12 +89,12 @@ The list is **Settings › Workers › OS junk files** (`workers.os_junk_pattern
 validated on save (`WorkersConfig::validate`, `os_junk_pattern_problem`) and
 published to the process by `config::save` and at boot
 (`worktree::set_os_junk_patterns`).
-[src: file: backend/src/core/worktree.rs:1901-1902#set_os_junk_patterns]
+[src: file: backend/src/core/worktree.rs:1877-1878#set_os_junk_patterns]
 
 - Each lane Kronn creates excludes the patterns in the repository's local exclude
   (`ensure_os_junk_excluded`), without touching a tracked `.gitignore`.
-  [src: file: backend/src/core/worktree.rs:1955-1957#ensure_os_junk_excluded]
+  [src: file: backend/src/core/worktree.rs:1929-1931#ensure_os_junk_excluded]
 - A checkout that holds only junk is not dirty: delivery and cleanup go through.
   A *tracked* junk file that changed is still work.
-  [src: file: backend/src/core/worktree.rs:8468-8474#worktree_dirty_files]
+  [src: file: backend/src/core/worktree.rs:8447-8453#worktree_dirty_files]
 - A type change (`T`, a file replaced by a symlink) is delivered as *Modified*.

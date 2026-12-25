@@ -112,7 +112,7 @@ fn rank(access: ValidationsAccess) -> u8 {
 
 /// KT-2332 — sandbox < docker < full, and `trust_docker` off < on. A request
 /// that lowers one field and widens the other is a widening.
-pub fn reach_change(
+pub(crate) fn reach_change(
     stored: (ValidationsAccess, bool),
     access: Option<ValidationsAccess>,
     trust_docker: Option<bool>,

@@ -58,7 +58,7 @@ pub struct ChildLaunch<'a> {
 /// A mapping may not read a parent variable resolved from the project
 /// environment or the Kronn context: secrets are never forwarded, the child
 /// declares its own. Pure, shared by save-time validation and the executors.
-pub fn secret_mapping_error(
+pub(crate) fn secret_mapping_error(
     step: &WorkflowStep,
     parent_variables: &[PromptVariable],
 ) -> Option<String> {
@@ -101,12 +101,12 @@ pub use super::run_pins::child_project_id;
 
 /// A child running for another project must not attach to the parent's
 /// worktree: that checkout belongs to another repository.
-pub fn pinned_to_another_project(child: &Workflow, parent_project_id: Option<&str>) -> bool {
+pub(crate) fn pinned_to_another_project(child: &Workflow, parent_project_id: Option<&str>) -> bool {
     child_project_id(child, parent_project_id).as_deref() != parent_project_id
 }
 
 /// Whether `step` runs its sub-workflow once per item of a file, as the run reads it.
-pub fn is_foreach(step: &WorkflowStep) -> bool {
+pub(crate) fn is_foreach(step: &WorkflowStep) -> bool {
     step.sub_workflow_foreach_file
         .as_deref()
         .is_some_and(|file| !file.trim().is_empty())
@@ -121,7 +121,7 @@ pub fn foreach_pinned_refusal(child_name: &str) -> String {
 }
 
 /// Every mapped name must be a launch variable of the child.
-pub fn undeclared_mapping_error(step: &WorkflowStep, child: &Workflow) -> Option<String> {
+pub(crate) fn undeclared_mapping_error(step: &WorkflowStep, child: &Workflow) -> Option<String> {
     let mut names: Vec<_> = step.sub_workflow_variables.keys().collect();
     names.sort();
     names
@@ -141,7 +141,7 @@ pub fn undeclared_mapping_error(step: &WorkflowStep, child: &Workflow) -> Option
 }
 
 /// Renders a step's `sub_workflow_variables` strictly in the parent run.
-pub fn render_child_variables(
+pub(crate) fn render_child_variables(
     step: &WorkflowStep,
     ctx: &TemplateContext,
 ) -> Result<std::collections::HashMap<String, String>, String> {
@@ -257,7 +257,7 @@ fn insert_snapshot_marker(
 /// local of a big body keeps its own stack slot, so inlining them here would
 /// charge each nesting level for the whole function.
 #[allow(clippy::too_many_arguments)]
-pub async fn execute_sub_workflow_step(
+pub(crate) async fn execute_sub_workflow_step(
     state: &crate::AppState,
     parent_run_id: &str,
     current_depth: usize,
@@ -902,12 +902,12 @@ pub enum MissingWorktree {
 /// KT-2339 — the first SubWorkflow foreach step of `wf` when a run of its own
 /// gets no git worktree, and why: that step can only fail. Read on the stored
 /// definition, where a project scope stands for the project each run resolves.
-pub fn foreach_without_worktree(wf: &Workflow) -> Option<(&WorkflowStep, MissingWorktree)> {
+pub(crate) fn foreach_without_worktree(wf: &Workflow) -> Option<(&WorkflowStep, MissingWorktree)> {
     foreach_without_worktree_in(wf, wf.project_id.is_some() || wf.project_scope.is_some())
 }
 
 /// [`foreach_without_worktree`] for a run whose project is already resolved.
-pub fn foreach_without_worktree_in(
+pub(crate) fn foreach_without_worktree_in(
     wf: &Workflow,
     has_project: bool,
 ) -> Option<(&WorkflowStep, MissingWorktree)> {
@@ -931,7 +931,7 @@ pub fn foreach_without_worktree_in(
 /// KT-2339 — whether the schedule, the save and readiness check a foreach's
 /// worktree: a Manual workflow runs as a sub-workflow, in its caller's
 /// worktree, or is launched, and a launch is refused on its own.
-pub fn foreach_check_applies(wf: &Workflow) -> bool {
+pub(crate) fn foreach_check_applies(wf: &Workflow) -> bool {
     !matches!(wf.trigger, crate::models::WorkflowTrigger::Manual)
 }
 
@@ -988,7 +988,7 @@ const MAX_FOREACH_ITEMS: usize = 30;
 
 /// Save-time shape of `sub_workflow_foreach_file`: a plain path relative to
 /// the worktree. Blank means no fan-out.
-pub fn validate_foreach_file(path: &str) -> Result<(), String> {
+pub(crate) fn validate_foreach_file(path: &str) -> Result<(), String> {
     let path = path.trim();
     if path.is_empty() {
         return Ok(());
@@ -1081,7 +1081,7 @@ fn read_foreach_file(worktree: &str, path: &str) -> Result<String, String> {
 /// Phase 3b — parse the foreach file content into items. Pure for tests.
 /// Must be a JSON array; empty or oversized arrays are explicit errors (an
 /// empty work-list almost always means the upstream step misfired).
-pub fn parse_foreach_items(content: &str) -> Result<Vec<serde_json::Value>, String> {
+pub(crate) fn parse_foreach_items(content: &str) -> Result<Vec<serde_json::Value>, String> {
     let v: serde_json::Value = serde_json::from_str(content)
         .map_err(|e| format!("foreach file is not valid JSON: {e}"))?;
     let arr = v
@@ -1105,7 +1105,7 @@ pub fn parse_foreach_items(content: &str) -> Result<Vec<serde_json::Value>, Stri
 /// Flip économique (2026-06-12) — map an item's `complexity` onto a model
 /// tier for the child's Agent steps: low → Economy (cheap model on boilerplate),
 /// high → Reasoning, med/absent → None (agent default). Pure for tests.
-pub fn tier_for_complexity(complexity: Option<&str>) -> Option<crate::models::ModelTier> {
+pub(crate) fn tier_for_complexity(complexity: Option<&str>) -> Option<crate::models::ModelTier> {
     match complexity {
         Some("low") => Some(crate::models::ModelTier::Economy),
         Some("high") => Some(crate::models::ModelTier::Reasoning),
@@ -1122,7 +1122,7 @@ pub fn tier_for_complexity(complexity: Option<&str>) -> Option<crate::models::Mo
 ///   completeness contract still holds without an agent).
 ///
 /// Pure for tests.
-pub fn validate_mechanical_files(
+pub(crate) fn validate_mechanical_files(
     item: &serde_json::Value,
 ) -> Result<Vec<(String, String)>, String> {
     let files = item
@@ -1191,7 +1191,7 @@ pub fn aggregate_foreach(succeeded: usize, failed: usize) -> (&'static str, &'st
 /// string-valued top-level keys in the child's `trigger_context`, which the
 /// runner's generic injector ([`inject_trigger_context`]) turns into template
 /// vars. Pure for tests.
-pub fn current_task_template_vars(item: &serde_json::Value) -> Vec<(String, String)> {
+pub(crate) fn current_task_template_vars(item: &serde_json::Value) -> Vec<(String, String)> {
     let mut out = vec![("current_task".to_string(), item.to_string())];
     if let Some(obj) = item.as_object() {
         for (k, v) in obj {
@@ -2011,7 +2011,7 @@ async fn execute_foreach(
 /// B + save-validation). This is the defence-in-depth path for a hand-edited
 /// JSON that slipped a SubWorkflow into `on_failure`: fail loudly, never
 /// recurse from a compensation step.
-pub fn forbidden_in_rollback(step: &WorkflowStep) -> StepOutcome {
+pub(crate) fn forbidden_in_rollback(step: &WorkflowStep) -> StepOutcome {
     fail(
         step,
         Instant::now(),

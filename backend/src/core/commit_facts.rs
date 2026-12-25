@@ -200,7 +200,7 @@ impl CommitFacts {
     /// One line for a worker's brief: the subject shape the history shows, the
     /// ticket key, an example and what CI enforces. `None` when the history is
     /// too short to show a pattern (then the project's own docs rule).
-    pub fn brief_line(&self, lang: RoomLang) -> Option<String> {
+    pub(crate) fn brief_line(&self, lang: RoomLang) -> Option<String> {
         if self.analysed() < MIN_HISTORY {
             return None;
         }

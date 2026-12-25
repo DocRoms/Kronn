@@ -1267,7 +1267,7 @@ fn remove_owned_file(root: &Path, relative: &str, previous: &RepositoryLock) -> 
 
 /// Removes `path`'s parent folders while they are empty, never `root` itself
 /// nor the top-level folder under it (`kronn/`, `.agents/`).
-pub fn remove_empty_parents(root: &Path, path: &Path) {
+pub(crate) fn remove_empty_parents(root: &Path, path: &Path) {
     let mut current = path.parent();
     while let Some(directory) = current {
         let depth = directory
@@ -2002,7 +2002,7 @@ pub fn field_diff(
 /// check itself: `Ok(None)` when it may run (never imported, or its current
 /// content is approved), `Ok(Some(message))` when a human approval is
 /// missing, `Err(_)` when the alignment or the approval could not be read.
-pub fn execution_refusal(
+pub(crate) fn execution_refusal(
     conn: &rusqlite::Connection,
     kind: &str,
     target_id: &str,
@@ -2031,17 +2031,6 @@ pub fn execution_refusal(
             alignment.kind, alignment.slug
         )
     }))
-}
-
-/// [`execution_refusal`] as a run applies it: a missing approval and a failed
-/// check both stop the run, each with its message.
-pub fn ensure_execution_approved(
-    conn: &rusqlite::Connection,
-    kind: &str,
-    target_id: &str,
-    current_hash: &str,
-) -> Result<(), String> {
-    execution_refusal(conn, kind, target_id, current_hash)?.map_or(Ok(()), Err)
 }
 
 /// [`execution_refusal`] of an imported resource's current rendering; a

@@ -130,7 +130,7 @@ fn same_root(a: &Split, b: &Split, flavour: PathFlavour) -> bool {
 /// The folder above every path, compared component by component: never a
 /// project's own folder (a lone project, or one holding the others, gives the
 /// folder above it) and never a bare root. Spelled as the first path spells it.
-pub fn common_parent(paths: &[&str], flavour: PathFlavour) -> Option<String> {
+pub(crate) fn common_parent(paths: &[&str], flavour: PathFlavour) -> Option<String> {
     let split: Vec<Split> = paths.iter().map(|p| Split::new(p, flavour)).collect();
     let first = split.first()?;
     if first.root_len == 0 || split.iter().any(|s| !same_root(first, s, flavour)) {
@@ -153,7 +153,7 @@ pub fn common_parent(paths: &[&str], flavour: PathFlavour) -> Option<String> {
 }
 
 /// `path` without the separators after its last name; a bare root stays whole.
-pub fn trim_trailing_separators(path: &str, flavour: PathFlavour) -> &str {
+pub(crate) fn trim_trailing_separators(path: &str, flavour: PathFlavour) -> &str {
     let bytes = path.as_bytes();
     let root = root_len(bytes, flavour);
     let mut end = bytes.len();
@@ -180,7 +180,7 @@ pub fn join(parent: &str, name: &str, flavour: PathFlavour) -> String {
 /// A folder a hard delete never removes: a root (`/`, `C:\`, `\\server\share`,
 /// or no folder at all), one of `homes`, or a folder above one. Compared
 /// ignoring case: one refusal too many costs a manual delete, one too few a home.
-pub fn is_protected_folder(path: &str, homes: &[&str], flavour: PathFlavour) -> bool {
+pub(crate) fn is_protected_folder(path: &str, homes: &[&str], flavour: PathFlavour) -> bool {
     let target = Split::new(path, flavour);
     if target.components.is_empty() {
         return true;

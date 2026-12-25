@@ -78,7 +78,7 @@ pub struct ReportTelemetryResponse {
 }
 
 /// `POST /api/discussions/{id}/telemetry`
-pub async fn report_telemetry(
+pub(crate) async fn report_telemetry(
     State(state): State<AppState>,
     Path(disc_id): Path<String>,
     Json(request): Json<ReportTelemetryRequest>,
@@ -189,7 +189,7 @@ pub async fn report_telemetry(
 ///
 /// What share of CLI sessions Kronn can actually account for. Reported per agent
 /// type because coverage is a per-vendor fact: a collector exists or it does not.
-pub async fn telemetry_coverage(
+pub(crate) async fn telemetry_coverage(
     State(state): State<AppState>,
 ) -> Json<ApiResponse<Vec<TelemetryCoverage>>> {
     match state.db.with_conn(crate::db::cli_telemetry::coverage).await {
@@ -203,7 +203,7 @@ pub async fn telemetry_coverage(
 /// The two figures a discussion header shows — KT-254. Two, never one: see
 /// `DiscussionTokenCost` for why adding a per-reply cost to a whole-session
 /// running total produces a number with no meaning.
-pub async fn discussion_token_cost(
+pub(crate) async fn discussion_token_cost(
     State(state): State<AppState>,
     Path(disc_id): Path<String>,
 ) -> Json<ApiResponse<crate::db::cli_telemetry::DiscussionTokenCost>> {

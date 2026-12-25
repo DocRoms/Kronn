@@ -34,7 +34,7 @@ pub struct MediaReferenceImage {
 impl MediaReferenceImage {
     /// `data:` form, which is what an inline image looks like on every
     /// OpenAI-shaped route.
-    pub fn data_url(&self) -> String {
+    pub(crate) fn data_url(&self) -> String {
         use base64::Engine as _;
         format!(
             "data:{};base64,{}",

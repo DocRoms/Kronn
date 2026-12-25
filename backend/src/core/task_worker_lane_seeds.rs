@@ -53,7 +53,7 @@ const MARKER_FILE: &str = crate::core::worktree::LANE_SEEDS_MARKER_FILE;
 /// A declared seed as a normalized repository-relative path with `/`
 /// separators, or why it cannot be one. Refuses absolute paths, `..`, the
 /// repository root, a `.git` component and Kronn's own `.kronn` directory.
-pub fn normalize_seed_path(raw: &str) -> Result<String, String> {
+pub(crate) fn normalize_seed_path(raw: &str) -> Result<String, String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return Err("a lane seed path is empty".into());

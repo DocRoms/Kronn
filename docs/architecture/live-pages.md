@@ -172,7 +172,7 @@ keep calling the originals.
 [src: file: backend/scripts/disc-introspection-mcp.py:9093-9108#call_workflow_clone]
 [src: file: backend/src/api/artifact_portability/import.rs:802-804#approved_quick_exec_ids]
 [src: file: backend/src/api/artifact_portability/import.rs:1220-1222#digest]
-[src: file: frontend/src/components/ArtifactImportDialog.tsx:105#setApprovedExecIds]
+[src: file: frontend/src/components/ArtifactImportDialog.tsx:104#setApprovedExecIds]
 
 An export carries no dataset values. A file exported before #273 still does:
 its imported snapshots retain the publisher's values, including any identity a
@@ -376,7 +376,7 @@ transaction as the runs; the confirmations count them apart from the run's
 working files. `DELETE /api/workflows/{id}/runs/{run_id}` deletes only a run of
 workflow `id`: a run of another workflow, or an unknown one, answers `Run not
 found` and nothing is deleted.
-[src: file: backend/src/api/workflows.rs:10592-10618#delete_run]
+[src: file: backend/src/api/workflows.rs:10676-10702#delete_run]
 A link names its run in `run_retention::REFERENCING_COLUMNS`, so retention
 never trims nor deletes such a run.
 [src: file: backend/src/db/step_artifacts.rs:198-207#delete]
@@ -944,7 +944,7 @@ stored as the JSON value; if it does not parse, the step fails the same way.
 Other text is published as a string. The Exec output is scrubbed of the
 project's GitHub token before it reaches the run record or an Artifact.
 `[src: file: backend/src/workflows/exec_step.rs:61-63#MAX_PUBLISH_OUTPUT_BYTES]`
-`[src: file: backend/src/workflows/exec_step.rs:1001-1006#secrets]`
+`[src: file: backend/src/workflows/exec_step.rs:1010-1015#secrets]`
 `[src: file: backend/src/workflows/publish_page_step.rs:158-171#from_exec]`
 `[src: file: backend/src/workflows/publish_page_step.rs:186-232#exec_value]`
 
@@ -1140,10 +1140,10 @@ preserve an existing execution when reassignment is possible, and present a
 resource wait separately from a failed plan. Do not send a generation request
 merely to guess whether a quota is available.
 [src: file: backend/src/models/orchestration.rs:1242-1265#TaskWorkerTier]
-[src: file: backend/src/api/orchestration.rs:23398-23599#reassign_execution]
-[src: file: backend/src/api/orchestration.rs:24800-24842#bounded_provider_quota_details]
-[src: file: backend/src/api/orchestration.rs:25047-25095#task_worker_catalogue]
-[src: file: backend/src/api/orchestration.rs:25097-25167#task_exec_prepare]
+[src: file: backend/src/api/orchestration.rs:23405-23606#reassign_execution]
+[src: file: backend/src/api/orchestration.rs:24807-24849#bounded_provider_quota_details]
+[src: file: backend/src/api/orchestration.rs:25054-25102#task_worker_catalogue]
+[src: file: backend/src/api/orchestration.rs:25104-25174#task_exec_prepare]
 
 A `user_input` value may also carry a `<page.…>` `source_ref`: when the card
 opens, `POST /api/live-page-actions/{id}/prefill` resolves it server-side for
@@ -1227,7 +1227,7 @@ Quick APIs, Quick Execs, root and child workflows. A late validation or SQL
 failure rolls everything back and preserves existing resources. The Artifact
 creation helper accepts the caller's transaction; starting and committing a
 separate Artifact transaction inside an import would break this guarantee.
-[src: file: backend/src/api/workflows.rs:7648-7650#create_live_page_in_transaction]
+[src: file: backend/src/api/workflows.rs:7754-7756#create_live_page_in_transaction]
 [src: file: backend/src/db/live_pages.rs:131-263#create_live_page_in_transaction]
 
 Kronn-bundled declarative charts are the default. Custom JavaScript and D3 are
@@ -1268,15 +1268,16 @@ bridge-token list and the handlers refuse a bridge caller.
   `navigator.userActivation.isActive`; the Kronn UI sends `trusted: true` with
   no typed value, and ignores an answer that arrives after the reader changed
   Artifact or opened another card. The claim records the approval id and
-  fingerprint. `create_manual_run_admitted` then runs `admit_run`, inserts the
-  run and pins it (`run_pins::pin_within`) in one transaction, against the
+  fingerprint. `create_manual_run_coded` then runs `admit_run`, inserts the
+  run and pins it (`run_pins::pin_within_with_profiles`) in one transaction, against the
   definition it read: a claim from an older approval, an edit or a revocation
   before that point is refused, and nothing after it changes what runs. A row
   in flight is never relaunched; one row waits 2 s between trusted launches
   and one action allows 30 per minute.
 - **Revocation.** Deletes the row; the next click opens the card.
-[src: file: backend/src/api/workflows.rs:7912-8108#create_manual_run_admitted]
-[src: file: backend/src/workflows/run_pins.rs:96-106#pin_within]
+[src: file: backend/src/api/live_page_actions.rs:288-295]
+[src: file: backend/src/api/workflows.rs:8050-8073#create_manual_run_coded]
+[src: file: backend/src/workflows/run_pins.rs:105-111#pin_within_with_profiles]
 [src: file: backend/src/db/live_page_action_trusts.rs:31-35#ROW_MIN_INTERVAL_SECS]
 
 Embed permission (third-party embeds) is a separate mechanism and is not
@@ -1486,7 +1487,7 @@ for the final update. If that update fails once the import committed (the list
 changed meanwhile, the configuration cannot be saved), the result lists those
 sites in `not_allowed_embed_origins` with `embed_origins_error`, and the dialog
 says so before opening the Artifact.
-[src: file: frontend/src/components/ArtifactImportDialog.tsx:253#embed_origins]
+[src: file: frontend/src/components/ArtifactImportDialog.tsx:254#embed_origins]
 [src: file: backend/src/api/artifact_portability/import.rs:96-109#origins_to_allow]
 [src: file: backend/src/api/artifact_portability/import.rs:1844-1849#apply_changes]
 [src: file: backend/src/core/embed_origins.rs:217-218#MAX_EMBED_ORIGINS@use]
@@ -1597,7 +1598,10 @@ coupling the template to every upstream provider response.
 ## Agent and MCP authoring contract
 
 The built-in Workflow Architect and the `kronn-internal` MCP expose the same
-thirteen-step taxonomy. HTTP agents reach the same five Artifact tools through their
+sixteen step types.
+[src: file: backend/src/models/workflows.rs:1606-1624#StepType]
+[src: file: backend/src/api/workflows.rs:2473]
+HTTP agents reach the same five Artifact tools through their
 native catalogue ([Native Artifact tools](../operations/native-page-tools.md)). For an Artifact pipeline, an agent must discover dependencies
 before composing the workflow:
 

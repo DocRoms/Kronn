@@ -57,7 +57,7 @@ The recurrence also exposed that non-terminal old executions and unregistered
 manual worktrees do not become reclaimable merely because a planning task is
 done. KT-638 keeps prevention open: it does not lower disk thresholds, ignore
 tests, scan recursively on a failing request, or authorise deletion of active
-or unowned targets. [src: file: backend/src/db/orchestration.rs:429-542#worktree_cleanup_liveness] [src: file: backend/src/core/worktree.rs:1290-1354#ensure_build_disk_headroom]
+or unowned targets. [src: file: backend/src/db/orchestration.rs:429-542#worktree_cleanup_liveness] [src: file: backend/src/core/worktree.rs:1266-1330#ensure_build_disk_headroom]
 
 The retained maintenance record distinguishes each authorised batch. These are
 dated physical free-space observations, not quotas or reusable deletion grants:
@@ -188,11 +188,11 @@ created only at Cargo's exact target path when its immediate parent is already a
 real directory; an existing symlink, non-directory, or inspection failure is
 refused. Non-Cargo
 validations use their declared working directory. A critical-space refusal is
-stored as a refused validation rather than a pass. [src: file: backend/src/core/worktree.rs:1290-1354#ensure_build_disk_headroom]
-[src: file: backend/src/api/orchestration.rs:11735-11792#validation_build_path]
-[src: file: backend/src/api/orchestration.rs:11790-11886#validation_metadata_command]
-[src: file: backend/src/api/orchestration.rs:11560-11577#run_one_validation_with@use]
-[src: file: backend/src/api/orchestration.rs:12032-12094#run_one_validation_checked_with_runner]
+stored as a refused validation rather than a pass. [src: file: backend/src/core/worktree.rs:1266-1330#ensure_build_disk_headroom]
+[src: file: backend/src/api/orchestration.rs:11742-11799#validation_build_path]
+[src: file: backend/src/api/orchestration.rs:11797-11893#validation_metadata_command]
+[src: file: backend/src/api/orchestration.rs:11567-11584#run_one_validation_with@use]
+[src: file: backend/src/api/orchestration.rs:12039-12101#run_one_validation_checked_with_runner]
 
 There is intentionally no automatic lifecycle cleanup for the interactive
 target or unknown qualification caches. The only automatic reclamation remains
@@ -206,7 +206,7 @@ target and configured critical threshold, while the maintenance inventory lists
 managed candidates and their refusal reason. An operator may request a manual,
 path-specific reclaim only after the inventory's ownership and terminal-state
 checks; this document does not authorise a broad purge or deletion of unknown,
-active, or leased targets. [src: file: backend/src/core/worktree.rs:1249-1284#ensure_disk_headroom_for] [src: file: scripts/dev-backend-build-guard.sh:41-44#critical_gib]
+active, or leased targets. [src: file: backend/src/core/worktree.rs:1225-1260#ensure_disk_headroom_for] [src: file: scripts/dev-backend-build-guard.sh:41-44#critical_gib]
 [src: file: backend/src/api/maintenance.rs:125-190#list_build_artifacts]
 [src: file: backend/src/db/orchestration.rs:429-542#worktree_cleanup_liveness]
 
@@ -330,7 +330,7 @@ answer is known a spawn runs at normal priority while a re-check, at most every
 [src: file: backend/src/core/cmd.rs:391-400#sync_cmd_with]
 [src: file: backend/src/core/task_worker_env.rs:853]
 [src: file: backend/src/core/task_worker_lane_warm.rs:917]
-[src: file: backend/src/agents/runner.rs:16979-16988#agent_launch_priority]
+[src: file: backend/src/agents/runner.rs:16983-16992#agent_launch_priority]
 [src: file: backend/src/core/quick_exec.rs:683-707#build_command]
 [src: file: backend/src/workflows/steps.rs:1413]
 [src: file: backend/src/workflows/exec_step.rs:74-90#EXEC_STEP_PRIORITY]
@@ -546,9 +546,9 @@ project whose seed lacks a fresh `aws-lc-sys`, then read `lane_warm_start`
 [src: file: backend/src/core/task_worker_env.rs:152-172#compiler_temp_env_for]
 [src: file: backend/src/core/task_worker_lane_warm.rs:1701-1713#warm_lane_cancellable]
 [src: file: backend/src/core/task_worker_lane_warm.rs:3426-3438#first_build_args]
-[src: file: backend/src/core/project_toolchains.rs:664#has_lib_target]
+[src: file: backend/src/core/project_toolchains.rs:657#has_lib_target]
 [src: file: backend/src/core/task_worker_sandbox.rs:445-499#seatbelt_profile_with]
-[src: file: backend/src/api/orchestration.rs:17460-17513#warm_failure_notice]
+[src: file: backend/src/api/orchestration.rs:17467-17520#warm_failure_notice]
 
 ## Seed and lane agree on the C flags (KT-1742)
 
@@ -1067,9 +1067,9 @@ load, not a performance guarantee.
 
 [src: file: backend/src/models/setup.rs:150-164#bash_max_timeout_min]
 [src: file: backend/src/models/setup.rs:379-386#effective_bash_timeouts_ms]
-[src: file: backend/src/core/task_worker_env.rs:1211-1221#apply_bash_timeouts]
-[src: file: backend/src/agents/runner.rs:17497#apply_bash_timeouts]
-[src: file: backend/src/core/worktree.rs:6768-6769#set_bash_timeouts]
+[src: file: backend/src/core/task_worker_env.rs:1215-1225#apply_bash_timeouts]
+[src: file: backend/src/agents/runner.rs:17504#apply_bash_timeouts]
+[src: file: backend/src/core/worktree.rs:6747-6748#set_bash_timeouts]
 [src: file: backend/src/core/process_env.rs:321-322#BASH_DEFAULT_TIMEOUT_MS]
 [src: file: backend/src/api/orchestration.rs:11553-11563]
 [src: file: backend/src/core/task_worker_lane_warm.rs:949]
@@ -1127,9 +1127,9 @@ Cargo (`pnpm tauri build`) is not detected: the rule reads binaries, not scripts
 [src: file: backend/src/core/task_worker_warm_skip.rs:81#cold_target_note]
 [src: file: backend/src/core/task_worker_lane_warm.rs:3486-3494#warm_worktree]
 [src: file: backend/src/core/task_worker_lane_warm.rs:661-663#skipped_by_validations]
-[src: file: backend/src/api/orchestration.rs:16753-16758#warm_lane_for_validations]
-[src: file: backend/src/api/orchestration.rs:17668-17671#record_toolchain_smoke_check_on]
-[src: file: backend/src/db/orchestration.rs:9940#refusal_for]
+[src: file: backend/src/api/orchestration.rs:16760-16765#warm_lane_for_validations]
+[src: file: backend/src/api/orchestration.rs:17675-17678#record_toolchain_smoke_check_on]
+[src: file: backend/src/db/orchestration.rs:9943#refusal_for]
 
 ## One warm seed per integration branch (KT-1727, slice 1)
 
@@ -1534,13 +1534,13 @@ lane's own seed refresh their own bound plus the grace: its supervisor no longer
 gives such a wait up at the first-build bound and dispatches it cold.
 [src: file: backend/src/core/task_worker_lane_warm.rs:1425-1429#slot_wait]
 [src: file: backend/src/core/task_worker_lane_warm.rs:1405-1414#exceeded]
-[src: file: backend/src/api/orchestration.rs:15901-15914#park_lane_wait_exceeded]
-[src: file: backend/src/api/orchestration.rs:21972#LaneWaitExceeded]
-[src: file: backend/src/api/orchestration.rs:25666#LaneWaitExceeded]
+[src: file: backend/src/api/orchestration.rs:15908-15921#park_lane_wait_exceeded]
+[src: file: backend/src/api/orchestration.rs:21979#LaneWaitExceeded]
+[src: file: backend/src/api/orchestration.rs:25673#LaneWaitExceeded]
 [src: file: backend/src/core/task_worker_lane_warm.rs:2566-2686#choose_integration_seed]
 [src: file: backend/src/core/task_worker_lane_warm.rs:3634-3738#refresh_newest]
 [src: file: backend/src/core/warm_beacon.rs:355-375#mark_beyond]
-[src: file: backend/src/api/orchestration.rs:5392#WaitExceeded]
+[src: file: backend/src/api/orchestration.rs:5399#WaitExceeded]
 
 **A seed that fails or times out.** Its slot frees and the lanes queued behind
 it take a slot in turn. A lane at the tip finds the failure recorded for that
@@ -1615,10 +1615,10 @@ result carries the same `build` measure when cargo printed its phases.
 [src: file: backend/src/core/quick_exec.rs:1385-1397#run_build_measure]
 [src: file: backend/src/core/quick_exec.rs:1409-1459#build_measure]
 [src: file: backend/src/models/agent_jobs.rs:81-95#BuildMeasure]
-[src: file: backend/src/api/orchestration.rs:11450-11478#record_validation_result]
+[src: file: backend/src/api/orchestration.rs:11457-11485#record_validation_result]
 [src: file: backend/src/db/orchestration.rs:10219-10242#lane_gate_wait_ms]
 [src: file: backend/src/api/orchestration.rs:20787-20828#execution_build_timing@use]
-[src: file: backend/src/api/orchestration.rs:25718-25751#build_timing_line]
+[src: file: backend/src/api/orchestration.rs:25725-25760#build_timing_line]
 [src: file: backend/src/models/orchestration.rs:1725-1742#TaskExecutionBuildTiming]
 
 Tests: `kt1727_cargo_s_phases_and_compiled_crates_are_read_from_its_output`,

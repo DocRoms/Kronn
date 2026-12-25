@@ -36,7 +36,7 @@ pub struct TrustStore {
 
 /// Vibe honours `VIBE_HOME` above `~/.vibe`; `KRONN_HOST_HOME` covers the
 /// Docker case where the container's `HOME` is not the user's.
-pub fn vibe_home() -> Option<PathBuf> {
+pub(crate) fn vibe_home() -> Option<PathBuf> {
     if let Ok(explicit) = crate::core::child_env::var("VIBE_HOME") {
         if !explicit.trim().is_empty() {
             return Some(PathBuf::from(explicit));
@@ -52,7 +52,7 @@ pub fn vibe_home() -> Option<PathBuf> {
     None
 }
 
-pub fn trusted_folders_path() -> Option<PathBuf> {
+pub(crate) fn trusted_folders_path() -> Option<PathBuf> {
     vibe_home().map(|dir| dir.join("trusted_folders.toml"))
 }
 
@@ -67,7 +67,7 @@ fn normalize(path: &Path) -> String {
 }
 
 impl TrustStore {
-    pub fn from_toml(raw: &str) -> Self {
+    pub(crate) fn from_toml(raw: &str) -> Self {
         let parsed = match toml::from_str::<toml::Table>(raw) {
             Ok(t) => t,
             // Vibe rewrites an unparseable store as empty, i.e. every path

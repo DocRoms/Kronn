@@ -141,7 +141,7 @@ pub fn record_validated(conn: &Connection, run_id: &str, by: &str, at: &str) -> 
 
 /// Title family of generated validation discussions: "Validation audit AI",
 /// "Validation audit <kind>" for a sub-audit, "Validation audit partiel (…)".
-pub fn is_validation_title(title: &str) -> bool {
+pub(crate) fn is_validation_title(title: &str) -> bool {
     title == "Validation audit AI" || title.starts_with("Validation audit ")
 }
 

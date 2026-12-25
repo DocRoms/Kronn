@@ -169,7 +169,7 @@ fn default_key_name() -> String {
 /// Write the Google API key to ~/.gemini/settings.json
 /// Used by sync_agent_tokens to push Kronn keys to Gemini CLI.
 /// Errors name the file only, never the key.
-pub fn write_gemini_key(key: Option<&str>) -> Result<(), String> {
+pub(crate) fn write_gemini_key(key: Option<&str>) -> Result<(), String> {
     if let Some(refusal) = crate::core::mcp_scanner::home_credential_write_refusal() {
         return Err(refusal.to_string());
     }

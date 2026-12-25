@@ -453,7 +453,7 @@ fn validate_json_data_steps(steps: &[WorkflowStep]) -> Result<(), String> {
 /// stops a typo like `7152` (vs `EW-7152`) from reaching the API as a
 /// literal path param and 404ing.
 #[cfg_attr(not(any(test, feature = "test-support")), allow(dead_code))]
-pub fn validate_launch_variables(
+pub(crate) fn validate_launch_variables(
     declared: &[crate::models::PromptVariable],
     provided: &std::collections::HashMap<String, String>,
 ) -> Result<(), String> {
@@ -756,7 +756,7 @@ fn validate_child_variable_mappings(
 /// A TriggerWorkflow target must exist, and every mapped variable must be
 /// declared by the child. `start_id` names the workflow being saved, whose
 /// new declarations are `own`: a workflow may trigger itself.
-pub fn validate_child_targets(
+pub(crate) fn validate_child_targets(
     start_id: &str,
     own: &Workflow,
     steps: &[WorkflowStep],
@@ -840,7 +840,7 @@ fn foreach_worktree_refusal(wf: &Workflow) -> Option<ApiResponse<Workflow>> {
 
 /// KT-2339 — the refusal of a launch that could only fail at a SubWorkflow
 /// step, in the coded form; `has_project` once the run's project is resolved.
-pub fn config_launch_refusal(
+pub(crate) fn config_launch_refusal(
     wf: &Workflow,
     has_project: bool,
     lookup: &dyn Fn(&str) -> Option<Workflow>,
@@ -942,7 +942,7 @@ async fn validate_sub_workflow_graph_db(
 /// Re-validates, with `start_id`'s new steps, every workflow that reaches it
 /// through SubWorkflow steps: editing a child later must not give a parent a
 /// Gate, a cycle or too deep a nesting.
-pub fn validate_sub_workflow_parents(
+pub(crate) fn validate_sub_workflow_parents(
     start_id: &str,
     start_steps: &[WorkflowStep],
     workflows: &[Workflow],
@@ -1544,7 +1544,7 @@ pub fn validate_step_required_fields(s: &WorkflowStep) -> Result<(), String> {
 /// API plugins / endpoints up-front, without re-fetching each workflow's full
 /// step list. (Exec/JsonData config issues are NOT counted here — they're
 /// validated separately and rarely the architect's gap.)
-pub fn count_misconfigured_steps(steps: &[WorkflowStep]) -> u32 {
+pub(crate) fn count_misconfigured_steps(steps: &[WorkflowStep]) -> u32 {
     steps
         .iter()
         .filter(|s| validate_step_required_fields(s).is_err())
@@ -2923,7 +2923,7 @@ pub fn clear_human_approvals(steps: &mut [WorkflowStep]) {
 /// tracked by: `main`, `setup`, `stdin` and every CollectApiData source. The
 /// identity carries the step type and the pinned scripts, so flipping the type
 /// or re-pinning a script is a change of the line.
-pub fn line_identities(step: &WorkflowStep) -> Vec<(String, serde_json::Value)> {
+pub(crate) fn line_identities(step: &WorkflowStep) -> Vec<(String, serde_json::Value)> {
     let step_type = serde_json::to_value(&step.step_type).unwrap_or_default();
     let scripts = serde_json::to_value(&step.exec_script_files).unwrap_or_default();
     let mut lines = Vec::new();
@@ -3079,7 +3079,7 @@ pub fn mark_line_writers(
 /// [`mark_line_writers`], where `other` is the workflow's other stored list:
 /// a step a human moves from one list to the other keeps the agent's lines
 /// the agent's (KT-2212 round 17).
-pub fn mark_line_writers_among(
+pub(crate) fn mark_line_writers_among(
     steps: &mut [WorkflowStep],
     stored: &[WorkflowStep],
     other: &[WorkflowStep],
@@ -3143,7 +3143,7 @@ pub fn mark_line_writers_among(
 
 /// The steps an agent wrote that wait for a human's approval, as a notice
 /// for whoever saved them (KT-1017).
-pub fn awaiting_approval_notice(wf: &Workflow) -> Option<String> {
+pub(crate) fn awaiting_approval_notice(wf: &Workflow) -> Option<String> {
     let names: Vec<&str> = wf
         .steps
         .iter()
@@ -3375,7 +3375,7 @@ pub fn creates_an_approval(steps: &[WorkflowStep], on_failure: &[WorkflowStep]) 
 
 /// `sent` as a save writes it, its foreign fields dropped, so a route decides
 /// on the steps the write then checks again (KT-2212 round 17).
-pub fn as_written(sent: &[WorkflowStep]) -> Vec<WorkflowStep> {
+pub(crate) fn as_written(sent: &[WorkflowStep]) -> Vec<WorkflowStep> {
     let mut steps = sent.to_vec();
     drop_foreign_fields(&mut steps);
     steps
@@ -3434,7 +3434,7 @@ pub const AN_AGENT: &str = "an agent";
 
 /// Records why Kronn disabled these workflows on its own (KT-1037); a
 /// failure is logged, never surfaced: the disable itself already happened.
-pub async fn record_auto_disable(
+pub(crate) async fn record_auto_disable(
     state: &AppState,
     ids: Vec<String>,
     reason: AutoDisableReason,
@@ -3489,7 +3489,9 @@ pub async fn list_auto_disabled(
 
 /// The review list: workflows Kronn disabled on its own, then the enabled ones
 /// that hold lines awaiting approval, each with the lines read from readiness.
-pub fn approval_review(conn: &rusqlite::Connection) -> anyhow::Result<Vec<AutoDisabledWorkflow>> {
+pub(crate) fn approval_review(
+    conn: &rusqlite::Connection,
+) -> anyhow::Result<Vec<AutoDisabledWorkflow>> {
     let mut pending = crate::workflows::readiness::pending_approvals_by_workflow(conn)?;
     let mut items = crate::db::workflows::list_auto_disabled(conn)?;
     let workflows = crate::db::workflows::list_workflows(conn)?;
@@ -3765,7 +3767,7 @@ fn approval_order(req: &ApproveWorkflowLinesRequest) -> Vec<String> {
 /// The selection a request confirms, as the journal names what its proof was
 /// spent on: a digest of its lines and of the workflows it enables, in no
 /// particular order, with the counts; never a line or a code (KT-2152).
-pub fn approval_selection(req: &ApproveWorkflowLinesRequest) -> String {
+pub(crate) fn approval_selection(req: &ApproveWorkflowLinesRequest) -> String {
     use sha2::{Digest, Sha256};
     let mut lines: Vec<String> = req
         .lines
@@ -3792,7 +3794,7 @@ pub fn approval_selection(req: &ApproveWorkflowLinesRequest) -> String {
 /// Whether `req` names exactly what the review shows now: each line still
 /// waits as shown (workflow, step, chain), and no workflow it names, by a line
 /// or in `ids`, waits on a line it leaves out, its sub-workflows' included.
-pub fn shown_lines_match(
+pub(crate) fn shown_lines_match(
     review: &[AutoDisabledWorkflow],
     req: &ApproveWorkflowLinesRequest,
 ) -> bool {
@@ -4302,7 +4304,7 @@ pub async fn create_as(
 }
 
 /// [`create_as`] naming the agent for the record of its disabled workflow.
-pub async fn create_as_labeled(
+pub(crate) async fn create_as_labeled(
     state: AppState,
     req: CreateWorkflowRequest,
     writer: WorkflowWriter,
@@ -4862,12 +4864,12 @@ pub const APPROVAL_NEEDS_PROOF: &str = "Approving an Exec step is an activation:
 /// gives an approval, which needs the strong proof as any human approval of a
 /// Quick Exec does (KT-1496; KT-2212 round 17, B3): a step whose box is ticked
 /// that is not, unchanged, an approval already stored in that list (same
-/// name, same lines, approved, and not a level's mark this save replaces:
-/// [`replaces_a_level_mark`]). Whoever wrote the lines: a token-less caller on
+/// name, same lines, approved, and not a level's mark this save replaces).
+/// Whoever wrote the lines: a token-less caller on
 /// this machine counts as a human. A new step, a rename, a move to the other
 /// list, a changed line and a revoke then a re-approve all give one; an echo
 /// save gives none.
-pub fn approval_needs_proof(stored: &[WorkflowStep], sent: &[WorkflowStep]) -> bool {
+pub(crate) fn approval_needs_proof(stored: &[WorkflowStep], sent: &[WorkflowStep]) -> bool {
     sent.iter().any(|step| {
         step.exec_unmodelled_args_approved == Some(true)
             && !stored.iter().any(|known| {
@@ -4904,22 +4906,6 @@ fn as_proof_refusal(response: ApiResponse<Workflow>) -> axum::response::Response
         axum::http::StatusCode::OK
     };
     (status, Json(response)).into_response()
-}
-
-/// Whether `sent` replaces a trust level's mark on a stored step: the human's
-/// explicit approval (`exec_approved_by_trust: false` with the approval ticked,
-/// which a read never returns) of an unchanged step a level approved
-/// (KT-2212 round 15, N4). [`mark_line_writers`] then drops the level's mark.
-pub fn replaces_a_level_mark(stored: &[WorkflowStep], sent: &[WorkflowStep]) -> bool {
-    sent.iter().any(|step| {
-        step.exec_approved_by_trust == Some(false)
-            && step.exec_unmodelled_args_approved == Some(true)
-            && stored.iter().any(|known| {
-                known.name == step.name
-                    && known.exec_approved_by_trust == Some(true)
-                    && line_identities(known) == line_identities(step)
-            })
-    })
 }
 
 pub async fn update_as(
@@ -4982,7 +4968,7 @@ pub struct UpdateWorkflowStepRequest {
 }
 
 /// The step list with one step's fields replaced, or why it cannot be.
-pub fn patch_step(
+pub(crate) fn patch_step(
     mut steps: Vec<WorkflowStep>,
     req: &UpdateWorkflowStepRequest,
 ) -> Result<Vec<WorkflowStep>, String> {
@@ -5026,7 +5012,7 @@ pub fn patch_step(
 
 /// Every field name `WorkflowStep` deserializes, read from serde's own list so
 /// it can never drift from the struct.
-pub fn step_field_names() -> &'static [&'static str] {
+pub(crate) fn step_field_names() -> &'static [&'static str] {
     use serde::de::{Error, Visitor};
     struct Probe<'a>(&'a mut &'static [&'static str]);
     impl<'de> serde::Deserializer<'de> for Probe<'_> {
@@ -5076,7 +5062,7 @@ pub async fn update_step(
 /// The body of `PATCH /api/workflows/:id/step`. With no `strong` (an
 /// in-process caller), a human's replacement of a level's mark is refused
 /// (KT-2212 round 15, N4); `Err` is the route's refusal for want of the proof.
-pub async fn update_step_as(
+pub(crate) async fn update_step_as(
     state: AppState,
     id: String,
     bridge: Option<axum::Extension<crate::core::bridge_token::BridgeCaller>>,
@@ -5850,7 +5836,7 @@ const WORKFLOW_EXPORT_KIND: &str = "kronn.workflow";
 /// #10 — the non-empty `sub_workflow_id`s referenced by a step list's
 /// SubWorkflow and TriggerWorkflow steps. Used to bundle (export) and remap
 /// (import) the child workflow graph. Pure + unit-tested.
-pub fn sub_workflow_child_ids(steps: &[WorkflowStep]) -> Vec<String> {
+pub(crate) fn sub_workflow_child_ids(steps: &[WorkflowStep]) -> Vec<String> {
     steps
         .iter()
         .filter(|s| {
@@ -5873,7 +5859,7 @@ pub fn workflow_sub_workflow_child_ids(workflow: &Workflow) -> Vec<String> {
 
 /// The workflows an export carries with `workflow`: its sub-workflows and
 /// the workflows its refs name (KT-1448).
-pub fn workflow_bundled_child_ids(workflow: &Workflow) -> Vec<String> {
+pub(crate) fn workflow_bundled_child_ids(workflow: &Workflow) -> Vec<String> {
     workflow_sub_workflow_child_ids(workflow)
         .into_iter()
         .chain(crate::workflows::refs::ids_of(&workflow.refs, ResourceRefKind::Workflow).cloned())
@@ -7950,27 +7936,6 @@ async fn import_workflow_written(
     }
 }
 
-/// POST /api/workflows/:id/trigger — Manual trigger with SSE streaming.
-/// 0.6.0 UX pass — accepts an optional JSON body with `variables` (manual
-/// launch). When the workflow has declared `variables`, required ones
-/// must be filled (400 if not). Variable values land in the run's
-/// encrypted execution-variable snapshot, never in `trigger_context`.
-/// Legacy callers that send no body still work — `Option<Json<...>>` ➜
-/// `None` → no variables → exactly the previous behaviour.
-pub async fn start_manual_run(
-    state: &AppState,
-    workflow_id: &str,
-    provided_vars: std::collections::HashMap<String, String>,
-    initial_state: std::collections::HashMap<String, String>,
-    event_sender: Option<tokio::sync::mpsc::Sender<crate::workflows::runner::RunEvent>>,
-    launch: crate::core::launch_context::LaunchContext,
-) -> Result<WorkflowRun, String> {
-    let (wf, run) =
-        create_manual_run(state, workflow_id, provided_vars, initial_state, launch).await?;
-    spawn_manual_run(state, wf, run.clone(), event_sender, false);
-    Ok(run)
-}
-
 /// Creates a manual run with a fresh id. See [`create_manual_run_coded`]
 /// for the admission path shared with the UI, Artifacts, discussions and MCP.
 pub async fn create_manual_run(
@@ -7994,7 +7959,7 @@ pub async fn create_manual_run(
 /// Same admission path as [`create_manual_run`], with a caller-reserved run id.
 /// Question resumption passes its reserved id directly to [`create_manual_run_coded`]
 /// so the question card can translate a launch refusal.
-pub async fn create_manual_run_with_id(
+pub(crate) async fn create_manual_run_with_id(
     state: &AppState,
     workflow_id: &str,
     provided_vars: std::collections::HashMap<String, String>,
@@ -8057,8 +8022,7 @@ pub async fn create_manual_run_admitted(
     }
 }
 
-/// [`start_manual_run`] whose agents refusal stays coded: a launch card stores
-/// it, for the interface to word in its language (KT-2323), as it does a
+/// Starts a manual run. An agents refusal stays coded: a launch card stores it, for the interface to word in its language (KT-2323), as it does a
 /// concurrency limit refusal (KT-1516).
 pub async fn start_manual_run_coded(
     state: &AppState,
@@ -8473,7 +8437,7 @@ async fn refuse_unavailable_agents(
 
 /// KT-1025 — a launcher's agent choices for `workflow`: each names an Agent
 /// step, and each chosen agent is installed, enabled and accepts the model.
-pub async fn admit_step_agents(
+pub(crate) async fn admit_step_agents(
     state: &AppState,
     workflow: &Workflow,
     requested: &StepAgents,
@@ -9275,7 +9239,7 @@ pub struct ListRunsQuery {
 
 /// The runs a bridge caller may see (its project's, or its own run); `None`
 /// for a human caller.
-pub fn run_visibility(
+pub(crate) fn run_visibility(
     bridge: &Option<axum::Extension<crate::core::bridge_token::BridgeCaller>>,
 ) -> Option<crate::db::workflows::RunVisibility> {
     bridge
@@ -11418,7 +11382,7 @@ pub async fn suggestions(
 ///     silently produced workflows whose `{{steps.X.data}}` never resolved.
 ///   - `FreeText`: legacy preamble (plan of execution). Nothing downstream
 ///     relies on the format, so a descriptive response is fine.
-pub fn build_dry_run_preamble(output_format: &StepOutputFormat) -> &'static str {
+pub(crate) fn build_dry_run_preamble(output_format: &StepOutputFormat) -> &'static str {
     match output_format {
         // TypedSchema and Structured share the dry-run preamble — both
         // need the LLM to keep the envelope shape, the only difference is

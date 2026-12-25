@@ -813,11 +813,6 @@ pub fn start_agent_dispatcher(state: AppState) {
     });
 }
 
-/// Spawn an agent run and wait for its durable job to reach a terminal state.
-pub async fn spawn_agent_run_background(state: AppState, discussion_id: String) {
-    spawn_agent_run_with_chain(state, discussion_id, Vec::new(), None).await;
-}
-
 /// Spawn an agent run and, after it completes, execute chained Quick Prompts
 /// sequentially inside the SAME discussion. Each chain step:
 ///
@@ -829,7 +824,7 @@ pub async fn spawn_agent_run_background(state: AppState, discussion_id: String) 
 /// The batch progress hook fires only after the final chain step.
 ///
 /// `chain_prompt_ids` is the list of QP IDs to fire AFTER the initial run.
-/// Empty = no chain, same as `spawn_agent_run_background`.
+/// Empty = no chain.
 ///
 /// `batch_item` is the raw item value (e.g. "EW-1234") that the primary
 /// QP consumed. When `Some`, every chain QP with a first variable gets
@@ -936,7 +931,7 @@ async fn dispatch_job_by_id(state: AppState, job_id: String) {
 /// Claim a durable dispatch job and expose its live SSE stream when the caller
 /// is an HTTP request. The spawned completion monitor owns the power lease and
 /// terminal DB transition, so disconnecting the browser cannot orphan work.
-pub async fn stream_dispatch_job(
+pub(crate) async fn stream_dispatch_job(
     state: AppState,
     job_id: String,
     initial_event: Option<Event>,
@@ -1493,7 +1488,7 @@ async fn provider_fallback_among(
 /// `kronn:context` block, and a Codex failure can echo the whole prompt before the
 /// refusal. So the line that carries the quota signal is the message worth
 /// quoting; without one, the start of the raw output.
-pub fn provider_quota_message(response: &str) -> String {
+pub(crate) fn provider_quota_message(response: &str) -> String {
     const CONTEXT_CLOSE: &str = "<!-- /kronn:context -->";
     let raw = response
         .find("<!-- kronn:context")
@@ -1879,7 +1874,7 @@ pub const TRANSIENT_UPSTREAM_BACKOFF_SECONDS: [i64; 3] = [60, 180, 360];
 
 /// The wait before the next redispatch, given how many times the dispatch has
 /// been claimed (`turn_attempts`, 1 on the first run). `None`: retries spent.
-pub fn transient_upstream_delay(turn_attempts: u32) -> Option<i64> {
+pub(crate) fn transient_upstream_delay(turn_attempts: u32) -> Option<i64> {
     let retries_done = usize::try_from(turn_attempts.saturating_sub(1)).ok()?;
     TRANSIENT_UPSTREAM_BACKOFF_SECONDS
         .get(retries_done)
@@ -3562,7 +3557,7 @@ async fn settle_cancelled_dispatch(
 /// past us (no double-substitution surface). When no previous agent
 /// reply is available, the chain-var resolves to empty string —
 /// template rendering must never fail the chain.
-pub fn render_chain_qp_prompt(
+pub(crate) fn render_chain_qp_prompt(
     template: &str,
     first_var_name: Option<&str>,
     batch_item: Option<&str>,

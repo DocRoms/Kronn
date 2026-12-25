@@ -200,7 +200,7 @@ pub fn looks_like_secret_key(key: &str) -> bool {
 /// Masks a secret to `"***({len} chars)"` — length enough to spot a
 /// truncation bug, zero content disclosure. Empty strings surface as
 /// `"<empty>"` so we notice when auth resolution silently failed.
-pub fn mask_secret(raw: &str) -> String {
+pub(crate) fn mask_secret(raw: &str) -> String {
     if raw.is_empty() {
         return "<empty>".into();
     }

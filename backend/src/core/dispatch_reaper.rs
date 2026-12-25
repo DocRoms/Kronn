@@ -774,34 +774,6 @@ pub fn reap_dispatch(_dispatch_job_id: &str) -> ReapReport {
     ReapReport::default()
 }
 
-/// [`reap_dispatch`] off the async runtime's threads.
-pub async fn reap_dispatch_async(dispatch_job_id: &str) -> ReapReport {
-    let id = dispatch_job_id.to_string();
-    // A reap that did not complete says nothing about what runs.
-    let report = tokio::task::spawn_blocking(move || reap_dispatch(&id))
-        .await
-        .unwrap_or(ReapReport {
-            unverified: true,
-            ..Default::default()
-        });
-    if report.signalled > 0 {
-        tracing::info!(
-            dispatch_job_id,
-            signalled = report.signalled,
-            survivors = report.survivors.len(),
-            "stopped the processes a worker left after its dispatch"
-        );
-    }
-    if !report.survivors.is_empty() {
-        tracing::warn!(
-            dispatch_job_id,
-            survivors = ?report.survivors,
-            "processes of a finished dispatch survived SIGKILL"
-        );
-    }
-    report
-}
-
 #[cfg(test)]
 #[path = "dispatch_reaper_test.rs"]
 mod dispatch_reaper_test;

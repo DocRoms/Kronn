@@ -159,7 +159,7 @@ fn recorded_shipped(
 }
 
 #[allow(dead_code)]
-pub fn delete_server(conn: &Connection, id: &str) -> Result<bool> {
+pub(crate) fn delete_server(conn: &Connection, id: &str) -> Result<bool> {
     let affected = conn.execute("DELETE FROM mcp_servers WHERE id = ?1", params![id])?;
     Ok(affected > 0)
 }
@@ -500,7 +500,7 @@ pub fn update_config(
 
 /// Serialize HostSyncMode → SQL TEXT. Stable wire format independent of
 /// serde so a future enum rename doesn't break the migration.
-pub fn host_sync_to_str(mode: &HostSyncMode) -> &'static str {
+pub(crate) fn host_sync_to_str(mode: &HostSyncMode) -> &'static str {
     match mode {
         HostSyncMode::None => "None",
         HostSyncMode::GlobalOnly => "GlobalOnly",
@@ -510,7 +510,7 @@ pub fn host_sync_to_str(mode: &HostSyncMode) -> &'static str {
 
 /// Parse SQL TEXT → HostSyncMode. Unknown values fall back to `None`
 /// (safer than failing — preserves data, never auto-syncs).
-pub fn parse_host_sync(s: &str) -> HostSyncMode {
+pub(crate) fn parse_host_sync(s: &str) -> HostSyncMode {
     match s {
         "GlobalOnly" => HostSyncMode::GlobalOnly,
         "MirrorAll" => HostSyncMode::MirrorAll,
@@ -526,7 +526,7 @@ pub fn plugin_interface_to_str(interface: PluginInterface) -> &'static str {
     }
 }
 
-pub fn parse_plugin_interface(value: &str) -> PluginInterface {
+pub(crate) fn parse_plugin_interface(value: &str) -> PluginInterface {
     match value {
         "api" => PluginInterface::Api,
         "cli" => PluginInterface::Cli,
@@ -571,7 +571,7 @@ pub fn list_config_preferences(conn: &Connection) -> Result<HashMap<String, Plug
 
 /// KT-1896 — the favourite configs. Read apart from `list_configs`, like the
 /// preferred interface: an internal `McpConfig` has no use for it.
-pub fn list_config_pins(conn: &Connection) -> Result<std::collections::HashSet<String>> {
+pub(crate) fn list_config_pins(conn: &Connection) -> Result<std::collections::HashSet<String>> {
     let mut statement = conn.prepare("SELECT id FROM mcp_configs WHERE pinned = 1")?;
     let pins = statement
         .query_map([], |row| row.get(0))?
@@ -626,7 +626,7 @@ pub fn unlink_config_project(conn: &Connection, config_id: &str, project_id: &st
 /// whose last project is `project_id`, before that link goes: with no project
 /// left, the Claude sync would write its secret top-level (KT-2333). A config
 /// created without a project keeps its sync.
-pub fn stop_host_sync_of_last_project(
+pub(crate) fn stop_host_sync_of_last_project(
     conn: &Connection,
     project_id: &str,
     config_id: Option<&str>,
@@ -729,7 +729,7 @@ pub fn find_config_for_server(
 
 /// Serialize `ProbeDiagnosticCode` → SQL TEXT. Stable wire format independent
 /// of serde so a future enum rename doesn't break stored rows.
-pub fn probe_code_to_str(code: ProbeDiagnosticCode) -> &'static str {
+pub(crate) fn probe_code_to_str(code: ProbeDiagnosticCode) -> &'static str {
     match code {
         ProbeDiagnosticCode::Ok => "ok",
         ProbeDiagnosticCode::Unauthorized => "unauthorized",
@@ -749,7 +749,7 @@ pub fn probe_code_to_str(code: ProbeDiagnosticCode) -> &'static str {
 
 /// Parse SQL TEXT → `ProbeDiagnosticCode`. Unknown values fall back to
 /// `Other` — safer than failing a whole config list over one stale row.
-pub fn parse_probe_code(value: &str) -> ProbeDiagnosticCode {
+pub(crate) fn parse_probe_code(value: &str) -> ProbeDiagnosticCode {
     match value {
         "ok" => ProbeDiagnosticCode::Ok,
         "unauthorized" => ProbeDiagnosticCode::Unauthorized,
@@ -995,7 +995,7 @@ pub fn get_token_check(conn: &Connection, config_id: &str) -> Result<Option<McpT
 }
 
 /// Every config's stored check, keyed by `config_id`.
-pub fn list_token_checks(conn: &Connection) -> Result<HashMap<String, McpTokenCheck>> {
+pub(crate) fn list_token_checks(conn: &Connection) -> Result<HashMap<String, McpTokenCheck>> {
     let mut stmt = conn.prepare(
         "SELECT config_id, outcome, detail, checked_at, last_good_at FROM mcp_token_checks",
     )?;

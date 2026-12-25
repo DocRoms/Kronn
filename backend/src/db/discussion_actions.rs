@@ -219,7 +219,7 @@ fn user_input_provenance() -> DiscussionActionValueProvenance {
 }
 
 /// Extract typed action fences without interpreting surrounding prose.
-pub fn extract_action_fences(content: &str) -> Vec<String> {
+pub(crate) fn extract_action_fences(content: &str) -> Vec<String> {
     let mut fences = Vec::new();
     let mut in_fence = false;
     let mut buffer = String::new();
@@ -252,7 +252,7 @@ pub struct TargetContract {
     pub variables: Vec<PromptVariable>,
 }
 
-pub fn target_contract(
+pub(crate) fn target_contract(
     conn: &Connection,
     kind: DiscussionActionKind,
     target_id: &str,
@@ -299,7 +299,7 @@ pub fn target_contract(
 /// blocks (KT-538), where `live_page_actions::claim_launch` resolves the
 /// value server-side from the real dataset/page row instead of ever trusting
 /// a client-declared value for it.
-pub fn resolved_values(
+pub(crate) fn resolved_values(
     declarations: &[PromptVariable],
     proposed: Vec<ActionFenceValue>,
     allow_dynamic_binding: bool,

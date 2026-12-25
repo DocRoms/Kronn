@@ -112,7 +112,7 @@ pub fn cli_access_probe(server_id: &str) -> Option<CliAccessProbe> {
 /// The program one access starts on this machine: the stdio command's file
 /// name for `mcp` (never the directories of a host path, KT-2333), the wrapped
 /// CLI for `cli`. `None` for a remote or API-only access.
-pub fn access_program(server: &McpServer, access: &str) -> Option<String> {
+pub(crate) fn access_program(server: &McpServer, access: &str) -> Option<String> {
     match (access, &server.transport) {
         ("mcp", McpTransport::Stdio { command, .. }) => {
             command.rsplit(['/', '\\']).next().map(str::to_string)

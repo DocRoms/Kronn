@@ -221,7 +221,7 @@ fn detect_zero_tests(root: &Path) -> Vec<DetectedSignal> {
 
 /// Heuristic: is this path a test file? Covers the common per-language
 /// conventions without language-specific config.
-pub fn is_test_path(path: &Path) -> bool {
+pub(crate) fn is_test_path(path: &Path) -> bool {
     // Directory-based conventions: match any path COMPONENT (so a
     // top-level `tests/` with no leading slash is caught too).
     static TEST_DIRS: &[&str] = &["tests", "test", "__tests__", "spec", "specs", "testing"];
@@ -962,7 +962,7 @@ pub fn walk(root: &Path) -> impl Iterator<Item = walkdir::DirEntry> {
 /// [`walk`] without generated, vendored and framework-scaffolding files, for
 /// the hygiene detectors only: a signal there would force a TD nobody can fix
 /// in this repository (KT-1323).
-pub fn walk_skipping_generated(root: &Path) -> impl Iterator<Item = walkdir::DirEntry> {
+pub(crate) fn walk_skipping_generated(root: &Path) -> impl Iterator<Item = walkdir::DirEntry> {
     walk_with(root, true)
 }
 

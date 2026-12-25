@@ -846,7 +846,7 @@ pub fn read_checksums_file_strict(project_path: &Path) -> Result<Option<Checksum
 }
 
 /// The `ai_file` of every section of the drift baseline.
-pub fn baseline_ai_files(project_path: &Path) -> BTreeSet<String> {
+pub(crate) fn baseline_ai_files(project_path: &Path) -> BTreeSet<String> {
     read_checksums_file(project_path)
         .map(|f| f.mappings.into_iter().map(|m| m.ai_file).collect())
         .unwrap_or_default()
@@ -854,7 +854,7 @@ pub fn baseline_ai_files(project_path: &Path) -> BTreeSet<String> {
 
 /// « Vérifié, inchangé » on stale sections: their mappings are recomputed from
 /// the current sources. The docs and the audit date stay as they are.
-pub fn acknowledge_sections(project_path: &Path, ai_files: &[String]) -> Result<(), String> {
+pub(crate) fn acknowledge_sections(project_path: &Path, ai_files: &[String]) -> Result<(), String> {
     if ai_files.is_empty() {
         return Err("no section to acknowledge".into());
     }
@@ -1155,7 +1155,7 @@ static DRIFT_COMPUTATIONS: std::sync::LazyLock<
 > = std::sync::LazyLock::new(Default::default);
 
 #[cfg(any(test, feature = "test-support"))]
-pub fn record_drift_computation(project_path: &Path) {
+pub(crate) fn record_drift_computation(project_path: &Path) {
     *DRIFT_COMPUTATIONS
         .lock()
         .unwrap()

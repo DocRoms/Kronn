@@ -139,7 +139,7 @@ pub enum RunDir {
 /// at the leaf or an odd spelling must not be normalised into a grant. A path
 /// counts as under the root when it names it lexically (as given or resolved)
 /// or when it resolves into it.
-pub fn vet_run_dir(given: &Path) -> RunDir {
+pub(crate) fn vet_run_dir(given: &Path) -> RunDir {
     let Some(root) = crate::core::run_dirs::root() else {
         return RunDir::Elsewhere;
     };
@@ -222,7 +222,7 @@ impl ArtifactsReach {
     /// `bwrap` mounts, to come after the other mounts and before `--`: an empty
     /// tmpfs over the resolved root, each own directory bound read-only on top.
     /// A root that does not exist holds nothing to read.
-    pub fn bubblewrap_mounts(&self) -> Result<Vec<String>, String> {
+    pub(crate) fn bubblewrap_mounts(&self) -> Result<Vec<String>, String> {
         let root = real_path(&self.root);
         if !root.is_dir() {
             return Ok(Vec::new());
@@ -236,7 +236,7 @@ impl ArtifactsReach {
     }
 
     /// `sandbox.filesystem.denyRead` and `denyWrite` of Claude's own sandbox.
-    pub fn claude_sandbox_deny(&self) -> Result<Vec<String>, String> {
+    pub(crate) fn claude_sandbox_deny(&self) -> Result<Vec<String>, String> {
         both(&self.root)
             .iter()
             .map(|dir| claude_rule_text(dir).map(std::borrow::Cow::into_owned))
@@ -252,7 +252,7 @@ impl ArtifactsReach {
     /// cannot be carved out by an allow. A root that cannot be listed, or that
     /// holds more entries than [`MAX_SIBLING_RULES`], leaves the launch without
     /// its grant.
-    pub fn claude_reach(&self) -> Result<ClaudeReach, String> {
+    pub(crate) fn claude_reach(&self) -> Result<ClaudeReach, String> {
         let others = if self.own.is_empty() {
             None
         } else {

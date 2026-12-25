@@ -13,12 +13,6 @@ pub const DELETED_MESSAGE_CONTENT: &str = "[kronn:message-deleted] Original mess
 
 // ─── Discussions ────────────────────────────────────────────────────────────
 
-/// Count total discussions (for pagination).
-pub fn count_discussions(conn: &Connection) -> Result<u32> {
-    let count: u32 = conn.query_row("SELECT COUNT(*) FROM discussions", [], |row| row.get(0))?;
-    Ok(count)
-}
-
 /// KT-1656 — the text of a turn still streaming is agent output too: it is kept in
 /// `discussions.partial_response` until the turn completes or boot recovery turns
 /// it into a message, so it is masked like a stored message
@@ -1246,10 +1240,6 @@ pub fn set_disc_no_agent_within_tx(
     Ok(affected > 0)
 }
 
-pub fn get_disc_agent_handoffs_disabled(conn: &Connection, disc_id: &str) -> Result<Option<bool>> {
-    Ok(get_disc_agent_handoff_policy(conn, disc_id)?.map(|policy| policy.0))
-}
-
 pub fn get_disc_agent_handoff_policy(
     conn: &Connection,
     disc_id: &str,
@@ -1864,27 +1854,6 @@ pub fn insert_message_with_targeted_dispatch(
     set_awaiting_agent(&transaction, discussion_id, true)?;
     transaction.commit()?;
     Ok(sort_order)
-}
-
-/// Persist one live peer turn with its typed responder identities and every
-/// native response obligation in the same transaction. CLI targets create no
-/// local job but remain durable in `message_targets`, so only the exact joined
-/// session receives the User/Agent turn on its next wait.
-pub fn insert_message_with_targets_and_dispatches(
-    conn: &Connection,
-    discussion_id: &str,
-    msg: &DiscussionMessage,
-    targets: &[MessageTarget],
-    dispatches: &[UserDispatchSpec<'_>],
-) -> Result<i64> {
-    insert_message_with_targets_dispatches_and_cli_author(
-        conn,
-        discussion_id,
-        msg,
-        targets,
-        dispatches,
-        None,
-    )
 }
 
 /// Persist a live CLI-authored peer turn atomically with its exact local
@@ -2820,7 +2789,7 @@ fn update_discussion_fields(
     Ok(affected > 0)
 }
 
-pub fn update_discussion_timestamp(conn: &Connection, id: &str) -> Result<()> {
+pub(crate) fn update_discussion_timestamp(conn: &Connection, id: &str) -> Result<()> {
     conn.execute(
         "UPDATE discussions SET updated_at = ?1 WHERE id = ?2",
         params![Utc::now().to_rfc3339(), id],
@@ -4316,7 +4285,7 @@ const REVISION_EVENT_COLUMNS: &str = "id, discussion_id, target_message_id,
     previous_content_hash, expected_revision, revision, content,
     target_agent_json, idempotency_key, sort_order, dispatch_job_id, created_at";
 
-pub fn get_revision_event_by_idempotency_key(
+pub(crate) fn get_revision_event_by_idempotency_key(
     conn: &Connection,
     idempotency_key: &str,
 ) -> Result<Option<MessageRevisionEvent>> {

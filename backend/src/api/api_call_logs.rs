@@ -48,7 +48,7 @@ fn parse_status(s: &str) -> Option<ApiCallStatus> {
 /// once and never re-checked against the API, so when it is wrong — or the API
 /// moves — nothing says so and every agent using it pays. The call log already
 /// held that answer; this reads it.
-pub async fn api_call_drift(
+pub(crate) async fn api_call_drift(
     State(state): State<AppState>,
     Query(q): Query<DriftQuery>,
 ) -> Json<ApiResponse<Vec<api_call_logs::EndpointDrift>>> {
@@ -81,7 +81,7 @@ fn masking_failed<T: serde::Serialize>(error: tokio::task::JoinError) -> Json<Ap
     Json(ApiResponse::err("Failed to mask the API call log"))
 }
 
-pub async fn list_api_call_logs(
+pub(crate) async fn list_api_call_logs(
     State(state): State<AppState>,
     Query(q): Query<ListQuery>,
 ) -> Json<ApiResponse<Vec<ApiCallLog>>> {
@@ -118,7 +118,7 @@ pub async fn list_api_call_logs(
     }
 }
 
-pub async fn get_api_call_log(
+pub(crate) async fn get_api_call_log(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Json<ApiResponse<Option<ApiCallLog>>> {
@@ -142,7 +142,7 @@ pub struct PurgeRequest {
     pub days: Option<u32>,
 }
 
-pub async fn purge_api_call_logs(
+pub(crate) async fn purge_api_call_logs(
     State(state): State<AppState>,
     Json(req): Json<PurgeRequest>,
 ) -> Json<ApiResponse<usize>> {

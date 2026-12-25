@@ -118,7 +118,7 @@ fn live_page_workflows_path() {}
 fn live_page_publications_path() {}
 
 /// Build the spec with the running version stamped in.
-pub fn openapi_spec() -> utoipa::openapi::OpenApi {
+pub(crate) fn openapi_spec() -> utoipa::openapi::OpenApi {
     let mut spec = ApiDoc::openapi();
     spec.info.version = KRONN_VERSION.to_string();
     spec

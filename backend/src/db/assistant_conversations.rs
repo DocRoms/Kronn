@@ -419,7 +419,7 @@ impl Drop for LentGuard {
 }
 
 /// Makes `guard` the one the writers of this thread mask with.
-pub fn lend_guard(guard: std::sync::Arc<AssistantGuard>) -> LentGuard {
+pub(crate) fn lend_guard(guard: std::sync::Arc<AssistantGuard>) -> LentGuard {
     LentGuard(LENT.with(|slot| slot.borrow_mut().replace(guard)))
 }
 
@@ -501,7 +501,7 @@ pub fn stored_plugin_values(
 }
 
 /// [`stored_plugin_values`]' set.
-pub fn stored_plugin_secrets(
+pub(crate) fn stored_plugin_secrets(
     conn: &Connection,
     server_id: &str,
     key: &str,

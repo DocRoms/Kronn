@@ -338,7 +338,7 @@ pub fn bind_thread(lease: &Lease) -> ThreadBinding {
 }
 
 /// The lease the calling thread is bound to, unless it was revoked.
-pub fn current_lease() -> Option<u64> {
+pub(crate) fn current_lease() -> Option<u64> {
     BOUND
         .with(|bound| bound.borrow().as_ref().map(|lease| lease.id))
         .filter(|lease| !is_revoked(*lease))
@@ -352,7 +352,7 @@ pub fn mark(step: WarmingStepKind) {
 
 /// KT-2260 — [`mark`] for a step whose own bound exceeds the warm-up's by
 /// `beyond`: a wait for a seed or a build slot, a seed build.
-pub fn mark_beyond(step: WarmingStepKind, beyond: Duration) {
+pub(crate) fn mark_beyond(step: WarmingStepKind, beyond: Duration) {
     let Some(lease) = BOUND.with(|bound| bound.borrow().clone()) else {
         return;
     };
@@ -377,7 +377,7 @@ pub fn mark_beyond(step: WarmingStepKind, beyond: Duration) {
 /// KT-2226 — whether the calling warm-up thread was given up on ([`revoke`]d,
 /// or its launch parked): what it still runs must not touch the lane any more.
 /// `false` on a thread no warm-up is bound to.
-pub fn thread_given_up() -> bool {
+pub(crate) fn thread_given_up() -> bool {
     BOUND
         .with(|bound| {
             bound

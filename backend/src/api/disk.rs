@@ -196,7 +196,7 @@ const LARGEST_WORKFLOWS: usize = 10;
 const INCREMENTAL_BYTES_PER_SEC: u64 = 200 * 1024 * 1024;
 
 /// The database section: page counts, then one scan of the record headers.
-pub async fn database_report(
+pub(crate) async fn database_report(
     db: &Database,
     server: &crate::models::ServerConfig,
 ) -> Result<DatabaseDiskReport, String> {
@@ -243,7 +243,7 @@ pub async fn database_report(
 /// execution is Blocked or Interrupted with nothing working for it (KT-1691): a
 /// lane such an execution holds becomes purgeable once idle that long. Nothing
 /// else about a claimed lane changes: a live execution's lane is never purgeable.
-pub fn lane_entry_state(
+pub(crate) fn lane_entry_state(
     state: &LaneTargetState,
     idle: Option<Duration>,
     min_idle: Duration,
@@ -327,7 +327,7 @@ pub fn lane_entry_state(
 /// (KT-1691): nothing durable finishes it, so no release or sweep ever takes it.
 /// Kept, and offered for a confirmed delete once nothing was written in it for
 /// `min_idle`.
-pub fn ownerless_entry_state(
+pub(crate) fn ownerless_entry_state(
     idle: Option<Duration>,
     min_idle: Duration,
 ) -> (DiskState, Option<String>, bool) {
@@ -748,7 +748,7 @@ fn sum_unique<'a>(entries: impl IntoIterator<Item = &'a DiskEntry>) -> Option<u6
 }
 
 /// Fold per-entry numbers into the per-kind totals shown above the list.
-pub fn totals_by_kind(entries: &[DiskEntry]) -> Vec<DiskKindTotal> {
+pub(crate) fn totals_by_kind(entries: &[DiskEntry]) -> Vec<DiskKindTotal> {
     DiskKind::ALL
         .iter()
         .map(|kind| {
@@ -869,7 +869,7 @@ pub struct PurgeItem {
 impl PurgeItem {
     /// What the delete really freed: the unique bytes when known, else the
     /// apparent ones (an upper bound).
-    pub fn real_bytes(&self) -> u64 {
+    pub(crate) fn real_bytes(&self) -> u64 {
         self.unique_bytes.unwrap_or(self.bytes)
     }
 
@@ -905,7 +905,7 @@ pub struct PurgeResult {
 
 /// Remove every orphan lane build dir of the given projects (all when `None`):
 /// Kronn-marked, execution finished, no worktree, idle past the threshold.
-pub async fn sweep_orphans(db: &Database, projects: &[Project]) -> (Vec<PurgeItem>, usize) {
+pub(crate) async fn sweep_orphans(db: &Database, projects: &[Project]) -> (Vec<PurgeItem>, usize) {
     let mut items = Vec::new();
     let mut kept = 0usize;
     let min_idle = disk_usage::sweep_idle();
@@ -1331,7 +1331,7 @@ impl DiskPressure {
 
 /// Free bytes on the volume(s) a launch writes to: the repository's worktrees
 /// and its `target/`.
-pub fn launch_volume_available(repo: &Path) -> Option<u64> {
+pub(crate) fn launch_volume_available(repo: &Path) -> Option<u64> {
     [worktree::worktree_base_dir(repo), repo.join("target")]
         .iter()
         .filter_map(|path| disk_usage::available_bytes(path))

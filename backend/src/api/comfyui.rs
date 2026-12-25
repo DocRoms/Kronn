@@ -113,7 +113,7 @@ pub enum Abandoned {
 /// (recent ComfyUI) does it atomically; elsewhere a queued prompt is deleted
 /// by id and a rendering one is left running rather than interrupted
 /// globally, which could stop another job started in between.
-pub async fn abandon_prompt(base: &str, prompt_id: &str) -> anyhow::Result<Abandoned> {
+pub(crate) async fn abandon_prompt(base: &str, prompt_id: &str) -> anyhow::Result<Abandoned> {
     let http = client(LIST_TIMEOUT);
     let cancel = http
         .post(format!("{base}/api/jobs/{prompt_id}/cancel"))
@@ -212,7 +212,7 @@ pub async fn probe_version(base: &str) -> Option<String> {
 }
 
 /// Files ComfyUI holds in one model folder (`GET /models/<folder>`).
-pub async fn list_folder(base: &str, folder: &str) -> anyhow::Result<Vec<String>> {
+pub(crate) async fn list_folder(base: &str, folder: &str) -> anyhow::Result<Vec<String>> {
     let files: Vec<String> = client(LIST_TIMEOUT)
         .get(format!("{base}/models/{folder}"))
         .send()
@@ -265,7 +265,7 @@ pub async fn model_family(
 
 /// Image and video models installed in ComfyUI, each with the family it runs
 /// with when Kronn knows one.
-pub async fn installed_models(
+pub(crate) async fn installed_models(
     base: &str,
     config: &ComfyUiConfig,
 ) -> anyhow::Result<Vec<ComfyUiModel>> {

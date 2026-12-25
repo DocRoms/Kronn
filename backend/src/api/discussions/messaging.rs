@@ -164,7 +164,7 @@ fn enqueue_dispatches_for_trigger(
     Ok(jobs)
 }
 
-pub fn normalized_targets(
+pub(crate) fn normalized_targets(
     targets: Vec<MessageTarget>,
     target_agents: Vec<AgentType>,
     legacy_target: Option<AgentType>,
@@ -406,7 +406,7 @@ fn without_quotations(content: &str) -> String {
 /// otherwise heard only through its connection aliases. Empty when the text
 /// names no one but the principal, or in a room whose agent is off: both keep
 /// the untargeted path (the principal, or the joined sessions) they had.
-pub fn named_room_agents(
+pub(crate) fn named_room_agents(
     content: &str,
     principal: &AgentType,
     participants: &[AgentType],
@@ -1847,7 +1847,7 @@ pub async fn stop_agent(
 /// the running replies are stopped and the next one launches without it. Only
 /// running replies are stopped; a queued one reads the scope when it starts, so it
 /// already runs under the revoke. Returns whether something was stopped.
-pub async fn stop_running_turn(state: &AppState, discussion_id: &str) -> bool {
+pub(crate) async fn stop_running_turn(state: &AppState, discussion_id: &str) -> bool {
     let lookup = discussion_id.to_owned();
     // Every running reply, not the first: two agents may answer in parallel.
     let running = state
@@ -1891,7 +1891,7 @@ pub(super) use crate::core::discussion_cancel::debate_cancel_key;
 
 /// A lowering whose affected turns or runs cannot be read fails closed: every
 /// running process is stopped, since none can be shown to keep its level.
-pub fn stop_everything_running(state: &AppState, why: &str) {
+pub(crate) fn stop_everything_running(state: &AppState, why: &str) {
     tracing::error!(
         "access lowered but the running work could not be read ({why}): stopping all of it"
     );
@@ -1903,7 +1903,7 @@ pub fn stop_everything_running(state: &AppState, why: &str) {
 }
 
 /// A system line in each of `rooms` (KT-2103).
-pub async fn post_access_notice(state: &AppState, rooms: &[String], text: &str) {
+pub(crate) async fn post_access_notice(state: &AppState, rooms: &[String], text: &str) {
     for room in rooms {
         let notice = DiscussionMessage {
             recovered_partial: false,
@@ -1946,7 +1946,7 @@ pub async fn post_access_notice(state: &AppState, rooms: &[String], text: &str) 
 /// Claude or Codex process was launched under the old confinement and cannot be
 /// narrowed in flight, so it is stopped, and the room says so. The next turn
 /// launches at the new level. Returns the rooms it stopped.
-pub async fn stop_turns_for_lowered_access(
+pub(crate) async fn stop_turns_for_lowered_access(
     state: &AppState,
     rooms: &[String],
     level: TrustLevel,

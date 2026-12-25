@@ -188,7 +188,7 @@ pub const DEP_QUICK_API: &str = "quick_api";
 
 /// The stored resources the workflow executes, as `(kind, id)` after the same
 /// reference resolution as a run, or why a trusted run could not freeze them.
-pub fn execution_dependencies(
+pub(crate) fn execution_dependencies(
     conn: &Connection,
     workflow: &Workflow,
     project_id: Option<&str>,
@@ -274,7 +274,7 @@ pub fn evaluate(
 }
 
 /// [`evaluate`] covering the repository profiles `profiles` says.
-pub fn evaluate_in(
+pub(crate) fn evaluate_in(
     conn: &Connection,
     action: &LivePageAction,
     profiles: ProfileView<'_>,
@@ -606,7 +606,7 @@ pub fn revalidate_page(conn: &Connection, live_page_id: &str) -> Result<()> {
 
 /// The gate of a launch without a card: a matching approval and both rate limits.
 /// An invalidation it records is kept even though the launch is refused.
-pub fn admit_launch(
+pub(crate) fn admit_launch(
     conn: &Connection,
     action: &LivePageAction,
     binding_key: &str,

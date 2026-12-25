@@ -31,7 +31,7 @@ pub const CONFIRM_ENV: &str = "KRONN_MAIN_CHECKOUT_GIT_CONFIRMED";
 /// Where the shim lives for a launch in `work_dir`. Inside the working
 /// directory (git-ignored like `.kronn/tmp`): owned by the user, readable by
 /// the agent's sandbox, which the Kronn data directory is not.
-pub fn shim_dir(work_dir: &Path) -> PathBuf {
+pub(crate) fn shim_dir(work_dir: &Path) -> PathBuf {
     work_dir.join(".kronn").join("bin")
 }
 

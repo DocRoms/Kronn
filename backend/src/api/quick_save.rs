@@ -16,7 +16,7 @@ impl Refusal {
         }
     }
 
-    pub fn with_max(mut self, max: usize) -> Self {
+    pub(crate) fn with_max(mut self, max: usize) -> Self {
         self.max = Some(max);
         self
     }

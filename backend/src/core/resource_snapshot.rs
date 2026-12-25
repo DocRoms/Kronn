@@ -35,7 +35,7 @@ impl<T: Clone> RunSnapshotCache<T> {
     /// Otherwise resolves it through `resolve` and pins the result for the
     /// rest of the run — a later call with the same `(run_id, id)` returns
     /// this same value even if `resolve` would now return something else.
-    pub fn get_or_resolve(
+    pub(crate) fn get_or_resolve(
         &self,
         run_id: &str,
         id: &str,

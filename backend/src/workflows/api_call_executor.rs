@@ -1866,7 +1866,7 @@ fn render_body(body: &Option<Value>, ctx: &TemplateContext) -> anyhow::Result<Op
 /// the regex would match `{x}` (the inner pair) — so we explicitly mask
 /// double-brace runs before substitution and restore them after. Cheap
 /// and bullet-proof, no `fancy-regex` dependency needed.
-pub fn resolve_path_params(
+pub(crate) fn resolve_path_params(
     endpoint_path: &str,
     path_params: &Option<HashMap<String, String>>,
     ctx: &TemplateContext,
@@ -2942,7 +2942,7 @@ pub enum CappedBody {
 }
 
 /// Reads a body chunk by chunk and stops as soon as it crosses `max`.
-pub async fn read_body_capped(
+pub(crate) async fn read_body_capped(
     mut response: reqwest::Response,
     max: u64,
 ) -> Result<CappedBody, reqwest::Error> {

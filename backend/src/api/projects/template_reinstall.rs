@@ -597,7 +597,7 @@ pub async fn plan_for(
     }
 }
 
-pub async fn reinstall_for(
+pub(crate) async fn reinstall_for(
     state: &AppState,
     id: String,
     template_docs: PathBuf,

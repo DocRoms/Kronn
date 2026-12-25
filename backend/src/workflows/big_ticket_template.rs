@@ -187,7 +187,7 @@ pub fn build_feasibility_workflow(params: FeasibilityWorkflowParams) -> CreateWo
 /// sharing the parent's worktree. No Gate (forbidden in a child); the human
 /// gate stays in the parent. The endpoint creates this FIRST, then references
 /// its id from the parent's `feasibility_impl` SubWorkflow step.
-pub fn build_feasibility_child(
+pub(crate) fn build_feasibility_child(
     agent: AgentType,
     ticket_ref: &str,
     project_id: Option<String>,

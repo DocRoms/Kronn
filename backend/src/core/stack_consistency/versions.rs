@@ -241,7 +241,7 @@ fn composer_old_pins(project: &Path) -> Vec<OldPin> {
 }
 
 /// The old pins of the project, npm first, then Composer.
-pub fn old_pins(project: &Path) -> Vec<OldPin> {
+pub(crate) fn old_pins(project: &Path) -> Vec<OldPin> {
     let mut pins = npm_old_pins(project);
     pins.extend(composer_old_pins(project));
     pins.retain(|pin| safe_token(&pin.name) && safe_token(&pin.version));
@@ -249,7 +249,7 @@ pub fn old_pins(project: &Path) -> Vec<OldPin> {
 }
 
 /// The version of the application itself, with where it is written.
-pub fn project_versions(project: &Path) -> Vec<(String, String)> {
+pub(crate) fn project_versions(project: &Path) -> Vec<(String, String)> {
     let mut out = Vec::new();
     for manifest in ["package.json", "composer.json"] {
         if let Some((text, value)) = json(project, manifest) {
@@ -308,7 +308,7 @@ pub fn project_versions(project: &Path) -> Vec<(String, String)> {
 /// The two fact lines handed to the steps that state versions: the project's
 /// version and its old pinned dependencies. Each is `None` when nothing is
 /// known.
-pub fn facts_lines(project: &Path) -> (Option<String>, Option<String>) {
+pub(crate) fn facts_lines(project: &Path) -> (Option<String>, Option<String>) {
     let versions = project_versions(project);
     let version_line = (!versions.is_empty()).then(|| {
         let list: Vec<String> = versions

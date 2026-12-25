@@ -154,7 +154,7 @@ pub struct ToolCallFragment {
 }
 
 /// Decode a provider's `tool_calls` array into fragments.
-pub fn parse_tool_calls(raw: &Value) -> Vec<ToolCallFragment> {
+pub(crate) fn parse_tool_calls(raw: &Value) -> Vec<ToolCallFragment> {
     let Some(items) = raw.as_array() else {
         return Vec::new();
     };
@@ -420,7 +420,7 @@ fn trace_status(outcome: &ToolOutcome, safe: bool) -> String {
     }
 }
 
-pub fn trace_line(outcome: &ToolOutcome) -> String {
+pub(crate) fn trace_line(outcome: &ToolOutcome) -> String {
     // Arguments are shown ONLY for the workspace tools, whose inputs are paths
     // and globs in the user's own repo. Everything else — `api_call` above all —
     // can carry arbitrary bodies and query values, and these lines land in

@@ -2,9 +2,10 @@
 //!
 //! Two branches that shift the same cited file each re-anchor the same
 //! `[src: file: path:N-M#symbol]` markers, and the merge then conflicts on text
-//! that only differs by its line numbers. [`settle_merge_docs`] runs inside the
-//! merge in progress, before the merge commit exists: it resolves the conflicts
-//! that are nothing but anchors (the target's text wins) and re-anchors every
+//! that only differs by its line numbers. This step runs inside the
+//! merge in progress, before the merge commit exists:
+//! [`resolve_anchor_only_conflicts`] resolves the conflicts that are nothing but
+//! anchors (the target's text wins) and [`reanchor_and_stage`] re-anchors every
 //! citation the merged result left behind, so the commit carries both.
 //!
 //! Generic on purpose: the docs are the citation corpus the gate reads
@@ -333,7 +334,7 @@ pub fn anchor_only_in_tree(root: &Path, tree: &str, path: &str) -> bool {
 /// Resolves, in the merge in progress, every doc whose conflicts are only
 /// citation anchors: the target's side (`MERGE_HEAD`) wins and the file is
 /// staged. Any other conflict is left exactly as git wrote it.
-pub fn resolve_anchor_only_conflicts(root: &Path) -> Result<Vec<PathBuf>, String> {
+pub(crate) fn resolve_anchor_only_conflicts(root: &Path) -> Result<Vec<PathBuf>, String> {
     let unmerged = git_lines(root, &["diff", "--name-only", "-z", "--diff-filter=U"])?;
     let mut resolved = Vec::new();
     for path in unmerged.into_iter().filter(|path| is_checked_doc(path)) {
@@ -654,7 +655,7 @@ pub(super) fn write_doc(root: &Path, doc: &Path, text: &str) -> std::io::Result<
 
 /// Re-anchors, in the merge in progress, the citations the merged index leaves
 /// broken, in the working tree and nothing else (`make docs-reanchor` mid-merge).
-pub fn reanchor_merge_in_progress(root: &Path) -> Result<ReanchorOutcome, SettleError> {
+pub(crate) fn reanchor_merge_in_progress(root: &Path) -> Result<ReanchorOutcome, SettleError> {
     let plan = plan_reanchor(root)?;
     refuse_unclean(&plan)?;
     write_plan(root, &plan)?;
@@ -667,14 +668,20 @@ pub fn reanchor_merge_in_progress(root: &Path) -> Result<ReanchorOutcome, Settle
 /// merge commit takes only what the merge brought and the worker named. A
 /// citation the merge broke and the evidence cannot place is not guessed: it
 /// fails the step, again writing nothing.
-pub fn reanchor_and_stage(root: &Path, resolved: Vec<PathBuf>) -> Result<MergeDocs, SettleError> {
+pub(crate) fn reanchor_and_stage(
+    root: &Path,
+    resolved: Vec<PathBuf>,
+) -> Result<MergeDocs, SettleError> {
     stage_plan(root, plan_reanchor(root)?, resolved)
 }
 
 /// [`reanchor_and_stage`] for a branch that already descends from `target`, so
 /// there is no merge to finish: the citations its own code shift moved are
 /// re-anchored and staged, the caller commits them.
-pub fn reanchor_branch_and_stage(root: &Path, target: &str) -> Result<MergeDocs, SettleError> {
+pub(crate) fn reanchor_branch_and_stage(
+    root: &Path,
+    target: &str,
+) -> Result<MergeDocs, SettleError> {
     stage_plan(
         root,
         plan_reanchor_against(root, target, false)?,
@@ -751,13 +758,6 @@ fn write_and_stage(
         git_stdout(root, &args)?;
     }
     Ok(docs)
-}
-
-/// The whole step on a merge whose other conflicts are already settled:
-/// resolve the anchor-only conflicts, then re-anchor and stage.
-pub fn settle_merge_docs(root: &Path) -> Result<MergeDocs, SettleError> {
-    let resolved = resolve_anchor_only_conflicts(root)?;
-    reanchor_and_stage(root, resolved)
 }
 
 /// A scratch directory, removed on drop.

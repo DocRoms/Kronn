@@ -665,7 +665,7 @@ pub fn delete_project(conn: &Connection, id: &str) -> Result<bool> {
 }
 
 #[allow(dead_code)]
-pub fn update_project_timestamps(conn: &Connection, id: &str) -> Result<()> {
+pub(crate) fn update_project_timestamps(conn: &Connection, id: &str) -> Result<()> {
     conn.execute(
         "UPDATE projects SET updated_at = ?1 WHERE id = ?2",
         params![Utc::now().to_rfc3339(), id],

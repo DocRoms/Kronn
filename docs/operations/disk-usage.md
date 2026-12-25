@@ -213,7 +213,7 @@ If the records cannot be read at boot, the sweep changes no lock and reports the
 Where the git Kronn runs predates 2.48, the sweep first turns a relative `gitdir` an earlier Kronn wrote back
 into git's absolute path: such a git finds no worktree at a relative one to unlock or remove (KT-2449, see
 `docs/gotchas/worktree-gitdir-depth.md`).
-[src: file: backend/src/core/worktree.rs:3145-3153#sweep_kronn_registrations]
+[src: file: backend/src/core/worktree.rs:3121-3129#sweep_kronn_registrations]
 [src: file: backend/src/workflows/workspace.rs:1219#recorded_checkouts]
 
 ### Closed tasks (KT-1676)
@@ -245,8 +245,8 @@ and the next sweep judges the checkout again. A finished execution cannot be rea
 (`reassign_execution_worker_keeping_origin` and `extend_review_rounds` refuse a terminal one), so there is no
 released checkout to provision again; the claim guards the gap between the check and the removal.
 
-[src: file: backend/src/api/orchestration.rs:7744-7782#cleanup_integrated_execution]
-[src: file: backend/src/api/orchestration.rs:22535-22546#settle_cancelled_workspace]
+[src: file: backend/src/api/orchestration.rs:7751-7789#cleanup_integrated_execution]
+[src: file: backend/src/api/orchestration.rs:22542-22553#settle_cancelled_workspace]
 
 ### The sweeper's rules
 
@@ -269,8 +269,8 @@ managed workspaces that still name their worktree give the lane name Kronn would
 execution that owned it. It is then judged by the rules above (worktree gone, execution terminal, idle). A
 dir no managed workspace names, one that belongs to an unmanaged workspace, or a lane name two executions
 derive in common is attributed to nobody and stays `foreign`.
-[src: file: backend/src/core/worktree.rs:1018-1073#process_lane_target_idle]
-[src: file: backend/src/core/worktree.rs:976-1012#lane_target_last_write]
+[src: file: backend/src/core/worktree.rs:994-1049#process_lane_target_idle]
+[src: file: backend/src/core/worktree.rs:952-988#lane_target_last_write]
 [src: file: backend/src/api/disk.rs:239-250#lane_entry_state]
 
 The periodic sweep is started at boot, after the boot reconciliation:
@@ -310,7 +310,7 @@ Kronn reads the free space of the volume holding the worktrees and `target/` (O(
    space is free) and posts a system message in the **principal room**.
 
 [src: file: backend/src/api/disk.rs:1337-1405#ensure_launch_headroom]
-[src: file: backend/src/api/orchestration.rs:16452-16475#post_disk_pressure_alert]
+[src: file: backend/src/api/orchestration.rs:16459-16482#post_disk_pressure_alert]
 
 Until a config is published at boot the guard is off (`0`), so a process that never loaded one — a unit
 test — is never refused by a threshold nobody chose.

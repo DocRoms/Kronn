@@ -241,7 +241,7 @@ fn default_workers_os_junk_patterns() -> Vec<String> {
 /// Why `pattern` cannot be an OS-junk pattern, or `None` when it can. A pattern
 /// is written into the repository's local exclude, so what git would read as
 /// something else (a comment, a negation, a path, a character class) is refused.
-pub fn os_junk_pattern_problem(pattern: &str) -> Option<String> {
+pub(crate) fn os_junk_pattern_problem(pattern: &str) -> Option<String> {
     if pattern.is_empty() {
         return Some("a pattern cannot be empty".into());
     }
@@ -559,7 +559,7 @@ pub const MIN_VALIDATION_MAX_TIMEOUT_SECS: u32 = 60;
 pub const MAX_VALIDATION_MAX_TIMEOUT_SECS: u32 = 14_400;
 
 /// Why `value` cannot be a validation ceiling, or `None` when it can.
-pub fn validation_ceiling_problem(field: &str, value: u32) -> Option<String> {
+pub(crate) fn validation_ceiling_problem(field: &str, value: u32) -> Option<String> {
     (!(MIN_VALIDATION_MAX_TIMEOUT_SECS..=MAX_VALIDATION_MAX_TIMEOUT_SECS).contains(&value)).then(
         || {
             format!(
@@ -869,7 +869,7 @@ fn validate_validation_executable(entry: &str) -> Result<(), String> {
 /// `./` dropped only where the rest is still a path (`./vendor/bin/phpunit` →
 /// `vendor/bin/phpunit`). A single-segment repository file keeps it
 /// (`./gradlew`): without it, it would be a bare name, a program on the PATH.
-pub fn normalize_validation_executable(entry: &str) -> String {
+pub(crate) fn normalize_validation_executable(entry: &str) -> String {
     let entry = entry.trim();
     match entry.strip_prefix("./") {
         Some(rest) if rest.contains('/') => rest.to_string(),
@@ -1429,7 +1429,7 @@ pub fn clamp_agent_global_timeout_min(input: u64) -> u32 {
 /// request types deserialized from the frontend (where the user may
 /// omit the field). `pub(crate)` so other model sub-modules can keep
 /// the `default = "..."` attribute working after extraction.
-pub fn default_language() -> String {
+pub(crate) fn default_language() -> String {
     "fr".into()
 }
 pub fn default_ui_language() -> String {

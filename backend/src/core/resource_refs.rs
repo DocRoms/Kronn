@@ -34,7 +34,7 @@ pub fn parse_reference(value: &str) -> Option<(&str, &str)> {
 }
 
 /// Every `ref:<kind>:<slug>` key a template reads, in order, deduplicated.
-pub fn template_references(template: &str) -> Vec<String> {
+pub(crate) fn template_references(template: &str) -> Vec<String> {
     let Ok(paths) = crate::workflows::template::placeholder_paths(template) else {
         return Vec::new();
     };
@@ -67,7 +67,7 @@ fn collect_value_references(value: &serde_json::Value, out: &mut BTreeSet<String
 
 /// The template references of every string a step carries: whatever field an
 /// executor renders, its references are known before the run starts.
-pub fn step_template_references(steps: &[WorkflowStep]) -> BTreeSet<String> {
+pub(crate) fn step_template_references(steps: &[WorkflowStep]) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
     for step in steps {
         if let Ok(value) = serde_json::to_value(step) {
@@ -322,7 +322,7 @@ pub fn apply_structured_reference_map(
 /// by its literal id or by a `ref:` of that kind whose
 /// slug is one of `slugs`. No project resolution on purpose: a slug match is
 /// a conservative superset of every project a reference could resolve in.
-pub fn workflow_names(workflow: &Workflow, kind: &str, id: &str, slugs: &[String]) -> bool {
+pub(crate) fn workflow_names(workflow: &Workflow, kind: &str, id: &str, slugs: &[String]) -> bool {
     let names = |value: &str| match parse_reference(value) {
         Some((ref_kind, slug)) => {
             ref_kind == kind && slugs.iter().any(|s| s.eq_ignore_ascii_case(slug))
@@ -384,7 +384,7 @@ pub fn workflow_names(workflow: &Workflow, kind: &str, id: &str, slugs: &[String
 
 /// The enabled workflows that name `kind`/`id` or one of `slugs` (see
 /// [`workflow_names`]).
-pub fn enabled_workflows_naming(
+pub(crate) fn enabled_workflows_naming(
     conn: &Connection,
     kind: &str,
     id: &str,

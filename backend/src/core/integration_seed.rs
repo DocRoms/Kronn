@@ -228,7 +228,7 @@ fn branch_slug(branch: &str) -> String {
 }
 
 /// What a seed was built for: the commands and the compiler environment.
-pub fn seed_key(builds: &[PlannedBuild], compiler_env: &[(String, String)]) -> String {
+pub(crate) fn seed_key(builds: &[PlannedBuild], compiler_env: &[(String, String)]) -> String {
     let mut env = compiler_env.to_vec();
     env.sort();
     let text = serde_json::to_string(&(builds, env)).unwrap_or_default();
@@ -363,7 +363,7 @@ pub fn usable(repo: &Path, branch: &str, lane_head: &str, key: &str) -> Result<U
 }
 
 /// Whether the seed's state still names `commit` (a refresh removes it first).
-pub fn still_at(layout: &SeedLayout, commit: &str) -> bool {
+pub(crate) fn still_at(layout: &SeedLayout, commit: &str) -> bool {
     read_state(layout).is_some_and(|state| state.commit == commit)
 }
 
@@ -820,7 +820,7 @@ fn relocate_kept(layout: &SeedLayout, state: SeedState) -> Result<(), String> {
 /// (`task_worker_lane_warm::relocate_present`). A lane in a review round runs
 /// no warm-up: every build of such a unit in it fails until that lane's next
 /// warm-up, or until its worker runs `cargo clean -p <package>` for the unit.
-pub fn repair_all(repo: &Path) -> Vec<PathBuf> {
+pub(crate) fn repair_all(repo: &Path) -> Vec<PathBuf> {
     let mut repaired = Vec::new();
     for dir in seed_dirs(repo).into_iter().filter(|dir| !dir.gone) {
         let layout = SeedLayout::at(dir.root);
@@ -923,12 +923,12 @@ fn record_failure(layout: &SeedLayout, commit: &str, key: &str, reason: &str) {
 /// KT-2260 — how long a refresh of the seed at `layout` may build: half again
 /// the longest build it measured, at most [`MAX_BUILD_BOUND`]; before any
 /// measure, [`DEFAULT_BUILD_BOUND`].
-pub fn build_bound(layout: &SeedLayout) -> Duration {
+pub(crate) fn build_bound(layout: &SeedLayout) -> Duration {
     bound_for(read_json::<SeedMeasure>(&layout.root.join(MEASURE_FILE)).map(|m| m.longest_build_ms))
 }
 
 /// [`build_bound`] of a seed whose longest build took `measured_ms`.
-pub fn bound_for(measured_ms: Option<u64>) -> Duration {
+pub(crate) fn bound_for(measured_ms: Option<u64>) -> Duration {
     match measured_ms.filter(|ms| *ms > 0) {
         Some(ms) => Duration::from_millis(ms.saturating_mul(3) / 2).min(MAX_BUILD_BOUND),
         None => DEFAULT_BUILD_BOUND,
@@ -1012,7 +1012,7 @@ fn is_file_at(_file: &std::fs::File, path: &Path) -> bool {
 
 /// Wait, at most `wait` and never past a cancel, until no refresh or clone
 /// holds the seed; `false` when one still does. Holds nothing on return.
-pub fn wait_free(
+pub(crate) fn wait_free(
     layout: &SeedLayout,
     wait: Duration,
     cancel: &CancellationToken,
@@ -1340,7 +1340,7 @@ fn removing_path(root: &Path) -> PathBuf {
 
 /// Remove the seeds whose branch is gone, unless one is in use (its lock held).
 /// Returns the directories removed.
-pub fn prune_gone(repo: &Path) -> Vec<PathBuf> {
+pub(crate) fn prune_gone(repo: &Path) -> Vec<PathBuf> {
     let mut removed = Vec::new();
     // What an interrupted removal left.
     for entry in std::fs::read_dir(seeds_dir(repo))

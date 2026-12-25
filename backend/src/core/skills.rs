@@ -203,7 +203,7 @@ pub const KRONN_SOURCE_URL_KEY: &str = "kronn-source-url";
 pub const KRONN_PROJECT_KEY: &str = "kronn-project";
 
 /// The lowercase word a category is written as in a skill file.
-pub fn category_str(category: &SkillCategory) -> &'static str {
+pub(crate) fn category_str(category: &SkillCategory) -> &'static str {
     match category {
         SkillCategory::Language => "language",
         SkillCategory::Domain => "domain",
@@ -452,7 +452,7 @@ fn custom_skills_dir() -> Option<PathBuf> {
     Some(config_dir.join("skills"))
 }
 
-pub fn skills_dir() -> Result<PathBuf, String> {
+pub(crate) fn skills_dir() -> Result<PathBuf, String> {
     custom_skills_dir().ok_or_else(|| "Cannot determine config directory".into())
 }
 

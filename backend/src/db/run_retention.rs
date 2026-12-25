@@ -121,7 +121,7 @@ fn not_referenced(alias: &str, class: Option<RunClass>) -> String {
 /// pin, never any pin it kept). Not its grandchildren: a grandchild's result
 /// was brought back into its parent's saved result, which is what a resume
 /// replays (see `a_resumable_failure_protects_its_children_not_grandchildren`).
-pub fn eligible_runs(alias: &str) -> String {
+pub(crate) fn eligible_runs(alias: &str) -> String {
     eligible_runs_of(alias, None)
 }
 
@@ -151,7 +151,7 @@ fn eligible_runs_of(alias: &str, class: Option<RunClass>) -> String {
 /// query-plan test checks the exact statement the purge runs. The index is
 /// named: on a table without statistics the planner may pick another one and
 /// read every candidate's row, payload included.
-pub fn payload_candidates_sql() -> String {
+pub(crate) fn payload_candidates_sql() -> String {
     format!(
         "SELECT run.id FROM workflow_runs run INDEXED BY idx_workflow_runs_payload_retention
           WHERE run.payload_compacted_at IS NULL AND {}
@@ -164,7 +164,7 @@ pub fn payload_candidates_sql() -> String {
 /// KT-2142 — the same candidates restricted to the runs of workflow `?3`
 /// started before `?4`; the workflow's runs come from the summary index, so
 /// no payload is read either.
-pub fn workflow_payload_candidates_sql() -> String {
+pub(crate) fn workflow_payload_candidates_sql() -> String {
     format!(
         "SELECT run.id FROM workflow_runs run INDEXED BY idx_workflow_runs_payload_retention
           WHERE run.payload_compacted_at IS NULL AND {}
@@ -183,7 +183,7 @@ pub fn cutoff(now: DateTime<Utc>, days: u32) -> String {
 }
 
 /// The cutoff for a retention of `hours`.
-pub fn cutoff_hours(now: DateTime<Utc>, hours: u32) -> String {
+pub(crate) fn cutoff_hours(now: DateTime<Utc>, hours: u32) -> String {
     (now - chrono::Duration::hours(i64::from(hours))).to_rfc3339()
 }
 
@@ -201,7 +201,7 @@ pub fn compact_run_payloads_chunk(conn: &Connection, cutoff: &str, limit: usize)
 
 /// [`compact_run_payloads_chunk`] over the runs of `workflow_id` started
 /// before `started_before` (the count rule passes the K-th newest start).
-pub fn compact_workflow_payloads_chunk(
+pub(crate) fn compact_workflow_payloads_chunk(
     conn: &Connection,
     workflow_id: &str,
     cutoff: &str,
@@ -266,7 +266,7 @@ fn compact_runs(conn: &Connection, ids: &[String]) -> Result<usize> {
 
 /// KT-2142 — the start of the `keep`-th newest run of `workflow_id`: the
 /// runs started before it are past the count rule. `None` under `keep` runs.
-pub fn keep_last_boundary(
+pub(crate) fn keep_last_boundary(
     conn: &Connection,
     workflow_id: &str,
     keep: u32,
@@ -286,7 +286,7 @@ pub fn keep_last_boundary(
 
 /// KT-2142 — workflows that start on their own (cron, tracker, watch): their
 /// runs repeat, so their payloads are bounded without anyone choosing it.
-pub fn scheduled_workflow_ids(conn: &Connection) -> Result<Vec<String>> {
+pub(crate) fn scheduled_workflow_ids(conn: &Connection) -> Result<Vec<String>> {
     select_ids(
         conn,
         "SELECT id FROM workflows
@@ -310,7 +310,7 @@ pub struct AbandonedRun {
 /// One without a worktree resumes in place, so it counts only once it stopped
 /// before `resumable_cutoff` (the worktree reclaim's lifetime; `None` = never).
 /// A run whose worktree is still on disk is left to the worktree reclaim.
-pub fn abandoned_interrupted_runs(
+pub(crate) fn abandoned_interrupted_runs(
     conn: &Connection,
     cutoff: &str,
     resumable_cutoff: Option<&str>,
@@ -373,7 +373,7 @@ pub fn abandoned_interrupted_runs(
 
 /// Settle an abandoned run as the code settles an orphaned wait: `Failed`, the
 /// reason on its last step, its shared card in step. `false` when it resumed.
-pub fn settle_abandoned_run(conn: &Connection, run: &AbandonedRun) -> Result<bool> {
+pub(crate) fn settle_abandoned_run(conn: &Connection, run: &AbandonedRun) -> Result<bool> {
     let stop = format!(
         "Settled by run retention: interrupted and never resumed; {}.",
         run.reason
@@ -421,7 +421,7 @@ pub struct WorkflowStorage {
 
 /// The `limit` workflows storing the most. `octet_length` reads the record
 /// header only, so the scan skips every payload.
-pub fn largest_workflows(conn: &Connection, limit: usize) -> Result<Vec<WorkflowStorage>> {
+pub(crate) fn largest_workflows(conn: &Connection, limit: usize) -> Result<Vec<WorkflowStorage>> {
     let mut stmt = conn.prepare(
         "SELECT run.workflow_id, workflow.name,
                 COALESCE(json_valid(workflow.trigger_json)
@@ -465,7 +465,7 @@ pub struct RetentionHold {
 
 /// What retention cannot reach yet, and why. The reasons come from the index
 /// (no payload read), the sizes from the record headers; both are joined here.
-pub fn retention_holds(conn: &Connection) -> Result<Vec<RetentionHold>> {
+pub(crate) fn retention_holds(conn: &Connection) -> Result<Vec<RetentionHold>> {
     let referenced: String = holding_columns(None)
         .map(|(table, column)| {
             format!(
@@ -550,7 +550,7 @@ pub enum WorkflowScope {
     Except(Vec<String>),
 }
 
-pub fn delete_candidates_sql(class: RunClass, scope: &WorkflowScope) -> String {
+pub(crate) fn delete_candidates_sql(class: RunClass, scope: &WorkflowScope) -> String {
     let scope = match scope {
         WorkflowScope::Only(_) => "run.workflow_id = ?3",
         WorkflowScope::Except(_) => "run.workflow_id NOT IN (SELECT value FROM json_each(?3))",
@@ -568,7 +568,7 @@ pub fn delete_candidates_sql(class: RunClass, scope: &WorkflowScope) -> String {
 /// Delete at most `limit` eligible runs of `class` in `scope` finished before
 /// `cutoff`, with the same eligibility rules as the payload trim: a run that
 /// still owns a worktree or that something points at stays.
-pub fn delete_runs_chunk(
+pub(crate) fn delete_runs_chunk(
     conn: &Connection,
     class: RunClass,
     scope: &WorkflowScope,
@@ -587,7 +587,7 @@ pub fn delete_runs_chunk(
 }
 
 /// Every workflow carrying its own retention, read before a pass.
-pub fn workflow_retentions(conn: &Connection) -> Result<Vec<(String, WorkflowRetention)>> {
+pub(crate) fn workflow_retentions(conn: &Connection) -> Result<Vec<(String, WorkflowRetention)>> {
     let mut stmt =
         conn.prepare("SELECT id, retention_json FROM workflows WHERE retention_json IS NOT NULL")?;
     let rows = stmt

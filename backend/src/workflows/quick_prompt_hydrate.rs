@@ -669,7 +669,7 @@ mod tests {
 }
 
 /// The content a Quick Prompt version saved, over the current Quick Prompt.
-pub fn apply_version(
+pub(crate) fn apply_version(
     qp: &mut crate::models::QuickPrompt,
     version: crate::models::QuickPromptVersion,
 ) {

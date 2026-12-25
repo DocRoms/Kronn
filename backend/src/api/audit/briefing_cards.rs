@@ -350,7 +350,7 @@ fn fact<T: serde::de::DeserializeOwned + Default>(answer: Option<&CardAnswer<'_>
 }
 
 /// The briefing the answered cards describe. `None` while a card is missing.
-pub fn answers_to_form(
+pub(crate) fn answers_to_form(
     answers: &[CardAnswer<'_>],
     default_docs_dir: &str,
 ) -> Option<BriefingFormRequest> {
@@ -480,7 +480,7 @@ pub enum Gate {
 /// form opens); an MCP launch gets the briefing as cards for its discussion;
 /// workflow launches also refuse until a human saves answers or explicitly
 /// chooses the form's default answers.
-pub async fn briefing_gate(
+pub(crate) async fn briefing_gate(
     state: &crate::AppState,
     project_id: &str,
     bridge: Option<&crate::core::bridge_token::BridgeCaller>,
@@ -674,7 +674,7 @@ pub async fn briefing_status(
 /// briefing's. Refuses a card answered outside its discussion or project;
 /// saves the briefing once every card of the latest set is answered or refused,
 /// and returns what must run on disk after the answer is committed.
-pub fn on_card_answered(
+pub(crate) fn on_card_answered(
     conn: &rusqlite::Connection,
     discussion_id: &str,
     task_ref: &str,

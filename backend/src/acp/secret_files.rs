@@ -31,7 +31,7 @@ pub enum EnvFile {
 }
 
 /// Classify a bare file name. `None` when it is not an environment file at all.
-pub fn classify_env_file(name: &str) -> Option<EnvFile> {
+pub(crate) fn classify_env_file(name: &str) -> Option<EnvFile> {
     let name = name.to_ascii_lowercase();
     // `.envrc` (direnv) and `.env.*` both start with `.env`; `prod.env` only ends
     // with it. All of them hold variables.

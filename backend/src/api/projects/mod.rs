@@ -63,7 +63,7 @@ pub use used_skills::{used_skill_file, used_skills};
 /// "read this NOW" framing — this is a doc artifact the agent reads
 /// on-demand. Returns `None` when there are no companion repos so
 /// the caller can `unlink` the file (avoids stub clutter).
-pub fn format_linked_repos_for_docs(repos: &[LinkedRepo]) -> Option<String> {
+pub(crate) fn format_linked_repos_for_docs(repos: &[LinkedRepo]) -> Option<String> {
     format_linked_repos_for_docs_with(repos, &crate::core::linked_repo_docs::status_of)
 }
 
@@ -110,7 +110,7 @@ fn linked_repo_lines(
 
 const HOW_TO_READ: &str = "Each entry says which context entry point Kronn found in that repo: start there. `docs/AGENTS.md` is Kronn's entry point, but a repo may have only a legacy `ai/index.md`, a README, or nothing; only fall back to file scans when the entry point given doesn't answer.";
 
-pub fn format_linked_repos_for_docs_with(
+pub(crate) fn format_linked_repos_for_docs_with(
     repos: &[LinkedRepo],
     status_of: &dyn Fn(&LinkedRepo) -> LinkedRepoDocStatus,
 ) -> Option<String> {
@@ -377,7 +377,7 @@ pub async fn new_folder(
 /// opened in it by hand finds Kronn's tools without waiting for a restart or
 /// a first discussion (KT-1981). Best-effort, like every other sync. A path
 /// that is no directory yet gets nothing: the sync would create it.
-pub async fn sync_new_project(
+pub(crate) async fn sync_new_project(
     state: &AppState,
     project_id: &str,
     project_path: &str,
@@ -421,7 +421,7 @@ pub async fn sync_new_project(
 /// Best-effort: every step logs on failure and never fails the caller.
 /// MCP sync is skipped when no encryption secret is configured (the env
 /// secrets can't be decrypted to write them out).
-pub async fn resync_project_assets(state: &AppState, project_id: &str) {
+pub(crate) async fn resync_project_assets(state: &AppState, project_id: &str) {
     let secret = state.config.read().await.encryption_secret.clone();
     let pid = project_id.to_string();
     let _ = state

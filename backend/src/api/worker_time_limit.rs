@@ -75,7 +75,7 @@ impl LimitStage {
 
 /// The wall-clock budget of a run for this provider. Mirrors the choice the run
 /// loop makes when it arms its deadline (hosted budget, except Ollama's own).
-pub fn global_limit(agent: &AgentType, hosted_min: u32, local_min: u32) -> Duration {
+pub(crate) fn global_limit(agent: &AgentType, hosted_min: u32, local_min: u32) -> Duration {
     let minutes =
         crate::models::clamp_agent_global_timeout_min(u64::from(if *agent == AgentType::Ollama {
             local_min
@@ -87,7 +87,7 @@ pub fn global_limit(agent: &AgentType, hosted_min: u32, local_min: u32) -> Durat
 
 /// Where `elapsed` stands against `limit`. The leads (30 and 10 minutes) shrink
 /// with a short limit so a 20-minute budget is not warned from its first minute.
-pub fn limit_stage(limit: Duration, elapsed: Duration) -> Option<LimitStage> {
+pub(crate) fn limit_stage(limit: Duration, elapsed: Duration) -> Option<LimitStage> {
     if limit.is_zero() {
         return None;
     }
@@ -108,7 +108,7 @@ fn minutes(duration: Duration) -> u64 {
 
 /// The `time_limit` object a worker finds in a Kronn tool result, or `None`
 /// while the limit is still far.
-pub fn time_limit_notice(limit: Duration, elapsed: Duration) -> Option<Value> {
+pub(crate) fn time_limit_notice(limit: Duration, elapsed: Duration) -> Option<Value> {
     let stage = limit_stage(limit, elapsed)?;
     let remaining = limit.saturating_sub(elapsed);
     let notice = match stage {
@@ -141,7 +141,11 @@ pub fn time_limit_notice(limit: Duration, elapsed: Duration) -> Option<Value> {
 
 /// KT-2037 — the `time_limit` object of a tool result: the notice when the limit
 /// is near, else the plain clock (`stage: ok`), always with the time the run ends.
-pub fn time_limit_clock(limit: Duration, elapsed: Duration, started: DateTime<Utc>) -> Value {
+pub(crate) fn time_limit_clock(
+    limit: Duration,
+    elapsed: Duration,
+    started: DateTime<Utc>,
+) -> Value {
     let mut clock = time_limit_notice(limit, elapsed).unwrap_or_else(|| {
         json!({
             "stage": "ok",
@@ -165,7 +169,7 @@ pub fn time_limit_clock(limit: Duration, elapsed: Duration, started: DateTime<Ut
 
 /// The clock of the worker running `dispatch_job_id`, measured from the moment
 /// its agent actually started (queue time is not worker time).
-pub async fn worker_time_limit_notice(
+pub(crate) async fn worker_time_limit_notice(
     state: &crate::AppState,
     dispatch_job_id: &str,
     agent: &AgentType,
@@ -346,7 +350,7 @@ pub fn checkpoint_worktree(
 
 /// [`checkpoint_worktree`] under the project's worker commit hook policy
 /// (KT-1745).
-pub fn checkpoint_worktree_with_hooks(
+pub(crate) fn checkpoint_worktree_with_hooks(
     root: &Path,
     reference: &str,
     kind: StopKind,
@@ -398,7 +402,7 @@ pub fn checkpoint_worktree_with_hooks(
 /// Record that the limit stopped the worker of `dispatch_job_id`: how long that
 /// generation ran and what was checkpointed. Returns whether an execution was
 /// found for the dispatch.
-pub fn record_time_limit_stop(
+pub(crate) fn record_time_limit_stop(
     conn: &Connection,
     dispatch_job_id: &str,
     kind: StopKind,
@@ -778,7 +782,7 @@ pub fn stop_diagnostic(stop: &LimitStop) -> String {
 /// The budget, in minutes, of the run the execution's current agent starts: a
 /// reassignment or a fallback may have moved it to an agent with another limit.
 /// `None` for a joined CLI worker: Kronn runs no process for it and stops none.
-pub fn run_budget_minutes(
+pub(crate) fn run_budget_minutes(
     conn: &Connection,
     execution_id: &str,
     (hosted_min, local_min): (u32, u32),
@@ -797,7 +801,11 @@ pub fn run_budget_minutes(
 
 /// The handoff line that restates the budget: the pinned brief states the one of
 /// the agent the execution was launched with.
-pub fn run_budget_line(conn: &Connection, execution_id: &str, lang: RoomLang) -> Option<String> {
+pub(crate) fn run_budget_line(
+    conn: &Connection,
+    execution_id: &str,
+    lang: RoomLang,
+) -> Option<String> {
     let budget = run_budget_minutes(
         conn,
         execution_id,
@@ -814,7 +822,11 @@ pub fn run_budget_line(conn: &Connection, execution_id: &str, lang: RoomLang) ->
 /// What the resume handoff says about the earlier generations: how long each
 /// ran and what the limit left behind. `None` when no limit ever stopped this
 /// execution.
-pub fn handoff_note(conn: &Connection, execution_id: &str, lang: RoomLang) -> Option<String> {
+pub(crate) fn handoff_note(
+    conn: &Connection,
+    execution_id: &str,
+    lang: RoomLang,
+) -> Option<String> {
     let mut statement = conn
         .prepare(
             "SELECT changes_json FROM task_execution_events \

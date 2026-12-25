@@ -53,7 +53,7 @@ impl TokenCounters {
     /// (`cached_input_tokens`), so the uncached input is the difference. `None`
     /// when the cached share is missing or larger than the input it is part of:
     /// either way the split cannot be trusted.
-    pub fn from_inclusive_input(
+    pub(crate) fn from_inclusive_input(
         input_tokens: u64,
         output_tokens: u64,
         cached_input_tokens: Option<u64>,

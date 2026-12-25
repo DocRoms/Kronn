@@ -347,7 +347,7 @@ pub fn disarm(dir: &Path) {
 /// Called by `config::save` before it writes `config.toml`. Returns `true`
 /// when the credentials are stored (encrypted, read back), so the file must
 /// leave them out; `false` when the store is not armed for `dir`.
-pub async fn sync_for_save(dir: &Path, config: &AppConfig) -> Result<bool> {
+pub(crate) async fn sync_for_save(dir: &Path, config: &AppConfig) -> Result<bool> {
     let Some(armed) = armed_for(dir) else {
         // Not armed after a boot: config.toml may keep only what it already
         // held; a credential it did not hold is refused, never written in clear.
@@ -619,7 +619,7 @@ pub async fn boot(
 
 /// Whether a config.toml text carries a token or credential value (the key
 /// itself aside: a backup encrypted under that key would protect nothing).
-pub fn toml_holds_credentials(text: &str) -> bool {
+pub(crate) fn toml_holds_credentials(text: &str) -> bool {
     let Ok(table) = text.parse::<toml::Table>() else {
         // Unparseable: treat as sensitive rather than skip the backup.
         return true;
@@ -652,7 +652,10 @@ pub fn toml_holds_credentials(text: &str) -> bool {
 
 /// Encrypt the current config.toml to [`BACKUP_FILENAME`] (0600) when it still
 /// holds secrets. An existing backup is kept: it is the oldest original.
-pub fn back_up_config_if_it_holds_secrets(dir: &Path, key_hex: &str) -> Result<Option<PathBuf>> {
+pub(crate) fn back_up_config_if_it_holds_secrets(
+    dir: &Path,
+    key_hex: &str,
+) -> Result<Option<PathBuf>> {
     let backup = dir.join(BACKUP_FILENAME);
     if backup.exists() {
         return Ok(Some(backup));

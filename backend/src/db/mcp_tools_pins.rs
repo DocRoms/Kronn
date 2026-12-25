@@ -29,7 +29,7 @@ pub const STORED_SCAN_UNREADABLE: &str = crate::models::STORED_SCAN_UNREADABLE_T
 /// with the pin. The first difference stays recorded, even if a later answer
 /// changes again or matches the pin: a server that changed its tools once did
 /// change them, and a later answer must not erase what it changed first.
-pub fn record_answer(
+pub(crate) fn record_answer(
     conn: &Connection,
     config_id: &str,
     hash: &str,
@@ -95,7 +95,12 @@ pub fn record_answer(
 
 /// Record that the latest connection did not read the tools completely. What
 /// was pinned and what was last read stay as they are.
-pub fn record_problem(conn: &Connection, config_id: &str, problem: &str, now: &str) -> Result<()> {
+pub(crate) fn record_problem(
+    conn: &Connection,
+    config_id: &str,
+    problem: &str,
+    now: &str,
+) -> Result<()> {
     conn.execute(
         "INSERT INTO mcp_tools_pins (config_id, problem, problem_at) VALUES (?1, ?2, ?3)
          ON CONFLICT(config_id) DO UPDATE SET

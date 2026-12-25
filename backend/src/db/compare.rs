@@ -84,7 +84,7 @@ const JUDGE_RUN_COLUMNS: &str = "id, status, judge_agent_json, judge_tier_json, 
 
 const MAX_AD_HOC_COMPARE_DISCUSSIONS: usize = 50;
 
-pub fn require_compare_run(conn: &Connection, run_id: &str) -> Result<String> {
+pub(crate) fn require_compare_run(conn: &Connection, run_id: &str) -> Result<String> {
     let run_type = conn
         .query_row(
             "SELECT run_type FROM workflow_runs WHERE id = ?1",
@@ -236,7 +236,7 @@ pub fn prompt_compatibility(discussions: &[Discussion]) -> ComparePromptCompatib
 /// A prompt can only be improved when every candidate came from the same QP.
 /// The version may differ across runs; in that case the caller still gets the
 /// common QP id but no single evaluated snapshot index.
-pub fn common_quick_prompt_origin(
+pub(crate) fn common_quick_prompt_origin(
     conn: &Connection,
     discussions: &[Discussion],
 ) -> Result<Option<(String, Option<u32>)>> {

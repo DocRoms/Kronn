@@ -589,7 +589,7 @@ pub fn uncertain_side_effect_type(step_type: &StepType) -> Option<&'static str> 
 /// KT-2088 — the intent a failed step leaves for its resume: its type's own
 /// external effect, the one its author declared (`external_effect`), or, for a
 /// SubWorkflow step, one a workflow it reaches may have had (`reaches_effect`).
-pub fn record_failed_step_intent(
+pub(crate) fn record_failed_step_intent(
     run: &mut WorkflowRun,
     step: &WorkflowStep,
     step_index: usize,
@@ -878,13 +878,17 @@ impl SharedBudget {
     }
     /// Calls spent that the root's row does not hold yet: none may be
     /// dispatched on top of them.
-    pub fn has_unrecorded_calls(&self) -> bool {
+    pub(crate) fn has_unrecorded_calls(&self) -> bool {
         self.root_run_id.is_some()
             && self.recorded.load(std::sync::atomic::Ordering::SeqCst) < self.llm_calls()
     }
     /// The same budget, bounded also by a runner whose timeout guard of
     /// `timeout_seconds` ends at `deadline`; the earlier deadline wins.
-    pub fn within_deadline(&self, deadline: chrono::DateTime<Utc>, timeout_seconds: u64) -> Self {
+    pub(crate) fn within_deadline(
+        &self,
+        deadline: chrono::DateTime<Utc>,
+        timeout_seconds: u64,
+    ) -> Self {
         let mut bounded = self.clone();
         if bounded
             .deadline
@@ -991,7 +995,7 @@ pub fn next_step_index_for_resume(
 /// the resume cursor then keyed off `plan_review` and re-entered the run
 /// AT THE GATE — the human's "request changes" never reached the triage.
 /// Falls back to the bounded positional index when the target never ran.
-pub fn request_changes_cut(
+pub(crate) fn request_changes_cut(
     step_results: &[crate::models::StepResult],
     target_step_name: Option<&str>,
     fallback_idx: usize,
@@ -1292,7 +1296,7 @@ async fn refuse_at_preflight(
 /// The definition a run executes against: the run's launch project wins over
 /// the workflow's, so a global workflow keeps its project across a gate pause,
 /// a restart, or an edit of the workflow while the run waited.
-pub fn workflow_in_run_project<'a>(
+pub(crate) fn workflow_in_run_project<'a>(
     workflow: &'a Workflow,
     run: &WorkflowRun,
 ) -> std::borrow::Cow<'a, Workflow> {
@@ -5186,7 +5190,7 @@ async fn execute_run_body(
 
 /// Build the maximum iteration safeguard for a given step count.
 /// Formula: total_steps * 10 + 50.
-pub fn max_iterations_for(total_steps: usize) -> usize {
+pub(crate) fn max_iterations_for(total_steps: usize) -> usize {
     total_steps * 10 + 50
 }
 
@@ -5548,7 +5552,10 @@ pub async fn record_tree_llm_calls(state: &AppState, budget: &SharedBudget) -> R
 
 /// Takes back one call counted before launch that the provider refused for
 /// quota: a refused call spent nothing (KT-1046). Interrupted calls stay counted.
-pub async fn release_quota_refused_llm_call(state: &AppState, budget: &SharedBudget) -> Result<()> {
+pub(crate) async fn release_quota_refused_llm_call(
+    state: &AppState,
+    budget: &SharedBudget,
+) -> Result<()> {
     if let Some(root) = budget.root_run_id().map(str::to_string) {
         state
             .db
@@ -5646,13 +5653,6 @@ fn append_resume_transition(run: &mut WorkflowRun) {
         .insert(RUN_RESUME_HISTORY_KEY.to_string(), history.to_string());
 }
 
-pub async fn claim_interrupted_run_row(state: &AppState, run: &mut WorkflowRun) -> Result<()> {
-    let id = run.id.clone();
-    try_claim_interrupted_run_row(state, run, None)
-        .await?
-        .map_err(|reason| anyhow::anyhow!("Run {id} cannot resume: {reason}"))
-}
-
 /// Claims an `Interrupted` or `WaitingQuota` run, its concurrency key and
 /// resume trail included,
 /// in the same closure as the admission check. `Ok(Err(reason))`: the
@@ -5670,7 +5670,7 @@ pub async fn try_claim_interrupted_run_row(
 /// [`try_claim_interrupted_run_row`] for an agent's resume: the run is held
 /// to `opener`'s level, recorded in the claim's own transaction so
 /// only a resume that won the run records it.
-pub async fn try_claim_interrupted_run_row_opened(
+pub(crate) async fn try_claim_interrupted_run_row_opened(
     state: &AppState,
     run: &mut WorkflowRun,
     deadline: Option<chrono::DateTime<Utc>>,
@@ -5812,7 +5812,7 @@ pub async fn claim_interrupted_run(
 
 /// [`claim_interrupted_run`] for an agent's resume: see
 /// [`try_claim_interrupted_run_row_opened`].
-pub async fn claim_interrupted_run_opened(
+pub(crate) async fn claim_interrupted_run_opened(
     state: &AppState,
     run: &mut WorkflowRun,
     retry_uncertain_effect: bool,
@@ -5865,7 +5865,7 @@ pub async fn claim_failed_run_opened(
 /// request, and its consent, about another failure of the run is refused as
 /// stale, and a consent that names no failure is refused. Without a request,
 /// [`claim_failed_run_opened`] binds to the failure its copy of the run holds.
-pub async fn claim_failed_occurrence(
+pub(crate) async fn claim_failed_occurrence(
     state: &AppState,
     run: &mut WorkflowRun,
     occurrence: Option<&str>,
@@ -6058,7 +6058,7 @@ pub fn check_resume_preconditions(
 
 /// Continues a run its caller already claimed, in the background, with the
 /// same settle and unattended-failure notification as every resume.
-pub fn spawn_claimed_resume(state: AppState, workflow: Workflow, mut run: WorkflowRun) {
+pub(crate) fn spawn_claimed_resume(state: AppState, workflow: Workflow, mut run: WorkflowRun) {
     tokio::spawn(async move {
         let cfg = state.config.read().await;
         let tokens = cfg.tokens.clone();
@@ -6136,7 +6136,7 @@ fn append_decision_footer(result: &mut StepResult, verdict: &str, comment: Optio
 /// Failures are logged but never propagate — a workflow run shouldn't
 /// fail because the disk is full or the path is unwritable; the agent's
 /// output is still in `StepResult.output` and the template context.
-pub fn persist_declared_artifacts(
+pub(crate) fn persist_declared_artifacts(
     workflow: &Workflow,
     extracted: &::std::collections::HashMap<String, String>,
     work_dir: &std::path::Path,

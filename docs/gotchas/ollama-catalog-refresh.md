@@ -26,9 +26,9 @@ Successful empty discovery marks missing models unavailable without deleting
 their identity or operator settings. Reappearance restores the same identity.
 Manual display names become aliases on promotion; existing aliases, tier,
 cost and privacy overlays are preserved.
-[src: file: backend/src/core/model_catalog/mod.rs:789-841#refresh_ollama_catalog_at]
+[src: file: backend/src/core/model_catalog/mod.rs:781-833#refresh_ollama_catalog_at]
 [src: file: backend/src/db/model_catalog.rs:569-743#reconcile_live]
-[src: file: backend/src/db/model_catalog.rs:751-780#record_refresh_failure]
+[src: file: backend/src/db/model_catalog.rs:741-770#record_refresh_failure]
 
 A seeded tier model that a successful Ollama listing does not show is refuted
 too, keeping its `migrated` provenance. Ollama lists what is installed, so a
@@ -39,7 +39,7 @@ since a listing there is no proof of absence (KT-2318).
 A launch that still names a model Ollama lacks is refused as not pulled,
 with `ollama pull <model>` and the installed models. Before KT-2318, a failed
 `/api/show` left the portable window, and the run was refused as a prompt too long.
-[src: file: backend/src/agents/runner.rs:8582-8602#ollama_missing_model_error]
+[src: file: backend/src/agents/runner.rs:8585-8605#ollama_missing_model_error]
 
 An Ollama Kronn does not run itself (on another machine, in a container, or an
 app whose CLI is not on Kronn's PATH) has no binary to detect. Detection then

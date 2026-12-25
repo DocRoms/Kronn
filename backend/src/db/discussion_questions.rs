@@ -493,7 +493,7 @@ fn parse_spec(body: &str) -> Result<QuestionSpec, String> {
 /// with the example's own `decision-key`, which no human could have meant and
 /// which nothing could close: the table has no path out of `pending` but a
 /// human answer. Technical context is evidence, never an agent's intent.
-pub fn strip_context_blocks(content: &str) -> String {
+pub(crate) fn strip_context_blocks(content: &str) -> String {
     const OPEN: &str = "<!-- kronn:context";
     const CLOSE: &str = "<!-- /kronn:context -->";
     let mut out = String::with_capacity(content.len());
@@ -866,7 +866,7 @@ pub fn ingest_message_questions(
 
 /// Put the fences `ingest_message_questions` refused on the message's lint
 /// report, where the UI shows them as an invalid card instead of a dead one.
-pub fn report_invalid_cards(
+pub(crate) fn report_invalid_cards(
     conn: &Connection,
     message_id: &str,
     existing: Option<&crate::core::anti_halluc::LintReport>,
@@ -1280,7 +1280,7 @@ pub struct QuestionResumeLaunch {
 
 crate::debug_without_secrets!(QuestionResumeLaunch { question_id, run_id, workflow_id, source_run_id, discussion_id, project_id; masked: variables });
 
-pub fn claim_resume(
+pub(crate) fn claim_resume(
     conn: &Connection,
     discussion_id: &str,
     question_id: &str,
@@ -1346,7 +1346,7 @@ pub fn claim_resume(
     }))
 }
 
-pub fn finish_resume(
+pub(crate) fn finish_resume(
     conn: &Connection,
     question_id: &str,
     run_id: &str,
@@ -1472,7 +1472,7 @@ pub fn decline(
 /// [`decline`], also saying whether a refusal without a message just relayed
 /// the earlier answers of its message to the room's agent — the one case
 /// where it enqueues a dispatch the caller must notify.
-pub fn decline_reporting_relay(
+pub(crate) fn decline_reporting_relay(
     conn: &Connection,
     discussion_id: &str,
     question_id: &str,
@@ -1659,7 +1659,7 @@ fn stored_key(conn: &Connection, question_id: &str) -> Result<String, AnswerErro
 }
 
 /// A refusal that says nothing: `reason` absent, empty or only whitespace.
-pub fn is_blank_refusal(request: &DeclineDiscussionQuestionRequest) -> bool {
+pub(crate) fn is_blank_refusal(request: &DeclineDiscussionQuestionRequest) -> bool {
     request
         .reason
         .as_deref()
@@ -1974,7 +1974,7 @@ fn normalized(
 
 /// Why `request` cannot answer `question`, `None` when it can. Checked before
 /// anything is written, and before a strong confirmation is spent on it (KT-2332).
-pub fn answer_refusal(
+pub(crate) fn answer_refusal(
     question: &DiscussionQuestion,
     request: &AnswerDiscussionQuestionRequest,
 ) -> Option<&'static str> {

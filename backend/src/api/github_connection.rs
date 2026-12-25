@@ -194,7 +194,7 @@ async fn refresh(state: &AppState, project_id: &str) -> Result<ProjectGithubConn
     view(state, project_id).await
 }
 
-pub async fn refresh_scope(
+pub(crate) async fn refresh_scope(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Json<ApiResponse<ProjectGithubConnection>> {

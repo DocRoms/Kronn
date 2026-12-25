@@ -3962,7 +3962,7 @@ pub async fn full_audit_opened(
 }
 
 /// The `outcome` of a Full step's `step_done`, as the partial pipeline names it.
-pub fn step_outcome_label(success: bool, unchanged: bool) -> &'static str {
+pub(crate) fn step_outcome_label(success: bool, unchanged: bool) -> &'static str {
     match (success, unchanged) {
         (false, _) => "failed",
         (true, true) => "unchanged",
@@ -4049,7 +4049,7 @@ impl RunProgress {
     }
 
     /// Carried steps that the predecessor recorded `unchanged`.
-    pub fn with_carried_unchanged(mut self, carried: impl IntoIterator<Item = u32>) -> Self {
+    pub(crate) fn with_carried_unchanged(mut self, carried: impl IntoIterator<Item = u32>) -> Self {
         let carried: Vec<u32> = carried
             .into_iter()
             .filter(|step| self.succeeded.contains(step))
@@ -4059,7 +4059,7 @@ impl RunProgress {
     }
 
     /// Carried steps a human accepted.
-    pub fn with_carried_accepted(mut self, carried: impl IntoIterator<Item = u32>) -> Self {
+    pub(crate) fn with_carried_accepted(mut self, carried: impl IntoIterator<Item = u32>) -> Self {
         let carried: Vec<u32> = carried
             .into_iter()
             .filter(|step| self.succeeded.contains(step))
@@ -4069,14 +4069,14 @@ impl RunProgress {
     }
 
     /// Name the step producing the entry point (`founding_step_index`).
-    pub fn with_founding_step(mut self, step: Option<u32>) -> Self {
+    pub(crate) fn with_founding_step(mut self, step: Option<u32>) -> Self {
         self.founding_step = step;
         self
     }
 
     /// Record a success and return the exact number of steps that succeeded so
     /// far — the figure the run row persists.
-    pub fn record_success(&mut self, step: u32) -> u32 {
+    pub(crate) fn record_success(&mut self, step: u32) -> u32 {
         self.failed.retain(|failed| *failed != step);
         self.unchanged.remove(&step);
         self.accepted.remove(&step);
@@ -4086,7 +4086,7 @@ impl RunProgress {
 
     /// Record a step whose target was already up to date, every gate green: it
     /// is done like a success and listed apart. Returns the same count.
-    pub fn record_unchanged(&mut self, step: u32) -> u32 {
+    pub(crate) fn record_unchanged(&mut self, step: u32) -> u32 {
         let count = self.record_success(step);
         self.unchanged.insert(step);
         count
@@ -4099,7 +4099,7 @@ impl RunProgress {
     }
 
     /// A post-generation gate found a blocker in an earlier successful step.
-    pub fn invalidate_success(&mut self, step: u32) {
+    pub(crate) fn invalidate_success(&mut self, step: u32) {
         self.succeeded.remove(&step);
         self.unchanged.remove(&step);
         self.accepted.remove(&step);
@@ -4107,7 +4107,7 @@ impl RunProgress {
     }
 
     /// Steps a human accepted, in step order.
-    pub fn accepted_steps(&self) -> Vec<u32> {
+    pub(crate) fn accepted_steps(&self) -> Vec<u32> {
         self.accepted.iter().copied().collect()
     }
 
@@ -4136,7 +4136,7 @@ impl RunProgress {
         .to_string()
     }
 
-    pub fn succeeded_count(&self) -> u32 {
+    pub(crate) fn succeeded_count(&self) -> u32 {
         self.succeeded.len() as u32
     }
 
@@ -4167,7 +4167,7 @@ impl RunProgress {
     /// carries over. A chain with no founding step (every sub-audit: each is
     /// one step, so it is never `Partial` anyway) has none to gate on, so
     /// this holds vacuously.
-    pub fn founding_step_succeeded(&self) -> bool {
+    pub(crate) fn founding_step_succeeded(&self) -> bool {
         match self.founding_step {
             Some(step) => self.succeeded.contains(&step),
             None => true,
@@ -4230,7 +4230,7 @@ pub struct TerminalWrite {
 /// The run's terminal transaction: status, TD counters, and the validation
 /// discussion with its durable link — all or nothing, so a validation
 /// discussion never exists without the status that goes with it.
-pub fn write_terminal_state(
+pub(crate) fn write_terminal_state(
     conn: &rusqlite::Connection,
     write: &TerminalWrite,
 ) -> anyhow::Result<()> {
@@ -4337,7 +4337,7 @@ pub struct AcceptedStep {
 }
 
 /// KT-1131 — the predecessor's steps a human accepted.
-pub fn accepted_steps(steps: &[crate::models::AuditRunStep]) -> Vec<AcceptedStep> {
+pub(crate) fn accepted_steps(steps: &[crate::models::AuditRunStep]) -> Vec<AcceptedStep> {
     steps
         .iter()
         .filter(|s| s.accepted_at.is_some())
@@ -4352,7 +4352,7 @@ pub fn accepted_steps(steps: &[crate::models::AuditRunStep]) -> Vec<AcceptedStep
 
 /// KT-1169 — why a launch without `resume_run_id` is refused: the project's
 /// latest run can still be resumed, and only an explicit `fresh` replays it all.
-pub fn fresh_launch_refusal(
+pub(crate) fn fresh_launch_refusal(
     latest_resumable: Option<&crate::models::AuditRun>,
     fresh: bool,
 ) -> Option<String> {
@@ -4370,7 +4370,7 @@ pub fn fresh_launch_refusal(
 /// KT-1312 — whether a resume of `run` would still run a step. A run whose
 /// failed steps are all accepted has none: it blocks no refresh or
 /// revalidation, though a resume could still finalize it.
-pub fn resume_has_steps_left(
+pub(crate) fn resume_has_steps_left(
     run: &crate::models::AuditRun,
     steps: &[crate::models::AuditRunStep],
 ) -> bool {
@@ -4384,7 +4384,7 @@ pub fn resume_has_steps_left(
 
 /// KT-1131 — the steps a single-step retry runs: each one must exist and must
 /// not be done already (succeeded, unchanged or accepted).
-pub fn retry_selection(
+pub(crate) fn retry_selection(
     requested: &[u32],
     total_steps: u32,
     done: &std::collections::HashSet<u32>,
@@ -4474,7 +4474,7 @@ pub fn rewrite_proof_verdict(
 /// had, so a retry of an economy audit never drifts to the costliest tier. The
 /// third value says the connection is the run's own (inherited, or echoed back
 /// by the client), so a deleted one may fall back to the agent's default.
-pub fn launch_footing(
+pub(crate) fn launch_footing(
     req: &crate::models::LaunchAuditRequest,
     resumed: Option<&crate::models::AuditRun>,
 ) -> (crate::models::ModelTier, Option<String>, bool) {
@@ -4500,7 +4500,7 @@ pub fn launch_footing(
     (tier, inherited, from_run)
 }
 
-pub fn resolve_resume_row(
+pub(crate) fn resolve_resume_row(
     run_id: &str,
     row: Option<&crate::models::AuditRun>,
     project_id: &str,
@@ -4525,7 +4525,7 @@ pub fn resolve_resume_row(
 /// audit runs a single step and must never rewrite the 9 foundation-doc
 /// checksums, which would mark stale foundation docs "fresh" without ever
 /// re-auditing them against current source.
-pub fn should_write_full_baseline(kind: crate::models::AuditKind) -> bool {
+pub(crate) fn should_write_full_baseline(kind: crate::models::AuditKind) -> bool {
     matches!(kind, crate::models::AuditKind::Full)
 }
 
@@ -4553,7 +4553,7 @@ async fn save_fetches(
     }
 }
 
-pub fn should_optimize_documents(kind: crate::models::AuditKind) -> bool {
+pub(crate) fn should_optimize_documents(kind: crate::models::AuditKind) -> bool {
     matches!(kind, crate::models::AuditKind::Full)
 }
 
@@ -4584,7 +4584,7 @@ pub enum DocsCancelAction {
 ///
 /// Pure — no logging here so tests can call it without setting up a
 /// tracing subscriber. The caller logs the rationale.
-pub fn classify_docs_dir_for_cancel(
+pub(crate) fn classify_docs_dir_for_cancel(
     project_path: &std::path::Path,
     dir: &std::path::Path,
 ) -> DocsCancelAction {
@@ -4722,7 +4722,7 @@ pub fn cleanup_audit_files(project_path: &std::path::Path) -> Result<(), String>
 
 /// KT-1134 — delete the validation discussion linked to `run_id`, when it
 /// belongs to the project. Earlier runs' validations are never touched.
-pub fn delete_run_validation_discussion(
+pub(crate) fn delete_run_validation_discussion(
     conn: &rusqlite::Connection,
     project_id: &str,
     run_id: &str,
@@ -4948,7 +4948,7 @@ pub struct SeverityCounts {
 
 /// What changed in the sources between the run a resume continues and now,
 /// `None` when nothing did or when the earlier run recorded nothing to compare.
-pub fn resume_drift_message(
+pub(crate) fn resume_drift_message(
     previous: &AuditRun,
     head: Option<&str>,
     fingerprint: Option<&str>,
@@ -5036,7 +5036,7 @@ pub fn count_td_severities(td_dir: &std::path::Path) -> SeverityCounts {
 ///   - `td_new_since_last` = TD files that exist now but weren't in
 ///     the pre-audit snapshot.
 ///   - `td_carried_over` = TDs present in both (Unchanged or Updated).
-pub fn compute_reconciliation_counts(
+pub(crate) fn compute_reconciliation_counts(
     snapshot: &[super::reconciliation::TdSnapshot],
     td_dir: &std::path::Path,
 ) -> (u32, u32, u32) {
@@ -5083,7 +5083,7 @@ pub fn compute_reconciliation_counts(
 ///
 /// Returns `None` when nothing matches — those TDs don't drive
 /// progressive-disclosure recommendations.
-pub fn classify_td_cluster(filename: &str, body: &str) -> Option<&'static str> {
+pub(crate) fn classify_td_cluster(filename: &str, body: &str) -> Option<&'static str> {
     // 1) Explicit category line wins. Format: `- **Category**: docker`
     let lower_body = body.to_ascii_lowercase();
     for line in lower_body.lines() {
@@ -5186,7 +5186,7 @@ pub const CLUSTER_RECOMMENDATION_THRESHOLD: u32 = 3;
 /// Scan the TD directory and return per-kind cluster recommendations
 /// for the audit_runs row. The JSON shape is `[{\"kind\":..., \"reason\":..., \"cluster_size\":N}]`
 /// matching the `AuditRecommendation` struct in `models/projects.rs`.
-pub fn compute_cluster_recommendations(
+pub(crate) fn compute_cluster_recommendations(
     td_dir: &std::path::Path,
 ) -> Vec<crate::models::AuditRecommendation> {
     use std::collections::HashMap;

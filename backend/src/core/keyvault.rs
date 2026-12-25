@@ -263,7 +263,7 @@ pub fn sync_dir(dir: &Path) {
 /// A leftover entry at `tmp` (stale file or planted symlink) is removed first
 /// and `create_new` never follows one, so the secret cannot land elsewhere or
 /// sit briefly under the umask's 0644.
-pub fn write_private_temp(tmp: &Path, bytes: &[u8]) -> std::io::Result<()> {
+pub(crate) fn write_private_temp(tmp: &Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
     if let Ok(meta) = std::fs::symlink_metadata(tmp) {
         if !meta.is_dir() {

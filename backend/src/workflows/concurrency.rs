@@ -22,7 +22,7 @@ fn is_user_input(variable: &PromptVariable) -> bool {
 /// Save-time contract. The rendered key is stored in clear on every run and
 /// shown in run lists, so it may only read launch inputs, never a variable
 /// resolved from the project environment or the Kronn context.
-pub fn validate_key(
+pub(crate) fn validate_key(
     key: Option<&str>,
     limit: Option<u32>,
     variables: &[PromptVariable],
@@ -276,7 +276,7 @@ fn limit_refusal_params(error: &str) -> Option<BTreeMap<String, String>> {
 /// or claims the child: a cancellation settles the parent and its children
 /// in one transaction on the same connection, so it is either seen here or
 /// settles the child afterwards. No Pending child appears once it settled.
-pub fn parent_refuses_children(
+pub(crate) fn parent_refuses_children(
     conn: &Connection,
     parent_run_id: Option<&str>,
 ) -> anyhow::Result<Option<String>> {
@@ -301,7 +301,7 @@ pub fn parent_refuses_children(
 /// Refuses a child admission or resume that runs past `deadline`, the
 /// earliest timeout the runners above it enforce: their executors are gone
 /// even while the parent row still says Running.
-pub fn past_deadline(deadline: Option<chrono::DateTime<chrono::Utc>>) -> Option<String> {
+pub(crate) fn past_deadline(deadline: Option<chrono::DateTime<chrono::Utc>>) -> Option<String> {
     deadline
         .filter(|deadline| chrono::Utc::now() >= *deadline)
         .map(|deadline| format!("the run's timeout passed at {}", deadline.to_rfc3339()))
@@ -310,7 +310,7 @@ pub fn past_deadline(deadline: Option<chrono::DateTime<chrono::Utc>>) -> Option<
 /// [`insert_run_within_limit`] for a sub-workflow child, refused outright
 /// (an error, not a limit refusal to wait on) once its parent stopped or
 /// its runners' deadline passed.
-pub fn insert_child_within_limit(
+pub(crate) fn insert_child_within_limit(
     conn: &Connection,
     workflow: &Workflow,
     run: &WorkflowRun,

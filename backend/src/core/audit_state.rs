@@ -133,7 +133,7 @@ pub fn preserve_citation_original(project: &Path, content: &str) -> Result<(), S
 const VALIDATED_ORIGINALS: &str = "validated-originals";
 
 /// Keep the text of a doc as a human validated it: the "before" of its diff.
-pub fn preserve_validated_original(project: &Path, content: &str) -> Result<(), String> {
+pub(crate) fn preserve_validated_original(project: &Path, content: &str) -> Result<(), String> {
     let root = state_root(project)?;
     let dir = state_dir(project)?.join(VALIDATED_ORIGINALS);
     ensure_real_dir(&root, &dir)?;
@@ -153,7 +153,7 @@ fn validated_originals_dir(project: &Path) -> Option<PathBuf> {
 }
 
 /// The validated text with this digest, if this machine kept it intact.
-pub fn read_validated_original(project: &Path, sha256: &str) -> Option<String> {
+pub(crate) fn read_validated_original(project: &Path, sha256: &str) -> Option<String> {
     if sha256.len() != 64 || !sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
     }
@@ -168,7 +168,7 @@ pub fn read_validated_original(project: &Path, sha256: &str) -> Option<String> {
 }
 
 /// Drop the validated texts no record points to any more.
-pub fn prune_validated_originals(project: &Path, keep: &std::collections::BTreeSet<String>) {
+pub(crate) fn prune_validated_originals(project: &Path, keep: &std::collections::BTreeSet<String>) {
     let Some(dir) = validated_originals_dir(project) else {
         return;
     };

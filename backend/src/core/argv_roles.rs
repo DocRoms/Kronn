@@ -11,13 +11,13 @@
 //! position or naming a program, and the run-time checks of rendered values.
 
 /// The options of wrapper `cmd` that take a value (`sudo -u USER`).
-pub fn wrapper_value_options(cmd: &str) -> &'static [&'static str] {
+pub(crate) fn wrapper_value_options(cmd: &str) -> &'static [&'static str] {
     wrapper(&normalize_command(cmd)).map_or(&[], |spec| spec.value_options)
 }
 
 /// The program that receives argument `index`: the nearest program position
 /// before it (a wrapper's program, `find -exec`, `docker run`…), else `cmd`.
-pub fn owning_program(cmd: &str, args: &[String], roles: &[Role], index: usize) -> String {
+pub(crate) fn owning_program(cmd: &str, args: &[String], roles: &[Role], index: usize) -> String {
     (0..index)
         .rev()
         .find(|&j| roles.get(j) == Some(&Role::Executable))
@@ -28,7 +28,7 @@ pub fn owning_program(cmd: &str, args: &[String], roles: &[Role], index: usize) 
 /// The program a wrapper launches and its arguments (`env A=1 bash -s` →
 /// `bash`, `["-s"]`), following nested wrappers; `None` when `cmd` is not a
 /// wrapper or names no program.
-pub fn launched_program(cmd: &str, args: &[String]) -> Option<(String, Vec<String>)> {
+pub(crate) fn launched_program(cmd: &str, args: &[String]) -> Option<(String, Vec<String>)> {
     let mut current: Option<(String, Vec<String>)> = None;
     let (mut cmd, mut args) = (cmd.to_string(), args.to_vec());
     for _ in 0..MAX_DEPTH {
@@ -299,7 +299,7 @@ pub fn level_never_approves(cmd: &str, args: &[String]) -> bool {
 /// Why a trust level leaves `cmd args` to a human ([`level_never_approves`]),
 /// in words a refusal and the trust journal can carry; `None` when a level
 /// may approve it.
-pub fn level_refusal_reason(cmd: &str, args: &[String]) -> Option<&'static str> {
+pub(crate) fn level_refusal_reason(cmd: &str, args: &[String]) -> Option<&'static str> {
     level_refusal(cmd, args).map(|(detail, _)| detail)
 }
 
@@ -366,7 +366,7 @@ const LAUNCHER_PROBE: &[&str] = &["kronn-probe-a", "kronn-probe-b", "kronn-probe
 /// program that runs another one named by a later argument (`npm exec curl`,
 /// `find -exec`) is not a launcher here: a level never approves such a line
 /// ([`runs_an_argument_program`]).
-pub fn is_wrapper_or_launcher(cmd: &str) -> bool {
+pub(crate) fn is_wrapper_or_launcher(cmd: &str) -> bool {
     let binary = crate::models::program_binary(cmd);
     if launcher_name(&binary) {
         return true;
@@ -662,7 +662,11 @@ pub enum Shape {
 /// where `SCRIPT`/`CODE` carry no outside value. A shell script does not
 /// start with `-` or `+`: bash reads it as one more option (`bash -c -- X`
 /// runs `X`).
-pub fn trusted_shape(cmd: &str, args: &[String], tainted: &[bool]) -> Result<Shape, Untrusted> {
+pub(crate) fn trusted_shape(
+    cmd: &str,
+    args: &[String],
+    tainted: &[bool],
+) -> Result<Shape, Untrusted> {
     let literal = |i: usize| !tainted.get(i).copied().unwrap_or(false);
     let code_then = |option: &str| -> Result<Shape, Untrusted> {
         if args.first().map(String::as_str) != Some(option) || args.len() < 2 {
@@ -712,7 +716,12 @@ pub fn trusted_shape(cmd: &str, args: &[String], tainted: &[bool]) -> Result<Sha
 
 /// Whether `trust` lets the shape of `cmd args` carry values without a human:
 /// a human wrote it, and a script shape runs a script the step pins.
-pub fn trusted_by_shape(cmd: &str, args: &[String], tainted: &[bool], trust: &Trust) -> bool {
+pub(crate) fn trusted_by_shape(
+    cmd: &str,
+    args: &[String],
+    tainted: &[bool],
+    trust: &Trust,
+) -> bool {
     if trust.agent_written {
         return false;
     }
@@ -744,7 +753,7 @@ fn trusted_program(cmd: &str) -> Option<&'static str> {
 
 /// A path that names stdin or a device, after lexical normalisation
 /// (`//dev/./stdin`, `/dev/../dev/fd/0`).
-pub fn is_stdin_path(path: &str) -> bool {
+pub(crate) fn is_stdin_path(path: &str) -> bool {
     if path == "-" {
         return true;
     }
@@ -801,7 +810,7 @@ pub fn roles(cmd: &str, args: &[String], tainted: &[bool]) -> Vec<Role> {
 /// other line, a value the model leaves as data is [`Role::Unmodelled`]. The
 /// model still decides the refusals no approval lifts (code, option and
 /// program positions).
-pub fn roles_with(cmd: &str, args: &[String], tainted: &[bool], trust: &Trust) -> Vec<Role> {
+pub(crate) fn roles_with(cmd: &str, args: &[String], tainted: &[bool], trust: &Trust) -> Vec<Role> {
     let mut flags = tainted.to_vec();
     flags.resize(args.len(), false);
     let mut roles = model_roles(cmd, args, &flags);
@@ -820,7 +829,7 @@ pub fn roles_with(cmd: &str, args: &[String], tainted: &[bool], trust: &Trust) -
 /// The roles the program model gives, before the trusted-shape rule: the
 /// run-time checks still use it on an approved line (an approved `git fetch
 /// {{remote}}` must not render to `--upload-pack=…`).
-pub fn model_roles(cmd: &str, args: &[String], tainted: &[bool]) -> Vec<Role> {
+pub(crate) fn model_roles(cmd: &str, args: &[String], tainted: &[bool]) -> Vec<Role> {
     let mut flags = tainted.to_vec();
     flags.resize(args.len(), false);
     roles_at(cmd, args, &flags, 0)
@@ -3261,7 +3270,7 @@ pub const DATA_ONLY_PROGRAMS: &[&str] = &[
 /// Whether `cmd` is a data-only program. The exact base name is compared,
 /// without the version-suffix stripping of [`normalize_command`]: `diff3`
 /// (which takes `--diff-program`) is not `diff`.
-pub fn is_data_only(cmd: &str) -> bool {
+pub(crate) fn is_data_only(cmd: &str) -> bool {
     DATA_ONLY_PROGRAMS.contains(&exact_base(cmd).as_str())
 }
 
@@ -3277,7 +3286,7 @@ fn exact_base(cmd: &str) -> String {
 }
 
 /// An interpreter with no modelled argv (see [`UNMODELLED_EVALUATORS`]).
-pub fn is_unmodelled_evaluator(name: &str) -> bool {
+pub(crate) fn is_unmodelled_evaluator(name: &str) -> bool {
     UNMODELLED_EVALUATORS.contains(&name)
 }
 

@@ -414,7 +414,7 @@ async fn refresh_running_judge(state: &AppState, run_id: &str) -> anyhow::Result
 }
 
 /// POST /api/comparisons — persist a free cross-run discussion selection.
-pub async fn create_ad_hoc(
+pub(crate) async fn create_ad_hoc(
     State(state): State<AppState>,
     Json(request): Json<CreateAdHocCompareRequest>,
 ) -> Json<ApiResponse<CreateAdHocCompareResponse>> {
@@ -450,7 +450,7 @@ pub async fn details(
 }
 
 /// PUT /api/workflow-runs/:run_id/compare-details/:discussion_id/manual
-pub async fn update_manual_score(
+pub(crate) async fn update_manual_score(
     State(state): State<AppState>,
     Path((run_id, discussion_id)): Path<(String, String)>,
     Json(request): Json<UpdateBatchCompareManualScoreRequest>,
@@ -478,7 +478,7 @@ pub async fn update_manual_score(
 }
 
 /// POST /api/workflow-runs/:run_id/compare-judge
-pub async fn start_judge(
+pub(crate) async fn start_judge(
     State(state): State<AppState>,
     Path(run_id): Path<String>,
     Json(request): Json<StartBatchCompareJudgeRequest>,
@@ -647,7 +647,7 @@ pub async fn start_judge(
 }
 
 /// POST /api/workflow-runs/:run_id/compare-improve
-pub async fn start_improvement(
+pub(crate) async fn start_improvement(
     State(state): State<AppState>,
     Path(run_id): Path<String>,
     Json(request): Json<StartBatchCompareImprovementRequest>,

@@ -139,7 +139,7 @@ fn has_staged_changes(project_path: &Path) -> bool {
 /// `--allow-empty` is intentional : a Gate that fires with NO file
 /// changes since the prior step should still get a checkpoint so the
 /// resume has a stable anchor to verify.
-pub fn commit_checkpoint(
+pub(crate) fn commit_checkpoint(
     project_path: &Path,
     gate_step_name: &str,
     run_id: &str,

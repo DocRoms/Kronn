@@ -74,7 +74,7 @@ pub fn export_page(conn: &Connection, id: &str) -> Result<ArtifactBundlePage> {
 /// The page as an Artifact file carries it: its datasets keep their name,
 /// kind, schema and limits, never their snapshot or points. Those are the
 /// data the page published (API answers, names, links), not its definition.
-pub fn export_bare_page(conn: &Connection, id: &str) -> Result<ArtifactBundlePage> {
+pub(crate) fn export_bare_page(conn: &Connection, id: &str) -> Result<ArtifactBundlePage> {
     read_page(conn, id, false)
 }
 
@@ -223,7 +223,7 @@ pub fn export_bundle_within(
 }
 
 /// [`export_bundle_within`], with what its masks took out (KT-2580).
-pub fn export_bundle_masked(
+pub(crate) fn export_bundle_masked(
     conn: &Connection,
     id: &str,
     excluded: &BTreeSet<String>,
@@ -494,7 +494,7 @@ pub async fn export(
 
 /// The bundle [`export`] answers, read in one transaction, with what its masks
 /// took out.
-pub async fn masked_bundle(
+pub(crate) async fn masked_bundle(
     state: &AppState,
     id: String,
     query: &ExportQuery,

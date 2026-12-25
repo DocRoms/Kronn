@@ -849,7 +849,7 @@ fn split_fallback(key: &str) -> Result<(&str, Option<&str>)> {
 ///   - numbers / booleans / null → their stringified form
 ///   - arrays / objects → pretty-printed JSON (operator-friendly inside a
 ///     markdown code block, indexable downstream)
-pub fn resolve_nested_path(values: &HashMap<String, String>, key: &str) -> Option<String> {
+pub(crate) fn resolve_nested_path(values: &HashMap<String, String>, key: &str) -> Option<String> {
     resolve_typed_path(values, key).map(|v| stringify_json_leaf(&v))
 }
 
@@ -874,7 +874,7 @@ fn anchored_json<'a>(
 /// field (`"comments": "{{steps.review.data.inlineComments}}"` → a real array),
 /// which `stringify_json_leaf` could only express as an escaped string. Also
 /// resolves a bare `<prefix>.data` / `.data_json` to the whole parsed payload.
-pub fn resolve_typed_path(
+pub(crate) fn resolve_typed_path(
     values: &HashMap<String, String>,
     key: &str,
 ) -> Option<serde_json::Value> {
@@ -1273,7 +1273,7 @@ pub fn extract_artifacts(text: &str) -> ::std::collections::HashMap<String, Stri
 /// Run-state keys only the engine writes.
 pub const RESERVED_STATE_PREFIX: &str = "__kronn.";
 
-pub fn extract_state(text: &str) -> ::std::collections::HashMap<String, String> {
+pub(crate) fn extract_state(text: &str) -> ::std::collections::HashMap<String, String> {
     extract_state_entries(text, false)
 }
 

@@ -350,7 +350,7 @@ pub(crate) fn batch_item_step(step: &WorkflowStep, qp: &QuickPrompt) -> Workflow
 
 pub use crate::core::workflow_discussions::broadcast_batch_progress;
 
-pub async fn execute_batch_quick_prompt_step(
+pub(crate) async fn execute_batch_quick_prompt_step(
     step: &WorkflowStep,
     parent_run_id: &str,
     state: AppState,
@@ -1031,12 +1031,12 @@ fn fail(step: &WorkflowStep, start: Instant, msg: impl Into<String>) -> StepOutc
 /// Public re-export for the dry-run preview endpoint
 /// (`POST /api/workflows/test-batch-step`). Same logic as the runtime path
 /// but exposed so we can preview without touching the DB.
-pub fn parse_items_for_test(rendered: &str) -> Vec<String> {
+pub(crate) fn parse_items_for_test(rendered: &str) -> Vec<String> {
     parse_items(rendered)
 }
 
 /// Public re-export for the dry-run preview endpoint — see `parse_items_for_test`.
-pub fn render_qp_prompt_for_test(
+pub(crate) fn render_qp_prompt_for_test(
     template: &str,
     first_var_name: Option<&str>,
     value: &str,

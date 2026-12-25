@@ -90,7 +90,7 @@ fn decide(
 
 /// Whether Codex in a container launches with no sandbox: the old switch until
 /// the boot migration carried it into rows, then the level rows alone.
-pub fn codex_container_full_access(
+pub(crate) fn codex_container_full_access(
     conn: &Connection,
     origin: &TrustOrigin,
     switch_on: bool,

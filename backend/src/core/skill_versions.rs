@@ -70,7 +70,7 @@ pub fn record(skills_dir: &Path, slug: &str, raw: &str) -> Result<Option<u32>, S
 
 /// A skill written before its history existed gets its current file as v1,
 /// so the first change made afterwards can still be undone.
-pub fn record_baseline(skills_dir: &Path, slug: &str, raw: &str) -> Result<(), String> {
+pub(crate) fn record_baseline(skills_dir: &Path, slug: &str, raw: &str) -> Result<(), String> {
     if indexes(&history_dir(skills_dir, slug)).is_empty() {
         record(skills_dir, slug, raw)?;
     }

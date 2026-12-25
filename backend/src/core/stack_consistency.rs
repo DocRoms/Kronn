@@ -928,7 +928,7 @@ fn ci_facts(project: &Path, out: &mut Vec<Stated>) {
 }
 
 /// What the project's own files say about its stack.
-pub fn manifest_facts(project: &Path) -> Vec<Stated> {
+pub(crate) fn manifest_facts(project: &Path) -> Vec<Stated> {
     let mut out = Vec::new();
     composer_facts(project, &mut out);
     package_facts(project, &mut out);
@@ -998,7 +998,7 @@ fn subject_of(cell: &str) -> Option<&'static str> {
 }
 
 /// The statements of one document, in line order.
-pub fn doc_claims(rel: &str, content: &str) -> Vec<Stated> {
+pub(crate) fn doc_claims(rel: &str, content: &str) -> Vec<Stated> {
     static TECH: std::sync::LazyLock<regex_lite::Regex> = std::sync::LazyLock::new(|| {
         regex_lite::Regex::new(
             r"\b(PHP|php|Symfony|Laravel|Node\.js|Node|node|Python|React|Vue\.js|Vue|Angular|Next\.js)\b\s*:?\s*",

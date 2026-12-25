@@ -185,7 +185,7 @@ fn apply(conn: &Connection, sql: &str) -> Result<()> {
 
 /// Diff the live schema against the migrations' and repair what can be repaired.
 /// Meant to run right after the migrations, so every receipt is in place.
-pub fn verify_and_repair(conn: &Connection) -> Result<SchemaReport> {
+pub(crate) fn verify_and_repair(conn: &Connection) -> Result<SchemaReport> {
     let expected = expected_schema()?;
     let mut report = SchemaReport::default();
 
@@ -255,7 +255,7 @@ pub fn verify_and_repair(conn: &Connection) -> Result<SchemaReport> {
 
 /// Boot entry point: verify, log, and keep the report for `/api/health`. Never
 /// fails the boot: a schema that cannot be checked is itself reported.
-pub fn check_at_boot(conn: &Connection) {
+pub(crate) fn check_at_boot(conn: &Connection) {
     let report = match verify_and_repair(conn) {
         Ok(report) => report,
         Err(error) => SchemaReport {

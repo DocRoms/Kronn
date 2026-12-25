@@ -55,7 +55,9 @@ pub(crate) const TOP_WORKFLOWS_SQL: &str = "SELECT w.id, w.name, totals.tokens
      LIMIT 5";
 
 /// GET /api/stats/tokens
-pub async fn token_usage(State(state): State<AppState>) -> Json<ApiResponse<TokenUsageSummary>> {
+pub(crate) async fn token_usage(
+    State(state): State<AppState>,
+) -> Json<ApiResponse<TokenUsageSummary>> {
     // Read-only aggregation: on the read connection it never queues writers.
     match state
         .db
@@ -313,7 +315,7 @@ pub async fn token_usage(State(state): State<AppState>) -> Json<ApiResponse<Toke
 
 /// GET /api/stats/agent-usage
 /// Returns token usage grouped by agent type, with per-project breakdown
-pub async fn agent_usage(
+pub(crate) async fn agent_usage(
     State(state): State<AppState>,
 ) -> Json<ApiResponse<Vec<AgentUsageSummary>>> {
     match state.db.with_read_conn(|conn| {

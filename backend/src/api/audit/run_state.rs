@@ -209,7 +209,7 @@ fn step_status(row: &AuditRunStep) -> StepStatus {
 /// local database's: this instance has no run, or the file describes a
 /// different run that was updated after the local one ended. A run this
 /// instance is still running is never superseded.
-pub fn repo_is_newer(state: &RunState, local: Option<&AuditRun>) -> bool {
+pub(crate) fn repo_is_newer(state: &RunState, local: Option<&AuditRun>) -> bool {
     let Some(local) = local else {
         return true;
     };
@@ -255,7 +255,7 @@ pub struct RepoAuditRun {
 }
 
 /// The repository's run of `project`, against the local latest run.
-pub fn repo_view(
+pub(crate) fn repo_view(
     project: &std::path::Path,
     local_latest: Option<&AuditRun>,
 ) -> Option<RepoAuditRun> {
@@ -319,7 +319,7 @@ pub struct RepoValidation {
 }
 
 /// `Err` carries the reason the repository state cannot validate the project.
-pub fn repo_validation(project: &std::path::Path) -> Result<RepoValidation, RepoRefusal> {
+pub(crate) fn repo_validation(project: &std::path::Path) -> Result<RepoValidation, RepoRefusal> {
     let RepoProbe::Found { state, committed } = repo_state::probe(project) else {
         return Err(RepoRefusal::NoRun);
     };
@@ -388,7 +388,7 @@ pub struct LocalRunRows {
 /// audit, the committed (`HEAD`) copy of the file otherwise. The working-tree
 /// file only lends its descriptive header (who started it, the template
 /// version, the briefing digest).
-pub fn refresh_validated_digests(
+pub(crate) fn refresh_validated_digests(
     project: &std::path::Path,
     run_id: &str,
     local: Option<LocalRunRows>,

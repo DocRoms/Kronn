@@ -127,7 +127,7 @@ pub async fn redact_discussion(
 /// Read-only, and it lists refused targets too. A maintenance view that hides
 /// what it cannot touch invites someone to go delete it by hand, which is how
 /// a live worktree got cleaned during the incident.
-pub async fn list_build_artifacts(
+pub(crate) async fn list_build_artifacts(
     State(state): State<AppState>,
     axum::extract::Query(query): axum::extract::Query<ReclaimQuery>,
 ) -> Json<ApiResponse<ReclaimPlan>> {
@@ -194,7 +194,7 @@ pub async fn list_build_artifacts(
 /// Each target is re-checked against durable state at the moment of deletion.
 /// The dry run informs the human; it never authorises the action, because the
 /// worktree may have been picked up again between the two calls.
-pub async fn reclaim_build_artifacts(
+pub(crate) async fn reclaim_build_artifacts(
     State(state): State<AppState>,
     Json(request): Json<ReclaimRequest>,
 ) -> Json<ApiResponse<Vec<ReclaimResult>>> {
@@ -310,7 +310,7 @@ pub struct LaneTargetPlan {
 /// Lists every `target/wt-*` of the project, including the ones Kronn will
 /// never touch (no ownership marker) and the ones it keeps, each with why.
 /// Read-only: nothing is deleted and nothing is measured but reclaimable lanes.
-pub async fn list_lane_targets(
+pub(crate) async fn list_lane_targets(
     State(state): State<AppState>,
     axum::extract::Query(query): axum::extract::Query<ReclaimQuery>,
 ) -> Json<ApiResponse<LaneTargetPlan>> {
@@ -388,7 +388,7 @@ pub async fn list_lane_targets(
 ///
 /// Each named path is re-judged now: marked by Kronn, its execution finished,
 /// its worktree gone or clean. Anything else is refused with its reason.
-pub async fn reclaim_lane_targets(
+pub(crate) async fn reclaim_lane_targets(
     State(state): State<AppState>,
     Json(request): Json<ReclaimRequest>,
 ) -> Json<ApiResponse<Vec<ReclaimResult>>> {

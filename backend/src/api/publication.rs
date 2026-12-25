@@ -809,7 +809,10 @@ async fn run_publication(
 
 /// Post the « Publier N PR » card in the room, unless one already stands for
 /// the same integrated state. Returns whether a card was posted.
-pub fn post_publish_card(conn: &rusqlite::Connection, discussion_id: &str) -> anyhow::Result<bool> {
+pub(crate) fn post_publish_card(
+    conn: &rusqlite::Connection,
+    discussion_id: &str,
+) -> anyhow::Result<bool> {
     let Some(room) = crate::db::discussions::get_discussion(conn, discussion_id)? else {
         return Ok(false);
     };
@@ -845,7 +848,7 @@ pub fn post_publish_card(conn: &rusqlite::Connection, discussion_id: &str) -> an
 
 /// KT-2353 — the merge sweep's pass: every room with work awaiting its merge
 /// and no live worker gets its card, whatever ended its last execution.
-pub async fn offer_cards_to_idle_rooms(db: &crate::db::Database) {
+pub(crate) async fn offer_cards_to_idle_rooms(db: &crate::db::Database) {
     let offered = db
         .with_conn(|conn| {
             for room in crate::db::planning::rooms_with_awaiting_merge(conn)? {

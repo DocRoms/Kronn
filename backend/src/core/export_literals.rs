@@ -69,7 +69,7 @@ pub fn literals(original: &Value, masked: &Value) -> Vec<Literal> {
 
 /// `masked` with each value of `keep` (pointer and rank) as it is in `original`;
 /// `None` when one of them is not offered. Every other value stays masked.
-pub fn with_kept(
+pub(crate) fn with_kept(
     original: &Value,
     masked: &Value,
     keep: &BTreeSet<(String, usize)>,

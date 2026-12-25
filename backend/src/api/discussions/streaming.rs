@@ -2777,7 +2777,7 @@ mod dispatch_prompt_snapshot_tests {
     }
 }
 
-pub async fn make_agent_stream_tracked(
+pub(crate) async fn make_agent_stream_tracked(
     state: AppState,
     discussion_id: String,
     agent_override: Option<AgentType>,
@@ -2801,7 +2801,7 @@ pub async fn make_agent_stream_tracked(
     (stream, completion_rx)
 }
 
-pub async fn make_agent_stream_tracked_with_initial_event(
+pub(crate) async fn make_agent_stream_tracked_with_initial_event(
     state: AppState,
     discussion_id: String,
     agent_override: Option<AgentType>,
@@ -2901,7 +2901,7 @@ pub(crate) fn resolve_turn_model(
 /// under the trigger (direct replies and their descendants) so it can
 /// complement it, but never later User turns or unrelated branches. The
 /// durable transcript itself remains untouched.
-pub fn discussion_at_dispatch_trigger(
+pub(crate) fn discussion_at_dispatch_trigger(
     disc: &Discussion,
     trigger_message_id: Option<&str>,
 ) -> Discussion {
@@ -3343,7 +3343,7 @@ pub enum ConnectionMismatch {
     Ignore,
 }
 
-pub fn connection_mismatch(inherited: bool) -> ConnectionMismatch {
+pub(crate) fn connection_mismatch(inherited: bool) -> ConnectionMismatch {
     if inherited {
         ConnectionMismatch::Ignore
     } else {

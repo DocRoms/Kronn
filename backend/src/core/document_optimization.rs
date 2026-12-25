@@ -1941,7 +1941,7 @@ fn is_blocking_code(code: &str) -> bool {
 /// They are sent back to the agent during a step's retries and recorded when
 /// the last attempt leaves them; the end-of-run gate and the recovery plan
 /// never count them.
-pub fn is_advisory_code(code: &str) -> bool {
+pub(crate) fn is_advisory_code(code: &str) -> bool {
     matches!(code, STACK_CONFLICT | UNPROVEN_RESOLUTION)
 }
 

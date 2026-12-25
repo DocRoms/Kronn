@@ -139,7 +139,7 @@ pub fn kronn_written(dir: &Path) -> BTreeSet<String> {
 }
 
 /// `path` relative to `dir`, `/`-separated: the key of `kronn_written`.
-pub fn rel_key(dir: &Path, path: &Path) -> String {
+pub(crate) fn rel_key(dir: &Path, path: &Path) -> String {
     path.strip_prefix(dir)
         .unwrap_or(path)
         .components()

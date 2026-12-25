@@ -43,7 +43,10 @@ pub const MAX_BATCH_IDS: usize = 200;
 /// Weight of the requested discussions only. The result is SPARSE: a
 /// discussion holding nothing is simply absent, so the caller distinguishes
 /// "weighs nothing" from "not asked for". Never scans the whole table.
-pub fn for_ids(conn: &Connection, ids: &[String]) -> Result<HashMap<String, DiscussionWeight>> {
+pub(crate) fn for_ids(
+    conn: &Connection,
+    ids: &[String],
+) -> Result<HashMap<String, DiscussionWeight>> {
     let mut out: HashMap<String, DiscussionWeight> = HashMap::new();
     if ids.is_empty() {
         return Ok(out);

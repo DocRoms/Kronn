@@ -102,7 +102,7 @@ async fn dialable_contact(state: &AppState, id: &str) -> Option<crate::models::C
 
 /// `ws(s)://host:port/api/ws` for a stored contact URL, or None when the URL
 /// is not a bare host and port.
-pub fn peer_ws_url(kronn_url: &str) -> Option<String> {
+pub(crate) fn peer_ws_url(kronn_url: &str) -> Option<String> {
     let base = crate::db::contacts::contact_base_url(kronn_url)?;
     Some(format!(
         "{}/api/ws",
@@ -434,7 +434,7 @@ where
 /// KT-2369 — the next item of `stream`, or None once `deadline` has passed,
 /// even when an item is ready: a peer that keeps frames coming cannot hold a
 /// handshake open past it.
-pub async fn next_before<S>(
+pub(crate) async fn next_before<S>(
     stream: &mut S,
     deadline: tokio::time::Instant,
 ) -> Option<Option<S::Item>>
@@ -525,7 +525,7 @@ where
 
 /// One request per shared discussion this contact belongs to. A known
 /// missed frame takes precedence even if it predates the replay window.
-pub async fn catch_up_requests(
+pub(crate) async fn catch_up_requests(
     state: &AppState,
     contact_id: &str,
     owed_since: Option<i64>,

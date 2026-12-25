@@ -81,7 +81,7 @@ pub fn check_target(
 }
 
 /// The change a step made, as a bounded unified diff.
-pub fn diff_excerpt(before: &str, after: &str) -> String {
+pub(crate) fn diff_excerpt(before: &str, after: &str) -> String {
     let diff = crate::core::repository_resources::unified_diff(before.as_bytes(), after.as_bytes());
     let mut lines = diff.lines();
     let mut excerpt: Vec<&str> = lines.by_ref().take(MAX_DIFF_LINES).collect();

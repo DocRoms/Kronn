@@ -172,7 +172,7 @@ pub fn interrupt_running(conn: &Connection) -> Result<usize> {
 
 /// Records where a shadow's throwaway checkout lives (`Some`), or that it is
 /// gone (`None`). A row that still names one at boot was left behind.
-pub fn set_checkout(
+pub(crate) fn set_checkout(
     conn: &Connection,
     run_id: &str,
     result_index: u32,
@@ -189,7 +189,7 @@ pub fn set_checkout(
 
 /// The checkouts a row names, as JSON records: a list (one per live attempt), or
 /// the single record an older row held.
-pub fn checkout_records(json: &str) -> Vec<serde_json::Value> {
+pub(crate) fn checkout_records(json: &str) -> Vec<serde_json::Value> {
     match serde_json::from_str::<serde_json::Value>(json) {
         Ok(serde_json::Value::Array(records)) => records,
         Ok(record @ serde_json::Value::Object(_)) => vec![record],
@@ -228,7 +228,7 @@ fn current_checkouts(
 
 /// Adds the checkout of one attempt to the row's list. A replay reuses the row of
 /// the attempt it follows, which may still be running: both stay named.
-pub fn add_checkout(
+pub(crate) fn add_checkout(
     conn: &Connection,
     run_id: &str,
     result_index: u32,
@@ -241,7 +241,7 @@ pub fn add_checkout(
 }
 
 /// Removes from the row's list the checkout made at `path`, and only it.
-pub fn drop_checkout(
+pub(crate) fn drop_checkout(
     conn: &Connection,
     run_id: &str,
     result_index: u32,

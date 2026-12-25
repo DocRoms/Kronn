@@ -87,7 +87,7 @@ pub fn validate_declaration(files: &[ExecScriptFile]) -> Result<(), String> {
 
 /// Reads one declared file from the carrying repository, refusing a path or
 /// symlink that leaves it, a missing file and anything but a regular file.
-pub fn read_declared(root: &Path, path: &str) -> Result<Vec<u8>, String> {
+pub(crate) fn read_declared(root: &Path, path: &str) -> Result<Vec<u8>, String> {
     let relative = normalized(path)?;
     let resolved = crate::core::fs_guard::resolve_contained_read(root, Path::new(&relative))
         .map_err(|_| format!("script file `{relative}` resolves outside the repository"))?;
@@ -181,7 +181,11 @@ pub fn copy_dir(artifacts_dir: &Path, step_name: &str) -> PathBuf {
 /// Verifies every declared file against its approved hash, then writes the
 /// verified bytes to `dest` (replaced). Nothing is written when one file does
 /// not match; the error names it.
-pub fn prepare_copy(root: &Path, files: &[ExecScriptFile], dest: &Path) -> Result<(), String> {
+pub(crate) fn prepare_copy(
+    root: &Path,
+    files: &[ExecScriptFile],
+    dest: &Path,
+) -> Result<(), String> {
     validate_declaration(files)?;
     let mut verified = Vec::with_capacity(files.len());
     for file in files {

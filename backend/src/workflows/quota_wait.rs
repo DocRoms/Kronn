@@ -29,7 +29,7 @@ pub const PARENT_RESUMES_KEY: &str = "__subwf_quota_resumable__";
 
 /// Whether a quota refusal in `run` may wait instead of failing: a top-level
 /// linear run, or a child whose parent marked it as resumable.
-pub fn can_wait(run: &WorkflowRun) -> bool {
+pub(crate) fn can_wait(run: &WorkflowRun) -> bool {
     match run.parent_run_id {
         None => run.run_type == "linear",
         Some(_) => {
@@ -46,7 +46,7 @@ pub fn can_wait(run: &WorkflowRun) -> bool {
 
 /// The parent's copy of a child's planned wait, under its own identity: the
 /// child decided when to wake, the parent's claim names the parent's wait.
-pub fn mirror_child_wait(child: QuotaWait) -> QuotaWait {
+pub(crate) fn mirror_child_wait(child: QuotaWait) -> QuotaWait {
     QuotaWait {
         id: Some(uuid::Uuid::new_v4().to_string()),
         ..child
@@ -73,7 +73,7 @@ pub fn remember_mirrored_child(
     );
 }
 
-pub fn forget_mirrored_child(
+pub(crate) fn forget_mirrored_child(
     run_state: &mut std::collections::HashMap<String, String>,
     step_name: &str,
 ) {

@@ -341,7 +341,7 @@ impl Measured {
 /// `None` when the file system cannot say. A plain file on a volume without
 /// clones has nothing shared, but the file system is the one to say so.
 #[cfg(target_os = "macos")]
-pub fn private_size(path: &Path) -> Option<u64> {
+pub(crate) fn private_size(path: &Path) -> Option<u64> {
     use std::os::unix::ffi::OsStrExt;
     /// `struct attrlist` of `<sys/attr.h>`.
     #[repr(C)]
@@ -402,7 +402,7 @@ pub fn private_size(path: &Path) -> Option<u64> {
 }
 
 #[cfg(not(target_os = "macos"))]
-pub fn private_size(_path: &Path) -> Option<u64> {
+pub(crate) fn private_size(_path: &Path) -> Option<u64> {
     None
 }
 

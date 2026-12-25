@@ -183,7 +183,7 @@ pub fn encrypted_tokens(conn: &Connection) -> Result<Vec<String>> {
 
 /// Upgrade default: projects that existed before this setting and whose remote
 /// is on GitHub keep receiving the token, with a one-time notice.
-pub fn seed_on_upgrade(conn: &Connection) -> Result<usize> {
+pub(crate) fn seed_on_upgrade(conn: &Connection) -> Result<usize> {
     let projects: Vec<(String, String, Option<String>)> = {
         let mut stmt = conn.prepare("SELECT id, path, repo_url FROM projects")?;
         let rows = stmt

@@ -45,7 +45,7 @@ pub struct LogsResponse {
 }
 
 /// GET /api/debug/logs?lines=200
-pub async fn get_logs(
+pub(crate) async fn get_logs(
     State(state): State<AppState>,
     Query(query): Query<LogsQuery>,
 ) -> Json<ApiResponse<LogsResponse>> {
@@ -67,7 +67,7 @@ pub async fn get_logs(
 /// POST /api/debug/logs/clear
 /// Empty the ringbuffer. Handy when diagnosing a specific scenario: clear,
 /// reproduce, capture.
-pub async fn clear_logs(State(_state): State<AppState>) -> Json<ApiResponse<()>> {
+pub(crate) async fn clear_logs(State(_state): State<AppState>) -> Json<ApiResponse<()>> {
     LOG_BUFFER.clear();
     Json(ApiResponse::ok(()))
 }

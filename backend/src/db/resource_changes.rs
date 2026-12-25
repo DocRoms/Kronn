@@ -44,7 +44,7 @@ impl ResourceChanges {
     }
 
     /// What a write to `table` means: a change, when a rendering is made of it.
-    pub fn observe_write(&self, table: &str) {
+    pub(crate) fn observe_write(&self, table: &str) {
         if RENDERED_FROM.contains(&table) {
             self.raise();
         }
