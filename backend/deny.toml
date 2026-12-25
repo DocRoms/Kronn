@@ -22,7 +22,6 @@ yanked = "deny"
 ignore = [
     { id = "RUSTSEC-2026-0543", reason = "chrono is unmaintained with no successor release; Kronn's timestamps and schedules use it everywhere, a migration is its own ticket" },
     { id = "RUSTSEC-2026-0555", reason = "chrono-tz is unmaintained, as chrono: the cron timezones need it until that migration" },
-    { id = "RUSTSEC-2024-0449", reason = "unsafe-libyaml is unmaintained, pulled by serde_yaml 0.9.34 (deprecated, last release); replacing the YAML parser is its own ticket" },
     { id = "RUSTSEC-2026-0192", reason = "KT-2619: pdf-extract 0.12.1 pulls unmaintained ttf-parser via lopdf 0.42. Direct lopdf 0.48 drops Form XObject text. Remove when upstream drops ttf-parser and the PDF fixtures pass" },
 ]
 

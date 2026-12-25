@@ -9,15 +9,15 @@ fn td(status: &str) -> String {
 }
 
 /// The front matter of a sheet, through a strict YAML parser: Kronn's own
-/// reader is lenient, a standard parser (Ruby, serde_yaml) is not.
-fn strict_front_matter(content: &str) -> serde_yaml::Value {
+/// reader is lenient, a standard parser (Ruby, yaml_serde) is not.
+fn strict_front_matter(content: &str) -> yaml_serde::Value {
     let rest = content
         .strip_prefix("---\n")
         .unwrap_or_else(|| panic!("no front matter:\n{content}"));
     let end = rest
         .find("\n---")
         .unwrap_or_else(|| panic!("unterminated front matter:\n{content}"));
-    serde_yaml::from_str(&rest[..end])
+    yaml_serde::from_str(&rest[..end])
         .unwrap_or_else(|error| panic!("strict YAML parse failed: {error}\n{content}"))
 }
 

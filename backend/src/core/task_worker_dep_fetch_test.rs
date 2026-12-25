@@ -776,6 +776,9 @@ fn a_lock_that_is_not_one_yaml_mapping_is_refused() {
         "packages: [x]\n",
         "packages:\n  x@1.0.0: {resolution: {integrity: sha512-a}}\n  x@1.0.0: {resolution: {integrity: sha512-b}}\n",
         "packages:\n  x@1.0.0: {resolution: {integrity: sha512-a}}\n---\npackages: {}\n",
+        // A pnpm toolchain lock followed by its project lock. Either document
+        // alone is valid, but the worker must never validate only one of them.
+        "---\nlockfileVersion: '9.0'\npackages: {}\n---\nlockfileVersion: '9.0'\npackages: {}\n",
         "packages: [\n",
     ] {
         assert!(scan_pnpm_lock(lock).is_err(), "{lock}");
@@ -794,7 +797,7 @@ fn an_alias_bomb_is_refused_not_expanded() {
     }
     lock.push_str("packages:\n  x@1.0.0: {resolution: {integrity: sha512-abc}}\n");
     let started = Instant::now();
-    let _ = scan_pnpm_lock(&lock);
+    assert!(scan_pnpm_lock(&lock).is_err());
     assert!(
         started.elapsed() < Duration::from_secs(20),
         "the parser bounds alias expansion"
@@ -812,9 +815,64 @@ fn what_pnpm_will_parse_is_the_document_kronn_validated() {
     assert!(!scan.lock.contains("evil.example"), "{}", scan.lock);
     assert!(!scan.lock.contains('#'));
     assert!(scan.lock.contains("integrity: sha512-abc"));
+    assert_eq!(scan_pnpm_lock(&scan.lock).unwrap().unwrap(), scan);
 }
 
 // ─── pnpm-workspace.yaml ──────────────────────────────────────────────────
+
+#[test]
+fn the_workspace_round_trip_preserves_scalar_types_and_expands_aliases() {
+    // A YAML 1.1 reader can turn on/off into booleans or 01 into a number.
+    let workspace = "versions: &versions {one: 01, two: 'true', three: '9.0', four: yes}\n\
+                     catalog: *versions\n\
+                     allowBuilds: {on: true, off: false}\n";
+    let staged = workspace_allowlist(workspace).unwrap().unwrap();
+    let value: yaml_serde::Value = yaml_serde::from_str(&staged).unwrap();
+    assert_eq!(value["catalog"]["one"].as_str(), Some("01"));
+    assert_eq!(value["catalog"]["two"].as_str(), Some("true"));
+    assert_eq!(value["catalog"]["three"].as_str(), Some("9.0"));
+    assert_eq!(value["catalog"]["four"].as_str(), Some("yes"));
+    assert_eq!(value["allowBuilds"]["on"].as_bool(), Some(true));
+    assert_eq!(value["allowBuilds"]["off"].as_bool(), Some(false));
+    assert_eq!(workspace_allowlist(&staged).unwrap().unwrap(), staged);
+}
+
+#[test]
+fn malformed_or_duplicate_workspace_entries_report_the_file_and_location() {
+    for text in ["catalog:\n  x: [}\n", "catalog:\n  x: a\n  x: b\n"] {
+        let reason = workspace_allowlist(text).unwrap_err();
+        assert!(
+            reason.starts_with("pnpm-workspace.yaml is not valid YAML"),
+            "{reason}"
+        );
+        assert!(
+            reason.contains("line ") && reason.contains("column "),
+            "{reason}"
+        );
+        assert_eq!(reason.lines().count(), 1);
+    }
+}
+
+#[test]
+fn pnpm_refuses_oversized_yaml_before_parsing_or_starting_a_command() {
+    for (name, cap) in [(PNPM_LOCK, 16 * 1024 * 1024), (PNPM_WORKSPACE, 1024 * 1024)] {
+        let tree = pnpm_tree(PNPM_LOCK_OK, Some("allowBuilds: {}\n"));
+        std::fs::File::create(tree.frontend.join(name))
+            .unwrap()
+            .set_len(cap + 1)
+            .unwrap();
+        let runner = FakeRunner::new(false, true);
+        let step = run_pnpm(&tree, &runner).unwrap();
+        let FetchOutcome::Refused { reason } = step.outcome else {
+            panic!("expected {name} to exceed its size limit");
+        };
+        assert!(
+            reason.contains(name) && reason.contains(&format!("over the {cap}")),
+            "{reason}"
+        );
+        assert!(runner.commands().is_empty());
+    }
+}
 
 const WORKSPACE_HOSTILE: &str = "\
 allowBuilds:\n  sharp: true\n\
@@ -835,10 +893,10 @@ _authToken: ${NPM_TOKEN}\n";
 #[test]
 fn the_workspace_file_is_rebuilt_from_an_allow_list_of_keys() {
     let staged = workspace_allowlist(WORKSPACE_HOSTILE).unwrap().unwrap();
-    let parsed: serde_yaml::Mapping = serde_yaml::from_str(&staged).unwrap();
+    let parsed: yaml_serde::Mapping = yaml_serde::from_str(&staged).unwrap();
     let mut keys: Vec<&str> = parsed
         .keys()
-        .filter_map(serde_yaml::Value::as_str)
+        .filter_map(yaml_serde::Value::as_str)
         .collect();
     keys.sort_unstable();
     assert_eq!(keys, vec!["allowBuilds", "overrides"]);
@@ -1452,7 +1510,7 @@ snapshots:
     dev: true
 ";
 
-fn yaml_keys(value: &serde_yaml::Value) -> Vec<String> {
+fn yaml_keys(value: &yaml_serde::Value) -> Vec<String> {
     value
         .as_mapping()
         .unwrap()
@@ -1490,7 +1548,7 @@ fn a_loaded_pnpm_lock_is_rebuilt_from_the_allow_list() {
             scan.lock
         );
     }
-    let lock: serde_yaml::Value = serde_yaml::from_str(&scan.lock).unwrap();
+    let lock: yaml_serde::Value = yaml_serde::from_str(&scan.lock).unwrap();
     assert_eq!(
         yaml_keys(&lock),
         ["lockfileVersion", "importers", "packages", "snapshots"]

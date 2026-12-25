@@ -38,4 +38,4 @@ kronn-agents = { path = "../agents", default-features = false, features = ["test
 tempfile = { workspace = true }
 tracing-subscriber = { workspace = true }
 uuid = { workspace = true }
-serde_yaml = { workspace = true }
+yaml_serde = { workspace = true }

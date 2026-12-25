@@ -151,13 +151,17 @@ What bounds the network:
 - **The lock file is the whole input, and it is parsed, never scanned.**
   `Cargo.lock` is parsed as TOML; every package `source` must be crates.io (git
   index or sparse), and only lock format 3+ is staged. `pnpm-lock.yaml` is parsed
-  with a YAML parser (`serde_yaml`: anchors, aliases, merge keys, folded and flow
-  scalars resolve before the walk), then every `packages` entry must be a
+  with [`yaml_serde`](https://github.com/yaml/yaml-serde). Anchors, aliases,
+  merge keys, folded and flow scalars resolve before the walk. Every
+  `packages` entry must be a
   registry package — a key with no `:`/path/space — whose `resolution` is an
   `integrity` hash plus at most a `tarball` under `https://registry.npmjs.org/`.
   A `tarball` elsewhere, `type`/`repo`/`commit`/`directory`/`path`, a YAML tag, a
   non-string, a duplicate key, several documents: **the whole lock is refused**
-  (`refused`). `cargo fetch` fetches all of a lock, so a partial fetch is not
+  (`refused`). This includes a pnpm lock that combines a toolchain document
+  and a project document separated by `---`. The worker cannot validate
+  just one document and assume it covered the other.
+  `cargo fetch` fetches all of a lock, so a partial fetch is not
   possible; git dependencies and alternate registries are never fetched and the
   worker stays offline for them, as before.
 - **Size caps.** A lock file over `MAX_LOCK_BYTES` (16 MiB) and a

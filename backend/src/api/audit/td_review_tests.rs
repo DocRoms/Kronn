@@ -607,8 +607,8 @@ async fn a_high_detail_file_without_front_matter_gates_the_validation_until_it_i
         "{sheet}"
     );
     let front = sheet.strip_prefix("---\n").unwrap();
-    let front: serde_yaml::Value =
-        serde_yaml::from_str(&front[..front.find("\n---").unwrap()]).expect("strict YAML");
+    let front: yaml_serde::Value =
+        yaml_serde::from_str(&front[..front.find("\n---").unwrap()]).expect("strict YAML");
     assert_eq!(
         front["metadata"]["audit_history"][0]["note"].as_str(),
         Some("Yes, split it before the next feature.")
@@ -740,8 +740,8 @@ async fn a_debt_only_the_index_lists_can_be_decided_and_gets_its_sheet() {
     assert!(sheet.contains("- **Severity**: High"), "{sheet}");
     assert!(sheet.contains("- **Status**: Rejected"), "{sheet}");
     let front = sheet.strip_prefix("---\n").unwrap();
-    let front: serde_yaml::Value =
-        serde_yaml::from_str(&front[..front.find("\n---").unwrap()]).expect("strict YAML");
+    let front: yaml_serde::Value =
+        yaml_serde::from_str(&front[..front.find("\n---").unwrap()]).expect("strict YAML");
     assert_eq!(
         front["metadata"]["audit_history"][0]["note"].as_str(),
         Some("Not a real problem.")

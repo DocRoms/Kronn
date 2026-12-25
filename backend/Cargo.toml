@@ -153,7 +153,7 @@ tokio-util = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 toml = { workspace = true }
-serde_yaml = { workspace = true }
+yaml_serde = { workspace = true }
 rusqlite = { workspace = true }
 chrono = { workspace = true }
 chrono-tz = { workspace = true }
@@ -237,7 +237,7 @@ serde_path_to_error = "0.1"
 toml = "1"
 # A strict YAML parser: it proves the front matter Kronn writes is valid YAML
 # (KT-1309, tests) and reads the pnpm lock a dependency fetch validates (KT-1649).
-serde_yaml = "0.9"
+yaml_serde = "0.10.7"
 csv = "1"
 
 # Database (embedded)

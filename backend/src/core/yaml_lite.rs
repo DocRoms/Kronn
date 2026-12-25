@@ -1,11 +1,10 @@
 //! A small reader for the YAML a CI file is written in (KT-1404).
 //!
-//! The strict parser (`serde_yaml`) is a dev-dependency only; a read of a
-//! workflow does not justify a runtime one. This covers what workflows and
-//! pipelines use: block mappings and sequences, `- key: value` items, single
-//! quoted / double quoted / plain scalars, flow sequences and maps, comments,
-//! and `|` / `>` block scalars (their text is dropped). Anchors, tags and
-//! multi-document streams are not interpreted. Anchors (`&name`), aliases
+//! The strict YAML parser handles pnpm inputs separately. Here we read
+//! block mappings and sequences, `- key: value` items, single quoted / double
+//! quoted / plain scalars, flow sequences and maps, comments, and `|` / `>`
+//! block scalars (their text is dropped). Multi-document streams are not
+//! interpreted. Anchors (`&name`), aliases
 //! (`*name`) and merge keys (`<<: *name`) are resolved when the anchor is
 //! defined earlier in the file; tags are dropped. What it cannot read becomes a
 //! missing node, never a guess, and the lines it had to skip are returned by
