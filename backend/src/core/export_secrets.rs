@@ -4511,10 +4511,43 @@ where
     }
 }
 
+/// [`read_twice`] on `item`, whose python scripts are read without the names
+/// of plain code lines ([`crate::core::script_code`], KT-2126). A script no
+/// reader masked goes back as written.
+fn with_baseline<T: Serialize + DeserializeOwned + Clone>(
+    item: &mut T,
+    (kind, name): (&'static str, &str),
+    found: &mut Vec<RedactedField>,
+    extended: impl FnOnce(&mut T, &mut Vec<RedactedField>) -> Result<(), RedactionError>,
+    base: impl FnOnce(&mut T, &mut Vec<baseline::RedactedField>) -> Result<(), baseline::RedactionError>,
+) -> Result<(), RedactionError> {
+    use crate::core::script_code;
+    let failed = |error| RedactionError {
+        kind,
+        name: name.to_owned(),
+        error,
+    };
+    let mut value = serde_json::to_value(&*item).map_err(failed)?;
+    let scripts = script_code::hide_code_names(&mut value);
+    if scripts.is_empty() {
+        return read_twice(item, (kind, name), found, extended, base);
+    }
+    let before = found.len();
+    let mut read: T = serde_json::from_value(value).map_err(failed)?;
+    read_twice(&mut read, (kind, name), found, extended, base)?;
+    let mut value = serde_json::to_value(&read).map_err(failed)?;
+    script_code::restore(&mut value, scripts);
+    *item = serde_json::from_value(value).map_err(|error| {
+        found.truncate(before);
+        failed(error)
+    })?;
+    Ok(())
+}
+
 /// `extended` (these readers) on `item`, joined with the baseline readers
 /// ([`crate::core::baseline`]) on a copy of it: a field either replaces is
 /// replaced, so no reading here masks less than they did.
-fn with_baseline<T: Serialize + DeserializeOwned + Clone>(
+fn read_twice<T: Serialize + DeserializeOwned + Clone>(
     item: &mut T,
     (kind, name): (&'static str, &str),
     found: &mut Vec<RedactedField>,

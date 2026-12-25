@@ -9807,3 +9807,85 @@ mod launch_readers {
         }
     }
 }
+
+/// KT-2126 — what a workflow export leaves of `script`, run by `command`.
+fn exported_script(command: &str, args: &[&str]) -> (Vec<String>, usize) {
+    let step = step_with_args(command, args);
+    let mut workflow = workflow_of("wf-1", "Nightly", std::iter::once(&step));
+    let mut found = vec![];
+    redact_workflow(&mut workflow, &mut found).unwrap();
+    (workflow.steps[0].exec_args.clone(), found.len())
+}
+
+#[test]
+fn a_python_line_that_is_plainly_code_masks_nothing() {
+    for line in [
+        "pin = json.load(f)",
+        "pin = None",
+        "pin=dict(task=row['id'],sha=pr['headRefOid'],auto=True)",
+        "pin = sid.partition('@')",
+        "token = get_token()",
+        "    password = getpass.getpass()",
+    ] {
+        let script = format!("import json\nif True:\n{line}\nprint(1)\n");
+        for args in [vec!["-c", &script], vec!["-I", "-c", &script, "arg"]] {
+            let (kept, masked) = exported_script("/usr/bin/python3.12", &args);
+            assert_eq!(
+                (kept, masked),
+                (args.iter().map(|a| a.to_string()).collect(), 0),
+                "{line}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_line_that_can_hold_a_value_masks_its_script_as_before() {
+    let vendor = format!("ghp_{}", "a1B2c3D4e5F6".repeat(3));
+    for line in [
+        "password = \"hunter2-literal\"",
+        "password = bytes(\"hunter2\")",
+        "password = load(value='hunter2')",
+        "pin = int(4821)",
+        "pin = 4821",
+        "token = hunter2",
+        "token = f(x) or 'hunter2'",
+        "token = f(x); password = 'hunter2'",
+        "token = f(x)  # password: hunter2",
+        "pin = row['a1b2c3d4']",
+        "pin = f(row['a1b2c3d4'])",
+        "pin = f(row['correcthorsebatterystaple'])",
+        "password = f(cfg[\"huntertwo\"])",
+        "password = f(cfg['idhuntertwo'])",
+        "token = f(password='hunter2')",
+        "note = \"\"\"\npassword = load(secret)\n\"\"\"",
+        "note = '''\npassword = load(secret)\n'''",
+        &format!("pin = load({vendor})"),
+    ] {
+        let script = format!("import json\n{line}\nprint(1)\n");
+        let (kept, masked) = exported_script("python3", &["-c", &script]);
+        assert_eq!((kept[1].as_str(), masked), (REDACTED, 1), "{line}");
+        // A code line beside it hides nothing.
+        let script = format!("pin = json.load(f)\n{line}\n");
+        assert_eq!(
+            exported_script("python3", &["-c", &script]).0[1],
+            REDACTED,
+            "{line}"
+        );
+    }
+}
+
+#[test]
+fn only_a_python_script_argument_is_read_as_code() {
+    let line = "pin = json.load(f)";
+    for (command, args) in [
+        ("bash", vec!["-c", line]),
+        ("pythonista", vec!["-c", line]),
+        ("python3", vec!["run.py", line]),
+        ("python3", vec!["run.py", "-c", line]),
+        ("python3", vec!["-c", "print(1)", line]),
+    ] {
+        let (kept, _) = exported_script(command, &args);
+        assert_eq!(kept.last().unwrap(), REDACTED, "{command} {args:?}");
+    }
+}
