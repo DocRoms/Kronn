@@ -169,7 +169,7 @@ pub const MACOS_HOST_BIN_SKIP: &[&str] = &[
 /// returns the Darwin `claude` and, without this guard, version detection
 /// execs it and surfaces an "Exec format error" instead of falling back to the
 /// npx runtime / the Linux copy installed by `entrypoint.sh`.
-pub fn should_skip_darwin_host_binary(
+pub(crate) fn should_skip_darwin_host_binary(
     name: &str,
     host_managed: bool,
     host_is_macos: bool,
@@ -1792,7 +1792,7 @@ pub fn install_command(agent_type: &AgentType) -> Option<&'static str> {
 
 /// [`missing_install_prerequisite`] on the PATH, off the async worker: the
 /// lookup reads the file system.
-pub async fn missing_install_prerequisite_on_path(
+pub(crate) async fn missing_install_prerequisite_on_path(
     agent_type: &AgentType,
 ) -> Result<Option<InstallPrerequisite>> {
     let agent_type = agent_type.clone();

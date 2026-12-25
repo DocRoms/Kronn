@@ -109,13 +109,13 @@ impl WarmStartSettings {
     /// configured (the project's own setting, else Settings > Workers). Order:
     /// project setting > global setting > `KRONN_WORKER_FIRST_BUILD_TIMEOUT_SECS`
     /// > built-in default; the environment variable only fills an unset config.
-    pub fn from_host_with_timeout(configured: Option<Duration>) -> Self {
+    pub(crate) fn from_host_with_timeout(configured: Option<Duration>) -> Self {
         Self::from_host().with_configured_timeout(configured)
     }
 
     /// The configured first-build bound, when there is one, replaces whatever
     /// the host's environment or the default gave.
-    pub fn with_configured_timeout(mut self, configured: Option<Duration>) -> Self {
+    pub(crate) fn with_configured_timeout(mut self, configured: Option<Duration>) -> Self {
         if let Some(configured) = configured {
             self.first_build_timeout = configured;
         }
@@ -298,7 +298,7 @@ impl BuildGate {
     /// [`BuildGate::acquire`] that gives up after `max_wait`, so a queue that
     /// never drains cannot hold a worker in `Provisioning` forever, and that
     /// stops waiting as soon as `cancel` fires, taking no slot.
-    pub fn acquire_within(
+    pub(crate) fn acquire_within(
         &self,
         limit: usize,
         max_wait: Duration,
@@ -1709,7 +1709,7 @@ pub fn warm_lane(
 /// bound. A project with no Rust root and no declared command is not warmed, and
 /// the record says why.
 #[allow(clippy::too_many_arguments)]
-pub fn warm_lane_cancellable(
+pub(crate) fn warm_lane_cancellable(
     lane: &WorkerLane,
     provisioned: &Provisioned,
     settings: &WarmStartSettings,
@@ -3565,7 +3565,7 @@ pub fn warm_worktree(
 
 /// KT-1727 — the warm plan of `validations` on the tree `tree`: the lane's own
 /// worktree, or the seed checkout at the tip (one derivation, one key).
-pub fn tree_plan(tree: &Path, validations: &[String]) -> Option<WarmPlan> {
+pub(crate) fn tree_plan(tree: &Path, validations: &[String]) -> Option<WarmPlan> {
     task_worker_warm_plan::derive(validations, tree, &project_toolchains::rust_roots(tree))
 }
 
@@ -3599,7 +3599,7 @@ fn seed_refreshes() -> &'static SeedRefreshes {
 }
 
 /// [`refresh_integration_seed`] with its runner, gate and fetch given.
-pub fn refresh_integration_seed_with(
+pub(crate) fn refresh_integration_seed_with(
     repo: &Path,
     branch: &str,
     validations: &[String],

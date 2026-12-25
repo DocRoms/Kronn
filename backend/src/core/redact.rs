@@ -4490,7 +4490,7 @@ fn percent_decoded(text: &str) -> Option<String> {
 /// Drops the query string, the userinfo and a fragment holding `=` or `&`
 /// (`#access_token=…`) of every URL in `text`: each may carry a credential, and a
 /// diagnostic only needs the endpoint. A plain anchor (`#L42`, `#/route`) stays.
-pub fn strip_url_secrets(text: &str) -> String {
+pub(crate) fn strip_url_secrets(text: &str) -> String {
     let secret_fragment =
         |url: &reqwest::Url| url.fragment().is_some_and(|f| f.contains(['=', '&']));
     URL_IN_TEXT

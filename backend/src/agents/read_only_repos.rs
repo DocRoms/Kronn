@@ -207,7 +207,7 @@ fn name_glob(glob: &str) -> String {
 
 /// The Seatbelt rules of [`DISK_SECRET_KEPT_TREES`]'s policy, placed before the
 /// rules that hide Kronn's data (the last match wins: those stay hidden).
-pub fn disk_secret_seatbelt_rules() -> String {
+pub(crate) fn disk_secret_seatbelt_rules() -> String {
     let secrets: Vec<String> = SECRET_FILE_GLOBS
         .iter()
         .chain(SECRET_DIR_NAMES)
@@ -3082,7 +3082,7 @@ impl LaunchNeeds {
     }
 
     /// Whether the directory can be denied whole.
-    pub fn allow_closing(&self, root: &Path) -> bool {
+    pub(crate) fn allow_closing(&self, root: &Path) -> bool {
         // `/usr`, `/opt`, a volume: never a project to close whole.
         root.components().count() > 2
             && !self.work_dir.starts_with(root)
@@ -4144,7 +4144,7 @@ fn git_name_cases() -> Vec<String> {
 /// its directory around it ([`hidden_around`]). A path no rule can spell
 /// (pattern characters) blocks every read outside the working directories
 /// instead. `None` when there is nothing to deny.
-pub fn claude_registered_settings(
+pub(crate) fn claude_registered_settings(
     work_dir: &Path,
     registered: &[PathBuf],
 ) -> Result<Option<String>, String> {

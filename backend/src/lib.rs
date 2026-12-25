@@ -389,7 +389,7 @@ pub async fn resolve_key_and_credentials(
 
 /// As [`resolve_key_and_credentials`]; `BootMode::Restore` (a running instance
 /// setting up a key again) never changes whether auth is enabled.
-pub async fn resolve_key_and_credentials_in_mode(
+pub(crate) async fn resolve_key_and_credentials_in_mode(
     config: &mut AppConfig,
     database: &Arc<Database>,
     env_auth_token: Option<String>,

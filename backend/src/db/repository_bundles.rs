@@ -19,7 +19,7 @@ pub struct ImportedCopy {
 
 /// A control, bidirectional or zero-width character: text holding one shows
 /// differently from what it is.
-pub fn is_invisible(c: char) -> bool {
+pub(crate) fn is_invisible(c: char) -> bool {
     c.is_control()
         || matches!(c, '\u{061C}' | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2069}' | '\u{FEFF}')
 }
@@ -85,7 +85,7 @@ fn canonical(value: serde_json::Value) -> serde_json::Value {
 /// HTML revision and its title, so publishing its data does not count as a change; a
 /// workflow is its definition, without what this Kronn alone decides
 /// (enabled, pinned, retention, its project, its dates).
-pub fn target_fingerprint(
+pub(crate) fn target_fingerprint(
     conn: &Connection,
     kind: ProjectRepositoryResourceKind,
     target_id: &str,

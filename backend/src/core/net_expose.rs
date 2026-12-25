@@ -44,7 +44,7 @@ pub fn restart_required(planned_bind_host: &str) -> bool {
 
 /// [`restart_required`] without the process-global: does binding
 /// `planned_bind_host` change the exposure `booted_host` has? Pure + tested.
-pub fn restart_due(booted_host: &str, planned_bind_host: &str) -> bool {
+pub(crate) fn restart_due(booted_host: &str, planned_bind_host: &str) -> bool {
     is_exposed_host(booted_host) != is_exposed_host(planned_bind_host)
 }
 
@@ -100,7 +100,7 @@ pub fn lan_exposed(is_docker: bool, kronn_bind: Option<&str>, native_host: &str)
 }
 
 /// Loopback, an IPv4-mapped one included.
-pub fn is_loopback_ip(ip: std::net::IpAddr) -> bool {
+pub(crate) fn is_loopback_ip(ip: std::net::IpAddr) -> bool {
     ip.to_canonical().is_loopback()
 }
 
@@ -218,7 +218,7 @@ pub const TLS_TERMINATED_ENV: &str = "KRONN_TLS_TERMINATED_BY_PROXY";
 pub const PUBLIC_ORIGIN_ENV: &str = "KRONN_PUBLIC_ORIGIN";
 
 /// Parse the boolean spelling shared by the exposure env flags.
-pub fn flag_enabled(value: Option<&str>) -> bool {
+pub(crate) fn flag_enabled(value: Option<&str>) -> bool {
     matches!(value.map(str::trim), Some("1" | "true" | "yes"))
 }
 
@@ -422,7 +422,7 @@ pub fn plain_http_exposure_refusal(tls_enabled: bool, proxy_declared: bool) -> O
 /// declaration. Independent of the auth guard above:
 /// `KRONN_ALLOW_INSECURE_LAN` (an unauthenticated API) does not waive it.
 /// Loopback-only use is never refused. Pure + tested.
-pub fn plain_http_lan_boot_error(
+pub(crate) fn plain_http_lan_boot_error(
     lan_exposed: bool,
     tls_enabled: bool,
     tls_terminated_by_proxy: bool,
@@ -444,7 +444,10 @@ pub fn plain_http_lan_boot_error(
 /// answers in clear on the network, token and P2P invites included. The declared
 /// proxy lives on this host and reaches Kronn through loopback, so there is no
 /// reason to publish wider. `Some(message)` to refuse to start. Pure + tested.
-pub fn proxy_with_plain_publish_error(lan_exposed: bool, proxy_declared: bool) -> Option<String> {
+pub(crate) fn proxy_with_plain_publish_error(
+    lan_exposed: bool,
+    proxy_declared: bool,
+) -> Option<String> {
     if !(lan_exposed && proxy_declared) {
         return None;
     }

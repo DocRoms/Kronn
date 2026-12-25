@@ -69,12 +69,12 @@ host probe confirmed that Python, Write and shell redirection were all refused.
 Both the default [ACP adapters](acp-adapters.md) and the direct CLI route use
 this policy, overriding `full_access`. The Claude process cannot inherit the
 container sandbox-bypass marker when a mandatory sandbox policy is present.
-[src: file: backend/src/agents/runner.rs:5676-5677#read_only_repos]
-[src: file: backend/src/agents/runner.rs:6563-6566#adapter_launch_args]
-[src: file: backend/src/agents/runner.rs:5841-5843#launch_policy]
+[src: file: backend/src/agents/runner.rs:5679-5680#read_only_repos]
+[src: file: backend/src/agents/runner.rs:6566-6569#adapter_launch_args]
+[src: file: backend/src/agents/runner.rs:5844-5846#launch_policy]
 [src: file: backend/src/agents/read_only_repos.rs:3776-3786#apply]
-[src: file: backend/src/agents/runner.rs:17189-17198#sandbox_required]
-[src: file: backend/src/agents/runner.rs:17458-17462#CLAUDE_CODE_BUBBLEWRAP]
+[src: file: backend/src/agents/runner.rs:17196-17205#sandbox_required]
+[src: file: backend/src/agents/runner.rs:17465-17469#CLAUDE_CODE_BUBBLEWRAP]
 [src: file: backend/src/acp/codex_adapter.rs:160-177#worker_args]
 
 All Codex `exec` launches, with or without `--strict-config`, receive one
@@ -82,8 +82,8 @@ All Codex `exec` launches, with or without `--strict-config`, receive one
 applicable, its `KRONN_HOST_HOME` alias for `/host-home`. The same launcher
 handles direct CLI, adapter, worker and resumed turns. Path keys are serialized
 as TOML; identical aliases are deduplicated.
-[src: file: backend/src/agents/runner.rs:17016-17035#codex_project_trust_override]
-[src: file: backend/src/agents/runner.rs:17200-17215#is_codex]
+[src: file: backend/src/agents/runner.rs:17020-17039#codex_project_trust_override]
+[src: file: backend/src/agents/runner.rs:17207-17222#is_codex]
 
 The principal's 2026-09-28 check found that Codex 0.156.1 rejects the previous
 dotted `projects."<path>".trust_level` override under `--strict-config`, even
@@ -458,8 +458,8 @@ setup output, a `CollectApiData` source and a Quick Exec run keep the
 historical `[... output tronqué — limite N KB ...]` suffix and write no file,
 so a collected value never carries a local path. The file goes with the run's
 directory.
-[src: file: backend/src/workflows/exec_step.rs:1817-1862#captured_text]
-[src: file: backend/src/workflows/exec_step.rs:1837-1854#truncation_marker@use]
+[src: file: backend/src/workflows/exec_step.rs:1826-1871#captured_text]
+[src: file: backend/src/workflows/exec_step.rs:1846-1863#truncation_marker@use]
 
 ### Native Windows: no run folder yet (KT-2652)
 
@@ -507,7 +507,7 @@ the copy. The run's checkout is in `KRONN_WORKTREE`, the copy in
 `KRONN_APPROVED_SCRIPTS_DIR`. The setup command still runs in the checkout.
 [src: file: backend/src/workflows/exec_step.rs:256-276#approved_script_child]
 [src: file: backend/src/workflows/exec_step.rs:280-304#prepare_approved_scripts]
-[src: file: backend/src/workflows/exec_step.rs:1063-1075#approved_copy]
+[src: file: backend/src/workflows/exec_step.rs:1072-1084#approved_copy]
 [src: file: backend/src/workflows/exec_step.rs:256-262#approved_script_child]
 
 Limits: only the declared files are verified. Absolute imports, paths built

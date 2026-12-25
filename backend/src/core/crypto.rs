@@ -66,7 +66,11 @@ pub fn decrypt(encoded: &str, key: &[u8; 32]) -> Result<String, String> {
 /// Encrypt raw bytes with AES-256-GCM, binding `aad` (associated data, not
 /// stored) to the ciphertext: it opens only with the same `aad`. Same layout as
 /// [`encrypt`]: base64 of nonce || ciphertext.
-pub fn encrypt_bytes_aad(plaintext: &[u8], key: &[u8; 32], aad: &[u8]) -> Result<String, String> {
+pub(crate) fn encrypt_bytes_aad(
+    plaintext: &[u8],
+    key: &[u8; 32],
+    aad: &[u8],
+) -> Result<String, String> {
     let cipher = Aes256Gcm::new(key.into());
     let mut nonce_bytes = [0u8; NONCE_LEN];
     fill_random(&mut nonce_bytes);
@@ -89,7 +93,11 @@ pub fn encrypt_bytes_aad(plaintext: &[u8], key: &[u8; 32], aad: &[u8]) -> Result
 
 /// Decrypt what [`encrypt_bytes_aad`] wrote, to the exact bytes; fails when
 /// `aad` differs from the one it was sealed with.
-pub fn decrypt_bytes_aad(encoded: &str, key: &[u8; 32], aad: &[u8]) -> Result<Vec<u8>, String> {
+pub(crate) fn decrypt_bytes_aad(
+    encoded: &str,
+    key: &[u8; 32],
+    aad: &[u8],
+) -> Result<Vec<u8>, String> {
     let combined = B64
         .decode(encoded)
         .map_err(|e| format!("Base64 decode failed: {}", e))?;
@@ -176,7 +184,7 @@ pub fn secret_keyed_digest(secret: &str, domain: &[u8], message: &[u8]) -> Strin
 /// hex chars (first 8 bytes of SHA-256 over a fixed domain tag + the key).
 /// One-way and collision-resistant for our purpose — telling two 256-bit keys
 /// apart — and the truncation keeps it compact for a DB column.
-pub fn key_fingerprint(key: &[u8; 32]) -> String {
+pub(crate) fn key_fingerprint(key: &[u8; 32]) -> String {
     use sha2::{Digest, Sha256};
     let mut hasher = Sha256::new();
     hasher.update(b"kronn-kid-v1");

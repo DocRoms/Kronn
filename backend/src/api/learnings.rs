@@ -59,7 +59,7 @@ fn reject(reason: &str, checks: Vec<EvidenceCheck>) -> Json<ApiResponse<ProposeR
     }))
 }
 
-pub async fn propose_learning(
+pub(crate) async fn propose_learning(
     State(state): State<AppState>,
     Json(req): Json<ProposeRequest>,
 ) -> Json<ApiResponse<ProposeResult>> {
@@ -230,7 +230,7 @@ pub struct ListQuery {
     pub project_id: Option<String>,
 }
 
-pub async fn list_learnings(
+pub(crate) async fn list_learnings(
     State(state): State<AppState>,
     Query(q): Query<ListQuery>,
 ) -> Json<ApiResponse<Vec<Learning>>> {
@@ -265,7 +265,7 @@ pub async fn pending_count(State(state): State<AppState>) -> Json<ApiResponse<Pe
     }
 }
 
-pub async fn disc_learnings(
+pub(crate) async fn disc_learnings(
     State(state): State<AppState>,
     Path(disc_id): Path<String>,
 ) -> Json<ApiResponse<Vec<Learning>>> {
@@ -283,7 +283,7 @@ pub async fn disc_learnings(
 
 /// Human validation → route scope → promote to the dedicated learnings file →
 /// mark promoted. The ONLY path that writes a truth file.
-pub async fn validate_learning(
+pub(crate) async fn validate_learning(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Json<ApiResponse<Learning>> {
@@ -423,7 +423,7 @@ pub struct SyncDocResult {
 /// PR4c — sync the `kronn:section name="learnings"` doc pointer for one project
 /// against the master toggle: inject (+ seed `docs/learnings.md`) when ON,
 /// remove when OFF. Idempotent. Called on toggle change + after an audit.
-pub async fn sync_learnings_doc(
+pub(crate) async fn sync_learnings_doc(
     State(state): State<AppState>,
     Path(project_id): Path<String>,
 ) -> Json<ApiResponse<SyncDocResult>> {
@@ -457,7 +457,7 @@ pub async fn sync_learnings_doc(
 
 /// Human rejection → mark rejected + bump the negative-learning counter so a
 /// repeatedly-rejected claim auto-refuses on the 4th proposal.
-pub async fn reject_learning(
+pub(crate) async fn reject_learning(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Json<ApiResponse<()>> {

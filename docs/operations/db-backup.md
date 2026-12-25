@@ -19,7 +19,7 @@ loss = **lost forever** without a copy.
 
 Kronn writes three kinds of copies. The scheduled one is built from the
 environment by `[src: file: backend/src/core/backup.rs:196-210#BackupScheduler]`;
-the manual one is `[src: file: backend/src/api/setup.rs:2159-2170#db_backup]`;
+the manual one is `[src: file: backend/src/api/setup.rs:2171-2182#db_backup]`;
 the pre-migration one is described below.
 
 | Copy | When | Where |

@@ -273,23 +273,6 @@ fn attempt_running_at<'a>(
         })
 }
 
-pub fn session_identity(
-    conn: &Connection,
-    session_pk: i64,
-) -> Result<Option<WorkflowStepIdentity>> {
-    conn.query_row(
-        "SELECT a.run_id, a.workflow_id, a.workflow_name, a.step_key, a.step_name
-           FROM workflow_step_room_sessions link
-           JOIN workflow_step_room_activities a
-             ON a.run_id = link.run_id AND a.step_key = link.step_key
-          WHERE link.session_pk = ?1",
-        [session_pk],
-        |row| identity_from_row(row, 0),
-    )
-    .optional()
-    .map_err(Into::into)
-}
-
 /// Outcome of [`join`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StepRoomJoin {

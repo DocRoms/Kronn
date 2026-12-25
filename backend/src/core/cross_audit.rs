@@ -77,7 +77,7 @@ pub fn agent_can_audit(agent: &AgentType) -> bool {
 
 /// Agents a cross-agent audit may use: audit-capable and launchable without a
 /// named connection.
-pub fn eligible_agent(agent: &AgentType) -> bool {
+pub(crate) fn eligible_agent(agent: &AgentType) -> bool {
     agent_can_audit(agent) && *agent != AgentType::Custom
 }
 
@@ -265,7 +265,7 @@ fn normalized_path(path: &str) -> String {
 
 /// The file exists inside the project, the lines exist, and the quote is
 /// there. Same path and bounds verifier as the `[src:]` markers.
-pub fn verify_citation(root: &Path, citation: &Citation) -> Result<(), String> {
+pub(crate) fn verify_citation(root: &Path, citation: &Citation) -> Result<(), String> {
     let file = normalized_path(&citation.file);
     if file.is_empty() {
         return Err("citation names no file".into());
@@ -317,7 +317,7 @@ pub fn verify_citation(root: &Path, citation: &Citation) -> Result<(), String> {
 }
 
 /// A proof stands only when it has at least one citation and every one verifies.
-pub fn verify_proof(root: &Path, proof: &[Citation]) -> Result<(), String> {
+pub(crate) fn verify_proof(root: &Path, proof: &[Citation]) -> Result<(), String> {
     if proof.is_empty() {
         return Err("no proof cited".into());
     }
@@ -733,7 +733,7 @@ impl CrossFindingRecord {
             && self.human_decision.is_none()
     }
 
-    pub fn verdict_label(&self) -> String {
+    pub(crate) fn verdict_label(&self) -> String {
         match (&self.settled_as, self.human_decision) {
             (Some(settled), _) => format!("{} — the sheet stays {settled}", self.outcome.label()),
             (None, Some(decision)) => decision.verdict().to_string(),
@@ -929,7 +929,7 @@ fn found_by_line(record: &CrossFindingRecord) -> String {
 }
 
 /// The Kronn-owned provenance block of a TD sheet.
-pub fn provenance_block(record: &CrossFindingRecord) -> String {
+pub(crate) fn provenance_block(record: &CrossFindingRecord) -> String {
     let mut lines = vec![
         BLOCK_START.to_string(),
         "## Cross-agent audit (experimental)".to_string(),
@@ -1229,7 +1229,7 @@ pub fn render_index(input: &IndexInput<'_>) -> String {
 
 /// The index after a human answered the dispute on `td_id`: the finding's row
 /// and verdict carry the decision, and a dismissed finding leaves the table.
-pub fn apply_human_decision_to_index(
+pub(crate) fn apply_human_decision_to_index(
     content: &str,
     td_id: &str,
     decision: HumanDecision,

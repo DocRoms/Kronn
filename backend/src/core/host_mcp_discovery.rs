@@ -145,7 +145,10 @@ impl OwnershipIndex {
 
 /// Scan all 4 host config files. Returns an empty vec when the home dir
 /// cannot be resolved — never errors (best-effort discovery).
-pub fn scan_all_host_mcps(conn: &Connection, secret: Option<&str>) -> Vec<DiscoveredHostMcp> {
+pub(crate) fn scan_all_host_mcps(
+    conn: &Connection,
+    secret: Option<&str>,
+) -> Vec<DiscoveredHostMcp> {
     let home = match resolve_home() {
         Some(h) => h,
         None => {
@@ -167,7 +170,7 @@ pub fn scan_all_host_mcps(conn: &Connection, secret: Option<&str>) -> Vec<Discov
 }
 
 /// Test-friendly variant. Production should call `scan_all_host_mcps`.
-pub fn scan_all_with_home(home: &Path, index: &OwnershipIndex) -> Vec<DiscoveredHostMcp> {
+pub(crate) fn scan_all_with_home(home: &Path, index: &OwnershipIndex) -> Vec<DiscoveredHostMcp> {
     let mut out = Vec::new();
     out.extend(scan_claude(home, index));
     out.extend(scan_gemini(home, index));

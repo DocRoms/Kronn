@@ -50,7 +50,7 @@ fn save_ledger(root: &Path, ledger: &Ledger) {
 
 /// Whether `rel` is a file Kronn wrote and that still holds those exact
 /// bytes: such a copy is Kronn's, not one of the repository's own skills.
-pub fn is_kronn_owned_file(root: &Path, rel: &str) -> bool {
+pub(crate) fn is_kronn_owned_file(root: &Path, rel: &str) -> bool {
     let Some(written) = load_ledger(root).files.get(rel).cloned() else {
         return false;
     };
@@ -705,7 +705,7 @@ pub fn slug(id: &str) -> String {
 /// `dir.join(format!("{s}.md"))` can never escape `dir` — including when
 /// `s` is taken straight from a URL path segment (`custom-<id>`) rather
 /// than freshly derived from a display name.
-pub fn is_valid_slug(s: &str) -> bool {
+pub(crate) fn is_valid_slug(s: &str) -> bool {
     !s.is_empty() && s.chars().all(|c| c.is_alphanumeric() || c == '-')
 }
 

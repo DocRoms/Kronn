@@ -1818,7 +1818,7 @@ fn waiting_program(item: &QuickExec) -> Option<String> {
 
 /// The activation card, as the room reads it: a System message holding one
 /// JSON object after the `[kronn-activate:` marker.
-pub fn activation_card_content(item: &QuickExec, program: &str) -> String {
+pub(crate) fn activation_card_content(item: &QuickExec, program: &str) -> String {
     format!(
         "[kronn-activate: {}]",
         serde_json::json!({

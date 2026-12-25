@@ -36,7 +36,7 @@ pub async fn detect(State(state): State<AppState>) -> Json<ApiResponse<Vec<Agent
 /// POST /api/agents/version-check
 /// Explicitly rechecks official release sources. The shared cache deduplicates
 /// concurrent requests and preserves a prior valid release on failure.
-pub async fn version_check(
+pub(crate) async fn version_check(
     State(state): State<AppState>,
 ) -> Json<ApiResponse<Vec<AgentDetection>>> {
     crate::core::versions::refresh_now().await;

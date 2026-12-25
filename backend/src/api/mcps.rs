@@ -441,7 +441,7 @@ const KNOWN_TOKEN_PREFIXES: &[&str] = &[
 ];
 
 /// Why a list of launch arguments cannot be stored, if it cannot.
-pub fn launch_args_refusal(args: &[String]) -> Option<String> {
+pub(crate) fn launch_args_refusal(args: &[String]) -> Option<String> {
     if args.len() > MAX_LAUNCH_ARGS {
         return Some(format!(
             "a plugin launch takes at most {MAX_LAUNCH_ARGS} arguments"
@@ -704,7 +704,7 @@ fn secret_args(command: Option<&str>, args: &[String]) -> Vec<bool> {
 
 /// `args` as every reader of the API sees them: the same count and order,
 /// each argument that holds a secret replaced whole.
-pub fn mask_args(command: Option<&str>, args: &[String]) -> Vec<String> {
+pub(crate) fn mask_args(command: Option<&str>, args: &[String]) -> Vec<String> {
     secret_args(command, args)
         .into_iter()
         .zip(args)
@@ -1181,7 +1181,7 @@ fn config_display_with_review(
 /// be the stored list exactly as it reads masked, and keeps it whole; any
 /// change is a full list with every value typed. Nothing else is stored, so
 /// a kept secret is never moved, copied or handed to another flag or address.
-pub fn restore_masked_args(
+pub(crate) fn restore_masked_args(
     command: Option<&str>,
     stored: &[String],
     incoming: &[String],
@@ -1382,7 +1382,7 @@ async fn probe_plugin(
     build_probe_response(&server.id, checks)
 }
 
-pub async fn probe_api(
+pub(crate) async fn probe_api(
     state: &AppState,
     server: &McpServer,
     config: &McpConfig,
@@ -1400,7 +1400,7 @@ pub async fn probe_api(
     .await
 }
 
-pub async fn probe_api_with_policy(
+pub(crate) async fn probe_api_with_policy(
     state: &AppState,
     server: &McpServer,
     config: &McpConfig,
@@ -1966,7 +1966,7 @@ pub async fn probe_mcp_stdio_with_timeout(
 /// The stdio handshake, then, on the same connection, the server's
 /// `tools/list` answer (KT-2257). The handshake result does not depend on
 /// the listing: a server that never lists its tools still passed.
-pub async fn probe_mcp_stdio_listing(
+pub(crate) async fn probe_mcp_stdio_listing(
     command: &str,
     args: &[String],
     env: &std::collections::HashMap<String, String>,
@@ -2909,7 +2909,7 @@ fn validate_default_header(
 
 /// Lower-snake-case slug for server-id construction. Mirrors the env-key
 /// slugifier but keeps lowercase: "Salesforce Sales API" → "salesforce-sales-api".
-pub fn name_slug(name: &str) -> String {
+pub(crate) fn name_slug(name: &str) -> String {
     let mut out = String::with_capacity(name.len());
     let mut prev_dash = true;
     for ch in name.chars() {
@@ -3074,7 +3074,7 @@ fn restore_masked_headers(
 ///
 /// Secret-safe by construction: only key NAMES are read; values stay
 /// encrypted at the DB layer. Pure fn = unit-testable without a DB.
-pub fn compute_orphan_env_keys(
+pub(crate) fn compute_orphan_env_keys(
     prev: &McpServer,
     payload: &CustomApiPayload,
     configs: &[McpConfigDisplay],
@@ -6160,7 +6160,7 @@ fn trigger_mcp_drift(state: &AppState, project_ids: Vec<String>) {
 /// written here (the export strips `fields[].value` to ""); the import
 /// path defensively re-strips in case someone hand-crafted a file with
 /// values inside.
-pub fn build_custom_plugin_export(server: &McpServer) -> Option<CustomApiPayload> {
+pub(crate) fn build_custom_plugin_export(server: &McpServer) -> Option<CustomApiPayload> {
     let spec = server.api_spec.as_ref()?;
     Some(CustomApiPayload {
         name: server.name.clone(),
@@ -6188,7 +6188,7 @@ pub fn build_custom_plugin_export(server: &McpServer) -> Option<CustomApiPayload
 
 /// A file from a configuration-only export may hold placeholders (KT-1040):
 /// the file route has no review to ask for them, so its answer names them.
-pub fn unfilled_placeholder_notice(server: &McpServer) -> Option<String> {
+pub(crate) fn unfilled_placeholder_notice(server: &McpServer) -> Option<String> {
     let unfilled = crate::api::plugin_portability::placeholders_in(server);
     (!unfilled.is_empty()).then(|| {
         format!(
@@ -6201,7 +6201,7 @@ pub fn unfilled_placeholder_notice(server: &McpServer) -> Option<String> {
 /// Normalise any payload (from JSON body or multipart upload) into a
 /// safe-to-create `CustomApiPayload`: strips `fields[].value` defensively,
 /// validates required fields. Returns Err message on invalid input.
-pub fn sanitize_imported_payload(
+pub(crate) fn sanitize_imported_payload(
     mut payload: CustomApiPayload,
 ) -> Result<CustomApiPayload, String> {
     if payload.name.trim().is_empty() {

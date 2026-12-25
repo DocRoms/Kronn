@@ -191,7 +191,7 @@ pub(super) fn compute_audit_info_sync(project_path_str: &str) -> AuditInfo {
 /// project stays `Audited` until this discussion ends on the terminal
 /// signal and the user validates, exactly like a full run. Fully
 /// localized (fr/en/es) — protocol included, not just the header.
-pub fn build_partial_validation_prompt(
+pub(crate) fn build_partial_validation_prompt(
     refreshed_files: &[String],
     run_td_ids: &[String],
     language: &str,
@@ -256,7 +256,7 @@ pub fn build_partial_validation_prompt(
 /// EVERY `TD-*.md` on disk and could re-validate (or alter) findings that
 /// belong to previous audits. Localized and phase-agnostic — the callers
 /// number their own phases.
-pub fn run_scope_block(run_td_ids: &[String], language: &str) -> String {
+pub(crate) fn run_scope_block(run_td_ids: &[String], language: &str) -> String {
     if run_td_ids.is_empty() {
         return String::new();
     }
@@ -289,7 +289,7 @@ pub fn run_scope_block(run_td_ids: &[String], language: &str) -> String {
 /// fall back to reading every TD on disk, those of previous audits included.
 /// Every TD the run listed was already decided: without this block an empty
 /// scope would let the TD phases fall back to every sheet on disk.
-pub fn all_tds_decided_block(language: &str) -> &'static str {
+pub(crate) fn all_tds_decided_block(language: &str) -> &'static str {
     match language {
         "en" => "## SCOPE — no TD to decide\nEvery TD this run lists was already decided by an earlier validation: skip the TD review phases and emit no TD card.\n\n",
         "es" => "## SCOPE — ningun TD por decidir\nCada TD que lista este run ya fue decidido por una validacion anterior: omite las fases de revision de TDs y no emitas ninguna tarjeta TD.\n\n",
@@ -299,7 +299,7 @@ pub fn all_tds_decided_block(language: &str) -> &'static str {
 
 /// The full validation after a resume names the partial validation of the
 /// run it resumed: decisions taken there are already on the TD sheets.
-pub fn prior_partial_validation_block(discussion_id: &str, language: &str) -> String {
+pub(crate) fn prior_partial_validation_block(discussion_id: &str, language: &str) -> String {
     let (title, body) = match language {
         "en" => (
             "## AFTER A RESUME — partial validation",
@@ -320,7 +320,7 @@ pub fn prior_partial_validation_block(discussion_id: &str, language: &str) -> St
 /// KT-1211 (M6) — the sources moved between the run this one resumed and the
 /// resume: the steps it inherited describe the earlier sources. Said in the
 /// validation prompt so the reviewer does not take them for current.
-pub fn resume_drift_block(drift: &str, language: &str) -> String {
+pub(crate) fn resume_drift_block(drift: &str, language: &str) -> String {
     let (title, lead) = match language {
         "en" => (
             "## SOURCE DRIFT DURING THE RESUME",
@@ -341,7 +341,7 @@ pub fn resume_drift_block(drift: &str, language: &str) -> String {
     )
 }
 
-pub fn partial_run_block(
+pub(crate) fn partial_run_block(
     steps_to_redo: &[(u32, String)],
     total_steps: u32,
     no_run_tds: bool,
@@ -391,7 +391,7 @@ pub fn partial_run_block(
 
 /// The sections a partial refresh did not update: outside its validation's
 /// scope and still stale. Empty when every step is done.
-pub fn partial_refresh_failed_block(
+pub(crate) fn partial_refresh_failed_block(
     failed: &[(u32, String)],
     total_steps: u32,
     language: &str,
@@ -426,7 +426,7 @@ pub fn partial_refresh_failed_block(
 
 /// Dead references inside human-owned sections: the audit may not fix them,
 /// so the human is asked to. Empty when there is none.
-pub fn human_references_block(
+pub(crate) fn human_references_block(
     items: &[crate::core::document_optimization::Diagnostic],
     language: &str,
 ) -> String {
@@ -462,7 +462,7 @@ pub fn human_references_block(
 /// to the human: the citation problems the committed docs already held in
 /// documents no step owns, and the exact replacements Kronn applied. Empty when
 /// there is nothing of either.
-pub fn documentary_notes_block(
+pub(crate) fn documentary_notes_block(
     preexisting: &[crate::core::document_optimization::Diagnostic],
     advisories: &[crate::core::document_optimization::Diagnostic],
     autofixes: &[(u32, crate::core::document_optimization::AppliedFix)],
@@ -600,7 +600,7 @@ pub fn documentary_notes_block(
 
 /// KT-1130 — the steps that verified their document and had nothing to
 /// change, listed apart so the human confirms them. Empty when there is none.
-pub fn unchanged_steps_block(
+pub(crate) fn unchanged_steps_block(
     unchanged: &[(u32, String)],
     total_steps: u32,
     language: &str,
@@ -644,7 +644,7 @@ pub struct AcceptedStepLine {
 
 /// KT-1131 — the steps a human accepted instead of fixing: the validation names
 /// them apart, with who accepted, why, and the failure they still carry.
-pub fn accepted_steps_block(
+pub(crate) fn accepted_steps_block(
     accepted: &[AcceptedStepLine],
     total_steps: u32,
     language: &str,
@@ -938,7 +938,7 @@ pub use crate::core::validated_docs::{
 
 /// Restoration of a project-wide badge must cover every previously validated
 /// doc, including documents outside this refresh's declared step targets.
-pub fn validation_restore_snapshots(
+pub(crate) fn validation_restore_snapshots(
     project_path: &std::path::Path,
     targets: &[&str],
 ) -> Result<Vec<(String, super::validation::TargetSnapshot)>, String> {
@@ -1010,7 +1010,7 @@ pub fn build_briefing_prompt(language: &str, prefilled_notes: Option<&str>) -> S
 
 /// `build_briefing_prompt` with Kronn's text pointing at `docs_root`
 /// (KT-1192). The user's own answers are inserted after the relocation.
-pub fn build_briefing_prompt_in(
+pub(crate) fn build_briefing_prompt_in(
     language: &str,
     prefilled_notes: Option<&str>,
     docs_root: &crate::core::docs_location::DocsRoot,

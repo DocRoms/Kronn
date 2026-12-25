@@ -215,7 +215,7 @@ pub enum PublicationStep {
 /// How to publish `branch`: straight to `base_repo` when the user can push
 /// there, through `login`'s fork otherwise. `fork_exists` is whether
 /// `login/<name>` already exists.
-pub fn plan_publication(
+pub(crate) fn plan_publication(
     base_repo: &str,
     base_branch: &str,
     login: &str,
@@ -563,7 +563,7 @@ impl PreflightReport {
 
 /// The reviewer line of the preflight. Informational: it never fails the
 /// preflight, since a campaign always has a reviewer (the human at worst).
-pub fn reviewer_check(reviewer: Option<&CampaignReviewer>) -> PreflightCheck {
+pub(crate) fn reviewer_check(reviewer: Option<&CampaignReviewer>) -> PreflightCheck {
     let message = match reviewer {
         Some(reviewer) if reviewer.defaulted => format!(
             "Deliveries will be reviewed by {}: the first remote model configured on this \

@@ -152,7 +152,7 @@ impl Snapshot {
 /// placeholder left in a doc, an unreadable record) or a write that failed:
 /// then nothing is left half done, the docs and the records are put back (and
 /// when one cannot be, the error names it).
-pub fn validate_current_version(
+pub(crate) fn validate_current_version(
     project_path: &FsPath,
     by: &str,
 ) -> Result<ValidateVersionOutcome, String> {

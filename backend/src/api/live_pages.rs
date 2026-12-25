@@ -45,7 +45,7 @@ pub fn validate_page_html(html: &str) -> Result<(), String> {
 
 /// The notice a successful write carries when the HTML is heavy, for the
 /// agent (`kronn_notice`); the Pages UI grades `html_size_bytes` itself.
-pub fn page_html_weight_notice(bytes: usize) -> Option<String> {
+pub(crate) fn page_html_weight_notice(bytes: usize) -> Option<String> {
     let advice = "consider optimizing it: WebP images, data moved to datasets, minification";
     if bytes > PAGE_HTML_VERY_HEAVY_BYTES {
         Some(format!(
@@ -985,7 +985,7 @@ pub async fn embed_frame_src(
 /// Tell every open tab that the allowed sites changed: they re-read the list
 /// and take down what was revoked. The event names the change, never the list.
 /// Tell open views of the Page its data changed; nothing when it did not.
-pub fn announce_page_data_changed(
+pub(crate) fn announce_page_data_changed(
     state: &AppState,
     publication: &crate::models::PublishLivePageResult,
 ) {

@@ -451,7 +451,7 @@ pub fn parse(text: &str) -> Option<Node> {
 
 /// Like [`parse`], with the sorted 1-based numbers of the lines the reader had
 /// to skip. Empty when the whole file was read.
-pub fn parse_checked(text: &str) -> Option<(Node, Vec<usize>)> {
+pub(crate) fn parse_checked(text: &str) -> Option<(Node, Vec<usize>)> {
     let lines = lines_of(text);
     let first = lines.first()?.indent;
     let mut reader = Reader {

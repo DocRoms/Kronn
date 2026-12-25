@@ -1422,7 +1422,7 @@ fn provenance_run_id(run: &WorkflowRun) -> Option<&str> {
 /// on any run that has a `parent_run_id`, via a SINGLE batch query (no N+1).
 /// Resolves each distinct parent run id → its workflow id/name + start time.
 /// A dangling parent (deleted run) simply leaves the fields `None`.
-pub fn enrich_parent_provenance(conn: &Connection, runs: &mut [WorkflowRun]) -> Result<()> {
+pub(crate) fn enrich_parent_provenance(conn: &Connection, runs: &mut [WorkflowRun]) -> Result<()> {
     use std::collections::HashMap;
     // Distinct, non-empty parent ids present in this batch.
     let mut ids: Vec<String> = runs
@@ -2627,7 +2627,7 @@ pub fn waiting_gate_step(run: &WorkflowRun) -> Option<&str> {
 }
 
 /// A run's row on the active board; `workflow_name` falls back to the id.
-pub fn active_run_summary(
+pub(crate) fn active_run_summary(
     run: &WorkflowRun,
     workflow_name: Option<String>,
 ) -> crate::models::ActiveRunSummary {

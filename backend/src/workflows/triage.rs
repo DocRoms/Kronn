@@ -44,7 +44,7 @@ use uuid::Uuid;
 /// fields per entry (where, options_considered, why, placeholder,
 /// strategy, revisit_when, needed_from, workaround) are tolerated by
 /// the validator (it only enforces `properties` it knows about).
-pub fn triage_manifest_schema() -> serde_json::Value {
+pub(crate) fn triage_manifest_schema() -> serde_json::Value {
     json!({
         "type": "object",
         "required": ["clear", "decided", "mocked", "blocked", "files_touched"],
@@ -453,7 +453,7 @@ pub fn rewrite_envelope_data(output: &str, merged: &serde_json::Value) -> String
 /// items, dangling depends_on). 0 tokens; computed by the engine alongside the
 /// machine files, surfaced to the `plan_lint` Exec step (cat) so the plan
 /// reviewer AND the human gate see the plan's shape at a glance. Pure.
-pub fn lint_manifest(manifest: &serde_json::Value) -> String {
+pub(crate) fn lint_manifest(manifest: &serde_json::Value) -> String {
     let cat = |k: &str| {
         manifest
             .get(k)

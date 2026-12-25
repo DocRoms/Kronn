@@ -901,7 +901,7 @@ pub fn set_recovery_passphrase(
 }
 
 #[cfg(any(test, feature = "test-support"))]
-pub fn set_recovery_passphrase_in(
+pub(crate) fn set_recovery_passphrase_in(
     dir: &Path,
     config: &AppConfig,
     passphrase: &str,
@@ -964,7 +964,7 @@ where
 /// `replace_unverified`: the user confirmed replacing a recovery.key (from
 /// before 0.14.3, or one whose passphrase is forgotten) without its passphrase;
 /// it is kept and a restore still tries it.
-pub fn set_recovery_passphrase_with(
+pub(crate) fn set_recovery_passphrase_with(
     dir: &Path,
     config: &AppConfig,
     passphrase: &str,

@@ -522,7 +522,7 @@ fn room_agents(conn: &Connection, discussion_id: &str) -> Result<Vec<AgentType>>
 /// KT-2102 — what a project opened in `code` gives each agent of the room at
 /// its next launch, decided as its scope block decides it. A room without a
 /// project opens no other project: it lists nobody (KT-2451).
-pub fn room_code_access(
+pub(crate) fn room_code_access(
     conn: &Connection,
     discussion_id: &str,
     no_file_tools: &[AgentType],
@@ -1480,7 +1480,7 @@ pub fn decide(
 /// workflow and everything it executes (Quick Prompts, Quick APIs,
 /// sub-workflows, skills, directives, profiles), as a run pins them
 /// (`run_pins::revision_fingerprint`), repository profiles left out.
-pub fn workflow_fingerprint(conn: &Connection, workflow_id: &str) -> Result<Option<String>> {
+pub(crate) fn workflow_fingerprint(conn: &Connection, workflow_id: &str) -> Result<Option<String>> {
     let Some(workflow) = crate::db::workflows::get_workflow(conn, workflow_id)? else {
         return Ok(None);
     };
@@ -1494,7 +1494,7 @@ pub fn workflow_fingerprint(conn: &Connection, workflow_id: &str) -> Result<Opti
 /// Only a workflow of one project can carry a scope: its runs pin the
 /// revision a human validated. A global or multi-project workflow resolves its
 /// references per launch project, so its runs would pin another revision.
-pub fn scope_supported(workflow: &crate::models::workflows::Workflow) -> bool {
+pub(crate) fn scope_supported(workflow: &crate::models::workflows::Workflow) -> bool {
     workflow.project_id.is_some() && workflow.project_scope.is_none()
 }
 

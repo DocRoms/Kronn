@@ -372,7 +372,7 @@ fn segment_matches(pattern: &str, text: &str) -> bool {
 
 /// Whether `root` declares `member` as a workspace: a nested project outside
 /// the declared globs is not resolved by the root's lockfile.
-pub fn is_workspace_member(root: &Path, member: &Path) -> bool {
+pub(crate) fn is_workspace_member(root: &Path, member: &Path) -> bool {
     let Some(globs) = workspace_globs(root) else {
         return false;
     };
@@ -400,7 +400,7 @@ pub fn is_workspace_member(root: &Path, member: &Path) -> bool {
 }
 
 /// Versions locked by `composer.lock` (`packages` and `packages-dev`).
-pub fn composer_locked_versions(directory: &Path) -> HashMap<String, String> {
+pub(crate) fn composer_locked_versions(directory: &Path) -> HashMap<String, String> {
     let mut locked = HashMap::new();
     let path: PathBuf = directory.join("composer.lock");
     let Some(value) = read_lockfile(&path).and_then(|c| serde_json::from_str::<Value>(&c).ok())

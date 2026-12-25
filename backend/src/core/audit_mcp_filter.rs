@@ -134,7 +134,7 @@ fn build_allowlist(extra: Option<&str>) -> HashSet<String> {
 /// Check whether a single MCP server name is allowed for the audit
 /// run. Exposed for tests + the SSE reporter; not used directly by
 /// the filter (which inlines the comparison for performance).
-pub fn is_allowed(name: &str, allowlist: &HashSet<String>) -> bool {
+pub(crate) fn is_allowed(name: &str, allowlist: &HashSet<String>) -> bool {
     allowlist.contains(&name.to_lowercase())
 }
 
@@ -143,7 +143,9 @@ pub fn is_allowed(name: &str, allowlist: &HashSet<String>) -> bool {
 /// alongside a report listing which servers were kept vs dropped.
 /// Servers without a `mcpServers` root key are passed through unchanged
 /// (no servers to filter — the audit will run with 0 MCPs).
-pub fn filter_mcp_json(raw: &str) -> Result<(Value, AuditMcpFilterReport), serde_json::Error> {
+pub(crate) fn filter_mcp_json(
+    raw: &str,
+) -> Result<(Value, AuditMcpFilterReport), serde_json::Error> {
     filter_mcp_json_with_extra(
         raw,
         crate::core::child_env::var(AUDIT_MCP_EXTRA_ENV)

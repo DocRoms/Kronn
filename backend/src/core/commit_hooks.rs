@@ -60,7 +60,7 @@ impl std::fmt::Display for HookRefusal {
 pub const HOOK_REFUSED_PREFIX: &str = "HookRefused";
 
 /// The first lines of a hook's output, bounded.
-pub fn first_lines(output: &str) -> String {
+pub(crate) fn first_lines(output: &str) -> String {
     let mut text: String = output
         .lines()
         .map(str::trim_end)
@@ -143,7 +143,7 @@ fn gating_hooks_dir(lane: &LaneGit, policy: WorkerCommitHooks) -> Option<PathBuf
 /// The directory the repository's hooks live in for `work_dir`, resolved as the
 /// gating hook's is: a managed worktree reads the registered checkout's
 /// configuration only. For a reader of a hook's text (the DCO check of KT-1750).
-pub fn repository_hooks_dir(work_dir: &Path) -> Option<PathBuf> {
+pub(crate) fn repository_hooks_dir(work_dir: &Path) -> Option<PathBuf> {
     let lane = LaneGit::resolve(work_dir).ok()?;
     gating_hooks_dir(&lane, WorkerCommitHooks::Sandboxed)
 }

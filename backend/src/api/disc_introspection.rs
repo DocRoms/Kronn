@@ -233,7 +233,7 @@ impl Default for PacingState {
 /// elapsed time gives every client the same deterministic answer without
 /// per-session counters). Walk the cumulative schedule: right after
 /// activity the delays are short, converging to the cap as silence lasts.
-pub fn pacing_for(
+pub(crate) fn pacing_for(
     last_user_msg_at: Option<chrono::DateTime<chrono::Utc>>,
     last_any_msg_at: Option<chrono::DateTime<chrono::Utc>>,
     now: chrono::DateTime<chrono::Utc>,

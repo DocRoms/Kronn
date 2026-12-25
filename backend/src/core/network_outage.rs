@@ -239,7 +239,7 @@ impl std::fmt::Display for Endpoint {
 }
 
 /// The endpoint of a URL, the scheme's default port when it has none.
-pub fn endpoint_of_url(url: &str) -> Option<Endpoint> {
+pub(crate) fn endpoint_of_url(url: &str) -> Option<Endpoint> {
     let parsed = reqwest::Url::parse(url.trim()).ok()?;
     let host = parsed
         .host_str()?
@@ -496,7 +496,11 @@ pub enum ResumeCause {
 /// Whether a parked execution resumes now, given how long it has been held, how
 /// many outages it already waited out on the backoff, and its endpoint's latest
 /// probe (`None` when never probed).
-pub fn resume_cause(held: Duration, step: u32, probe: Option<ProbeOutcome>) -> Option<ResumeCause> {
+pub(crate) fn resume_cause(
+    held: Duration,
+    step: u32,
+    probe: Option<ProbeOutcome>,
+) -> Option<ResumeCause> {
     match probe {
         Some(ProbeOutcome::Reachable) => Some(ResumeCause::Reachable),
         Some(ProbeOutcome::Unprobeable) => {

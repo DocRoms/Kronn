@@ -358,7 +358,7 @@ fn stale_units(
 
 /// Remove the stale artifacts of `debug_dir` (`<target>/debug`). The caller
 /// holds Cargo's build lock exclusively; this never takes it.
-pub fn prune_locked_debug_dir(
+pub(crate) fn prune_locked_debug_dir(
     debug_dir: &Path,
     locked_packages: Option<&HashSet<String>>,
 ) -> PruneReport {

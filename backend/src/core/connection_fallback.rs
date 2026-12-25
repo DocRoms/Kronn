@@ -201,7 +201,11 @@ fn link_view(target: &ConnectionFallbackTarget) -> ConnectionLinkView {
     }
 }
 
-pub fn chain_view(agents: &AgentsConfig, owner: &str, mode: FallbackMode) -> ConnectionChainView {
+pub(crate) fn chain_view(
+    agents: &AgentsConfig,
+    owner: &str,
+    mode: FallbackMode,
+) -> ConnectionChainView {
     let own = row(agents, owner, mode);
     let error = own.and_then(|target| {
         // A stored row is validated as if it were being set again over itself.

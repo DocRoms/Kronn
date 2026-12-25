@@ -121,7 +121,7 @@ const KRONN_PREFIXES: &[&str] = &[
 ];
 
 /// The category of a generic ACP tool kind.
-pub fn category_of_acp_kind(kind: &str) -> ActivityCategory {
+pub(crate) fn category_of_acp_kind(kind: &str) -> ActivityCategory {
     use ActivityCategory::*;
     match kind {
         "read" => Read,

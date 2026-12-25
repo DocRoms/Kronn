@@ -35,7 +35,7 @@ use crate::AppState;
 /// `POST /api/workflows/bundle` — an agent's `KRONN:BUNDLE_READY` proposal,
 /// accepted by a human click: its lines are the agent's (KT-1017), so any run
 /// value waits for a human's approval in the editor.
-pub async fn create_bundle(
+pub(crate) async fn create_bundle(
     State(state): State<AppState>,
     Json(req): Json<BundleRequest>,
 ) -> Json<ApiResponse<BundleResponse>> {
@@ -45,7 +45,7 @@ pub async fn create_bundle(
 /// `POST /api/workflows/bundle/human` — the wizard's own decomposed preset,
 /// saved by the human who filled it: its approvals stand, given with the
 /// strong proof as any human approval is (KT-2212 round 17, B3).
-pub async fn create_human_bundle(
+pub(crate) async fn create_human_bundle(
     State(state): State<AppState>,
     strong: crate::api::strong_confirm::Strong,
     Json(req): Json<BundleRequest>,

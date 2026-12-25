@@ -163,7 +163,7 @@ pub struct RelevanceReport {
 }
 
 impl RelevanceReport {
-    pub fn needs_attention(&self) -> bool {
+    pub(crate) fn needs_attention(&self) -> bool {
         self.counts.outdated + self.counts.no_longer_relevant > 0
     }
 
@@ -258,7 +258,7 @@ fn digest(text: &str) -> String {
 }
 
 /// The digest of every section, as recorded with the citation fingerprints.
-pub fn section_digests(content: &str) -> BTreeMap<String, String> {
+pub(crate) fn section_digests(content: &str) -> BTreeMap<String, String> {
     split_sections(content)
         .into_iter()
         .map(|s| (s.key, digest(&s.text)))
@@ -874,7 +874,7 @@ fn is_list_item(line: &str) -> bool {
 
 /// The changelog, release notes and history / archive docs name files that
 /// are gone because that is their job: they are not claims about the code now.
-pub fn is_historical_doc(doc: &str) -> bool {
+pub(crate) fn is_historical_doc(doc: &str) -> bool {
     let lower = doc.to_lowercase();
     let mut parts: Vec<&str> = lower.split('/').collect();
     let name = parts.pop().unwrap_or_default();
@@ -1144,7 +1144,7 @@ fn section_prose_paths(project: &Path, section: &Section) -> Vec<String> {
 
 /// Per section key, the prose paths of a doc that are gone. Empty for a
 /// historical doc.
-pub fn missing_by_section(
+pub(crate) fn missing_by_section(
     project: &Path,
     doc: &str,
     content: &str,
@@ -1169,7 +1169,7 @@ pub fn missing_by_section(
 /// Per section key, the gone prose paths of `doc` that no human
 /// acknowledgement accepted: what is still to be shown, and what keeps the
 /// doc "to re-verify".
-pub fn unaccepted_missing(
+pub(crate) fn unaccepted_missing(
     project: &Path,
     doc: &str,
     content: &str,

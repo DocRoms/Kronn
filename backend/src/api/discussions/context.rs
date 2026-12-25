@@ -119,7 +119,7 @@ pub enum ContextFileOwner {
 
 /// Store one attachment: extract its content, write the file, record it.
 /// Shared by the upload route and by the files agents link in their messages.
-pub async fn store_context_file(
+pub(crate) async fn store_context_file(
     state: &AppState,
     discussion_id: String,
     filename: String,
@@ -283,7 +283,7 @@ pub async fn store_context_file(
 /// its files; this must not silently edit an already-persisted message.
 /// Only files under the run's own folder or its project are taken; secrets
 /// and Kronn's data dir never are.
-pub async fn attach_files_linked_in_message(
+pub(crate) async fn attach_files_linked_in_message(
     state: &AppState,
     discussion_id: &str,
     message_id: &str,
@@ -448,7 +448,7 @@ pub async fn attach_files_linked_in_message(
 /// Remove only files staged for a message whose insertion failed. Some callers
 /// can report an error after committing the message, so check its existence
 /// under the database lock before deleting anything.
-pub async fn discard_uncommitted_message_files(
+pub(crate) async fn discard_uncommitted_message_files(
     state: &AppState,
     discussion_id: &str,
     message_id: &str,

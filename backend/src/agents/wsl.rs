@@ -33,7 +33,7 @@ pub fn runs_in_wsl(windows_native: bool, command: &str, resolved_via_wsl: bool) 
 
 /// `wsl.exe --cd <linux dir> -e <command> <args…>`, with every Windows path
 /// Kronn put in the arguments translated for the Linux side.
-pub fn wrap_invocation(
+pub(crate) fn wrap_invocation(
     command: String,
     args: Vec<String>,
     work_dir: &Path,
@@ -57,7 +57,7 @@ pub fn wrap_invocation(
 /// a WSL distribution seen from Windows (`\\wsl$\Ubuntu\home\x`,
 /// `\\wsl.localhost\Ubuntu\home\x`) map back to `/home/x`. Other UNC shares
 /// have no WSL equivalent and are left alone.
-pub fn windows_path_to_wsl(value: &str) -> Option<String> {
+pub(crate) fn windows_path_to_wsl(value: &str) -> Option<String> {
     let value = value.strip_prefix(r"\\?\").unwrap_or(value);
     if let Some(unc) = value.strip_prefix(r"\\") {
         let mut parts = unc.splitn(3, ['\\', '/']);
@@ -89,7 +89,7 @@ pub fn windows_path_to_wsl(value: &str) -> Option<String> {
 /// (`--add-dir C:\repo`), paths inside the inline JSON of `--mcp-config` and
 /// `--settings` (bridge command, sandbox roots) and inside Codex `-c` TOML
 /// overrides (bridge command, trusted project keys).
-pub fn translate_args(args: Vec<String>) -> Vec<String> {
+pub(crate) fn translate_args(args: Vec<String>) -> Vec<String> {
     let mut out: Vec<String> = Vec::with_capacity(args.len());
     for arg in args {
         let translated = match out.last().map(String::as_str) {
@@ -197,7 +197,7 @@ fn translate_toml_value(value: &mut toml::Value) -> bool {
 /// flags. Without `/u`, a variable also flows back to Windows programs the
 /// agent starts through interop — the bundled `kronn-internal.exe` bridge
 /// needs the discussion id, URL and token that way.
-pub fn wslenv_value<'a>(
+pub(crate) fn wslenv_value<'a>(
     existing: Option<&str>,
     names: impl IntoIterator<Item = &'a str>,
 ) -> Option<String> {
@@ -280,7 +280,7 @@ pub fn agent_backend_url(
 }
 
 /// `networkingMode` from the `[wsl2]` section of a `.wslconfig`, lowercased.
-pub fn wslconfig_networking_mode(content: &str) -> Option<String> {
+pub(crate) fn wslconfig_networking_mode(content: &str) -> Option<String> {
     let mut in_wsl2 = false;
     let mut mode = None;
     for line in content.lines() {
@@ -307,7 +307,7 @@ pub fn wslconfig_networking_mode(content: &str) -> Option<String> {
 
 /// True when a Linux-side bridge would get `127.0.0.1` in NAT mode, where
 /// it does not reach Windows. WSL2 defaults to NAT when nothing is set.
-pub fn backend_unreachable_warning_needed(
+pub(crate) fn backend_unreachable_warning_needed(
     override_set: bool,
     networking_mode: Option<&str>,
 ) -> bool {

@@ -246,7 +246,7 @@ pub struct RotateAdminResponse {
 /// the private directory, honoured at boot — because proving you are the
 /// operator when you can no longer authenticate is a filesystem question, not
 /// an HTTP one.
-pub async fn rotate_admin(
+pub(crate) async fn rotate_admin(
     State(state): State<AppState>,
     Json(request): Json<RotateAdminRequest>,
 ) -> (StatusCode, Json<ApiResponse<RotateAdminResponse>>) {

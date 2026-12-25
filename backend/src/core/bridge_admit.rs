@@ -70,7 +70,7 @@ fn rooms_at_full_access(
 /// Whether a launch with `scope` is at Accès complet now, as `admit` decides
 /// it, for a tool executor that scopes a list or a credential itself
 /// (KT-2286). A failed read answers no.
-pub async fn scope_at_full_access(db: &Database, scope: &bridge_token::BridgeScope) -> bool {
+pub(crate) async fn scope_at_full_access(db: &Database, scope: &bridge_token::BridgeScope) -> bool {
     if scope.workflow_run_id.is_some() || scope.room_grant_discussions.is_empty() {
         return false;
     }

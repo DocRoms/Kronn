@@ -882,7 +882,7 @@ mod unix {
         }
 
         /// What this directory itself is (`fstat` of the held fd).
-        pub fn stat_self(&self) -> io::Result<EntryStat> {
+        pub(crate) fn stat_self(&self) -> io::Result<EntryStat> {
             let mut stat = std::mem::MaybeUninit::<libc::stat>::uninit();
             check(unsafe { libc::fstat(self.fd.as_raw_fd(), stat.as_mut_ptr()) })?;
             Ok(EntryStat::of(&unsafe { stat.assume_init() }))
@@ -950,7 +950,7 @@ mod unix {
         /// Whether the entry `name` is, right now, a regular file with exactly
         /// this identity (a link or another file is `false`; a missing name is
         /// a `NotFound` error).
-        pub fn names_identity(&self, name: &OsStr, id: &Identity) -> io::Result<bool> {
+        pub(crate) fn names_identity(&self, name: &OsStr, id: &Identity) -> io::Result<bool> {
             let stat = self.stat(name)?;
             Ok(stat.st_mode & libc::S_IFMT == libc::S_IFREG && Identity::of_stat(&stat) == *id)
         }
@@ -961,7 +961,7 @@ mod unix {
         /// followed, so its target's mode is never read).
         // st_mode is u16 on macOS and u32 on Linux: the conversion is needed on one.
         #[allow(clippy::useless_conversion)]
-        pub fn regular_mode(&self, name: &OsStr) -> io::Result<Option<u32>> {
+        pub(crate) fn regular_mode(&self, name: &OsStr) -> io::Result<Option<u32>> {
             match self.stat(name) {
                 Ok(stat) if stat.st_mode & libc::S_IFMT == libc::S_IFREG => {
                     Ok(Some(u32::from(stat.st_mode & 0o777)))
@@ -983,13 +983,13 @@ mod unix {
 
         /// Hard-links `from` to `to` in this directory: `AlreadyExists` when
         /// `to` is anything, a link included, and it is never followed.
-        pub fn link_new(&self, from: &OsStr, to: &OsStr) -> io::Result<()> {
+        pub(crate) fn link_new(&self, from: &OsStr, to: &OsStr) -> io::Result<()> {
             self.link_from(self, from, to)
         }
 
         /// Hard-links `from_dir/from` to `self/to`, no-clobber like
         /// [`Dir::link_new`]; neither name is re-resolved from a path.
-        pub fn link_from(&self, from_dir: &Dir, from: &OsStr, to: &OsStr) -> io::Result<()> {
+        pub(crate) fn link_from(&self, from_dir: &Dir, from: &OsStr, to: &OsStr) -> io::Result<()> {
             let (from, to) = (c_name(from)?, c_name(to)?);
             check(unsafe {
                 libc::linkat(
@@ -1010,7 +1010,7 @@ mod unix {
         }
 
         /// `unlinkat(AT_REMOVEDIR)` of the empty directory `name`.
-        pub fn remove_empty_dir(&self, name: &OsStr) -> io::Result<()> {
+        pub(crate) fn remove_empty_dir(&self, name: &OsStr) -> io::Result<()> {
             let c = c_name(name)?;
             check(unsafe { libc::unlinkat(self.fd.as_raw_fd(), c.as_ptr(), libc::AT_REMOVEDIR) })
                 .map(|_| ())

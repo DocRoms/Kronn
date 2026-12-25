@@ -1587,7 +1587,7 @@ const CLAUDE_REFUSAL_MAX_CHARS: usize = 400;
 /// result and prints nothing else, so without this a worker that ended its turn
 /// on a refused edit left no trace of why (the transcript said nothing and the
 /// principal only saw "ended without delivering").
-pub fn claude_refused_tool_calls(json: &serde_json::Value) -> Vec<String> {
+pub(crate) fn claude_refused_tool_calls(json: &serde_json::Value) -> Vec<String> {
     let Some(blocks) = json
         .pointer("/message/content")
         .and_then(serde_json::Value::as_array)
@@ -3006,7 +3006,7 @@ pub const KRONN_INTERNAL_CODEX_ENV_VARS: &[&str] = &[
     "KRONN_WAIT_TOTAL_SECS",
 ];
 
-pub fn codex_kronn_internal_env_override() -> String {
+pub(crate) fn codex_kronn_internal_env_override() -> String {
     format!(
         "mcp_servers.kronn-internal.env_vars={}",
         serde_json::to_string(KRONN_INTERNAL_CODEX_ENV_VARS)
@@ -3344,7 +3344,7 @@ pub static OWNER_BROWSER_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::cons
 
 /// Why a launch that asks for the owner's browser cannot start on this agent
 /// and route: only Claude Code through its adapter applies `--chrome`.
-pub fn owner_browser_route_refusal(
+pub(crate) fn owner_browser_route_refusal(
     agent: &AgentType,
     route: crate::acp::AcpProductionRoute,
 ) -> Option<String> {
@@ -3569,7 +3569,7 @@ fn adapter_ignores_user_config(config: &AgentStartConfig<'_>, task_worker: bool)
 
 impl<'a> AgentStartConfig<'a> {
     /// The project whose personal-settings value this launch follows.
-    pub fn user_config_project(&self) -> Option<&'a str> {
+    pub(crate) fn user_config_project(&self) -> Option<&'a str> {
         self.user_config_project_id.or(self.project_id)
     }
 
@@ -3843,7 +3843,7 @@ fn prelocalized_http_worker_notice() -> &'static str {
 /// Speaks the OpenAI wire format on the shared HTTP path: same codec, same
 /// bearer auth, same `/v1/chat/completions` shape. Only the endpoint and the
 /// credential slot differ (LiteLLM proxy vs NVIDIA hosted) — KT-337.
-pub fn is_openai_wire_agent(agent_type: &AgentType) -> bool {
+pub(crate) fn is_openai_wire_agent(agent_type: &AgentType) -> bool {
     matches!(
         agent_type,
         AgentType::LiteLlm | AgentType::Nvidia | AgentType::Custom
@@ -4086,7 +4086,7 @@ pub fn effective_model_flag(
 /// fail with an unclear error). Saves refuse both already; this is the last
 /// check, for rows saved before that rule, restored databases and hand-edited
 /// config. No length rule here. No other model is substituted.
-pub fn launch_model_flag(
+pub(crate) fn launch_model_flag(
     model_override: Option<&str>,
     agent_type: &AgentType,
     tier: ModelTier,
@@ -4420,7 +4420,7 @@ impl std::fmt::Display for StartFailure {
 /// (`~/.ssh`, `~/.aws`, …, KT-1656): only the owner's full access does, and not
 /// one that carries read-only grants (a read policy is a restricted launch,
 /// whatever the agent's saved setting says). Every route asks this one place.
-pub fn reach_is_full_access(launch_full_access: bool, has_read_only_grants: bool) -> bool {
+pub(crate) fn reach_is_full_access(launch_full_access: bool, has_read_only_grants: bool) -> bool {
     launch_full_access && !has_read_only_grants
 }
 
@@ -4450,7 +4450,7 @@ pub fn agent_settings_label(agent: &AgentType) -> &'static str {
 }
 
 /// The refusal of a native launch whose agent is not enabled.
-pub fn native_full_access_refusal(agent: &AgentType) -> String {
+pub(crate) fn native_full_access_refusal(agent: &AgentType) -> String {
     let label = agent_settings_label(agent);
     format!(
         "{NATIVE_FULL_ACCESS_REQUIRED}: {label} runs only once enabled (native_not_enabled). Enable it in Settings › Agents and models › {label}, or choose another agent."
@@ -4498,7 +4498,7 @@ pub fn native_full_level_refusal_in(agent: &AgentType, language: &str) -> String
 }
 
 /// The refusal of a native agent at Accès complet given projects to read only.
-pub fn native_read_only_refusal_in(agent: &AgentType, language: &str) -> String {
+pub(crate) fn native_read_only_refusal_in(agent: &AgentType, language: &str) -> String {
     let (label, code) = (agent_settings_label(agent), NATIVE_READ_ONLY_UNSUPPORTED);
     match language {
         "fr" => format!("{label} ne peut pas garder un projet en lecture seule ({code}) : aucun bac à sable ne le retient. Retirez les projets ouverts en lecture, ou choisissez un autre agent."),
@@ -4552,7 +4552,7 @@ pub fn native_refusal_in(error: &str, agent: &AgentType, language: &str) -> Stri
 
 /// The launch error of a native refusal `code`: prefixed so every route that
 /// already knows native refusals recognises it.
-pub fn native_refusal_error(agent: &AgentType, code: &str) -> String {
+pub(crate) fn native_refusal_error(agent: &AgentType, code: &str) -> String {
     if code == NATIVE_FULL_ACCESS_REQUIRED {
         return native_full_access_refusal(agent);
     }
@@ -4597,7 +4597,7 @@ pub fn task_worker_route_policy(
 /// Whether a launch keeps the shared credential stores of the home (KT-2103). A
 /// native runtime has them only where its access level is Accès complet: with no
 /// access decision it gets the Standard reach, its switch being only its enable.
-pub fn native_launch_reach(
+pub(crate) fn native_launch_reach(
     native: bool,
     access: Option<&crate::core::access::EffectiveAccess>,
     given: bool,
@@ -4721,7 +4721,7 @@ pub fn claude_undecided_settings(
 /// KT-2103 — Claude Code's own rules for a launch no read-only policy holds: the
 /// Restricted level's, or the settings of a launch with no access decision. `None`:
 /// nothing to add.
-pub fn claude_launch_policy(
+pub(crate) fn claude_launch_policy(
     agent: &AgentType,
     task_worker: bool,
     access: Option<&crate::core::access::EffectiveAccess>,
@@ -4791,7 +4791,10 @@ impl LaunchPolicy<'_> {
 /// [`LaunchPolicy::Vault`], so the ACP adapter spawns the builder's command
 /// line, vault `--settings` included, instead of its bare default. Codex is not
 /// concerned: its adapter keys its own behaviour on having no policy.
-pub fn claude_vault_policy(agent: &AgentType, task_worker: bool) -> Option<LaunchPolicy<'static>> {
+pub(crate) fn claude_vault_policy(
+    agent: &AgentType,
+    task_worker: bool,
+) -> Option<LaunchPolicy<'static>> {
     (*agent == AgentType::ClaudeCode && !task_worker).then_some(LaunchPolicy::Vault)
 }
 
@@ -6805,7 +6808,7 @@ pub mod test_acp_routes {
         transport_at(work_dir).is_some()
     }
 
-    pub fn transport_at(work_dir: &Path) -> Option<Transport> {
+    pub(crate) fn transport_at(work_dir: &Path) -> Option<Transport> {
         routed_dirs(work_dir)
             .iter()
             .find_map(|dir| ROUTES.lock().unwrap().get(dir).cloned())
@@ -7603,13 +7606,13 @@ fn mcp_command_missing(command: &str, work_dir: &Path) -> bool {
 /// references it resolves from its own process (Claude, KT-1003), so an entry
 /// is kept unless a credential sits in its `args`.
 /// The command-line flag that narrows the internal bridge to a step's tools.
-pub fn step_tools_bridge_arg(tools: &crate::models::StepTools) -> String {
+pub(crate) fn step_tools_bridge_arg(tools: &crate::models::StepTools) -> String {
     format!("--step-tools={}", tools.kronn_internal.join(","))
 }
 
 /// KT-908 — a step that declares its tools gets only Kronn's bridge, narrowed
 /// to them, or no server at all; an undeclared step keeps `servers` as is.
-pub fn declared_mcp_servers(
+pub(crate) fn declared_mcp_servers(
     servers: Vec<crate::acp::AcpMcpServer>,
     step_tools: Option<&crate::models::StepTools>,
 ) -> Vec<crate::acp::AcpMcpServer> {
@@ -7926,7 +7929,7 @@ pub fn resolve_internal_mcp_command(
     script().map(InternalMcpCommand::script)
 }
 
-pub fn disc_introspection_mcp_command() -> Option<InternalMcpCommand> {
+pub(crate) fn disc_introspection_mcp_command() -> Option<InternalMcpCommand> {
     resolve_internal_mcp_command(
         crate::core::child_env::var_os("KRONN_INTERNAL_MCP_EXECUTABLE"),
         disc_introspection_mcp_path,
@@ -7964,7 +7967,7 @@ pub fn disc_introspection_mcp_command_for_shared_config() -> Option<InternalMcpC
 /// trade-off keeps host CLIs working cleanly. See user report
 /// 2026-05-10 (`kronn-internal Broken pipe (os error 32)` from
 /// `kiro-cli` on the host).
-pub fn disc_introspection_mcp_path_for_shared_config() -> Option<String> {
+pub(crate) fn disc_introspection_mcp_path_for_shared_config() -> Option<String> {
     if let Ok(public) = crate::core::child_env::var("KRONN_INTROSPECTION_PUBLIC_PATH") {
         let path = Path::new(&public);
         if path.is_file() && (path.is_absolute() || !crate::core::env::is_docker()) {
@@ -8057,7 +8060,7 @@ pub fn ram_derived_ceiling(total_bytes: Option<u64>) -> u64 {
 }
 
 /// Installed physical memory, or `None` when the platform will not say.
-pub fn total_system_memory_bytes() -> Option<u64> {
+pub(crate) fn total_system_memory_bytes() -> Option<u64> {
     #[cfg(target_os = "macos")]
     {
         let output = crate::core::cmd::sync_tool_cmd("sysctl")
@@ -8182,7 +8185,7 @@ pub fn parse_num_ctx_cap(raw: Option<String>) -> Option<u64> {
 /// env break-glass, else the per-model override, else the model's own window
 /// bounded by what this machine holds. The prompt-size check asks the same
 /// question through `ollama_ctx_cap_for`, so both read one answer.
-pub async fn ollama_run_ctx_cap(
+pub(crate) async fn ollama_run_ctx_cap(
     base: &str,
     model: &str,
     overrides: Option<&std::collections::HashMap<String, u64>>,
@@ -8220,7 +8223,7 @@ pub async fn ollama_ctx_cap_for(
 
 /// The cost of one response as a gateway states it in `x-litellm-response-cost`
 /// (USD), in micro-USD. `None` when the header is absent or is not an amount.
-pub fn response_cost_header_micros(headers: &reqwest::header::HeaderMap) -> Option<u64> {
+pub(crate) fn response_cost_header_micros(headers: &reqwest::header::HeaderMap) -> Option<u64> {
     let usd = headers
         .get("x-litellm-response-cost")?
         .to_str()
@@ -8587,7 +8590,7 @@ pub fn ollama_lists_model(installed: &[String], model: &str) -> bool {
 /// KT-2318 — a model Ollama does not have was refused as a prompt too long for
 /// the portable window. When Ollama answers its listing without the model, the
 /// launch is refused as a missing model instead, with the installed ones.
-pub async fn ollama_missing_model_error(base: &str, model: &str) -> Option<String> {
+pub(crate) async fn ollama_missing_model_error(base: &str, model: &str) -> Option<String> {
     let tags = crate::core::model_catalog::ollama_discovery::discover(base)
         .await
         .ok()?;
@@ -8711,7 +8714,11 @@ pub fn fit_ollama_num_ctx(body: &mut serde_json::Value, ctx_cap: u64) {
 /// [`fit_ollama_num_ctx`] for a reply of `requested` tokens (a step's or a
 /// shadow's `max_tokens`): a tool-free request then sizes both the window and
 /// `num_predict` on it, so the answer it asks for fits (KT-2289).
-pub fn fit_ollama_num_ctx_for(body: &mut serde_json::Value, ctx_cap: u64, requested: Option<u64>) {
+pub(crate) fn fit_ollama_num_ctx_for(
+    body: &mut serde_json::Value,
+    ctx_cap: u64,
+    requested: Option<u64>,
+) {
     fit_ollama_window(body, ctx_cap, requested, Default::default());
 }
 
@@ -8784,7 +8791,7 @@ fn default_num_predict(num_ctx: u64) -> i64 {
     (num_ctx / 4).clamp(OLLAMA_NUM_PREDICT_FLOOR, OLLAMA_NUM_PREDICT_CEIL) as i64
 }
 
-pub fn ollama_num_predict(num_ctx: u64) -> Option<i64> {
+pub(crate) fn ollama_num_predict(num_ctx: u64) -> Option<i64> {
     num_predict_for(
         num_ctx,
         crate::core::child_env::var("KRONN_OLLAMA_NUM_PREDICT").ok(),
@@ -8803,7 +8810,7 @@ fn tool_free_reply_reserve(ceiling: u64, prompt: u64) -> u64 {
 /// Output budget of a tool-free reply: what the window leaves after the prompt
 /// (`room`), bounded to [1, LONG_ANSWER_REPLY_MAX_TOKENS] and kept below the
 /// window. The operator's KRONN_OLLAMA_NUM_PREDICT still wins when set.
-pub fn ollama_reply_predict(num_ctx: u64, room: u64) -> Option<i64> {
+pub(crate) fn ollama_reply_predict(num_ctx: u64, room: u64) -> Option<i64> {
     let budget = room
         .clamp(1, LONG_ANSWER_REPLY_MAX_TOKENS)
         .min(num_ctx.saturating_sub(1)) as i64;
@@ -9731,14 +9738,14 @@ pub fn needs_no_think_token(server_version: Option<(u64, u64)>) -> bool {
 /// only `message.content` is ever read, so reasoning is switched off two ways:
 /// `think:false` in the body (the effective one, honored since Ollama 0.19) and
 /// the `/no_think` control token, kept for older runtimes that only had that.
-pub fn ollama_disables_thinking(model: &str) -> bool {
+pub(crate) fn ollama_disables_thinking(model: &str) -> bool {
     model.starts_with("qwen3")
 }
 
 /// Whether to turn reasoning off for `model`: from the `thinking` capability
 /// `/api/show` declares (a qwen4 model reasons at `high` by default, KT-2289),
 /// else from the name rule when the server lists no capabilities.
-pub fn ollama_disables_thinking_for(model: &str, capabilities: Option<&[String]>) -> bool {
+pub(crate) fn ollama_disables_thinking_for(model: &str, capabilities: Option<&[String]>) -> bool {
     match capabilities {
         Some(words) => words.iter().any(|word| word == "thinking"),
         None => ollama_disables_thinking(model),
@@ -9747,7 +9754,7 @@ pub fn ollama_disables_thinking_for(model: &str, capabilities: Option<&[String]>
 
 /// Sends `think: false` to a model that reasons, and no `think` (nor the
 /// `/no_think` token) to one that does not, which Ollama would refuse.
-pub fn apply_ollama_thinking(body: &mut serde_json::Value, disables: bool) {
+pub(crate) fn apply_ollama_thinking(body: &mut serde_json::Value, disables: bool) {
     if disables {
         body["think"] = serde_json::Value::Bool(false);
         return;
@@ -9766,7 +9773,7 @@ pub fn apply_ollama_thinking(body: &mut serde_json::Value, disables: bool) {
 /// avoid paying the cold-reload latency each step. Accepts a duration string
 /// (`"30m"`, `"1h"`) or seconds (`"1800"`, `"-1"` = forever, `"0"` = unload
 /// now). Unset/blank ⇒ omit the field ⇒ Ollama uses its own default.
-pub fn ollama_keep_alive() -> Option<serde_json::Value> {
+pub(crate) fn ollama_keep_alive() -> Option<serde_json::Value> {
     parse_keep_alive(crate::core::child_env::var("KRONN_OLLAMA_KEEP_ALIVE").ok())
 }
 
@@ -10371,7 +10378,7 @@ pub struct LeadingThinkingFilter {
 
 impl LeadingThinkingFilter {
     /// Inside a leading reasoning block the model's text is withheld.
-    pub fn is_suppressing(&self) -> bool {
+    pub(crate) fn is_suppressing(&self) -> bool {
         self.state == LeadingThinkingState::Suppressing
     }
 
@@ -15019,7 +15026,7 @@ pub fn cli_print_session_is_resumable(work_dir: &Path, conversation_id: &str) ->
 /// Claude Code's conversation store: `$CLAUDE_CONFIG_DIR/projects`, else
 /// `~/.claude/projects` (read from the CLI 2.1.332 bundle). The CLI inherits
 /// `CLAUDE_*` from the backend, so both look at the same place.
-pub fn claude_projects_dir() -> Option<PathBuf> {
+pub(crate) fn claude_projects_dir() -> Option<PathBuf> {
     if let Some(dir) =
         crate::core::child_env::parent_var("CLAUDE_CONFIG_DIR").filter(|dir| !dir.is_empty())
     {
@@ -15031,7 +15038,11 @@ pub fn claude_projects_dir() -> Option<PathBuf> {
 /// Whether `projects` holds `conversation_id` for `work_dir`. The CLI names
 /// the folder after its own cwd, which is the resolved path (`/var` is
 /// `/private/var` on macOS), so both spellings are probed.
-pub fn claude_session_is_stored(projects: &Path, work_dir: &Path, conversation_id: &str) -> bool {
+pub(crate) fn claude_session_is_stored(
+    projects: &Path,
+    work_dir: &Path,
+    conversation_id: &str,
+) -> bool {
     // An id is used as a file name here. Anything with a separator in it is
     // refused rather than allowed to walk out of the store.
     if conversation_id.is_empty()
@@ -15584,15 +15595,6 @@ pub fn claude_sandbox_catalogue_roots(
     roots
 }
 
-pub fn claude_task_worker_catalogue_preflight(
-    project: &crate::models::Project,
-) -> Result<(), String> {
-    if !super::host_is_macos() {
-        return Ok(());
-    }
-    claude_sandbox_catalogue_receipt(&claude_sandbox_catalogue_roots(project))?.validate()
-}
-
 /// The catalogue measured for `project`; `None` where the sandbox catalogue
 /// does not apply (not macOS). The launch boundary measures, reclaims finished
 /// worktrees when over a cap, then measures again (KT-1646).
@@ -16104,7 +16106,7 @@ pub const KRONN_BRIDGE_SERVER: &str = "kronn-internal";
 /// Whether a Claude Code launch approves the tools of the MCP server `server`
 /// up front, on the direct and the adapter route alike: every server at full
 /// access (nothing is asked), Kronn's own bridge alone below it.
-pub fn claude_preapproves_mcp_server(full_access: bool, server: &str) -> bool {
+pub(crate) fn claude_preapproves_mcp_server(full_access: bool, server: &str) -> bool {
     full_access || server == KRONN_BRIDGE_SERVER
 }
 
@@ -16112,7 +16114,7 @@ pub fn claude_preapproves_mcp_server(full_access: bool, server: &str) -> bool {
 /// every one at full access (`None`, no flag); the user's only below it, so a
 /// repository's `.claude/settings.json` and `.claude/settings.local.json` never
 /// allow what Kronn refuses.
-pub fn claude_setting_sources(full_access: bool) -> Option<&'static str> {
+pub(crate) fn claude_setting_sources(full_access: bool) -> Option<&'static str> {
     (!full_access).then_some("user")
 }
 
@@ -16208,7 +16210,7 @@ fn is_format_character(c: char) -> bool {
 /// Whether `agent` discovers the skill and profile files Kronn writes into its
 /// working directory: Claude Code finds them only when it loads the project's
 /// settings source, so below full access they reach it inline.
-pub fn discovers_project_agent_files(agent: &AgentType, full_access: bool) -> bool {
+pub(crate) fn discovers_project_agent_files(agent: &AgentType, full_access: bool) -> bool {
     *agent != AgentType::ClaudeCode || claude_setting_sources(full_access).is_none()
 }
 
@@ -16916,7 +16918,7 @@ const ARGV_LOG_VALUE_MAX_CHARS: usize = 96;
 /// Argv as it may appear in a debug log: flags verbatim, `-c key=value`
 /// overrides reduced to the key when the value is long or secret-shaped, and
 /// prompt-like values replaced by their length. Every kept part is redacted.
-pub fn loggable_argv(args: &[String]) -> String {
+pub(crate) fn loggable_argv(args: &[String]) -> String {
     let elided = |value: &str| format!("<{} chars>", value.chars().count());
     let short_plain = |value: &str| {
         value.chars().count() <= ARGV_LOG_VALUE_MAX_CHARS && !value.chars().any(char::is_whitespace)
@@ -16976,7 +16978,7 @@ fn looks_secret(value: &str) -> bool {
 /// Claude Code loads the workstation's own auto-memory (the user's interactive
 /// notes) into every session, ~8.8k tokens re-read on each call. `=1` keeps it
 /// for a native discussion turn; nothing else Kronn launches ever gets it.
-pub fn claude_auto_memory_opted_in() -> bool {
+pub(crate) fn claude_auto_memory_opted_in() -> bool {
     crate::core::child_env::var("KRONN_CLAUDE_AUTO_MEMORY")
         .as_deref()
         .map(str::trim)
@@ -17125,7 +17127,7 @@ pub mod spawn_grants {
     }
 
     /// The grant of the last spawn of `binary`; `None` when it never spawned.
-    pub fn last_for(binary: &str) -> Option<Vec<PathBuf>> {
+    pub(crate) fn last_for(binary: &str) -> Option<Vec<PathBuf>> {
         let seen = SEEN.lock().unwrap();
         let (_, granted) = seen.iter().rev().find(|(name, _)| name == binary)?;
         Some(granted.clone())
@@ -17134,7 +17136,10 @@ pub mod spawn_grants {
     type Room = Option<crate::core::vault_guard::CodexRoomLaunch>;
     static ROOMS: Mutex<Vec<(String, Room)>> = Mutex::new(Vec::new());
 
-    pub fn record_room(binary: &str, room: Option<&crate::core::vault_guard::CodexRoomLaunch>) {
+    pub(crate) fn record_room(
+        binary: &str,
+        room: Option<&crate::core::vault_guard::CodexRoomLaunch>,
+    ) {
         ROOMS
             .lock()
             .unwrap()

@@ -157,7 +157,7 @@ pub async fn announce_share(state: &AppState, shared_id: String, title: String) 
 
 /// KT-2401 — the invitations to the discussions hosted here that were shared
 /// with `contact_id` while its link was down: sent as soon as it comes up.
-pub async fn pending_share_invites(state: &AppState, contact_id: &str) -> Vec<WsMessage> {
+pub(crate) async fn pending_share_invites(state: &AppState, contact_id: &str) -> Vec<WsMessage> {
     let cid = contact_id.to_owned();
     let pending = state
         .db
@@ -418,7 +418,11 @@ async fn emit_attachments(
 /// for a disc we're not in). The original author identity is preserved for
 /// messages we relayed from another peer; messages we authored locally carry
 /// our own identity.
-pub async fn respond_to_sync_request(state: &AppState, shared_id: &str, since_timestamp: i64) {
+pub(crate) async fn respond_to_sync_request(
+    state: &AppState,
+    shared_id: &str,
+    since_timestamp: i64,
+) {
     let sid = shared_id.to_string();
     let disc_id = state
         .db
@@ -544,7 +548,7 @@ pub async fn respond_to_sync_request(state: &AppState, shared_id: &str, since_ti
 /// The shared cancellation of federation work: resolves once P2P is off
 /// (checked every 250 ms). Every peer socket, transfer and HTTP call to a
 /// contact races it.
-pub async fn until_p2p_off(state: &AppState) {
+pub(crate) async fn until_p2p_off(state: &AppState) {
     loop {
         if !state.p2p.enabled() {
             return;
@@ -579,7 +583,7 @@ pub struct FederatedAttachment {
 /// Publish a staged attachment and link it, in one DB call that first
 /// checks P2P, the sender's membership, the target message and the file id.
 /// A refusal drops the staged file.
-pub async fn commit_federated_attachment(
+pub(crate) async fn commit_federated_attachment(
     state: &AppState,
     staged: crate::core::context_files::StagedFile,
     attachment: FederatedAttachment,
@@ -1089,7 +1093,7 @@ mod tests {
 /// Transfer cap for a fetched F8 attachment: 2× the announced size, clamped
 /// to [1 MB, 64 MB]. Pure — the announced size comes from the peer's message
 /// and is not trusted beyond sizing the allowance.
-pub fn fetch_cap_bytes(announced: i64) -> usize {
+pub(crate) fn fetch_cap_bytes(announced: i64) -> usize {
     const MAX_FETCHED_FILE_BYTES: usize = 64 * 1024 * 1024;
     (announced.max(0) as usize)
         .saturating_mul(2)
@@ -1098,7 +1102,7 @@ pub fn fetch_cap_bytes(announced: i64) -> usize {
 
 /// Pre-decode check on the base64 payload length (4/3 expansion + head slack)
 /// so an oversized body is refused BEFORE allocating the decoded buffer.
-pub fn b64_len_within_cap(b64_len: usize, cap: usize) -> bool {
+pub(crate) fn b64_len_within_cap(b64_len: usize, cap: usize) -> bool {
     b64_len <= cap.saturating_mul(4) / 3 + 1024
 }
 

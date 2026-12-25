@@ -50,7 +50,7 @@ pub(super) fn poll_interval() -> Duration {
     }
 }
 
-pub fn shadow_token(shadow_id: &str) -> String {
+pub(crate) fn shadow_token(shadow_id: &str) -> String {
     format!("shadow:{shadow_id}")
 }
 

@@ -59,7 +59,7 @@ pub fn rtk_executable() -> Option<std::path::PathBuf> {
 /// don't execute shell commands (Vibe — API-only) or don't have a hookable
 /// config (Ollama) always return false: the frontend renders those as "not
 /// applicable" rather than "not configured".
-pub fn rtk_hook_configured_for(agent_type: &AgentType) -> bool {
+pub(crate) fn rtk_hook_configured_for(agent_type: &AgentType) -> bool {
     let Some(home) = resolve_home() else {
         return false;
     };

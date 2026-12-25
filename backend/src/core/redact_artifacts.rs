@@ -31,7 +31,7 @@ use crate::core::redact::redact_for_audit_artifact;
 /// to the project root, e.g. `docs/AGENTS.md`; the synthetic `"REVIEW"` step and
 /// empties are skipped) PLUS every `docs/tech-debt/*.md` detail file (created by
 /// Step 8, not an individual step target). Absolute paths, de-duplicated.
-pub fn managed_targets(
+pub(crate) fn managed_targets(
     project_path: &Path,
     step_targets: &[String],
 ) -> Result<Vec<PathBuf>, String> {
@@ -189,7 +189,7 @@ fn sanitize_file(project_path: &Path, path: &Path, boundary: &str) -> Result<usi
 /// Sanitize an explicit set of artifacts, FAIL-CLOSED. Returns the modified
 /// `(path, count)` list on success, or `Err` on the FIRST file we cannot
 /// guarantee clean — the caller must then abort the run and publish nothing.
-pub fn sanitize_files(
+pub(crate) fn sanitize_files(
     project_path: &Path,
     files: &[PathBuf],
     boundary: &str,

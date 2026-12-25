@@ -117,7 +117,7 @@ pub fn source_from(id: &str, content: &str, source_path: String) -> TdTaskSource
 }
 
 /// Lines after the front matter, outside fenced code blocks.
-pub fn body_lines(content: &str) -> Vec<&str> {
+pub(crate) fn body_lines(content: &str) -> Vec<&str> {
     let lines: Vec<&str> = content.lines().collect();
     let start = if lines.first().is_some_and(|l| l.trim() == "---") {
         (1..lines.len())
@@ -142,7 +142,7 @@ pub fn body_lines(content: &str) -> Vec<&str> {
 
 /// Text of a `## Name…` section or of a `- **Name…**: text` item with its
 /// continuation lines, whitespace-collapsed.
-pub fn field_block(body: &[&str], names: &[&str]) -> Option<String> {
+pub(crate) fn field_block(body: &[&str], names: &[&str]) -> Option<String> {
     let starts_with_name = |text: &str| {
         let lower = text.to_lowercase();
         names.iter().any(|name| lower.starts_with(name))
@@ -198,7 +198,7 @@ pub fn truncate(value: &str, max: usize) -> String {
     crate::core::anti_halluc::truncate_outside_markers(value, max, true)
 }
 
-pub fn priority_for(severity: &str) -> PlanningTaskPriority {
+pub(crate) fn priority_for(severity: &str) -> PlanningTaskPriority {
     match severity.trim().to_lowercase().as_str() {
         s if s.starts_with("critical") => PlanningTaskPriority::Critical,
         s if s.starts_with("high") => PlanningTaskPriority::High,
@@ -218,7 +218,7 @@ fn priority_rank(priority: PlanningTaskPriority) -> u8 {
 
 /// `(slug, label)` of the sheet's theme: its sub-audit `Category`, else its
 /// `Area` without the parenthesised detail.
-pub fn theme_of(sheet: &TdSheet) -> (String, String) {
+pub(crate) fn theme_of(sheet: &TdSheet) -> (String, String) {
     let raw = sheet
         .category
         .as_deref()
@@ -464,7 +464,7 @@ fn inactive_reason(td_dir: &Path, td_id: &str) -> Option<InactiveReason> {
 /// Closes the KT-1167 task of every sheet that left the active list: an open
 /// task is archived, one already being worked on is only annotated. Done and
 /// archived tasks are left alone, and a task is annotated once per reason.
-pub fn close_inactive(
+pub(crate) fn close_inactive(
     conn: &Connection,
     project_id: &str,
     docs_dir: &Path,

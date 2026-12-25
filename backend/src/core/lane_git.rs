@@ -2112,7 +2112,7 @@ pub fn nested_key_is_plain(key: &str) -> bool {
 /// [`nested_key_is_plain`] for a worktree's own configuration (`config.worktree`): also the
 /// switches `git sparse-checkout` writes there and `git worktree add` copies to each new
 /// worktree (KT-2084). They name no program and no path.
-pub fn worktree_config_key_is_plain(key: &str) -> bool {
+pub(crate) fn worktree_config_key_is_plain(key: &str) -> bool {
     nested_key_is_plain(key) || is_sparse_switch(key)
 }
 
@@ -2193,7 +2193,9 @@ fn nested_config_command(config: &Path) -> std::process::Command {
 }
 
 /// [`nested_config_keys`] with each value (`None`: a key written without one).
-pub fn nested_config_entries(config: &Path) -> Result<Vec<(String, Option<String>)>, String> {
+pub(crate) fn nested_config_entries(
+    config: &Path,
+) -> Result<Vec<(String, Option<String>)>, String> {
     let mut command = nested_config_command(config);
     command.args(["--null", "--list"]);
     let output = snapshot::bounded_output(command, "config --list")
@@ -2302,7 +2304,7 @@ fn read_vetted_text(path: &Path) -> Result<String, String> {
 /// directory when nested). Never the common directory itself, never another worktree's
 /// registration, and no part below `enclosing` is a link. `nested_dir` is the submodule's
 /// directory, reached through no link.
-pub fn gitfile_module_dir(nested_dir: &Path, enclosing: &Path) -> Result<PathBuf, String> {
+pub(crate) fn gitfile_module_dir(nested_dir: &Path, enclosing: &Path) -> Result<PathBuf, String> {
     let text = read_capped_text(nested_dir, &nested_dir.join(".git"), POINTER_READ_CAP)
         .map_err(|why| format!("has a `.git` file that {why}"))?;
     let mut lines = text.lines().filter(|line| !line.trim().is_empty());
@@ -2910,11 +2912,6 @@ impl LaneGit {
     /// Whether this is a managed worktree pinned to its registration.
     pub fn is_pinned(&self) -> bool {
         self.pinned.is_some()
-    }
-
-    /// Whether this is a submodule of a managed worktree, not the worktree itself.
-    pub fn is_submodule(&self) -> bool {
-        self.parent.is_some()
     }
 
     /// The registration, for a managed worktree.

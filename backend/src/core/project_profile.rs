@@ -161,7 +161,7 @@ pub struct DeliveryWorkflow {
 }
 
 /// Parses and validates a profile. Every refusal names the problem.
-pub fn parse_profile(text: &str) -> Result<ProjectProfile, String> {
+pub(crate) fn parse_profile(text: &str) -> Result<ProjectProfile, String> {
     if text.len() > MAX_PROFILE_BYTES {
         return Err(format!(
             "{PROFILE_PATH} is {} bytes, the limit is {MAX_PROFILE_BYTES}",
@@ -337,7 +337,7 @@ fn check_repository_path(path: &str) -> Result<(), String> {
 
 /// Every value as `project.<path>` → text. A table or an array is also
 /// readable whole, as JSON; its items keep their own paths (`.0`, `.1`).
-pub fn template_values(profile: &ProjectProfile) -> BTreeMap<String, String> {
+pub(crate) fn template_values(profile: &ProjectProfile) -> BTreeMap<String, String> {
     let mut out = BTreeMap::new();
     if let Ok(value) = serde_json::to_value(profile) {
         flatten(NAMESPACE, &value, &mut out);
@@ -401,7 +401,7 @@ pub fn is_default_branch(repo: &Path, branch: &str) -> bool {
 
 /// Reads the profile at the main checkout's default branch. An absent file is
 /// not an error; a malformed one, a symlink or an oversized one is.
-pub fn load_from_default_branch(repo: &Path) -> Result<ProfileSource, String> {
+pub(crate) fn load_from_default_branch(repo: &Path) -> Result<ProfileSource, String> {
     let Some(git_ref) = default_branch_ref(repo) else {
         return Ok(ProfileSource::Absent { git_ref: None });
     };
@@ -479,7 +479,7 @@ pub fn workflow_placeholders(workflow: &Workflow) -> BTreeMap<String, bool> {
 }
 
 /// [`workflow_placeholders`] for a list of steps.
-pub fn steps_placeholders<'a>(
+pub(crate) fn steps_placeholders<'a>(
     steps: impl IntoIterator<Item = &'a WorkflowStep>,
 ) -> BTreeMap<String, bool> {
     let mut out = BTreeMap::new();
@@ -793,7 +793,7 @@ pub fn write_lane_seeds(repo: &Path, paths: &[String]) -> Result<bool, String> {
 
 /// A starter profile for a repository whose default branch has none. It is
 /// only returned: the audit keeps it with its run, and a human publishes it.
-pub fn draft_if_missing(repo: &Path) -> Option<String> {
+pub(crate) fn draft_if_missing(repo: &Path) -> Option<String> {
     // A malformed profile is for a human to fix; without a default branch
     // nothing would ever read the draft.
     if !matches!(

@@ -263,7 +263,7 @@ pub async fn partial_audit(
 /// [`partial_audit`] launched by an agent: each step of the refresh, and the
 /// validation room it opens, are held to `opener`'s level (its room's or run's,
 /// else Standard).
-pub async fn partial_audit_opened(
+pub(crate) async fn partial_audit_opened(
     State(state): State<AppState>,
     Path(id): Path<String>,
     Json(req): Json<PartialAuditRequest>,
@@ -451,7 +451,7 @@ pub async fn partial_audit_opened(
 /// validation, per-step gates, cancel, terminal write. A revalidation
 /// (KT-1168) runs through it with its findings and its own restore rules.
 #[allow(clippy::too_many_arguments)]
-pub async fn run_partial_pipeline(
+pub(crate) async fn run_partial_pipeline(
     state: AppState,
     project: Project,
     requested_steps: Vec<usize>,
@@ -2467,7 +2467,7 @@ fn detached_partial_audit_response(stream: SseStream) -> Sse<SseStream> {
 /// `Err` (the caller refuses the run), never an empty baseline that would
 /// silently drop the non-selected scope. A missing file stays legitimate
 /// (fresh project, foundation-only baseline).
-pub fn compute_merged_baseline(
+pub(crate) fn compute_merged_baseline(
     project_path: &std::path::Path,
     succeeded_steps: &[usize],
     chain: &[super::AnalysisStep],
@@ -2506,7 +2506,7 @@ pub fn compute_merged_baseline(
 
 /// SSE `done.status` for a terminal branch — the ONLY mapping from the
 /// persisted terminal to the wire status, so DB and SSE cannot diverge.
-pub fn done_status_of(terminal: &PartialTerminal) -> &'static str {
+pub(crate) fn done_status_of(terminal: &PartialTerminal) -> &'static str {
     match terminal {
         PartialTerminal::Success(_) => "complete",
         PartialTerminal::Interrupted { .. } => "interrupted",
@@ -2518,7 +2518,7 @@ type PendingValidation = (Discussion, DiscussionMessage);
 
 /// The terminal branch for a run's partition. `validation` is the scoped
 /// discussion of the done steps, absent when their validation came back.
-pub fn partial_terminal(
+pub(crate) fn partial_terminal(
     failed_steps: Vec<usize>,
     rewrote: bool,
     validation: Option<PendingValidation>,
@@ -2561,7 +2561,7 @@ pub enum PartialTerminal {
 /// have moved — a 0-row update aborts the tx so the server never reports
 /// a terminal status the DB does not carry). The caller disarms the
 /// drop-guard only after this returns Ok.
-pub async fn finalize_partial_run(
+pub(crate) async fn finalize_partial_run(
     db: &std::sync::Arc<crate::db::Database>,
     run_id: String,
     project_path: std::path::PathBuf,

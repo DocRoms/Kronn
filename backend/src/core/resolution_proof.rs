@@ -219,7 +219,7 @@ pub fn settled_at(text: &str) -> Vec<usize> {
 /// resolved", "to be fixed"), as an adjective ("fixed CSS declarations"), in
 /// history ("previously resolved", "reopened") or inside a compound
 /// ("fixed-width") does not.
-pub fn declares_settled(text: &str) -> bool {
+pub(crate) fn declares_settled(text: &str) -> bool {
     !settled_at(text).is_empty()
 }
 
@@ -335,7 +335,7 @@ const CODE_EXTENSIONS: &[&str] = &[
 /// [`cites_code`] — a finding names its own location this way — so only a
 /// documentary check on a row that already says the finding is closed may rely
 /// on it, never the detector gate, whose signals are named exactly so.
-pub fn names_code_line(text: &str) -> bool {
+pub(crate) fn names_code_line(text: &str) -> bool {
     text.split('`').skip(1).step_by(2).any(|span| {
         let span = span.trim();
         let span = span.rsplit_once('#').map_or(span, |(head, symbol)| {

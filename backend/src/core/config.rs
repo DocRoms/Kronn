@@ -42,17 +42,6 @@ pub fn saved_full_access(agent: &crate::models::AgentType) -> bool {
     }
 }
 
-/// What a launch of `agent` really runs with now: its saved setting, and Codex
-/// unsandboxed inside the container (`AgentsConfig::effective_full_access`).
-pub fn saved_effective_full_access(agent: &crate::models::AgentType) -> bool {
-    AgentsConfig::effective_full_access_of(
-        agent,
-        saved_full_access(agent),
-        crate::core::env::is_docker(),
-    )
-    .0
-}
-
 /// Whether a native ACP agent is enabled in config.toml (KT-2103): its own
 /// `native_enabled`, or the full-access switch it ran under before the enable
 /// existed, so no agent loses or gains its place. Read without any other effect.
@@ -273,13 +262,13 @@ fn saved_agent_flag(content: &str, agent: &crate::models::AgentType, flag: &str)
         .unwrap_or(false)
 }
 
-pub fn saved_full_access_in(content: &str, agent: &crate::models::AgentType) -> bool {
+pub(crate) fn saved_full_access_in(content: &str, agent: &crate::models::AgentType) -> bool {
     saved_agent_flag(content, agent, "full_access")
 }
 
 /// [`saved_native_enabled`] over a config's text: enabled by its own flag, or
 /// by the full-access switch an agent already had.
-pub fn saved_native_enabled_in(content: &str, agent: &crate::models::AgentType) -> bool {
+pub(crate) fn saved_native_enabled_in(content: &str, agent: &crate::models::AgentType) -> bool {
     saved_agent_flag(content, agent, "native_enabled") || saved_full_access_in(content, agent)
 }
 
@@ -302,7 +291,7 @@ pub fn saved_max_prompt_bytes() -> Option<usize> {
 }
 
 #[cfg_attr(any(test, feature = "test-support"), allow(dead_code))]
-pub fn saved_max_prompt_bytes_in(content: &str) -> Option<usize> {
+pub(crate) fn saved_max_prompt_bytes_in(content: &str) -> Option<usize> {
     let bytes = content
         .parse::<toml::Table>()
         .ok()?
@@ -327,7 +316,7 @@ pub fn saved_agent_global_timeouts() -> (u32, u32) {
 }
 
 /// `(hosted, local)` minutes read from the text of a config.toml.
-pub fn saved_agent_global_timeouts_in(content: &str) -> (u32, u32) {
+pub(crate) fn saved_agent_global_timeouts_in(content: &str) -> (u32, u32) {
     let table = content.parse::<toml::Table>().ok();
     let minutes = |key: &str, default: u32| {
         table
@@ -431,7 +420,7 @@ fn settle(
 
 /// The TOML written for `config` in `dir`. Credentials are left out once the
 /// encrypted store holds them (`strip_credentials`).
-pub fn disk_toml(
+pub(crate) fn disk_toml(
     config: &AppConfig,
     dir: &std::path::Path,
     strip_credentials: bool,
@@ -492,7 +481,7 @@ fn shelter_for_save(config: &AppConfig, dir: &std::path::Path) -> Result<()> {
 /// in what the shelter holds, and rebase the preserved values on the config as
 /// the boot leaves it (a credential the store filled in is not a change by the
 /// user). A shelter this key cannot open is left for the next save to set aside.
-pub fn adopt_shelter(dir: &std::path::Path, key: &str, config: &AppConfig) {
+pub(crate) fn adopt_shelter(dir: &std::path::Path, key: &str, config: &AppConfig) {
     let kept = preserved(dir);
     let held = match super::config_salvage::read_shelter(dir, key) {
         Ok(held) => held,
@@ -1009,7 +998,7 @@ pub fn taken_env_auth_token() -> Option<String> {
 /// The warnings to log once tracing runs when the admin token or the key
 /// was pinned through the environment: the exec-time environment block
 /// keeps the value readable by same-user processes for the process lifetime.
-pub fn env_secret_warnings(token_from_env: bool, key_from_env: bool) -> Vec<&'static str> {
+pub(crate) fn env_secret_warnings(token_from_env: bool, key_from_env: bool) -> Vec<&'static str> {
     let mut warnings = Vec::new();
     if token_from_env {
         warnings.push(
@@ -1362,7 +1351,7 @@ fn key_only_file(content: &str) -> Result<Option<Option<String>>> {
 /// Write `dir`'s config.toml now so it carries the retained key: the settings
 /// in memory when the file is a real config, the key alone otherwise (a first
 /// run stays a first run). Used when no key store could take a new key.
-pub fn write_key_copy_now(dir: &std::path::Path, config: &AppConfig) -> Result<()> {
+pub(crate) fn write_key_copy_now(dir: &std::path::Path, config: &AppConfig) -> Result<()> {
     let path = dir.join(CONFIG_FILE);
     let real_config = std::fs::read_to_string(&path)
         .ok()
@@ -1382,7 +1371,7 @@ pub fn write_key_copy_now(dir: &std::path::Path, config: &AppConfig) -> Result<(
 }
 
 /// The `encryption_secret` config.toml in `dir` holds, if any.
-pub fn read_disk_key(dir: &std::path::Path) -> Result<Option<String>> {
+pub(crate) fn read_disk_key(dir: &std::path::Path) -> Result<Option<String>> {
     let text = std::fs::read_to_string(dir.join(CONFIG_FILE)).context("read config.toml")?;
     let table: toml::Table = text.parse().map_err(|e| {
         anyhow::anyhow!(

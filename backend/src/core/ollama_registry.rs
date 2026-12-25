@@ -244,7 +244,7 @@ impl HttpManifestSource {
         )
     }
 
-    pub fn with_client(client: reqwest::Client, base: impl Into<String>) -> Self {
+    pub(crate) fn with_client(client: reqwest::Client, base: impl Into<String>) -> Self {
         Self {
             client,
             base: base.into(),
@@ -349,7 +349,7 @@ impl OllamaRegistry {
 
     /// One tag's manifest: from the cache while it is fresh, else from the
     /// source.
-    pub async fn lookup_at(&self, model: &LibraryRef, now: Instant) -> Option<Manifest> {
+    pub(crate) async fn lookup_at(&self, model: &LibraryRef, now: Instant) -> Option<Manifest> {
         match self.cached(&model.key(), now) {
             Some(hit) => hit,
             None => self.fetch_at(model, now).await,
@@ -367,7 +367,7 @@ impl OllamaRegistry {
     /// `look.budget` overall. A tag missing from the result did not answer in time.
     /// Lookups finished by the deadline are already cached, so asking again
     /// resumes instead of starting over.
-    pub async fn lookup_all(
+    pub(crate) async fn lookup_all(
         &self,
         models: &[LibraryRef],
         look: Look,

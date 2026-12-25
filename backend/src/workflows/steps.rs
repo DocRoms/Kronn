@@ -83,7 +83,7 @@ pub const OWNER_BROWSER_WAIT_NOTICE: &str =
 
 /// The owner's browser for one step: taken at once when free, else the step says
 /// it waits (it would look "running") and takes its turn when the holder is done.
-pub async fn take_owner_browser_turn<'a>(
+pub(crate) async fn take_owner_browser_turn<'a>(
     lock: &'a tokio::sync::Mutex<()>,
     progress_tx: Option<&ProgressSender>,
 ) -> tokio::sync::MutexGuard<'a, ()> {
@@ -174,7 +174,7 @@ pub struct StepDeadline {
 
 impl StepDeadline {
     /// `secs` from now.
-    pub fn after_secs(secs: u64) -> Self {
+    pub(crate) fn after_secs(secs: u64) -> Self {
         let now = tokio::time::Instant::now();
         // Saves refuse a ceiling over a day; a row written before that bound
         // and too far to represent never panics here: it is cut at one day.
@@ -1569,7 +1569,7 @@ pub async fn execute_step_until(
 /// anything else (crash, or a stall without `on_timeout`) fails normally and
 /// tips into the rollback chain. Returns `(output, condition_result,
 /// condition_action)`. Pure so the routing is unit-tested without an agent.
-pub fn timeout_routing(
+pub(crate) fn timeout_routing(
     stalled: bool,
     on_timeout: &Option<ConditionAction>,
     max_attempts: u32,
@@ -2391,7 +2391,7 @@ async fn kill_for_max_duration(
 /// process once reached, even if it is
 /// still producing output, and fails with [`MaxDurationExceeded`] carrying the
 /// partial answer. `None` = no ceiling.
-pub async fn drive_agent_to_output_bounded(
+pub(crate) async fn drive_agent_to_output_bounded(
     mut process: impl runner::AgentIo,
     progress_tx: Option<&ProgressSender>,
     activity: Option<&AgentActivitySink>,

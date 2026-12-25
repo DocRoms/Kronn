@@ -210,7 +210,7 @@ pub fn steps_for(
     relocate_steps(assemble_chained_steps(kind), docs_root)
 }
 
-pub fn relocate_steps(
+pub(crate) fn relocate_steps(
     steps: Vec<AnalysisStep>,
     docs_root: &crate::core::docs_location::DocsRoot,
 ) -> Vec<AnalysisStep> {

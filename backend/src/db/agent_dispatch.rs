@@ -409,7 +409,7 @@ const PEER_DISPATCH_KEY_PREFIX: &str = "peer:";
 /// the rest of the window folds into it.
 ///
 /// A replay of the same `dedupe_key` still returns its own job unchanged.
-pub fn enqueue_coalescing_peer_wake(
+pub(crate) fn enqueue_coalescing_peer_wake(
     conn: &Connection,
     new: NewAgentDispatchJob<'_>,
     connection_id: Option<&str>,
@@ -480,7 +480,7 @@ pub fn enqueue_for_latest_user(
     enqueue_for_latest_user_with_connection(conn, new, None)
 }
 
-pub fn enqueue_for_latest_user_with_connection(
+pub(crate) fn enqueue_for_latest_user_with_connection(
     conn: &Connection,
     new: NewLatestUserDispatch<'_>,
     connection_id: Option<&str>,

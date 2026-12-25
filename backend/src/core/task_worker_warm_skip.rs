@@ -135,7 +135,7 @@ pub fn decide(validations: &[String], declared_first_build: Option<&str>) -> War
 
 /// `cargo`, `make` and the binaries of the project's declared first-build
 /// command, in that order and without repeats.
-pub fn build_binaries(declared_first_build: Option<&str>) -> Vec<String> {
+pub(crate) fn build_binaries(declared_first_build: Option<&str>) -> Vec<String> {
     let mut binaries: Vec<String> = BUILD_BINARIES.iter().map(|b| b.to_string()).collect();
     for binary in declared_command_binaries(declared_first_build.unwrap_or_default()) {
         if !binaries.contains(&binary) {
@@ -146,7 +146,7 @@ pub fn build_binaries(declared_first_build: Option<&str>) -> Vec<String> {
 }
 
 /// Why `command` needs a warm lane, or `None` when the rule knows it does not.
-pub fn warm_reason(command: &str, build_binaries: &[String]) -> Option<String> {
+pub(crate) fn warm_reason(command: &str, build_binaries: &[String]) -> Option<String> {
     let words = unwrapped(command.split_whitespace().collect());
     let Some(&first) = words.first() else {
         return Some(format!(

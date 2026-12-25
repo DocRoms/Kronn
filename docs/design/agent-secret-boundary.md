@@ -439,10 +439,10 @@ the user, outside the vault sandbox, with its output returned to the model.
     including the repository import, which now runs the whole create
     validation [src: file: backend/src/api/projects/resources.rs:2328#validate_saved],
     and a backup restore, which leaves out and names a line a create refuses
-    [src: file: backend/src/api/setup.rs:3023#validate_saved],
+    [src: file: backend/src/api/setup.rs:3037#validate_saved],
     and to a workflow's Exec command, setup command, allowlist entries and
     inline CollectApiData source commands, which all pass the allowlist rule
-    [src: file: backend/src/api/workflows.rs:385#wrapper_command_refusal].
+    [src: file: backend/src/api/workflows.rs:393#wrapper_command_refusal].
   - **A level never approves a line whose argument names a program** (round
     12). Some programs run another one named by a later argument: a
     subcommand or an option (`npm exec curl`, `pnpm dlx x`, `uv tool run x`,
@@ -462,14 +462,14 @@ the user, outside the vault sandbox, with its output returned to the model.
     [src: file: backend/src/workflows/exec_step.rs:750-756#level_argument_program_refusal].
     Round 13 reads the arguments as the program would: npm resolves an
     abbreviated or aliased subcommand (`npm exe curl` is `npm exec curl`)
-    [src: file: backend/src/core/argv_roles.rs:2366-2376#npm_command]; pnpm runs a
+    [src: file: backend/src/core/argv_roles.rs:2375-2385#npm_command]; pnpm runs a
     first word it does not know as a program (`pnpm curl …`), so that word is
-    read as `pnpm exec` [src: file: backend/src/core/argv_roles.rs:2606-2609#package_subcommand];
+    read as `pnpm exec` [src: file: backend/src/core/argv_roles.rs:2615-2618#package_subcommand];
     a Windows program suffix is dropped before any comparison (`npm.cmd`,
     `NPM.CMD.` are `npm`), one list shared with the binary a block records
     [src: file: backend/src/models/setup.rs:791#WINDOWS_PROGRAM_EXTENSIONS];
     and `docker`/`podman run --entrypoint PROG` names the program that runs
-    [src: file: backend/src/core/argv_roles.rs:1977#entrypoint].
+    [src: file: backend/src/core/argv_roles.rs:1986#entrypoint].
     Round 14 reads more of the package managers as they read their argv
     [src: file: backend/src/core/argv_roles.rs:426-453#package_runner]:
     - pnpm, yarn and bun: a runner word (`exec`, `x`, `dlx`) anywhere counts,
@@ -479,13 +479,13 @@ the user, outside the vault sandbox, with its output returned to the model.
     - npm's `explore <pkg> …` joins every argument after the package into a
       shell line (`explo`, `explor` included), and the values of `--browser`,
       `--editor`, `--shell`, `--script-shell` and `--git` are programs npm
-      starts [src: file: backend/src/core/argv_roles.rs:2725-2729#PACKAGE_PROGRAM_OPTIONS];
+      starts [src: file: backend/src/core/argv_roles.rs:2734-2738#PACKAGE_PROGRAM_OPTIONS];
     - pnpm has its own option table (`-w` and `-r` are flags; `-C`,
       `--dir`, `--filter`, `--loglevel`… take a value), its command list is
       the one every supported pnpm shares (round 18), and the fallback of
       pnpm 9 to 11 runs the first argument that does not start with `-`, even
       one an option took as its value (`pnpm -C curl start` runs `curl
-      start`) [src: file: backend/src/core/argv_roles.rs:2792#pnpm_fallback_program].
+      start`) [src: file: backend/src/core/argv_roles.rs:2801#pnpm_fallback_program].
       An option pnpm does not model fails closed. So a script shorthand
       (`pnpm build`, `pnpm test`), which pnpm 9 to 11 send through that same
       fallback, waits for a human: agents are told to write `pnpm run
@@ -495,7 +495,7 @@ the user, outside the vault sandbox, with its output returned to the model.
       -y` stay data [src: file: backend/src/core/argv_roles.rs:527#initializer];
     - bun is not installed here and its docs could not be checked for a PATH
       fallback, so a first word bun does not know, and `bun run <name>`, are
-      read like pnpm's fallback: fail closed [src: file: backend/src/core/argv_roles.rs:2618-2622#BUN_COMMANDS].
+      read like pnpm's fallback: fail closed [src: file: backend/src/core/argv_roles.rs:2627-2631#BUN_COMMANDS].
     Round 15 closes the forms the round-14 tables still read as data:
     - pnpm drops a leading `pm` and parses the rest as its argv; `pm` is no
       pnpm command, so anywhere else it goes through the fallback (`pnpm pm
@@ -507,7 +507,7 @@ the user, outside the vault sandbox, with its output returned to the model.
       `--br=x`, `-browser=x`, `---git=x`, `--edito x`, `--scr=x` and
       `--no-browser=x` all set a program option: any name that is one of the
       five, or a prefix of at least two letters of one, counts
-      [src: file: backend/src/core/argv_roles.rs:2731-2738#names_a_program_option];
+      [src: file: backend/src/core/argv_roles.rs:2740-2747#names_a_program_option];
     - when pnpm options Kronn does not model come before the command, every
       word may be the one pnpm reads as its command, so unless every word that
       is not an option is a pnpm command, the word pnpm's fallback would run
@@ -529,7 +529,7 @@ the user, outside the vault sandbox, with its output returned to the model.
       fails closed (`pnpm --reporter --test-pattern env -- curl` runs `env --
       curl`), decided before the command word, which the options may all have
       taken (`pnpm --reporter --filter -C curl` runs `curl`, round 17)
-      [src: file: backend/src/core/argv_roles.rs:3094-3104#misread_value];
+      [src: file: backend/src/core/argv_roles.rs:3103-3113#misread_value];
     - `npm config set`, `npm c set`, `npm set`, `pnpm config set` and `pnpm
       set` write the same program options to the user's config: a key that
       names one (as nopt reads a name, compared on letters and digits, so
@@ -537,7 +537,7 @@ the user, outside the vault sandbox, with its output returned to the model.
       value a program, in the `key value` and `key=value` forms; a run value
       alone may hold both, so it fails closed itself (`set {{kv}}`), and a
       run value after `config` may render `set` (`config {{op}} browser x`)
-      [src: file: backend/src/core/argv_roles.rs:2769-2773#config_set_keys];
+      [src: file: backend/src/core/argv_roles.rs:2778-2782#config_set_keys];
     - `yarn node <args>` runs node, so `node` anywhere in a yarn line counts
       (a block on `node` then holds `yarn node -e …`)
       [src: file: backend/src/core/argv_roles.rs:470#node].
@@ -549,13 +549,13 @@ the user, outside the vault sandbox, with its output returned to the model.
     listed word with a program of that name first on PATH, npm by reading its
     `lib/utils/cmd-list.js`:
     - a word is a pnpm command only if all four pnpm versions treat it as one
-      [src: file: backend/src/core/argv_roles.rs:2461#PNPM_COMMANDS]:
+      [src: file: backend/src/core/argv_roles.rs:2470#PNPM_COMMANDS]:
       `approve-builds`, `ignored-builds`, `clean`, `purge`, `dist-tags`,
       `owners`, `pack-app`, `peers`, `runtime`, `rt`, `sbom`, `ss` and
       `undeprecate` go through the fallback in pnpm 9 or 10, so they are
       read as programs; the words pnpm 9 and 10 pass to npm (`view`, `info`,
       `docs`…) are commands only as the very first argument, after an option
-      their fallback runs them [src: file: backend/src/core/argv_roles.rs:2569#PNPM_FIRST_WORD_COMMANDS];
+      their fallback runs them [src: file: backend/src/core/argv_roles.rs:2578#PNPM_FIRST_WORD_COMMANDS];
       a leading `pm` and `with`, which pnpm 9 and 10 do not know, are also
       read as the program they run there (`pnpm pm install` now waits for a
       human);
@@ -565,21 +565,21 @@ the user, outside the vault sandbox, with its output returned to the model.
       `--workspace-packages`, `--modules-dir`, `--virtual-store-dir`,
       `--global-dir`, `--cache-dir`, beside round 14's) and the flags of all
       four (`--yes`, `--ignore-workspace`, `--sort`…) are in the tables
-      [src: file: backend/src/core/argv_roles.rs:2664#PNPM_VALUE_OPTIONS];
+      [src: file: backend/src/core/argv_roles.rs:2673#PNPM_VALUE_OPTIONS];
       any other option before the command (`--state-dir`, `--userconfig`,
       `--lockfile-dir`… take a value in some versions only) and every npm
       option but `--prefix` and `-w`/`--workspace` may take the next word, so
       each later word is also read as the command, with the words before it
       joined to their option, and every argument keeps its strictest role
       (`pnpm --state-dir s exec {{x}}`, `npm --tag view explore x {{y}}`)
-      [src: file: backend/src/core/argv_roles.rs:2861#package_manager_readings];
+      [src: file: backend/src/core/argv_roles.rs:2870#package_manager_readings];
     - npm resolves an abbreviation against its own list, which differs by
       version (`ad` is `add`, so `install`, in npm 12 alone, which has no
       `adduser`), and spells a camelCase word in kebab case first
       (`cleanInstall` is `ci`, `runScript` is `run`): each version's reading
       is computed and the one that runs the most is kept
-      [src: file: backend/src/core/argv_roles.rs:2343#NPM_VERSION_GAPS]
-      [src: file: backend/src/core/argv_roles.rs:2376#npm_command];
+      [src: file: backend/src/core/argv_roles.rs:2352#NPM_VERSION_GAPS]
+      [src: file: backend/src/core/argv_roles.rs:2385#npm_command];
     - `install-test` (`it`) installs its arguments, as `install` does.
     The lines agents write every day (`pnpm install`, `pnpm add x`, `pnpm run
     build`, `npm ci`, `npm run x`, `npm install`, with their usual options)
@@ -615,7 +615,7 @@ the user, outside the vault sandbox, with its output returned to the model.
     a read never returns, so the human's approval replaces the level's mark
     and a later revoke leaves it alone, as `/activate` does for a Quick Exec;
     a save that echoes or omits the mark keeps it the level's
-    [src: file: backend/src/api/workflows.rs:3088#human_replaces]. Since round
+    [src: file: backend/src/api/workflows.rs:3096#human_replaces]. Since round
     17 every human approval of a step asks for the strong proof `/activate`
     asks, as any human approval of a Quick Exec does (KT-1496), whoever wrote
     its lines, since a token-less caller on this machine counts as a human: a
@@ -623,11 +623,11 @@ the user, outside the vault sandbox, with its output returned to the model.
     list (same name, same lines). The tick of a waiting step, a re-approve
     after a revoke, a rename or copy, a move to the other list, a changed line
     and the replacement of a level's mark (round 15) all give one
-    [src: file: backend/src/api/workflows.rs:4857-4866#approval_needs_proof]. It
+    [src: file: backend/src/api/workflows.rs:4863-4872#approval_needs_proof]. It
     holds through `PUT /api/workflows/{id}`, the step PATCH, `POST
     /api/workflows` and the wizard's `POST /api/workflows/bundle/human` alike
     (all conditional routes)
-    [src: file: backend/src/api/workflows.rs:3361-3363#creates_an_approval]; an
+    [src: file: backend/src/api/workflows.rs:3369-3371#creates_an_approval]; an
     echo save of an approved step, a revoke and an edit without the tick ask
     nothing. A deleted step added back, or an imported one (an import drops
     every approval it carries), is its saver's: its lines are a human's, as
@@ -635,7 +635,7 @@ the user, outside the vault sandbox, with its output returned to the model.
     with run values waits for an approval that asks for the proof. A rename
     or a move to the other list leaves the agent's lines the agent's: an unchanged line is matched by its
     identity in any stored step of either list, not only by the step's name
-    [src: file: backend/src/api/workflows.rs:4875-4877#agent_line_in]. A save is
+    [src: file: backend/src/api/workflows.rs:4885-4887#agent_line_in]. A save is
     refused without the proof from any in-process caller too (an in-process
     create is one of Kronn's own templates, which carry no approval); at the
     write, the approvals are checked against the workflow as stored then, after
@@ -644,10 +644,10 @@ the user, outside the vault sandbox, with its output returned to the model.
     (sandboxed, withdrawn with the level), and a human's unproved save that would write back an
     approval withdrawn since its read (a revoke landing in between) is refused
     as a change since the read; one that sends no such approval is written
-    [src: file: backend/src/api/workflows.rs:5588#unproved_human]. The routes
+    [src: file: backend/src/api/workflows.rs:5582#unproved_human]. The routes
     answer a refusal for want of the proof as a 403
     `strong_confirmation_required`, the answer
-    `Strong::require` gives [src: file: backend/src/api/workflows.rs:4886-4889#as_proof_refusal].
+    `Strong::require` gives [src: file: backend/src/api/workflows.rs:4896-4899#as_proof_refusal].
     A runtime client no list knows is a residual, as an unlisted launcher is.
   - **Runtime channels** (KT-2295, owner decision of 8 December 2026). A
     client refused by name leaves the daemon itself reachable, so everything a
@@ -729,12 +729,12 @@ the user, outside the vault sandbox, with its output returned to the model.
     absent from every bridge token). Off, Trusted no longer widens a validation
     to Docker and Full access runs it with the runtimes closed; a human who
     opened Docker to the project keeps it under Full access
-    [src: file: backend/src/api/orchestration.rs:10558#of_run]. A validation
+    [src: file: backend/src/api/orchestration.rs:10565#of_run]. A validation
     that needed Docker is recognised as before, by the runtime's refusal at the
     end of its output (KT-1433), Podman's « Cannot connect to Podman » too,
     and is held with a message that names the setting and where to turn it on,
     never sent back to the worker
-    [src: file: backend/src/api/orchestration.rs:10772-10781#docker_held_fix]. It is
+    [src: file: backend/src/api/orchestration.rs:10779-10788#docker_held_fix]. It is
     held only where a sandbox closed Docker: the lane's for a Trusted
     validation, which the vault protection does not turn off, and for Full
     access the level's, which it does. With no sandbox on the host, neither
@@ -814,7 +814,7 @@ the user, outside the vault sandbox, with its output returned to the model.
     leaves it out of « Tout activer ». Round 13: `GET /unsafe-steps` leaves out
     the findings of a stale phase too, so the editor never offers
     « Approuver » for a line the run refuses all the same
-    [src: file: backend/src/api/workflows.rs:2766-2771#unsafe_steps_of]; a
+    [src: file: backend/src/api/workflows.rs:2774-2779#unsafe_steps_of]; a
     background job refuses a stale saved line first, and the list of lines an
     agent may start lists it marked `stale` (« cannot run until edited »)
     rather than leaving it out, so the agent can fix it (round 14)
@@ -822,15 +822,15 @@ the user, outside the vault sandbox, with its output returned to the model.
     [src: file: backend/src/api/agent_tools.rs:5552#stale_quick_exec_refusal].
     An Exec allowlist entry with `~` or `:` is refused: on Windows an 8.3
     short name (`POWERS~1.EXE`) or a stream suffix (`x.exe::$DATA`) names
-    another program than the binary compared [src: file: backend/src/api/workflows.rs:359-364#FORBIDDEN].
+    another program than the binary compared [src: file: backend/src/api/workflows.rs:367-372#FORBIDDEN].
   - **A backup restore.** An archive this instance did not seal drops every
     approval and keeps the file's agent mark, as every other import does: a
     static agent line comes back the agent's and waiting, never a human's
-    active line [src: file: backend/src/api/setup.rs:2519#imported_mark]. A
+    active line [src: file: backend/src/api/setup.rs:2533#imported_mark]. A
     sealed archive keeps its approvals, but a level's mark only while this
     instance's journal still holds the grant behind it: the journal is not in
     the backup, and a mark without its grant would never be withdrawn by a
-    lowered level [src: file: backend/src/api/setup.rs:2529-2535#keep_only_journaled_level_marks]
+    lowered level [src: file: backend/src/api/setup.rs:2543-2549#keep_only_journaled_level_marks]
     [src: file: backend/src/db/trust.rs:2116#has_active_grant].
   - **The refused line's own level approval.** Refusing a line takes back the
     level's approval of it and journals the withdrawal, so a line refused
@@ -847,9 +847,9 @@ the user, outside the vault sandbox, with its output returned to the model.
     skips a step whose command, setup command or inline CollectApiData source
     runs a binary blocked in the workflow's project: the step waits for a human
     [src: file: backend/src/db/quick_execs.rs:204#step_commands]
-    [src: file: backend/src/api/workflows.rs:3257#step_block]. The level never
+    [src: file: backend/src/api/workflows.rs:3265#step_block]. The level never
     approves a step of a workflow with no project, as it never approves a
-    global line [src: file: backend/src/api/workflows.rs:3246#is_none_or].
+    global line [src: file: backend/src/api/workflows.rs:3254#is_none_or].
     Recording a block also takes back the level's approval of such steps in
     the project's workflows [src: file: backend/src/db/quick_execs.rs:293#list_workflows],
     and the run checks the block again for a step or an inline source only a

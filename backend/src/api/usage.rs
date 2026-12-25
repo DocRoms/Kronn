@@ -19,7 +19,7 @@ pub struct UsageQuery {
 }
 
 /// GET /api/usage?period=daily
-pub async fn get_usage(Query(q): Query<UsageQuery>) -> Json<ApiResponse<UsageReport>> {
+pub(crate) async fn get_usage(Query(q): Query<UsageQuery>) -> Json<ApiResponse<UsageReport>> {
     let period = q.period.as_deref().unwrap_or("daily");
     match usage::fetch_usage(period).await {
         Ok(report) => Json(ApiResponse::ok(report)),
@@ -114,7 +114,7 @@ SELECT day, provider, SUM(cost), SUM(cost IS NULL AND NOT nothing_spent),
 
 /// GET /api/usage/http — independent of ccusage. Read workflow history once
 /// when opening or explicitly refreshing the report, never on a tab switch.
-pub async fn get_http_usage(
+pub(crate) async fn get_http_usage(
     axum::extract::State(state): axum::extract::State<crate::AppState>,
 ) -> Json<ApiResponse<Vec<HttpUsageDay>>> {
     let result = state.db.with_dedicated_read_conn(recorded_http_costs).await;

@@ -159,7 +159,7 @@ fn parse_provenance(s: &str) -> ModelProvenance {
 
 /// Stable ordering used to pick the best-provenance entry among candidates
 /// for the same identity or the same tier assignment — lower sorts first.
-pub fn provenance_rank(p: ModelProvenance) -> u8 {
+pub(crate) fn provenance_rank(p: ModelProvenance) -> u8 {
     match p {
         ModelProvenance::Live => 0,
         ModelProvenance::Cached => 1,
@@ -299,16 +299,6 @@ pub fn list_all(conn: &Connection) -> Result<Vec<CatalogModelEntry>> {
     ))?;
     let rows = stmt
         .query_map([], row_to_entry)?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    Ok(rows)
-}
-
-pub fn list_for_agent(conn: &Connection, agent_type: &AgentType) -> Result<Vec<CatalogModelEntry>> {
-    let mut stmt = conn.prepare(&format!(
-        "SELECT {COLUMNS} FROM model_catalog_entries WHERE agent_type = ?1 ORDER BY model_id"
-    ))?;
-    let rows = stmt
-        .query_map(params![format_agent_type(agent_type)], row_to_entry)?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows)
 }
@@ -492,7 +482,7 @@ fn clear_other_tier_holders(
 
 /// The best-provenance, available entry currently assigned to `tier` for
 /// `agent_type`, if any. Pure so `resolve_model_flag` stays unit-testable.
-pub fn resolve_tier_entry(
+pub(crate) fn resolve_tier_entry(
     entries: &[CatalogModelEntry],
     tier: ModelTier,
 ) -> Option<&CatalogModelEntry> {
@@ -944,7 +934,7 @@ pub fn migration_already_ran(conn: &Connection) -> Result<bool> {
 
 /// Mark the one-time migration as done. Idempotent: a second call is a no-op
 /// because `id` is the table's primary key.
-pub fn mark_migration_done(conn: &Connection) -> Result<()> {
+pub(crate) fn mark_migration_done(conn: &Connection) -> Result<()> {
     conn.execute(
         "INSERT OR IGNORE INTO model_catalog_migration_state (id, migrated_at) VALUES (1, ?1)",
         params![Utc::now().to_rfc3339()],
@@ -981,7 +971,7 @@ pub fn insert_migrated_seed(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn insert_migrated_seed_for_target(
+pub(crate) fn insert_migrated_seed_for_target(
     conn: &Connection,
     runtime_target_id: &str,
     agent_type: &AgentType,

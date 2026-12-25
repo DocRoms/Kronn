@@ -74,13 +74,13 @@ pub struct StaticContextInventory {
 }
 
 impl StaticContextInventory {
-    pub fn over_floor_budget(&self) -> Option<usize> {
+    pub(crate) fn over_floor_budget(&self) -> Option<usize> {
         self.floor_bytes
             .checked_sub(FLOOR_MAX_BYTES)
             .filter(|excess| *excess > 0)
     }
 
-    pub fn estimated_floor_tokens(&self) -> usize {
+    pub(crate) fn estimated_floor_tokens(&self) -> usize {
         (self.floor_bytes as f64 / BYTES_PER_TOKEN) as usize
     }
 }

@@ -150,7 +150,7 @@ pub async fn read_binary_body(
 }
 
 /// One-line summary that never embeds the payload itself.
-pub fn binary_summary(value: &Value) -> Option<String> {
+pub(crate) fn binary_summary(value: &Value) -> Option<String> {
     let content_type = value.get("content_type")?.as_str()?;
     let size = value.get("size")?.as_u64()?;
     Some(format!("{content_type}, {size} bytes"))

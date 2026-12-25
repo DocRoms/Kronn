@@ -89,7 +89,7 @@ pub struct InlineCode {
 /// (Perl and Ruby repeat `-e`). In doubt an argument counts as code: a false
 /// refusal costs a rewrite, a miss runs a payload. A separate option also
 /// counts itself, so a placeholder in an option cluster is never missed.
-pub fn inline_code_args(cmd: &str, args: &[String]) -> Vec<InlineCode> {
+pub(crate) fn inline_code_args(cmd: &str, args: &[String]) -> Vec<InlineCode> {
     let Some(options) = inline_code_options(cmd) else {
         return Vec::new();
     };
@@ -132,7 +132,7 @@ pub fn inline_code_args(cmd: &str, args: &[String]) -> Vec<InlineCode> {
 /// Values Kronn produces itself; every other placeholder may carry text an
 /// outsider controls (tracker fields, step outputs, launch inputs). A ref id
 /// is checked against `[A-Za-z0-9_-]` at save and again before it renders.
-pub fn is_trusted_template_path(path: &str) -> bool {
+pub(crate) fn is_trusted_template_path(path: &str) -> bool {
     path == "run.id"
         || path == "run.variant"
         || path.starts_with("time.now")
@@ -142,7 +142,7 @@ pub fn is_trusted_template_path(path: &str) -> bool {
 /// Values Kronn sets itself for the run (`run.id`, `run.artifacts_dir`,
 /// `run.kronn_url`, `time.now…`): never outside data, so a data position takes
 /// them freely. Program text still accepts only [`is_trusted_template_path`].
-pub fn is_kronn_value(path: &str) -> bool {
+pub(crate) fn is_kronn_value(path: &str) -> bool {
     is_trusted_template_path(path) || path == "run.artifacts_dir" || path == "run.kronn_url"
 }
 
@@ -168,7 +168,7 @@ pub enum InlineFinding {
 /// in program text (only `{{run.id}}`, `{{time.now…}}` and `{{refs.<name>}}` are accepted
 /// there, whatever filter a value went through), where the program still
 /// reads options, or where it names a program to run.
-pub fn first_unsafe_placeholder(cmd: &str, args: &[String]) -> Option<InlineFinding> {
+pub(crate) fn first_unsafe_placeholder(cmd: &str, args: &[String]) -> Option<InlineFinding> {
     first_unsafe_placeholder_with(cmd, args, false)
 }
 
@@ -328,7 +328,7 @@ fn refusal(subject: &str, cmd: &str, args: &[String], trust: &Trust) -> Option<S
 }
 
 /// The refusal for a value reaching an unmodelled program, with what to do.
-pub fn unmodelled_message(subject: &str, program: &str, path: &str) -> String {
+pub(crate) fn unmodelled_message(subject: &str, program: &str, path: &str) -> String {
     format!(
         "{subject} : `{{{{{path}}}}}` est passé à `{program}` dans une ligne que Kronn ne vérifie \
          pas seul. Un humain doit approuver cette étape dans l'éditeur (« {program} reçoit des \
@@ -467,7 +467,7 @@ pub fn saved_quick_exec_waiting(item: &crate::models::QuickExec) -> Option<(Stri
 }
 
 /// The script of a line in a trusted script shape (`python3 tool.py …`).
-pub fn trusted_script(cmd: &str, args: &[String]) -> Option<String> {
+pub(crate) fn trusted_script(cmd: &str, args: &[String]) -> Option<String> {
     let tainted = tainted_templates(args);
     matches!(
         crate::core::argv_roles::trusted_shape(cmd, args, &tainted),
@@ -480,7 +480,7 @@ pub fn trusted_script(cmd: &str, args: &[String]) -> Option<String> {
 /// (`python3 x.py` with `exec_stdin: "{{x}}"`), after wrappers: the run
 /// checks it is a regular file, so a link to `/dev/stdin` cannot turn the
 /// stdin into the program.
-pub fn stdin_fed_script(cmd: &str, args: &[String], stdin: &str) -> Option<String> {
+pub(crate) fn stdin_fed_script(cmd: &str, args: &[String], stdin: &str) -> Option<String> {
     untrusted_in(stdin)?;
     program_file(cmd, args, 0)
 }
@@ -528,11 +528,6 @@ fn program_file(cmd: &str, args: &[String], depth: usize) -> Option<String> {
     file.filter(|file| file != "-")
 }
 
-/// The [`Trust`] of a saved step's lines.
-pub fn step_trust(step: &WorkflowStep) -> Trust {
-    line_trust(step, "main")
-}
-
 /// The key of a step's line for its writer: `main`, `setup`, `stdin`,
 /// `source:<alias>`.
 pub fn source_line_key(alias: &str) -> String {
@@ -564,7 +559,12 @@ pub fn line_trust(step: &WorkflowStep, key: &str) -> Trust {
 
 /// What a line waiting for a human's approval says: written by an agent, it
 /// is saved and waits; otherwise the human approves it in the editor.
-pub fn approval_message(subject: &str, program: &str, path: &str, agent_written: bool) -> String {
+pub(crate) fn approval_message(
+    subject: &str,
+    program: &str,
+    path: &str,
+    agent_written: bool,
+) -> String {
     if agent_written {
         format!(
             "{subject} : écrite par un agent, cette ligne passe `{{{{{path}}}}}` à `{program}` ; \
@@ -788,7 +788,11 @@ fn stdin_finding(cmd: &str, args: &[String], stdin: &str, trust: &Trust) -> Opti
 
 /// The program a templated stdin reaches when only a human approval can let
 /// it through.
-pub fn stdin_unmodelled_program(cmd: &str, args: &[String], trust: &Trust) -> Option<String> {
+pub(crate) fn stdin_unmodelled_program(
+    cmd: &str,
+    args: &[String],
+    trust: &Trust,
+) -> Option<String> {
     match stdin_reach(cmd, args, trust) {
         StdinReach::Unchecked(program) => Some(program),
         _ => None,
@@ -1042,7 +1046,7 @@ fn interpreter_data_start(cmd: &str, args: &[String], tainted: &[bool]) -> Optio
 /// script operand (or with the script `-`), a SQL client without a query
 /// option, `make -f -`, a remote shell without a command, and so on.
 /// Wrappers are followed to the program they launch.
-pub fn reads_program_from_stdin(cmd: &str, args: &[String]) -> bool {
+pub(crate) fn reads_program_from_stdin(cmd: &str, args: &[String]) -> bool {
     let name = base_name(cmd);
     // xargs and parallel turn stdin into argv of the program they launch.
     if matches!(name.as_str(), "xargs" | "parallel") {
@@ -1370,7 +1374,7 @@ fn interpreter_script<'a>(cmd: &str, args: &'a [String]) -> Option<&'a str> {
 
 /// Roles of an interpreter's arguments: program text (the inline code and
 /// its option), option positions until the data start, data after.
-pub fn interpreter_roles(
+pub(crate) fn interpreter_roles(
     cmd: &str,
     args: &[String],
     tainted: &[bool],
@@ -1548,7 +1552,7 @@ fn placeholders(script: &str) -> Result<Vec<Placeholder>, String> {
 /// A rewritten argv where every untrusted value travels as its own argument,
 /// or the reason no rewrite is provably equivalent ("manual fix required").
 /// Benign values keep the same output; hostile ones stay data.
-pub fn suggest_args(cmd: &str, args: &[String]) -> Result<Vec<String>, String> {
+pub(crate) fn suggest_args(cmd: &str, args: &[String]) -> Result<Vec<String>, String> {
     let start = interpreter_data_start(cmd, args, &tainted_templates(args)).unwrap_or(0);
     let codes: Vec<InlineCode> = inline_code_args(cmd, args)
         .into_iter()

@@ -53,7 +53,7 @@ impl ComfyUiConfig {
     }
 }
 
-pub fn is_unset(config: &ComfyUiConfig) -> bool {
+pub(crate) fn is_unset(config: &ComfyUiConfig) -> bool {
     config == &ComfyUiConfig::default()
 }
 

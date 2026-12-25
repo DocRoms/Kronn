@@ -1511,7 +1511,7 @@ pub fn run_with_backup(conn: &Connection, db_path: Option<&Path>) -> Result<()> 
 /// Every migration on a fresh database, with no backup and no schema check: the
 /// reference the boot check diffs a live database against. KT-2142: silent,
 /// or every boot logs "Running migration" for all of them.
-pub fn build_reference_schema(conn: &Connection) -> Result<()> {
+pub(crate) fn build_reference_schema(conn: &Connection) -> Result<()> {
     apply_pending(conn, None, |dir| fs2::available_space(dir), false)
 }
 

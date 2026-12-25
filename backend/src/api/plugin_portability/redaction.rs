@@ -197,7 +197,7 @@ fn shape_suspect(word: &str) -> bool {
     word.chars().count() > 20 || longest >= 6
 }
 
-pub fn name_allowed(name: &str) -> bool {
+pub(crate) fn name_allowed(name: &str) -> bool {
     name.chars().count() <= 80
         && name
             .split(|c: char| !c.is_alphanumeric())
@@ -336,7 +336,7 @@ fn lone_reference(text: &str) -> bool {
 }
 
 /// `scheme://host[:port]` of an http(s) URL, user info dropped.
-pub fn url_origin(url: &str) -> Option<String> {
+pub(crate) fn url_origin(url: &str) -> Option<String> {
     let (scheme, host, port) = url_parts(url)?;
     Some(match port {
         Some(port) => format!("{scheme}://{host}:{port}"),
@@ -397,7 +397,7 @@ fn safe_origin(url: &str, catalogue: Option<&str>) -> Option<String> {
 
 /// A URL as a review may show it: whole when an export would keep it, else its
 /// origin when the host is kept.
-pub fn url_for_display(url: &str) -> String {
+pub(crate) fn url_for_display(url: &str) -> String {
     if url_allowed(url, None) || is_placeholder(url) {
         url.to_string()
     } else {
@@ -749,7 +749,7 @@ pub struct ExportContext<'a> {
 
 /// One walk over the definition, the configuration label and the env-key
 /// names, so a literal shared between them gets one placeholder.
-pub fn redact_plugin(
+pub(crate) fn redact_plugin(
     server: &McpServer,
     context: &ExportContext<'_>,
     label: &str,
@@ -802,7 +802,7 @@ pub fn redact_plugin(
     }
 }
 
-pub fn redact_server(
+pub(crate) fn redact_server(
     server: &McpServer,
     catalogue: Option<&McpServer>,
 ) -> (McpServer, Vec<ExportPlaceholder>) {
@@ -873,14 +873,14 @@ pub fn placeholders_in(server: &McpServer) -> BTreeSet<String> {
 }
 
 /// Keys of `text` in placeholder form, for a label or an env key.
-pub fn placeholders_of(text: &str) -> BTreeSet<String> {
+pub(crate) fn placeholders_of(text: &str) -> BTreeSet<String> {
     let mut keys = BTreeSet::new();
     placeholder_keys(text, &mut keys);
     keys
 }
 
 /// `text` with the owner's values in place of its placeholders.
-pub fn fill_text(text: &str, values: &BTreeMap<String, String>) -> String {
+pub(crate) fn fill_text(text: &str, values: &BTreeMap<String, String>) -> String {
     let mut out = text.to_string();
     for (key, filled) in values {
         if placeholder_key(key) && !filled.is_empty() {

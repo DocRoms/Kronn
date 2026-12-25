@@ -110,7 +110,7 @@ const TERMINAL_SIGNALS: &[&str] = &[
 ///
 /// Used by `streaming.rs` after persisting the agent's final reply
 /// to decide whether to flip `archived = true`.
-pub fn signal_should_auto_archive(signal: &str) -> bool {
+pub(crate) fn signal_should_auto_archive(signal: &str) -> bool {
     matches!(
         signal,
         "KRONN:VALIDATION_COMPLETE" | "KRONN:BRIEFING_COMPLETE" | "KRONN:BOOTSTRAP_COMPLETE"
@@ -159,7 +159,7 @@ pub use crate::db::discussions::ends_with_terminal_signal;
 /// chars and break our slice).
 ///
 /// Returns the original text untouched if the signal is not found.
-pub fn truncate_after_signal(text: &str, signal: &str) -> String {
+pub(crate) fn truncate_after_signal(text: &str, signal: &str) -> String {
     let needle = signal.as_bytes();
     let haystack = text.as_bytes();
     if needle.is_empty() || needle.len() > haystack.len() {
@@ -185,7 +185,7 @@ pub fn truncate_after_signal(text: &str, signal: &str) -> String {
 /// Pure, sync detector for the silent-crash footer pattern in a single
 /// agent message. Extracted for testability — the async DB-touching wrapper
 /// `last_message_is_silent_crash` calls this.
-pub fn message_matches_silent_crash(content: &str) -> bool {
+pub(crate) fn message_matches_silent_crash(content: &str) -> bool {
     content.contains("[Agent exited with error]") && content.contains("No output captured")
 }
 

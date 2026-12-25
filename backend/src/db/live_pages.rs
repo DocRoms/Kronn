@@ -367,7 +367,7 @@ pub fn slug_is_taken(conn: &Connection, slug: &str) -> Result<bool> {
 }
 
 /// The slugs a page answered to before it was renamed.
-pub fn list_live_page_slug_aliases(conn: &Connection, page_id: &str) -> Result<Vec<String>> {
+pub(crate) fn list_live_page_slug_aliases(conn: &Connection, page_id: &str) -> Result<Vec<String>> {
     let mut stmt = conn.prepare(
         "SELECT slug FROM live_page_slug_aliases WHERE page_id = ?1 ORDER BY created_at, slug",
     )?;

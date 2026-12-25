@@ -145,7 +145,7 @@ pub fn create_admin_secret(conn: &Connection, delivered_to: &str) -> Result<Secr
     Ok(secret)
 }
 
-pub fn admin_secret_exists(conn: &Connection) -> Result<bool> {
+pub(crate) fn admin_secret_exists(conn: &Connection) -> Result<bool> {
     Ok(conn
         .query_row(
             "SELECT 1 FROM human_admin_secret WHERE singleton = 1",
@@ -195,7 +195,7 @@ pub fn admin_secret_authenticates(conn: &Connection, presented: &Secret) -> Resu
 
 /// Rotate the bootstrap secret. Every credential it enrolled keeps working;
 /// only the ability to enrol NEW ones moves to the new secret.
-pub fn rotate_admin_secret(conn: &Connection, delivered_to: &str) -> Result<Secret> {
+pub(crate) fn rotate_admin_secret(conn: &Connection, delivered_to: &str) -> Result<Secret> {
     if !admin_secret_exists(conn)? {
         bail!("no admin secret to rotate");
     }
@@ -411,7 +411,7 @@ pub enum ProofError {
 /// The consumption is an `UPDATE … WHERE consumed_at IS NULL` believed only
 /// when it reports one changed row: two concurrent callers holding the same
 /// proof must not both publish, and a read-then-write would let them.
-pub fn consume_proof(
+pub(crate) fn consume_proof(
     conn: &Connection,
     proof_id: &str,
     presented: &Secret,

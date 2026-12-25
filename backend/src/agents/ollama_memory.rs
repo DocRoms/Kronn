@@ -51,7 +51,7 @@ impl KvCacheType {
     /// `None` for a value Kronn cannot price: an estimate built on a guess of
     /// the cache's width would be a made-up figure. Unset or empty is the
     /// server's default, f16.
-    pub fn from_setting(raw: Option<&str>) -> Option<Self> {
+    pub(crate) fn from_setting(raw: Option<&str>) -> Option<Self> {
         match raw
             .map(str::trim)
             .filter(|value| !value.is_empty())
@@ -93,7 +93,7 @@ impl KvShape {
         })
     }
 
-    pub fn bytes_per_token(self, cache: KvCacheType) -> u64 {
+    pub(crate) fn bytes_per_token(self, cache: KvCacheType) -> u64 {
         cache.bytes_for(self.values_per_token)
     }
 }
@@ -211,7 +211,7 @@ pub fn gpu_budget_bytes(total_ram_bytes: u64, wired_limit_mb: Option<u64>) -> u6
 }
 
 /// What is kept free of the budget for prefill buffers and activations.
-pub fn prefill_margin_bytes(budget_bytes: u64) -> u64 {
+pub(crate) fn prefill_margin_bytes(budget_bytes: u64) -> u64 {
     (budget_bytes / 100 * MARGIN_SHARE_PERCENT).max(MARGIN_FLOOR_BYTES)
 }
 
@@ -219,7 +219,7 @@ pub fn prefill_margin_bytes(budget_bytes: u64) -> u64 {
 /// margin. Zero when the weights alone leave nothing, which the caller raises to
 /// the floor: a model the machine cannot hold with any window must say so
 /// rather than be given a band it cannot honour.
-pub fn window_within_gpu_budget(
+pub(crate) fn window_within_gpu_budget(
     budget_bytes: u64,
     weights_bytes: u64,
     kv_bytes_per_token: u64,
@@ -359,7 +359,7 @@ impl MachineFacts {
     }
 }
 
-pub fn server_is_local(base: &str) -> bool {
+pub(crate) fn server_is_local(base: &str) -> bool {
     let Ok(url) = reqwest::Url::parse(base) else {
         return false;
     };
@@ -492,7 +492,7 @@ fn config_blob_name(manifest: &Value) -> Option<String> {
 /// read from the first store that has the tag. `None` for a GGUF model (it has
 /// no such layer), for a store this process cannot read — Kronn in a container
 /// does not see the host's `~/.ollama` — and for anything unreadable.
-pub fn read_model_config(stores: &[PathBuf], model: &str) -> Option<Value> {
+pub(crate) fn read_model_config(stores: &[PathBuf], model: &str) -> Option<Value> {
     let relatives = manifest_paths(model);
     for store in stores {
         for relative in &relatives {

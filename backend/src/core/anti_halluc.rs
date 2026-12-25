@@ -2116,7 +2116,11 @@ fn anchor_text(path: &Path) -> Option<String> {
 }
 
 /// [`anchor_miss`] on the text of a file, such as a past revision's blob.
-pub fn anchor_miss_in(content: &str, span: (usize, usize), symbol: &str) -> Option<AnchorMiss> {
+pub(crate) fn anchor_miss_in(
+    content: &str,
+    span: (usize, usize),
+    symbol: &str,
+) -> Option<AnchorMiss> {
     check_anchor(content, span, symbol, false)
 }
 
@@ -2218,7 +2222,7 @@ fn check_anchor(
 
 /// [`line_bounds_status`], then the anchor: a symbol absent from the cited
 /// lines makes the range wrong, so it reads as out of bounds.
-pub fn anchored_bounds_status(
+pub(crate) fn anchored_bounds_status(
     candidate: &Path,
     line_spec: Option<(usize, usize)>,
     anchor: Option<&str>,
@@ -2388,7 +2392,11 @@ pub fn verify_source_marker_roots(raw: &str, roots: &[&Path]) -> SourceCheck {
 
 /// [`verify_source_marker_roots`], then the project's own worktrees for a file
 /// the roots do not hold. The verdict carries which tree held it.
-pub fn verify_source_marker_lanes(raw: &str, roots: &[&Path], lanes: &[LaneRoot]) -> SourceCheck {
+pub(crate) fn verify_source_marker_lanes(
+    raw: &str,
+    roots: &[&Path],
+    lanes: &[LaneRoot],
+) -> SourceCheck {
     let (kind, reference) = classify_source(raw);
     let mut origin = None;
 
@@ -3167,7 +3175,7 @@ fn registered_worktree_dot_git(registration: &Path, recorded: &str) -> PathBuf {
 /// (`.git/worktrees/*/gitdir`). Read from disk, no subprocess; symlinked
 /// entries are not lanes. Most recently modified first, uncapped: callers
 /// cap the scan, never the lookup of a lane named explicitly.
-pub fn project_lane_roots(checkout: &Path) -> Vec<LaneRoot> {
+pub(crate) fn project_lane_roots(checkout: &Path) -> Vec<LaneRoot> {
     let mut paths: Vec<PathBuf> = Vec::new();
     if let Ok(entries) = std::fs::read_dir(checkout.join(".kronn").join("worktrees")) {
         paths.extend(entries.filter_map(|e| e.ok()).map(|e| e.path()));
@@ -3290,7 +3298,7 @@ pub fn analyze_roots(text: &str, roots: &[&Path]) -> LintReport {
 
 /// [`analyze_roots`] that also resolves file citations in the project's own
 /// worktrees (`lanes`), after the roots. A lane-found file is not fabricated.
-pub fn analyze_roots_lanes(text: &str, roots: &[&Path], lanes: &[LaneRoot]) -> LintReport {
+pub(crate) fn analyze_roots_lanes(text: &str, roots: &[&Path], lanes: &[LaneRoot]) -> LintReport {
     let mut report = lint_assertions(text);
     let mut fabricated = 0u32;
     let mut unverified = 0u32;

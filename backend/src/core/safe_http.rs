@@ -47,7 +47,7 @@ impl SafeHttpPolicy {
 /// IPv4-mapped (`::ffff:a.b.c.d`), IPv4-compatible (`::a.b.c.d`) and NAT64
 /// (`64:ff9b::a.b.c.d`) addresses reach the embedded IPv4 host, so they are
 /// classified as that host.
-pub fn canonical_ip(ip: IpAddr) -> IpAddr {
+pub(crate) fn canonical_ip(ip: IpAddr) -> IpAddr {
     let IpAddr::V6(v6) = ip else {
         return ip;
     };
@@ -171,7 +171,7 @@ impl std::fmt::Display for Blocked {
 impl std::error::Error for Blocked {}
 
 /// Scheme and literal-address check, run on every URL before it is sent.
-pub fn check_url(url: &Url, policy: SafeHttpPolicy) -> Result<(), Blocked> {
+pub(crate) fn check_url(url: &Url, policy: SafeHttpPolicy) -> Result<(), Blocked> {
     if !matches!(url.scheme(), "http" | "https") {
         return Err(Blocked(format!("unsupported scheme `{}`", url.scheme())));
     }
@@ -305,7 +305,7 @@ pub fn peer_client(timeout: Duration) -> Result<SafeClient, String> {
 }
 
 #[cfg(any(test, feature = "test-support"))]
-pub fn client_with_lookup(
+pub(crate) fn client_with_lookup(
     policy: SafeHttpPolicy,
     options: ClientOptions,
     lookup: LookupFn,

@@ -495,7 +495,7 @@ impl Refusal {
 /// is why resolution happens before the request and not inside `reqwest`.
 ///
 /// Pure over an already-resolved address list so it is testable without DNS.
-pub fn is_public_addr(addr: &std::net::IpAddr) -> bool {
+pub(crate) fn is_public_addr(addr: &std::net::IpAddr) -> bool {
     crate::core::safe_http::is_global(*addr)
 }
 

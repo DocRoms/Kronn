@@ -165,7 +165,7 @@ pub fn launch_digest(
 }
 
 /// [`launch_digest`] with the declared keys of `shipped`.
-pub fn digest_under(
+pub(crate) fn digest_under(
     shipped: Option<&Shipped>,
     server: &McpServer,
     args_override: Option<&Vec<String>>,
@@ -255,7 +255,7 @@ pub struct Launch<'a> {
 
 /// [`approved`] against the catalogue entry `shipped` rather than this
 /// binary's: a catalogue update judges a launch under the row it replaces.
-pub fn approved_under(
+pub(crate) fn approved_under(
     shipped: Option<&Shipped>,
     launch: &Launch<'_>,
     mark: Option<&str>,
@@ -646,7 +646,7 @@ pub fn listed_env_name(name: &str) -> String {
 }
 
 /// One word as an approval shows it, read alone.
-pub fn shown_word(word: &str) -> String {
+pub(crate) fn shown_word(word: &str) -> String {
     let chars: Vec<char> = word.chars().collect();
     let mut mask = hidden(word);
     mask_userinfo(&chars, &mut mask);
@@ -1406,7 +1406,7 @@ fn passes_the_naming_on(word: &str) -> bool {
 
 /// A name for where a secret is kept (`--token-file`, `PASSWORD_FILE`): its
 /// value is a location, shown unless it holds a secret of its own.
-pub fn names_a_location(name: &str) -> bool {
+pub(crate) fn names_a_location(name: &str) -> bool {
     let name = name.trim_start_matches('-');
     // A name only: `https://u:p@host/?token_file=x` is no flag.
     name.bytes()
@@ -1432,7 +1432,7 @@ fn mask_userinfo(word: &[char], mask: &mut [bool]) {
 /// `:` to its last `@` (`user:Pass@Word@proxy`). With none, it runs to the
 /// last `@`, from the first `:` after a segment that is no path, and holds no
 /// `/` (`npm:@scope/pkg@1.0.0` and `x:/tmp/evil.so:@y` hold none).
-pub fn userinfo_password(word: &str) -> Option<(usize, usize)> {
+pub(crate) fn userinfo_password(word: &str) -> Option<(usize, usize)> {
     if let Some(scheme) = word.find("://") {
         let from = scheme + 3;
         let to = word[from..]
@@ -1479,7 +1479,7 @@ fn mask_opaque_runs(word: &[char], mask: &mut [bool]) {
 }
 
 /// A run of 16 or more letters and digits holding both, between `-` and `_`.
-pub fn holds_an_opaque_run(text: &str) -> bool {
+pub(crate) fn holds_an_opaque_run(text: &str) -> bool {
     text.split(['-', '_']).any(|run| {
         run.len() >= 16
             && run.bytes().any(|byte| byte.is_ascii_digit())

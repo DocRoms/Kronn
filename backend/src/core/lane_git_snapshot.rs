@@ -70,7 +70,7 @@ pub fn reftable_refusal(work_dir: &Path) -> String {
 
 /// Why Kronn does not judge a submodule cloned with `--filter`, whose configuration declares
 /// `declared`: git fetches its missing objects on demand (KT-2084).
-pub fn partial_clone_refusal(declared: &str) -> String {
+pub(crate) fn partial_clone_refusal(declared: &str) -> String {
     format!(
         "is a partial clone ({declared}), whose objects git fetches on demand: Kronn does not \
          judge it; delete the worktree by hand (`git worktree unlock`, then `git worktree remove \
@@ -81,7 +81,7 @@ pub fn partial_clone_refusal(declared: &str) -> String {
 /// Why Kronn lists no worktree of the reftable repository whose main checkout is `main`
 /// (KT-2101): it cannot tell which branch a checkout is on, so it neither creates nor removes
 /// a worktree there.
-pub fn reftable_repository_refusal(main: &Path) -> String {
+pub(crate) fn reftable_repository_refusal(main: &Path) -> String {
     format!(
         "{} keeps its refs in the {REFTABLE_FORMAT}, which Kronn cannot judge yet: Kronn \
          creates no worktree in it and removes none; remove one by hand (`git worktree unlock`, \

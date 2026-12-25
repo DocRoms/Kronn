@@ -13,7 +13,7 @@ const REVIEWER: &str = "Kronn cross-agent dispute card";
 
 /// The sheet after the decision: Kronn block refreshed, a dismissal rejects
 /// it, a keep leaves its status and records who kept it.
-pub fn decided_sheet(existing: &str, target: &DisputeTarget) -> Result<String, String> {
+pub(crate) fn decided_sheet(existing: &str, target: &DisputeTarget) -> Result<String, String> {
     let merged = merge_provenance(existing, &target.record);
     let Some(decision) = target.record.human_decision else {
         return Ok(merged);

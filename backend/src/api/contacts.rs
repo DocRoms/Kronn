@@ -790,7 +790,10 @@ pub fn invite_pseudo(server: &crate::models::ServerConfig) -> String {
 /// `kronns:pseudo@host:port` on the proxy's public origin, which peers dial
 /// over https / wss. The plain backend port is never advertised: it is bound to
 /// loopback, and a code carrying it would send P2P across the network in clear.
-pub fn proxy_invite_code(pseudo: &str, public_origin: Option<&str>) -> Result<String, String> {
+pub(crate) fn proxy_invite_code(
+    pseudo: &str,
+    public_origin: Option<&str>,
+) -> Result<String, String> {
     let origin = public_origin.ok_or_else(|| {
         "TLS is declared as terminated by a proxy but its public https:// address is not set: \
          invites advertise it. Set it in Settings (or KRONN_PUBLIC_ORIGIN)."
@@ -814,7 +817,9 @@ pub fn proxy_invite_code(pseudo: &str, public_origin: Option<&str>) -> Result<St
 /// and the outbound WS presence handshake (`ws_client`) so the code a peer
 /// stores always matches the code we send on the wire. An error means there is
 /// no safe code to give out (a declared proxy with no public origin).
-pub async fn try_build_invite_code(server: &crate::models::ServerConfig) -> Result<String, String> {
+pub(crate) async fn try_build_invite_code(
+    server: &crate::models::ServerConfig,
+) -> Result<String, String> {
     let pseudo = invite_pseudo(server);
     if crate::core::net_expose::proxy_declared_for(server) {
         return proxy_invite_code(
@@ -900,7 +905,7 @@ pub fn advertised_host(server: &crate::models::ServerConfig) -> String {
 /// KT-2370 — the loopback address a native instance bound to `bind` is reached
 /// at, as an invite code names it; None in Docker (its container binds every
 /// interface) or for another bind.
-pub fn native_loopback(is_docker: bool, bind: &str) -> Option<&'static str> {
+pub(crate) fn native_loopback(is_docker: bool, bind: &str) -> Option<&'static str> {
     if is_docker || !crate::core::net_expose::is_loopback_host(bind) {
         return None;
     }
@@ -914,7 +919,7 @@ pub fn native_loopback(is_docker: bool, bind: &str) -> Option<&'static str> {
 /// Async version that also checks for Tailscale IP.
 /// Priority: domain > the loopback a native instance listens on > tailscale_ip >
 /// host (with 0.0.0.0 fallback to localhost).
-pub async fn advertised_host_async(server: &crate::models::ServerConfig) -> String {
+pub(crate) async fn advertised_host_async(server: &crate::models::ServerConfig) -> String {
     // 1. Explicit domain always wins
     if let Some(ref domain) = server.domain {
         if !domain.is_empty() {
@@ -950,16 +955,6 @@ pub async fn advertised_host_async(server: &crate::models::ServerConfig) -> Stri
         return crate::core::tailscale::primary_lan_ipv4().unwrap_or_else(|| "localhost".into());
     }
     h.clone()
-}
-
-/// HTTP client for requests to a contact: short timeout, no redirects (a
-/// peer must not bounce Kronn to another address).
-pub fn guarded_client() -> reqwest::Client {
-    reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(3))
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .unwrap_or_default()
 }
 
 /// GET /api/contacts/:id/ping — whether the contact is linked right now.

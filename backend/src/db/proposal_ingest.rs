@@ -349,7 +349,7 @@ pub fn room_project(conn: &Connection, discussion_id: &str) -> Result<Option<Str
 /// Why an item may not touch its task from this room: the task must belong to
 /// the room's project and to no other (a General room only reaches
 /// project-less tasks), the same rule as a bridge token's write.
-pub fn task_outside_room(
+pub(crate) fn task_outside_room(
     conn: &Connection,
     discussion_id: &str,
     task_ref: &str,
@@ -375,7 +375,7 @@ pub fn task_outside_room(
 
 /// KT-2302 — why a created task may not go under `parent_ref`: the parent must
 /// exist and be a task this room may touch.
-pub fn parent_outside_room(
+pub(crate) fn parent_outside_room(
     conn: &Connection,
     discussion_id: &str,
     parent_ref: &str,

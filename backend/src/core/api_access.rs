@@ -45,7 +45,7 @@ pub struct Target {
 
 /// The agent and model a workflow Agent step runs, resolved as the runner
 /// does: explicit model, else the step connection's tier model, else the tier.
-pub async fn step_identity(
+pub(crate) async fn step_identity(
     state: &crate::AppState,
     step: &WorkflowStep,
     model_tiers: Option<&crate::models::ModelTiersConfig>,
@@ -109,7 +109,7 @@ pub fn audience_slot(step: &WorkflowStep) -> Option<Option<&WorkflowStep>> {
 }
 
 /// The agents of a workflow that receive what its steps fetch.
-pub async fn workflow_agents(
+pub(crate) async fn workflow_agents(
     state: &crate::AppState,
     workflow: &crate::models::Workflow,
     model_tiers: Option<&crate::models::ModelTiersConfig>,
@@ -187,7 +187,7 @@ fn admitted(subjects: &[ApiAccessSubject], member: &Member) -> bool {
 }
 
 /// Whether one rule admits the principal; `Err` carries the reason.
-pub fn rule_allows(rule: &ApiAccessRule, principal: &Principal) -> Result<(), String> {
+pub(crate) fn rule_allows(rule: &ApiAccessRule, principal: &Principal) -> Result<(), String> {
     match rule {
         ApiAccessRule::All => Ok(()),
         ApiAccessRule::Blocked => Err("it is blocked for everyone".into()),
@@ -511,7 +511,7 @@ pub fn decide(
 
 /// Resolve the caller into a principal: its own locality and every agent its
 /// data may reach (its discussions' agents, its workflow's agent steps).
-pub async fn principal_for(
+pub(crate) async fn principal_for(
     state: &crate::AppState,
     caller: &ApiCaller,
 ) -> Result<Principal, String> {

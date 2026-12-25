@@ -33,7 +33,7 @@ pub use crate::core::db_reclaim::{
 /// the global mutex. The copy is staged in an owner-only directory, synced,
 /// then renamed: a failed copy never leaves a file that looks like a backup.
 /// Blocking: call it from `spawn_blocking`.
-pub fn snapshot_database(
+pub(crate) fn snapshot_database(
     source: &Path,
     dest: &Path,
     available_space: impl Fn(&Path) -> std::io::Result<u64>,
@@ -129,7 +129,7 @@ use crate::core::db_reclaim::compact_database_with;
 /// Run one backup now: copy the live DB into `dir`, then prune to `keep_n`
 /// backups and the byte budget. Returns the written path. Skips (Ok(None))
 /// for an in-memory DB. A refusal is kept for the disk report.
-pub async fn perform_backup(
+pub(crate) async fn perform_backup(
     db: &Database,
     dir: &Path,
     keep_n: usize,

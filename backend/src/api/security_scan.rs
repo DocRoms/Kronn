@@ -114,7 +114,7 @@ async fn read_line_capped<R: AsyncBufRead + Unpin>(
 /// Ask an initialized stdio server for its tools, every page, within
 /// `deadline`. Never fails the connection: a server that does not answer
 /// leaves a `problem`.
-pub async fn list_tools_stdio<W, R>(
+pub(crate) async fn list_tools_stdio<W, R>(
     stdin: &mut W,
     stdout: &mut R,
     deadline: Duration,
@@ -274,7 +274,7 @@ fn rpc_message_in(body: &[u8], id: u64) -> Option<Value> {
 }
 
 /// Ask an initialized streamable-HTTP server for its tools.
-pub async fn list_tools_streamable(
+pub(crate) async fn list_tools_streamable(
     client: &crate::core::safe_http::SafeClient,
     url: &reqwest::Url,
     session: Option<&str>,
@@ -372,7 +372,7 @@ pub enum PreparedListing {
 
 /// The slow part of recording an answer, done before the write connection
 /// is taken.
-pub fn prepare_listing(listing: &ToolsListing) -> PreparedListing {
+pub(crate) fn prepare_listing(listing: &ToolsListing) -> PreparedListing {
     if let Some(problem) = &listing.problem {
         return PreparedListing::Problem(problem.clone());
     }
@@ -387,7 +387,7 @@ pub fn prepare_listing(listing: &ToolsListing) -> PreparedListing {
 }
 
 /// Store a prepared answer: pinned, or compared with the pin.
-pub fn store_listing(
+pub(crate) fn store_listing(
     conn: &Connection,
     config_id: &str,
     prepared: &PreparedListing,
@@ -418,7 +418,7 @@ pub fn record_listing_in(
 /// [`record_listing_in`] for a live connection, scanning outside the write
 /// connection. Best effort, like the probe results: a storage failure must
 /// not turn a working connection into an error.
-pub async fn record_listing(state: &AppState, config_id: &str, listing: ToolsListing) {
+pub(crate) async fn record_listing(state: &AppState, config_id: &str, listing: ToolsListing) {
     let Ok(prepared) = tokio::task::spawn_blocking(move || prepare_listing(&listing)).await else {
         tracing::warn!("The scan of an MCP tools/list answer did not finish");
         return;
@@ -576,7 +576,7 @@ fn launch_report(launch: &McpLaunch<'_>, env_unreadable: bool) -> ScanReport {
 }
 
 /// [`mcp_statuses`] from tools already read: no connection held while it scans.
-pub fn statuses_from(
+pub(crate) fn statuses_from(
     stored: &HashMap<String, db::mcp_tools_pins::StoredTools>,
     servers: &[McpServer],
     configs: &[McpConfig],
@@ -695,7 +695,7 @@ pub fn withhold_payloads(report: &mut ScanReport) {
 
 /// What an agent gets of an MCP status: findings without payloads, and a
 /// drift with tool names only (descriptions are attacker text, unbounded in bytes).
-pub fn withhold_for_agent(status: &mut McpSecurityStatus) {
+pub(crate) fn withhold_for_agent(status: &mut McpSecurityStatus) {
     withhold_payloads(&mut status.report);
     for reason in &mut status.report.incomplete_reasons {
         if reason == TOOLS_NOT_READ {
@@ -738,7 +738,7 @@ pub fn catalog_skill_status(skill: &Skill) -> SkillSecurityStatus {
 }
 
 /// The status of one stored version of a custom skill (`custom-x@N`).
-pub fn pinned_skill_status(pinned_id: &str) -> Option<SkillSecurityStatus> {
+pub(crate) fn pinned_skill_status(pinned_id: &str) -> Option<SkillSecurityStatus> {
     let (base, Some(_)) = crate::core::skill_versions::split_pin(pinned_id).ok()? else {
         return None;
     };
@@ -868,7 +868,7 @@ fn skill_folder_files(folder: &Path) -> (Vec<String>, Vec<ScanIncompleteReason>)
 
 /// The status of a skill a repository holds: its `SKILL.md` and every other
 /// file of its folder. The hash covers all of them, paths included.
-pub fn repository_skill_status(root: &Path, used: &ProjectUsedSkill) -> SkillSecurityStatus {
+pub(crate) fn repository_skill_status(root: &Path, used: &ProjectUsedSkill) -> SkillSecurityStatus {
     let subject = format!("repository:{}:{}", used.project_id, used.slug);
     let status = |hash: String, report: ScanReport| SkillSecurityStatus {
         skill_id: used.skill_id.clone().unwrap_or_else(|| subject.clone()),

@@ -83,7 +83,7 @@ impl GeneratedPaths {
         Self::from_gitattributes(&content)
     }
 
-    pub fn from_gitattributes(content: &str) -> Self {
+    pub(crate) fn from_gitattributes(content: &str) -> Self {
         let mut rules = Vec::new();
         for line in content.lines() {
             let line = line.trim();

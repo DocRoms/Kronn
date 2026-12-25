@@ -100,16 +100,8 @@ pub fn pin_or_load_with_profiles(
 
 /// Pins `run` inside the caller's transaction, right after the caller inserted
 /// it: an admission check and the pin then see the same definitions (KT-1029).
-pub fn pin_within(
-    conn: &Connection,
-    workflow: &Workflow,
-    run: &WorkflowRun,
-) -> Result<std::result::Result<Workflow, String>> {
-    pin_fresh(conn, workflow, run, &ProfileSnapshots::new())
-}
-
-/// [`pin_within`] that also pins the repository profiles the caller resolved
-/// (and, for an admission, verified) before its transaction.
+/// The repository profiles are those the caller resolved (and, for an
+/// admission, verified) before its transaction.
 pub fn pin_within_with_profiles(
     conn: &Connection,
     workflow: &Workflow,
@@ -413,7 +405,7 @@ pub fn record_project_profile(
 
 /// Every project `workflow` (and its sub-workflows) executes in when run for
 /// `project_id`, as profile keys.
-pub fn profile_projects(
+pub(crate) fn profile_projects(
     conn: &Connection,
     workflow: &Workflow,
     project_id: Option<&str>,

@@ -93,7 +93,7 @@ pub fn verify(seed: &[u8], code: &str, unix_secs: u64) -> Option<u64> {
 }
 
 /// RFC 4648 base32 without padding, as authenticator apps take a manual key.
-pub fn base32_encode(bytes: &[u8]) -> String {
+pub(crate) fn base32_encode(bytes: &[u8]) -> String {
     let mut out = String::new();
     let (mut buffer, mut bits) = (0u32, 0u32);
     for byte in bytes {
@@ -132,7 +132,7 @@ pub fn base32_decode(text: &str) -> Option<Vec<u8>> {
 }
 
 /// The `otpauth://` URI an authenticator app scans (the QR code carries it).
-pub fn provisioning_uri(issuer: &str, account: &str, seed: &[u8]) -> String {
+pub(crate) fn provisioning_uri(issuer: &str, account: &str, seed: &[u8]) -> String {
     fn encode(text: &str) -> String {
         text.bytes()
             .map(|b| match b {

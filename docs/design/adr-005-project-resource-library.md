@@ -210,7 +210,7 @@ parent `node_modules`, Python's site-packages) are not covered
 [src: file: backend/src/core/approved_scripts.rs:127-134#validate_files]
 [src: file: backend/src/core/approved_scripts.rs:173-179#copy_dir]
 [src: file: backend/src/core/approved_scripts.rs:181-231#prepare_copy]
-[src: file: backend/src/api/workflows.rs:2206-2285#pin_exec_script_files]
+[src: file: backend/src/api/workflows.rs:2214-2293#pin_exec_script_files]
 [src: file: backend/src/workflows/runner.rs:1924-1943#carrying_repository]
 [src: file: backend/src/workflows/exec_step.rs:254-300#approved_script_child].
 
@@ -241,8 +241,8 @@ checkout, and only a human publishes it
 [src: file: backend/src/core/lane_git.rs:106-110#default_branch_ref]
 [src: file: backend/src/core/project_profile.rs:203-254#schema_error]
 [src: file: backend/src/workflows/run_pins.rs:37#PROJECT_PROFILE]
-[src: file: backend/src/workflows/run_pins.rs:392-412#record_project_profile]
-[src: file: backend/src/workflows/run_pins.rs:620-632#revision_fingerprint_with_profiles]
+[src: file: backend/src/workflows/run_pins.rs:384-404#record_project_profile]
+[src: file: backend/src/workflows/run_pins.rs:612-624#revision_fingerprint_with_profiles]
 [src: file: backend/src/core/project_profile.rs:793-812#draft_if_missing]
 [src: file: docs/guides/project-profile.md:166-177].
 
@@ -312,7 +312,7 @@ A workflow Agent step also loads the project's repository skills: the run pin
 reads each one as committed on the default branch and pins it, so neither the
 checkout's branch nor the run's worktree changes it; one the pin lacks stops
 the step by name. A discussion still reads the checkout as it is.
-`[src: file: backend/src/workflows/run_pins.rs:785-806#gather]`
+`[src: file: backend/src/workflows/run_pins.rs:777-798#gather]`
 `[src: file: backend/src/core/repository_skills.rs:481-514#default_branch_commit]`
 `[src: file: backend/src/core/repository_skills.rs:535-546#resolve_repository_skills]`
 
@@ -331,7 +331,7 @@ the step by name. A discussion still reads the checkout as it is.
   `workflow:triage`, `skill:block-migration`, `plugin:github`.
 - Instance-bound references (API config, MCP config, connection, agent or
   model) are requirements resolved locally on import, as `rebind_api_configs`
-  already does for API configs [src: file: backend/src/api/workflows.rs:6572-6599#rebind_api_configs].
+  already does for API configs [src: file: backend/src/api/workflows.rs:6591-6618#rebind_api_configs].
 - Ids embedded in artifact HTML are rewritten on import, as `remap_html`
   already does [src: file: backend/src/api/artifact_portability/import.rs:430-469#remap_html].
 - Workflows (KT-917). One resolver serves every kind (`workflow`, `qe`, `qa`,

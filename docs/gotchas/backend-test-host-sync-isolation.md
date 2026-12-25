@@ -11,14 +11,14 @@ roots. [src: file: backend/src/api/mcps.rs:2537-2544#sync_pids]
 [src: file: backend/src/api/mcps.rs:4078-4085#cfg]
 [src: file: backend/src/api/agents.rs:6-22#resync_mcp_configs_after_install]
 [src: file: backend/src/core/mcp_scanner.rs:3242-3245#registry]
-[src: file: backend/src/core/mcp_scanner.rs:4572-4582#sync_all_projects]
+[src: file: backend/src/core/mcp_scanner.rs:4574-4584#sync_all_projects]
 
 `backend/tests/api_tests.rs` is a module of the single integration binary
 (`backend/tests/it.rs`), and nextest runs each of its tests in its own process. Its ordinary
 `test_state` calls a single `OnceLock<TempDir>` initializer which creates and
 installs both `KRONN_DATA_DIR` and `KRONN_HOST_HOME`; subsequent state builders
-do not mutate either process-global variable. [src: file: backend/tests/api_tests.rs:6443-6468#isolate_config_dir]
-[src: file: backend/tests/api_tests.rs:7052-7059#test_state]
+do not mutate either process-global variable. [src: file: backend/tests/api_tests.rs:6496-6521#isolate_config_dir]
+[src: file: backend/tests/api_tests.rs:7105-7112#test_state]
 
 The library test module has a different constraint: its non-serial state
 constructors do not mutate the environment, while the pre-existing config-save
@@ -64,8 +64,8 @@ override it changes. [src: file: backend/src/core/mcp_scanner_test.rs:49-61]
 [src: file: backend/src/core/mcp_scanner_test.rs:64-113#HOST_ENV]
 [src: file: backend/src/core/mcp_scanner_test.rs:3583-3662#unavailable_command_is_skipped_by_codex_and_copilot_writers]
 [src: file: backend/src/core/mcp_scanner_test.rs:3799-3832#copilot_global_sync_emits_kronn_internal_into_mcp_config_json]
-[src: file: backend/src/core/mcp_scanner.rs:6647-6694#host_mcp_sync_switch_leaves_every_host_cli_config_untouched]
-[src: file: backend/src/core/mcp_scanner.rs:6696-6778#project_sync_receipt_distinguishes_written_unchanged_and_read_only]
+[src: file: backend/src/core/mcp_scanner.rs:6649-6696#host_mcp_sync_switch_leaves_every_host_cli_config_untouched]
+[src: file: backend/src/core/mcp_scanner.rs:6698-6780#project_sync_receipt_distinguishes_written_unchanged_and_read_only]
 
 Host-discovery and agent-auth unit tests that change `KRONN_HOST_HOME` are
 serial and restore the saved value; they exercise discovery/auth reads rather
@@ -83,14 +83,14 @@ and sends two ordinary concurrent create requests after initialization. The
 blocked child places a file inside the owned Codex fixture and verifies that a
 write failure leaves the outside sentinels unchanged. The parent re-executes its
 own test binary with `--exact`, has a 15-second deadline/kill path, and asserts
-that its own two overrides are unchanged after every child. [src: file: backend/tests/api_tests.rs:20606-20857#MCP_HOST_ISOLATION_CHILD]
+that its own two overrides are unchanged after every child. [src: file: backend/tests/api_tests.rs:20659-20910#MCP_HOST_ISOLATION_CHILD]
 
 The parent initializes the ordinary `OnceLock` before taking those environment
 snapshots. Otherwise a parallel non-serial router test can perform the first
 initialization during a child run and make the parent falsely report an
 environment leak. Keep that initialization inside the parent branch: doing it
 in the child before its RED control would hide the confinement regression.
-[src: file: backend/tests/api_tests.rs:6447-6452#isolate_config_dir]
+[src: file: backend/tests/api_tests.rs:6500-6505#isolate_config_dir]
 
 The focused regression is not a replacement for the principal's combined-suite
 qualification; it is the source-level confinement audit and regression proof

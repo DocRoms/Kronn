@@ -48,7 +48,7 @@ pub enum DiskHeadroom {
 /// to become a new way for provisioning to fail. A platform whose free space we
 /// cannot read is a platform where we have no evidence of a problem, and
 /// refusing on no evidence would break every user to protect none.
-pub fn disk_headroom(path: &Path, warning_gib: u64, critical_gib: u64) -> DiskHeadroom {
+pub(crate) fn disk_headroom(path: &Path, warning_gib: u64, critical_gib: u64) -> DiskHeadroom {
     let available = match fs2::available_space(path) {
         Ok(bytes) => Some(bytes),
         Err(error) => {
@@ -234,7 +234,7 @@ pub fn scan_build_artifacts(repo_path: &Path) -> Vec<BuildArtifactTarget> {
 ///
 /// Returns `(bytes, partial)`. Symlinks are counted as entries but never
 /// followed, so a link into a huge tree cannot make this walk unbounded.
-pub fn measure_within_budget(root: &Path) -> (u64, bool) {
+pub(crate) fn measure_within_budget(root: &Path) -> (u64, bool) {
     let measured = measure_real_within_budget(root);
     (measured.bytes, measured.partial)
 }
@@ -242,7 +242,7 @@ pub fn measure_within_budget(root: &Path) -> (u64, bool) {
 /// [`measure_within_budget`] with the unique (non-shared) bytes too: a lane
 /// cloned from the seed counts the blocks it shares in full in `bytes`, and
 /// only `unique_bytes` is what deleting it frees (KT-1691).
-pub fn measure_real_within_budget(root: &Path) -> crate::core::disk_usage::Measured {
+pub(crate) fn measure_real_within_budget(root: &Path) -> crate::core::disk_usage::Measured {
     crate::core::disk_usage::measure_bounded(
         root,
         &[],
@@ -837,28 +837,20 @@ impl LaneTargetSweep {
     }
 }
 
-/// Judge one `<repo>/target/wt-*` directory.
-///
-/// `judge` answers, from durable state, whether the marker's execution is
-/// finished (`Ok`) or why it is not (`Err(reason)`); a lane it has no answer
-/// for must come back `Err`. The worktree is looked up under the repository's
-/// own managed root, never at the path the marker spells.
-pub fn classify_lane_target(
-    repo_path: &Path,
-    lane_target: &Path,
-    judge: &dyn Fn(&LaneOwner) -> Result<(), String>,
-) -> LaneTargetState {
-    classify_lane_target_attributed(repo_path, lane_target, judge, &LaneAttributions::new())
-}
-
 /// Lane owners durable state names without a marker on disk, by lane name
 /// (KT-1397): a managed workspace row of a finished execution remembers the
 /// worktree it had, and the lane derives from that name. Built from the
 /// database, never from the directory being judged.
 pub type LaneAttributions = std::collections::HashMap<String, LaneOwner>;
 
-/// [`classify_lane_target`] that also recognises an unmarked lane by its
-/// durable lineage. The `target/wt-*` dirs of 20/10 predate the marker, or lost
+/// Judge one `<repo>/target/wt-*` directory.
+///
+/// `judge` answers, from durable state, whether the marker's execution is
+/// finished (`Ok`) or why it is not (`Err(reason)`); a lane it has no answer
+/// for must come back `Err`. The worktree is looked up under the repository's
+/// own managed root, never at the path the marker spells.
+///
+/// An unmarked lane is recognised by its durable lineage. The `target/wt-*` dirs of 20/10 predate the marker, or lost
 /// it; their execution is nonetheless in the database. Such a lane is only
 /// reclaimable once its worktree is gone: it never rides on a present checkout.
 pub fn classify_lane_target_attributed(
@@ -955,22 +947,6 @@ fn classify_lane_worktree(repo_path: &Path, lane: &str, worktree: &Path) -> Resu
     }
 }
 
-/// Judge one lane target and, when `scope` allows it, delete it.
-pub fn process_lane_target(
-    repo_path: &Path,
-    lane_target: &Path,
-    judge: &dyn Fn(&LaneOwner) -> Result<(), String>,
-    scope: LaneSweepScope,
-) -> LaneTargetOutcome {
-    process_lane_target_idle(
-        repo_path,
-        lane_target,
-        judge,
-        scope,
-        std::time::Duration::ZERO,
-    )
-}
-
 /// Most recent write inside a lane target, looked up without walking it: the
 /// directory itself, its entries and their direct children (`debug/`,
 /// `debug/.fingerprint`, `.cargo-lock`, the marker...). Cargo touches those at
@@ -980,7 +956,7 @@ pub fn process_lane_target(
 /// written just now, never as idle (KT-1318). Rooted at the lane's parent folder
 /// (KT-2084): the lane, or a folder of it, swapped for a link is never followed, and an
 /// unreadable one is `None`.
-pub fn lane_target_last_write(lane_target: &Path) -> Option<std::time::SystemTime> {
+pub(crate) fn lane_target_last_write(lane_target: &Path) -> Option<std::time::SystemTime> {
     use crate::core::fs_guard::{guarded_walk, Visit, WalkBounds};
     const ENTRY_BUDGET: usize = 4_000;
     const TIME_BUDGET: std::time::Duration = std::time::Duration::from_secs(5);
@@ -1015,8 +991,8 @@ pub fn lane_target_idle_for(lane_target: &Path) -> Option<std::time::Duration> {
     )
 }
 
-/// [`process_lane_target`] that also keeps a lane written less than `min_idle`
-/// ago (KT-1318): "no live worktree" is durable state, "not written for N
+/// Judge one lane target and, when `scope` allows it, delete it. A lane written
+/// less than `min_idle` ago is kept (KT-1318): "no live worktree" is durable state, "not written for N
 /// hours" is the second, independent proof that nothing is still using it.
 pub fn process_lane_target_idle(
     repo_path: &Path,
@@ -1916,7 +1892,7 @@ pub fn os_junk_patterns() -> Vec<String> {
 }
 
 /// [`OS_JUNK_PATTERNS`] as the owned list the setting holds.
-pub fn default_os_junk_patterns() -> Vec<String> {
+pub(crate) fn default_os_junk_patterns() -> Vec<String> {
     OS_JUNK_PATTERNS.iter().map(|p| p.to_string()).collect()
 }
 
@@ -1952,7 +1928,7 @@ fn glob_matches(pattern: &str, name: &str) -> bool {
 
 /// Keep OS junk out of `git status` for the repository and every worktree of it
 /// (the local exclude is shared), without touching a tracked `.gitignore`.
-pub fn ensure_os_junk_excluded(repo_path: &Path) -> Result<(), String> {
+pub(crate) fn ensure_os_junk_excluded(repo_path: &Path) -> Result<(), String> {
     for pattern in os_junk_patterns() {
         ensure_local_git_exclude(repo_path, &pattern)?;
     }
@@ -2025,7 +2001,7 @@ pub fn regenerable_outputs() -> Vec<String> {
 }
 
 /// [`REGENERABLE_OUTPUTS`] and `extra`, each trimmed of blanks and slashes.
-pub fn regenerable_outputs_with(extra: &[String]) -> Vec<String> {
+pub(crate) fn regenerable_outputs_with(extra: &[String]) -> Vec<String> {
     let mut names: Vec<String> = REGENERABLE_OUTPUTS
         .iter()
         .map(|name| name.to_string())
@@ -2081,7 +2057,7 @@ fn regenerable_below(regenerable: &[String], prefix: &str) -> Vec<String> {
 
 /// What every Kronn checkout needs ignored: its own `.kronn/` directory (an
 /// error when that fails) and OS junk (only logged: it never blocks a launch).
-pub fn ensure_managed_excludes(repo_path: &Path) -> Result<(), String> {
+pub(crate) fn ensure_managed_excludes(repo_path: &Path) -> Result<(), String> {
     ensure_local_git_exclude(repo_path, ".kronn/")?;
     if let Err(error) = ensure_os_junk_excluded(repo_path) {
         tracing::warn!(path = %repo_path.display(), "cannot exclude OS junk files: {error}");
@@ -2141,7 +2117,7 @@ fn truncate_slug(s: &str) -> String {
 /// Apply the Windows extended-length path prefix `\\?\` so file APIs accept
 /// paths longer than 260 chars. No-op on non-Windows. Idempotent.
 #[allow(dead_code)]
-pub fn long_path(p: &Path) -> PathBuf {
+pub(crate) fn long_path(p: &Path) -> PathBuf {
     #[cfg(target_os = "windows")]
     {
         let s = p.to_string_lossy();
@@ -3443,7 +3419,7 @@ fn reattach_holder_advice(repo_path: &Path, worktree_path: &Path, branch: &str) 
 /// `command`, one that changes the owner's checkout (a checkout, a stash, a `worktree add`),
 /// run to its end within five times the judgement's bound, its process group killed past it
 /// (KT-2084): git reads every registration there, and a FIFO in one makes it wait forever.
-pub fn bounded_change(
+pub(crate) fn bounded_change(
     mut command: std::process::Command,
     what: &str,
 ) -> Result<std::process::Output, String> {
@@ -4919,7 +4895,7 @@ fn owner_source_module(owner: &Path, relative: &str) -> Result<Result<Snapshot, 
 }
 
 /// Up to five of `files`, for a message naming them.
-pub fn name_files(files: &[String]) -> String {
+pub(crate) fn name_files(files: &[String]) -> String {
     let named = files.iter().take(5).cloned().collect::<Vec<_>>().join(", ");
     if files.len() > 5 {
         format!("{named}, …")
@@ -6047,7 +6023,10 @@ pub fn target_branch_checkouts(
 }
 
 /// Resolve the checkout to mutate, not merely the repository containing its ref.
-pub fn integration_target_worktree(repo_path: &Path, target: &str) -> Result<PathBuf, String> {
+pub(crate) fn integration_target_worktree(
+    repo_path: &Path,
+    target: &str,
+) -> Result<PathBuf, String> {
     let (branch, matches) = target_branch_checkouts(repo_path, target)?;
     let [path] = matches.as_slice() else {
         return Err(format!(
@@ -6149,7 +6128,7 @@ pub fn build_candidate(worktree_path: &Path, base_sha: &str) -> Result<Candidate
 
 /// [`build_candidate_detailed`] under the default worker commit hook policy
 /// (no hook runs).
-pub fn build_candidate_detailed(
+pub(crate) fn build_candidate_detailed(
     worktree_path: &Path,
     base_sha: &str,
 ) -> Result<CandidateBuild, String> {
@@ -6693,7 +6672,7 @@ pub fn integration_target_ownership(
 }
 
 /// [`integration_target_ownership`] against explicit managed roots.
-pub fn integration_target_ownership_in(
+pub(crate) fn integration_target_ownership_in(
     repo_path: &Path,
     branch: &str,
     managed_roots: &[PathBuf],

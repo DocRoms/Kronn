@@ -20,7 +20,7 @@ const MAX_POINTERS: usize = 12;
 pub const TALK_TITLE_PREFIX: &str = "TD · ";
 
 /// `Critical`, `High`, `Medium`, `Low` or `Unknown`, from a free-form value.
-pub fn severity_bucket(raw: &str) -> &'static str {
+pub(crate) fn severity_bucket(raw: &str) -> &'static str {
     let lower = raw.trim().to_lowercase();
     SEVERITIES
         .iter()

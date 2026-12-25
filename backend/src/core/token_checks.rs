@@ -130,7 +130,7 @@ fn clean_detail(detail: &str, secrets: &crate::core::secret_scrub::SecretSet) ->
 }
 
 /// Probe one connection now, unless it was probed within [`MIN_RECHECK`].
-pub async fn check_connection(
+pub(crate) async fn check_connection(
     state: &AppState,
     config_id: &str,
 ) -> Result<McpTokenCheckResult, CheckError> {
@@ -139,7 +139,7 @@ pub async fn check_connection(
 
 /// [`check_connection`] at a given time and network policy (tests probe a
 /// loopback provider).
-pub async fn check_connection_with(
+pub(crate) async fn check_connection_with(
     state: &AppState,
     config_id: &str,
     now: DateTime<Utc>,
@@ -270,7 +270,7 @@ async fn judge(
 
 /// Probe every connection that has a test endpoint, [`CHECK_CONCURRENCY`] at a
 /// time. A connection probed within [`MIN_RECHECK`] answers from its stored check.
-pub async fn check_all(state: &AppState) -> Result<Vec<McpTokenCheckResult>, CheckError> {
+pub(crate) async fn check_all(state: &AppState) -> Result<Vec<McpTokenCheckResult>, CheckError> {
     let ids = state
         .db
         .with_conn(|conn| {

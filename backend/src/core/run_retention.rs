@@ -370,7 +370,7 @@ pub async fn reclaim(db: &Database, pause: Duration, force: bool) -> anyhow::Res
 
 /// A pass then the reclaim, recorded in [`progress`]. `None` when a run is
 /// already going.
-pub async fn run_maintenance(
+pub(crate) async fn run_maintenance(
     db: &Database,
     days: RetentionDays,
     pause: Duration,
@@ -424,7 +424,7 @@ fn log_report(report: &PassReport) {
 
 /// KT-2142 — "Compact now": a pass and a reclaim right away, in the
 /// background. `false` when one is already going.
-pub fn spawn_now(db: Arc<Database>, config: Arc<RwLock<AppConfig>>) -> bool {
+pub(crate) fn spawn_now(db: Arc<Database>, config: Arc<RwLock<AppConfig>>) -> bool {
     if !try_start() {
         return false;
     }

@@ -57,7 +57,7 @@ pub fn detect_machine_timezone() -> Tz {
 }
 
 /// `TZ` may be `Europe/Paris`, `:Europe/Paris` or a zoneinfo path.
-pub fn detect_from(tz_env: Option<&str>, os_zone: Option<&str>) -> Tz {
+pub(crate) fn detect_from(tz_env: Option<&str>, os_zone: Option<&str>) -> Tz {
     let from_env = tz_env.map(str::trim).and_then(|raw| {
         let name = raw.trim_start_matches(':');
         let name = name.rsplit_once("zoneinfo/").map_or(name, |(_, zone)| zone);

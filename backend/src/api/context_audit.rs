@@ -199,7 +199,7 @@ async fn build_evidence(
 }
 
 /// Explain exactly why the project owns its current audit badge.
-pub async fn project_audit_evidence(
+pub(crate) async fn project_audit_evidence(
     State(state): State<AppState>,
     Path(project_id): Path<String>,
 ) -> Json<ApiResponse<AuditEvidenceResponse>> {
@@ -215,7 +215,7 @@ pub async fn project_audit_evidence(
 
 /// Human attestation for already-useful documentation. It writes explicit
 /// human provenance and never creates an audit_run or claims Kronn inspected it.
-pub async fn attest_project_documentation(
+pub(crate) async fn attest_project_documentation(
     State(state): State<AppState>,
     Path(project_id): Path<String>,
     Json(request): Json<AttestDocumentationRequest>,
@@ -258,7 +258,7 @@ pub async fn attest_project_documentation(
 
 /// `POST /api/projects/{id}/audit-state/restore` — bring back the evidence file
 /// another commit carries. Never overwrites an existing one.
-pub async fn restore_audit_state(
+pub(crate) async fn restore_audit_state(
     State(state): State<AppState>,
     Path(project_id): Path<String>,
     Json(request): Json<RestoreAuditStateRequest>,
@@ -290,7 +290,7 @@ pub async fn restore_audit_state(
 }
 
 /// `GET /api/projects/{id}/context-audit`
-pub async fn project_context_audit(
+pub(crate) async fn project_context_audit(
     State(state): State<AppState>,
     Path(project_id): Path<String>,
 ) -> Json<ApiResponse<ContextAuditResponse>> {
@@ -349,7 +349,7 @@ pub async fn project_context_audit(
 /// Accept the current instruction surface as the new baseline. This is an
 /// explicit mutation: refreshes and React development double-mounts must never
 /// acknowledge real drift merely by reading it twice.
-pub async fn accept_project_context_baseline(
+pub(crate) async fn accept_project_context_baseline(
     State(state): State<AppState>,
     Path(project_id): Path<String>,
 ) -> Json<ApiResponse<ContextAuditResponse>> {

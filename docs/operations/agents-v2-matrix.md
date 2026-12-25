@@ -16,7 +16,7 @@ use it. These are compiled in; the table states them.
 
 **Negotiated with the agent, unknown until a session opens.** Session resume,
 permission callbacks, the model list. Kronn asks at `initialize` and believes
-the answer. `runtime_profile` deliberately returns an EMPTY capability set: a
+the answer. Kronn holds no capability set before that: a
 static table claiming "OpenCode supports resume" would be a guess, and the
 first CLI update would make it a lie. The table says *negotiated* and means it.
 
@@ -91,7 +91,7 @@ first turn; history-tool discovery remains deferred until the third user
 message. This instruction contract does not imply a live provider validation
 or change session-resume and pricing limitations.
 [src: file: backend/src/api/disc_prompts.rs:1152-1182#opencode_prompt_matches_its_injected_mcp_bridge_on_first_and_later_turns]
-[src: file: backend/src/acp.rs:1851#native_session_mcp_servers]
+[src: file: backend/src/acp.rs:1836#native_session_mcp_servers]
 
 The database test for OpenCode covers identity persistence and idempotent
 replay below the launch checks. A native ACP session can coordinate tasks in a
@@ -130,7 +130,7 @@ the same job.
   reads Claude, Codex and Gemini logs. Missing cost therefore remains unknown,
   never free. This is an implementation limit, not a protocol prohibition.
   [ACP v1 UsageUpdate, checked 2026-09-08](https://agentclientprotocol.com/protocol/v1/schema#usageupdate)
-  [src: file: backend/src/acp.rs:1698#usage_from_prompt_result]
+  [src: file: backend/src/acp.rs:1683#usage_from_prompt_result]
   [src: file: backend/src/acp/claude_adapter.rs:585-606#Cost]
 - **Statistics distinguish missing cost from a recorded zero.** Token-usage
   aggregates retain recorded amounts, fresh pricing estimates and unpriced
@@ -174,8 +174,8 @@ successful run. The runner tests exercise this path with a fake ACP transport
 for creation, resume and its existing fallback, streaming, usage, cancellation,
 and prompt/persistence failures. They do not invoke an agent CLI, and ACP token
 usage still has no implied price.
-[src: file: backend/src/agents/runner.rs:7552#acp_failure_diagnostic]
-[src: file: backend/src/agents/runner.rs:18818-18819#run_acp_session_streams_usage_through_agent_process]
+[src: file: backend/src/agents/runner.rs:7555#acp_failure_diagnostic]
+[src: file: backend/src/agents/runner.rs:18825-18826#run_acp_session_streams_usage_through_agent_process]
 [src: file: backend/src/core/redact.rs:2988-3525#redact_for_audit_artifact]
 
 ## Settings catalogue correction (KT-531 / KT-597)
@@ -231,5 +231,5 @@ explicit null, and preserves historical message models. Isolated API tests
 cover this path, not provider inference or a new browser qualification.
 [src: file: frontend/src/lib/agentSelection.ts:3-16#agentSettingsForSelection]
 [src: file: frontend/src/components/workflows/WorkflowDetail.tsx:1469#currentConnectionId]
-[src: file: frontend/src/pages/WorkflowsPage.tsx:1567#agentSettingsForSelection]
+[src: file: frontend/src/pages/WorkflowsPage.tsx:1589#agentSettingsForSelection]
 [src: file: backend/tests/discussion_target_model.rs:98-219#changing_agent_clears_the_previous_explicit_model]

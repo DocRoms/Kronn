@@ -70,7 +70,7 @@ pub struct GeneratedFile {
 }
 
 /// POST /api/docs/pdf — HTML → PDF.
-pub async fn generate_pdf(
+pub(crate) async fn generate_pdf(
     State(state): State<AppState>,
     Json(req): Json<PdfRequest>,
 ) -> Json<ApiResponse<GeneratedFile>> {
@@ -104,7 +104,7 @@ pub struct DocxRequest {
 /// POST /api/docs/docx — HTML → DOCX. Same HTML input as `/pdf` — the
 /// user chooses the output format at export time without the agent
 /// having to regenerate the content.
-pub async fn generate_docx(
+pub(crate) async fn generate_docx(
     State(state): State<AppState>,
     Json(req): Json<DocxRequest>,
 ) -> Json<ApiResponse<GeneratedFile>> {
@@ -134,7 +134,7 @@ pub struct XlsxRequest {
 }
 
 /// POST /api/docs/xlsx — Multi-sheet Excel from structured data.
-pub async fn generate_xlsx(
+pub(crate) async fn generate_xlsx(
     State(state): State<AppState>,
     Json(req): Json<XlsxRequest>,
 ) -> Json<ApiResponse<GeneratedFile>> {
@@ -162,7 +162,7 @@ pub struct CsvRequest {
 }
 
 /// POST /api/docs/csv — Flat CSV from a 2-D JSON array.
-pub async fn generate_csv(
+pub(crate) async fn generate_csv(
     State(state): State<AppState>,
     Json(req): Json<CsvRequest>,
 ) -> Json<ApiResponse<GeneratedFile>> {
@@ -194,7 +194,7 @@ pub struct PptxRequest {
 }
 
 /// POST /api/docs/pptx — PowerPoint deck from a structured slide list.
-pub async fn generate_pptx(
+pub(crate) async fn generate_pptx(
     State(state): State<AppState>,
     Json(req): Json<PptxRequest>,
 ) -> Json<ApiResponse<GeneratedFile>> {
@@ -358,7 +358,7 @@ pub async fn download_file(
 // ─── helpers ───────────────────────────────────────────────────────────────
 
 /// `~/.kronn/generated` — root dir for every agent-generated file.
-pub fn generated_root() -> Result<PathBuf, String> {
+pub(crate) fn generated_root() -> Result<PathBuf, String> {
     let home = directories::UserDirs::new()
         .map(|d| d.home_dir().to_path_buf())
         .ok_or_else(|| "home dir unknown".to_string())?;

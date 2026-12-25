@@ -76,7 +76,7 @@ pub fn pin(
 /// Return only the pinned worker's ownership, in the caller's transaction.
 /// Legacy executions may use an exact matching active key, but an unresolved
 /// identity must never be guessed from other bindings in the child room.
-pub fn return_to_origin(
+pub(crate) fn return_to_origin(
     conn: &Connection,
     execution_id: &str,
     session_pk: i64,

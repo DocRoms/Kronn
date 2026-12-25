@@ -148,7 +148,7 @@ pub fn update_quick_exec_pinned(conn: &Connection, id: &str, pinned: bool) -> Re
 ///
 /// KT-2212 (owner decision, 5 December 2026): the refusal also blocks the
 /// line's binary in its project ([`record_binary_block`]).
-pub fn record_activation_refusal(
+pub(crate) fn record_activation_refusal(
     conn: &Connection,
     item: &QuickExec,
     execution: &str,
@@ -241,7 +241,7 @@ pub fn step_block(
 /// A human refused `item`: its binary is blocked in its project. A global
 /// line blocks nothing (a level never approves a global line anyway). A later
 /// refusal of the same binary renews the block with this line and date.
-pub fn record_binary_block(conn: &Connection, item: &QuickExec) -> Result<()> {
+pub(crate) fn record_binary_block(conn: &Connection, item: &QuickExec) -> Result<()> {
     let Some(project) = item.project_id.as_deref().filter(|id| !id.is_empty()) else {
         return Ok(());
     };
@@ -565,7 +565,7 @@ fn settle_in(
 /// it: argv, variables, timeout, output format and project.
 type StoredExecution = (String, String, i64, String, Option<String>);
 
-pub fn clear_activation_refusal(conn: &Connection, id: &str) -> Result<()> {
+pub(crate) fn clear_activation_refusal(conn: &Connection, id: &str) -> Result<()> {
     conn.execute(
         "DELETE FROM quick_exec_activation_refusals WHERE quick_exec_id = ?1",
         [id],

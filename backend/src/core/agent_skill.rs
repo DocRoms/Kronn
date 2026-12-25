@@ -62,7 +62,7 @@ pub fn valid_name(name: &str) -> bool {
 /// Whether `name` can be a `$name` placeholder: an ASCII letter or `_`, then
 /// letters, digits, `_` or `-` (Claude Code's own example uses `from-lang`).
 /// A leading digit would read as the positional `$0`, `$1`…
-pub fn valid_argument_name(name: &str) -> bool {
+pub(crate) fn valid_argument_name(name: &str) -> bool {
     let mut chars = name.chars();
     chars
         .next()

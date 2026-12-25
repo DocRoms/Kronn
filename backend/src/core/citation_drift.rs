@@ -523,7 +523,7 @@ pub fn doc_files(project_path: &Path) -> Vec<String> {
 }
 
 /// Whether a project-relative file (or folder) a doc names still exists.
-pub fn cited_file_exists(project_path: &Path, file: &str) -> bool {
+pub(crate) fn cited_file_exists(project_path: &Path, file: &str) -> bool {
     resolve_cited(project_path, file).is_some_and(|path| path.exists())
 }
 
@@ -624,7 +624,7 @@ pub fn acknowledge(project_path: &Path, doc: &str) -> Result<SectionCitations, S
 
 /// As `acknowledge`, accepting only the gone prose paths in `shown` (what the
 /// human was shown, not what is gone at the click). `None` accepts them all.
-pub fn acknowledge_accepting(
+pub(crate) fn acknowledge_accepting(
     project_path: &Path,
     doc: &str,
     shown: Option<&BTreeMap<String, Vec<String>>>,
@@ -678,7 +678,7 @@ pub fn acknowledge_accepting(
 /// judge every doc, so one added since the validation must be clearable too.
 /// A section that is not a doc (an audit step's own name) is left to its other
 /// route. Only the gone paths in `shown` are accepted.
-pub fn acknowledge_docs(
+pub(crate) fn acknowledge_docs(
     project_path: &Path,
     sections: &[String],
     shown: &ShownPaths,

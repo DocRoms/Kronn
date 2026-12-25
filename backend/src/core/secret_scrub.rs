@@ -377,7 +377,7 @@ pub fn add_credential_value(set: &mut SecretSet, value: &str) {
 
 /// Whether a token is shaped like a credential: not a URL, and 8 bytes with
 /// a digit and a letter (not a path), or 20 bytes.
-pub fn credential_shaped(token: &str) -> bool {
+pub(crate) fn credential_shaped(token: &str) -> bool {
     let digit = token.chars().any(|c| c.is_ascii_digit());
     let letter = token.chars().any(char::is_alphabetic);
     !token.contains("://")
@@ -527,7 +527,7 @@ fn add_user_info(set: &mut SecretSet, value: &str) {
 ///
 /// Without `positions` (the words of a header that names no credential),
 /// only the tokens shaped like one and a URL's user info are added.
-pub fn add_credential_tokens(set: &mut SecretSet, value: &str, positions: bool) {
+pub(crate) fn add_credential_tokens(set: &mut SecretSet, value: &str, positions: bool) {
     let cleaned = ["\\n", "\\r", "\\t", "\\\"", "\\'"]
         .iter()
         .fold(without_references(value), |text, escape| {

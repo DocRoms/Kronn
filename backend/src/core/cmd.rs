@@ -187,7 +187,7 @@ pub mod real_agent_guard {
 
     /// Whether a live probe holds an allowance, so the guard stands down.
     /// Always `false` outside the library's own test build.
-    pub fn live_probe_open() -> bool {
+    pub(crate) fn live_probe_open() -> bool {
         if crate::core::test_mode::on() {
             #[cfg(any(test, feature = "test-support"))]
             {
@@ -207,7 +207,7 @@ pub mod real_agent_guard {
     /// `live_vault_probe_*`. Any other test, or the probe without the gate,
     /// stays refused.
     #[cfg(any(test, feature = "test-support"))]
-    pub fn live_probe_may_open(thread: Option<&str>, gate: Option<&str>) -> bool {
+    pub(crate) fn live_probe_may_open(thread: Option<&str>, gate: Option<&str>) -> bool {
         gate == Some("1") && thread.is_some_and(|name| name.contains(LIVE_PROBE_TEST))
     }
 
@@ -236,7 +236,7 @@ pub mod real_agent_guard {
 
     /// [`allow_live_probe`] for a given thread name and gate value.
     #[cfg(any(test, feature = "test-support"))]
-    pub fn allow_live_probe_for(
+    pub(crate) fn allow_live_probe_for(
         thread: Option<&str>,
         gate: Option<&str>,
     ) -> Option<LiveProbeAllowance> {
@@ -264,7 +264,7 @@ pub mod real_agent_guard {
     }
 
     /// Whether a program called `name` is an agent CLI.
-    pub fn is_agent_name(name: &str) -> bool {
+    pub(crate) fn is_agent_name(name: &str) -> bool {
         let stem = Path::new(name)
             .file_stem()
             .and_then(OsStr::to_str)
@@ -311,7 +311,7 @@ pub mod real_agent_guard {
     /// joined, and a detached refresh is never joined, so there the process is
     /// aborted instead: the test fails loudly rather than passing with a real
     /// CLI started.
-    pub fn refuse_real_agent(program: &OsStr, route: ChildRoute) {
+    pub(crate) fn refuse_real_agent(program: &OsStr, route: ChildRoute) {
         if !super::real_agents_forbidden() {
             return;
         }
@@ -402,7 +402,7 @@ pub fn sync_cmd_with<S: AsRef<OsStr>>(
 }
 
 /// [`sync_cmd_with`] for an already decided [`background_priority::Plan`].
-pub fn sync_cmd_planned(
+pub(crate) fn sync_cmd_planned(
     program: &OsStr,
     route: ChildRoute,
     plan: background_priority::Plan,
@@ -1063,7 +1063,7 @@ fn rebuild_for_tool(mut command: std::process::Command) -> std::process::Command
 }
 
 /// Whether [`REAL_SANDBOX_ENV`] is `1`.
-pub fn real_sandbox_opted_in() -> bool {
+pub(crate) fn real_sandbox_opted_in() -> bool {
     crate::core::child_env::var(REAL_SANDBOX_ENV).is_ok_and(|value| value == "1")
 }
 

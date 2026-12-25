@@ -372,7 +372,7 @@ pub fn template(id: &str) -> Option<&'static QuickExecTemplate> {
 ///
 /// The result still goes through `quick_exec::validate` — this function narrows
 /// what may be asked for, it does not replace the boundary.
-pub fn spec_from_template(
+pub(crate) fn spec_from_template(
     id: &str,
     cwd: &Path,
     arguments: &[String],

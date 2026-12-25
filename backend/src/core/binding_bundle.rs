@@ -15,7 +15,7 @@ const MAX_LINE_BYTES: usize = 512;
 const MAX_TEXT_BYTES: usize = 256 * 1024;
 
 /// The custom directives among `ids` that exist here, ordered by id.
-pub fn bundle_directives<'a>(ids: impl IntoIterator<Item = &'a String>) -> Vec<Directive> {
+pub(crate) fn bundle_directives<'a>(ids: impl IntoIterator<Item = &'a String>) -> Vec<Directive> {
     let wanted: BTreeSet<&String> = ids.into_iter().collect();
     let mut bundled: Vec<Directive> = directives::list_all_directives()
         .into_iter()
@@ -26,7 +26,7 @@ pub fn bundle_directives<'a>(ids: impl IntoIterator<Item = &'a String>) -> Vec<D
 }
 
 /// The custom profiles among `ids` that exist here, ordered by id.
-pub fn bundle_profiles<'a>(ids: impl IntoIterator<Item = &'a String>) -> Vec<AgentProfile> {
+pub(crate) fn bundle_profiles<'a>(ids: impl IntoIterator<Item = &'a String>) -> Vec<AgentProfile> {
     let wanted: BTreeSet<&String> = ids.into_iter().collect();
     let mut bundled: Vec<AgentProfile> = profiles::list_all_profiles()
         .into_iter()

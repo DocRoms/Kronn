@@ -155,7 +155,7 @@ pub fn apply_renames(project: &Path, template_docs: &Path) -> Result<Vec<Templat
     apply_renames_in(project, template_docs, None)
 }
 
-pub fn apply_renames_in(
+pub(crate) fn apply_renames_in(
     project: &Path,
     template_docs: &Path,
     allowed: Option<&[String]>,
@@ -253,7 +253,7 @@ pub fn record_audit(project_path: &Path, audit_type: &str) -> Result<(), String>
 }
 
 /// Recording audit metadata must not install files or adopt modified spec bytes.
-pub fn for_audit(
+pub(crate) fn for_audit(
     project: &Path,
     template_docs: &Path,
     previous: Option<&TemplateManifest>,

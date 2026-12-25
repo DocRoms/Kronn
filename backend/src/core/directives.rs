@@ -192,7 +192,7 @@ static DIRECTIVE_SNAPSHOTS: crate::core::resource_snapshot::RunSnapshotCache<Dir
 /// Resolve `ids` like `get_directives_by_ids`, but pin each directive's
 /// content to `run_id`: an edit or deletion made while this run is still
 /// executing doesn't change what this run already loaded.
-pub fn get_directives_snapshot(run_id: &str, ids: &[String]) -> Vec<Directive> {
+pub(crate) fn get_directives_snapshot(run_id: &str, ids: &[String]) -> Vec<Directive> {
     ids.iter()
         .filter_map(|id| DIRECTIVE_SNAPSHOTS.get_or_resolve(run_id, id, || get_directive(id)))
         .collect()
@@ -205,7 +205,7 @@ pub fn pin_directive_snapshot(run_id: &str, id: &str, directive: Directive) {
 
 /// Drop every directive snapshot pinned to `run_id`. Call once that run
 /// has finished so its resources don't stay pinned in memory.
-pub fn release_directives_snapshot(run_id: &str) {
+pub(crate) fn release_directives_snapshot(run_id: &str) {
     DIRECTIVE_SNAPSHOTS.release(run_id);
 }
 

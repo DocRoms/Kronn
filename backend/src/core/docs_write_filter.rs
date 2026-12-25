@@ -153,7 +153,7 @@ fn line_of(content: &str, offset: usize) -> usize {
 
 /// Regex denylist match. Returns the matched pattern name and the byte
 /// offset of the match on hit.
-pub fn match_denylist(content: &str) -> Option<(&'static str, usize)> {
+pub(crate) fn match_denylist(content: &str) -> Option<(&'static str, usize)> {
     denylist_matches(content)
         .next()
         .map(|(name, start, _end)| (name, start))
@@ -451,7 +451,7 @@ impl SensitiveSubstrings {
     }
 
     /// Whether a `.env*` file is among the sources: only those can be published defaults.
-    pub fn names_env_file(&self) -> bool {
+    pub(crate) fn names_env_file(&self) -> bool {
         self.entries
             .iter()
             .chain(&self.texts)
@@ -1315,7 +1315,7 @@ pub struct DocsAudit {
 /// worktree or index: another process may have authored any observed change.
 /// The caller must fail the step on rejection or an incomplete audit, and
 /// show the possible secrets.
-pub async fn audit_docs_writes(
+pub(crate) async fn audit_docs_writes(
     worktree: &Path,
     sensitive: &SensitiveSubstrings,
     before: &DocsSnapshot,

@@ -81,7 +81,7 @@ fn is_http_url(url: &str) -> bool {
 
 /// Trim, normalise and validate the answers; environments and people keep the
 /// first entry per kind/role.
-pub fn normalize_answers(
+pub(crate) fn normalize_answers(
     answers: &BriefingProjectAnswers,
 ) -> Result<BriefingProjectAnswers, String> {
     let mut out = answers.clone();
@@ -257,7 +257,7 @@ fn forge_label(v: BriefingForge) -> &'static str {
     }
 }
 
-pub fn branch_label(v: BriefingDefaultBranch) -> Option<&'static str> {
+pub(crate) fn branch_label(v: BriefingDefaultBranch) -> Option<&'static str> {
     match v {
         BriefingDefaultBranch::Unknown => None,
         BriefingDefaultBranch::Main => Some("main"),
@@ -267,7 +267,7 @@ pub fn branch_label(v: BriefingDefaultBranch) -> Option<&'static str> {
     }
 }
 
-pub fn commit_label(v: BriefingCommitConvention) -> &'static str {
+pub(crate) fn commit_label(v: BriefingCommitConvention) -> &'static str {
     match v {
         BriefingCommitConvention::Unknown => NOT_PROVIDED,
         BriefingCommitConvention::Conventional => "Conventional Commits",
@@ -276,7 +276,7 @@ pub fn commit_label(v: BriefingCommitConvention) -> &'static str {
     }
 }
 
-pub fn yes_no_label(v: BriefingYesNo) -> &'static str {
+pub(crate) fn yes_no_label(v: BriefingYesNo) -> &'static str {
     match v {
         BriefingYesNo::Unknown => NOT_PROVIDED,
         BriefingYesNo::Yes => "Required",
@@ -284,7 +284,7 @@ pub fn yes_no_label(v: BriefingYesNo) -> &'static str {
     }
 }
 
-pub fn merge_label(v: BriefingMergeStrategy) -> &'static str {
+pub(crate) fn merge_label(v: BriefingMergeStrategy) -> &'static str {
     match v {
         BriefingMergeStrategy::Unknown => NOT_PROVIDED,
         BriefingMergeStrategy::Squash => "Squash",
@@ -293,7 +293,7 @@ pub fn merge_label(v: BriefingMergeStrategy) -> &'static str {
     }
 }
 
-pub fn review_label(v: BriefingReviewPolicy) -> &'static str {
+pub(crate) fn review_label(v: BriefingReviewPolicy) -> &'static str {
     match v {
         BriefingReviewPolicy::Unknown => NOT_PROVIDED,
         BriefingReviewPolicy::NoReview => "No required review",
@@ -302,7 +302,7 @@ pub fn review_label(v: BriefingReviewPolicy) -> &'static str {
     }
 }
 
-pub fn cadence_label(v: BriefingReleaseCadence) -> &'static str {
+pub(crate) fn cadence_label(v: BriefingReleaseCadence) -> &'static str {
     match v {
         BriefingReleaseCadence::Unknown => NOT_PROVIDED,
         BriefingReleaseCadence::Continuous => "Continuous (every merge)",
@@ -331,7 +331,7 @@ fn external_doc_label(v: BriefingExternalDocKind) -> &'static str {
     }
 }
 
-pub fn role_label(v: BriefingPersonRole) -> &'static str {
+pub(crate) fn role_label(v: BriefingPersonRole) -> &'static str {
     match v {
         BriefingPersonRole::Arbiter => "Arbiter (final call)",
         BriefingPersonRole::TechLead => "Tech lead",
@@ -506,7 +506,7 @@ pub fn render_facts_section(answers: &BriefingProjectAnswers) -> Option<String> 
 /// `notes` without the sections under `headings` (each from its heading to the
 /// next `## ` heading or the end) and without any line starting with one of
 /// `machine_prefixes`.
-pub fn strip_sections(notes: &str, headings: &[&str], machine_prefixes: &[&str]) -> String {
+pub(crate) fn strip_sections(notes: &str, headings: &[&str], machine_prefixes: &[&str]) -> String {
     let mut out = String::with_capacity(notes.len());
     let mut skipping = false;
     for line in notes.split_inclusive('\n') {
@@ -532,7 +532,7 @@ pub fn strip_sections(notes: &str, headings: &[&str], machine_prefixes: &[&str])
 /// `notes` without the form-owned sections (`## Project facts`,
 /// `## Existing documentation`, `## Project rules`) and without any stray
 /// machine copy.
-pub fn strip_facts_section(notes: &str) -> String {
+pub(crate) fn strip_facts_section(notes: &str) -> String {
     strip_sections(
         notes,
         &[
@@ -550,7 +550,7 @@ pub fn strip_facts_section(notes: &str) -> String {
 
 /// The briefing as the audit prompts see it: the human-readable facts stay,
 /// the machine copies (which repeat them) go.
-pub fn strip_answers_line(notes: &str) -> String {
+pub(crate) fn strip_answers_line(notes: &str) -> String {
     strip_sections(
         notes,
         &[],
@@ -630,7 +630,7 @@ pub fn reattach_facts(previous: Option<&str>, reviewed: &str) -> String {
 /// The answers plus what the repository itself says: an empty forge/repository
 /// is taken from the project's git remote. The flag says the repository was
 /// inferred, so the page cites its source.
-pub fn effective_answers(
+pub(crate) fn effective_answers(
     answers: Option<BriefingProjectAnswers>,
     repo_url: Option<&str>,
 ) -> (BriefingProjectAnswers, bool) {
@@ -774,7 +774,7 @@ fn failure_reason(error: &str) -> String {
 /// Check what a configured connection can confirm, read-only: the Jira
 /// project key, the GitHub repository and its default branch. No connection
 /// is not an error, just "not verified".
-pub async fn run_checks<F, Fut>(
+pub(crate) async fn run_checks<F, Fut>(
     answers: &BriefingProjectAnswers,
     connections: &[(String, String)],
     probe: F,
@@ -914,7 +914,7 @@ where
 }
 
 /// The Confluence space key an address names (`…/wiki/spaces/<KEY>/…`).
-pub fn confluence_space_key(url: &str) -> Option<String> {
+pub(crate) fn confluence_space_key(url: &str) -> Option<String> {
     let rest = url.split("/spaces/").nth(1)?;
     let key: String = rest
         .chars()
@@ -986,7 +986,7 @@ where
 
 /// Render `docs/project.md`. Deterministic: same answers, checks and date give
 /// the same bytes.
-pub fn render_project_doc(
+pub(crate) fn render_project_doc(
     answers: &BriefingProjectAnswers,
     repo_inferred: bool,
     checks: &ProjectChecks,
@@ -1165,7 +1165,7 @@ pub enum ProjectDocWrite {
 }
 
 /// Write `docs/project.md` unless a human took it over.
-pub fn write_project_doc(
+pub(crate) fn write_project_doc(
     project_root: &Path,
     docs_dir: &Path,
     body: &str,
@@ -1251,7 +1251,7 @@ async fn api_probe(
 /// Audit hook: render `docs/project.md` from the briefing and the read-only
 /// checks, then seed `conventions/`, `gotchas/` and `people/` from the same
 /// briefing (KT-819). Never fails the audit; the report says what happened.
-pub async fn fill_project_doc_for_audit(
+pub(crate) async fn fill_project_doc_for_audit(
     state: &crate::AppState,
     project_id: &str,
     project_path: &Path,
@@ -1272,7 +1272,7 @@ pub async fn fill_project_doc_for_audit(
 }
 
 /// Render `docs/project.md` alone; a partial refresh fills a raw one with it (KT-2473).
-pub async fn write_project_page(
+pub(crate) async fn write_project_page(
     state: &crate::AppState,
     project_id: &str,
     project_path: &Path,

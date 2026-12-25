@@ -85,7 +85,7 @@ pub async fn set_briefing(
 /// Mirror the notes into `<docs>/briefing.md`: written when set, removed when
 /// cleared. No-op before the project has a docs directory (the DB column is
 /// then the only source, which `resolve_briefing_notes` falls back to).
-pub fn sync_briefing_file(
+pub(crate) fn sync_briefing_file(
     project_path: &std::path::Path,
     notes: Option<&str>,
 ) -> Result<(), String> {
@@ -195,7 +195,7 @@ fn restore_reviewed_briefing(
 /// with the form's project facts put back as answered. `project_root` is the
 /// project folder `briefing_file` lives under; every read and write of the
 /// file goes through `fs_guard` against it.
-pub async fn complete_reviewed_briefing(
+pub(crate) async fn complete_reviewed_briefing(
     state: &AppState,
     project_id: String,
     project_root: std::path::PathBuf,
@@ -502,7 +502,7 @@ pub enum BriefingDocsDirSource {
 /// override, else the folder it already documents itself in, else the global
 /// default, else `docs` (KT-1192). An existing folder wins over the global
 /// default so a documented project is never proposed a move.
-pub fn briefing_defaults(
+pub(crate) fn briefing_defaults(
     project_root: &std::path::Path,
     stored_override: Option<&str>,
     global_default: Option<&str>,
@@ -708,7 +708,7 @@ fn check_answers(form: &BriefingFormRequest) -> Result<(), BriefingSaveError> {
 /// Save the briefing answers: validation, docs folder and DB notes, in the
 /// caller's transaction; the returned effects run once it is committed.
 /// Shared by the form and the briefing cards (KT-1192).
-pub fn save_briefing_in(
+pub(crate) fn save_briefing_in(
     conn: &rusqlite::Connection,
     project: &Project,
     form: &BriefingFormRequest,
@@ -854,7 +854,7 @@ pub async fn save_briefing_form(
 
 /// `docs/briefing.md` from the form: the six questions, then the rendered
 /// form sections in their order, then the Kronn options.
-pub fn compose_briefing(
+pub(crate) fn compose_briefing(
     form: &BriefingFormRequest,
     project_facts: Option<String>,
     docs_section: Option<String>,

@@ -230,7 +230,7 @@ struct Scan {
 /// paths under `ignored` (that build's own `debug/`, whose paths Cargo relocates).
 /// Nothing is followed: a link or a special file anywhere it reads fails, and so
 /// does an entry it cannot read.
-pub fn drop_foreign_units(
+pub(crate) fn drop_foreign_units(
     debug: &Path,
     foreign_root: &Path,
     ignored: &[PathBuf],
@@ -347,7 +347,7 @@ fn scan_v1(debug: &Path, root: &[Vec<u8>], ignored: &[Vec<u8>]) -> io::Result<Sc
 
 /// The fingerprint directory of every unit of `debug`, in either layout; a link
 /// is neither listed nor followed.
-pub fn unit_fingerprint_dirs(debug: &Path) -> Vec<PathBuf> {
+pub(crate) fn unit_fingerprint_dirs(debug: &Path) -> Vec<PathBuf> {
     let real_dir = |path: &Path| std::fs::symlink_metadata(path).is_ok_and(|meta| meta.is_dir());
     let entries = move |dir: PathBuf| {
         real_dir(&dir)
@@ -444,7 +444,7 @@ fn is_real_dir(entry: &std::fs::DirEntry) -> bool {
 }
 
 /// The first symlink found under `root` (never followed), if any.
-pub fn first_symlink(root: &Path) -> io::Result<Option<PathBuf>> {
+pub(crate) fn first_symlink(root: &Path) -> io::Result<Option<PathBuf>> {
     let mut pending = vec![root.to_path_buf()];
     while let Some(dir) = pending.pop() {
         let meta = match std::fs::symlink_metadata(&dir) {
@@ -478,7 +478,7 @@ pub fn first_symlink(root: &Path) -> io::Result<Option<PathBuf>> {
 /// `lane_root` the mtime it has in `seed_root`, so Cargo sees what the seed built
 /// from as unchanged. A file that differs in kind or size is left as it is (it
 /// rebuilds). Returns how many were aligned.
-pub fn align_mtimes(lane_root: &Path, seed_root: &Path, files: &[PathBuf]) -> usize {
+pub(crate) fn align_mtimes(lane_root: &Path, seed_root: &Path, files: &[PathBuf]) -> usize {
     let mut aligned = 0;
     for file in files {
         let (Ok(seed), Ok(lane)) = (
@@ -524,7 +524,7 @@ fn set_mtime(root: &Path, file: &Path, time: std::time::SystemTime) -> io::Resul
 
 /// Give each regular file of `files` (relative to `root`) the mtime `time`;
 /// symlinks are not followed. Returns how many were dated.
-pub fn touch_files(root: &Path, files: &[PathBuf], time: std::time::SystemTime) -> usize {
+pub(crate) fn touch_files(root: &Path, files: &[PathBuf], time: std::time::SystemTime) -> usize {
     files
         .iter()
         .filter(|file| set_mtime(root, file, time).is_ok())

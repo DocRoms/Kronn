@@ -338,7 +338,7 @@ pub const REQUEST_PROOF_WINDOW_MS: i64 = 5 * 60 * 1000;
 
 /// KT-2369 — whether a peer's `at_ms` is within the window around `now`. Any
 /// i64 a peer sends is measured without overflow.
-pub fn within_window(now: i64, at_ms: i64) -> bool {
+pub(crate) fn within_window(now: i64, at_ms: i64) -> bool {
     now.abs_diff(at_ms) <= REQUEST_PROOF_WINDOW_MS as u64
 }
 
@@ -406,7 +406,7 @@ pub fn start_accepting_requests() {
 
 /// Whether a request proof is fresh and was never seen: each one is accepted
 /// once, within the window, and only when made after this process started.
-pub fn request_proof_fresh(proof: &str, at_ms: i64) -> bool {
+pub(crate) fn request_proof_fresh(proof: &str, at_ms: i64) -> bool {
     request_proof_fresh_since(
         proof,
         at_ms,

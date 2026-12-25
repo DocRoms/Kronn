@@ -43,7 +43,7 @@ fn contained_path(project_path: &Path, target: &str) -> Result<PathBuf, String> 
 }
 
 /// The target as it is now: `None` when the file is absent.
-pub fn read_target(project_path: &Path, target: &str) -> Result<Option<String>, String> {
+pub(crate) fn read_target(project_path: &Path, target: &str) -> Result<Option<String>, String> {
     // Read through the project's directory fds (KT-1595): the content is
     // written back (`mark_partial`, `clear_partial_marker`, `save_aside`), so a
     // parent swapped for a link after the walk must not make Kronn copy an
@@ -70,7 +70,7 @@ fn write_atomically(project_path: &Path, path: &Path, content: &str) -> Result<(
 
 /// Put `target` back as it was before the step: `pre` is its content then,
 /// `None` when it was absent. Returns whether anything changed on disk.
-pub fn restore_target(
+pub(crate) fn restore_target(
     project_path: &Path,
     target: &str,
     pre: Option<&str>,
@@ -128,7 +128,7 @@ fn save_aside(project_path: &Path, target: &str, content: &str) -> Result<String
 
 /// Mark the kept target of a failed step as partial. Returns whether a
 /// marker was written (`false`: nothing to mark — the file is absent or empty).
-pub fn mark_partial(
+pub(crate) fn mark_partial(
     project_path: &Path,
     target: &str,
     step: u32,
@@ -152,7 +152,7 @@ pub fn mark_partial(
 }
 
 /// Remove the partial marker of `target`, when it has one.
-pub fn clear_partial_marker(project_path: &Path, target: &str) -> Result<bool, String> {
+pub(crate) fn clear_partial_marker(project_path: &Path, target: &str) -> Result<bool, String> {
     let Some(content) = read_target(project_path, target)? else {
         return Ok(false);
     };
@@ -168,7 +168,7 @@ pub fn clear_partial_marker(project_path: &Path, target: &str) -> Result<bool, S
 /// differs from what it was before the step, keep it and mark it partial.
 /// `pre` is the snapshot taken before the agent ran. Returns the
 /// `target_state` to record, `None` when the step left its target alone.
-pub fn settle_failed_target(
+pub(crate) fn settle_failed_target(
     project_path: &Path,
     target: &str,
     pre: &TargetSnapshot,
@@ -248,7 +248,7 @@ impl KilledSettlement {
     }
 
     /// The target is whole: nothing a human has to look at.
-    pub fn is_whole(&self) -> bool {
+    pub(crate) fn is_whole(&self) -> bool {
         matches!(
             self.outcome,
             KilledOutcome::Restored | KilledOutcome::Untouched
@@ -256,7 +256,7 @@ impl KilledSettlement {
     }
 
     /// A target left unsound keeps its snapshot for the acceptance diff.
-    pub fn keeps_snapshot(&self) -> bool {
+    pub(crate) fn keeps_snapshot(&self) -> bool {
         !self.is_whole()
     }
 }
@@ -298,7 +298,7 @@ fn mark_instead(
 /// the agent write (see [`TargetWatch`]). Never silent: an error is
 /// [`KilledOutcome::Unsettled`], not "wrote nothing"; and content that is
 /// displaced and was not the agent's known output is kept aside first.
-pub fn settle_killed(
+pub(crate) fn settle_killed(
     project_path: &Path,
     target: &str,
     pre_content: Option<&str>,
@@ -453,7 +453,7 @@ pub fn pending_steps(
 /// touched, and nothing returned, when the project root is not there — a
 /// restore must not recreate an unmounted project; the steps stay open and are
 /// settled at the next boot or launch that finds the root.
-pub fn settle_pending(
+pub(crate) fn settle_pending(
     project_root: &Path,
     pending: &[crate::db::audit_runs::StepSnapshot],
 ) -> Vec<SettledStep> {
@@ -490,7 +490,7 @@ pub fn settle_pending(
 
 /// Record the verdicts of [`settle_pending`]: each step failed, with what
 /// became of its target.
-pub fn record_settled(
+pub(crate) fn record_settled(
     conn: &rusqlite::Connection,
     run_id: &str,
     settled: &[SettledStep],
@@ -511,7 +511,7 @@ pub fn record_settled(
 
 /// [`pending_steps`], [`settle_pending`] and [`record_settled`] in one go, for
 /// callers that own their connection (boot).
-pub fn settle_unfinished_steps(
+pub(crate) fn settle_unfinished_steps(
     conn: &rusqlite::Connection,
     run_id: &str,
     project_root: &Path,
@@ -691,7 +691,7 @@ impl LaunchRefusal {
     }
 
     /// The payload of the SSE `error` event a refused launch emits.
-    pub fn event_data(&self) -> String {
+    pub(crate) fn event_data(&self) -> String {
         match self.code {
             Some(code) => serde_json::json!({ "error": self.message, "error_code": code }),
             None => serde_json::json!({ "error": self.message }),
@@ -796,7 +796,7 @@ fn settle_open_runs_with(
 /// every open run of the project has its agents stopped and its unfinished steps
 /// settled before the launch takes its own snapshots. Returns how many steps
 /// were settled, or what to tell the human when the launch must be refused.
-pub async fn settle_open_runs_before_launch(
+pub(crate) async fn settle_open_runs_before_launch(
     db: &crate::db::Database,
     project_id: &str,
     project_root: &Path,
@@ -888,7 +888,7 @@ pub const COVERAGE_FRAGMENT: &str = "dimension coverage incomplete";
 pub const KILLED_FRAGMENT: &str = "stopped during step";
 
 impl AcceptBlocker {
-    pub fn of_reason(reason: &str) -> Option<Self> {
+    pub(crate) fn of_reason(reason: &str) -> Option<Self> {
         if reason.contains(KILLED_FRAGMENT) {
             Some(Self::Killed)
         } else if reason.contains(TRUNCATED_FRAGMENT) {
@@ -940,7 +940,7 @@ write): it was left in place under a partial marker, not overwritten"
 }
 
 /// The text recorded on a step the user cancelled.
-pub fn killed_reason(step: u32, settlement: &KilledSettlement) -> String {
+pub(crate) fn killed_reason(step: u32, settlement: &KilledSettlement) -> String {
     format!(
         "Audit {KILLED_FRAGMENT} {step} by the user: {}.",
         outcome_text(settlement)
@@ -948,7 +948,7 @@ pub fn killed_reason(step: u32, settlement: &KilledSettlement) -> String {
 }
 
 /// The text recorded on a step whose agent died with the backend.
-pub fn interrupted_reason(step: u32, settlement: &KilledSettlement) -> String {
+pub(crate) fn interrupted_reason(step: u32, settlement: &KilledSettlement) -> String {
     format!(
         "Audit {KILLED_FRAGMENT} {step} (the backend stopped): {}.",
         outcome_text(settlement)

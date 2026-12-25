@@ -178,7 +178,7 @@ pub fn strip_section(notes: &str) -> String {
 // ─── Audit prompt ───────────────────────────────────────────────────────────
 
 /// The steps that judge the code: every step writing a TD index.
-pub fn judges_code(target_file: &str) -> bool {
+pub(crate) fn judges_code(target_file: &str) -> bool {
     // By file name: a step target lives under the project's docs root (KT-1192).
     target_file
         .rsplit('/')
@@ -284,7 +284,7 @@ fn find_doc_section(content: &str) -> Option<(usize, usize)> {
 /// `content` with the generated section set to `rules`: replaced in place,
 /// inserted before the first `## ` heading, or removed when there is no rule.
 /// The rest of the doc is left byte for byte.
-pub fn upsert_doc_section(content: &str, rules: Option<&BriefingProjectRules>) -> String {
+pub(crate) fn upsert_doc_section(content: &str, rules: Option<&BriefingProjectRules>) -> String {
     let section = rules.filter(|r| !r.rules.is_empty()).map(doc_section);
     if let Some((start, end)) = find_doc_section(content) {
         let (head, tail) = (&content[..start], &content[end..]);
@@ -319,7 +319,7 @@ pub fn upsert_doc_section(content: &str, rules: Option<&BriefingProjectRules>) -
 
 /// Bring the coding-rules doc in line with the briefing's rules. No-op when
 /// the doc does not exist yet; `Ok(true)` when the file was rewritten.
-pub fn sync_coding_rules_doc(
+pub(crate) fn sync_coding_rules_doc(
     project_root: &Path,
     rules: Option<&BriefingProjectRules>,
 ) -> Result<bool, String> {
@@ -346,7 +346,7 @@ pub fn sync_coding_rules_doc(
 
 /// [`sync_coding_rules_doc`] from the briefing notes, for the audit hooks:
 /// never fails the audit, a failure is logged.
-pub fn sync_from_notes(project_root: &Path, notes: Option<&str>) {
+pub(crate) fn sync_from_notes(project_root: &Path, notes: Option<&str>) {
     let rules = notes.and_then(parse);
     if let Err(e) = sync_coding_rules_doc(project_root, rules.as_ref()) {
         tracing::warn!("project rules not written to the coding-rules doc: {e}");

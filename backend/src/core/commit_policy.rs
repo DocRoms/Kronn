@@ -161,7 +161,7 @@ impl CommitPolicy {
     }
 
     /// [`Self::detect`] with the Settings > Workers commit settings given.
-    pub fn detect_with(repo_path: &Path, global: &ProjectCommitSettings) -> Self {
+    pub(crate) fn detect_with(repo_path: &Path, global: &ProjectCommitSettings) -> Self {
         let (identity, identity_source) = resolve_identity(repo_path, global);
         let (signoff, signoff_source) = inherit_signoff(resolve_signoff(repo_path), global);
         Self {
@@ -203,7 +203,7 @@ impl CommitPolicy {
 
     /// Hand the identity to a `git` command. An amend keeps its author: only
     /// the committer is replaced.
-    pub fn apply_identity(&self, command: &mut Command, amend: bool) {
+    pub(crate) fn apply_identity(&self, command: &mut Command, amend: bool) {
         if !amend {
             command.env("GIT_AUTHOR_NAME", &self.identity.name);
             command.env("GIT_AUTHOR_EMAIL", &self.identity.email);
@@ -224,7 +224,7 @@ pub fn set_global_settings(settings: &ProjectCommitSettings) {
         .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(settings.clone());
 }
 
-pub fn global_settings() -> ProjectCommitSettings {
+pub(crate) fn global_settings() -> ProjectCommitSettings {
     GLOBAL_SETTINGS
         .read()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -277,7 +277,7 @@ pub fn register_project(project_path: &Path, settings: &ProjectCommitSettings) {
 }
 
 /// The settings of the project `repo_path` belongs to, when its card set any.
-pub fn registered_settings(repo_path: &Path) -> Option<ProjectCommitSettings> {
+pub(crate) fn registered_settings(repo_path: &Path) -> Option<ProjectCommitSettings> {
     let registry = PROJECT_SETTINGS
         .read()
         .unwrap_or_else(|poisoned| poisoned.into_inner());

@@ -232,7 +232,7 @@ impl ToolchainKind {
     /// dependencies: what a lane layers read-only from the main checkout. `None`
     /// for a toolchain that installs nothing there (Cargo's live in `target/`,
     /// which the lane warm-up owns).
-    pub fn dependency_dir(self) -> Option<&'static str> {
+    pub(crate) fn dependency_dir(self) -> Option<&'static str> {
         match self {
             Self::Node(_) => Some("node_modules"),
             Self::Composer => Some("vendor"),
@@ -310,7 +310,7 @@ impl PackageRoot {
 
     /// The directory name its dependencies are installed in (see
     /// [`ToolchainKind::dependency_dir`]).
-    pub fn dependency_dir(&self) -> Option<&'static str> {
+    pub(crate) fn dependency_dir(&self) -> Option<&'static str> {
         self.kind.dependency_dir()
     }
 
@@ -629,16 +629,9 @@ pub fn conventions_lines_in(profile: &[PackageRoot], lang: RoomLang) -> Vec<Stri
         .collect()
 }
 
-/// The "Project conventions" section of a worker's brief (KT-1747), composed
-/// from the toolchains detected in the worktree: what the project builds with and
-/// where it keeps its dependencies, so a worker uses the project's own tools
-/// instead of assuming Kronn's. Empty when nothing was detected.
-pub fn conventions_section(profile: &[PackageRoot], lang: RoomLang) -> String {
-    conventions_section_from(&conventions_lines_in(profile, lang), lang)
-}
-
-/// [`conventions_section`] from the lines already composed (toolchains, the
-/// project's own agent instructions, its commit format).
+/// The "Project conventions" section of a worker's brief (KT-1747), from the
+/// lines already composed (toolchains, the project's own agent instructions, its
+/// commit format). Empty when nothing was detected.
 pub fn conventions_section_from(lines: &[String], lang: RoomLang) -> String {
     if lines.is_empty() {
         return String::new();
@@ -731,7 +724,7 @@ pub struct CargoMetadata {
 pub type MetadataResolver<'a> = &'a dyn Fn(&Path) -> Result<CargoMetadata, String>;
 
 /// Parse the output of `cargo metadata --format-version 1 --no-deps`.
-pub fn parse_metadata(json: &[u8]) -> Result<CargoMetadata, String> {
+pub(crate) fn parse_metadata(json: &[u8]) -> Result<CargoMetadata, String> {
     let value: serde_json::Value =
         serde_json::from_slice(json).map_err(|error| format!("not JSON: {error}"))?;
     let path = |key: &str| {

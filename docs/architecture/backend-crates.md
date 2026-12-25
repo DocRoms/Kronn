@@ -490,6 +490,8 @@ a higher layer no longer compiles until it is moved up or the call is inverted.
 - To move a module, move its `pub mod` line from one root to the other. Paths
   in the rest of the code do not change.
 - Items used from another crate must be `pub`: `pub(crate)` stops at the crate.
+  Everything else stays `pub(crate)`: the compiler then reports what nothing
+  calls, which it cannot do for a `pub` item.
 - `impl` blocks of a type stay in the crate that defines the type.
 - A test binary links the hooks (see below) of its own crate and of the
   crates below it only. Run a module's tests in its new crate before moving

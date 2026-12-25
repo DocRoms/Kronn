@@ -33,7 +33,7 @@ to visibly stale `cached`, and record a normalized target-level error. A
 provider failure does not claim that an individual model disappeared.
 [src: file: backend/src/models/model_catalog.rs:1-8#Resolution]
 [src: file: backend/src/db/model_catalog.rs:569-743#reconcile_live]
-[src: file: backend/src/db/model_catalog.rs:754-783#record_refresh_failure]
+[src: file: backend/src/db/model_catalog.rs:744-773#record_refresh_failure]
 
 The former runtime literals are inserted once during startup and the runner's
 hot-path tier lookup is then projected from catalog rows. Editing the manual
@@ -83,7 +83,7 @@ model, and the run refuses it before any request. A shadow on one gives the
 [src: file: backend/src/api/external_api_connections.rs:1479-1491#catalog_declares_modality]
 [src: file: backend/src/api/external_api_connections.rs:1493-1547#catalog_models_from_body]
 [src: file: backend/src/api/external_api_connections.rs:1549-1564#merge_catalog]
-[src: file: backend/src/core/model_catalog/mod.rs:892-907#reconcile_http_catalog]
+[src: file: backend/src/db/model_catalog.rs:572-586#reconcile_live]
 
 ## Where OpenCode's models come from (KT-928)
 
@@ -100,8 +100,8 @@ nothing else of the response, and no OpenCode config or credential file, is
 read into the catalogue. A select option may also group its values (ACP allows
 both shapes): groups are flattened, a value offered twice is kept once.
 [src: file: backend/src/core/model_catalog/acp_discovery.rs:171-207#models_from_config_options]
-[src: file: backend/src/acp.rs:572-577#is_model_option_id]
-[src: file: backend/src/acp.rs:537-568#collect_config_values]
+[src: file: backend/src/acp.rs:554-559#is_model_option_id]
+[src: file: backend/src/acp.rs:519-550#collect_config_values]
 
 **The list depends on the directory.** OpenCode loads its providers per working
 directory: the user-level config (`opencode.json[c]` in its config directory),
@@ -130,7 +130,7 @@ If a project check fails, the project list cannot be read or more than 16
 projects qualify, Kronn keeps the results from successful sessions and treats
 the listing as partial. An absent model can be marked as disappeared only
 after a complete refresh.
-[src: file: backend/src/core/model_catalog/mod.rs:579-723#OPENCODE_PROJECT_CONFIGS]
+[src: file: backend/src/core/model_catalog/mod.rs:571-715#OPENCODE_PROJECT_CONFIGS]
 
 Known gaps: a model seen only through `OPENCODE_CONFIG` set in a user's shell,
 or through an `opencode.json` above the project directory, is not found, since
@@ -149,8 +149,8 @@ session that lists models without the chosen one used to be left on OpenCode's
 own default while every screen showed the chosen model; the launch is now
 refused, naming the model, before any prompt is sent.
 [src: file: backend/src/agents/runner.rs:7113-7167#offers_model_catalogue]
-[src: file: backend/src/acp.rs:2188-2197#offers_model_catalogue]
-[src: file: backend/src/acp.rs:2198-2229#select_model]
+[src: file: backend/src/acp.rs:2173-2182#offers_model_catalogue]
+[src: file: backend/src/acp.rs:2183-2214#select_model]
 
 ## Launch safety and UI
 
@@ -167,7 +167,7 @@ model still recorded `Available`. The cached provenance and error remain visible
 this is permission to attempt execution, not proof of account access. Missing CLI,
 authentication failures and unavailable/unknown identities are not covered by
 that exception, and other runtimes keep their existing failure policy.
-[src: file: backend/src/core/model_catalog/mod.rs:1397-1407#retained_claude_model]
+[src: file: backend/src/core/model_catalog/mod.rs:1357-1367#retained_claude_model]
 [src: file: backend/src/api/discussions/streaming.rs:5246-5293#preflight_resolve]
 [src: file: backend/src/workflows/runner.rs:2108-2222#preflight_resolve]
 [src: file: backend/src/workflows/steps.rs:1857-1914#preflight_workflow_launch]
@@ -238,8 +238,8 @@ adapter supports thread resume. Claude supports resume on both routes. Effort
 is transmitted on every supported fresh/resumed invocation; this feature does
 not add resume to the direct Codex runner. Delegated task workers take the
 same route as ordinary turns, with their isolated worker arguments.
-[src: file: backend/src/agents/runner.rs:16187-16227#reasoning_effort]
-[src: file: backend/src/agents/runner.rs:16318-16349#model_reasoning_effort]
+[src: file: backend/src/agents/runner.rs:16191-16231#reasoning_effort]
+[src: file: backend/src/agents/runner.rs:16322-16353#model_reasoning_effort]
 [src: file: backend/src/acp/claude_adapter.rs:399-412#reasoning_effort]
 [src: file: backend/src/acp/codex_adapter.rs:688-717#model_reasoning_effort]
 [src: file: backend/src/agents/runner.rs:6375-6403#adapter_task_worker_args]
@@ -311,10 +311,10 @@ capability isolation and same-model isolation across HTTP connections.
 Generated TypeScript remains owned by `make typegen`.
 [src: file: backend/src/db/migrations.rs:2276-2309#model_catalog_upgrades_from_its_immediate_predecessor]
 [src: file: backend/src/db/sql/162_model_catalog.sql:32-42#model_catalog_refresh_log]
-[src: file: backend/src/db/model_catalog.rs:1130-1176#reconcile_live_promotes_manual_entry_preserving_overrides]
-[src: file: backend/src/db/model_catalog.rs:1178-1200#reconcile_live_is_idempotent]
-[src: file: backend/src/db/model_catalog.rs:1352-1440#disappearance_downgrades_to_cached_never_deletes]
-[src: file: backend/src/db/model_catalog.rs:1546-1565#identical_http_model_ids_are_isolated_by_connection]
+[src: file: backend/src/db/model_catalog.rs:1120-1166#reconcile_live_promotes_manual_entry_preserving_overrides]
+[src: file: backend/src/db/model_catalog.rs:1168-1190#reconcile_live_is_idempotent]
+[src: file: backend/src/db/model_catalog.rs:1342-1430#disappearance_downgrades_to_cached_never_deletes]
+[src: file: backend/src/db/model_catalog.rs:1536-1555#identical_http_model_ids_are_isolated_by_connection]
 [src: file: docs/testing-quality.md:15-16#typegen]
 
 ## OpenCode Zen: cost hint and privacy note (KT-543)
@@ -335,7 +335,7 @@ operator-overridable through the same manual-entry path as
 of clearing it, so an unrelated edit (e.g. a rename) cannot silently wipe an
 auto-detected or previously-confirmed assessment.
 [src: file: backend/src/db/model_catalog.rs:525-556#derive_opencode_zen_overlay]
-[src: file: backend/src/db/model_catalog.rs:384-451#update_manual]
+[src: file: backend/src/db/model_catalog.rs:374-441#update_manual]
 [src: file: backend/src/db/sql/164_model_catalog_cost_privacy.sql:1-7#cost_hint]
 [src: file: backend/src/models/model_catalog.rs:266-297#UpsertManualModelRequest]
 [src: url: https://opencode.ai/docs/zen/]

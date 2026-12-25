@@ -3217,7 +3217,7 @@ pub fn redact_quick_prompt<P: Resource<kind::QuickPrompt>>(
     )
 }
 
-pub fn redact_quick_api<A: Resource<kind::QuickApi>>(
+pub(crate) fn redact_quick_api<A: Resource<kind::QuickApi>>(
     api: &mut A,
     found: &mut Vec<RedactedField>,
 ) -> Result<(), RedactionError> {
@@ -3225,7 +3225,7 @@ pub fn redact_quick_api<A: Resource<kind::QuickApi>>(
     redact_as(api, "quick_api", (&id, &name), QUICK_API, false, found)
 }
 
-pub fn redact_quick_exec<E: Resource<kind::QuickExec>>(
+pub(crate) fn redact_quick_exec<E: Resource<kind::QuickExec>>(
     exec: &mut E,
     found: &mut Vec<RedactedField>,
 ) -> Result<(), RedactionError> {

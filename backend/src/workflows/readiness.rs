@@ -118,7 +118,7 @@ pub fn assess_with_decision_models(
 /// The decision models Ollama's catalogue lists as available and the callable
 /// ones of the connections, or `None` when either cannot be read (the model
 /// check is then skipped, never guessed).
-pub fn installed_decision_models(conn: &rusqlite::Connection) -> Option<DecisionModels> {
+pub(crate) fn installed_decision_models(conn: &rusqlite::Connection) -> Option<DecisionModels> {
     let target = crate::db::model_catalog::agent_runtime_target_id(&AgentType::Ollama);
     let entries = crate::db::model_catalog::list_for_target(conn, &target).ok()?;
     let installed = entries
@@ -265,7 +265,7 @@ struct Sources<'a> {
 
 /// The API plugins with at least one saved configuration, by the host their
 /// base URL serves (KT-1216).
-pub fn configured_apis(conn: &rusqlite::Connection) -> anyhow::Result<Vec<ConfiguredApi>> {
+pub(crate) fn configured_apis(conn: &rusqlite::Connection) -> anyhow::Result<Vec<ConfiguredApi>> {
     let configured: std::collections::HashSet<String> = crate::db::mcps::list_configs(conn)?
         .into_iter()
         .map(|config| config.server_id)
@@ -285,7 +285,7 @@ pub fn configured_apis(conn: &rusqlite::Connection) -> anyhow::Result<Vec<Config
 /// a workflow that was never imported from a repository. A failed check (the
 /// alignment, the approval or the rendering could not be read) is `Err(_)`,
 /// never a missing approval.
-pub fn repository_approval_refusal(
+pub(crate) fn repository_approval_refusal(
     conn: &rusqlite::Connection,
     wf: &Workflow,
 ) -> Result<Option<String>, String> {
@@ -299,7 +299,7 @@ pub fn repository_approval_refusal(
 }
 
 /// Every check: sub-workflows, saved Quick Execs and the approval gate.
-pub fn assess_full(
+pub(crate) fn assess_full(
     root: &Workflow,
     workflows: &HashMap<String, Workflow>,
     quick_execs: &HashMap<String, QuickExec>,
@@ -1460,7 +1460,7 @@ pub struct PendingApprovals {
 
 /// Every workflow's pending approval lines, by id, read the way the workflow
 /// list reads readiness, with the sub-workflows each one checks.
-pub fn pending_approvals_by_workflow(
+pub(crate) fn pending_approvals_by_workflow(
     conn: &rusqlite::Connection,
 ) -> anyhow::Result<HashMap<String, PendingApprovals>> {
     let workflows = crate::db::workflows::list_workflows(conn)?;

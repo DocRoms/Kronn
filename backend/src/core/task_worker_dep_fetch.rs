@@ -258,7 +258,7 @@ pub struct CargoLockScan {
 /// Read a `Cargo.lock`: the registries it references, or why it is out of
 /// bounds. Any source other than crates.io — a git dependency, an alternate
 /// registry — refuses the whole lock, because `cargo fetch` fetches all of it.
-pub fn scan_cargo_lock(text: &str) -> Result<CargoLockScan, String> {
+pub(crate) fn scan_cargo_lock(text: &str) -> Result<CargoLockScan, String> {
     let table: toml::Table = toml::from_str(text)
         .map_err(|error| format!("Cargo.lock is not valid TOML: {}", first_line(&error)))?;
     let mut scan = CargoLockScan {
@@ -354,7 +354,7 @@ pub fn scan_cargo_lock(text: &str) -> Result<CargoLockScan, String> {
 /// The `Cargo.toml` of the scratch project: no worker setting, just a package
 /// depending on every locked crate at its exact version, with default features
 /// off so the resolve adds nothing the lock does not already hold.
-pub fn staged_cargo_manifest(crates: &[(String, String)]) -> Result<String, String> {
+pub(crate) fn staged_cargo_manifest(crates: &[(String, String)]) -> Result<String, String> {
     let mut dependencies = toml::Table::new();
     for (index, (name, version)) in crates.iter().enumerate() {
         let mut dependency = toml::Table::new();
@@ -455,7 +455,7 @@ const PNPM_SNAPSHOT_FIELDS: [(&str, FieldShape); 4] = [
 /// (anchors and aliases, merge keys, folded or flow scalars all resolve before
 /// the walk; a tag or a non-string value is refused). Fields outside the
 /// allow-list are stripped, not copied.
-pub fn scan_pnpm_lock(text: &str) -> Result<Option<PnpmLockScan>, String> {
+pub(crate) fn scan_pnpm_lock(text: &str) -> Result<Option<PnpmLockScan>, String> {
     let mut document: yaml_serde::Value = yaml_serde::from_str(text)
         .map_err(|error| format!("pnpm-lock.yaml is not valid YAML: {}", first_line(&error)))?;
     document
@@ -715,7 +715,7 @@ fn is_npm_tarball(value: &str) -> bool {
 /// file: only the [`WORKSPACE_KEYS`] survive, and only when their values are
 /// inert data (scalars, lists, maps; no tag, no `${…}` expansion). `Ok(None)`
 /// when nothing is left to write.
-pub fn workspace_allowlist(text: &str) -> Result<Option<String>, String> {
+pub(crate) fn workspace_allowlist(text: &str) -> Result<Option<String>, String> {
     let mut document: yaml_serde::Value = yaml_serde::from_str(text)
         .map_err(|error| format!("{PNPM_WORKSPACE} is not valid YAML: {}", first_line(&error)))?;
     document.apply_merge().map_err(|error| {
@@ -825,7 +825,7 @@ fn read_capped(path: &Path, cap: u64) -> Result<String, String> {
 
 /// The environment of a fetch command: what [`FETCH_ENV_NAMES`] (and `LC_*`)
 /// keeps of `parent`, then `set`. Never an inherited registry setting or token.
-pub fn fetch_env(
+pub(crate) fn fetch_env(
     parent: &[(OsString, OsString)],
     set: &[(&str, OsString)],
 ) -> Vec<(String, OsString)> {
@@ -1068,7 +1068,7 @@ fn stage_cargo_home(scratch: &Scratch, host_cargo_home: &Path) -> Result<PathBuf
 /// `Cargo.toml` (`[patch]`, `[source]`, `[registries]`) or its `.cargo/`, and
 /// never reads the operator's `CARGO_HOME` configuration or credentials
 /// ([`stage_cargo_home`]) nor any file of the operator's home.
-pub fn fetch_cargo(
+pub(crate) fn fetch_cargo(
     worktree: &Path,
     manifest_dir: &Path,
     cargo_home: Option<&Path>,
@@ -1174,7 +1174,7 @@ pub fn fetch_cargo(
 /// and `HOME` (with the Windows profile variables and `XDG_CONFIG_HOME`) is a
 /// directory of the scratch project, so `~/.npmrc` and pnpm's own `rc` files
 /// are the operator's no more.
-pub fn fetch_pnpm(
+pub(crate) fn fetch_pnpm(
     worktree: &Path,
     frontend: &Path,
     store: Option<&Path>,
@@ -1284,7 +1284,7 @@ pub fn seed_fetch(main_checkout: &Path) -> Option<crate::core::integration_seed:
 }
 
 /// [`seed_fetch`] with its scratch root and Cargo home given.
-pub fn seed_fetch_with(
+pub(crate) fn seed_fetch_with(
     scratch_root: PathBuf,
     cargo_home: Option<PathBuf>,
 ) -> crate::core::integration_seed::SeedFetch {

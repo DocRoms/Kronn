@@ -526,7 +526,7 @@ impl DocsRoot {
 /// The repository-relative name of a docs directory, for text that quotes
 /// it (`.ai`, `packages/x/docs`): the project is the nearest ancestor whose
 /// root resolves to `docs_dir`. `docs` when none does.
-pub fn rel_label_for_dir(docs_dir: &Path) -> String {
+pub(crate) fn rel_label_for_dir(docs_dir: &Path) -> String {
     for project in docs_dir.ancestors().skip(1) {
         let docs_root = DocsRoot::of(project);
         if docs_root.dir(project) == docs_dir {

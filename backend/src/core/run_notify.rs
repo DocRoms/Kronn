@@ -12,7 +12,7 @@ use crate::AppState;
 /// True for terminal states that warrant an alert — a real failure, a
 /// guard-stop, or an interruption (backend died mid-run). Success / Cancelled
 /// (user-initiated) / non-terminal states never notify.
-pub fn should_notify(status: &RunStatus) -> bool {
+pub(crate) fn should_notify(status: &RunStatus) -> bool {
     matches!(
         status,
         RunStatus::Partial | RunStatus::Failed | RunStatus::Interrupted | RunStatus::StoppedByGuard
@@ -57,7 +57,7 @@ fn resolve_url(cfg_url: Option<String>) -> Option<String> {
 }
 
 /// Fire the failure webhook if the run failed and a URL is configured.
-pub async fn notify_if_failed(state: &AppState, workflow: &Workflow, run: &WorkflowRun) {
+pub(crate) async fn notify_if_failed(state: &AppState, workflow: &Workflow, run: &WorkflowRun) {
     // A shadow run is a trial: its failure is read in Kronn, never paged. A
     // declared `on_result` Guard is a gate saying "not yet": a scheduled
     // workflow would page on every tick.
@@ -94,7 +94,7 @@ pub async fn notify_boot_interrupted(state: &AppState) {
 }
 
 /// Primitive-field variant shared by all notify origins.
-pub async fn notify_terminal(
+pub(crate) async fn notify_terminal(
     state: &AppState,
     workflow_name: &str,
     status: &RunStatus,
@@ -110,7 +110,7 @@ pub async fn notify_terminal(
 }
 
 /// KT-2339 — the one message of a schedule Kronn paused: the cause and the fix.
-pub fn build_paused_payload(workflow_name: &str, cause: &str, fix: &str) -> String {
+pub(crate) fn build_paused_payload(workflow_name: &str, cause: &str, fix: &str) -> String {
     let text = format!(
         "⏸️ Kronn — workflow “{workflow_name}” paused: its scheduled runs cannot succeed.\n\
          • cause: {cause}\n• fix: {fix}"
@@ -119,7 +119,7 @@ pub fn build_paused_payload(workflow_name: &str, cause: &str, fix: &str) -> Stri
 }
 
 /// Sends [`build_paused_payload`] when a URL is configured.
-pub async fn notify_paused(state: &AppState, workflow_name: &str, cause: &str, fix: &str) {
+pub(crate) async fn notify_paused(state: &AppState, workflow_name: &str, cause: &str, fix: &str) {
     let cfg_url = { state.config.read().await.server.failure_notify_url.clone() };
     let Some(url) = resolve_url(cfg_url) else {
         return;

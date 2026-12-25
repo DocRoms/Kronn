@@ -247,7 +247,7 @@ pub const REVERIFY_BLOCK: &str = include_str!("prompts/reverify-block.md");
 
 /// A legacy `ai/index.md` layout is moved to `docs/` by its migration first:
 /// an audit there would write a second tree beside it.
-pub fn legacy_layout_refusal(project: &std::path::Path) -> Option<serde_json::Value> {
+pub(crate) fn legacy_layout_refusal(project: &std::path::Path) -> Option<serde_json::Value> {
     crate::core::scanner::needs_docs_migration(project).then(|| {
         serde_json::json!({
             "error": "This project still uses the legacy ai/index.md layout. \
@@ -261,7 +261,7 @@ pub fn legacy_layout_refusal(project: &std::path::Path) -> Option<serde_json::Va
 /// explicit choice: every run that writes the folder (Full, partial,
 /// revalidation) refuses it the same way. `recorded_run`: a Full run this
 /// instance recorded stands for the record (see `DocsFolderState`).
-pub fn docs_folder_choice_refusal(
+pub(crate) fn docs_folder_choice_refusal(
     project: &std::path::Path,
     docs_root: &crate::core::docs_location::DocsRoot,
     recorded_run: bool,
@@ -282,7 +282,7 @@ pub fn docs_folder_choice_refusal(
 }
 
 /// Whether this instance recorded a Full run for the project.
-pub async fn has_recorded_full_run(state: &crate::AppState, project_id: &str) -> bool {
+pub(crate) async fn has_recorded_full_run(state: &crate::AppState, project_id: &str) -> bool {
     let id = project_id.to_string();
     state
         .db
@@ -293,7 +293,7 @@ pub async fn has_recorded_full_run(state: &crate::AppState, project_id: &str) ->
 
 /// Template steps reverify a filled target; finding and review steps always
 /// preserve existing text, including documents outside their nominal target.
-pub fn reverifies_target(
+pub(crate) fn reverifies_target(
     project: &std::path::Path,
     step_1_based: usize,
     step: &AnalysisStep,
@@ -307,7 +307,10 @@ pub fn reverifies_target(
 
 /// The step's own instructions, headed by the re-verification block when the
 /// target is already filled.
-pub fn step_prompt_body(step: &AnalysisStep, reverify: bool) -> std::borrow::Cow<'static, str> {
+pub(crate) fn step_prompt_body(
+    step: &AnalysisStep,
+    reverify: bool,
+) -> std::borrow::Cow<'static, str> {
     if reverify {
         let block = if step.target_file.ends_with("REVIEW") || !step.target_file.ends_with(".md") {
             REVERIFY_BLOCK.replace(
@@ -331,7 +334,7 @@ pub fn step_prompt_body(step: &AnalysisStep, reverify: bool) -> std::borrow::Cow
 /// Which prompt gate a step gets: chained sub-audit steps (past the
 /// foundation) open with the relevance gate; foundation steps and
 /// standalone sub-audits (deliberately chosen by the user) never do.
-pub fn gate_for_step(step_1_based: usize, first_chained_step: usize) -> &'static str {
+pub(crate) fn gate_for_step(step_1_based: usize, first_chained_step: usize) -> &'static str {
     if step_1_based >= first_chained_step {
         CHAINED_STEP_GATE
     } else {
@@ -396,7 +399,7 @@ pub fn finish_step_prompt(
 /// lot-3 #4): the deterministic detector signals, the stack-specific checklist
 /// AND the known-debt digest block travel together — a partial re-run of step 8 with only half the
 /// inputs would duplicate priors or miss anchored signals.
-pub fn step8_context_block(
+pub(crate) fn step8_context_block(
     signals: &[crate::core::audit_detectors::DetectedSignal],
     ecosystems: &[crate::core::audit_ecosystems::Ecosystem],
     prior_td_digests: &[reconciliation::PriorDigest],
@@ -419,7 +422,7 @@ pub fn step8_context_block(
 /// The decisions in force since before the run (`baseline` is
 /// `decisions.md` as the run found it), for every step that writes TD sheets
 /// (an `inconsistencies-*.md` index). Empty for other steps and when none.
-pub fn decisions_context_block(
+pub(crate) fn decisions_context_block(
     project: &std::path::Path,
     step: &AnalysisStep,
     baseline: &str,
@@ -466,7 +469,7 @@ const AUDIT_AGENTS: [crate::models::AgentType; 10] = [
 /// Why `agent` was refused, and who would have been accepted. One wording for the
 /// Full and the partial launch: the two used to disagree, and neither said which
 /// agents to pick instead.
-pub fn audit_refusal_message(agent: &crate::models::AgentType) -> String {
+pub(crate) fn audit_refusal_message(agent: &crate::models::AgentType) -> String {
     let accepted = AUDIT_AGENTS
         .iter()
         .map(crate::api::disc_helpers::agent_display_name)

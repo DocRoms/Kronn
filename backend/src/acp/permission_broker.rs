@@ -110,7 +110,7 @@ impl AcpSessionScope {
         }
     }
 
-    pub fn with_roots(mut self, roots: BrokerRoots) -> Self {
+    pub(crate) fn with_roots(mut self, roots: BrokerRoots) -> Self {
         self.roots = roots;
         self
     }
@@ -283,7 +283,7 @@ impl AcpPermissionBroker {
             });
     }
 
-    pub fn bind_protocol_session(&self, session_id: &str) -> Result<(), String> {
+    pub(crate) fn bind_protocol_session(&self, session_id: &str) -> Result<(), String> {
         let session_id = session_id.trim();
         if session_id.is_empty()
             || session_id.len() > 512
@@ -314,7 +314,7 @@ impl AcpPermissionBroker {
     /// Whether the audit rule (`core::audit_mcp_filter::AUDIT_MCP_EXCLUDED`)
     /// withholds `server_id` from this session. A withheld server is recorded
     /// as an explicit refusal, never silently missing.
-    pub fn audit_excludes(&self, server_id: &str) -> bool {
+    pub(crate) fn audit_excludes(&self, server_id: &str) -> bool {
         let excluded = self.is_audit_session()
             && crate::core::audit_mcp_filter::excluded_from_audit(server_id);
         if excluded {
@@ -331,7 +331,7 @@ impl AcpPermissionBroker {
     }
 
     /// `servers` without those the audit rule withholds from this session.
-    pub fn without_audit_excluded(
+    pub(crate) fn without_audit_excluded(
         &self,
         servers: Vec<super::AcpMcpServer>,
     ) -> Vec<super::AcpMcpServer> {
@@ -346,7 +346,7 @@ impl AcpPermissionBroker {
     /// or arguments to an authorized name. Only an exact candidate match is
     /// retained, and the returned value is the independently reconstructed
     /// canonical declaration rather than caller-owned data.
-    pub fn authorize_mcp_servers(
+    pub(crate) fn authorize_mcp_servers(
         &self,
         candidates: Vec<super::AcpMcpServer>,
     ) -> Vec<super::AcpMcpServer> {
@@ -434,7 +434,7 @@ impl AcpPermissionBroker {
     /// Trust the tool name the runtime reports in `session/update`
     /// `_meta.tool_name` (Vibe: `<group>.<tool>`, resolved by the runtime from
     /// its own MCP registry, never model text). Only Vibe's transport opts in.
-    pub fn identify_tools_by_runtime_name(&self) {
+    pub(crate) fn identify_tools_by_runtime_name(&self) {
         *self
             .runtime_tool_names
             .lock()
@@ -443,7 +443,7 @@ impl AcpPermissionBroker {
 
     /// Remember the runtime's tool name for a call of this session. A call id
     /// reported under two names identifies nothing.
-    pub fn observe_session_update(&self, message: &Value) {
+    pub(crate) fn observe_session_update(&self, message: &Value) {
         let mut guard = self
             .runtime_tool_names
             .lock()
@@ -519,7 +519,7 @@ impl AcpPermissionBroker {
 
     /// Register Kronn's own bridge, under the exact id this session declares it
     /// with. Only the runtime calls this, for the server it rebuilt itself.
-    pub fn register_trusted_mcp_server(&self, server: &super::AcpMcpServer) {
+    pub(crate) fn register_trusted_mcp_server(&self, server: &super::AcpMcpServer) {
         self.register_authorized_servers(std::slice::from_ref(server));
         *self
             .trusted_bridge
@@ -561,7 +561,7 @@ impl AcpPermissionBroker {
     /// The live answer to `session/request_permission`: the decision, plus on
     /// a refusal the reason in `_meta.kronn.refusal` (ACP's extension field),
     /// so a runtime that relays it lets the agent see why and what to change.
-    pub fn permission_response(&self, method: &str, params: &Value) -> Value {
+    pub(crate) fn permission_response(&self, method: &str, params: &Value) -> Value {
         let (mut response, refusal) = self.decide(method, params);
         if let Some(refusal) = refusal {
             response["_meta"] = json!({"kronn": {"refusal": refusal}});
@@ -841,7 +841,7 @@ impl AcpPermissionBroker {
     /// `clientCapabilities`), so a conformant agent should not call them. A
     /// non-conformant or defensive one gets a spec-correct JSON-RPC error
     /// (code, message) instead of a fabricated "result" object.
-    pub fn deny_unbound_capability(&self, method: &str) -> (i64, String) {
+    pub(crate) fn deny_unbound_capability(&self, method: &str) -> (i64, String) {
         let message = format!(
             "Kronn has not bound a scoped executor for '{method}'; this capability is not granted"
         );
@@ -854,7 +854,7 @@ impl AcpPermissionBroker {
     }
 
     /// Any other incoming client request Kronn does not implement.
-    pub fn deny_unknown_method(&self, method: &str) -> (i64, String) {
+    pub(crate) fn deny_unknown_method(&self, method: &str) -> (i64, String) {
         self.record(
             method,
             AcpPermissionVerdict::Deny,
@@ -865,7 +865,7 @@ impl AcpPermissionBroker {
 
     /// Static CLI policy for a Codex/Claude adapter session, computed once
     /// (no live callback exists) and audited exactly like a live decision.
-    pub fn session_policy(&self) -> AcpSessionPolicy {
+    pub(crate) fn session_policy(&self) -> AcpSessionPolicy {
         let policy = AcpSessionPolicy {
             claude_skip_permissions: self.full_access,
             codex_sandbox: codex_sandbox_for(self.full_access, crate::core::env::is_docker()),

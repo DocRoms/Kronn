@@ -116,7 +116,7 @@ pub struct ReconciliationEntry {
 /// skipping scaffolding (`README.md`, `TEMPLATE.md`, `_template.md`,
 /// `_reconciliation-*.md`, and any file starting with `_`).
 /// Returns an empty Vec on a fresh project (no tech-debt folder yet).
-pub fn snapshot_tech_debt_dir(docs_dir: &Path) -> Vec<TdSnapshot> {
+pub(crate) fn snapshot_tech_debt_dir(docs_dir: &Path) -> Vec<TdSnapshot> {
     let td_dir = docs_dir.join("tech-debt");
     if !td_dir.is_dir() {
         return Vec::new();
@@ -182,7 +182,7 @@ use crate::core::audit_validation::TdDecision;
 /// but parses id/severity/title instead of hashing. Empty Vec on a fresh
 /// project (no folder yet) — the caller treats empty as "first audit, no
 /// dedup list to inject".
-pub fn digest_prior_tech_debt(docs_dir: &Path) -> Vec<PriorDigest> {
+pub(crate) fn digest_prior_tech_debt(docs_dir: &Path) -> Vec<PriorDigest> {
     let td_dir = docs_dir.join("tech-debt");
     if !td_dir.is_dir() {
         return Vec::new();
@@ -293,7 +293,7 @@ fn severity_rank(s: &str) -> u8 {
 /// them (Carried + anti-repetition) — into an explicit "fresh full pass,
 /// these are just a dedup list" contract. Returns "" when there are no
 /// priors (caller guards on this, but defensive).
-pub fn render_known_debt_block(
+pub(crate) fn render_known_debt_block(
     priors: &[PriorDigest],
     docs_root: &crate::core::docs_location::DocsRoot,
 ) -> String {
@@ -368,7 +368,7 @@ pub struct TdValidationScope {
 
 impl TdValidationScope {
     /// Listed TDs exist and every one of them is decided.
-    pub fn all_decided(&self) -> bool {
+    pub(crate) fn all_decided(&self) -> bool {
         self.listed > 0 && self.undecided.is_empty()
     }
 }
@@ -404,7 +404,7 @@ pub fn td_validation_scope(project_path: &Path, index_files: &[String]) -> TdVal
 ///
 /// Pattern: `TD-` followed by 8 digits, `-`, then a lowercase-kebab
 /// slug. Matches the file-stem convention used everywhere else.
-pub fn parse_index_td_ids(index_content: &str) -> std::collections::HashSet<String> {
+pub(crate) fn parse_index_td_ids(index_content: &str) -> std::collections::HashSet<String> {
     let mut ids = std::collections::HashSet::new();
     let bytes = index_content.as_bytes();
     let mut i = 0;
@@ -463,7 +463,7 @@ pub fn compute_delta(snapshot: &[TdSnapshot]) -> Vec<(TdSnapshot, DeltaKind)> {
 /// A byte-identical detail file whose id is still listed is `Carried`
 /// (healthy re-emission); only a byte-identical file whose id has
 /// DISAPPEARED from the index is an `Unchanged` reconciliation candidate.
-pub fn compute_delta_with_index(
+pub(crate) fn compute_delta_with_index(
     snapshot: &[TdSnapshot],
     still_listed: &std::collections::HashSet<String>,
 ) -> Vec<(TdSnapshot, DeltaKind)> {
@@ -590,7 +590,7 @@ where
 
 /// The text of `path`, read through the project's directory fds (KT-1595);
 /// `None` when it is missing, not text, a link, or outside `root`.
-pub fn read_text_under(root: &Path, path: &Path) -> Option<String> {
+pub(crate) fn read_text_under(root: &Path, path: &Path) -> Option<String> {
     crate::core::fs_guard::guarded_read(root, path)
         .ok()
         .flatten()
@@ -599,7 +599,7 @@ pub fn read_text_under(root: &Path, path: &Path) -> Option<String> {
 
 /// Like [`read_text_under`], but a refusal of a link (or of a path leaving the
 /// root) is an error: the caller stops instead of reading "nothing".
-pub fn read_text_strict(root: &Path, path: &Path) -> Result<Option<String>, String> {
+pub(crate) fn read_text_strict(root: &Path, path: &Path) -> Result<Option<String>, String> {
     match crate::core::fs_guard::guarded_read(root, path) {
         Ok(Some(bytes)) => Ok(String::from_utf8(bytes).ok()),
         Ok(None) => Ok(None),
@@ -621,7 +621,7 @@ pub fn read_text_strict(root: &Path, path: &Path) -> Result<Option<String>, Stri
 /// Conservative on purpose — false positives ("signature still present")
 /// are safer than false negatives because they make the agent re-audit
 /// next time instead of silently dropping a real issue.
-pub fn check_signature_in_source(snap: &TdSnapshot, project_path: &Path) -> Option<bool> {
+pub(crate) fn check_signature_in_source(snap: &TdSnapshot, project_path: &Path) -> Option<bool> {
     // Every read goes through the project's directory fds (KT-1595): the sheet
     // and each pointed-at file are read after an agent ran, so a link planted
     // or swapped in — or a pointer naming a path outside the project — is
@@ -668,7 +668,7 @@ pub fn check_signature_in_source(snap: &TdSnapshot, project_path: &Path) -> Opti
 /// Render the reconciliation report markdown. Caller writes it to
 /// `docs/tech-debt/_reconciliation-<date>.md` (filename leading
 /// underscore keeps it out of `count_tech_debt`'s set).
-pub fn render_report(
+pub(crate) fn render_report(
     entries: &[ReconciliationEntry],
     audit_date: &str,
     audit_kind: &str,
@@ -786,7 +786,7 @@ pub struct Pointer {
     pub snippet: Option<String>,
 }
 
-pub fn parse_pointers(content: &str) -> Vec<Pointer> {
+pub(crate) fn parse_pointers(content: &str) -> Vec<Pointer> {
     let mut out = Vec::new();
     let mut in_where = false;
     for line in content.lines() {

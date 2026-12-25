@@ -75,7 +75,7 @@ pub struct Detected {
 impl Detected {
     /// The macOS clang default, only for a project that builds C through `cc`.
     /// `macos` and `builds_c` are parameters so the rule is testable anywhere.
-    pub fn for_host(macos: bool, builds_c_through_cc: bool) -> Self {
+    pub(crate) fn for_host(macos: bool, builds_c_through_cc: bool) -> Self {
         let env = if macos && builds_c_through_cc {
             compiler_temp_env_for(true)
                 .into_iter()
@@ -520,7 +520,7 @@ pub fn all_validation_executables() -> Vec<String> {
 /// The lane's compiler environment as variables a command can carry. A name is
 /// interned: an environment is `&'static str`-named across the lane code, and
 /// the set of names an owner declares is tiny and fixed.
-pub fn compiler_env_for(
+pub(crate) fn compiler_env_for(
     worktree: &Path,
     main_checkout: Option<&Path>,
 ) -> Vec<(&'static str, OsString)> {
@@ -631,7 +631,7 @@ pub mod test_guard {
         own(GUARD.write().await)
     }
 
-    pub fn owns_snapshot() -> bool {
+    pub(crate) fn owns_snapshot() -> bool {
         OWNER.with(Cell::get)
     }
 
@@ -654,7 +654,7 @@ pub mod test_guard {
         FailingListing
     }
 
-    pub fn listing_fails() -> bool {
+    pub(crate) fn listing_fails() -> bool {
         LISTING_FAILS.with(Cell::get)
     }
 }

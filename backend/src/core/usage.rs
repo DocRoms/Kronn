@@ -187,7 +187,7 @@ struct RawTotals {
 /// Validate the requested period and return the ccusage subcommand name.
 /// Defaults to `daily` for anything unexpected (never trusts caller input
 /// blindly into the shell).
-pub fn normalize_period(period: &str) -> &'static str {
+pub(crate) fn normalize_period(period: &str) -> &'static str {
     match period {
         "weekly" => "weekly",
         "monthly" => "monthly",
@@ -397,7 +397,7 @@ fn package_runner_cache_roots(home: Option<&Path>) -> Vec<PathBuf> {
     roots
 }
 
-pub fn resolve_ccusage_program() -> Result<PathBuf, String> {
+pub(crate) fn resolve_ccusage_program() -> Result<PathBuf, String> {
     if let Some(explicit) = crate::core::child_env::var_os("KRONN_CCUSAGE_BIN")
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
@@ -427,7 +427,7 @@ pub fn resolve_ccusage_program() -> Result<PathBuf, String> {
 /// Probe the same ccusage executable resolution path used for usage reports.
 /// This only asks for its installed version; it never downloads or updates a
 /// package-runner cache.
-pub async fn installed_ccusage_version() -> Option<String> {
+pub(crate) async fn installed_ccusage_version() -> Option<String> {
     let program = resolve_ccusage_program().ok()?;
     crate::core::versions::installed_version(&program).await
 }
@@ -440,7 +440,7 @@ fn usage_home_for_command(explicit: Option<OsString>, in_docker: bool) -> Option
 
 /// Parse ccusage `--json` stdout (for the given period kind) into a UsageReport.
 /// Pure — unit-testable without invoking the binary.
-pub fn parse_report(period_kind: &str, json: &[u8]) -> Result<UsageReport, String> {
+pub(crate) fn parse_report(period_kind: &str, json: &[u8]) -> Result<UsageReport, String> {
     let v: serde_json::Value =
         serde_json::from_slice(json).map_err(|e| format!("invalid ccusage JSON: {e}"))?;
 
@@ -526,7 +526,10 @@ pub fn parse_report(period_kind: &str, json: &[u8]) -> Result<UsageReport, Strin
 
 /// The `ccusage` process: the base environment only (KT-1006), plus where
 /// Claude's logs live when the user moved them.
-pub fn ccusage_command(program: &std::path::Path, period_kind: &str) -> tokio::process::Command {
+pub(crate) fn ccusage_command(
+    program: &std::path::Path,
+    period_kind: &str,
+) -> tokio::process::Command {
     use crate::core::child_env::{self, ChildRoute};
     let mut command = crate::core::cmd::async_cmd(program, ChildRoute::Tool);
     command.arg(period_kind).arg("--json");
@@ -552,7 +555,7 @@ pub fn ccusage_command(program: &std::path::Path, period_kind: &str) -> tokio::p
 /// caller surfaces it as a friendly "usage reporting unavailable" message
 /// (e.g. in local dev where ccusage isn't installed; it ships in the Docker
 /// image).
-pub async fn fetch_usage(period: &str) -> Result<UsageReport, String> {
+pub(crate) async fn fetch_usage(period: &str) -> Result<UsageReport, String> {
     let period_kind = normalize_period(period);
     let program = resolve_ccusage_program()?;
     let mut command = ccusage_command(&program, period_kind);

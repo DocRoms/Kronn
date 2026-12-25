@@ -79,7 +79,7 @@ fn blank_to_none(value: Option<String>) -> Option<String> {
         .filter(|text| !text.is_empty())
 }
 
-pub fn validate_context(context: &AssistantContext) -> Result<(), String> {
+pub(crate) fn validate_context(context: &AssistantContext) -> Result<(), String> {
     bounded("target_id", context.target_id.as_deref(), MAX_ID_CHARS)?;
     bounded("target_step", context.target_step.as_deref(), MAX_ID_CHARS)?;
     bounded("plugin_id", context.plugin_id.as_deref(), MAX_ID_CHARS)?;
@@ -96,7 +96,7 @@ pub fn validate_context(context: &AssistantContext) -> Result<(), String> {
     Ok(())
 }
 
-pub fn validate_update(request: &UpdateAssistantConversationRequest) -> Result<(), String> {
+pub(crate) fn validate_update(request: &UpdateAssistantConversationRequest) -> Result<(), String> {
     bounded("target_id", request.target_id.as_deref(), MAX_ID_CHARS)?;
     bounded("target_step", request.target_step.as_deref(), MAX_ID_CHARS)?;
     bounded(
@@ -348,7 +348,7 @@ impl std::error::Error for PageOutdated {}
 
 /// The reload sentence in `language` (an interface language), English for
 /// any other.
-pub fn page_outdated_sentence(language: &str) -> &'static str {
+pub(crate) fn page_outdated_sentence(language: &str) -> &'static str {
     match language {
         "fr" => "Cette page n'est plus à jour : rechargez-la, puis renvoyez votre message. Rien n'a été envoyé.",
         "es" => "Esta página está desactualizada: vuelva a cargarla y envíe de nuevo su mensaje. No se ha enviado nada.",

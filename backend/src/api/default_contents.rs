@@ -8,7 +8,9 @@ use crate::models::{ApiErrorCode, ApiResponse};
 use crate::AppState;
 
 /// GET /api/defaults/todo
-pub async fn todo_status(State(state): State<AppState>) -> Json<ApiResponse<DefaultTodoStatus>> {
+pub(crate) async fn todo_status(
+    State(state): State<AppState>,
+) -> Json<ApiResponse<DefaultTodoStatus>> {
     match state.db.with_read_conn(default_todo::status).await {
         Ok(status) => Json(ApiResponse::ok(status)),
         Err(error) => Json(ApiResponse::err(error.to_string())),
@@ -16,7 +18,7 @@ pub async fn todo_status(State(state): State<AppState>) -> Json<ApiResponse<Defa
 }
 
 /// POST /api/defaults/todo/install — a fresh copy of Kronn's board.
-pub async fn install_todo(
+pub(crate) async fn install_todo(
     State(state): State<AppState>,
     bridge: Option<axum::Extension<crate::core::bridge_token::BridgeCaller>>,
     marker: crate::core::bridge_token::AgentMark,

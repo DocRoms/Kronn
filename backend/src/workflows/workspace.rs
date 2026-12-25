@@ -52,7 +52,7 @@ pub enum MainTreeRefusal {
 pub const MAIN_TREE_WAIT_ENV: &str = "KRONN_MAIN_TREE_WAIT_SECS";
 pub const DEFAULT_MAIN_TREE_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
 
-pub fn main_tree_wait_from(raw: Option<&str>) -> std::time::Duration {
+pub(crate) fn main_tree_wait_from(raw: Option<&str>) -> std::time::Duration {
     raw.and_then(|value| value.trim().parse::<u64>().ok())
         .map(std::time::Duration::from_secs)
         .unwrap_or(DEFAULT_MAIN_TREE_WAIT)
@@ -285,7 +285,7 @@ pub struct KeptCheckout {
 
 impl KeptCheckout {
     /// Whether its removal stopped part way: what is left is to remove by hand.
-    pub fn partly_removed(&self) -> bool {
+    pub(crate) fn partly_removed(&self) -> bool {
         self.reason
             .starts_with(crate::core::worktree::PARTLY_REMOVED)
     }
@@ -453,7 +453,7 @@ pub async fn remove_inspected_checkout(
 /// Sanitize a workflow name for use in branch names and directory paths.
 /// Keeps alphanumeric, dash, and underscore; replaces everything else with `-`. Composed
 /// (NFC), as git spells a worktree's folder and id on macOS (KT-2100).
-pub fn sanitize_name(name: &str) -> String {
+pub(crate) fn sanitize_name(name: &str) -> String {
     use unicode_normalization::UnicodeNormalization;
     name.nfc()
         .map(|c| {
@@ -914,7 +914,7 @@ async fn fetch_remote_branch_once(
 /// The commit a run starts from. A `base_ref` naming a remote branch is fetched
 /// first: the author asked for that tip, so a failed fetch refuses the run
 /// rather than silently starting from a stale copy.
-pub async fn resolve_base_ref(
+pub(crate) async fn resolve_base_ref(
     repo: &Path,
     base_ref: &str,
     fetch_timeout: std::time::Duration,
@@ -1305,7 +1305,7 @@ pub fn build_branch_name(workflow_name: &str, run_id: &str) -> String {
 }
 
 /// Build the worktree directory name: `<sanitized_name>-<run_id_prefix>`.
-pub fn build_worktree_dir_name(workflow_name: &str, run_id: &str) -> String {
+pub(crate) fn build_worktree_dir_name(workflow_name: &str, run_id: &str) -> String {
     let sanitized = sanitize_name(workflow_name);
     format!("{}-{}", sanitized, &run_id[..8.min(run_id.len())])
 }
@@ -1341,7 +1341,7 @@ impl Workspace {
 
     /// [`Self::create_before_hooks`] without the project's agent configs: the
     /// caller writes its own changes first, then copies the configs they lack.
-    pub async fn create_before_hooks_without_configs(
+    pub(crate) async fn create_before_hooks_without_configs(
         repo_path: &Path,
         workflow_name: &str,
         run_id: &str,

@@ -282,7 +282,7 @@ static PROFILE_SNAPSHOTS: crate::core::resource_snapshot::RunSnapshotCache<Agent
 /// Resolve a profile like `get_profile`, but pin its content to `run_id`:
 /// an edit or deletion made while this run is still executing doesn't
 /// change what this run already loaded.
-pub fn get_profile_snapshot(run_id: &str, id: &str) -> Option<AgentProfile> {
+pub(crate) fn get_profile_snapshot(run_id: &str, id: &str) -> Option<AgentProfile> {
     PROFILE_SNAPSHOTS.get_or_resolve(run_id, id, || get_profile(id))
 }
 
@@ -293,7 +293,7 @@ pub fn pin_profile_snapshot(run_id: &str, id: &str, profile: AgentProfile) {
 
 /// Drop every profile snapshot pinned to `run_id`. Call once that run has
 /// finished so its resources don't stay pinned in memory.
-pub fn release_profiles_snapshot(run_id: &str) {
+pub(crate) fn release_profiles_snapshot(run_id: &str) {
     PROFILE_SNAPSHOTS.release(run_id);
 }
 

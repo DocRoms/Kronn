@@ -513,7 +513,7 @@ fn ai_doc_folders(project: &Path, docs_root: &DocsRoot) -> Vec<String> {
 impl StepRemit {
     /// Record the state before the agent runs. `None` outside a git repository
     /// or before its first commit: there is no history to protect.
-    pub fn capture_blocking(project: &Path, docs_root: &DocsRoot) -> Option<Self> {
+    pub(crate) fn capture_blocking(project: &Path, docs_root: &DocsRoot) -> Option<Self> {
         let Some(head) = git_text(project, &["rev-parse", "--verify", "-q", "HEAD"]) else {
             // Outside a repository (or before its first commit) there is no
             // history to protect; inside one, an unreadable HEAD (an orphan
@@ -661,7 +661,7 @@ impl StepRemit {
 
     /// Put the repository back inside the step's remit. Idempotent: run after
     /// every attempt, a second call finds nothing left to do.
-    pub fn settle_blocking(&self) -> RemitReport {
+    pub(crate) fn settle_blocking(&self) -> RemitReport {
         let mut report = RemitReport::default();
         if self.unguarded {
             report.warnings.push(
@@ -1231,7 +1231,7 @@ impl StepRemit {
 }
 
 /// One `step_warning` event per finding, for a pipeline to relay.
-pub fn warning_events(
+pub(crate) fn warning_events(
     step: impl serde::Serialize + Copy,
     file: &str,
     report: &RemitReport,

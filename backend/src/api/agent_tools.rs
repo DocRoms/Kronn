@@ -278,7 +278,7 @@ impl KronnToolExecutor {
     /// The same catalogue for the Test button of one step. It has no run, so a
     /// press is its own scope for the media guard, never shared with another
     /// press, workflow or project; a dry run bills nothing.
-    pub fn workflow_test_arc(
+    pub(crate) fn workflow_test_arc(
         state: AppState,
         project_id: Option<String>,
         step_name: String,
@@ -553,7 +553,7 @@ pub const TOOL_FAMILIES: &[(&str, &str, &[&str])] = &[
 
 /// Use full declarations by default. Native-model measurements in docs/research/
 /// showed lower success with tiering; keep it opt-in via KRONN_TIERED_TOOLS=1.
-pub fn tiered_tools_enabled() -> bool {
+pub(crate) fn tiered_tools_enabled() -> bool {
     explicit_tiering(
         crate::core::child_env::var("KRONN_TIERED_TOOLS")
             .ok()
@@ -651,7 +651,7 @@ pub fn tiered(catalogue: Vec<Value>) -> Vec<Value> {
 static TOOL_CATALOGUE: std::sync::LazyLock<Vec<Value>> =
     std::sync::LazyLock::new(build_tool_catalogue);
 
-pub fn tool_catalogue() -> Vec<Value> {
+pub(crate) fn tool_catalogue() -> Vec<Value> {
     TOOL_CATALOGUE.clone()
 }
 
@@ -1302,7 +1302,7 @@ fn derived_media_idempotency_key(discussion_id: &str, arguments: &Value) -> Stri
         .collect()
 }
 
-pub fn is_orchestration_tool(name: &str) -> bool {
+pub(crate) fn is_orchestration_tool(name: &str) -> bool {
     orchestration_tool_catalogue()
         .iter()
         .any(|tool| tool["function"]["name"] == name)

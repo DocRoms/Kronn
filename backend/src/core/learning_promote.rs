@@ -69,7 +69,7 @@ fn render_evidence(e: &Evidence) -> String {
 /// and the write is REFUSED if it carries a fabricated `[src:]` — so we never
 /// commit a contaminated line to a truth file (and never need to roll back a
 /// file already written).
-pub fn promote_to_file(target: &Path, learning: &Learning, roots: &[&Path]) -> Result<()> {
+pub(crate) fn promote_to_file(target: &Path, learning: &Learning, roots: &[&Path]) -> Result<()> {
     // Serialize the whole read-modify-write so concurrent promotions to the same
     // file can't lose an entry. Poisoned lock → recover the guard (the previous
     // holder panicked mid-write, but our op is self-contained).

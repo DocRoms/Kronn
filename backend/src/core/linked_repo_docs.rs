@@ -27,7 +27,7 @@ fn find_readme(root: &Path) -> Option<String> {
 
 /// `<docs root>/AGENTS.md` (the repo's own folder when Kronn manages it,
 /// else `docs/`), else legacy `ai/index.md`, else a README.
-pub fn detect_ai_doc(root: &Path) -> (LinkedRepoAiDoc, Option<String>) {
+pub(crate) fn detect_ai_doc(root: &Path) -> (LinkedRepoAiDoc, Option<String>) {
     if !root.is_dir() {
         return (LinkedRepoAiDoc::Missing, None);
     }

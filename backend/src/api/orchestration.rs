@@ -370,7 +370,7 @@ fn boot_resume_is_deferred(execution: &TaskExecution, action: ExecutionRecoveryA
     }
 }
 
-pub fn available_agent_types(
+pub(crate) fn available_agent_types(
     detected_agents: Vec<crate::models::AgentDetection>,
 ) -> Vec<AgentType> {
     detected_agents
@@ -1371,7 +1371,10 @@ where
 /// KT-1986 — why the managed checkout of `exec_id` must stay: a worker session
 /// recorded for it may still run. Every session whose dispatch ended is stopped
 /// first; `None` when nothing of them is left.
-pub async fn worker_sessions_blocking_release(db: &Database, exec_id: &str) -> Option<String> {
+pub(crate) async fn worker_sessions_blocking_release(
+    db: &Database,
+    exec_id: &str,
+) -> Option<String> {
     worker_sessions_blocking_release_with(
         db,
         exec_id,
@@ -1382,7 +1385,7 @@ pub async fn worker_sessions_blocking_release(db: &Database, exec_id: &str) -> O
 }
 
 /// [`worker_sessions_blocking_release`] with the stop injected.
-pub async fn worker_sessions_blocking_release_with<K, R>(
+pub(crate) async fn worker_sessions_blocking_release_with<K, R>(
     db: &Database,
     exec_id: &str,
     kill: K,
@@ -1559,7 +1562,7 @@ pub async fn end_worker_turn_of_approved_review(
 
 /// Whether the approval was decided from inside the execution's own worker
 /// dispatch (a self-review the run allows).
-pub fn approval_comes_from_the_worker_turn(
+pub(crate) fn approval_comes_from_the_worker_turn(
     execution: &TaskExecution,
     caller_dispatch: Option<&str>,
 ) -> bool {
@@ -1825,7 +1828,7 @@ format!(
 /// re-check resolved. Its id carries the refused dispatch the escalation notice
 /// (`provider-quota-escalation:<dispatch>`) is keyed by, so the room shows that
 /// notice as settled and a replay cannot post it twice.
-pub fn quota_resumed_message_id(refused_dispatch_id: &str) -> String {
+pub(crate) fn quota_resumed_message_id(refused_dispatch_id: &str) -> String {
     format!("provider-quota-resumed:{refused_dispatch_id}")
 }
 
@@ -2108,7 +2111,7 @@ fn host_wake_notice(lang: RoomLang, slept: std::time::Duration, workers: &[Strin
 
 /// KT-2229 — what the process table says before a silent worker is interrupted;
 /// `None` when a command of its own still runs and the clock is held.
-pub async fn silence_evidence(
+pub(crate) async fn silence_evidence(
     state: &AppState,
     execution_id: &str,
     dispatch_id: &str,
@@ -2552,7 +2555,7 @@ fn watchdog_stall_lane(
 /// KT-2118 — the notice (French, English) of a dead dispatch escalated with
 /// processes left: which ones, in which lane, and how to find and stop them.
 /// `retry` as in `stall_notice`.
-pub fn watchdog_stall_notice(
+pub(crate) fn watchdog_stall_notice(
     lang: RoomLang,
     job_id: &str,
     survivors: &[u32],
@@ -2842,7 +2845,7 @@ fn is_integration_in_flight(status: TaskExecutionStatus) -> bool {
 /// KT-2225 — whether `execution` sits in an integration status while no saga of
 /// this process drives it: its request was dropped, or its task ended or failed
 /// without moving it on. Such a row only waits; nothing will ever move it.
-pub fn integration_is_stranded(execution: &TaskExecution) -> bool {
+pub(crate) fn integration_is_stranded(execution: &TaskExecution) -> bool {
     is_integration_in_flight(execution.status)
         && !crate::core::integration_drivers::is_driven(&execution.id)
 }
@@ -3012,7 +3015,11 @@ fn failed_background_resume_since_entry(
 const BACKGROUND_RESUME_ERROR_CHARS: usize = 600;
 
 /// The parent-room line of a background resume that failed or panicked.
-pub fn background_resume_failure_notice(lang: RoomLang, exec_id: &str, error: &str) -> String {
+pub(crate) fn background_resume_failure_notice(
+    lang: RoomLang,
+    exec_id: &str,
+    error: &str,
+) -> String {
     let error = error.trim();
     let error = if error.chars().count() > BACKGROUND_RESUME_ERROR_CHARS {
         let kept: String = error.chars().take(BACKGROUND_RESUME_ERROR_CHARS).collect();
@@ -3866,7 +3873,7 @@ fn handoff_notice_base_in(
 /// KT-1713 — the room line saying a task worker went back to its declared
 /// worker once the quota window behind its fallback ended. It names the
 /// execution and that it is a task worker, like the fallback notice does.
-pub fn fallback_return_notice(
+pub(crate) fn fallback_return_notice(
     execution_id: &str,
     from_provider: &str,
     declared_provider: &str,
@@ -4106,7 +4113,7 @@ pub async fn wake_recovered_principal(db: &Database, exec_id: &str) -> Result<St
 /// agent queues its review turn, under the rules of a resume: one per attempt,
 /// one waiting per room. A pinned CLI principal, a delegation step and a review
 /// a decision card holds keep their own wake.
-pub async fn wake_principal_after_delivery(db: &Database, exec_id: &str) -> Result<String> {
+pub(crate) async fn wake_principal_after_delivery(db: &Database, exec_id: &str) -> Result<String> {
     wake_principal_for_review(db, exec_id, ReviewWake::Delivery).await
 }
 
@@ -9115,7 +9122,7 @@ pub enum OrphanKept {
 
 /// Where the evidence of the orphaned checkout of workspace `workspace_id` is
 /// kept: its ignored files, copied before its release (KT-2084).
-pub fn orphan_evidence_dir(workspace_id: &str) -> Result<std::path::PathBuf, String> {
+pub(crate) fn orphan_evidence_dir(workspace_id: &str) -> Result<std::path::PathBuf, String> {
     terminal_evidence_dir(&format!("orphan-{workspace_id}"))
 }
 
@@ -9123,7 +9130,7 @@ pub fn orphan_evidence_dir(workspace_id: &str) -> Result<std::path::PathBuf, Str
 /// clean (KT-322), its ignored files copied into [`orphan_evidence_dir`] first
 /// (KT-2084), then its row: the boot collector's path and a delete's. `Ok` gives
 /// the folder its ignored files were copied to, if any.
-pub async fn release_orphaned_checkout(
+pub(crate) async fn release_orphaned_checkout(
     db: &Database,
     orphan: &crate::db::discussion_workspaces::DiscussionWorkspace,
 ) -> std::result::Result<Option<std::path::PathBuf>, OrphanKept> {
@@ -12050,7 +12057,7 @@ where
 }
 
 /// [`run_one_validation_checked_with_runner`] with the phases cargo printed.
-pub async fn run_validation_measured_with_runner<F, Fut>(
+pub(crate) async fn run_validation_measured_with_runner<F, Fut>(
     spec: &crate::models::ValidationSpec,
     cwd: &std::path::Path,
     build_path: &std::path::Path,
@@ -14299,7 +14306,7 @@ pub async fn decide_native_review(
 /// `task_exec_launch` accepts as principal). It is authorized only during its
 /// running turn in the execution's parent room, and a dispatch that belongs to
 /// an execution is refused there, so this caller is never the worker.
-pub async fn decide_room_agent_review(
+pub(crate) async fn decide_room_agent_review(
     db: &Database,
     task_execution_id: &str,
     decision_json: &str,
@@ -15299,7 +15306,7 @@ format!(
 /// be a local one, and a checkout holding it must be Kronn-owned: integration
 /// writes into that checkout, so the owner's working checkout (or any foreign
 /// worktree) is refused here, before anything is created.
-pub fn resolve_launch_target(
+pub(crate) fn resolve_launch_target(
     conn: &rusqlite::Connection,
     parent_discussion_id: &str,
     project_id: &str,
@@ -15341,7 +15348,7 @@ pub fn resolve_launch_target(
 /// KT-2387 — the checkout in which a room may have Kronn create an integration
 /// branch: only a project the room runs workers on (its own, or one it holds a
 /// code grant on). A refusal says why.
-pub fn integration_branch_checkout(
+pub(crate) fn integration_branch_checkout(
     conn: &rusqlite::Connection,
     parent_discussion_id: &str,
     project_id: &str,
@@ -15367,7 +15374,7 @@ pub fn integration_branch_checkout(
 }
 
 /// `create_from` as given: an empty string is no request.
-pub fn requested_create_from(create_from: Option<&str>) -> Option<&str> {
+pub(crate) fn requested_create_from(create_from: Option<&str>) -> Option<&str> {
     create_from.map(str::trim).filter(|from| !from.is_empty())
 }
 
@@ -17668,7 +17675,7 @@ pub async fn record_toolchain_smoke_check(
 /// [`record_toolchain_smoke_check`] for a lane the warm-skip rule left cold
 /// (KT-1980): the Rust capability says the target is cold and why, in the record
 /// and so in the brief, so the worker does not start a backend build by accident.
-pub async fn record_toolchain_smoke_check_on(
+pub(crate) async fn record_toolchain_smoke_check_on(
     db: &Database,
     exec_id: &str,
     worktree: &std::path::Path,
@@ -20843,7 +20850,7 @@ pub fn execution_detail(
 /// KT-1727 — where the execution's build time went: the warm-ups' wait for the
 /// host build gate, the first validation result that ran tests and the phases
 /// cargo printed for each validation. `None` when nothing was measured.
-pub fn execution_build_timing(
+pub(crate) fn execution_build_timing(
     conn: &rusqlite::Connection,
     execution: &TaskExecution,
     runs: &[crate::models::TaskExecutionValidationRun],
@@ -24907,7 +24914,7 @@ fn with_local_media_source(
     connections
 }
 
-pub async fn task_worker_catalogue_for_discussion(
+pub(crate) async fn task_worker_catalogue_for_discussion(
     state: &AppState,
     parent_discussion_id: &str,
 ) -> Result<crate::models::TaskWorkerCatalogue> {
@@ -25703,7 +25710,7 @@ pub fn compact_next_action(
 pub const RATE_LIMIT_WAIT_PREFIX: &str = "rate_limit_wait:";
 
 /// The snake_case name of a warming step, as the journal and the API spell it.
-pub fn warming_step_name(step: crate::models::WarmingStepKind) -> String {
+pub(crate) fn warming_step_name(step: crate::models::WarmingStepKind) -> String {
     serde_json::to_value(step)
         .ok()
         .and_then(|value| value.as_str().map(str::to_string))
@@ -25721,7 +25728,9 @@ fn step_duration(ms: u64) -> String {
 
 /// KT-1727 — the execution's build timing in one line: the build gate wait, the
 /// first Kronn validation result and the latest candidate's validations.
-pub fn build_timing_line(timing: &crate::models::TaskExecutionBuildTiming) -> Option<String> {
+pub(crate) fn build_timing_line(
+    timing: &crate::models::TaskExecutionBuildTiming,
+) -> Option<String> {
     let mut parts = Vec::new();
     if let Some(ms) = timing.gate_wait_ms {
         parts.push(format!("gate wait {}", step_duration(ms)));
@@ -25758,7 +25767,7 @@ pub fn build_timing_line(timing: &crate::models::TaskExecutionBuildTiming) -> Op
 
 /// KT-2226 — what a `Provisioning` execution whose lane warms is doing, for the
 /// compact status: since when it warms, which step it is on and since when.
-pub fn lane_warming_reason(
+pub(crate) fn lane_warming_reason(
     progress: &crate::models::TaskExecutionProgress,
     now: chrono::DateTime<chrono::Utc>,
 ) -> Option<String> {
@@ -25837,7 +25846,7 @@ pub fn record_rate_limit_wait(
 /// when the cancelled one was, says so the same way, and counts as having
 /// waited (no second wait, no second notice). Nothing is carried once the
 /// redispatch time has passed. `Ok(true)`: the wait was carried.
-pub fn carry_rate_limit_wait(
+pub(crate) fn carry_rate_limit_wait(
     conn: &rusqlite::Connection,
     execution_id: &str,
     cancelled_dispatch_id: &str,
@@ -27678,7 +27687,7 @@ fn validate_tests_executed(manifest: &DeliveryManifestV1) -> Result<()> {
 /// Beyond the JSON-subset schema, this enforces the one rule the subset cannot
 /// express: `request_changes` MUST carry a non-empty `comment` (a change request
 /// with no reason is not actionable by the worker — DoD-4). Pure: no I/O.
-pub fn parse_review_decision(decision_json: &str) -> Result<ReviewDecisionV1> {
+pub(crate) fn parse_review_decision(decision_json: &str) -> Result<ReviewDecisionV1> {
     crate::workflows::template::validate_envelope_against_schema(
         decision_json,
         &crate::models::review_decision_v1_schema(),

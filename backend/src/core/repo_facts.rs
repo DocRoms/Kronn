@@ -54,7 +54,7 @@ impl RepoFacts {
         Self::from_listing(project, tracked.as_deref())
     }
 
-    pub fn from_listing(project: &Path, tracked: Option<&[String]>) -> Self {
+    pub(crate) fn from_listing(project: &Path, tracked: Option<&[String]>) -> Self {
         // The secret scan first: its values scrub the CI facts.
         let secrets = SecretFacts::detect(project, tracked);
         Self {
@@ -340,7 +340,7 @@ fn runner_of(group: Group, project: &Path, tracked: &[String]) -> String {
 }
 
 /// The tracked test files per runner and the test directories, from `git ls-files`.
-pub fn test_block(project: &Path, tracked: &[String]) -> String {
+pub(crate) fn test_block(project: &Path, tracked: &[String]) -> String {
     let mut counts: std::collections::BTreeMap<Group, usize> = std::collections::BTreeMap::new();
     let mut inline_rust = 0usize;
     let mut opened = 0usize;

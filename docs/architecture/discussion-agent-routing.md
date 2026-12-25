@@ -62,7 +62,7 @@ discussion agent sets `discussions.no_agent` without pausing, removing, or
 hiding joined peers. The mode switch retires pending native dispatches in the
 same transaction, and the dispatcher's final claim also checks that native
 mode is still enabled.
-[src: file: backend/src/db/discussions.rs:1224-1243#set_disc_no_agent_within_tx]
+[src: file: backend/src/db/discussions.rs:1218-1237#set_disc_no_agent_within_tx]
 [src: file: backend/src/db/agent_dispatch.rs:1126-1214#claim_with_limits]
 [src: file: backend/src/db/agent_dispatch.rs:1418-1436#mark_agent_started]
 
@@ -106,7 +106,7 @@ New and migrated sessions start both cursors at the room's current tip.
 [src: file: backend/scripts/disc-introspection-mcp.py:3528-3537#_PENDING_AWARENESS_ACK_BY_DISC]
 [src: file: backend/scripts/disc-introspection-mcp.py:4039-4056#_ack_pending_read_cursors]
 [src: file: backend/scripts/disc-introspection-mcp.py:4081-4093#_stage_awareness_ack]
-[src: file: backend/src/db/discussion_sessions.rs:467-501#create_session]
+[src: file: backend/src/db/discussion_sessions.rs:455-489#create_session]
 
 ## Queue, restart, and edit/resend
 
@@ -123,15 +123,15 @@ New and migrated sessions start both cursors at the room's current tip.
 [src: file: frontend/src/hooks/useMessageQueue.ts:13-26#QueuedMessage]
 [src: file: frontend/src/hooks/useMessageQueue.ts:162-258#processingDiscsRef@use]
 [src: file: frontend/src/hooks/useMessageQueue.ts:260-280#enqueue]
-[src: file: backend/src/db/discussions.rs:1647-1667#insert_user_message_with_dispatches]
+[src: file: backend/src/db/discussions.rs:1637-1657#insert_user_message_with_dispatches]
 [src: file: backend/src/db/agent_dispatch.rs:1231-1405#recover_after_restart]
-[src: file: backend/src/db/discussions.rs:4081-4083#DispatchInProgress]
+[src: file: backend/src/db/discussions.rs:4050-4052#DispatchInProgress]
 [src: file: backend/src/api/discussions/messaging.rs:1381-1389#DispatchInProgress]
-[src: file: backend/src/db/discussions.rs:4333-4588#revise_message_with_dispatch]
+[src: file: backend/src/db/discussions.rs:4302-4557#revise_message_with_dispatch]
 [src: file: backend/src/api/federation.rs:16-73#federate_message]
 [src: file: backend/src/api/federation.rs:332-377#federate_message_revision]
 [src: file: backend/src/api/ws.rs:1980-1988#resolved_targets]
-[src: file: backend/src/api/ws.rs:1577#target_agent]
+[src: file: backend/src/api/ws.rs:1581#target_agent]
 
 New-discussion aliases follow the same independent fan-out contract. Creation
 persists the initial typed targets and keeps every native target visible as a
@@ -165,14 +165,14 @@ reach the others; "parallel" keeps the fan-out above. A native reply's prose
 mention that launched nobody is annotated with its reason (already scheduled
 on the root turn, or no marker), computed from `message_targets`.
 [src: file: frontend/src/lib/agentDelegation.ts:62-149#detectDelegation]
-[src: file: backend/src/db/discussions.rs:2122-2166#native_agents_scheduled_for_root_turn]
+[src: file: backend/src/db/discussions.rs:2091-2135#native_agents_scheduled_for_root_turn]
 [src: file: backend/src/api/discussions/crud.rs:722-734#initial_participants]
 [src: file: backend/src/api/discussions/messaging.rs:121-164#enqueue_dispatches_for_trigger]
 [src: file: backend/src/api/discussions/crud.rs:1249-1253#attach_discussion_participants]
 [src: file: backend/src/api/discussions/streaming.rs:3002-3114#independent_sibling_notice]
 [src: file: backend/src/api/discussions/streaming.rs:2897-2952#discussion_at_dispatch_trigger]
 [src: file: backend/src/api/discussions/streaming.rs:2955-2990#thread_under_trigger]
-[src: file: backend/src/db/discussions.rs:2384-2408#already_scheduled]
+[src: file: backend/src/db/discussions.rs:2353-2377#already_scheduled]
 
 ## Joined agent turn (MCP)
 
@@ -190,7 +190,7 @@ transaction. Exact CLI identities create no local runner: the addressed session
 receives the Agent turn through its next poll, while every unrelated CLI skips
 it and advances its cursor. Bulk imports, historical appends, duplicates and
 appends without a live JOIN session never start a runner.
-[src: file: backend/src/db/discussions.rs:1864-1883#insert_message_with_targets_and_dispatches]
+[src: file: backend/src/db/discussions.rs:1876-1939#insert_message_with_targets_and_dispatches_within_tx]
 [src: file: backend/src/api/disc_invite.rs:1791-1810#addressed_to_caller]
 
 Every verified live MCP append also records its exact author session in
@@ -247,7 +247,7 @@ starts. A delivery after that turn has started queues the next one. A pinned
 CLI principal is woken through its session, a delegation step reviews on its
 own resume, and a review held by a decision card waits for the card.
 [src: file: backend/src/db/agent_dispatch.rs:396-463#enqueue_coalescing_peer_wake]
-[src: file: backend/src/db/discussions.rs:1907-1970#insert_message_with_targets_and_dispatches_within_tx]
+[src: file: backend/src/db/discussions.rs:1876-1939#insert_message_with_targets_and_dispatches_within_tx]
 
 ## When a start is refused
 
@@ -327,9 +327,9 @@ the model its tier maps to.
   providers. Automatic replacements, including resolved aliases and tier
   defaults, must keep the same provider prefix in `provider/model`. If no
   eligible model is available, choose a replacement before retrying.
-  [src: file: backend/src/core/model_catalog/mod.rs:973-986#same_provider]
-  [src: file: backend/src/core/model_catalog/mod.rs:988-1006#live_replacement_for_entry]
-  [src: file: backend/src/core/model_catalog/mod.rs:1027-1060#tier_replacement_for_entry]
+  [src: file: backend/src/core/model_catalog/mod.rs:933-946#same_provider]
+  [src: file: backend/src/core/model_catalog/mod.rs:948-966#live_replacement_for_entry]
+  [src: file: backend/src/core/model_catalog/mod.rs:987-1020#tier_replacement_for_entry]
   [src: file: backend/src/core/model_catalog/mod.rs:1420-1496#ModelDisappearedNoReplacement]
 
 ## Persistence and interruption
@@ -340,7 +340,7 @@ the model its tier maps to.
   before its independent dispatches start, so every responder resolves its own tier;
   targets without an override inherit the discussion tier.
   [src: file: backend/src/api/discussions/crud.rs:840-887#replace_message_targets]
-  [src: file: backend/src/api/discussions/runtime.rs:1277-1296#dispatch_target_tier]
+  [src: file: backend/src/api/discussions/runtime.rs:1272-1291#dispatch_target_tier]
 - `message_cli_authors` records the exact local CLI author for verified live MCP
   appends, enabling deterministic `reply_to` routing across same-provider peers.
 - `messages.target_agent` remains the first-target compatibility projection.

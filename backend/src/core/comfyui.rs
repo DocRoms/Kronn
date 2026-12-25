@@ -368,7 +368,7 @@ pub(super) fn size_for(
 }
 
 /// Frames for a duration at 16 fps, rounded up to Wan's 4n+1 length.
-pub fn video_frames(duration_secs: Option<u32>) -> Result<u32> {
+pub(crate) fn video_frames(duration_secs: Option<u32>) -> Result<u32> {
     let secs = duration_secs.unwrap_or(VIDEO_DURATIONS_SECS[0]);
     if !VIDEO_DURATIONS_SECS.contains(&secs) {
         bail!(

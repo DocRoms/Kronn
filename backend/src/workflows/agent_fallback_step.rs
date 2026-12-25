@@ -130,7 +130,7 @@ fn tier_of(step: &WorkflowStep) -> crate::models::ModelTier {
 /// The model `step` runs on: its own model setting, else the one its tier
 /// resolves to. KT-2048 — a cooldown is scoped to this model. `""` when none is
 /// known, which makes the cooldown agent-wide.
-pub fn scope_model(step: &WorkflowStep, agents: &AgentsConfig) -> String {
+pub(crate) fn scope_model(step: &WorkflowStep, agents: &AgentsConfig) -> String {
     crate::agents::runner::effective_model_flag(
         model_of(step),
         &step.agent,
@@ -163,7 +163,7 @@ pub async fn start_on_fallback(
 }
 
 /// [`start_on_fallback`] with the provider probe and the usable agents given.
-pub async fn start_on_fallback_with(
+pub(crate) async fn start_on_fallback_with(
     state: &AppState,
     probe: &dyn QuotaProbe,
     agents: &AgentsConfig,
@@ -176,7 +176,7 @@ pub async fn start_on_fallback_with(
 
 /// [`start_on_fallback_with`] for the run whose workflow level the re-check of
 /// the provider runs at; no run reads the instance level.
-pub async fn start_on_fallback_in(
+pub(crate) async fn start_on_fallback_in(
     state: &AppState,
     probe: &dyn QuotaProbe,
     agents: &AgentsConfig,
@@ -262,7 +262,7 @@ fn claim_probe(key: &str, now: DateTime<Utc>) -> bool {
 /// KT-2048 — before a step leaves its agent for a fallback, asks the agent on
 /// the step's own model, at the level of the run it serves
 /// ([`probe_cooled_agent`]).
-pub async fn probe_cooled_start(
+pub(crate) async fn probe_cooled_start(
     state: &AppState,
     probe: &dyn QuotaProbe,
     agents: &AgentsConfig,
@@ -385,7 +385,7 @@ fn link_runs_unconfined(
 
 /// After a launch: what to do with `outcome`. `origin` is the agent the step
 /// started on (its chain is the one walked), `step` what was just launched.
-pub async fn continue_after(
+pub(crate) async fn continue_after(
     state: &AppState,
     agents: &AgentsConfig,
     origin: &AgentType,
@@ -409,7 +409,7 @@ pub async fn continue_after_among(
 
 /// [`continue_after_among`] for the run whose workflow level the access of each
 /// link is read from; no run reads the instance level.
-pub async fn continue_after_in(
+pub(crate) async fn continue_after_in(
     state: &AppState,
     agents: &AgentsConfig,
     origin: &AgentType,
@@ -566,7 +566,7 @@ pub async fn link_for_waiting_step_among(
 }
 
 /// [`link_for_waiting_step_among`] for the run whose workflow level judges each link.
-pub async fn link_for_waiting_step_in(
+pub(crate) async fn link_for_waiting_step_in(
     state: &AppState,
     agents: &AgentsConfig,
     step: &WorkflowStep,
@@ -659,7 +659,10 @@ fn hop_stop(step: &WorkflowStep, trigger: Trigger, why: &str) -> WorkflowAgentFa
 /// KT-2124 — the hops go into the step result's provenance, and the attempt
 /// that served the step is marked as the fallback. The output stays the
 /// agent's answer alone.
-pub fn record_hops(result: &mut crate::models::StepResult, hops: Vec<WorkflowAgentFallback>) {
+pub(crate) fn record_hops(
+    result: &mut crate::models::StepResult,
+    hops: Vec<WorkflowAgentFallback>,
+) {
     if hops.is_empty() {
         return;
     }

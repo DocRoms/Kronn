@@ -42,7 +42,7 @@ pub fn auth_on_by_default() -> bool {
 }
 
 /// Detect the host operating system label.
-pub fn host_os_label() -> String {
+pub(crate) fn host_os_label() -> String {
     // 1. Trust environment variable (set by docker-compose from Makefile)
     if let Ok(host_os) = crate::core::child_env::var("KRONN_HOST_OS") {
         if !host_os.is_empty() && host_os != "host" {

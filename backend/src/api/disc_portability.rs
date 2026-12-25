@@ -384,7 +384,10 @@ fn exporter_identity(
 }
 
 /// GET /api/discussions/{id}/export
-pub async fn export_discussion(State(state): State<AppState>, Path(id): Path<String>) -> Response {
+pub(crate) async fn export_discussion(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Response {
     let source_id = id.clone();
     let exported_by = {
         let config = state.config.read().await;
@@ -1062,7 +1065,7 @@ fn tour_demo_envelope(ui_language: &str) -> DiscussionExportEnvelope {
 ///
 /// Seed the deterministic, agentless discussion used by the guided tour.
 /// Import provenance provides idempotence across reloads and repeated tours.
-pub async fn ensure_tour_demo_discussion(
+pub(crate) async fn ensure_tour_demo_discussion(
     State(state): State<AppState>,
 ) -> Json<ApiResponse<TourDemoDiscussionResponse>> {
     let ui_language = state.config.read().await.ui_language.clone();
@@ -1197,7 +1200,7 @@ fn list_import_provenance(
 }
 
 /// GET /api/disc/imports
-pub async fn list_discussion_imports(
+pub(crate) async fn list_discussion_imports(
     State(state): State<AppState>,
 ) -> Json<ApiResponse<Vec<DiscussionImportProvenance>>> {
     match state.db.with_read_conn(list_import_provenance).await {
@@ -1207,7 +1210,7 @@ pub async fn list_discussion_imports(
 }
 
 /// POST /api/discussions/import
-pub async fn import_discussion(
+pub(crate) async fn import_discussion(
     State(state): State<AppState>,
     Json(request): Json<ImportDiscussionRequest>,
 ) -> Json<ApiResponse<ImportDiscussionReport>> {

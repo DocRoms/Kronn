@@ -46,7 +46,7 @@ use crate::models::launch_refusal::{refusal_params, refusal_sentence};
 
 /// The coded refusal in English (see [`refusal_sentence`]); any other error
 /// unchanged.
-pub fn readable_launch_refusal(error: String) -> String {
+pub(crate) fn readable_launch_refusal(error: String) -> String {
     if let Some(missing) = parse_agents_unavailable(&error) {
         return refusal_sentence(RefusedLaunch::Workflow, &missing);
     }
@@ -58,7 +58,9 @@ pub fn readable_launch_refusal(error: String) -> String {
 
 /// A launch refusal as an API answer: the English sentence for agents, the
 /// code and its values for the interface; any other error as it was.
-pub fn launch_refusal_response<T: Serialize>(error: String) -> crate::models::ApiResponse<T> {
+pub(crate) fn launch_refusal_response<T: Serialize>(
+    error: String,
+) -> crate::models::ApiResponse<T> {
     if let Some(missing) = parse_agents_unavailable(&error) {
         return refused(RefusedLaunch::Workflow, &missing);
     }
@@ -73,7 +75,7 @@ pub fn launch_refusal_response<T: Serialize>(error: String) -> crate::models::Ap
 }
 
 /// The API code of a configuration refusal's code.
-pub fn config_refusal_code(code: &str) -> crate::models::ApiErrorCode {
+pub(crate) fn config_refusal_code(code: &str) -> crate::models::ApiErrorCode {
     use crate::models::launch_refusal::{CHILD_DISABLED, FOREACH_NEEDS_PROJECT};
     use crate::models::ApiErrorCode;
     match code {
@@ -96,7 +98,7 @@ fn refused<T: Serialize>(
 
 /// The agents of `targets` (each with the connection it runs on) that cannot
 /// start here, by the run preflight's rule: a connection is left to its own checks.
-pub async fn unstartable_agents(
+pub(crate) async fn unstartable_agents(
     state: &AppState,
     targets: &[(AgentType, Option<&str>)],
 ) -> Vec<UnavailableAgent> {
@@ -220,7 +222,7 @@ async fn with_declared_installs(state: &AppState, mut usable: Vec<AgentType>) ->
 /// depend on what the host has installed. Routes are keyed by the directory the
 /// agents will run in, known here unless the run creates a fresh worktree.
 #[cfg(any(test, feature = "test-support"))]
-pub fn test_routed(
+pub(crate) fn test_routed(
     project_path: &str,
     inherited_workspace: Option<&str>,
     workspace_requested: bool,
@@ -257,7 +259,7 @@ impl PlannedStep {
 
     /// The agent the step, or its `multi_agent_review` reviewer (KT-2057),
     /// needs and cannot launch here; `None` when both can start.
-    pub fn unavailable_agent(
+    pub(crate) fn unavailable_agent(
         &self,
         usable: &[AgentType],
         agents_config: &AgentsConfig,
@@ -280,7 +282,7 @@ impl PlannedStep {
     }
 
     /// [`Self::unavailable_agent`] as the run's refusal says it.
-    pub fn missing_agent(
+    pub(crate) fn missing_agent(
         &self,
         usable: &[AgentType],
         agents_config: &AgentsConfig,
@@ -318,7 +320,7 @@ pub async fn planned_agent_steps(
 
 /// [`planned_agent_steps`] for a run `run_id` at `depth`, which may not be
 /// recorded yet: without pins, its references read as they are now.
-pub async fn planned_agent_steps_at(
+pub(crate) async fn planned_agent_steps_at(
     state: &AppState,
     workflow: &Workflow,
     run_id: &str,

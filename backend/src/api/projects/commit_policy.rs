@@ -60,7 +60,10 @@ impl CommitPolicyView {
 
 /// The card view of the project at `repo`, with `settings` laid over the
 /// detection.
-pub fn view_of(repo: &std::path::Path, settings: &ProjectCommitSettings) -> ProjectCommitPolicy {
+pub(crate) fn view_of(
+    repo: &std::path::Path,
+    settings: &ProjectCommitSettings,
+) -> ProjectCommitPolicy {
     let detected = CommitPolicy::detect(repo);
     let effective = detected.clone().with_settings(settings);
     ProjectCommitPolicy {

@@ -227,7 +227,7 @@ pub fn get(conn: &Connection, id: &str) -> Result<Option<AgentResumeJobRecord>> 
     .map_err(Into::into)
 }
 
-pub fn get_by_dedupe(conn: &Connection, key: &str) -> Result<Option<AgentResumeJobRecord>> {
+pub(crate) fn get_by_dedupe(conn: &Connection, key: &str) -> Result<Option<AgentResumeJobRecord>> {
     conn.query_row(
         &format!("SELECT {COLUMNS} FROM agent_resume_jobs WHERE dedupe_key = ?1"),
         [key],
@@ -237,7 +237,7 @@ pub fn get_by_dedupe(conn: &Connection, key: &str) -> Result<Option<AgentResumeJ
     .map_err(Into::into)
 }
 
-pub fn find_by_completion_dispatch(
+pub(crate) fn find_by_completion_dispatch(
     conn: &Connection,
     dispatch_id: &str,
 ) -> Result<Option<AgentResumeJobRecord>> {
@@ -344,7 +344,7 @@ pub fn recover_after_restart(conn: &Connection) -> Result<u64> {
 /// short of for ever.
 const MAX_RELEASE_ATTEMPTS: i64 = 30;
 
-pub fn release_after_error(conn: &Connection, id: &str, error: &str) -> Result<bool> {
+pub(crate) fn release_after_error(conn: &Connection, id: &str, error: &str) -> Result<bool> {
     let available = Utc::now() + chrono::Duration::seconds(10);
     // One statement so the count and the decision cannot disagree: reading the
     // attempts and then writing the status would let two releases both see the
@@ -391,7 +391,7 @@ pub fn cancel_for_discussion(conn: &Connection, discussion_id: &str) -> Result<V
 /// KT-2209 — whether `discussion_id` is a child of a batch the person stopped.
 /// A resume job of such a child (a wake scheduled while Stop ran, or one that
 /// landed between Stop's job cancel and its run settlement) starts nothing.
-pub fn discussion_batch_stopped(conn: &Connection, discussion_id: &str) -> Result<bool> {
+pub(crate) fn discussion_batch_stopped(conn: &Connection, discussion_id: &str) -> Result<bool> {
     Ok(conn.query_row(
         "SELECT EXISTS(
              SELECT 1 FROM discussions AS discussion
@@ -405,7 +405,7 @@ pub fn discussion_batch_stopped(conn: &Connection, discussion_id: &str) -> Resul
 
 /// Claim `id` unless its discussion's batch was stopped: such a job is settled
 /// Cancelled, with no completion dispatch, and `None` comes back.
-pub fn claim_unless_batch_stopped(
+pub(crate) fn claim_unless_batch_stopped(
     conn: &Connection,
     id: &str,
 ) -> Result<Option<AgentResumeJobRecord>> {

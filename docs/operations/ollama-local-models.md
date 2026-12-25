@@ -212,8 +212,8 @@ range. When anything outside the range changed, the range was deleted
 entirely, or it grew past 200 lines, the rework is refused with
 `stale range: …; relaunch with a new worker_scope`, naming the launch range
 and the observed change.
-`[src: file: backend/src/api/orchestration.rs:5666-5734#reanchor_worker_scope]`
-`[src: file: backend/src/api/orchestration.rs:5790-5847#reanchor_execution_scope]`
+`[src: file: backend/src/api/orchestration.rs:5673-5741#reanchor_worker_scope]`
+`[src: file: backend/src/api/orchestration.rs:5797-5854#reanchor_execution_scope]`
 `task_exec_status` now exposes `usage.http` — cumulative HTTP traffic, context peak, and per-phase detail — without prompts or arguments.
 
 Native HTTP delivery — and delivery from a spawned host CLI worker that uses
@@ -303,9 +303,9 @@ call. Its command-builder branch is a non-inference `echo` sentinel,
 like the other HTTP families; it cannot choose or invoke an embedded model.
 This is based on the caller's control flow, not an assumption from its comment.
 [src: file: backend/src/agents/runner.rs:3947-3952#is_http_chat_agent]
-[src: file: backend/src/agents/runner.rs:11574-11611#start_ollama_http_with_idle]
-[src: file: backend/src/agents/runner.rs:16208-16221#agent_command_with_task_worker_policy]
-[src: file: backend/src/agents/runner.rs:16547-16552#Ollama]
+[src: file: backend/src/agents/runner.rs:11583-11620#start_ollama_http_with_idle]
+[src: file: backend/src/agents/runner.rs:16212-16225#agent_command_with_task_worker_policy]
+[src: file: backend/src/agents/runner.rs:16551-16556#Ollama]
 
 Preflight checks the exact durable target/tier assignment, including unavailable
 rows, before using any HTTP Default assignment. Otherwise the launch cache's
@@ -314,8 +314,8 @@ another model or a CLI default. Explicit operator settings still take priority;
 failed assignment reads refuse launch. A target with no selected or assigned
 identity keeps the existing no-model preflight behavior; this change does not
 introduce new discovery for unconfigured runtimes.
-[src: file: backend/src/core/model_catalog/mod.rs:1338-1367#requested_model]
-[src: file: backend/src/core/model_catalog/mod.rs:1577-1610#requested_launch_model]
+[src: file: backend/src/core/model_catalog/mod.rs:1298-1327#requested_model]
+[src: file: backend/src/core/model_catalog/mod.rs:1537-1570#requested_launch_model]
 
 The production integration fixture links the library without `cfg(test)` and
 uses isolated SQLite plus explicit loopback endpoints. It actually creates,
@@ -342,7 +342,7 @@ launch (`crud.rs` stamps `discussions.model` from the QP).
 
 ## "Stable output", NOT bit-exact determinism
 
-`build_ollama_chat_body` [src: file: backend/src/agents/runner.rs:9787-9847#build_ollama_chat_body] sends
+`build_ollama_chat_body` [src: file: backend/src/agents/runner.rs:9794-9854#build_ollama_chat_body] sends
 `temperature:0, top_k:1, seed:42` as INTERNAL constants (no per-step knob).
 On Apple Metal the float reduction order isn't guaranteed, so two logits within
 epsilon can flip the argmax (more so under Q4 quant) → output is *greedy-stable*,
@@ -385,7 +385,7 @@ do not teach the next turn. No extra inference is needed.
 The answer gets the remaining space, up to 32,768 tokens by default. A step
 or shadow can set its own `max_tokens`. The estimate varies in accuracy by
 model and language. Ollama reports the measured input as `prompt_eval_count`.
-[src: file: backend/src/agents/runner.rs:8706-8751#fit_ollama_num_ctx_for]
+[src: file: backend/src/agents/runner.rs:8709-8758#fit_ollama_num_ctx_for]
 Kronn reuses the parsed model profile and a numerical input-cost ratio in
 `ollama-cache/` under its data directory. The cache file name hashes the
 endpoint, model tag and installed digest. It contains no prompts, responses
@@ -688,8 +688,8 @@ policy is unchanged: `Fail` rejects output that remains invalid, while
 `Continue` may keep invalid raw output. Prompt-based output is not a guarantee
 of schema compliance. Repeated launches, including a repair launch, negotiate
 the capability independently; no persistent capability cache is written.
-`[src: file: backend/src/agents/runner.rs:11203-11237#rejects_structured_output]`
-`[src: file: backend/src/agents/runner.rs:12064-12103#format_fallback_notice]`
+`[src: file: backend/src/agents/runner.rs:11212-11246#rejects_structured_output]`
+`[src: file: backend/src/agents/runner.rs:12073-12112#format_fallback_notice]`
 `[src: file: backend/src/workflows/steps.rs:1594-1617#ollama_envelope_format]`
 
 **Quality escalation** (`steps.rs::escalation_step`): if a LOCAL (Ollama)
@@ -858,7 +858,7 @@ where Ollama runs. [src: file: backend/src/api/ollama_health.rs:35-57#fetch_serv
    9428 of 9500 prompt tokens on a second turn). Older MLX servers lack
    prompt-prefix reuse (ollama/ollama#17829), which is not what a suggestion
    should steer a user to.
-   An unreadable version is not capable. [src: file: backend/src/agents/runner.rs:8659-8663#mlx_prefix_cache_reused]
+   An unreadable version is not capable. [src: file: backend/src/agents/runner.rs:8662-8666#mlx_prefix_cache_reused]
 
 When it is, the `-mlx` builds are listed first with an "Optimized for Mac" mark,
 then the portable list. Everywhere else the list is exactly the portable one.
@@ -883,7 +883,7 @@ without `completion`. [src: url: https://docs.ollama.com/capabilities/decision]
   a model out of the chat pickers.
   [src: url: https://github.com/ollama/ollama/pull/16615]
   [src: file: backend/src/core/model_catalog/ollama_discovery.rs:147-162#catalog_capabilities]
-  [src: file: backend/src/core/model_catalog/mod.rs:843-885#ollama_capabilities]
+  [src: file: backend/src/core/model_catalog/mod.rs:835-877#ollama_capabilities]
 - A catalogue entry without `chat` is refused by the chat preflight, and the
   pickers leave it out; a saved choice stays visible, disabled, saying it is a
   decision model. An entry with no capability list stays usable.
@@ -952,8 +952,8 @@ without `completion`. [src: url: https://docs.ollama.com/capabilities/decision]
     `decision_model` or without a stored credential fails the step with that
     reason before any call.
     [src: file: backend/src/workflows/decide_step.rs:268#route_for]
-    [src: file: backend/src/workflows/decide_step.rs:647#call]
-    [src: file: backend/src/workflows/decide_step.rs:622#refused_output]
+    [src: file: backend/src/workflows/decide_step.rs:650#call]
+    [src: file: backend/src/workflows/decide_step.rs:625#refused_output]
   - **What the picker lists.** The Ollama decision models of the catalogue
     (Local), then each connection's `decision_model` when its provider is OpenRouter
     and a credential is stored (HTTP, with the connection's name). LiteLLM, NVIDIA and
@@ -967,8 +967,8 @@ without `completion`. [src: url: https://docs.ollama.com/capabilities/decision]
     `/v1/systemone` with the connection's bearer and the model, and branches the
     run; a 401 and a 403 are reported and never swapped, with the token absent from
     the output; a gone, foreign or credential-less connection makes no call.
-    [src: file: backend/src/workflows/decide_step.rs:1155#an_openrouter_connection_is_called_on_v1_systemone_with_its_bearer]
-    [src: file: backend/src/workflows/decide_step.rs:1216#a_refused_openrouter_token_is_reported_and_never_swapped]
+    [src: file: backend/src/workflows/decide_step.rs:1158#an_openrouter_connection_is_called_on_v1_systemone_with_its_bearer]
+    [src: file: backend/src/workflows/decide_step.rs:1219#a_refused_openrouter_token_is_reported_and_never_swapped]
 
 ## Bench snapshot (M5 Max 64 GB, Q4_K_M, informational)
 

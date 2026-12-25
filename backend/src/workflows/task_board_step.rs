@@ -84,7 +84,7 @@ fn render_input(config: &TaskBoardConfig, context: &TemplateContext) -> Result<B
     })
 }
 
-pub fn validate_tag(tag: &str) -> Result<()> {
+pub(crate) fn validate_tag(tag: &str) -> Result<()> {
     if tag.is_empty() || tag.chars().count() > 80 || tag.contains(',') {
         bail!("A task board needs one tag of 1-80 characters, without a comma");
     }
@@ -192,7 +192,7 @@ pub fn board_rows(conn: &Connection, tag: &str, done_limit: u32) -> Result<Vec<V
 
 /// The board as Page rows, as `projects` see it (empty = the personal list):
 /// open cards in order, the latest done ones, then one end marker per column.
-pub fn board_rows_in_projects(
+pub(crate) fn board_rows_in_projects(
     conn: &Connection,
     tag: &str,
     done_limit: u32,
@@ -517,7 +517,7 @@ async fn discuss(
 /// when its workflow has a home project since (a run from before that).
 /// The stored row, not the run's copy: a launch writes the context's project
 /// into the copy's `project_id`.
-pub fn board_project(
+pub(crate) fn board_project(
     conn: &Connection,
     workflow_id: &str,
     run_project: Option<&str>,

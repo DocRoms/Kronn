@@ -13,7 +13,7 @@ use crate::models::MediaRendered;
 /// Minimal MP4 box walk: `moov/mvhd` for duration, the first `trak/tkhd` with
 /// a non-zero size for dimensions. No dependency, and unknown boxes are simply
 /// skipped.
-pub fn probe_mp4(bytes: &[u8]) -> MediaRendered {
+pub(crate) fn probe_mp4(bytes: &[u8]) -> MediaRendered {
     let mut out = MediaRendered::default();
     let Some(moov) = find_box(bytes, b"moov") else {
         return out;
@@ -46,7 +46,7 @@ pub fn probe_mp4(bytes: &[u8]) -> MediaRendered {
 }
 
 /// PNG and JPEG headers only — the formats these providers return.
-pub fn probe_image(bytes: &[u8]) -> MediaRendered {
+pub(crate) fn probe_image(bytes: &[u8]) -> MediaRendered {
     if let Some(size) = png_size(bytes) {
         return MediaRendered {
             width: Some(size.0),

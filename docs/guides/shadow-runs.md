@@ -1,8 +1,8 @@
 # Compare versions with step shadows
 
 You changed a skill or a Quick Prompt and you think the new version is better.
-Or you want a second opinion from another model, or a local one that costs no
-tokens. Or you want to know how much the same agent changes its mind on the same
+Or you want a second opinion from another model, or a local one with no
+provider fee. Or you want to know how much the same agent changes its mind on the same
 input. A **shadow** is a second execution of one step, started beside its main
 execution, on exactly the same input, with the agent, model, prompt and skills
 you chose. The run view then sets the main execution and its shadows side by
@@ -88,7 +88,7 @@ workflow has it under its one task):
 Only a person sets shadows: they start extra executions, so an agent's save that
 sets or changes them is refused, and a save that sends the steps back keeps the
 stored ones.
-[src: file: backend/src/api/workflows.rs:4207#AGENT_SHADOW_REFUSAL]
+[src: file: backend/src/api/workflows.rs:4217#AGENT_SHADOW_REFUSAL]
 [src: file: backend/src/workflows/shadow.rs:1974-1976#keep_stored_shadows]
 A save is checked: the ids, the sampling, the overrides, the budgets, and that
 the step is an Agent step that stays inside Kronn.
@@ -96,8 +96,8 @@ the step is an Agent step that stays inside Kronn.
 An Artifact's **Quick Prompts and skills** panel also adds a shadow that tests a
 version on a step, changes the version a shadow tests, and removes a shadow.
 
-A shadow costs as much as its step: its agent is paid again, unless it runs on a
-local model. The budget caps it.
+Each shadow makes a separate agent call. Its cost depends on the model and
+usage. Kronn checks the token and cost budgets when the shadow ends.
 
 ## What a shadow never does
 
@@ -106,19 +106,24 @@ an API call) with **Acts outside Kronn**, under the step's advanced settings.
 That is the step's `external_effect` flag.
 [src: file: backend/src/models/workflows.rs:895#external_effect]
 
-A shadow never runs such a step, and never a Gate: saving refuses shadows on
-them, and one saved by hand is recorded as *skipped* instead of run. A later step
+Kronn rejects shadows on these steps and on Gates when you save. If a workflow
+bypasses validation, an Agent step marked `external_effect` records its shadows
+as *skipped*. A Gate creates no step shadow at all. A later step
 marked `external_effect` runs once, in the main path: no GitHub write, no message,
 no publication happens because of a shadow.
-[src: file: backend/src/workflows/shadow.rs:1590-1592#run_one]
+[src: file: backend/src/workflows/shadow.rs:1590-1596#run_one]
+[src: file: backend/src/workflows/runner.rs:3375-3384]
 
 Two cautions:
 
-- a shadow runs in its own throwaway worktree of the project, made from the
-  step's input (the commit, plus the tracked and untracked changes taken before
-  the main step starts) and removed when the shadow ends. It has no room and
+- with a project, each shadow gets a throwaway worktree made from the step's
+  input (the commit, plus the tracked and untracked changes taken before the
+  main step starts) and removed when the shadow ends. Without a project, each
+  shadow gets its own empty directory for the run. A shadow has no room and
   no Kronn tool: put shadows on steps that analyse or review, not on steps that
-  edit files;
+  edit files.
+  [src: file: backend/src/workflows/shadow.rs:692-703]
+  [src: file: backend/src/workflows/shadow.rs:786-798]
 - a shadow of an Agent step that writes elsewhere through a tool would write
   too: keep that work in a step marked **Acts outside Kronn**, after the step
   that carries the shadows.
@@ -154,7 +159,7 @@ outputs with the run's.
 
 Open a run: for each step that ran shadows, the run view shows the main
 execution beside its shadows.
-[src: file: backend/src/workflows/shadow.rs:2263-2265#comparisons]
+[src: file: backend/src/workflows/shadow.rs:2258-2260#comparisons]
 `GET /api/workflows/{id}/runs/{run_id}/step-shadows` returns the same data.
 
 - **a header per execution** says what differs from the others (agent, model,
@@ -252,7 +257,7 @@ a discussion preview holds. The Artifact shows what the execution wrote at that
 time.
 [src: file: backend/src/api/step_artifacts.rs:200-208#redact_agent_output_ahead]
 [src: file: backend/src/core/redact.rs:4559-4608#redact_agent_output]
-[src: file: backend/src/db/discussions.rs:3370-3379#mask_agent_output]
+[src: file: backend/src/db/discussions.rs:3339-3348#mask_agent_output]
 It lives in the
 Artifact library like any other, in a folder of its run (see
 [the Artifacts architecture](../architecture/live-pages.md#run-folders-kt-1990)).
@@ -371,19 +376,21 @@ and the identical one beside the step's own agent.
     { "key": "argon", "label": "Argon", "identical": false, "agent": "LiteLlm", "model": "argon",
       "transport": "http", "status": "success", "tokens": 7400, "cost_usd": null, "duration_ms": 52000 },
     { "key": "qwen", "label": "Qwen", "identical": true, "agent": "ClaudeCode", "model": "claude-opus-4-1",
-      "transport": "cli", "status": "running", "tokens": null, "cost_usd": null, "duration_ms": null } ],
+      "transport": "cli", "status": "success", "tokens": 8100, "cost_usd": 0.30, "duration_ms": 660000 } ],
   "merge": { "status": "merged", "included": ["argon"], "missing": [{ "key": "qwen", "reason": "still running when the merge stopped waiting (600 s)" }],
-    "points": { "kept": 5, "unique": 2, "duplicate": 3, "dropped": 1 },
+    "points": { "kept": 5, "unique": 2, "duplicate": 0, "dropped": 1 },
     "per_execution": { "main": { "kept": 3, "duplicate": 0, "dropped": 0 }, "argon": { "kept": 2, "duplicate": 3, "dropped": 1 } } },
-  "determinism": { "identical_runs": 1, "distinct_outputs": 1 } }
+  "determinism": { "identical_runs": 2, "distinct_outputs": 1 } }
 ```
 
 - **`executions`** lists the main execution first, then the shadows that
   started, in start order. `status` is `success`, `failed`, `skipped`,
   `over_budget`, `timed_out`, `interrupted` (Kronn stopped while it ran) or
   `running`. `transport` is `cli` (an agent CLI), `http` (a remote endpoint)
-  or `local` (Ollama). A measure not known yet, or never reported (a cost, for
-  a provider that returns none), is `null`, never `0`.
+  or `local` (Ollama). An unreported cost is `null`. If an agent reports no
+  token total, Kronn adds the counts from its attempts. If none reported a
+  count, the sum is `0`.
+  [src: file: backend/src/workflows/shadow.rs:1477-1498#spent]
 - **`merge`** is `null` when the step merges nothing. `included` are the
   shadows whose output went into the condense pass, `missing` those that did
   not, with the reason. `points` counts the points by what became of them
@@ -400,7 +407,9 @@ and the identical one beside the step's own agent.
   and reads them as they ended: a published summary never keeps `running` a
   shadow that has ended. If the run's time limit comes first, that step never
   runs and the run ends timed out. A run resumed after a Gate rebuilds it from
-  what was stored.
+  what was stored. In the example, Qwen finished after the merge stopped
+  waiting and before the summary was published.
+  [src: file: backend/src/workflows/runner.rs:3031-3049]
   [src: file: backend/src/workflows/shadow_summary.rs:366-367#restore]
 - **No output, prompt or secret is in it**: the identity (agent, model,
   transport), the status, the measures and the merge's counts only. The outputs
@@ -426,7 +435,7 @@ loads and the one each of its shadows tests.
 Either way that shadow stops testing it; the other shadows keep theirs. Promotion
 is a person's decision too: the route has no agent access.
 [src: file: backend/src/workflows/shadow.rs:2036#promote]
-[src: file: backend/src/api/workflows.rs:4128-4132#promote_shadow]
+[src: file: backend/src/api/workflows.rs:4138-4142#promote_shadow]
 
 ## From the workflow-level shadow
 
@@ -437,8 +446,8 @@ of a flat shadow is named `shadow`, a lane keeps its id, label, projects,
 sampling, skills, prompt and budget, and an agent set for a named step goes to
 that step. The role (`witness`, `contributor`) is gone. The migration moves only
 the stored shadow: the steps are left as they were.
-[src: file: backend/src/workflows/shadow.rs:2310#legacy_shadow_to_steps]
-[src: file: backend/src/workflows/shadow.rs:2310#migrate_workflow_shadows]
+[src: file: backend/src/workflows/shadow.rs:2305#legacy_shadow_to_steps]
+[src: file: backend/src/workflows/shadow.rs:2305#migrate_workflow_shadows]
 [src: file: backend/src/db/workflows.rs:2722-2725#split_shadows]
 
 Runs the former shadow recorded stay in the run list with a **Shadow** badge.
@@ -455,7 +464,7 @@ ignores.
 - **Tokens and cost** are checked when a shadow ends, not while it runs: a single
   long shadow can spend more than its budget before it is marked.
 - A step carries at most eight shadows.
-- **Each shadow is a full worktree**: a checkout of the project on disk, plus
+- **With a project, each shadow needs a full worktree**, a checkout on disk plus
   what the project's `after_create` hook starts there when the main step runs
   in a worktree too. Nothing caps the checkouts across runs: eight shadows on a
   step of a large repository take eight checkouts at once.
@@ -464,7 +473,7 @@ ignores.
   `after_create` hook makes them. The project's agent configs (`.mcp.json` and
   the like) are the exception: when the step's input has none of its own, the
   project's copy is put there. An untracked nested repository is not carried
-  either, and in a `work_dir` without a commit every shadow fails.
+  either. The project needs a commit for Kronn to create the worktree.
 - **An `on_result` Guard** stops the run as a plain Stop does: the shadows in
   flight finish and are read. An engine guard (timeout, LLM-call budget, loop
   detection) stops them with the run.

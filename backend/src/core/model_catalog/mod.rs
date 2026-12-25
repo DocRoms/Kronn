@@ -133,7 +133,7 @@ pub fn reasoning_modes_for_agent_model(
 /// as the last same-agent fallback when a configured model disappears. A
 /// fallback is still accepted only when this exact identity is live in the
 /// durable catalogue; these literals never bypass discovery.
-pub fn agent_default_for_tier(agent_type: &AgentType, tier: ModelTier) -> Option<String> {
+pub(crate) fn agent_default_for_tier(agent_type: &AgentType, tier: ModelTier) -> Option<String> {
     match (agent_type, tier) {
         (AgentType::ClaudeCode, ModelTier::Economy) => Some("haiku".into()),
         (AgentType::ClaudeCode, ModelTier::Default) => Some("sonnet".into()),
@@ -374,7 +374,7 @@ pub enum DiscoveryOutcome {
 }
 
 /// The seven CLI-based runtimes KT-531 governs.
-pub fn is_catalog_managed(agent_type: &AgentType) -> bool {
+pub(crate) fn is_catalog_managed(agent_type: &AgentType) -> bool {
     matches!(
         agent_type,
         AgentType::ClaudeCode
@@ -479,7 +479,10 @@ pub const DISCOVERY_UNSUPPORTED_DETAIL: &str =
 /// the refresh log (which stores the English sentence only). `None` for a
 /// third-party text (a CLI's stderr, a provider's answer): the interface
 /// quotes it as received.
-pub fn refresh_error_code(agent_type: &AgentType, detail: &str) -> Option<CatalogReasonCode> {
+pub(crate) fn refresh_error_code(
+    agent_type: &AgentType,
+    detail: &str,
+) -> Option<CatalogReasonCode> {
     let full_access = crate::agents::runner::native_full_access_refusal_in(agent_type, "en");
     if detail == full_access
         || detail == crate::agents::runner::native_full_access_refusal(agent_type)
@@ -532,7 +535,7 @@ fn discovery_error_code(agent: String, detail: &str) -> Option<CatalogReasonCode
 /// KT-2003 — the code of an entry's `unavailable_detail` when Kronn wrote it
 /// (the reconciliation's « disappeared », a proxy's not-found / access-denied
 /// verdict), read back from the stored English sentence.
-pub fn entry_reason_code(
+pub(crate) fn entry_reason_code(
     model_id: &str,
     reason: Option<ModelUnavailableReason>,
     detail: Option<&str>,
@@ -559,17 +562,6 @@ pub fn entry_reason_code(
         }
         _ => None,
     }
-}
-
-/// Run discovery for one runtime and persist the result (reconciliation on
-/// success, a refresh-log-only failure record otherwise), then return the
-/// resulting view. Used by the manual "recheck" action and by the TTL-driven
-/// refresh path.
-pub async fn refresh_agent_catalog(
-    db: &Database,
-    agent_type: AgentType,
-) -> anyhow::Result<ModelCatalogView> {
-    refresh_if_stale(db, agent_type, true).await
 }
 
 /// Files OpenCode reads as a project's own configuration, relative to the
@@ -886,38 +878,6 @@ async fn ollama_capabilities(
             Some((name, capabilities))
         })
         .collect()
-}
-
-/// Persist a successful provider catalogue for one named HTTP connection.
-pub async fn reconcile_http_catalog(
-    database: &Database,
-    connection_id: &str,
-    agent_type: AgentType,
-    models: Vec<DiscoveredModel>,
-) -> anyhow::Result<ModelCatalogView> {
-    let runtime_target_id = db::http_runtime_target_id(connection_id);
-    let target = runtime_target_id.clone();
-    let at = agent_type.clone();
-    database
-        .with_conn(move |conn| db::reconcile_live(conn, &target, &at, &models))
-        .await?;
-    refresh_runtime_cache(database).await?;
-    build_view(database, runtime_target_id, agent_type).await
-}
-
-pub async fn record_http_refresh_failure(
-    database: &Database,
-    connection_id: &str,
-    agent_type: AgentType,
-    reason: ModelUnavailableReason,
-    detail: String,
-) -> anyhow::Result<()> {
-    let target = db::http_runtime_target_id(connection_id);
-    database
-        .with_conn(move |conn| {
-            db::record_refresh_failure(conn, &target, &agent_type, reason, &detail)
-        })
-        .await
 }
 
 /// Build the current view from whatever is already persisted, without
@@ -1378,7 +1338,7 @@ fn installed_cli_label(agent_type: &AgentType) -> String {
 /// The one availability decision for a model on a runtime target. The launch
 /// preflight, `agent_list`, `task_exec_prepare` and the tier pickers all call
 /// it on the same durable rows; only the preflight refreshes them first.
-pub fn decide_model(
+pub(crate) fn decide_model(
     agent_type: &AgentType,
     tier: ModelTier,
     runtime_target_id: &str,
@@ -1893,7 +1853,7 @@ const CODEX_NEWER_VERSION_REFUSAL: &str = "model requires a newer version of Cod
 /// Codex's refusal of a model as too recent tells the user to upgrade, which
 /// may already be done. Keep that constraint, name the model and qualify the
 /// versions Kronn knows, without claiming which one this run used.
-pub fn codex_model_refusal_message(raw: &str) -> Option<String> {
+pub(crate) fn codex_model_refusal_message(raw: &str) -> Option<String> {
     let installed = crate::agents::cached_version(&AgentType::Codex);
     let latest = crate::core::versions::agent_status(&AgentType::Codex).latest;
     codex_model_refusal_message_with(raw, installed.as_deref(), latest.as_deref())

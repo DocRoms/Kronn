@@ -501,7 +501,7 @@ fn registry_key(run_id: &str, index: usize, shadow_id: &str) -> String {
 }
 
 /// What the `cancel_registry` keys of every shadow of `run_id` start with.
-pub fn registry_prefix(run_id: &str) -> String {
+pub(crate) fn registry_prefix(run_id: &str) -> String {
     format!("shadow:{run_id}:")
 }
 
@@ -2155,11 +2155,6 @@ pub struct StepShadowComparison {
     /// The merge of the step's executions, when the step carries one (KT-1544).
     #[ts(optional)]
     pub merge: Option<super::shadow_merge::ShadowMergeReport>,
-}
-
-/// What a step result cost, from the attempts that report a cost.
-pub fn result_cost_usd(result: &StepResult) -> Option<f64> {
-    spent(result).1
 }
 
 /// KT-2124 — the identity of an execution a fallback served: the agent and

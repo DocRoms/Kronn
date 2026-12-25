@@ -444,7 +444,7 @@ thread_local! {
 /// Whether this thread runs a closure holding a database connection: lets a
 /// test prove that slow work stays outside them (KT-2285).
 #[cfg(any(test, feature = "test-support"))]
-pub fn inside_a_connection_closure() -> bool {
+pub(crate) fn inside_a_connection_closure() -> bool {
     CLOSURE_DEPTH.with(|depth| depth.get() > 0)
 }
 
@@ -471,7 +471,7 @@ impl Drop for InsideAClosure {
 /// encryption key: no other account on the machine may read them (KT-990).
 /// Agents run as the same user, so this does not keep them out; that is the
 /// isolation work planned for 0.14.3.
-pub fn restrict_data_dir_to_owner(dir: &std::path::Path) {
+pub(crate) fn restrict_data_dir_to_owner(dir: &std::path::Path) {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;

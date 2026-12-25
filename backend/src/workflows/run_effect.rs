@@ -40,7 +40,7 @@ fn is_candidate(run: &WorkflowRun) -> bool {
 
 /// The outcome the steps and run fields alone allow. `Changed` is final;
 /// `NoOp` still needs [`has_recorded_effect`] to be false.
-pub fn classify_steps(run: &WorkflowRun) -> WorkflowRunOutcome {
+pub(crate) fn classify_steps(run: &WorkflowRun) -> WorkflowRunOutcome {
     let neutral = run.status == RunStatus::Success
         // A worktree means code work; a preserved branch holds commits.
         && run.workspace_path.is_none()
@@ -151,7 +151,7 @@ fn publish_unchanged(envelope: &Value) -> bool {
 /// Whether the database records an effect of `run_id`: a dataset point or a
 /// publication that changed content, a non-GET call, or any other row that
 /// points at the run (a discussion, a child run, a question, a room message…).
-pub fn has_recorded_effect(conn: &Connection, run_id: &str) -> Result<bool> {
+pub(crate) fn has_recorded_effect(conn: &Connection, run_id: &str) -> Result<bool> {
     let mut checks = vec![
         "SELECT 1 FROM live_page_publications WHERE workflow_run_id = ?1
             AND (points_added > 0 OR points_removed > 0
@@ -212,7 +212,7 @@ pub fn store(conn: &Connection, run_id: &str, outcome: WorkflowRunOutcome) -> Re
 
 /// The engine needs its Running cursor to retry the interrupted
 /// step. Project it only on replies, including runs settled by older versions.
-pub fn prepare_history(run: &mut WorkflowRun) {
+pub(crate) fn prepare_history(run: &mut WorkflowRun) {
     for step in &mut run.step_results {
         if run.status.is_terminal() && !step.status.is_terminal() {
             step.status = RunStatus::Interrupted;
@@ -234,7 +234,7 @@ pub fn prepare_history(run: &mut WorkflowRun) {
 
 /// The run-detail contract is all or nothing. Never give a caller an
 /// envelope prefix in the same field as a complete step result.
-pub fn prepare_detail(state: &AppState, run: &mut WorkflowRun) {
+pub(crate) fn prepare_detail(state: &AppState, run: &mut WorkflowRun) {
     prepare_history(run);
     let no_op = run.outcome == Some(WorkflowRunOutcome::NoOp);
     for (index, step) in run.step_results.iter_mut().enumerate() {

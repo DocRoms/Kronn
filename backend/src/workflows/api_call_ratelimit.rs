@@ -48,7 +48,7 @@ static BUCKETS: LazyLock<TokioMutex<HashMap<String, Arc<AppRateLimiter>>>> =
 /// (Jira returns 429 after sustained 10 req/s; we cap at 8). Conservative
 /// on purpose — easier to relax than to debug a workflow that 429s in
 /// production after weeks of fine.
-pub fn default_rate_per_second(plugin_slug: &str) -> Option<u32> {
+pub(crate) fn default_rate_per_second(plugin_slug: &str) -> Option<u32> {
     match plugin_slug {
         // Atlassian Cloud: docs say 10 req/s per user. 8 keeps us safely
         // under during a batch fan-out without starving the worker.
@@ -112,7 +112,7 @@ pub async fn acquire_slot(plugin_slug: &str, config_id: &str) {
 /// a slot was available immediately, `false` when we'd have to wait.
 /// Production code should use [`acquire_slot`] which actually blocks.
 #[cfg(any(test, feature = "test-support"))]
-pub async fn try_acquire_slot(plugin_slug: &str, config_id: &str) -> bool {
+pub(crate) async fn try_acquire_slot(plugin_slug: &str, config_id: &str) -> bool {
     let Some(rate) = default_rate_per_second(plugin_slug) else {
         return true;
     };
@@ -149,7 +149,7 @@ fn quota_for_rate(rate_per_sec: u32) -> Quota {
 /// Reset the global state — test-only. Avoids cross-test pollution when
 /// two cases hit the same plugin slug.
 #[cfg(any(test, feature = "test-support"))]
-pub async fn reset_buckets() {
+pub(crate) async fn reset_buckets() {
     BUCKETS.lock().await.clear();
 }
 

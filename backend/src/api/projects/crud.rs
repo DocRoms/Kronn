@@ -1293,7 +1293,7 @@ pub struct BidirectionalLinkUpdate {
 ///     projects + agents can `cd` to it.
 ///   - The match in B's existing list checks both `path` and `repo_url`
 ///     of A — covers projects linked via either form.
-pub fn compute_bidirectional_link_updates(
+pub(crate) fn compute_bidirectional_link_updates(
     source_project: &Project,
     source_payload: &[LinkedRepo],
     all_projects: &[Project],
@@ -1409,7 +1409,7 @@ pub struct LinkedRepoCandidate {
 /// returns `LinkedRepoCandidate[]` sorted same-parent-first, then
 /// alphabetical (case-insensitive). The current project is filtered
 /// out of the output regardless of its position.
-pub fn rank_linked_repos_candidates(
+pub(crate) fn rank_linked_repos_candidates(
     projects: &[(String, String, String)], // (id, name, path)
     current_project_id: &str,
     current_project_path: &str,

@@ -59,7 +59,7 @@ impl Ecosystem {
 }
 
 /// Ecosystems in use, in stable order.
-pub fn detect_ecosystems(root: &Path, inv: &Inventory) -> Vec<Ecosystem> {
+pub(crate) fn detect_ecosystems(root: &Path, inv: &Inventory) -> Vec<Ecosystem> {
     let stack = crate::core::docs_migration::detect_stack_languages(root);
     let mut out = Vec::new();
     if stack.php || image_runs_php(inv) {

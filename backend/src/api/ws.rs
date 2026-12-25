@@ -56,7 +56,7 @@ mod rate_limit {
     }
 
     /// Returns true if `ip` is currently banned.
-    pub fn is_banned(ip: IpAddr) -> bool {
+    pub(crate) fn is_banned(ip: IpAddr) -> bool {
         let now = Instant::now();
         let mut map = match state().lock() {
             Ok(g) => g,
@@ -186,7 +186,7 @@ pub enum PrePresenceAction {
     Drop,
 }
 
-pub fn classify_pre_presence(msg: &WsMessage) -> PrePresenceAction {
+pub(crate) fn classify_pre_presence(msg: &WsMessage) -> PrePresenceAction {
     match msg {
         WsMessage::Ping { .. } => PrePresenceAction::Heartbeat,
         WsMessage::Presence { .. } => PrePresenceAction::Presence,
@@ -206,7 +206,7 @@ pub fn classify_pre_presence(msg: &WsMessage) -> PrePresenceAction {
 ///
 /// Pure decision so we can unit-test the policy without mounting a
 /// full WebSocket harness.
-pub fn should_reject_empty_invite(invite_code: &str, is_local: bool) -> bool {
+pub(crate) fn should_reject_empty_invite(invite_code: &str, is_local: bool) -> bool {
     invite_code.is_empty() && !is_local
 }
 
@@ -373,7 +373,7 @@ pub enum WsOrigin {
 /// webview included), the gateway ports under Docker only, the configured domain, the Tauri
 /// webview, the dev UI when `kronn start-dev` exported it, and the operator's
 /// own list (LAN or Tailscale aliases).
-pub fn allowed_ws_origins(
+pub(crate) fn allowed_ws_origins(
     server: &crate::models::ServerConfig,
     dev_ui: Option<&str>,
     in_docker: bool,
@@ -413,7 +413,7 @@ pub fn allowed_ws_origins(
 }
 
 /// Classify the upgrade's `Origin` against the exact allowed list.
-pub fn classify_ws_origin(origin: Option<&str>, allowed: &[String]) -> WsOrigin {
+pub(crate) fn classify_ws_origin(origin: Option<&str>, allowed: &[String]) -> WsOrigin {
     let Some(origin) = origin else {
         return WsOrigin::Absent;
     };
@@ -507,7 +507,7 @@ mod pending {
 /// `$remote_addr`). Natively axum talks to clients directly, so the header is
 /// attacker-controlled and ignored. `X-Forwarded-For` is never read: the
 /// gateway does not set it, so it would pass through from the client as is.
-pub fn resolve_client_ip(headers: &HeaderMap, socket_ip: IpAddr, in_docker: bool) -> IpAddr {
+pub(crate) fn resolve_client_ip(headers: &HeaderMap, socket_ip: IpAddr, in_docker: bool) -> IpAddr {
     if !in_docker || !is_trusted_client_ip(socket_ip) {
         return socket_ip;
     }
@@ -540,7 +540,7 @@ pub struct WsTrust {
 /// even that (KT-2332). Not with auth off: every HTTP read is then open to any
 /// caller, and this receive-only bus carries no more, so the owner's UI keeps
 /// its live updates without the token.
-pub fn ws_client_is_local(t: WsTrust) -> bool {
+pub(crate) fn ws_client_is_local(t: WsTrust) -> bool {
     if t.has_valid_token {
         return true;
     }
@@ -555,7 +555,7 @@ pub fn ws_client_is_local(t: WsTrust) -> bool {
 
 /// Loopback OR private-range (RFC1918 / IPv6 ULA / link-local): the socket
 /// peers whose `X-Real-IP` keys the rate limits. Never a grant of trust.
-pub fn is_trusted_client_ip(ip: IpAddr) -> bool {
+pub(crate) fn is_trusted_client_ip(ip: IpAddr) -> bool {
     crate::core::net_expose::is_private_or_loopback_ip(ip)
 }
 
@@ -1042,7 +1042,7 @@ async fn handle_socket(
 
 /// KT-2370 — the contact still holds the pairing a socket proved when it was
 /// opened (`pin`, the inbound hash): false once it was re-paired or unpaired.
-pub async fn pin_holds(state: &AppState, contact_id: &str, pin: Option<&str>) -> bool {
+pub(crate) async fn pin_holds(state: &AppState, contact_id: &str, pin: Option<&str>) -> bool {
     let Some(pin) = pin.map(str::to_owned) else {
         return false;
     };
@@ -1057,7 +1057,7 @@ pub async fn pin_holds(state: &AppState, contact_id: &str, pin: Option<&str>) ->
 }
 
 /// P2P is enabled and `contact_id` is still an accepted contact.
-pub async fn peer_authorized(state: &AppState, contact_id: &str) -> bool {
+pub(crate) async fn peer_authorized(state: &AppState, contact_id: &str) -> bool {
     PeerAuth::ContactId(contact_id.to_owned())
         .check(state)
         .await
@@ -1089,7 +1089,7 @@ impl LiveLink {
     /// already shows the contact online, when `announce` says the link brought
     /// news: KT-2370, a dialled handshake that newly proved the pairing opens
     /// the give-back offer the screen reads on that event.
-    pub fn up_announcing(
+    pub(crate) fn up_announcing(
         state: &AppState,
         contact_id: &str,
         side: Side,
@@ -1152,7 +1152,7 @@ pub struct PendingHandshake {
 /// request, within the quota and off this answer's path, unless it only
 /// rechecks a pairing (a deleted contact would ask again after each decline).
 /// None for a malformed hello, or with P2P off.
-pub async fn peer_challenge(
+pub(crate) async fn peer_challenge(
     state: &AppState,
     invite_code: &str,
     dialer_nonce: &str,
@@ -1219,7 +1219,7 @@ pub async fn peer_challenge(
 /// secret its contact was paired with: an accepted contact (and the hash it was
 /// admitted with) or None, worded the same whatever failed. The hello's charge
 /// stands for a refusal and is taken back for an admission.
-pub async fn admit_peer_proof(
+pub(crate) async fn admit_peer_proof(
     state: &AppState,
     pending: &PendingHandshake,
     proof: &str,
@@ -1332,7 +1332,7 @@ pub fn delivery_refusal(
 /// re-pair here, so its author marks it not delivered. Nothing else is
 /// answered: a sync request answered so would read as a withdrawn share. None
 /// when P2P is off or the check failed: the next link's catch-up delivers it.
-pub async fn revoked_refusal(
+pub(crate) async fn revoked_refusal(
     state: &AppState,
     msg: &WsMessage,
     peer: &PeerAuth,
@@ -1355,7 +1355,7 @@ pub async fn revoked_refusal(
 /// closes with the refusal code, so the peer turns it to re-pair at once and
 /// marks what it sends next as not delivered. A contact to re-pair is not told
 /// so: proving the pairing again restores it.
-pub async fn deleted_here(state: &AppState, contact_id: &str) -> bool {
+pub(crate) async fn deleted_here(state: &AppState, contact_id: &str) -> bool {
     if !state.p2p.enabled() {
         return false;
     }
@@ -1446,7 +1446,11 @@ async fn close_after_answers<S>(
 /// Decide a connection's Presence: only the frontend presents itself this way,
 /// with the empty code, on a connection already trusted as the frontend at
 /// upgrade. A peer proves its pairing through the handshake (KT-2369).
-pub fn admit_presence(invite_code: &str, peer_ip: IpAddr, is_local: bool) -> Option<Admission> {
+pub(crate) fn admit_presence(
+    invite_code: &str,
+    peer_ip: IpAddr,
+    is_local: bool,
+) -> Option<Admission> {
     if should_reject_empty_invite(invite_code, is_local) {
         tracing::warn!("WS: rejecting empty invite_code from non-frontend client {peer_ip}");
         rate_limit::charge(peer_ip);
@@ -1593,7 +1597,7 @@ fn handle_incoming_chat_message(
 /// KT-2369 — the ids a peer may give its messages: the shapes Kronn makes
 /// (UUIDs, `step-…`, `orch-…:…`), bounded, plain characters, never Kronn's
 /// reserved `kronn-` prefix.
-pub fn peer_message_id_valid(message_id: &str) -> bool {
+pub(crate) fn peer_message_id_valid(message_id: &str) -> bool {
     (1..=128).contains(&message_id.len())
         && message_id
             .bytes()
@@ -1674,7 +1678,7 @@ pub enum PeerAuth {
 impl PeerAuth {
     /// The id of the accepted contact behind this peer, or None once it is
     /// no longer accepted.
-    pub fn accepted_contact_id(
+    pub(crate) fn accepted_contact_id(
         &self,
         conn: &rusqlite::Connection,
     ) -> anyhow::Result<Option<String>> {
@@ -1710,7 +1714,7 @@ impl PeerAuth {
     }
 
     /// `membership` with P2P on; None when P2P is off or the DB fails.
-    pub async fn check_member(&self, state: &AppState, shared_id: &str) -> Option<bool> {
+    pub(crate) async fn check_member(&self, state: &AppState, shared_id: &str) -> Option<bool> {
         if !state.p2p.enabled() {
             return None;
         }
@@ -1777,7 +1781,7 @@ impl PeerAuth {
 }
 
 /// The shared discussion a relayable frame belongs to.
-pub fn relay_shared_id(msg: &WsMessage) -> Option<&str> {
+pub(crate) fn relay_shared_id(msg: &WsMessage) -> Option<&str> {
     match msg {
         WsMessage::ChatMessage {
             shared_discussion_id,

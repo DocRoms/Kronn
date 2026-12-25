@@ -24,7 +24,7 @@ use crate::AppState;
 /// some Agent message of the main channel ends on the terminal signal. A
 /// later message never undoes it (KT-1122) — the durable stamp on the run
 /// (`db::audit_validation`) is the same fact recorded at the time.
-pub fn validation_discussion_finished(discussion: &Discussion) -> bool {
+pub(crate) fn validation_discussion_finished(discussion: &Discussion) -> bool {
     discussion.messages.iter().any(|message| {
         matches!(message.role, MessageRole::Agent)
             && matches!(message.channel, MessageChannel::Main)
@@ -143,7 +143,7 @@ impl ValidationState {
 
     /// The POST's documentary gate, once every other gate passes (KT-2473):
     /// the read side never offers a validation those docs would refuse.
-    pub fn gate_unresolved_unknowns(&mut self, project_path: &std::path::Path) {
+    pub(crate) fn gate_unresolved_unknowns(&mut self, project_path: &std::path::Path) {
         if !self.can_validate {
             return;
         }
@@ -158,7 +158,7 @@ impl ValidationState {
 
 /// The single read-side gate of the timeline and the validation-state
 /// endpoint; the POST below applies the same durable completion.
-pub fn validation_state(
+pub(crate) fn validation_state(
     conn: &rusqlite::Connection,
     project_id: &str,
     audit_running: bool,
@@ -230,7 +230,7 @@ fn audit_running(state: &AppState, project_id: &str) -> bool {
 }
 
 /// The pseudo recorded as who started or validated, from this instance.
-pub async fn operator_pseudo(state: &AppState) -> String {
+pub(crate) async fn operator_pseudo(state: &AppState) -> String {
     let config = state.config.read().await;
     config
         .server
@@ -245,7 +245,7 @@ pub async fn operator_pseudo(state: &AppState) -> String {
 /// The validation state the repository describes, when it is the project's
 /// state here: this instance has no run, or the committed one is newer
 /// (KT-1199). `None` when the local run stays authoritative.
-pub fn repo_validation_state(
+pub(crate) fn repo_validation_state(
     project_path: &std::path::Path,
     project_id: &str,
     latest: Option<&AuditRun>,
@@ -734,7 +734,7 @@ pub fn open_disputes_refusal(
 /// Documents Kronn owns that still carry a placeholder or a `TODO:` marker.
 /// The validation's first phase settles every such unknown; TD sheets and
 /// dated reports have their own review and are not counted here.
-pub fn unresolved_unknowns(
+pub(crate) fn unresolved_unknowns(
     project_path: &std::path::Path,
     report: &crate::core::document_optimization::DocumentaryOptimizationReport,
 ) -> Vec<String> {
@@ -758,7 +758,7 @@ pub fn unresolved_unknowns(
 
 /// [`unresolved_unknowns`] read without writing the report; an analysis that
 /// fails is left to the POST to report.
-pub fn unresolved_unknowns_in(project_path: &std::path::Path) -> Vec<String> {
+pub(crate) fn unresolved_unknowns_in(project_path: &std::path::Path) -> Vec<String> {
     crate::core::document_optimization::analyze(project_path)
         .map(|report| unresolved_unknowns(project_path, &report))
         .unwrap_or_default()

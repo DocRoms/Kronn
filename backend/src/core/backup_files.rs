@@ -266,7 +266,7 @@ fn list_dir(dir: &Path, in_data_dir: bool) -> Vec<BackupFile> {
 
 /// Every database copy: the backup dir's, then the pre-upgrade ones beside
 /// `db_path`. The backup dir may be the data dir's own `backups/`.
-pub fn list_backups(db_path: &Path) -> Vec<BackupFile> {
+pub(crate) fn list_backups(db_path: &Path) -> Vec<BackupFile> {
     let data_dir = db_path.parent().unwrap_or(Path::new("."));
     let (dir, _) = resolve_backup_dir(data_dir);
     let mut files = list_dir(&dir, false);
@@ -280,7 +280,7 @@ pub fn list_backups(db_path: &Path) -> Vec<BackupFile> {
 /// KT-2141 — remove what interrupted copies left behind. Called at boot,
 /// under the maintenance lock, so no copy of this process is under way. Returns
 /// the removed paths.
-pub fn sweep_partials(db_path: &Path) -> Vec<PathBuf> {
+pub(crate) fn sweep_partials(db_path: &Path) -> Vec<PathBuf> {
     let mut removed = Vec::new();
     for file in list_backups(db_path) {
         if file.kind != BackupKind::Partial {

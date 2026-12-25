@@ -130,7 +130,7 @@ impl SectionClass {
     ///
     /// `Critical` cannot: it is the class whose whole point is that removing it
     /// changes behaviour. `Routed` cannot either — it is already the cheap form.
-    pub fn is_movable(self) -> bool {
+    pub(crate) fn is_movable(self) -> bool {
         matches!(
             self,
             Self::Historical | Self::Duplicated | Self::PossiblyObsolete
@@ -819,7 +819,7 @@ fn propose_tiers(files: &[InstructionFile]) -> Vec<TierMove> {
 ///
 /// Only paths the conventions name. A recursive sweep would pick up every markdown
 /// file in the tree and report a documentation site as an agent's context.
-pub fn scan_repo(root: &Path) -> (Vec<ScannedFile>, HashSet<String>) {
+pub(crate) fn scan_repo(root: &Path) -> (Vec<ScannedFile>, HashSet<String>) {
     let mut wanted: Vec<String> = Vec::new();
     for convention in CONVENTIONS {
         for pattern in convention.paths {

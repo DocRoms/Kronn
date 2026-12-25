@@ -858,7 +858,7 @@ fn in_file(entry: &Preserved, file: &toml::Table, strip_credentials: bool) -> bo
 /// the user removed it by hand, a revoked credential must not be written back
 /// by the next save. Entries read from the encrypted shelter live nowhere else
 /// and stay.
-pub fn drop_gone(kept: &Kept, file: &toml::Table, strip_credentials: bool) -> Kept {
+pub(crate) fn drop_gone(kept: &Kept, file: &toml::Table, strip_credentials: bool) -> Kept {
     Kept {
         entries: kept
             .entries
@@ -907,7 +907,7 @@ fn same_place(a: &Preserved, b: &Preserved) -> bool {
 /// holds, a credential (the file does not carry it, or not whole), once per
 /// place. What the file holds (`entries`) is newer than what an earlier save
 /// sheltered: the user changed that place by hand, the old value is revoked.
-pub fn to_shelter(kept: &Kept) -> Vec<Preserved> {
+pub(crate) fn to_shelter(kept: &Kept) -> Vec<Preserved> {
     let mut out: Vec<Preserved> = Vec::new();
     for entry in kept.entries.iter().chain(&kept.sheltered) {
         if entry
@@ -1043,7 +1043,7 @@ fn header_text(line: &str) -> Option<String> {
 /// broken header is dropped with its lines: they cannot be attributed to a
 /// section. The result is valid TOML text, `None` when nothing
 /// is left.
-pub fn salvage_sections(content: &str) -> Option<String> {
+pub(crate) fn salvage_sections(content: &str) -> Option<String> {
     let mut chunks: Vec<(Option<&str>, Vec<&str>)> = vec![(None, Vec::new())];
     for line in content.lines() {
         if line.trim_start().starts_with('[') {

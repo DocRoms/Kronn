@@ -339,7 +339,7 @@ pub fn assess(request: &AlignRequest<'_>) -> Assessment {
 /// The build of [`align_seed`]: wait (bounded) for the seed's Cargo lock, run
 /// the lane's first-build commands in the main checkout with the lane's
 /// environment, write the stamp.
-pub fn build_aligned(
+pub(crate) fn build_aligned(
     request: &AlignRequest<'_>,
     stale: &str,
     runner: &dyn ProbeRunner,

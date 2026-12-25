@@ -80,7 +80,7 @@ pub fn stamp_rereads(
 /// no citation or path anchors count as re-read at the sources as they stand:
 /// without this stamp the plan sent them back to their steps right after the
 /// project was validated, with no change to the code or the docs (KT-1319).
-pub fn stamp_validated_rereads(project_path: &FsPath) -> Result<(), String> {
+pub(crate) fn stamp_validated_rereads(project_path: &FsPath) -> Result<(), String> {
     let planned = plan(project_path);
     let rereads = RevalidationRun::of(&planned).rereads;
     let docs_root = crate::core::docs_location::DocsRoot::of(project_path);
@@ -364,7 +364,7 @@ pub struct Reanchored {
 /// Rewrite every moved citation to its new line and move its fingerprint with
 /// it. A human-validated doc it rewrites is marked to reconfirm. Callers hold
 /// the project's audit lease.
-pub fn apply_reanchors(project_path: &FsPath) -> Result<Vec<Reanchored>, String> {
+pub(crate) fn apply_reanchors(project_path: &FsPath) -> Result<Vec<Reanchored>, String> {
     let mut done = Vec::new();
     for section in plan(project_path).sections {
         if section.reanchor.is_empty() || section.doc_missing {
@@ -410,7 +410,7 @@ pub fn apply_reanchors(project_path: &FsPath) -> Result<Vec<Reanchored>, String>
     Ok(done)
 }
 
-pub fn reanchor_statuses(
+pub(crate) fn reanchor_statuses(
     project_path: &FsPath,
     content: &str,
     section: &citation_drift::SectionCitations,
@@ -517,7 +517,7 @@ fn unanchored_block(sections: &[&doc_relevance::SectionRelevance]) -> String {
 
 /// The block an agent step receives: the skill, then Kronn's findings for
 /// that step's doc.
-pub fn prompt_blocks(plan: &RevalidationPlan) -> HashMap<usize, String> {
+pub(crate) fn prompt_blocks(plan: &RevalidationPlan) -> HashMap<usize, String> {
     let skill = crate::core::skills::get_skill(SKILL_ID)
         .map(|s| s.content)
         .unwrap_or_default();
@@ -626,7 +626,7 @@ impl RevalidationRun {
 /// or stopped before writing — the validation it revoked at launch comes
 /// back: the docs are byte-identical to what the human validated. Only a
 /// `provenance` reason re-dates each doc's own validation.
-pub fn restore_validation_if_untouched(
+pub(crate) fn restore_validation_if_untouched(
     project_path: &FsPath,
     validated_at: Option<&str>,
     snapshots: &[(String, super::validation::TargetSnapshot)],
@@ -718,7 +718,7 @@ pub async fn revalidate_audit(
 
 /// [`revalidate_audit`] launched by an agent: its agent steps, and the
 /// validation room they open, are held to `opener`'s level.
-pub async fn revalidate_audit_opened(
+pub(crate) async fn revalidate_audit_opened(
     State(state): State<AppState>,
     Path(id): Path<String>,
     Json(req): Json<RevalidateAuditRequest>,

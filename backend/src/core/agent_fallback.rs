@@ -109,7 +109,7 @@ impl Trigger {
     /// How long the agent is left alone when the provider announced no reset.
     /// It is a re-try window, not a guess of the provider's schedule: after it
     /// the next turn simply tries the agent again, and a new refusal renews it.
-    pub fn default_cooldown(self) -> Duration {
+    pub(crate) fn default_cooldown(self) -> Duration {
         match self {
             Trigger::RateLimit | Trigger::Outage => Duration::minutes(5),
             Trigger::QuotaExhausted => RECHECK_INTERVAL,
@@ -289,7 +289,7 @@ pub fn capabilities(agent: &AgentType) -> Capabilities {
 pub const NO_SHELL: &str = "it has no shell to build, run the tests or commit";
 
 /// The first thing `needs` asks that `agent` cannot give.
-pub fn capability_gap(agent: &AgentType, needs: &TurnNeeds) -> Option<&'static str> {
+pub(crate) fn capability_gap(agent: &AgentType, needs: &TurnNeeds) -> Option<&'static str> {
     if needs.task_worker && *agent == AgentType::Codex {
         return Some("Codex task-worker fallback is disabled: its sandbox cannot write the linked worktree Git administrative directories; server-side commit alone does not enable merges");
     }
@@ -324,7 +324,7 @@ pub fn task_worker_target(agent: &AgentType) -> crate::models::MessageTarget {
     }
 }
 
-pub fn preparation_reason(
+pub(crate) fn preparation_reason(
     code: &str,
     detail: impl Into<String>,
 ) -> crate::models::CampaignTaskReason {
@@ -516,7 +516,7 @@ pub fn set_row(
 }
 
 /// The mode a link runs in: its own, else the one it replaces.
-pub fn link_mode(link: &AgentFallback, replaced: FallbackMode) -> FallbackMode {
+pub(crate) fn link_mode(link: &AgentFallback, replaced: FallbackMode) -> FallbackMode {
     link.mode.unwrap_or(replaced)
 }
 
@@ -801,7 +801,7 @@ pub struct ChainView {
     pub error: Option<String>,
 }
 
-pub fn chain_view(agents: &AgentsConfig, from: &AgentType, mode: FallbackMode) -> ChainView {
+pub(crate) fn chain_view(agents: &AgentsConfig, from: &AgentType, mode: FallbackMode) -> ChainView {
     let own: Vec<AgentFallback> = row(agents, from, mode).cloned().into_iter().collect();
     chain_view_of(agents, Some(from), mode, &own)
 }
@@ -1054,7 +1054,7 @@ pub fn stamp(at: DateTime<Utc>) -> String {
 }
 
 /// [`stamp`] as seen from `now`.
-pub fn stamp_from(at: DateTime<Utc>, now: DateTime<Utc>) -> String {
+pub(crate) fn stamp_from(at: DateTime<Utc>, now: DateTime<Utc>) -> String {
     if at.date_naive() == now.date_naive() {
         at.format("%H:%M UTC").to_string()
     } else {
@@ -1582,7 +1582,7 @@ pub fn note_execution_origin(
 /// failure walks is the new worker's own. Kronn's own return to the original
 /// worker does not clear it: the origin is then the current worker, which is how
 /// the launch path reads "not a fallback" (`worker_launch_context`).
-pub fn clear_execution_origin(conn: &Connection, execution_id: &str) -> anyhow::Result<()> {
+pub(crate) fn clear_execution_origin(conn: &Connection, execution_id: &str) -> anyhow::Result<()> {
     conn.execute(
         "DELETE FROM execution_fallback_origins WHERE execution_id = ?1",
         [execution_id],

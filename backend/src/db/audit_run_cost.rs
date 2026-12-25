@@ -115,7 +115,7 @@ fn step_item(step: &AuditRunStep) -> Option<Item> {
 
 /// The audit phase: every row of the run, a carried one standing for the run
 /// that really ran it, so the lineage's cost is counted once.
-pub fn audit_phase(conn: &Connection, run_id: &str) -> Result<AuditPhaseCost> {
+pub(crate) fn audit_phase(conn: &Connection, run_id: &str) -> Result<AuditPhaseCost> {
     let mut steps = crate::db::audit_runs::list_audit_steps(conn, run_id)?;
     crate::db::audit_runs::price_steps(conn, &mut steps)?;
     Ok(accumulate(steps.iter().filter_map(step_item)))

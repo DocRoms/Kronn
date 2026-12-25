@@ -12,13 +12,13 @@ files. See also [ui-text.md](ui-text.md).
   code is read back from it when the row is read, so a sentence Kronn writes
   into the DB must be a constant the reader compares with:
   `[src: file: backend/src/core/model_catalog/mod.rs:482#refresh_error_code]`,
-  `[src: file: backend/src/core/model_catalog/mod.rs:535#entry_reason_code]`
+  `[src: file: backend/src/core/model_catalog/mod.rs:535-538#entry_reason_code]`
 - The fixed sentences a discovery module writes (CLI missing, sign-in needed,
   unreadable catalogue, failed discovery, an HTTP status) are `pub(crate)`
   constants of that module, recognised by kind with the agent's Settings
   label; a sentence that embeds an OS error, a CLI's stderr or an ACP
   transport detail keeps its quote.
-  `[src: file: backend/src/core/model_catalog/mod.rs:505#discovery_error_code]`,
+  `[src: file: backend/src/core/model_catalog/mod.rs:508#discovery_error_code]`,
   `[src: file: backend/src/core/model_catalog/claude_discovery.rs:37#CLI_NOT_INSTALLED]`
 - The interface: `serverReasonText` writes a known code, falls back to the
   English sentence for an unknown one, and quotes a text without a code (a

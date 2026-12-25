@@ -107,7 +107,7 @@ pub struct NewWorkerOffer<'a> {
 /// partial-unique index as a raw constraint error (the structural backstop) — the
 /// caller-facing entry point is [`open_worker_offer`], which detects both clashes
 /// explicitly and returns a typed [`OpenOutcome`] instead.
-pub fn insert_worker_offer(
+pub(crate) fn insert_worker_offer(
     conn: &Connection,
     new: &NewWorkerOffer,
 ) -> Result<TaskExecutionWorkerOffer> {
@@ -204,7 +204,7 @@ pub fn list_offers_for_execution(
 /// Idempotent (a second call on a terminal offer is a no-op). `now` is formatted to
 /// canonical UTC here, so the lexicographic `expires_at < now` compare (both canonical
 /// UTC) matches the codebase's existing time gating (e.g. dispatch `available_at`).
-pub fn expire_offer_if_stale(
+pub(crate) fn expire_offer_if_stale(
     conn: &Connection,
     id: &str,
     now: DateTime<Utc>,
@@ -276,7 +276,7 @@ pub fn transition_offer_status(
 /// never report `SessionCommittedElsewhere` pointing the execution at itself, so
 /// `OpenOutcome` stays two-variant. Returns how many offers were cancelled. MUST run in
 /// the caller's re-offer tx so cancel + open are atomic.
-pub fn cancel_live_offers_for_execution(
+pub(crate) fn cancel_live_offers_for_execution(
     conn: &Connection,
     task_execution_id: &str,
 ) -> Result<usize> {

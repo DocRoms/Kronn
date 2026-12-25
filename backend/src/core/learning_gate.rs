@@ -41,7 +41,7 @@ pub struct EvidenceReport {
 /// (`fabricated`) evidence makes the candidate rejectable by the caller.
 /// A verified source in the docs is weighted by its provenance: one an AI
 /// wrote, or changed since a human validated it, is not proof of a fact.
-pub fn verify_evidence(evidence: &[Evidence], roots: &[&Path]) -> EvidenceReport {
+pub(crate) fn verify_evidence(evidence: &[Evidence], roots: &[&Path]) -> EvidenceReport {
     let mut checks = Vec::new();
     let mut any_fabricated = false;
     let mut verified_count = 0;
@@ -107,7 +107,7 @@ pub fn verify_evidence(evidence: &[Evidence], roots: &[&Path]) -> EvidenceReport
 /// (always/never/everywhere/toujours/jamais/partout) with NO scoping qualifier
 /// reads as over-broad → the handler warns and asks to reformulate. Word-boundary
 /// padded so "jamais" doesn't fire inside another token.
-pub fn is_overgeneralized(claim: &str) -> bool {
+pub(crate) fn is_overgeneralized(claim: &str) -> bool {
     let padded = format!(" {} ", claim.to_ascii_lowercase());
     const ABSOLUTES: &[&str] = &[
         " toujours ",
@@ -126,14 +126,14 @@ pub fn is_overgeneralized(claim: &str) -> bool {
 
 /// Safeguard #5 — confidence haircut. LLM self-scored confidence is optimistic;
 /// apply a fixed 0.85 multiplier before storing.
-pub fn haircut(confidence: Option<f32>) -> Option<f32> {
+pub(crate) fn haircut(confidence: Option<f32>) -> Option<f32> {
     confidence.map(|c| (c * 0.85).clamp(0.0, 1.0))
 }
 
 /// True if `s` carries a REAL `YYYY-MM-DD` calendar date (the `user:<date>`
 /// convention). Scans for a 10-char `dddd-dd-dd` window then validates it with
 /// `chrono` — so `2099-99-99` / `0000-13-45` are rejected, not just shape-matched.
-pub fn is_dated_user_ref(s: &str) -> bool {
+pub(crate) fn is_dated_user_ref(s: &str) -> bool {
     let b = s.as_bytes();
     let d = |c: u8| c.is_ascii_digit();
     (0..b.len().saturating_sub(9)).any(|i| {
@@ -156,7 +156,7 @@ pub fn is_dated_user_ref(s: &str) -> bool {
 /// §5 binding — a `preference` (routes to User scope, high blast-radius) must
 /// carry at least one dated `user` evidence (`[src: user:YYYY-MM-DD]`). The
 /// human gate alone isn't enough for the user/global scope per spec invariant #5.
-pub fn preference_has_dated_user_evidence(evidence: &[Evidence]) -> bool {
+pub(crate) fn preference_has_dated_user_evidence(evidence: &[Evidence]) -> bool {
     evidence
         .iter()
         .any(|e| e.kind.eq_ignore_ascii_case("user") && is_dated_user_ref(&e.reference))

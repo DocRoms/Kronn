@@ -621,6 +621,8 @@ Release notes for 0.9.3 and earlier are available in the
   on Linux (KT-2381).
 - Backend crates no longer declare 118 external dependencies they do not
   use. Resolved versions and features are the same (KT-2620).
+- Backend crates export about 1,300 fewer items, so the compiler now reports
+  the functions nothing calls. 31 of them are gone (KT-1926).
 - The macOS linker warning about a large `__eh_frame` section is explained:
   it appears in development builds, not in the released app (KT-2622).
 - PDF attachment tests cover embedded font subsets, multilingual text,

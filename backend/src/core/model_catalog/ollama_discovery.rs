@@ -149,7 +149,7 @@ fn parse_tags(bytes: &[u8]) -> Result<Vec<OllamaTag>, DiscoveryOutcome> {
 /// its kind without it, so the chat preflight refuses it. A list with no word
 /// Kronn knows keeps Ollama's own words rather than coming out empty, which
 /// the catalogue reads as "any", hence chat.
-pub fn catalog_capabilities(ollama: &[String]) -> Vec<String> {
+pub(crate) fn catalog_capabilities(ollama: &[String]) -> Vec<String> {
     let mut capabilities: Vec<String> = Vec::new();
     for word in ollama {
         let mapped = match word.as_str() {

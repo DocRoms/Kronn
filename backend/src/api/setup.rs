@@ -154,21 +154,25 @@ pub async fn get_status(State(state): State<AppState>) -> Json<ApiResponse<Setup
 
 /// GET /api/config/scan-paths
 /// Returns the configured scan paths
-pub async fn get_scan_paths(State(state): State<AppState>) -> Json<ApiResponse<Vec<String>>> {
+pub(crate) async fn get_scan_paths(
+    State(state): State<AppState>,
+) -> Json<ApiResponse<Vec<String>>> {
     let config = state.config.read().await;
     Json(ApiResponse::ok(config.scan.paths.clone()))
 }
 
 /// GET /api/config/scan-ignore
 /// Returns the configured scan ignore patterns
-pub async fn get_scan_ignore(State(state): State<AppState>) -> Json<ApiResponse<Vec<String>>> {
+pub(crate) async fn get_scan_ignore(
+    State(state): State<AppState>,
+) -> Json<ApiResponse<Vec<String>>> {
     let config = state.config.read().await;
     Json(ApiResponse::ok(config.scan.ignore.clone()))
 }
 
 /// POST /api/config/scan-ignore
 /// Set scan ignore patterns
-pub async fn set_scan_ignore(
+pub(crate) async fn set_scan_ignore(
     State(state): State<AppState>,
     Json(patterns): Json<Vec<String>>,
 ) -> Json<ApiResponse<()>> {
@@ -182,7 +186,7 @@ pub async fn set_scan_ignore(
 
 /// POST /api/setup/scan-paths
 /// Set repository scan paths
-pub async fn set_scan_paths(
+pub(crate) async fn set_scan_paths(
     State(state): State<AppState>,
     Json(req): Json<SetScanPathsRequest>,
 ) -> Json<ApiResponse<()>> {
@@ -213,7 +217,9 @@ pub async fn complete(State(state): State<AppState>) -> Json<ApiResponse<()>> {
 
 /// GET /api/config/tokens
 /// Returns all API keys (masked) grouped by provider
-pub async fn get_tokens(State(state): State<AppState>) -> Json<ApiResponse<ApiKeysResponse>> {
+pub(crate) async fn get_tokens(
+    State(state): State<AppState>,
+) -> Json<ApiResponse<ApiKeysResponse>> {
     let config = state.config.read().await;
     let keys = config
         .tokens
@@ -235,7 +241,7 @@ pub async fn get_tokens(State(state): State<AppState>) -> Json<ApiResponse<ApiKe
 
 /// POST /api/config/api-keys
 /// Create or update an API key
-pub async fn save_api_key(
+pub(crate) async fn save_api_key(
     State(state): State<AppState>,
     Json(req): Json<SaveApiKeyRequest>,
 ) -> Json<ApiResponse<ApiKeyDisplay>> {
@@ -302,7 +308,7 @@ pub async fn save_api_key(
 
 /// DELETE /api/config/api-keys/:id
 /// Delete an API key
-pub async fn delete_api_key(
+pub(crate) async fn delete_api_key(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Json<ApiResponse<()>> {
@@ -339,7 +345,7 @@ pub async fn delete_api_key(
 
 /// POST /api/config/api-keys/:id/activate
 /// Set this key as the active one for its provider
-pub async fn activate_api_key(
+pub(crate) async fn activate_api_key(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Json<ApiResponse<()>> {
@@ -383,7 +389,7 @@ pub async fn activate_api_key(
 /// Toggle whether a provider's API key override is active.
 /// When disabling, also removes the key from agent auth files.
 /// When re-enabling, writes the key back.
-pub async fn toggle_token_override(
+pub(crate) async fn toggle_token_override(
     State(state): State<AppState>,
     Json(provider): Json<String>,
 ) -> (StatusCode, Json<ApiResponse<bool>>) {
@@ -430,13 +436,13 @@ pub async fn toggle_token_override(
 }
 
 /// GET /api/config/language
-pub async fn get_language(State(state): State<AppState>) -> Json<ApiResponse<String>> {
+pub(crate) async fn get_language(State(state): State<AppState>) -> Json<ApiResponse<String>> {
     let config = state.config.read().await;
     Json(ApiResponse::ok(config.language.clone()))
 }
 
 /// POST /api/config/language
-pub async fn save_language(
+pub(crate) async fn save_language(
     State(state): State<AppState>,
     Json(lang): Json<String>,
 ) -> Json<ApiResponse<()>> {
@@ -454,13 +460,13 @@ pub async fn save_language(
 /// mount to survive Tauri WebView2 localStorage wipes (app update, profile
 /// rotation on Windows) — localStorage remains the fast-path write so the
 /// UI doesn't flash on navigation.
-pub async fn get_ui_language(State(state): State<AppState>) -> Json<ApiResponse<String>> {
+pub(crate) async fn get_ui_language(State(state): State<AppState>) -> Json<ApiResponse<String>> {
     let config = state.config.read().await;
     Json(ApiResponse::ok(config.ui_language.clone()))
 }
 
 /// POST /api/config/ui-language
-pub async fn save_ui_language(
+pub(crate) async fn save_ui_language(
     State(state): State<AppState>,
     Json(lang): Json<String>,
 ) -> Json<ApiResponse<()>> {
@@ -481,13 +487,15 @@ pub async fn save_ui_language(
 }
 
 /// GET /api/config/stt-model
-pub async fn get_stt_model(State(state): State<AppState>) -> Json<ApiResponse<Option<String>>> {
+pub(crate) async fn get_stt_model(
+    State(state): State<AppState>,
+) -> Json<ApiResponse<Option<String>>> {
     let config = state.config.read().await;
     Json(ApiResponse::ok(config.stt_model.clone()))
 }
 
 /// POST /api/config/stt-model
-pub async fn save_stt_model(
+pub(crate) async fn save_stt_model(
     State(state): State<AppState>,
     Json(model_id): Json<String>,
 ) -> Json<ApiResponse<()>> {
@@ -505,7 +513,7 @@ pub async fn save_stt_model(
 
 /// GET /api/config/tts-voices — returns the whole map so the frontend can
 /// render the correct voice on whatever language it currently displays.
-pub async fn get_tts_voices(
+pub(crate) async fn get_tts_voices(
     State(state): State<AppState>,
 ) -> Json<ApiResponse<std::collections::HashMap<String, String>>> {
     let config = state.config.read().await;
@@ -524,7 +532,7 @@ pub struct TtsVoiceRequest {
 /// that provides glossary, company conventions, tech stack overview, etc.
 /// Supplements project-level `ai/` context — this one applies even when
 /// the discussion has no project attached.
-pub async fn get_global_context(State(state): State<AppState>) -> Json<ApiResponse<String>> {
+pub(crate) async fn get_global_context(State(state): State<AppState>) -> Json<ApiResponse<String>> {
     let config = state.config.read().await;
     Json(ApiResponse::ok(
         config.server.global_context.clone().unwrap_or_default(),
@@ -532,13 +540,15 @@ pub async fn get_global_context(State(state): State<AppState>) -> Json<ApiRespon
 }
 
 /// GET /api/config/global-context-mode
-pub async fn get_global_context_mode(State(state): State<AppState>) -> Json<ApiResponse<String>> {
+pub(crate) async fn get_global_context_mode(
+    State(state): State<AppState>,
+) -> Json<ApiResponse<String>> {
     let config = state.config.read().await;
     Json(ApiResponse::ok(config.server.global_context_mode.clone()))
 }
 
 /// POST /api/config/global-context-mode
-pub async fn save_global_context_mode(
+pub(crate) async fn save_global_context_mode(
     State(state): State<AppState>,
     Json(mode): Json<String>,
 ) -> Json<ApiResponse<()>> {
@@ -557,7 +567,7 @@ pub async fn save_global_context_mode(
 }
 
 /// GET /api/config/anti-hallucination-mode
-pub async fn get_anti_hallucination_mode(
+pub(crate) async fn get_anti_hallucination_mode(
     State(state): State<AppState>,
 ) -> Json<ApiResponse<String>> {
     let config = state.config.read().await;
@@ -567,7 +577,7 @@ pub async fn get_anti_hallucination_mode(
 }
 
 /// POST /api/config/anti-hallucination-mode
-pub async fn save_anti_hallucination_mode(
+pub(crate) async fn save_anti_hallucination_mode(
     State(state): State<AppState>,
     Json(mode): Json<String>,
 ) -> Json<ApiResponse<()>> {
@@ -591,7 +601,7 @@ pub async fn save_anti_hallucination_mode(
 }
 
 /// GET /api/config/continual-learning-enabled — 0.10.0 master toggle (default OFF/beta).
-pub async fn get_continual_learning_enabled(
+pub(crate) async fn get_continual_learning_enabled(
     State(state): State<AppState>,
 ) -> Json<ApiResponse<bool>> {
     Json(ApiResponse::ok(
@@ -602,7 +612,7 @@ pub async fn get_continual_learning_enabled(
 /// POST /api/config/continual-learning-enabled — flip the master toggle.
 /// Per-project doc-wiring (`learnings` section) is synced separately via
 /// `POST /api/projects/{id}/learnings/sync` (on audit / per project).
-pub async fn save_continual_learning_enabled(
+pub(crate) async fn save_continual_learning_enabled(
     State(state): State<AppState>,
     Json(enabled): Json<bool>,
 ) -> Json<ApiResponse<()>> {
@@ -651,7 +661,7 @@ pub async fn save_continual_learning_enabled(
 /// `text/markdown`. Linked from Settings → Sourcing & Anti-hallucination so
 /// users see the convention this installation actually implements (the GitHub
 /// `main` copy may have moved on).
-pub async fn get_agents_md_spec_v1() -> axum::response::Response {
+pub(crate) async fn get_agents_md_spec_v1() -> axum::response::Response {
     use axum::http::{header, StatusCode};
     use axum::response::IntoResponse;
     (
@@ -663,7 +673,7 @@ pub async fn get_agents_md_spec_v1() -> axum::response::Response {
 }
 
 /// POST /api/config/global-context
-pub async fn save_global_context(
+pub(crate) async fn save_global_context(
     State(state): State<AppState>,
     Json(content): Json<String>,
 ) -> Json<ApiResponse<()>> {
@@ -680,7 +690,7 @@ pub async fn save_global_context(
 }
 
 /// POST /api/config/tts-voice — update a single `(lang, voice_id)` mapping.
-pub async fn save_tts_voice(
+pub(crate) async fn save_tts_voice(
     State(state): State<AppState>,
     Json(req): Json<TtsVoiceRequest>,
 ) -> Json<ApiResponse<()>> {
@@ -700,13 +710,13 @@ pub async fn save_tts_voice(
 }
 
 /// GET /api/config/scan-depth
-pub async fn get_scan_depth(State(state): State<AppState>) -> Json<ApiResponse<usize>> {
+pub(crate) async fn get_scan_depth(State(state): State<AppState>) -> Json<ApiResponse<usize>> {
     let config = state.config.read().await;
     Json(ApiResponse::ok(config.scan.scan_depth))
 }
 
 /// POST /api/config/scan-depth
-pub async fn set_scan_depth(
+pub(crate) async fn set_scan_depth(
     State(state): State<AppState>,
     Json(depth): Json<usize>,
 ) -> Json<ApiResponse<usize>> {
@@ -720,7 +730,7 @@ pub async fn set_scan_depth(
 }
 
 /// GET /api/config/default-docs-dir — the default AI doc folder (KT-263).
-pub async fn get_default_docs_dir(
+pub(crate) async fn get_default_docs_dir(
     State(state): State<AppState>,
 ) -> Json<ApiResponse<Option<String>>> {
     let config = state.config.read().await;
@@ -729,7 +739,7 @@ pub async fn get_default_docs_dir(
 
 /// POST /api/config/default-docs-dir — `null` or blank clears it. Anything
 /// absolute or with `..` is a 400: the folder is resolved under every project.
-pub async fn save_default_docs_dir(
+pub(crate) async fn save_default_docs_dir(
     State(state): State<AppState>,
     Json(value): Json<Option<String>>,
 ) -> Response {
@@ -766,7 +776,9 @@ pub async fn save_default_docs_dir(
 }
 
 /// GET /api/config/workers — the task-worker policy (KT-1345).
-pub async fn get_workers_config(State(state): State<AppState>) -> Json<ApiResponse<WorkersConfig>> {
+pub(crate) async fn get_workers_config(
+    State(state): State<AppState>,
+) -> Json<ApiResponse<WorkersConfig>> {
     let mut workers = state.config.read().await.workers.clone();
     // The form sends this value back as read: a hand-edited one above the bound
     // would make every save a 400, so it is read as the value that applies.
@@ -778,7 +790,7 @@ pub async fn get_workers_config(State(state): State<AppState>) -> Json<ApiRespon
 /// GET /api/config/workers/first-build-env-secs — KT-1742: the host's
 /// `KRONN_WORKER_FIRST_BUILD_TIMEOUT_SECS` (positive seconds), or null. It only
 /// fills an unset first-build bound; Settings > Workers shows it under the field.
-pub async fn get_first_build_env_secs() -> Json<ApiResponse<Option<u64>>> {
+pub(crate) async fn get_first_build_env_secs() -> Json<ApiResponse<Option<u64>>> {
     Json(ApiResponse::ok(
         crate::core::task_worker_lane_warm::WarmStartSettings::first_build_timeout_env_secs(),
     ))
@@ -787,7 +799,7 @@ pub async fn get_first_build_env_secs() -> Json<ApiResponse<Option<u64>>> {
 /// POST /api/config/workers — the default review-round limit every launch
 /// path starts from: an integer ≥ 1, or unlimited. Anything else is a 400 and
 /// leaves the saved value alone.
-pub async fn save_workers_config(
+pub(crate) async fn save_workers_config(
     State(state): State<AppState>,
     Json(mut value): Json<WorkersConfig>,
 ) -> Response {
@@ -831,7 +843,9 @@ pub async fn save_workers_config(
 }
 
 /// GET /api/config/agent-access
-pub async fn get_agent_access(State(state): State<AppState>) -> Json<ApiResponse<AgentsConfig>> {
+pub(crate) async fn get_agent_access(
+    State(state): State<AppState>,
+) -> Json<ApiResponse<AgentsConfig>> {
     let mut agents = state.config.read().await.agents.clone();
     derive_switches_from_levels(&state, &mut agents).await;
     Json(ApiResponse::ok(agents))
@@ -861,7 +875,7 @@ async fn derive_switches_from_levels(state: &AppState, agents: &mut AgentsConfig
 }
 
 /// GET /api/config/agent-access/effective
-pub async fn get_agent_access_effective(
+pub(crate) async fn get_agent_access_effective(
     State(state): State<AppState>,
 ) -> Json<ApiResponse<Vec<AgentEffectiveAccess>>> {
     let mut agents = state.config.read().await.agents.clone();
@@ -892,7 +906,7 @@ pub async fn get_agent_access_effective(
 /// POST /api/config/agent-access
 /// Toggle full_access for an agent. Turning it on, or any call on the bridge
 /// channel, asks the strong confirmation of the trust routes (KT-2103).
-pub async fn set_agent_access(
+pub(crate) async fn set_agent_access(
     State(state): State<AppState>,
     confirm: crate::api::trust::Confirm,
     Json(req): Json<SetAgentAccessRequest>,
@@ -978,7 +992,7 @@ async fn save_agent_switch(state: &AppState, req: &SetAgentAccessRequest) -> Res
 /// How many runs of this agent may execute at once. `None` restores the family
 /// default. The dispatcher reads it at admission, so a change applies to the
 /// next job claimed — no restart.
-pub async fn set_agent_concurrency(
+pub(crate) async fn set_agent_concurrency(
     State(state): State<AppState>,
     Json(req): Json<SetAgentConcurrencyRequest>,
 ) -> Json<ApiResponse<()>> {
@@ -1055,7 +1069,7 @@ pub async fn set_agent_tools(
 
 /// POST /api/config/agent-mention-color
 /// Set (or reset) the color used by the UI for a canonical agent mention.
-pub async fn set_agent_mention_color(
+pub(crate) async fn set_agent_mention_color(
     State(state): State<AppState>,
     Json(req): Json<SetAgentMentionColorRequest>,
 ) -> Json<ApiResponse<()>> {
@@ -1089,13 +1103,15 @@ pub async fn set_agent_mention_color(
 }
 
 /// GET /api/config/model-tiers
-pub async fn get_model_tiers(State(state): State<AppState>) -> Json<ApiResponse<ModelTiersConfig>> {
+pub(crate) async fn get_model_tiers(
+    State(state): State<AppState>,
+) -> Json<ApiResponse<ModelTiersConfig>> {
     let config = state.config.read().await;
     Json(ApiResponse::ok(config.agents.model_tiers.clone()))
 }
 
 /// POST /api/config/model-tiers
-pub async fn set_model_tiers(
+pub(crate) async fn set_model_tiers(
     State(state): State<AppState>,
     Json(req): Json<ModelTiersConfig>,
 ) -> Json<ApiResponse<()>> {
@@ -1111,7 +1127,7 @@ pub async fn set_model_tiers(
 }
 
 /// GET /api/config/server
-pub async fn get_server_config(
+pub(crate) async fn get_server_config(
     State(state): State<AppState>,
 ) -> Json<ApiResponse<ServerConfigPublic>> {
     let config = state.config.read().await;
@@ -1159,7 +1175,7 @@ pub async fn get_server_config(
 }
 
 /// POST /api/config/server
-pub async fn set_server_config(
+pub(crate) async fn set_server_config(
     State(state): State<AppState>,
     Json(req): Json<UpdateServerConfigRequest>,
 ) -> Json<ApiResponse<()>> {
@@ -1509,7 +1525,7 @@ async fn network_exposure_snapshot(state: &AppState) -> NetworkExposure {
 }
 
 /// GET /api/config/network-exposure
-pub async fn get_network_exposure(
+pub(crate) async fn get_network_exposure(
     State(state): State<AppState>,
 ) -> Json<ApiResponse<NetworkExposure>> {
     Json(ApiResponse::ok(network_exposure_snapshot(&state).await))
@@ -1540,7 +1556,7 @@ fn exposure_refused(status: StatusCode, message: impl Into<String>) -> ExposureR
 /// (every proxied request is a loopback request), so the reply hands over a token
 /// minted by that very call (never the standing one) for the local UI to keep.
 /// Takes effect on the next restart (the host is only bound at boot).
-pub async fn set_network_exposure(
+pub(crate) async fn set_network_exposure(
     State(state): State<AppState>,
     Json(req): Json<SetNetworkExposureRequest>,
 ) -> ExposureReply {
@@ -1645,7 +1661,9 @@ pub async fn set_network_exposure(
 }
 
 /// POST /api/config/auth-token/regenerate
-pub async fn regenerate_auth_token(State(state): State<AppState>) -> Json<ApiResponse<String>> {
+pub(crate) async fn regenerate_auth_token(
+    State(state): State<AppState>,
+) -> Json<ApiResponse<String>> {
     if let Err(locked) = crate::core::credential_store::refuse_credential_change() {
         return Json(ApiResponse::err(locked));
     }
@@ -1667,14 +1685,8 @@ pub async fn regenerate_auth_token(State(state): State<AppState>) -> Json<ApiRes
     }
 }
 
-/// GET /api/config/auth-token
-pub async fn get_auth_token(State(state): State<AppState>) -> Json<ApiResponse<Option<String>>> {
-    let config = state.config.read().await;
-    Json(ApiResponse::ok(config.server.auth_token.clone()))
-}
-
 /// Write or remove the OpenAI key from ~/.codex/auth.json
-pub fn sync_codex_auth(key: Option<&str>) -> Result<(), String> {
+pub(crate) fn sync_codex_auth(key: Option<&str>) -> Result<(), String> {
     if let Some(refusal) = crate::core::mcp_scanner::home_credential_write_refusal() {
         return Err(refusal.to_string());
     }
@@ -1683,7 +1695,7 @@ pub fn sync_codex_auth(key: Option<&str>) -> Result<(), String> {
 
 /// In Docker `KRONN_HOST_HOME` is a host path absent from the container, and
 /// the container `HOME/.codex` is the bind-mounted host directory.
-pub fn codex_auth_path() -> std::path::PathBuf {
+pub(crate) fn codex_auth_path() -> std::path::PathBuf {
     let host_home = crate::core::child_env::var("KRONN_HOST_HOME")
         .ok()
         .filter(|home| !home.is_empty() && !crate::core::env::is_docker());
@@ -1814,7 +1826,7 @@ fn sync_codex_auth_at(codex_auth_path: &std::path::Path, key: Option<&str>) -> R
 
 /// POST /api/config/sync-agent-tokens
 /// Write API tokens into agent-specific auth files (e.g. ~/.codex/auth.json)
-pub async fn sync_agent_tokens(
+pub(crate) async fn sync_agent_tokens(
     State(state): State<AppState>,
 ) -> (StatusCode, Json<ApiResponse<Vec<String>>>) {
     if let Some(refused) = refuse_home_credential_write() {
@@ -1939,7 +1951,7 @@ pub(crate) fn clamp_stall_timeout_min(input: u64) -> u32 {
 }
 
 /// GET /api/config/db-info
-pub async fn db_info(State(state): State<AppState>) -> Json<ApiResponse<DbInfo>> {
+pub(crate) async fn db_info(State(state): State<AppState>) -> Json<ApiResponse<DbInfo>> {
     let size_bytes = std::fs::metadata(state.db.path())
         .map(|m| m.len())
         .unwrap_or(0);
@@ -2003,7 +2015,7 @@ pub async fn db_info(State(state): State<AppState>) -> Json<ApiResponse<DbInfo>>
 /// callers that only need to know how big the database is. Either way it runs
 /// on a connection of its own: the walk takes seconds on a large file and
 /// would otherwise stall every request queued behind the shared connections.
-pub async fn db_usage(
+pub(crate) async fn db_usage(
     State(state): State<AppState>,
     axum::extract::Query(query): axum::extract::Query<DbUsageQuery>,
 ) -> Json<ApiResponse<DbUsage>> {
@@ -2167,7 +2179,9 @@ pub struct DbBackupResponse {
 ///
 /// Idempotent: re-running drops a new file with a fresh timestamp.
 /// Older backups stay — the operator decides retention.
-pub async fn db_backup(State(state): State<AppState>) -> Json<ApiResponse<DbBackupResponse>> {
+pub(crate) async fn db_backup(
+    State(state): State<AppState>,
+) -> Json<ApiResponse<DbBackupResponse>> {
     let source_path = state.db.path().clone();
 
     // In-memory DB (test mode) → nothing meaningful to back up.
@@ -2234,7 +2248,7 @@ pub async fn db_backup(State(state): State<AppState>) -> Json<ApiResponse<DbBack
 /// `POST /api/db/compact` — KT-984: give the database's free pages back to the
 /// filesystem and report the size before and after. Explicit only: it holds
 /// the write connection for the whole rewrite.
-pub async fn db_compact(State(state): State<AppState>) -> Json<ApiResponse<DbCompaction>> {
+pub(crate) async fn db_compact(State(state): State<AppState>) -> Json<ApiResponse<DbCompaction>> {
     match crate::core::backup::compact_database(&state.db).await {
         Ok(report) => {
             tracing::info!(
@@ -2606,7 +2620,7 @@ fn build_export_config(config: &AppConfig) -> AppConfig {
 }
 
 /// GET /api/config/export — returns a ZIP containing data.json + config.toml
-pub async fn export_data(State(state): State<AppState>) -> Response {
+pub(crate) async fn export_data(State(state): State<AppState>) -> Response {
     let db_export = match build_export(&state).await {
         Ok(e) => e,
         Err(msg) => return (StatusCode::INTERNAL_SERVER_ERROR, msg).into_response(),
@@ -3538,7 +3552,7 @@ fn extract_zip(file_bytes: &[u8]) -> Result<ExtractedArchive, String> {
 }
 
 /// POST /api/config/import — accepts ZIP (multipart) or JSON (legacy)
-pub async fn import_data(
+pub(crate) async fn import_data(
     State(state): State<AppState>,
     mut multipart: Multipart,
 ) -> Json<ApiResponse<ImportResult>> {
@@ -3624,7 +3638,7 @@ fn reset_refusal(proxy_declared: bool) -> Option<String> {
 /// KT-1751 fourth review — the lane snapshot is then rebuilt from the emptied
 /// table, with the global entry a reset installs: no deleted project's list
 /// stays in force.
-pub async fn reset_data(state: &AppState) -> anyhow::Result<()> {
+pub(crate) async fn reset_data(state: &AppState) -> anyhow::Result<()> {
     clear_reset_tables(state).await?;
     let global = config::default_config().workers.lane_warm;
     if let Err(e) =
@@ -3821,7 +3835,7 @@ pub struct StartNewKeyResponse {
 /// encrypted rows no key decrypts aside in a kept file, then start a new key.
 /// Discussions, projects and workflows stay. Key locked; a local caller, or
 /// one with the API token (gated as destructive; auth locked: local only).
-pub async fn start_new_key(
+pub(crate) async fn start_new_key(
     State(state): State<AppState>,
 ) -> Json<ApiResponse<StartNewKeyResponse>> {
     let dir = match config::config_dir() {
@@ -3998,7 +4012,9 @@ pub struct RestoreRecoveryRequest {
 }
 
 /// GET /api/config/recovery/status — is a recovery passphrase configured?
-pub async fn recovery_status(State(state): State<AppState>) -> Json<ApiResponse<RecoveryStatus>> {
+pub(crate) async fn recovery_status(
+    State(state): State<AppState>,
+) -> Json<ApiResponse<RecoveryStatus>> {
     let dir = config::config_dir().ok();
     // Read under the config lock: never half-way through a rewrite of the file.
     let (key, mut status) = {
@@ -4060,7 +4076,7 @@ async fn fill_clear_credentials(
 /// encrypted store (KT-1594). Asks for the strong confirmation
 /// (`SENSITIVE_DELETES`); the check is made again here, whatever the screen
 /// showed.
-pub async fn delete_set_aside_file(
+pub(crate) async fn delete_set_aside_file(
     State(state): State<AppState>,
     axum::extract::Path(name): axum::extract::Path<String>,
 ) -> Json<ApiResponse<()>> {
@@ -4148,7 +4164,7 @@ fn recovery_status_in(dir: Option<&std::path::Path>, key: Option<&str>) -> Recov
 /// POST /api/config/recovery/set — wrap the active key under a passphrase and
 /// return the recovery code to save. Strongly-offered, non-blocking (no wizard
 /// gate). Auth-gated like the destructive endpoints (see `auth_allows`).
-pub async fn set_recovery(
+pub(crate) async fn set_recovery(
     State(state): State<AppState>,
     Json(req): Json<SetRecoveryRequest>,
 ) -> Json<ApiResponse<SetRecoveryResponse>> {
@@ -4188,7 +4204,7 @@ pub async fn set_recovery(
 /// passphrase (+ optional saved recovery code) when the token subsystem is
 /// locked. Verifies the recovered key actually decrypts this instance's data,
 /// then mirrors it back into the keychain/sidecar. Auth-gated.
-pub async fn restore_recovery(
+pub(crate) async fn restore_recovery(
     State(state): State<AppState>,
     Json(req): Json<RestoreRecoveryRequest>,
 ) -> Json<ApiResponse<()>> {
@@ -4357,7 +4373,7 @@ pub struct OpenUrlRequest {
 /// POST /api/open-url — open a URL in the system default browser.
 /// Used by the Tauri desktop app where webview doesn't handle target="_blank".
 /// In Docker mode this is a no-op (no desktop to open).
-pub async fn open_url(Json(req): Json<OpenUrlRequest>) -> Json<ApiResponse<()>> {
+pub(crate) async fn open_url(Json(req): Json<OpenUrlRequest>) -> Json<ApiResponse<()>> {
     if !req.url.starts_with("http://") && !req.url.starts_with("https://") {
         return Json(ApiResponse::err("Only http/https URLs are allowed"));
     }
@@ -4426,7 +4442,7 @@ fn is_system_top_level(name: &str) -> bool {
 ///
 /// Every root is expressed as Kronn reaches it, so a container path is what
 /// comes back and what gets stored — `resolve_host_path` leaves it alone.
-pub fn browse_roots(configured: &[String]) -> Vec<BrowseRoot> {
+pub(crate) fn browse_roots(configured: &[String]) -> Vec<BrowseRoot> {
     let mut roots: Vec<BrowseRoot> = Vec::new();
     let mut push = |label: &str, path: std::path::PathBuf| {
         let Ok(resolved) = path.canonicalize() else {
@@ -4515,7 +4531,10 @@ pub struct BrowseQuery {
 
 /// The listing itself, independent of any server state so it can be tested
 /// without one. Refusals come back as a message the wizard can show as is.
-pub fn listing_for(requested: &str, roots: Vec<BrowseRoot>) -> Result<BrowseListing, String> {
+pub(crate) fn listing_for(
+    requested: &str,
+    roots: Vec<BrowseRoot>,
+) -> Result<BrowseListing, String> {
     let mapped = crate::core::scanner::resolve_host_path(requested);
     let resolved = mapped
         .canonicalize()
@@ -7587,7 +7606,7 @@ mod context_files_tests;
 
 /// GET /api/config/agent-fallback
 /// Every mode row that has a fallback (KT-1693) with the cooldowns still running.
-pub async fn get_agent_fallback(
+pub(crate) async fn get_agent_fallback(
     State(state): State<AppState>,
 ) -> Json<ApiResponse<crate::core::agent_fallback::FallbackOverview>> {
     let agents = state.config.read().await.agents.clone();
@@ -7603,7 +7622,7 @@ pub async fn get_agent_fallback(
 
 /// POST /api/config/agent-fallback/clear-cooldown (operator only).
 /// Only affects future fallback choices. A quota-paused run needs its own rearm.
-pub async fn clear_agent_cooldown(
+pub(crate) async fn clear_agent_cooldown(
     State(state): State<AppState>,
     Json(row): Json<crate::core::agent_fallback::Cooldown>,
 ) -> Json<ApiResponse<bool>> {
@@ -7627,7 +7646,7 @@ pub async fn clear_agent_cooldown(
 /// A text mode on ComfyUI, a source that does not exist, a loop or a chain past
 /// the depth limit is refused with the reason; nothing is stored then. Applies to
 /// the next request, no restart.
-pub async fn set_connection_fallback(
+pub(crate) async fn set_connection_fallback(
     State(state): State<AppState>,
     Json(req): Json<SetConnectionFallbackRequest>,
 ) -> Json<ApiResponse<crate::core::agent_fallback::FallbackOverview>> {
@@ -7729,7 +7748,7 @@ pub async fn set_connection_fallback(
 /// access than the agent it replaces, or an agent that cannot take part is
 /// refused with the reason; nothing is stored then. Applies to the next turn, no
 /// restart.
-pub async fn set_agent_fallback(
+pub(crate) async fn set_agent_fallback(
     State(state): State<AppState>,
     Json(req): Json<SetAgentFallbackRequest>,
 ) -> Json<ApiResponse<crate::core::agent_fallback::FallbackOverview>> {

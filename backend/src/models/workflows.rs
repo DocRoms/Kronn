@@ -2911,7 +2911,7 @@ const CAP_NOTE_SLACK: usize = 512;
 
 /// KT-2142 — `output` cut to its first and last `max_bytes / 2` around a note
 /// of what was left out, or `None` when it already fits. Char boundaries hold.
-pub fn cap_step_output(output: &str, max_bytes: usize) -> Option<String> {
+pub(crate) fn cap_step_output(output: &str, max_bytes: usize) -> Option<String> {
     // The note fits in the slack, so a capped output is never cut again.
     if max_bytes == 0 || output.len() <= max_bytes + CAP_NOTE_SLACK {
         return None;

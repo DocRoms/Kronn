@@ -23,7 +23,10 @@ pub enum DispatchRoute {
 /// an ordinary turn always belongs to the configured discussion agent, a
 /// punctual `Agent` target launches that native agent once, and only an exact
 /// `Cli` target belongs to a joined peer.
-pub fn route_human_turn(no_agent_room: bool, target: Option<&MessageTarget>) -> DispatchRoute {
+pub(crate) fn route_human_turn(
+    no_agent_room: bool,
+    target: Option<&MessageTarget>,
+) -> DispatchRoute {
     if no_agent_room {
         return DispatchRoute::NoNativeResponder;
     }
@@ -38,7 +41,7 @@ pub fn route_human_turn(no_agent_room: bool, target: Option<&MessageTarget>) -> 
 
 /// Legacy one-shot targets predate typed native and exact CLI identities.
 /// An unaddressed peer post never implies a turn for the primary agent.
-pub fn route_joined_peer_turn(
+pub(crate) fn route_joined_peer_turn(
     no_agent_room: bool,
     requested_target: Option<&AgentType>,
     target_is_eligible: bool,

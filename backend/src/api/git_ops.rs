@@ -1989,7 +1989,7 @@ pub fn run_git_push_own_branch(
 /// Push the local branch `branch` to origin's branch of the same name, whatever
 /// the checkout's HEAD (KT-2353): a room's publication pushes the branch its
 /// workers integrated into, which no checkout needs to hold.
-pub fn run_git_push_branch(
+pub(crate) fn run_git_push_branch(
     repo_path: &Path,
     github_env: &[(String, String)],
     branch: &str,
@@ -2743,7 +2743,7 @@ fn request_of_branch(
 }
 
 /// A pull or merge request's web address: https, no whitespace, its path.
-pub fn is_request_address(url: &str) -> bool {
+pub(crate) fn is_request_address(url: &str) -> bool {
     url.starts_with("https://")
         && !url.contains(char::is_whitespace)
         && (url.contains("/pull/") || url.contains("/merge_requests/"))
@@ -2803,7 +2803,7 @@ pub static PR_URLS: std::sync::LazyLock<std::sync::Mutex<PrUrlCache>> =
 
 /// [`check_pr_url`], reused for [`PR_URL_TTL`] per repository and branch,
 /// "no PR" included.
-pub fn cached_pr_url(
+pub(crate) fn cached_pr_url(
     repo_path: &Path,
     branch: &str,
     github_env: &[(String, String)],

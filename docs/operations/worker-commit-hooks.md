@@ -26,7 +26,7 @@ does run the program).
 ## The rule: one builder, pinned to the registration
 
 Every git command Kronn runs on a worker's worktree is built by
-[src: file: backend/src/core/lane_git.rs:3079-3081#git]
+[src: file: backend/src/core/lane_git.rs:3076-3078#git]
 ([src: file: backend/src/core/lane_git.rs:68#LaneGit]), never by `git_cmd()`:
 
 - **The repository is pinned, not discovered.** The command carries
@@ -38,7 +38,7 @@ Every git command Kronn runs on a worker's worktree is built by
   ([src: file: backend/src/core/lane_git.rs:1158-1160#registered_admin_dir]). Neither
   the worktree's `.git` file nor a `commondir` is consulted.
 - **The pointer is verified before every command**
-  ([src: file: backend/src/core/lane_git.rs:2759-2761#verify]). If `<worktree>/.git`
+  ([src: file: backend/src/core/lane_git.rs:2761-2763#verify]). If `<worktree>/.git`
   no longer reads `gitdir: <that admin dir>` (absolute or Kronn's portable
   relative form), nothing runs and the operation fails with
   `WorktreeTampered: …` — the text `task_exec_commit` returns to the worker, and
@@ -63,7 +63,7 @@ Every git command Kronn runs on a worker's worktree is built by
 Call sites: the commit/merge commit, staging and identity of `task_exec_commit` /
 `git_commit` ([src: file: backend/src/api/git_ops.rs:1418-1428#run_commit_command]),
 the candidate merge, its abort and its commits
-([src: file: backend/src/core/worktree.rs:6188-6198#build_candidate_with_hooks]), the doc
+([src: file: backend/src/core/worktree.rs:6167-6177#build_candidate_with_hooks]), the doc
 citations settling (`git checkout`, `add`, `grep`, `show`, `diff`), the worktree
 inspections (`worktree_dirty_files`, `committed_file_changes`, `git_head`, …), the
 HTTP agent's `git_status` / `git_diff` / `git_log`, the sub-task diff, the
@@ -111,7 +111,7 @@ Also pinned, because a worker's worktree can be their argument:
   redirected pointer is refused before git reads it), in the owner's checkout plain
   git. Every lane command also sets `GIT_NO_LAZY_FETCH=1`, so a promisor remote
   the worker wrote can never make a read fetch with its transport program
-  ([src: file: backend/src/core/worktree.rs:5649-5654#resolve_commit]). The ratchet of
+  ([src: file: backend/src/core/worktree.rs:5625-5630#resolve_commit]). The ratchet of
   the guard counts DIRECT spawns only: a plain helper handed a worktree path is
   not seen, so such a helper belongs in the function list of the guard test;
 - `gh` and `glab` (`host_cli_command`: `gh pr create` runs `git status` itself)
@@ -203,12 +203,12 @@ and would run a `filter.*.clean` it names, as the host. Three layers:
   submodule: git registered it, so it is pinned to its own registration and its own
   pointer is verified like any managed worktree's; a directory the worker made is not
   registered and stays refused
-  ([src: file: backend/src/core/lane_git.rs:2713-2717#child]);
+  ([src: file: backend/src/core/lane_git.rs:2715-2719#child]);
 - before every command the builder lists the index's gitlinks (from the worktree's
   root, whatever directory the command starts in) and refuses
   (`NestedRepoUnsafe`) while one carries something it does not trust
-  ([src: file: backend/src/core/lane_git.rs:2551-2556#check_nested_repos],
-  [src: file: backend/src/core/lane_git.rs:2387-2395#vet_nested_dot_git]): a nested
+  ([src: file: backend/src/core/lane_git.rs:2553-2558#check_nested_repos],
+  [src: file: backend/src/core/lane_git.rs:2389-2397#vet_nested_dot_git]): a nested
   `.git/config` with any key outside `core.*` plumbing, `extensions.objectformat` /
   `extensions.refstorage` (a reftable clone), `remote.*.url|fetch`,
   `branch.*.remote|merge`, `user.*`, and what `git submodule init` writes for the
@@ -270,7 +270,7 @@ cover it.
 - Claude's task-worker settings carry `sandbox.filesystem.denyWrite` for the
   pointer and for each existing nested `.git` (and its content), and
   `Edit/Write/MultiEdit/NotebookEdit` permission denies
-  ([src: file: backend/src/agents/runner.rs:15295-15322#claude_task_worker_settings]);
+  ([src: file: backend/src/agents/runner.rs:15308-15335#claude_task_worker_settings]);
 - the HTTP agents' write tools refuse any path with a `.git` component
   (compared without regard to case, explicitly) and a symlink to one
   ([src: file: backend/src/api/agent_workspace_tools.rs:677-682#resolve_writable_in_workspace]);
@@ -328,7 +328,7 @@ output (20 lines / 2 000 characters), never a conflict
 - `task_exec_commit` / `git_commit` fail with `HookRefused (pre-commit): <output>`
   and commit nothing;
 - the candidate build returns `CandidateOutcome::HookRefused { hook, output }`
-  ([src: file: backend/src/core/worktree.rs:6101#HookRefused]), undoes the merge
+  ([src: file: backend/src/core/worktree.rs:6080#HookRefused]), undoes the merge
   and is reported to the principal and worker with the hook's output.
 
 A `git merge` refused before it starts (a dirty tree, unrelated histories) is an
