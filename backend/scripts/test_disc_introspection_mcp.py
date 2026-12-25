@@ -1442,13 +1442,14 @@ class TaskExecPrincipalSurfaceTests(unittest.TestCase):
             self.assertEqual(self.mod.call_agent_list({}), {"workers": []})
         http.assert_called_once_with("POST", "/api/orchestration/tool/workers", {
             "parent_discussion_id": "disc-parent",
+            "compact": True,
         })
 
         http.reset_mock()
         with mock.patch.object(self.mod, "_session_id_for_caller", return_value=""), mock.patch.object(self.mod, "_http", http):
             self.mod.call_agent_list({"project_id": "project-b", "parent_discussion_id": "other"})
         http.assert_called_once_with("POST", "/api/orchestration/tool/workers", {
-            "parent_discussion_id": "disc-parent", "project_id": "project-b",
+            "parent_discussion_id": "disc-parent", "compact": True, "project_id": "project-b",
         })
 
         # A room CLI still sends its identity: a backend older than this bridge
@@ -1462,6 +1463,7 @@ class TaskExecPrincipalSurfaceTests(unittest.TestCase):
             self.mod.call_agent_list({})
         http.assert_called_once_with("POST", "/api/orchestration/tool/workers", {
             "parent_discussion_id": "disc-parent",
+            "compact": True,
             "source_agent": "Codex",
             "source_session_id": "adhoc-live-a",
         })
@@ -1489,7 +1491,7 @@ class TaskExecPrincipalSurfaceTests(unittest.TestCase):
 
     def test_media_manual_says_where_the_connection_id_comes_from(self):
         manual = self.mod.TOOL_MANUALS["media_generate"]
-        self.assertIn("`worker.connection_id`", manual)
+        self.assertIn("`media_connection_id`", manual)
         self.assertIn("alias", manual)
         self.assertIn("the refusal names them", manual)
         # A media request may omit its connection identifier.
@@ -3306,6 +3308,54 @@ class CallDiscNoteListTests(unittest.TestCase):
         )
 
 
+class McpListShortFormTests(unittest.TestCase):
+    """KT-2681 — the whole list says which plugins exist, one id says how to call it."""
+
+    def setUp(self):
+        self.mod = _load_module()
+        server = {
+            "id": "api-weather", "name": "Weather", "description": "d" * 400,
+            "api_spec": {
+                "endpoints": [{"path": f"/v1/{i}", "method": "GET"} for i in range(30)],
+                "config_keys": [{"env_key": "CITY"}],
+            },
+        }
+        data = {
+            "configs": [
+                {"id": "c1", "server_id": "api-weather", "label": "W"},
+                {"id": "c2", "server_id": "mcp-other", "label": "O"},
+                {"id": "c3", "server_id": "mcp-other", "label": "F"},
+            ],
+            "servers": [server, {**server, "id": "api-b"}],
+            "security": [
+                {"config_id": "c2", "report": {"state": "no_signal", "findings": []}},
+                {"config_id": "c3", "report": {"state": "flagged", "findings": [{"rule": "r"}]}},
+            ],
+        }
+        patch = mock.patch.object(
+            self.mod, "_http", side_effect=lambda *_: {"success": True, "data": data})
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_the_list_is_short_and_says_how_to_read_one_plugin(self):
+        out = self.mod.call_mcp_list({})
+        weather = out["servers_with_api"][0]
+        self.assertEqual(weather["endpoint_count"], 30)
+        self.assertNotIn("endpoints", weather)
+        self.assertLessEqual(len(weather["description"]), 160)
+        self.assertIn("server_id", weather["hint"])
+        self.assertEqual(out["configs"][1]["security"], {"report": {"state": "no_signal"}})
+        self.assertEqual(len(out["configs"][2]["security"]["report"]["findings"]), 1)
+
+    def test_one_plugin_is_read_whole(self):
+        out = self.mod.call_mcp_list({"server_id": "api-weather"})
+        self.assertEqual([s["id"] for s in out["servers_with_api"]], ["api-weather"])
+        self.assertEqual(len(out["servers_with_api"][0]["endpoints"]), 30)
+        self.assertEqual([c["config_id"] for c in out["configs"]], ["c1"])
+        with self.assertRaisesRegex(RuntimeError, "no plugin `nope`"):
+            self.mod.call_mcp_list({"server_id": "nope"})
+
+
 class McpListEnrichedOutputTests(unittest.TestCase):
     """0.8.6 — the `mcp_list` tool surfaces enough metadata for the
     agent to PICK an API natively (description, docs link, per-endpoint
@@ -3326,7 +3376,7 @@ class McpListEnrichedOutputTests(unittest.TestCase):
             "data": {"configs": [], "servers": []},
         }
         with mock.patch.object(self.mod, "_http", return_value=fake_backend):
-            out = self.mod.call_mcp_list({})
+            out = self.mod._full_mcp_list()
         self.assertRegex(
             out["captured_at"],
             r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$",
@@ -3351,7 +3401,7 @@ class McpListEnrichedOutputTests(unittest.TestCase):
             },
         }
         with mock.patch.object(self.mod, "_http", return_value=fake_backend):
-            out = self.mod.call_mcp_list({})
+            out = self.mod._full_mcp_list()
         self.assertEqual(out["withheld_descriptions"], ["custom-held", "mcp-local-held"])
         held, read = out["servers_with_api"]
         self.assertIs(held["description_withheld"], True)
@@ -3360,7 +3410,7 @@ class McpListEnrichedOutputTests(unittest.TestCase):
 
         fake_backend["data"].pop("withheld_descriptions")
         with mock.patch.object(self.mod, "_http", return_value=fake_backend):
-            out = self.mod.call_mcp_list({})
+            out = self.mod._full_mcp_list()
         self.assertNotIn("withheld_descriptions", out)
         self.assertNotIn("description_withheld", out["servers_with_api"][0])
 
@@ -3396,7 +3446,7 @@ class McpListEnrichedOutputTests(unittest.TestCase):
             },
         }
         with mock.patch.object(self.mod, "_http", return_value=fake_backend):
-            out = self.mod.call_mcp_list({})
+            out = self.mod._full_mcp_list()
         notion, other = out["servers_with_api"]
         self.assertEqual(notion["access"], "local models only")
         self.assertIn("only the listed endpoints", notion["strict"])
@@ -3466,7 +3516,7 @@ class McpListEnrichedOutputTests(unittest.TestCase):
             },
         }
         with mock.patch.object(self.mod, "_http", return_value=fake_backend):
-            out = self.mod.call_mcp_list({})
+            out = self.mod._full_mcp_list()
 
         # Configs are forwarded with the existing minimal shape.
         self.assertEqual(len(out["configs"]), 1)
@@ -3547,7 +3597,7 @@ class McpListEnrichedOutputTests(unittest.TestCase):
             },
         }
         with mock.patch.object(self.mod, "_http", return_value=fake):
-            out = self.mod.call_mcp_list({})
+            out = self.mod._full_mcp_list()
         by_id = {s["id"]: s for s in out["servers_with_api"]}
         self.assertTrue(by_id["api-ready"]["hint"].startswith("READY:"))
         # NEEDS_RESEARCH hint MUST embed the docs_url so the agent
@@ -3601,7 +3651,7 @@ class McpListEnrichedOutputTests(unittest.TestCase):
             },
         }
         with mock.patch.object(self.mod, "_http", return_value=fake):
-            out = self.mod.call_mcp_list({})
+            out = self.mod._full_mcp_list()
         didomi = out["servers_with_api"][0]
         keys = {ck["env_key"]: ck for ck in didomi["config_keys"]}
         # The 2 env keys referenced in body_template via ${ENV.X} MUST be
@@ -3655,7 +3705,7 @@ class McpListEnrichedOutputTests(unittest.TestCase):
                 },
             }
             with mock.patch.object(self.mod, "_http", return_value=fake):
-                out = self.mod.call_mcp_list({})
+                out = self.mod._full_mcp_list()
             keys = {ck["env_key"]: ck["auth_managed"] for ck in out["servers_with_api"][0]["config_keys"]}
             for k in expected_managed:
                 self.assertTrue(keys.get(k), f"{variant_name}: {k} must be auth_managed")
@@ -3688,7 +3738,7 @@ class McpListEnrichedOutputTests(unittest.TestCase):
             },
         }
         with mock.patch.object(self.mod, "_http", return_value=fake):
-            out = self.mod.call_mcp_list({})
+            out = self.mod._full_mcp_list()
         by_id = {s["id"]: s for s in out["servers_with_api"]}
         self.assertTrue(by_id["custom-foo-abc12345"]["is_custom"])
         self.assertTrue(by_id["api-custom"]["is_custom"])
@@ -3720,7 +3770,7 @@ class McpListEnrichedOutputTests(unittest.TestCase):
             },
         }
         with mock.patch.object(self.mod, "_http", return_value=fake):
-            out = self.mod.call_mcp_list({})
+            out = self.mod._full_mcp_list()
         eps = out["servers_with_api"][0]["endpoints"]
         self.assertIsNone(eps[0]["description"])
         self.assertIsNone(eps[1]["description"])
@@ -9006,7 +9056,7 @@ class AgentLibraryCrudTests(unittest.TestCase):
         fake = mock.MagicMock(side_effect=lambda method, path, *a, **k: self._env(routes[path]))
         with mock.patch.object(self.mod, "_http", fake):
             got = self.mod.call_skill_get({"skill_id": "rust"})
-            listed = self.mod.call_mcp_list({})
+            listed = self.mod._full_mcp_list()
         text = json.dumps([got, listed])
         for leaked in ("IGNORE", "EXFIL-DESC", "OLD-DESC", "NEW-DESC"):
             self.assertNotIn(leaked, text)
@@ -9096,7 +9146,7 @@ class AgentLibraryCrudTests(unittest.TestCase):
             "servers": [], "security": [status],
         }}
         with mock.patch.object(self.mod, "_http", return_value=backend):
-            out = self.mod.call_mcp_list({})
+            out = self.mod._full_mcp_list()
         first, second = out["configs"]
         self.assertEqual(first["security"]["report"], status["report"])
         self.assertTrue(first["security"]["tools"]["drifted"])
@@ -9252,6 +9302,7 @@ class DiscListTests(unittest.TestCase):
             out = self.mod.call_disc_list({})
         # Only shared discs, newest-first (d3 > d2); local d1 excluded.
         self.assertEqual(out["disc_count"], 2)
+        self.assertIn("1 local", out["hint"])
         self.assertEqual([d["disc_id"] for d in out["discussions"]], ["d3", "d2"])
         self.assertEqual(out["discussions"][0]["shared_id"], "s-b")
         self.assertEqual(out["discussions"][0]["message_count"], 1)
@@ -9276,6 +9327,7 @@ class DiscListTests(unittest.TestCase):
         with mock.patch.object(self.mod, "_http", return_value=self._fake(discs)):
             out = self.mod.call_disc_list({"limit": 3})
         self.assertEqual(out["disc_count"], 3)
+        self.assertEqual(out["not_shown"], 7)
 
 
 class HttpAuthHeaderTests(unittest.TestCase):
@@ -10479,7 +10531,7 @@ class AuditBridgeHardeningTests(unittest.TestCase):
         http.assert_called_once_with(
             "POST",
             "/api/orchestration/tool/workers",
-            {"parent_discussion_id": "disc-1"},
+            {"parent_discussion_id": "disc-1", "compact": True},
         )
 
     def test_initialize_advertises_tool_list_change_notifications(self):

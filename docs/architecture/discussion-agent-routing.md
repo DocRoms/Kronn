@@ -88,7 +88,7 @@ host needs an out-of-band push capability.
 [src: file: backend/src/api/disc_invite.rs:1807-1876#addressed_to_caller]
 [src: file: backend/src/api/disc_invite.rs:1232-1236#AWARENESS_MAX_MESSAGES]
 [src: file: backend/scripts/disc-introspection-mcp.py:7667-7698#_WAIT_PREEMPTED_NOTICE]
-[src: file: backend/scripts/disc-introspection-mcp.py:13107-13114#_with_wait_preempted@use]
+[src: file: backend/scripts/disc-introspection-mcp.py:13162-13169#_with_wait_preempted@use]
 
 Awareness delivery follows a scan / offer / ack contract with two durable
 per-session cursors. When a wake response attaches a batch, the server

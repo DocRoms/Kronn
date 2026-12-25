@@ -8,9 +8,9 @@ CLI offers `kiro-cli login` when enabled. An inconclusive response stays
 unknown. The cache stores the verdict without the account identity. Paused
 CLIs keep their menu and omit the model, access and concurrency controls.
 [src: file: backend/src/agents/mod.rs:695-708#login_status]
-[src: file: backend/src/agents/login.rs:24-42#login_status]
-[src: file: backend/src/agents/mod.rs:1095-1105#apply_configured_status]
-[src: file: frontend/src/components/settings/AgentsSection.tsx:1180#isUsable]
+[src: file: backend/src/agents/login.rs:62-80#login_status]
+[src: file: backend/src/agents/mod.rs:1111-1126#apply_configured_status]
+[src: file: frontend/src/components/settings/AgentsSection.tsx:1181#isUsable]
 
 The frontend persists the last server-confirmed setup status and uses it as the initial application state. This lets the dashboard render while `/api/setup/status` refreshes in the background. [src: file: frontend/src/lib/appBoot.ts:23-40#readCachedSetupStatus] [src: file: frontend/src/App.tsx:31-33#readCachedSetupStatus] [src: file: frontend/src/App.tsx:49-55#cacheSetupStatus]
 

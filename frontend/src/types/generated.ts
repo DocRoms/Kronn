@@ -13848,7 +13848,11 @@ declared_model: string | null, configured: boolean, reachable: boolean, availabl
  * modality. Empty when none is configured — an agent must never be told
  * it can produce a video the request would then refuse.
  */
-media: Array<TaskWorkerModality>, reasons: Array<CampaignTaskReason>, warnings: Array<CampaignTaskReason>,
+media: Array<TaskWorkerModality>,
+/**
+ * The `connection_id` that `media_generate` takes for `media`.
+ */
+media_connection_id?: string, reasons: Array<CampaignTaskReason>, warnings: Array<CampaignTaskReason>,
 /**
  * HTTP workers only: what the bounded network probe observed. `reachable`
  * is true only when this says `verified`; absent for host CLIs and joined

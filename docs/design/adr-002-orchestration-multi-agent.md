@@ -514,7 +514,7 @@ attributable handoff — "typed assignments and handoffs, never dependent on Mar
   `agent_dispatch_jobs` `group_id` concurrency limit `[src: file: backend/src/db/agent_dispatch.rs:872-879#group_concurrency_limit]`
   exists for batch fan-out; orchestration dispatches enqueue with `group_id: None`.
 - **Human escalation** — `Escalated` surfaces in the parent discussion, as the workflow Human Gate does
-  with its decide endpoint `[src: file: backend/src/api/workflows.rs:9716-9899#decide_run]`, but the
+  with its decide endpoint `[src: file: backend/src/api/workflows.rs:9762-9945#decide_run]`, but the
   execution's own state machine carries the decision: the user force-approves (→ `Approved`), hands back
   with guidance (→ `Working`) `[src: file: backend/src/models/orchestration.rs:322-322#Escalated]`, or abandons
   (→ `Cancelled`, reachable from any non-terminal state) `[src: file: backend/src/models/orchestration.rs:287-296#can_transition_to]`.
@@ -559,7 +559,7 @@ Explicitly deferred, to keep V1 = *one task → one worker → one sub-discussio
 - **Coordinator / ready-task selection / policies** (`OrchestrationRun`) → **KT-321**.
 - **Reconcile of the TaskExecution tree at boot (incl. the §4bis integration-saga reconciliation),
   explicit resume/cancel/reassign, independent timeout clocks and orphan-managed-workspace collection**
-  is implemented by **KT-322** `[src: file: backend/src/api/orchestration.rs:391-495#reconcile_at_boot]`
+  is implemented by **KT-322** `[src: file: backend/src/api/orchestration.rs:392-496#reconcile_at_boot]`
   `[src: file: backend/src/api/orchestration.rs:1900-2224#start_resilience_watchdog]`
   `[src: file: backend/src/api/orchestration.rs:22744-22898#cancel_execution]`
   `[src: file: backend/src/api/orchestration.rs:23405-23606#reassign_execution]`.

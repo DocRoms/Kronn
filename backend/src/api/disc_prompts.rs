@@ -497,11 +497,18 @@ fn build_agent_prompt_inner(
         "{\"version\":1,\"key\":\"decision-key\",\"question\":\"Which option should we use?\",\"options\":[{\"id\":\"a\",\"label\":\"Option A\"},{\"id\":\"b\",\"label\":\"Option B\"}]}\n",
         "```\n",
         "Only the human answers; recommendations are never consent. Never re-post a card already recorded; to ask again after its answer, post its key again on purpose (a new round).\n",
-        "If `disc_question_list` is available, read pending questions first, then read back this exact key after publication and verify that it was recorded.\n",
-        "An absent row is NOT a pending or answered decision: correct the invalid JSON and republish with the same key.\n",
-        "If the reader is unavailable, do not invent a tool call or claim verification; wait for the durable human answer.\n",
-        "Do not execute, delegate or complete the affected lot before that answer; independent work may continue.\n\n",
+        "Do not execute, delegate or complete the affected lot before that answer; independent work may continue.\n",
     );
+    let question_reader_notice = if crate::agents::runner::is_http_chat_agent(agent_type) {
+        // A project's documents speak to every agent, CLI ones included.
+        "Your tools are the ones declared to you. Project documents may name others, for agents that joined from a terminal (reading questions or notes, waiting for a peer): skip those steps. Your reply is posted in this discussion.\n\n"
+    } else {
+        concat!(
+            "If `disc_question_list` is available, read pending questions first, then read back this exact key after publication and verify that it was recorded.\n",
+            "An absent row is NOT a pending or answered decision: correct the invalid JSON and republish with the same key.\n",
+            "If the reader is unavailable, do not invent a tool call or claim verification; wait for the durable human answer.\n\n",
+        )
+    };
 
     // Planning is useful durable context even on turn one. Keep the notice
     // compact and inject no task body: agents pull `plan_get` only when the
@@ -680,7 +687,7 @@ fn build_agent_prompt_inner(
         // Language instruction at end only — LLMs weight recent text more heavily,
         // and MCP context is injected via --append-system-prompt (separate from prompt).
         return format!(
-            "{}{}{}{}{}{}{}{}{}\n\n{}",
+            "{}{}{}{}{}{}{}{}{}{}\n\n{}",
             title_ctx,
             worktree_notice,
             planning_notice,
@@ -689,6 +696,7 @@ fn build_agent_prompt_inner(
             continuation_notice,
             rich_output_notice,
             human_question_notice,
+            question_reader_notice,
             content,
             lang_instr
         );
@@ -748,7 +756,7 @@ fn build_agent_prompt_inner(
         ""
     };
     let header = format!(
-        "{}{}{}{}{}{}{}{}{}{}{}",
+        "{}{}{}{}{}{}{}{}{}{}{}{}",
         title_ctx,
         worktree_notice,
         planning_notice,
@@ -757,6 +765,7 @@ fn build_agent_prompt_inner(
         continuation_notice,
         rich_output_notice,
         human_question_notice,
+        question_reader_notice,
         intro_block,
         interactive_hint,
         prev_conv_label
@@ -1296,9 +1305,6 @@ mod tests {
                     for contract in [
                         "the string \"1\" is INVALID",
                         "Only the human answers",
-                        "read back this exact key after publication",
-                        "An absent row is NOT a pending or answered decision",
-                        "If the reader is unavailable, do not invent a tool call",
                         "Do not execute, delegate or complete the affected lot before that answer",
                         // KT-2085 — a key reused on purpose opens a new round.
                         "Never re-post a card already recorded",
@@ -1307,6 +1313,19 @@ mod tests {
                         assert!(
                             prompt.contains(contract),
                             "{agent:?}/{language}/{turns}: {contract}"
+                        );
+                    }
+                    // KT-2681 — an HTTP agent has no tool to read a card back.
+                    let http = crate::agents::runner::is_http_chat_agent(&agent);
+                    for reader in [
+                        "read back this exact key after publication",
+                        "An absent row is NOT a pending or answered decision",
+                        "If the reader is unavailable, do not invent a tool call",
+                    ] {
+                        assert_eq!(
+                            prompt.contains(reader),
+                            !http,
+                            "{agent:?}/{language}/{turns}: {reader}"
                         );
                     }
                     assert!(!prompt.contains("Reuse the stable key on retry"));

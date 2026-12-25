@@ -13,7 +13,7 @@ get SIGTERM, then SIGKILL, and the table is re-read for what was started
 meanwhile. Only the ended dispatch's id is matched.
 [src: file: backend/src/core/dispatch_reaper.rs:29-30#DISPATCH_ENV]
 [src: file: backend/src/core/child_env.rs:179-191#DISPATCH_ENV]
-[src: file: backend/src/api/orchestration.rs:1018-1032#stop_worker_dispatch_processes]
+[src: file: backend/src/api/orchestration.rs:1019-1033#stop_worker_dispatch_processes]
 [src: file: backend/src/api/orchestration.rs:1030-1036#stop_worker_dispatch_processes_with@use]
 [src: file: backend/src/core/dispatch_reaper.rs:714-770#reap_dispatch]
 
@@ -143,4 +143,4 @@ lane's first build (KT-1255): the deny-default profile, never the backend's own
 rights. If vitest cannot load its config under that profile the frontend reads
 as unavailable, with the command's output as the reason.
 [src: file: backend/src/core/task_worker_env_probes.rs:104-180#check_frontend]
-[src: file: backend/src/api/orchestration.rs:5111-5131#worker_probe_runner]
+[src: file: backend/src/api/orchestration.rs:5112-5132#worker_probe_runner]

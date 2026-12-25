@@ -1308,6 +1308,10 @@ pub struct TaskWorkerCatalogueEntry {
     /// it can produce a video the request would then refuse.
     #[serde(default)]
     pub media: Vec<TaskWorkerModality>,
+    /// The `connection_id` that `media_generate` takes for `media`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub media_connection_id: Option<String>,
     #[serde(default)]
     pub reasons: Vec<CampaignTaskReason>,
     #[serde(default)]

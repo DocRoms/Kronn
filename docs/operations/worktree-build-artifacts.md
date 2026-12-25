@@ -1127,8 +1127,8 @@ Cargo (`pnpm tauri build`) is not detected: the rule reads binaries, not scripts
 [src: file: backend/src/core/task_worker_warm_skip.rs:81#cold_target_note]
 [src: file: backend/src/core/task_worker_lane_warm.rs:3486-3494#warm_worktree]
 [src: file: backend/src/core/task_worker_lane_warm.rs:661-663#skipped_by_validations]
-[src: file: backend/src/api/orchestration.rs:16760-16765#warm_lane_for_validations]
-[src: file: backend/src/api/orchestration.rs:17675-17678#record_toolchain_smoke_check_on]
+[src: file: backend/src/api/orchestration.rs:16761-16766#warm_lane_for_validations]
+[src: file: backend/src/api/orchestration.rs:17676-17679#record_toolchain_smoke_check_on]
 [src: file: backend/src/db/orchestration.rs:9943#refusal_for]
 
 ## One warm seed per integration branch (KT-1727, slice 1)
@@ -1535,12 +1535,12 @@ gives such a wait up at the first-build bound and dispatches it cold.
 [src: file: backend/src/core/task_worker_lane_warm.rs:1425-1429#slot_wait]
 [src: file: backend/src/core/task_worker_lane_warm.rs:1405-1414#exceeded]
 [src: file: backend/src/api/orchestration.rs:15908-15921#park_lane_wait_exceeded]
-[src: file: backend/src/api/orchestration.rs:21979#LaneWaitExceeded]
-[src: file: backend/src/api/orchestration.rs:25673#LaneWaitExceeded]
+[src: file: backend/src/api/orchestration.rs:21980#LaneWaitExceeded]
+[src: file: backend/src/api/orchestration.rs:25918#LaneWaitExceeded]
 [src: file: backend/src/core/task_worker_lane_warm.rs:2566-2686#choose_integration_seed]
 [src: file: backend/src/core/task_worker_lane_warm.rs:3634-3738#refresh_newest]
 [src: file: backend/src/core/warm_beacon.rs:355-375#mark_beyond]
-[src: file: backend/src/api/orchestration.rs:5399#WaitExceeded]
+[src: file: backend/src/api/orchestration.rs:5400#WaitExceeded]
 
 **A seed that fails or times out.** Its slot frees and the lanes queued behind
 it take a slot in turn. A lane at the tip finds the failure recorded for that
@@ -1618,7 +1618,7 @@ result carries the same `build` measure when cargo printed its phases.
 [src: file: backend/src/api/orchestration.rs:11457-11485#record_validation_result]
 [src: file: backend/src/db/orchestration.rs:10219-10242#lane_gate_wait_ms]
 [src: file: backend/src/api/orchestration.rs:20787-20828#execution_build_timing@use]
-[src: file: backend/src/api/orchestration.rs:25725-25760#build_timing_line]
+[src: file: backend/src/api/orchestration.rs:25970-26005#build_timing_line]
 [src: file: backend/src/models/orchestration.rs:1725-1742#TaskExecutionBuildTiming]
 
 Tests: `kt1727_cargo_s_phases_and_compiled_crates_are_read_from_its_output`,

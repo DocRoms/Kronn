@@ -23707,6 +23707,9 @@ pub struct TaskWorkerCatalogueRequest {
     pub parent_discussion_id: String,
     /// Optional worker project, checked against this room's current grants.
     pub project_id: Option<String>,
+    /// Asked by the bridge: the form an agent reads. The interface leaves it out.
+    #[serde(default)]
+    pub compact: bool,
 }
 
 #[derive(Deserialize)]
@@ -24287,6 +24290,12 @@ async fn worker_catalog_verdict(
 fn fixed_worker_reason(code: &str) -> crate::models::CampaignTaskReason {
     let detail = match code {
         "disabled" => "This provider is disabled in Kronn configuration.",
+        "sign_in_unknown" => {
+            "Kronn cannot tell whether this CLI is signed in: the CLI answers at launch."
+        }
+        "native_not_enabled" => {
+            "This agent is not allowed to start in Kronn yet: a human turns it on in Settings > Agents."
+        }
         "not_configured" => "No runnable host runtime or configured HTTP transport is available.",
         "auth_required" => "The authentication required by this provider is not configured.",
         "endpoint_unreachable" => {
@@ -24334,12 +24343,85 @@ struct WorkerPreflight<'a> {
     http_reachability: &'a [(AgentType, bool)],
     cli: &'a [(AgentType, crate::agents::runner::CopilotTaskWorkerPreflight)],
     quota_exhausted: &'a [(AgentType, bool)],
+    /// Accounts whose provider refused a turn and named, or was given, an end.
+    holds: &'a [ProviderHold],
     media_capabilities: &'a [MediaCapabilityEntry],
     tier_verdicts: &'a [(AgentType, crate::models::CatalogTierVerdict)],
     connection_reachability: &'a [(
         String,
         crate::core::endpoint_reachability::EndpointObservation,
     )],
+}
+
+/// A provider account Kronn does not call before `until` (KT-2056).
+pub struct ProviderHold {
+    pub agent: AgentType,
+    /// The named connection the account belongs to, if any.
+    pub connection_id: Option<String>,
+    pub trigger: crate::core::agent_fallback::Trigger,
+    pub until: chrono::DateTime<chrono::Utc>,
+}
+
+impl ProviderHold {
+    /// The note to show, and whether it makes the account unusable: a rate
+    /// limit is short, and a sign-in may have been repaired since.
+    fn reason(&self) -> Option<(crate::models::CampaignTaskReason, bool)> {
+        use crate::core::agent_fallback::Trigger;
+        let until = self
+            .until
+            .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+        let (code, detail, blocks) = match self.trigger {
+            Trigger::QuotaExhausted => (
+                "quota_exhausted",
+                format!("The provider reported this account's quota exhausted, until {until}."),
+                true,
+            ),
+            Trigger::RateLimit => (
+                "rate_limited",
+                format!("The provider limits this account's calls, until {until}."),
+                false,
+            ),
+            Trigger::NotAuthenticated => (
+                "sign_in_refused",
+                format!("The provider refused the sign-in. Kronn tries again after {until}."),
+                false,
+            ),
+            _ => return None,
+        };
+        Some((preparation_reason(code, detail), blocks))
+    }
+}
+
+/// The media slots of a connection. Listed only when configured: an agent must
+/// never read that it can produce a video the request would then refuse.
+fn connection_media(
+    connection: &crate::models::ExternalApiConnection,
+    capabilities: &[MediaCapabilityEntry],
+) -> Vec<crate::models::TaskWorkerModality> {
+    [
+        (crate::models::MediaModality::Image, &connection.image_model),
+        (crate::models::MediaModality::Video, &connection.video_model),
+    ]
+    .into_iter()
+    .filter_map(|(modality, model)| {
+        let model = model.as_deref().map(str::trim).filter(|m| !m.is_empty())?;
+        Some(crate::models::TaskWorkerModality {
+            modality,
+            model: model.to_string(),
+            // Carried, never re-derived: the agent reads exactly what the
+            // launcher shows. An envelope missing here means the catalogue
+            // could not be read, not that anything goes.
+            capabilities: capabilities
+                .iter()
+                .find(|entry| {
+                    entry.connection_id == connection.id
+                        && entry.modality == modality
+                        && entry.model == model
+                })
+                .map(|entry| entry.capabilities.clone()),
+        })
+    })
+    .collect()
 }
 
 /// What the catalogue says about a named connection's network. A missing or
@@ -24406,8 +24488,11 @@ fn build_task_worker_catalogue(
         let http = crate::agents::runner::is_http_chat_agent(&agent);
         let detection = detections.iter().find(|item| item.agent_type == agent);
         let enabled = detection.is_some_and(|item| item.enabled);
-        let runtime_present =
-            detection.is_some_and(|item| item.installed || item.runtime_available);
+        // A native agent starts only from its installed binary, never from `npx`.
+        let native_enabled = detection.and_then(|item| item.native_enabled);
+        let runtime_present = detection.is_some_and(|item| {
+            item.installed || (native_enabled.is_none() && item.runtime_available)
+        });
         // NVIDIA's key is config, not a local login: read it from the config
         // even when the detection is missing (the same rule, KT-2031).
         let auth_ready = if agent == AgentType::Nvidia {
@@ -24420,6 +24505,25 @@ fn build_task_worker_catalogue(
             .iter()
             .find(|(kind, _)| kind == &agent)
             .map(|(_, value)| *value);
+        // LiteLLM and NVIDIA are also stored as a named connection: the same
+        // endpoint and account, so the same row. Either probe proves it answers.
+        let named = connections
+            .iter()
+            .find(|c| crate::db::external_api_connections::is_legacy_row_of(c, &agent));
+        let named_connectivity = named.map(|connection| {
+            connection_connectivity(
+                preflight
+                    .connection_reachability
+                    .iter()
+                    .find(|(id, _)| id == &connection.id)
+                    .map(|(_, observation)| observation),
+                chrono::Utc::now(),
+            )
+        });
+        let named_answers = named_connectivity
+            .as_ref()
+            .is_some_and(|c| c.state == crate::models::WorkerConnectivityState::Verified);
+        let observed = if named_answers { Some(true) } else { observed };
         let reachable = if http {
             observed.unwrap_or(false)
         } else {
@@ -24435,6 +24539,17 @@ fn build_task_worker_catalogue(
             http_status: None,
             checked_at: None,
         });
+        let connectivity = match named_connectivity {
+            // A missing or expired probe says nothing: the provider's own answer stays.
+            Some(named)
+                if named_answers
+                    || (!reachable
+                        && named.state == crate::models::WorkerConnectivityState::Unreachable) =>
+            {
+                Some(named)
+            }
+            _ => connectivity,
+        };
         let transport_configured = match agent {
             AgentType::Ollama => runtime_present || reachable,
             AgentType::LiteLlm => {
@@ -24462,6 +24577,9 @@ fn build_task_worker_catalogue(
         if !enabled {
             reasons.push(fixed_worker_reason("disabled"));
         }
+        if native_enabled == Some(false) {
+            reasons.push(fixed_worker_reason("native_not_enabled"));
+        }
         if !transport_configured {
             reasons.push(fixed_worker_reason("not_configured"));
         }
@@ -24471,8 +24589,14 @@ fn build_task_worker_catalogue(
         if !model_configured {
             reasons.push(fixed_worker_reason("model_not_configured"));
         }
-        if http && !reachable {
-            reasons.push(fixed_worker_reason("endpoint_unreachable"));
+        match connectivity.as_ref().map(|known| known.state) {
+            Some(crate::models::WorkerConnectivityState::Unreachable) => {
+                reasons.push(fixed_worker_reason("endpoint_unreachable"));
+            }
+            Some(crate::models::WorkerConnectivityState::Unverified) => {
+                reasons.push(fixed_worker_reason("connectivity_unverified"));
+            }
+            _ => {}
         }
         if agent == AgentType::CopilotCli {
             if let Some(status) = preflight
@@ -24494,6 +24618,25 @@ fn build_task_worker_catalogue(
         {
             reasons.push(fixed_worker_reason("quota_exhausted"));
         }
+        let mut hold_notes = Vec::new();
+        for hold in preflight
+            .holds
+            .iter()
+            .filter(|hold| match &hold.connection_id {
+                None => hold.agent == agent,
+                Some(id) => named.is_some_and(|connection| &connection.id == id),
+            })
+        {
+            match hold.reason() {
+                Some((reason, true)) => {
+                    // The dated reason replaces the undated one.
+                    reasons.retain(|known| known.code != reason.code);
+                    reasons.push(reason);
+                }
+                Some((reason, false)) => hold_notes.push(reason),
+                None => {}
+            }
+        }
         let worker = if http {
             MessageTarget::discussion_agent(agent.clone()).with_tier(ModelTier::Default)
         } else {
@@ -24513,6 +24656,10 @@ fn build_task_worker_catalogue(
             .and_then(|item| item.runtime_warning.as_ref())
             .map(|_| vec![fixed_worker_reason("runtime_degraded")])
             .unwrap_or_default();
+        if !http && detection.is_some_and(|item| item.installed && item.auth_ready.is_none()) {
+            warnings.push(fixed_worker_reason("sign_in_unknown"));
+        }
+        warnings.extend(hold_notes);
         warnings.extend(
             tiers
                 .iter()
@@ -24527,7 +24674,10 @@ fn build_task_worker_catalogue(
             reachable,
             available: enabled && configured && reachable && reasons.is_empty(),
             tiers,
-            media: Vec::new(),
+            media: named.map_or_else(Vec::new, |connection| {
+                connection_media(connection, preflight.media_capabilities)
+            }),
+            media_connection_id: named.map(|connection| connection.id.clone()),
             reasons,
             warnings,
             connectivity,
@@ -24544,6 +24694,13 @@ fn build_task_worker_catalogue(
         if let Some(reason) = worker_static_refusal(&worker) {
             reasons.push(reason);
         }
+        // The session still reads its room: its account is a warning only.
+        let warnings = preflight
+            .holds
+            .iter()
+            .filter(|hold| hold.connection_id.is_none() && hold.agent == agent)
+            .filter_map(|hold| hold.reason().map(|(reason, _)| reason))
+            .collect();
         workers.push(crate::models::TaskWorkerCatalogueEntry {
             worker,
             label: alias
@@ -24558,8 +24715,9 @@ fn build_task_worker_catalogue(
             available: reasons.is_empty(),
             tiers: Vec::new(),
             media: Vec::new(),
+            media_connection_id: None,
             reasons,
-            warnings: Vec::new(),
+            warnings,
             connectivity: None,
         });
     }
@@ -24572,6 +24730,9 @@ fn build_task_worker_catalogue(
             .endpoint
             .as_ref()
             .is_none_or(|e| e.trim().is_empty())
+            || CATALOGUED_PROVIDERS.iter().any(|agent| {
+                crate::db::external_api_connections::is_legacy_row_of(connection, agent)
+            })
         {
             continue;
         }
@@ -24597,37 +24758,7 @@ fn build_task_worker_catalogue(
         })
         .collect::<Vec<_>>();
 
-        // Listed only when configured: an agent must never read that it can
-        // produce a video the generation request would then refuse.
-        let media = [
-            (crate::models::MediaModality::Image, &connection.image_model),
-            (crate::models::MediaModality::Video, &connection.video_model),
-        ]
-        .into_iter()
-        .filter_map(|(modality, model)| {
-            model
-                .as_ref()
-                .map(|m| m.trim())
-                .filter(|m| !m.is_empty())
-                .map(|m| crate::models::TaskWorkerModality {
-                    modality,
-                    model: m.to_string(),
-                    // Carried, never re-derived: the agent reads exactly what
-                    // the launcher shows. An envelope missing here means the
-                    // catalogue could not be read, not that anything goes.
-                    capabilities: preflight
-                        .media_capabilities
-                        .iter()
-                        .find(|entry| {
-                            entry.connection_id == connection.id
-                                && entry.modality == modality
-                                && entry.model == m
-                        })
-                        .map(|entry| entry.capabilities.clone()),
-                })
-        })
-        .collect::<Vec<_>>();
-
+        let media = connection_media(connection, preflight.media_capabilities);
         let has_text_model = tiers.iter().any(|tier| tier.resolved_model.is_some());
         let mut reasons = Vec::new();
         if !has_text_model && media.is_empty() {
@@ -24654,6 +24785,19 @@ fn build_task_worker_catalogue(
         if let Some(reason) = worker_static_refusal(&worker) {
             reasons.push(reason);
         }
+        let mut warnings = Vec::new();
+        for (reason, blocks) in preflight
+            .holds
+            .iter()
+            .filter(|hold| hold.connection_id.as_deref() == Some(connection.id.as_str()))
+            .filter_map(ProviderHold::reason)
+        {
+            if blocks {
+                reasons.push(reason);
+            } else {
+                warnings.push(reason);
+            }
+        }
         workers.push(crate::models::TaskWorkerCatalogueEntry {
             worker,
             label: connection.display_name.clone(),
@@ -24663,8 +24807,9 @@ fn build_task_worker_catalogue(
             available: reachable && reasons.is_empty(),
             tiers,
             media,
+            media_connection_id: Some(connection.id.clone()),
             reasons,
-            warnings: Vec::new(),
+            warnings,
             connectivity: Some(connectivity),
         });
     }
@@ -24838,6 +24983,110 @@ async fn bounded_provider_quota_details(
         .unwrap_or_default()
 }
 
+/// The refusals still in force, read from the same rows as a room turn: the
+/// whole account, the default tier's model, or the named connection.
+async fn bounded_provider_holds(
+    state: &AppState,
+    config: &crate::models::AppConfig,
+    connections: &[crate::models::ExternalApiConnection],
+) -> Vec<ProviderHold> {
+    use crate::core::agent_fallback::cooldown_row;
+    use crate::db::external_api_connections::{cooldown_scope, is_legacy_row_of};
+    let mut scopes = Vec::new();
+    for agent in CATALOGUED_PROVIDERS {
+        let model = worker_tiers(&agent, &config.agents.model_tiers, &[])
+            .into_iter()
+            .find(|tier| tier.tier == ModelTier::Default)
+            .and_then(|tier| tier.resolved_model)
+            .unwrap_or_default();
+        scopes.push((agent.clone(), None, String::new()));
+        if !model.is_empty() {
+            scopes.push((agent, None, model));
+        }
+    }
+    for connection in connections {
+        let agent = CATALOGUED_PROVIDERS
+            .into_iter()
+            .find(|agent| is_legacy_row_of(connection, agent));
+        for agent in agent.into_iter().chain([AgentType::Custom]) {
+            let id = connection.id.clone();
+            scopes.push((agent, Some(id), cooldown_scope(&connection.id)));
+        }
+    }
+    state
+        .db
+        .with_read_conn(move |conn| {
+            let now = chrono::Utc::now();
+            let mut holds: Vec<ProviderHold> = Vec::new();
+            for (agent, connection_id, scope) in scopes {
+                let Some((until, trigger, _)) = cooldown_row(conn, &agent, &scope)? else {
+                    continue;
+                };
+                let known = holds.iter_mut().find(|hold| {
+                    hold.trigger == trigger
+                        && hold.connection_id == connection_id
+                        && (connection_id.is_some() || hold.agent == agent)
+                });
+                match known {
+                    _ if until <= now => {}
+                    Some(hold) => hold.until = hold.until.max(until),
+                    None => holds.push(ProviderHold {
+                        agent,
+                        connection_id,
+                        trigger,
+                        until,
+                    }),
+                }
+            }
+            Ok(holds)
+        })
+        .await
+        .unwrap_or_default()
+}
+
+/// The catalogue as an agent reads it: nothing empty, and a tier does not
+/// repeat the sentence its row already gives.
+pub fn compact_worker_catalogue(
+    catalogue: &crate::models::TaskWorkerCatalogue,
+) -> serde_json::Value {
+    fn drop_empty(value: &mut serde_json::Value) {
+        match value {
+            serde_json::Value::Object(fields) => {
+                fields.values_mut().for_each(drop_empty);
+                fields.retain(|_, value| match value {
+                    serde_json::Value::Null => false,
+                    serde_json::Value::Array(items) => !items.is_empty(),
+                    _ => true,
+                });
+            }
+            serde_json::Value::Array(items) => items.iter_mut().for_each(drop_empty),
+            _ => {}
+        }
+    }
+    let rows = catalogue.workers.iter().map(|entry| {
+        let mut row = serde_json::to_value(entry).unwrap_or_default();
+        let said: Vec<&str> = entry
+            .reasons
+            .iter()
+            .chain(&entry.warnings)
+            .map(|reason| reason.detail.as_str())
+            .collect();
+        for tier in row["tiers"].as_array_mut().into_iter().flatten() {
+            for field in ["refusal", "warning"] {
+                let repeated = tier[field]["detail"]
+                    .as_str()
+                    .is_some_and(|detail| said.contains(&detail));
+                if let (true, Some(note)) = (repeated, tier[field].as_object_mut()) {
+                    note.remove("detail");
+                }
+            }
+        }
+        drop_empty(&mut row);
+        row
+    });
+    serde_json::json!({ "workers": rows.collect::<Vec<_>>() })
+}
+
 /// One connection's advertised envelope for one modality.
 ///
 /// Kept beside the catalogue rather than inside it so the builder stays pure:
@@ -24952,6 +25201,7 @@ pub(crate) async fn task_worker_catalogue_for_discussion(
     let cli_preflight = bounded_cli_worker_preflight(&detections).await;
     let quota_state = bounded_provider_quota_state(state).await;
     let tier_verdicts = bounded_tier_verdicts(&state.db, &config.agents.model_tiers).await;
+    let holds = bounded_provider_holds(state, &config, &connections).await;
     Ok(build_task_worker_catalogue(
         &config,
         &detections,
@@ -24961,6 +25211,7 @@ pub(crate) async fn task_worker_catalogue_for_discussion(
             http_reachability: &reachability,
             cli: &cli_preflight,
             quota_exhausted: &quota_state,
+            holds: &holds,
             media_capabilities: &media_capabilities,
             tier_verdicts: &tier_verdicts,
             connection_reachability: &connection_reachability,
@@ -25068,7 +25319,7 @@ pub async fn rearm_provider_quota(
 pub async fn task_worker_catalogue(
     State(state): State<AppState>,
     Json(request): Json<TaskWorkerCatalogueRequest>,
-) -> Json<ApiResponse<crate::models::TaskWorkerCatalogue>> {
+) -> Json<ApiResponse<serde_json::Value>> {
     let parent = request.parent_discussion_id.trim().to_string();
     if parent.is_empty() {
         return Json(ApiResponse::err_coded(
@@ -25101,7 +25352,11 @@ pub async fn task_worker_catalogue(
     )
     .await
     {
-        Ok(catalogue) => Json(ApiResponse::ok(catalogue)),
+        Ok(catalogue) => Json(ApiResponse::ok(if request.compact {
+            compact_worker_catalogue(&catalogue)
+        } else {
+            serde_json::json!(catalogue)
+        })),
         Err(error) => Json(ApiResponse::err(error.to_string())),
     }
 }
@@ -29177,6 +29432,217 @@ pub mod tests {
         );
     }
 
+    fn lite_llm_row() -> crate::models::ExternalApiConnection {
+        crate::models::ExternalApiConnection {
+            id: crate::db::external_api_connections::LEGACY_LITELLM_ID.into(),
+            display_name: "LiteLLM".into(),
+            mention_alias: "litellm".into(),
+            origin_preset: crate::models::ExternalApiConnectionPreset::LiteLlm,
+            ..media_connection(Some("google/imagen-5"), None)
+        }
+    }
+
+    #[test]
+    fn a_provider_also_stored_as_a_connection_is_one_row_with_one_state() {
+        use crate::core::endpoint_reachability::{EndpointObservation, ProbeOutcome};
+        let row = lite_llm_row();
+        let answers = [(
+            row.id.clone(),
+            EndpointObservation {
+                outcome: ProbeOutcome::Reachable { http_status: 200 },
+                checked_at: chrono::Utc::now(),
+            },
+        )];
+        // The provider's own probe timed out, the connection's answered.
+        let catalogue = catalogue_observing(
+            std::slice::from_ref(&row),
+            &answers,
+            &[(AgentType::LiteLlm, false)],
+        );
+        let rows: Vec<_> = catalogue
+            .workers
+            .iter()
+            .filter(|entry| entry.label == "LiteLLM")
+            .collect();
+        assert_eq!(rows.len(), 1, "{rows:#?}");
+        assert_eq!(rows[0].worker.agent_type, AgentType::LiteLlm);
+        assert!(rows[0].reachable);
+        assert!(!reason_codes(rows[0]).contains(&"endpoint_unreachable"));
+        assert_eq!(rows[0].media.len(), 1);
+        assert_eq!(
+            rows[0].media_connection_id.as_deref(),
+            Some(row.id.as_str())
+        );
+    }
+
+    #[test]
+    fn a_connection_without_a_probe_keeps_the_state_and_reason_of_its_provider() {
+        use crate::core::endpoint_reachability::{ProbeOutcome, UnreachableReason};
+        use crate::models::WorkerConnectivityState::{Unreachable, Unverified};
+        let mut row = lite_llm_row();
+        row.endpoint = None;
+        let expired = [(
+            row.id.clone(),
+            crate::core::endpoint_reachability::EndpointObservation {
+                outcome: ProbeOutcome::Unreachable {
+                    reason: UnreachableReason::Dns,
+                    http_status: None,
+                },
+                checked_at: chrono::Utc::now() - chrono::Duration::days(1),
+            },
+        )];
+        let failed = [(AgentType::LiteLlm, false)];
+        for (named, provider, state, code, other) in [
+            (
+                &[][..],
+                &failed[..],
+                Unreachable,
+                "endpoint_unreachable",
+                "connectivity_unverified",
+            ),
+            (
+                &expired[..],
+                &failed[..],
+                Unreachable,
+                "endpoint_unreachable",
+                "connectivity_unverified",
+            ),
+            (
+                &[][..],
+                &[][..],
+                Unverified,
+                "connectivity_unverified",
+                "endpoint_unreachable",
+            ),
+        ] {
+            let catalogue = catalogue_observing(std::slice::from_ref(&row), named, provider);
+            let entry = catalogue
+                .workers
+                .iter()
+                .find(|entry| entry.worker.agent_type == AgentType::LiteLlm)
+                .unwrap();
+            assert!(!entry.reachable && !entry.available);
+            assert_eq!(entry.connectivity.as_ref().unwrap().state, state);
+            let codes = reason_codes(entry);
+            assert!(codes.contains(&code), "{codes:?}");
+            assert!(!codes.contains(&other), "{codes:?}");
+        }
+    }
+
+    #[test]
+    fn a_native_agent_that_may_not_start_says_every_reason() {
+        let mut detection = codex_detection(false);
+        detection.agent_type = AgentType::GeminiCli;
+        detection.enabled = true;
+        detection.runtime_available = true;
+        detection.native_enabled = Some(false);
+        detection.auth_ready = None;
+        let read = |detection: &crate::models::AgentDetection| {
+            let catalogue = build_task_worker_catalogue(
+                &crate::core::config::default_config(),
+                std::slice::from_ref(detection),
+                &[],
+                &[],
+                &WorkerPreflight::default(),
+            );
+            let row = catalogue
+                .workers
+                .iter()
+                .find(|entry| entry.worker.agent_type == AgentType::GeminiCli)
+                .unwrap()
+                .clone();
+            let codes: Vec<String> = row.reasons.iter().map(|r| r.code.clone()).collect();
+            let unknown = row.warnings.iter().any(|w| w.code == "sign_in_unknown");
+            assert_eq!(unknown, detection.installed);
+            (row.available, codes)
+        };
+        let (available, codes) = read(&detection);
+        assert!(!available);
+        for code in ["native_not_enabled", "not_configured"] {
+            assert!(codes.iter().any(|known| known == code), "{codes:?}");
+        }
+        // An unknown sign-in is no refusal: the CLI answers at launch.
+        assert!(!codes.iter().any(|code| code == "auth_required"));
+        detection.installed = true;
+        detection.native_enabled = Some(true);
+        let (_, codes) = read(&detection);
+        for code in ["native_not_enabled", "not_configured"] {
+            assert!(!codes.iter().any(|known| known == code), "{codes:?}");
+        }
+    }
+
+    #[test]
+    fn an_account_out_of_quota_says_until_when() {
+        use crate::core::agent_fallback::Trigger;
+        let until = chrono::Utc::now() + chrono::Duration::hours(3);
+        let hold = |trigger, connection_id: Option<&str>| ProviderHold {
+            agent: AgentType::Codex,
+            connection_id: connection_id.map(str::to_string),
+            trigger,
+            until,
+        };
+        let read = |hold: ProviderHold| {
+            build_task_worker_catalogue(
+                &crate::core::config::default_config(),
+                &[codex_detection(true)],
+                &[],
+                &[media_connection(None, None)],
+                &WorkerPreflight {
+                    holds: &[hold],
+                    quota_exhausted: &[(AgentType::Codex, true)],
+                    ..Default::default()
+                },
+            )
+        };
+        let codex = |catalogue: &crate::models::TaskWorkerCatalogue| {
+            catalogue
+                .workers
+                .iter()
+                .find(|entry| entry.worker.agent_type == AgentType::Codex)
+                .cloned()
+                .unwrap()
+        };
+        let entry = codex(&read(hold(Trigger::QuotaExhausted, None)));
+        assert!(!entry.available);
+        assert_eq!(reason_codes(&entry), ["quota_exhausted"]);
+        let date = until.format("%Y-%m-%dT%H:%M").to_string();
+        assert!(entry.reasons[0].detail.contains(&date));
+        // A short limit is said without refusing the account.
+        let entry = codex(&read(hold(Trigger::RateLimit, None)));
+        assert_eq!(entry.warnings[0].code, "rate_limited");
+        // Another account's refusal stays on its own row.
+        let catalogue = read(hold(Trigger::QuotaExhausted, Some("conn-or")));
+        assert!(!codex(&catalogue).reasons[0].detail.contains(&date));
+        assert!(reason_codes(connection_entry(&catalogue)).contains(&"quota_exhausted"));
+    }
+
+    #[test]
+    fn the_compact_catalogue_says_each_refusal_once() {
+        let mut catalogue = catalogue_with(&[media_connection(None, None)]);
+        let reason = fixed_worker_reason("model_unavailable");
+        let entry = catalogue
+            .workers
+            .iter_mut()
+            .find(|entry| entry.tiers.len() == 3)
+            .unwrap();
+        entry.reasons = vec![reason.clone()];
+        for tier in &mut entry.tiers {
+            tier.refusal = Some(reason.clone());
+        }
+        let label = entry.label.clone();
+        let compact = compact_worker_catalogue(&catalogue);
+        let rows = compact["workers"].as_array().unwrap();
+        assert_eq!(rows.len(), catalogue.workers.len());
+        let row = rows
+            .iter()
+            .find(|row| row["label"] == label.as_str())
+            .unwrap();
+        assert_eq!(row.to_string().matches(&reason.detail).count(), 1, "{row}");
+        assert_eq!(row["tiers"][2]["refusal"]["code"], "model_unavailable");
+        assert!(row.get("media").is_none() && !row.to_string().contains("null"));
+        assert_eq!(row["available"], false);
+    }
+
     #[test]
     fn a_named_connection_is_reachable_only_on_a_fresh_verified_probe() {
         use crate::core::endpoint_reachability::ProbeOutcome;
@@ -29362,6 +29828,7 @@ pub mod tests {
                 Json(TaskWorkerCatalogueRequest {
                     parent_discussion_id: discussion.into(),
                     project_id: None,
+                    compact: false,
                 }),
             )
         };
@@ -29370,6 +29837,8 @@ pub mod tests {
         let catalogue = response
             .data
             .unwrap_or_else(|| panic!("{:?}", response.error));
+        let catalogue: crate::models::TaskWorkerCatalogue =
+            serde_json::from_value(catalogue).unwrap();
         let entry = catalogue
             .workers
             .iter()
@@ -29398,6 +29867,7 @@ pub mod tests {
             Json(TaskWorkerCatalogueRequest {
                 parent_discussion_id: "disc-plain".into(),
                 project_id: Some("not-granted".into()),
+                compact: false,
             }),
         )
         .await;

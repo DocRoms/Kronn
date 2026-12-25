@@ -168,6 +168,11 @@ Release notes for 0.9.3 and earlier are available in the
 
 ### Fixed
 
+- Agents: `agent_list` shows LiteLLM and NVIDIA once each, with one state, and
+  says until when an account is out of quota. `mcp_list` answers with the
+  plugins and reads one whole with `server_id`; `disc_list` pages and searches
+  for HTTP agents too; `disc_search` shows the passage it found. HTTP agents
+  are no longer told to use tools they do not have (KT-2681).
 - Workflow export: when the file carries an Artifact, the dialog lists what the
   Artifact's buttons launch and lets you add it. On import, those buttons launch
   the imported copies; before, they silently stopped working (KT-2673).

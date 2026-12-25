@@ -90,7 +90,7 @@ human-gated Automation proposals and the task-delegation lifecycle from the
 first turn; history-tool discovery remains deferred until the third user
 message. This instruction contract does not imply a live provider validation
 or change session-resume and pricing limitations.
-[src: file: backend/src/api/disc_prompts.rs:1152-1182#opencode_prompt_matches_its_injected_mcp_bridge_on_first_and_later_turns]
+[src: file: backend/src/api/disc_prompts.rs:1161-1191#opencode_prompt_matches_its_injected_mcp_bridge_on_first_and_later_turns]
 [src: file: backend/src/acp.rs:1836#native_session_mcp_servers]
 
 The database test for OpenCode covers identity persistence and idempotent
@@ -121,7 +121,7 @@ the same job.
   negotiated `session/resume` contract and exact proof boundaries.
   [src: file: backend/src/agents/runner.rs:3141#load_completed_checkpoint]
   [src: file: backend/src/api/discussions/streaming.rs:3362#resume_with_delta_if_possible]
-  [src: file: backend/src/api/discussions/streaming.rs:10590-10598#two_turns_through_the_real_decision_and_spawn_chain_survive_a_db_reopen]
+  [src: file: backend/src/api/discussions/streaming.rs:10601-10609#two_turns_through_the_real_decision_and_spawn_chain_survive_a_db_reopen]
 - **Kronn does not yet normalize ACP's optional session cost.** The current
   upstream v1 schema supports `usage_update.cost` as a cumulative amount with
   an explicit currency; this is not a per-turn USD price. Kronn's native ACP
@@ -192,8 +192,8 @@ read; opening a selector additionally refreshes stale CLI targets in the
 background, preserving visible options and configuration. Claude's
 initialization-only SDK catalogue is independent of the ACP execution toggle.
 See [Claude discovery and freshness](../gotchas/claude-catalogue-discovery.md).
-[src: file: frontend/src/components/settings/AgentsSection.tsx:287#useModelCatalogSnapshot]
-[src: file: frontend/src/components/settings/AgentsSection.tsx:1003#SearchableSelect]
+[src: file: frontend/src/components/settings/AgentsSection.tsx:288#useModelCatalogSnapshot]
+[src: file: frontend/src/components/settings/AgentsSection.tsx:1004#SearchableSelect]
 [src: file: frontend/src/lib/modelCatalogSelection.ts:140-202#catalogModelOptions]
 [src: file: frontend/src/hooks/useModelCatalogSnapshot.ts:32-74#useModelCatalogSnapshot]
 [src: file: backend/src/core/model_catalog/mod.rs:433-443#discover_inner]

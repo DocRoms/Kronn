@@ -1620,9 +1620,12 @@ fn workspace_tool_catalogue() -> Vec<Value> {
         "type": "function",
         "function": {
             "name": "disc_list",
-            "description": "List the other discussions of THIS project (id, title, agent). Use it \
-                            to find a room by name instead of needing its UUID.",
-            "parameters": { "type": "object", "properties": {}, "required": [] },
+            "description": "List the discussions of THIS project (id, title, agent), newest first. \
+                            Use it to find a room by name instead of needing its UUID.",
+            "parameters": { "type": "object", "properties": {
+                "query": {"type": "string", "description": "Words of the title."},
+                "limit": {"type": "integer", "description": "1-100, default 20."},
+            }, "required": [] },
         },
     }));
     tools.push(json!({
@@ -2870,9 +2873,7 @@ impl KronnToolExecutor {
                 {
                     Ok(catalogue) => ok(
                         call,
-                        serde_json::to_value(catalogue).unwrap_or_else(
-                            |error| json!({"serialization_error": error.to_string()}),
-                        ),
+                        crate::api::orchestration::compact_worker_catalogue(&catalogue),
                     ),
                     Err(error) => fail(call, error.to_string()),
                 }
@@ -3925,6 +3926,13 @@ format!("已拒绝：`{title}` 属于另一个项目（或不属于任何项目�
                 "this run has no discussion, so it has no project to list",
             );
         };
+        let limit = count_arg(call, "limit").unwrap_or(20).clamp(1, 100) as usize;
+        let words: Vec<String> = call.arguments["query"]
+            .as_str()
+            .unwrap_or_default()
+            .split_whitespace()
+            .map(str::to_lowercase)
+            .collect();
         let rows = self
             .state
             .db
@@ -3938,6 +3946,10 @@ format!("已拒绝：`{title}` 属于另一个项目（或不属于任何项目�
                 Ok(crate::db::discussions::list_discussions(conn)?
                     .into_iter()
                     .filter(|d| d.project_id.as_deref() == Some(project_id.as_str()))
+                    .filter(|d| {
+                        let title = d.title.to_lowercase();
+                        words.iter().all(|word| title.contains(word))
+                    })
                     .map(|d| {
                         serde_json::json!({
                             "discussion_id": d.id,
@@ -3951,7 +3963,11 @@ format!("已拒绝：`{title}` 属于另一个项目（或不属于任何项目�
             .unwrap_or_default();
         ok(
             call,
-            serde_json::json!({ "count": rows.len(), "discussions": rows }),
+            serde_json::json!({
+                "total": rows.len(),
+                "shown": rows.len().min(limit),
+                "discussions": rows.into_iter().take(limit).collect::<Vec<_>>(),
+            }),
         )
     }
 
@@ -7759,6 +7775,89 @@ mod tests {
             })
             .await
             .unwrap();
+    }
+
+    /// KT-2681 — a prompt that names a tool costs the agent a refused call.
+    #[tokio::test]
+    async fn an_http_agent_is_only_told_about_tools_it_has() {
+        let (state, _) = planning_room(Vec::new()).await;
+        let room = state
+            .db
+            .with_conn(|conn| {
+                for index in 0..4 {
+                    conn.execute(
+                        "INSERT INTO messages (id, discussion_id, role, content, sort_order, timestamp)
+                         VALUES (?1, 'room', 'User', 'Look at this', ?1, '2026-11-26T00:00:00Z')",
+                        [index],
+                    )?;
+                }
+                Ok(crate::db::discussions::get_discussion(conn, "room")?.unwrap())
+            })
+            .await
+            .unwrap();
+        assert_eq!(room.messages.len(), 4);
+        let declared: Vec<String> = full_discussion_catalogue()
+            .iter()
+            .filter_map(|tool| tool["function"]["name"].as_str().map(str::to_string))
+            .collect();
+        let families: Vec<&str> = declared
+            .iter()
+            .filter_map(|name| name.split_once('_').map(|(family, _)| family))
+            .collect();
+        for language in ["fr", "en", "es", "zh"] {
+            for turns in [1, 4] {
+                let mut disc = room.clone();
+                disc.language = language.into();
+                disc.messages.truncate(turns);
+                let prompt =
+                    crate::api::disc_prompts::build_agent_prompt(&disc, &AgentType::LiteLlm, 0);
+                // `name` or `name(...)`: what an agent reads as a tool.
+                for code in prompt.split('`').skip(1).step_by(2) {
+                    let name = code.split('(').next().unwrap_or_default();
+                    let is_tool = name.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
+                        && name.split_once('_').is_some_and(|(family, rest)| {
+                            !rest.is_empty() && families.contains(&family)
+                        });
+                    assert!(
+                        !is_tool || declared.iter().any(|known| known == name),
+                        "[{language}, {turns}] names `{name}`, which it does not have"
+                    );
+                }
+            }
+        }
+    }
+
+    /// KT-2681 — a project can hold a thousand rooms: a page of them, by title.
+    #[tokio::test]
+    async fn disc_list_answers_a_page_and_searches_titles() {
+        let (state, _) = planning_room(Vec::new()).await;
+        state
+            .db
+            .with_conn(|conn| {
+                for index in 0..30 {
+                    conn.execute(
+                        "INSERT INTO discussions (id, title, project_id, created_at, updated_at)
+                         SELECT 'page-' || ?1, 'Release NOTES ' || ?1, project_id, created_at,
+                             updated_at FROM discussions WHERE id = 'room'",
+                        [index],
+                    )?;
+                }
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let agent = room_agent(&state);
+        let page = tool(agent.as_ref(), "disc_list", json!({})).await;
+        assert_eq!(page.content["shown"], 20, "{}", page.content);
+        assert!(page.content["total"].as_u64().unwrap() >= 30);
+        let found = tool(
+            agent.as_ref(),
+            "disc_list",
+            json!({"query": "notes release 29", "limit": "5"}),
+        )
+        .await;
+        assert_eq!(found.content["total"], 1, "{}", found.content);
+        assert_eq!(found.content["discussions"][0]["discussion_id"], "page-29");
     }
 
     /// KT-1984 — `task_get` names the fields each past edit changed without
