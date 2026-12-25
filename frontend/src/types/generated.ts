@@ -4216,7 +4216,11 @@ reply_to_message_id?: string | null,
  * KT-2571 — `false`: the addressees read it and owe no answer. Absent
  * keeps the turn owed, as before. Its routing does not change.
  */
-expects_reply?: boolean | null, };
+expects_reply?: boolean | null,
+/**
+ * Additional peer turns this reply acknowledges for its author alone.
+ */
+ack?: Array<string>, };
 
 export type DiscAppendRequest = { disc_id: string, messages: Array<DiscAppendMessage>,
 /**
@@ -4256,7 +4260,11 @@ publication_grant?: SessionCredential | null,
  */
 publication_proof?: string | null, };
 
-export type DiscAppendResponse = { appended: number, skipped_as_duplicates: number,
+export type DiscAppendResponse = { appended: number,
+/**
+ * Number of distinct additional turns acknowledged by this reply.
+ */
+acknowledged?: number, skipped_as_duplicates: number,
 /**
  * When true, the disc has been edited inside Kronn since the
  * last import — the caller should warn the user before pushing

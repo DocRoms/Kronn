@@ -287,6 +287,10 @@ pub struct DiscAppendMessage {
     /// keeps the turn owed, as before. Its routing does not change.
     #[serde(default)]
     pub expects_reply: Option<bool>,
+    /// Additional peer turns this reply acknowledges for its author alone.
+    #[serde(default)]
+    #[ts(optional)]
+    pub ack: Option<Vec<String>>,
 }
 
 /// A bridge-held secret, carried without ever being printed.
@@ -379,6 +383,10 @@ pub use append_lint::AppendLintSummary;
 #[ts(export)]
 pub struct DiscAppendResponse {
     pub appended: u32,
+    /// Number of distinct additional turns acknowledged by this reply.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub acknowledged: Option<u32>,
     pub skipped_as_duplicates: u32,
     /// When true, the disc has been edited inside Kronn since the
     /// last import — the caller should warn the user before pushing
@@ -557,6 +565,19 @@ pub async fn disc_append(
     } else {
         None
     };
+    if req.messages.iter().any(|message| message.ack.is_some())
+        && !(live_agent_append
+            && author_cli_session_id.is_some()
+            && req.messages[0].reply_to_message_id.is_some()
+            && req.messages[0].ack.as_ref().is_some_and(|ids| {
+                !ids.is_empty() && ids.len() <= crate::api::disc_turns::MAX_SETTLED_PER_CALL
+            }))
+    {
+        return Json(ApiResponse::err_coded(
+            crate::models::ApiErrorCode::Validation,
+            "ack needs one joined CLI reply on the main channel and 1 to 200 peer turn ids",
+        ));
+    }
     // KT-1151 — a native runner posting through MCP during its own run is still
     // inside that turn. Only a context matching the RUNNING job, its trigger
     // and its agent counts; a joined CLI session never holds one.
@@ -896,6 +917,7 @@ pub async fn disc_append(
         }
     }
 
+    let mut acknowledged = None;
     let mut appended = 0u32;
     let mut skipped = 0u32;
     let mut last_sort_order: Option<i64> = None;
@@ -968,6 +990,8 @@ pub async fn disc_append(
         };
         let stamp_job_id = native_turn.as_ref().map(|turn| turn.job_id.clone());
         let no_reply = incoming.expects_reply == Some(false);
+        let mut ack = incoming.ack.clone().unwrap_or_default();
+        ack.retain(|id| Some(id) != incoming.reply_to_message_id.as_ref());
         let did_insert = did_for_loop.clone();
         let msg_clone = msg.clone();
         let typed_targets = requested_targets.clone();
@@ -1007,6 +1031,20 @@ pub async fn disc_append(
                 // append. The authorisation fixtures never took that path, which
                 // is why the suite stayed green while the real path was broken.
                 let tx = conn.unchecked_transaction()?;
+                let closed = if let Some(author) = author_cli_session_id.filter(|_| !ack.is_empty())
+                {
+                    let result =
+                        crate::api::disc_turns::settle_within_tx(&tx, &did_insert, author, &ack)?;
+                    if let Some(refused) = result.refused.first() {
+                        return Ok(Err(format!(
+                            "ack refused for {}: {}",
+                            refused.message_id, refused.reason
+                        )));
+                    }
+                    Some(result.settled + result.already_settled)
+                } else {
+                    None
+                };
                 let (sort_order, _jobs) =
                     crate::db::discussions::insert_message_with_targets_and_dispatches_within_tx(
                         &tx,
@@ -1082,11 +1120,18 @@ pub async fn disc_append(
                     .unwrap_or_default();
 
                 tx.commit()?;
-                Ok((sort_order, ingest, invalid_cards))
+                Ok(Ok((sort_order, ingest, invalid_cards, closed)))
             })
             .await;
         match insert_result {
-            Ok((sort_order, ingest, invalid)) => {
+            Ok(Err(reason)) => {
+                return Json(ApiResponse::err_coded(
+                    crate::models::ApiErrorCode::Validation,
+                    reason,
+                ))
+            }
+            Ok(Ok((sort_order, ingest, invalid, closed))) => {
+                acknowledged = closed;
                 invalid_cards.extend(invalid);
                 last_sort_order = Some(sort_order);
                 if !ingest.is_empty() {
@@ -1249,6 +1294,7 @@ pub async fn disc_append(
 
     Json(ApiResponse::ok(DiscAppendResponse {
         appended,
+        acknowledged,
         skipped_as_duplicates: skipped,
         last_sort_order,
         last_message_id,
@@ -1988,6 +2034,7 @@ fn step_room_append(
                 target_agent: None,
                 reply_to_message_id: None,
                 expects_reply: None,
+                ack: None,
             }],
             // The session the orchestrator joined for the step: it is what
             // makes the step's agent the author of the message.
@@ -2061,6 +2108,7 @@ mod tests {
             target_agent: None,
             reply_to_message_id: None,
             expects_reply: None,
+            ack: None,
         }
     }
 
@@ -4815,6 +4863,7 @@ mod tests {
             target_agent: None,
             reply_to_message_id: None,
             expects_reply: None,
+            ack: None,
         };
         let out = append(&state, vec![user]).await;
         assert!(out.lint.is_none(), "user messages must not lint");
@@ -5100,6 +5149,7 @@ mod tests {
             target_agent: None,
             reply_to_message_id: None,
             expects_reply: None,
+            ack: None,
         }
     }
 
@@ -5168,6 +5218,68 @@ mod tests {
         .await;
         assert_eq!(carded.appended, 1);
         assert_eq!(carded.important.map(|i| i.published), Some(1));
+    }
+
+    // KT-2682 — exercise the HTTP shape, including retry and a partial refusal.
+    #[tokio::test]
+    #[serial]
+    async fn one_reply_closes_several_peer_turns_for_its_session_only() {
+        let _mode = crate::core::anti_halluc::ModeOverride::set("off");
+        let (state, _tmp) = lint_state(false).await;
+        let (claude, sibling) = state
+            .db
+            .with_conn(|conn| {
+                let join = crate::db::discussion_sessions::join_disc_session;
+                Ok((
+                    join(conn, "d-lint", "ClaudeCode", "first")?,
+                    join(conn, "d-lint", "ClaudeCode", "second")?,
+                ))
+            })
+            .await
+            .unwrap();
+        let mut ids = Vec::new();
+        for id in ["one", "two", "three"] {
+            let mut turn = agent_msg(id, id);
+            turn.targets = vec![
+                MessageTarget::cli(AgentType::ClaudeCode, claude),
+                MessageTarget::cli(AgentType::ClaudeCode, sibling),
+            ];
+            ids.push(
+                append_as(&state, vec![turn], Some("author"))
+                    .await
+                    .last_message_id
+                    .unwrap(),
+            );
+        }
+        let owed = |session| {
+            state.db.with_conn(move |conn| {
+                crate::api::disc_invite::open_addressed_turns(conn, "d-lint", session)
+            })
+        };
+        assert_eq!(owed(claude).await.unwrap().total, 3);
+        let reply = |session: &str, extra: &str| {
+            let body = serde_json::from_value(serde_json::json!({
+                "disc_id": "d-lint", "session_id": session, "messages": [{
+                    "source_msg_id": "batch-answer", "role": "Agent", "agent_type": "ClaudeCode",
+                    "content": "All three reviewed.", "reply_to_message_id": ids[0],
+                    "ack": [ids[1], extra, ids[1], ids[0]]
+                }]
+            }))
+            .unwrap();
+            disc_append(axum::extract::State(state.clone()), Json(body))
+        };
+        assert!(!reply("first", "foreign").await.0.success);
+        assert!(!reply("unknown", &ids[2]).await.0.success);
+        assert_eq!(owed(claude).await.unwrap().total, 3);
+        let first = reply("first", &ids[2]).await.0;
+        assert!(first.success, "{:?}", first.error);
+        let saved = first.data.unwrap();
+        assert_eq!((saved.appended, saved.acknowledged), (1, Some(2)));
+        assert_eq!(owed(claude).await.unwrap().total, 0);
+        assert_eq!(owed(sibling).await.unwrap().total, 3);
+        let retry = reply("first", &ids[2]).await.0.data.unwrap();
+        assert_eq!(retry.skipped_as_duplicates, 1);
+        assert_eq!(retry.appended, 0);
     }
 
     /// KT-2571 — `expects_reply: false` wakes and reaches the addressee like any

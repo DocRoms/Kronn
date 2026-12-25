@@ -24,7 +24,7 @@ room: `@claude` is the discussion agent in a ClaudeCode-configured room
 and a punctual spawn everywhere else. This is intentional and the
 autocomplete must always show which one is being picked (KT-211).
 [src: file: frontend/src/lib/messageTargets.ts:59-73#isPrincipal]
-[src: file: backend/scripts/disc-introspection-mcp.py:5468-5476#principal]
+[src: file: backend/scripts/disc-introspection-mcp.py:5518-5526#principal]
 
 ## 2. Alias resolution, exactly
 
@@ -41,7 +41,7 @@ autocomplete must always show which one is being picked (KT-211).
   identify a joined CLI — an agent cannot invent a session. A short
   alias resolves to `discussion_agent` when principal, else `agent`.
   Multiple mentions fan out once per identity, in textual order.
-  [src: file: backend/scripts/disc-introspection-mcp.py:5389-5475#_structured_message_targets]
+  [src: file: backend/scripts/disc-introspection-mcp.py:5444-5530#_structured_message_targets]
 - **No presence-based substitution.** A short alias never silently
   reroutes to a joined CLI (and never refuses to spawn) just because a
   same-provider CLI is present: the punctual agent and the CLI are
@@ -56,7 +56,7 @@ autocomplete must always show which one is being picked (KT-211).
   reply context nothing is guessed.
   [src: file: backend/src/db/discussions.rs:4856-4882#agent_alias_cli_target]
   [src: file: backend/src/db/discussions.rs:2335-2378#providers_resolved_to_cli]
-  [src: file: backend/src/api/disc_source.rs:711-763#agent_alias_cli_target]
+  [src: file: backend/src/api/disc_source.rs:766-818#agent_alias_cli_target]
 
 ## 3. Wake vs awareness (per identity, post-KT-189)
 
@@ -74,7 +74,7 @@ Awareness batches are bounded (20/wake), explicitly flagged
 never end a quiet wait. The bridge itself does not return merely because one
 server poll was quiet.
 [src: file: backend/src/api/disc_invite.rs:1232-1236#AWARENESS_MAX_MESSAGES] [src: file: backend/src/api/disc_invite.rs:1229-1236#awareness]
-[src: file: backend/src/api/disc_invite.rs:2275-2294#load_awareness_batch] [src: file: backend/scripts/disc-introspection-mcp.py:7588-7599#_WAIT_MIN_QUIET_POLL_SECS]
+[src: file: backend/src/api/disc_invite.rs:2275-2294#load_awareness_batch] [src: file: backend/scripts/disc-introspection-mcp.py:7666-7677#_WAIT_MIN_QUIET_POLL_SECS]
 [src: file: docs/architecture/discussion-agent-routing.md:88-100#awareness_offered_upto]
 
 ## 3 bis — Bridge guarantee vs host capability
@@ -97,7 +97,7 @@ AUTHOR of the replied message: a CLI-authored message exposes
 precise CLI even among same-provider siblings; replying to a
 native-authored message keeps untargeted routing. An explicit typed
 target or fan-out always wins over the inferred author.
-[src: file: backend/src/api/disc_source.rs:575-602#message_cli_author_target]
+[src: file: backend/src/api/disc_source.rs:596-623#message_cli_author_target]
 
 The native agent follows the same rule (KT-1201): its reply to a
 CLI-authored turn is stored with that CLI as target unless it names
@@ -112,7 +112,7 @@ the CLI alias.
 [src: file: backend/src/db/discussions.rs:2412-2415#reply_author]
 [src: file: backend/src/api/disc_invite.rs:2253-2273#addressed_to_session]
 [src: file: backend/src/api/disc_invite.rs:1797-1807#addressed_to_caller]
-[src: file: backend/scripts/disc-introspection-mcp.py:12135-12145#attention_required]
+[src: file: backend/scripts/disc-introspection-mcp.py:12221-12231#attention_required]
 [src: file: backend/src/api/discussions/streaming.rs:3149-3197#punctual_identity_notice]
 [src: file: backend/src/api/disc_prompts.rs:334-352#transcript_agent_label]
 [src: file: backend/src/api/disc_invite.rs:1831-1839#reply_target]
@@ -132,7 +132,7 @@ the author or alias cannot be verified, with a refusal that never
 fabricates an ordinal. A deliberate fan-out that lists the exact replied
 CLI alongside its native identity passes untouched, and outside a reply
 context the short alias stays free (both identities may be wanted).
-[src: file: backend/scripts/disc-introspection-mcp.py:5565-5648#_reject_short_alias_reply_to_cli_author]
+[src: file: backend/scripts/disc-introspection-mcp.py:5620-5703#_reject_short_alias_reply_to_cli_author]
 
 ## 6. Presence, fallback, reload
 
@@ -152,7 +152,7 @@ context the short alias stays free (both identities may be wanted).
   native identity rotated (fresh session id) needs one `disc_join` with
   a token, which mints its credential — one-shot, by design. Unacked
   awareness survives reloads (server cursors, migrations 105/106).
-  [src: file: backend/scripts/disc-introspection-mcp.py:3597-3606#_BINDING_DIR]
+  [src: file: backend/scripts/disc-introspection-mcp.py:3641-3650#_BINDING_DIR]
   [src: file: backend/src/db/sql/106_awareness_offered_cursor.sql:1-11#awareness_offered_upto]
 
 ## 7. Autocomplete presentation (KT-211 contract)

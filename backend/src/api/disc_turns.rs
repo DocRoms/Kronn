@@ -60,7 +60,7 @@ pub(crate) const OWED_TURNS: &str = "WITH owed AS (
 
 /// Bound on one call: `disc_meta` lists ten turns, a longer history takes a
 /// few calls.
-const MAX_SETTLED_PER_CALL: usize = 200;
+pub const MAX_SETTLED_PER_CALL: usize = 200;
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct SettleTurnsRequest {
@@ -94,6 +94,19 @@ pub(crate) fn settle_turns(
     message_ids: &[String],
 ) -> anyhow::Result<SettleTurnsReply> {
     let tx = conn.unchecked_transaction()?;
+    let reply = settle_within_tx(&tx, disc_id, session_pk, message_ids)?;
+    tx.commit()?;
+    Ok(reply)
+}
+
+/// The caller owns the transaction so a rejected extra acknowledgement can
+/// roll back the whole reply. Both entry points enforce the same protections.
+pub fn settle_within_tx(
+    tx: &rusqlite::Transaction<'_>,
+    disc_id: &str,
+    session_pk: i64,
+    message_ids: &[String],
+) -> anyhow::Result<SettleTurnsReply> {
     let mut reply = SettleTurnsReply::default();
     {
         let mut owed = tx.prepare(&format!(
@@ -144,7 +157,6 @@ pub(crate) fn settle_turns(
             });
         }
     }
-    tx.commit()?;
     Ok(reply)
 }
 

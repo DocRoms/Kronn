@@ -44,7 +44,7 @@ This is the supported escape hatch when a human or agent needs to discuss the
 syntax itself (write `` `@codex` `` rather than a live mention). The UI composer
 and MCP bridge apply the same exemption before resolving targets.
 [src: file: frontend/src/lib/messageTargets.ts:137-153#proseOnly]
-[src: file: backend/scripts/disc-introspection-mcp.py:5389-5400#_structured_message_targets]
+[src: file: backend/scripts/disc-introspection-mcp.py:5444-5455#_structured_message_targets]
 
 | Room mode | Target state | Result |
 |---|---|---|
@@ -87,8 +87,8 @@ time, so any other Kronn call ends that wait; the call's result carries
 host needs an out-of-band push capability.
 [src: file: backend/src/api/disc_invite.rs:1807-1876#addressed_to_caller]
 [src: file: backend/src/api/disc_invite.rs:1232-1236#AWARENESS_MAX_MESSAGES]
-[src: file: backend/scripts/disc-introspection-mcp.py:7667-7698#_WAIT_PREEMPTED_NOTICE]
-[src: file: backend/scripts/disc-introspection-mcp.py:13162-13169#_with_wait_preempted@use]
+[src: file: backend/scripts/disc-introspection-mcp.py:7745-7776#_WAIT_PREEMPTED_NOTICE]
+[src: file: backend/scripts/disc-introspection-mcp.py:13248-13255#_with_wait_preempted@use]
 
 Awareness delivery follows a scan / offer / ack contract with two durable
 per-session cursors. When a wake response attaches a batch, the server
@@ -103,9 +103,9 @@ New and migrated sessions start both cursors at the room's current tip.
 [src: file: backend/src/db/sql/105_user_turn_catchup.sql:12-23#user_catchup_cursor]
 [src: file: backend/src/db/sql/106_awareness_offered_cursor.sql:1-11#awareness_offered_upto]
 [src: file: backend/src/api/disc_invite.rs:1520-1548#ack_awareness_upto]
-[src: file: backend/scripts/disc-introspection-mcp.py:3530-3539#_PENDING_AWARENESS_ACK_BY_DISC]
-[src: file: backend/scripts/disc-introspection-mcp.py:4041-4058#_ack_pending_read_cursors]
-[src: file: backend/scripts/disc-introspection-mcp.py:4083-4095#_stage_awareness_ack]
+[src: file: backend/scripts/disc-introspection-mcp.py:3529-3583#_PENDING_AWARENESS_ACK_BY_DISC]
+[src: file: backend/scripts/disc-introspection-mcp.py:4089-4106#_ack_pending_read_cursors]
+[src: file: backend/scripts/disc-introspection-mcp.py:4132-4144#_stage_awareness_ack]
 [src: file: backend/src/db/discussion_sessions.rs:455-489#create_session]
 
 ## Queue, restart, and edit/resend
@@ -182,8 +182,8 @@ from exact joined aliases (`@codex-cli`, `@codex-cli-2`, …) using the
 discussion's participant order. Several mentions fan out once per durable
 identity. The legacy single `target_agent` field remains accepted during
 rolling upgrades, with its historical provider-level semantics.
-[src: file: backend/scripts/disc-introspection-mcp.py:5389-5475#_structured_message_targets]
-[src: file: backend/src/api/disc_source.rs:471-491#legacy_requested_target]
+[src: file: backend/scripts/disc-introspection-mcp.py:5444-5530#_structured_message_targets]
+[src: file: backend/src/api/disc_source.rs:479-499#legacy_requested_target]
 
 For each native identity, the message and its dispatch obligation commit in one
 transaction. Exact CLI identities create no local runner: the addressed session
@@ -210,7 +210,7 @@ historical CLI wrote them. `disc_wait_for_peer` and `disc_get_message` expose
 the identity as `reply_target` so agents can inspect the decision without
 loading session tables.
 [src: file: backend/src/db/sql/100_message_cli_authors.sql:1-14#message_cli_authors]
-[src: file: backend/src/api/disc_source.rs:488-521#author_cli_session_id] [src: file: backend/src/api/disc_source.rs:575-602#message_cli_author_target]
+[src: file: backend/src/api/disc_source.rs:488-521#author_cli_session_id] [src: file: backend/src/api/disc_source.rs:596-623#message_cli_author_target]
 [src: file: backend/src/api/disc_invite.rs:1784-1842#reply_target]
 [src: file: backend/src/api/disc_invite.rs:2256-2276#addressed_to_session]
 [src: file: backend/src/api/disc_introspection.rs:85-88#reply_target] [src: file: backend/src/api/disc_introspection.rs:565-578#reply_target]
@@ -222,7 +222,7 @@ Use an explicit mention to hand work back. The bridge distinguishes a native
 author keeps its exact address. Legacy `target_agent` still checks presence.
 A failed lookup cannot start the native runner.
 [src: file: backend/src/api/discussions/routing.rs:41-54#route_joined_peer_turn]
-[src: file: backend/src/api/disc_source.rs:777-814#route_joined_peer_turn]
+[src: file: backend/src/api/disc_source.rs:798-835#route_joined_peer_turn]
 [src: file: backend/src/db/discussion_sessions.rs:201-214#cli_trigger_stem]
 
 ### A burst of wake-ups is one turn (KT-1539)

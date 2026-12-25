@@ -705,8 +705,8 @@ TOOLS = [
             "type": "object",
             "properties": {
                 "content": {"type": "string"},
-                "role": {"type": "string", "description": "Default Agent; User is for imports."},
-                "channel": {"type": "string", "enum": ["main", "note"], "description": "Default main; notes do not wake."},
+                "role": {"type": "string", "description": "Agent. User for imports."},
+                "channel": {"type": "string", "enum": ["main", "note"], "description": "Notes never wake."},
                 "agent_type": {"type": "string"},
                 "target_agent": {"type": "string"},
                 "targets": {
@@ -722,7 +722,8 @@ TOOLS = [
                         "required": ["kind", "agent_type"],
                     },
                 },
-                "reply_to_message_id": {"type": "string", "description": "Message id from disc_get_message."},
+                "reply_to_message_id": {"type": "string"},
+                "ack": {"type": "array", "items": {"type": "string"}, "description": "Extra message ids for this reply."},
                 "attachments": {
                     "type": "array",
                     "maxItems": MAX_DISC_APPEND_ATTACHMENTS,
@@ -731,12 +732,11 @@ TOOLS = [
                 },
                 "wait_for_reply": {"type": "boolean"},
                 "expects_reply": {"type": "boolean"},
-                "source_msg_id": {"type": "string", "description": "Explicit dedup key."},
+                "source_msg_id": {"type": "string"},
                 "wait_timeout_secs": {"type": "integer", "description": "Default 60 s."},
-                "disc_id": {"type": "string", "description": "Defaults to the bound discussion."},
+                "disc_id": {"type": "string"},
                 "messages": {
                     "type": "array",
-                    "description": "Bulk messages.",
                     "items": {
                         "type": "object",
                         "properties": {
@@ -748,7 +748,6 @@ TOOLS = [
                             "target_agent": {"type": "string"},
                             "targets": {
                                 "type": "array",
-                                "description": "Live typed responders.",
                                 "items": {
                                     "type": "object",
                                     "properties": {
@@ -3550,6 +3549,51 @@ _CURRENT_DISC_ID = os.environ.get("KRONN_DISCUSSION_ID") or None
 _LAST_RESUME_ERROR = None
 _LAST_READ_SORT_ORDER_BY_DISC = {}
 _PENDING_READ_SORT_ORDER_BY_DISC = {}
+# KT-2682 — bounded to this bridge, storing only fingerprints. A ride-along
+# is never evidence of receipt by the joined CLI, even on the next RPC.
+_TURN_COPIES = {}
+
+
+def _remember_turns(copies, state):
+    for key, digest in copies.items():
+        old = _TURN_COPIES.get(key)
+        if old and old[0] == digest and (state == "offered" or old[1] == "answered"):
+            continue
+        _TURN_COPIES[key] = (digest, state)
+    while len(_TURN_COPIES) > 256:
+        _TURN_COPIES.pop(next(iter(_TURN_COPIES)))
+
+
+def _turn_copies(disc_id, session_id, messages):
+    return {
+        (disc_id, session_id, m["message_id"]): hashlib.sha256(m["content"].encode()).digest()
+        for m in messages if session_id and isinstance(m, dict)
+        and isinstance(m.get("message_id"), str) and m["message_id"]
+        and isinstance(m.get("content"), str) and not m.get("reminder")
+    }
+
+
+def _answered_turns(disc_id, session_id, ids):
+    for message_id in ids:
+        key = (disc_id, session_id, message_id)
+        if key in _TURN_COPIES:
+            _TURN_COPIES[key] = (_TURN_COPIES[key][0], "answered")
+
+
+def _repeat_as_reminders(disc_id, session_id, messages, copies):
+    for index, message in enumerate(messages):
+        if not isinstance(message, dict) or not isinstance(message.get("message_id"), str):
+            continue
+        key = (disc_id, session_id, message["message_id"])
+        known = _TURN_COPIES.get(key)
+        if not known or known[0] != copies.get(key) or known[1] == "offered":
+            continue
+        reminder = dict(message, reminder=known[1],
+                        content=f"Already {known[1]}. Full text: disc_get_message.")
+        if known[1] == "answered":
+            reminder["no_reply_expected"] = True
+        messages[index] = reminder
+
 # KT-189 — two-phase awareness acknowledgement, mirroring the read cursor:
 # an awareness batch is STAGED when its response is emitted and COMMITTED by
 # the model's next tool call; only committed values are echoed to the server
@@ -4075,6 +4119,7 @@ def _ack_pending_read_cursors(next_rpc_sequence):
             continue
         _commit_read_cursor(disc_id, pending.get("sort_order"))
         if _read_cursor(disc_id) >= pending.get("sort_order"):
+            _remember_turns(pending.get("copies", {}), "delivered")
             _PENDING_READ_SORT_ORDER_BY_DISC.pop(disc_id, None)
     for disc_id, pending in list(_PENDING_AWARENESS_ACK_BY_DISC.items()):
         if pending.get("rpc_sequence") == next_rpc_sequence:
@@ -4881,6 +4926,11 @@ def call_disc_meta(args):
             f"/api/discussions/{disc_id}/turns/settle",
             {**params, "message_ids": args["settle"]},
         ))
+        if isinstance(settlement, dict) and not settlement.get("refused") and (
+            settlement.get("settled", 0) + settlement.get("already_settled", 0)
+            == len(set(args["settle"]))
+        ):
+            _answered_turns(disc_id, params["session_id"], args["settle"])
     query = "?" + urllib.parse.urlencode(params) if params["session_id"] else ""
     meta = _unwrap(_http("GET", f"/api/discussions/{disc_id}/meta{query}"))
     if not isinstance(meta, dict):
@@ -5712,6 +5762,7 @@ def _live_message_id(disc_id, args):
             "target": args.get("target_agent"),
             "targets": args.get("targets"),
             "reply_to": args.get("reply_to_message_id"),
+            **({"ack": sorted(set(args["ack"]))} if args.get("ack") else {}),
         },
         sort_keys=True,
         ensure_ascii=False,
@@ -5790,6 +5841,14 @@ def call_disc_append(args):
     disc_id = args.get("disc_id") or _disc_id()
     messages = args.get("messages")
     attachment_paths = _disc_append_attachment_paths(args.get("attachments"))
+    if "ack" in args:
+        ack = args["ack"]
+        if (messages or not args.get("reply_to_message_id") or not args.get("content")
+                or args.get("channel", "main") != "main" or args.get("role", "Agent") != "Agent"
+                or not isinstance(ack, list) or not 1 <= len(ack) <= 200
+                or not all(isinstance(turn, str) and turn.strip() for turn in ack)):
+            raise RuntimeError("disc_append: ack needs a main-channel reply_to_message_id "
+                               "and 1 to 200 additional peer message ids")
     if attachment_paths and messages:
         raise RuntimeError(
             "disc_append: attachments are supported only with the simple "
@@ -5811,6 +5870,8 @@ def call_disc_append(args):
         }
         if args.get("expects_reply") is False:
             message["expects_reply"] = False
+        if args.get("ack"):
+            message["ack"] = args["ack"]
         if message["channel"] not in ("main", "note"):
             raise RuntimeError("disc_append: channel must be 'main' or 'note'")
         target_agent = args.get("target_agent")
@@ -5899,6 +5960,14 @@ def call_disc_append(args):
                 append_body["publication_proof"] = _proof
     appended = _post_room_message(append_body, _binding)
     appended["disc_id"] = disc_id
+    if is_live_single and appended.get("appended") == 1 and args.get("reply_to_message_id"):
+        parent = args["reply_to_message_id"]
+        extra = set(args.get("ack", [])) - {parent}
+        if extra and appended.get("acknowledged") != len(extra):
+            # Older backends accept the reply but ignore the new field.
+            appended["ack_warning"] = "Reply posted. Check disc_meta for unconfirmed extra turns."
+            extra.clear()
+        _answered_turns(disc_id, append_body["session_id"], [parent, *extra])
 
     if attachment_paths:
         message_id = appended.get("last_message_id") if isinstance(appended, dict) else None
@@ -7508,7 +7577,12 @@ def _wait_once(args):
     if isinstance(result, dict):
         if result.get("messages"):
             if not ride_along:
+                copies = _turn_copies(disc_id, params["session_id"], result["messages"])
+                _repeat_as_reminders(disc_id, params["session_id"], result["messages"], copies)
                 _stage_read_cursor(disc_id, result.get("latest_sort_order"))
+                pending = _PENDING_READ_SORT_ORDER_BY_DISC.get(disc_id)
+                if pending and pending.get("rpc_sequence") == _CURRENT_RPC_SEQUENCE:
+                    pending["copies"] = copies
             delivered_message_ids = [
                 message.get("message_id")
                 for message in result["messages"]
@@ -7518,11 +7592,15 @@ def _wait_once(args):
             ]
             if delivered_message_ids:
                 result["delivered_message_ids"] = delivered_message_ids
+            pending_ids = [
+                m["message_id"] for m in result["messages"]
+                if isinstance(m, dict) and isinstance(m.get("message_id"), str)
+                and not (m.get("awareness") or m.get("no_reply_expected"))
+            ]
+            if pending_ids:
                 result["delivery_ack_hint"] = (
-                    "Acknowledge or answer the exact delivered message id(s): "
-                    + ", ".join(delivered_message_ids)
-                    + ". For one transcript message, pass its id as "
-                    "`reply_to_message_id` when replying."
+                    "Reply once to addressed turns: " + ", ".join(pending_ids)
+                    + ". Use `reply_to_message_id` and `ack` for additional peer ids."
                 )
         elif not ride_along:
             _commit_read_cursor(disc_id, result.get("latest_sort_order"))
@@ -7562,7 +7640,7 @@ def _wait_once(args):
         addressed_here = False
         other_targets = set()
         for message in result.get("messages", []):
-            if not isinstance(message, dict):
+            if not isinstance(message, dict) or message.get("reminder") == "answered":
                 continue
             typed_targets = message.get("targets") or []
             if typed_targets:
@@ -10693,8 +10771,9 @@ ROOM_WORK_PROTOCOL = (
     "`kronn_room.context` are context, not your turns. Answer addressed turns using the exact "
     "`reply_to_message_id` and CLI target, never a native fallback for an unreachable CLI. "
     "Before a status report, read `disc_meta`: an `open_addressed` turn stays open until a "
-    "reply of yours names it in `reply_to_message_id` (a `note` reply acknowledges it, "
-    "`disc_meta({settle: [ids]})` closes several silently). Post news nobody has to answer "
+    "reply names it in `reply_to_message_id` or `ack` (extra peer ids). "
+    "A `note` reply acknowledges it. "
+    "`disc_meta({settle: [ids]})` closes several silently. Post news nobody has to answer "
     "with `expects_reply: false`. "
     "A wait moved to the background stays active until its terminal result: DO NOT start "
     "another wait or end on a summary meanwhile. Any other Kronn call is an interruption "
@@ -11154,6 +11233,10 @@ TOOL_MANUALS = {
         "accepted state from an offer that is absent or not addressed to you."
     ),
     "disc_append": (
+        "Pass `reply_to_message_id` for the thread and `ack: [id, ...]` for up to 200 "
+        "other peer messages this one main-channel reply answers. Only the primary id "
+        "routes the reply. Extra ids never settle a human message or a pending decision. "
+        "A refusal rolls back the reply and all acknowledgements together.\n\n"
         "**BULK transcript import** (cross-agent memory, since 0.8.4) — pass "
         "`messages: [{source_msg_id, role, content, agent_type}, …]` to push a "
         "whole conversation history in one call instead of appending turn by "
@@ -11188,7 +11271,9 @@ TOOL_MANUALS = {
     ),
     "disc_wait_for_peer": (
         ROOM_WORK_PROTOCOL + "\n\n"
-        "**Cursor and acknowledgement.** The bridge keeps a durable read cursor, "
+        "**Cursor and acknowledgement.** A repeat with `reminder: delivered` still "
+        "needs an answer if addressed. Ignore `reminder: answered`. Use `disc_get_message` "
+        "with its id for the full text. The bridge keeps a durable read cursor, "
         "so omitting `since_sort_order` is the normal case. A delivered batch is "
         "acknowledged only when the CLI makes its NEXT tool call, tracked by a "
         "bridge-local sequence rather than the client's JSON-RPC id (clients may "
@@ -12216,6 +12301,7 @@ def _room_peek_for_tool_result(tool_name):
         return None
 
     shown = messages[:_ROOM_PEEK_MAX_MESSAGES]
+    _remember_turns(_turn_copies(disc_id, _session_id_for_caller(), shown), "offered")
     remaining = len(messages) - len(shown)
     if remaining:
         shown_orders = [
