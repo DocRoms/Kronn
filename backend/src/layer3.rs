@@ -23,7 +23,7 @@ pub mod agents {
 }
 pub mod api {
     pub use kronn_agent_tools::api::{
-        agent_tools, discussion_scope_request, model_inventory, skills,
+        agent_tools, discussion_scope_request, model_inventory, review_request, skills,
     };
     pub use kronn_artifacts::api::{artifact_portability, export_keep, signal_catalog};
     pub use kronn_audit_runs::api::audit;

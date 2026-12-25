@@ -857,6 +857,31 @@ cost, location and whether it really answered. Filter it (`type`, `free`,
 `local`, `usable`, `query`) rather than reading the whole list. See
 [One list for agents](../../architecture/model-catalogs.md#one-list-for-agents-kt-1679).
 
+### Ask other models for a review (KT-2677)
+
+`review_request` reviews a commit, or what a branch adds to `base`, in the
+project of the calling discussion. Copy each reviewer's `target` and `model`
+from `model_list`; at most five reviewers, with three fallbacks each. The call
+waits up to 90 s, then gives a `review_id` to read again.
+
+- **What a reviewer gets:** the diff, then the changed files while they fit in
+  150,000 bytes, read from Git at the resolved commit and masked. Tracked
+  env files and key files are never sent. `left_out` and `diff_only` name what
+  it did not see.
+- **Who can review:** Ollama and the HTTP connections, which Kronn calls itself
+  without tools. A CLI agent keeps tools of its own, so it is refused.
+- **Failures:** each model that did not answer is listed with its reason. Only a
+  fallback the caller named replaces it. An answer that holds no readable
+  findings comes back as text.
+- **Restart:** a review cut by a stop of Kronn reads `interrupted`. It is never
+  started again by itself, since the calls may be billed.
+- **Proof for other features:** `review_requests` and
+  `review_request_reviewers` hold the commit, its tree, the angle, the model
+  that answered, the number of findings and `independent`, which is true only
+  when another model family than the requester's surely answered.
+
+`[src: file: backend/src/api/review_request.rs:907#request]`
+
 When the worker identity is not already known, call `agent_list()` first and
 copy one returned `worker` object unchanged into `task_exec_prepare`. Native
 HTTP providers are `discussion_agent` targets, punctual host processes are

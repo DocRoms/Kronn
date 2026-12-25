@@ -156,6 +156,7 @@ pub(super) const UNGATED_TOOLS: &[(&str, &str)] = &[
     ),
     ("agent_list", "the room's own agents and connections"),
     ("model_list", "model names and facts, no project data"),
+    ("review_request", "the room's own project only"),
     (
         "task_exec_status",
         "the execution's principal or worker only",

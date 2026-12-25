@@ -219,8 +219,9 @@ BRIDGE = "backend/scripts/disc-introspection-mcp.py"
 # 26 B less (83_640). #1370: a shorter tour (83_526); KT-799: tag edits (83_525).
 # KT-2603: both task writes describe the acceptance criteria limits.
 # KT-1679: `model_list`, paid for by the two `variables` contracts (their manuals
-# carry them): ceiling lowered by 15 B (83_463).
-CATALOGUE_MAX_BYTES = 83_463
+# carry them). KT-2682: extra peer ids on one reply. KT-2677: `review_request`,
+# paid for by ids and `variables` described once.
+CATALOGUE_MAX_BYTES = 83_246
 
 # Per-declaration ceiling. The five heaviest tools were 29% of the catalogue for
 # 6% of the tools; their descriptions had grown into manuals. A per-tool cap is
@@ -229,7 +230,7 @@ CATALOGUE_MAX_BYTES = 83_463
 # Also corrected: this used to add raw `description` bytes to a separately
 # serialised schema, which counted neither the JSON envelope nor the escaping. It
 # now measures the whole declaration exactly as sent.
-DECLARATION_MAX_BYTES = 2_661
+DECLARATION_MAX_BYTES = 2_531
 
 # Tools allowed above DECLARATION_MAX_BYTES, with the reason. An entry here is a
 # debt acknowledged in writing, not an exemption to forget: shrink the tool and

@@ -27,6 +27,7 @@ kronn-documents = { path = "../documents", default-features = false }
 kronn-cards = { path = "../cards", default-features = false }
 axum = { workspace = true }
 tokio = { workspace = true }
+futures = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 toml = { workspace = true }

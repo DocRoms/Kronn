@@ -20,6 +20,11 @@ Release notes for 0.9.3 and earlier are available in the
   exact `model`, and `PATCH /api/config/model-tiers` changes one tier without
   erasing the others; both refuse a model the agent does not offer and name
   the closest ones (KT-1679).
+- Agents: `review_request` asks several models at once to review a commit or a
+  branch of the discussion's project. Kronn sends the masked diff and files,
+  runs the reviewers in parallel without tools and keeps their findings. A
+  model that fails is named with its reason and replaced only by a fallback the
+  caller listed (KT-2677).
 - Workflows: saving a workflow warns when an `on_result` rule can never fire
   because it waits for text the step never emits as a signal (Exec steps emit
   `OK`, `ERROR`, `killed` or `exit_<N>`; sub-workflows `OK`, `SUBWF_FAILED`,

@@ -781,7 +781,7 @@ fn build_tool_catalogue() -> Vec<Value> {
                         "variables": {
                             "type": "array",
                             "items": { "type": "object" },
-                            "description": "Each: {name, label, placeholder, required}. `label` and `placeholder` are what a human sees in the launcher, and both are required.",
+                            "description": "Each: {name, label, placeholder, required}. Both label and placeholder are required.",
                         },
                     },
                     "required": ["name", "api_plugin_slug", "api_config_id", "api_endpoint_path"],
@@ -812,7 +812,7 @@ fn build_tool_catalogue() -> Vec<Value> {
                         "variables": {
                             "type": "array",
                             "items": { "type": "object" },
-                            "description": "Each: {name, label, placeholder, required}. `label` and `placeholder` are what a human sees in the launcher, and both are required.",
+                            "description": "Each: {name, label, placeholder, required}. Both label and placeholder are required.",
                         },
                     },
                     "required": ["quick_api_id"],
@@ -986,7 +986,7 @@ fn build_tool_catalogue() -> Vec<Value> {
                         "variables": {
                             "type": "array",
                             "items": { "type": "object" },
-                            "description": "Each: {name, label, placeholder, required}. `label` and `placeholder` are what a human sees in the launcher, and both are required.",
+                            "description": "Each: {name, label, placeholder, required}. Both label and placeholder are required.",
                         },
                     },
                     "required": ["name", "command"],
@@ -1014,7 +1014,7 @@ fn build_tool_catalogue() -> Vec<Value> {
                         "variables": {
                             "type": "array",
                             "items": { "type": "object" },
-                            "description": "Each: {name, label, placeholder, required}. `label` and `placeholder` are what a human sees in the launcher, and both are required.",
+                            "description": "Each: {name, label, placeholder, required}. Both label and placeholder are required.",
                         },
                     },
                     "required": ["quick_exec_id"],
@@ -1049,7 +1049,7 @@ fn build_tool_catalogue() -> Vec<Value> {
                     "type": "object",
                     "properties": {
                         "api_plugin_slug": { "type": "string", "description": "slug from mcp_list" },
-                        "api_config_id": { "type": "string", "description": "optional — Kronn resolves it from the slug; only pass one to disambiguate a plugin wired several times" },
+                        "api_config_id": { "type": "string", "description": "optional: only to pick one config of a plugin wired several times" },
                         "endpoint_path": { "type": "string", "description": "path from api_endpoints, e.g. /v1/sites" },
                         "method": { "type": "string", "description": "GET (default), POST, …" },
                         "query": { "type": "object", "description": "query-string parameters" },
@@ -1092,7 +1092,7 @@ fn build_tool_catalogue() -> Vec<Value> {
             "type": "function",
             "function": {
                 "name": "task_list",
-                "description": "Find compact Planning task summaries linked to this discussion. `total` counts every task matching the filters (subtasks included; archived ones only when `status=archived`), not just this page; `project_totals` and `unassigned_total` come with the first page only, absent after a cursor. Use task_get only after choosing one result.",
+                "description": "Find compact Planning task summaries linked to this discussion. `total` counts every match, not just this page (subtasks included; archived only with `status=archived`); `project_totals` and `unassigned_total` come with the first page only. Use task_get after choosing one.",
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -1151,7 +1151,7 @@ fn build_tool_catalogue() -> Vec<Value> {
             "type": "function",
             "function": {
                 "name": "task_update",
-                "description": "Patch one Planning task by KT reference or UUID. Below Full access, agents can only read a task without a project. Each supplied list (`tags`, `project_ids`, `definition_of_done`, `links`) replaces the whole list. Omitted fields stay unchanged. Use `add_tags`/`remove_tags` for individual tags. Open tasks keep their board tags. A `definition_of_done` edit answers with `dod_adoption`: per live execution, whether it adopted the new Definition of Done (an execution under review keeps its launch-time one until request_changes adopts the current one).",
+                "description": "Patch one Planning task by KT reference or UUID. Below Full access, agents can only read a task without a project. A supplied list (`tags`, `project_ids`, `definition_of_done`, `links`) replaces the whole list; omitted fields stay. Use `add_tags`/`remove_tags` for individual tags. Open tasks keep their board tags. A `definition_of_done` edit answers with `dod_adoption`: whether each live execution adopted it (one under review does at request_changes).",
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -1388,23 +1388,29 @@ fn orchestration_tool_catalogue() -> Vec<Value> {
     vec![
         tool(
             "agent_list",
-            "List workers and media connections. Compare configured, probed reachable and available separately. Copy an available worker verbatim to task_exec_prepare. OpenCode needs a joined CLI session. Media slots for media_generate are independent of task availability.",
+            "List workers and media connections. configured, reachable and available are separate facts. Copy an available worker verbatim to task_exec_prepare. OpenCode needs a joined CLI session. Media slots do not depend on task availability.",
             json!({"project_id":{"type":"string","description":"Optional target project with code access in this discussion."}}),
             json!([]),
         ),
         tool(
             "model_list",
-            "Every model Kronn can reach: CLI agents, connections, Ollama, ComfyUI, with its types, cost, location and whether it really answered. Read it before choosing a model; `unknown` means the source does not say. `local: true` keeps the content on this machine; `state: answered` is a past reply, not a right to delegate.",
+            "Every model Kronn can reach: types, cost, location, state. `answered` is a past reply, not a right to delegate; `unknown`: the source does not say. `local: true` lists models classified as local.",
             crate::api::model_inventory::query_schema(),
             json!([]),
         ),
         tool(
+            "review_request",
+            "HTTP or Ollama models only review a commit or branch of this project, without tools. While `status` is `running`, read with `review_id`. Check each finding in the code. May be billed.",
+            crate::api::review_request::request_schema(),
+            json!([]),
+        ),
+        tool(
             "media_generate",
-            "Generate an image or a video on a configured media source; returns {job_id, status, model, connection_id}. Never ask a human for the connection: omit it and Kronn uses the only one configured for this modality, or names the candidates when there are several. The configured slot fixes the model — you do not choose it; a modality with no slot is refused. `agent_list`'s `media` lists one entry per configured modality, with the `connection_id` and the `capabilities` advertised: take duration, resolution and ratio from there, never from habit. A video can start from a picture: pass the context file id of an image from this room in `reference_asset_ids` — generate the image first, then feed it in. It can when `capabilities.frame_positions` lists `first_frame` (or `last_frame`); `max_input_references` only governs `reference_mode: reference`, and null there means unknown, never no. Billed: video per second, image per picture. Keep the clip short. The asset lands in the discussion on its own as a context file, so poll `media_job_status` only when you need it inside this very answer.",
+            "Generate an image or a video on a configured media source; returns {job_id, status, model, connection_id}. Never ask a human for the connection: omit it and Kronn uses the only one configured for this modality, or names the candidates. The configured slot fixes the model; a modality with no slot is refused. `agent_list`'s `media` gives each `connection_id` and its `capabilities`: take duration, resolution and ratio from there, never from habit. A video can start from a picture of this room (generate it first, then pass its context file id in `reference_asset_ids`) when `capabilities.frame_positions` lists `first_frame` or `last_frame`; `max_input_references` only governs `reference_mode: reference`, and null there means unknown, never no. Billed: video per second, image per picture; keep the clip short. The asset lands in the discussion on its own: poll `media_job_status` only when you need it inside this very answer.",
             json!({
                 "connection_id": {
                     "type": "string",
-                    "description": "Optional. Omit it and Kronn uses the only connection configured for this modality; pass an id or an alias, from `agent_list`, only when several can serve it."
+                    "description": "Optional: an id or alias from `agent_list`, only when several connections serve this modality."
                 },
                 "expected_model": {"type":"string", "description":"Optional model id read from agent_list. Refuse if the configured slot changed; this never selects another model."},
                 "modality": {"type": "string", "enum": ["image", "video"]},
@@ -1416,20 +1422,20 @@ fn orchestration_tool_catalogue() -> Vec<Value> {
                 "reference_asset_ids": {
                     "type": "array",
                     "items": {"type": "string"},
-                    "description": "Ordered context file ids of images in this room. Image and video generations can take multiple sources in reference mode, up to agent_list's effective max_input_references. Read reference_support.blocker for missing Kronn adapters or ComfyUI dependencies; do not attribute those to the model. A single picture may also be the LAST IMAGE OF AN EARLIER CLIP: ask the human to keep it from the Assets carousel, then use first_frame to continue that clip."
+                    "description": "Ordered context file ids of images in this room; several need reference mode, up to agent_list's effective max_input_references. reference_support.blocker names what Kronn or ComfyUI lacks, not a limit of the model. To continue an earlier clip, ask the human to keep its LAST IMAGE from the Assets carousel, then use first_frame."
                 },
                 "wake_when_ready": {
                     "type": "boolean",
-                    "description": "Wake this room when the generation settles, success or failure, instead of you polling for it. Use it when the result drives your next step — feeding the image into a video, or reporting what came back. Without it the asset still arrives in the room on its own; you simply are not told."
+                    "description": "Wake this room when the generation settles, success or failure, instead of polling: for a result that drives your next step. Without it the asset still arrives, but you are not told."
                 },
                 "reference_mode": {
                     "type": "string",
                     "enum": ["first_frame", "last_frame", "reference"],
-                    "description": "first_frame or last_frame pins ONE exact picture in a video. reference uses one or more visual sources for an image or video whose max_input_references permits it. Explicitly select reference for multiple sources; legacy default is first_frame for a video."
+                    "description": "first_frame or last_frame pins ONE exact picture in a video. reference uses one or more sources where max_input_references permits it: select it explicitly for multiple sources. Default: first_frame for a video."
                 },
                 "idempotency_key": {
                     "type": "string",
-                    "description": "Reuse the SAME value when you retry a generation you already asked for: it is what stops the asset being bought, and billed, a second time. Omit it and Kronn derives one from this request, so an identical retry collapses onto the first job rather than paying twice. Pass a new value only when you genuinely want another, separate take."
+                    "description": "Reuse the SAME value to retry a generation already asked for: it is then billed once. Omitted, Kronn derives it from the request. Pass a new value only to buy another take."
                 }
             }),
             json!(["modality", "prompt"]),
@@ -1442,14 +1448,14 @@ fn orchestration_tool_catalogue() -> Vec<Value> {
         ),
         tool(
             "task_exec_prepare",
-            "Preflight a Todo task from this principal room. Returns launchable plus stable reasons; creates nothing. Call before launch. Delegate to Ollama only for one atomic unit with explicit scope and principal-owned mechanical validations. Escalate immediately for trust or protocol boundaries, concurrency, migrations, architecture, or cross-cutting parity. The principal reviews the delivered SHA and runs its validations. Allow at most one targeted local rework, then reassign to a stronger worker.",
+            "Preflight a Todo task from this principal room. Returns launchable plus stable reasons; creates nothing. Call before launch. Ollama only for one atomic unit, with explicit scope and principal-owned mechanical validations; never for trust or protocol boundaries, concurrency, migrations, architecture or cross-cutting parity. The principal reviews the delivered SHA and runs its validations: at most one targeted local rework, then reassign to a stronger worker.",
             json!({
                 "task_reference": {"type": "string"},
                 "worker": {"type": "object", "description": "Typed MessageTarget: kind, agent_type, optional exact cli_session_id and tier."},
-                "worker_scope_intent": {"type": "string", "enum": ["generic", "scoped"], "description": "Required sentinel proving the current tool contract was transported. scoped requires worker_scope; generic forbids it."},
+                "worker_scope_intent": {"type": "string", "enum": ["generic", "scoped"], "description": "scoped requires worker_scope; generic forbids it."},
                 "worker_scope": worker_scope_schema.clone(),
                 "validations": validations_schema("Optional: the gates you will launch with. A command that could never run (shell syntax, a binary off the allowlist) makes launchable false, with the form that runs."),
-                "base_rev": {"type": "string", "description": "Optional: the integration branch you will launch with. A branch checked out in the owner's working checkout or in a worktree Kronn does not own makes launchable false. Absent: the room's declared integration branch is checked."},
+                "base_rev": {"type": "string", "description": "Optional: the integration branch you will launch with. One checked out in the owner's checkout or in a worktree Kronn does not own makes launchable false. Absent: the room's declared one."},
                 "create_from": {"type": "string", "description": "Optional: create missing base_rev from this local branch in the room project, with a code grant or at Full access."},
                 "max_review_rounds": max_review_rounds_schema()
             }),
@@ -1457,13 +1463,13 @@ fn orchestration_tool_catalogue() -> Vec<Value> {
         ),
         tool(
             "task_exec_launch",
-            "Launch a task accepted by preflight from this principal room. Creates a durable execution, child discussion and worktree. Use one stable idempotency_key for retries. Delegate to Ollama only for one atomic unit with explicit scope and principal-owned mechanical validations. Escalate immediately for trust or protocol boundaries, concurrency, migrations, architecture, or cross-cutting parity. The principal reviews the delivered SHA and runs its validations. Allow at most one targeted local rework, then reassign to a stronger worker.",
+            "Launch a task accepted by preflight from this principal room. Creates a durable execution, child discussion and worktree. Use one stable idempotency_key for retries. Ollama only for one atomic unit, with explicit scope and principal-owned mechanical validations; never for trust or protocol boundaries, concurrency, migrations, architecture or cross-cutting parity. The principal reviews the delivered SHA and runs its validations: at most one targeted local rework, then reassign to a stronger worker.",
             json!({
                 "task_reference": {"type": "string"},
                 "worker": {"type": "object"},
                 "worker_scope_intent": {"type": "string", "enum": ["generic", "scoped"], "description": "Must exactly match the preflighted scope intent."},
                 "worker_scope": worker_scope_schema,
-                "base_rev": {"type": "string", "description": "The integration branch: the task branch is cut from it and integrates back into it. Absent: the room's declared integration branch (its campaign target); with none declared the launch is refused, it never defaults to `main`. A branch checked out in the owner's working checkout is refused."},
+                "base_rev": {"type": "string", "description": "The integration branch: the task branch is cut from it and integrates back into it. Absent: the room's declared one; with none, the launch is refused, never `main`. A branch checked out in the owner's working checkout is refused."},
                 "create_from": {"type": "string", "description": "As preflighted: creates base_rev from this local branch when it does not exist."},
                 "idempotency_key": {"type": "string"},
                 "validations": validations_schema("Principal-owned mechanical gates run on the candidate before integration. Never read from the worker's own manifest. Refused at launch when a command could never run."),
@@ -1474,7 +1480,7 @@ fn orchestration_tool_catalogue() -> Vec<Value> {
         ),
         tool(
             "task_exec_status",
-            "Read one execution you are a party to, including state, lineage, DoD, attempts, validation, recovery, duration and honest token telemetry. After reconnect, a KT task_reference recovers its active/latest execution.",
+            "Read one execution you are a party to: state, lineage, DoD, attempts, validation, recovery, duration and tokens. After reconnect, a KT task_reference recovers its active/latest execution.",
             json!({
                 "task_execution_id": {"type": "string"},
                 "task_reference": {"type": "string"}
@@ -1492,7 +1498,7 @@ fn orchestration_tool_catalogue() -> Vec<Value> {
         ),
         tool(
             "task_exec_review",
-            "As the parent-room principal, submit a ReviewDecision v1. Approval is guarded and must name the exact reviewed_head_sha plus one dod_verifications entry per DoD item (except a post-integration live check), each with non-empty evidence from your own validation; a mutable Planning checkbox is not review evidence. request_changes requires an actionable comment. On an integration held because a validation hit its time limit, request_changes sends the work back to the worker with that comment as the reason.",
+            "As the parent-room principal, submit a ReviewDecision v1. Approval must name the exact reviewed_head_sha plus one dod_verifications entry per DoD item (except a post-integration live check), each with evidence from your own validation; a mutable Planning checkbox is not review evidence. request_changes requires an actionable comment; on an integration held by a validation time limit, it sends the work back with that comment.",
             json!({
                 "task_execution_id": {"type": "string"},
                 "decision": {"type": "object", "description": "ReviewDecision v1: version \"1\" (string), task_ref, decision ('approve' | 'request_changes'), reviewed_head_sha (required for approve), dod_verifications [{dod_id, met, evidence, verification?}] (required for approve: one per DoD item except a live check, which is `post_integration` + met false, never a blocker), comment (required for request_changes), findings [{path?, line?, issue}]."}
@@ -1514,7 +1520,7 @@ fn orchestration_tool_catalogue() -> Vec<Value> {
             "Amend an existing execution as its parent-room principal, keeping its durable child/worktree/checkpoints. ONE change per call: `worker` reassigns a blocked, interrupted or awaiting-review execution (a pending delivery is rejected); `validations` replaces its gates without relaunching. Contract: tool_manual({tool: \"task_exec_reassign\"}).",
             json!({
                 "task_execution_id": {"type": "string"},
-                "worker": {"type": "object", "description": "Typed MessageTarget: kind, agent_type, optional exact cli_session_id and tier — the same object agent_list hands back and task_exec_prepare/task_exec_launch accept as worker."},
+                "worker": {"type": "object", "description": "Typed MessageTarget, as agent_list gives it: kind, agent_type, optional exact cli_session_id and tier."},
                 "validations": validations_schema("The COMPLETE new set of gates (it replaces, never merges); [] removes every gate."),
                 "extend_review_rounds": {"type": ["integer", "string"], "description": "Rounds to add, or \"unlimited\"."},
                 "reason": {"type": "string"}
@@ -1717,6 +1723,7 @@ const NOT_FOR_A_WORKER: &[&str] = &[
     // Launching or steering OTHER executions from inside one.
     "agent_list",
     "model_list",
+    "review_request",
     "task_exec_prepare",
     "task_exec_launch",
     "task_exec_cancel",
@@ -2887,6 +2894,28 @@ impl KronnToolExecutor {
                         .await,
                     ),
                     Err(error) => fail(call, error.to_string()),
+                }
+            }
+            "review_request" => {
+                let request = match serde_json::from_value(call.arguments.clone()) {
+                    Ok(request) => request,
+                    Err(error) => return fail(call, error.to_string()),
+                };
+                let requester = self
+                    .launch_identity
+                    .lock()
+                    .ok()
+                    .and_then(|identity| identity.clone());
+                match crate::api::review_request::request(
+                    &self.state,
+                    &discussion_id,
+                    requester,
+                    request,
+                )
+                .await
+                {
+                    Ok(view) => ok(call, json!(view)),
+                    Err((_, refusal)) => fail(call, refusal),
                 }
             }
             "model_list" => {
@@ -6274,6 +6303,7 @@ mod tests {
             vec![
                 "agent_list",
                 "model_list",
+                "review_request",
                 "media_generate",
                 "media_job_status",
                 "task_exec_prepare",
