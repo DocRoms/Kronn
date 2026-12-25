@@ -607,6 +607,7 @@ Release notes for 0.9.3 and earlier are available in the
 - Agents: Gemini CLI can use its stored API key without Kronn reading it.
   Settings separates the permission to start a native agent from sign-in.
   A discussion or Quick Prompt reports all missing setup steps together (KT-2680).
+- Workflows: the log now records whether a step had shadow merging enabled, disabled or unset when its shadows started, even after the run has released its snapshot (KT-1938).
 
 ### Internal
 

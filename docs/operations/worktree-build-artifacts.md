@@ -1536,7 +1536,7 @@ gives such a wait up at the first-build bound and dispatches it cold.
 [src: file: backend/src/core/task_worker_lane_warm.rs:1405-1414#exceeded]
 [src: file: backend/src/api/orchestration.rs:15908-15921#park_lane_wait_exceeded]
 [src: file: backend/src/api/orchestration.rs:21980#LaneWaitExceeded]
-[src: file: backend/src/api/orchestration.rs:25918#LaneWaitExceeded]
+[src: file: backend/src/api/orchestration.rs:25929#LaneWaitExceeded]
 [src: file: backend/src/core/task_worker_lane_warm.rs:2566-2686#choose_integration_seed]
 [src: file: backend/src/core/task_worker_lane_warm.rs:3634-3738#refresh_newest]
 [src: file: backend/src/core/warm_beacon.rs:355-375#mark_beyond]
@@ -1618,7 +1618,7 @@ result carries the same `build` measure when cargo printed its phases.
 [src: file: backend/src/api/orchestration.rs:11457-11485#record_validation_result]
 [src: file: backend/src/db/orchestration.rs:10219-10242#lane_gate_wait_ms]
 [src: file: backend/src/api/orchestration.rs:20787-20828#execution_build_timing@use]
-[src: file: backend/src/api/orchestration.rs:25970-26005#build_timing_line]
+[src: file: backend/src/api/orchestration.rs:25981-26016#build_timing_line]
 [src: file: backend/src/models/orchestration.rs:1725-1742#TaskExecutionBuildTiming]
 
 Tests: `kt1727_cargo_s_phases_and_compiled_crates_are_read_from_its_output`,
