@@ -289,11 +289,13 @@ const costReasons = new Map([
 
 /** A missing counter or price is not a zero. A known subtotal is a lower bound. */
 export function executionCost(
-  cost: number | null | undefined, reason: string | null | undefined, local: boolean, t: Translate,
+  cost: number | null | undefined, reason: string | null | undefined, local: boolean, t: Translate, server?: string | null,
 ): string {
   if (local && (cost == null || cost === 0)) return `$0 · ${t('wf.cost.local')}`;
   if (cost != null && !reason) return formatCost(cost);
-  const why = t(`wf.cost.${costReasons.get(reason ?? '') ?? 'unmeasured'}`);
+  const key = costReasons.get(reason ?? '') ?? 'unmeasured';
+  // LiteLLM returns no cost for a model without a price: only its administration can set one.
+  const why = t(key === 'provider' && server === 'LiteLlm' ? 'wf.cost.liteLlmPrice' : `wf.cost.${key}`);
   return cost == null ? why : `≥ ${formatCost(cost)} · ${why}`;
 }
 

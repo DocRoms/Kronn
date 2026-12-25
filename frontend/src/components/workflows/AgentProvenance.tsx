@@ -71,7 +71,7 @@ export function AgentProvenanceDetails({ sr, t, locale }: { sr: StepResult; t: T
             {attempt.format_fallback ? ` · ${t('wf.attemptFormatFallback')}` : ''}
             {attempt.duration_ms > 0 ? ` · ${formatTenthsOfSecond(attempt.duration_ms, locale)}` : ''}
             {' · '}{t('wf.shadow.compare.cost')}{' '}
-            {executionCost(attempt.cost_usd, attempt.cost_unknown_reason, attempt.agent === 'Ollama' && attempt.succeeded, t)}
+            {executionCost(attempt.cost_usd, attempt.cost_unknown_reason, attempt.agent === 'Ollama' && attempt.succeeded, t, attempt.agent)}
           </span>
         );
       })}

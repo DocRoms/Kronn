@@ -163,6 +163,8 @@ Release notes for 0.9.3 and earlier are available in the
 
 ### Fixed
 
+- Runs: when LiteLLM returns no cost for a model, the step and its comparison say
+  to set the model's price in the LiteLLM administration (#1149).
 - Agents: a LiteLLM proxy set in Settings can be mentioned, chosen and added
   to a debate without `litellm` installed on the machine, and shows as soon as
   it is saved. A debate also refuses an agent switched off in Settings

@@ -82,6 +82,7 @@ model configuration, set `model_info.input_cost_per_token` and
 million tokens by 1,000,000. Set any separate cache rates according to the
 [LiteLLM cost map](https://docs.litellm.ai/docs/proxy/model_cost_map).
 On a new run, check that the gateway returns `x-litellm-response-cost`.
+Without it, the run says that the cost is unknown and to set the price in LiteLLM.
 Kronn uses the amount the proxy reports. A model alias alone cannot tell
 Kronn what the proxy charged. Changing rates leaves old runs unchanged.
 [src: file: backend/src/agents/runner.rs:8221-8230#response_cost_header_micros]

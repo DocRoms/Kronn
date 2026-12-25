@@ -10406,6 +10406,7 @@ const zh: TranslationDict = {
   "wf.cost.unmeasured": "未计量",
   "wf.cost.noRate": "未知（无确认费率）",
   "wf.cost.provider": "供应商未返回费用",
+  "wf.cost.liteLlmPrice": "未知：请在 LiteLLM 管理后台设置该模型的价格",
   "wf.cost.split": "缺少输入和输出明细",
   "wf.cost.read": "缺少缓存读取数据",
   "wf.cost.write": "缺少缓存写入数据",

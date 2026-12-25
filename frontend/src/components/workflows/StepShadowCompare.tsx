@@ -89,6 +89,7 @@ function ExecutionHeader({ step, execution, main, differing, label, names, t, te
         <span>{t('wf.shadow.compare.cost')} <b>{executionCost(
           execution.cost_usd, execution.cost_unknown_reason,
           execution.identity.agent === 'Ollama' && execution.status === 'success' && !execution.fallbacks?.length, t,
+          execution.fallbacks?.length ? null : execution.identity.agent,
         )}</b></span>
         <span>{t('wf.shadow.compare.duration')} <b>{execution.duration_ms != null ? formatDurationCompact(execution.duration_ms) : '—'}</b>
           {!isMain && <span className="text-muted">{percent(main.duration_ms, execution.duration_ms)}</span>}</span>
