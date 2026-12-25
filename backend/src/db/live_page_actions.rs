@@ -136,136 +136,13 @@ pub enum LivePageActionClaimOutcome {
     Existing(LivePageAction),
 }
 
-/// Extract `(action_ref, json_body)` pairs from `<script
-/// type="application/kronn-action" data-action-id="...">...</script>` blocks.
-/// A hand-rolled scanner (not a full HTML parser or `regex`) is deliberate:
-/// Page HTML is author-controlled (bounded only by a 24 MiB safety guard), the block shape is
-/// fixed, so a tag/attribute scan is sufficient and keeps this dependency
-/// footprint at zero. `to_ascii_lowercase` (not `to_lowercase`) preserves
-/// byte offsets even when the surrounding HTML contains non-ASCII text.
-pub fn page_action_block_ranges(html: &str) -> Vec<(String, std::ops::Range<usize>)> {
-    let lower = html.to_ascii_lowercase();
-    let mut blocks = Vec::new();
-    let mut cursor = 0usize;
-    while let Some(open_rel) = lower[cursor..].find("<script") {
-        let open = cursor + open_rel;
-        let after_name = open + "<script".len();
-        if !lower[after_name..]
-            .chars()
-            .next()
-            .is_some_and(|character| character.is_ascii_whitespace() || character == '>')
-        {
-            cursor = after_name;
-            continue;
-        }
-        let Some(tag_end) = find_tag_end(html, after_name) else {
-            break;
-        };
-        let opening_tag = &html[open..=tag_end];
-        let body_start = tag_end + 1;
-        let Some(close_rel) = lower[body_start..].find("</script>") else {
-            break;
-        };
-        let body_end = body_start + close_rel;
-        cursor = body_end + "</script>".len();
-        if !extract_attribute(opening_tag, "type").is_some_and(|value| {
-            value
-                .trim()
-                .eq_ignore_ascii_case("application/kronn-action")
-        }) {
-            continue;
-        }
-        let Some(action_ref) = extract_attribute(opening_tag, "data-action-id") else {
-            continue;
-        };
-        let action_ref = action_ref.trim();
-        if !valid_action_ref(action_ref) {
-            continue;
-        }
-        blocks.push((action_ref.to_string(), body_start..body_end));
-    }
-    blocks
-}
+pub use crate::core::page_actions::page_action_block_ranges;
 
 pub(crate) fn extract_page_action_blocks(html: &str) -> Vec<(String, String)> {
     page_action_block_ranges(html)
         .into_iter()
         .map(|(reference, range)| (reference, html[range].trim().to_string()))
         .collect()
-}
-
-fn find_tag_end(tag: &str, start: usize) -> Option<usize> {
-    let mut quote = None;
-    for (offset, character) in tag[start..].char_indices() {
-        match (quote, character) {
-            (Some(active), current) if current == active => quote = None,
-            (None, '\'' | '"') => quote = Some(character),
-            (None, '>') => return Some(start + offset),
-            _ => {}
-        }
-    }
-    None
-}
-
-fn extract_attribute(tag: &str, name: &str) -> Option<String> {
-    let bytes = tag.as_bytes();
-    let mut cursor = tag.find(char::is_whitespace).unwrap_or(tag.len());
-    while cursor < bytes.len() {
-        while cursor < bytes.len() && bytes[cursor].is_ascii_whitespace() {
-            cursor += 1;
-        }
-        if cursor >= bytes.len() || matches!(bytes[cursor], b'>' | b'/') {
-            break;
-        }
-        let attribute_start = cursor;
-        while cursor < bytes.len()
-            && (bytes[cursor].is_ascii_alphanumeric()
-                || matches!(bytes[cursor], b'-' | b'_' | b':' | b'.'))
-        {
-            cursor += 1;
-        }
-        if cursor == attribute_start {
-            cursor += 1;
-            continue;
-        }
-        let attribute_name = &tag[attribute_start..cursor];
-        while cursor < bytes.len() && bytes[cursor].is_ascii_whitespace() {
-            cursor += 1;
-        }
-        if cursor >= bytes.len() || bytes[cursor] != b'=' {
-            continue;
-        }
-        cursor += 1;
-        while cursor < bytes.len() && bytes[cursor].is_ascii_whitespace() {
-            cursor += 1;
-        }
-        if cursor >= bytes.len() || !matches!(bytes[cursor], b'\'' | b'"') {
-            continue;
-        }
-        let quote = bytes[cursor];
-        cursor += 1;
-        let value_start = cursor;
-        while cursor < bytes.len() && bytes[cursor] != quote {
-            cursor += 1;
-        }
-        if cursor >= bytes.len() {
-            return None;
-        }
-        let value = &tag[value_start..cursor];
-        cursor += 1;
-        if attribute_name.eq_ignore_ascii_case(name) {
-            return Some(value.to_string());
-        }
-    }
-    None
-}
-
-fn valid_action_ref(action_ref: &str) -> bool {
-    !action_ref.is_empty()
-        && action_ref.len() <= 256
-        && action_ref
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~'))
 }
 
 /// Persist every valid action block in the caller's HTML-revision

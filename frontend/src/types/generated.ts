@@ -2767,7 +2767,7 @@ step?: string, };
  * KT-2206 — why a cited object is not in the file, or is in it although
  * removed. The interface words it; the server's own error stays in its log.
  */
-export type CitedReason = "unreadable" | "too_many" | "too_large" | "out_of_scope" | "brought_back";
+export type CitedReason = "unreadable" | "too_many" | "too_large" | "out_of_scope" | "brought_back" | "page_action";
 
 /**
  * Body of `POST /api/disc/claim-by-token`. A PEER calls this to ask "do you
@@ -5847,6 +5847,10 @@ export type ExportKeepRequest = { kind: ExportedKind, id: string,
  * The cited objects left out, as in the download.
  */
 exclude?: Array<string>,
+/**
+ * The offered objects added, as in the download.
+ */
+include?: Array<string>,
 /**
  * The entries of `ExportKeepOffer::choices` to keep.
  */

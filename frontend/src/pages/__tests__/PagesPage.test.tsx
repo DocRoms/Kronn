@@ -408,7 +408,7 @@ describe('PagesPage', () => {
     expect(screen.getByTestId('export-cited')).toHaveTextContent('exp.keep.dialogTitleKept:1');
     await act(async () => { fireEvent.click(screen.getByTestId('export-cited-download')); });
     expect(exportsApi.kept).toHaveBeenCalledWith(
-      { kind: 'page', id: page.id, exclude: [], keep: ['one'] }, 'for:one', kept.filename);
+      { kind: 'page', id: page.id, exclude: [], include: [], keep: ['one'] }, 'for:one', kept.filename);
     expect(vi.mocked(triggerDownload).mock.calls).toEqual([[kept.filename, kept.blob]]);
   });
 

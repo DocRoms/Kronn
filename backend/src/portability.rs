@@ -26,6 +26,7 @@ pub mod core {
     pub mod connection_import;
     pub mod export_graph;
     pub mod export_report;
+    pub mod page_actions;
     pub mod repository_bundles;
     pub mod skill_bundle;
 }

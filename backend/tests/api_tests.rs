@@ -37575,6 +37575,78 @@ mod kt2206_pasted_ids {
         assert_eq!(broken["reason"], "unreadable", "{broken}");
     }
 
+    /// KT-2673 — a workflow feeds a page whose buttons run others: they are
+    /// listed, leave only when chosen, and the imported button runs the copy.
+    #[tokio::test]
+    async fn what_the_buttons_of_a_carried_page_run_is_offered_and_follows_when_chosen() {
+        const FEEDER: &str = "9b2d1f63-3b4d-4e5f-8a9b-000000000021";
+        let (state, _project_dir) = typed_source().await;
+        let feeder = workflow(
+            FEEDER,
+            "Alimente",
+            serde_json::json!([{
+                "name": "publish", "step_type": {"type": "PublishPageData"},
+                "page_publish": {"page_id": PAGE2, "writes": [
+                    {"dataset": "history", "operation": "clear"},
+                ]},
+            }]),
+        );
+        state
+            .db
+            .with_conn(move |conn| kronn::db::workflows::insert_workflow(conn, &feeder))
+            .await
+            .unwrap();
+        let app = build_router_with_auth(state, false);
+        let url = format!("/api/workflows/{FEEDER}/export");
+        let (status, alone) = get_json(app.clone(), &url).await;
+        assert_eq!(status, StatusCode::OK, "{alone}");
+        assert_eq!(ids(&alone["referenced_pages"]), [PAGE2]);
+        assert_eq!(
+            ids(&alone["referenced_workflows"]),
+            Vec::<String>::new(),
+            "never added alone"
+        );
+        let offered = row(&alone["cited"], ROOT2);
+        assert_eq!(offered["included"], false);
+        assert_eq!(offered["missing"], false);
+        assert_eq!(offered["reason"], "page_action", "{offered}");
+        assert_eq!(
+            offered["named_in"],
+            serde_json::json!([{"owner": "relais"}]),
+            "the page is the place"
+        );
+
+        let (_, chosen) = get_json(app.clone(), &format!("{url}?include={ROOT2}")).await;
+        assert_eq!(ids(&chosen["referenced_workflows"]), [ROOT2, W2, W3]);
+        assert_eq!(row(&chosen["cited"], ROOT2)["included"], true);
+
+        for (content, travelled) in [(alone, false), (chosen, true)] {
+            let (_, imported) = post_json(
+                app.clone(),
+                "/api/workflows/import",
+                serde_json::json!({"content": content.to_string(), "project_id": "kt2206-project"}),
+            )
+            .await;
+            assert_eq!(imported["success"], true, "{imported}");
+            let page = imported["data"]["steps"][0]["page_publish"]["page_id"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            assert_ne!(page, PAGE2);
+            let (_, copy) = get_json(app.clone(), &format!("/api/pages/{page}")).await;
+            let html = copy["data"].to_string();
+            assert_eq!(html.contains(ROOT2), !travelled, "{html}");
+            // The stored button names the copy, ready to launch.
+            let (_, actions) = get_json(app.clone(), &format!("/api/pages/{page}/actions")).await;
+            let action = &actions["data"][0];
+            let target = action["target_id"].as_str().unwrap();
+            assert_eq!(target != ROOT2, travelled, "{action}");
+            assert!(html.contains(target), "{action}");
+            assert_eq!(action["state"], "proposed", "{action}");
+            assert_eq!(action["target_name"], "Relais", "{action}");
+        }
+    }
+
     /// Review KT-2206 #3 — the MCP clone follows no citation and keeps the
     /// pasted ids: its scripts call the originals, as before KT-2206.
     #[tokio::test]

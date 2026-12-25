@@ -3116,9 +3116,14 @@ export const planning = {
 
 // ─── Workflows ─────────────────────────────────────────────────────────────
 
-/** The query of an export: the cited objects it leaves out (KT-2206). */
-const exportQuery = (exclude: string[]) =>
-  (exclude.length > 0 ? `?${new URLSearchParams({ exclude: exclude.join(',') })}` : '');
+/** The query of an export: the cited objects it leaves out (KT-2206), and what
+ *  the buttons of an Artifact run that it adds (KT-2673). */
+const exportQuery = (exclude: string[], include: string[] = []) => {
+  const query = new URLSearchParams();
+  if (exclude.length > 0) query.set('exclude', exclude.join(','));
+  if (include.length > 0) query.set('include', include.join(','));
+  return query.size > 0 ? `?${query}` : '';
+};
 
 /** KT-2580 — the masked values of an export, by place, and the file that keeps some. */
 export const exportsApi = {
@@ -3363,9 +3368,9 @@ export const workflows = {
    *  Triggers a browser file download via Content-Disposition. Different
    *  contract from the regular `api()` helper (binary-style response,
    *  not the {success, data} envelope), so we bypass it. */
-  exportWorkflow: async (id: string, exclude: string[] = []): Promise<{ filename: string; blob: Blob }> => {
+  exportWorkflow: async (id: string, exclude: string[] = [], include: string[] = []): Promise<{ filename: string; blob: Blob }> => {
     // KT-2206 — `exclude`: the objects the steps cite that the file leaves out.
-    const r = await fetch(`/api/workflows/${id}/export${exportQuery(exclude)}`, { credentials: 'same-origin' });
+    const r = await fetch(`/api/workflows/${id}/export${exportQuery(exclude, include)}`, { credentials: 'same-origin' });
     if (!r.ok) throw await exportRefusal(r);
     const filename = dispositionFilename(r.headers.get('content-disposition'), `workflow-${id}.kronn-workflow.json`);
     return { filename, blob: await r.blob() };

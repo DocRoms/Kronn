@@ -81,7 +81,7 @@ describe('ExportCitedDialog (KT-2206)', () => {
   it('asks for the file without a removed row, then shows what the server built, and puts it back', () => {
     const { onChange, onDownload, rebuilt } = open(SUITE);
     fireEvent.click(screen.getByRole('button', { name: 'exp.cited.removeNamed:autoCode — lecture Jira' }));
-    expect(onChange).toHaveBeenLastCalledWith([JIRA_READ]);
+    expect(onChange).toHaveBeenLastCalledWith([JIRA_READ], []);
 
     // What only the removed object cited left with it: the server says so.
     const without = [{ ...SUITE[0], included: false }, ...SUITE.slice(1, 5)];
@@ -95,7 +95,7 @@ describe('ExportCitedDialog (KT-2206)', () => {
     expect(onDownload).toHaveBeenCalledTimes(1);
 
     fireEvent.click(within(row()).getByRole('button', { name: 'exp.cited.putBackNamed:autoCode — lecture Jira' }));
-    expect(onChange).toHaveBeenLastCalledWith([]);
+    expect(onChange).toHaveBeenLastCalledWith([], []);
     rebuilt(SUITE, []);
     expect(row()).not.toHaveAttribute('data-removed');
     expect(within(row()).queryByTestId('export-cited-warning')).toBeNull();
@@ -104,7 +104,7 @@ describe('ExportCitedDialog (KT-2206)', () => {
   it('puts back a row the file was built without, whatever else is removed', () => {
     const { onChange } = open([{ ...SUITE[0], included: false }, SUITE[1]], [JIRA_READ, 'other']);
     fireEvent.click(screen.getByRole('button', { name: 'exp.cited.putBackNamed:autoCode — lecture Jira' }));
-    expect(onChange).toHaveBeenLastCalledWith(['other']);
+    expect(onChange).toHaveBeenLastCalledWith(['other'], []);
   });
 
   it.each(['unreadable', 'too_many', 'too_large', 'out_of_scope'] as const)(
@@ -241,5 +241,29 @@ describe('ExportCitedDialog — masked values (KT-2580)', () => {
     expect(screen.getByTestId('export-keep-clear')).toHaveTextContent('exp.keep.inClear:1');
     fireEvent.click(screen.getByTestId('export-keep-tick'));
     expect(onKeep).toHaveBeenCalledWith([]);
+  });
+
+  it('lists what the buttons of an Artifact run apart, left out until added (KT-2673)', () => {
+    const onChange = vi.fn();
+    const offered = object('wf-run', 'Relaunch', [{ owner: 'Team page' }], { included: false, reason: 'page_action' });
+    const dialog = (cited: CitedObject[], added: string[]) => <ExportCitedDialog cited={cited} excluded={[]}
+      added={added} onChange={onChange} onDownload={vi.fn()} onCancel={vi.fn()} />;
+    const view = render(dialog([SUITE[0], offered], []));
+    // The title still counts what the file carries.
+    expect(screen.getByRole('dialog', { name: 'exp.cited.titleWorkflows:1' })).toBeInTheDocument();
+    const section = screen.getByTestId('export-offered');
+    expect(within(section).getAllByTestId('export-cited-row')).toHaveLength(1);
+    expect(section).toHaveTextContent('exp.offered.why');
+    expect(section).toHaveTextContent('exp.cited.namedIn:Team page');
+    expect(within(section).queryByTestId('export-cited-warning')).toBeNull();
+    fireEvent.click(within(section).getByRole('button', { name: 'exp.offered.addNamed:Relaunch' }));
+    expect(onChange).toHaveBeenLastCalledWith([], ['wf-run']);
+
+    view.rerender(dialog([SUITE[0], { ...offered, included: true, reason: undefined }], ['wf-run']));
+    fireEvent.click(within(screen.getByTestId('export-offered')).getByRole('button', { name: 'exp.cited.removeNamed:Relaunch' }));
+    expect(onChange).toHaveBeenLastCalledWith([], []);
+
+    view.rerender(dialog([offered], []));
+    expect(screen.getByRole('dialog', { name: 'exp.offered.title:1' })).toBeInTheDocument();
   });
 });

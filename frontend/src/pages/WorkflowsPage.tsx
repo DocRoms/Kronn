@@ -1038,7 +1038,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
   // The exports of this page: what each carries and masks is said before the file leaves.
   const { start: startExport, dialog: exportDialog } = useExportFile();
   const exportItem = async (
-    kind: ExportedKind, id: string, done: string, build: (excluded: string[]) => Promise<ExportedFile>,
+    kind: ExportedKind, id: string, done: string, build: (excluded: string[], added: string[]) => Promise<ExportedFile>,
   ) => {
     try {
       await startExport({ kind, id, build, finish: async ({ filename, blob }) => {
@@ -3897,7 +3897,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
                 onDuplicate={() => { void duplicateWorkflow(detailWorkflow); }}
                 onExport={() => exportItem('workflow', detailWorkflow.id,
                   t('wf.exportDone').replace('{name}', detailWorkflow.name),
-                  excluded => workflowsApi.exportWorkflow(detailWorkflow.id, excluded))}
+                  (excluded, added) => workflowsApi.exportWorkflow(detailWorkflow.id, excluded, added))}
               />
             )}
 
