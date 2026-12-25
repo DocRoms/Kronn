@@ -460,6 +460,15 @@ describe('Dashboard — audit_finished toast (0.9.0)', () => {
     const found = getNotifications().notices.filter(notice => notice.kind === 'pull_request_ci');
     expect(found).toHaveLength(1);
     expect(found[0]).toMatchObject({ args: ['green', 'docroms/kronn#12'], link: '/discussions/d1', seen: false });
+    const update = {
+      type: 'pull_request_ci_changed', discussion_id: 'd1', repository: 'docroms/kronn', number: 12,
+      ci: 'green', reviews: 'Revues en attente · masking, sandboxing',
+    };
+    await fireWs(update);
+    await fireWs(update);
+    const latest = getNotifications().notices.filter(notice => notice.kind === 'pull_request_ci');
+    expect(latest).toHaveLength(1);
+    expect(latest[0].args).toEqual(['green', `docroms/kronn#12\n${update.reviews}`]);
   });
 
   it('interrupted with no warned step → warning toast falls back to position, never "?"', async () => {

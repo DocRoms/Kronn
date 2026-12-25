@@ -439,7 +439,7 @@ the user, outside the vault sandbox, with its output returned to the model.
     including the repository import, which now runs the whole create
     validation [src: file: backend/src/api/projects/resources.rs:2328#validate_saved],
     and a backup restore, which leaves out and names a line a create refuses
-    [src: file: backend/src/api/setup.rs:3037#validate_saved],
+    [src: file: backend/src/api/setup.rs:3102#validate_saved],
     and to a workflow's Exec command, setup command, allowlist entries and
     inline CollectApiData source commands, which all pass the allowlist rule
     [src: file: backend/src/api/workflows.rs:393#wrapper_command_refusal].
@@ -786,7 +786,7 @@ the user, outside the vault sandbox, with its output returned to the model.
     [src: file: backend/src/api/quick_execs.rs:95#stale_quick_exec_refusal];
     an HTTP agent's `qe_list` lists it too, marked `stale` (« cannot run
     until edited »), so the agent can fix it with `qe_update` (round 14)
-    [src: file: backend/src/api/agent_tools.rs:5568-5569#stale],
+    [src: file: backend/src/api/agent_tools.rs:5620-5621#stale],
     and readiness reports it as a command to edit, not an approval to give
     [src: file: backend/src/workflows/readiness.rs:22-24#STALE_COMMAND_REASON].
     Round 11: such a line can be neither activated nor refused — `/activate`,
@@ -819,18 +819,18 @@ the user, outside the vault sandbox, with its output returned to the model.
     agent may start lists it marked `stale` (« cannot run until edited »)
     rather than leaving it out, so the agent can fix it (round 14)
     [src: file: backend/src/api/agent_jobs.rs:517#stale_quick_exec_refusal]
-    [src: file: backend/src/api/agent_tools.rs:5568#stale_quick_exec_refusal].
+    [src: file: backend/src/api/agent_tools.rs:5620#stale_quick_exec_refusal].
     An Exec allowlist entry with `~` or `:` is refused: on Windows an 8.3
     short name (`POWERS~1.EXE`) or a stream suffix (`x.exe::$DATA`) names
     another program than the binary compared [src: file: backend/src/api/workflows.rs:367-372#FORBIDDEN].
   - **A backup restore.** An archive this instance did not seal drops every
     approval and keeps the file's agent mark, as every other import does: a
     static agent line comes back the agent's and waiting, never a human's
-    active line [src: file: backend/src/api/setup.rs:2533#imported_mark]. A
+    active line [src: file: backend/src/api/setup.rs:2598#imported_mark]. A
     sealed archive keeps its approvals, but a level's mark only while this
     instance's journal still holds the grant behind it: the journal is not in
     the backup, and a mark without its grant would never be withdrawn by a
-    lowered level [src: file: backend/src/api/setup.rs:2543-2549#keep_only_journaled_level_marks]
+    lowered level [src: file: backend/src/api/setup.rs:2608-2614#keep_only_journaled_level_marks]
     [src: file: backend/src/db/trust.rs:2116#has_active_grant].
   - **The refused line's own level approval.** Refusing a line takes back the
     level's approval of it and journals the withdrawal, so a line refused

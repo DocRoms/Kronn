@@ -33,7 +33,7 @@ to visibly stale `cached`, and record a normalized target-level error. A
 provider failure does not claim that an individual model disappeared.
 [src: file: backend/src/models/model_catalog.rs:1-8#Resolution]
 [src: file: backend/src/db/model_catalog.rs:569-743#reconcile_live]
-[src: file: backend/src/db/model_catalog.rs:744-773#record_refresh_failure]
+[src: file: backend/src/db/model_catalog.rs:759-792#record_refresh_failure]
 
 The former runtime literals are inserted once during startup and the runner's
 hot-path tier lookup is then projected from catalog rows. Editing the manual
@@ -49,7 +49,7 @@ A named HTTP connection that was read once is read again before a launch when
 its listing is older than the CLI catalogues' TTL (KT-2058). This read calls no
 model. A listing that fails or is empty changes no row and refuses no launch:
 the next attempt waits for the TTL.
-[src: file: backend/src/api/external_api_connections.rs:1620-1688#refresh_stale_listing]
+[src: file: backend/src/api/external_api_connections.rs:1707-1777#refresh_stale_listing]
 
 A 404, a 410 or a proxy's own denial from an HTTP chat agent marks the model
 unavailable on the connection it ran on, whatever launched it: a discussion, a
@@ -76,13 +76,13 @@ model, and the run refuses it before any request. A shadow on one gives the
   `http:<connection-id>`. NVIDIA capability metadata is read from its model
   records. A saved media slot never invents a capability.
 [src: file: backend/src/core/model_catalog/acp_discovery.rs:129-158#discover_with_transport]
-[src: file: backend/src/core/model_catalog/codex_discovery.rs:101-127#discover]
-[src: file: backend/src/core/model_catalog/codex_discovery.rs:129-214#run_handshake_and_list]
-[src: file: backend/src/api/external_api_connections.rs:374-550#probe_models]
-[src: file: backend/src/api/external_api_connections.rs:1447-1477#fetch_capability_catalogue]
-[src: file: backend/src/api/external_api_connections.rs:1479-1491#catalog_declares_modality]
-[src: file: backend/src/api/external_api_connections.rs:1493-1547#catalog_models_from_body]
-[src: file: backend/src/api/external_api_connections.rs:1549-1564#merge_catalog]
+[src: file: backend/src/core/model_catalog/codex_discovery.rs:117-143#discover]
+[src: file: backend/src/core/model_catalog/codex_discovery.rs:145-230#run_handshake_and_list]
+[src: file: backend/src/api/external_api_connections.rs:383-559#probe_models]
+[src: file: backend/src/api/external_api_connections.rs:1491-1521#fetch_capability_catalogue]
+[src: file: backend/src/api/external_api_connections.rs:1523-1535#catalog_declares_modality]
+[src: file: backend/src/api/external_api_connections.rs:1537-1598#catalog_models_from_body]
+[src: file: backend/src/api/external_api_connections.rs:1635-1651#merge_catalog]
 [src: file: backend/src/db/model_catalog.rs:572-586#reconcile_live]
 
 ## Where OpenCode's models come from (KT-928)
@@ -336,12 +336,12 @@ preceding registered migration (161, the ACP session migration). Tests pin manua
 disappearance/reappearance, refresh errors, cache staleness, provider media
 capability isolation and same-model isolation across HTTP connections.
 Generated TypeScript remains owned by `make typegen`.
-[src: file: backend/src/db/migrations.rs:2276-2309#model_catalog_upgrades_from_its_immediate_predecessor]
+[src: file: backend/src/db/migrations.rs:2291-2324#model_catalog_upgrades_from_its_immediate_predecessor]
 [src: file: backend/src/db/sql/162_model_catalog.sql:32-42#model_catalog_refresh_log]
-[src: file: backend/src/db/model_catalog.rs:1120-1166#reconcile_live_promotes_manual_entry_preserving_overrides]
-[src: file: backend/src/db/model_catalog.rs:1168-1190#reconcile_live_is_idempotent]
-[src: file: backend/src/db/model_catalog.rs:1342-1430#disappearance_downgrades_to_cached_never_deletes]
-[src: file: backend/src/db/model_catalog.rs:1536-1555#identical_http_model_ids_are_isolated_by_connection]
+[src: file: backend/src/db/model_catalog.rs:1259-1305#reconcile_live_promotes_manual_entry_preserving_overrides]
+[src: file: backend/src/db/model_catalog.rs:1307-1329#reconcile_live_is_idempotent]
+[src: file: backend/src/db/model_catalog.rs:1481-1569#disappearance_downgrades_to_cached_never_deletes]
+[src: file: backend/src/db/model_catalog.rs:1737-1756#identical_http_model_ids_are_isolated_by_connection]
 [src: file: docs/testing-quality.md:15-16#typegen]
 
 ## OpenCode Zen: cost hint and privacy note (KT-543)
@@ -364,6 +364,6 @@ auto-detected or previously-confirmed assessment.
 [src: file: backend/src/db/model_catalog.rs:525-556#derive_opencode_zen_overlay]
 [src: file: backend/src/db/model_catalog.rs:374-441#update_manual]
 [src: file: backend/src/db/sql/164_model_catalog_cost_privacy.sql:1-7#cost_hint]
-[src: file: backend/src/models/model_catalog.rs:266-297#UpsertManualModelRequest]
+[src: file: backend/src/models/model_catalog.rs:271-302#UpsertManualModelRequest]
 [src: url: https://opencode.ai/docs/zen/]
 [src: url: https://opencode.ai/zen/v1/models]

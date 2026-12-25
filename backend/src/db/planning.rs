@@ -1657,6 +1657,7 @@ fn create_task_inner(
         serde_json::json!({
             "status": request.status,
             "priority": request.priority,
+            "tags": tags,
         }),
     )?;
     if let Some(discussion_id) = discussion_id {

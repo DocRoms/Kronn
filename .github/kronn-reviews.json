@@ -1,0 +1,25 @@
+[
+  {
+    "scope": "credentials",
+    "files": ["backend/src/core/export_secrets.rs", "backend/src/core/script_code.rs"]
+  },
+  {
+    "scope": "masking",
+    "files": ["backend/src/agents/tool_trace.rs", "backend/src/acp/claude_adapter.rs"],
+    "symbols": ["redact_secrets"]
+  },
+  {
+    "scope": "human-only",
+    "files": ["backend/src/api/discussion_scope.rs", "backend/src/db/discussion_questions.rs"]
+  },
+  {
+    "scope": "path-confinement",
+    "files": ["backend/src/workflows/shadow_merge.rs", "backend/src/core/child_env.rs"],
+    "symbols": ["private_tmp_child", "agent_tmpdir"]
+  },
+  {
+    "scope": "sandboxing",
+    "files": ["backend/src/agents/room_reach.rs", "backend/src/agents/read_only_repos.rs"],
+    "symbols": ["sandbox_sockets"]
+  }
+]

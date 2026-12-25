@@ -16787,4 +16787,8 @@ seq: number, progress: AgentRunProgress, } | { "type": "workflow_step_room_chang
 /**
  * KT-2409 — why; a peer that sends none refused a non-member.
  */
-reason: DeliveryRefusal, } | { "type": "message_not_delivered", discussion_id: string, message_id: string, pseudo: string, } | { "type": "pull_request_ci_changed", discussion_id: string, repository: string, number: number, ci: PullRequestCiState, } | { "type": "contact_changed", contact_id: string, pseudo: string, change: ContactChange, };
+reason: DeliveryRefusal, } | { "type": "message_not_delivered", discussion_id: string, message_id: string, pseudo: string, } | { "type": "pull_request_ci_changed", discussion_id: string, repository: string, number: number, ci: PullRequestCiState,
+/**
+ * KT-2595 — the same public review summary as in the room.
+ */
+reviews?: string, } | { "type": "contact_changed", contact_id: string, pseudo: string, change: ContactChange, };

@@ -229,7 +229,7 @@ without a `room_id` is offered exactly the workflow catalogue it had before,
 because every tool declaration costs a small model context. The model-facing
 behaviour is the same as for a joined CLI; see
 [kronn-internal.md](mcp-servers/kronn-internal.md) for the full contract.
-`[src: file: backend/src/api/agent_tools.rs:1846-1848#catalogue]`
+`[src: file: backend/src/api/agent_tools.rs:1860-1862#catalogue]`
 `[src: file: backend/src/api/agent_room_tools.rs:19-65#declarations]`
 
 ## Known limitations
@@ -285,11 +285,11 @@ behaviour is the same as for a joined CLI; see
   invocation. It stops the test immediately: later model errors cannot hide
   the billing failure. The form and saved connection card show a translated
   message; provider response bodies and credentials remain private.
-  [src: file: backend/src/api/external_api_connections.rs:1353-1359#PAYMENT_REQUIRED]
-  [src: file: backend/src/api/external_api_connections.rs:620-626#PAYMENT_REQUIRED]
-  [src: file: backend/src/api/external_api_connections.rs:703-707#ChatProbe]
-  [src: file: backend/src/api/external_api_connections.rs:766-786#failure_response]
-  [src: file: backend/src/api/external_api_connections.rs:880-891#assemble_tier_report]
+  [src: file: backend/src/api/external_api_connections.rs:1397-1403#PAYMENT_REQUIRED]
+  [src: file: backend/src/api/external_api_connections.rs:629-635#PAYMENT_REQUIRED]
+  [src: file: backend/src/api/external_api_connections.rs:712-716#ChatProbe]
+  [src: file: backend/src/api/external_api_connections.rs:775-795#failure_response]
+  [src: file: backend/src/api/external_api_connections.rs:889-900#assemble_tier_report]
   [src: file: frontend/src/components/settings/ExternalApiSection.tsx:411-412#billing_error]
   [src: file: frontend/src/components/settings/ExternalApiSection.tsx:1198#billing_error]
   Xiaomi MiMo returns HTTP 402 (`insufficient_balance`) when generation lacks
@@ -336,7 +336,7 @@ without a project. This exception grants no directory listing or writing rights;
 `.kronn/context-files` remains read-only inside a project too. Symlink
 attachments are refused. Unrelated files outside the workspace keep the existing
 refusal. Images are never returned as lossy text by `read_file`.
-[src: file: backend/src/api/agent_tools.rs:3974-4006#read_attached_file]
+[src: file: backend/src/api/agent_tools.rs:4026-4058#read_attached_file]
 [src: file: backend/src/api/agent_workspace_tools.rs:1902-1946#read_attachment_payload]
 
 CLI agents retain the existing attachment prompt: an image's path and an

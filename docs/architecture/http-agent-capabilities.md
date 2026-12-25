@@ -117,13 +117,13 @@ And, since 0.13.0, media generation: `media_generate` and `media_job_status`
 [src: file: backend/src/api/agent_tools.rs:1338-1433#orchestration_tool_catalogue]. These sit in the orchestration
 catalogue, so an HTTP agent replying in a discussion has them, and a bounded worker keeps
 them — they are deliberately absent from the principal-only list a worker room strips
-[src: file: backend/src/api/agent_tools.rs:1693-1746#NOT_FOR_A_WORKER].
+[src: file: backend/src/api/agent_tools.rs:1705-1760#NOT_FOR_A_WORKER].
 
 Since 0.15.3 a Workflow Agent step on an HTTP or local agent (Ollama, LiteLLM, OpenRouter…)
 has these two tools as well, and **only** these two: every other orchestration tool
 (`agent_list`, `task_exec_*`, `agent_job_start`, `agent_schedule_wake`…) stays out of its
 catalogue and is refused when named
-[src: file: backend/src/api/agent_tools.rs:1664-1691#workflow_tool_catalogue]. The step runs the
+[src: file: backend/src/api/agent_tools.rs:1676-1703#workflow_tool_catalogue]. The step runs the
 very same handler as a discussion — one body, so the validation, the request guard, the
 connection resolution and the idempotency key cannot drift
 [src: file: backend/src/api/agent_media_tools.rs:58-72#generate_media] — and differs only in where
@@ -207,9 +207,9 @@ that project. Omit the id for the room's own repository. Copy an available
 `worker` into `task_exec_prepare`, including the exact session id for a CLI.
 A named connection can be reachable and offer media while lacking the scoped
 workspace and commit tools for task delivery. Check `media` separately.
-[src: file: backend/src/api/orchestration.rs:25218-25248#target_aware_task_worker_catalogue_for_discussion]
+[src: file: backend/src/api/orchestration.rs:25239-25269#target_aware_task_worker_catalogue_for_discussion]
 [src: file: backend/src/core/agent_fallback.rs:340-343#worker_static_refusal]
-[src: file: backend/src/api/orchestration.rs:29749-29750#a_reachable_connection_keeps_its_models_without_claiming_task_delivery]
+[src: file: backend/src/api/orchestration.rs:29770-29771#a_reachable_connection_keeps_its_models_without_claiming_task_delivery]
 
 ## The one capability that spends money
 
@@ -237,7 +237,7 @@ implementation detail:
   relative paths resolve in the linked worktree. Kronn checks the registration and branch
   on each tool call. A missing or switched worktree blocks the call. A direct discussion
   uses its declared workspace or its project directory. A workflow step uses its project
-  [src: file: backend/src/api/agent_tools.rs:3671-3753#workspace_root].
+  [src: file: backend/src/api/agent_tools.rs:3723-3805#workspace_root].
   When other projects are granted, the HTTP prompt identifies the primary project as
   `.` and lists the additional grants separately. Full access still excludes the primary
   project's main checkout from an isolated discussion's additional roots
@@ -283,7 +283,7 @@ So the boundary today is **not** "HTTP agents cannot write". It is:
 > cannot verify their own work.
 
 The one mutating git tool, `git_commit`, has two callers
-`[src: file: backend/src/api/agent_tools.rs:4075-4179#git_commit]`:
+`[src: file: backend/src/api/agent_tools.rs:4127-4231#git_commit]`:
 
 - the active native worker in its managed task worktree;
 - since KT-2400, a room's agent when the room is at Accès complet. The run is offered the tool
@@ -295,12 +295,12 @@ The one mutating git tool, `git_commit`, has two callers
   selection and write access again for each file
   `[src: file: backend/src/api/agent_workspace_tools/roots.rs:87-147#resolve_commit]`.
   Reads and edits in another project return the absolute file path for reuse in `files`
-  `[src: file: backend/src/api/agent_tools.rs:4408-4424#outcome]`.
+  `[src: file: backend/src/api/agent_tools.rs:4460-4476#outcome]`.
   A missing or unchanged file reports the repository Kronn checked (KT-2419).
   Git reads each path exactly as checked, never as a pattern, and a gone path is
   the deletion of one tracked file. The commit lands on its current branch, with that project's worker hook policy, and
   never while a merge, rebase, cherry-pick or revert is in progress there
-  `[src: file: backend/src/api/agent_tools.rs:4511-4607#commit_in_room]`.
+  `[src: file: backend/src/api/agent_tools.rs:4563-4659#commit_in_room]`.
 
 When a protected merge encounters a conflict, an HTTP worker cannot run Git
 merge commands. Kronn keeps the worktree and the approved delivery in the
@@ -421,7 +421,7 @@ setting `KRONN_TIERED_TOOLS=1` starts with the core tools and an index of the
 `pages`, `media`, `delegation`, `edit` and `automations` families. `tools_load` adds a family
 for the remainder of the run. Bounded workers cannot expand their catalogue.
 [src: file: backend/src/api/agent_tools.rs:481-561#TOOL_FAMILIES]
-[src: file: backend/src/api/agent_tools.rs:2876-2884#tools_load]
+[src: file: backend/src/api/agent_tools.rs:2895-2936#tools_load]
 
 The native dispatcher now routes `tools_load` correctly. Earlier benchmarks used
 a substitute dispatcher and their claimed savings did not validate this path.
@@ -547,7 +547,7 @@ shipping it. Three things changed:
   example before anything is sent. The declaration says why: a large response is
   shortened and cannot be re-read whole
   [src: file: backend/src/api/agent_tools.rs:1023-1051#extract]
-  [src: file: backend/src/api/agent_tools.rs:5644-5668#api_call_extract].
+  [src: file: backend/src/api/agent_tools.rs:5696-5720#api_call_extract].
 - **A shortened API result says what it holds.** Its `shape` lists the response's
   keys (small flat objects such as `meta` and `links` by value, so the paging is
   visible), the path and length of the main list, and the keys of one element down
@@ -641,7 +641,7 @@ contract and can request one step type or shared section. This avoids paying
 the full schema on every turn while keeping both interfaces on the same source.
 The examples are deserialized as real `WorkflowStep` values in regression tests.
 [src: file: backend/src/api/workflow_step_schema.json:1-457#fields_by_type]
-[src: file: backend/scripts/disc-introspection-mcp.py:10266-10268#call_workflow_step_schema]
+[src: file: backend/scripts/disc-introspection-mcp.py:10308-10310#call_workflow_step_schema]
 [src: file: backend/src/api/agent_workflow_tests.rs:146-170#workflow_schema_sections_preserve_the_canonical_contract]
 
 Ollama tool-result clamping preserves this authoring contract as complete JSON

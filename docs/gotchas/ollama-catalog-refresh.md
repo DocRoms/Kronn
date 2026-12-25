@@ -28,7 +28,7 @@ Manual display names become aliases on promotion; existing aliases, tier,
 cost and privacy overlays are preserved.
 [src: file: backend/src/core/model_catalog/mod.rs:781-833#refresh_ollama_catalog_at]
 [src: file: backend/src/db/model_catalog.rs:569-743#reconcile_live]
-[src: file: backend/src/db/model_catalog.rs:741-770#record_refresh_failure]
+[src: file: backend/src/db/model_catalog.rs:756-789#record_refresh_failure]
 
 A seeded tier model that a successful Ollama listing does not show is refuted
 too, keeping its `migrated` provenance. Ollama lists what is installed, so a

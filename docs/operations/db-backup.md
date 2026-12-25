@@ -19,7 +19,7 @@ loss = **lost forever** without a copy.
 
 Kronn writes three kinds of copies. The scheduled one is built from the
 environment by `[src: file: backend/src/core/backup.rs:196-210#BackupScheduler]`;
-the manual one is `[src: file: backend/src/api/setup.rs:2171-2182#db_backup]`;
+the manual one is `[src: file: backend/src/api/setup.rs:2236-2247#db_backup]`;
 the pre-migration one is described below.
 
 | Copy | When | Where |
@@ -66,9 +66,9 @@ The pre-migration copy is a file copy of the checkpointed database to
 `kronn.db.backup.tmp`, synced, then renamed over `kronn.db.backup`. If the
 disk lacks room or the copy fails, boot stops before any migration with a
 message saying so. `KRONN_MIGRATION_BACKUP=0` upgrades without a backup; use
-it only after taking a copy by hand. `[src: file: backend/src/db/migrations.rs:1528-1585#backup_before_migration]`
+it only after taking a copy by hand. `[src: file: backend/src/db/migrations.rs:1540-1597#backup_before_migration]`
 The copy is taken only when a migration is pending, after the WAL is folded in
-and pinned. `[src: file: backend/src/db/migrations.rs:1716-1726#has_pending]`
+and pinned. `[src: file: backend/src/db/migrations.rs:1732-1742#has_pending]`
 
 ## Run retention and compaction
 
@@ -186,7 +186,7 @@ and the progress. `[src: file: backend/src/db/run_retention.rs:471-473#retention
 Migration 221 (and every other) runs once: `_migrations` keeps one receipt.
 The "Running migration" lines repeated at each boot came from the schema check,
 which builds an in-memory reference base; that build no longer logs them.
-`[src: file: backend/src/db/migrations.rs:1515-1518#build_reference_schema]`
+`[src: file: backend/src/db/migrations.rs:1527-1530#build_reference_schema]`
 
 ### Runs without changes (KT-1100)
 
@@ -244,7 +244,7 @@ previews cannot be expanded. The MCP tool `workflow_run_get` also applies
 its own 1,500-character display budget and uses the same preview fields.
 [src: file: backend/src/state/recent_run_outputs.rs:8-9#MAX_BYTES]
 [src: file: backend/src/workflows/run_effect.rs:282-310#record]
-[src: file: backend/scripts/disc-introspection-mcp.py:9081-9100#output_truncated]
+[src: file: backend/scripts/disc-introspection-mcp.py:9159-9178#output_truncated]
 
 ### Measured on a generated base
 

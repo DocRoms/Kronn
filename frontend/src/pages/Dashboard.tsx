@@ -299,7 +299,7 @@ export function Dashboard({ onReset }: DashboardProps) {
       pushNotice('pull-request-ci', {
         id: `${msg.discussion_id}:${msg.repository}#${msg.number}`,
         kind: 'pull_request_ci',
-        args: [msg.ci, `${msg.repository}#${msg.number}`],
+        args: [msg.ci, [`${msg.repository}#${msg.number}`, msg.reviews].filter(Boolean).join('\n')],
         link: discussionPath(msg.discussion_id),
         category: 'discussions',
         dismiss: () => {},
