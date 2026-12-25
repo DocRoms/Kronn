@@ -20,6 +20,7 @@ backend/src/api/audit/prompts/*.md text eol=lf
 backend/src/api/fixtures/rtk-*.md text eol=lf
 backend/src/core/export_secrets_reviewed.txt text eol=lf
 backend/src/core/fixtures/agents-md-format-v1-legacy.md text eol=lf
+backend/src/core/fixtures/*.pdf binary
 templates/docs/AGENTS.md text eol=lf
 templates/docs/decisions.md text eol=lf
 templates/docs/*/README.md text eol=lf

@@ -1299,14 +1299,15 @@ mod tests {
 
     #[test]
     fn extract_content_oversized_office_doc_is_rejected() {
-        // A > 10 MB xlsx must be rejected before parsing. The bytes don't need
-        // to be a real xlsx: the size guard trips before parser work begins.
+        // Reject oversized documents before invoking either parser.
         let big = vec![0u8; MAX_OFFICE_DOC_SIZE + 1];
-        let err = match extract_content("huge.xlsx", &big) {
-            Ok(_) => panic!("oversized xlsx should be rejected"),
-            Err(e) => e.to_string(),
-        };
-        assert!(err.contains("limit"), "unexpected error: {err}");
+        for name in ["huge.xlsx", "huge.pdf"] {
+            let err = match extract_content(name, &big) {
+                Ok(_) => panic!("{name} should be rejected"),
+                Err(e) => e.to_string(),
+            };
+            assert!(err.contains("Document exceeds"), "{name}: {err}");
+        }
     }
 
     /// KT-1202 — the canonical copy stays in the project's main checkout, which
@@ -1575,6 +1576,34 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(err.contains("Failed to open pptx"), "got {err}");
+    }
+
+    #[test]
+    fn extract_pdf_maps_embedded_subset_to_unicode() {
+        // ReportLab embeds a synthetic TrueType subset with geometric glyphs.
+        // The text comes from the ToUnicode map, independent of system fonts.
+        let pdf = include_bytes!("fixtures/multilingual.pdf");
+        let text = extract_text("subset.pdf", pdf).expect("embedded font");
+        assert_eq!(text.trim(), "Café Élève · Noël Ελληνικά Кириллица 日本語");
+    }
+
+    #[test]
+    fn extract_pdf_keeps_text_inside_form_xobjects() {
+        // The title lives on the page. A Do operator paints the rest from a
+        // Form XObject, so checking only for non-empty output misses data loss.
+        let pdf = include_bytes!("fixtures/mixed.pdf");
+        let text = extract_text("mixed.pdf", pdf).expect("page with a form");
+        assert_eq!(
+            text.split_whitespace().collect::<Vec<_>>(),
+            ["Title", "Embedded", "form", "text"]
+        );
+    }
+
+    #[test]
+    fn extract_pdf_graphics_only_page_reports_empty_text() {
+        let pdf = include_bytes!("fixtures/empty.pdf");
+        let err = extract_text("rectangle.pdf", pdf).unwrap_err();
+        assert_eq!(err.to_string(), "File appears to be empty after extraction");
     }
 
     #[test]
