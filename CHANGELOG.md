@@ -682,6 +682,7 @@ Release notes for 0.9.3 and earlier are available in the
 - Worker dependency fetches and front matter tests now use the YAML
   Organization’s maintained parser. The existing pnpm file size limits
   and single-document rule still apply (KT-2618).
+- Before pushing, `make qualify` runs the local PR checks and reports skipped checks and reused commits. `make qualify-status` shows which builds are waiting and who holds each slot (KT-2678, KT-1772).
 
 ## [0.15.4] - 2026-12-20
 
