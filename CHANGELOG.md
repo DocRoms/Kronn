@@ -168,6 +168,9 @@ Release notes for 0.9.3 and earlier are available in the
 
 ### Fixed
 
+- **Vibe can run a command in a discussion with full access**, and read the files
+  that access opens. Kronn refused both because Vibe names the action before it
+  asks for permission. A refused command now says which level allows it. (#1390)
 - Agents: a failed installation is explained in the interface language, on the
   agent's row and in the setup wizard, with the installer's own message as the
   detail (#1016).
