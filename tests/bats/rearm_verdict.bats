@@ -10,6 +10,7 @@ WORKFLOW="${BATS_TEST_DIRNAME}/../../.github/workflows/ci-verdict-rearm.yml"
 
 setup() {
     install_ci_stubs
+    unset UPSTREAM_STARTED_AT UPSTREAM_CONCLUSION
     export GITHUB_REPOSITORY=o/r UPSTREAM_PATH=.github/workflows/ci-build.yml HEAD_SHA="$SHA" REARM_WAIT_SECONDS=0
 }
 
@@ -136,6 +137,52 @@ JSON
     posted "repos/o/r/actions/jobs/555/rerun"
 }
 
+# The verdict and the upstream run count attempts independently. The final
+# cleanup can finish well after the step that actually read the old result.
+failed_comparison() {
+    verdict_runs 500
+    verdict_run 500 completed
+    cat > "$FIXTURES/actions_runs_500_jobs.json" <<JSON
+{"jobs":[{"id":555,"name":"ci-build-gates","status":"completed","conclusion":"failure",
+ "run_attempt":$1,"completed_at":"2026-12-25T20:06:00Z","steps":[
+  {"name":"Repeat the CI Build verdict for this pull request","conclusion":"failure","completed_at":"$2"},
+  {"name":"Supersede this gate's earlier check runs on the same head","conclusion":"success"}]}]}
+JSON
+    export UPSTREAM_STARTED_AT=2026-12-25T19:44:43Z
+}
+
+@test "rearm: a later upstream attempt supersedes a red verdict even past the attempt cap" {
+    failed_comparison 9 2026-12-25T19:41:00Z
+    UPSTREAM_CONCLUSION=success rearm
+    assert_success
+    posted "repos/o/r/actions/jobs/555/rerun"
+}
+
+@test "rearm: a real failure already read from the latest attempt is left alone" {
+    failed_comparison 1 2026-12-25T20:04:13Z
+    UPSTREAM_CONCLUSION=failure rearm
+    assert_success
+    no_post
+}
+
+@test "rearm: a failure of a newer attempt still replaces the earlier result" {
+    failed_comparison 3 2026-12-25T19:42:00Z
+    UPSTREAM_CONCLUSION=failure rearm
+    assert_success
+    posted "repos/o/r/actions/jobs/555/rerun"
+}
+
+@test "rearm: missing or malformed timestamps cannot override the attempt cap" {
+    failed_comparison 5 2026-12-25T19:42:00Z
+    UPSTREAM_STARTED_AT=invalid UPSTREAM_CONCLUSION=success rearm
+    assert_success
+    no_post
+    failed_comparison 5 ""
+    UPSTREAM_CONCLUSION=success rearm
+    assert_success
+    no_post
+}
+
 @test "rearm: only the newest verdict run of the head is touched" {
     verdict_runs 400 500
     verdict_run 500 completed
@@ -239,11 +286,13 @@ JSON
     run grep -n 'github\.event\.workflow_run' "$WORKFLOW"
     local line
     while IFS= read -r line; do
-        [[ "$line" =~ :\ +(if:|UPSTREAM_PATH:|HEAD_SHA:) ]] || { echo "unexpected use: $line"; return 1; }
+        [[ "$line" =~ :\ +(if:|UPSTREAM_PATH:|UPSTREAM_STARTED_AT:|UPSTREAM_CONCLUSION:|HEAD_SHA:) ]] || { echo "unexpected use: $line"; return 1; }
     done <<<"$output"
     # And the single script it runs is ours, with no inline expression.
     [ "$(grep -c '^ *run:' "$WORKFLOW")" -eq 1 ]
     grep -qx '        run: scripts/ci/rearm_verdict.sh' "$WORKFLOW"
+    grep -qF 'UPSTREAM_STARTED_AT: ${{ github.event.workflow_run.run_started_at }}' "$WORKFLOW"
+    grep -qF 'UPSTREAM_CONCLUSION: ${{ github.event.workflow_run.conclusion }}' "$WORKFLOW"
 }
 
 @test "rearm: a cancelled earlier revision cannot trigger a rerun of the live gate" {

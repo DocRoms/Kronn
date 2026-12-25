@@ -43,5 +43,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           UPSTREAM_PATH: ${{ github.event.workflow_run.path }}
+          UPSTREAM_STARTED_AT: ${{ github.event.workflow_run.run_started_at }}
+          UPSTREAM_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
         run: scripts/ci/rearm_verdict.sh
