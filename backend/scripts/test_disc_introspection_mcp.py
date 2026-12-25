@@ -1851,6 +1851,21 @@ class TaskExecPrincipalSurfaceTests(unittest.TestCase):
             ("GET", "/api/models"),
         ])
 
+    def test_review_request_forwards_what_it_declares_and_who_asks(self):
+        declared = next(t for t in self.mod.TOOLS if t["name"] == "review_request")
+        args = {"head": "work", "base": "main", "angle": "masking", "question": "why?",
+                "reviewers": [{"target": "http:a", "model": "m"}], "review_id": "r", "wait_secs": 0}
+        self.assertEqual(set(args), set(declared["inputSchema"]["properties"]))
+        with mock.patch.object(self.mod, "_http", return_value={"success": True, "data": {}}) as http, \
+             mock.patch.object(self.mod, "_disc_id", return_value="room 1"), \
+             mock.patch.object(self.mod, "_session_id_for_caller", side_effect=["s1", None]):
+            self.mod.call_review_request(args)
+            self.mod.call_review_request({"review_id": "r"})
+        self.assertEqual([c.args for c in http.call_args_list], [
+            ("POST", "/api/discussions/room%201/reviews", {**args, "session_id": "s1"}),
+            ("POST", "/api/discussions/room%201/reviews", {"review_id": "r"}),
+        ])
+
     def test_stale_bridge_refuses_capability_mutations_before_http(self):
         self.mod._BRIDGE_SCRIPT_MTIME_AT_LOAD = 1.0
         self.mod._BRIDGE_SCRIPT_SHA256_AT_LOAD = "outdated-contract"

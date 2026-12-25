@@ -951,6 +951,21 @@ TOOLS = [
         }, "required": []},
     },
     {
+        "name": "review_request",
+        "description": (
+            "Review a masked diff with HTTP or Ollama models only, no tools. Give `head` and "
+            "`reviewers`, then read with `review_id`. May be billed. Verify findings. "
+            "See tool_manual."
+        ),
+        "inputSchema": {"type": "object", "properties": {
+            "head": {"type": "string"}, "base": {"type": "string"},
+            "angle": {"type": "string"},
+            "question": {"type": "string"},
+            "reviewers": {"type": "array", "items": {"type": "object"}, "description": "`{target, model, fallbacks?}`: `http:` or `agent:ollama` rows of model_list."},
+            "review_id": {"type": "string"}, "wait_secs": {"type": "integer"},
+        }, "required": []},
+    },
+    {
         "name": "task_exec_prepare",
         "description": (
             "Preflight a Todo from THIS principal room without mutation. Returns `launchable` "
@@ -1315,12 +1330,7 @@ TOOLS = [
                 },
                 "model": {
                     "type": "string",
-                    "description": (
-                        "Optional: the model you run on (e.g. "
-                        "\"claude-opus-4\"). Self-DECLARED, shown in the "
-                        "participant header as declared-at-join. Omit if "
-                        "unknown — Kronn never guesses a model."
-                    ),
+                    "description": "The model you run on, self-declared. Omit if unknown.",
                 },
             },
             "required": ["token"],
@@ -1422,10 +1432,7 @@ TOOLS = [
         "inputSchema": {
             "type": "object",
             "properties": {
-                "disc_id": {"type": "string", "description": (
-                    "Discussion id. The user can copy it from the UI: the "
-                    "#-prefixed pill in the chat header (click = full UUID)."
-                )},
+                "disc_id": {"type": "string", "description": "Discussion id, or the # pill of its header."},
                 "from": {"type": "integer", "description": "Inclusive start (0-based)."},
                 "to": {"type": "integer", "description": "Exclusive end."},
                 "include_notes": {"type": "boolean", "description": "Explicit audit opt-in. Default false."},
@@ -1809,7 +1816,7 @@ TOOLS = [
         "inputSchema": {
             "type": "object",
             "properties": {
-                "workflow_id": {"type": "string", "description": "Workflow id (from `workflow_list`, or the user can copy it from the #-prefixed pill in the workflow detail header)."},
+                "workflow_id": {"type": "string", "description": "From `workflow_list`, or the # pill of the workflow's page."},
                 "step_name": {"type": "string", "description": "Return this step only."},
                 "step_index": {"type": "integer", "description": "1-based position."},
                 "on_failure": {"type": "boolean", "description": "From the rollback chain."},
@@ -1931,7 +1938,7 @@ TOOLS = [
                 "name": {"type": "string"},
                 "prompt_template": {"type": "string"},
                 "agent": {"type": "string"},
-                "variables": {"type": "array", "description": "PromptVariable declarations including source/source_ref/allow_manual_override/control; project_env stores `<env.NAME>` only. `label`/`placeholder` auto-default."},
+                "variables": {"type": "array", "description": "As in `qp_create_draft`."},
                 "description": {"type": "string"},
                 "icon": {"type": "string"},
                 "tier": {"type": "string"},
@@ -2286,11 +2293,11 @@ TOOLS = [
                 "name": {"type": "string"}, "command": {"type": "string"},
                 "args": {"type": "array", "items": {"type": "string"}},
                 "output_format": {"type": "string", "enum": ["json", "csv", "text", "lines"]},
-                "timeout_secs": {"type": "integer"}, "variables": {"type": "array", "description": "PromptVariable declarations including source/source_ref; project_env values resolve at each run."},
+                "timeout_secs": {"type": "integer"}, "variables": {"type": "array", "description": "As in `qe_create_draft`."},
                 "description": {"type": "string"}, "icon": {"type": "string"},
                 "project_id": {
                     "type": "string",
-                    "description": "New project id. Omit to preserve the current binding; pass an empty string to make it global.",
+                    "description": "Omit to keep it; an empty string makes it global.",
                 },
             },
             "required": ["qe_id"],
@@ -2324,7 +2331,7 @@ TOOLS = [
                 "api_pagination": {"type": "object"},
                 "api_timeout_ms": {"type": "integer"},
                 "api_max_retries": {"type": "integer"},
-                "variables": {"type": "array", "description": "PromptVariable declarations including source/source_ref; project_env stores `<env.NAME>` only."},
+                "variables": {"type": "array", "description": "As in `qa_create_draft`."},
                 "profile_ids": {"type": "array", "items": {"type": "string"}},
                 "directive_ids": {"type": "array", "items": {"type": "string"}},
                 "project_id": {"type": "string", "description": "Re-bind to a different project."},
@@ -2379,7 +2386,7 @@ TOOLS = [
                 },
                 "path_params": {
                     "type": "object",
-                    "description": "Path-segment substitutions (e.g. `{ \"owner\": \"DocRoms\", \"repo\": \"Kronn\" }` for `/repos/{owner}/{repo}`).",
+                    "description": "Path substitutions, e.g. `{\"owner\": \"DocRoms\"}` for `/repos/{owner}`.",
                 },
                 "query": {
                     "type": "object",
@@ -2688,7 +2695,7 @@ TOOLS = [
                 "qa_id": {"type": "string", "description": "Quick API id (from `qa_list`)."},
                 "vars": {
                     "type": "object",
-                    "description": "Variable values for the QA's `{{var}}` placeholders, as a flat key→value map (string values). Keys must match the `variables[].name` returned by `qa_list`.",
+                    "description": "Flat map of strings: each `variables[].name` from `qa_list`.",
                 },
             },
             "required": ["qa_id"],
@@ -6467,6 +6474,17 @@ def call_model_list(args):
             query[name] = str(value).lower() if isinstance(value, bool) else value
     suffix = "?" + urllib.parse.urlencode(query) if query else ""
     return _unwrap(_http("GET", "/api/models" + suffix))
+
+
+def call_review_request(args):
+    names = ("head", "base", "angle", "question", "reviewers", "review_id", "wait_secs")
+    body = {name: args[name] for name in names if args.get(name) is not None}
+    # Kronn reads who asks from this session, so a model cannot declare it.
+    session_id = _session_id_for_caller()
+    if session_id:
+        body["session_id"] = session_id
+    path = f"/api/discussions/{urllib.parse.quote(_disc_id(), safe='')}/reviews"
+    return _unwrap(_http("POST", path, body))
 
 
 def _forward_review_rounds(args, body):
@@ -10802,6 +10820,28 @@ TOOL_MANUALS = {
         "`media_generate` with the `connection_id` of `agent_list`. To open a discussion on an exact model: `disc_create({title: \"…\", agent: \"ClaudeCode\", model: \"<id>\"})`. For a review, pass an `http:` or `agent:ollama` row to `review_request`. To delegate a task, the "
         "worker comes from `agent_list`."
     ),
+    "review_request": (
+        "A second opinion on a change of this discussion's project, in one call.\n\n"
+        "Start: `review_request({head: \"<commit or branch>\", base: \"main\", angle: "
+        "\"security\", reviewers: [{target: \"http:<id>\", model: \"<id>\", fallbacks: "
+        "[{target: \"agent:ollama\", model: \"<id>\"}]}]})`. Copy `target` and `model` from an `http:` or `agent:ollama` row of `model_list`. Without "
+        "`base`, the review covers the last commit of `head`; with it, what `head` adds since "
+        "the two parted. Five reviewers at most, three fallbacks each.\n\n"
+        "Kronn builds the context: the diff, then the changed files while they fit. "
+        "`left_out` and `diff_only` name what a reviewer did not see. Secrets are masked and "
+        "files that hold them are never sent. The content goes to the providers you name, and "
+        "only to them.\n\n"
+        "Only Ollama and HTTP connections can review: Kronn calls them itself, without tools. A "
+        "CLI agent keeps tools of its own, so it is refused: ask it in the discussion.\n\n"
+        "`angle` is `general`, `security` or a scope of your own (`masking`). For a review awaited on a pull request (a `pr-review:masking` tag on the task that links PR 12, or a rule of the project), use `angle: \"pr-12:masking\"`, the head of the PR and its `base`, one request per scope: the last commit alone does not count.\n\n"
+        "The call waits up to 90 s (`wait_secs`), then answers with `status: running` and a "
+        "`review_id`: call again with it. `interrupted` means Kronn stopped meanwhile: ask "
+        "again if you still need it.\n\n"
+        "Per reviewer: `answered` with `findings`, `unreadable` with its `text`, or `failed`. "
+        "`served_model` appears when the provider served another name. `failed` lists each model that did not answer and why; only the fallbacks you named "
+        "replace it. `independent` is true when another model family than yours answered. A "
+        "finding is an opinion: check it in the code before you act on it."
+    ),
     "agent_list": (
         "Use `agent_list()` before `task_exec_prepare` when the worker identity is not "
         "already known. For another granted repository pass its `project_id`. Copy the available `worker` unchanged. It is the typed "
@@ -12271,6 +12311,7 @@ DISPATCH = {
     "disc_transfer_session": call_disc_transfer_session,
     "agent_list": call_agent_list,
     "model_list": call_model_list,
+    "review_request": call_review_request,
     "task_exec_prepare": call_task_exec_prepare,
     "task_exec_launch": call_task_exec_launch,
     "task_exec_status": call_task_exec_status,

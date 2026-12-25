@@ -1270,6 +1270,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "341_model_catalog_listed_cost",
         include_str!("sql/341_model_catalog_listed_cost.sql"),
     ),
+    (
+        "342_review_requests",
+        include_str!("sql/342_review_requests.sql"),
+    ),
 ];
 
 /// Copy `config.toml` to `config.toml.backup.enc` (owner-only), encrypted whole

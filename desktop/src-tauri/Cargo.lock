@@ -2602,6 +2602,7 @@ dependencies = [
  "async-trait",
  "axum",
  "chrono",
+ "futures",
  "inventory",
  "kronn-artifacts",
  "kronn-cards",

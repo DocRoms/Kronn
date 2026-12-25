@@ -1519,7 +1519,7 @@ fn build_tool_definitions() -> Vec<Value> {
             "type": "function",
             "function": {
                 "name": "insert_after_line",
-                "description": "Insert text immediately after one existing 1-based anchor line, guarded by a strong 32-to-64-character prefix of the byte-exact `content_sha256` from `read_file`. The anchor bytes are preserved mechanically: this tool has no replacement or deletion argument. Newlines in `new_string` are converted to the file's existing LF or CRLF style. Empty insertions, stale receipts and out-of-range anchors are refused without writing. A `.rs` proposal is syntax-parsed before any durable write.",
+                "description": "Insert text immediately after one existing 1-based anchor line, guarded by a 32-to-64-character prefix of the `content_sha256` from `read_file`. It never replaces or deletes a line. Newlines in `new_string` are converted to the file's existing LF or CRLF style. Empty insertions, stale receipts and out-of-range anchors are refused without writing. A `.rs` proposal is syntax-parsed before any durable write.",
                 "parameters": {
                     "type": "object",
                     "properties": {
