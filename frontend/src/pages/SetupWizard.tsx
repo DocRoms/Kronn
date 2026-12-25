@@ -3,7 +3,9 @@ import { setup as setupApi, agents as agentsApi, projects as projectsApi, config
 import type { SetupStatus, AgentDetection, DetectedRepo } from '../types/generated';
 import { useT } from '../lib/I18nContext';
 import { isStrongDeclined } from '../lib/strongConfirm';
-import { localizedRefusal } from '../lib/userError';
+import { ApiRequestError } from '../lib/apiRequestError';
+import { isLocalizedRefusal, localizedRefusal, projectLocationRefusal } from '../lib/userError';
+import { AgentInstallRefusal } from '../components/AgentInstallRefusal';
 import {
   Cpu, FolderSearch, Scan, ChevronRight, Check, ClipboardList, Download, Loader2, RefreshCw,
   GitBranch, FolderOpen, Eye, Copy, ShieldAlert,
@@ -50,7 +52,7 @@ export function SetupWizard({ initialStatus, onComplete, inDocker = false }: Pro
   const completingRef = useRef(false);
   const [completeError, setCompleteError] = useState<string | null>(null);
   const scannedRef = useRef(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | ApiRequestError | null>(null);
   const [showManualPath, setShowManualPath] = useState(true);
   const [showHidden, setShowHidden] = useState(false);
   const [paths, setPaths] = useState<string[]>(() =>
@@ -129,7 +131,8 @@ export function SetupWizard({ initialStatus, onComplete, inDocker = false }: Pro
     } catch (e) {
       // KT-2332: a closed code dialog is no failure; a missing prerequisite is worded here.
       if (isStrongDeclined(e)) return;
-      setError(e instanceof Error ? localizedRefusal(e, t) : t('setup.installFailed'));
+      if (e instanceof ApiRequestError && isLocalizedRefusal(e)) setError(e);
+      else setError(e instanceof Error ? localizedRefusal(e, t) : t('setup.installFailed'));
     } finally {
       setInstalling(null);
     }
@@ -221,7 +224,7 @@ export function SetupWizard({ initialStatus, onComplete, inDocker = false }: Pro
           await projectsApi.create(repo);
           registered.add(repo.path);
         } catch (e) {
-          throw new Error(`${repo.name} — ${e instanceof Error ? e.message : String(e)}`, { cause: e });
+          throw new Error(`${repo.name} — ${projectLocationRefusal(e, t)}`, { cause: e });
         }
       }
       await setupApi.complete();
@@ -271,7 +274,7 @@ export function SetupWizard({ initialStatus, onComplete, inDocker = false }: Pro
 
         {error && (
           <div className="setup-error">
-            {error}
+            {typeof error === 'string' ? error : <AgentInstallRefusal error={error} t={t} />}
             <button onClick={() => setError(null)} className="setup-error-close">&times;</button>
           </div>
         )}

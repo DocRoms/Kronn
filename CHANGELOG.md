@@ -163,6 +163,9 @@ Release notes for 0.9.3 and earlier are available in the
 
 ### Fixed
 
+- Agents: a failed installation is explained in the interface language, on the
+  agent's row and in the setup wizard, with the installer's own message as the
+  detail (#1016).
 - Task workers, dependency updates: a `pnpm-lock.yaml` in which pnpm 12 also locks
   itself is read. The worker gets its frontend packages, and the updates compare
   the installed versions (#1386).
@@ -578,6 +581,13 @@ Release notes for 0.9.3 and earlier are available in the
 - Reopening an Artifact that has not changed no longer downloads it again. From
   another machine, a 16 MB Artifact reopens in 0.4 s instead of 3 s at 50 Mb/s,
   and Artifacts travel compressed (KT-2073).
+- Plugin settings now explain refusals in your language. If Kronn cannot
+  read an existing plugin context file, the editor stays closed so you
+  cannot accidentally replace the file with a blank template (KT-2377).
+- Adding a project, cloning a repository and changing a project path
+  now explain refusals in your language. If Git finished cloning before
+  the project could be saved, Kronn names the folder you can reuse
+  (KT-2377).
 
 ### Internal
 

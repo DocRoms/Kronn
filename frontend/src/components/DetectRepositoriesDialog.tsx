@@ -3,7 +3,7 @@ import { EyeOff, Loader2, X } from 'lucide-react';
 import { projects as projectsApi } from '../lib/api';
 import { useT } from '../lib/I18nContext';
 import { useDialogFocus } from '../hooks/useDialogFocus';
-import { userError } from '../lib/userError';
+import { projectLocationRefusal, userError } from '../lib/userError';
 import { Button } from './ui/Button';
 import type { DetectedRepo } from '../types/generated';
 import './DetectRepositoriesDialog.css';
@@ -82,7 +82,7 @@ export function DetectRepositoriesDialog({ onClose, onAdded, toast }: DetectRepo
       onAdded();
       onClose();
     } catch (e) {
-      toast(userError(e), 'error');
+      toast(projectLocationRefusal(e, t), 'error');
       // What was created before the failure is on the page: the list refreshes.
       if (added > 0) onAdded();
       setAdding(false);

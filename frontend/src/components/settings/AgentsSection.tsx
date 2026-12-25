@@ -2,8 +2,9 @@ import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, type 
 import { useT } from '../../lib/I18nContext';
 import { config as configApi, agents as agentsApi, usage as usageApi, nvidia as nvidiaApi, externalApi, comfyui as comfyuiApi } from '../../lib/api';
 import { catalogModelOptions, modelRuntimeTargetId } from '../../lib/modelCatalogSelection';
-import { localizedRefusal, userError } from '../../lib/userError';
+import { userError } from '../../lib/userError';
 import { ApiRequestError } from '../../lib/apiRequestError';
+import { AgentInstallRefusal } from '../AgentInstallRefusal';
 import { isStrongDeclined } from '../../lib/strongConfirm';
 import { useAsyncGuard } from '../../hooks/useAsyncGuard';
 import { Tabs } from '../ui/Tabs';
@@ -254,7 +255,7 @@ export function AgentsSection({
   });
   const [installing, setInstalling] = useState<string | null>(null);
   // KT-2332 — a missing prerequisite is told on the agent's card, in the interface's language.
-  const [installRefusal, setInstallRefusal] = useState<{ agent: AgentType; message: string } | null>(null);
+  const [installRefusal, setInstallRefusal] = useState<{ agent: AgentType; error: ApiRequestError } | null>(null);
   const [newKeyInputs, setNewKeyInputs] = useState<Record<string, { name: string; value: string }>>({});
   const [addingKeyFor, setAddingKeyFor] = useState<string | null>(null);
   const [tokenVisible, setTokenVisible] = useState<Set<string>>(new Set());
@@ -701,8 +702,8 @@ export function AgentsSection({
       refetchAgents();
     } catch (e) {
       if (isStrongDeclined(e)) return;
-      if (e instanceof ApiRequestError && e.code === 'agent_prerequisite_missing') {
-        setInstallRefusal({ agent: agent.agent_type, message: localizedRefusal(e, t) });
+      if (e instanceof ApiRequestError && (e.code === 'agent_prerequisite_missing' || e.code === 'agent_install_failed')) {
+        setInstallRefusal({ agent: agent.agent_type, error: e });
         return;
       }
       // Surface the failure so the user knows the install didn't go
@@ -1406,7 +1407,7 @@ export function AgentsSection({
                     )}
                     {installRefusal?.agent === agent.agent_type && (
                       <div className="set-agent-runtime-warning" role="alert" data-testid={`agent-install-refusal-${agent.agent_type}`}>
-                        {installRefusal.message}
+                        <AgentInstallRefusal error={installRefusal.error} t={t} />
                       </div>
                     )}
                     {(agent.path || agent.fallback_command?.length) && (
@@ -2104,7 +2105,7 @@ export function AgentsSection({
                             </Button>
                             {installRefusal?.agent === agent.agent_type && (
                               <div className="set-agent-runtime-warning set-agent-install-refusal" role="alert" data-testid={`agent-install-refusal-${agent.agent_type}`}>
-                                {installRefusal.message}
+                                <AgentInstallRefusal error={installRefusal.error} t={t} />
                               </div>
                             )}
                           </li>

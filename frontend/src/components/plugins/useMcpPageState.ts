@@ -4,7 +4,7 @@ import { useT } from '../../lib/I18nContext';
 import { useIsMobile } from '../../hooks/useMediaQuery';
 import { useToast } from '../../hooks/useToast';
 import type { ToastFn } from '../../hooks/useToast';
-import { localizedRefusal, userError } from '../../lib/userError';
+import { localizedRefusal } from '../../lib/userError';
 import { isStrongDeclined } from '../../lib/strongConfirm';
 import type { SelectionReason } from '../../lib/routes';
 import type { AgentType, McpDefinition, McpOverview, Project } from '../../types/generated';
@@ -271,7 +271,7 @@ export function useMcpPageState({ projects, mcpOverview, mcpRegistry, refetchMcp
                   return;
                 }
                 console.warn('Spec saved but env PATCH failed:', envErr);
-                toast(t('mcp.custom.specSavedEnvFailed', userError(envErr)), 'error');
+                toast(t('mcp.custom.specSavedEnvFailed', localizedRefusal(envErr, t)), 'error');
                 resetAddMcp();
                 refetchMcps();
                 return;
@@ -303,7 +303,7 @@ export function useMcpPageState({ projects, mcpOverview, mcpRegistry, refetchMcp
               } catch (scopeErr) {
                 if (!isStrongDeclined(scopeErr)) {
                   console.warn('Spec saved but scope PATCH failed:', scopeErr);
-                  toast(t('common.actionFailed', userError(scopeErr)), 'error');
+                  toast(t('common.actionFailed', localizedRefusal(scopeErr, t)), 'error');
                   resetAddMcp();
                   refetchMcps();
                   return;
@@ -333,7 +333,7 @@ export function useMcpPageState({ projects, mcpOverview, mcpRegistry, refetchMcp
                 );
               } catch (cleanupErr) {
                 console.warn('cleanup_orphan_env failed:', cleanupErr);
-                toast(t('mcp.custom.orphanEnvCleanFailed', userError(cleanupErr)), 'error');
+                toast(t('mcp.custom.orphanEnvCleanFailed', localizedRefusal(cleanupErr, t)), 'error');
               }
             }
           }
@@ -344,7 +344,7 @@ export function useMcpPageState({ projects, mcpOverview, mcpRegistry, refetchMcp
           // A declined code saved nothing: no error, the form stays open.
           if (isStrongDeclined(e)) return;
           console.warn('Failed to update Custom API:', e);
-          toast(t('mcp.custom.error', userError(e)), 'error');
+          toast(t('mcp.custom.error', localizedRefusal(e, t)), 'error');
         }
         return;
       }
@@ -399,7 +399,7 @@ export function useMcpPageState({ projects, mcpOverview, mcpRegistry, refetchMcp
       } catch (e) {
         if (isStrongDeclined(e)) return;
         console.warn('Failed to add Custom API:', e);
-        toast(t('mcp.custom.error', userError(e)), 'error');
+        toast(t('mcp.custom.error', localizedRefusal(e, t)), 'error');
       }
       return;
     }

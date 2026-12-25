@@ -381,12 +381,13 @@ pub async fn create(
     // `..` component would let a remote caller (peer / future multi-user mode)
     // anchor reads outside the intended scan roots.
     if scanner::contains_parent_dir(&repo.path) {
-        return Json(ApiResponse::err(
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::ProjectPathParent,
             "Project path may not contain '..' components",
         ));
     }
     if let Some(refusal) = data_dir_refusal(&repo.path) {
-        return Json(ApiResponse::err_coded(ApiErrorCode::Validation, refusal));
+        return Json(super::protected_project_path(refusal));
     }
 
     // A scan lists the repositories already registered too: sending one back
@@ -401,7 +402,10 @@ pub async fn create(
         .await
         .unwrap_or(false);
     if duplicate {
-        return Json(ApiResponse::err("A project with this path already exists"));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::ProjectPathTaken,
+            "A project with this path already exists",
+        ));
     }
 
     let now = Utc::now();
@@ -452,7 +456,10 @@ pub async fn create(
                 super::sync_new_project(&state, &project.id, &project.path).await;
             Json(ApiResponse::ok(project))
         }
-        Err(e) => Json(ApiResponse::err(format!("DB error: {}", e))),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::ProjectSaveFailed,
+            format!("DB error: {}", e),
+        )),
     }
 }
 
@@ -478,20 +485,27 @@ pub async fn add_folder(
     Json(req): Json<AddFolderRequest>,
 ) -> Json<ApiResponse<Project>> {
     if scanner::contains_parent_dir(&req.path) {
-        return Json(ApiResponse::err(
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::ProjectPathParent,
             "Project path may not contain '..' components",
         ));
     }
 
     if let Some(refusal) = data_dir_refusal(&req.path) {
-        return Json(ApiResponse::err(refusal));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::ProjectPathProtected,
+            refusal,
+        ));
     }
     let resolved = crate::core::scanner::resolve_host_path(&req.path);
     if !resolved.is_dir() {
-        return Json(ApiResponse::err(format!(
-            "Directory does not exist: {}",
-            resolved.display()
-        )));
+        return Json(
+            ApiResponse::err_coded(
+                ApiErrorCode::ProjectPathMissing,
+                format!("Directory does not exist: {}", resolved.display()),
+            )
+            .with_error_params([("folder".into(), resolved.display().to_string())].into()),
+        );
     }
 
     // Auto-detect name from last path component if not provided.
@@ -517,7 +531,10 @@ pub async fn add_folder(
         .await
         .unwrap_or(false);
     if duplicate {
-        return Json(ApiResponse::err("A project with this path already exists"));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::ProjectPathTaken,
+            "A project with this path already exists",
+        ));
     }
 
     // If there's a .git, detect remote + branch.
@@ -637,7 +654,10 @@ pub async fn add_folder(
                 super::sync_new_project(&state, &project.id, &project.path).await;
             Json(ApiResponse::ok(project))
         }
-        Err(e) => Json(ApiResponse::err(format!("DB error: {}", e))),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::ProjectSaveFailed,
+            format!("DB error: {}", e),
+        )),
     }
 }
 
@@ -1555,22 +1575,37 @@ pub async fn remap_path(
 ) -> Json<ApiResponse<()>> {
     let new_path = match req.get("path").and_then(|v| v.as_str()) {
         Some(p) => p.to_string(),
-        None => return Json(ApiResponse::err("Missing 'path' field".to_string())),
+        None => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::ProjectPathRequired,
+                "Missing 'path' field".to_string(),
+            ))
+        }
     };
 
     // Reject traversal first — same reasoning as POST /api/projects.
     if scanner::contains_parent_dir(&new_path) {
-        return Json(ApiResponse::err(
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::ProjectPathParent,
             "Path may not contain '..' components".to_string(),
         ));
     }
 
     if let Some(refusal) = data_dir_refusal(&new_path) {
-        return Json(ApiResponse::err(refusal));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::ProjectPathProtected,
+            refusal,
+        ));
     }
     // Validate path exists
     if !std::path::Path::new(&new_path).exists() {
-        return Json(ApiResponse::err("Path does not exist".to_string()));
+        return Json(
+            ApiResponse::err_coded(
+                ApiErrorCode::ProjectPathMissing,
+                "Path does not exist".to_string(),
+            )
+            .with_error_params([("folder".into(), new_path)].into()),
+        );
     }
 
     let lookup = id.clone();
@@ -1605,8 +1640,14 @@ pub async fn remap_path(
             super::resync_project_assets(&state, &id).await;
             Json(ApiResponse::ok(()))
         }
-        Ok(false) => Json(ApiResponse::err("Project not found".to_string())),
-        Err(e) => Json(ApiResponse::err(format!("DB error: {}", e))),
+        Ok(false) => Json(ApiResponse::err_coded(
+            ApiErrorCode::ProjectMissing,
+            "Project not found".to_string(),
+        )),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::ProjectSaveFailed,
+            format!("DB error: {}", e),
+        )),
     }
 }
 

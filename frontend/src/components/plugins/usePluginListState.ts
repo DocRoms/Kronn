@@ -5,7 +5,8 @@ import { useAsyncGuard } from '../../hooks/useAsyncGuard';
 import { useObjectPins } from '../../hooks/useObjectPins';
 import { usePersistentSidebarOpen } from '../../hooks/usePersistentSidebarOpen';
 import { useCollectionView, type CollectionView } from '../../hooks/useCollectionView';
-import { localizedRefusal, userError } from '../../lib/userError';
+import { ApiRequestError } from '../../lib/apiRequestError';
+import { localizedRefusal } from '../../lib/userError';
 import { isStrongDeclined } from '../../lib/strongConfirm';
 import { deleteEach } from '../../lib/deleteEach';
 import type { SelectionReason } from '../../lib/routes';
@@ -114,7 +115,7 @@ export function usePluginListState({ projects, mcpOverview, mcpRegistry, refetch
       await mcpsApi.updateConfig(configId, { pinned });
       refetchMcps();
     },
-    onError: error => toast(t('collection.favoriteError', userError(error)), 'error'),
+    onError: error => toast(t('collection.favoriteError', localizedRefusal(error, t)), 'error'),
   });
   useEffect(() => {
     try {
@@ -174,7 +175,7 @@ export function usePluginListState({ projects, mcpOverview, mcpRegistry, refetch
       refetchMcps();
     } catch (error) {
       console.warn('Failed to probe plugin:', error);
-      toast(t('mcp.probeFailed', userError(error)), 'error');
+      toast(t('mcp.probeFailed', localizedRefusal(error, t)), 'error');
     } finally {
       setProbingConfigId(null);
     }
@@ -193,7 +194,7 @@ export function usePluginListState({ projects, mcpOverview, mcpRegistry, refetch
       toast(t(result.rate_limited ? 'mcp.tokenCheck.recent' : 'mcp.tokenCheck.done'), 'success');
     } catch (error) {
       console.warn('Failed to check the token:', error);
-      toast(t('mcp.tokenCheck.failed', userError(error)), 'error');
+      toast(t('mcp.tokenCheck.failed', localizedRefusal(error, t)), 'error');
     } finally {
       setCheckingTokenId(null);
     }
@@ -209,7 +210,7 @@ export function usePluginListState({ projects, mcpOverview, mcpRegistry, refetch
       refetchMcps();
       toast(t('mcp.launchApproval.done'), 'success');
     } catch (error) {
-      if (!isStrongDeclined(error)) toast(t('mcp.launchApproval.failed', userError(error)), 'error');
+      if (!isStrongDeclined(error)) toast(t('mcp.launchApproval.failed', localizedRefusal(error, t)), 'error');
     } finally {
       setApprovingLaunchId(null);
     }
@@ -224,7 +225,7 @@ export function usePluginListState({ projects, mcpOverview, mcpRegistry, refetch
       toast(tp('mcp.tokenCheck.allDone', results.length, refused), refused > 0 ? 'error' : 'success');
     } catch (error) {
       console.warn('Failed to check the tokens:', error);
-      toast(t('mcp.tokenCheck.failed', userError(error)), 'error');
+      toast(t('mcp.tokenCheck.failed', localizedRefusal(error, t)), 'error');
     } finally {
       setCheckingAllTokens(false);
     }
@@ -252,7 +253,7 @@ export function usePluginListState({ projects, mcpOverview, mcpRegistry, refetch
       toast(tp('mcp.projectTestComplete', results.length), 'success');
     } catch (error) {
       console.warn('Failed to test plugin project:', error);
-      toast(t('mcp.projectTestFailed', userError(error)), 'error');
+      toast(t('mcp.projectTestFailed', localizedRefusal(error, t)), 'error');
     } finally {
       setTestingProjectId(null);
     }
@@ -264,7 +265,7 @@ export function usePluginListState({ projects, mcpOverview, mcpRegistry, refetch
       setRescanPreview(await mcpsApi.refresh(true));
     } catch (error) {
       console.warn('Failed to preview MCP rescan:', error);
-      toast(t('mcp.rescanFailed', userError(error)), 'error');
+      toast(t('mcp.rescanFailed', localizedRefusal(error, t)), 'error');
     } finally {
       setSyncing(false);
     }
@@ -285,7 +286,7 @@ export function usePluginListState({ projects, mcpOverview, mcpRegistry, refetch
       ), 'success');
     } catch (error) {
       console.warn('Failed to apply MCP rescan:', error);
-      toast(t('mcp.rescanFailed', userError(error)), 'error');
+      toast(t('mcp.rescanFailed', localizedRefusal(error, t)), 'error');
     } finally {
       setSyncing(false);
     }
@@ -299,7 +300,7 @@ export function usePluginListState({ projects, mcpOverview, mcpRegistry, refetch
       } catch (e) {
         if (isStrongDeclined(e)) return;
         console.warn('Failed to set preferred plugin interface:', e);
-        toast(t('common.actionFailed', userError(e)), 'error');
+        toast(t('common.actionFailed', localizedRefusal(e, t)), 'error');
       }
     },
   );
@@ -313,7 +314,7 @@ export function usePluginListState({ projects, mcpOverview, mcpRegistry, refetch
     } catch (e) {
       if (isStrongDeclined(e)) return;
       console.warn('Failed to save label:', e);
-      toast(t('common.actionFailed', userError(e)), 'error');
+      toast(t('common.actionFailed', localizedRefusal(e, t)), 'error');
     }
   };
 
@@ -331,7 +332,7 @@ export function usePluginListState({ projects, mcpOverview, mcpRegistry, refetch
       // KT-2332: a declined code deletes nothing and reports nothing; the sheet stays open.
       if (isStrongDeclined(e)) return false;
       console.warn('Failed to delete MCP config:', e);
-      toast(t('mcp.deleteConfigError', userError(e)), 'error');
+      toast(t('mcp.deleteConfigError', localizedRefusal(e, t)), 'error');
       return false;
     }
   };
@@ -345,7 +346,7 @@ export function usePluginListState({ projects, mcpOverview, mcpRegistry, refetch
       refetchMcps();
       toast(tp('collection.deleteSuccess', deleted.length), 'success');
     }
-    if (failure !== undefined) toast(t('collection.deleteError', userError(failure)), 'error');
+    if (failure !== undefined) toast(t('collection.deleteError', localizedRefusal(failure, t)), 'error');
     if (codesRanOut) toast(t('collection.deleteCodesRanOut'), 'error');
     if (left !== undefined) throw left;
   };
@@ -363,7 +364,7 @@ export function usePluginListState({ projects, mcpOverview, mcpRegistry, refetch
       // KT-2342: a declined code leaves the scope as stored.
       if (isStrongDeclined(e)) return;
       console.warn('Failed to toggle global:', e);
-      toast(t('common.actionFailed', userError(e)), 'error');
+      toast(t('common.actionFailed', localizedRefusal(e, t)), 'error');
     }
   };
 
@@ -379,7 +380,7 @@ export function usePluginListState({ projects, mcpOverview, mcpRegistry, refetch
     } catch (e) {
       if (isStrongDeclined(e)) return;
       console.warn('Failed to toggle general scope:', e);
-      toast(t('common.actionFailed', userError(e)), 'error');
+      toast(t('common.actionFailed', localizedRefusal(e, t)), 'error');
     }
   };
 
@@ -393,7 +394,7 @@ export function usePluginListState({ projects, mcpOverview, mcpRegistry, refetch
       return true;
     } catch (e) {
       if (isStrongDeclined(e)) return false;
-      toast(t('common.actionFailed', userError(e)), 'error');
+      toast(t('common.actionFailed', localizedRefusal(e, t)), 'error');
       return false;
     }
   };
@@ -405,7 +406,7 @@ export function usePluginListState({ projects, mcpOverview, mcpRegistry, refetch
     } catch (e) {
       if (isStrongDeclined(e)) return;
       console.warn('Failed to set host_sync:', e);
-      toast(t('common.actionFailed', userError(e)), 'error');
+      toast(t('common.actionFailed', localizedRefusal(e, t)), 'error');
     }
   };
 
@@ -425,7 +426,7 @@ export function usePluginListState({ projects, mcpOverview, mcpRegistry, refetch
     } catch (e) {
       if (isStrongDeclined(e)) return;
       console.warn('Failed to toggle project:', e);
-      toast(t('common.actionFailed', userError(e)), 'error');
+      toast(t('common.actionFailed', localizedRefusal(e, t)), 'error');
     }
   };
 
@@ -452,6 +453,10 @@ export function usePluginListState({ projects, mcpOverview, mcpRegistry, refetch
       // A declined code opens nothing: the values were not unreadable, only not asked for.
       if (isStrongDeclined(e)) return false;
       console.warn('Failed to load secrets:', e);
+      if (e instanceof ApiRequestError && (e.code === 'plugin_config_missing' || e.code === 'plugin_key_missing')) {
+        toast(t('common.actionFailed', localizedRefusal(e, t)), 'error');
+        return false;
+      }
       // Enter edit mode with empty values so the user can re-enter tokens
       const cfg = mcpOverview.configs.find(c => c.id === configId);
       const env: Record<string, string> = {};
@@ -514,7 +519,15 @@ export function usePluginListState({ projects, mcpOverview, mcpRegistry, refetch
     try {
       const entry = await mcpsApi.getContext(projectId, slug);
       setContextEditor({ projectId, projectName, slug, content: entry.content });
-    } catch {
+    } catch (error) {
+      // Keep the legacy fallback for older servers. A failed read of an existing
+      // context must not offer to replace it with an empty template.
+      const missing = error instanceof ApiRequestError && (error.code === 'plugin_context_missing'
+        || (!error.code && error.body !== undefined));
+      if (!missing) {
+        toast(t('common.actionFailed', localizedRefusal(error, t)), 'error');
+        return;
+      }
       // File might not exist yet — create with empty marker
       setContextEditor({ projectId, projectName, slug, content: `# ${configLabel} — Usage Context\n\n> Instructions for AI agents using **${configLabel}** in this project.\n> Edit this file with project-specific rules.\n\n## Rules\n\n` });
     }
@@ -528,7 +541,7 @@ export function usePluginListState({ projects, mcpOverview, mcpRegistry, refetch
       setContextEditor(null);
     } catch (e) {
       console.warn('Failed to save context:', e);
-      toast(t('common.actionFailed', userError(e)), 'error');
+      toast(t('common.actionFailed', localizedRefusal(e, t)), 'error');
     } finally {
       setContextSaving(false);
     }

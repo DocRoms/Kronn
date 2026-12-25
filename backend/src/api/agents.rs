@@ -142,8 +142,14 @@ async fn install_checked(state: AppState, agent_type: AgentType) -> Json<ApiResp
             resync_mcp_configs_after_install(&state).await;
             Json(ApiResponse::ok(output))
         }
-        Err(e) => Json(ApiResponse::err(format!("{}", e))),
+        Err(error) => Json(install_failed(&error)),
     }
+}
+
+/// The installer ran and failed: the screen words the code, and shows what the
+/// installer said under « Details ».
+fn install_failed(error: &anyhow::Error) -> ApiResponse<String> {
+    ApiResponse::err_coded(ApiErrorCode::AgentInstallFailed, error.to_string())
 }
 
 /// POST /api/agents/uninstall
@@ -379,4 +385,16 @@ pub async fn reachability(
             }
         });
     Json(ApiResponse::ok(futures::future::join_all(checks).await))
+}
+
+#[cfg(test)]
+mod install_tests {
+    #[test]
+    fn a_failed_installer_answers_with_a_code_and_what_it_said() {
+        let error = anyhow::anyhow!("Installation failed: npm ERR! code EACCES");
+        let answer = serde_json::to_value(super::install_failed(&error)).unwrap();
+        assert_eq!(answer["success"], false);
+        assert_eq!(answer["error_code"], "agent_install_failed");
+        assert_eq!(answer["error"], "Installation failed: npm ERR! code EACCES");
+    }
 }

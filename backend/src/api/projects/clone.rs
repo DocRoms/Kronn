@@ -200,14 +200,18 @@ pub async fn clone_project(
 ) -> Json<ApiResponse<CloneProjectResponse>> {
     let url = req.url.trim().to_string();
     if url.is_empty() {
-        return Json(ApiResponse::err("Repository URL is required"));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::ProjectCloneUrl,
+            "Repository URL is required",
+        ));
     }
 
     // Extract name from URL: last segment, remove .git suffix
     let repo_name = super::clone_repo_name(&url, req.name.as_deref());
 
     if repo_name.is_empty() {
-        return Json(ApiResponse::err(
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::ProjectCloneName,
             "Could not determine repository name from URL",
         ));
     }
@@ -216,7 +220,7 @@ pub async fn clone_project(
     let parent_dir = determine_parent_dir(&state).await;
     let parent_dir = match parent_dir {
         Ok(d) => d,
-        Err(e) => return Json(ApiResponse::err(e)),
+        Err(e) => return Json(ApiResponse::err_coded(ApiErrorCode::ProjectNoParent, e)),
     };
 
     // Sanitize name for directory (kebab-case)
@@ -230,20 +234,31 @@ pub async fn clone_project(
     let host_path = resolved_parent.join(&dir_name);
 
     if let Some(refusal) = super::data_dir_refusal(&host_path) {
-        return Json(ApiResponse::err_coded(ApiErrorCode::Validation, refusal));
+        return Json(super::protected_project_path(refusal));
     }
     if host_path.exists() {
-        return Json(ApiResponse::err(format!(
-            "Directory already exists: {}",
-            project_path
-        )));
+        return Json(
+            ApiResponse::err_coded(
+                ApiErrorCode::ProjectFolderExists,
+                format!("Directory already exists: {}", project_path),
+            )
+            .with_error_params([("folder".into(), project_path)].into()),
+        );
     }
 
     // Git clone — try the bare URL (native credential helper) first, then any
     // configured PAT, then SSH. See `clone_with_fallbacks`.
     let winning_url = match clone_with_fallbacks(&url, &host_path, &state).await {
         Ok(w) => w,
-        Err(e) => return Json(ApiResponse::err(format!("git clone failed: {e}"))),
+        Err(e) => {
+            return Json(
+                ApiResponse::err_coded(
+                    ApiErrorCode::ProjectCloneFailed,
+                    format!("git clone failed: {e}"),
+                )
+                .with_error_params([("detail".into(), e)].into()),
+            )
+        }
     };
 
     // If we cloned via a token-injected HTTPS URL, reset origin to the original
@@ -298,7 +313,10 @@ pub async fn clone_project(
         .with_conn(move |conn| crate::db::projects::insert_project(conn, &p))
         .await
     {
-        return Json(ApiResponse::err(format!("DB error: {}", e)));
+        return Json(
+            ApiResponse::err_coded(ApiErrorCode::ProjectCloneSave, format!("DB error: {}", e))
+                .with_error_params([("folder".into(), project_path)].into()),
+        );
     }
     // KT-1751: the project owns its tree from now on.
     crate::core::task_worker_lane_settings::register_project(std::path::Path::new(&project.path));
@@ -419,8 +437,18 @@ pub async fn clone_and_remap(
         .await
     {
         Ok(Some(p)) => p,
-        Ok(None) => return Json(ApiResponse::err("Project not found")),
-        Err(e) => return Json(ApiResponse::err(format!("DB error: {e}"))),
+        Ok(None) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::ProjectMissing,
+                "Project not found",
+            ))
+        }
+        Err(e) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::ProjectReadFailed,
+                format!("DB error: {e}"),
+            ))
+        }
     };
     let url = match project
         .repo_url
@@ -430,19 +458,22 @@ pub async fn clone_and_remap(
     {
         Some(u) => u.to_string(),
         None => {
-            return Json(ApiResponse::err(
-                "This project has no repository URL to clone. Remap it to an existing local folder instead.",
-            ))
+            let message = "This project has no repository URL to clone. Remap it to an existing local folder instead.";
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::ProjectRemapUrl,
+                message,
+            ));
         }
     };
 
     // Resolve a parent directory that exists on this host.
     let parent_dir = match resolve_existing_clone_parent(&state, req.parent_dir.as_deref()).await {
         Ok(d) => d,
-        Err(e) => return Json(ApiResponse::err(e)),
+        Err(e) => return Json(ApiResponse::err_coded(ApiErrorCode::ProjectCloneParent, e)),
     };
     if scanner::contains_parent_dir(&parent_dir) {
-        return Json(ApiResponse::err(
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::ProjectPathParent,
             "Parent directory may not contain '..' components",
         ));
     }
@@ -465,12 +496,16 @@ pub async fn clone_and_remap(
     let resolved_parent = scanner::resolve_host_path(&parent_dir);
     let host_path = resolved_parent.join(&dir_name);
     if let Some(refusal) = super::data_dir_refusal(&host_path) {
-        return Json(ApiResponse::err_coded(ApiErrorCode::Validation, refusal));
+        return Json(super::protected_project_path(refusal));
     }
     if host_path.exists() {
-        return Json(ApiResponse::err(format!(
+        let message = format!(
             "Directory already exists: {project_path}. Remap to it directly instead of cloning."
-        )));
+        );
+        return Json(
+            ApiResponse::err_coded(ApiErrorCode::ProjectRemapExists, message)
+                .with_error_params([("folder".into(), project_path)].into()),
+        );
     }
 
     // Git clone — bare URL (native credential helper) first, then any
@@ -479,7 +514,15 @@ pub async fn clone_and_remap(
     // personal-account PAT does not — so we must try the native auth first.
     let winning_url = match clone_with_fallbacks(&url, &host_path, &state).await {
         Ok(w) => w,
-        Err(e) => return Json(ApiResponse::err(format!("git clone failed: {e}"))),
+        Err(e) => {
+            return Json(
+                ApiResponse::err_coded(
+                    ApiErrorCode::ProjectCloneFailed,
+                    format!("git clone failed: {e}"),
+                )
+                .with_error_params([("detail".into(), e)].into()),
+            )
+        }
     };
     // Scrub the token from .git/config only when we cloned via a token-injected
     // HTTPS URL; a bare/SSH clone already has a clean origin.
@@ -510,8 +553,18 @@ pub async fn clone_and_remap(
                 std::path::Path::new(&project_path),
             );
         }
-        Ok(false) => return Json(ApiResponse::err("Project not found")),
-        Err(e) => return Json(ApiResponse::err(format!("DB error: {e}"))),
+        Ok(false) => {
+            return Json(
+                ApiResponse::err_coded(ApiErrorCode::ProjectCloneSave, "Project not found")
+                    .with_error_params([("folder".into(), project_path)].into()),
+            )
+        }
+        Err(e) => {
+            return Json(
+                ApiResponse::err_coded(ApiErrorCode::ProjectCloneSave, format!("DB error: {e}"))
+                    .with_error_params([("folder".into(), project_path)].into()),
+            )
+        }
     }
 
     // Sync plugins (MCP) + native skills/profiles to the new path.

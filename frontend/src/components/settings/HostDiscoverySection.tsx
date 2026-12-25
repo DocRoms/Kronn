@@ -161,11 +161,11 @@ export function HostDiscoverySection({ t }: HostDiscoverySectionProps) {
       setEntries(data);
       setLoadedAt(new Date());
     } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(localizedRefusal(e, t));
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [t]);
 
   useEffect(() => {
     let active = true;
@@ -176,13 +176,13 @@ export function HostDiscoverySection({ t }: HostDiscoverySectionProps) {
         setLoadedAt(new Date());
       })
       .catch(error => {
-        if (active) setError(error instanceof Error ? error.message : String(error));
+        if (active) setError(localizedRefusal(error, t));
       })
       .finally(() => {
         if (active) setLoading(false);
       });
     return () => { active = false; };
-  }, []);
+  }, [t]);
 
   // Group entries by scope for display
   const groups = new Map<string, { scope: HostScope; items: DiscoveredHostMcp[] }>();

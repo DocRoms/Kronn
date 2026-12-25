@@ -2,7 +2,7 @@ import '../pages/Dashboard.css';
 import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import { planning, projects as projectsApi, externalApi, type ExternalApiConnectionView } from '../lib/api';
 import { useT } from '../lib/I18nContext';
-import { userError } from '../lib/userError';
+import { projectLocationRefusal, userError } from '../lib/userError';
 import { isUnverifiedAgentsRefusal } from '../lib/auditRefusal';
 import { useIsMobile } from '../hooks/useMediaQuery';
 import { isValidationDisc, isBriefingDisc, isBootstrapDisc, isTrackerMcp } from '../lib/constants';
@@ -853,7 +853,7 @@ export function ProjectCard({
       toast(t('projects.remap.successToast', proj.name), 'success');
       onRefetch();
     } catch (e) {
-      setRemapError(e instanceof Error ? e.message : String(e));
+      setRemapError(projectLocationRefusal(e, t));
     } finally {
       setRemapping(false);
       remapGuard.current = false;
@@ -875,7 +875,7 @@ export function ProjectCard({
       toast(t('projects.remap.cloneSuccessToast', proj.name, res.new_path), 'success');
       onRefetch();
     } catch (e) {
-      setRemapError(e instanceof Error ? e.message : String(e));
+      setRemapError(projectLocationRefusal(e, t));
     } finally {
       setCloning(false);
       cloneGuard.current = false;

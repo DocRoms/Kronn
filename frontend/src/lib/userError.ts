@@ -119,6 +119,8 @@ const CODED_REFUSALS: Readonly<Record<string, readonly CodedSentence[]>> = {
   isolated_base_unresolved: [{ key: 'refusal.isolatedBaseUnresolved', params: [] }],
   // KT-2332 — an agent install whose prerequisite (Node.js, uv, Homebrew) is missing.
   agent_prerequisite_missing: [{ key: 'refusal.agentPrerequisiteMissing', params: ['program', 'url'] }],
+  // KT-2674 — the installer ran and failed: what it said is the detail.
+  agent_install_failed: [{ key: 'refusal.agentInstallFailed', params: [] }],
   // KT-2334 — the first enrolment's admin secret: absent, or not the current one.
   admin_secret_missing: [{ key: 'refusal.adminSecretMissing', params: [] }],
   admin_secret_wrong: [{ key: 'refusal.adminSecretWrong', params: [] }],
@@ -142,6 +144,22 @@ const CODED_REFUSALS: Readonly<Record<string, readonly CodedSentence[]>> = {
   project_parent_missing: [{ key: 'refusal.projectParentMissing', params: ['folder'] }],
   project_no_parent: [{ key: 'refusal.projectNoParent', params: [] }],
   project_create_failed: [{ key: 'refusal.projectCreateFailed', params: ['detail'] }],
+  // KT-2377 — project registration, cloning and path changes.
+  project_path_parent: [{ key: 'refusal.projectPathParent', params: [] }],
+  project_path_protected: [{ key: 'refusal.projectPathProtected', params: [] }],
+  project_path_taken: [{ key: 'refusal.projectPathTaken', params: [] }],
+  project_path_required: [{ key: 'refusal.projectPathRequired', params: [] }],
+  project_path_missing: [{ key: 'refusal.projectPathMissing', params: ['folder'] }],
+  project_save_failed: [{ key: 'refusal.projectSaveFailed', params: [] }],
+  project_missing: [{ key: 'refusal.projectMissing', params: [] }],
+  project_read_failed: [{ key: 'refusal.projectReadFailed', params: [] }],
+  project_clone_url: [{ key: 'refusal.projectCloneUrl', params: [] }],
+  project_clone_name: [{ key: 'refusal.projectCloneName', params: [] }],
+  project_clone_parent: [{ key: 'refusal.projectCloneParent', params: [] }],
+  project_clone_failed: [{ key: 'refusal.projectCloneFailed', params: ['detail'] }],
+  project_clone_save: [{ key: 'refusal.projectCloneSave', params: ['folder'] }],
+  project_remap_url: [{ key: 'refusal.projectRemapUrl', params: [] }],
+  project_remap_exists: [{ key: 'refusal.projectRemapExists', params: ['folder'] }],
   bootstrap_agent_cannot_audit: [{ key: 'refusal.bootstrapAgentCannotAudit', params: ['agent'] }],
   bootstrap_agent_unavailable: [{ key: 'refusal.bootstrapAgentUnavailable', params: ['agent'] }],
   bootstrap_agent_not_installed: [{ key: 'refusal.bootstrapAgentNotInstalled', params: ['agent'] }],
@@ -154,6 +172,33 @@ const CODED_REFUSALS: Readonly<Record<string, readonly CodedSentence[]>> = {
   sub_workflow_child_disabled: [{ key: 'refusal.subWorkflowChildDisabled', params: ['step', 'child'] }],
   // KT-2355 — a plugin env no launch may carry (an empty name, `=` or a NUL byte).
   plugin_env_invalid: [{ key: 'refusal.pluginEnvInvalid', params: [] }],
+  // KT-2377 — plugin settings, including the custom API editor.
+  plugin_key_missing: [{ key: 'refusal.pluginKeyMissing', params: [] }],
+  plugin_config_missing: [{ key: 'refusal.pluginConfigMissing', params: [] }],
+  plugin_server_missing: [{ key: 'refusal.pluginServerMissing', params: [] }],
+  plugin_project_missing: [{ key: 'refusal.pluginProjectMissing', params: [] }],
+  plugin_interface_missing: [{ key: 'refusal.pluginInterfaceMissing', params: [] }],
+  plugin_launch_changed: [{ key: 'refusal.pluginLaunchChanged', params: [] }],
+  plugin_args_limit: [{ key: 'refusal.pluginArgsLimit', params: ['max', 'bytes'] }],
+  plugin_args_masked: [{ key: 'refusal.pluginArgsMasked', params: [] }],
+  plugin_api_required: [{ key: 'refusal.pluginApiRequired', params: [] }],
+  plugin_api_name: [{ key: 'refusal.pluginApiName', params: [] }],
+  plugin_api_url: [{ key: 'refusal.pluginApiUrl', params: [] }],
+  plugin_api_invalid: [{ key: 'refusal.pluginApiInvalid', params: [] }],
+  plugin_policy_invalid: [{ key: 'refusal.pluginPolicyInvalid', params: [] }],
+  plugin_read_failed: [{ key: 'refusal.pluginReadFailed', params: [] }],
+  plugin_save_failed: [{ key: 'refusal.pluginSaveFailed', params: [] }],
+  plugin_delete_failed: [{ key: 'refusal.pluginDeleteFailed', params: [] }],
+  plugin_check_failed: [{ key: 'refusal.pluginCheckFailed', params: [] }],
+  plugin_scan_failed: [{ key: 'refusal.pluginScanFailed', params: [] }],
+  plugin_import_failed: [{ key: 'refusal.pluginImportFailed', params: [] }],
+  plugin_context_missing: [{ key: 'refusal.pluginContextMissing', params: [] }],
+  plugin_context_read: [{ key: 'refusal.pluginContextRead', params: [] }],
+  plugin_context_save: [{ key: 'refusal.pluginContextSave', params: [] }],
+  masked_description_edited: [{ key: 'refusal.maskedDescriptionEdited', params: [] }],
+  masked_header_edited: [{ key: 'refusal.maskedHeaderEdited', params: [] }],
+  description_too_large: [{ key: 'refusal.descriptionTooLarge', params: [] }],
+  withheld_description_edited: [{ key: 'refusal.withheldDescriptionEdited', params: [] }],
   // KT-2370 — a contact add: what this user does next.
   contact_code_bare: [{ key: 'refusal.contactCodeBare', params: [] }],
   contact_code_invalid: [{ key: 'refusal.contactCodeInvalid', params: [] }],
@@ -341,6 +386,15 @@ function refusalTime(iso: string, locale: string): string | undefined {
   return today
     ? at.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' })
     : at.toLocaleString(locale, { dateStyle: 'short', timeStyle: 'short' });
+}
+
+/** Project creation and cloning retain their original validation code for a protected path. */
+export function projectLocationRefusal(error: unknown, t: Translate): string {
+  if (error instanceof ApiRequestError && error.code === 'validation'
+    && refusalParams(error).reason === 'project_path_protected') {
+    return t('refusal.projectPathProtected');
+  }
+  return localizedRefusal(error, t);
 }
 
 /** A refusal in the interface's language when its code is known, else `refusalMessage`.

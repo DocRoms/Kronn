@@ -421,12 +421,15 @@ describe('McpPage', () => {
     expect(getAddPluginButton()).toHaveAttribute('data-variant', 'neutral');
   });
 
-  it('surfaces a label save failure and keeps the editor open', async () => {
+  it.each([
+    [new Error('save unavailable'), /save unavailable/],
+    [new ApiRequestError('Config not found', 'plugin_config_missing'), /Ces réglages de plugin n’existent plus/],
+  ] as const)('surfaces a label save failure (%s) and keeps the editor open', async (failure, message) => {
     const config = makeConfig('c1', 'github', 'GitHub');
     const overview: McpOverview = {
       servers: [makeServer('github', 'GitHub')], configs: [config], customized_contexts: [], incompatibilities: [], incomplete_configs: [], access_policies: [], security: [],
     };
-    vi.mocked(mcpsApi.updateConfig).mockRejectedValueOnce(new Error('save unavailable'));
+    vi.mocked(mcpsApi.updateConfig).mockRejectedValueOnce(failure);
     wrap(<McpPage projects={[]} mcpOverview={overview} mcpRegistry={[]} refetchMcps={noop} />);
     openPlugin('GitHub');
     fireEvent.click(screen.getByTestId('mcp-detail-menu'));
@@ -435,7 +438,8 @@ describe('McpPage', () => {
     fireEvent.change(input, { target: { value: 'GitHub renamed' } });
     await act(async () => { fireEvent.blur(input); });
 
-    expect(screen.getByText(/save unavailable/)).toBeInTheDocument();
+    expect(screen.getByText(message)).toBeInTheDocument();
+    expect(screen.queryByText(/Config not found/)).not.toBeInTheDocument();
     expect(screen.getByDisplayValue('GitHub renamed')).toBeInTheDocument();
   });
 
@@ -2345,6 +2349,43 @@ describe('McpPage', () => {
         vi.mocked(mcpsApi.deleteConfig).mockReset();
       }
     });
+  });
+
+  it('offers a new plugin context only for a missing file after a coded refusal', async () => {
+    const config = makeConfig('c1', 'github', 'GitHub', { project_ids: ['p1'], project_names: ['Demo'] });
+    const overview: McpOverview = {
+      servers: [makeServer('github', 'GitHub')], configs: [config], customized_contexts: [],
+      incompatibilities: [], incomplete_configs: [], access_policies: [], security: [],
+    };
+    vi.mocked(mcpsApi.getContext)
+      .mockRejectedValueOnce(new ApiRequestError('Could not read context', 'plugin_context_read'))
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockRejectedValueOnce(new ApiRequestError('Context file not found', 'plugin_context_missing'));
+    const { container } = wrap(<McpPage projects={[makeProject('p1', 'Demo')]} mcpOverview={overview} mcpRegistry={[]} refetchMcps={noop} />);
+    openPlugin('GitHub');
+    const edit = container.querySelector('.mcp-context-btn') as HTMLButtonElement;
+    await act(async () => { fireEvent.click(edit); });
+    expect(screen.getByText(/Impossible de lire le fichier de contexte/)).toBeInTheDocument();
+    expect(container.querySelector('.mcp-modal-textarea')).toBeNull();
+    await act(async () => { fireEvent.click(edit); });
+    expect(container.querySelector('.mcp-modal-textarea')).toBeNull();
+    await act(async () => { fireEvent.click(edit); });
+    expect(screen.getByDisplayValue(/GitHub — Usage Context/)).toBeInTheDocument();
+  });
+
+  it.each([
+    ['plugin_config_missing', /Ces réglages de plugin n’existent plus/],
+    ['plugin_key_missing', /Le serveur a besoin d’une clé de chiffrement/],
+  ] as const)('does not open an empty credentials form after %s', async (code, message) => {
+    vi.mocked(mcpsApi.revealSecrets).mockRejectedValueOnce(new ApiRequestError('refused', code));
+    const configs = [makeConfig('c1', 'gitlab', 'GitLab', { env_keys: ['GITLAB_TOKEN'] })];
+    const overview: McpOverview = { servers: [makeServer('gitlab', 'GitLab')], configs, customized_contexts: [], incompatibilities: [], incomplete_configs: [], access_policies: [], security: [] };
+    wrap(<McpPage projects={[]} mcpOverview={overview} mcpRegistry={[]} refetchMcps={noop} />);
+    openPlugin('GitLab');
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Modifier les clés' })); });
+    expect(screen.getByText(message)).toBeInTheDocument();
+    expect(screen.queryByText(/n’ont pas pu être déchiffrées/)).toBeNull();
+    expect(screen.getByRole('button', { name: 'Modifier les clés' })).toBeInTheDocument();
   });
 
   it('a declined code on « Modifier les clés » opens nothing and claims no unreadable value', async () => {

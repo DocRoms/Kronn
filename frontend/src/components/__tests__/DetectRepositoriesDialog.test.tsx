@@ -109,6 +109,18 @@ describe('Detect repositories', () => {
     expect(screen.getByRole('alert')).toHaveTextContent(/Scan failed: no access/);
   });
 
+  it('words a protected project path locally without showing the private folder', async () => {
+    const { ApiRequestError } = await import('../../lib/apiRequestError');
+    vi.mocked(projectsApi.create).mockRejectedValueOnce(new ApiRequestError(
+      'Kronn data directory /private/example', 'validation', { error_params: { reason: 'project_path_protected' } },
+    ));
+    const { onClose, toast } = await openDialog();
+    await act(async () => { fireEvent.click(screen.getByTestId('detect-repos-add')); });
+    expect(toast).toHaveBeenCalledWith(expect.stringContaining('dossier distinct'), 'error');
+    expect(toast).not.toHaveBeenCalledWith(expect.stringContaining('/private/example'), 'error');
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
   it('refreshes the list when a creation fails midway, and keeps the dialog open to retry', async () => {
     vi.mocked(projectsApi.create).mockResolvedValueOnce({} as never).mockRejectedValueOnce(new Error('A project with this path already exists'));
     const { onAdded, onClose, toast } = await openDialog();

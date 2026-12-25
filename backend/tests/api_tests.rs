@@ -14917,6 +14917,114 @@ async fn clone_route_exists() {
     );
 }
 
+// KT-2377: a refused clone or remap must keep the original project and
+// leave an existing destination alone. All repositories here are local.
+#[tokio::test]
+async fn project_location_refusals_preserve_the_folder_and_project() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("demo");
+    std::fs::create_dir(&folder).unwrap();
+    let marker = folder.join("keep.txt");
+    std::fs::write(&marker, "keep").unwrap();
+    let state = test_state();
+    state.config.write().await.scan.paths = vec![dir.path().to_string_lossy().into_owned()];
+    let app = build_router_with_auth(state, false);
+    let clone = "/api/projects/clone";
+    let add = "/api/projects/add-folder";
+    let missing = dir.path().join("missing");
+    let registered = serde_json::json!({
+        "name":"Demo", "path":folder, "remote_url":missing, "branch":"main",
+        "ai_configs":[], "has_project":false, "hidden":false
+    });
+    let (_, created) = post_json(app.clone(), "/api/projects", registered.clone()).await;
+    let id = created["data"]["id"].as_str().expect("registered project");
+    let remap = format!("/api/projects/{id}/remap-path");
+    let reclone = format!("/api/projects/{id}/clone-and-remap");
+    for (path, payload, code, detail) in [
+        (
+            "/api/projects",
+            registered,
+            "project_path_taken",
+            "already exists",
+        ),
+        (
+            add,
+            serde_json::json!({"path":folder}),
+            "project_path_taken",
+            "already exists",
+        ),
+        (
+            add,
+            serde_json::json!({"path":missing}),
+            "project_path_missing",
+            "Directory does not exist",
+        ),
+        (
+            add,
+            serde_json::json!({"path":"../demo"}),
+            "project_path_parent",
+            "..",
+        ),
+        (
+            &remap,
+            serde_json::json!({}),
+            "project_path_required",
+            "Missing",
+        ),
+        (
+            &remap,
+            serde_json::json!({"path":missing}),
+            "project_path_missing",
+            "Path does not exist",
+        ),
+        (
+            clone,
+            serde_json::json!({"url":" "}),
+            "project_clone_url",
+            "URL is required",
+        ),
+        (
+            clone,
+            serde_json::json!({"url":"example/.git"}),
+            "project_clone_name",
+            "determine repository name",
+        ),
+        (
+            clone,
+            serde_json::json!({"url":missing,"name":"demo"}),
+            "project_folder_exists",
+            "already exists",
+        ),
+        (
+            &reclone,
+            serde_json::json!({"parent_dir":dir.path()}),
+            "project_remap_exists",
+            "Remap to it",
+        ),
+        (
+            "/api/projects/absent/clone-and-remap",
+            serde_json::json!({}),
+            "project_missing",
+            "Project not found",
+        ),
+    ] {
+        let (status, body) = post_json(app.clone(), path, payload).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["success"], false, "{body}");
+        assert_eq!(body["error_code"], code, "{body}");
+        assert!(
+            body["error"].as_str().is_some_and(|s| s.contains(detail)),
+            "{body}"
+        );
+        if matches!(code, "project_folder_exists" | "project_remap_exists") {
+            assert_eq!(body["error_params"]["folder"], serde_json::json!(folder));
+        }
+    }
+    let (_, saved) = get_json(app, &format!("/api/projects/{id}")).await;
+    assert_eq!(saved["data"]["path"], serde_json::json!(folder));
+    assert_eq!(std::fs::read_to_string(marker).unwrap(), "keep");
+}
+
 #[tokio::test]
 async fn clone_empty_url_returns_error() {
     let app = test_app();
@@ -21284,6 +21392,103 @@ async fn mcp_update_config_persists_only_available_plugin_interfaces() {
     assert!(rejected["error"]
         .as_str()
         .is_some_and(|error| error.contains("unavailable")));
+    assert_eq!(rejected["error_code"], "plugin_interface_missing");
+}
+
+// KT-2377: keep the HTTP contract and diagnostic, and never put user
+// arguments or environment values in the translation parameters.
+#[tokio::test]
+async fn mcp_config_refusals_keep_their_status_and_detail() {
+    let state = test_state();
+    let app = build_router_with_auth(state.clone(), false);
+    let path = "/api/mcps/configs";
+    let create = serde_json::json!({
+        "server_id":"api-custom", "label":"test", "env":{}, "is_global":false, "project_ids":[]
+    });
+    let spec = serde_json::json!({
+        "name":"Test", "base_url":"https://example.test", "description":"",
+        "fields":[], "endpoints":[], "auth":"None"
+    });
+    for (field, value, code, detail) in [
+        (
+            "custom_spec",
+            Value::Null,
+            "plugin_api_required",
+            "custom_spec",
+        ),
+        (
+            "name",
+            Value::from(" "),
+            "plugin_api_name",
+            "requires a name",
+        ),
+        ("base_url", Value::from(" "), "plugin_api_url", "base URL"),
+        (
+            "server_id",
+            Value::from("unknown-plugin"),
+            "plugin_server_missing",
+            "not found",
+        ),
+        (
+            "args_override",
+            serde_json::json!([kronn::models::MASKED_VALUE]),
+            "plugin_args_masked",
+            "masked argument",
+        ),
+        (
+            "args_override",
+            serde_json::json!(vec!["private-value"; 257]),
+            "plugin_args_limit",
+            "256",
+        ),
+    ] {
+        let mut payload = create.clone();
+        if matches!(field, "name" | "base_url") {
+            payload["custom_spec"] = spec.clone();
+            payload["custom_spec"][field] = value;
+        } else {
+            payload[field] = value;
+        }
+        let (status, body) = post_json(app.clone(), path, payload).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["success"], false, "{body}");
+        assert_eq!(body["error_code"], code, "{body}");
+        assert!(
+            body["error"].as_str().is_some_and(|s| s.contains(detail)),
+            "{body}"
+        );
+        if code == "plugin_args_limit" {
+            assert_eq!(
+                body["error_params"],
+                serde_json::json!({"max":"256","bytes":"65536"})
+            );
+        }
+    }
+
+    let missing = "/api/mcps/configs/missing";
+    for (status, body) in [
+        patch_json(app.clone(), missing, serde_json::json!({"label":"new"})).await,
+        patch_json(app.clone(), missing, serde_json::json!({"pinned":true})).await,
+        delete_json(app.clone(), missing).await,
+    ] {
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["error_code"], "plugin_config_missing", "{body}");
+        assert_eq!(body["error"], "Config not found");
+    }
+    let (status, body) = patch_json(
+        app.clone(),
+        "/api/mcps/configs/missing/projects",
+        serde_json::json!({"project_ids":["absent"]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body["error_code"], "plugin_project_missing");
+    assert_eq!(body["error"], "Project `absent` not found");
+
+    state.config.write().await.encryption_secret = None;
+    let (_, body) = post_json(app, path, create).await;
+    assert_eq!(body["error_code"], "plugin_key_missing", "{body}");
+    assert_eq!(body["error"], "No encryption secret configured");
 }
 
 #[tokio::test]

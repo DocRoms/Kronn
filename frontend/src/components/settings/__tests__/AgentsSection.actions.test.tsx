@@ -498,6 +498,20 @@ describe('AgentsSection — install action', () => {
     expect(toastFn).not.toHaveBeenCalled();
   });
 
+  // KT-2674 — what the installer said stays one click away.
+  it('tells a failed installer on the row, with its own words as the detail', async () => {
+    const said = `Installation failed: ${'npm ERR! at a long path\n'.repeat(20)}`;
+    installMock.mockRejectedValueOnce(new ApiRequestError(
+      said, 'agent_install_failed', { success: false, error: said, error_code: 'agent_install_failed' },
+    ));
+    const { toastFn } = renderSection({ agents: [makeAgent({ name: 'AgentClaude', agent_type: 'ClaudeCode' })] });
+    fireEvent.click(screen.getByText(/setup\.install/));
+    const refusal = await screen.findByTestId('agent-install-refusal-ClaudeCode');
+    expect(refusal).toHaveTextContent('refusal.agentInstallFailed');
+    expect(refusal.querySelector('details pre')?.textContent).toBe(said);
+    expect(toastFn).not.toHaveBeenCalled();
+  });
+
   it('says nothing when the owner closes the code dialog of an install', async () => {
     installMock.mockRejectedValueOnce(new StrongConfirmDeclined(
       new ApiRequestError('this action needs the strong confirmation', 'strong_confirmation_required'),

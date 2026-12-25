@@ -2,7 +2,7 @@
 # under backend/src/api. A count may only go down: lower it when you code one.
 activity.rs 2
 agent_api.rs 6
-agents.rs 4
+agents.rs 3
 ai_docs.rs 24
 api_call_logs.rs 5
 artifact_portability.rs 1
@@ -60,7 +60,6 @@ lite_llm.rs 5
 live_page_actions.rs 1
 maintenance.rs 7
 mcp_remote.rs 30
-mcps.rs 47
 media.rs 29
 media_reference_settings.rs 9
 model_catalog.rs 10
@@ -71,9 +70,8 @@ plugin_portability.rs 2
 profiles.rs 3
 projects/agent_files.rs 3
 projects/anti_hallu_inject.rs 9
-projects/clone.rs 15
 projects/commit_policy.rs 3
-projects/crud.rs 53
+projects/crud.rs 39
 projects/dependencies.rs 7
 projects/docker.rs 17
 projects/git.rs 42

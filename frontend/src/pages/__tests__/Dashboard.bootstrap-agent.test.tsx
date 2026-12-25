@@ -204,6 +204,20 @@ describe('Dashboard — add a local folder (KT-2335)', () => {
     expect(document.querySelector<HTMLElement>('[data-tour-id="tab-bootstrap"]')!.dataset.active).toBe('true');
   });
 
+  it('keeps the typed folder after a refusal and names it in French', async () => {
+    const { ApiRequestError } = await import('../../lib/apiRequestError');
+    addFolder.mockRejectedValueOnce(new ApiRequestError(
+      'Directory does not exist', 'project_path_missing', { error_params: { folder: '/home/me/notes' } },
+    ));
+    await openBootstrap([]);
+    const path = screen.getByTestId('add-folder-path');
+    fireEvent.change(path, { target: { value: '/home/me/notes' } });
+    await act(async () => { fireEvent.submit(path.closest('form')!); });
+    expect(await screen.findByText(/Kronn ne trouve pas le dossier « \/home\/me\/notes »/)).toBeTruthy();
+    expect(path).toHaveValue('/home/me/notes');
+    expect(screen.queryByText(/Directory does not exist/)).toBeNull();
+  });
+
   it('adds the folder on Enter', async () => {
     addFolder.mockResolvedValue({});
     await openBootstrap([]);

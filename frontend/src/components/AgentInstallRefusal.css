@@ -1,0 +1,13 @@
+.agent-install-refusal {
+  min-width: 0;
+}
+.agent-install-refusal summary {
+  cursor: pointer;
+}
+.agent-install-refusal pre {
+  max-height: 200px;
+  margin: var(--kr-sp-2) 0 0;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

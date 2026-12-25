@@ -286,7 +286,7 @@ export function PluginPortabilityModal({
     } catch (caught) {
       // KT-2342: a declined code is not an error; what was not widened stays.
       if (isStrongDeclined(caught)) onImported();
-      else setError(userError(caught));
+      else setError(localizedRefusal(caught, t));
     } finally {
       setBusy(false);
     }
@@ -318,7 +318,7 @@ export function PluginPortabilityModal({
           onImported();
         } else {
           console.warn('Failed to apply the default scope on close:', caught);
-          setError(userError(caught));
+          setError(localizedRefusal(caught, t));
           return;
         }
       } finally {
