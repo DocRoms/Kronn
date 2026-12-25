@@ -705,8 +705,8 @@ pass (a frequent schedule adds no fire during the repeated hour).
   prunable entries under `<repo>/.kronn/`. Boot repeats that prune for every
   project. It never runs a blanket `git worktree prune`: that would also drop
   a user's own worktree on an unmounted drive.
-  [src: file: backend/src/core/worktree.rs:3043-3051#remove_nested_worktrees]
-  [src: file: backend/src/core/worktree.rs:3084-3094#prune_kronn_worktrees]
+  [src: file: backend/src/core/worktree.rs:3056-3064#remove_nested_worktrees]
+  [src: file: backend/src/core/worktree.rs:3097-3107#prune_kronn_worktrees]
   [src: file: backend/src/workflows/workspace.rs:1149-1167#prune_orphan_worktrees]
   Kronn removes the checkout and its registration itself, as above; the run's own
   `kronn/…` branch is deleted only when fully integrated, by compare-and-swap
@@ -1085,7 +1085,7 @@ definition from the database — keep it, and the step provenance names the agen
 actually used. Only agent, model and effort are replaced; tier, budget, tools
 stay, and a named connection stays only while the agent does.
 `[src: file: backend/src/workflows/step_agents.rs:91-155#validate]` `[src: file: backend/src/workflows/step_agents.rs:253-310#apply_to_step]` `[src: file: backend/src/workflows/runner.rs:1707-1727#apply_from_run]`
-`[src: file: backend/src/api/workflows.rs:8440-8442#admit_step_agents]` `[src: file: backend/src/api/workflows.rs:8439-8498#admit_step_agents]` `[src: file: backend/src/api/workflows.rs:8210#TRIGGER_CONTEXT_KEY]`
+`[src: file: backend/src/api/workflows.rs:8440-8442#admit_step_agents]` `[src: file: backend/src/api/workflows.rs:8439-8498#admit_step_agents]` `[src: file: backend/src/api/workflows.rs:8208#TRIGGER_CONTEXT_KEY]`
 
 **Run preflight and the connection/key rule (KT-2045, KT-2055).** A fresh run
 (not a resume) is checked before anything runs, its `before_run` hook included:

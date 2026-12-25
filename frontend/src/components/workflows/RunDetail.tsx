@@ -5,7 +5,7 @@ import { useT } from '../../lib/I18nContext';
 import { workflows as workflowsApi } from '../../lib/api';
 import { ApiRequestError } from '../../lib/apiRequestError';
 import { isStrongDeclined } from '../../lib/strongConfirm';
-import { localizedRefusal, refusalDetail, refusalMessage } from '../../lib/userError';
+import { localizedRefusal, refusalDetail, refusalMessage, refusalParams } from '../../lib/userError';
 import type { WorkflowRun, WorkflowStep, DecideRunRequest, ProducedBranch, QuotaWait, StepShadowComparison } from '../../types/generated';
 import { formatCost, runSpend } from '../../lib/shadowRuns';
 import { quotaPauseLabel } from '../../lib/quotaPause';
@@ -25,6 +25,7 @@ import { readableStepOutput, stepDisplaySummary, stepOutputPreview } from '../..
 import { runGuardStop } from '../../lib/guardStop';
 import { useHeavyOutputThreshold } from '../../hooks/useHeavyOutputThreshold';
 import { Notice } from '../ui/Notice';
+import { useConfirm } from '../ui/useConfirm';
 import { StatusBadge } from '../ui/StatusBadge';
 import { HeavyOutputBadge, HeavyOutputNotice, SourceWeights } from './HeavyOutput';
 import { CopyIdPill } from '../CopyIdPill';
@@ -657,14 +658,11 @@ function ProducedBranchesPanel({
   t: (key: string, ...args: (string | number)[]) => string;
 }) {
   const { tp } = useT();
-  type State =
-    | { kind: 'idle', error?: ApiRequestError | string }
-    | { kind: 'creating' }
-    | { kind: 'ready', path: string, removing?: boolean, error?: ApiRequestError | string };
-  const [state, setState] = useState<Record<number, State>>({});
-
-  const setStateFor = (i: number, s: State) =>
-    setState(prev => ({ ...prev, [i]: s }));
+  const { confirm, dialog } = useConfirm();
+  // KT-2672 — the checkout belongs to the run. Only one row can show it.
+  type Checkout = { path: string, mismatch?: ApiRequestError };
+  type State = { index: number, checkout?: Checkout, busy?: 'creating' | 'removing', error?: ApiRequestError | string };
+  const [state, setState] = useState<State>({ index: -1 });
 
   const asError = (e: unknown) => e instanceof ApiRequestError ? e : refusalMessage(e);
   const errorText = (error: ApiRequestError | string | undefined) => {
@@ -676,42 +674,64 @@ function ProducedBranchesPanel({
   };
 
   const onCreate = async (i: number) => {
-    setStateFor(i, { kind: 'creating' });
+    setState({ index: i, busy: 'creating' });
     try {
       // `api()` unwraps the envelope and throws on error — the resolved
       // value is `{worktree_path, branch_name, head_sha}` directly.
       const res = await workflowsApi.createTestWorktree(run.workflow_id, run.id, i);
-      setStateFor(i, { kind: 'ready', path: res.worktree_path });
+      setState({ index: i, checkout: { path: res.worktree_path } });
     } catch (e) {
-      setStateFor(i, { kind: 'idle', error: asError(e) });
+      const { head, path } = refusalParams(e);
+      if (e instanceof ApiRequestError && e.code === 'test_worktree_mismatch' && head && path) {
+        setState({ index: i, checkout: { path, mismatch: e } });
+      } else {
+        setState({ index: i, error: asError(e) });
+      }
     }
   };
 
-  const onCleanup = async (i: number, path: string) => {
-    setStateFor(i, { kind: 'ready', path, removing: true });
+  const onCleanup = async (checkout: Checkout) => {
+    if (!(await confirm({
+      title: t('wf.produced.confirmCleanupTitle'),
+      message: t('wf.produced.confirmCleanup', checkout.path),
+      confirmLabel: t('wf.produced.confirmCleanupAction'),
+    }))) return;
+    const current = { index: state.index, checkout };
+    setState({ ...current, busy: 'removing' });
     try {
       await workflowsApi.deleteTestWorktree(run.workflow_id, run.id);
-      setStateFor(i, { kind: 'idle' });
+      setState({ index: -1 });
     } catch (e) {
-      if (isStrongDeclined(e)) {
-        setStateFor(i, { kind: 'ready', path });
-        return;
-      }
-      setStateFor(i, { kind: 'ready', path, error: asError(e) });
+      setState(isStrongDeclined(e) ? current : { ...current, error: asError(e) });
     }
   };
+
+  const cleanupButton = (checkout: Checkout) => (
+    <button
+      type="button"
+      className="wf-small-btn wf-small-btn-delete-all"
+      disabled={!!state.busy}
+      onClick={() => onCleanup(checkout)}
+      title={t('wf.produced.cleanup')}
+    >
+      <Trash2 size={9} /> {t('wf.produced.cleanup')}
+    </button>
+  );
 
   const copy = (s: string) => navigator.clipboard?.writeText(s).catch(() => {});
 
   return (
     <div className="wf-produced-branches mt-3">
+      {dialog}
       <div className="wf-produced-branches-title">
         <GitBranch size={11} />
         <span>{tp('wf.produced.title', branches.length)}</span>
       </div>
       {branches.map((b, i) => {
-        const st = state[i] ?? { kind: 'idle' };
-        const error = st.kind === 'creating' ? undefined : st.error;
+        const active = state.index === i;
+        const checkout = active ? state.checkout : undefined;
+        const creating = active && state.busy === 'creating';
+        const error = active ? state.error : undefined;
         const detail = refusalDetail(error);
         const message = errorText(error);
         const checkoutCmd = `git checkout ${b.branch_name}`;
@@ -751,42 +771,44 @@ function ProducedBranchesPanel({
               >
                 <Copy size={9} /> {t('wf.produced.copyDiff')}
               </button>
-              {st.kind === 'idle' && (
+              {!creating && (!checkout || checkout.mismatch) && (
                 <button
                   type="button"
                   className="wf-small-btn wf-produced-test-btn"
+                  disabled={!!state.busy}
                   onClick={() => onCreate(i)}
                   title={t('wf.produced.testHint')}
                 >
                   <FlaskConical size={9} /> {t('wf.produced.test')}
                 </button>
               )}
-              {st.kind === 'creating' && (
+              {creating && (
                 <span className="text-xs text-muted"><Loader2 size={9} className="spin" /> {t('wf.produced.creating')}</span>
               )}
-              {st.kind === 'ready' && (
+              {checkout && !checkout.mismatch && (
                 <>
                   <button
                     type="button"
                     className="wf-small-btn"
-                    onClick={() => copy(`cd "${st.path}"`)}
+                    onClick={() => copy(`cd "${checkout.path}"`)}
                     title={t('wf.produced.copyCd')}
                   >
                     <Copy size={9} /> {t('wf.produced.cdLabel')}
                   </button>
-                  <code className="wf-produced-test-path" title={st.path}>{st.path}</code>
-                  <button
-                    type="button"
-                    className="wf-small-btn wf-small-btn-delete-all"
-                    disabled={st.removing}
-                    onClick={() => onCleanup(i, st.path)}
-                    title={t('wf.produced.cleanup')}
-                  >
-                    <Trash2 size={9} /> {t('wf.produced.cleanup')}
-                  </button>
+                  <code className="wf-produced-test-path" title={checkout.path}>{checkout.path}</code>
+                  {cleanupButton(checkout)}
                 </>
               )}
             </div>
+            {checkout?.mismatch && (
+              <Notice tone="danger">
+                {localizedRefusal(checkout.mismatch, t)}
+                <div className="wf-produced-branch-actions mt-2">
+                  <code>{checkout.path}</code>
+                  {cleanupButton(checkout)}
+                </div>
+              </Notice>
+            )}
             {message && (
               <Notice tone="danger">
                 {message}

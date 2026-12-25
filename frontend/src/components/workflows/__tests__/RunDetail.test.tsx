@@ -12,6 +12,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, act, fireEvent, within, waitFor } from '@testing-library/react';
 import { buildApiMock } from '../../../test/apiMock';
+import { acceptConfirm, dismissConfirm } from '../../../test/confirmDialog';
 import type { WorkflowRun, WorkflowStep, StepResult, StepShadowComparison, WorkflowAgentAttempt } from '../../../types/generated';
 
 vi.mock('../../../lib/api', () => buildApiMock());
@@ -1562,15 +1563,68 @@ describe('RunDetail — ProducedBranches panel', () => {
     clickBranch('wf.produced.test');
     await screen.findByText('/work/test');
     clickBranch('wf.produced.cleanup');
+    await acceptConfirm('wf.produced.confirmCleanupAction');
     await waitFor(() => expect(screen.getByRole('button', { name: 'wf.produced.cleanup' })).toBeEnabled());
     expect(screen.queryByRole('alert')).toBeNull();
     clickBranch('wf.produced.cleanup');
+    await acceptConfirm('wf.produced.confirmCleanupAction');
     expect(await screen.findByRole('alert')).toHaveTextContent('refusal.testWorktreeCleanup');
     expect(screen.getByText('/work/test')).toBeVisible();
     clickBranch('wf.produced.cleanup');
+    await acceptConfirm('wf.produced.confirmCleanupAction');
     await screen.findByRole('button', { name: 'wf.produced.test' });
     expect(screen.queryByRole('alert')).toBeNull();
     expect(screen.queryByText('/work/test')).toBeNull();
+  });
+
+  it('shows the actual commit and path after reopening a run, and cleans only on confirmation', async () => {
+    const cleanup = vi.mocked(workflowsApi.deleteTestWorktree).mockClear().mockResolvedValueOnce(undefined);
+    const error = 'Server detail';
+    const mismatch = new ApiRequestError(error, 'test_worktree_mismatch', {
+      error, error_params: { head: 'abcd1234', path: '/test/checkout' },
+    });
+    vi.mocked(workflowsApi.createTestWorktree).mockRejectedValueOnce(mismatch);
+    showBranch();
+    clickBranch('wf.produced.test');
+    const notice = await screen.findByRole('alert');
+    expect(notice).toHaveTextContent('refusal.testWorktreeMismatch:abcd1234');
+    expect(notice).toHaveTextContent('/test/checkout');
+    expect(screen.queryByText('wf.produced.cdLabel')).toBeNull();
+    clickBranch('wf.produced.cleanup');
+    expect(await dismissConfirm()).toHaveTextContent('wf.produced.confirmCleanup:/test/checkout');
+    expect(cleanup).not.toHaveBeenCalled();
+    expect(notice).toBeVisible();
+    clickBranch('wf.produced.cleanup');
+    await acceptConfirm('wf.produced.confirmCleanupAction');
+    await waitFor(() => expect(notice).not.toBeInTheDocument());
+    expect(cleanup).toHaveBeenCalledWith('wf-1', 'run-1');
+  });
+
+  it('does not present the same checkout as ready on two branches', async () => {
+    const error = 'Different commit';
+    vi.mocked(workflowsApi.createTestWorktree)
+      .mockResolvedValueOnce({ ...savedBranch, worktree_path: '/test/checkout' })
+      .mockRejectedValueOnce(new ApiRequestError(error, 'test_worktree_mismatch', {
+        error, error_params: { head: savedBranch.head_sha, path: '/test/checkout' },
+      }));
+    const other = { ...savedBranch, branch_name: 'other', head_sha: '2'.repeat(40) };
+    render(<RunDetail run={mkRun({ produced_branches: [savedBranch, other] })} onDelete={() => {}} />);
+    fireEvent.click(screen.getAllByRole('button', { name: 'wf.produced.test' })[0]);
+    await screen.findByText('wf.produced.cdLabel');
+    clickBranch('wf.produced.test');
+    expect(await screen.findByRole('alert')).toHaveTextContent(savedBranch.head_sha);
+    expect(screen.queryByText('wf.produced.cdLabel')).toBeNull();
+    expect(screen.getAllByText('wf.produced.cleanup')).toHaveLength(1);
+  });
+
+  it('offers no cleanup when the checkout cannot be verified', async () => {
+    const error = 'Cannot read HEAD';
+    vi.mocked(workflowsApi.createTestWorktree)
+      .mockRejectedValueOnce(new ApiRequestError(error, 'test_worktree_unverified', { error }));
+    showBranch();
+    clickBranch('wf.produced.test');
+    expect(await screen.findByRole('alert')).toHaveTextContent('refusal.testWorktreeUnverified');
+    expect(screen.queryByText('wf.produced.cleanup')).toBeNull();
   });
 
   it.each([

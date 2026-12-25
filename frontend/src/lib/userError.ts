@@ -210,6 +210,8 @@ const CODED_REFUSALS: Readonly<Record<string, readonly CodedSentence[]>> = {
   test_worktree_parent: [{ key: 'refusal.testWorktreeParent', params: [] }],
   test_worktree_create: [{ key: 'refusal.testWorktreeCreate', params: [] }],
   test_worktree_cleanup: [{ key: 'refusal.testWorktreeCleanup', params: [] }],
+  test_worktree_mismatch: [{ key: 'refusal.testWorktreeMismatch', params: ['head'] }],
+  test_worktree_unverified: [{ key: 'refusal.testWorktreeUnverified', params: [] }],
   instruction_missing: [{ key: 'refusal.instructionMissing', params: [] }],
   instruction_builtin: [{ key: 'refusal.instructionBuiltin', params: [] }],
   instruction_save_failed: [{ key: 'refusal.instructionSaveFailed', params: [] }],

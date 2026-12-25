@@ -307,6 +307,8 @@ describe('localizedRefusal (KT-2270)', () => {
     ['test_worktree_parent', 'Server detail', {}, null],
     ['test_worktree_create', 'Server detail', {}, null],
     ['test_worktree_cleanup', 'Server detail', {}, null],
+    ['test_worktree_mismatch', 'Server detail', { head: 'abcd1234' }, 'abcd1234'],
+    ['test_worktree_unverified', 'Server detail', {}, null],
     ['instruction_missing', 'Server detail', {}, null],
     ['instruction_builtin', 'Server detail', {}, null],
     ['instruction_save_failed', 'Server detail', {}, null],
