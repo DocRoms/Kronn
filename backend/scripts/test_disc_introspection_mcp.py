@@ -14013,6 +14013,61 @@ class SharedBridgeKeepsAddressedTurnsTests(unittest.TestCase):
         self.assertEqual(self.sinces, [10, 11])
         self.assertEqual(self.mod._read_cursor(self.DISC), 10)
 
+    def test_one_reply_acknowledges_two_riders_and_the_following_wait_keeps_references(self):
+        self.room[0]["content"] = "Discussion notes. " * 200
+        self.room.append(dict(self.room[0], message_id="second", sort_order=12))
+        shown = self._call("task_get")["kronn_room"]["attention_required"]
+        self.assertEqual(shown, self.room)
+        body = {"content": "Both reviewed.", "reply_to_message_id": "m-review",
+                "ack": ["second"], "wait_for_reply": False}
+        with mock.patch.object(self.mod, "_post_room_message",
+                               return_value={"appended": 1, "acknowledged": 1}) as post:
+            self.mod.call_disc_append(body)
+        sent = post.call_args.args[0]["messages"]
+        self.assertEqual(len(sent), 1)
+        self.assertEqual(sent[0]["ack"], ["second"])
+        self.assertEqual(sent[0]["reply_to_message_id"], "m-review")
+        without = {k: v for k, v in body.items() if k != "ack"}
+        self.assertNotEqual(sent[0]["source_msg_id"], self.mod._live_message_id(self.DISC, without))
+        self.assertEqual(self.mod._read_cursor(self.DISC), 10)
+        self.room.append(dict(self.room[0], message_id="new", sort_order=13))
+        waited = self._call("disc_wait_for_peer", {"max_total_secs": 20})
+        reminders = waited["messages"][:2]
+        self.assertEqual([m["message_id"] for m in reminders], ["m-review", "second"])
+        self.assertTrue(all(m["reminder"] == "answered" for m in reminders))
+        self.assertLess(len(json.dumps(reminders)), len(json.dumps(shown)) // 4)
+        self.assertEqual(waited["messages"][2], self.room[2])
+        self.assertNotIn("m-review", waited["delivery_ack_hint"])
+
+    def test_replay_is_short_only_after_confirmed_delivery_to_this_session(self):
+        self.room[0]["content"] = "Full request. " * 100
+        args = {"since_sort_order": 10, "timeout_secs": 0}
+        self.mod._CURRENT_RPC_SEQUENCE = 1
+        self.assertEqual(self.mod._wait_once(args)["messages"], self.room)
+        self.mod._discard_pending_read_cursors(1)
+        self.mod._ack_pending_read_cursors(2)
+        self.mod._CURRENT_RPC_SEQUENCE = 2
+        self.assertEqual(self.mod._wait_once(args)["messages"], self.room)
+        self.mod._ack_pending_read_cursors(3)
+        replay = self.mod._wait_once(args)["messages"][0]
+        self.assertEqual(replay["reminder"], "delivered")
+        self.assertEqual(replay["message_id"], "m-review")
+        self.assertIn("disc_get_message", replay["content"])
+        self.assertNotIn("no_reply_expected", replay)
+        with mock.patch.object(self.mod, "_session_id_for_caller", return_value="sibling"):
+            self.assertEqual(self.mod._wait_once(args)["messages"], self.room)
+        self.room[0]["content"] += "Updated request."
+        self.assertEqual(self.mod._wait_once(args)["messages"], self.room)
+
+    def test_extra_acknowledgements_need_an_explicit_live_reply(self):
+        with mock.patch.object(self.mod, "_post_room_message") as post:
+            for args in ({"ack": ["other"]}, {"ack": "not-an-array", "reply_to_message_id": "id"},
+                         {"ack": ["other"], "reply_to_message_id": "id", "channel": "note"},
+                         {"ack": ["x"] * 201, "reply_to_message_id": "id"}):
+                with self.assertRaisesRegex(RuntimeError, "ack"):
+                    self.mod.call_disc_append({"content": "ok", **args})
+            post.assert_not_called()
+
 
 class JoinedRoomWorkProtocolTests(unittest.TestCase):
     """KT-629 — emitted instructions must not strand ready work behind a wait."""
