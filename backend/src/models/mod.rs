@@ -400,6 +400,10 @@ pub enum ApiErrorCode {
     TestWorktreeParent,
     TestWorktreeCreate,
     TestWorktreeCleanup,
+    /// KT-2672 — the run has a single checkout. A mismatch carries its actual
+    /// `head` and `path`. An unverified directory is never offered for cleanup.
+    TestWorktreeMismatch,
+    TestWorktreeUnverified,
     /// KT-2377 — the profile, directive and skill editors. A long description carries `max`.
     InstructionMissing,
     InstructionBuiltin,
@@ -602,6 +606,8 @@ impl ApiErrorCode {
             ApiErrorCode::TestWorktreeParent => "test_worktree_parent",
             ApiErrorCode::TestWorktreeCreate => "test_worktree_create",
             ApiErrorCode::TestWorktreeCleanup => "test_worktree_cleanup",
+            ApiErrorCode::TestWorktreeMismatch => "test_worktree_mismatch",
+            ApiErrorCode::TestWorktreeUnverified => "test_worktree_unverified",
             ApiErrorCode::InstructionMissing => "instruction_missing",
             ApiErrorCode::InstructionBuiltin => "instruction_builtin",
             ApiErrorCode::InstructionSaveFailed => "instruction_save_failed",

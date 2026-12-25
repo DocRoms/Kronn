@@ -3007,6 +3007,19 @@ pub fn remove_owned_worktree(repo_path: &Path, worktree_path: &Path) -> Result<(
     remove_owned_checkout(repo_path, &root, &checkout, true)
 }
 
+/// KT-2672 — read the commit of a run's registered test checkout without
+/// switching branches or changing its files. Only an absent path is vacant.
+pub fn test_worktree_head(repo: &Path, checkout: &Path) -> Result<Option<String>, String> {
+    match std::fs::symlink_metadata(checkout) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.to_string()),
+        Ok(_) => {}
+    }
+    crate::core::fs_guard::assert_contained_no_symlink(repo, checkout)?;
+    assert_no_reparse_component(repo, checkout)?;
+    judged_head(&Snapshot::of_registered_worktree(repo, checkout)?).map(Some)
+}
+
 /// Remove the operator's test checkout `<repo>/.kronn/test-runs/<run_id>` and the registration
 /// naming it (KT-2100): Kronn's handle-based removal, no link followed from the repository down.
 /// Its changes go with it, as the operator asked; every branch stays.

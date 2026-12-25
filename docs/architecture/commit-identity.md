@@ -96,5 +96,5 @@ published to the process by `config::save` and at boot
   [src: file: backend/src/core/worktree.rs:1929-1931#ensure_os_junk_excluded]
 - A checkout that holds only junk is not dirty: delivery and cleanup go through.
   A *tracked* junk file that changed is still work.
-  [src: file: backend/src/core/worktree.rs:8447-8453#worktree_dirty_files]
+  [src: file: backend/src/core/worktree.rs:8460-8466#worktree_dirty_files]
 - A type change (`T`, a file replaced by a symlink) is delivered as *Modified*.

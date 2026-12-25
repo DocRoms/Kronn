@@ -557,6 +557,9 @@ Release notes for 0.9.3 and earlier are available in the
 - The run view now explains test worktree errors in your language. You can
   expand the server details and retry creation or cleanup. If cleanup
   fails, the worktree path stays visible (KT-2377).
+- Testing a saved branch now checks the actual commit in the run’s test
+  worktree. If it differs, Kronn shows the current commit and path, leaves
+  local work untouched and asks before cleanup (KT-2672).
 
 ### Internal
 

@@ -29763,6 +29763,76 @@ Read [docs/AGENTS.md](docs/AGENTS.md) — tiered context loader (load only what 
         );
     }
 
+    /// KT-2672 — one test checkout per run. A descendant of the requested
+    /// commit is just as wrong as a commit on an unrelated branch.
+    #[tokio::test]
+    async fn test_worktree_reuses_only_the_requested_commit_and_keeps_local_work() {
+        let state = test_state();
+        let app = || build_router_with_auth(state.clone(), false);
+        let (_dir, repo) = seed_repo("test-branch");
+        let git = |cwd: &std::path::Path, args: &[&str]| {
+            let out = std::process::Command::new("git")
+                .args(args)
+                .current_dir(cwd)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "git {args:?}: {out:?}");
+            String::from_utf8(out.stdout).unwrap().trim().to_owned()
+        };
+        let first = git(&repo, &["rev-parse", "HEAD"]);
+        git(&repo, &["commit", "--allow-empty", "-m", "second"]);
+        let second = git(&repo, &["rev-parse", "HEAD"]);
+        let project_id = seed_project_with_repo(&state, &repo).await;
+        let run_id = seed_terminal_run(&state, kronn::models::RunStatus::Success).await;
+        let branches = serde_json::json!([
+            {"branch_name":"second", "head_sha":second, "ahead":2, "pushed_upstream":false},
+            {"branch_name":"first", "head_sha":first, "ahead":1, "pushed_upstream":false}
+        ])
+        .to_string();
+        let id = run_id.clone();
+        let wf_id: String = state.db.with_conn(move |conn| {
+            Ok(conn.query_row(
+                "UPDATE workflow_runs SET project_id = ?1, produced_branches = ?2 WHERE id = ?3 RETURNING workflow_id",
+                [&project_id, &branches, &id], |r| r.get(0),
+            )?)
+        }).await.unwrap();
+        let uri = format!("/api/workflows/{wf_id}/runs/{run_id}/test-worktree");
+        let open = |index: usize| post_json(app(), &uri, serde_json::json!({"branch_index":index}));
+        let (_, made) = open(0).await;
+        assert_eq!(made["data"]["head_sha"], second, "{made}");
+        let path = std::path::Path::new(made["data"]["worktree_path"].as_str().unwrap());
+        std::fs::write(path.join("notes"), "keep").unwrap();
+        assert_eq!(open(0).await.1["data"], made["data"]);
+        let (status, refused) = open(1).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(refused["error_code"], "test_worktree_mismatch", "{refused}");
+        assert_eq!(refused["error_params"]["head"], second);
+        assert_eq!(
+            refused["error_params"]["path"],
+            made["data"]["worktree_path"]
+        );
+        assert_eq!(git(path, &["rev-parse", "HEAD"]), second);
+        assert_eq!(std::fs::read_to_string(path.join("notes")).unwrap(), "keep");
+        assert_eq!(delete_json(app(), &uri).await.1["success"], true);
+        let (_, reopened) = open(1).await;
+        assert_eq!(reopened["data"]["head_sha"], first, "{reopened}");
+        assert_eq!(git(path, &["rev-parse", "HEAD"]), first);
+        git(path, &["commit", "--allow-empty", "-m", "operator work"]);
+        let local = git(path, &["rev-parse", "HEAD"]);
+        let (_, moved) = open(1).await;
+        assert_eq!(moved["error_code"], "test_worktree_mismatch");
+        assert_eq!(moved["error_params"]["head"], local);
+        assert_eq!(git(path, &["rev-parse", "HEAD"]), local);
+        assert_eq!(git(&repo, &["rev-parse", "HEAD"]), second);
+        std::fs::remove_file(path.join(".git")).unwrap();
+        let (_, unreadable) = open(0).await;
+        assert_eq!(
+            unreadable["error_code"], "test_worktree_unverified",
+            "{unreadable}"
+        );
+        assert!(path.join("README.md").exists());
+    }
+
     #[tokio::test]
     async fn mcp_workflow_wait_for_completion_returns_immediately_on_terminal_success() {
         let state = test_state();

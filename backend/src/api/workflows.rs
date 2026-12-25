@@ -10716,7 +10716,7 @@ pub struct TestWorktreeResponse {
     /// Absolute path to the test worktree on the host. The operator pastes
     /// this into their terminal: `cd <path> && make test`.
     pub worktree_path: String,
-    /// Branch name checked out in the worktree.
+    /// The saved branch whose commit the detached checkout tests.
     pub branch_name: String,
     /// HEAD SHA the worktree is parked on.
     pub head_sha: String,
@@ -10732,9 +10732,8 @@ pub struct TestWorktreeResponse {
 /// on main would risk losing uncommitted host changes. Worktrees are
 /// isolated by design.
 ///
-/// **Idempotent**: re-creating an existing test worktree returns the
-/// same path; the caller can use the `Cleanup` action separately when
-/// they're done.
+/// A run has one test checkout. Reuse it only at the requested commit.
+/// Changing commits requires an explicit cleanup by the operator.
 pub async fn test_worktree(
     State(state): State<AppState>,
     Path((_id, run_id)): Path<(String, String)>,
@@ -10832,20 +10831,46 @@ pub async fn test_worktree(
     let repo_path = crate::core::scanner::resolve_host_path(&project_path);
     let test_dir = repo_path.join(".kronn/test-runs").join(&run_id);
 
-    // If the test worktree already exists, return its path (idempotent).
-    if test_dir.exists() {
-        return Json(ApiResponse::ok(TestWorktreeResponse {
-            worktree_path: test_dir.to_string_lossy().into_owned(),
-            branch_name: branch.branch_name,
-            head_sha: branch.head_sha,
-        }));
-    }
-
     if let Err(e) = std::fs::create_dir_all(test_dir.parent().unwrap_or(&test_dir)) {
         return Json(ApiResponse::err_coded(
             ApiErrorCode::TestWorktreeParent,
             format!("Failed to create parent dir: {}", e),
         ));
+    }
+
+    // The operator may have committed in this directory since the last call.
+    // Never switch, reset or remove an existing checkout to satisfy a request.
+    let (repo, checkout) = (repo_path.clone(), test_dir.clone());
+    let existing = tokio::task::spawn_blocking(move || {
+        crate::core::worktree::test_worktree_head(&repo, &checkout)
+    })
+    .await
+    .unwrap_or_else(|e| Err(format!("task failed: {e}")));
+    match existing {
+        Ok(None) => {}
+        Ok(Some(head)) if head == branch.head_sha => {
+            return Json(ApiResponse::ok(TestWorktreeResponse {
+                worktree_path: test_dir.to_string_lossy().into_owned(),
+                branch_name: branch.branch_name,
+                head_sha: head,
+            }));
+        }
+        Ok(Some(head)) => {
+            let path = test_dir.to_string_lossy().into_owned();
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::TestWorktreeMismatch,
+                format!("Test worktree {path} is at {head}, requested {}. Save local work before cleanup.", branch.head_sha),
+            ).with_error_params([("head".into(), head), ("path".into(), path)].into()));
+        }
+        Err(reason) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::TestWorktreeUnverified,
+                format!(
+                    "Could not verify the test worktree at {}: {reason}",
+                    test_dir.display()
+                ),
+            ));
+        }
     }
 
     // `git worktree add --detach <path> <sha>` parks the worktree at the
