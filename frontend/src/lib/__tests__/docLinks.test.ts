@@ -43,6 +43,13 @@ describe('resolveDocLink', () => {
     expect(from('../../CHANGELOG.md')).toEqual({ kind: 'code', path: 'CHANGELOG.md', line: null });
   });
 
+  it('keeps a missing markdown path, cuts its line, and is inert with no candidate', () => {
+    expect(from('./ghost.md:7')).toEqual({ kind: 'code', path: 'docs/architecture/ghost.md', line: 7 });
+    expect(from('/notes/ghost.md')).toEqual({ kind: 'code', path: 'notes/ghost.md', line: null });
+    expect(from('/')).toEqual({ kind: 'inert' });
+    expect(from('/:12')).toEqual({ kind: 'inert' });
+  });
+
   it('reports missing docs and paths above the project root', () => {
     expect(from('ghost.md')).toEqual({ kind: 'missing', path: 'docs/architecture/ghost.md' });
     expect(from('../../../etc/passwd')).toEqual({ kind: 'outside', href: '../../../etc/passwd' });

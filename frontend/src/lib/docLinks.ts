@@ -68,10 +68,10 @@ export function resolveDocLink(href: string | undefined | null, currentPath: str
   if (!pathPart) return fragment ? { kind: 'anchor', anchor: fragment } : { kind: 'inert' };
 
   let line: number | null = null;
-  const lineSuffix = /^(.*?):(\d+)(?:-\d+)?$/.exec(pathPart);
-  if (lineSuffix) {
-    pathPart = lineSuffix[1];
-    line = Number(lineSuffix[2]);
+  const [, beforeLine, lineSuffix] = /^(.*?):(\d+)(?:-\d+)?$/.exec(pathPart) ?? [];
+  if (beforeLine !== undefined) {
+    pathPart = beforeLine;
+    line = Number(lineSuffix);
   }
   const githubLine = /^L(\d+)/.exec(fragment);
   if (line === null && githubLine) line = Number(githubLine[1]);
@@ -85,18 +85,18 @@ export function resolveDocLink(href: string | undefined | null, currentPath: str
   const candidates = [relative, rootCandidate].filter((c): c is string => typeof c === 'string' && c !== '');
 
   if (relative === OUTSIDE) return { kind: 'outside', href: raw };
-  if (candidates.length === 0) return { kind: 'inert' };
+  const [primary] = candidates;
+  if (primary === undefined) return { kind: 'inert' };
 
   if (isMarkdownPath(pathPart) && line === null) {
     const known = candidates.find(c => index.files.has(c));
     if (known) return { kind: 'doc', path: known, anchor: fragment || null };
-    const primary = candidates[0];
     if (index.roots.some(root => primary.startsWith(`${root}/`))) return { kind: 'missing', path: primary };
     // A markdown file outside the docs folders cannot be read by the doc viewer; show its source.
     return { kind: 'code', path: primary, line: null };
   }
 
-  const codePath = typeof rootCandidate === 'string' && rootCandidate && pathPart.includes('/') ? rootCandidate : candidates[0];
+  const codePath = typeof rootCandidate === 'string' && rootCandidate && pathPart.includes('/') ? rootCandidate : primary;
   return { kind: 'code', path: codePath, line };
 }
 
