@@ -13,6 +13,13 @@ Release notes for 0.9.3 and earlier are available in the
 
 ### Added
 
+- Agents: `model_list` (and `GET /api/models`) lists every model Kronn can
+  reach, CLI agents, connections, Ollama and ComfyUI, with what it does, its
+  cost, where it runs and whether it really answered. Filters keep the answer
+  short; a value the source does not give is `unknown`. `disc_create` takes an
+  exact `model`, and `PATCH /api/config/model-tiers` changes one tier without
+  erasing the others; both refuse a model the agent does not offer and name
+  the closest ones (KT-1679).
 - Workflows: saving a workflow warns when an `on_result` rule can never fire
   because it waits for text the step never emits as a signal (Exec steps emit
   `OK`, `ERROR`, `killed` or `exit_<N>`; sub-workflows `OK`, `SUBWF_FAILED`,

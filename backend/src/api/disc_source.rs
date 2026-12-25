@@ -64,6 +64,10 @@ pub struct DiscCreateRequest {
     /// answer live MCP appends.
     #[serde(default)]
     pub no_agent: bool,
+    /// Exact model of the agent, checked against its catalogue. Absent keeps
+    /// the tier's.
+    #[serde(default)]
+    pub model: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -74,6 +78,24 @@ pub struct DiscCreateResponse {
     /// disc was returned because (source_agent, source_session_id)
     /// already mapped.
     pub created: bool,
+}
+
+/// The exact model id, when `agent` offers it.
+pub async fn offered_model(
+    state: &AppState,
+    agent: &AgentType,
+    model: &str,
+) -> Result<String, String> {
+    let model = crate::models::setup::normalize_exact_model(model)?;
+    let (agent, asked) = (agent.clone(), model.clone());
+    let refusal = state
+        .db
+        .with_read_conn(move |conn| {
+            crate::db::model_catalog::model_not_offered(conn, &agent, &asked)
+        })
+        .await
+        .map_err(|error| format!("DB error: {error}"))?;
+    refusal.map_or(Ok(model), Err)
 }
 
 /// `POST /api/disc/create`
@@ -132,6 +154,14 @@ pub async fn disc_create(
         }
     }
 
+    let model = match req.model.as_deref() {
+        None => None,
+        Some(model) => match offered_model(&state, &req.agent, model).await {
+            Ok(model) => Some(model),
+            Err(refusal) => return Json(ApiResponse::err_coded(ApiErrorCode::Validation, refusal)),
+        },
+    };
+
     let now = Utc::now();
     let language = req.language.unwrap_or_else(|| "en".to_string());
     let disc_id = Uuid::new_v4().to_string();
@@ -159,7 +189,7 @@ pub async fn disc_create(
         workspace_path: None,
         worktree_branch: None,
         tier: ModelTier::Reasoning,
-        model: None,
+        model,
         pin_first_message: false,
         summary_cache: None,
         summary_up_to_msg_idx: None,
@@ -4861,6 +4891,7 @@ mod tests {
                 source_agent: None,
                 source_session_id: None,
                 no_agent: true,
+                model: None,
             }),
         )
         .await;

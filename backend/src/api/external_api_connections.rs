@@ -239,6 +239,9 @@ pub struct TestConnectionModel {
     pub id: String,
     pub display_name: String,
     pub capabilities: Vec<String>,
+    /// What the listing says of the price; `None` when it says nothing.
+    #[serde(skip)]
+    pub cost: Option<crate::models::ModelCostHint>,
 }
 
 fn clean(value: Option<String>) -> Option<String> {
@@ -339,6 +342,12 @@ async fn read_listing(
 ) -> TestConnectionResponse {
     let is_open_router = origin_preset == Some(ExternalApiConnectionPreset::OpenRouter);
     let mut catalogue = fetch_catalogue(endpoint, api_key).await;
+    if !is_open_router {
+        // Another server may write zero for a price nobody set.
+        for model in &mut catalogue.catalog {
+            model.cost = None;
+        }
+    }
     if catalogue.ok && is_open_router {
         // OpenRouter leaves decision models out of its default listing; they
         // are only returned when asked for by output modality.
@@ -1048,7 +1057,11 @@ async fn sweep_listed_models(
 async fn lite_llm_model_modes(
     endpoint: &str,
     api_key: Option<&str>,
-) -> Option<(&'static str, std::collections::HashMap<String, Vec<String>>)> {
+) -> Option<(
+    &'static str,
+    std::collections::HashMap<String, Vec<String>>,
+    std::collections::HashSet<String>,
+)> {
     for (source, path) in [
         ("model_info", "/model/info"),
         ("model_group_info", "/model_group/info"),
@@ -1068,7 +1081,7 @@ async fn lite_llm_model_modes(
         };
         let modes = model_modes_from_body(&body);
         if !modes.is_empty() {
-            return Some((source, modes));
+            return Some((source, modes, priced_models(&body)));
         }
     }
     None
@@ -1109,16 +1122,47 @@ fn model_modes_from_body(
         if info["supports_vision"] == true && !entry.iter().any(|known| known == "vision") {
             entry.push("vision".into());
         }
+        let tools = crate::core::model_catalog::CAPABILITY_TOOLS;
+        if info["supports_function_calling"] == true && !entry.iter().any(|known| known == tools) {
+            entry.push(tools.into());
+        }
     }
     modes
+}
+
+/// The models a LiteLLM proxy holds a price for. It writes zero for a price
+/// nobody set, so zero is not free: it says nothing.
+fn priced_models(body: &serde_json::Value) -> std::collections::HashSet<String> {
+    let rate = |item: &serde_json::Value, key: &str| {
+        item["model_info"][key]
+            .as_f64()
+            .or_else(|| item[key].as_f64())
+            .unwrap_or(0.0)
+    };
+    let items = body["data"].as_array().into_iter().flatten();
+    items
+        .filter(|item| {
+            rate(item, "input_cost_per_token") > 0.0 || rate(item, "output_cost_per_token") > 0.0
+        })
+        .filter_map(|item| {
+            item["model_name"]
+                .as_str()
+                .or_else(|| item["model_group"].as_str())
+        })
+        .map(str::to_string)
+        .collect()
 }
 
 /// Replace the listed models' guessed `chat` with what the proxy declared.
 fn apply_model_modes(
     response: &mut TestConnectionResponse,
     modes: &std::collections::HashMap<String, Vec<String>>,
+    priced: &std::collections::HashSet<String>,
 ) {
     for entry in &mut response.catalog {
+        if priced.contains(&entry.id) {
+            entry.cost = Some(crate::models::ModelCostHint::Paid);
+        }
         if let Some(capabilities) = modes.get(&entry.id) {
             entry.capabilities = capabilities.clone();
         }
@@ -1536,14 +1580,56 @@ fn catalog_models_from_body(
                 {
                     capabilities.push("vision".to_string());
                 }
+                if model["supported_parameters"]
+                    .as_array()
+                    .is_some_and(|known| known.iter().any(|parameter| parameter == "tools"))
+                {
+                    capabilities.push(crate::core::model_catalog::CAPABILITY_TOOLS.to_string());
+                }
                 Some(TestConnectionModel {
                     id,
                     display_name,
                     capabilities,
+                    cost: listed_cost(&model["pricing"]),
                 })
             })
             .collect()
     })
+}
+
+/// The cost an OpenRouter price list states: free when it gives both text
+/// prices and every price is zero, paid when one is not. A price that varies
+/// (`-1`) or cannot be read says nothing.
+fn listed_cost(pricing: &serde_json::Value) -> Option<crate::models::ModelCostHint> {
+    use crate::models::ModelCostHint;
+    let read = |value: &serde_json::Value| match value {
+        serde_json::Value::String(text) => text.parse::<f64>().ok(),
+        number => number.as_f64(),
+    };
+    let prices = pricing
+        .as_object()?
+        .values()
+        .filter(|value| value.is_string() || value.is_number())
+        .map(read)
+        .collect::<Option<Vec<f64>>>()?;
+    if prices
+        .iter()
+        .any(|price| *price < 0.0 || !price.is_finite())
+    {
+        return None;
+    }
+    if prices.iter().any(|price| *price > 0.0) {
+        return Some(ModelCostHint::Paid);
+    }
+    (read(&pricing["prompt"]).is_some() && read(&pricing["completion"]).is_some())
+        .then_some(ModelCostHint::Free)
+}
+
+fn listed_costs(
+    response: &TestConnectionResponse,
+) -> Vec<(String, Option<crate::models::ModelCostHint>)> {
+    let listed = response.catalog.iter();
+    listed.map(|model| (model.id.clone(), model.cost)).collect()
 }
 
 fn merge_catalog(target: &mut Vec<TestConnectionModel>, discovered: Vec<TestConnectionModel>) {
@@ -1554,6 +1640,7 @@ fn merge_catalog(target: &mut Vec<TestConnectionModel>, discovered: Vec<TestConn
                     existing.capabilities.push(capability);
                 }
             }
+            existing.cost = existing.cost.or(model.cost);
             if existing.display_name == existing.id && model.display_name != model.id {
                 existing.display_name = model.display_name;
             }
@@ -1651,11 +1738,12 @@ async fn refresh_stale_listing(state: &AppState, connection_id: &str) -> anyhow:
     let preset = connection.origin_preset;
     let mut listing = read_listing(&endpoint, key.as_deref(), Some(preset)).await;
     if preset == ExternalApiConnectionPreset::LiteLlm && listing.ok {
-        if let Some((_, modes)) = lite_llm_model_modes(&endpoint, key.as_deref()).await {
-            apply_model_modes(&mut listing, &modes);
+        if let Some((_, modes, priced)) = lite_llm_model_modes(&endpoint, key.as_deref()).await {
+            apply_model_modes(&mut listing, &modes, &priced);
         }
     }
     let models = discovered_models(&listing);
+    let costs = listed_costs(&listing);
     // Held until the commit, as in `test`: the key cannot change meanwhile.
     let config = state.config.read().await;
     let usable = listing.ok && !models.is_empty() && key_of(&config) == key;
@@ -1673,6 +1761,7 @@ async fn refresh_stale_listing(state: &AppState, connection_id: &str) -> anyhow:
             if usable {
                 let agent = connection_agent(preset);
                 catalog_store::reconcile_live(&transaction, &target, &agent, &models)?;
+                catalog_store::record_listed_costs(&transaction, &target, &costs)?;
             } else {
                 catalog_store::note_refresh_attempt(&transaction, &target)?;
             }
@@ -1811,8 +1900,8 @@ pub async fn test(
     // A passing test has proven the key, so every refusal the sweep meets is
     // the model's own.
     if req.origin_preset == Some(ExternalApiConnectionPreset::LiteLlm) && response.ok {
-        if let Some((source, modes)) = lite_llm_model_modes(&endpoint, key).await {
-            apply_model_modes(&mut response, &modes);
+        if let Some((source, modes, priced)) = lite_llm_model_modes(&endpoint, key).await {
+            apply_model_modes(&mut response, &modes, &priced);
             response.capability_source = Some(source.into());
         }
         if let Some(key) = key {
@@ -1835,6 +1924,7 @@ pub async fn test(
             let agent_type = connection_agent(connection.origin_preset);
             let target = catalog_store::http_runtime_target_id(&connection.id);
             let models = discovered_models(&response);
+            let costs = listed_costs(&response);
             let reason = match response.status.as_str() {
                 "auth_error" | "credential_required" => ModelUnavailableReason::AuthRequired,
                 "timeout" => ModelUnavailableReason::Timeout,
@@ -1857,6 +1947,7 @@ pub async fn test(
                     }
                     if success {
                         catalog_store::reconcile_live(&transaction, &target, &agent_type, &models)?;
+                        catalog_store::record_listed_costs(&transaction, &target, &costs)?;
                         // A LiteLLM test calls every model and records each
                         // answer; elsewhere a passing test gives them a new try.
                         if connection.origin_preset != ExternalApiConnectionPreset::LiteLlm {
@@ -3068,6 +3159,62 @@ mod tests {
             .unwrap();
         assert_eq!(recovered.availability, ModelAvailability::Available);
         assert_eq!(recovered.unavailable_reason, None);
+    }
+
+    #[test]
+    fn a_price_list_says_free_only_when_every_price_is_zero() {
+        use crate::models::ModelCostHint::{Free, Paid};
+        let cost = |pricing: serde_json::Value| listed_cost(&pricing);
+        let zero = serde_json::json!({"prompt": "0", "completion": "0", "image": "0"});
+        assert_eq!(cost(zero), Some(Free));
+        let one = serde_json::json!({"prompt": "0", "completion": "0", "image": "0.01"});
+        assert_eq!(cost(one), Some(Paid));
+        let varies = serde_json::json!({"prompt": "-1", "completion": "-1"});
+        assert_eq!(cost(varies), None);
+        assert_eq!(cost(serde_json::json!({"prompt": "0"})), None);
+        assert_eq!(
+            cost(serde_json::json!({"prompt": "0", "completion": "?"})),
+            None
+        );
+        assert_eq!(cost(serde_json::Value::Null), None);
+        let unset = serde_json::json!({"prompt": null, "completion": null});
+        assert_eq!(cost(unset), None);
+    }
+
+    #[tokio::test]
+    async fn a_zero_price_is_free_on_openrouter_alone() {
+        let server = wiremock::MockServer::start().await;
+        wiremock::Mock::given(wiremock::matchers::path("/v1/models"))
+            .respond_with(
+                wiremock::ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                    "data": [{"id": "m", "pricing": {"prompt": "0", "completion": "0"}}]
+                })),
+            )
+            .mount(&server)
+            .await;
+        for (preset, cost) in [
+            (
+                ExternalApiConnectionPreset::OpenRouter,
+                Some(crate::models::ModelCostHint::Free),
+            ),
+            (ExternalApiConnectionPreset::LiteLlm, None),
+            (ExternalApiConnectionPreset::Other, None),
+        ] {
+            let listing = read_listing(&server.uri(), None, Some(preset)).await;
+            assert_eq!(listing.catalog[0].cost, cost, "{preset:?}");
+        }
+    }
+
+    #[test]
+    fn a_proxy_price_of_zero_is_not_free() {
+        let priced = priced_models(&serde_json::json!({"data": [
+            {"model_name": "paid", "model_info": {"input_cost_per_token": 0.000001}},
+            {"model_name": "unset", "model_info": {"input_cost_per_token": 0.0, "output_cost_per_token": 0.0}},
+            {"model_group": "group", "output_cost_per_token": 0.000002},
+        ]}));
+        let mut names: Vec<_> = priced.into_iter().collect();
+        names.sort();
+        assert_eq!(names, ["group", "paid"]);
     }
 
     #[test]

@@ -662,7 +662,7 @@ The optional `workspace_config` controls the run's checkout. Set `require_isolat
 |-------|------|-------------|
 | `output_format` | object | `{ "type": "FreeText" }` (default) or `{ "type": "Structured" }` |
 | `on_result` | array | `[{ "contains": "NO_RESULTS", "action": { "type": "Stop" } }]` etc. |
-| `agent_settings` | object | `{ "tier": "economy" }`, `"default"`, or `"reasoning"` |
+| `agent_settings` | object | `{ "tier": "economy" }`, `"default"`, or `"reasoning"`. For one exact model add `"model": "<id>"`, read with `model_list` (types, cost, location, whether it answered): prefer a free local model that answered when it is good enough for the step |
 | `skill_ids` | array | Skill IDs to inject into the agent's context. `custom-x@N` loads saved version N of a custom skill (see Versions and shadow runs) |
 | `profile_ids` | array | Profile IDs for agent persona |
 | `directive_ids` | array | Directive IDs for output constraints |

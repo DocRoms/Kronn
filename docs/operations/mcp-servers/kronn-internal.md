@@ -852,6 +852,11 @@ them; without such a session they address the room's configured agent.
 `[src: file: backend/src/api/orchestration.rs:25596-25651#EXEC_WAIT_DEFAULT_SECS]`
 `[src: file: backend/src/db/orchestration.rs:8277-8319#pin_principal_cli_session]`
 
+To choose a model, read `model_list`: every model of this Kronn with its types,
+cost, location and whether it really answered. Filter it (`type`, `free`,
+`local`, `usable`, `query`) rather than reading the whole list. See
+[One list for agents](../../architecture/model-catalogs.md#one-list-for-agents-kt-1679).
+
 When the worker identity is not already known, call `agent_list()` first and
 copy one returned `worker` object unchanged into `task_exec_prepare`. Native
 HTTP providers are `discussion_agent` targets, punctual host processes are

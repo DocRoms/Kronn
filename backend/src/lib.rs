@@ -1659,7 +1659,9 @@ pub fn build_router_with_auth(state: AppState, enable_auth: bool) -> Router {
         )
         .route(
             "/api/config/model-tiers",
-            get(api::setup::get_model_tiers).post(api::setup::set_model_tiers),
+            get(api::setup::get_model_tiers)
+                .post(api::setup::set_model_tiers)
+                .patch(api::setup::change_model_tier),
         )
         .route(
             "/api/config/desktop-port",
@@ -2311,6 +2313,7 @@ pub fn build_router_with_auth(state: AppState, enable_auth: bool) -> Router {
         .route("/api/agents/reachability", post(api::agents::reachability))
         // ── Dynamic model catalogs (KT-531) ──
         .route("/api/model-catalogs", get(api::model_catalog::list))
+        .route("/api/models", get(api::model_inventory::list))
         .route(
             "/api/model-catalogs/refresh",
             post(api::model_catalog::refresh),

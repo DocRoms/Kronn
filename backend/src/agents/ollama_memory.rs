@@ -359,7 +359,11 @@ impl MachineFacts {
     }
 }
 
-pub(crate) fn server_is_local(base: &str) -> bool {
+pub fn names_docker_host(base: &str) -> bool {
+    reqwest::Url::parse(base).is_ok_and(|url| url.host_str() == Some("host.docker.internal"))
+}
+
+pub fn server_is_local(base: &str) -> bool {
     let Ok(url) = reqwest::Url::parse(base) else {
         return false;
     };

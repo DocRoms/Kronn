@@ -629,6 +629,7 @@ pub const BRIDGE_ROUTES: &[BridgeRoute] = &[
     ),
     r("POST", "/api/learnings/propose", Write, &[]),
     r("POST", "/api/orchestration/tool/workers", Read, &[]),
+    r("GET", "/api/models", Read, &[]),
     r("POST", "/api/orchestration/tool/prepare", Read, &[]),
     r("POST", "/api/orchestration/tool/launch", Effect, &[]),
     r(

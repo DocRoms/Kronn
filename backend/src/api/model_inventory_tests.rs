@@ -1,0 +1,302 @@
+use super::*;
+
+fn entry(target: &str, model: &str, capabilities: &[&str]) -> CatalogModelEntry {
+    let now = Utc::now();
+    CatalogModelEntry {
+        id: format!("{target}|{model}"),
+        runtime_target_id: target.into(),
+        agent_type: AgentType::Custom,
+        model_id: model.into(),
+        display_name: model.into(),
+        resolved_model: None,
+        description: None,
+        display_alias: None,
+        provenance: crate::models::ModelProvenance::Live,
+        availability: ModelAvailability::Available,
+        unavailable_reason: None,
+        unavailable_detail: None,
+        unavailable_code: None,
+        capabilities: capabilities.iter().map(|word| word.to_string()).collect(),
+        reasoning_modes: vec![],
+        default_reasoning_mode: None,
+        tier_assignment: None,
+        cost_hint: None,
+        listed_cost: None,
+        privacy_note: None,
+        manual_origin: false,
+        first_seen_at: now,
+        last_seen_at: Some(now),
+        last_checked_at: now,
+        created_at: now,
+        updated_at: now,
+        last_answered_at: None,
+        listing: crate::models::CatalogListing::Unknown,
+    }
+}
+
+fn source(
+    location: ModelLocation,
+    answered: &HashMap<(String, String), DateTime<Utc>>,
+) -> Source<'_> {
+    Source {
+        label: "Source".into(),
+        location,
+        runs_tools: false,
+        declares_types: true,
+        blocked: None,
+        pauses: vec![],
+        roles: vec![],
+        answered,
+        answers_as: Some("Ollama".into()),
+    }
+}
+
+#[test]
+fn a_price_is_the_owners_then_the_listings_then_the_places() {
+    let none = HashMap::new();
+    let here = source(ModelLocation::Local, &none);
+    let away = source(ModelLocation::Remote, &none);
+    let mut model = entry("agent:ollama", "qwen", &["chat"]);
+    assert_eq!(row(&here, &model).cost, ModelCostHint::Free);
+    assert_eq!(row(&away, &model).cost, ModelCostHint::Unknown);
+    model.listed_cost = Some(ModelCostHint::Paid);
+    assert_eq!(row(&away, &model).cost, ModelCostHint::Paid);
+    model.cost_hint = Some(ModelCostHint::Free);
+    assert_eq!(row(&away, &model).cost, ModelCostHint::Free);
+}
+
+#[test]
+fn an_ollama_cloud_model_is_neither_local_nor_free() {
+    let none = HashMap::new();
+    for name in ["kimi:cloud", "gpt-oss:120b-cloud"] {
+        let cloud = row(
+            &source(ModelLocation::Local, &none),
+            &entry("agent:ollama", name, &["chat"]),
+        );
+        assert_eq!(cloud.location, ModelLocation::Remote, "{name}");
+        assert_eq!(cloud.cost, ModelCostHint::Unknown, "{name}");
+    }
+}
+
+#[test]
+fn a_type_is_what_the_source_declares() {
+    let none = HashMap::new();
+    let mut from = source(ModelLocation::Remote, &none);
+    let types = |from: &Source<'_>, words: &[&str]| row(from, &entry("http:a", "m", words)).types;
+    assert_eq!(types(&from, &["chat", "tools"]), ["chat", "agentic"]);
+    assert_eq!(types(&from, &["chat", "vision"]), ["chat", "vision"]);
+    assert_eq!(types(&from, &["image"]), ["image"]);
+    assert_eq!(types(&from, &[]), [UNKNOWN]);
+    assert_eq!(types(&from, &["embedding"]), [UNKNOWN]);
+    assert!(!row(&from, &entry("http:a", "m", &["chat"])).types_assumed);
+    from.declares_types = false;
+    assert!(row(&from, &entry("http:a", "m", &["chat"])).types_assumed);
+    from.runs_tools = true;
+    assert_eq!(types(&from, &[]), ["chat", "agentic"]);
+}
+
+#[test]
+fn a_pause_covers_its_model_or_its_account_and_nothing_else() {
+    use crate::core::agent_fallback::Cooldown;
+    let until = Utc::now() + chrono::Duration::hours(1);
+    let cooldown = |agent, model: &str| Cooldown {
+        agent,
+        model: model.into(),
+        until,
+        reason: "quota_exhausted".into(),
+    };
+    let none = HashMap::new();
+    let state_of = |pauses, model: &str| {
+        let mut from = source(ModelLocation::Remote, &none);
+        from.pauses = pauses;
+        let seen = row(&from, &entry("agent:codex", model, &["chat"]));
+        (seen.state, seen.blocked_until)
+    };
+    let blocked = (ModelState::Blocked, Some(until));
+    let free = (ModelState::Untried, None);
+    let codex = Some(&AgentType::Codex);
+
+    let one_model = [cooldown(AgentType::Codex, "big")];
+    assert_eq!(state_of(pauses(&one_model, codex, None), "big"), blocked);
+    assert_eq!(state_of(pauses(&one_model, codex, None), "small"), free);
+    let account = [cooldown(AgentType::Codex, "")];
+    assert_eq!(state_of(pauses(&account, codex, None), "small"), blocked);
+    let other = Some(&AgentType::ClaudeCode);
+    assert_eq!(state_of(pauses(&account, other, None), "small"), free);
+    let connection = [cooldown(AgentType::Custom, "connection:a")];
+    assert_eq!(state_of(pauses(&connection, None, Some("a")), "x"), blocked);
+    assert_eq!(state_of(pauses(&connection, None, Some("b")), "x"), free);
+}
+
+#[test]
+fn a_model_that_answered_and_is_now_refused_is_blocked() {
+    let at = Utc::now();
+    let answered = HashMap::from([(("Ollama".to_string(), "qwen".to_string()), at)]);
+    let mut from = source(ModelLocation::Local, &answered);
+    let mut model = entry("agent:ollama", "qwen", &["chat"]);
+    let seen = row(&from, &model);
+    assert_eq!(
+        (seen.state, seen.last_answered_at),
+        (ModelState::Answered, Some(at))
+    );
+    model.availability = ModelAvailability::Unavailable;
+    model.unavailable_reason = Some(crate::models::ModelUnavailableReason::AccessDenied);
+    let refused = row(&from, &model);
+    assert_eq!(refused.state, ModelState::Blocked);
+    assert_eq!(refused.reason.as_deref(), Some("access_denied"));
+    assert_eq!(
+        refused.last_answered_at,
+        Some(at),
+        "the past answer stays visible"
+    );
+    model.availability = ModelAvailability::Available;
+    from.blocked = Some("agent_turned_off");
+    assert_eq!(
+        row(&from, &model).reason.as_deref(),
+        Some("agent_turned_off")
+    );
+}
+
+#[test]
+fn a_filter_counts_what_it_removes_without_knowing() {
+    let none = HashMap::new();
+    let from = source(ModelLocation::Remote, &none);
+    let mut free = entry("http:a", "free", &["chat"]);
+    free.listed_cost = Some(ModelCostHint::Free);
+    let mut paid = entry("http:a", "paid", &["chat"]);
+    paid.listed_cost = Some(ModelCostHint::Paid);
+    let rows: Vec<ModelRow> = [free, paid, entry("http:a", "silent", &[])]
+        .iter()
+        .map(|model| row(&from, model))
+        .collect();
+    let ask = |query: serde_json::Value| {
+        select(rows.clone(), &serde_json::from_value(query).unwrap()).unwrap()
+    };
+    let names = |found: &ModelInventory| -> Vec<String> {
+        found.models.iter().map(|row| row.model.clone()).collect()
+    };
+    let found = ask(serde_json::json!({"free": true}));
+    assert_eq!(names(&found), ["free"]);
+    assert_eq!(found.left_out_unknown, BTreeMap::from([("free", 1)]));
+    assert_eq!(names(&ask(serde_json::json!({"free": false}))), ["paid"]);
+    let usable = ask(serde_json::json!({"usable": true}));
+    assert_eq!((usable.total, usable.left_out_unknown["usable"]), (0, 3));
+    let short = ask(serde_json::json!({"limit": 1}));
+    assert_eq!((short.total, short.shown), (3, 1));
+    assert!(select(
+        rows.clone(),
+        &serde_json::from_value(serde_json::json!({"type": "audio"})).unwrap()
+    )
+    .unwrap_err()
+    .contains("audio"));
+    assert!(serde_json::from_value::<ModelQuery>(serde_json::json!({"typ": "chat"})).is_err());
+}
+
+#[test]
+fn a_comfyui_file_says_what_it_makes_and_how() {
+    let mut file = crate::models::ComfyUiModel {
+        folder: "diffusion_models".into(),
+        file: "klein.safetensors".into(),
+        family: Some(crate::core::comfyui::ComfyFamily::Flux2Klein4b),
+        modality: Some(MediaModality::Image),
+        chosen: false,
+    };
+    let roles = [("image", "klein.safetensors".to_string())];
+    let known = comfy_row(&file, ModelLocation::Local, &roles);
+    assert_eq!(
+        (known.types, known.roles),
+        (vec!["image".to_string()], vec!["image".to_string()])
+    );
+    assert_eq!(
+        (known.cost, known.state),
+        (ModelCostHint::Free, ModelState::Untried)
+    );
+    assert!(known.workflow.is_some());
+    file.family = None;
+    file.modality = None;
+    let unknown = comfy_row(&file, ModelLocation::Local, &roles);
+    assert_eq!(unknown.state, ModelState::Blocked);
+    assert_eq!(unknown.reason.as_deref(), Some("workflow_not_chosen"));
+    assert_eq!(unknown.types, [UNKNOWN]);
+}
+
+fn connection(id: &str) -> ExternalApiConnection {
+    ExternalApiConnection {
+        id: id.into(),
+        display_name: id.to_uppercase(),
+        mention_alias: id.into(),
+        endpoint: Some("https://models.example.test/v1".into()),
+        credential_slug: id.into(),
+        origin_preset: crate::models::ExternalApiConnectionPreset::OpenRouter,
+        economy_model: Some("shared".into()),
+        default_model: None,
+        reasoning_model: None,
+        created_at: Utc::now(),
+        updated_at: Utc::now(),
+        image_model: None,
+        video_model: None,
+        decision_model: None,
+        tools_enabled: None,
+        media_endpoint: None,
+    }
+}
+
+/// Two connections offering one name share nothing: not the price, not the
+/// answers, not the refusals.
+#[tokio::test]
+async fn one_name_on_two_connections_stays_two_models() {
+    let db = std::sync::Arc::new(crate::db::Database::open_in_memory().unwrap());
+    db.with_conn(|conn| {
+        for id in ["one", "two"] {
+            external_api_connections::insert(conn, &connection(id))?;
+            let target = store::http_runtime_target_id(id);
+            let model = store::DiscoveredModel {
+                model_id: "shared".into(),
+                display_name: "Shared".into(),
+                resolved_model: None,
+                description: None,
+                capabilities: vec!["chat".into()],
+                reasoning_modes: vec![],
+                default_reasoning_mode: None,
+            };
+            store::reconcile_live(conn, &target, &AgentType::Custom, &[model])?;
+        }
+        let one = store::http_runtime_target_id("one");
+        store::record_listed_costs(conn, &one, &[("shared".into(), Some(ModelCostHint::Free))])?;
+        store::clear_model_failure(conn, &one, "shared")?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let mut config = crate::core::config::default_config();
+    // Closed on purpose: a ComfyUI running on this machine must not be read.
+    config.comfyui.endpoint = Some("http://127.0.0.1:1".into());
+    let state = AppState::new_defaults(
+        std::sync::Arc::new(tokio::sync::RwLock::new(config)),
+        db,
+        crate::DEFAULT_MAX_CONCURRENT_AGENTS,
+    );
+    let query = ModelQuery {
+        query: Some("shared".into()),
+        ..Default::default()
+    };
+    let found = read(&state, &query).await.unwrap().unwrap();
+    let facts: Vec<_> = found
+        .models
+        .iter()
+        .map(|row| (row.source.as_str(), row.cost, row.state, row.roles.clone()))
+        .collect();
+    let economy = vec!["economy".to_string()];
+    assert_eq!(
+        facts,
+        [
+            (
+                "ONE",
+                ModelCostHint::Free,
+                ModelState::Answered,
+                economy.clone()
+            ),
+            ("TWO", ModelCostHint::Unknown, ModelState::Untried, economy),
+        ]
+    );
+}

@@ -25087,6 +25087,27 @@ pub fn compact_worker_catalogue(
     serde_json::json!({ "workers": rows.collect::<Vec<_>>() })
 }
 
+/// Say how many models `model_list` can show, next to the workers.
+pub async fn with_model_count(
+    state: &AppState,
+    mut catalogue: serde_json::Value,
+) -> serde_json::Value {
+    let count = state
+        .db
+        .with_read_conn(|conn| {
+            Ok(
+                conn.query_row("SELECT COUNT(*) FROM model_catalog_entries", [], |row| {
+                    row.get::<_, i64>(0)
+                })?,
+            )
+        })
+        .await;
+    if let Ok(count) = count {
+        catalogue["models"] = format!("{count} known: read `model_list`").into();
+    }
+    catalogue
+}
+
 /// One connection's advertised envelope for one modality.
 ///
 /// Kept beside the catalogue rather than inside it so the builder stays pure:
@@ -25353,7 +25374,7 @@ pub async fn task_worker_catalogue(
     .await
     {
         Ok(catalogue) => Json(ApiResponse::ok(if request.compact {
-            compact_worker_catalogue(&catalogue)
+            with_model_count(&state, compact_worker_catalogue(&catalogue)).await
         } else {
             serde_json::json!(catalogue)
         })),

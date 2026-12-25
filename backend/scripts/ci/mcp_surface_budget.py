@@ -218,7 +218,9 @@ BRIDGE = "backend/scripts/disc-introspection-mcp.py"
 # paid for by three descriptions of legacy arguments and empty `required` lists:
 # 26 B less (83_640). #1370: a shorter tour (83_526); KT-799: tag edits (83_525).
 # KT-2603: both task writes describe the acceptance criteria limits.
-CATALOGUE_MAX_BYTES = 83_478
+# KT-1679: `model_list`, paid for by the two `variables` contracts (their manuals
+# carry them): ceiling lowered by 15 B (83_463).
+CATALOGUE_MAX_BYTES = 83_463
 
 # Per-declaration ceiling. The five heaviest tools were 29% of the catalogue for
 # 6% of the tools; their descriptions had grown into manuals. A per-tool cap is
