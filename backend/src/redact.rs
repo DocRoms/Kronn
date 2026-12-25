@@ -12,6 +12,7 @@ pub mod core {
     pub mod export_literals;
     pub mod export_secrets;
     pub mod redact;
+    pub(crate) mod script_code;
 }
 
 /// The models the tests build their inputs from, read from the layer above

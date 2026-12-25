@@ -339,6 +339,9 @@ Release notes for 0.9.3 and earlier are available in the
   says which one to remove (KT-2596).
 - Export: a script argument is masked in more cases, such as a value compared with
   a named variable, or set through a list (KT-2599).
+- A workflow export no longer masks a whole Python script because of a line such
+  as `pin = json.load(f)` or `token = None`, which holds no value. A script with
+  a text or a number under a secret's name is still masked (KT-2126).
 - Rooms: job notifications, the audit's citation reminder and the validation guidance
   use the language of the room (KT-2573).
 - Projects: deleting a project with its folder first stops its agents, commands, runs
