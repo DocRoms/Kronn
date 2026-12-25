@@ -1262,6 +1262,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "339_audit_run_fetches",
         include_str!("sql/339_audit_run_fetches.sql"),
     ),
+    (
+        "340_workflow_run_relaunched_from",
+        include_str!("sql/340_workflow_run_relaunched_from.sql"),
+    ),
 ];
 
 /// Copy `config.toml` to `config.toml.backup.enc` (owner-only), encrypted whole

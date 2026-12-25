@@ -2795,6 +2795,12 @@ pub fn build_router_with_auth(state: AppState, enable_auth: bool) -> Router {
             "/api/workflow-runs/{run_id}/resume",
             post(api::workflows::resume_interrupted),
         )
+        // KT-2088 — a finished run again from its start: what it had (human
+        // only), then the new run.
+        .route(
+            "/api/workflow-runs/{run_id}/relaunch",
+            get(api::run_relaunch::plan).post(api::run_relaunch::relaunch),
+        )
         // KT-1657 — human-only: switch the agent of a quota-paused step.
         .route(
             "/api/workflow-runs/{run_id}/quota-agent",

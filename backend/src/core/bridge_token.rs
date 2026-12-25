@@ -688,6 +688,12 @@ pub const BRIDGE_ROUTES: &[BridgeRoute] = &[
         Effect,
         &[("run_id", R)],
     ),
+    r(
+        "POST",
+        "/api/workflow-runs/{run_id}/relaunch",
+        Effect,
+        &[("run_id", R)],
+    ),
     r("POST", "/api/mcp/workflow-trigger", Effect, &[]),
     r(
         "GET",
@@ -1377,6 +1383,7 @@ const ID_KEYS: &[(&str, Kind)] = &[
     ("judge_run_id", Kind::Run),
     ("carried_from_run_id", Kind::Run),
     ("triggered_by_run_id", Kind::Run),
+    ("relaunched_from_run_id", Kind::Run),
     ("execution_id", Kind::Execution),
     ("task_execution_id", Kind::Execution),
     ("qp_id", Kind::QuickPrompt),

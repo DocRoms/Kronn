@@ -537,6 +537,18 @@ pub enum ApiErrorCode {
     /// KT-2088 — what a resume would run again cannot be told
     /// (`error_params.step`): refused whatever the consent.
     RunResumeUnknownReplay,
+    /// KT-2088 — a run relaunched from its start, refused: not failed,
+    /// cancelled or stopped by a guard, a sub-workflow or batch run, already
+    /// relaunched by a run still going (`run_id`), steps that may already have
+    /// had their effect (`steps`), values no longer kept (`names`), secret
+    /// values an agent may not carry over (`names`), or a human's view.
+    RunRelaunchState,
+    RunRelaunchChild,
+    RunRelaunchAlready,
+    RunRelaunchEffects,
+    RunRelaunchValuesGone,
+    RunRelaunchSecrets,
+    RunRelaunchHumanOnly,
 }
 
 impl ApiErrorCode {
@@ -759,6 +771,13 @@ impl ApiErrorCode {
                 "run_resume_human_confirmation_required"
             }
             ApiErrorCode::RunResumeUnknownReplay => "run_resume_unknown_replay",
+            ApiErrorCode::RunRelaunchState => "run_relaunch_state",
+            ApiErrorCode::RunRelaunchChild => "run_relaunch_child",
+            ApiErrorCode::RunRelaunchAlready => "run_relaunch_already",
+            ApiErrorCode::RunRelaunchEffects => "run_relaunch_effects",
+            ApiErrorCode::RunRelaunchValuesGone => "run_relaunch_values_gone",
+            ApiErrorCode::RunRelaunchSecrets => "run_relaunch_secrets",
+            ApiErrorCode::RunRelaunchHumanOnly => "run_relaunch_human_only",
         }
     }
 }

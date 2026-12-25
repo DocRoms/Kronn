@@ -323,6 +323,8 @@ mod tests {
             parent_run_started_at: None,
             concurrency_key: None,
             triggered_by_run_id: None,
+            relaunched_from_run_id: None,
+            relaunched_as_run_id: None,
             project_id: None,
         }
     }

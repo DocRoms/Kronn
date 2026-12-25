@@ -2719,6 +2719,10 @@ export function WorkflowDetail({ workflow, runs, availableAgentTypes, agentChoic
                 }
                 toast?.(t('wf.resumeRootRunMissing'), 'error');
               } : undefined}
+              onRelaunched={(newRunId) => {
+                onRefresh();
+                onNavigateToRun?.(workflow.id, newRunId);
+              }}
               onResume={async (retryUncertainEffect = false) => {
                 try {
                   await workflowsApi.resumeRun(run.id, resumeRequest(run, retryUncertainEffect));

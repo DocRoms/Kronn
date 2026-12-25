@@ -68,14 +68,14 @@ disk lacks room or the copy fails, boot stops before any migration with a
 message saying so. `KRONN_MIGRATION_BACKUP=0` upgrades without a backup; use
 it only after taking a copy by hand. `[src: file: backend/src/db/migrations.rs:1528-1585#backup_before_migration]`
 The copy is taken only when a migration is pending, after the WAL is folded in
-and pinned. `[src: file: backend/src/db/migrations.rs:1712-1722#has_pending]`
+and pinned. `[src: file: backend/src/db/migrations.rs:1716-1726#has_pending]`
 
 ## Run retention and compaction
 
 Step outputs are almost all of a workflow run's weight, and `workflow_runs`
 was 9.2 GB of a 10 GB base. Two mechanisms keep it bounded.
 `[src: file: backend/src/db/run_retention.rs:190-216#compact_run_payloads_chunk]`
-`[src: file: backend/src/db/run_retention.rs:565-583#delete_runs_chunk]`
+`[src: file: backend/src/db/run_retention.rs:568-586#delete_runs_chunk]`
 `[src: file: backend/src/core/run_retention.rs:39-40#FIRST_PASS_DELAY]`
 
 - **Payload retention.** Every 6 h (first pass 10 min after boot, never
@@ -103,13 +103,13 @@ was 9.2 GB of a 10 GB base. Two mechanisms keep it bounded.
   parent ended, a run whose worktree is gone, or a run without a worktree past
   `server.interrupted_worktree_ttl_days`. One whose worktree is still on disk is
   left to the worktree reclaim. It is then trimmed like any finished run.
-  `[src: file: backend/src/db/run_retention.rs:308-313#abandoned_interrupted_runs]`
+  `[src: file: backend/src/db/run_retention.rs:311-316#abandoned_interrupted_runs]`
 - **Step output cap (KT-2142).** When a run reaches a final status other than
   `Interrupted`, each step output over `server.run_step_output_max_kib` (default
   256, `0` = whole) is stored as its first and last halves around a note of what
   was left out; `output_bytes` keeps the real size. A run in progress, paused or
   interrupted keeps its outputs whole for its resume. New runs only.
-  `[src: file: backend/src/models/workflows.rs:2908-2928#cap_step_output]`
+  `[src: file: backend/src/models/workflows.rs:2914-2934#cap_step_output]`
 - **Row deletion, opt-in.** `server.run_retention_days > 0` deletes old runs
   with the same rules and chunking. `0` (default) never deletes history.
 - **Runs without changes (KT-1100), on by default.** A top-level run that
@@ -136,7 +136,7 @@ was 9.2 GB of a 10 GB base. Two mechanisms keep it bounded.
   nothing until a human enables it.
   `[src: file: backend/src/core/run_retention.rs:167-185#window_hours]`
   `[src: file: backend/src/core/run_retention.rs:244-284#run_pass]`
-  `[src: file: backend/src/db/workflows.rs:2787-2798#retention_from_column]`
+  `[src: file: backend/src/db/workflows.rs:2808-2819#retention_from_column]`
 
 Never trimmed, whatever their age: runs that are not `Success`, `Partial`,
 `Failed`, `Cancelled` or `StoppedByGuard` (so not `Running`, `Pending`,
@@ -157,7 +157,7 @@ triggered another (`workflow_runs.parent_run_id`, `triggered_by_run_id`) keeps
 the link; a Live Page renders from its publication (`datasets_json`, counts,
 changed datasets) and its dataset points (`payload_json`), which keep every
 value they published, so nothing is copied before trimming.
-`[src: file: backend/src/db/run_retention.rs:59-63#LINK_ONLY_COLUMNS]`
+`[src: file: backend/src/db/run_retention.rs:61-65#LINK_ONLY_COLUMNS]`
 Deleting a workflow is refused while one of its runs is live, paused or
 interrupted with a worktree.
 
@@ -181,12 +181,12 @@ and free sizes, the ten workflows storing the most (`octet_length` reads record
 headers, no payload), the uncompacted runs grouped by what holds them
 (`not_finished`, `rated`, `worktree`, `parent_resumable`,
 `referenced:<table>.<column>`, `scheduled_window`, `manual_window`), the policy
-and the progress. `[src: file: backend/src/db/run_retention.rs:468-470#retention_holds]`
+and the progress. `[src: file: backend/src/db/run_retention.rs:471-473#retention_holds]`
 
 Migration 221 (and every other) runs once: `_migrations` keeps one receipt.
 The "Running migration" lines repeated at each boot came from the schema check,
 which builds an in-memory reference base; that build no longer logs them.
-`[src: file: backend/src/db/migrations.rs:1511-1514#build_reference_schema]`
+`[src: file: backend/src/db/migrations.rs:1515-1518#build_reference_schema]`
 
 ### Runs without changes (KT-1100)
 

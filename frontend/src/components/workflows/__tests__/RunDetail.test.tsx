@@ -661,6 +661,25 @@ describe('RunDetail — status chips and interrupted resume trail', () => {
     vi.unstubAllGlobals();
   });
 
+  // KT-2088 — both runs of a relaunch link to each other.
+  it('links a run to the one it relaunches and to the one that relaunched it', () => {
+    const onNavigateToRun = vi.fn();
+    render(
+      <RunDetail
+        run={mkRun({ status: 'Failed', relaunched_from_run_id: 'before-1', relaunched_as_run_id: 'after--1' })}
+        onDelete={() => {}}
+        onNavigateToRun={onNavigateToRun}
+        onRelaunched={() => {}}
+      />,
+    );
+    fireEvent.click(screen.getByText('wf.relaunch.from:before-1'));
+    expect(onNavigateToRun).toHaveBeenLastCalledWith(expect.any(String), 'before-1');
+    fireEvent.click(screen.getByText('wf.relaunch.as:after--1'));
+    expect(onNavigateToRun).toHaveBeenLastCalledWith(expect.any(String), 'after--1');
+    // Relaunched already: the next one starts from that run.
+    expect(screen.queryByTestId('relaunch-run')).toBeNull();
+  });
+
   // KT-2088 — a Failed run resumes from its failed step only while it can.
   it('offers to resume a failed run from its failed step only while it is resumable', () => {
     const onResume = vi.fn();

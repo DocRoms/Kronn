@@ -173,6 +173,8 @@ mod reasoning_effort_runtime;
 mod room_reaches_the_agent_e2e;
 #[path = "rooted_io_umask.rs"]
 mod rooted_io_umask;
+#[path = "run_relaunch.rs"]
+mod run_relaunch;
 #[path = "step_artifacts.rs"]
 mod step_artifacts;
 #[path = "strong_confirm_gate.rs"]

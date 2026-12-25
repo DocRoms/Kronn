@@ -463,7 +463,7 @@ and/or a `kronn-delivery` fence):
 ```
 
 **ReviewDecision v1** (principal → backend, via a new `task_exec_review` MCP tool; reuses the
-`GateDecision` enum semantics `[src: file: backend/src/workflows/runner.rs:5223-5246#GateDecision]`):
+`GateDecision` enum semantics `[src: file: backend/src/workflows/runner.rs:5235-5258#GateDecision]`):
 ```json
 { "version":"1", "task_ref":"KT-142", "decision":"approve|request_changes",
   "comment":"<required when request_changes>",
@@ -502,7 +502,7 @@ attributable handoff — "typed assignments and handoffs, never dependent on Mar
   out of V1 scope.)
 - **Budget** — as built, the run carries an optional `token_budget` (`NULL` = no ceiling) instead of
   reusing `SharedBudget`, the workflow engine's tree-wide LLM-call quota
-  `[src: file: backend/src/workflows/runner.rs:840-858#SharedBudget]`. Once the tokens used by the run's
+  `[src: file: backend/src/workflows/runner.rs:852-870#SharedBudget]`. Once the tokens used by the run's
   sub-discussions reach it, the campaign stops offering new tasks (`token_budget` candidate reason)
   `[src: file: backend/src/db/orchestration.rs:2075-2080#token_exhausted]`; it does not escalate an
   execution already running.
@@ -514,14 +514,14 @@ attributable handoff — "typed assignments and handoffs, never dependent on Mar
   `agent_dispatch_jobs` `group_id` concurrency limit `[src: file: backend/src/db/agent_dispatch.rs:872-879#group_concurrency_limit]`
   exists for batch fan-out; orchestration dispatches enqueue with `group_id: None`.
 - **Human escalation** — `Escalated` surfaces in the parent discussion, as the workflow Human Gate does
-  with its decide endpoint `[src: file: backend/src/api/workflows.rs:9701-9884#decide_run]`, but the
+  with its decide endpoint `[src: file: backend/src/api/workflows.rs:9716-9899#decide_run]`, but the
   execution's own state machine carries the decision: the user force-approves (→ `Approved`), hands back
   with guidance (→ `Working`) `[src: file: backend/src/models/orchestration.rs:322-322#Escalated]`, or abandons
   (→ `Cancelled`, reachable from any non-terminal state) `[src: file: backend/src/models/orchestration.rs:287-296#can_transition_to]`.
   An optional `escalation_notify_url` is stored on the run
   `[src: file: backend/src/models/orchestration.rs:760#escalation_notify_url]`; nothing fires it yet.
   The gate webhook it was meant to reuse is `fire_gate_webhook`
-  `[src: file: backend/src/workflows/runner.rs:1364-1385#fire_gate_webhook]`.
+  `[src: file: backend/src/workflows/runner.rs:1376-1397#fire_gate_webhook]`.
 
 ---
 

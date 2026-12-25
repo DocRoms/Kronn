@@ -6,9 +6,9 @@ The MCP create, update, delete, and agent-change handlers invoke
 `sync_affected_projects` or `sync_all_projects`; the former enumerates the
 Codex, Copilot, Claude, and Gemini host adapters. Any router fixture that
 exercises those MCP handlers therefore needs both owned configuration and host
-roots. [src: file: backend/src/api/mcps.rs:2537-2544#sync_pids]
-[src: file: backend/src/api/mcps.rs:3819-3830#secrets_changed]
-[src: file: backend/src/api/mcps.rs:4078-4085#cfg]
+roots. [src: file: backend/src/api/mcps.rs:2624-2631#sync_pids]
+[src: file: backend/src/api/mcps.rs:3931-3942#secrets_changed]
+[src: file: backend/src/api/mcps.rs:4193-4200#cfg]
 [src: file: backend/src/api/agents.rs:6-22#resync_mcp_configs_after_install]
 [src: file: backend/src/core/mcp_scanner.rs:3242-3245#registry]
 [src: file: backend/src/core/mcp_scanner.rs:4574-4584#sync_all_projects]
@@ -83,7 +83,7 @@ and sends two ordinary concurrent create requests after initialization. The
 blocked child places a file inside the owned Codex fixture and verifies that a
 write failure leaves the outside sentinels unchanged. The parent re-executes its
 own test binary with `--exact`, has a 15-second deadline/kill path, and asserts
-that its own two overrides are unchanged after every child. [src: file: backend/tests/api_tests.rs:20794-21045#MCP_HOST_ISOLATION_CHILD]
+that its own two overrides are unchanged after every child. [src: file: backend/tests/api_tests.rs:20904-21155#MCP_HOST_ISOLATION_CHILD]
 
 The parent initializes the ordinary `OnceLock` before taking those environment
 snapshots. Otherwise a parallel non-serial router test can perform the first

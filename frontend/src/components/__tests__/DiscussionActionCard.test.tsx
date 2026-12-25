@@ -170,6 +170,22 @@ describe('DiscussionActionCard', () => {
     expect(screen.queryByTestId('resume-failed-run')).toBeNull();
   });
 
+  // KT-2088 — a run that did not succeed is not a fulfilled intention; a success is.
+  it.each([
+    ['failed', true], ['cancelled', true], ['succeeded', false], ['running', false],
+  ] as const)('a %s workflow card offers to start again: %s', (state, offered) => {
+    catalog.getRun.mockImplementation(() => Promise.resolve(null));
+    render(
+      <DiscussionActionCard
+        action={action({ kind: 'workflow', target_id: 'wf-9', state, shared_run_id: 'run-9' })}
+        onChanged={vi.fn()}
+        onOpenDiscussion={vi.fn()}
+      />,
+    );
+    expand();
+    expect(screen.queryByTestId('relaunch-run') !== null).toBe(offered);
+  });
+
   // KT-1903 — a proposed card is open; a launched one folds to its disclosure line.
   const expand = () => {
     const line = screen.queryByTestId('thread-card-disclosure');

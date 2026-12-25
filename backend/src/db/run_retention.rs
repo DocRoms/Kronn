@@ -36,6 +36,8 @@ pub const REFERENCING_COLUMNS: &[(&str, &str)] = &[
     ("workflow_runs", "parent_run_id"),
     // The run whose TriggerWorkflow step started this one.
     ("workflow_runs", "triggered_by_run_id"),
+    // The finished run this one relaunched (KT-2088).
+    ("workflow_runs", "relaunched_from_run_id"),
     // The run a batch child discussion belongs to.
     ("discussions", "workflow_run_id"),
     // An ad-hoc comparison and its ordered scope.
@@ -63,6 +65,7 @@ pub const REFERENCING_COLUMNS: &[(&str, &str)] = &[
 pub const LINK_ONLY_COLUMNS: &[(&str, &str)] = &[
     ("workflow_runs", "parent_run_id"),
     ("workflow_runs", "triggered_by_run_id"),
+    ("workflow_runs", "relaunched_from_run_id"),
     ("live_page_dataset_points", "workflow_run_id"),
     ("live_page_publications", "workflow_run_id"),
 ];

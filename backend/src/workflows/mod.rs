@@ -22,6 +22,7 @@ pub mod quota_wait;
 pub mod readiness;
 pub mod run_effect;
 pub mod run_preflight;
+pub mod run_relaunch;
 pub mod runner;
 pub mod schedule_pause;
 pub mod sub_workflow_step;
@@ -492,6 +493,8 @@ impl WorkflowEngine {
             produced_branches: vec![],
             concurrency_key,
             triggered_by_run_id: None,
+            relaunched_from_run_id: None,
+            relaunched_as_run_id: None,
             project_id: run_project_id,
             parent_workflow_id: None,
             parent_workflow_name: None,
@@ -809,6 +812,8 @@ mod tests {
             produced_branches: vec![],
             concurrency_key: None,
             triggered_by_run_id: None,
+            relaunched_from_run_id: None,
+            relaunched_as_run_id: None,
             project_id: None,
             parent_workflow_id: None,
             parent_workflow_name: None,
@@ -1106,6 +1111,8 @@ mod tests {
             produced_branches: vec![],
             concurrency_key: None,
             triggered_by_run_id: None,
+            relaunched_from_run_id: None,
+            relaunched_as_run_id: None,
             project_id: None,
             parent_workflow_id: None,
             parent_workflow_name: None,
@@ -1510,6 +1517,8 @@ mod tests {
             produced_branches: vec![],
             concurrency_key: None,
             triggered_by_run_id: None,
+            relaunched_from_run_id: None,
+            relaunched_as_run_id: None,
             project_id: None,
             parent_workflow_id: None,
             parent_workflow_name: None,
@@ -1561,6 +1570,8 @@ mod tests {
             produced_branches: vec![],
             concurrency_key: None,
             triggered_by_run_id: None,
+            relaunched_from_run_id: None,
+            relaunched_as_run_id: None,
             project_id: None,
             parent_workflow_id: None,
             parent_workflow_name: None,

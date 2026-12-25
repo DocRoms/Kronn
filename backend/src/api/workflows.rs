@@ -3320,7 +3320,7 @@ pub async fn approve_exec_steps_by_trust(
 impl WorkflowWriter {
     /// An agent wrote the request: it holds a bridge token, or the MCP bridge
     /// marked it (a host-launched CLI has no token; KT-1490).
-    fn from_caller(
+    pub(crate) fn from_caller(
         bridge: &Option<axum::Extension<crate::core::bridge_token::BridgeCaller>>,
         marker: &crate::core::bridge_token::AgentMark,
     ) -> Self {
@@ -8200,6 +8200,11 @@ pub async fn create_manual_run_coded(
     };
     let mut trigger_obj =
         build_secure_execution_trigger_obj(prepared.snapshot_id, prepared.resolved.resolved_at);
+    for (name, value) in &launch.trigger_fields {
+        trigger_obj
+            .entry(name.clone())
+            .or_insert_with(|| value.clone());
+    }
     if manual_item {
         trigger_obj.insert("manual_foreach_item".into(), serde_json::Value::Bool(true));
     }
@@ -8233,6 +8238,8 @@ pub async fn create_manual_run_coded(
         produced_branches: vec![],
         concurrency_key,
         triggered_by_run_id: launch.triggered_by_run_id.clone(),
+        relaunched_from_run_id: launch.relaunched_from_run_id.clone(),
+        relaunched_as_run_id: None,
         project_id: wf.project_id.clone(),
         parent_workflow_id: None,
         parent_workflow_name: None,
@@ -8260,6 +8267,14 @@ pub async fn create_manual_run_coded(
         .db
         .with_conn(move |conn| {
             let Some(admission) = admission else {
+                if let Some(source) = persisted.relaunched_from_run_id.as_deref() {
+                    return crate::workflows::run_relaunch::insert_linked(
+                        conn,
+                        &admitted_workflow,
+                        &persisted,
+                        source,
+                    );
+                }
                 return crate::workflows::concurrency::insert_run_within_limit(
                     conn,
                     &admitted_workflow,

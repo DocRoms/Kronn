@@ -38,7 +38,7 @@ pub mod api {
     pub use kronn_workflow_steps::api::{live_pages, step_artifacts};
     pub use kronn_workflows::api::{
         activity, agent_api, export_file, mcp_remote, quick_apis, quick_execs, quick_prompts,
-        workflows,
+        run_relaunch, workflows,
     };
     pub mod assistant_conversations;
     pub mod contact_grants;

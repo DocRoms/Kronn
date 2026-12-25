@@ -10,11 +10,11 @@ CLIs keep their menu and omit the model, access and concurrency controls.
 [src: file: backend/src/agents/mod.rs:695-708#login_status]
 [src: file: backend/src/agents/login.rs:24-42#login_status]
 [src: file: backend/src/agents/mod.rs:1095-1105#apply_configured_status]
-[src: file: frontend/src/components/settings/AgentsSection.tsx:1179#isUsable]
+[src: file: frontend/src/components/settings/AgentsSection.tsx:1180#isUsable]
 
 The frontend persists the last server-confirmed setup status and uses it as the initial application state. This lets the dashboard render while `/api/setup/status` refreshes in the background. [src: file: frontend/src/lib/appBoot.ts:23-40#readCachedSetupStatus] [src: file: frontend/src/App.tsx:31-33#readCachedSetupStatus] [src: file: frontend/src/App.tsx:49-55#cacheSetupStatus]
 
-Unsignalled GET requests share only in-flight work by default, so a real-time refresh after settlement always reaches the backend. A two-second post-resolution window is restricted to the explicit startup allowlist: server config, skills, agents, health, agent access and per-discussion native-agent mode. Mutations, API base changes and authorization changes invalidate all shared entries. [src: file: frontend/src/lib/api.ts:374-382#SHARED_GET_WINDOW_MS] [src: file: frontend/src/lib/api.ts:1007-1011#health] [src: file: frontend/src/lib/api.ts:386-390#clearSharedGets] [src: file: frontend/src/lib/api.ts:454-460#setApiBase] [src: file: frontend/src/lib/api.ts:427-436#setAuthToken]
+Unsignalled GET requests share only in-flight work by default, so a real-time refresh after settlement always reaches the backend. A two-second post-resolution window is restricted to the explicit startup allowlist: server config, skills, agents, health, agent access and per-discussion native-agent mode. Mutations, API base changes and authorization changes invalidate all shared entries. [src: file: frontend/src/lib/api.ts:377-385#SHARED_GET_WINDOW_MS] [src: file: frontend/src/lib/api.ts:1010-1014#health] [src: file: frontend/src/lib/api.ts:389-393#clearSharedGets] [src: file: frontend/src/lib/api.ts:457-463#setApiBase] [src: file: frontend/src/lib/api.ts:430-439#setAuthToken]
 
 Same-origin Artifact links to an address of the app (a legacy `#discussion-…` or `#page/…` hash included) are resolved to their canonical path and followed in the current tab, without reloading it; the router swaps to the standalone Artifact or lands on the discussion. See `docs/architecture/ui-structure.md` § Routing. [src: file: frontend/src/lib/live-page-sandbox.ts:909-923#internalKronnLinkPath] [src: file: frontend/src/lib/live-page-sandbox.ts:936-944#navigateInternal] [src: file: frontend/src/lib/live-page-navigation.ts:135-142#navigateAppTab]
 

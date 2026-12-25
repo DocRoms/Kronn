@@ -249,6 +249,9 @@ import type {
   NvidiaProbeResponse,
   DecideRunRequest,
   DecideRunResponse,
+  RelaunchPlan,
+  RelaunchRunRequest,
+  RelaunchRunResponse,
   ResumeInterruptedRequest,
   ActiveRunSummary,
   StepAgentOverride,
@@ -3311,6 +3314,10 @@ export const workflows = {
     api<{ run_id: string; new_status: string }>(
       'POST', `/workflow-runs/${runId}/resume`, request
     ),
+  /** KT-2088 — what a finished run had, read before it starts again. */
+  relaunchPlan: (runId: string) => api<RelaunchPlan>('GET', `/workflow-runs/${encodeURIComponent(runId)}/relaunch`),
+  relaunchRun: (runId: string, request: RelaunchRunRequest) =>
+    api<RelaunchRunResponse>('POST', `/workflow-runs/${encodeURIComponent(runId)}/relaunch`, request),
   /** KT-1657 — every unfinished run; a run paused on a provider quota
    *  carries `quota.wake_at`. */
   activeRuns: () => api<ActiveRunSummary[]>('GET', '/workflows/active-runs'),

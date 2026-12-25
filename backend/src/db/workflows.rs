@@ -1418,12 +1418,32 @@ fn provenance_run_id(run: &WorkflowRun) -> Option<&str> {
         .filter(|id| !id.is_empty())
 }
 
+/// KT-2088 — fills `relaunched_as_run_id`, the last run that relaunched each one.
+fn enrich_relaunches(conn: &Connection, runs: &mut [WorkflowRun]) -> Result<()> {
+    let ids: Vec<&str> = runs.iter().map(|run| run.id.as_str()).collect();
+    let mut stmt = conn.prepare_cached(
+        "SELECT relaunched_from_run_id, id FROM workflow_runs
+          WHERE relaunched_from_run_id IN (SELECT value FROM json_each(?1))
+          ORDER BY started_at",
+    )?;
+    let relaunches = stmt
+        .query_map([serde_json::to_string(&ids)?], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?
+        .collect::<rusqlite::Result<std::collections::HashMap<_, _>>>()?;
+    for run in runs {
+        run.relaunched_as_run_id = relaunches.get(&run.id).cloned();
+    }
+    Ok(())
+}
+
 /// Fill the DERIVED `parent_workflow_id/name` + `parent_run_started_at` fields
 /// on any run that has a `parent_run_id`, via a SINGLE batch query (no N+1).
 /// Resolves each distinct parent run id → its workflow id/name + start time.
 /// A dangling parent (deleted run) simply leaves the fields `None`.
 pub(crate) fn enrich_parent_provenance(conn: &Connection, runs: &mut [WorkflowRun]) -> Result<()> {
     use std::collections::HashMap;
+    enrich_relaunches(conn, runs)?;
     // Distinct, non-empty parent ids present in this batch.
     let mut ids: Vec<String> = runs
         .iter()
@@ -1677,9 +1697,9 @@ pub fn insert_run(conn: &Connection, run: &WorkflowRun) -> Result<()> {
          step_results_json, tokens_used, workspace_path, started_at, finished_at,
          run_type, batch_total, batch_completed, batch_failed, batch_name, parent_run_id, state,
          produced_branches, batch_no_response, concurrency_key, triggered_by_run_id, project_id,
-         heaviest_output_bytes, heaviest_output_step)
+         heaviest_output_bytes, heaviest_output_step, relaunched_from_run_id)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21,
-                 ?22, ?23)",
+                 ?22, ?23, ?24)",
         params![
             run.id,
             run.workflow_id,
@@ -1717,6 +1737,7 @@ pub fn insert_run(conn: &Connection, run: &WorkflowRun) -> Result<()> {
             run.project_id,
             heaviest.0 as i64,
             heaviest.1,
+            run.relaunched_from_run_id,
         ],
     )?;
     crate::db::shared_runs::sync_workflow(conn, run)?;
@@ -2966,6 +2987,9 @@ fn row_to_run(row: &rusqlite::Row) -> WorkflowRun {
             .unwrap_or_default(),
         concurrency_key,
         triggered_by_run_id,
+        relaunched_from_run_id: row.get(23).unwrap_or(None),
+        // Derived, filled by enrich_parent_provenance.
+        relaunched_as_run_id: None,
         project_id,
         outcome: outcome.as_deref().and_then(WorkflowRunOutcome::from_db_str),
         // Derived, filled by enrich_parent_provenance (never from a column).
@@ -2981,7 +3005,7 @@ const WORKFLOW_RUN_COLS: &str = "id, workflow_id, status, trigger_context, step_
     tokens_used, workspace_path, started_at, finished_at, \
     run_type, batch_total, batch_completed, batch_failed, batch_name, parent_run_id, state, \
     produced_branches, batch_no_response, concurrency_key, triggered_by_run_id, project_id, outcome, \
-    shadow_tokens_used";
+    shadow_tokens_used, relaunched_from_run_id";
 
 /// Blanks every step's `output` inside SQLite, leaving names, statuses and
 /// timings intact. `output` is the entire weight of the column — measured at

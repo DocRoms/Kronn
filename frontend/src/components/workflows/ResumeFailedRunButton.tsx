@@ -14,7 +14,7 @@ interface Props {
 
 /** KT-2088 — « Resume from the failed step », shown only while the run can. A
  *  step that may already have had its effect asks the human first. */
-export function ResumeFailedRunButton({ run, onResume, disabled, className = 'wf-run-cancel-btn' }: Props) {
+export function ResumeFailedRunButton({ run, onResume, disabled, className = 'wf-run-again-btn' }: Props) {
   const { t } = useT();
   const { confirm, dialog } = useConfirm();
   const failure = resumableFailure(run);

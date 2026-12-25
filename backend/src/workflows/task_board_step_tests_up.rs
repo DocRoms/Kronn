@@ -192,6 +192,8 @@ fn workflow_run(id: &str, project: Option<&str>) -> crate::models::WorkflowRun {
         produced_branches: vec![],
         concurrency_key: None,
         triggered_by_run_id: None,
+        relaunched_from_run_id: None,
+        relaunched_as_run_id: None,
         project_id: project.map(str::to_string),
         outcome: None,
         parent_workflow_id: None,

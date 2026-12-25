@@ -158,8 +158,8 @@ keep calling the originals.
 [src: file: backend/src/core/export_report.rs:565-568#replace_pasted_ids_in_files]
 [src: file: backend/src/core/skill_bundle.rs:288-291#same_but_pasted]
 [src: file: backend/src/core/binding_bundle.rs:440-442#apply_decided]
-[src: file: backend/src/core/bridge_token.rs:1905-1909#ReadScope]
-[src: file: backend/src/core/bridge_token.rs:1936-1941#keeps_whole]
+[src: file: backend/src/core/bridge_token.rs:1912-1916#ReadScope]
+[src: file: backend/src/core/bridge_token.rs:1943-1948#keeps_whole]
 [src: file: backend/src/db/resource_identities.rs:85-85#CopyKind]
 [src: file: backend/src/db/resource_identities.rs:133-138#copy_is_live]
 [src: file: backend/src/db/resource_identities.rs:152-155#record_import_copy]
@@ -169,7 +169,7 @@ keep calling the originals.
 [src: file: backend/src/api/artifact_portability/import.rs:1052-1055#identical]
 [src: file: frontend/src/components/ExportCitedDialog.tsx:41-50#ExportCitedDialog]
 [src: file: frontend/src/hooks/useExportFile.tsx:95-95#rebuild]
-[src: file: backend/scripts/disc-introspection-mcp.py:9093-9108#call_workflow_clone]
+[src: file: backend/scripts/disc-introspection-mcp.py:9111-9126#call_workflow_clone]
 [src: file: backend/src/api/artifact_portability/import.rs:802-804#approved_quick_exec_ids]
 [src: file: backend/src/api/artifact_portability/import.rs:1220-1222#digest]
 [src: file: frontend/src/components/ArtifactImportDialog.tsx:104#setApprovedExecIds]
@@ -212,7 +212,7 @@ clear in `kept_fields`, by place, and the import preview says so first.
 A script, a command or a prompt is masked whole. In a `python -c` script, a line
 that only calls a function (`pin = json.load(f)`) or sets `None` is read without
 its variable's name: it holds no literal (KT-2126)
-[src: file: backend/src/core/script_code.rs:14#CODE_LINE]. One of its values can be kept
+[src: file: backend/src/core/script_code.rs:19#CODE_LINE]. One of its values can be kept
 only when its bounds are certain and the export's masks, run again on the rest,
 find nothing more there; the dialog shows that rest, which the file then holds.
 [src: file: backend/src/core/export_keep.rs:394-394#opened]
@@ -379,11 +379,11 @@ transaction as the runs; the confirmations count them apart from the run's
 working files. `DELETE /api/workflows/{id}/runs/{run_id}` deletes only a run of
 workflow `id`: a run of another workflow, or an unknown one, answers `Run not
 found` and nothing is deleted.
-[src: file: backend/src/api/workflows.rs:10718-10744#delete_run]
+[src: file: backend/src/api/workflows.rs:10733-10759#delete_run]
 A link names its run in `run_retention::REFERENCING_COLUMNS`, so retention
 never trims nor deletes such a run.
 [src: file: backend/src/db/step_artifacts.rs:198-207#delete]
-[src: file: backend/src/db/run_retention.rs:56#step_execution_artifacts]
+[src: file: backend/src/db/run_retention.rs:58#step_execution_artifacts]
 
 ## Domain model
 
@@ -1196,7 +1196,7 @@ binding and the card follows it. A placeholder is shown as an example
 (`e.g. …`), since an empty field sends nothing, unless its author already
 phrased it as an example or an instruction.
 [src: file: frontend/src/lib/live-page-sandbox.ts:466-473#openSlot]
-[src: file: frontend/src/components/DiscussionActionCard.tsx:81-91#examplePlaceholder]
+[src: file: frontend/src/components/DiscussionActionCard.tsx:82-92#examplePlaceholder]
 
 Once launched, a card tells what the run produced, the same way on an Artifact and
 in a Discussion. A workflow's steps are listed (name, type, status, duration)
@@ -1213,8 +1213,8 @@ Agents learn this contract where they write Artifact HTML: the MCP manuals of
 `data-kronn-action-state`, what the card shows), `page_update_html` adds that a
 block's reference must stay stable across revisions since it ties a button to
 its past launches, and the `workflow-architect` skill carries the same rules.
-`[src: file: backend/scripts/disc-introspection-mcp.py:10556-10598#_PAGE_HTML_CONTRACT]`
-`[src: file: backend/scripts/disc-introspection-mcp.py:11086#page_update_html]`
+`[src: file: backend/scripts/disc-introspection-mcp.py:10574-10616#_PAGE_HTML_CONTRACT]`
+`[src: file: backend/scripts/disc-introspection-mcp.py:11115#page_update_html]`
 `[src: file: backend/src/skills/workflow-architect.md:406-413#data-kronn-action-state]`
 Active and terminal execution rendering delegates to the common
 `RunStatusCard` contract used by Discussions. A Quick Prompt result records

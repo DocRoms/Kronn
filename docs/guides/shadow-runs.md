@@ -271,8 +271,8 @@ workflow delete, shown on one line of the workflow card, counts them in the
 same short sentence as its runs.
 Deleting one Artifact only removes its link: the run view offers the button
 again. Run retention never trims nor deletes a run that has such an Artifact.
-[src: file: backend/src/db/workflows.rs:2368-2375#delete_run]
-[src: file: backend/src/db/run_retention.rs:56#step_execution_artifacts]
+[src: file: backend/src/db/workflows.rs:2389-2396#delete_run]
+[src: file: backend/src/db/run_retention.rs:58#step_execution_artifacts]
 [src: file: frontend/src/lib/stepArtifacts.ts:92-101#artifactsSentence]
 [src: file: frontend/src/lib/stepArtifacts.ts:118-124#workflowDeleteImpact]
 
@@ -353,7 +353,7 @@ the workflow card and the token statistics show the same tokens, steps plus
 shadows (KT-1957): each run stores what its shadows spent, recounted whenever
 one of them finishes. The MCP status and wait answers keep the steps' tokens,
 next to the steps they list.
-[src: file: frontend/src/lib/shadowRuns.ts:399-404#mergeTally]
+[src: file: frontend/src/lib/shadowRuns.ts:401-406#mergeTally]
 
 ## Show the shadows on an Artifact
 
@@ -448,7 +448,7 @@ that step. The role (`witness`, `contributor`) is gone. The migration moves only
 the stored shadow: the steps are left as they were.
 [src: file: backend/src/workflows/shadow.rs:2305#legacy_shadow_to_steps]
 [src: file: backend/src/workflows/shadow.rs:2305#migrate_workflow_shadows]
-[src: file: backend/src/db/workflows.rs:2722-2725#split_shadows]
+[src: file: backend/src/db/workflows.rs:2743-2746#split_shadows]
 
 Runs the former shadow recorded stay in the run list with a **Shadow** badge.
 An export written before this change carries a `shadow` key that an import now

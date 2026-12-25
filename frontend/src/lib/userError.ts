@@ -320,6 +320,13 @@ const CODED_REFUSALS: Readonly<Record<string, readonly CodedSentence[]>> = {
   run_resume_stale: [{ key: 'refusal.runResumeStale', params: [] }],
   run_resume_occurrence_required: [{ key: 'refusal.runResumeOccurrenceRequired', params: [] }],
   run_resume_unknown_replay: [{ key: 'refusal.runResumeUnknownReplay', params: ['step'] }],
+  run_relaunch_state: [{ key: 'refusal.runRelaunchState', params: [] }],
+  run_relaunch_child: [{ key: 'refusal.runRelaunchChild', params: [] }],
+  run_relaunch_already: [{ key: 'refusal.runRelaunchAlready', params: ['run_id'] }],
+  run_relaunch_effects: [{ key: 'refusal.runRelaunchEffects', params: ['steps'] }],
+  run_relaunch_values_gone: [{ key: 'refusal.runRelaunchValuesGone', params: ['names'] }],
+  run_relaunch_secrets: [{ key: 'refusal.runRelaunchSecrets', params: ['names'] }],
+  run_relaunch_human_only: [{ key: 'refusal.runRelaunchHumanOnly', params: [] }],
 };
 
 /** Whether the interface words this refusal itself (its code is in the table). */

@@ -63,8 +63,8 @@ unique name, never a header Kronn owns (`Authorization`, `Host`,
 `${ENV.KEY}` declared as a field, and no literal value for a name that looks
 like a credential, so a plugin export never carries a secret. Agents only see
 the header names in their API context, never the values.
-[src: file: backend/src/api/mcps.rs:2669-2674#validate_custom_payload]
-[src: file: backend/src/api/mcps.rs:2799-2863#validate_default_headers]
+[src: file: backend/src/api/mcps.rs:2756-2761#validate_custom_payload]
+[src: file: backend/src/api/mcps.rs:2886-2950#validate_default_headers]
 [src: file: backend/src/core/mcp_scanner.rs:4920-4931#default_headers]
 
 ## Test endpoint of a plugin

@@ -235,6 +235,8 @@ fn pending_run(id: &str, workflow_id: &str) -> WorkflowRun {
         produced_branches: vec![],
         concurrency_key: None,
         triggered_by_run_id: None,
+        relaunched_from_run_id: None,
+        relaunched_as_run_id: None,
         project_id: None,
         parent_workflow_id: None,
         parent_workflow_name: None,

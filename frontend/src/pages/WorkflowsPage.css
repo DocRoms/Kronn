@@ -4344,6 +4344,22 @@
 .wf-run-compact .wf-chevron-rotated { flex: 0 0 auto; color: var(--kr-text-ghost); }
 
 /* Provenance pill in a sub-workflow run header (↳ depuis <parent> · date). */
+/* KT-2088 — resuming or relaunching a run destroys nothing: not the red of a stop. */
+.wf-run-again-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--kr-space-1);
+  padding: 3px var(--kr-space-2);
+  background: var(--kr-bg-surface);
+  border: 1px solid rgba(var(--kr-accent-rgb), 0.4);
+  border-radius: var(--kr-radius-control);
+  font-size: var(--kr-fs-xs);
+  font-weight: 500;
+  color: var(--kr-accent);
+  cursor: pointer;
+}
+.wf-run-again-btn:hover:not(:disabled) { background: rgba(var(--kr-accent-rgb), 0.14); }
+.wf-run-again-btn:disabled { cursor: default; opacity: 0.75; }
 .wf-run-provenance {
   display: inline-flex;
   align-items: center;
