@@ -125,9 +125,9 @@ Release notes for 0.9.3 and earlier are available in the
 - Audit: a partial refresh fills the docs pages a template update left raw, so
   the project validates without a full audit, and the project page never
   offers a validation the server would refuse (KT-2473).
-- HTTP agents: a request that ends without an answer says what ended it
-  (reset, server close, Kronn's own timeout) instead of « unreachable », and is
-  no longer retried after Kronn's timeout or 30 s of waiting (KT-2462).
+- HTTP agents distinguish a reset, a closed connection and a request timeout.
+  The message keeps the underlying system error and the duration. Kronn no
+  longer retries after a request timeout or 30 s of waiting (KT-2462, KT-2671).
 - Requirements: building Kronn from source takes Node 24, or 26 and later
   (CI and the images run 26), and pnpm 12; document exports from source take
   Python 3.11 or later, and an older one is refused with the command to run

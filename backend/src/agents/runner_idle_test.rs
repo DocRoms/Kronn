@@ -2859,13 +2859,40 @@ fn a_wait_is_spoken_in_tenths_then_seconds_then_minutes() {
 }
 
 #[tokio::test]
+async fn a_system_timeout_keeps_its_cause_without_blame_on_a_kronn_deadline() {
+    // Inject an I/O failure through reqwest without waiting for a real socket timeout.
+    let detail = "Operation timed out (os error 60)";
+    let error = std::io::Error::new(std::io::ErrorKind::TimedOut, detail);
+    let body = reqwest::Body::wrap_stream(futures::stream::iter([Err::<Vec<u8>, _>(error)]));
+    let response = reqwest::Response::from(axum::http::Response::new(body));
+    let error = response.bytes().await.unwrap_err();
+    assert!(error.is_timeout());
+
+    let attempt = TransportAttempt::new(1, error, Duration::from_secs(166));
+    assert!(attempt.cause.connected());
+    assert!(!attempt.retryable());
+    let message = transport_failure_detail(&[attempt]);
+    assert!(
+        message.starts_with("the request timed out after 2 min 46 s"),
+        "{message}"
+    );
+    assert!(message.contains(detail), "{message}");
+}
+
+#[test]
+fn a_connection_timeout_does_not_name_the_timer_that_fired() {
+    let cause = TransportCause::ConnectTimeout;
+    assert!(!cause.connected());
+    assert_eq!(cause.says(), "the connection attempt timed out");
+}
+
+#[tokio::test]
 async fn a_request_the_server_holds_ends_on_kronns_own_timeout_without_a_retry() {
     let base = peer(Peer::Stall).await;
     let (message, attempts) = transport_failure(&base, Duration::from_millis(300)).await;
     assert_eq!(attempts, 1, "{message}");
-    let expected = format!(
-        "LiteLLM request to {base} ended without an answer: Kronn's own request timeout ended it after "
-    );
+    let expected =
+        format!("LiteLLM request to {base} ended without an answer: the request timed out after ");
     assert!(message.starts_with(&expected), "{message}");
 }
 

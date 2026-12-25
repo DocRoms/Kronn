@@ -10989,9 +10989,11 @@ impl TransportCause {
         match self {
             Self::Refused => "the connection was refused".into(),
             Self::Dns => "the host name did not resolve".into(),
-            Self::ConnectTimeout => "Kronn's connect timeout ended it".into(),
+            // reqwest also reports a timed-out socket as a timeout. We know
+            // the phase, but only the error chain can give more detail.
+            Self::ConnectTimeout => "the connection attempt timed out".into(),
             Self::Connect => "no connection could be made".into(),
-            Self::Timeout => "Kronn's own request timeout ended it".into(),
+            Self::Timeout => "the request timed out".into(),
             Self::BodyWrite => "Kronn could not finish sending the request".into(),
             Self::Reset => "the server reset the connection".into(),
             Self::Closed => "the server closed the connection".into(),
