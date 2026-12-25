@@ -549,6 +549,14 @@ Release notes for 0.9.3 and earlier are available in the
 - The Docker backend now includes bubblewrap and socat. If the container
   cannot isolate agents, Default access explains what they can read and
   how to check the sandbox. Docker’s security settings stay unchanged (KT-2488).
+- The workflow import dialog explains rejected files and settings in the
+  interface language. The file and project stay selected, with the original
+  server message under Details (KT-2377).
+- Pressing Escape right after an Artifact import with something left to set up
+  opens the imported Artifact, as the other ways out do.
+- The run view now explains test worktree errors in your language. You can
+  expand the server details and retry creation or cleanup. If cleanup
+  fails, the worktree path stays visible (KT-2377).
 
 ### Internal
 

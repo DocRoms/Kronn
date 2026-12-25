@@ -30,7 +30,8 @@ fn state() -> AppState {
 async fn docs_example_workflows_import() {
     let state = state();
     for (file, content) in EXAMPLES {
-        let envelope = parse_import_envelope(content).unwrap_or_else(|e| panic!("{file}: {e}"));
+        let envelope =
+            parse_import_envelope(content).unwrap_or_else(|e| panic!("{file}: {}", e.detail));
         validate_workflow_for_import(&envelope.workflow).unwrap_or_else(|e| panic!("{file}: {e}"));
         let kinds: Vec<StepType> = envelope
             .workflow

@@ -3825,6 +3825,42 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
     expect(screen.getByText('bash')).toBeInTheDocument();
   });
 
+  it('keeps the file and destination when preview or import fails and folds the server detail', async () => {
+    const content = JSON.stringify({ kind: 'kronn.workflow', version: 4, workflow: { name: 'Weekly', steps: [] } });
+    const origin = { project_id: 'p-alpha', path: 'automations/weekly.kronn-workflow.json' };
+    vi.mocked(projectsApi.repositoryBundleContent).mockResolvedValueOnce({ path: origin.path, content });
+    const preview = 'Unsupported export version';
+    mockWorkflowsApi.previewImport.mockRejectedValueOnce(new ApiRequestError(preview, 'workflow_import_version', {
+      error: preview, error_params: { max: '4' },
+    }));
+    const detail = 'Workflow must have at least one step';
+    mockWorkflowsApi.importWorkflow.mockRejectedValueOnce(new ApiRequestError(detail, 'workflow_save_steps_empty', {
+      error: detail,
+    }));
+    const toast = vi.fn();
+    await wrap(
+      <WorkflowsPage projects={[{ id: 'p-alpha', name: 'Alpha' } as never]} installedAgentTypes={[]} agentAccess={fullConfig}
+        pendingBundleImport={origin} toast={toast} />,
+    );
+    const modal = await screen.findByRole('dialog', { name: 'Importer un workflow' });
+    const drawer = within(modal);
+    const warning = await drawer.findByRole('alert');
+    expect(warning).toHaveTextContent('jusqu’à la version 4');
+    expect(drawer.getByText(preview)).not.toBeVisible();
+    fireEvent.change(drawer.getByRole('combobox'), { target: { value: '' } });
+    expect(drawer.queryByRole('alert')).toBeNull();
+    await act(async () => { fireEvent.click(drawer.getByRole('button', { name: 'Importer' })); });
+    expect(drawer.getByRole('alert')).toHaveTextContent('Ajoutez au moins une étape au workflow.');
+    expect(drawer.getByText(detail)).not.toBeVisible();
+    fireEvent.click(drawer.getByText('Détails'));
+    expect(drawer.getByText(detail)).toBeVisible();
+    expect(drawer.getByText('Weekly')).toBeVisible();
+    expect(drawer.getByRole('combobox')).toHaveValue('');
+    expect(toast).not.toHaveBeenCalled();
+    fireEvent.click(drawer.getByRole('button', { name: /Choisir un autre fichier/ }));
+    expect(screen.queryByText(detail)).toBeNull();
+  });
+
   it('dispatches the Pages capability reconciliation after a workflow import', async () => {
     mockWorkflowsApi.importWorkflow.mockResolvedValueOnce({ workflow: { id: 'wf-imported' }, connection_notes: [] });
     mockWorkflowsApi.get.mockResolvedValueOnce({

@@ -6118,14 +6118,6 @@
   max-width: 360px;
 }
 
-.wf-produced-error {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  font-size: var(--kr-fs-2xs);
-  color: var(--kr-error);
-}
-
 /* ── Validation errors ─────────────────────────────────── */
 .wf-validation-errors {
   padding: var(--kr-sp-4) var(--kr-sp-6);

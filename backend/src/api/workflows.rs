@@ -137,15 +137,24 @@ fn validate_artifact_specs(
 const MAX_WORKFLOW_NAME: usize = 200;
 const MAX_WORKFLOW_STEPS: usize = 20;
 
-/// The wizard receives codes and limits. Imports still report the original detail.
-struct SaveLimit {
+/// The wizard and import drawer receive codes and limits. String-only callers
+/// keep the original detail.
+struct WorkflowRefusal {
     code: ApiErrorCode,
     detail: String,
     max: Option<u32>,
 }
 
-impl SaveLimit {
-    fn response(self) -> ApiResponse<Workflow> {
+impl WorkflowRefusal {
+    fn new(code: ApiErrorCode, detail: impl Into<String>) -> Self {
+        Self {
+            code,
+            detail: detail.into(),
+            max: None,
+        }
+    }
+
+    fn response<T: serde::Serialize>(self) -> ApiResponse<T> {
         let mut response = ApiResponse::err_coded(self.code, self.detail);
         if let Some(max) = self.max {
             response.error_params.insert("max".into(), max.to_string());
@@ -155,7 +164,7 @@ impl SaveLimit {
 }
 
 fn workflow_name_too_long() -> ApiResponse<Workflow> {
-    SaveLimit {
+    WorkflowRefusal {
         code: ApiErrorCode::WorkflowSaveNameLong,
         detail: format!("Workflow name too long (max {MAX_WORKFLOW_NAME} chars)"),
         max: Some(MAX_WORKFLOW_NAME as u32),
@@ -163,13 +172,12 @@ fn workflow_name_too_long() -> ApiResponse<Workflow> {
     .response()
 }
 
-fn too_many_steps(count: usize) -> ApiResponse<Workflow> {
-    SaveLimit {
+fn too_many_steps(count: usize) -> WorkflowRefusal {
+    WorkflowRefusal {
         code: ApiErrorCode::WorkflowSaveTooManySteps,
         detail: format!("Too many steps ({count}, max {MAX_WORKFLOW_STEPS})"),
         max: Some(MAX_WORKFLOW_STEPS as u32),
     }
-    .response()
 }
 
 /// Reject `WorkflowGuards` values that would either be a no-op (`Some(0)` =
@@ -177,9 +185,9 @@ fn too_many_steps(count: usize) -> ApiResponse<Workflow> {
 /// the type level, but keeping the function pluggable for futures fields
 /// like `max_total_cost_usd` etc.). Documented in the wizard tooltip — the
 /// user sees this as a save-time error, not a runtime surprise.
-fn validate_guards(g: &WorkflowGuards) -> Result<(), SaveLimit> {
+fn validate_guards(g: &WorkflowGuards) -> Result<(), WorkflowRefusal> {
     if g.timeout_seconds == Some(0) {
-        return Err(SaveLimit {
+        return Err(WorkflowRefusal {
             code: ApiErrorCode::WorkflowSaveTimeout,
             detail: "Limite « durée max » : 0 seconde n'a pas de sens — laissez \
                      vide pour le défaut, ou indiquez au moins 60 secondes."
@@ -188,7 +196,7 @@ fn validate_guards(g: &WorkflowGuards) -> Result<(), SaveLimit> {
         });
     }
     if g.max_llm_calls == Some(0) {
-        return Err(SaveLimit {
+        return Err(WorkflowRefusal {
             code: ApiErrorCode::WorkflowSaveCalls,
             detail: "Limite « appels IA max » : 0 stoppe le run avant le 1er step. \
                      Laissez vide pour le défaut, ou indiquez au moins 1."
@@ -197,7 +205,7 @@ fn validate_guards(g: &WorkflowGuards) -> Result<(), SaveLimit> {
         });
     }
     if g.loop_detection_max_revisits == Some(0) {
-        return Err(SaveLimit {
+        return Err(WorkflowRefusal {
             code: ApiErrorCode::WorkflowSaveRevisits,
             detail: "Limite « détection de boucle » : 0 stoppe au 1er Goto. Laissez \
                      vide pour le défaut, ou indiquez au moins 1."
@@ -209,11 +217,11 @@ fn validate_guards(g: &WorkflowGuards) -> Result<(), SaveLimit> {
 }
 
 /// KT-1100 — bounded windows; `0` (keep forever) is valid for every class.
-fn validate_retention(retention: &WorkflowRetention) -> Result<(), SaveLimit> {
+fn validate_retention(retention: &WorkflowRetention) -> Result<(), WorkflowRefusal> {
     const MAX_HOURS: u32 = 24 * 366;
     const MAX_DAYS: u32 = 3660;
     if retention.no_op_hours.is_some_and(|hours| hours > MAX_HOURS) {
-        return Err(SaveLimit {
+        return Err(WorkflowRefusal {
             code: ApiErrorCode::WorkflowSaveKeepHours,
             detail: format!(
                 "Retention: no-op runs are kept at most {MAX_HOURS} hours (0 keeps them forever)."
@@ -226,7 +234,7 @@ fn validate_retention(retention: &WorkflowRetention) -> Result<(), SaveLimit> {
         .flatten()
     {
         if days > MAX_DAYS {
-            return Err(SaveLimit {
+            return Err(WorkflowRefusal {
                 code: ApiErrorCode::WorkflowSaveKeepDays,
                 detail: format!(
                     "Retention: runs are kept at most {MAX_DAYS} days (0 keeps them forever)."
@@ -4370,7 +4378,7 @@ async fn create_written(
         ));
     }
     if req.steps.len() > MAX_WORKFLOW_STEPS {
-        return Json(too_many_steps(req.steps.len()));
+        return Json(too_many_steps(req.steps.len()).response());
     }
     if req.name.chars().count() > MAX_WORKFLOW_NAME {
         return Json(workflow_name_too_long());
@@ -5416,7 +5424,7 @@ async fn prepare_update(
         req.steps.is_some() || req.on_failure.is_some() || req.variables.is_some();
     if let Some(ref steps) = req.steps {
         if steps.len() > MAX_WORKFLOW_STEPS {
-            return Err(too_many_steps(steps.len()));
+            return Err(too_many_steps(steps.len()).response());
         }
         if let Err(errors) = crate::workflows::template::validate_step_references(steps) {
             return Err(ApiResponse::err_coded(
@@ -6484,11 +6492,18 @@ pub fn validate_workflow_for_import_bundled(
     wf: &Workflow,
     bundled: &std::collections::BTreeSet<String>,
 ) -> Result<(), String> {
+    check_import_bundled(wf, bundled).map_err(|error| error.detail)
+}
+
+fn check_import_bundled(
+    wf: &Workflow,
+    bundled: &std::collections::BTreeSet<String>,
+) -> Result<(), WorkflowRefusal> {
     let mut wf = wf.clone();
     for step in wf.steps.iter_mut().chain(wf.on_failure.iter_mut()) {
         step.skill_ids.retain(|id| !bundled.contains(id));
     }
-    validate_workflow_for_import(&wf)
+    check_import_definition(&wf, &[])
 }
 
 /// The foreach file of every SubWorkflow step stays a plain worktree-relative
@@ -6522,46 +6537,64 @@ pub fn validate_workflow_for_import_keeping(
     wf: &Workflow,
     kept: &[KeptLine],
 ) -> Result<(), String> {
+    check_import_definition(wf, kept).map_err(|error| error.detail)
+}
+
+fn check_import_definition(wf: &Workflow, kept: &[KeptLine]) -> Result<(), WorkflowRefusal> {
     if wf.steps.is_empty() {
-        return Err("Workflow must have at least one step".into());
+        return Err(WorkflowRefusal::new(
+            ApiErrorCode::WorkflowSaveStepsEmpty,
+            "Workflow must have at least one step",
+        ));
     }
-    if wf.steps.len() > 20 {
-        return Err(format!("Too many steps ({}, max 20)", wf.steps.len()));
+    if wf.steps.len() > MAX_WORKFLOW_STEPS {
+        return Err(too_many_steps(wf.steps.len()));
     }
     crate::workflows::template::refuse_reserved_names(
         wf.variables.iter().map(|variable| variable.name.as_str()),
-    )?;
-    crate::workflows::template::validate_step_references(&wf.steps)
-        .map_err(|errors| format!("Références d'étapes invalides :\n- {}", errors.join("\n- ")))?;
+    )
+    .map_err(|e| WorkflowRefusal::new(ApiErrorCode::WorkflowSaveVariables, e))?;
+    crate::workflows::template::validate_step_references(&wf.steps).map_err(|errors| {
+        WorkflowRefusal::new(
+            ApiErrorCode::WorkflowSaveReferences,
+            format!("Références d'étapes invalides :\n- {}", errors.join("\n- ")),
+        )
+    })?;
     if let Some(ref guards) = wf.guards {
-        validate_guards(guards).map_err(|error| error.detail)?;
+        validate_guards(guards)?;
     }
     if let Some(ref retention) = wf.retention {
-        validate_retention(retention).map_err(|error| error.detail)?;
+        validate_retention(retention)?;
     }
-    validate_artifact_specs(&wf.artifacts)?;
-    validate_on_failure_steps(&wf.on_failure)?;
-    validate_exec_allowlist(&wf.exec_allowlist)?;
-    validate_exec_steps_keeping(&wf.steps, &wf.exec_allowlist, kept, false)?;
-    validate_exec_steps_keeping(&wf.on_failure, &wf.exec_allowlist, kept, true)?;
-    validate_required_fields_per_type(&wf.steps)?;
-    validate_required_fields_per_type(&wf.on_failure)?;
+    let settings = |e| WorkflowRefusal::new(ApiErrorCode::WorkflowImportSettings, e);
+    let references = |e| WorkflowRefusal::new(ApiErrorCode::WorkflowImportReferences, e);
+    validate_artifact_specs(&wf.artifacts).map_err(settings)?;
+    validate_on_failure_steps(&wf.on_failure).map_err(settings)?;
+    validate_exec_allowlist(&wf.exec_allowlist).map_err(settings)?;
+    validate_exec_steps_keeping(&wf.steps, &wf.exec_allowlist, kept, false).map_err(settings)?;
+    validate_exec_steps_keeping(&wf.on_failure, &wf.exec_allowlist, kept, true)
+        .map_err(settings)?;
+    validate_required_fields_per_type(&wf.steps).map_err(settings)?;
+    validate_required_fields_per_type(&wf.on_failure).map_err(settings)?;
     crate::workflows::concurrency::validate_key(
         wf.concurrency_key.as_deref(),
         wf.concurrency_limit,
         &wf.variables,
-    )?;
-    validate_child_variable_mappings(&wf.steps, &wf.variables)?;
-    validate_child_variable_mappings(&wf.on_failure, &wf.variables)?;
+    )
+    .map_err(settings)?;
+    validate_child_variable_mappings(&wf.steps, &wf.variables).map_err(settings)?;
+    validate_child_variable_mappings(&wf.on_failure, &wf.variables).map_err(settings)?;
     validate_sub_workflow_foreach_concurrency(
         &wf.steps,
         wf.concurrency_limit,
         wf.concurrency_key.as_deref(),
         wf.workspace_config.as_ref(),
-    )?;
-    validate_workspace_config(wf.workspace_config.as_ref())?;
-    crate::workflows::refs::validate_syntax(&wf.refs)?;
-    crate::workflows::refs::validate_usage(&wf.steps, &wf.on_failure, &wf.refs)?;
+    )
+    .map_err(settings)?;
+    validate_workspace_config(wf.workspace_config.as_ref()).map_err(settings)?;
+    crate::workflows::refs::validate_syntax(&wf.refs).map_err(references)?;
+    crate::workflows::refs::validate_usage(&wf.steps, &wf.on_failure, &wf.refs)
+        .map_err(references)?;
     Ok(())
 }
 
@@ -6932,25 +6965,42 @@ fn pasted_bundle_ids(
         )
 }
 
-fn parse_import_envelope(content: &str) -> Result<WorkflowExportEnvelope, String> {
-    let envelope: WorkflowExportEnvelope =
-        serde_json::from_str(content).map_err(|e| format!("JSON invalide : {}", e))?;
+fn parse_import_envelope(content: &str) -> Result<WorkflowExportEnvelope, WorkflowRefusal> {
+    let envelope: WorkflowExportEnvelope = serde_json::from_str(content).map_err(|e| {
+        WorkflowRefusal::new(
+            ApiErrorCode::WorkflowImportFile,
+            format!("JSON invalide : {}", e),
+        )
+    })?;
     if envelope.kind != WORKFLOW_EXPORT_KIND {
-        return Err(format!(
+        let detail = format!(
             "Type incorrect : attendu `{}`, reçu `{}`. Vérifiez que vous importez bien un workflow exporté depuis Kronn.",
             WORKFLOW_EXPORT_KIND, envelope.kind
+        );
+        return Err(WorkflowRefusal::new(
+            ApiErrorCode::WorkflowImportFile,
+            detail,
         ));
     }
     if envelope.version > EXPORT_VERSION {
-        return Err(format!(
+        let detail = format!(
             "Version d'export non supportée ({} > {} max). Mettez à jour Kronn pour importer ce fichier.",
             envelope.version, EXPORT_VERSION
-        ));
+        );
+        return Err(WorkflowRefusal {
+            code: ApiErrorCode::WorkflowImportVersion,
+            max: Some(EXPORT_VERSION),
+            detail,
+        });
     }
     // A bundled Page obeys the rule a Page created by hand does (#252).
     for page in &envelope.referenced_pages {
-        crate::api::live_pages::validate_page_html(&page.html)
-            .map_err(|message| format!("Artifact `{}`: {message}", page.slug))?;
+        crate::api::live_pages::validate_page_html(&page.html).map_err(|message| {
+            WorkflowRefusal::new(
+                ApiErrorCode::WorkflowImportArtifact,
+                format!("Artifact `{}`: {message}", page.slug),
+            )
+        })?;
     }
     Ok(envelope)
 }
@@ -6963,7 +7013,7 @@ pub async fn import_workflow_preview(
 ) -> Json<ApiResponse<WorkflowImportPreview>> {
     let envelope = match parse_import_envelope(&req.content) {
         Ok(envelope) => envelope,
-        Err(error) => return Json(ApiResponse::err(error)),
+        Err(error) => return Json(error.response()),
     };
     // KT-2206 — a skill, directive or profile an earlier import of this file
     // wrote names, where the file pastes an object's id, that import's copy.
@@ -6979,7 +7029,12 @@ pub async fn import_workflow_preview(
         &copy_of,
     ) {
         Ok(skills) => skills,
-        Err(error) => return Json(ApiResponse::err(error)),
+        Err(error) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::WorkflowImportSkills,
+                error,
+            ))
+        }
     };
     let bundled = envelope
         .referenced_skills
@@ -7021,7 +7076,12 @@ pub async fn import_workflow_preview(
         &copy_of,
     ) {
         Ok(bindings) => bindings,
-        Err(error) => return Json(ApiResponse::err(error)),
+        Err(error) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::WorkflowImportBindings,
+                error,
+            ))
+        }
     };
     let pasted_ids_replaced = if req.keep_pasted == Some(true) {
         0
@@ -7059,7 +7119,7 @@ async fn import_workflow_written(
 ) -> Json<ApiResponse<Workflow>> {
     let envelope = match parse_import_envelope(&req.content) {
         Ok(envelope) => envelope,
-        Err(error) => return Json(ApiResponse::err(error)),
+        Err(error) => return Json(error.response()),
     };
     let source_version = envelope.version;
     // KT-2202 — the committed bundle this content is, checked before anything
@@ -7076,7 +7136,12 @@ async fn import_workflow_written(
         .await
         {
             Ok(oid) => Some((origin, req.project_id.clone(), oid)),
-            Err(error) => return Json(ApiResponse::err(error)),
+            Err(error) => {
+                return Json(ApiResponse::err_coded(
+                    ApiErrorCode::WorkflowImportOrigin,
+                    error,
+                ))
+            }
         },
     };
     let update_target = match req.update_copy {
@@ -7091,7 +7156,12 @@ async fn import_workflow_written(
         .await
         {
             Ok(target) => Some(target),
-            Err(error) => return Json(ApiResponse::err(error)),
+            Err(error) => {
+                return Json(ApiResponse::err_coded(
+                    ApiErrorCode::WorkflowImportCopy,
+                    error,
+                ))
+            }
         },
     };
     // KT-2203 — the local connection chosen for each one the file names that
@@ -7114,7 +7184,12 @@ async fn import_workflow_written(
         .await
     {
         Ok((Ok(remap), envelope)) => (remap, envelope),
-        Ok((Err(error), _)) => return Json(ApiResponse::err(error.to_string())),
+        Ok((Err(error), _)) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::WorkflowImportConnection,
+                error.to_string(),
+            ))
+        }
         Err(error) => return Json(ApiResponse::err(format!("DB error: {error}"))),
     };
     let connection_plugins = envelope.connection_plugins.clone();
@@ -7134,7 +7209,12 @@ async fn import_workflow_written(
         &copy_of,
     ) {
         Ok(decisions) => decisions,
-        Err(error) => return Json(ApiResponse::err(error)),
+        Err(error) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::WorkflowImportSkills,
+                error,
+            ))
+        }
     };
     let bundled_skill_ids: std::collections::BTreeSet<String> = bundled_skills
         .iter()
@@ -7150,7 +7230,12 @@ async fn import_workflow_written(
         &copy_of,
     ) {
         Ok(decisions) => decisions,
-        Err(error) => return Json(ApiResponse::err(error)),
+        Err(error) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::WorkflowImportBindings,
+                error,
+            ))
+        }
     };
 
     // #10 — the import BUNDLE = the root workflow + its (transitive) sub-workflow
@@ -7193,8 +7278,8 @@ async fn import_workflow_written(
 
     // Validate every workflow in the bundle like a fresh create.
     for w in &all_wfs {
-        if let Err(e) = validate_workflow_for_import_bundled(w, &bundled_skill_ids) {
-            return Json(ApiResponse::err(e));
+        if let Err(e) = check_import_bundled(w, &bundled_skill_ids) {
+            return Json(e.response());
         }
     }
 
@@ -7208,10 +7293,13 @@ async fn import_workflow_written(
     for mut qp in envelope.referenced_quick_prompts {
         // KT-1998 — a bundled Quick Prompt's model, like a saved one's.
         if let Err(error) = crate::models::check_agent_settings_model(qp.agent_settings.as_ref()) {
-            return Json(ApiResponse::err(format!(
-                "Quick Prompt `{}`: {error}",
-                qp.name
-            )));
+            return Json(
+                ApiResponse::err_coded(
+                    ApiErrorCode::WorkflowImportPrompt,
+                    format!("Quick Prompt `{}`: {error}", qp.name),
+                )
+                .with_error_params([("name".into(), qp.name.clone())].into()),
+            );
         }
         let old_id = qp.id.clone();
         let new_id = Uuid::new_v4().to_string();
@@ -7247,10 +7335,13 @@ async fn import_workflow_written(
         qe.agent_written = crate::api::quick_execs::imported_mark(by_agent, qe.agent_written);
         qe.command = qe.command.trim().to_string();
         if let Err(error) = crate::api::quick_execs::validate_saved(&qe) {
-            return Json(ApiResponse::err(format!(
-                "Quick Exec `{}`: {error}",
-                qe.name
-            )));
+            return Json(
+                ApiResponse::err_coded(
+                    ApiErrorCode::WorkflowImportExec,
+                    format!("Quick Exec `{}`: {error}", qe.name),
+                )
+                .with_error_params([("name".into(), qe.name.clone())].into()),
+            );
         }
         if let Some(error) = crate::core::inline_code::quick_exec_validation_error(
             &qe.name,
@@ -7258,7 +7349,10 @@ async fn import_workflow_written(
             &qe.args,
             crate::core::quick_exec_rules::quick_exec_trust(&qe),
         ) {
-            return Json(ApiResponse::err(error));
+            return Json(
+                ApiResponse::err_coded(ApiErrorCode::WorkflowImportExec, error)
+                    .with_error_params([("name".into(), qe.name.clone())].into()),
+            );
         }
         let old_id = qe.id.clone();
         let new_id = Uuid::new_v4().to_string();
@@ -7355,7 +7449,10 @@ async fn import_workflow_written(
                     &page_id_remap,
                     source_version >= 3,
                 ) {
-                    return Json(ApiResponse::err(error));
+                    return Json(ApiResponse::err_coded(
+                        ApiErrorCode::WorkflowImportReferences,
+                        error,
+                    ));
                 }
                 s.gate_notify_url = None;
             }
@@ -7372,7 +7469,10 @@ async fn import_workflow_written(
             skills: None,
         };
         if let Err(error) = crate::workflows::refs::remap(&w.name, &mut w.refs, &ref_maps) {
-            return Json(ApiResponse::err(error));
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::WorkflowImportReferences,
+                error,
+            ));
         }
         if let WorkflowTrigger::Watch(watch) = &mut w.trigger {
             if let Some(nid) = watch
@@ -7408,7 +7508,10 @@ async fn import_workflow_written(
     };
     let replace = |id: &str| pasted.get(id).cloned();
     if let Err(error) = replace_pasted_bundle_ids(&mut prepared, &mut qps_to_insert, &replace) {
-        return Json(ApiResponse::err(error.to_string()));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::WorkflowImportReferences,
+            error.to_string(),
+        ));
     }
     crate::core::export_report::replace_pasted_ids_in_files(
         crate::core::export_report::BundledFiles {
@@ -7442,7 +7545,10 @@ async fn import_workflow_written(
             )
             .await
             {
-                return Json(ApiResponse::err(e));
+                return Json(ApiResponse::err_coded(
+                    ApiErrorCode::WorkflowImportExecReference,
+                    e,
+                ));
             }
         }
     }
@@ -7466,10 +7572,14 @@ async fn import_workflow_written(
     for w in &prepared {
         for cid in workflow_sub_workflow_child_ids(w) {
             if !new_ids.contains(&cid) && !db_ids.contains(&cid) {
-                return Json(ApiResponse::err(format!(
+                let detail = format!(
                     "Le workflow « {} » référence un sous-workflow introuvable (ni bundlé, ni présent sur cette instance). Ré-exportez le workflow source pour bundler ses enfants.",
                     w.name
-                )));
+                );
+                return Json(
+                    ApiResponse::err_coded(ApiErrorCode::WorkflowImportChild, detail)
+                        .with_error_params([("name".into(), w.name.clone())].into()),
+                );
             }
         }
     }
@@ -7493,7 +7603,12 @@ async fn import_workflow_written(
         req.project_id.as_deref(),
     ) {
         Ok(ids) => ids,
-        Err(error) => return Json(ApiResponse::err(error)),
+        Err(error) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::WorkflowImportSkillWrite,
+                error,
+            ))
+        }
     };
     let mut named_skills = workflow_dependency_ids(prepared.iter()).skills;
     for qp in &qps_to_insert {
@@ -7522,7 +7637,12 @@ async fn import_workflow_written(
         &binding_decisions,
     ) {
         Ok(ids) => ids,
-        Err(error) => return Json(ApiResponse::err(error)),
+        Err(error) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::WorkflowImportBindingWrite,
+                error,
+            ))
+        }
     };
     // KT-1843 — a directive or profile a text only names takes its new id too,
     // unless both kinds map the id apart: then the notice says to fix it.
@@ -7851,10 +7971,8 @@ pub async fn start_manual_run(
     Ok(run)
 }
 
-/// Every manual launcher (UI, Live Page, discussion action, MCP) goes
-/// through here: workflow lookup, the variable preflight that writes the
-/// encrypted snapshot `execute_run` requires, then the atomic
-/// concurrency-checked insert of the Pending run.
+/// Creates a manual run with a fresh id. See [`create_manual_run_coded`]
+/// for the admission path shared with the UI, Artifacts, discussions and MCP.
 pub async fn create_manual_run(
     state: &AppState,
     workflow_id: &str,
@@ -7874,8 +7992,8 @@ pub async fn create_manual_run(
 }
 
 /// Same admission path as [`create_manual_run`], with a caller-reserved run id.
-/// Question resumption claims this id before crossing the async launch boundary,
-/// so an idempotent resolution retry cannot create a second workflow run.
+/// Question resumption passes its reserved id directly to [`create_manual_run_coded`]
+/// so the question card can translate a launch refusal.
 pub async fn create_manual_run_with_id(
     state: &AppState,
     workflow_id: &str,
@@ -10679,13 +10797,19 @@ pub async fn test_worktree(
                 "Run not found",
             ))
         }
-        Err(e) => return Json(ApiResponse::err(format!("DB error: {}", e))),
+        Err(e) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::Internal,
+                format!("DB error: {}", e),
+            ))
+        }
     };
 
     let branch = match run.produced_branches.get(idx) {
         Some(b) => b.clone(),
         None => {
-            return Json(ApiResponse::err(
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::TestWorktreeBranch,
                 "No produced branch at that index for this run",
             ))
         }
@@ -10706,7 +10830,12 @@ pub async fn test_worktree(
                 "Parent workflow not found",
             ))
         }
-        Err(e) => return Json(ApiResponse::err(format!("DB error: {}", e))),
+        Err(e) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::Internal,
+                format!("DB error: {}", e),
+            ))
+        }
     };
 
     let project_path = if let Some(pid) = run.project_id.clone().or(workflow.project_id.clone()) {
@@ -10730,7 +10859,8 @@ pub async fn test_worktree(
             }
         }
     } else {
-        return Json(ApiResponse::err(
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::TestWorktreeProject,
             "Workflow has no project — cannot create a test worktree",
         ));
     };
@@ -10748,10 +10878,10 @@ pub async fn test_worktree(
     }
 
     if let Err(e) = std::fs::create_dir_all(test_dir.parent().unwrap_or(&test_dir)) {
-        return Json(ApiResponse::err(format!(
-            "Failed to create parent dir: {}",
-            e
-        )));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::TestWorktreeParent,
+            format!("Failed to create parent dir: {}", e),
+        ));
     }
 
     // `git worktree add --detach <path> <sha>` parks the worktree at the
@@ -10776,15 +10906,20 @@ pub async fn test_worktree(
     .unwrap_or_else(|e| Err(format!("task failed: {e}")));
     let output = match added {
         Ok(o) => o,
-        Err(e) => return Json(ApiResponse::err(format!("git worktree add failed: {}", e))),
+        Err(e) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::TestWorktreeCreate,
+                format!("git worktree add failed: {}", e),
+            ))
+        }
     };
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
-        return Json(ApiResponse::err(format!(
-            "git worktree add failed: {}",
-            stderr
-        )));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::TestWorktreeCreate,
+            format!("git worktree add failed: {}", stderr),
+        ));
     }
 
     Json(ApiResponse::ok(TestWorktreeResponse {
@@ -10797,7 +10932,7 @@ pub async fn test_worktree(
 /// DELETE /api/workflows/:id/runs/:run_id/test-worktree
 ///
 /// Removes the test worktree the operator was using to verify the run's
-/// produced commit. Idempotent: missing worktree → 200 with a message.
+/// produced commit. Idempotent when the worktree is already gone.
 /// The preserved branch in the parent repo is untouched.
 pub async fn delete_test_worktree(
     State(state): State<AppState>,
@@ -10818,7 +10953,12 @@ pub async fn delete_test_worktree(
                 "Run not found",
             ))
         }
-        Err(e) => return Json(ApiResponse::err(format!("DB error: {}", e))),
+        Err(e) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::Internal,
+                format!("DB error: {}", e),
+            ))
+        }
     };
 
     let workflow = match state
@@ -10865,7 +11005,10 @@ pub async fn delete_test_worktree(
             }
         }
     } else {
-        return Json(ApiResponse::err("Workflow has no project"));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::TestWorktreeProject,
+            "Workflow has no project",
+        ));
     };
 
     let repo_path = crate::core::scanner::resolve_host_path(&project_path);
@@ -10874,9 +11017,10 @@ pub async fn delete_test_worktree(
         .unwrap_or_else(|e| Err(format!("removal task failed: {e}")));
     match removed {
         Ok(()) => Json(ApiResponse::ok(())),
-        Err(e) => Json(ApiResponse::err(format!(
-            "the test worktree was not removed: {e}"
-        ))),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::TestWorktreeCleanup,
+            format!("the test worktree was not removed: {e}"),
+        )),
     }
 }
 
