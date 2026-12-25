@@ -112,7 +112,7 @@ or relax worker isolation. Workers run through WSL instead; the boundary
 After replacing a frozen bridge, reconnect the MCP session. Frozen and Windows
 runtimes report that a restart is required instead of attempting the Unix
 file-descriptor script reload used during source development.
-[src: file: backend/scripts/disc-introspection-mcp.py:12316-12326#_schedule_bridge_reload]
+[src: file: backend/scripts/disc-introspection-mcp.py:12371-12381#_schedule_bridge_reload]
 
 The desktop sidecar build runs an MCP smoke test from a relocated directory
 with spaces and non-ASCII characters, an empty PATH and an ephemeral HTTP
@@ -187,7 +187,7 @@ tool may read or write with `full_access=false`, but must still identify the
 bound protocol session and an authorized server/tool. Missing or ambiguous
 identity remains refused; registration does not grant filesystem access.
 [src: file: backend/src/acp.rs:1826-1865#native_session_mcp_servers]
-[src: file: backend/src/acp/permission_broker.rs:630-638#trusted_internal_call]
+[src: file: backend/src/acp/permission_broker.rs:760-768#trusted_internal_call]
 
 An untargeted `disc_append` from a native agent, a workflow step or a
 joined CLI records the message without starting a native reply. Mention an
@@ -237,8 +237,8 @@ project path never reuses that identifier.
   `full_access` is set; Codex's sandbox override on a non-worker turn.
   Resumes and workers retain their separately scoped launch rules. This is an
   implementation limit, not a claim that no vendor interface supports callbacks.
-  [src: file: backend/src/acp/permission_broker.rs:543-557#decide_tool_call_permission]
-  [src: file: backend/src/acp/permission_broker.rs:866-893#session_policy]
+  [src: file: backend/src/acp/permission_broker.rs:642-656#decide_tool_call_permission]
+  [src: file: backend/src/acp/permission_broker.rs:1004-1031#session_policy]
   [src: file: backend/src/acp/claude_adapter.rs:421-423#claude_skip_permissions]
   [src: file: backend/src/acp/codex_adapter.rs:186-198#codex_sandbox]
   A scoped live request must also match the bound ACP protocol session and
@@ -286,7 +286,7 @@ project path never reuses that identifier.
   user prompt, the history attaches them only when that prompt has one
   response. Unattributed calls remain in a separate disclosure. An MCP call
   can finish while the service it contacted rejected the request.
-  [src: file: backend/src/api/discussions/streaming.rs:7840-7867#saved_tool_call]
+  [src: file: backend/src/api/discussions/streaming.rs:7848-7875#saved_tool_call]
   [src: file: frontend/src/lib/discussionMessageGrouping.ts:54-112#groupMessagesWithToolFold]
   [src: file: frontend/src/components/ToolCallsGroup.tsx:52-93#ToolCallsGroup]
   [src: file: frontend/src/hooks/useTurnLogs.ts:7-29#useTurnLogs]
@@ -357,7 +357,7 @@ project path never reuses that identifier.
   fails with `Agent returned no output` instead of passing an empty output to
   the next step.
   [src: file: backend/src/workflows/steps.rs:65-71#APPROVAL_DENIED_PREFIX]
-  [src: file: backend/src/acp/permission_broker.rs:444-488#observe_session_update] [src: file: backend/src/acp/permission_broker.rs:501-518#bridge_tool_from_runtime_name] [src: file: backend/src/acp/permission_broker.rs:561-570#permission_response]
+  [src: file: backend/src/acp/permission_broker.rs:502-578#observe_session_update] [src: file: backend/src/acp/permission_broker.rs:600-617#bridge_tool_from_runtime_name] [src: file: backend/src/acp/permission_broker.rs:660-669#permission_response]
 
 ## Known limitations
 
@@ -369,7 +369,7 @@ project path never reuses that identifier.
 - **No live permission negotiation in the current adapters.** Kronn applies
   a static launch policy instead of consulting its broker for each tool call.
   The native ACP permission-request path remains separate.
-  [src: file: backend/src/acp/permission_broker.rs:866-893#session_policy]
+  [src: file: backend/src/acp/permission_broker.rs:1004-1031#session_policy]
 - **No automatic prompt replay.** Adapter failures do not retry the submitted
   prompt through the direct runner. Switching the compatibility override is
   an operator action, not an error-recovery guess.

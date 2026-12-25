@@ -589,17 +589,7 @@ pub fn search_discussions(
             notes_only
         ],
         |row| {
-            let raw_snip: String = row.get(4)?;
-            let trimmed = if raw_snip.chars().count() > 80 {
-                let cutoff = raw_snip
-                    .char_indices()
-                    .nth(80)
-                    .map(|(i, _)| i)
-                    .unwrap_or(raw_snip.len());
-                format!("{}…", &raw_snip[..cutoff])
-            } else {
-                raw_snip
-            };
+            let trimmed = passage(&row.get::<_, String>(4)?, q);
             Ok(DiscSearchHit {
                 disc_id: row.get(0)?,
                 title: row.get(1)?,
@@ -614,6 +604,26 @@ pub fn search_discussions(
         out.push(r?);
     }
     Ok(out)
+}
+
+/// The part of `text` around the first `q`, so a hit in a long message shows
+/// why it is one. Case is folded as SQLite's `LIKE` does.
+fn passage(text: &str, q: &str) -> String {
+    const BEFORE: usize = 60;
+    const LENGTH: usize = 200;
+    let hit = text
+        .to_ascii_lowercase()
+        .find(&q.to_ascii_lowercase())
+        .map_or(0, |at| text[..at].chars().count());
+    let start = hit.saturating_sub(BEFORE);
+    let length = LENGTH.max(hit - start + q.chars().count());
+    let shown: String = text.chars().skip(start).take(length).collect();
+    let more = text.chars().nth(start + length).is_some();
+    format!(
+        "{}{shown}{}",
+        if start > 0 { "…" } else { "" },
+        if more { "…" } else { "" }
+    )
 }
 
 /// KT-65 — one matching MESSAGE, not one matching discussion.
@@ -1232,6 +1242,21 @@ mod tests {
             hits[0].disc_id, "d-alpha",
             "the room NAMED after the term comes first, even though the other was updated later"
         );
+    }
+
+    #[test]
+    fn a_hit_far_in_a_message_shows_the_passage_found() {
+        let text = format!(
+            "{} la Décision retenue est B. {}",
+            "é".repeat(500),
+            "x".repeat(500)
+        );
+        let shown = passage(&text, "DéCISION RETENUE");
+        assert!(shown.contains("la Décision retenue est B."), "{shown}");
+        assert!(shown.starts_with('…') && shown.ends_with('…'));
+        assert!(shown.chars().count() <= 202);
+        assert_eq!(passage("court", "absent"), "court");
+        assert_eq!(passage("Kronn", "kronn"), "Kronn");
     }
 
     #[test]

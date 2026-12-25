@@ -70,8 +70,8 @@ override it changes. [src: file: backend/src/core/mcp_scanner_test.rs:49-61]
 Host-discovery and agent-auth unit tests that change `KRONN_HOST_HOME` are
 serial and restore the saved value; they exercise discovery/auth reads rather
 than the MCP host-sync adapters. [src: file: backend/src/core/host_mcp_discovery.rs:876-887#resolve_home_prefers_kronn_host_home]
-[src: file: backend/src/agents/mod.rs:2190-2226#gemini_without_auth_reports_setup_requirement]
-[src: file: backend/src/agents/mod.rs:2252-2271#opencode_missing_auth_file_is_unknown_not_blocked]
+[src: file: backend/src/agents/mod.rs:2210-2272#gemini_without_auth_reports_setup_requirement]
+[src: file: backend/src/agents/mod.rs:2303-2322#opencode_missing_auth_file_is_unknown_not_blocked]
 
 ## Synthetic router regression
 

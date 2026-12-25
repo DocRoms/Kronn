@@ -1675,14 +1675,14 @@ TOOLS = [
     {
         "name": "mcp_list",
         "description": (
-            "List the current MCP/API configs, REST endpoints, `config_keys` and "
-            "readiness hints. Call this in the current session before authoring any "
-            "workflow, QA or `api_call` that references a plugin: slugs, config ids "
+            "List the MCP/API configs and plugins. With `server_id`: that plugin's "
+            "endpoints, `config_keys` and full hint. Read both before authoring a "
+            "workflow, QA or `api_call`: slugs, config ids "
             "and paths must never be guessed. `${ENV.KEY}` may reference only "
-            "non-secret keys where `auth_managed:false`; always obey each returned "
+            "non-secret keys where `auth_managed:false`; obey each "
             "`hint`. See `tool_manual({tool: \"mcp_list\"})`."
         ),
-        "inputSchema": {"type": "object", "properties": {}},
+        "inputSchema": {"type": "object", "properties": {"server_id": {"type": "string"}}},
     },
     {
         "name": "convention_get",
@@ -6432,7 +6432,7 @@ def call_agent_list(args):
     # A read of the bound discussion's catalogue, like disc_meta. It requires no
     # room identity: an agent Kronn launched in a plain discussion has none, and
     # without this list it could never learn a media connection id.
-    body = {"parent_discussion_id": _disc_id()}
+    body = {"parent_discussion_id": _disc_id(), "compact": True}
     if args.get("project_id") is not None:
         body["project_id"] = args["project_id"]
     # Older backends still require the bridge identity on this read.
@@ -7143,8 +7143,13 @@ def call_disc_list(args):
             "updated_at": d.get("updated_at"),
         })
     out.sort(key=lambda x: x.get("updated_at") or "", reverse=True)
-    out = out[:limit]
-    return {"disc_count": len(out), "shared_only": shared_only, "discussions": out}
+    listed = {"disc_count": min(len(out), limit), "shared_only": shared_only}
+    if len(out) > limit:
+        listed["not_shown"] = len(out) - limit
+    local = sum(1 for d in discs if not d.get("shared_id")) if shared_only else 0
+    if local:
+        listed["hint"] = f"{local} local discussions are left out: pass shared_only=false."
+    return {**listed, "discussions": out[:limit]}
 
 
 def call_disc_join(args):
@@ -8513,7 +8518,53 @@ def _withhold_scan(status):
     return status
 
 
-def call_mcp_list(_args):
+def _short_plugin(server):
+    """One plugin as the whole list shows it: enough to choose it."""
+    short = {"id": server["id"], "name": server["name"]}
+    description = server.get("description") or ""
+    short["description"] = description if len(description) <= 160 else description[:159] + "…"
+    if server.get("docs_url"):
+        short["docs_url"] = server["docs_url"]
+    if server.get("is_custom"):
+        short["is_custom"] = True
+    short["endpoint_count"] = len(server["endpoints"])
+    short["hint"] = (
+        "Read mcp_list({server_id}) for its paths and config_keys."
+        if server["endpoints"] else server["hint"]
+    )
+    for key in ("access", "strict", "description_withheld"):
+        if key in server:
+            short[key] = server[key]
+    return short
+
+
+def call_mcp_list(args):
+    _reject_unknown_args("mcp_list", args)
+    server_id = args.get("server_id")
+    listed = _full_mcp_list()
+    if server_id:
+        servers = [s for s in listed["servers_with_api"] if s["id"] == server_id]
+        configs = [c for c in listed["configs"] if c["server_id"] == server_id]
+        if not servers and not configs:
+            raise RuntimeError(
+                f"mcp_list: no plugin `{server_id}`. Call mcp_list() for the ids."
+            )
+        return {**listed, "servers_with_api": servers, "configs": configs}
+    listed["servers_with_api"] = [_short_plugin(s) for s in listed["servers_with_api"]]
+    # Nothing to say is left out; a scan is kept whole once it has a finding.
+    configs = []
+    for config in listed["configs"]:
+        short = {k: v for k, v in config.items() if v not in (None, [], False)}
+        report = (config.get("security") or {}).get("report") or {}
+        tools = (config.get("security") or {}).get("tools") or {}
+        if report and not report.get("findings") and not tools.get("drifted"):
+            short["security"] = {"report": {"state": report.get("state")}}
+        configs.append(short)
+    listed["configs"] = configs
+    return listed
+
+
+def _full_mcp_list():
     # 0.8.5 — wired MCP configs (the API plugin slug + config id the
     # workflow ApiCall steps need). Drops env values (secrets) and
     # scan diagnostics; keeps only what the agent needs to compose an
@@ -10726,6 +10777,9 @@ TOOL_MANUALS = {
         "only when verified: a saved address is configuration, never connectivity. A named "
         "connection stays listed with its media even when verified but ineligible for task delivery. Check "
         "`available` before choosing a task worker.\n\n"
+        "LiteLLM and NVIDIA have one row each, media included. An account whose provider "
+        "refused a turn says until when: `quota_exhausted` in `reasons`, `rate_limited` or "
+        "`sign_in_refused` in `warnings`. An absent field is empty.\n\n"
         "Unavailable entries remain visible with stable `reasons[].code`; details are fixed "
         "backend phrases and never contain keys, endpoints, hostnames or raw upstream errors. "
         "Provider probes run in parallel under a short global bound. After choosing an "
@@ -11075,7 +11129,8 @@ TOOL_MANUALS = {
     "mcp_list": (
         "The result is a timestamped discovery snapshot: `configs` carries instance "
         "ids and project scope; `servers_with_api` carries descriptions, docs URLs, "
-        "endpoints, side-effect flags, readiness `hint`s and `config_keys`. Re-list in "
+        "`endpoint_count` and readiness `hint`s. Pass `server_id` to read one plugin "
+        "whole: endpoints, side-effect flags and `config_keys`. Re-list in "
         "the current session before creating or updating a workflow, QA or direct API "
         "call. Kronn allow-lists the returned slugs, ids and paths, so remembered or "
         "fabricated values fail only when executed.\n\n"
@@ -11545,7 +11600,7 @@ TOOL_MANUALS["media_generate"] = (
     "Which connection. `connection_id` is OPTIONAL: leave it out and Kronn uses "
     "the only connection configured for the modality you asked for. Never ask a "
     "human for it. When several can serve it, the refusal names them and you "
-    "retry with one. To name one yourself, take `worker.connection_id` from an "
+    "retry with one. To name one yourself, take `media_connection_id` from an "
     "`agent_list` entry whose `media` has that modality — `agent_list` answers in "
     "every discussion — or pass its alias (`openrouter`) or display name. The "
     "answer says which connection was billed.\n\n"

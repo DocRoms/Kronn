@@ -26,7 +26,7 @@ Delta rendering bypasses the single-user-message shortcut and stale full-history
 summary/pinning indices. It never silently truncates unseen messages: if the
 complete delta is not smaller than the bounded full prompt, resume is declined.
 [src: file: backend/src/api/disc_prompts.rs:414-435#build_agent_delta_prompt]
-[src: file: backend/src/api/disc_prompts.rs:670-675#is_delta]
+[src: file: backend/src/api/disc_prompts.rs:677-682#is_delta]
 [src: file: backend/src/api/discussions/streaming.rs:3288-3310#messages_not_yet_seen]
 [src: file: backend/src/api/discussions/streaming.rs:3268-3311#unseen]
 
@@ -109,7 +109,7 @@ Additional tests cover scope isolation, stale turn/session events, incomplete
 legacy progress and atomic response/checkpoint rollback. Existing ACP fixtures
 cover capability absence, missing sessions, ambiguous errors, cancellation and
 redacted prompt/persistence failures.
-[src: file: backend/src/api/discussions/streaming.rs:10589-10925#two_turns_through_the_real_decision_and_spawn_chain_survive_a_db_reopen]
+[src: file: backend/src/api/discussions/streaming.rs:10600-10936#two_turns_through_the_real_decision_and_spawn_chain_survive_a_db_reopen]
 [src: file: backend/src/db/acp_runtime_sessions.rs:402-531#completed_checkpoint_is_scoped_and_a_new_turn_invalidates_it_before_prompt]
 [src: file: backend/src/agents/runner.rs:18717-18818#cli_print_checkpoint_requires_the_same_turn_store_and_is_retired_before_init]
 [src: file: backend/src/agents/runner.rs:18875-19079#run_acp_session_uses_resume_and_keeps_the_existing_fallback]

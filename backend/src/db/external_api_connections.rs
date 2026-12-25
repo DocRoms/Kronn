@@ -107,6 +107,17 @@ pub fn legacy_connection_for_agent(
     Ok(get(conn, id)?.filter(|connection| connection.origin_preset == preset))
 }
 
+/// Whether `connection` is the row LiteLLM or NVIDIA runs on: the same endpoint
+/// and account, not another connection.
+pub fn is_legacy_row_of(connection: &ExternalApiConnection, agent: &AgentType) -> bool {
+    let (id, preset) = match agent {
+        AgentType::LiteLlm => (LEGACY_LITELLM_ID, ExternalApiConnectionPreset::LiteLlm),
+        AgentType::Nvidia => (LEGACY_NVIDIA_ID, ExternalApiConnectionPreset::Nvidia),
+        _ => return false,
+    };
+    connection.id == id && connection.origin_preset == preset
+}
+
 /// Canonical provider rows which project into the global agent configuration.
 pub fn runtime_connections(conn: &Connection) -> Result<Vec<ExternalApiConnection>> {
     let mut connections = Vec::with_capacity(2);

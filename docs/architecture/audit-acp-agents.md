@@ -58,7 +58,7 @@ tool call whose `locations` name a secret file is refused, a read or a write —
 under `full_access` too, because `full_access` widens what an agent may do,
 never what it may do with a secret. A path that resolves to a secret file
 through a link (`notes.txt` → `.env`) is refused under its innocent name
-[src: file: backend/src/acp/permission_broker.rs:625-638#secret_target] [src: file: backend/src/acp/permission_broker.rs:903-911#location_is_secret].
+[src: file: backend/src/acp/permission_broker.rs:755-768#secret_target] [src: file: backend/src/acp/permission_broker.rs:1041-1049#location_is_secret].
 
 A refusal is always an answer: the broker replies with the agent's own reject
 option (`selected`, not `cancelled`), which an agent reads as the tool's result.

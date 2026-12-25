@@ -4,7 +4,7 @@ Kronn's **Settings → Agents → External API mode** manages named connections 
 OpenAI-compatible chat services. LiteLLM, NVIDIA and OpenRouter provide endpoint
 presets; `Other` uses the same contract for an operator-supplied service. Every
 connection owns a display name, a unique discussion alias, an endpoint and
-optional Economy, Default and Reasoning models. [src: file: frontend/src/components/settings/AgentsSection.tsx:2131-2147#ExternalApiSection]
+optional Economy, Default and Reasoning models. [src: file: frontend/src/components/settings/AgentsSection.tsx:2138-2154#ExternalApiSection]
 [src: file: backend/src/models/external_api_connection.rs:11-20#ExternalApiConnection]
 
 The required HTTP surface is `GET /v1/models` plus
@@ -144,7 +144,7 @@ from the API keys.
 Mention the saved alias, such as `@nvidia` or `@company-proxy`, in the message.
 Kronn resolves named connection mentions before canonicalizing the requested
 agent targets, and carries the exact connection identifier in that target.
-[src: file: backend/src/db/external_api_connections.rs:266-300#target_for_connection]
+[src: file: backend/src/db/external_api_connections.rs:277-311#target_for_connection]
 [src: file: backend/src/api/discussions/messaging.rs:597-640#resolve_connection_mentions]
 
 A message sent with no `targets`, as an API client does, also starts the room's own
@@ -174,7 +174,7 @@ the same per-turn aggregation as LiteLLM and NVIDIA.
 
 Aliases are unique without regard to case. If an alias is already owned by
 another connection, create or update fails instead of silently routing to the
-wrong endpoint. [src: file: backend/src/db/external_api_connections.rs:243-264#ensure_mention_alias_available]
+wrong endpoint. [src: file: backend/src/db/external_api_connections.rs:254-275#ensure_mention_alias_available]
 
 ### A connection is an agent everywhere, not only in the router (0.13.0)
 
@@ -210,7 +210,7 @@ stable named connections. The insertion is idempotent and preserves a
 connection already created or edited through the new workflow. The canonical
 NVIDIA legacy row also receives the hosted default endpoint when its former
 configuration did not contain one. [src: file: backend/src/lib.rs:478-501#bootstrap_external_api_connections]
-[src: file: backend/src/db/external_api_connections.rs:449-480#backfill_legacy_config]
+[src: file: backend/src/db/external_api_connections.rs:460-491#backfill_legacy_config]
 
 The canonical LiteLLM and NVIDIA named cards are now the source of truth for
 their endpoint and Economy, Default and Reasoning models. Saving either card
@@ -219,7 +219,7 @@ previously saved connection values into the compatibility configuration still
 read by the runner. This prevents selector tooltips and executions from keeping
 stale pre-migration model names. [src: file: backend/src/api/external_api_connections.rs:2286-2290#sync_runtime_config]
 [src: file: backend/src/db/external_api_connections.rs:44-69#sync_runtime_config]
-[src: file: frontend/src/components/settings/AgentsSection.tsx:2142-2148#onModelTiersChanged]
+[src: file: frontend/src/components/settings/AgentsSection.tsx:2149-2155#onModelTiersChanged]
 
 The former standalone LiteLLM settings card (`LiteLlmCard`) and its frontend
 client were removed (KT-668): nothing mounted them, and the named connection
@@ -330,9 +330,9 @@ those tokens ahead of the call.
   tried instead. The catalogue now answers in every discussion, and a
   generation accepts the connection's id, alias or display name; a refusal
   lists the connections that can generate the requested modality.
-  [src: file: backend/src/api/orchestration.rs:25058-25067#task_worker_catalogue]
+  [src: file: backend/src/api/orchestration.rs:25297-25306#task_worker_catalogue]
   [src: file: backend/scripts/disc-introspection-mcp.py:6425-6440#call_agent_list]
-  [src: file: backend/src/db/external_api_connections.rs:190-208#resolve]
+  [src: file: backend/src/db/external_api_connections.rs:201-219#resolve]
   [src: file: backend/src/api/media.rs:150-206#ConnectionReference]
   [src: file: backend/src/api/media.rs:463-492#usable_connections]
 - **Wrong model after an endpoint edit:** test again before selecting tiers;
