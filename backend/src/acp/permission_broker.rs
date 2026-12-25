@@ -143,9 +143,9 @@ pub struct AcpPermissionBroker {
     /// `rawInput.{server,tool}` is the tool's own arguments on every native
     /// runtime Kronn drives (model-written): trusted only when opted in.
     raw_input_identity: AtomicBool,
-    /// Tool names the runtime itself reported in a `session/update`
-    /// (`_meta.tool_name`), by call id: trusted only when opted in.
-    runtime_tool_names: Mutex<Option<RuntimeToolNames>>,
+    /// What the runtime itself reported of a call in a `session/update`
+    /// (`_meta`, `locations`), by call id: trusted only when opted in.
+    runtime_calls: Mutex<Option<VecDeque<RuntimeCall>>>,
     audit_log: Mutex<Vec<AcpAuditEntry>>,
     /// KT-2479 — the session's refused tool calls, each once: an agent can end
     /// its turn on a refusal it never mentions.
@@ -157,12 +157,69 @@ const DENIALS_KEPT: usize = 8;
 /// A refusal names a runtime-reported tool: bounded in the run's result.
 const DENIAL_SUMMARY_MAX_CHARS: usize = 400;
 
-/// `(call id, tool name)`, oldest first; `None` once a call id was
-/// reported under two names.
-type RuntimeToolNames = VecDeque<(String, Option<String>)>;
+/// A call as the runtime announced it, before asking to run it.
+#[derive(Debug, Clone, PartialEq)]
+struct RuntimeCall {
+    id: String,
+    tool: RuntimeTool,
+}
 
-/// Call ids remembered for a runtime-reported tool name.
-const RUNTIME_TOOL_NAME_CAPACITY: usize = 256;
+#[derive(Debug, Clone, PartialEq)]
+enum RuntimeTool {
+    Known {
+        name: String,
+        effect: Option<OwnEffect>,
+        /// Every path announced for the call; `None` once one is unreadable.
+        locations: Option<Vec<String>>,
+    },
+    /// The id was reported for two tools: it identifies nothing.
+    Ambiguous,
+}
+
+/// What a tool of the runtime itself does; an MCP tool has none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OwnEffect {
+    Read,
+    Search,
+    Change,
+    Command,
+}
+
+impl OwnEffect {
+    /// Vibe's `_meta.effect_kind`. Any other kind keeps the unidentified path.
+    fn parse(value: &str) -> Option<Self> {
+        match value {
+            "file_read" => Some(Self::Read),
+            "file_search" => Some(Self::Search),
+            "file_edit" | "file_write" => Some(Self::Change),
+            "shell" | "process" => Some(Self::Command),
+            _ => None,
+        }
+    }
+
+    /// Whether a request that names `kind` asks for this effect.
+    fn agrees_with(self, kind: &str) -> bool {
+        match kind {
+            "other" => true,
+            "delete" | "move" => self == Self::Change,
+            kind => kind == self.kind(),
+        }
+    }
+
+    fn kind(self) -> &'static str {
+        match self {
+            Self::Read => "read",
+            Self::Search => "search",
+            Self::Change => "edit",
+            Self::Command => "execute",
+        }
+    }
+}
+
+/// Calls remembered from the runtime's own announcements.
+const RUNTIME_CALL_CAPACITY: usize = 256;
+/// Paths remembered for one of them.
+const RUNTIME_CALL_PATHS: usize = 64;
 
 /// Why a tool call was refused, worded for the agent that made it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -188,7 +245,7 @@ impl AcpPermissionBroker {
             authorized_tools: Mutex::new(BTreeMap::new()),
             trusted_bridge: Mutex::new(None),
             raw_input_identity: AtomicBool::new(false),
-            runtime_tool_names: Mutex::new(None),
+            runtime_calls: Mutex::new(None),
             audit_log: Mutex::new(Vec::new()),
             denials: Mutex::new(Vec::new()),
         }
@@ -206,7 +263,7 @@ impl AcpPermissionBroker {
             authorized_tools: Mutex::new(BTreeMap::new()),
             trusted_bridge: Mutex::new(None),
             raw_input_identity: AtomicBool::new(false),
-            runtime_tool_names: Mutex::new(None),
+            runtime_calls: Mutex::new(None),
             audit_log: Mutex::new(Vec::new()),
             denials: Mutex::new(Vec::new()),
         }
@@ -431,24 +488,25 @@ impl AcpPermissionBroker {
         self.raw_input_identity.store(true, Ordering::Relaxed);
     }
 
-    /// Trust the tool name the runtime reports in `session/update`
-    /// `_meta.tool_name` (Vibe: `<group>.<tool>`, resolved by the runtime from
-    /// its own MCP registry, never model text). Only Vibe's transport opts in.
+    /// Trust what the runtime reports of a call in `session/update`:
+    /// `_meta.tool_name` (Vibe: `<group>.<tool>`, resolved from its own MCP
+    /// registry), `_meta.effect_kind` and `locations`, never its title or raw
+    /// arguments. Only Vibe's transport opts in.
     pub(crate) fn identify_tools_by_runtime_name(&self) {
         *self
-            .runtime_tool_names
+            .runtime_calls
             .lock()
-            .expect("ACP runtime-tool-name mutex poisoned") = Some(VecDeque::new());
+            .expect("ACP runtime-calls mutex poisoned") = Some(VecDeque::new());
     }
 
     /// Remember the runtime's tool name for a call of this session. A call id
     /// reported under two names identifies nothing.
     pub(crate) fn observe_session_update(&self, message: &Value) {
         let mut guard = self
-            .runtime_tool_names
+            .runtime_calls
             .lock()
-            .expect("ACP runtime-tool-name mutex poisoned");
-        let Some(names) = guard.as_mut() else {
+            .expect("ACP runtime-calls mutex poisoned");
+        let Some(calls) = guard.as_mut() else {
             return;
         };
         if message.get("method").and_then(Value::as_str) != Some("session/update") {
@@ -469,33 +527,74 @@ impl AcpPermissionBroker {
                 })
                 .map(str::to_owned)
         };
-        let (Some(id), Some(name)) = (
-            field(update.and_then(|update| update.get("toolCallId"))),
-            field(update.and_then(|update| update.pointer("/_meta/tool_name"))),
-        ) else {
+        let Some(id) = field(update.and_then(|update| update.get("toolCallId"))) else {
             return;
         };
-        if let Some(entry) = names.iter_mut().find(|(known, _)| *known == id) {
-            if entry.1.as_deref() != Some(name.as_str()) {
-                entry.1 = None;
+        let named = update.and_then(|update| update.pointer("/_meta/tool_name"));
+        let effect_kind = update.and_then(|update| update.pointer("/_meta/effect_kind"));
+        let effect = field(effect_kind).and_then(|kind| OwnEffect::parse(&kind));
+        let announced = match update.and_then(|update| update.get("locations")) {
+            None | Some(Value::Null) => Some(Vec::new()),
+            Some(Value::Array(paths)) if paths.is_empty() => Some(Vec::new()),
+            Some(_) => tool_locations(update),
+        };
+        let name = field(named);
+        if let Some(call) = calls.iter_mut().find(|call| call.id == id) {
+            // A later update may leave the name or the effect out, never change it.
+            let same = |known: &String, known_effect: &Option<OwnEffect>| {
+                (named.is_none() || name.as_ref() == Some(known))
+                    && (effect_kind.is_none() || effect == *known_effect)
+            };
+            match &mut call.tool {
+                RuntimeTool::Known {
+                    name: known,
+                    effect: known_effect,
+                    locations,
+                } if same(known, known_effect) => {
+                    *locations = locations
+                        .take()
+                        .zip(announced)
+                        .and_then(|(all, more)| with_paths(all, more));
+                }
+                tool => *tool = RuntimeTool::Ambiguous,
             }
             return;
         }
-        if names.len() == RUNTIME_TOOL_NAME_CAPACITY {
-            names.pop_front();
+        let Some(name) = name else {
+            return;
+        };
+        let announced = announced.filter(|paths| paths.len() <= RUNTIME_CALL_PATHS);
+        if calls.len() == RUNTIME_CALL_CAPACITY {
+            calls.pop_front();
         }
-        names.push_back((id, Some(name)));
+        calls.push_back(RuntimeCall {
+            id,
+            tool: RuntimeTool::Known {
+                name,
+                effect,
+                locations: announced,
+            },
+        });
     }
 
-    fn runtime_tool_name(&self, tool_call: Option<&Value>) -> Option<String> {
+    fn runtime_tool(&self, tool_call: Option<&Value>) -> Option<RuntimeTool> {
         let id = tool_call?.get("toolCallId")?.as_str()?;
-        self.runtime_tool_names
+        self.runtime_calls
             .lock()
-            .expect("ACP runtime-tool-name mutex poisoned")
+            .expect("ACP runtime-calls mutex poisoned")
             .as_ref()?
             .iter()
-            .find(|(known, _)| known == id)
-            .and_then(|(_, name)| name.clone())
+            .find(|call| call.id == id)
+            .map(|call| call.tool.clone())
+    }
+
+    /// Accès complet: a command may run anywhere the system lets the agent go.
+    fn commands_are_open(&self) -> bool {
+        self.full_access
+            && self
+                .scope
+                .as_ref()
+                .is_none_or(|scope| matches!(scope.roots, BrokerRoots::Unlimited(_)))
     }
 
     /// `(bridge, tool)` when the runtime name is a tool of the registered
@@ -572,9 +671,33 @@ impl AcpPermissionBroker {
     fn decide(&self, method: &str, params: &Value) -> (Value, Option<String>) {
         tracing::trace!(shape = %value_shape(params, 0), "ACP permission request shape");
         let tool_call = params.get("toolCall");
-        let kind = tool_call
+        let asked_kind = tool_call
             .and_then(|tool_call| tool_call.get("kind"))
             .and_then(Value::as_str);
+        // Vibe announces a call, then asks for it by its id alone. Whatever the
+        // request does repeat must agree with the announcement.
+        let (runtime_name, own_effect, parsed_locations, contradictory) =
+            match self.runtime_tool(tool_call) {
+                Some(RuntimeTool::Known {
+                    name,
+                    effect,
+                    locations,
+                }) => {
+                    let locations = every_location(locations, tool_call);
+                    let contradictory = locations.is_none()
+                        || effect
+                            .zip(asked_kind)
+                            .is_some_and(|(effect, kind)| !effect.agrees_with(kind));
+                    let locations = locations.filter(|locations| !locations.is_empty());
+                    (Some(name), effect, locations, contradictory)
+                }
+                Some(RuntimeTool::Ambiguous) => (None, None, tool_locations(tool_call), true),
+                None => (None, None, tool_locations(tool_call), false),
+            };
+        // Without a known effect, announced paths can only close a call: they
+        // are checked, and never identify it.
+        let identified_by_paths = own_effect.is_some() || tool_locations(tool_call).is_some();
+        let kind = own_effect.map(OwnEffect::kind).or(asked_kind);
         let safe_kind = matches!(
             kind,
             Some("read") | Some("search") | Some("think") | Some("fetch")
@@ -593,7 +716,6 @@ impl AcpPermissionBroker {
         };
         // Only a name resolving to the bridge becomes an identity: any other
         // tool keeps the unidentified path and its policy.
-        let runtime_name = self.runtime_tool_name(tool_call);
         if server.is_none() && tool.is_none() {
             if let Some((bridge, bridge_tool)) = runtime_name
                 .as_deref()
@@ -605,20 +727,28 @@ impl AcpPermissionBroker {
             }
         }
         let tool_scoped = self.tool_identity_is_authorized(server.as_deref(), tool.as_deref());
-        let parsed_locations = tool_locations(tool_call);
+        // A command says what it runs, not all it touches: its paths, if any,
+        // only add to what must be open.
+        let command_closed = own_effect == Some(OwnEffect::Command) && !self.commands_are_open();
         let locations = parsed_locations.clone().unwrap_or_default();
         let location_refusal = parsed_locations
             .as_deref()
             .and_then(|locations| self.locations_refusal(locations, !safe_kind).err());
         let locations_scoped = parsed_locations.is_some() && location_refusal.is_none();
-        let resource_scoped = if self.scope.is_none() {
+        let resource_scoped = if contradictory {
+            false
+        } else if self.scope.is_none() {
             true
+        } else if command_closed {
+            false
         } else if server.is_some() || tool.is_some() {
+            // An MCP server opens files itself, under its own rules: only a
+            // secret file is refused here.
             tool_scoped
         } else if parsed_locations.is_some() {
-            locations_scoped
+            locations_scoped && identified_by_paths
         } else {
-            kind == Some("think")
+            own_effect == Some(OwnEffect::Command) || kind == Some("think")
         };
         // A real secret file (`.env`, a key) is never read or written, whatever
         // the access. A versioned template (`.env.dist`) is not one.
@@ -654,12 +784,20 @@ impl AcpPermissionBroker {
         } else if secret_target {
             Some(Refusal::SecretFile)
         } else if !resource_scoped {
-            Some(if server.is_some() && server == self.trusted_bridge_id() {
+            Some(if contradictory {
+                Refusal::Unidentified
+            } else if command_closed {
+                Refusal::NoFullAccess
+            } else if server.is_some() && server == self.trusted_bridge_id() {
                 Refusal::BridgeToolNotGranted
             } else if server.is_some() || tool.is_some() {
                 Refusal::UndeclaredServer
             } else if parsed_locations.is_some() {
-                location_refusal.unwrap_or(Refusal::OutsideProject)
+                location_refusal.unwrap_or(if identified_by_paths {
+                    Refusal::OutsideProject
+                } else {
+                    Refusal::Unidentified
+                })
             } else {
                 Refusal::Unidentified
             })
@@ -1159,6 +1297,34 @@ fn tool_locations(tool_call: Option<&Value>) -> Option<Vec<String>> {
             (!path.is_empty() && path.len() <= 4096).then(|| path.to_owned())
         })
         .collect()
+}
+
+/// The paths a call was announced with and those its request repeats; `None`
+/// once one of them is unreadable.
+fn every_location(
+    announced: Option<Vec<String>>,
+    tool_call: Option<&Value>,
+) -> Option<Vec<String>> {
+    let announced = announced?;
+    let asked = match tool_call.and_then(|call| call.get("locations")) {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::Array(paths)) if paths.is_empty() => Vec::new(),
+        Some(_) => tool_locations(tool_call)?,
+    };
+    with_paths(announced, asked)
+}
+
+/// `None` past the cap: the list would no longer be whole.
+fn with_paths(mut all: Vec<String>, more: Vec<String>) -> Option<Vec<String>> {
+    for path in more {
+        if !all.contains(&path) {
+            if all.len() >= RUNTIME_CALL_PATHS {
+                return None;
+            }
+            all.push(path);
+        }
+    }
+    Some(all)
 }
 
 fn pick_option(options: &[Value], preferred_kinds: &[&str]) -> Option<String> {
@@ -2007,6 +2173,224 @@ mod tests {
         assert!(refusal_of(&response).contains("`execute`"), "{response}");
     }
 
+    /// A tool of Vibe itself, as Vibe 3.2.9 announces it.
+    fn vibe_own(call: &str, tool: &str, effect: &str, paths: &[&Path]) -> Value {
+        let mut update = vibe_update("s-vibe", call, tool);
+        update["params"]["update"]["_meta"]["effect_kind"] = json!(effect);
+        if !paths.is_empty() {
+            update["params"]["update"]["locations"] = paths
+                .iter()
+                .map(|path| json!({"path": path.to_string_lossy()}))
+                .collect();
+        }
+        update
+    }
+
+    fn vibe_room(dirs: &RoomDirs, unlimited: bool, full_access: bool) -> AcpPermissionBroker {
+        let roots = if unlimited {
+            BrokerRoots::Unlimited(dirs.roots())
+        } else {
+            BrokerRoots::Within(dirs.roots())
+        };
+        let broker = AcpPermissionBroker::scoped(
+            full_access,
+            AcpSessionScope::new(Some(dirs.own.path().to_path_buf()), "disc-vibe")
+                .with_roots(roots),
+        );
+        broker.bind_protocol_session("s-vibe").unwrap();
+        broker.identify_tools_by_runtime_name();
+        broker
+    }
+
+    fn vibe_answer(broker: &AcpPermissionBroker, updates: &[Value]) -> Value {
+        for update in updates {
+            broker.observe_session_update(update);
+        }
+        let call = updates[0]["params"]["update"]["toolCallId"]
+            .as_str()
+            .unwrap();
+        broker.permission_response(
+            "session/request_permission",
+            &vibe_permission("s-vibe", call),
+        )
+    }
+
+    // KT-2679
+    #[test]
+    fn a_vibe_command_runs_at_full_access_only() {
+        let dirs = RoomDirs::new();
+        for effect in ["shell", "process"] {
+            let command = [vibe_own("c1", "bash", effect, &[])];
+            let answer = vibe_answer(&vibe_room(&dirs, true, true), &command);
+            assert_eq!(option_of(&answer), "allow_once", "{effect}: {answer}");
+            for (unlimited, full) in [(false, true), (true, false), (false, false)] {
+                let answer = vibe_answer(&vibe_room(&dirs, unlimited, full), &command);
+                assert_eq!(option_of(&answer), "reject_once", "{unlimited} {full}");
+                let refusal = refusal_of(&answer);
+                assert!(refusal.contains("`bash`"), "{refusal}");
+                assert!(
+                    refusal.contains("raise its level to Full access"),
+                    "{refusal}"
+                );
+            }
+        }
+    }
+
+    // KT-2679
+    #[test]
+    fn a_vibe_file_tool_follows_the_rules_of_its_announced_path() {
+        let dirs = RoomDirs::new();
+        std::fs::write(dirs.own.path().join(".env"), "A=1").unwrap();
+        let own = dirs.own.path().join("src/lib.rs");
+        let read_only = dirs.read.path().join("src/lib.rs");
+        let outside = dirs.outside.path().join("a.txt");
+        let secret = dirs.own.path().join(".env");
+        let hook = dirs.own.path().join(".git/hooks/pre-commit");
+        let answer = |unlimited, full, effect: &str, path: &Path| {
+            let updates = [vibe_own("c1", "some_tool", effect, &[path])];
+            option_of(&vibe_answer(&vibe_room(&dirs, unlimited, full), &updates)) == "allow_once"
+        };
+        for effect in ["file_read", "file_search"] {
+            for full in [false, true] {
+                assert!(answer(false, full, effect, &own), "{effect}");
+                assert!(answer(false, full, effect, &read_only), "{effect}");
+                assert!(!answer(false, full, effect, &outside), "{effect}");
+            }
+            assert!(answer(true, true, effect, &outside), "{effect}");
+            assert!(!answer(true, true, effect, &secret), "{effect}");
+        }
+        for effect in ["file_edit", "file_write"] {
+            assert!(answer(false, true, effect, &own), "{effect}");
+            assert!(!answer(false, false, effect, &own), "{effect}");
+            assert!(!answer(true, true, effect, &read_only), "{effect}");
+            assert!(!answer(true, true, effect, &secret), "{effect}");
+            assert!(!answer(true, true, effect, &hook), "{effect}");
+        }
+    }
+
+    // KT-2679
+    #[test]
+    fn a_vibe_call_reported_two_ways_or_with_no_readable_path_is_refused() {
+        let dirs = RoomDirs::new();
+        let own = dirs.own.path().join("src/lib.rs");
+        let secret = dirs.own.path().join(".env");
+        std::fs::write(&secret, "A=1").unwrap();
+        let read = |paths: &[&Path]| vibe_own("c1", "read_file", "file_read", paths);
+        let mut unreadable = read(&[&own]);
+        unreadable["params"]["update"]["locations"] = json!([{"path": 3}]);
+        let mut foreign = vibe_own("c1", "bash", "shell", &[]);
+        foreign["params"]["sessionId"] = json!("s-other");
+        for (case, updates) in [
+            (
+                "two effects",
+                vec![read(&[&own]), vibe_own("c1", "read_file", "shell", &[])],
+            ),
+            (
+                "two tools",
+                vec![read(&[&own]), vibe_own("c1", "bash", "file_read", &[&own])],
+            ),
+            (
+                "a second path that is closed",
+                vec![read(&[&own]), read(&[&secret])],
+            ),
+            ("no path", vec![read(&[])]),
+            ("an unreadable path", vec![unreadable.clone()]),
+            ("an unreadable path later", vec![read(&[&own]), unreadable]),
+            (
+                "an MCP tool",
+                vec![vibe_own("c1", "mcp_x.run", "tool", &[&own])],
+            ),
+            (
+                "an unknown effect",
+                vec![vibe_own("c1", "new", "teleport", &[&own])],
+            ),
+            ("another session", vec![foreign]),
+        ] {
+            let answer = vibe_answer(&vibe_room(&dirs, true, true), &updates);
+            assert_eq!(option_of(&answer), "reject_once", "{case}: {answer}");
+        }
+        // The update that ends a call repeats its path: nothing changes.
+        let answer = vibe_answer(
+            &vibe_room(&dirs, true, true),
+            &[read(&[&own]), read(&[&own]), read(&[])],
+        );
+        assert_eq!(option_of(&answer), "allow_once");
+    }
+
+    // KT-2679 — the request may repeat what was announced, never replace it.
+    #[test]
+    fn a_vibe_request_that_contradicts_its_announcement_is_refused() {
+        let dirs = RoomDirs::new();
+        let own = dirs.own.path().join("src/lib.rs");
+        let closed = dirs.own.path().join(".git/hooks/pre-commit");
+        let outside = dirs.outside.path().join("a.txt");
+        let ask = |unlimited, updates: &[Value], repeated: Value| {
+            let broker = vibe_room(&dirs, unlimited, true);
+            for update in updates {
+                broker.observe_session_update(update);
+            }
+            let mut request = vibe_permission("s-vibe", "c1");
+            for (field, value) in repeated.as_object().unwrap() {
+                request["toolCall"][field] = value.clone();
+            }
+            option_of(&broker.permission_response("session/request_permission", &request))
+                == "allow_once"
+        };
+        let at = |path: &Path| json!({"locations": [{"path": path}]});
+        let read = [vibe_own("c1", "read_file", "file_read", &[&own])];
+        let edit = [vibe_own("c1", "edit", "file_edit", &[&own])];
+        let shell = [vibe_own("c1", "bash", "shell", &[])];
+        let twice = [read[0].clone(), shell[0].clone()];
+
+        // Repeating it, or adding an open path, changes nothing.
+        assert!(ask(false, &read, json!({"kind": "read"})));
+        assert!(ask(false, &read, at(&own)));
+        assert!(ask(false, &edit, json!({"kind": "other"})));
+        assert!(ask(true, &shell, json!({"kind": "execute"})));
+        assert!(ask(true, &shell, at(&own)));
+
+        assert!(!ask(true, &shell, json!({"kind": "read"})));
+        assert!(!ask(true, &edit, json!({"kind": "read"})));
+        assert!(!ask(true, &edit, at(&closed)));
+        assert!(!ask(false, &read, at(&outside)));
+        assert!(!ask(true, &read, json!({"locations": [{"path": 3}]})));
+        // A path does not turn a command into a file tool.
+        assert!(!ask(false, &shell, at(&own)));
+        // Two announcements stay refused, whatever the request says.
+        let whole = json!({"kind": "read", "locations": [{"path": own}]});
+        assert!(!ask(true, &twice, whole));
+
+        // An effect Kronn does not know still brings its paths.
+        let unknown = [vibe_own("c1", "new", "teleport", &[&closed])];
+        assert!(!ask(
+            true,
+            &unknown,
+            json!({"kind": "edit", "locations": [{"path": own}]})
+        ));
+        assert!(!ask(true, &unknown, json!({"kind": "think"})));
+        // A later update without the tool's name adds its paths too.
+        let mut nameless = vibe_own("c1", "read_file", "file_read", &[&outside]);
+        nameless["params"]["update"]
+            .as_object_mut()
+            .unwrap()
+            .remove("_meta");
+        assert!(!ask(false, &[read[0].clone(), nameless.clone()], json!({})));
+        nameless["params"]["update"]["locations"] = json!([]);
+        assert!(ask(false, &[read[0].clone(), nameless.clone()], json!({})));
+        nameless["params"]["update"]["_meta"] = json!({"tool_name": 3});
+        assert!(!ask(false, &[read[0].clone(), nameless], json!({})));
+
+        let many: Vec<PathBuf> = (0..=RUNTIME_CALL_PATHS)
+            .map(|index| dirs.own.path().join(format!("src/{index}.rs")))
+            .collect();
+        let updates: Vec<Value> = many
+            .iter()
+            .map(|path| vibe_own("c1", "read_file", "file_read", &[path]))
+            .collect();
+        assert!(ask(false, &updates[1..], json!({})));
+        assert!(!ask(false, &updates, json!({})));
+    }
+
     #[test]
     fn an_unknown_external_tool_keeps_todays_policy() {
         let project = tempfile::tempdir().unwrap();
@@ -2130,7 +2514,7 @@ mod tests {
             "first",
             "mcp_kronn_internal.disc_meta",
         ));
-        for index in 0..RUNTIME_TOOL_NAME_CAPACITY {
+        for index in 0..RUNTIME_CALL_CAPACITY {
             broker.observe_session_update(&vibe_update(
                 "s-vibe",
                 &format!("call-{index}"),
@@ -2138,12 +2522,12 @@ mod tests {
             ));
         }
         let remembered = broker
-            .runtime_tool_names
+            .runtime_calls
             .lock()
             .unwrap()
             .as_ref()
             .map(VecDeque::len);
-        assert_eq!(remembered, Some(RUNTIME_TOOL_NAME_CAPACITY));
+        assert_eq!(remembered, Some(RUNTIME_CALL_CAPACITY));
         assert_eq!(
             option_of(&broker.permission_response(
                 "session/request_permission",
