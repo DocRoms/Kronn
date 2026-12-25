@@ -1274,6 +1274,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "342_review_requests",
         include_str!("sql/342_review_requests.sql"),
     ),
+    (
+        "343_pull_request_reviews",
+        include_str!("sql/343_pull_request_reviews.sql"),
+    ),
 ];
 
 /// Copy `config.toml` to `config.toml.backup.enc` (owner-only), encrypted whole
@@ -3541,7 +3545,7 @@ mod tests {
             .query_row(
                 "SELECT count(*) FROM pull_request_ci
               WHERE discussion_id='d' AND state='red' AND head_sha='sha'
-                AND changed_at='then' AND cancelled=0",
+                AND changed_at='then' AND cancelled=0 AND reviews=''",
                 [],
                 |row| row.get(0),
             )

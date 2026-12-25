@@ -439,6 +439,10 @@ pub enum WsMessage {
         repository: String,
         number: u32,
         ci: PullRequestCiState,
+        /// KT-2595 — the same public review summary as in the room.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        reviews: Option<String>,
     },
     /// KT-2369 / KT-2370 — a contact paired with this instance (the side that
     /// handed out the code hears it), or refuses its link and is to re-pair.

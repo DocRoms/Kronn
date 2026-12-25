@@ -434,6 +434,11 @@ button.activity-row-link:hover .activity-row-name {
   overflow-wrap: anywhere;
 }
 
+/* A linked pull request has one public review status per line. */
+.notif-row[data-kind="pull_request_ci"] .notif-message {
+  white-space: pre-line;
+}
+
 .notif-actions {
   display: flex;
   flex-wrap: wrap;

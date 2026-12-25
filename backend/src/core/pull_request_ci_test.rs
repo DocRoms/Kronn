@@ -212,7 +212,10 @@ fn a_text_from_github_stays_one_quoted_line() {
 /// Two rooms of a project on GitHub whose plans link pull request 12, one in
 /// French and one in English, and a room of no project that links it too.
 async fn rooms(project: &str) -> AppState {
-    let db = Arc::new(Database::open_in_memory().unwrap());
+    rooms_with_db(project, Database::open_in_memory().unwrap()).await
+}
+async fn rooms_with_db(project: &str, database: Database) -> AppState {
+    let db = Arc::new(database);
     let project = project.to_string();
     set_grant(&project, GithubConnectionMode::StoredToken, Some("fixture"));
     db.with_conn(move |conn| {
@@ -243,6 +246,12 @@ async fn rooms(project: &str) -> AppState {
     })
     .await
     .unwrap();
+    test_app_arc(db)
+}
+fn test_app(database: Database) -> AppState {
+    test_app_arc(Arc::new(database))
+}
+fn test_app_arc(db: Arc<Database>) -> AppState {
     let config = crate::core::config::default_config();
     AppState::new_defaults(
         Arc::new(tokio::sync::RwLock::new(config)),
@@ -264,7 +273,7 @@ async fn github(server: &MockServer, payload: &Value, state: &str, mergeable: &s
         (
             format!("/repos/{SLUG}/pulls/12"),
             json!({"state": state, "draft": false, "mergeable_state": mergeable,
-                   "head": {"sha": head}}),
+                   "head": {"sha": head},"base":{"sha":"b".repeat(40)}}),
         ),
         (
             format!("{commit}/check-runs"),
@@ -743,4 +752,339 @@ async fn an_unreadable_pull_request_does_not_hold_the_others_back() {
         !asked.contains(&&second[0].pull),
         "the one left out comes first"
     );
+}
+
+#[tokio::test]
+async fn green_and_the_remaining_reviews_reach_room_and_bell_together_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("ci.db");
+    let mut state = rooms_with_db("reviews", Database::open_path(&path).unwrap()).await;
+    let server = MockServer::start().await;
+    let green = recorded("green");
+    let head = green["head"].as_str().unwrap().to_string();
+    state.db.with_conn(move |conn|{
+       conn.execute_batch("INSERT INTO planning_task_tags(task_id,tag)
+        VALUES ('t','pr-review:masking'), ('t','pr-review:sandboxing'),
+               ('u','pr-review:fr-only');
+        INSERT INTO planning_task_tags(task_id,tag) VALUES ('t','pr-except:masking:duplicate');
+        INSERT INTO planning_task_events(id,task_id,action,actor_kind,actor_id,changes_json,created_at)
+        VALUES ('e','t','updated','agent','Codex','{\"tags\":[\"pr-except:masking:duplicate\"]}','now');")?;
+       Ok(())
+    }).await.unwrap();
+    let mut bell = state.ws_broadcast.subscribe();
+    // Already green when first linked. A review plan must still surface.
+    github(&server, &green, "open", "clean").await;
+    for _ in 0..2 {
+        pass(&state, &server.uri()).await.unwrap();
+    }
+    let en = messages(&state, "en").await;
+    assert_eq!(en.len(), 1);
+    assert!(en[0].contains("CI green") && !en[0].contains("can be merged"));
+    assert!(
+        en[0].contains("masking") && en[0].contains("sandboxing") && !en[0].contains("fr-only"),
+        "{en:?}"
+    );
+    assert!(en[0].contains("duplicate") && en[0].contains("Codex"));
+    assert!(messages(&state, "fr").await[0].contains("fr-only"));
+    let heard = |bell: &mut tokio::sync::broadcast::Receiver<WsMessage>| {
+        let mut updates = vec![];
+        while let Ok(event) = bell.try_recv() {
+            if let WsMessage::PullRequestCiChanged {
+                discussion_id,
+                ci: CiState::Green,
+                reviews: Some(text),
+                ..
+            } = event
+            {
+                if discussion_id == "en" {
+                    updates.push(text);
+                }
+            }
+        }
+        updates
+    };
+    let updates = heard(&mut bell);
+    assert_eq!(updates.len(), 1);
+    assert!(en[0].ends_with(&updates[0]));
+    drop(bell);
+    drop(state);
+    state = test_app(Database::open_path(&path).unwrap());
+    bell = state.ws_broadcast.subscribe();
+    pass(&state, &server.uri()).await.unwrap();
+    assert!(heard(&mut bell).is_empty());
+    assert_eq!(messages(&state, "en").await.len(), 1);
+    state
+        .db
+        .with_conn(move |conn| {
+            insert_review(conn, "masking", &head, "answered", true, 0)?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    for _ in 0..2 {
+        pass(&state, &server.uri()).await.unwrap();
+    }
+    let en = messages(&state, "en").await;
+    assert_eq!(en.len(), 2, "{en:?}");
+    let updates = heard(&mut bell);
+    assert_eq!(updates.len(), 1);
+    assert!(en[1].ends_with(&updates[0]));
+    assert!(en[1].contains("masking") && en[1].contains("sandboxing") && en[1].contains("pending"));
+    assert!(!en[1].contains("can be merged") && !en[1].contains("PRIVATE"));
+    assert_eq!(messages(&state, "fr").await.len(), 1);
+    assert!(server
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .all(|req| req.method.as_str() == "GET"));
+}
+
+fn insert_review(
+    conn: &Connection,
+    scope: &str,
+    head: &str,
+    status: &str,
+    independent: bool,
+    count: i64,
+) -> anyhow::Result<()> {
+    let id = uuid::Uuid::new_v4().to_string();
+    conn.execute(
+        "INSERT INTO review_requests(id,discussion_id,project_id,head_sha,base_sha,tree_sha,angle,requested_by,status,created_at,finished_at,result_json) VALUES
+       (?1,'en','reviews',?2,?3,?4,?5,'Codex','done','now','now','{\"status\":\"done\",\"text\":\"PRIVATE review\"}')",
+        params![
+            id,
+            head,
+            "b".repeat(40),
+            "c".repeat(40),
+            format!("pr-12:{scope}")
+        ],
+    )?;
+    conn.execute(
+        "INSERT INTO review_request_reviewers(review_id,position,target,model,status,findings_count,independent) VALUES
+       (?1,0,'agent:ollama','PRIVATE model',?2,?3,?4)",
+        params![id, status, count, independent],
+    )?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn only_an_independent_result_for_the_reviewed_content_counts() {
+    let state = rooms("proofs").await;
+    state.db.with_conn(verify_proof).await.unwrap();
+}
+
+fn verify_proof(conn: &Connection) -> anyhow::Result<()> {
+    conn.execute_batch(
+        "INSERT INTO planning_task_tags(task_id,tag) VALUES ('t','pr-review:masking');",
+    )?;
+    let pull = Pull {
+        project_id: "proofs".into(),
+        repository: SLUG.into(),
+        number: 12,
+    };
+    let head = "a".repeat(40);
+    let seen = Observation {
+        head: head.clone(),
+        base: "b".repeat(40),
+        open: true,
+        mergeable: true,
+        verdict: verdict_of(&recorded("green")),
+    };
+    let check = |revision: &review_rules::Revision| {
+        reviews::summary(conn, "en", &pull, &seen, revision, RoomLang::En)
+    };
+    let mut rev = review_rules::Revision::default();
+    for (status, independent) in [("failed", true), ("unreadable", true), ("answered", false)] {
+        insert_review(conn, "masking", &head, status, independent, 0)?;
+    }
+    conn.execute("UPDATE review_requests SET project_id='proofs'", [])?;
+    assert!(check(&rev)?.pending);
+    insert_review(conn, "masking", &head, "answered", true, 0)?;
+    // Another project, even in a room moved to the same repository.
+    assert!(check(&rev)?.pending);
+    conn.execute(
+        "UPDATE review_requests SET project_id='proofs', status='running'",
+        [],
+    )?;
+    assert!(check(&rev)?.pending);
+    conn.execute(
+        "UPDATE review_requests SET status='done',requested_by='agent:ollama'",
+        [],
+    )?;
+    assert!(check(&rev)?.pending);
+    conn.execute(
+        "UPDATE review_requests SET requested_by='Codex',angle='pr-13:masking'",
+        [],
+    )?;
+    assert!(check(&rev)?.pending);
+    conn.execute(
+        "UPDATE review_requests SET angle='pr-12:masking',finished_at=NULL",
+        [],
+    )?;
+    assert!(check(&rev)?.pending);
+    conn.execute("UPDATE review_requests SET finished_at='now'", [])?;
+    conn.execute("UPDATE review_requests SET result_json='{}'", [])?;
+    assert!(check(&rev)?.pending);
+    conn.execute(
+        "UPDATE review_requests SET result_json='{\"status\":\"done\",\"left_out\":[\"PRIVATE\"]}'",
+        [],
+    )?;
+    assert!(check(&rev)?.pending);
+    conn.execute(
+        "UPDATE review_requests SET result_json='{\"status\":\"done\"}'",
+        [],
+    )?;
+    rev.fork = Some("d".repeat(40));
+    assert!(check(&rev)?.pending, "review of just the last commit");
+    rev.fork = Some(seen.base.clone());
+    let clean = check(&rev)?;
+    assert!(!clean.pending && clean.text.contains("passed") && clean.text.contains("ollama"));
+    assert!(notice(RoomLang::En, &pull, &seen, &Detail::default(), &clean).contains("@user"));
+    conn.execute("UPDATE review_requests SET head_sha=?1", ["d".repeat(40)])?;
+    assert!(check(&rev)?.pending, "no proof of the same tree");
+    rev.tree = Some("c".repeat(40));
+    assert!(!check(&rev)?.pending, "same tree after rebase");
+    rev.tree = Some("e".repeat(40));
+    assert!(check(&rev)?.pending && check(&rev)?.text.contains("recheck"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_exception_identifies_its_author_and_never_resolves_a_finding_or_a_plan() {
+    let state = rooms("exceptions").await;
+    state.db.with_conn(verify_exception).await.unwrap();
+}
+
+fn verify_exception(conn: &Connection) -> anyhow::Result<()> {
+    let pull = Pull {
+        project_id: "exceptions".into(),
+        repository: SLUG.into(),
+        number: 12,
+    };
+    let head = "f".repeat(40);
+    let seen = Observation {
+        head: head.clone(),
+        base: "b".repeat(40),
+        open: true,
+        mergeable: true,
+        verdict: verdict_of(&recorded("green")),
+    };
+    let mut revision = review_rules::Revision::default();
+    revision.scopes.insert("credentials".into());
+    let check = || reviews::summary(conn, "en", &pull, &seen, &revision, RoomLang::En);
+    assert!(check()?.text.contains("project rule") && check()?.pending);
+    conn.execute_batch("INSERT INTO planning_task_tags(task_id,tag) VALUES ('t','pr-except:credentials:generated');
+        INSERT INTO planning_task_events(id,task_id,action,actor_kind,actor_id,changes_json,created_at)
+        VALUES ('e','t','created','agent','Codex','{\"tags\":[\"pr-except:credentials:generated\"]}','then'),
+               ('f','t','updated','agent','Claude','{\"tags\":[\"pr-except:credentials:generated\",\"another\"]}','now');")?;
+    let summary = check()?;
+    assert!(summary.text.contains("Codex (generated)") && !summary.text.contains("passed"));
+    assert!(!summary.pending);
+    conn.execute(
+        "INSERT INTO planning_task_tags(task_id,tag) VALUES ('t','pr-review:credentials')",
+        [],
+    )?;
+    assert!(check()?.pending);
+    conn.execute(
+        "DELETE FROM planning_task_tags WHERE tag='pr-review:credentials'",
+        [],
+    )?;
+    insert_review(conn, "credentials", &head, "answered", true, 2)?;
+    insert_review(conn, "credentials", &head, "failed", true, 0)?;
+    conn.execute("UPDATE review_requests SET project_id='exceptions'", [])?;
+    assert!(check()?.pending && check()?.text.contains("open findings (2)"));
+    insert_review(conn, "credentials", &head, "answered", true, 0)?;
+    conn.execute("UPDATE review_requests SET project_id='exceptions'", [])?;
+    assert!(!check()?.pending);
+    conn.execute_batch("INSERT INTO review_findings(id,repo,pr_number,settled_at_sha,root_cause_fingerprint,scenario,status,created_at,updated_at)
+             VALUES ('a','DocRoms/Kronn',12,'old','f','PRIVATE','open','then','now');")?;
+    let blocked = check()?;
+    assert!(
+        blocked.pending
+            && blocked.text.contains("open findings")
+            && !blocked.text.contains("PRIVATE")
+    );
+    conn.execute("UPDATE review_findings SET status='fixed'", [])?;
+    assert!(!check()?.pending);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_missed_git_read_neither_invents_a_plan_nor_forgets_a_known_rule() {
+    let state = rooms("transient").await;
+    state.db.with_conn(check_transient_git).await.unwrap();
+}
+
+fn check_transient_git(conn: &Connection) -> anyhow::Result<()> {
+    use review_rules::Revision;
+    let linked = linked_pulls(conn)?.remove(0);
+    let mut seen = Observation {
+        head: "a".repeat(40),
+        base: "b".repeat(40),
+        open: true,
+        mergeable: true,
+        verdict: Verdict::none(),
+    };
+    let failed = Revision {
+        unknown: true,
+        ..Revision::default()
+    };
+    let send = |obs: &Observation, revision: &Revision| {
+        tell_rooms(conn, &linked, obs, &Detail::default(), revision)
+    };
+    send(&seen, &failed)?;
+    seen.verdict = verdict_of(&recorded("green"));
+    let plain = send(&seen, &failed)?;
+    assert_eq!(plain.len(), 2);
+    assert!(plain.iter().all(|(_, text)| text.is_none()));
+    let english: String = conn.query_row(
+        "SELECT content FROM messages WHERE discussion_id='en'",
+        [],
+        |row| row.get(0),
+    )?;
+    assert!(english.contains("can be merged"));
+    let opted_in = Revision {
+        configured: true,
+        ..failed.clone()
+    };
+    let checking = send(&seen, &opted_in)?;
+    assert!(checking
+        .iter()
+        .any(|(room, summary)| room == "en" && summary.as_deref() == Some("Reviews to verify")));
+    assert!(send(&seen, &opted_in)?.is_empty());
+    let rule = Revision {
+        scopes: std::collections::BTreeSet::from(["masking".into()]),
+        ..Revision::default()
+    };
+    assert_eq!(send(&seen, &rule)?.len(), 2);
+    assert!(!is_news(conn, &linked, &seen, &failed)?);
+    assert!(send(&seen, &failed)?.is_empty());
+    assert!(send(&seen, &rule)?.is_empty());
+    // The local plan can change even while Git is unavailable.
+    conn.execute(
+        "INSERT INTO planning_task_tags(task_id,tag) VALUES ('t','pr-review:sandboxing')",
+        [],
+    )?;
+    let changed = send(&seen, &failed)?;
+    assert!(changed.iter().any(|(room, summary)| room == "en"
+        && summary
+            .as_ref()
+            .is_some_and(|s| s.contains("masking") && s.contains("sandboxing"))));
+    assert!(send(&seen, &rule)?.is_empty());
+    // Never carry the rule to a new comparison.
+    seen.base = "c".repeat(40);
+    let changed = send(&seen, &failed)?;
+    assert!(changed.iter().any(|(room, summary)| room == "en"
+        && summary
+            .as_ref()
+            .is_some_and(|s| !s.contains("masking") && s.contains("Reviews to verify"))));
+    send(&seen, &rule)?;
+    seen.head = "d".repeat(40);
+    let changed = send(&seen, &failed)?;
+    assert_eq!(changed.len(), 2);
+    assert!(changed
+        .iter()
+        .all(|(_, summary)| summary.as_ref().is_some_and(|s| !s.contains("masking"))));
+    Ok(())
 }

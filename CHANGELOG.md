@@ -622,6 +622,7 @@ Release notes for 0.9.3 and earlier are available in the
 - Workflows: the log now records whether a step had shadow merging enabled, disabled or unset when its shadows started, even after the run has released its snapshot (KT-1938).
 - Pull requests: CI Verdict checks a later build or test attempt even after several retries. A genuine failure from the latest attempt stays red (KT-2683).
 - Rooms: one CLI reply can acknowledge several peer messages. Confirmed repeats show a short reference and an interrupted first delivery still returns in full (KT-2682).
+- The room and bell show planned reviews, project suggestions and open findings alongside CI. A green check no longer suggests merging while a required review is outstanding (KT-2595).
 
 ### Internal
 

@@ -18,6 +18,9 @@ use crate::core::room_lang::RoomLang;
 use crate::models::{PullRequestCiState as CiState, WsMessage};
 use crate::AppState;
 
+mod review_rules;
+mod reviews;
+
 /// Pull requests asked about in one pass, the least recently checked first.
 const MAX_PULLS_PER_PASS: usize = 30;
 /// Pages of 100 entries of one list read before giving up on a verdict.
@@ -62,6 +65,7 @@ impl Verdict {
 #[derive(Debug, Clone)]
 struct Observation {
     head: String,
+    base: String,
     open: bool,
     /// Nothing but a human's merge is missing.
     mergeable: bool,
@@ -361,6 +365,7 @@ impl Client<'_> {
             .to_string();
         let open = pull["state"] == "open";
         let mut observation = Observation {
+            base: pull["base"]["sha"].as_str().unwrap_or_default().into(),
             open,
             mergeable: pull["draft"] != true && pull["mergeable_state"] == "clean",
             verdict: Verdict::none(),
@@ -465,6 +470,7 @@ fn quoted(text: &str) -> Option<String> {
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 struct Pull {
+    project_id: String,
     repository: String,
     number: u32,
 }
@@ -472,13 +478,13 @@ struct Pull {
 #[derive(Debug, Clone)]
 struct Linked {
     pull: Pull,
-    project_id: String,
+    repo: std::path::PathBuf,
     rooms: Vec<String>,
 }
 
 /// Every pull request an open task of a room's plan links on the repository of
 /// the room's project. A row whose link is gone is dropped: linked again, the
-/// pull request starts over in silence.
+/// pull request starts with a fresh observation.
 fn linked_pulls(conn: &Connection) -> anyhow::Result<Vec<Linked>> {
     let links = conn
         .prepare(
@@ -500,12 +506,14 @@ fn linked_pulls(conn: &Connection) -> anyhow::Result<Vec<Linked>> {
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let mut slugs: HashMap<String, Vec<String>> = HashMap::new();
+    let mut paths = HashMap::new();
     let mut linked: BTreeMap<Pull, Linked> = BTreeMap::new();
     for (room, project_id, url) in links {
         if !slugs.contains_key(&project_id) {
             let of_project = match crate::db::projects::get_project(conn, &project_id)? {
                 Some(project) => {
                     let path = crate::core::scanner::resolve_host_path(&project.path);
+                    paths.insert(project_id.clone(), path.clone());
                     project
                         .repo_url
                         .into_iter()
@@ -522,12 +530,13 @@ fn linked_pulls(conn: &Connection) -> anyhow::Result<Vec<Linked>> {
             let numbers = github::linked_pull_numbers(slug, std::slice::from_ref(&url));
             for number in numbers.into_iter().filter_map(|n| u32::try_from(n).ok()) {
                 let pull = Pull {
+                    project_id: project_id.clone(),
                     repository: slug.clone(),
                     number,
                 };
                 let entry = linked.entry(pull.clone()).or_insert_with(|| Linked {
                     pull,
-                    project_id: project_id.clone(),
+                    repo: paths[&project_id].clone(),
                     rooms: Vec::new(),
                 });
                 if !entry.rooms.contains(&room) {
@@ -537,11 +546,15 @@ fn linked_pulls(conn: &Connection) -> anyhow::Result<Vec<Linked>> {
         }
     }
     let known = conn
-        .prepare("SELECT discussion_id, repository, number FROM pull_request_ci")?
+        .prepare(
+            "SELECT discussion_id, repository, number, COALESCE(d.project_id,'')
+                    FROM pull_request_ci c JOIN discussions d ON d.id=c.discussion_id",
+        )?
         .query_map([], |row| {
             Ok((
                 row.get::<_, String>(0)?,
                 Pull {
+                    project_id: row.get(3)?,
                     repository: row.get(1)?,
                     number: row.get(2)?,
                 },
@@ -579,9 +592,14 @@ fn due(
     attempts.retain(|pull, _| all.iter().any(|linked| linked.pull == *pull));
     for linked in all {
         let (rows, checked_at, closed): (i64, Option<String>, Option<bool>) = conn.query_row(
-            "SELECT COUNT(*), MIN(checked_at), MIN(closed) FROM pull_request_ci
-              WHERE repository = ?1 AND number = ?2",
-            params![linked.pull.repository, linked.pull.number],
+            "SELECT COUNT(*), MIN(c.checked_at), MIN(c.closed) FROM pull_request_ci c
+               JOIN discussions d ON d.id=c.discussion_id
+              WHERE c.repository = ?1 AND c.number = ?2 AND d.project_id = ?3",
+            params![
+                linked.pull.repository,
+                linked.pull.number,
+                linked.pull.project_id
+            ],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )?;
         let new_room = (rows as usize) < linked.rooms.len();
@@ -603,18 +621,19 @@ fn due(
     Ok(due)
 }
 
-/// Records what was seen; whether the room has to be told. The first sight of a
-/// pull request is only recorded, so linking or upgrading posts nothing.
+/// Record the initial observation quietly unless the room needs to know
+/// about reviews accompanying an already green pull request.
 fn record(
     conn: &Connection,
     room: &str,
     pull: &Pull,
     seen: &Observation,
     now: &str,
+    reviews: &str,
 ) -> anyhow::Result<bool> {
     let known = conn
         .query_row(
-            "SELECT head_sha, state, cancelled FROM pull_request_ci
+            "SELECT head_sha, state, cancelled, reviews FROM pull_request_ci
               WHERE discussion_id = ?1 AND repository = ?2 AND number = ?3",
             params![room, pull.repository, pull.number],
             |row| {
@@ -622,6 +641,7 @@ fn record(
                     row.get::<_, String>(0)?,
                     row.get::<_, Option<String>>(1)?,
                     row.get::<_, bool>(2)?,
+                    row.get::<_, String>(3)?,
                 ))
             },
         )
@@ -637,8 +657,8 @@ fn record(
             conn.execute(
                 "INSERT INTO pull_request_ci
                    (discussion_id, repository, number, head_sha, state, closed, changed_at,
-                    checked_at, cancelled)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7, ?8)",
+                    checked_at, cancelled, reviews)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7, ?8, ?9)",
                 params![
                     room,
                     pull.repository,
@@ -647,14 +667,16 @@ fn record(
                     state.map(CiState::as_str),
                     !seen.open,
                     now,
-                    cancelled
+                    cancelled,
+                    reviews
                 ],
             )?;
-            return Ok(false);
+            return Ok(state == Some(CiState::Green) && !reviews.is_empty());
         }
         (Some(_), None) => false,
-        (Some((head, before, was_cancelled)), Some(state)) => {
+        (Some((head, before, was_cancelled, previous)), Some(state)) => {
             *head != seen.head
+                || previous != reviews
                 || before.as_deref() != Some(state.as_str())
                 || *was_cancelled != cancelled
         }
@@ -662,7 +684,7 @@ fn record(
     if changed {
         conn.execute(
             "UPDATE pull_request_ci
-                SET head_sha = ?4, state = ?5, closed = 0, changed_at = ?6, checked_at = ?6, cancelled = ?7
+                SET head_sha = ?4, state = ?5, closed = 0, changed_at = ?6, checked_at = ?6, cancelled = ?7, reviews = ?8
               WHERE discussion_id = ?1 AND repository = ?2 AND number = ?3",
             params![
                 room,
@@ -671,7 +693,7 @@ fn record(
                 seen.head,
                 state.map(CiState::as_str),
                 now,
-                cancelled
+                cancelled, reviews
             ],
         )?;
     } else {
@@ -701,8 +723,16 @@ struct Detail {
     obsolete: bool,
 }
 
-fn notice(lang: RoomLang, pull: &Pull, seen: &Observation, detail: &Detail) -> String {
-    let Pull { repository, number } = pull;
+fn notice(
+    lang: RoomLang,
+    pull: &Pull,
+    seen: &Observation,
+    detail: &Detail,
+    reviews: &reviews::Summary,
+) -> String {
+    let Pull {
+        repository, number, ..
+    } = pull;
     let link = format!("[PR #{number}](https://github.com/{repository}/pull/{number})");
     let head: String = seen.head.chars().take(7).collect();
     let at = Utc::now().format("%Y-%m-%d %H:%M UTC");
@@ -793,7 +823,7 @@ fn notice(lang: RoomLang, pull: &Pull, seen: &Observation, detail: &Detail) -> S
                 format!("✅ **CI en verde**: {link} (`{head}`), {at}. Controles superados: {checks}."),
                 format!("✅ **CI 通过**：{link}（`{head}`），{at}。通过的检查：{checks}。"),
             );
-            if seen.mergeable {
+            if seen.mergeable && !reviews.pending {
                 text += lang.pick(
                     "\n\n@user Elle peut être fusionnée : la décision revient à un humain.",
                     "\n\n@user It can be merged: that decision is a human's.",
@@ -813,6 +843,58 @@ fn notice(lang: RoomLang, pull: &Pull, seen: &Observation, detail: &Detail) -> S
     }
 }
 
+/// Keep only Git facts from the same project and both ends of this comparison.
+/// A transient read failure must not hide a new task, review or finding.
+fn record_with_reviews(
+    conn: &Connection,
+    room: &str,
+    pull: &Pull,
+    seen: &Observation,
+    now: &str,
+    revision: &review_rules::Revision,
+) -> anyhow::Result<Option<(RoomLang, reviews::Summary)>> {
+    let lang = crate::db::discussions::room_lang(conn, room);
+    let observed = seen.verdict.state.is_some();
+    let previous = if observed && revision.unknown {
+        let value: Option<String> = conn
+            .query_row(
+                "SELECT review_context FROM pull_request_ci
+              WHERE discussion_id=?1 AND repository=?2 AND number=?3 AND head_sha=?4",
+                params![room, pull.repository, pull.number, seen.head],
+                |r| r.get(0),
+            )
+            .optional()?
+            .flatten();
+        value
+            .and_then(|s| serde_json::from_str::<(String, String, review_rules::Revision)>(&s).ok())
+            .filter(|(project, base, _)| *project == pull.project_id && *base == seen.base)
+            .map(|(_, _, known)| known)
+    } else {
+        None
+    };
+    let summary = reviews::summary(
+        conn,
+        room,
+        pull,
+        seen,
+        previous.as_ref().unwrap_or(revision),
+        lang,
+    )
+    .unwrap_or_else(|_| reviews::Summary::unknown(lang));
+    let tell = record(conn, room, pull, seen, now, &summary.text)?;
+    if observed && previous.is_none() {
+        let snapshot = (!revision.unknown)
+            .then(|| serde_json::to_string(&(&pull.project_id, &seen.base, revision)))
+            .transpose()?;
+        conn.execute(
+            "UPDATE pull_request_ci SET review_context=?4
+            WHERE discussion_id=?1 AND repository=?2 AND number=?3 AND review_context IS NOT ?4",
+            params![room, pull.repository, pull.number, snapshot],
+        )?;
+    }
+    Ok(tell.then_some((lang, summary)))
+}
+
 /// The rooms that have to be told; each message is written with the row it
 /// answers, so a crash neither repeats nor loses one.
 fn tell_rooms(
@@ -820,18 +902,26 @@ fn tell_rooms(
     linked: &Linked,
     seen: &Observation,
     detail: &Detail,
-) -> anyhow::Result<Vec<String>> {
+    revision: &review_rules::Revision,
+) -> anyhow::Result<Vec<(String, Option<String>)>> {
     let transaction = conn.unchecked_transaction()?;
     let now = Utc::now().to_rfc3339();
     let mut told = Vec::new();
     for room in &linked.rooms {
-        if !record(&transaction, room, &linked.pull, seen, &now)? {
+        let Some((lang, summary)) =
+            record_with_reviews(&transaction, room, &linked.pull, seen, &now, revision)?
+        else {
             continue;
+        };
+        let mut content = notice(lang, &linked.pull, seen, detail, &summary);
+        let reviews = (!summary.text.is_empty()).then_some(summary.text);
+        if let Some(text) = &reviews {
+            content.push_str("\n\n");
+            content.push_str(text);
         }
-        let lang = crate::db::discussions::room_lang(&transaction, room);
         let message = crate::api::orchestration::orchestrator_message(
             format!("pr-ci:{}", uuid::Uuid::new_v4()),
-            notice(lang, &linked.pull, seen, detail),
+            content,
         );
         crate::db::discussions::insert_message(&transaction, room, &message)?;
         // It informs: no agent owes an answer.
@@ -839,7 +929,7 @@ fn tell_rooms(
             "INSERT OR IGNORE INTO message_no_reply (message_id) VALUES (?1)",
             [&message.id],
         )?;
-        told.push(room.clone());
+        told.push((room.clone(), reviews));
     }
     transaction.commit()?;
     Ok(told)
@@ -847,11 +937,16 @@ fn tell_rooms(
 
 /// Whether one of the rooms will hear of `seen`: the detail of a failure is only
 /// asked for then.
-fn is_news(conn: &Connection, linked: &Linked, seen: &Observation) -> anyhow::Result<bool> {
+fn is_news(
+    conn: &Connection,
+    linked: &Linked,
+    seen: &Observation,
+    revision: &review_rules::Revision,
+) -> anyhow::Result<bool> {
     let trial = conn.unchecked_transaction()?;
     let mut news = false;
     for room in &linked.rooms {
-        news |= record(&trial, room, &linked.pull, seen, "")?;
+        news |= record_with_reviews(&trial, room, &linked.pull, seen, "", revision)?.is_some();
     }
     trial.rollback()?;
     Ok(news)
@@ -871,7 +966,7 @@ async fn check_once(
         .await?;
     *attempts = asked;
     for linked in due {
-        let Some((_, token)) = github::env_for_launch(Some(&linked.project_id))
+        let Some((_, token)) = github::env_for_launch(Some(&linked.pull.project_id))
             .await
             .into_iter()
             .next()
@@ -883,7 +978,9 @@ async fn check_once(
             api_base,
             token: &token,
         };
-        let Pull { repository, number } = linked.pull.clone();
+        let Pull {
+            repository, number, ..
+        } = linked.pull.clone();
         let seen = match client.observe(&repository, number).await {
             Ok(seen) => seen,
             Err(error) => {
@@ -891,32 +988,42 @@ async fn check_once(
                 continue;
             }
         };
-        let (ask, observed) = (linked.clone(), seen.clone());
-        let news = state
-            .db
-            .with_conn(move |conn| is_news(conn, &ask, &observed))
-            .await?;
+        let verdict = seen.verdict.state;
+        let revision = if verdict.is_some() {
+            review_rules::revision(linked.repo.clone(), seen.base.clone(), seen.head.clone()).await
+        } else {
+            review_rules::Revision::default()
+        };
         let failed = seen
             .verdict
             .failure
             .as_ref()
             .and_then(|failure| failure.id.map(|id| (id, failure.cancelled)));
+        let news = if failed.is_some() {
+            let (ask, observed, revision) = (linked.clone(), seen.clone(), revision.clone());
+            state
+                .db
+                .with_conn(move |conn| is_news(conn, &ask, &observed, &revision))
+                .await?
+        } else {
+            false
+        };
         let detail = match failed.filter(|_| news) {
             Some((id, cancelled)) => client.failure_detail(&repository, id, cancelled).await,
             None => Detail::default(),
         };
-        let verdict = seen.verdict.state;
         let told = state
             .db
-            .with_conn(move |conn| tell_rooms(conn, &linked, &seen, &detail))
+            .with_conn(move |conn| tell_rooms(conn, &linked, &seen, &detail, &revision))
             .await?;
-        for discussion_id in told {
+        for (discussion_id, reviews) in told {
             if let Some(ci) = verdict {
                 let _ = state.ws_broadcast.send(WsMessage::PullRequestCiChanged {
                     discussion_id,
                     repository: repository.clone(),
                     number,
                     ci,
+                    reviews,
                 });
             }
         }

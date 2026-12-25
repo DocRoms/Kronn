@@ -65,7 +65,7 @@ their return restores availability. Manual/migrated aliases and existing
 tiers are not removed merely because the CLI lists a different spelling.
 Refresh does not choose a replacement or write configuration.
 [src: file: backend/src/db/model_catalog.rs:587-732#reconcile_listing]
-[src: file: backend/src/db/model_catalog.rs:741-770#record_refresh_failure]
+[src: file: backend/src/db/model_catalog.rs:756-789#record_refresh_failure]
 
 Retaining a catalogue and allowing a launch are distinct decisions. Claude
 preflight tolerates a discovery `Timeout`/`ProviderError` only when the exact
@@ -83,8 +83,8 @@ fixtures and mocked UI APIs; they do not assert an authorized billable call.
 [src: file: backend/src/core/model_catalog/claude_discovery.rs:272-427#tests]
 [src: file: backend/src/core/model_catalog/mod.rs:1939-1977#overlapping_forced_refreshes_share_one_attempt_but_an_explicit_later_recheck_runs]
 [src: file: backend/src/core/model_catalog/mod.rs:1979-2109#claude_refresh_preserves_manual_tiers_http_namespace_and_last_good_on_failure]
-[src: file: backend/src/db/model_catalog.rs:1341-1367#disappearance_downgrades_to_cached_never_deletes]
-[src: file: backend/src/db/model_catalog.rs:1406-1429#mark_unavailable_then_reappear_reactivates]
+[src: file: backend/src/db/model_catalog.rs:1480-1506#disappearance_downgrades_to_cached_never_deletes]
+[src: file: backend/src/db/model_catalog.rs:1545-1568#mark_unavailable_then_reappear_reactivates]
 [src: file: frontend/src/hooks/__tests__/useModelCatalogSnapshot.test.tsx:25-107#refreshes]
 [src: file: frontend/src/components/settings/__tests__/AgentsSection.catalog.test.tsx:77-100#Fable]
 
