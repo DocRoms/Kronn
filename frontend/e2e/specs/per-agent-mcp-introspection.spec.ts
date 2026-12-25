@@ -38,6 +38,8 @@
  * Don't add to CI — needs the prod backend and burns real tokens.
  */
 import { test, expect, type APIRequestContext } from '@playwright/test';
+import { isUsable } from '../../src/lib/constants';
+import type { AgentDetection } from '../../src/types/generated';
 
 interface DiscussionListed {
   id: string;
@@ -63,15 +65,13 @@ async function discoverInstalledAgents(request: APIRequestContext): Promise<stri
   const sanitised = Array.from(raw)
     .filter(c => c.charCodeAt(0) >= 32 || c === '\n' || c === '\r' || c === '\t')
     .join('');
-  let parsed: { data?: Array<{ agent_type: string; installed?: boolean; runtime_available?: boolean; enabled?: boolean }> };
+  let parsed: { data?: AgentDetection[] };
   try {
     parsed = JSON.parse(sanitised);
   } catch {
     return [];
   }
-  return (parsed.data ?? [])
-    .filter(a => (a.installed || a.runtime_available) && a.enabled)
-    .map(a => a.agent_type);
+  return (parsed.data ?? []).filter(isUsable).map(a => a.agent_type);
 }
 
 // Agents that *do* speak MCP and *should* be able to call

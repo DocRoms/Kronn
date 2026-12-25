@@ -1894,6 +1894,7 @@ mod orchestrate_validation_tests {
             host_managed: false,
             host_label: None,
             runtime_available: false,
+            native_enabled: None,
             auth_ready: None,
             auth_setup_command: None,
             auth_reason: None,

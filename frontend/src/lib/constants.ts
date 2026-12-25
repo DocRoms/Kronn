@@ -311,23 +311,26 @@ export const isHiddenPath = (path: string) => path.split('/').some(s => s.starts
  *  items: below it they only repeat rows the full list already shows (KT-2335). */
 export const SMART_SECTIONS_MIN_ITEMS = 20;
 
-/** Agent is usable: runnable, enabled, and not known to be missing auth. */
-export const isUsable = (a: {
+interface AgentSetup {
   installed: boolean;
   runtime_available: boolean;
-  enabled: boolean;
+  native_enabled?: boolean;
   auth_ready?: boolean;
-}) => (a.installed || a.runtime_available) && a.enabled && a.auth_ready !== false;
+}
+
+/** Native ACP needs the installed CLI. A package runner cannot start it. */
+export const hasAgentRuntime = (a: AgentSetup) =>
+  a.installed || (a.native_enabled === undefined && a.runtime_available);
+
+/** Unknown sign-in is left to the CLI. Both switches must allow a launch. */
+export const isUsable = (a: AgentSetup & { enabled: boolean }) =>
+  a.enabled && agentSetupStage(a) === 'ready';
 
 /** KT-2337 — where an agent stands for the person setting Kronn up: ready to run,
  *  present but waiting for its sign-in or key, or not on this machine at all. */
 export type AgentSetupStage = 'ready' | 'finish' | 'install';
-export const agentSetupStage = (a: {
-  installed: boolean;
-  runtime_available: boolean;
-  auth_ready?: boolean;
-}): AgentSetupStage =>
-  !(a.installed || a.runtime_available) ? 'install' : a.auth_ready === false ? 'finish' : 'ready';
+export const agentSetupStage = (a: AgentSetup): AgentSetupStage =>
+  !hasAgentRuntime(a) ? 'install' : a.auth_ready === false || a.native_enabled === false ? 'finish' : 'ready';
 
 /** Whether a room's composer must be disabled because its agent is unavailable.
  *  `nativeModeDisabled` is the header's room-scoped mode: a human/CLI-only room
@@ -341,6 +344,7 @@ export const isRoomAgentDisabled = (
     installed: boolean;
     runtime_available: boolean;
     enabled: boolean;
+    native_enabled?: boolean;
     auth_ready?: boolean;
   }>,
   nativeModeDisabled: boolean,

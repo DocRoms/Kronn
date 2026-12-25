@@ -3509,6 +3509,76 @@ mod tests {
         assert_eq!(counts, (1, 0), "only the fixture's own discussion");
     }
 
+    #[tokio::test]
+    async fn a_native_discussion_needs_both_switches_and_accepts_unknown_login() {
+        let state = exact_model_prompt_state().await;
+        state.declare_installed(&[AgentType::CopilotCli]);
+        let request = || {
+            serde_json::from_value(serde_json::json!({
+                "project_id": null, "title": "Local", "agent": "CopilotCli", "language": "en",
+                "initial_prompt": ""
+            }))
+            .unwrap()
+        };
+        let Json(refused) = create(State(state.clone()), Json(request())).await;
+        assert_eq!(
+            refused
+                .error_params
+                .get("native_not_enabled")
+                .map(String::as_str),
+            Some("CopilotCli")
+        );
+        assert!(!refused.error_params.contains_key("not_installed"));
+        assert!(!refused.error_params.contains_key("turned_off"));
+        state.config.write().await.agents.copilot_cli.native_enabled = true;
+        let Json(accepted) = create(State(state.clone()), Json(request())).await;
+        assert!(accepted.success, "{:?}", accepted.error);
+        state
+            .config
+            .write()
+            .await
+            .disabled_agents
+            .push(AgentType::CopilotCli);
+        let Json(paused) = create(State(state), Json(request())).await;
+        assert_eq!(
+            paused.error_params.get("turned_off").map(String::as_str),
+            Some("CopilotCli")
+        );
+        assert!(!paused.error_params.contains_key("native_not_enabled"));
+    }
+
+    #[tokio::test]
+    async fn a_gemini_discussion_lists_missing_login_and_native_permission_together() {
+        // Not the sign-in of the machine that runs the test.
+        let home = tempfile::tempdir().unwrap();
+        std::fs::create_dir(home.path().join(".gemini")).unwrap();
+        std::fs::write(
+            home.path().join(".gemini/settings.json"),
+            r#"{"security":{"auth":{"selectedType":"oauth-personal"}}}"#,
+        )
+        .unwrap();
+        crate::core::child_env::set_var("KRONN_HOST_HOME", home.path());
+        let state = exact_model_prompt_state().await;
+        state.declare_installed(&[AgentType::GeminiCli]);
+        let targets = [(AgentType::GeminiCli, None)];
+        let refused =
+            crate::workflows::run_preflight::discussion_launch_refusal::<()>(&state, &targets)
+                .await
+                .expect("both steps missing");
+        for key in ["native_not_enabled", "auth_required"] {
+            assert_eq!(
+                refused.error_params.get(key).map(String::as_str),
+                Some("GeminiCli")
+            );
+        }
+        let message = refused.error.unwrap();
+        assert!(
+            message.contains("not allowed to start in Kronn"),
+            "{message}"
+        );
+        assert!(message.contains("not signed in"), "{message}");
+    }
+
     // KT-2323 — a plain discussion whose agent, or an agent it addresses first,
     // is turned off is refused before it exists; a human-only room is not.
     #[tokio::test]
@@ -3536,13 +3606,23 @@ mod tests {
             refused.error_params.get("launch").map(String::as_str),
             Some("discussion")
         );
-        assert_eq!(
-            refused.error.as_deref(),
-            Some(
-                "Discussion not created: Kiro is turned off; Vibe is turned off. Install or \
-                 enable the agent in Settings › Agents and models, or choose another one."
-            )
+        let message = refused.error.as_deref().unwrap();
+        assert!(message.contains("Kiro is turned off"), "{message}");
+        assert!(message.contains("Vibe is turned off"), "{message}");
+        assert!(
+            message.contains("not allowed to start in Kronn"),
+            "{message}"
         );
+        assert!(
+            message.contains("Settings › Agents and models"),
+            "{message}"
+        );
+        for code in ["turned_off", "native_not_enabled"] {
+            assert_eq!(
+                refused.error_params.get(code).map(String::as_str),
+                Some("Kiro,Vibe")
+            );
+        }
         let count = || async {
             state
                 .db

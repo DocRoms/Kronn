@@ -665,6 +665,7 @@ async fn detect_agent(def: &AgentDef<'_>) -> AgentDetection {
             host_managed: false,
             host_label: None,
             runtime_available: true,
+            native_enabled: None,
             auth_ready: None,
             auth_setup_command: None,
             auth_reason: None,
@@ -695,6 +696,11 @@ async fn detect_agent(def: &AgentDef<'_>) -> AgentDetection {
         let (version, auth_ready) = tokio::join!(
             tokio::time::timeout(bound, get_version_from(&loc.path)),
             async {
+                // A native macOS install may also be found via KRONN_HOST_BIN.
+                // The probe itself only runs on macOS.
+                if def.agent_type == AgentType::GeminiCli {
+                    return login::gemini_stored_key().await;
+                }
                 if def.agent_type != AgentType::Kiro || loc.via_wsl {
                     return None;
                 }
@@ -745,6 +751,7 @@ async fn detect_agent(def: &AgentDef<'_>) -> AgentDetection {
             host_managed: loc.host_managed,
             host_label,
             runtime_available: true,
+            native_enabled: None,
             auth_ready,
             auth_setup_command: None,
             auth_reason: None,
@@ -773,6 +780,7 @@ async fn detect_agent(def: &AgentDef<'_>) -> AgentDetection {
             host_managed: false,
             host_label: None,
             runtime_available: runtime.available,
+            native_enabled: None,
             auth_ready: None,
             auth_setup_command: None,
             auth_reason: None,
@@ -953,31 +961,33 @@ fn gemini_config_and_auth_ready(
     settings_path: &std::path::Path,
     oauth_credentials_exist: bool,
     signals: &GeminiAuthSignals,
-) -> bool {
+) -> Option<bool> {
     let settings = match std::fs::read_to_string(settings_path) {
         Ok(raw) => match serde_json::from_str::<serde_json::Value>(&raw) {
             Ok(value) => value,
-            Err(_) => return false,
+            Err(_) => return Some(false),
         },
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => serde_json::json!({}),
-        Err(_) => return false,
+        Err(_) => return Some(false),
     };
 
     if let Some(servers) = settings.get("mcpServers") {
         let Some(servers) = servers.as_object() else {
-            return false;
+            return Some(false);
         };
         if !servers.values().all(gemini_mcp_entry_valid) {
-            return false;
+            return Some(false);
         }
     }
 
     let selected = settings
         .pointer("/security/auth/selectedType")
         .and_then(|value| value.as_str());
-    match selected {
+    Some(match selected {
         Some("oauth-personal") => oauth_credentials_exist,
-        Some("gemini-api-key") => signals.gemini_api_key,
+        // An API key can be in the CLI's own store. Absent evidence
+        // from the cached metadata probe, let the CLI decide at launch.
+        Some("gemini-api-key") => return signals.gemini_api_key.then_some(true),
         Some("vertex-ai") | Some("USE_VERTEX_AI") => {
             signals.google_cloud_project
                 && signals.google_cloud_location
@@ -994,7 +1004,7 @@ fn gemini_config_and_auth_ready(
                 || (signals.google_login_enabled && oauth_credentials_exist)
                 || signals.compute_adc
         }
-    }
+    })
 }
 
 /// `opencode auth login` persists one JSON object keyed by provider id at
@@ -1037,12 +1047,12 @@ fn opencode_auth_ready() -> Option<bool> {
     opencode_auth_file_ready(&home.join(".local/share/opencode/auth.json")).then_some(true)
 }
 
-fn gemini_auth_ready(config: &AppConfig) -> bool {
+fn gemini_auth_ready(config: &AppConfig) -> Option<bool> {
     let home = crate::core::child_env::var_os("KRONN_HOST_HOME")
         .or_else(|| crate::core::child_env::var_os("HOME"))
         .or_else(|| crate::core::child_env::var_os("USERPROFILE"))
         .map(std::path::PathBuf::from);
-    let Some(home) = home else { return false };
+    let home = home?;
     gemini_config_and_auth_ready(
         &home.join(".gemini/settings.json"),
         home.join(".gemini/oauth_creds.json").is_file(),
@@ -1063,13 +1073,19 @@ pub fn agent_auth_status(agent_type: &AgentType, config: &AppConfig) -> AgentAut
     }
     match agent_type {
         AgentType::GeminiCli => AgentAuthStatus {
-            ready: Some(gemini_auth_ready(config)),
+            ready: gemini_auth_ready(config),
             setup_command: Some("gemini"),
             reason: None,
         },
         AgentType::OpenCode => AgentAuthStatus {
             ready: opencode_auth_ready(),
             setup_command: Some("opencode auth login"),
+            reason: None,
+        },
+        // Copilot owns its login. Without a login probe we cannot claim to know it.
+        AgentType::CopilotCli => AgentAuthStatus {
+            ready: None,
+            setup_command: None,
             reason: None,
         },
         // Kiro reports its own login during the cached binary sweep.
@@ -1095,10 +1111,15 @@ pub fn agent_auth_status(agent_type: &AgentType, config: &AppConfig) -> AgentAut
 pub fn apply_configured_status(agents: &mut [AgentDetection], config: &AppConfig) {
     for agent in agents {
         agent.enabled = !config.disabled_agents.contains(&agent.agent_type);
+        agent.native_enabled = config.agents.native_permission(&agent.agent_type);
         let auth = agent_auth_status(&agent.agent_type, config);
-        if agent.agent_type != AgentType::Kiro {
-            agent.auth_ready = auth.ready;
-        }
+        // The cached sweep holds only a positive Keychain match for Gemini.
+        // Never let it override a different login mode or invalid settings.
+        agent.auth_ready = match agent.agent_type {
+            AgentType::Kiro => agent.auth_ready,
+            AgentType::GeminiCli => auth.ready.or(agent.auth_ready.filter(|ready| *ready)),
+            _ => auth.ready,
+        };
         agent.auth_setup_command = auth.setup_command.map(str::to_string);
         agent.auth_reason = auth.reason.map(str::to_string);
         // The `litellm` binary only serves a proxy of this machine: one
@@ -2175,12 +2196,11 @@ mod tests {
             "configuration alone cannot verify the CLI login"
         );
         assert_eq!(kiro.setup_command, Some("kiro-cli login"));
-        for agent in [
-            AgentType::ClaudeCode,
-            AgentType::Codex,
-            AgentType::CopilotCli,
-            AgentType::Ollama,
-        ] {
+        assert_eq!(
+            agent_auth_status(&AgentType::CopilotCli, &config).ready,
+            None
+        );
+        for agent in [AgentType::ClaudeCode, AgentType::Codex, AgentType::Ollama] {
             let status = agent_auth_status(&agent, &config);
             assert_eq!(status.ready, Some(true), "{agent:?}");
             assert_eq!(status.setup_command, None, "{agent:?}");
@@ -2212,6 +2232,32 @@ mod tests {
         config.tokens.disabled_overrides.push("google".to_string());
         let status = agent_auth_status(&AgentType::GeminiCli, &config);
 
+        let directory = temp.path().join(".gemini");
+        std::fs::create_dir(&directory).unwrap();
+        let settings = directory.join("settings.json");
+        std::fs::write(
+            &settings,
+            r#"{"security":{"auth":{"selectedType":"gemini-api-key"}}}"#,
+        )
+        .unwrap();
+        let detected = |stored| {
+            let mut agent = detection(AgentType::GeminiCli, true);
+            agent.auth_ready = stored;
+            apply_configured_status(std::slice::from_mut(&mut agent), &config);
+            agent.auth_ready
+        };
+        let present = detected(Some(true));
+        let unknown = detected(None);
+        let at_launch = agent_auth_status(&AgentType::GeminiCli, &config);
+        std::fs::write(
+            &settings,
+            r#"{"security":{"auth":{"selectedType":"oauth-personal"}}}"#,
+        )
+        .unwrap();
+        let other_mode = detected(Some(true));
+        std::fs::write(&settings, r#"{"mcpServers":false}"#).unwrap();
+        let malformed = detected(Some(true));
+
         match original_home {
             Some(value) => crate::core::child_env::set_var("KRONN_HOST_HOME", value),
             None => crate::core::child_env::remove_var("KRONN_HOST_HOME"),
@@ -2225,6 +2271,11 @@ mod tests {
 
         assert_eq!(status.ready, Some(false));
         assert_eq!(status.setup_command, Some("gemini"));
+        assert_eq!(present, Some(true));
+        assert_eq!(unknown, None);
+        assert_eq!(at_launch.ready, None);
+        assert_eq!(other_mode, Some(false));
+        assert_eq!(malformed, Some(false));
     }
 
     #[test]
@@ -3802,15 +3853,42 @@ mod tests {
     }
 
     #[test]
+    fn native_permission_is_independent_of_installation_and_the_general_switch() {
+        let mut config = crate::core::config::default_config();
+        let mut agents = [
+            detection(AgentType::CopilotCli, true),
+            detection(AgentType::Codex, true),
+        ];
+        for disabled in [false, true] {
+            config.disabled_agents = if disabled {
+                vec![AgentType::CopilotCli]
+            } else {
+                vec![]
+            };
+            for allowed in [false, true] {
+                config.agents.copilot_cli.native_enabled = allowed;
+                apply_configured_status(&mut agents, &config);
+                assert!(agents[0].installed);
+                assert_eq!(agents[0].enabled, !disabled);
+                assert_eq!(agents[0].native_enabled, Some(allowed));
+                assert_eq!(agents[1].native_enabled, None);
+            }
+        }
+        config.agents.copilot_cli.native_enabled = false;
+        config.agents.copilot_cli.full_access = true;
+        apply_configured_status(&mut agents, &config);
+        assert_eq!(agents[0].native_enabled, Some(true));
+    }
+
+    #[test]
     fn gemini_preflight_rejects_missing_auth() {
         let temp = tempfile::tempdir().unwrap();
         let settings = temp.path().join("settings.json");
         std::fs::write(&settings, r#"{"mcpServers":{}}"#).unwrap();
-        assert!(!gemini_config_and_auth_ready(
-            &settings,
-            false,
-            &GeminiAuthSignals::default()
-        ));
+        assert_eq!(
+            gemini_config_and_auth_ready(&settings, false, &GeminiAuthSignals::default()),
+            Some(false)
+        );
     }
 
     #[test]
@@ -3822,11 +3900,10 @@ mod tests {
             r#"{"security":{"auth":{"selectedType":"oauth-personal"}}}"#,
         )
         .unwrap();
-        assert!(gemini_config_and_auth_ready(
-            &settings,
-            true,
-            &GeminiAuthSignals::default()
-        ));
+        assert_eq!(
+            gemini_config_and_auth_ready(&settings, true, &GeminiAuthSignals::default()),
+            Some(true)
+        );
     }
 
     #[test]
@@ -3842,7 +3919,10 @@ mod tests {
             gemini_api_key: true,
             ..GeminiAuthSignals::default()
         };
-        assert!(!gemini_config_and_auth_ready(&settings, false, &signals));
+        assert_eq!(
+            gemini_config_and_auth_ready(&settings, false, &signals),
+            Some(false)
+        );
     }
 
     #[test]
@@ -3854,7 +3934,10 @@ mod tests {
             gemini_api_key: true,
             ..GeminiAuthSignals::default()
         };
-        assert!(!gemini_config_and_auth_ready(&settings, false, &signals));
+        assert_eq!(
+            gemini_config_and_auth_ready(&settings, false, &signals),
+            Some(false)
+        );
     }
 
     #[test]
@@ -3870,7 +3953,10 @@ mod tests {
             gemini_api_key: true,
             ..GeminiAuthSignals::default()
         };
-        assert!(gemini_config_and_auth_ready(&settings, false, &signals));
+        assert_eq!(
+            gemini_config_and_auth_ready(&settings, false, &signals),
+            Some(true)
+        );
     }
 
     #[test]
@@ -3886,7 +3972,10 @@ mod tests {
             gemini_api_key: true,
             ..GeminiAuthSignals::default()
         };
-        assert!(!gemini_config_and_auth_ready(&settings, false, &signals));
+        assert_eq!(
+            gemini_config_and_auth_ready(&settings, false, &signals),
+            Some(false)
+        );
     }
 
     #[test]
@@ -3903,14 +3992,20 @@ mod tests {
             r#"{"mcpServers":{"bad":{"command":"x","extensionName":"legacy"}}}"#,
         )
         .unwrap();
-        assert!(!gemini_config_and_auth_ready(&settings, false, &signals));
+        assert_eq!(
+            gemini_config_and_auth_ready(&settings, false, &signals),
+            Some(false)
+        );
 
         std::fs::write(
             &settings,
             r#"{"mcpServers":{"bad":{"command":"x","authProviderType":"custom"}}}"#,
         )
         .unwrap();
-        assert!(!gemini_config_and_auth_ready(&settings, false, &signals));
+        assert_eq!(
+            gemini_config_and_auth_ready(&settings, false, &signals),
+            Some(false)
+        );
     }
 
     #[test]
@@ -3927,22 +4022,20 @@ mod tests {
             google_api_key: true,
             ..GeminiAuthSignals::default()
         };
-        assert!(!gemini_config_and_auth_ready(
-            &settings,
-            false,
-            &api_key_only
-        ));
+        assert_eq!(
+            gemini_config_and_auth_ready(&settings, false, &api_key_only),
+            Some(false)
+        );
 
         let routing_only = GeminiAuthSignals {
             google_cloud_project: true,
             google_cloud_location: true,
             ..GeminiAuthSignals::default()
         };
-        assert!(!gemini_config_and_auth_ready(
-            &settings,
-            false,
-            &routing_only
-        ));
+        assert_eq!(
+            gemini_config_and_auth_ready(&settings, false, &routing_only),
+            Some(false)
+        );
 
         let api_key_with_routing = GeminiAuthSignals {
             google_api_key: true,
@@ -3950,11 +4043,10 @@ mod tests {
             google_cloud_location: true,
             ..GeminiAuthSignals::default()
         };
-        assert!(gemini_config_and_auth_ready(
-            &settings,
-            false,
-            &api_key_with_routing
-        ));
+        assert_eq!(
+            gemini_config_and_auth_ready(&settings, false, &api_key_with_routing),
+            Some(true)
+        );
 
         let adc_with_routing = GeminiAuthSignals {
             application_default_credentials: true,
@@ -3962,11 +4054,10 @@ mod tests {
             google_cloud_location: true,
             ..GeminiAuthSignals::default()
         };
-        assert!(gemini_config_and_auth_ready(
-            &settings,
-            false,
-            &adc_with_routing
-        ));
+        assert_eq!(
+            gemini_config_and_auth_ready(&settings, false, &adc_with_routing),
+            Some(true)
+        );
     }
 
     #[test]

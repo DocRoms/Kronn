@@ -102,17 +102,49 @@ pub(crate) async fn unstartable_agents(
     state: &AppState,
     targets: &[(AgentType, Option<&str>)],
 ) -> Vec<UnavailableAgent> {
-    let usable = usable_agents(state).await;
+    use crate::models::launch_refusal::NativeSetup;
+    let detections = crate::agents::detect_configured(&state.config).await;
+    let installed = detections
+        .iter()
+        .filter(|d| d.installed || (d.native_enabled.is_none() && d.runtime_available))
+        .map(|d| d.agent_type.clone())
+        .collect();
+    let installed = with_declared_installs(state, installed).await;
     let config = state.config.read().await;
+    let usable: Vec<_> = installed
+        .iter()
+        .filter(|a| !config.disabled_agents.contains(a))
+        .cloned()
+        .collect();
     let mut missing: Vec<UnavailableAgent> = Vec::new();
     for (agent, connection_id) in targets {
-        if !super::step_agents::target_can_launch(agent, *connection_id, &usable, &config.agents)
-            && !missing.iter().any(|item| &item.agent == agent)
-        {
-            missing.push(UnavailableAgent::launch(
-                agent.clone(),
-                &config.disabled_agents,
-            ));
+        if missing.iter().any(|item| &item.agent == agent) {
+            continue;
+        }
+        let mut item = UnavailableAgent::launch(agent.clone(), &config.disabled_agents);
+        if let Some(enabled) = config.agents.native_permission(agent) {
+            let setup = NativeSetup {
+                not_installed: !installed.contains(agent),
+                native_not_enabled: !enabled,
+                auth_required: detections
+                    .iter()
+                    .any(|d| d.agent_type == *agent && d.auth_ready == Some(false)),
+            };
+            if item.turned_off
+                || setup.not_installed
+                || setup.native_not_enabled
+                || setup.auth_required
+            {
+                item.native_setup = Some(setup);
+                missing.push(item);
+            }
+        } else if !super::step_agents::target_can_launch(
+            agent,
+            *connection_id,
+            &usable,
+            &config.agents,
+        ) {
+            missing.push(item);
         }
     }
     missing
@@ -162,22 +194,37 @@ pub async fn discussion_launch_refusal<T: Serialize>(
     (!missing.is_empty()).then(|| refused(RefusedLaunch::Discussion, &missing))
 }
 
-/// A Quick Prompt refusal answered by `qp_run`, in the coded form a launch
-/// card stores: its agents, as they stand in Settings now.
-pub async fn coded_quick_prompt_refusal(
-    state: &AppState,
+/// Retain all the causes the Quick Prompt API gave at launch. A card should
+/// not change its explanation when configuration changes afterwards.
+pub fn coded_quick_prompt_refusal(
     error_code: Option<&str>,
     error_params: &std::collections::BTreeMap<String, String>,
 ) -> Option<String> {
     if error_code != Some(AGENTS_UNAVAILABLE) {
         return None;
     }
-    let disabled = state.config.read().await.disabled_agents.clone();
     let missing: Vec<UnavailableAgent> = error_params
         .get("agents")?
         .split(',')
-        .filter_map(|name| serde_json::from_value(serde_json::Value::String(name.into())).ok())
-        .map(|agent| UnavailableAgent::launch(agent, &disabled))
+        .filter_map(|name| {
+            let agent = serde_json::from_value(serde_json::Value::String(name.into())).ok()?;
+            let mut item = UnavailableAgent::launch(agent, &[]);
+            let listed = |key: &str| {
+                error_params
+                    .get(key)
+                    .is_some_and(|names| names.split(',').any(|n| n == name))
+            };
+            let setup = crate::models::launch_refusal::NativeSetup {
+                not_installed: listed("not_installed"),
+                native_not_enabled: listed("native_not_enabled"),
+                auth_required: listed("auth_required"),
+            };
+            if setup.not_installed || setup.native_not_enabled || setup.auth_required {
+                item.native_setup = Some(setup);
+            }
+            item.turned_off = listed("turned_off");
+            Some(item)
+        })
         .collect();
     (!missing.is_empty()).then(|| agents_unavailable_error(&missing))
 }
@@ -272,6 +319,7 @@ impl PlannedStep {
             reviewer,
             sub_workflow: self.sub_workflow.clone(),
             turned_off: false,
+            native_setup: None,
         };
         if !super::step_agents::step_can_launch(step, usable, agents_config) {
             return Some(missing(&step.agent, false));
@@ -508,6 +556,25 @@ mod tests {
     // KT-2323 — the refusal names the step by its name and position, and the
     // agent, for the interface to phrase; nothing in it is a sentence.
     #[test]
+    fn a_quick_prompt_card_keeps_every_missing_setup_step() {
+        let params = std::collections::BTreeMap::from([
+            ("agents".to_string(), "GeminiCli,CopilotCli".to_string()),
+            ("auth_required".to_string(), "GeminiCli".to_string()),
+            (
+                "native_not_enabled".to_string(),
+                "GeminiCli,CopilotCli".to_string(),
+            ),
+            ("turned_off".to_string(), "CopilotCli".to_string()),
+        ]);
+        let stored = coded_quick_prompt_refusal(Some(AGENTS_UNAVAILABLE), &params).unwrap();
+        let missing = parse_agents_unavailable(&stored).unwrap();
+        let rebuilt = refusal_params(RefusedLaunch::QuickPrompt("Triage"), &missing);
+        for (code, value) in params {
+            assert_eq!(rebuilt[&code], value);
+        }
+    }
+
+    #[test]
     fn a_missing_agent_is_coded_with_its_step_position_and_role() {
         let agents = crate::core::config::default_config().agents;
         let usable = [AgentType::ClaudeCode];
@@ -526,6 +593,7 @@ mod tests {
                 reviewer: true,
                 sub_workflow: Some("enfant".into()),
                 turned_off: false,
+                native_setup: None,
             }
         );
         let author = planned(AgentType::Vibe, None)

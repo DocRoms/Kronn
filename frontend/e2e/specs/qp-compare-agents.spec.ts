@@ -22,6 +22,8 @@
  * by `codex-real-introspection.spec.ts` (1 run, ~$0.05).
  */
 import { test, expect, type APIRequestContext } from '@playwright/test';
+import { isUsable } from '../../src/lib/constants';
+import type { AgentDetection } from '../../src/types/generated';
 import { DashboardPage } from '../pages/DashboardPage';
 import { WorkflowsPage } from '../pages/WorkflowsPage';
 
@@ -67,11 +69,9 @@ async function discoverInstalledAgents(request: APIRequestContext): Promise<stri
   const r = await request.get('/api/agents');
   if (!r.ok()) return [];
   const j = await r.json();
-  const list: Array<{ agent_type: string; installed: boolean; runtime_available: boolean; enabled: boolean }> =
-    j?.data ?? [];
-  return list
-    .filter(a => (a.installed || a.runtime_available) && a.enabled)
-    .map(a => a.agent_type);
+  const list: AgentDetection[] = j?.data ?? [];
+  // The product's own rule: the endpoint refuses an agent that cannot start.
+  return list.filter(isUsable).map(a => a.agent_type);
 }
 
 test.describe('Compare-agents — fan-out the same prompt across N agents', () => {

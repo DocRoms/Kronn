@@ -11240,6 +11240,26 @@ async fn discussions_list_empty() {
 #[tokio::test]
 async fn discussion_prompt_limit_follows_the_target_model_window() {
     let state = test_state_with_agents();
+    // Gemini CLI starts only once allowed and signed in (KT-2680), whatever this machine has.
+    let home = tempfile::tempdir().unwrap();
+    std::fs::create_dir(home.path().join(".gemini")).unwrap();
+    std::fs::write(
+        home.path().join(".gemini/settings.json"),
+        r#"{"security":{"auth":{"selectedType":"gemini-api-key"}}}"#,
+    )
+    .unwrap();
+    kronn::core::child_env::set_var("KRONN_HOST_HOME", home.path());
+    {
+        let mut config = state.config.write().await;
+        config.agents.gemini_cli.native_enabled = true;
+        config.tokens.keys.push(kronn::models::ApiKey {
+            id: "gemini".into(),
+            name: "Gemini".into(),
+            provider: "google".into(),
+            value: "test-key".into(),
+            active: true,
+        });
+    }
     let prompt = "x".repeat(500_000);
     let create = |agent: &'static str, prompt: String| {
         let app = build_router_with_auth(state.clone(), false);

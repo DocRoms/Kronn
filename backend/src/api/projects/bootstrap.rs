@@ -907,6 +907,7 @@ pub fn usable_for_tests(agent: AgentType) -> AgentDetection {
         host_managed: false,
         host_label: None,
         runtime_available: true,
+        native_enabled: None,
         auth_ready: Some(true),
         auth_setup_command: None,
         auth_reason: None,

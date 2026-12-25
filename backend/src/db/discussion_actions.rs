@@ -1048,6 +1048,7 @@ mod tests {
                 reviewer: false,
                 sub_workflow: None,
                 turned_off: true,
+                native_setup: None,
             },
         ]);
         complete(

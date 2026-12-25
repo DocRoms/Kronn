@@ -24,7 +24,9 @@
  * then deletes the parent `workflow_run` (cascade-deletes children).
  */
 import { test, expect, type APIRequestContext } from '@playwright/test';
+import { isUsable } from '../../src/lib/constants';
 import { readableAgentName } from '../../src/lib/sharedDiscussions';
+import type { AgentDetection } from '../../src/types/generated';
 import { DashboardPage } from '../pages/DashboardPage';
 import { WorkflowsPage } from '../pages/WorkflowsPage';
 
@@ -73,19 +75,14 @@ async function discoverInstalledAgents(request: APIRequestContext): Promise<stri
   const sanitised = Array.from(raw)
     .filter(c => c.charCodeAt(0) >= 32 || c === '\n' || c === '\r' || c === '\t')
     .join('');
-  let parsed: { data?: Array<{ agent_type: string; installed?: boolean; runtime_available?: boolean; enabled?: boolean; auth_ready?: boolean }> };
+  let parsed: { data?: AgentDetection[] };
   try {
     parsed = JSON.parse(sanitised);
   } catch {
     return [];
   }
-  // Mirror `isUsable` (frontend/src/lib/constants.ts): since KT-42 the UI also
-  // requires auth to be ready, so an installed-but-unauthenticated agent
-  // (e.g. Vibe awaiting `vibe --setup`) renders NO chip. Without the auth clause
-  // this helper expected a chip the product deliberately does not draw.
-  return (parsed.data ?? [])
-    .filter(a => (a.installed || a.runtime_available) && a.enabled && a.auth_ready !== false)
-    .map(a => a.agent_type);
+  // The product's own rule: an agent it would refuse to launch has no chip.
+  return (parsed.data ?? []).filter(isUsable).map(a => a.agent_type);
 }
 
 /**

@@ -3716,8 +3716,16 @@ pub(super) async fn make_agent_stream_inner(
         crate::agents::agent_auth_status(&agent_type, &config)
     };
     if auth_status.ready == Some(false) {
-        let persisted_error =
+        let mut persisted_error =
             auth_required_system_message(&agent_type, &disc.language, auth_status.setup_command);
+        if crate::agents::runner::requires_explicit_full_access(&agent_type)
+            && !crate::core::config::saved_native_enabled(&agent_type)
+        {
+            persisted_error.content.push(' ');
+            persisted_error.content.push_str(
+                &crate::agents::runner::native_full_access_refusal_in(&agent_type, &disc.language),
+            );
+        }
         let safe_error = persisted_error.content.clone();
         let did = discussion_id.clone();
         if let Err(db_error) = state
@@ -7903,6 +7911,9 @@ fn auth_required_system_message(
         ),
         "es" => format!(
             "Configuración necesaria: {agent} está instalado, pero su autenticación no está lista. Ejecuta{setup} o añade su clave en Ajustes › Agentes y modelos y vuelve a intentarlo."
+        ),
+        "zh" => format!(
+            "需要配置。{agent} 尚未完成身份验证。请运行{setup}，或在设置 › 代理与模型中添加密钥，然后重试。"
         ),
         _ => format!(
             "Configuration required: {agent} is installed, but its authentication is not ready. Run{setup} or add its key in Settings › Agents and models, then try again."
