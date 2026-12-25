@@ -451,18 +451,82 @@ impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Logged {
     }
 }
 
+impl Logged {
+    fn capture(&self) -> tracing::subscriber::DefaultGuard {
+        tracing::subscriber::set_default(
+            tracing_subscriber::fmt()
+                .with_max_level(tracing::Level::INFO)
+                .with_ansi(false)
+                .with_writer(self.clone())
+                .finish(),
+        )
+    }
+
+    fn assert_merge_setting(&self, id: &str, setting: &str) {
+        let text = String::from_utf8(self.0.lock().unwrap().clone()).unwrap();
+        assert!(
+            text.lines().any(|line| {
+                line.contains(&format!("run_id={id}"))
+                    && line.contains("result_index=1")
+                    && line.contains(&format!("shadow_merge={setting}"))
+                    && line.contains("shadows=2")
+            }),
+            "no record of the effective merge setting for {id}"
+        );
+    }
+}
+
+/// KT-1938 — the two observed outcomes, replayed with scripted transports.
+/// The stored definition selects two shadows. Losing one leaves a report
+/// with the surviving contributor, just as keeping both leaves a report.
+#[tokio::test]
+async fn a_saved_merge_is_reported_with_one_or_two_successful_shadows() {
+    let logged = Logged::default();
+    let _logging = logged.capture();
+    for (id, failed) in [("run-partial", true), ("run-both", false)] {
+        let answer = condense_with(r#"{"points":[],"agreement":"no additional findings"}"#);
+        let mut fx = merged_fixture(id, answer).await;
+        if failed {
+            let mut first = scripted("");
+            first.fails = true;
+            fx.model_for(AgentType::Codex, first);
+        }
+        let mut setting = merge();
+        setting.shadows = vec!["local".into(), "other".into()];
+        let wf = merged_workflow(&fx, Some(setting));
+        let wf = fx
+            .state
+            .db
+            .with_conn(move |conn| {
+                crate::db::workflows::insert_workflow(conn, &wf)?;
+                crate::db::workflows::get_workflow(conn, &wf.id)
+            })
+            .await
+            .unwrap()
+            .unwrap();
+        let run = fx.run(&wf, id).await;
+        assert_eq!(run.status, RunStatus::Success);
+        let report = comparison(&fx, id).await.merge.expect("stored report");
+        assert_eq!(report.selected, ["local", "other"]);
+        if failed {
+            assert_eq!(report.contributors, ["other"]);
+            assert_eq!(report.missing.len(), 1);
+            assert_eq!(report.missing[0].shadow_id, "local");
+        } else {
+            assert_eq!(report.contributors, ["local", "other"]);
+            assert!(report.missing.is_empty());
+        }
+        assert_eq!(condense_prompts(&fx).len(), 1);
+        logged.assert_merge_setting(id, "enabled");
+    }
+}
+
 /// KT-1938 — a step with a merge that fails before its agent starts records
 /// its failure and says in the log why no merge ran.
 #[tokio::test]
 async fn a_step_that_fails_before_it_starts_says_why_it_did_not_merge() {
     let logged = Logged::default();
-    let _logging = tracing::subscriber::set_default(
-        tracing_subscriber::fmt()
-            .with_max_level(tracing::Level::INFO)
-            .with_ansi(false)
-            .with_writer(logged.clone())
-            .finish(),
-    );
+    let _logging = logged.capture();
     let fx = merged_fixture("proj-merge-unstarted", faithful_condense()).await;
     let mut wf = merged_workflow(&fx, Some(merge()));
     wf.steps[1].room_id = Some("no-such-room".into());
@@ -544,6 +608,8 @@ async fn a_step_with_shadows_only_compares_them_unless_it_merges() {
     let fx = merged_fixture("proj-merge-off", faithful_condense()).await;
     let mut off = merge();
     off.enabled = false;
+    let logged = Logged::default();
+    let _logging = logged.capture();
     for (id, setting) in [("run-merge-unset", None), ("run-merge-off", Some(off))] {
         let wf = merged_workflow(&fx, setting);
         let run = fx.run(&wf, id).await;
@@ -552,6 +618,8 @@ async fn a_step_with_shadows_only_compares_them_unless_it_merges() {
         assert!(comparison(&fx, id).await.merge.is_none(), "{id}");
     }
     assert!(condense_prompts(&fx).is_empty());
+    logged.assert_merge_setting("run-merge-unset", "unset");
+    logged.assert_merge_setting("run-merge-off", "disabled");
 }
 
 #[tokio::test]

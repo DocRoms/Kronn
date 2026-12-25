@@ -602,6 +602,20 @@ pub async fn start_for_step(
     result_index: usize,
     input: &ShadowInput,
 ) {
+    // The pinned definition goes away when the run finishes. Keep the
+    // decision the runner saw, before any shadow is sampled or launched.
+    let setting = match step.shadow_merge.as_ref() {
+        None => "unset",
+        Some(merge) if merge.enabled => "enabled",
+        Some(_) => "disabled",
+    };
+    tracing::info!(
+        run_id = %run.id,
+        result_index,
+        shadows = step.shadows.len(),
+        shadow_merge = %setting,
+        "step shadow configuration"
+    );
     if step.shadows.iter().all(|shadow| !shadow.enabled) {
         return;
     }

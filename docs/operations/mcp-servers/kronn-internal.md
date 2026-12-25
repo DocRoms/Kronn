@@ -261,7 +261,7 @@ for the full side-by-side results. The bridge's compact run detail does not
 expose every shadow output.
 [src: file: backend/src/api/workflow_step_schema.json:12-15]
 [src: file: backend/src/workflows/shadow.rs:469-473#can_run_shadows]
-[src: file: backend/src/workflows/shadow.rs:1976-1985#keep_stored_shadows]
+[src: file: backend/src/workflows/shadow.rs:1990-1999#keep_stored_shadows]
 [src: file: backend/src/api/workflows.rs:4264-4281#run_step_shadows]
 [src: file: backend/scripts/disc-introspection-mcp.py:9017-9060#call_workflow_run_get]
 
@@ -748,7 +748,7 @@ paid for inside the catalogue budget; on an execution the limit itself escalated
 back to its worker, unless the campaign's `token_budget` is spent: the answer then says `stop_reason:
 token_budget_exhausted` and nothing is scheduled (a `request_changes` or a worker reassignment is stopped the same way). The whole contract, the sentinel and the UI are in
 [worker review rounds](../worker-review-rounds.md).
-`[src: file: backend/src/api/orchestration.rs:26965-26970#extend_execution_review_rounds]`
+`[src: file: backend/src/api/orchestration.rs:26976-26981#extend_execution_review_rounds]`
 
 A room that links its pull request in its plan is told by Kronn when the CI ends: do not poll GitHub for it
 ([pull request CI notices](../pull-request-ci-notices.md)).
@@ -774,9 +774,9 @@ principal may then call
 the parent checkout and recorded SHAs, refuses dirty or unrelated states, and
 returns the existing terminal result when the same successful resume is
 retried. The tool cannot advance provisioning- or review-owned checkpoints.
-[src: file: backend/src/api/orchestration.rs:25728-25886#compact_next_action]
+[src: file: backend/src/api/orchestration.rs:25739-25897#compact_next_action]
 [src: file: backend/src/api/orchestration.rs:21506-21613#resume_blocked_apply]
-[src: file: backend/src/api/orchestration.rs:26552-26617#task_exec_resume]
+[src: file: backend/src/api/orchestration.rs:26563-26628#task_exec_resume]
 [src: file: backend/scripts/disc-introspection-mcp.py:6545-6623#call_task_exec_status]
 
 `task_exec_resume` (and the human `POST /resume`) does not hold the request for
@@ -849,7 +849,7 @@ integration refusal, campaign pause, undelivered worker, terminal state)
 address the joined CLI that last launched, reviewed, resumed or reassigned it
 while that session remains in the room, so its `disc_wait_for_peer` wakes on
 them; without such a session they address the room's configured agent.
-`[src: file: backend/src/api/orchestration.rs:25585-25640#EXEC_WAIT_DEFAULT_SECS]`
+`[src: file: backend/src/api/orchestration.rs:25596-25651#EXEC_WAIT_DEFAULT_SECS]`
 `[src: file: backend/src/db/orchestration.rs:8277-8319#pin_principal_cli_session]`
 
 When the worker identity is not already known, call `agent_list()` first and
@@ -1022,7 +1022,7 @@ input schema — the model supplies only `offer_id`; there is no fallback to
 agent-type/alias matching or any other permissive resolution if either is missing.
 [src: file: backend/src/api/orchestration.rs:12304-12686#accept_worker_offer_and_attach]
 [src: file: backend/src/api/orchestration.rs:12454-12458#worker_cli_session_id]
-[src: file: backend/src/api/orchestration.rs:27190-27191#source_binding_session_id]
+[src: file: backend/src/api/orchestration.rs:27201-27202#source_binding_session_id]
 [src: file: backend/scripts/disc-introspection-mcp.py:6679-6725#call_task_exec_accept_worker_offer]
 
 `task_exec_deliver` does not perform a room return: the execution transitions to
@@ -1040,7 +1040,7 @@ and fails the request explicitly (`source_agent, source_session_id, and
 source_binding_session_id are required`), not silently with a stale or wrong
 attach. If `task_exec_accept_worker_offer` refuses this way, reconnect the
 `kronn-internal` MCP server for that session before retrying.
-`[src: file: backend/src/api/orchestration.rs:27190-27191#source_binding_session_id]`
+`[src: file: backend/src/api/orchestration.rs:27201-27202#source_binding_session_id]`
 `[src: file: backend/scripts/disc-introspection-mcp.py:6685-6710#source_binding_session_id]`
 
 `task_exec_reassign(reason)` persists the reason and includes it verbatim in
