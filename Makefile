@@ -675,3 +675,12 @@ docs-reanchor:
 #   make smoke-agents URL=http://127.0.0.1:3140 AGENTS=ClaudeCode,Codex,LiteLlm,Ollama
 smoke-agents:
 	@node scripts/smoke-agents.mjs --url "$(or $(URL),http://127.0.0.1:3140)" --agents "$(or $(AGENTS),ClaudeCode)" --tier "$(or $(TIER),economy)"
+
+.PHONY: qualify qualify-status
+## Qualify this checkout against the pull request gates. See docs/guides/qualify.md.
+qualify:
+	@python3 scripts/ci/qualify.py $(QUALIFY_ARGS)
+
+## Show active and queued builds across checkouts.
+qualify-status:
+	@python3 scripts/ci/qualify.py --status
