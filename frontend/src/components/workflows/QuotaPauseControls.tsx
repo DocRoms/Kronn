@@ -3,6 +3,7 @@ import { Clock, Loader2, RotateCcw } from 'lucide-react';
 import { agents as agentsApi, config as configApi, workflows as workflowsApi } from '../../lib/api';
 import { supportsStep } from '../../lib/stepAgentRequirements';
 import { AGENT_LABELS } from '../../lib/constants';
+import { runActionRefusal } from '../../lib/userError';
 import { useT } from '../../lib/I18nContext';
 import { quotaPauseLabel, type QuotaWakeInfo } from '../../lib/quotaPause';
 import type { AgentType } from '../../types/generated';
@@ -30,7 +31,7 @@ export function QuotaResumeButton({ runId, onResumed }: { runId: string; onResum
       await workflowsApi.resumeRun(runId);
       onResumed?.();
     } catch (e) {
-      setError(t('wf.quota.resumeFailed', errorText(e)));
+      setError(t('wf.quota.resumeFailed', runActionRefusal('resume', e, t)));
     } finally {
       setBusy(false);
     }

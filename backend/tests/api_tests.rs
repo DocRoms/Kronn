@@ -38692,6 +38692,69 @@ async fn gate_choices_route_offers_the_pinned_revisions_targets() {
         serde_json::json!(["develop", "review"]),
         "{body}"
     );
+
+    // KT-2377 — refusals must leave the same Gate waiting. The original
+    // detail and the existing validation code remain available to API clients.
+    let decision = format!("/api/workflows/{workflow_id}/runs/run-gate-http/decide");
+    for (payload, code, detail, params) in [
+        (
+            serde_json::json!({"decision":"approve","gate_step":"previous"}),
+            "run_gate_changed",
+            "stale decision",
+            serde_json::json!({"gate":"previous"}),
+        ),
+        (
+            serde_json::json!({"decision":"request_changes","comment":"  "}),
+            "run_gate_comment",
+            "non-empty",
+            Value::Null,
+        ),
+        (
+            serde_json::json!({"decision":"unknown"}),
+            "run_gate_decision",
+            "Unknown decision",
+            Value::Null,
+        ),
+        (
+            serde_json::json!({"decision":"request_changes","comment":"redo","target":" missing "}),
+            "validation",
+            "does not offer",
+            serde_json::json!({"target":"missing"}),
+        ),
+    ] {
+        let (status, body) = post_json(app(), &decision, payload).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["success"], false, "{body}");
+        assert_eq!(body["error_code"], code, "{body}");
+        assert!(
+            body["error"].as_str().is_some_and(|s| s.contains(detail)),
+            "{body}"
+        );
+        if !params.is_null() {
+            assert_eq!(body["error_params"], params, "{body}");
+        }
+    }
+    state
+        .db
+        .with_conn(move |conn| {
+            conn.execute(
+                "UPDATE workflow_runs SET status = 'Success' WHERE id = 'run-gate-http'",
+                [],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let (_, refused) = post_json(app(), &decision, serde_json::json!({"decision":"approve"})).await;
+    assert_eq!(refused["error_code"], "run_gate_not_waiting", "{refused}");
+    let (_, refused) = post_json(
+        app(),
+        "/api/workflow-runs/run-gate-http/resume",
+        serde_json::json!({}),
+    )
+    .await;
+    assert_eq!(refused["success"], false, "{refused}");
+    assert_eq!(refused["error_code"], "run_resume_failed", "{refused}");
 }
 
 // KT-2448 — kept last so no line above it moves (docs cite this file by line).

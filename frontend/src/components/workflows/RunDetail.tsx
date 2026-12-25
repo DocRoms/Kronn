@@ -5,7 +5,7 @@ import { useT } from '../../lib/I18nContext';
 import { workflows as workflowsApi } from '../../lib/api';
 import { ApiRequestError } from '../../lib/apiRequestError';
 import { isStrongDeclined } from '../../lib/strongConfirm';
-import { localizedRefusal, refusalDetail, refusalMessage, refusalParams } from '../../lib/userError';
+import { localizedRefusal, refusalDetail, refusalMessage, refusalParams, runActionRefusal } from '../../lib/userError';
 import type { WorkflowRun, WorkflowStep, DecideRunRequest, ProducedBranch, QuotaWait, StepShadowComparison } from '../../types/generated';
 import { formatCost, runSpend } from '../../lib/shadowRuns';
 import { quotaPauseLabel } from '../../lib/quotaPause';
@@ -473,7 +473,8 @@ const SAFETY_APPROVAL_STEP = '__safety_approval__';
 
 /** The gate's choices come from the revision the run executes, which the
  *  server reads: the workflow as edited since may offer a step the run's
- *  revision does not have. Only an unreachable server falls back to it. */
+ *  revision does not have. If the read fails, explain why the fallback
+ *  choices may differ from what the run accepts. */
 function RunGatePanel({
   run,
   gateName,
@@ -492,17 +493,20 @@ function RunGatePanel({
   // The choices belong to one waiting Gate: a reply for another one is
   // ignored instead of being cleared from inside the effect.
   const gateKey = `${run.id}\n${gateName}`;
-  const [choices, setChoices] = useState<{ key: string; targets: string[] } | null>(null);
+  const [choices, setChoices] = useState<{ key: string; targets: string[]; failure?: { error: unknown } } | null>(null);
   const fallback = editedTargets.join('\n');
   useEffect(() => {
     if (!allowRequestChanges) return;
     let live = true;
-    workflowsApi.runGateChoices(run.workflow_id, run.id)
-      .then(c => c ?? [], () => (fallback ? fallback.split('\n') : []))
-      .then(targets => { if (live) setChoices({ key: gateKey, targets }); });
+    workflowsApi.runGateChoices(run.workflow_id, run.id).then(
+      targets => { if (live) setChoices({ key: gateKey, targets: targets ?? [] }); },
+      (error: unknown) => {
+        if (live) setChoices({ key: gateKey, targets: fallback ? fallback.split('\n') : [], failure: { error } });
+      },
+    );
     return () => { live = false; };
   }, [run.workflow_id, run.id, gateKey, allowRequestChanges, fallback]);
-  const targets = choices?.key === gateKey ? choices.targets : [];
+  const current = choices?.key === gateKey ? choices : null;
   return (
     // Keyed on the waiting Gate, never on its choices: choices that arrive
     // late keep the feedback typed, and the next Gate starts a fresh form.
@@ -510,7 +514,8 @@ function RunGatePanel({
       key={gateKey}
       {...panel}
       allowRequestChanges={allowRequestChanges}
-      requestChangesTargets={targets}
+      requestChangesTargets={current?.targets ?? []}
+      choicesFailure={current?.failure}
     />
   );
 }
@@ -521,6 +526,7 @@ function GatePanel({
   t,
   allowRequestChanges = true,
   requestChangesTargets = [],
+  choicesFailure,
 }: {
   message: string;
   onDecide: (payload: DecideRunRequest) => Promise<void> | void;
@@ -530,6 +536,7 @@ function GatePanel({
   // The steps the gate offers on "Request changes", default first; a picker
   // shows when there are several.
   requestChangesTargets?: string[];
+  choicesFailure?: { error: unknown };
 }) {
   const [comment, setComment] = useState('');
   const [picked, setTarget] = useState('');
@@ -537,12 +544,18 @@ function GatePanel({
   // the choices may arrive after the panel first rendered.
   const target = requestChangesTargets.includes(picked) ? picked : (requestChangesTargets[0] ?? '');
   const [submitting, setSubmitting] = useState<GateDecisionKind | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<ApiRequestError | string | null>(null);
+  const decisionError = error instanceof ApiRequestError ? runActionRefusal('decision', error, t) : error;
+  const choicesError = allowRequestChanges && choicesFailure
+    ? runActionRefusal('choices', choicesFailure.error, t)
+    : null;
+  const problem = decisionError ?? choicesError;
+  const detail = refusalDetail(error ?? choicesFailure?.error);
   const triageManifest = tryParseTriageManifest(message);
 
   const handle = async (decision: GateDecisionKind) => {
     if (decision === 'request_changes' && comment.trim() === '') {
-      setError(t('wf.gate.commentRequired'));
+      setError(t('refusal.runGateComment'));
       return;
     }
     setError(null);
@@ -556,7 +569,7 @@ function GatePanel({
           : {}),
       });
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(e instanceof ApiRequestError ? e : refusalMessage(e));
       setSubmitting(null);
     }
   };
@@ -596,7 +609,17 @@ function GatePanel({
           </select>
         </label>
       )}
-      {error && <div className="wf-gate-error">{error}</div>}
+      {problem && (
+        <Notice tone={decisionError ? 'danger' : 'warning'}>
+          {problem}
+          {detail && detail !== problem && (
+            <details>
+              <summary>{t('common.details')}</summary>
+              {detail}
+            </details>
+          )}
+        </Notice>
+      )}
       <div className="wf-gate-actions">
         <button
           className="wf-gate-btn wf-gate-btn--approve"

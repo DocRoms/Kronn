@@ -461,6 +461,16 @@ pub enum ApiErrorCode {
     /// environment refusal twice on one candidate waits for its human;
     /// `error_params.key` names the card.
     EnvironmentArbitrationPending,
+    /// KT-2377 — Gate decisions and manual resumes. A stale decision names the expected `gate`.
+    RunGateNotWaiting,
+    RunGateChanged,
+    RunGateComment,
+    RunGateDecision,
+    RunGatePreStart,
+    RunGateDecided,
+    RunGateBusy,
+    RunResumeDisabled,
+    RunResumeFailed,
     /// KT-2088 — a Failed run resumed from its failed step, refused: a
     /// sub-workflow child (`error_params.parent_run_id` names the run to
     /// resume), a batch (`/retry`), a terminal stop, an owner's rejection, a
@@ -646,6 +656,15 @@ impl ApiErrorCode {
             ApiErrorCode::ApprovalNeedsEditor => "approval_needs_editor",
             ApiErrorCode::ExecutionEscalated => "execution_escalated",
             ApiErrorCode::EnvironmentArbitrationPending => "environment_arbitration_pending",
+            ApiErrorCode::RunGateNotWaiting => "run_gate_not_waiting",
+            ApiErrorCode::RunGateChanged => "run_gate_changed",
+            ApiErrorCode::RunGateComment => "run_gate_comment",
+            ApiErrorCode::RunGateDecision => "run_gate_decision",
+            ApiErrorCode::RunGatePreStart => "run_gate_pre_start",
+            ApiErrorCode::RunGateDecided => "run_gate_decided",
+            ApiErrorCode::RunGateBusy => "run_gate_busy",
+            ApiErrorCode::RunResumeDisabled => "run_resume_disabled",
+            ApiErrorCode::RunResumeFailed => "run_resume_failed",
             ApiErrorCode::RunResumeChild => "run_resume_child",
             ApiErrorCode::RunResumeBatch => "run_resume_batch",
             ApiErrorCode::RunResumeTerminalStop => "run_resume_terminal_stop",

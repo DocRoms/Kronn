@@ -60,7 +60,7 @@ import '../../pages/WorkflowsPage.css';
 import { usePlural } from '../settings/usePlural';
 import { runStatusLabel, stepTypeLabel } from '../../lib/automationLabels';
 import { isStrongDeclined } from '../../lib/strongConfirm';
-import { localizedRefusal } from '../../lib/userError';
+import { localizedRefusal, runActionRefusal } from '../../lib/userError';
 import { Notice } from '../ui/Notice';
 import { formatTenthsOfSecond, tenthsOfSecond } from '../../lib/secondsFormat';
 
@@ -2727,7 +2727,7 @@ export function WorkflowDetail({ workflow, runs, availableAgentTypes, agentChoic
                   // KT-2088 — a refusal is said (a run whose resume cannot be told
                   // keeps its button and would otherwise explain nothing); the
                   // refresh then shows what changed, e.g. an effect to confirm.
-                  toast?.(localizedRefusal(e, t, tp, locale), 'error');
+                  toast?.(runActionRefusal('resume', e, t, tp, locale), 'error');
                   onRefresh();
                 }
               }}

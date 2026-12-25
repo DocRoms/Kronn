@@ -1,5 +1,5 @@
 import { afterEach, describe, it, expect } from 'vitest';
-import { localizedRefusal, storedLocaleRefusal, userError } from '../userError';
+import { localizedRefusal, runActionRefusal, storedLocaleRefusal, userError } from '../userError';
 import { ApiRequestError } from '../apiRequestError';
 import en from '../i18n/locales/en';
 import es from '../i18n/locales/es';
@@ -309,6 +309,16 @@ describe('localizedRefusal (KT-2270)', () => {
     ['test_worktree_cleanup', 'Server detail', {}, null],
     ['test_worktree_mismatch', 'Server detail', { head: 'abcd1234' }, 'abcd1234'],
     ['test_worktree_unverified', 'Server detail', {}, null],
+    ['run_gate_not_waiting', 'Server detail', {}, null],
+    ['run_gate_changed', 'Server detail', { gate: 'Review' }, 'Review'],
+    ['run_gate_comment', 'Server detail', {}, null],
+    ['run_gate_decision', 'Server detail', {}, null],
+    ['run_gate_pre_start', 'Server detail', {}, null],
+    ['run_gate_decided', 'Server detail', {}, null],
+    ['run_gate_busy', 'Server detail', {}, null],
+    ['run_resume_disabled', 'Server detail', {}, null],
+    ['run_resume_failed', 'Server detail', {}, null],
+    ['run_resume_human_confirmation_required', 'Server detail', {}, null],
     ['instruction_missing', 'Server detail', {}, null],
     ['instruction_builtin', 'Server detail', {}, null],
     ['instruction_save_failed', 'Server detail', {}, null],
@@ -354,6 +364,24 @@ describe('localizedRefusal (KT-2270)', () => {
     expect(localizedRefusal(error, t)).toBe(
       t(Object.keys(dict).find(key => key === `refusal.${code.replace(/_([a-z])/g, (_, c: string) => c.toUpperCase())}`) ?? '', ...Object.values(params)),
     );
+  });
+
+  it('interprets shared lookup and validation codes only in the relevant run action', () => {
+    const missing = new ApiRequestError('Run not found', 'not_found');
+    const target = new ApiRequestError('Invalid target', 'validation', { error_params: { target: 'Review' } });
+    const failed = new ApiRequestError('DB error', 'internal');
+    for (const locale of [en, fr, es, zh] as Record<string, string>[]) {
+      const translate = (key: string, value?: string | number) => locale[key]?.replace('{0}', String(value)) ?? key;
+      expect(runActionRefusal('choices', failed, translate)).toBe(locale['refusal.runGateChoices']);
+      expect(runActionRefusal('decision', failed, translate)).toBe(locale['refusal.runGateSave']);
+      expect(runActionRefusal('decision', target, translate)).toContain('Review');
+      expect(runActionRefusal('resume', target, translate)).toBe(locale['refusal.runResumeRequest']);
+      expect(runActionRefusal('resume', missing, translate)).toBe(locale['refusal.runActionMissing']);
+      expect(runActionRefusal('resume', new ApiRequestError('busy', 'conflict'), translate))
+        .toBe(locale['refusal.runResumeFailed']);
+      expect(localizedRefusal(target, translate)).toBe('Invalid target');
+      expect(localizedRefusal(missing, translate)).toBe('Run not found');
+    }
   });
 
   it('keeps the server sentence for a code it does not know', () => {

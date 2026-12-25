@@ -9699,7 +9699,7 @@ pub async fn run_gate_choices(
 /// POST /api/workflows/:id/runs/:run_id/decide
 ///
 /// Apply an operator's decision to a paused (Gate) run and resume it.
-/// Idempotent on already-finished runs (returns the current status).
+/// A decision for a run no longer waiting for approval is refused.
 pub async fn decide_run(
     State(state): State<AppState>,
     Path((_workflow_id, run_id)): Path<(String, String)>,
@@ -9720,14 +9720,19 @@ pub async fn decide_run(
                 "Run not found",
             ))
         }
-        Err(e) => return Json(ApiResponse::err(format!("DB error: {}", e))),
+        Err(e) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::Internal,
+                format!("DB error: {}", e),
+            ))
+        }
     };
 
     if run.status != RunStatus::WaitingApproval {
-        return Json(ApiResponse::err(format!(
-            "Run is not waiting for approval (status: {:?})",
-            run.status
-        )));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::RunGateNotWaiting,
+            format!("Run is not waiting for approval (status: {:?})", run.status),
+        ));
     }
 
     // Gate identity guard (2026-06-10 audit P1): a decision pinned to a
@@ -9735,10 +9740,14 @@ pub async fn decide_run(
     if let Some(ref expected_gate) = payload.gate_step {
         let current_gate = crate::db::workflows::waiting_gate_step(&run);
         if current_gate != Some(expected_gate.as_str()) {
-            return Json(ApiResponse::err(format!(
+            let detail = format!(
                 "Decision targets gate `{expected_gate}` but the run is waiting on `{}` — stale decision rejected",
                 current_gate.unwrap_or("(unknown)")
-            )));
+            );
+            return Json(
+                ApiResponse::err_coded(ApiErrorCode::RunGateChanged, detail)
+                    .with_error_params([("gate".into(), expected_gate.clone())].into()),
+            );
         }
     }
 
@@ -9755,7 +9764,12 @@ pub async fn decide_run(
                 "Workflow not found",
             ))
         }
-        Err(e) => return Json(ApiResponse::err(format!("DB error: {}", e))),
+        Err(e) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::Internal,
+                format!("DB error: {}", e),
+            ))
+        }
     };
 
     // Case-insensitive decision parsing (2026-06-10 audit P0): the
@@ -9797,10 +9811,11 @@ pub async fn decide_run(
                         .filter(|t| !t.is_empty())
                         .map(str::to_string),
                     Err(e) => {
-                        return Json(ApiResponse::err_coded(
-                            ApiErrorCode::Validation,
-                            e.to_string(),
-                        ))
+                        let target = payload.target.as_deref().unwrap_or_default().trim();
+                        return Json(
+                            ApiResponse::err_coded(ApiErrorCode::Validation, e.to_string())
+                                .with_error_params([("target".into(), target.to_owned())].into()),
+                        );
                     }
                 };
                 GateDecision::RequestChanges {
@@ -9809,7 +9824,8 @@ pub async fn decide_run(
                 }
             }
             None => {
-                return Json(ApiResponse::err(
+                return Json(ApiResponse::err_coded(
+                    ApiErrorCode::RunGateComment,
                     "request_changes requires a non-empty `comment`",
                 ))
             }
@@ -9818,10 +9834,13 @@ pub async fn decide_run(
             comment: payload.comment.clone(),
         },
         other => {
-            return Json(ApiResponse::err(format!(
-                "Unknown decision `{}` (expected approve | request_changes | reject)",
-                other
-            )))
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::RunGateDecision,
+                format!(
+                    "Unknown decision `{}` (expected approve | request_changes | reject)",
+                    other
+                ),
+            ))
         }
     };
 
@@ -9831,7 +9850,8 @@ pub async fn decide_run(
         .last()
         .is_some_and(|last| last.step_name == crate::workflows::safety::APPROVAL_STEP);
     if awaits_safety_approval && matches!(decision, GateDecision::RequestChanges { .. }) {
-        return Json(ApiResponse::err(
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::RunGatePreStart,
             "This run waits for its pre-start approval: approve or reject it.",
         ));
     }
@@ -9869,12 +9889,18 @@ pub async fn decide_run(
     {
         Ok(Ok(true)) => {} // we won the claim — proceed
         Ok(Ok(false)) => {
-            return Json(ApiResponse::err(
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::RunGateDecided,
                 "Run was just decided by another caller — decision ignored (no double-resume)",
             ));
         }
-        Ok(Err(reason)) => return Json(ApiResponse::err(reason)),
-        Err(e) => return Json(ApiResponse::err(format!("DB error claiming run: {e}"))),
+        Ok(Err(reason)) => return Json(ApiResponse::err_coded(ApiErrorCode::RunGateBusy, reason)),
+        Err(e) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::Internal,
+                format!("DB error claiming run: {e}"),
+            ))
+        }
     }
 
     // Resume in the background — long-running, the operator just gets
@@ -10033,7 +10059,12 @@ async fn resume_interrupted_held(
                 "Run not found",
             ))
         }
-        Err(e) => return Json(ApiResponse::err(format!("DB error: {}", e))),
+        Err(e) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::Internal,
+                format!("DB error: {}", e),
+            ))
+        }
     };
 
     let wf_id = run.workflow_id.clone();
@@ -10049,13 +10080,21 @@ async fn resume_interrupted_held(
                 "Workflow not found",
             ))
         }
-        Err(e) => return Json(ApiResponse::err(format!("DB error: {}", e))),
+        Err(e) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::Internal,
+                format!("DB error: {}", e),
+            ))
+        }
     };
 
     // A disabled workflow (an agent changed it since the interruption, or a
     // human turned it off) resumes only at a human's request (KT-1037).
     if caller == WorkflowWriter::Agent && !workflow.enabled {
-        return Json(ApiResponse::err(AGENT_RESUME_REFUSAL));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::RunResumeDisabled,
+            AGENT_RESUME_REFUSAL,
+        ));
     }
 
     // KT-2088 — a request naming a failure is about that failure: once the run
@@ -10117,7 +10156,10 @@ async fn resume_interrupted_held(
                     .with_error_params(refused.refusal.params()),
             );
         }
-        return Json(ApiResponse::err(e.to_string()));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::RunResumeFailed,
+            e.to_string(),
+        ));
     }
 
     let response_run_id = run.id.clone();
@@ -17087,6 +17129,7 @@ mod tests {
         )
         .await;
         assert!(!refused.success);
+        assert_eq!(refused.error_code.as_deref(), Some("run_gate_pre_start"));
         assert!(refused.error.unwrap().contains("approve or reject"));
     }
 
@@ -17175,6 +17218,7 @@ mod tests {
         )
         .await;
         assert!(!agent.success);
+        assert_eq!(agent.error_code.as_deref(), Some("run_resume_disabled"));
         assert_eq!(agent.error.as_deref(), Some(AGENT_RESUME_REFUSAL));
         let Json(human) = resume_interrupted_as(
             state.clone(),

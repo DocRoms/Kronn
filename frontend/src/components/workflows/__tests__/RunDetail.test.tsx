@@ -941,6 +941,44 @@ describe('RunDetail — Gate decision panel (0.7.0 Phase 4 — human-in-the-loop
     expect(onDecide).toHaveBeenCalledWith({ decision: 'approve', comment: null });
   });
 
+  it('keeps the fallback choices and feedback when the run refuses a return step', async () => {
+    const run = mkRun({
+      status: 'WaitingApproval',
+      finished_at: null,
+      step_results: [mkResult({ step_name: 'releve', step_kind: 'Gate', status: 'WaitingApproval', output: 'OK?' })],
+    });
+    const steps = [mkStep({ name: 'releve', step_type: { type: 'Gate' }, gate_request_changes_targets: ['recette', 'develop'] })];
+    vi.mocked(workflowsApi.runGateChoices).mockRejectedValueOnce(
+      new ApiRequestError('DB error', 'internal', { error: 'DB error' }),
+    );
+    const error = 'Gate does not offer that step';
+    const onDecide = vi.fn().mockRejectedValueOnce(
+      new ApiRequestError(error, 'validation', { error, error_params: { target: 'develop' } }),
+    ).mockResolvedValueOnce(undefined);
+    render(<RunDetail run={run} workflowSteps={steps} onDelete={() => {}} onDecide={onDecide} />);
+    const picker = await screen.findByRole('combobox', { name: 'wf.gate.requestChangesTarget' });
+    expect(screen.getByText('refusal.runGateChoices')).toBeVisible();
+    expect(screen.getByText('DB error').closest('details')).not.toHaveAttribute('open');
+    fireEvent.change(picker, { target: { value: 'develop' } });
+    const comment = screen.getByPlaceholderText('wf.gate.commentPlaceholder');
+    const submit = screen.getByRole('button', { name: 'wf.gate.requestChanges' });
+    fireEvent.click(submit);
+    expect(onDecide).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert')).toHaveTextContent('refusal.runGateComment');
+    fireEvent.change(comment, { target: { value: 'Keep my feedback' } });
+    fireEvent.click(submit);
+    await screen.findByText('refusal.runGateTarget:develop');
+    expect(screen.getByText(error).closest('details')).not.toHaveAttribute('open');
+    expect(picker).toHaveValue('develop');
+    expect(comment).toHaveValue('Keep my feedback');
+    expect(submit).toBeEnabled();
+    fireEvent.change(picker, { target: { value: 'recette' } });
+    await act(async () => { fireEvent.click(submit); });
+    expect(onDecide).toHaveBeenLastCalledWith({
+      decision: 'request_changes', target: 'recette', comment: 'Keep my feedback',
+    });
+  });
+
   it('sends the picked target with request_changes when the gate offers several', async () => {
     const onDecide = vi.fn().mockResolvedValue(undefined);
     const run = mkRun({
@@ -1088,7 +1126,7 @@ describe('RunDetail — Gate decision panel (0.7.0 Phase 4 — human-in-the-loop
     });
     expect(onDecide).not.toHaveBeenCalled();
     // Inline error visible to operator after the React state flush.
-    expect(screen.getByText(/wf\.gate\.commentRequired/)).toBeInTheDocument();
+    expect(screen.getByText('refusal.runGateComment')).toBeInTheDocument();
   });
 
   // 0.8.3 — Feasibility-Gated triage manifest rendering. When the
