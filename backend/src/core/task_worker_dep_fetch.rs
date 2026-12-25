@@ -456,7 +456,7 @@ const PNPM_SNAPSHOT_FIELDS: [(&str, FieldShape); 4] = [
 /// the walk; a tag or a non-string value is refused). Fields outside the
 /// allow-list are stripped, not copied.
 pub fn scan_pnpm_lock(text: &str) -> Result<Option<PnpmLockScan>, String> {
-    let mut document: serde_yaml::Value = serde_yaml::from_str(text)
+    let mut document: yaml_serde::Value = yaml_serde::from_str(text)
         .map_err(|error| format!("pnpm-lock.yaml is not valid YAML: {}", first_line(&error)))?;
     document
         .apply_merge()
@@ -470,50 +470,50 @@ pub fn scan_pnpm_lock(text: &str) -> Result<Option<PnpmLockScan>, String> {
         return Err("pnpm-lock.yaml is not a mapping".into());
     };
     let packages = match root.get("packages") {
-        None | Some(serde_yaml::Value::Null) => return Ok(None),
-        Some(serde_yaml::Value::Mapping(packages)) => packages,
+        None | Some(yaml_serde::Value::Null) => return Ok(None),
+        Some(yaml_serde::Value::Mapping(packages)) => packages,
         Some(_) => return Err("pnpm-lock.yaml `packages` is not a mapping".into()),
     };
     if packages.is_empty() {
         return Ok(None);
     }
     let version = match root.get("lockfileVersion") {
-        Some(version @ serde_yaml::Value::String(text)) if is_lock_version(text) => version.clone(),
-        Some(version @ serde_yaml::Value::Number(_)) => version.clone(),
+        Some(version @ yaml_serde::Value::String(text)) if is_lock_version(text) => version.clone(),
+        Some(version @ yaml_serde::Value::Number(_)) => version.clone(),
         _ => return Err("pnpm-lock.yaml has no usable `lockfileVersion`".into()),
     };
-    let mut kept_packages = serde_yaml::Mapping::new();
+    let mut kept_packages = yaml_serde::Mapping::new();
     for (key, entry) in packages {
         let name = pnpm_key(key)?;
         kept_packages.insert(key.clone(), rebuild_pnpm_package(name, entry)?);
     }
-    let mut kept_snapshots = serde_yaml::Mapping::new();
+    let mut kept_snapshots = yaml_serde::Mapping::new();
     match root.get("snapshots") {
-        None | Some(serde_yaml::Value::Null) => {}
-        Some(serde_yaml::Value::Mapping(snapshots)) => {
+        None | Some(yaml_serde::Value::Null) => {}
+        Some(yaml_serde::Value::Mapping(snapshots)) => {
             for (key, entry) in snapshots {
                 let name = pnpm_key(key)?;
                 let kept = rebuild_pnpm_entry(name, entry, &PNPM_SNAPSHOT_FIELDS)?;
-                kept_snapshots.insert(key.clone(), serde_yaml::Value::Mapping(kept));
+                kept_snapshots.insert(key.clone(), yaml_serde::Value::Mapping(kept));
             }
         }
         Some(_) => return Err("pnpm-lock.yaml `snapshots` is not a mapping".into()),
     }
     let count = kept_packages.len();
     // The one project is the staged empty manifest's, whatever the worker's said.
-    let mut importers = serde_yaml::Mapping::new();
-    importers.insert(".".into(), serde_yaml::Value::Mapping(Default::default()));
-    let mut lock = serde_yaml::Mapping::new();
+    let mut importers = yaml_serde::Mapping::new();
+    importers.insert(".".into(), yaml_serde::Value::Mapping(Default::default()));
+    let mut lock = yaml_serde::Mapping::new();
     lock.insert("lockfileVersion".into(), version);
-    lock.insert("importers".into(), serde_yaml::Value::Mapping(importers));
-    lock.insert("packages".into(), serde_yaml::Value::Mapping(kept_packages));
+    lock.insert("importers".into(), yaml_serde::Value::Mapping(importers));
+    lock.insert("packages".into(), yaml_serde::Value::Mapping(kept_packages));
     if !kept_snapshots.is_empty() {
         lock.insert(
             "snapshots".into(),
-            serde_yaml::Value::Mapping(kept_snapshots),
+            yaml_serde::Value::Mapping(kept_snapshots),
         );
     }
-    let lock = serde_yaml::to_string(&serde_yaml::Value::Mapping(lock))
+    let lock = yaml_serde::to_string(&yaml_serde::Value::Mapping(lock))
         .map_err(|error| format!("cannot write the staged pnpm lock: {error}"))?;
     Ok(Some(PnpmLockScan {
         lock,
@@ -525,8 +525,8 @@ fn is_lock_version(text: &str) -> bool {
     !text.is_empty() && text.len() <= 16 && text.chars().all(|c| c.is_ascii_digit() || c == '.')
 }
 
-fn contains_tag(value: &serde_yaml::Value) -> bool {
-    use serde_yaml::Value;
+fn contains_tag(value: &yaml_serde::Value) -> bool {
+    use yaml_serde::Value;
     match value {
         Value::Tagged(_) => true,
         Value::Sequence(items) => items.iter().any(contains_tag),
@@ -539,7 +539,7 @@ fn contains_tag(value: &serde_yaml::Value) -> bool {
 
 /// A `packages` / `snapshots` key: a plain string naming a registry package (it
 /// carries no URL or path).
-fn pnpm_key(key: &serde_yaml::Value) -> Result<&str, String> {
+fn pnpm_key(key: &yaml_serde::Value) -> Result<&str, String> {
     let Some(name) = key.as_str() else {
         return Err("a pnpm-lock.yaml `packages` key is not a plain string".into());
     };
@@ -561,12 +561,12 @@ fn pnpm_key(key: &serde_yaml::Value) -> Result<&str, String> {
 /// [`PNPM_PACKAGE_FIELDS`] it carries.
 fn rebuild_pnpm_package(
     name: &str,
-    entry: &serde_yaml::Value,
-) -> Result<serde_yaml::Value, String> {
+    entry: &yaml_serde::Value,
+) -> Result<yaml_serde::Value, String> {
     let resolution = entry
         .as_mapping()
         .and_then(|entry| entry.get("resolution"))
-        .and_then(serde_yaml::Value::as_mapping)
+        .and_then(yaml_serde::Value::as_mapping)
         .ok_or_else(|| {
             format!(
                 "pnpm-lock.yaml package `{}` has no `resolution` mapping",
@@ -603,25 +603,25 @@ fn rebuild_pnpm_package(
     }
     let fields = rebuild_pnpm_entry(name, entry, &PNPM_PACKAGE_FIELDS)?;
     // `resolution` first, as pnpm writes it.
-    let mut kept = serde_yaml::Mapping::new();
+    let mut kept = yaml_serde::Mapping::new();
     kept.insert(
         "resolution".into(),
-        serde_yaml::Value::Mapping(resolution.clone()),
+        yaml_serde::Value::Mapping(resolution.clone()),
     );
     kept.extend(fields);
-    Ok(serde_yaml::Value::Mapping(kept))
+    Ok(yaml_serde::Value::Mapping(kept))
 }
 
 /// A mapping of the `fields` of `entry` that are present and well-formed; every
 /// other field is dropped. A present field of the wrong shape refuses the lock.
 fn rebuild_pnpm_entry(
     name: &str,
-    entry: &serde_yaml::Value,
+    entry: &yaml_serde::Value,
     fields: &[(&str, FieldShape)],
-) -> Result<serde_yaml::Mapping, String> {
+) -> Result<yaml_serde::Mapping, String> {
     let map = match entry {
-        serde_yaml::Value::Null => return Ok(serde_yaml::Mapping::new()),
-        serde_yaml::Value::Mapping(map) => map,
+        yaml_serde::Value::Null => return Ok(yaml_serde::Mapping::new()),
+        yaml_serde::Value::Mapping(map) => map,
         _ => {
             return Err(format!(
                 "pnpm-lock.yaml entry `{}` is not a mapping",
@@ -629,7 +629,7 @@ fn rebuild_pnpm_entry(
             ))
         }
     };
-    let mut kept = serde_yaml::Mapping::new();
+    let mut kept = yaml_serde::Mapping::new();
     for (field, shape) in fields {
         let Some(value) = map.get(*field) else {
             continue;
@@ -645,8 +645,8 @@ fn rebuild_pnpm_entry(
     Ok(kept)
 }
 
-fn in_shape(value: &serde_yaml::Value, shape: FieldShape) -> bool {
-    use serde_yaml::Value;
+fn in_shape(value: &yaml_serde::Value, shape: FieldShape) -> bool {
+    use yaml_serde::Value;
     let text = |value: &Value| {
         value.as_str().is_some_and(|text| {
             text.len() <= 4096 && !text.chars().any(|c| c.is_control() && c != '\n')
@@ -716,33 +716,33 @@ fn is_npm_tarball(value: &str) -> bool {
 /// inert data (scalars, lists, maps; no tag, no `${…}` expansion). `Ok(None)`
 /// when nothing is left to write.
 pub fn workspace_allowlist(text: &str) -> Result<Option<String>, String> {
-    let mut document: serde_yaml::Value = serde_yaml::from_str(text)
+    let mut document: yaml_serde::Value = yaml_serde::from_str(text)
         .map_err(|error| format!("{PNPM_WORKSPACE} is not valid YAML: {}", first_line(&error)))?;
     document.apply_merge().map_err(|error| {
         format!("{PNPM_WORKSPACE} has a merge key Kronn cannot resolve: {error}")
     })?;
     let map = match &document {
-        serde_yaml::Value::Null => return Ok(None),
-        serde_yaml::Value::Mapping(map) => map,
+        yaml_serde::Value::Null => return Ok(None),
+        yaml_serde::Value::Mapping(map) => map,
         _ => return Err(format!("{PNPM_WORKSPACE} is not a mapping")),
     };
-    let mut kept = serde_yaml::Mapping::new();
+    let mut kept = yaml_serde::Mapping::new();
     for key in WORKSPACE_KEYS {
         if let Some(value) = map.get(key) {
             check_inert(value, 0).map_err(|why| format!("{PNPM_WORKSPACE} `{key}`: {why}"))?;
-            kept.insert(serde_yaml::Value::String(key.into()), value.clone());
+            kept.insert(yaml_serde::Value::String(key.into()), value.clone());
         }
     }
     if kept.is_empty() {
         return Ok(None);
     }
-    serde_yaml::to_string(&serde_yaml::Value::Mapping(kept))
+    yaml_serde::to_string(&yaml_serde::Value::Mapping(kept))
         .map(Some)
         .map_err(|error| format!("cannot write the staged workspace file: {error}"))
 }
 
-fn check_inert(value: &serde_yaml::Value, depth: usize) -> Result<(), String> {
-    use serde_yaml::Value;
+fn check_inert(value: &yaml_serde::Value, depth: usize) -> Result<(), String> {
+    use yaml_serde::Value;
     if depth > 8 {
         return Err("nested too deep".into());
     }

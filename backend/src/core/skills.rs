@@ -361,7 +361,7 @@ pub fn parse_skill_markdown(id: &str, raw: &str, is_builtin: bool) -> Option<Ski
 }
 
 /// Extract the optional `auto_triggers:` YAML sub-map from a frontmatter
-/// string. Avoids pulling in serde_yaml for this one block — a minimal
+/// string. Avoids pulling in yaml_serde for this one block — a minimal
 /// indentation-based state machine is enough since frontmatter is tiny
 /// and we control the convention (see `kronn-docs.md`).
 ///

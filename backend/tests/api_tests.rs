@@ -28264,8 +28264,8 @@ mod cold_api_handlers_tests {
         ] {
             let sheet = std::fs::read_to_string(td.join(format!("{file}.md"))).unwrap();
             let front = sheet.strip_prefix("---\n").unwrap();
-            let front: serde_yaml::Value =
-                serde_yaml::from_str(&front[..front.find("\n---").unwrap()])
+            let front: yaml_serde::Value =
+                yaml_serde::from_str(&front[..front.find("\n---").unwrap()])
                     .unwrap_or_else(|e| panic!("{file}: strict YAML parse failed: {e}\n{sheet}"));
             let history = front["metadata"]["audit_history"].as_sequence().unwrap();
             assert_eq!(history.last().unwrap()["note"].as_str(), Some(note));
@@ -28320,10 +28320,10 @@ mod cold_api_handlers_tests {
         let pid = seed_project_with_repo(&state, &repo).await;
         let list_url = format!("/api/projects/{pid}/audit/tds");
         let decide_url = format!("/api/projects/{pid}/audit/tds/decide");
-        let strict = |path: std::path::PathBuf| -> serde_yaml::Value {
+        let strict = |path: std::path::PathBuf| -> yaml_serde::Value {
             let sheet = std::fs::read_to_string(&path).unwrap();
             let front = sheet.strip_prefix("---\n").unwrap();
-            serde_yaml::from_str(&front[..front.find("\n---").unwrap()])
+            yaml_serde::from_str(&front[..front.find("\n---").unwrap()])
                 .unwrap_or_else(|e| panic!("strict YAML parse failed: {e}\n{sheet}"))
         };
 

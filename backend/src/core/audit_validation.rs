@@ -805,15 +805,15 @@ mod tests {
     }
 
     /// The front matter of a sheet, through a strict YAML parser: Kronn's own
-    /// reader is lenient, a standard parser (Ruby, serde_yaml) is not.
-    fn strict_front_matter(content: &str) -> serde_yaml::Value {
+    /// reader is lenient, a standard parser (Ruby, yaml_serde) is not.
+    fn strict_front_matter(content: &str) -> yaml_serde::Value {
         let rest = content
             .strip_prefix("---\n")
             .unwrap_or_else(|| panic!("no front matter:\n{content}"));
         let end = rest
             .find("\n---")
             .unwrap_or_else(|| panic!("unterminated front matter:\n{content}"));
-        serde_yaml::from_str(&rest[..end])
+        yaml_serde::from_str(&rest[..end])
             .unwrap_or_else(|error| panic!("strict YAML parse failed: {error}\n{content}"))
     }
 
@@ -823,7 +823,7 @@ mod tests {
         let entries = front
             .get("audit_history")
             .or_else(|| front.get("metadata").and_then(|m| m.get("audit_history")))
-            .and_then(serde_yaml::Value::as_sequence)
+            .and_then(yaml_serde::Value::as_sequence)
             .unwrap_or_else(|| panic!("no audit_history list:\n{content}"));
         entries
             .iter()
@@ -831,7 +831,7 @@ mod tests {
                 let text = |key: &str| {
                     entry
                         .get(key)
-                        .and_then(serde_yaml::Value::as_str)
+                        .and_then(yaml_serde::Value::as_str)
                         .unwrap_or_default()
                         .to_string()
                 };

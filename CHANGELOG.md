@@ -618,6 +618,9 @@ Release notes for 0.9.3 and earlier are available in the
 - PDF attachment tests cover embedded font subsets, multilingual text,
   text drawn by a Form XObject, graphics-only pages and the input size
   limit (KT-2619).
+- Worker dependency fetches and front matter tests now use the YAML
+  Organization’s maintained parser. The existing pnpm file size limits
+  and single-document rule still apply (KT-2618).
 
 ## [0.15.4] - 2026-12-20
 

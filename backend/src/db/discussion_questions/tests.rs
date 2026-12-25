@@ -408,7 +408,7 @@ fn history_only_sheet(status: &str) -> String {
 fn strict_statuses(sheet: &str) -> Vec<String> {
     let rest = sheet.strip_prefix("---\n").expect("front matter");
     let end = rest.find("\n---").expect("front matter end");
-    let front: serde_yaml::Value = serde_yaml::from_str(&rest[..end])
+    let front: yaml_serde::Value = yaml_serde::from_str(&rest[..end])
         .unwrap_or_else(|error| panic!("strict YAML parse failed: {error}\n{sheet}"));
     front["metadata"]["audit_history"]
         .as_sequence()

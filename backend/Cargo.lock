@@ -1701,7 +1701,6 @@ dependencies = [
  "rusqlite",
  "serde",
  "serde_json",
- "serde_yaml",
  "serial_test",
  "sha2 0.11.3",
  "syn 3.0.10",
@@ -1722,6 +1721,7 @@ dependencies = [
  "walkdir",
  "which",
  "wiremock",
+ "yaml_serde",
  "zeroize",
  "zip",
 ]
@@ -1914,7 +1914,6 @@ dependencies = [
  "rusqlite",
  "serde",
  "serde_json",
- "serde_yaml",
  "sha2 0.11.3",
  "tempfile",
  "tokio",
@@ -1924,6 +1923,7 @@ dependencies = [
  "ts-rs",
  "uuid",
  "walkdir",
+ "yaml_serde",
 ]
 
 [[package]]
@@ -1949,7 +1949,6 @@ dependencies = [
  "rusqlite",
  "serde",
  "serde_json",
- "serde_yaml",
  "serial_test",
  "sha2 0.11.3",
  "tempfile",
@@ -1959,6 +1958,7 @@ dependencies = [
  "ts-rs",
  "uuid",
  "walkdir",
+ "yaml_serde",
 ]
 
 [[package]]
@@ -1975,13 +1975,13 @@ dependencies = [
  "rusqlite",
  "serde",
  "serde_json",
- "serde_yaml",
  "tempfile",
  "thiserror",
  "tokio",
  "tracing",
  "ts-rs",
  "uuid",
+ "yaml_serde",
 ]
 
 [[package]]
@@ -2320,7 +2320,6 @@ dependencies = [
  "reqwest",
  "serde",
  "serde_json",
- "serde_yaml",
  "serial_test",
  "sha2 0.11.3",
  "syn 3.0.10",
@@ -2332,6 +2331,7 @@ dependencies = [
  "ts-rs",
  "uuid",
  "wiremock",
+ "yaml_serde",
 ]
 
 [[package]]
@@ -2855,6 +2855,12 @@ dependencies = [
  "sqlite-wasm-rs",
  "vcpkg",
 ]
+
+[[package]]
+name = "libyaml-rs"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2e126dda6f34391ab7b444f9922055facc83c07a910da3eb16f1e4d9c45dc777"
 
 [[package]]
 name = "linux-raw-sys"
@@ -4076,19 +4082,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "serde_yaml"
-version = "0.9.34+deprecated"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6a8b1a1a2ebf674015cc02edccce75287f1a0130d394307b36743c2f5d504b47"
-dependencies = [
- "indexmap",
- "itoa",
- "ryu",
- "serde",
- "unsafe-libyaml",
-]
-
-[[package]]
 name = "serial_test"
 version = "4.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4827,12 +4820,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "unsafe-libyaml"
-version = "0.2.11"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "673aac59facbab8a9007c7f6108d11f63b603f7cabff99fabf650fea5c32b861"
-
-[[package]]
 name = "untrusted"
 version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5388,6 +5375,19 @@ name = "writeable"
 version = "0.6.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
+
+[[package]]
+name = "yaml_serde"
+version = "0.10.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "33b729a08a9a6be689bbad3e2bf8015926db54b6622cc89c3a5f7dc174b9e918"
+dependencies = [
+ "indexmap",
+ "itoa",
+ "libyaml-rs",
+ "ryu",
+ "serde",
+]
 
 [[package]]
 name = "yoke"
