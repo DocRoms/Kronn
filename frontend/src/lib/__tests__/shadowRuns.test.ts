@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ANSWER_CUT_NOTE, comparableOutput, hasOutput, isCutAnswer, fieldValue, mergeNoteParts, mergeTally, shadowReasonText, notePartsText, readableFieldValue, readableOutput, runSpend, runTokens, shadowLabel, shadowName } from '../shadowRuns';
+import { ANSWER_CUT_NOTE, comparableOutput, executionCost, hasOutput, isCutAnswer, fieldValue, mergeNoteParts, mergeTally, shadowReasonText, notePartsText, readableFieldValue, readableOutput, runSpend, runTokens, shadowLabel, shadowName } from '../shadowRuns';
 import type { EvidenceFault, MergeNote, MergeRefusal, ShadowExecution, ShadowMergeReport, StepResult, StepShadowComparison } from '../../types/generated';
 import { dictionaries } from '../i18n/testing';
 
@@ -279,5 +279,21 @@ describe('the reasons of a merged result in the interface language (KT-2560)', (
     expect(shadowReasonText('did not run in this run (outside its projects)', t('fr')))
       .toBe('did not run in this run (outside its projects)');
     expect(shadowReasonText('the agent wrote this', t('fr'))).toBe('the agent wrote this');
+  });
+});
+
+describe('a cost LiteLLM did not return (KT-1937)', () => {
+  const MISSING = 'the provider returned no cost for this model';
+  const say = (locale: keyof typeof dictionaries, server: string | null, cost: number | null = null) => executionCost(
+    cost, MISSING, false, key => String(dictionaries[locale][key as keyof typeof dictionaries.en]), server,
+  );
+
+  it('names where to set the price, in every language, for a LiteLLM model only', () => {
+    for (const locale of ['fr', 'en', 'es', 'zh'] as const) {
+      expect(say(locale, 'LiteLlm')).toContain('LiteLLM');
+      expect(say(locale, 'Nvidia')).toBe(dictionaries[locale]['wf.cost.provider']);
+      expect(say(locale, null)).toBe(dictionaries[locale]['wf.cost.provider']);
+    }
+    expect(say('en', 'LiteLlm', 0.5)).toBe('≥ $0.50 · unknown: set this model’s price in the LiteLLM administration');
   });
 });
