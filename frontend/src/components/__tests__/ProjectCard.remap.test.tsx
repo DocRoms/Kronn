@@ -180,6 +180,20 @@ describe('ProjectCard — remap banner', () => {
     );
   });
 
+  it('keeps the typed parent and names an existing clone destination in the inline refusal', async () => {
+    const { ApiRequestError } = await import('../../lib/apiRequestError');
+    vi.mocked(projectsApi.cloneAndRemap).mockRejectedValueOnce(new ApiRequestError(
+      'Directory already exists', 'project_remap_exists', { error_params: { folder: '/repos/ghostapp' } },
+    ));
+    const { onRefetch } = renderCard(project({ repo_url: 'https://example.test/GhostApp.git' }));
+    const input = screen.getByLabelText('projects.remap.title');
+    fireEvent.change(input, { target: { value: '/repos' } });
+    fireEvent.click(screen.getByText('projects.remap.cloneCta'));
+    expect(await screen.findByRole('alert')).toHaveTextContent('refusal.projectRemapExists /repos/ghostapp');
+    expect(input).toHaveValue('/repos');
+    expect(onRefetch).not.toHaveBeenCalled();
+  });
+
   it('shows a clone failure inline and does NOT refetch', async () => {
     (projectsApi.cloneAndRemap as unknown as ReturnType<typeof vi.fn>).mockRejectedValue(
       new Error('git clone failed: auth')

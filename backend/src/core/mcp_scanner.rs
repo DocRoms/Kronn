@@ -5177,11 +5177,11 @@ pub fn collect_active_api_plugins_for_scope(
     Ok(out)
 }
 
-/// Read a single MCP context file content.
-pub fn read_mcp_context(project_path: &str, slug: &str) -> Option<String> {
+/// Only a missing file lets the editor start from a blank template (KT-2377).
+pub fn read_mcp_context(project_path: &str, slug: &str) -> std::io::Result<String> {
     let resolved = resolve_host_path(project_path);
     let file = mcp_context_dir(&resolved).join(format!("{}.md", slug));
-    std::fs::read_to_string(&file).ok()
+    std::fs::read_to_string(file)
 }
 
 /// Write a single MCP context file.

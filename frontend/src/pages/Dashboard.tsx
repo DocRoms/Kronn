@@ -24,7 +24,7 @@ import { fullAccessRequiredText } from '../lib/serverReason';
 import { AgentSwitchPicker } from '../components/AgentSwitchPicker';
 import { requiresFullAccessToRun } from '../lib/agentFullAccess';
 import { hydrateTtsVoicesFromBackend } from '../lib/tts-models';
-import { localizedRefusal, userError } from '../lib/userError';
+import { localizedRefusal, projectLocationRefusal } from '../lib/userError';
 import { isStrongDeclined } from '../lib/strongConfirm';
 import { TourProvider } from '../components/tour/TourProvider';
 import { KronnMark } from '../components/KronnMark';
@@ -609,7 +609,7 @@ export function Dashboard({ onReset }: DashboardProps) {
       await refetch();
       toast(t('projects.clone.success'), 'success');
     } catch (e) {
-      toast(userError(e), 'error');
+      toast(projectLocationRefusal(e, t), 'error');
     } finally {
       setCloneLoading(false);
     }
@@ -629,7 +629,7 @@ export function Dashboard({ onReset }: DashboardProps) {
       setFolderName('');
       refetch();
     } catch (err) {
-      toast(userError(err), 'error');
+      toast(projectLocationRefusal(err, t), 'error');
     } finally {
       setFolderLoading(false);
     }
@@ -680,7 +680,7 @@ export function Dashboard({ onReset }: DashboardProps) {
       await refetch();
       toast(t('projects.clone.success'), 'success');
     } catch (e) {
-      toast(userError(e), 'error');
+      toast(projectLocationRefusal(e, t), 'error');
     } finally {
       setCloneLoading(false);
     }

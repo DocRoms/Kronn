@@ -300,6 +300,19 @@ pub(crate) fn project_dir_name(name: &str) -> String {
         .to_string()
 }
 
+/// KT-2377 — the create and clone routes already return `validation` here.
+/// Keep that code and identify the reason without exposing the data path in
+/// the translation parameters.
+fn protected_project_path<T: serde::Serialize>(detail: String) -> ApiResponse<T> {
+    ApiResponse::err_coded(ApiErrorCode::Validation, detail).with_error_params(
+        [(
+            "reason".into(),
+            ApiErrorCode::ProjectPathProtected.as_str().into(),
+        )]
+        .into(),
+    )
+}
+
 /// The name a cloned repository gets: the one given, else the URL's last
 /// segment without `.git`.
 pub(crate) fn clone_repo_name(url: &str, name: Option<&str>) -> String {

@@ -624,7 +624,10 @@ describe('SetupWizard — step 2 (completion)', () => {
     expect(projectsApi.create).toHaveBeenCalledWith(work);
   });
 
-  it('keeps setup open on a failed project and retries only missing repositories', async () => {
+  it.each([
+    [new ApiRequestError('disk full'), 'disk full'],
+    [new ApiRequestError('A project with this path already exists', 'project_path_taken'), 'Un projet utilise déjà ce dossier.'],
+  ] as const)('keeps setup open on a failed project (%s) and retries only missing repositories', async (failure, message) => {
     const alpha = makeRepo({ name: 'alpha', path: '/work/alpha' });
     const beta = makeRepo({ name: 'beta', path: '/work/beta' });
     vi.mocked(projectsApi.list).mockResolvedValueOnce([{ path: alpha.path } as Project]);
@@ -634,7 +637,7 @@ describe('SetupWizard — step 2 (completion)', () => {
     ]);
     vi.mocked(projectsApi.create)
       .mockResolvedValueOnce({ id: 'alpha' } as Project)
-      .mockRejectedValueOnce(new ApiRequestError('disk full'));
+      .mockRejectedValueOnce(failure);
     const onComplete = vi.fn();
     await wrap(<SetupWizard initialStatus={null} onComplete={onComplete} />);
     await clickButton('Continuer');
@@ -646,7 +649,7 @@ describe('SetupWizard — step 2 (completion)', () => {
     expect(onComplete).not.toHaveBeenCalled();
     const alert = document.body.querySelector('[data-testid="setup-complete-error"]');
     expect(alert?.textContent).toContain('beta');
-    expect(alert?.textContent).toContain('disk full');
+    expect(alert?.textContent).toContain(message);
     await clickButton('Réessayer');
     expect(vi.mocked(projectsApi.create).mock.calls.map(([r]) => r.path))
       .toEqual([alpha.path, beta.path, beta.path]);

@@ -1028,6 +1028,7 @@ fn every_batch_refusal_code_has_a_sentence_in_the_interface() {
                 || code.starts_with("export_keep_")
                 || [
                     "agent_prerequisite_missing",
+                    "agent_install_failed",
                     "admin_secret_missing",
                     "admin_secret_wrong",
                     "local_or_token_required",

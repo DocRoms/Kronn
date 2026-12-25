@@ -52,7 +52,10 @@ pub async fn missing_runtimes() -> Json<ApiResponse<Vec<McpMissingRuntime>>> {
     let path = crate::core::child_env::var_os("PATH");
     match tokio::task::spawn_blocking(move || missing_runtimes_on(path.as_deref())).await {
         Ok(missing) => Json(ApiResponse::ok(missing)),
-        Err(error) => Json(ApiResponse::err(format!("Runtime check failed: {error}"))),
+        Err(error) => Json(ApiResponse::err_coded(
+            ApiErrorCode::PluginCheckFailed,
+            format!("Runtime check failed: {error}"),
+        )),
     }
 }
 
@@ -98,7 +101,10 @@ pub async fn overview(
     };
     match overview_for(&state, bound, reader).await {
         Ok(data) => Json(ApiResponse::ok(data)),
-        Err(e) => Json(ApiResponse::err(format!("DB error: {}", e))),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::PluginReadFailed,
+            format!("DB error: {}", e),
+        )),
     }
 }
 
@@ -266,7 +272,10 @@ fn require_projects(conn: &Connection, ids: &[String]) -> anyhow::Result<()> {
         }
     }
     if !unknown.is_empty() {
-        anyhow::bail!(projects_not_found(&unknown));
+        return Err(plugin_error(
+            ApiErrorCode::PluginProjectMissing,
+            projects_not_found(&unknown),
+        ));
     }
     Ok(())
 }
@@ -299,7 +308,12 @@ pub async fn set_access_policy(
 ) -> Result<Json<ApiResponse<Option<crate::models::ApiAccessPolicy>>>, Response> {
     refuse_bridge(&bridge)?;
     let policy = match req.policy.map(crate::core::api_access::normalize_policy) {
-        Some(Err(error)) => return Ok(Json(ApiResponse::err(error))),
+        Some(Err(error)) => {
+            return Ok(Json(ApiResponse::err_coded(
+                ApiErrorCode::PluginPolicyInvalid,
+                error,
+            )))
+        }
         Some(Ok(policy)) => Some(policy),
         None => None,
     };
@@ -311,10 +325,16 @@ pub async fn set_access_policy(
                 .with_conn(move |conn| {
                     let servers = db::mcps::list_servers(conn)?;
                     let Some(server) = servers.iter().find(|s| s.id == server_id) else {
-                        anyhow::bail!("plugin `{server_id}` not found");
+                        return Err(plugin_error(
+                            ApiErrorCode::PluginServerMissing,
+                            format!("plugin `{server_id}` not found"),
+                        ));
                     };
                     if server.api_spec.is_none() {
-                        anyhow::bail!("plugin `{server_id}` has no API to restrict");
+                        return Err(plugin_error(
+                            ApiErrorCode::PluginPolicyInvalid,
+                            format!("plugin `{server_id}` has no API to restrict"),
+                        ));
                     }
                     // An unreadable policy refuses every call: any request widens it,
                     // so the owner can still replace or remove it with the code.
@@ -350,7 +370,7 @@ pub async fn set_access_policy(
     match result {
         Ok(Judged::Saved(())) => Ok(Json(ApiResponse::ok(policy))),
         Ok(Judged::NeedsProof) => Err(crate::api::strong_confirm::proof_required()),
-        Err(e) => Ok(Json(ApiResponse::err(e.to_string()))),
+        Err(e) => Ok(Json(plugin_failure(&e, ApiErrorCode::PluginSaveFailed))),
     }
 }
 
@@ -1243,17 +1263,20 @@ pub async fn probe_config(
 ) -> Json<ApiResponse<McpProbeResponse>> {
     let secret = match state.config.read().await.encryption_secret.clone() {
         Some(secret) => secret,
-        None => return Json(ApiResponse::err("No encryption secret configured")),
+        None => return Json(missing_plugin_key()),
     };
     let target = state
         .db
         .with_conn(move |conn| {
-            let config = db::mcps::get_config(conn, &id)?
-                .ok_or_else(|| anyhow::anyhow!("Config not found"))?;
+            let config = db::mcps::get_config(conn, &id)?.ok_or_else(|| {
+                plugin_error(ApiErrorCode::PluginConfigMissing, "Config not found")
+            })?;
             let server = db::mcps::list_servers(conn)?
                 .into_iter()
                 .find(|server| server.id == config.server_id)
-                .ok_or_else(|| anyhow::anyhow!("Plugin server not found"))?;
+                .ok_or_else(|| {
+                    plugin_error(ApiErrorCode::PluginServerMissing, "Plugin server not found")
+                })?;
             let env = db::mcps::decrypt_env(&config.env_encrypted, &secret)
                 .map_err(|error| anyhow::anyhow!("Cannot decrypt plugin configuration: {error}"))?;
             let preference = db::mcps::get_config_preference(conn, &id)?;
@@ -1265,7 +1288,7 @@ pub async fn probe_config(
 
     let (server, config, env, preference, roots, approved) = match target {
         Ok(target) => target,
-        Err(error) => return Json(ApiResponse::err(error.to_string())),
+        Err(error) => return Json(plugin_failure(&error, ApiErrorCode::PluginCheckFailed)),
     };
 
     let result = probe_plugin(&state, &server, &config, &env, preference, &roots, approved).await;
@@ -2277,7 +2300,55 @@ fn env_refusal<T: serde::Serialize>(
     })
 }
 
-/// A write's failure, coded when it is an env no launch may carry.
+fn missing_plugin_key<T: serde::Serialize>() -> ApiResponse<T> {
+    ApiResponse::err_coded(
+        ApiErrorCode::PluginKeyMissing,
+        "No encryption secret configured",
+    )
+}
+
+// KT-2377 — carry the reason through the database closure without parsing
+// its English message or copying launch arguments into translation parameters.
+#[derive(Debug)]
+struct PluginRefusal(ApiErrorCode, String);
+
+impl std::fmt::Display for PluginRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.1)
+    }
+}
+
+fn plugin_error(code: ApiErrorCode, detail: impl Into<String>) -> anyhow::Error {
+    anyhow::Error::msg(PluginRefusal(code, detail.into()))
+}
+
+fn plugin_failure<T: serde::Serialize>(
+    error: &anyhow::Error,
+    fallback: ApiErrorCode,
+) -> ApiResponse<T> {
+    if let Some(invalid) = error.downcast_ref::<plugin_launch::EnvInvalid>() {
+        return ApiResponse::err_coded(ApiErrorCode::PluginEnvInvalid, invalid.to_string());
+    }
+    let code = error
+        .downcast_ref::<PluginRefusal>()
+        .map_or(fallback, |reason| reason.0);
+    if code == ApiErrorCode::PluginArgsLimit {
+        return args_limit_failure(error.to_string());
+    }
+    ApiResponse::err_coded(code, error.to_string())
+}
+
+fn args_limit_failure<T: serde::Serialize>(detail: String) -> ApiResponse<T> {
+    ApiResponse::err_coded(ApiErrorCode::PluginArgsLimit, detail).with_error_params(
+        [
+            ("max".into(), MAX_LAUNCH_ARGS.to_string()),
+            ("bytes".into(), MAX_LAUNCH_ARG_BYTES.to_string()),
+        ]
+        .into(),
+    )
+}
+
+/// Imports keep their existing diagnostic prefix, except for an invalid environment.
 pub(crate) fn write_failure<T: serde::Serialize>(
     error: &anyhow::Error,
     prefix: &str,
@@ -2287,7 +2358,9 @@ pub(crate) fn write_failure<T: serde::Serialize>(
             crate::models::ApiErrorCode::PluginEnvInvalid,
             invalid.to_string(),
         ),
-        None => ApiResponse::err(format!("{prefix}{error}")),
+        None => {
+            ApiResponse::err_coded(ApiErrorCode::PluginImportFailed, format!("{prefix}{error}"))
+        }
     }
 }
 
@@ -2304,16 +2377,20 @@ pub async fn create_config(
     let config_read = state.config.read().await;
     let secret = match &config_read.encryption_secret {
         Some(s) => s.clone(),
-        None => return Ok(Json(ApiResponse::err("No encryption secret configured"))),
+        None => return Ok(Json(missing_plugin_key())),
     };
     drop(config_read);
 
     // KT-2343: a new config has no stored argument a placeholder could stand for.
     if let Some(args) = &req.args_override {
-        if let Some(refused) =
-            launch_args_refusal(args).or_else(|| restore_masked_args(None, &[], args).err())
-        {
-            return Ok(Json(ApiResponse::err(refused)));
+        if let Some(refused) = launch_args_refusal(args) {
+            return Ok(Json(args_limit_failure(refused)));
+        }
+        if let Err(refused) = restore_masked_args(None, &[], args) {
+            return Ok(Json(ApiResponse::err_coded(
+                ApiErrorCode::PluginArgsMasked,
+                refused,
+            )));
         }
     }
 
@@ -2329,19 +2406,29 @@ pub async fn create_config(
         let payload = match req.custom_spec.take() {
             Some(p) => p,
             None => {
-                return Ok(Json(ApiResponse::err(
+                return Ok(Json(ApiResponse::err_coded(
+                    ApiErrorCode::PluginApiRequired,
                     "custom_spec is required when server_id is 'api-custom'",
                 )))
             }
         };
         if payload.name.trim().is_empty() {
-            return Ok(Json(ApiResponse::err("Custom API requires a name")));
+            return Ok(Json(ApiResponse::err_coded(
+                ApiErrorCode::PluginApiName,
+                "Custom API requires a name",
+            )));
         }
         if payload.base_url.trim().is_empty() {
-            return Ok(Json(ApiResponse::err("Custom API requires a base URL")));
+            return Ok(Json(ApiResponse::err_coded(
+                ApiErrorCode::PluginApiUrl,
+                "Custom API requires a base URL",
+            )));
         }
         if let Err(error) = validate_custom_payload(&payload) {
-            return Ok(Json(ApiResponse::err(error)));
+            return Ok(Json(ApiResponse::err_coded(
+                ApiErrorCode::PluginApiInvalid,
+                error,
+            )));
         }
         let server = materialize_custom_server(&payload);
         // Merge derived env (from form fields) on top of any existing env
@@ -2399,7 +2486,7 @@ pub async fn create_config(
             Json(ApiResponse::ok(display))
         }
         Ok(Judged::NeedsProof) => return Err(crate::api::strong_confirm::proof_required()),
-        Err(e) => Json(ApiResponse::err(format!("{}", e))),
+        Err(e) => Json(plugin_failure(&e, ApiErrorCode::PluginSaveFailed)),
     })
 }
 
@@ -2432,9 +2519,9 @@ fn create_in(
         };
         (s, true)
     } else {
-        return Err(anyhow::anyhow!(
-            "Server '{}' not found in DB or registry",
-            req.server_id
+        return Err(plugin_error(
+            ApiErrorCode::PluginServerMissing,
+            format!("Server '{}' not found in DB or registry", req.server_id),
         ));
     };
     let env_keys: Vec<String> = req.env.keys().cloned().collect();
@@ -3181,7 +3268,11 @@ pub async fn update_custom_spec(
             ))
             .into_response()
         }
-        Err(error) => Json(ApiResponse::<UpdateCustomSpecResponse>::err(error)).into_response(),
+        Err(error) => Json(ApiResponse::<UpdateCustomSpecResponse>::err_coded(
+            ApiErrorCode::PluginSaveFailed,
+            error,
+        ))
+        .into_response(),
     }
 }
 
@@ -3494,10 +3585,10 @@ pub async fn cleanup_orphan_env(
     Json(req): Json<CleanupOrphanEnvRequest>,
 ) -> Json<ApiResponse<CleanupOrphanEnvResponse>> {
     if !server_id.starts_with("custom-") {
-        return Json(ApiResponse::err(format!(
-            "Server `{}` is not a Custom API plugin.",
-            server_id
-        )));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::PluginApiRequired,
+            format!("Server `{}` is not a Custom API plugin.", server_id),
+        ));
     }
     if req.keys.is_empty() {
         return Json(ApiResponse::ok(CleanupOrphanEnvResponse {
@@ -3507,7 +3598,7 @@ pub async fn cleanup_orphan_env(
     }
     let secret_opt = { state.config.read().await.encryption_secret.clone() };
     let Some(secret) = secret_opt else {
-        return Json(ApiResponse::err("No encryption secret configured"));
+        return Json(missing_plugin_key());
     };
     let keys_to_remove: std::collections::HashSet<String> = req.keys.into_iter().collect();
     let keys_for_logging = keys_to_remove.clone();
@@ -3591,7 +3682,10 @@ pub async fn cleanup_orphan_env(
             );
             Json(ApiResponse::ok(resp))
         }
-        Err(e) => Json(ApiResponse::err(e.to_string())),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::PluginSaveFailed,
+            e.to_string(),
+        )),
     }
 }
 
@@ -3637,14 +3731,20 @@ pub async fn update_config(
             .await;
         return Ok(match result {
             Ok(Some(display)) => Json(ApiResponse::ok(display)),
-            Ok(None) => Json(ApiResponse::err("Config not found")),
-            Err(e) => Json(ApiResponse::err(format!("{}", e))),
+            Ok(None) => Json(ApiResponse::err_coded(
+                ApiErrorCode::PluginConfigMissing,
+                "Config not found",
+            )),
+            Err(e) => Json(ApiResponse::err_coded(
+                ApiErrorCode::PluginSaveFailed,
+                format!("{}", e),
+            )),
         });
     }
     let config_read = state.config.read().await;
     let secret = match &config_read.encryption_secret {
         Some(s) => s.clone(),
-        None => return Ok(Json(ApiResponse::err("No encryption secret configured"))),
+        None => return Ok(Json(missing_plugin_key())),
     };
     drop(config_read);
     if let Some(refused) = req.env.as_ref().and_then(env_refusal) {
@@ -3663,8 +3763,9 @@ pub async fn update_config(
             database
                 .with_conn(move |conn| {
                     // Get config before update to know old state
-                    let old_config = db::mcps::get_config(conn, &config_id)?
-                        .ok_or_else(|| anyhow::anyhow!("Config not found"))?;
+                    let old_config = db::mcps::get_config(conn, &config_id)?.ok_or_else(|| {
+                        plugin_error(ApiErrorCode::PluginConfigMissing, "Config not found")
+                    })?;
                     let mut updated = old_config.clone();
                     if let Some(label) = &req.label {
                         updated.label = label.clone();
@@ -3684,12 +3785,17 @@ pub async fn update_config(
                         let server = db::mcps::list_servers(conn)?
                             .into_iter()
                             .find(|server| server.id == old_config.server_id)
-                            .ok_or_else(|| anyhow::anyhow!("Server not found"))?;
+                            .ok_or_else(|| {
+                                plugin_error(ApiErrorCode::PluginServerMissing, "Server not found")
+                            })?;
                         let available = registry::available_plugin_interfaces(&server);
                         if !available.contains(&preferred_interface) {
-                            return Err(anyhow::anyhow!(
-                                "Interface '{}' is unavailable for this plugin",
-                                db::mcps::plugin_interface_to_str(preferred_interface)
+                            return Err(plugin_error(
+                                ApiErrorCode::PluginInterfaceMissing,
+                                format!(
+                                    "Interface '{}' is unavailable for this plugin",
+                                    db::mcps::plugin_interface_to_str(preferred_interface)
+                                ),
                             ));
                         }
                     }
@@ -3700,7 +3806,7 @@ pub async fn update_config(
                     let args_override = match &req.args_override {
                         Some(incoming) => {
                             if let Some(refused) = launch_args_refusal(incoming) {
-                                return Err(anyhow::anyhow!(refused));
+                                return Err(plugin_error(ApiErrorCode::PluginArgsLimit, refused));
                             }
                             let servers = db::mcps::list_servers(conn)?;
                             let command = stdio_command(&servers, &old_config.server_id);
@@ -3714,8 +3820,9 @@ pub async fn update_config(
                                 .unwrap_or_default();
                             let stored = old_config.args_override.as_deref().unwrap_or(server_args);
                             let kept = incoming.iter().any(|arg| arg.contains(MASKED_VALUE));
-                            let restored = restore_masked_args(command, stored, incoming)
-                                .map_err(|refused| anyhow::anyhow!(refused))?;
+                            let restored = restore_masked_args(command, stored, incoming).map_err(
+                                |refused| plugin_error(ApiErrorCode::PluginArgsMasked, refused),
+                            )?;
                             (!kept).then_some(restored)
                         }
                         None => None,
@@ -3774,7 +3881,12 @@ pub async fn update_config(
                             let server = servers
                                 .iter()
                                 .find(|s| s.id == old_config.server_id)
-                                .ok_or_else(|| anyhow::anyhow!("Server not found"))?;
+                                .ok_or_else(|| {
+                                    plugin_error(
+                                        ApiErrorCode::PluginServerMissing,
+                                        "Server not found",
+                                    )
+                                })?;
                             Some(db::mcps::compute_config_hash(
                                 server,
                                 env,
@@ -3852,7 +3964,7 @@ pub async fn update_config(
             Ok(Json(ApiResponse::ok(display)))
         }
         Ok(Judged::NeedsProof) => Err(crate::api::strong_confirm::proof_required()),
-        Err(e) => Ok(Json(ApiResponse::err(format!("{}", e)))),
+        Err(e) => Ok(Json(plugin_failure(&e, ApiErrorCode::PluginSaveFailed))),
     }
 }
 
@@ -3878,7 +3990,7 @@ pub async fn approve_config_launch(
 ) -> Result<Json<ApiResponse<McpConfigDisplay>>, Response> {
     refuse_bridge(&bridge)?;
     let Some(secret) = state.config.read().await.encryption_secret.clone() else {
-        return Ok(Json(ApiResponse::err("No encryption secret configured")));
+        return Ok(Json(missing_plugin_key()));
     };
     let approve = |proven: bool| {
         let (database, config_id, secret, shown) = (
@@ -3897,9 +4009,10 @@ pub async fn approve_config_launch(
                     }
                     if let Some(digest) = db::mcps::launch_to_approve(conn, &config_id, &secret)? {
                         if digest != shown {
-                            anyhow::bail!(
-                                "This launch changed since it was shown: review it again"
-                            );
+                            return Err(plugin_error(
+                                ApiErrorCode::PluginLaunchChanged,
+                                "This launch changed since it was shown: review it again",
+                            ));
                         }
                         if db::mcps::launch_marks(conn)?.get(&config_id) != Some(&digest) {
                             if !proven {
@@ -3910,7 +4023,9 @@ pub async fn approve_config_launch(
                         }
                     }
                     config_display_with_review(conn, &config_id, Some(&secret))?
-                        .ok_or_else(|| anyhow::anyhow!("Config not found"))
+                        .ok_or_else(|| {
+                            plugin_error(ApiErrorCode::PluginConfigMissing, "Config not found")
+                        })
                         .map(Judged::Saved)
                 })
                 .await
@@ -3926,7 +4041,7 @@ pub async fn approve_config_launch(
     match result {
         Ok(Judged::Saved(display)) => Ok(Json(ApiResponse::ok(display))),
         Ok(Judged::NeedsProof) => Err(crate::api::strong_confirm::proof_required()),
-        Err(e) => Ok(Json(write_failure(&e, ""))),
+        Err(e) => Ok(Json(plugin_failure(&e, ApiErrorCode::PluginSaveFailed))),
     }
 }
 
@@ -4053,7 +4168,7 @@ pub async fn delete_config(
     let config_read = state.config.read().await;
     let secret = match &config_read.encryption_secret {
         Some(s) => s.clone(),
-        None => return Json(ApiResponse::err("No encryption secret configured")),
+        None => return Json(missing_plugin_key()),
     };
     drop(config_read);
 
@@ -4092,8 +4207,14 @@ pub async fn delete_config(
             trigger_mcp_drift(&state, affected_pids);
             Json(ApiResponse::ok(()))
         }
-        Ok((false, _)) => Json(ApiResponse::err("Config not found")),
-        Err(e) => Json(ApiResponse::err(format!("DB error: {}", e))),
+        Ok((false, _)) => Json(ApiResponse::err_coded(
+            ApiErrorCode::PluginConfigMissing,
+            "Config not found",
+        )),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::PluginDeleteFailed,
+            format!("DB error: {}", e),
+        )),
     }
 }
 
@@ -4112,12 +4233,7 @@ pub async fn set_config_projects(
     let config_read = state.config.read().await;
     let secret = match &config_read.encryption_secret {
         Some(s) => s.clone(),
-        None => {
-            return Ok((
-                StatusCode::OK,
-                Json(ApiResponse::err("No encryption secret configured")),
-            ))
-        }
+        None => return Ok((StatusCode::OK, Json(missing_plugin_key()))),
     };
     drop(config_read);
 
@@ -4140,11 +4256,22 @@ pub async fn set_config_projects(
         Ok(unknown) if !unknown.is_empty() => {
             return Ok((
                 StatusCode::BAD_REQUEST,
-                Json(ApiResponse::err(projects_not_found(&unknown))),
+                Json(ApiResponse::err_coded(
+                    ApiErrorCode::PluginProjectMissing,
+                    projects_not_found(&unknown),
+                )),
             ))
         }
         Ok(_) => {}
-        Err(e) => return Ok((StatusCode::OK, Json(ApiResponse::err(e.to_string())))),
+        Err(e) => {
+            return Ok((
+                StatusCode::OK,
+                Json(ApiResponse::err_coded(
+                    ApiErrorCode::PluginReadFailed,
+                    e.to_string(),
+                )),
+            ))
+        }
     }
 
     let link = |proven: bool| {
@@ -4158,8 +4285,9 @@ pub async fn set_config_projects(
             database
                 .with_conn(move |conn| {
                     // A config that cannot be read is never linked unjudged.
-                    let old = db::mcps::get_config(conn, &config_id)?
-                        .ok_or_else(|| anyhow::anyhow!("Config not found"))?;
+                    let old = db::mcps::get_config(conn, &config_id)?.ok_or_else(|| {
+                        plugin_error(ApiErrorCode::PluginConfigMissing, "Config not found")
+                    })?;
                     require_projects(conn, &project_ids)?;
                     let linked = McpConfig {
                         project_ids: project_ids.clone(),
@@ -4199,7 +4327,10 @@ pub async fn set_config_projects(
             Ok((StatusCode::OK, Json(ApiResponse::ok(()))))
         }
         Ok(Judged::NeedsProof) => Err(crate::api::strong_confirm::proof_required()),
-        Err(e) => Ok((StatusCode::OK, Json(ApiResponse::err(e.to_string())))),
+        Err(e) => Ok((
+            StatusCode::OK,
+            Json(plugin_failure(&e, ApiErrorCode::PluginSaveFailed)),
+        )),
     }
 }
 
@@ -4211,15 +4342,16 @@ pub async fn reveal_secrets(
     let config_read = state.config.read().await;
     let secret = match &config_read.encryption_secret {
         Some(s) => s.clone(),
-        None => return Json(ApiResponse::err("No encryption secret configured")),
+        None => return Json(missing_plugin_key()),
     };
     drop(config_read);
 
     let result = state
         .db
         .with_conn(move |conn| {
-            let config = db::mcps::get_config(conn, &config_id)?
-                .ok_or_else(|| anyhow::anyhow!("Config not found"))?;
+            let config = db::mcps::get_config(conn, &config_id)?.ok_or_else(|| {
+                plugin_error(ApiErrorCode::PluginConfigMissing, "Config not found")
+            })?;
 
             let env = db::mcps::decrypt_env(&config.env_encrypted, &secret)
                 .map_err(|e| anyhow::anyhow!("Decryption error: {}", e))?;
@@ -4237,7 +4369,7 @@ pub async fn reveal_secrets(
 
     match result {
         Ok(entries) => Json(ApiResponse::ok(entries)),
-        Err(e) => Json(ApiResponse::err(format!("{}", e))),
+        Err(e) => Json(plugin_failure(&e, ApiErrorCode::PluginReadFailed)),
     }
 }
 
@@ -4252,7 +4384,7 @@ pub async fn refresh(
     let config_read = state.config.read().await;
     let secret = match &config_read.encryption_secret {
         Some(s) => s.clone(),
-        None => return Json(ApiResponse::err("No encryption secret configured")),
+        None => return Json(missing_plugin_key()),
     };
     drop(config_read);
 
@@ -4616,7 +4748,12 @@ pub async fn refresh(
 
     let (mut data, stored_tools, raw_configs) = match result {
         Ok(parts) => parts,
-        Err(e) => return Json(ApiResponse::err(format!("{}", e))),
+        Err(e) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::PluginScanFailed,
+                format!("{}", e),
+            ))
+        }
     };
     // Decrypting and scanning launch settings is slow: never under the write connection.
     let scanned = tokio::task::spawn_blocking(move || {
@@ -4639,7 +4776,12 @@ pub async fn refresh(
     .await;
     let (mut data, mut security) = match scanned {
         Ok(parts) => parts,
-        Err(_) => return Json(ApiResponse::err("the security scan did not finish")),
+        Err(_) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::PluginCheckFailed,
+                "the security scan did not finish",
+            ))
+        }
     };
     if for_agent {
         for status in &mut security {
@@ -4664,7 +4806,10 @@ pub async fn check_token(
 ) -> Json<ApiResponse<McpTokenCheckResult>> {
     match crate::core::token_checks::check_connection(&state, &id).await {
         Ok(result) => Json(ApiResponse::ok(result)),
-        Err(error) => Json(ApiResponse::err(error.to_string())),
+        Err(error) => Json(ApiResponse::err_coded(
+            ApiErrorCode::PluginCheckFailed,
+            error.to_string(),
+        )),
     }
 }
 
@@ -4675,7 +4820,10 @@ pub async fn check_all_tokens(
 ) -> Json<ApiResponse<McpTokenCheckAllResponse>> {
     match crate::core::token_checks::check_all(&state).await {
         Ok(results) => Json(ApiResponse::ok(McpTokenCheckAllResponse { results })),
-        Err(error) => Json(ApiResponse::err(error.to_string())),
+        Err(error) => Json(ApiResponse::err_coded(
+            ApiErrorCode::PluginCheckFailed,
+            error.to_string(),
+        )),
     }
 }
 
@@ -4687,7 +4835,7 @@ pub async fn test_all_configs(
 ) -> Json<ApiResponse<McpTestAllResponse>> {
     let secret = match state.config.read().await.encryption_secret.clone() {
         Some(secret) => secret,
-        None => return Json(ApiResponse::err("No encryption secret configured")),
+        None => return Json(missing_plugin_key()),
     };
 
     let targets = state
@@ -4724,7 +4872,12 @@ pub async fn test_all_configs(
 
     let (targets, roots) = match targets {
         Ok(t) => t,
-        Err(e) => return Json(ApiResponse::err(format!("DB error: {}", e))),
+        Err(e) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::PluginCheckFailed,
+                format!("DB error: {}", e),
+            ))
+        }
     };
 
     let semaphore = Arc::new(Semaphore::new(TEST_ALL_CONCURRENCY));
@@ -4773,8 +4926,9 @@ pub async fn list_contexts(
     let result = state
         .db
         .with_conn(move |conn| {
-            let project = db::projects::get_project(conn, &project_id)?
-                .ok_or_else(|| anyhow::anyhow!("Project not found"))?;
+            let project = db::projects::get_project(conn, &project_id)?.ok_or_else(|| {
+                plugin_error(ApiErrorCode::PluginProjectMissing, "Project not found")
+            })?;
             let files = mcp_scanner::list_mcp_context_files(&project.path);
             let entries: Vec<McpContextEntry> = files
                 .into_iter()
@@ -4794,7 +4948,7 @@ pub async fn list_contexts(
 
     match result {
         Ok(entries) => Json(ApiResponse::ok(entries)),
-        Err(e) => Json(ApiResponse::err(format!("{}", e))),
+        Err(e) => Json(plugin_failure(&e, ApiErrorCode::PluginReadFailed)),
     }
 }
 
@@ -4806,10 +4960,19 @@ pub async fn get_context(
     let result = state
         .db
         .with_conn(move |conn| {
-            let project = db::projects::get_project(conn, &project_id)?
-                .ok_or_else(|| anyhow::anyhow!("Project not found"))?;
-            let content = mcp_scanner::read_mcp_context(&project.path, &slug)
-                .ok_or_else(|| anyhow::anyhow!("Context file not found"))?;
+            let project = db::projects::get_project(conn, &project_id)?.ok_or_else(|| {
+                plugin_error(ApiErrorCode::PluginProjectMissing, "Project not found")
+            })?;
+            let content = mcp_scanner::read_mcp_context(&project.path, &slug).map_err(|error| {
+                if error.kind() == std::io::ErrorKind::NotFound {
+                    plugin_error(ApiErrorCode::PluginContextMissing, "Context file not found")
+                } else {
+                    plugin_error(
+                        ApiErrorCode::PluginContextRead,
+                        format!("Could not read the plugin context: {error}"),
+                    )
+                }
+            })?;
             Ok(McpContextEntry {
                 slug: slug.clone(),
                 label: slug.replace('-', " "),
@@ -4820,7 +4983,7 @@ pub async fn get_context(
 
     match result {
         Ok(entry) => Json(ApiResponse::ok(entry)),
-        Err(e) => Json(ApiResponse::err(format!("{}", e))),
+        Err(e) => Json(plugin_failure(&e, ApiErrorCode::PluginReadFailed)),
     }
 }
 
@@ -4848,10 +5011,16 @@ pub async fn host_discovery(
         Ok(entries) => {
             match tokio::task::spawn_blocking(move || masked_host_entries(entries)).await {
                 Ok(entries) => Json(ApiResponse::ok(entries)),
-                Err(e) => Json(ApiResponse::err(format!("Host discovery failed: {}", e))),
+                Err(e) => Json(ApiResponse::err_coded(
+                    ApiErrorCode::PluginScanFailed,
+                    format!("Host discovery failed: {}", e),
+                )),
             }
         }
-        Err(e) => Json(ApiResponse::err(format!("Host discovery failed: {}", e))),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::PluginScanFailed,
+            format!("Host discovery failed: {}", e),
+        )),
     }
 }
 
@@ -4907,7 +5076,7 @@ pub async fn adopt_host_mcp(
     let config_read = state.config.read().await;
     let secret = match &config_read.encryption_secret {
         Some(s) => s.clone(),
-        None => return Ok(Json(ApiResponse::err("No encryption secret configured"))),
+        None => return Ok(Json(missing_plugin_key())),
     };
     drop(config_read);
 
@@ -5569,8 +5738,9 @@ pub async fn update_context(
     let result = state
         .db
         .with_conn(move |conn| {
-            let project = db::projects::get_project(conn, &project_id)?
-                .ok_or_else(|| anyhow::anyhow!("Project not found"))?;
+            let project = db::projects::get_project(conn, &project_id)?.ok_or_else(|| {
+                plugin_error(ApiErrorCode::PluginProjectMissing, "Project not found")
+            })?;
             mcp_scanner::write_mcp_context(&project.path, &slug, &req.content)
                 .map_err(|e| anyhow::anyhow!(e))?;
             Ok(())
@@ -5579,7 +5749,7 @@ pub async fn update_context(
 
     match result {
         Ok(()) => Json(ApiResponse::ok(())),
-        Err(e) => Json(ApiResponse::err(format!("{}", e))),
+        Err(e) => Json(plugin_failure(&e, ApiErrorCode::PluginContextSave)),
     }
 }
 
@@ -5599,7 +5769,7 @@ fn build_customized_contexts(
         };
         for pid in project_ids {
             if let Some(project) = projects.iter().find(|p| p.id == pid) {
-                if let Some(content) = mcp_scanner::read_mcp_context(&project.path, &slug) {
+                if let Ok(content) = mcp_scanner::read_mcp_context(&project.path, &slug) {
                     if !mcp_scanner::is_default_mcp_context(&content) {
                         result.push(format!("{}:{}", slug, pid));
                     }
@@ -6322,7 +6492,7 @@ pub async fn import_custom_plugin_file(
 ) -> Json<ApiResponse<McpConfigDisplay>> {
     let payload = match sanitize_imported_payload(payload) {
         Ok(p) => p,
-        Err(e) => return Json(ApiResponse::err(e)),
+        Err(e) => return Json(ApiResponse::err_coded(ApiErrorCode::PluginImportFailed, e)),
     };
 
     // Create the config via the standard path so referential integrity
@@ -6389,7 +6559,10 @@ pub async fn import_custom_plugin_file(
             );
             Json(ApiResponse::ok(cfg).with_notice(notice))
         }
-        Err(e) => Json(ApiResponse::err(e.to_string())),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::PluginImportFailed,
+            e.to_string(),
+        )),
     }
 }
 
@@ -11812,6 +11985,35 @@ mod tests {
             .map(|c| c.id.clone())
             .collect();
         assert_eq!(ids, [id]);
+    }
+
+    #[tokio::test]
+    async fn only_a_missing_plugin_context_allows_a_blank_template() {
+        let state = kt2333_state();
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path().to_str().unwrap().to_owned();
+        state
+            .db
+            .with_conn(move |conn| insert_projects(conn, &[("p1", &project)]))
+            .await
+            .unwrap();
+        let read = || get_context(State(state.clone()), Path(("p1".into(), "demo".into())));
+        assert_eq!(
+            read().await.0.error_code.as_deref(),
+            Some("plugin_context_missing")
+        );
+
+        let folder = dir.path().join("docs/operations/mcp-servers");
+        std::fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("demo.md");
+        std::fs::write(&file, [0xff]).unwrap();
+        let failed = read().await.0;
+        assert_eq!(failed.error_code.as_deref(), Some("plugin_context_read"));
+        assert!(failed.data.is_none());
+        assert_eq!(std::fs::read(&file).unwrap(), [0xff]);
+
+        std::fs::write(&file, "existing context").unwrap();
+        assert_eq!(read().await.0.data.unwrap().content, "existing context");
     }
 
     /// KT-2333 — a link set naming a project that does not exist is refused
