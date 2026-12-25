@@ -44,6 +44,7 @@ pub mod api {
     pub mod maintenance;
     pub mod model_catalog;
     pub mod openapi;
+    pub mod page_transfer;
     pub mod profiles;
     pub mod resource_refs;
     pub mod rtk;
@@ -1363,7 +1364,7 @@ pub fn build_router_with_auth(state: AppState, enable_auth: bool) -> Router {
         )
         .route(
             "/api/pages/{id}",
-            get(api::live_pages::get)
+            api::page_transfer::page_reads(get(api::live_pages::get))
                 .patch(api::live_pages::update)
                 .delete(api::live_pages::delete),
         )
@@ -1377,11 +1378,14 @@ pub fn build_router_with_auth(state: AppState, enable_auth: bool) -> Router {
             "/api/exports/{approval}/kept",
             post(api::export_keep::export_kept),
         )
-        .route("/api/pages/{id}/data", get(api::live_pages::data))
+        .route(
+            "/api/pages/{id}/data",
+            api::page_transfer::page_reads(get(api::live_pages::data)),
+        )
         .route("/api/pages/{id}/revisions", get(api::live_pages::revisions))
         .route(
             "/api/pages/{id}/revisions/{revision_id}",
-            get(api::live_pages::revision),
+            api::page_transfer::page_reads(get(api::live_pages::revision)),
         )
         .route("/api/pages/{id}/workflows", get(api::live_pages::workflows))
         .route("/api/pages/{id}/resources", get(api::live_pages::resources))

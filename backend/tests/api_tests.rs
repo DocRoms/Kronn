@@ -2047,6 +2047,141 @@ async fn live_page_resources_list_what_its_workflows_load_per_shadow() {
     assert_eq!(missing["error_code"], "not_found");
 }
 
+/// KT-2073 — an Artifact the reader already holds is not sent again, any
+/// change is, and only a reader on another machine gets it compressed.
+#[tokio::test]
+async fn an_artifact_already_held_is_not_sent_again() {
+    use std::io::Read as _;
+    type Reply = (StatusCode, axum::http::HeaderMap, Vec<u8>);
+    async fn read(app: &Router, uri: &str, peer: [u8; 4], held: Option<&str>) -> Reply {
+        let mut request = Request::builder()
+            .uri(uri)
+            .header("accept-encoding", "gzip, deflate, br");
+        if let Some(held) = held {
+            request = request.header("if-none-match", held);
+        }
+        let mut request = request.body(Body::empty()).unwrap();
+        request
+            .extensions_mut()
+            .insert(axum::extract::ConnectInfo(std::net::SocketAddr::from((
+                peer, 45678,
+            ))));
+        let (parts, body) = app.clone().oneshot(request).await.unwrap().into_parts();
+        let body = body.collect().await.unwrap().to_bytes().to_vec();
+        (parts.status, parts.headers, body)
+    }
+    const HERE: [u8; 4] = [127, 0, 0, 1];
+    const ELSEWHERE: [u8; 4] = [192, 168, 1, 20];
+
+    let state = test_state();
+    let app = build_router_with_auth(state.clone(), false);
+    let html = format!("<p>{}</p>", "heavy ".repeat(5_000));
+    let (_, created) = post_json(
+        app.clone(),
+        "/api/pages",
+        serde_json::json!({"title": "Heavy", "slug": "heavy", "html": html,
+            "datasets": [{"name": "kpi", "kind": "snapshot"}]}),
+    )
+    .await;
+    let id = created["data"]["id"].as_str().unwrap().to_string();
+    let page = format!("/api/pages/{id}");
+
+    let (status, headers, plain) = read(&app, &page, HERE, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers["cache-control"], "private, no-cache");
+    assert!(!headers.contains_key("content-encoding"));
+    let tag = headers["etag"].to_str().unwrap().to_string();
+
+    let (status, headers, packed) = read(&app, &page, ELSEWHERE, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers["content-encoding"], "gzip");
+    assert_eq!(headers["vary"], "accept-encoding");
+    assert_eq!(headers["etag"].to_str().unwrap(), tag);
+    assert!(packed.len() < plain.len() / 10);
+    let mut unpacked = Vec::new();
+    flate2::read::GzDecoder::new(&packed[..])
+        .read_to_end(&mut unpacked)
+        .unwrap();
+    assert_eq!(unpacked, plain);
+
+    for held in [tag.clone(), format!("\"other\", {tag}")] {
+        for peer in [HERE, ELSEWHERE] {
+            let (status, headers, body) = read(&app, &page, peer, Some(&held)).await;
+            assert_eq!(status, StatusCode::NOT_MODIFIED, "{held}");
+            assert_eq!(headers["etag"].to_str().unwrap(), tag);
+            assert_eq!(headers["cache-control"], "private, no-cache");
+            assert_eq!(headers["vary"], "accept-encoding");
+            assert!(body.is_empty());
+        }
+    }
+    let bare = tag.trim_start_matches("W/").trim_matches('"');
+    let (status, _, _) = read(&app, &page, HERE, Some(bare)).await;
+    assert_eq!(status, StatusCode::OK);
+
+    let revision = created["data"]["revision"]["id"].as_str().unwrap();
+    let revision = format!("{page}/revisions/{revision}");
+    let (_, headers, _) = read(&app, &revision, ELSEWHERE, None).await;
+    assert_eq!(headers["content-encoding"], "gzip");
+    let held = headers["etag"].to_str().unwrap();
+    let (status, _, _) = read(&app, &revision, HERE, Some(held)).await;
+    assert_eq!(status, StatusCode::NOT_MODIFIED);
+
+    // A refusal is neither kept nor compressed.
+    for held in [None, Some("*")] {
+        let (status, headers, _) = read(&app, "/api/pages/missing", ELSEWHERE, held).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(headers["cache-control"], "no-store");
+        for name in ["etag", "content-encoding"] {
+            assert!(!headers.contains_key(name), "{name}");
+        }
+    }
+    let (status, _, _) = read(&app, &page, HERE, Some("*")).await;
+    assert_eq!(status, StatusCode::NOT_MODIFIED);
+
+    // The access check comes first: a held answer opens nothing.
+    {
+        let mut config = state.config.write().await;
+        config.server.auth_enabled = true;
+        config.server.auth_token = Some("held-artifact".into());
+    }
+    let guarded = build_router_with_auth(state.clone(), true);
+    let (status, _, _) = read(&guarded, &page, ELSEWHERE, Some(&tag)).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    // A rename makes no new revision, a data write no new HTML: both are sent.
+    let data = format!("{page}/data?since=0");
+    let (_, headers, _) = read(&app, &data, HERE, None).await;
+    let data_tag = headers["etag"].to_str().unwrap().to_string();
+    let (status, _, _) = read(&app, &data, HERE, Some(&data_tag)).await;
+    assert_eq!(status, StatusCode::NOT_MODIFIED);
+    let (_, published) = post_json(
+        app.clone(),
+        &format!("{page}/publish"),
+        serde_json::json!({"writes": [{"dataset": "kpi", "operation": "replace", "value": 7}]}),
+    )
+    .await;
+    assert_eq!(published["success"], true, "{published}");
+    let (status, headers, body) = read(&app, &page, HERE, Some(&tag)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_ne!(body, plain);
+    let tag = headers["etag"].to_str().unwrap().to_string();
+    let (status, _, _) = read(&app, &data, HERE, Some(&data_tag)).await;
+    assert_eq!(status, StatusCode::OK);
+    let renamed = Request::builder()
+        .method("PATCH")
+        .uri(&page)
+        .header("content-type", "application/json")
+        .body(Body::from(r#"{"title":"Renamed"}"#))
+        .unwrap();
+    assert_eq!(
+        app.clone().oneshot(renamed).await.unwrap().status(),
+        StatusCode::OK
+    );
+    let (status, _, body) = read(&app, &page, HERE, Some(&tag)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(String::from_utf8(body).unwrap().contains("Renamed"));
+}
+
 /// KT-1450 — promoting a step's shadow hands the tested version to the step: a
 /// skill in the step that carries the shadow, a Quick Prompt pinned on it.
 #[tokio::test]
