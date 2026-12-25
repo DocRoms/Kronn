@@ -466,6 +466,8 @@ pub enum CitedReason {
     OutOfScope,
     /// Removed, but another cited object uses it by type: it stays with it.
     BroughtBack,
+    /// A button of a carried Artifact runs it: added only if the user asks.
+    PageAction,
 }
 
 /// A step that names a [`CitedObject`], or a Quick object that binds it.
@@ -492,6 +494,9 @@ pub struct CitedPlace {
 pub struct ExportQuery {
     #[serde(default)]
     pub exclude: String,
+    /// KT-2673 — what an Artifact's buttons run and the user adds to the file.
+    #[serde(default)]
+    pub include: String,
     #[serde(default)]
     pub follow_cited: Option<bool>,
     #[serde(default)]
@@ -504,12 +509,19 @@ impl ExportQuery {
     }
 
     pub fn excluded(&self) -> std::collections::BTreeSet<String> {
-        self.exclude
-            .split(',')
-            .map(|id| id.trim().to_ascii_lowercase())
-            .filter(|id| !id.is_empty())
-            .collect()
+        ids_of(&self.exclude)
     }
+
+    pub fn added(&self) -> std::collections::BTreeSet<String> {
+        ids_of(&self.include)
+    }
+}
+
+fn ids_of(list: &str) -> std::collections::BTreeSet<String> {
+    list.split(',')
+        .map(|id| id.trim().to_ascii_lowercase())
+        .filter(|id| !id.is_empty())
+        .collect()
 }
 
 /// KT-2580 — the export a human reads before keeping some of its masked values.
@@ -521,6 +533,9 @@ pub struct ExportKeepRequest {
     /// The cited objects left out, as in the download.
     #[serde(default)]
     pub exclude: Vec<String>,
+    /// The offered objects added, as in the download.
+    #[serde(default)]
+    pub include: Vec<String>,
     /// The entries of `ExportKeepOffer::choices` to keep.
     #[serde(default)]
     pub keep: Vec<String>,

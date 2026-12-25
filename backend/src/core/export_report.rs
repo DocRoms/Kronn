@@ -97,6 +97,11 @@ impl KnownIds {
         cited
     }
 
+    /// Whether this instance still has the object `id`.
+    pub fn knows(&self, id: &str) -> bool {
+        self.0.contains_key(&id.to_ascii_lowercase())
+    }
+
     /// The saved objects `workflow`'s steps write the id of, in their
     /// scripts, prompts or any other text (never a typed field), each once,
     /// as `(kind, id)`.
@@ -424,6 +429,7 @@ pub fn report(
         quick_prompts,
         quick_apis,
         texts,
+        pages,
     } = exported;
     let mut report = Report {
         carried,
@@ -464,6 +470,9 @@ pub fn report(
     }
     for (name, text) in texts {
         report.cited(text_ids(text), &owner(name));
+    }
+    for (title, targets) in pages {
+        report.cited(targets.iter().cloned(), &owner(title));
     }
     let mut not_carried = BTreeSet::new();
     let mut cited = Vec::new();
@@ -508,6 +517,8 @@ pub struct Exported<'a> {
     pub quick_apis: &'a [&'a QuickApi],
     /// A bundled skill's, directive's or profile's name and text.
     pub texts: &'a [(String, String)],
+    /// A bundled page's title and the ids its buttons run.
+    pub pages: &'a [(String, Vec<String>)],
 }
 
 /// KT-2206 — blanks the name and project of every cited object the file does
@@ -636,6 +647,7 @@ pub fn not_carried(
             quick_prompts,
             quick_apis,
             texts: &[],
+            pages: &[],
         },
         carried,
         &rows,
@@ -946,6 +958,7 @@ mod tests {
                 quick_prompts: &[&qp],
                 quick_apis: &[],
                 texts: &texts,
+                pages: &[],
             },
             &carried(&[], &[OTHER]),
             &rows,

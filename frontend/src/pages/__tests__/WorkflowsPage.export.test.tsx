@@ -134,7 +134,7 @@ const openAndExport = async (envelope: object, get: (id: string) => Promise<Work
     );
   });
   await clickExport();
-  await waitFor(() => expect(mockWorkflowsApi.exportWorkflow).toHaveBeenCalledWith(SUMMARY.id, []));
+  await waitFor(() => expect(mockWorkflowsApi.exportWorkflow).toHaveBeenCalledWith(SUMMARY.id, [], []));
   return toast;
 };
 
@@ -173,7 +173,7 @@ describe('WorkflowsPage — export report (KT-1843)', () => {
     await act(async () => {
       fireEvent.click(within(dialog).getByRole('button', { name: 'Retirer autoCode — lecture Jira du fichier' }));
     });
-    expect(mockWorkflowsApi.exportWorkflow).toHaveBeenLastCalledWith(SUMMARY.id, [JIRA]);
+    expect(mockWorkflowsApi.exportWorkflow).toHaveBeenLastCalledWith(SUMMARY.id, [JIRA], []);
     expect(await within(dialog).findByTestId('export-cited-warning'))
       .toHaveTextContent('Sur une autre instance, 1 étape appellera un objet absent.');
 
@@ -183,7 +183,7 @@ describe('WorkflowsPage — export report (KT-1843)', () => {
     await act(async () => {
       fireEvent.click(within(dialog).getByRole('button', { name: 'Remettre autoCode — lecture Jira dans le fichier' }));
     });
-    expect(mockWorkflowsApi.exportWorkflow).toHaveBeenLastCalledWith(SUMMARY.id, []);
+    expect(mockWorkflowsApi.exportWorkflow).toHaveBeenLastCalledWith(SUMMARY.id, [], []);
     await waitFor(() => expect(within(dialog).queryByTestId('export-cited-warning')).toBeNull());
     await act(async () => { fireEvent.click(within(dialog).getByTestId('export-cited-download')); });
     await waitFor(() => expect(triggerDownload).toHaveBeenCalledTimes(1));
@@ -294,7 +294,7 @@ describe('WorkflowsPage — masked values of an export (KT-2580)', () => {
     await open();
     mockExportsApi.preview.mockResolvedValueOnce(offer({ kept: ['two'], approval: 'approval-two' }));
     await tick(1);
-    expect(mockExportsApi.preview).toHaveBeenLastCalledWith({ kind: 'workflow', id: SUMMARY.id, exclude: [], keep: ['two'] });
+    expect(mockExportsApi.preview).toHaveBeenLastCalledWith({ kind: 'workflow', id: SUMMARY.id, exclude: [], include: [], keep: ['two'] });
     expect(ticks().map(box => (box as HTMLInputElement).checked)).toEqual([false, true]);
     expect(screen.getByTestId('export-keep-clear')).toHaveTextContent('Le fichier contiendra 1 valeur en clair');
     expect(screen.getByTestId('export-cited')).toHaveTextContent('2 valeurs sont masquées dans le fichier');
@@ -302,7 +302,7 @@ describe('WorkflowsPage — masked values of an export (KT-2580)', () => {
     mockExportsApi.kept.mockResolvedValueOnce(kept);
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Confirmer et télécharger' })); });
     expect(mockExportsApi.kept).toHaveBeenCalledWith(
-      { kind: 'workflow', id: SUMMARY.id, exclude: [], keep: ['two'] }, 'approval-two', kept.filename);
+      { kind: 'workflow', id: SUMMARY.id, exclude: [], include: [], keep: ['two'] }, 'approval-two', kept.filename);
     await waitFor(() => expect(triggerDownload).toHaveBeenCalledTimes(1));
     expect(vi.mocked(triggerDownload).mock.calls[0][1]).toBe(kept.blob);
     expect(screen.queryByTestId('export-cited')).toBeNull();
@@ -323,7 +323,7 @@ describe('WorkflowsPage — masked values of an export (KT-2580)', () => {
     mockExportsApi.preview.mockResolvedValueOnce(offer());
     await clickExport();
     await screen.findByTestId('export-cited');
-    expect(mockExportsApi.preview).toHaveBeenLastCalledWith({ kind: 'workflow', id: SUMMARY.id, exclude: [], keep: [] });
+    expect(mockExportsApi.preview).toHaveBeenLastCalledWith({ kind: 'workflow', id: SUMMARY.id, exclude: [], include: [], keep: [] });
     expect(ticks()[0]).not.toBeChecked();
   });
 
@@ -344,7 +344,7 @@ describe('WorkflowsPage — masked values of an export (KT-2580)', () => {
     await act(async () => { fireEvent.click(screen.getByTestId('export-cited-download')); });
     expect(await screen.findByTestId('export-cited-notice')).toHaveTextContent('Le contenu exporté a changé');
     expect(ticks()[0]).not.toBeChecked();
-    expect(mockExportsApi.preview).toHaveBeenLastCalledWith({ kind: 'workflow', id: SUMMARY.id, exclude: [], keep: [] });
+    expect(mockExportsApi.preview).toHaveBeenLastCalledWith({ kind: 'workflow', id: SUMMARY.id, exclude: [], include: [], keep: [] });
     expect(triggerDownload).not.toHaveBeenCalled();
   });
 

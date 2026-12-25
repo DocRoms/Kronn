@@ -267,6 +267,7 @@ pub(crate) fn export_bundle_masked(
                 ids: vec![id],
                 typed,
                 cited,
+                offered: Vec::new(),
                 items: 1,
                 bytes: size,
                 hidden: false,
@@ -350,6 +351,7 @@ pub(crate) fn export_bundle_masked(
                     ids: vec![id.to_string()],
                     typed,
                     cited,
+                    offered: Vec::new(),
                     items: 0,
                     hidden: false,
                 }
@@ -360,6 +362,8 @@ pub(crate) fn export_bundle_masked(
         roots,
         Walk {
             excluded,
+            // Its buttons' targets are dependencies here: nothing is offered.
+            added: &BTreeSet::new(),
             follow_cited,
             limits,
             admit: &mut admit_all,
@@ -444,6 +448,7 @@ pub(crate) fn export_bundle_masked(
             quick_prompts: &quick_prompts.iter().collect::<Vec<_>>(),
             quick_apis: &quick_apis.iter().collect::<Vec<_>>(),
             texts: &texts,
+            pages: &[],
         },
         &carried,
         &graph.rows,

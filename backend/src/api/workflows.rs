@@ -6127,6 +6127,7 @@ pub async fn workflow_export_file(
     use axum::http::StatusCode;
     use axum::response::IntoResponse;
     let excluded = query.excluded();
+    let added = query.added();
 
     // #10 — bundle the transitive SubWorkflow children + every QP referenced
     // by a BatchQuickPrompt step across the whole graph, in ONE DB round-trip.
@@ -6152,6 +6153,7 @@ pub async fn workflow_export_file(
         // own, runs and discussions do not wait for it (KT-2669).
         .with_dedicated_read_conn(move |conn| {
             use crate::core::export_graph::{walk, Key, Loaded, Walk};
+            use crate::core::page_actions;
             // One snapshot: a save landing meanwhile cannot mix two states.
             let snapshot = conn.unchecked_transaction()?;
             let conn: &rusqlite::Connection = &snapshot;
@@ -6183,6 +6185,7 @@ pub async fn workflow_export_file(
                             ids: vec![workflow.id.clone()],
                             typed: workflow_export_edges(&workflow),
                             cited: known.cited_by(&masked),
+                            offered: Vec::new(),
                             items: 1,
                             bytes: json_size(&workflow),
                             hidden: export_hidden(
@@ -6201,6 +6204,7 @@ pub async fn workflow_export_file(
                                 ids: vec![prompt.id.clone()],
                                 typed: quick_prompt_export_edges(&prompt),
                                 cited: known.cited_in(&masked.prompt_template),
+                                offered: Vec::new(),
                                 items: 1,
                                 bytes: json_size(&prompt),
                                 hidden: export_hidden(
@@ -6222,6 +6226,7 @@ pub async fn workflow_export_file(
                                 &api.directive_ids,
                             ),
                             cited: Vec::new(),
+                            offered: Vec::new(),
                             items: 1,
                             bytes: json_size(&api),
                             hidden: export_hidden(read_scope, conn, "referenced_quick_apis", &api)?,
@@ -6234,6 +6239,7 @@ pub async fn workflow_export_file(
                             ids: vec![exec.id.clone()],
                             typed: Vec::new(),
                             cited: Vec::new(),
+                            offered: Vec::new(),
                             items: 1,
                             bytes: json_size(&exec),
                             hidden: export_hidden(
@@ -6277,6 +6283,7 @@ pub async fn workflow_export_file(
                                 ids,
                                 typed: Vec::new(),
                                 cited: Vec::new(),
+                                offered: page_actions::declared_targets(&exported.html),
                                 items: 1,
                                 bytes,
                                 hidden: export_hidden(
@@ -6299,6 +6306,7 @@ pub async fn workflow_export_file(
                                 Vec::new()
                             },
                             cited: known.cited_in(&text),
+                            offered: Vec::new(),
                             items: 0,
                             bytes: name.len() + text.len(),
                             // A skill's visibility is `admit`'s; a directive
@@ -6314,16 +6322,23 @@ pub async fn workflow_export_file(
                 Some(scope) => scope.sees(conn, key.0, &key.1),
                 None => Ok(true),
             };
-            let graph = walk(
+            let mut graph = walk(
                 vec![("workflow", root_id.clone())],
                 Walk {
                     excluded: &excluded,
+                    added: &added,
                     follow_cited,
                     limits,
                     admit: &mut admit,
                 },
                 &mut load,
             )?;
+            for (id, row) in &mut graph.rows {
+                // A button can run what was deleted since: nothing to offer.
+                if row.reason == Some(crate::models::CitedReason::PageAction) && !known.knows(id) {
+                    row.reason = Some(crate::models::CitedReason::Unreadable);
+                }
+            }
             let mut bundled = Vec::new();
             let mut qps = Vec::new();
             let mut qas = Vec::new();
@@ -6428,12 +6443,23 @@ pub async fn workflow_export_file(
         .collect();
     let report_prompts: Vec<&QuickPrompt> = referenced_quick_prompts.iter().collect();
     let report_apis: Vec<&QuickApi> = referenced_quick_apis.iter().collect();
+    let page_targets: Vec<(String, Vec<String>)> = referenced_pages
+        .iter()
+        .map(|page| {
+            let targets = crate::core::page_actions::declared_targets(&page.html);
+            (
+                page.title.clone(),
+                targets.into_iter().map(|(_, id)| id).collect(),
+            )
+        })
+        .collect();
     let mut report = crate::core::export_report::report(
         crate::core::export_report::Exported {
             workflows: &report_workflows,
             quick_prompts: &report_prompts,
             quick_apis: &report_apis,
             texts: &texts,
+            pages: &page_targets,
         },
         &carried,
         &rows,
@@ -7492,6 +7518,25 @@ async fn import_workflow_written(
             .map(|(source, target)| (source.to_ascii_lowercase(), target.clone()))
             .collect()
     };
+    // A button of a carried Artifact runs the copy that travelled with it.
+    if req.keep_pasted != Some(true) {
+        for (page, revision, _) in &mut pages_to_insert {
+            revision.html = crate::core::page_actions::retarget(
+                &revision.html,
+                req.project_id.as_deref(),
+                &|kind, id| {
+                    let copies = match kind {
+                        "workflow" => &wf_id_remap,
+                        "quick_prompt" => &qp_id_remap,
+                        "quick_api" => &qa_id_remap,
+                        _ => &qe_id_remap,
+                    };
+                    copies.get(id).cloned()
+                },
+            );
+            page.html_size_bytes = revision.html.len() as u64;
+        }
+    }
     let replace = |id: &str| pasted.get(id).cloned();
     if let Err(error) = replace_pasted_bundle_ids(&mut prepared, &mut qps_to_insert, &replace) {
         return Json(ApiResponse::err_coded(
@@ -7748,14 +7793,6 @@ async fn import_workflow_written(
                     copy,
                 )?;
             }
-            for (mut page, revision, datasets) in imported_pages {
-                if crate::db::live_pages::get_live_page(conn, &page.slug)?.is_some() {
-                    page.slug = format!("{}-{}", page.slug, &page.id[..8]);
-                }
-                crate::db::live_pages::create_live_page_in_transaction(
-                    conn, &page, &revision, &datasets, None,
-                )?;
-            }
             // A bundled resource can shadow a shared `ref:` an enabled
             // workflow already uses: that workflow goes off too.
             let mut connection_notes = Vec::new();
@@ -7889,6 +7926,15 @@ async fn import_workflow_written(
                 if w.id == root_id_for_return {
                     root_out = Some(w);
                 }
+            }
+            // Last: storing a page reads the targets of its buttons.
+            for (mut page, revision, datasets) in imported_pages {
+                if crate::db::live_pages::get_live_page(conn, &page.slug)?.is_some() {
+                    page.slug = format!("{}-{}", page.slug, &page.id[..8]);
+                }
+                crate::db::live_pages::create_live_page_in_transaction(
+                    conn, &page, &revision, &datasets, None,
+                )?;
             }
             let root_out = root_out.ok_or_else(|| {
                 anyhow::anyhow!("Import interne : workflow racine introuvable après insertion")

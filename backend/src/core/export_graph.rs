@@ -24,6 +24,8 @@ pub struct Loaded<T> {
     /// The saved objects its texts (a script, a prompt) write the id of, as
     /// the file writes them (a masked secret cites nothing).
     pub cited: Vec<Key>,
+    /// What the buttons of a page run: shown, and carried only when chosen.
+    pub offered: Vec<Key>,
     /// What it counts against [`Limits::items`] and [`Limits::bytes`].
     pub items: usize,
     pub bytes: usize,
@@ -40,6 +42,7 @@ pub struct Node<T> {
     ids: Vec<String>,
     typed: Vec<Key>,
     cited: Vec<Key>,
+    offered: Vec<Key>,
 }
 
 /// The most a file may hold, and what to say when the roots and what they
@@ -99,6 +102,8 @@ pub struct Graph<T> {
 /// limits, and whether the caller may see a cited object (a bridge token).
 pub struct Walk<'a> {
     pub excluded: &'a BTreeSet<String>,
+    /// The offered objects the user adds to the file.
+    pub added: &'a BTreeSet<String>,
     pub follow_cited: bool,
     pub limits: Limits,
     pub admit: &'a mut dyn FnMut(&Key) -> Result<bool>,
@@ -213,6 +218,7 @@ fn expand<T>(
             ids: loaded.ids,
             typed: loaded.typed,
             cited: loaded.cited,
+            offered: loaded.offered,
         });
     }
     Ok(())
@@ -223,6 +229,7 @@ fn expand<T>(
 pub fn walk<T>(roots: Vec<Key>, how: Walk<'_>, load: &mut Load<'_, T>) -> Result<Graph<T>> {
     let Walk {
         excluded,
+        added,
         follow_cited,
         limits,
         admit,
@@ -244,6 +251,8 @@ pub fn walk<T>(roots: Vec<Key>, how: Walk<'_>, load: &mut Load<'_, T>) -> Result
         loop {
             while let Some(node) = main.nodes.get(queued) {
                 queue.extend(node.cited.iter().cloned());
+                let chosen = |key: &&Key| added.contains(&key.1.to_ascii_lowercase());
+                queue.extend(node.offered.iter().filter(chosen).cloned());
                 queued += 1;
             }
             let Some(key) = queue.pop_front() else {
@@ -320,7 +329,7 @@ fn rows<T>(
     let typed = closure(nodes, &index, roots);
     let mut cited: BTreeMap<Key, Option<usize>> = BTreeMap::new();
     for node in nodes {
-        for key in &node.cited {
+        for key in node.cited.iter().chain(&node.offered) {
             let at = index.get(key).copied();
             if at.is_none_or(|at| !typed.contains(&at)) {
                 cited.insert(key.clone(), at);
@@ -337,6 +346,7 @@ fn rows<T>(
             )
         })
         .collect();
+    let offered: BTreeSet<&Key> = nodes.iter().flat_map(|node| &node.offered).collect();
     let mut rows = BTreeMap::new();
     for (key, at) in cited {
         let mut brought_by = None;
@@ -362,7 +372,11 @@ fn rows<T>(
                 included: at.is_some(),
                 reason: match brought_by {
                     Some(_) => Some(CitedReason::BroughtBack),
-                    None => failed.get(&key).copied(),
+                    None if at.is_some() || excluded.contains(&key.1) => None,
+                    None => failed
+                        .get(&key)
+                        .copied()
+                        .or_else(|| offered.contains(&key).then_some(CitedReason::PageAction)),
                 },
                 brought_by,
             },
@@ -418,6 +432,7 @@ mod tests {
                 items: 1,
                 bytes: 10,
                 hidden: false,
+                offered: Vec::new(),
             }))
         };
         let mut admit = |k: &Key| Ok(!hidden.contains(&k.1.as_str()));
@@ -425,6 +440,7 @@ mod tests {
             roots.iter().map(key).collect(),
             Walk {
                 excluded: &excluded.iter().map(|id| id.to_string()).collect(),
+                added: &BTreeSet::new(),
                 follow_cited: true,
                 limits,
                 admit: &mut admit,
@@ -588,6 +604,7 @@ mod tests {
                         .collect(),
                     _ => Vec::new(),
                 },
+                offered: Vec::new(),
                 items: 1,
                 bytes: if k.1 == "w4" { usize::MAX / 2 } else { 1 },
                 hidden: k.1 == "w5",
@@ -598,6 +615,7 @@ mod tests {
             vec![("workflow", "root".into())],
             Walk {
                 excluded: &BTreeSet::new(),
+                added: &BTreeSet::new(),
                 follow_cited: true,
                 limits: Limits {
                     bytes: REPORT_RESERVE + 100,
@@ -634,12 +652,14 @@ mod tests {
                 items: 1,
                 bytes: 1,
                 hidden: false,
+                offered: Vec::new(),
             }))
         };
         let walked = walk(
             vec![("workflow", "root".into())],
             Walk {
                 excluded: &BTreeSet::new(),
+                added: &BTreeSet::new(),
                 follow_cited: true,
                 limits: NONE,
                 admit: &mut admit_all,
@@ -664,12 +684,14 @@ mod tests {
                 items: 1,
                 bytes: 1,
                 hidden: false,
+                offered: Vec::new(),
             }))
         };
         let walked = walk(
             vec![("workflow", "root".into())],
             Walk {
                 excluded: &BTreeSet::new(),
+                added: &BTreeSet::new(),
                 follow_cited: false,
                 limits: NONE,
                 admit: &mut admit_all,
@@ -679,5 +701,61 @@ mod tests {
         .unwrap();
         assert_eq!(ids(&walked), ["root"]);
         assert_eq!(row_ids(&walked), [("w2", false)]);
+    }
+
+    /// KT-2673 — a button's workflow is shown, and carried only when chosen.
+    #[test]
+    fn what_a_page_runs_is_offered_and_never_added_alone() {
+        let key = |id: &str| ("workflow", id.to_string());
+        let run = |added: &[&str], excluded: &[&str]| {
+            let mut load = |k: &Key| -> Result<Option<Loaded<()>>> {
+                Ok(Some(Loaded {
+                    value: (),
+                    ids: vec![k.1.clone()],
+                    typed: match k.1.as_str() {
+                        "root" => vec![("page", "page".into())],
+                        "b" => vec![key("child")],
+                        _ => Vec::new(),
+                    },
+                    cited: Vec::new(),
+                    offered: match k.0 {
+                        "page" => vec![key("root"), key("b"), key("c")],
+                        _ => Vec::new(),
+                    },
+                    items: 1,
+                    bytes: 1,
+                    hidden: k.1 == "c",
+                }))
+            };
+            let set = |ids: &[&str]| ids.iter().map(|id| id.to_string()).collect();
+            walk(
+                vec![key("root")],
+                Walk {
+                    excluded: &set(excluded),
+                    added: &set(added),
+                    follow_cited: true,
+                    limits: NONE,
+                    admit: &mut admit_all,
+                },
+                &mut load,
+            )
+            .unwrap()
+        };
+        let carried = |graph: &Graph<()>| -> Vec<String> {
+            graph.nodes.iter().map(|node| node.id.clone()).collect()
+        };
+        let graph = run(&[], &[]);
+        assert_eq!(carried(&graph), ["root", "page"]);
+        // The page runs the exported workflow too: that cycle is no row.
+        assert_eq!(graph.rows.keys().collect::<Vec<_>>(), ["b", "c"]);
+        assert_eq!(graph.rows["b"].reason, Some(CitedReason::PageAction));
+        assert!(!graph.rows["b"].included);
+
+        let graph = run(&["b", "c"], &[]);
+        assert_eq!(carried(&graph), ["root", "page", "b", "child"]);
+        assert!(graph.rows["b"].included && graph.rows["b"].reason.is_none());
+        assert_eq!(graph.rows["c"].reason, Some(CitedReason::OutOfScope));
+        // An id chosen that no button runs brings nothing.
+        assert_eq!(carried(&run(&["other"], &[])), ["root", "page"]);
     }
 }

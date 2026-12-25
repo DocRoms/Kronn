@@ -454,6 +454,10 @@ describe('api.workflows (rest)', () => {
     expect(out.filename).toBe('workflow-wf-1.kronn-workflow.json'); // header absent → fallback name
     expect(out.blob).toBeInstanceOf(Blob);
   });
+  it('exportWorkflow says what the file leaves out and what it adds', async () => {
+    await workflows.exportWorkflow('wf-1', ['qp-1'], ['wf-2', 'wf-3']);
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/workflows/wf-1/export?exclude=qp-1&include=wf-2%2Cwf-3');
+  });
   it('exportWorkflow uses content-disposition filename when present', async () => {
     fetchMock.mockResolvedValue({
       ok: true,
@@ -483,7 +487,7 @@ describe('api.workflows (rest)', () => {
   // KT-2580 — the choices travel in the body; the path stands for the content shown.
   it('exportsApi.kept sends the choices in the body, never in the address', async () => {
     fetchMock.mockResolvedValue({ ok: true, status: 200, headers: { get: () => null }, blob: async () => new Blob(['x']) });
-    const request = { kind: 'workflow' as const, id: 'wf-1', exclude: ['qp-1'], keep: ['choice-1'] };
+    const request = { kind: 'workflow' as const, id: 'wf-1', exclude: ['qp-1'], include: ['wf-2'], keep: ['choice-1'] };
     const out = await exportsApi.kept(request, 'abc123', 'nightly.json');
     const [url, init] = fetchMock.mock.calls[0];
     expect(url).toMatch(/\/api\/exports\/abc123\/kept$/);

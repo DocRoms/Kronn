@@ -168,6 +168,9 @@ Release notes for 0.9.3 and earlier are available in the
 
 ### Fixed
 
+- Workflow export: when the file carries an Artifact, the dialog lists what the
+  Artifact's buttons launch and lets you add it. On import, those buttons launch
+  the imported copies; before, they silently stopped working (KT-2673).
 - **Vibe can run a command in a discussion with full access**, and read the files
   that access opens. Kronn refused both because Vibe names the action before it
   asks for permission. A refused command now says which level allows it. (#1390)

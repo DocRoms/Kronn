@@ -53,8 +53,8 @@ pub mod core {
     };
     pub use kronn_pinned_config::core::project_profile;
     pub use kronn_portability::core::{
-        binding_bundle, connection_import, export_graph, export_report, repository_bundles,
-        skill_bundle,
+        binding_bundle, connection_import, export_graph, export_report, page_actions,
+        repository_bundles, skill_bundle,
     };
     pub use kronn_task_journal::core::orchestration_messages;
     pub use kronn_workflow_steps::core::{

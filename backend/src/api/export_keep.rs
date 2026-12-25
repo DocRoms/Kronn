@@ -100,6 +100,7 @@ async fn export_file(
     let id = request.id.clone();
     let query = ExportQuery {
         exclude: request.exclude.join(","),
+        include: request.include.join(","),
         ..Default::default()
     };
     match request.kind {
