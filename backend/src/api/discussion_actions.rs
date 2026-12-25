@@ -193,11 +193,9 @@ async fn execute_claimed_action(
                 _ => {
                     // An agents refusal is stored coded: the card words it (KT-2323).
                     let coded = crate::workflows::run_preflight::coded_quick_prompt_refusal(
-                        &state,
                         response.error_code.as_deref(),
                         &response.error_params,
-                    )
-                    .await;
+                    );
                     let diagnostic = coded
                         .or(response.error)
                         .unwrap_or_else(|| "Quick Prompt launch failed".into());

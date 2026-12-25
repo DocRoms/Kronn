@@ -47,6 +47,16 @@ pub struct UnavailableAgent {
     /// Turned off in Settings at the launch, rather than missing from the machine.
     #[serde(default, skip_serializing_if = "is_false")]
     pub turned_off: bool,
+    /// All the prerequisites that were missing at the same launch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub native_setup: Option<NativeSetup>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NativeSetup {
+    pub not_installed: bool,
+    pub native_not_enabled: bool,
+    pub auth_required: bool,
 }
 
 fn is_false(value: &bool) -> bool {
@@ -58,6 +68,7 @@ impl UnavailableAgent {
     pub fn launch(agent: AgentType, disabled: &[AgentType]) -> Self {
         Self {
             turned_off: disabled.contains(&agent),
+            native_setup: None,
             step: String::new(),
             position: 0,
             agent,
@@ -121,12 +132,26 @@ pub fn parse_config_refusal(error: &str) -> Option<ConfigRefusal> {
     })
 }
 
-fn state(item: &UnavailableAgent) -> &'static str {
+fn state(item: &UnavailableAgent) -> String {
+    let mut reasons = Vec::new();
     if item.turned_off {
-        "turned off"
-    } else {
-        "not installed or not set up on this machine"
+        reasons.push("turned off");
     }
+    if let Some(setup) = &item.native_setup {
+        if setup.not_installed {
+            reasons.push("not installed");
+        }
+        if setup.native_not_enabled {
+            reasons.push("not allowed to start in Kronn");
+        }
+        if setup.auth_required {
+            reasons.push("not signed in");
+        }
+    }
+    if reasons.is_empty() {
+        reasons.push("not installed or not set up on this machine");
+    }
+    reasons.join(", ")
 }
 
 /// The wizard's default names (`step-N`, `main`) say nothing: such a step is named by its position.
@@ -223,6 +248,23 @@ pub fn refusal_params(
     if !turned_off.is_empty() {
         params.insert("turned_off".into(), turned_off);
     }
+    for item in missing {
+        if let Some(setup) = &item.native_setup {
+            for (code, missing) in [
+                ("not_installed", setup.not_installed),
+                ("native_not_enabled", setup.native_not_enabled),
+                ("auth_required", setup.auth_required),
+            ] {
+                if missing {
+                    let names = params.entry(code.to_owned()).or_default();
+                    if !names.is_empty() {
+                        names.push(',');
+                    }
+                    names.push_str(&format!("{:?}", item.agent));
+                }
+            }
+        }
+    }
     if matches!(launch, RefusedLaunch::Workflow) {
         params.insert(
             "steps".into(),
@@ -268,6 +310,7 @@ mod tests {
             reviewer: false,
             sub_workflow: None,
             turned_off: true,
+            native_setup: None,
         }
     }
 
@@ -284,6 +327,7 @@ mod tests {
                 reviewer: true,
                 sub_workflow: Some("enfant".into()),
                 turned_off: false,
+                native_setup: None,
             },
         ];
         let coded = agents_unavailable_error(&missing);

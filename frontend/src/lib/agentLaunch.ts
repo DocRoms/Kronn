@@ -1,7 +1,7 @@
 // KT-2323 — whether an agent can start here, and how a refused launch is said.
 import { CONCURRENCY_LIMIT_REACHED } from './actionDiagnostic';
 import { ApiRequestError } from './apiRequestError';
-import { AGENT_LABELS } from './constants';
+import { AGENT_LABELS, hasAgentRuntime } from './constants';
 import { refusalParams } from './userError';
 import type { QuickPrompt, WorkflowStep } from '../types/generated';
 
@@ -16,13 +16,15 @@ const AGENTS_UNAVAILABLE = 'agents_unavailable:';
 // The names the wizard gives a new step: internal, so a message names such a step by its position.
 export const isDefaultStepName = (name: string) => !name || name === 'main' || /^step-\d+$/.test(name);
 
-export type AgentLaunchBlock = 'not_installed' | 'not_enabled';
+export type AgentLaunchBlock = 'not_installed' | 'not_enabled' | 'native_not_enabled' | 'auth_required';
 
 export interface AgentLaunchState {
   agent_type: string;
   installed: boolean;
   runtime_available: boolean;
   enabled: boolean;
+  native_enabled?: boolean;
+  auth_ready?: boolean;
 }
 
 /** Why `agent` cannot start, by the server's rule (installed or runnable, and enabled). What needs no
@@ -31,8 +33,10 @@ export function agentLaunchBlock(agent: string, detections: readonly AgentLaunch
   if (agent === 'Custom' || agent === 'LiteLlm') return null;
   const detection = detections?.find(d => d.agent_type === agent);
   if (!detection) return null;
-  if (!detection.installed && !detection.runtime_available) return 'not_installed';
-  return detection.enabled ? null : 'not_enabled';
+  if (!hasAgentRuntime(detection)) return 'not_installed';
+  if (!detection.enabled) return 'not_enabled';
+  if (detection.native_enabled === false) return 'native_not_enabled';
+  return detection.auth_ready === false ? 'auth_required' : null;
 }
 
 /** The sentence that says why `agent` cannot start; `block` unknown reads « cannot start here ». */
@@ -40,6 +44,8 @@ export function agentBlockText(t: T, agent: string, block: AgentLaunchBlock | nu
   const label = AGENT_LABELS[agent] ?? agent;
   if (block === 'not_installed') return t('agentLaunch.notInstalled', label);
   if (block === 'not_enabled') return t('agentLaunch.notEnabled', label);
+  if (block === 'native_not_enabled') return t('agentLaunch.nativeRequired', label);
+  if (block === 'auth_required') return t('agentLaunch.authRequired', label);
   return t('agentLaunch.unavailable', label);
 }
 
@@ -152,7 +158,15 @@ export function agentsRefusalText(
   const agents = (params.agents ?? '').split(',').filter(Boolean);
   if (agents.length === 0) return null;
   const turnedOff = (params.turned_off ?? '').split(',');
-  const reasons = agents.map(agent => agentBlockText(t, agent, refusedBlock(agent, turnedOff.includes(agent), detections)));
+  const reasons = agents.map(agent => {
+    const issues: AgentLaunchBlock[] = [];
+    if (turnedOff.includes(agent)) issues.push('not_enabled');
+    for (const code of ['not_installed', 'native_not_enabled', 'auth_required'] as const) {
+      if (params[code]?.split(',').includes(agent)) issues.push(code);
+    }
+    if (issues.length === 0) return agentBlockText(t, agent, agentLaunchBlock(agent, detections));
+    return issues.map(issue => agentBlockText(t, agent, issue)).join(' ');
+  });
   return t(params.launch === 'discussion' ? 'agentLaunch.discussionRefused' : 'agentLaunch.quickPromptRefused', reasons.join(' · '));
 }
 

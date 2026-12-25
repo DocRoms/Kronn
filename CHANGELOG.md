@@ -599,6 +599,9 @@ Release notes for 0.9.3 and earlier are available in the
   now explain refusals in your language. If Git finished cloning before
   the project could be saved, Kronn names the folder you can reuse
   (KT-2377).
+- Agents: Gemini CLI can use its stored API key without Kronn reading it.
+  Settings separates the permission to start a native agent from sign-in.
+  A discussion or Quick Prompt reports all missing setup steps together (KT-2680).
 
 ### Internal
 

@@ -91,11 +91,12 @@ import '../../pages/SettingsPage.css';
 import { usePlural } from './usePlural';
 
 /** KT-1925 — the state an agent card's status badge says. */
-type AgentCardState = 'ready' | 'disabled' | 'auth-required' | 'missing';
+type AgentCardState = 'ready' | 'disabled' | 'auth-required' | 'native-required' | 'missing';
 const AGENT_STATE_TONE: Record<AgentCardState, StatusTone> = {
-  ready: 'success', disabled: 'neutral', 'auth-required': 'warning', missing: 'neutral',
+  'native-required': 'warning', ready: 'success', disabled: 'neutral', 'auth-required': 'warning', missing: 'neutral',
 };
 const AGENT_STATE_LABEL = {
+  'native-required': 'config.nativeRequired',
   ready: 'config.enabled', disabled: 'config.disabled', 'auth-required': 'config.agentAuthRequired', missing: 'config.agentNotInstalled',
 } as const satisfies Record<AgentCardState, string>;
 
@@ -1180,11 +1181,9 @@ export function AgentsSection({
           const ready = isUsable(agent);
           const agentState: AgentCardState = !agent.enabled
             ? 'disabled'
-            : !authReady
-              ? 'auth-required'
-              : agent.installed || agent.runtime_available
-                ? 'ready'
-                : 'missing';
+            : agent.native_enabled === false
+              ? 'native-required'
+              : !authReady ? 'auth-required' : ready ? 'ready' : 'missing';
           const updateAvailable = Boolean(agent.installed && agent.version && agent.latest_version
             && isUpdateAvailable(agent.version, agent.latest_version));
           const agentMenuItems: MenuItem[] = [
@@ -1460,7 +1459,15 @@ export function AgentsSection({
                         </Button>
                       </div>
                     )}
-                    {!authReady && agent.enabled && (
+                    {agent.native_enabled !== undefined && agent.installed && (
+                      <div className="text-xs text-muted mt-2" data-testid={`agent-setup-${agent.agent_type}`}>
+                        {t('config.agentInstalled')}
+                        {agentState !== 'native-required' && <> · {t(agent.native_enabled ? 'config.nativeAllowed' : 'config.nativeRequired')}</>}
+                        {agent.auth_ready === undefined && <> · {t('config.authUnknown')}</>}
+                        {agent.auth_ready === true && agent.agent_type === 'GeminiCli' && <> · {t('config.authReady')}</>}
+                      </div>
+                    )}
+                    {!authReady && (
                       <div className="set-agent-auth-required" role="note">
                         <AlertTriangle size={13} aria-hidden="true" />
                         <span>
@@ -1486,25 +1493,25 @@ export function AgentsSection({
                     )}
                   </div>
             {ready && renderModelsBlock(agent)}
-            {ready && hasAccessLevel && (
+            {hasAccessLevel && (ready || (agent.installed && agent.native_enabled !== undefined)) && (
               <div className="set-agent-access-row">
                 {isNativeAgent(agent.agent_type) && (
                   <NativeEnableSwitch
                     agent={agent.agent_type}
                     agentName={agent.name}
-                    enabled={isNativeEnabled(agentAccess, agent.agent_type)}
-                    onChanged={refetchAgentAccess}
+                    enabled={agent.native_enabled ?? isNativeEnabled(agentAccess, agent.agent_type)}
+                    onChanged={() => { refetchAgentAccess(); refetchAgents(); }}
                     onError={message => toast(message, 'error')}
                   />
                 )}
-                <AgentAccessLine
+                {ready && <AgentAccessLine
                   agent={agent.agent_type}
                   agentName={agent.name}
                   view={accessView}
                   forcedInContainer={(effectiveAccess ?? []).some(
                     row => row.agent === agent.agent_type && row.full_access && row.reason === 'forced_in_container',
                   )}
-                />
+                />}
               </div>
             )}
             {tf && expandedAgents.has(agent.agent_type) && (

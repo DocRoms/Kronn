@@ -1539,6 +1539,31 @@ describe('AgentsSection — ready, to finish and to install', () => {
     expect(screen.getByTestId('agent-ready-count')).toHaveTextContent('config.agentReadyCount.one:1');
   });
 
+  it('keeps both missing steps visible and the native switch reachable', () => {
+    renderSection({ agents: [makeAgent({
+      name: 'Gemini CLI', agent_type: 'GeminiCli', installed: true, enabled: true,
+      native_enabled: false, auth_ready: false, auth_setup_command: 'gemini',
+    })] });
+    expect(screen.getByTestId('agent-status-GeminiCli')).toHaveAttribute('data-state', 'native-required');
+    expect(screen.getByTestId('agent-setup-GeminiCli')).toHaveTextContent('config.agentInstalled');
+    expect(screen.getByTestId('agent-native-enabled-GeminiCli')).not.toBeChecked();
+    expect(screen.getByText('gemini')).toBeTruthy();
+    expect(screen.queryByTestId('agent-models-GeminiCli')).toBeNull();
+  });
+
+  it('lets the CLI check an unknown login but never marks a blocked Copilot ready', () => {
+    const agent = makeAgent({ name: 'GitHub Copilot', agent_type: 'CopilotCli', installed: true, enabled: true });
+    renderSection({ agents: [{ ...agent, native_enabled: false }] });
+    expect(screen.getByTestId('agent-status-CopilotCli')).toHaveAttribute('data-state', 'native-required');
+    expect(screen.queryByTestId('agent-models-CopilotCli')).toBeNull();
+    cleanup();
+    renderSection({ agents: [{ ...agent, native_enabled: true }] });
+    expect(screen.getByTestId('agent-status-CopilotCli')).toHaveAttribute('data-state', 'ready');
+    expect(screen.getByTestId('agent-setup-CopilotCli')).toHaveTextContent('config.authUnknown');
+    expect(screen.getByTestId('agent-native-enabled-CopilotCli')).toBeChecked();
+    expect(screen.getByTestId('agent-models-CopilotCli')).toBeTruthy();
+  });
+
   it('keeps a paused CLI compact, then shows the sign-in step before its models', () => {
     const kiro = makeAgent({
       name: 'Kiro', agent_type: 'Kiro', installed: true, runtime_available: true, enabled: false,

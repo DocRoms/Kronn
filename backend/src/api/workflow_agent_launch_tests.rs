@@ -94,6 +94,7 @@ async fn a_launch_whose_agent_is_not_enabled_records_no_run_and_says_why() {
             reviewer: false,
             sub_workflow: None,
             turned_off: true,
+            native_setup: None,
         }]
     );
 
@@ -160,7 +161,8 @@ async fn saved_quick_prompt(state: &AppState, id: &str, agent: &str, connection:
 }
 
 const QP_KIRO_TURNED_OFF: &str = "Quick Prompt 'Triage' not launched, no discussion was \
-     created: Kiro is turned off. Install or enable the agent in Settings › Agents and \
+     created: Kiro is turned off, not installed, not allowed to start in Kronn. \
+     Install or enable the agent in Settings › Agents and \
      models, or choose another one.";
 
 fn refused_for<T: serde::Serialize>(answer: &ApiResponse<T>, agents: &str) {

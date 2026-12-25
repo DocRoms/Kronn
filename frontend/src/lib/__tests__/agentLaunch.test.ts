@@ -18,6 +18,18 @@ const states: AgentLaunchState[] = [
 ];
 
 describe('agentLaunchBlock', () => {
+  it('distinguishes the native switch, a missing binary and a login the CLI will check', () => {
+    const agent = { agent_type: 'GeminiCli', installed: true, runtime_available: true, enabled: true, native_enabled: true };
+    expect(agentLaunchBlock('GeminiCli', [agent])).toBeNull();
+    expect(agentLaunchBlock('GeminiCli', [{ ...agent, installed: false }])).toBe('not_installed');
+    expect(agentLaunchBlock('GeminiCli', [{ ...agent, native_enabled: false }])).toBe('native_not_enabled');
+    expect(agentLaunchBlock('GeminiCli', [{ ...agent, auth_ready: false }])).toBe('auth_required');
+    const text = agentsRefusalText(t, 'agents_unavailable', {
+      launch: 'discussion', agents: 'GeminiCli', native_not_enabled: 'GeminiCli', auth_required: 'GeminiCli',
+    }, [agent]);
+    expect(text).toContain('agentLaunch.nativeRequired(Gemini CLI) agentLaunch.authRequired(Gemini CLI)');
+  });
+
   it('applies the server rule: installed or runnable, and enabled', () => {
     expect(agentLaunchBlock('ClaudeCode', states)).toBeNull();
     expect(agentLaunchBlock('Codex', states)).toBe('not_installed');

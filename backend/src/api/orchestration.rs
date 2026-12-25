@@ -377,8 +377,9 @@ pub(crate) fn available_agent_types(
         .into_iter()
         .filter(|agent| {
             agent.enabled
-                && agent.auth_ready.unwrap_or(true)
-                && (agent.installed || agent.runtime_available)
+                && agent.native_enabled != Some(false)
+                && agent.auth_ready != Some(false)
+                && (agent.installed || (agent.native_enabled.is_none() && agent.runtime_available))
         })
         .map(|agent| agent.agent_type)
         .collect()
@@ -28628,6 +28629,7 @@ pub mod tests {
                 host_managed: false,
                 host_label: None,
                 runtime_available,
+                native_enabled: None,
                 auth_ready: Some(auth_ready),
                 auth_setup_command: None,
                 auth_reason: None,
@@ -28638,7 +28640,13 @@ pub mod tests {
                 fallback_command: None,
             }
         };
+        let mut blocked = detection(AgentType::CopilotCli, true, true, true, true);
+        blocked.native_enabled = Some(false);
+        let mut no_binary = detection(AgentType::GeminiCli, false, true, true, true);
+        no_binary.native_enabled = Some(true);
         let available = available_agent_types(vec![
+            blocked,
+            no_binary,
             detection(AgentType::Codex, true, false, true, true),
             detection(AgentType::ClaudeCode, true, false, false, true),
             detection(AgentType::Vibe, false, true, true, false),
@@ -28664,6 +28672,7 @@ pub mod tests {
             host_managed: false,
             host_label: None,
             runtime_available: true,
+            native_enabled: None,
             auth_ready: Some(true),
             auth_setup_command: None,
             auth_reason: None,
@@ -28920,6 +28929,7 @@ pub mod tests {
                 host_managed: false,
                 host_label: None,
                 runtime_available,
+                native_enabled: None,
                 auth_ready: Some(true),
                 auth_setup_command: None,
                 auth_reason: None,
@@ -29593,6 +29603,7 @@ pub mod tests {
             host_managed: false,
             host_label: None,
             runtime_available: true,
+            native_enabled: None,
             auth_ready: Some(true),
             auth_setup_command: None,
             auth_reason: None,
@@ -29627,6 +29638,7 @@ pub mod tests {
             host_managed: false,
             host_label: None,
             runtime_available: true,
+            native_enabled: None,
             auth_ready: Some(true),
             auth_setup_command: None,
             auth_reason: None,
@@ -29714,6 +29726,7 @@ pub mod tests {
             host_managed: false,
             host_label: None,
             runtime_available: installed,
+            native_enabled: None,
             auth_ready: Some(true),
             auth_setup_command: None,
             auth_reason: None,

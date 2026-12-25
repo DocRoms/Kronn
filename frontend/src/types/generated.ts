@@ -514,7 +514,11 @@ gate_status: string, override_value?: string | null,
  */
 code_locations?: string | null, created_at: string, resolved_at?: string | null, };
 
-export type AgentDetection = { name: string, agent_type: AgentType, installed: boolean, enabled: boolean, path: string | null,
+export type AgentDetection = { name: string, agent_type: AgentType, installed: boolean, enabled: boolean,
+/**
+ * Separate permission to run a native ACP agent. Absent for other routes.
+ */
+native_enabled?: boolean, path: string | null,
 /**
  * Resolved package-runner executable and argv when no installed CLI was found.
  */
@@ -537,8 +541,7 @@ version_source_url?: string, origin: string, install_command: string | null, hos
 runtime_available: boolean,
 /**
  * Whether Kronn has the authentication material required by this runner.
- * `None` is the backward-compatible wire value for older detection paths;
- * API responses produced by the current backend always set it.
+ * Absent when only the CLI can tell. Unknown does not prevent a launch.
  */
 auth_ready?: boolean,
 /**

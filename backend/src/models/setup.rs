@@ -1760,15 +1760,20 @@ impl AgentsConfig {
     /// Whether a native agent is enabled in this config (the switch it ran
     /// under counts as an enable).
     pub fn native_enabled_for(&self, agent: &AgentType) -> bool {
+        self.native_permission(agent) == Some(true)
+    }
+
+    /// The native launch switch, absent for agents without one.
+    pub fn native_permission(&self, agent: &AgentType) -> Option<bool> {
         let slot = match agent {
             AgentType::OpenCode => &self.open_code,
             AgentType::GeminiCli => &self.gemini_cli,
             AgentType::CopilotCli => &self.copilot_cli,
             AgentType::Kiro => &self.kiro,
             AgentType::Vibe => &self.vibe,
-            _ => return false,
+            _ => return None,
         };
-        slot.native_enabled || slot.full_access
+        Some(slot.native_enabled || slot.full_access)
     }
 
     /// Enables every native agent whose full-access switch is on; `true` when
@@ -2371,6 +2376,10 @@ pub struct AgentDetection {
     pub installed: bool,
     #[serde(default = "default_true")]
     pub enabled: bool,
+    /// Separate permission to run a native ACP agent. Absent for other routes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub native_enabled: Option<bool>,
     pub path: Option<String>,
     /// Resolved package-runner executable and argv when no installed CLI was found.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2400,8 +2409,7 @@ pub struct AgentDetection {
     #[serde(default)]
     pub runtime_available: bool,
     /// Whether Kronn has the authentication material required by this runner.
-    /// `None` is the backward-compatible wire value for older detection paths;
-    /// API responses produced by the current backend always set it.
+    /// Absent when only the CLI can tell. Unknown does not prevent a launch.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub auth_ready: Option<bool>,
