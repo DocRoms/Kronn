@@ -58,7 +58,6 @@ export function ArtifactImportDialog({ onClose, onImported, initialProjectId, in
   // KT-2203 — the Quick Prompts this import stored without a connection.
   const [followUps, setFollowUps] = useState<ConnectionImportNote[]>([]);
   const partialRef = useRef<ArtifactImportResult | null>(null);
-  useEffect(() => { partialRef.current = partial; }, [partial]);
   // Once imported, closing the dialog in any way opens the new Artifact.
   const dismiss = useCallback(() => {
     if (partialRef.current) onImported(partialRef.current.artifact);
@@ -164,6 +163,8 @@ export function ArtifactImportDialog({ onClose, onImported, initialProjectId, in
       // Something is left to do: the dialog says what before it opens it.
       if (result.not_allowed_embed_origins.length > 0 || left.length > 0 || (result.warnings ?? []).length > 0) {
         setFollowUps(left);
+        // Set with the state: an Escape before the next effect must open the Artifact.
+        partialRef.current = result;
         setPartial(result);
       } else onImported(result.artifact);
     } catch (cause) { if (!isStrongDeclined(cause)) { setError(userError(cause)); setDirty(true); } }

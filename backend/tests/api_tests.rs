@@ -2873,6 +2873,59 @@ async fn workflow_import_database_snapshot(state: &AppState) -> Vec<(String, Vec
 }
 
 #[tokio::test]
+async fn workflow_import_preview_and_confirmation_code_invalid_files_and_preserve_limits() {
+    let (state, exported) = workflow_portability_fixture().await;
+    let app = build_router_with_auth(state.clone(), false);
+    let before = workflow_import_database_snapshot(&state).await;
+    let mut newer = exported.clone();
+    newer["version"] = serde_json::json!(999);
+    let mut other = exported.clone();
+    other["kind"] = serde_json::json!("kronn.quick_prompt");
+    for route in ["/api/workflows/import/preview", "/api/workflows/import"] {
+        for (content, code) in [
+            ("{".to_string(), "workflow_import_file"),
+            (other.to_string(), "workflow_import_file"),
+            (newer.to_string(), "workflow_import_version"),
+        ] {
+            let (_, answer) =
+                post_json(app.clone(), route, serde_json::json!({"content": content})).await;
+            assert_eq!(answer["error_code"], code, "{route}: {answer}");
+            assert!(answer["error"].as_str().is_some_and(|s| !s.is_empty()));
+            if code == "workflow_import_version" {
+                assert_eq!(
+                    answer["error_params"]["max"],
+                    exported["version"].to_string()
+                );
+            }
+        }
+    }
+
+    let mut file = exported.clone();
+    for (steps, code) in [
+        (vec![], "workflow_save_steps_empty"),
+        (
+            vec![exported["workflow"]["steps"][0].clone(); 21],
+            "workflow_save_too_many_steps",
+        ),
+    ] {
+        file["workflow"]["steps"] = Value::Array(steps);
+        let (_, answer) = post_json(
+            app.clone(),
+            "/api/workflows/import",
+            serde_json::json!({"content": file.to_string()}),
+        )
+        .await;
+        assert_eq!(answer["error_code"], code, "{answer}");
+        if code == "workflow_save_too_many_steps" {
+            assert_eq!(answer["error_params"]["max"], "20");
+        } else {
+            assert_eq!(answer["error"], "Workflow must have at least one step");
+        }
+    }
+    assert_eq!(before, workflow_import_database_snapshot(&state).await);
+}
+
+#[tokio::test]
 async fn workflow_import_legacy_formats_keep_existing_unbundled_references() {
     let (state, exported) = workflow_portability_fixture().await;
     let app = build_router_with_auth(state.clone(), false);
@@ -29620,6 +29673,94 @@ Read [docs/AGENTS.md](docs/AGENTS.md) — tiered context loader (load only what 
             .await
             .unwrap();
         run_id
+    }
+
+    /// KT-2377 — the UI translates the stage that failed. API clients keep the
+    /// original detail, including Git's diagnostic, on the same HTTP status.
+    #[tokio::test]
+    async fn test_worktree_refusals_name_the_stage_and_keep_the_detail() {
+        let state = test_state();
+        let app = || build_router_with_auth(state.clone(), false);
+        let run_id = seed_terminal_run(&state, kronn::models::RunStatus::Success).await;
+        let id = run_id.clone();
+        let wf_id = state
+            .db
+            .with_conn(move |conn| {
+                let mut run = kronn::db::workflows::get_run(conn, &id)?
+                    .ok_or_else(|| anyhow::anyhow!("missing seeded run"))?;
+                run.produced_branches.push(kronn::models::ProducedBranch {
+                    branch_name: "test-branch".into(),
+                    head_sha: "a".repeat(40),
+                    ahead: 1,
+                    pushed_upstream: false,
+                });
+                kronn::db::workflows::update_run(conn, &run)?;
+                Ok(run.workflow_id)
+            })
+            .await
+            .unwrap();
+        let uri = format!("/api/workflows/{wf_id}/runs/{run_id}/test-worktree");
+        let check = |(status, body): (StatusCode, Value), code: &str, detail: &str| {
+            assert_eq!(status, StatusCode::OK, "{body}");
+            assert_eq!(body["success"], false, "{body}");
+            assert_eq!(body["error_code"], code, "{body}");
+            assert!(
+                body["error"]
+                    .as_str()
+                    .is_some_and(|s| s.starts_with(detail)),
+                "{body}"
+            );
+        };
+        check(
+            post_json(app(), &uri, serde_json::json!({"branch_index":1})).await,
+            "test_worktree_branch",
+            "No produced branch",
+        );
+        check(
+            post_json(app(), &uri, serde_json::json!({})).await,
+            "test_worktree_project",
+            "Workflow has no project",
+        );
+        check(
+            delete_json(app(), &uri).await,
+            "test_worktree_project",
+            "Workflow has no project",
+        );
+
+        let repo = tempfile::tempdir().unwrap();
+        let project_id = seed_project_with_repo(&state, repo.path()).await;
+        state
+            .db
+            .with_conn(move |conn| {
+                conn.execute(
+                    "UPDATE workflow_runs SET project_id = ?1 WHERE id = ?2",
+                    [&project_id, &run_id],
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        // A file in the way works even when the suite runs as root.
+        let parent = repo.path().join(".kronn");
+        std::fs::write(&parent, "occupied").unwrap();
+        check(
+            post_json(app(), &uri, serde_json::json!({})).await,
+            "test_worktree_parent",
+            "Failed to create parent dir:",
+        );
+        std::fs::remove_file(parent).unwrap();
+        // No such commit exists in this empty directory.
+        check(
+            post_json(app(), &uri, serde_json::json!({})).await,
+            "test_worktree_create",
+            "git worktree add failed:",
+        );
+        repo.close().unwrap();
+        check(
+            delete_json(app(), &uri).await,
+            "test_worktree_cleanup",
+            "the test worktree was not removed:",
+        );
     }
 
     #[tokio::test]

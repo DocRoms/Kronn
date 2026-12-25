@@ -9,7 +9,7 @@
 //     surfaces a step-type-aware activity hint + ticking elapsed
 //     counter instead of the static "running…" placeholder.
 
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, act, fireEvent, within, waitFor } from '@testing-library/react';
 import { buildApiMock } from '../../../test/apiMock';
 import type { WorkflowRun, WorkflowStep, StepResult, StepShadowComparison, WorkflowAgentAttempt } from '../../../types/generated';
@@ -18,6 +18,8 @@ vi.mock('../../../lib/api', () => buildApiMock());
 
 import { RunDetail } from '../RunDetail';
 import { workflows as workflowsApi } from '../../../lib/api';
+import { ApiRequestError } from '../../../lib/apiRequestError';
+import { StrongConfirmDeclined } from '../../../lib/strongConfirm';
 import { runStatusTimeline, tryParseTriageManifest } from '../../../lib/workflowUiUtils';
 
 const t = (key: string, ...args: (string | number)[]) =>
@@ -1422,6 +1424,8 @@ describe('tryParseTriageManifest — JSON extraction from Gate message (0.8.3)',
 });
 
 describe('RunDetail — B5 (0.6.0 UX pass) WaitingApproval badge + PausedSince', () => {
+  afterEach(() => { vi.useRealTimers(); });
+
   beforeEach(() => {
     // Freeze the clock so PausedSince is deterministic. Run started at
     // 12:00:00 + 1 step took 60s (gate enters at 12:01:00). "Now" is
@@ -1524,6 +1528,73 @@ describe('RunDetail — ProducedBranches panel', () => {
     // Same for missing field (legacy run row).
     rerender(<RunDetail run={mkRun({ status: 'Success' })} onDelete={() => {}} />);
     expect(screen.queryByText(/wf\.produced\.title/)).not.toBeInTheDocument();
+  });
+
+  const savedBranch = { branch_name: 'kronn/A/11111111', head_sha: '1'.repeat(40), ahead: 1, pushed_upstream: false };
+  const showBranch = () => render(<RunDetail run={mkRun({ produced_branches: [savedBranch] })} onDelete={() => {}} />);
+  const clickBranch = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
+
+  it('translates a failed checkout, keeps Git detail folded and allows retry', async () => {
+    const error = 'git worktree add failed: ' + 'branch'.repeat(30);
+    vi.mocked(workflowsApi.createTestWorktree)
+      .mockRejectedValueOnce(new ApiRequestError(error, 'test_worktree_create', { error }))
+      .mockResolvedValueOnce({ ...savedBranch, worktree_path: '/work/test' });
+    showBranch();
+    clickBranch('wf.produced.test');
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('refusal.testWorktreeCreate');
+    const detail = within(alert).getByText(error).closest('details');
+    expect(detail).not.toBeNull();
+    expect(detail).not.toHaveAttribute('open');
+    clickBranch('wf.produced.test');
+    expect(await screen.findByText('/work/test')).toBeVisible();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('keeps the path after cleanup fails, respects cancellation and clears the error after retry', async () => {
+    vi.mocked(workflowsApi.createTestWorktree).mockResolvedValueOnce({ ...savedBranch, worktree_path: '/work/test' });
+    const error = 'the test worktree was not removed: busy';
+    vi.mocked(workflowsApi.deleteTestWorktree)
+      .mockRejectedValueOnce(new StrongConfirmDeclined(new ApiRequestError('Confirm')))
+      .mockRejectedValueOnce(new ApiRequestError(error, 'test_worktree_cleanup', { error }))
+      .mockResolvedValueOnce(undefined);
+    showBranch();
+    clickBranch('wf.produced.test');
+    await screen.findByText('/work/test');
+    clickBranch('wf.produced.cleanup');
+    await waitFor(() => expect(screen.getByRole('button', { name: 'wf.produced.cleanup' })).toBeEnabled());
+    expect(screen.queryByRole('alert')).toBeNull();
+    clickBranch('wf.produced.cleanup');
+    expect(await screen.findByRole('alert')).toHaveTextContent('refusal.testWorktreeCleanup');
+    expect(screen.getByText('/work/test')).toBeVisible();
+    clickBranch('wf.produced.cleanup');
+    await screen.findByRole('button', { name: 'wf.produced.test' });
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.queryByText('/work/test')).toBeNull();
+  });
+
+  it.each([
+    ['not_found', 'refusal.testWorktreeNotFound'],
+    ['internal', 'refusal.testWorktreeInternal'],
+    [undefined, 'Old server detail'],
+  ])('keeps the existing %s lookup contract and older servers readable', async (code, message) => {
+    const error = 'Old server detail';
+    vi.mocked(workflowsApi.createTestWorktree).mockRejectedValueOnce(new ApiRequestError(error, code, { error }));
+    showBranch();
+    clickBranch('wf.produced.test');
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(message);
+    expect(alert.querySelectorAll('details')).toHaveLength(code ? 1 : 0);
+  });
+
+  it('forgets a checkout when opening another run with the same branch', async () => {
+    vi.mocked(workflowsApi.createTestWorktree).mockResolvedValueOnce({ ...savedBranch, worktree_path: '/work/test' });
+    const { rerender } = showBranch();
+    clickBranch('wf.produced.test');
+    await screen.findByText('/work/test');
+    rerender(<RunDetail run={mkRun({ id: 'run-2', produced_branches: [savedBranch] })} onDelete={() => {}} />);
+    expect(screen.queryByText('/work/test')).toBeNull();
+    expect(screen.getByRole('button', { name: 'wf.produced.test' })).toBeEnabled();
   });
 
   it('renders one row per branch when there are several', () => {

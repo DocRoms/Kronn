@@ -3,6 +3,9 @@ import { newTabClickProps } from '../../lib/newTabNavigation';
 import { workflowPath } from '../../lib/routes';
 import { useT } from '../../lib/I18nContext';
 import { workflows as workflowsApi } from '../../lib/api';
+import { ApiRequestError } from '../../lib/apiRequestError';
+import { isStrongDeclined } from '../../lib/strongConfirm';
+import { localizedRefusal, refusalDetail, refusalMessage } from '../../lib/userError';
 import type { WorkflowRun, WorkflowStep, DecideRunRequest, ProducedBranch, QuotaWait, StepShadowComparison } from '../../types/generated';
 import { formatCost, runSpend } from '../../lib/shadowRuns';
 import { quotaPauseLabel } from '../../lib/quotaPause';
@@ -654,11 +657,23 @@ function ProducedBranchesPanel({
   t: (key: string, ...args: (string | number)[]) => string;
 }) {
   const { tp } = useT();
-  type State = { kind: 'idle' } | { kind: 'creating' } | { kind: 'ready', path: string } | { kind: 'error', msg: string };
+  type State =
+    | { kind: 'idle', error?: ApiRequestError | string }
+    | { kind: 'creating' }
+    | { kind: 'ready', path: string, removing?: boolean, error?: ApiRequestError | string };
   const [state, setState] = useState<Record<number, State>>({});
 
   const setStateFor = (i: number, s: State) =>
     setState(prev => ({ ...prev, [i]: s }));
+
+  const asError = (e: unknown) => e instanceof ApiRequestError ? e : refusalMessage(e);
+  const errorText = (error: ApiRequestError | string | undefined) => {
+    if (!(error instanceof ApiRequestError)) return error;
+    // These lookup codes are shared by unrelated API routes.
+    if (error.code === 'not_found') return t('refusal.testWorktreeNotFound');
+    if (error.code === 'internal') return t('refusal.testWorktreeInternal');
+    return localizedRefusal(error, t);
+  };
 
   const onCreate = async (i: number) => {
     setStateFor(i, { kind: 'creating' });
@@ -668,15 +683,22 @@ function ProducedBranchesPanel({
       const res = await workflowsApi.createTestWorktree(run.workflow_id, run.id, i);
       setStateFor(i, { kind: 'ready', path: res.worktree_path });
     } catch (e) {
-      setStateFor(i, { kind: 'error', msg: e instanceof Error ? e.message : String(e) });
+      setStateFor(i, { kind: 'idle', error: asError(e) });
     }
   };
 
-  const onCleanup = async (i: number) => {
+  const onCleanup = async (i: number, path: string) => {
+    setStateFor(i, { kind: 'ready', path, removing: true });
     try {
       await workflowsApi.deleteTestWorktree(run.workflow_id, run.id);
       setStateFor(i, { kind: 'idle' });
-    } catch { /* swallow */ }
+    } catch (e) {
+      if (isStrongDeclined(e)) {
+        setStateFor(i, { kind: 'ready', path });
+        return;
+      }
+      setStateFor(i, { kind: 'ready', path, error: asError(e) });
+    }
   };
 
   const copy = (s: string) => navigator.clipboard?.writeText(s).catch(() => {});
@@ -689,6 +711,9 @@ function ProducedBranchesPanel({
       </div>
       {branches.map((b, i) => {
         const st = state[i] ?? { kind: 'idle' };
+        const error = st.kind === 'creating' ? undefined : st.error;
+        const detail = refusalDetail(error);
+        const message = errorText(error);
         const checkoutCmd = `git checkout ${b.branch_name}`;
         const diffCmd = `git log -p ${b.head_sha}~..${b.head_sha}`;
         return (
@@ -753,19 +778,26 @@ function ProducedBranchesPanel({
                   <button
                     type="button"
                     className="wf-small-btn wf-small-btn-delete-all"
-                    onClick={() => onCleanup(i)}
+                    disabled={st.removing}
+                    onClick={() => onCleanup(i, st.path)}
                     title={t('wf.produced.cleanup')}
                   >
                     <Trash2 size={9} /> {t('wf.produced.cleanup')}
                   </button>
                 </>
               )}
-              {st.kind === 'error' && (
-                <span className="wf-produced-error" title={st.msg}>
-                  <AlertTriangle size={9} /> {st.msg.slice(0, 80)}
-                </span>
-              )}
             </div>
+            {message && (
+              <Notice tone="danger">
+                {message}
+                {detail && detail !== message && (
+                  <details>
+                    <summary>{t('common.details')}</summary>
+                    {detail}
+                  </details>
+                )}
+              </Notice>
+            )}
           </div>
         );
       })}
@@ -996,7 +1028,7 @@ export function RunDetail({ run, workflowSteps, shadowSteps, onDelete, onCancel,
           (typically because push failed). The agent's work is otherwise
           invisible to non-git-experts. */}
       {run.produced_branches && run.produced_branches.length > 0 && (
-        <ProducedBranchesPanel run={run} branches={run.produced_branches} t={t} />
+        <ProducedBranchesPanel key={run.id} run={run} branches={run.produced_branches} t={t} />
       )}
 
       {(interrupted || stopReason) && (

@@ -12,7 +12,8 @@ import { useT } from '../lib/I18nContext';
 import { isNoOpRun, isWorkflowRunning } from '../lib/runFilters';
 import { workflows as workflowsApi, discussions as discussionsApi, quickPrompts as quickPromptsApi, quickApis as quickApisApi, quickExecs as quickExecsApi, mcps as mcpsApi, skills as skillsApi, projects as projectsApi, profiles as profilesApi, directives as directivesApi, externalApi as externalApiConnections, autoTriggersApi } from '../lib/api';
 import { isAgentCode, sameQuickExecVersion } from '../lib/quickExecActivation';
-import { localizedRefusal, userError } from '../lib/userError';
+import { isLocalizedRefusal, localizedRefusal, userError } from '../lib/userError';
+import { SaveError } from '../components/SaveError';
 import { requireIsolationAndEnable } from '../lib/workflowIsolation';
 import { useApi } from '../hooks/useApi';
 import { WorkflowReadinessWarnings } from '../components/workflows/ReadinessWarnings';
@@ -911,10 +912,15 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
     updateCopy?: BundleCopyUpdate;
     // KT-2329 — the name typed for a workflow or a quick resource whose name is already taken.
     importName?: string;
+    failure?: { cause: unknown };
   } | null>(null);
   const [importingSubmit, setImportingSubmit] = useState(false);
   // KT-1446 — the server's view of the file's custom skills, for its project.
-  const [importSkillPreview, setImportSkillPreview] = useState<{ key: string; preview: WorkflowImportPreview } | null>(null);
+  const [importSkillPreview, setImportSkillPreview] = useState<{
+    key: string;
+    preview?: WorkflowImportPreview;
+    failure?: { cause: unknown };
+  } | null>(null);
   const [importSkillChoices, setImportSkillChoices] = useState<SkillImportChoice[]>([]);
   // KT-2203 — the local connection chosen for each one the file lacks.
   const [importConnectionPicks, setImportConnectionPicks] = useState<ConnectionPicks>({});
@@ -942,6 +948,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
         const parsed = JSON.parse(content) as Record<string, unknown>;
         const detection = detectAutomationImport(parsed);
         if (!detection.ok || detection.kind !== 'workflow') throw new Error(t('imp.errorInvalidExport'));
+        setImportSkillPreview(null);
         setImportSkillChoices([]);
         setImportConnectionPicks({});
         setImporting(current => (current?.content ? current : {
@@ -962,14 +969,24 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
   const importTargetProject = importing?.targetProjectId ?? '';
   // A preview answers one file for one project: an older one is never shown.
   const importSkillKey = `${importTargetProject}\n${importWorkflowContent}`;
-  const importSkills = importSkillPreview?.key === importSkillKey ? importSkillPreview.preview : null;
+  const currentPreview = importSkillPreview?.key === importSkillKey ? importSkillPreview : null;
+  const importSkills = currentPreview?.preview;
+  // A late preview must not replace the result of a submitted import.
+  const importFailure = importing?.failure ?? currentPreview?.failure;
   useEffect(() => {
     if (!importWorkflowContent) return;
     let active = true;
     const key = `${importTargetProject}\n${importWorkflowContent}`;
     workflowsApi.previewImport({ content: importWorkflowContent, project_id: importTargetProject || null })
       .then(preview => { if (active) setImportSkillPreview({ key, preview }); })
-      .catch(e => console.warn('Workflow import preview failed:', e));
+      .catch(cause => {
+        if (!active) return;
+        if (!isLocalizedRefusal(cause)) {
+          console.warn('Workflow import preview failed:', cause);
+          return;
+        }
+        setImportSkillPreview({ key, failure: { cause } });
+      });
     return () => { active = false; };
   }, [importWorkflowContent, importTargetProject, importPreviewRound]);
   const importConnections = importSkills?.connections ?? [];
@@ -1429,7 +1446,12 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
       }
       setImporting(null);
     } catch (e) {
-      if (toastProp && !isStrongDeclined(e)) toastProp(localizedRefusal(e, t, tp, locale), 'error');
+      if (isStrongDeclined(e)) return;
+      if (current.kind === 'workflow' && isLocalizedRefusal(e)) {
+        setImporting({ ...current, failure: { cause: e } });
+      } else {
+        toastProp?.(localizedRefusal(e, t, tp, locale), 'error');
+      }
     } finally {
       setImportingSubmit(false);
     }
@@ -5464,6 +5486,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
                   const detection = detectAutomationImport(parsed);
                   if (!detection.ok) return;
                   if (detection.kind === 'workflow') {
+                    setImportSkillPreview(null);
                     setImportSkillChoices([]);
                     setImportConnectionPicks({});
                     setImporting({
@@ -5643,7 +5666,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
                     <select
                       className="wf-select text-sm"
                       value={importing.targetProjectId}
-                      onChange={(e) => setImporting({ ...importing, targetProjectId: e.target.value })}
+                      onChange={(e) => setImporting({ ...importing, failure: undefined, targetProjectId: e.target.value })}
                       disabled={importingSubmit}
                     >
                       <option value="">— {t('imp.noProject')} —</option>
@@ -5654,11 +5677,16 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
                   </>
                 )}
 
+                {importFailure && (
+                  <div className="mt-4">
+                    <SaveError failure={importFailure} />
+                  </div>
+                )}
                 <div className="flex-row gap-3 mt-6">
                   {!importing.updateCopy && (
                     <button
                       className="wf-small-btn"
-                      onClick={() => setImporting({ ...importing, kind: null, content: '', preview: { name: '' }, bundleOrigin: undefined })}
+                      onClick={() => setImporting({ kind: null, content: '', preview: { name: '' }, targetProjectId: importing.targetProjectId })}
                       disabled={importingSubmit}
                     >
                       {t('imp.pickAnother')}
