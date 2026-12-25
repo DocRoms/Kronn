@@ -676,12 +676,13 @@ TOOLS = [
             "type": "object",
             "properties": {
                 "title": {"type": "string", "description": "Discussion title."},
-                "agent": {"type": "string", "description": "Agent type — e.g. ClaudeCode, Cursor, Codex."},
+                "agent": {"type": "string", "description": "Agent type, e.g. ClaudeCode, Codex."},
                 "language": {"type": "string", "description": "Locale (fr/en/es). Default 'en'."},
-                "project_id": {"type": "string", "description": "Bind to a Kronn project, optional."},
+                "project_id": {"type": "string", "description": "Kronn project to bind."},
                 "source_agent": {"type": "string", "description": "Source CLI label, e.g. 'ClaudeCode'."},
-                "source_session_id": {"type": "string", "description": "Session id from the CLI runtime."},
-                "no_agent": {"type": "boolean", "description": "Disable the native principal so only explicitly joined peers answer. Defaults to false for this low-level import tool; disc_create_room sets it to true."},
+                "source_session_id": {"type": "string", "description": "CLI session id."},
+                "no_agent": {"type": "boolean", "description": "Disable the native principal so only explicitly joined peers answer. Default false; disc_create_room sets true."},
+                "model": {"type": "string", "description": "Exact id from model_list."},
             },
             "required": ["title", "agent"],
         },
@@ -932,10 +933,22 @@ TOOLS = [
             "List workers and media connections. Compare configured, reachable and "
             "available separately. For task_exec_prepare copy an available worker "
             "verbatim. OpenCode needs a joined CLI session, not a direct ACP launch. "
-            "Read reason codes for unavailable workers. Media slots are independent "
-            "of task availability."
+            "Media slots are independent of task availability."
         ),
         "inputSchema": {"type": "object", "properties": {"project_id": {"type": "string", "description": "Optional target project with code access in this discussion."}}, "required": []},
+    },
+    {
+        "name": "model_list",
+        "description": (
+            "Every model Kronn can reach (CLI agents, connections, Ollama, ComfyUI): types, "
+            "cost, location, whether it answered. Read before choosing a model."
+        ),
+        "inputSchema": {"type": "object", "properties": {
+            "type": {"type": "string", "enum": ["chat", "agentic", "vision", "decision", "image", "video"]},
+            "free": {"type": "boolean"}, "local": {"type": "boolean"},
+            "usable": {"type": "boolean", "description": "Only models that answered."},
+            "query": {"type": "string"}, "limit": {"type": "integer"},
+        }, "required": []},
     },
     {
         "name": "task_exec_prepare",
@@ -1746,7 +1759,7 @@ TOOLS = [
                     "description": "1-20 typed steps; fields in workflow_step_schema.",
                 },
                 "project_id": {"type": "string", "description": "Optional Kronn project id to bind the workflow to."},
-                "variables": {"type": "array", "description": "PromptVariable declarations: `{name,label?,placeholder?,description?,required?,pattern?,source?,source_ref?,allow_manual_override?,control?}`. `source` is `user_input` (default), `project_env` (`source_ref:'<env.NAME>'`, project required), or `kronn_context` (`source_ref:'<context.key>'`). Store references only; values resolve at each launch."},
+                "variables": {"type": "array", "description": "PromptVariable declarations; fields and sources in tool_manual. Store references, never values."},
                 "guards": {"type": "object", "description": "Execution limits."},
                 "on_failure": {"type": "array", "description": "Rollback steps."},
                 "exec_allowlist": {"type": "array", "items": {"type": "string"}, "description": "Allowed Exec binaries."},
@@ -1774,7 +1787,7 @@ TOOLS = [
                 "name": {"type": "string", "description": "QP name (1-200 chars, displayed on the QP card)."},
                 "prompt_template": {"type": "string", "description": "The template body. Use `{{var}}` for required variables."},
                 "agent": {"type": "string", "description": "Default agent: `ClaudeCode` / `Codex` / `Vibe` / `GeminiCli` / `Kiro` / `CopilotCli` / `Ollama` / `Custom`."},
-                "variables": {"type": "array", "description": "PromptVariable declarations: `{name,label?,placeholder?,description?,required?,pattern?,source?,source_ref?,allow_manual_override?,control?}`. Use `project_env` + `<env.NAME>` or `kronn_context` + `<context.key>` as references only; never include resolved values."},
+                "variables": {"type": "array", "description": "PromptVariable declarations; fields and sources in tool_manual. Store references, never values."},
                 "description": {"type": "string", "description": "Optional one-line description (~120 chars max) shown on the QP card."},
                 "icon": {"type": "string", "description": "Optional single-emoji prefix shown on the QP card (e.g. `⚡` / `🔍` / `📝`)."},
                 "tier": {"type": "string", "description": "Default model tier: `default` / `economy` / `reasoning`."},
@@ -2746,9 +2759,9 @@ TOOLS = [
                     "type": "number",
                     "description": "Optional self-confidence 0.0–1.0 (a haircut is applied server-side).",
                 },
-                "project_id": {"type": "string", "description": "Optional — auto-inherited from the current disc."},
-                "discussion_id": {"type": "string", "description": "Optional — auto-inherited."},
-                "source_agent": {"type": "string", "description": "Optional — auto-inherited (e.g. 'ClaudeCode')."},
+                "project_id": {"type": "string", "description": "Auto-inherited."},
+                "discussion_id": {"type": "string", "description": "Auto-inherited."},
+                "source_agent": {"type": "string", "description": "Auto-inherited."},
             },
             "required": ["claim", "kind", "evidence"],
         },
@@ -5327,6 +5340,7 @@ def call_disc_create(args):
         "source_agent",
         "source_session_id",
         "no_agent",
+        "model",
     ):
         v = args.get(k)
         if v is not None:
@@ -6443,6 +6457,16 @@ def call_agent_list(args):
         body["source_agent"] = source_agent
         body["source_session_id"] = source_session_id
     return _unwrap(_http("POST", "/api/orchestration/tool/workers", body))
+
+
+def call_model_list(args):
+    query = {}
+    for name in ("type", "free", "local", "usable", "query", "limit"):
+        value = args.get(name)
+        if value is not None:
+            query[name] = str(value).lower() if isinstance(value, bool) else value
+    suffix = "?" + urllib.parse.urlencode(query) if query else ""
+    return _unwrap(_http("GET", "/api/models" + suffix))
 
 
 def _forward_review_rounds(args, body):
@@ -10755,6 +10779,29 @@ TOOL_MANUALS = {
         "nothing resumes, do not advance the affected lot; ask again only if the "
         "decision is still needed."
     ),
+    "model_list": (
+        "One row per source and model: two connections offering the same name stay two "
+        "rows. No model is run to build the list.\n\n"
+        "- `types`: chat, agentic (calls tools), vision (reads images), decision, image and "
+        "video (makes them), or `unknown` alone when the source declares nothing. "
+        "`types_assumed` means the source lists names only, so `chat` is a guess.\n"
+        "- `cost`: the owner's choice first, then the price the source lists. A model run on "
+        "this machine is free. A subscription or a silent source is `unknown`.\n"
+        "- `location`: local, remote, or `unknown` for a server on this machine that may "
+        "forward to a paid provider.\n"
+        "- `state`: `answered` (a real reply, dated by `last_answered_at`), `untried`, or "
+        "`blocked` with a `reason`.\n"
+        "- `roles`: what the owner chose the model for in Kronn. A choice, not a limit.\n\n"
+        "`usable: true` keeps `answered` rows only: a past reply, not a right to delegate. `query` searches source and model names. `left_out_unknown` counts the rows a "
+        "filter removed because their source does not say: widen the filter to see them. "
+        "`total` above `shown` means more rows match: raise `limit` (30 by default, 200 at most) or add a "
+        "filter. `stale_sources` were last read over a day ago; a source in "
+        "`unread_sources` could not be read.\n\n"
+        "Examples: a free local helper is `model_list({free: true, local: true, "
+        "type: \"chat\"})`; a way to make a picture is `model_list({type: \"image\"})`, then "
+        "`media_generate` with the `connection_id` of `agent_list`. To open a discussion on an exact model: `disc_create({title: \"…\", agent: \"ClaudeCode\", model: \"<id>\"})`. For a review, pass an `http:` or `agent:ollama` row to `review_request`. To delegate a task, the "
+        "worker comes from `agent_list`."
+    ),
     "agent_list": (
         "Use `agent_list()` before `task_exec_prepare` when the worker identity is not "
         "already known. For another granted repository pass its `project_id`. Copy the available `worker` unchanged. It is the typed "
@@ -11318,7 +11365,8 @@ TOOL_MANUALS = {
     "qp_create_draft": (
         "Quick Prompts are reusable manual-launch templates and have no enabled flag. Create "
         "one only after the conversation has converged on a prompt worth keeping. Variables "
-        "use `{{name}}`; declare each name and whether it is required. A variable may use "
+        "use `{{name}}`; declare each as `{name,label?,placeholder?,description?,required?,"
+        "pattern?,source?,source_ref?,allow_manual_override?,control?}`. A variable may use "
         "`source:'project_env'` + `source_ref:'<env.NAME>'` when the QP is project-bound, "
         "or `source:'kronn_context'` + `<context.key>`; those references resolve anew per "
         "run and never carry the real value. Return the created id "
@@ -12222,6 +12270,7 @@ DISPATCH = {
     "disc_link": call_disc_link,
     "disc_transfer_session": call_disc_transfer_session,
     "agent_list": call_agent_list,
+    "model_list": call_model_list,
     "task_exec_prepare": call_task_exec_prepare,
     "task_exec_launch": call_task_exec_launch,
     "task_exec_status": call_task_exec_status,

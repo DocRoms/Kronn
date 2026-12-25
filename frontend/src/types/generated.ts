@@ -2563,6 +2563,11 @@ tier_assignment?: ModelTier | null,
  */
 cost_hint?: ModelCostHint | null,
 /**
+ * What the source's own listing says of the price. `cost_hint`, the
+ * owner's choice, wins over it.
+ */
+listed_cost?: ModelCostHint,
+/**
  * Free-text confidentiality note (e.g. "routed through a third-party
  * gateway"). Structural/provider-level, never per-model boilerplate
  * invented for a specific name. Overlay field, same survival rule as
@@ -4313,7 +4318,12 @@ source_agent?: string | null, source_session_id?: string | null,
  * through `disc_create_room` set this so only explicitly joined peers
  * answer live MCP appends.
  */
-no_agent?: boolean, };
+no_agent?: boolean,
+/**
+ * Exact model of the agent, checked against its catalogue. Absent keeps
+ * the tier's.
+ */
+model?: string | null, };
 
 export type DiscCreateResponse = { disc_id: string,
 /**

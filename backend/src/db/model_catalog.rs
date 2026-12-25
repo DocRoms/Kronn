@@ -22,7 +22,7 @@ const COLUMNS: &str =
     availability, unavailable_reason, unavailable_detail, capabilities_json, \
     reasoning_modes_json, default_reasoning_mode, tier_assignment, cost_hint, privacy_note, \
     manual_origin, first_seen_at, last_seen_at, last_checked_at, created_at, updated_at, \
-    resolved_model, description, last_answered_at, catalog_listing";
+    resolved_model, description, last_answered_at, catalog_listing, listed_cost";
 
 pub fn canonical_id(runtime_target_id: &str, model_id: &str) -> String {
     let payload = format!("{runtime_target_id}\0{model_id}");
@@ -290,6 +290,10 @@ fn row_to_entry(row: &rusqlite::Row<'_>) -> rusqlite::Result<CatalogModelEntry> 
             Some("not_listed") => CatalogListing::NotListed,
             _ => CatalogListing::Unknown,
         },
+        listed_cost: row
+            .get::<_, Option<String>>(26)?
+            .as_deref()
+            .and_then(parse_cost_hint),
     })
 }
 
@@ -347,7 +351,7 @@ pub fn create_manual(
     conn.execute(
         &format!(
             "INSERT INTO model_catalog_entries ({COLUMNS}) VALUES \
-             (?1,?2,?3,?4,?5,NULL,'manual','available',NULL,NULL,?6,?7,?8,?9,?11,?12,1,?10,NULL,?10,?10,?10,NULL,NULL,NULL,NULL)"
+             (?1,?2,?3,?4,?5,NULL,'manual','available',NULL,NULL,?6,?7,?8,?9,?11,?12,1,?10,NULL,?10,?10,?10,NULL,NULL,NULL,NULL,NULL)"
         ),
         params![
             id,
@@ -647,7 +651,7 @@ pub fn reconcile_listing(
                 conn.execute(
                     &format!(
                         "INSERT INTO model_catalog_entries ({COLUMNS}) VALUES \
-                         (?1,?2,?3,?4,?5,NULL,'live','available',NULL,NULL,?6,?7,?8,NULL,?10,?11,0,?9,?9,?9,?9,?9,?12,?13,NULL,'listed')"
+                         (?1,?2,?3,?4,?5,NULL,'live','available',NULL,NULL,?6,?7,?8,NULL,?10,?11,0,?9,?9,?9,?9,?9,?12,?13,NULL,'listed',NULL)"
                     ),
                     params![
                         id,
@@ -735,7 +739,18 @@ pub fn reconcile_listing(
         }
     }
 
-    set_refresh_log(conn, runtime_target_id, agent_type, true, None, None)
+    set_refresh_log(conn, runtime_target_id, agent_type, true, None, None)?;
+    let whole = match &refutation {
+        Refutation::LiveSnapshot => true,
+        // A served model the listing hides has no row to be found by.
+        Refutation::Complete(served) => served.is_subset(&discovered_ids),
+        Refutation::Nothing => false,
+    };
+    conn.execute(
+        "UPDATE model_catalog_refresh_log SET whole_list = ?1 WHERE runtime_target_id = ?2",
+        params![whole, runtime_target_id],
+    )?;
+    Ok(())
 }
 
 /// Record a failed discovery without changing identities or availability.
@@ -757,6 +772,10 @@ pub fn record_refresh_failure(
     // A failed listing proves nothing: earlier listing evidence is unknown now.
     conn.execute(
         "UPDATE model_catalog_entries SET catalog_listing = NULL WHERE runtime_target_id = ?1",
+        params![runtime_target_id],
+    )?;
+    conn.execute(
+        "UPDATE model_catalog_refresh_log SET whole_list = 0 WHERE runtime_target_id = ?1",
         params![runtime_target_id],
     )?;
     set_refresh_log(
@@ -788,6 +807,113 @@ pub fn mark_unavailable(
         params![format_reason(reason), detail, now, id],
     )?;
     Ok(affected > 0)
+}
+
+/// Whether the last read of a target succeeded and gave every model it has.
+fn list_is_whole(conn: &Connection, target: &str) -> Result<bool> {
+    Ok(conn
+        .query_row(
+            "SELECT whole_list FROM model_catalog_refresh_log WHERE runtime_target_id = ?1",
+            [target],
+            |row| row.get(0),
+        )
+        .optional()?
+        .unwrap_or(false))
+}
+
+/// Why `agent` should not be set to `model`, with the closest names it does
+/// offer. `None` when the model is offered, or when nothing proves it is not:
+/// only the target `agent` runs on counts, and only a whole list refutes a name.
+pub fn model_not_offered(
+    conn: &Connection,
+    agent: &AgentType,
+    model: &str,
+) -> Result<Option<String>> {
+    let connection = super::external_api_connections::legacy_connection_for_agent(conn, agent)?;
+    let target = connection.map_or_else(
+        || agent_runtime_target_id(agent),
+        |connection| http_runtime_target_id(&connection.id),
+    );
+    let entries = list_for_target(conn, &target)?;
+    let named = |entry: &&CatalogModelEntry| {
+        entry.model_id == model || entry.resolved_model.as_deref() == Some(model)
+    };
+    let known = entries.iter().any(|entry| named(&entry));
+    let offered = entries
+        .iter()
+        .filter(named)
+        .any(|entry| entry.availability == ModelAvailability::Available);
+    if offered || (!known && !list_is_whole(conn, &target)?) {
+        return Ok(None);
+    }
+    let words = |text: &str| -> std::collections::BTreeSet<String> {
+        text.to_lowercase()
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|word| !word.is_empty())
+            .map(str::to_string)
+            .collect()
+    };
+    let asked = words(model);
+    let mut close: Vec<(usize, &str)> = entries
+        .iter()
+        .filter(|entry| entry.availability == ModelAvailability::Available)
+        .map(|entry| {
+            let shared = words(&entry.model_id).intersection(&asked).count();
+            (shared, entry.model_id.as_str())
+        })
+        .filter(|(shared, _)| *shared > 0)
+        .collect();
+    close.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(b.1)));
+    close.truncate(3);
+    let close: Vec<&str> = close.into_iter().map(|(_, name)| name).collect();
+    Ok(Some(format!(
+        "{agent:?} {} the model `{model}`{}. `model_list` shows what it offers.",
+        if known {
+            "cannot run now"
+        } else {
+            "does not offer"
+        },
+        if close.is_empty() {
+            String::new()
+        } else {
+            format!(" (closest: {})", close.join(", "))
+        },
+    )))
+}
+
+/// Store what a listing says of its models' prices. A model it says nothing
+/// about loses the price an earlier listing gave.
+pub fn record_listed_costs(
+    conn: &Connection,
+    runtime_target_id: &str,
+    costs: &[(String, Option<ModelCostHint>)],
+) -> Result<()> {
+    let mut update =
+        conn.prepare("UPDATE model_catalog_entries SET listed_cost = ?1 WHERE id = ?2")?;
+    for (model_id, cost) in costs {
+        update.execute(params![
+            cost.map(format_cost_hint),
+            canonical_id(runtime_target_id, model_id)
+        ])?;
+    }
+    Ok(())
+}
+
+/// When each model last answered in a discussion, per agent family. A model a
+/// message names ran for real, whatever the catalogue's own checks say.
+pub fn last_discussion_answers(
+    conn: &Connection,
+) -> Result<std::collections::HashMap<(String, String), DateTime<Utc>>> {
+    let mut stmt = conn.prepare(
+        "SELECT agent_type, model, MAX(timestamp) FROM messages
+         WHERE role = 'Agent' AND agent_type IS NOT NULL AND model IS NOT NULL
+           AND tokens_used > 0 AND COALESCE(agent_run_succeeded, 1) = 1
+         GROUP BY agent_type, model",
+    )?;
+    let rows = stmt.query_map([], |row| {
+        Ok(((row.get(0)?, row.get(1)?), parse_dt(row.get(2)?)))
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
 pub fn mark_available(conn: &Connection, runtime_target_id: &str, model_id: &str) -> Result<bool> {
@@ -895,29 +1021,42 @@ pub fn forget_model_refusals(conn: &Connection, runtime_target_id: &str) -> Resu
     Ok(())
 }
 
+const REFRESH_LOG_COLUMNS: &str = "runtime_target_id, agent_type, last_live_success_at, \
+     last_attempt_at, last_error_reason, last_error_detail";
+
+fn row_to_refresh_log(row: &rusqlite::Row<'_>) -> rusqlite::Result<RefreshLog> {
+    Ok(RefreshLog {
+        runtime_target_id: row.get(0)?,
+        agent_type: parse_agent_type(&row.get::<_, String>(1)?)?,
+        last_live_success_at: row.get::<_, Option<String>>(2)?.map(parse_dt),
+        last_attempt_at: parse_dt(row.get(3)?),
+        last_error_reason: row
+            .get::<_, Option<String>>(4)?
+            .as_deref()
+            .map(parse_reason),
+        last_error_detail: row.get(5)?,
+    })
+}
+
 pub fn get_refresh_log(conn: &Connection, runtime_target_id: &str) -> Result<Option<RefreshLog>> {
     Ok(conn
         .query_row(
-            "SELECT runtime_target_id, agent_type, last_live_success_at, last_attempt_at, last_error_reason, \
-             last_error_detail FROM model_catalog_refresh_log WHERE runtime_target_id = ?1",
+            &format!(
+                "SELECT {REFRESH_LOG_COLUMNS} FROM model_catalog_refresh_log \
+                 WHERE runtime_target_id = ?1"
+            ),
             params![runtime_target_id],
-            |row| {
-                Ok(RefreshLog {
-                    runtime_target_id: row.get(0)?,
-                    agent_type: parse_agent_type(&row.get::<_, String>(1)?)?,
-                    last_live_success_at: row
-                        .get::<_, Option<String>>(2)?
-                        .map(parse_dt),
-                    last_attempt_at: parse_dt(row.get(3)?),
-                    last_error_reason: row
-                        .get::<_, Option<String>>(4)?
-                        .as_deref()
-                        .map(parse_reason),
-                    last_error_detail: row.get(5)?,
-                })
-            },
+            row_to_refresh_log,
         )
         .optional()?)
+}
+
+pub fn list_refresh_logs(conn: &Connection) -> Result<Vec<RefreshLog>> {
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {REFRESH_LOG_COLUMNS} FROM model_catalog_refresh_log"
+    ))?;
+    let rows = stmt.query_map([], row_to_refresh_log)?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
 /// `true` once the one-time hardcoded-catalog migration has run.
@@ -1003,7 +1142,7 @@ pub(crate) fn insert_migrated_seed_for_target(
     conn.execute(
         &format!(
             "INSERT INTO model_catalog_entries ({COLUMNS}) VALUES \
-             (?1,?2,?3,?4,?5,NULL,'migrated','available',NULL,NULL,?6,?7,NULL,?8,NULL,NULL,0,?9,NULL,?9,?9,?9,NULL,NULL,NULL,NULL)"
+             (?1,?2,?3,?4,?5,NULL,'migrated','available',NULL,NULL,?6,?7,NULL,?8,NULL,NULL,0,?9,NULL,?9,?9,?9,NULL,NULL,NULL,NULL,NULL)"
         ),
         params![
             id,
@@ -1529,7 +1668,69 @@ mod tests {
             updated_at: now,
             last_answered_at: None,
             listing: crate::models::CatalogListing::Unknown,
+            listed_cost: None,
         }
+    }
+
+    fn discovered(name: &str) -> DiscoveredModel {
+        DiscoveredModel {
+            model_id: name.into(),
+            display_name: name.into(),
+            resolved_model: None,
+            description: None,
+            capabilities: vec!["chat".into()],
+            reasoning_modes: vec![],
+            default_reasoning_mode: None,
+        }
+    }
+
+    #[test]
+    fn a_model_a_whole_list_leaves_out_is_refused_with_the_closest_ones() {
+        let conn = test_conn();
+        let refusal = |model: &str| model_not_offered(&conn, &AgentType::Codex, model).unwrap();
+        assert_eq!(refusal("anything"), None, "no list was read");
+        let target = agent_runtime_target_id(&AgentType::Codex);
+        let names = ["gemini-4-argon", "gemini-3-flash", "glm-5"];
+        let listed: Vec<_> = names.into_iter().map(discovered).collect();
+        let read = |refutation| {
+            reconcile_listing(&conn, &target, &AgentType::Codex, &listed, refutation).unwrap()
+        };
+        read(Refutation::Nothing);
+        assert_eq!(refusal("gemini-4-helium"), None, "a partial list");
+        read(Refutation::Complete(
+            names.into_iter().chain(["hidden"]).collect(),
+        ));
+        assert_eq!(refusal("hidden"), None, "served, though not shown");
+        read(Refutation::Complete(names.into_iter().collect()));
+        assert_eq!(refusal("gemini-4-argon"), None);
+        let refused = refusal("gemini-4-helium").unwrap();
+        assert!(
+            refused.contains("(closest: gemini-4-argon, gemini-3-flash)"),
+            "{refused}"
+        );
+        assert!(!refusal("mistral").unwrap().contains("closest"));
+        let reason = ModelUnavailableReason::NotFound;
+        mark_unavailable(&conn, &target, "glm-5", reason, None).unwrap();
+        assert!(refusal("glm-5").unwrap().contains("cannot run now"));
+    }
+
+    #[test]
+    fn the_list_of_another_connection_refuses_nothing() {
+        let conn = test_conn();
+        let refusal = |model: &str| model_not_offered(&conn, &AgentType::LiteLlm, model).unwrap();
+        let read = |target: &str, name: &str| {
+            reconcile_live(&conn, target, &AgentType::LiteLlm, &[discovered(name)]).unwrap()
+        };
+        read("http:connection-b", "only-b");
+        assert_eq!(refusal("only-a"), None);
+        let seed = "INSERT INTO external_api_connections \
+             (id, display_name, mention_alias, credential_slug, origin_preset) \
+             VALUES (?1, 'L', 'l', 'l', 'litellm')";
+        let legacy = crate::db::external_api_connections::LEGACY_LITELLM_ID;
+        conn.execute(seed, [legacy]).unwrap();
+        read(&http_runtime_target_id(legacy), "only-a");
+        assert_eq!(refusal("only-a"), None);
+        assert!(refusal("only-b").unwrap().contains("does not offer"));
     }
 
     #[test]

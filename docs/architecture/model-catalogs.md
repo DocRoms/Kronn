@@ -301,6 +301,33 @@ model picker; the cards of other runtimes carry none (KT-1807).
 [src: file: frontend/src/components/settings/AgentsSection.tsx:1081-1107#renderEffortSelect@use]
 [src: file: frontend/src/components/settings/AgentsSection.tsx:1057-1063#renderTierEfforts]
 
+## One list for agents (KT-1679)
+
+`GET /api/models` and the `model_list` tool give one row per (source, model)
+over the CLI agents, the named connections, Ollama and ComfyUI. Nothing is
+called to build it, except ComfyUI, which is asked for its files.
+Two sources with the same model name stay two rows.
+
+| Field | Where it comes from |
+|---|---|
+| `types` | What the source declares: chat, agentic, vision, decision, image, video, or `unknown`. A CLI agent always calls tools. Codex says what a model reads (`inputModalities`). `types_assumed` marks a source that lists names only. |
+| `cost` | The owner's `cost_hint`, then `listed_cost`: the price of the source's own list, kept in its own column. A zero in a LiteLLM proxy means nobody set a price, so it stays `unknown`. A model computed on this machine is free. |
+| `location` | Local for Ollama and ComfyUI on this machine, except Ollama's `cloud` models. A named connection to a local server is `unknown`: it may forward to a paid provider. |
+| `state` | `answered` (a check of the catalogue or a discussion message), `untried`, or `blocked` with a `reason`. An active refusal wins over a past answer. |
+| `roles` | What the owner chose the model for in Kronn. |
+
+A filter leaves out the rows whose source does not say, and
+`left_out_unknown` counts them.
+
+`PATCH /api/config/model-tiers` (`{agent, tier, model}`) changes one tier and
+keeps the others; `model: null` goes back to the built-in one. Agents cannot
+call it: settings belong to the owner. An agent that needs an exact model
+passes `model` to `disc_create`. Both refuse a model the agent's catalogue does
+not offer and name the closest ones.
+[src: file: backend/src/api/model_inventory.rs:51#ModelRow]
+[src: file: backend/src/db/model_catalog.rs:827#model_not_offered]
+[src: file: backend/src/api/setup.rs:1140#change_model_tier]
+
 ## Migration and test invariants
 
 Migration 162 creates both catalog tables and keys the refresh log by

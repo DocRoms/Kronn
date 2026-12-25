@@ -1838,6 +1838,19 @@ class TaskExecPrincipalSurfaceTests(unittest.TestCase):
         self.assertIn("room agent context is incomplete", str(refused.exception))
         http.assert_not_called()
 
+    def test_model_list_forwards_the_filters_it_declares(self):
+        declared = next(t for t in self.mod.TOOLS if t["name"] == "model_list")
+        args = {"type": "chat", "free": True, "local": False, "usable": True,
+                "query": "qwen 4", "limit": 5}
+        self.assertEqual(set(args), set(declared["inputSchema"]["properties"]))
+        with mock.patch.object(self.mod, "_http", return_value={"success": True, "data": {}}) as http:
+            self.mod.call_model_list(args)
+            self.mod.call_model_list({})
+        self.assertEqual([c.args for c in http.call_args_list], [
+            ("GET", "/api/models?type=chat&free=true&local=false&usable=true&query=qwen+4&limit=5"),
+            ("GET", "/api/models"),
+        ])
+
     def test_stale_bridge_refuses_capability_mutations_before_http(self):
         self.mod._BRIDGE_SCRIPT_MTIME_AT_LOAD = 1.0
         self.mod._BRIDGE_SCRIPT_SHA256_AT_LOAD = "outdated-contract"

@@ -155,6 +155,7 @@ pub(super) const UNGATED_TOOLS: &[(&str, &str)] = &[
         "filtered to the run's project; the bridge has no list route",
     ),
     ("agent_list", "the room's own agents and connections"),
+    ("model_list", "model names and facts, no project data"),
     (
         "task_exec_status",
         "the execution's principal or worker only",

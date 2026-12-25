@@ -233,6 +233,11 @@ pub struct CatalogModelEntry {
     /// `display_alias`/`tier_assignment`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cost_hint: Option<ModelCostHint>,
+    /// What the source's own listing says of the price. `cost_hint`, the
+    /// owner's choice, wins over it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub listed_cost: Option<ModelCostHint>,
     /// Free-text confidentiality note (e.g. "routed through a third-party
     /// gateway"). Structural/provider-level, never per-model boilerplate
     /// invented for a specific name. Overlay field, same survival rule as

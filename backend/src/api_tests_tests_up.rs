@@ -5027,6 +5027,97 @@ async fn config_model_tiers_returns_config() {
     );
 }
 
+/// KT-1679: one tier changes, every other one stays, and a model the agent's
+/// catalogue does not name is refused.
+#[tokio::test]
+#[serial]
+async fn one_model_tier_changes_without_touching_the_others() {
+    let _data_dir = isolate_config_dir();
+    let state = test_state();
+    {
+        let mut config = state.config.write().await;
+        config.agents.model_tiers.codex.reasoning = Some("codex-kept".into());
+        config.agents.model_tiers.vibe.economy = Some("vibe-kept".into());
+    }
+    let models = [("vibe-new", "Vibe"), ("codex-kept", "Codex")];
+    state
+        .db
+        .with_conn(move |conn| {
+            for (model, agent) in models {
+                let agent: crate::models::AgentType = serde_json::from_value(agent.into())?;
+                crate::db::model_catalog::create_manual(
+                    conn,
+                    &serde_json::from_value(serde_json::json!({
+                        "runtime_target_id": crate::db::model_catalog::agent_runtime_target_id(&agent),
+                        "agent_type": agent,
+                        "model_id": model,
+                        "display_name": model,
+                        "capabilities": [],
+                        "reasoning_modes": [],
+                    }))?,
+                )?;
+            }
+            // Only a whole list proves that a model is absent.
+            conn.execute(
+                "INSERT INTO model_catalog_refresh_log
+                     (runtime_target_id, agent_type, last_attempt_at, whole_list)
+                 VALUES ('agent:vibe', 'Vibe', datetime('now'), 1)",
+                [],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let change = |model: serde_json::Value| {
+        Request::builder()
+            .method("PATCH")
+            .uri("/api/config/model-tiers")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                serde_json::json!({"agent": "Vibe", "tier": "default", "model": model}).to_string(),
+            ))
+            .unwrap()
+    };
+    let (_, refused) = send(state.clone(), false, change("vibe-old".into())).await;
+    assert_eq!(refused["error_code"], "validation", "{refused}");
+    assert!(refused["error"]
+        .as_str()
+        .unwrap()
+        .contains("closest: vibe-new"));
+    let (_, changed) = send(state.clone(), false, change("vibe-new".into())).await;
+    assert_eq!(changed["data"]["vibe"]["default"], "vibe-new", "{changed}");
+    assert_eq!(changed["data"]["vibe"]["economy"], "vibe-kept");
+    assert_eq!(changed["data"]["codex"]["reasoning"], "codex-kept");
+    let (_, cleared) = send(state.clone(), false, change(serde_json::Value::Null)).await;
+    assert!(
+        cleared["data"]["vibe"].get("default").is_none(),
+        "{cleared}"
+    );
+    assert_eq!(cleared["data"]["vibe"]["economy"], "vibe-kept");
+
+    let create = |model: &str| {
+        Request::builder()
+            .method("POST")
+            .uri("/api/disc/create")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                serde_json::json!({"title": "t", "agent": "Vibe", "model": model}).to_string(),
+            ))
+            .unwrap()
+    };
+    let (_, refused) = send(state.clone(), false, create("vibe-old")).await;
+    assert_eq!(refused["error_code"], "validation", "{refused}");
+    let (_, created) = send(state.clone(), false, create("vibe-new")).await;
+    let id = created["data"]["disc_id"].as_str().unwrap().to_string();
+    let stored = state
+        .db
+        .with_conn(move |conn| crate::db::discussions::get_discussion(conn, &id))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(stored.model.as_deref(), Some("vibe-new"));
+}
+
 // ─── Q16: Export/Import API ───────────────────────────────────────────────
 
 #[tokio::test]

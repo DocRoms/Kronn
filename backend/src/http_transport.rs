@@ -273,6 +273,7 @@ mod tests {
             updated_at: now,
             last_answered_at: None,
             listing: crate::models::CatalogListing::Unknown,
+            listed_cost: None,
         }
     }
 

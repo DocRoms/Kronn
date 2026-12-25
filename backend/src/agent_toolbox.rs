@@ -31,6 +31,7 @@ pub mod api {
     };
     pub mod agent_tools;
     pub mod discussion_scope_request;
+    pub mod model_inventory;
     pub mod skills;
 }
 pub mod core {

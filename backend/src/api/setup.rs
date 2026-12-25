@@ -1126,6 +1126,71 @@ pub(crate) async fn set_model_tiers(
     }
 }
 
+/// One tier of one agent. `model: null` goes back to the built-in model.
+#[derive(Debug, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ModelTierChange {
+    agent: AgentType,
+    tier: crate::models::ModelTier,
+    model: Option<String>,
+}
+
+/// PATCH /api/config/model-tiers — change one tier and leave every other one
+/// alone, where the POST above replaces them all.
+pub(crate) async fn change_model_tier(
+    State(state): State<AppState>,
+    Json(change): Json<ModelTierChange>,
+) -> Json<ApiResponse<ModelTiersConfig>> {
+    let refused = |refusal: String| {
+        Json(ApiResponse::err_coded(
+            crate::models::ApiErrorCode::Validation,
+            refusal,
+        ))
+    };
+    let model = match change.model.as_deref() {
+        None => None,
+        Some(model) => {
+            match crate::api::disc_source::offered_model(&state, &change.agent, model).await {
+                Ok(model) => Some(model),
+                Err(refusal) => return refused(refusal),
+            }
+        }
+    };
+    let mut config = state.config.write().await;
+    let mut tiers = config.agents.model_tiers.clone();
+    let agent = match change.agent {
+        AgentType::ClaudeCode => &mut tiers.claude_code,
+        AgentType::Codex => &mut tiers.codex,
+        AgentType::OpenCode => &mut tiers.open_code,
+        AgentType::GeminiCli => &mut tiers.gemini_cli,
+        AgentType::Kiro => &mut tiers.kiro,
+        AgentType::Vibe => &mut tiers.vibe,
+        AgentType::CopilotCli => &mut tiers.copilot_cli,
+        AgentType::Ollama => &mut tiers.ollama,
+        AgentType::LiteLlm => &mut tiers.lite_llm,
+        AgentType::Nvidia => &mut tiers.nvidia,
+        AgentType::Custom => {
+            return refused("a named connection keeps its models in its own settings".into())
+        }
+    };
+    *match change.tier {
+        crate::models::ModelTier::Economy => &mut agent.economy,
+        crate::models::ModelTier::Default => &mut agent.default,
+        crate::models::ModelTier::Reasoning => &mut agent.reasoning,
+    } = model;
+    let before = std::mem::replace(&mut config.agents.model_tiers, tiers.clone());
+    match config::save(&config).await {
+        Ok(_) => Json(ApiResponse::ok(tiers)),
+        Err(error) => {
+            config.agents.model_tiers = before;
+            Json(ApiResponse::err_coded(
+                crate::models::ApiErrorCode::Internal,
+                format!("Failed to save: {error}"),
+            ))
+        }
+    }
+}
+
 /// GET /api/config/server
 pub(crate) async fn get_server_config(
     State(state): State<AppState>,

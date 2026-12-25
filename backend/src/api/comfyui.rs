@@ -265,7 +265,7 @@ pub async fn model_family(
 
 /// Image and video models installed in ComfyUI, each with the family it runs
 /// with when Kronn knows one.
-pub(crate) async fn installed_models(
+pub async fn installed_models(
     base: &str,
     config: &ComfyUiConfig,
 ) -> anyhow::Result<Vec<ComfyUiModel>> {

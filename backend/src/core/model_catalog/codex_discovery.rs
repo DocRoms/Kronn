@@ -37,6 +37,22 @@ struct ModelListEntry {
     default_reasoning_effort: Option<String>,
     #[serde(default)]
     hidden: bool,
+    #[serde(default)]
+    #[serde(rename = "inputModalities")]
+    input_modalities: Option<Vec<String>>,
+}
+
+/// What Codex declares a model reads. A build that declares nothing leaves the
+/// capabilities unknown; an image it reads is never an image it makes.
+fn declared_capabilities(input_modalities: Option<&[String]>) -> Vec<String> {
+    let reads = |kind: &str| {
+        input_modalities.is_some_and(|inputs| inputs.iter().any(|input| input == kind))
+    };
+    [("text", "chat"), ("image", "vision")]
+        .into_iter()
+        .filter(|(input, _)| reads("text") && reads(input))
+        .map(|(_, capability)| capability.to_string())
+        .collect()
 }
 
 /// Codex used to list its reasoning efforts as bare strings and now sends
@@ -201,7 +217,7 @@ where
             model_id: entry.id,
             resolved_model: None,
             description: None,
-            capabilities: Vec::new(),
+            capabilities: declared_capabilities(entry.input_modalities.as_deref()),
             reasoning_modes: entry
                 .supported_reasoning_efforts
                 .into_iter()
@@ -322,6 +338,13 @@ mod tests {
             Some("medium")
         );
         assert!(parsed.data[1].hidden);
+        let capabilities =
+            |index: usize| declared_capabilities(parsed.data[index].input_modalities.as_deref());
+        assert_eq!(capabilities(0), ["chat", "vision"]);
+        assert!(
+            capabilities(1).is_empty(),
+            "nothing declared, nothing known"
+        );
     }
 
     fn efforts(entry: &ModelListEntry) -> Vec<String> {

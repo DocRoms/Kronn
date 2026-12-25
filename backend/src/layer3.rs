@@ -22,7 +22,9 @@ pub mod agents {
     pub use kronn_rooms::agents::room_reach;
 }
 pub mod api {
-    pub use kronn_agent_tools::api::{agent_tools, discussion_scope_request, skills};
+    pub use kronn_agent_tools::api::{
+        agent_tools, discussion_scope_request, model_inventory, skills,
+    };
     pub use kronn_artifacts::api::{artifact_portability, export_keep, signal_catalog};
     pub use kronn_audit_runs::api::audit;
     pub use kronn_cards::api::discussion_questions;

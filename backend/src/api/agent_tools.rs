@@ -1393,6 +1393,12 @@ fn orchestration_tool_catalogue() -> Vec<Value> {
             json!([]),
         ),
         tool(
+            "model_list",
+            "Every model Kronn can reach: CLI agents, connections, Ollama, ComfyUI, with its types, cost, location and whether it really answered. Read it before choosing a model; `unknown` means the source does not say. `local: true` keeps the content on this machine; `state: answered` is a past reply, not a right to delegate.",
+            crate::api::model_inventory::query_schema(),
+            json!([]),
+        ),
+        tool(
             "media_generate",
             "Generate an image or a video on a configured media source; returns {job_id, status, model, connection_id}. Never ask a human for the connection: omit it and Kronn uses the only one configured for this modality, or names the candidates when there are several. The configured slot fixes the model — you do not choose it; a modality with no slot is refused. `agent_list`'s `media` lists one entry per configured modality, with the `connection_id` and the `capabilities` advertised: take duration, resolution and ratio from there, never from habit. A video can start from a picture: pass the context file id of an image from this room in `reference_asset_ids` — generate the image first, then feed it in. It can when `capabilities.frame_positions` lists `first_frame` (or `last_frame`); `max_input_references` only governs `reference_mode: reference`, and null there means unknown, never no. Billed: video per second, image per picture. Keep the clip short. The asset lands in the discussion on its own as a context file, so poll `media_job_status` only when you need it inside this very answer.",
             json!({
@@ -1710,6 +1716,7 @@ const NOT_FOR_A_WORKER: &[&str] = &[
     "task_remove_blocker",
     // Launching or steering OTHER executions from inside one.
     "agent_list",
+    "model_list",
     "task_exec_prepare",
     "task_exec_launch",
     "task_exec_cancel",
@@ -2873,8 +2880,24 @@ impl KronnToolExecutor {
                 {
                     Ok(catalogue) => ok(
                         call,
-                        crate::api::orchestration::compact_worker_catalogue(&catalogue),
+                        crate::api::orchestration::with_model_count(
+                            &self.state,
+                            crate::api::orchestration::compact_worker_catalogue(&catalogue),
+                        )
+                        .await,
                     ),
+                    Err(error) => fail(call, error.to_string()),
+                }
+            }
+            "model_list" => {
+                let query = serde_json::from_value(call.arguments.clone());
+                let query = match query {
+                    Ok(query) => query,
+                    Err(error) => return fail(call, error.to_string()),
+                };
+                match crate::api::model_inventory::read(&self.state, &query).await {
+                    Ok(Ok(inventory)) => ok(call, json!(inventory)),
+                    Ok(Err(refusal)) => fail(call, refusal),
                     Err(error) => fail(call, error.to_string()),
                 }
             }
@@ -6250,6 +6273,7 @@ mod tests {
             names,
             vec![
                 "agent_list",
+                "model_list",
                 "media_generate",
                 "media_job_status",
                 "task_exec_prepare",
