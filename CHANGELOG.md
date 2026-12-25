@@ -163,6 +163,9 @@ Release notes for 0.9.3 and earlier are available in the
 
 ### Fixed
 
+- Task workers, dependency updates: a `pnpm-lock.yaml` in which pnpm 12 also locks
+  itself is read. The worker gets its frontend packages, and the updates compare
+  the installed versions (#1386).
 - Runs: when LiteLLM returns no cost for a model, the step and its comparison say
   to set the model's price in the LiteLLM administration (#1149).
 - Agents: a LiteLLM proxy set in Settings can be mentioned, chosen and added

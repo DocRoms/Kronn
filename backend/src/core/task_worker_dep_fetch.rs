@@ -454,10 +454,35 @@ const PNPM_SNAPSHOT_FIELDS: [(&str, FieldShape); 4] = [
 /// other resolution field refuses the whole lock — however the YAML spells it
 /// (anchors and aliases, merge keys, folded or flow scalars all resolve before
 /// the walk; a tag or a non-string value is refused). Fields outside the
-/// allow-list are stripped, not copied.
+/// allow-list are stripped, not copied. Since version 12 pnpm may write its own
+/// lock in a first document: it passes the same checks, and the second one, the
+/// project's, is rebuilt. Any other pair of documents is refused.
 pub(crate) fn scan_pnpm_lock(text: &str) -> Result<Option<PnpmLockScan>, String> {
-    let mut document: yaml_serde::Value = yaml_serde::from_str(text)
-        .map_err(|error| format!("pnpm-lock.yaml is not valid YAML: {}", first_line(&error)))?;
+    use serde::Deserialize;
+    let mut project = None;
+    let mut after_pnpm_own = true;
+    for (index, document) in yaml_serde::Deserializer::from_str(text).enumerate() {
+        if index > 0 && !after_pnpm_own || index > 1 {
+            return Err("pnpm-lock.yaml holds more than pnpm's own lock and the project's".into());
+        }
+        let document = yaml_serde::Value::deserialize(document)
+            .map_err(|error| format!("pnpm-lock.yaml is not valid YAML: {}", first_line(&error)))?;
+        after_pnpm_own = locks_pnpm_itself(&document);
+        project = scan_pnpm_document(document)?;
+    }
+    Ok(project)
+}
+
+/// Whether a document is the one where pnpm locks its own version.
+fn locks_pnpm_itself(document: &yaml_serde::Value) -> bool {
+    document
+        .get("importers")
+        .and_then(|importers| importers.get("."))
+        .and_then(|root| root.get("packageManagerDependencies"))
+        .is_some_and(yaml_serde::Value::is_mapping)
+}
+
+fn scan_pnpm_document(mut document: yaml_serde::Value) -> Result<Option<PnpmLockScan>, String> {
     document
         .apply_merge()
         .map_err(|error| format!("pnpm-lock.yaml has a merge key Kronn cannot resolve: {error}"))?;

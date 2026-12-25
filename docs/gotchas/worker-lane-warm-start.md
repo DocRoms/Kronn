@@ -157,10 +157,11 @@ What bounds the network:
   registry package — a key with no `:`/path/space — whose `resolution` is an
   `integrity` hash plus at most a `tarball` under `https://registry.npmjs.org/`.
   A `tarball` elsewhere, `type`/`repo`/`commit`/`directory`/`path`, a YAML tag, a
-  non-string, a duplicate key, several documents: **the whole lock is refused**
-  (`refused`). This includes a pnpm lock that combines a toolchain document
-  and a project document separated by `---`. The worker cannot validate
-  just one document and assume it covered the other.
+  non-string, a duplicate key, a second document: **the whole lock is refused**
+  (`refused`). The worker cannot validate just one document and assume it
+  covered the other. One pair is accepted: since version 12, pnpm locks itself
+  in a first document (`packageManagerDependencies`), before the project's. Both
+  pass the same checks, and only the project's is rebuilt (KT-2676).
   `cargo fetch` fetches all of a lock, so a partial fetch is not
   possible; git dependencies and alternate registries are never fetched and the
   worker stays offline for them, as before.
