@@ -5641,11 +5641,6 @@
   border-color: var(--kr-accent);
 }
 
-.wf-gate-error {
-  font-size: var(--kr-fs-xs);
-  color: var(--kr-error);
-}
-
 .wf-gate-actions {
   display: flex;
   gap: 8px;

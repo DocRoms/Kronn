@@ -212,6 +212,17 @@ const CODED_REFUSALS: Readonly<Record<string, readonly CodedSentence[]>> = {
   test_worktree_cleanup: [{ key: 'refusal.testWorktreeCleanup', params: [] }],
   test_worktree_mismatch: [{ key: 'refusal.testWorktreeMismatch', params: ['head'] }],
   test_worktree_unverified: [{ key: 'refusal.testWorktreeUnverified', params: [] }],
+  // KT-2377 — Gate decisions and manual resumes.
+  run_gate_not_waiting: [{ key: 'refusal.runGateNotWaiting', params: [] }],
+  run_gate_changed: [{ key: 'refusal.runGateChanged', params: ['gate'] }],
+  run_gate_comment: [{ key: 'refusal.runGateComment', params: [] }],
+  run_gate_decision: [{ key: 'refusal.runGateDecision', params: [] }],
+  run_gate_pre_start: [{ key: 'refusal.runGatePreStart', params: [] }],
+  run_gate_decided: [{ key: 'refusal.runGateDecided', params: [] }],
+  run_gate_busy: [{ key: 'refusal.runGateBusy', params: [] }],
+  run_resume_disabled: [{ key: 'refusal.runResumeDisabled', params: [] }],
+  run_resume_failed: [{ key: 'refusal.runResumeFailed', params: [] }],
+  run_resume_human_confirmation_required: [{ key: 'refusal.runResumeHumanConfirmationRequired', params: [] }],
   instruction_missing: [{ key: 'refusal.instructionMissing', params: [] }],
   instruction_builtin: [{ key: 'refusal.instructionBuiltin', params: [] }],
   instruction_save_failed: [{ key: 'refusal.instructionSaveFailed', params: [] }],
@@ -298,6 +309,29 @@ export function refusalDetail(e: unknown): string | null {
 
 type Translate = (key: string, ...args: (string | number)[]) => string;
 type TranslatePlural = (key: string, count: number, ...args: (string | number)[]) => string;
+
+/** KT-2377 — the run routes share lookup and validation codes with unrelated
+ *  endpoints. Only a Gate decision can name a refused return step. */
+export function runActionRefusal(
+  action: 'choices' | 'decision' | 'resume',
+  error: unknown,
+  t: Translate,
+  tp?: TranslatePlural,
+  locale?: string,
+): string {
+  if (error instanceof ApiRequestError && error.code === 'not_found') return t('refusal.runActionMissing');
+  if (action === 'choices') return t('refusal.runGateChoices');
+  if (error instanceof ApiRequestError) {
+    if (error.code === 'internal') return t(action === 'resume' ? 'refusal.runResumeFailed' : 'refusal.runGateSave');
+    if (action === 'resume' && error.code === 'conflict') return t('refusal.runResumeFailed');
+    if (error.code === 'validation') {
+      if (action === 'resume') return t('refusal.runResumeRequest');
+      const { target } = refusalParams(error);
+      if (target) return t('refusal.runGateTarget', target);
+    }
+  }
+  return localizedRefusal(error, t, tp, locale);
+}
 
 /** A time a refusal names, in the interface's language: the day too when it is not today. */
 function refusalTime(iso: string, locale: string): string | undefined {

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import type { WorkflowRun } from '../../types/generated';
 import { workflows as workflowsApi } from '../../lib/api';
 import { useT } from '../../lib/I18nContext';
-import { localizedRefusal } from '../../lib/userError';
+import { runActionRefusal } from '../../lib/userError';
 import { resumableFailure, resumeRequest } from '../../lib/failedRunResume';
 import { useAsyncGuard } from '../../hooks/useAsyncGuard';
 import { ResumeFailedRunButton } from './ResumeFailedRunButton';
@@ -35,7 +35,7 @@ export function FailedRunResume({ workflowId, runId, onResumed }: Props) {
       await workflowsApi.resumeRun(runId, resumeRequest(run, retryUncertainEffect));
       onResumed?.();
     } catch (e) {
-      setError(localizedRefusal(e, t));
+      setError(runActionRefusal('resume', e, t));
     } finally {
       setBusy(false);
       load();
