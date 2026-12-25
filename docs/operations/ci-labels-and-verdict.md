@@ -70,13 +70,14 @@ red, and is healed automatically:
   the label event before CI Tests / CI Build existed for the head ("No ci-*.yml
   run tested pull request #N…"), or repeated an earlier attempt that a re-run
   has since fixed. The re-run reads the real result, so it turns green once the
-  upstream run succeeded, with no close/reopen and no empty commit. Two limits
-  keep this from looping or hiding a real problem: a failed gate is re-armed
-  only while its `run_attempt` is below `REARM_MAX_ATTEMPTS` (default 3), and
-  the label guard reads the labels live (next section), so a gate that failed on
-  "Require the `<label>` label" is re-run too and judges the pull request as it
-  is now. A verdict that repeats a genuine failure just repeats it, and a label
-  that really is absent is re-run at most that many times.
+  upstream run succeeded, with no close/reopen and no empty commit.
+- The two workflows count attempts independently (KT-2683). When a failed
+  comparison step finished before the latest upstream attempt started, the
+  re-arm requests a new comparison even past the verdict's usual retry limit.
+  It uses the step's completion time because cleanup and the sibling job can
+  finish later. A comparison that already repeated the current failed attempt
+  stands. Other failures, including a failed label guard or missing timestamps,
+  keep the `REARM_MAX_ATTEMPTS` limit (default 3). The guard reads labels live.
 - The re-arm only takes effect once the workflow is on the default branch.
 - If the job's cut-off is reported as `failure` with a cancelled step, it is
   re-run too. A cancel made by hand is re-run the same way when the upstream run
@@ -86,9 +87,10 @@ Security of the re-arm (it has a write token, as every `workflow_run`): it
 checks out the **default branch** only (`scripts/ci`, no credentials kept),
 never a pull-request ref; the pull-request job of `ci-verdict.yml` stays the only
 one touching PR code. Permissions are `actions: write` (re-run) and
-`contents: read` (that checkout). The upstream workflow path and head SHA enter through
-`env` only, never inline in a `run:`, and the script validates the SHA as 40 hex
-characters. `tests/bats/rearm_verdict.bats` pins this shape.
+`contents: read` (that checkout). The workflow passes the upstream path, head
+SHA, start time and conclusion through `env`. The script requires a 40-digit
+hex SHA and compares only UTC timestamps of the same format.
+`tests/bats/rearm_verdict.bats` pins this shape.
 
 ## Labels are read live, never from the event payload
 

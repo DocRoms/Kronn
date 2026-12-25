@@ -16,11 +16,11 @@
 #     since changed (KT-1523). So is one whose label guard failed on a label
 #     list that has since changed: the guard reads the labels live
 #     (require_label.sh), so the re-run judges the pull request as it is now
-#     (the #507 reopen case). A job that repeated the right failure just repeats
-#     it again: the re-run is cheap and idempotent.
-# A job that passed already told the truth and is left alone. A failed gate is
-# re-armed at most REARM_MAX_ATTEMPTS attempts, so a verdict that keeps
-# re-running its upstream run, or a label that really is absent, cannot loop.
+#     (the #507 reopen case).
+# A successful verdict and a failure already read from the current failed
+# attempt stand. A later attempt supersedes an earlier comparison regardless
+# of the verdict's own attempt count. Other failures, including the label
+# guard, retain the REARM_MAX_ATTEMPTS bound to avoid loops.
 # The re-run job reads the upstream result itself: this script never decides a
 # verdict, so an unknown result can never turn green here.
 #
@@ -33,7 +33,7 @@
 # head SHA is data, validated before use.
 #
 # Environment: GH_TOKEN, GITHUB_REPOSITORY, UPSTREAM_PATH (workflow file),
-# HEAD_SHA; optional REARM_WAIT_SECONDS (default 900),
+# HEAD_SHA, UPSTREAM_STARTED_AT, UPSTREAM_CONCLUSION. Optional REARM_WAIT_SECONDS (default 900),
 # REARM_POLL_SECONDS (default 15), REARM_MAX_ATTEMPTS (default 3),
 # VERDICT_WORKFLOW (default ci-verdict.yml).
 set -uo pipefail
@@ -77,7 +77,8 @@ fi
 while :; do
   status="$(gh api "$repo/actions/runs/$run" --jq .status 2>/dev/null)" || status=""
   if [ "$status" = "completed" ]; then
-    # "<job id> <needs a re-run>"; empty when the run has no such job.
+    # Keep the comparison's completion time separate. Cleanup and the sibling
+    # gate can outlive it. A cut-off job still follows the cancellation rule.
     job="$(gh api "$repo/actions/runs/$run/jobs?per_page=100" \
       --jq "[.jobs[] | select(.name == \"$gate\")] | last
         | if . == null then \"\"
@@ -85,13 +86,32 @@ while :; do
             | ([.steps[]? | select(.conclusion == \"cancelled\")] | length > 0) as \$cut
             | (\$done and (.conclusion == \"cancelled\" or .conclusion == \"timed_out\" or (.conclusion == \"failure\" and \$cut))
                 or (\$done and .conclusion == \"failure\" and (.run_attempt // 1) < $max_attempts)) as \$rearm
-            | \"\(.id) \(\$rearm)\"
+            | (if \$done and .conclusion == \"failure\" and (\$cut | not) then
+                 [.steps[]? | select(.conclusion == \"failure\" and
+                   ((.name // \"\") | startswith(\"Repeat the CI \"))) | .completed_at]
+                 | last // \"\"
+               else \"\" end) as \$decided
+            | \"\(.id) \(\$rearm) \(\$decided)\"
           end" 2>/dev/null)" || job=""
-    if [ "${job##* }" != "true" ]; then
+    read -r job_id rearm decided <<< "$job"
+    # KT-2683. Both workflows count attempts independently. GitHub's UTC
+    # timestamps sort chronologically in this format. Missing metadata keeps
+    # the bounded fallback, and no event data enters the jq expression.
+    utc='^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$'
+    if [[ "$decided" =~ $utc && "${UPSTREAM_STARTED_AT:-}" =~ $utc ]]; then
+      if [[ "$decided" < "$UPSTREAM_STARTED_AT" ]]; then
+        echo "$gate decided at $decided before the new attempt at $UPSTREAM_STARTED_AT."
+        rearm=true
+      elif [[ "${UPSTREAM_CONCLUSION:-}" == failure ]]; then
+        echo "$gate already repeated the current failure at $decided."
+        rearm=false
+      fi
+    fi
+    if [[ "$rearm" != true || ! "$job_id" =~ ^[0-9]+$ ]]; then
       echo "Run $run did not give up on $gate: nothing to re-arm."
       exit 0
     fi
-    if gh api -X POST "$repo/actions/jobs/${job%% *}/rerun" >/dev/null 2>&1; then
+    if gh api -X POST "$repo/actions/jobs/$job_id/rerun" >/dev/null 2>&1; then
       echo "Re-ran $gate of CI Verdict run $run: $upstream completed for head $HEAD_SHA."
       exit 0
     fi
