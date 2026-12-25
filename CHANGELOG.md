@@ -615,6 +615,9 @@ Release notes for 0.9.3 and earlier are available in the
   use. Resolved versions and features are the same (KT-2620).
 - The macOS linker warning about a large `__eh_frame` section is explained:
   it appears in development builds, not in the released app (KT-2622).
+- PDF attachment tests cover embedded font subsets, multilingual text,
+  text drawn by a Form XObject, graphics-only pages and the input size
+  limit (KT-2619).
 
 ## [0.15.4] - 2026-12-20
 
