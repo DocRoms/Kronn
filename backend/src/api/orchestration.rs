@@ -29,6 +29,7 @@ use uuid::Uuid;
 
 pub mod delivery_merge;
 mod held_reviews;
+pub mod overlaps;
 pub mod removed_symbols;
 pub use crate::core::orchestration_messages::{
     fenced_output, orchestrator_message, parse_timeout_marker, timeout_marker,

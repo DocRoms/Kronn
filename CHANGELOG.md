@@ -124,6 +124,7 @@ Release notes for 0.9.3 and earlier are available in the
 - GitLab.com can connect over HTTP with OAuth in the client. Existing glab connections stay in place. Connection checks distinguish a missing CLI, an unavailable MCP command and an inaccessible local login. The doctor checks the command directly (KT-2607).
 - Rooms: when a message asks several questions, you can send all your answers together. The agent takes one turn with every decision instead of one per card; a card that grants access keeps its own confirmation (KT-2495, #1076).
 - Agents: `model_list` reads every model page by page with `offset`, and `refresh` first reads again the lists older than ten minutes, without calling a model. Local and API agents can now read the manuals of `model_list` and `review_request` (KT-1679, #539).
+- Task workers: when two open tasks change the same files, their principals are told while both are still at work, with the files, instead of finding the conflict at the second integration (KT-1772, #1096).
 
 ### Changed
 

@@ -22,6 +22,14 @@ quota, integration failures) are unchanged. What it does not bound is a worker l
 never converges: that burns tokens until one of those, or the token budget below, stops it. Settings and
 the extend form say so next to the checkbox.
 
+### Two open tasks on the same files
+
+Every five minutes Kronn compares what the tasks at work change, committed or
+not, when they go to the same branch of a repository. The principal of each is
+told once per pair, with the shared files, before either delivers (KT-1772).
+Nothing is stopped: the principal chooses which one goes first.
+`[src: file: backend/src/api/orchestration/overlaps.rs:159#sweep]`
+
 ### A delivery that conflicts with the target
 
 Before requesting review, Kronn simulates a merge of the delivered commit into the current local
