@@ -61,8 +61,8 @@
 //! set. A pass that fails part-way keeps what it did, and reports it
 //! ([`relocate_with`]).
 //!
-//! Only Unix paths are matched, and only Unix has the fds: no seed is built on
-//! Windows, where this finds and changes nothing.
+//! Only Unix Cargo paths are matched. The Windows run-folder handles do
+//! not enable seed relocation: this pass still finds and changes nothing.
 
 // Off unix the walk is a stub: the matcher and its helpers are unused there.
 #![cfg_attr(not(unix), allow(dead_code, unused_imports, unused_variables))]
@@ -1513,7 +1513,7 @@ mod walk {
     }
 }
 
-/// Off Unix there is no rooted fd: nothing is found nor changed.
+/// Only Unix Cargo outputs are relocated. Elsewhere leave them untouched.
 #[cfg(not(unix))]
 mod walk {
     use super::*;

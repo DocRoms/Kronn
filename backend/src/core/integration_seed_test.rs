@@ -1211,6 +1211,7 @@ fn embedding_builds() -> Arc<Builds> {
     })
 }
 
+#[cfg(unix)] // the fixture needs the POSIX Cargo path rewriter (KT-2244)
 #[test]
 fn a_kept_integration_seed_target_never_names_the_build_directory_it_was_built_in() {
     let (_tmp, repo) = repo();
@@ -1231,6 +1232,7 @@ fn a_kept_integration_seed_target_never_names_the_build_directory_it_was_built_i
     assert_eq!(read_state(&layout).unwrap().relocation, RELOCATION);
 }
 
+#[cfg(unix)] // the fixture needs the POSIX Cargo path rewriter (KT-2244)
 #[test]
 fn the_kept_integration_seed_target_moved_into_the_next_build_names_that_build_directory() {
     let (_tmp, repo) = repo();

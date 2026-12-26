@@ -375,7 +375,6 @@ fn a_sibling_no_rule_spells_denies_the_root_whole_and_withholds_the_grant() {
 
 /// `vet_run_dir` looks at the path as given, under the root the production
 /// resolution gives (a temp cache in tests).
-#[cfg(unix)] // run artifacts go through POSIX openat directory fds (rooted_fd)
 #[serial_test::serial]
 #[test]
 fn a_directory_is_classified_as_given_before_anything_resolves_it() {

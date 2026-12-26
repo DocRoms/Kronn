@@ -206,10 +206,10 @@ from `KRONN_WORKTREE` and interpreter search paths outside the copy (Node's
 parent `node_modules`, Python's site-packages) are not covered
 [src: file: backend/src/core/approved_scripts.rs:1-16]
 [src: file: backend/src/core/approved_scripts.rs:22-32#MAX_FILES]
-[src: file: backend/src/core/approved_scripts.rs:114-125#validate_and_pin]
-[src: file: backend/src/core/approved_scripts.rs:127-134#validate_files]
-[src: file: backend/src/core/approved_scripts.rs:173-179#copy_dir]
-[src: file: backend/src/core/approved_scripts.rs:181-231#prepare_copy]
+[src: file: backend/src/core/approved_scripts.rs:146-157#validate_and_pin]
+[src: file: backend/src/core/approved_scripts.rs:159-166#validate_files]
+[src: file: backend/src/core/approved_scripts.rs:205-211#copy_dir]
+[src: file: backend/src/core/approved_scripts.rs:213-263#prepare_copy]
 [src: file: backend/src/api/workflows.rs:2214-2293#pin_exec_script_files]
 [src: file: backend/src/workflows/runner.rs:1949-1968#carrying_repository]
 [src: file: backend/src/workflows/exec_step.rs:254-300#approved_script_child].
