@@ -16,6 +16,23 @@ interface Props {
   sizeLabel: (bytes: number, partial: boolean, format: (bytes: number) => string) => string;
 }
 
+const GIB = 1024 ** 3;
+
+const mergedLabel = (merged: boolean, t: Translate) =>
+  t(merged ? 'settings.disk.git.merged' : 'settings.disk.git.unmerged');
+
+/** Projects past a worktree limit, before Kronn starts refusing Claude workers. */
+function overLimits(report: DiskReport) {
+  const { worktree_warn_count: count, worktree_warn_gib: gib } = report.policy;
+  return report.volumes.flatMap(volume => {
+    const bytes = report.entries
+      .filter(entry => entry.project_id === volume.project_id && (entry.kind === 'worktree' || entry.kind === 'cache'))
+      .reduce((sum, entry) => sum + (entry.unique_bytes ?? entry.bytes), 0);
+    const over = (count > 0 && volume.registered_worktrees > count) || (gib > 0 && bytes > gib * GIB);
+    return over ? [{ ...volume, bytes }] : [];
+  });
+}
+
 function source(row: DiskWorktree, t: Translate) {
   if (row.main) return t('settings.disk.git.main');
   const { origin } = row;
@@ -31,12 +48,14 @@ function flags(row: DiskWorktree, t: Translate) {
     managed && t('settings.disk.git.managed'),
     row.locked && t('settings.disk.git.locked'),
     row.unavailable && t('settings.disk.git.unavailable'),
+    typeof row.merged === 'boolean' && mergedLabel(row.merged, t),
   ].filter(Boolean).join(' · ');
 }
 
 export function DiskInventory({ report, t, idleLabel, sizeLabel }: Props) {
   const [project, setProject] = useState(report.volumes[0].project_id);
   const [view, setView] = useState<DiskWorktrees | null>(null);
+  const [readAt, setReadAt] = useState(0);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(false);
   const formatBytes = useFormatBytes();
@@ -47,6 +66,7 @@ export function DiskInventory({ report, t, idleLabel, sizeLabel }: Props) {
     setView(null);
     try {
       setView(await diskApi.worktrees(project));
+      setReadAt(Math.floor(Date.now() / 1000));
     } catch {
       setError(true);
     } finally {
@@ -55,6 +75,8 @@ export function DiskInventory({ report, t, idleLabel, sizeLabel }: Props) {
   };
 
   const measured = new Map(report.entries.filter(entry => entry.kind === 'worktree').map(entry => [entry.path, entry]));
+  const age = (at: number | null | undefined) =>
+    at ? idleLabel(Math.max(0, readAt - at), t) : '—';
   return (
     <section className="set-disk-inventory" aria-label={t('settings.disk.git.title')}>
       <div className="flex-row flex-wrap gap-8">
@@ -72,6 +94,12 @@ export function DiskInventory({ report, t, idleLabel, sizeLabel }: Props) {
           {loading ? t('settings.disk.measuring') : view ? t('settings.disk.refresh') : t('settings.disk.git.show')}
         </Button>
       </div>
+      {overLimits(report).map(volume => (
+        <div key={volume.project_id} className="set-expose-warn" role="status">
+          <AlertTriangle size={14} />
+          {t('settings.disk.git.overLimit', volume.project_name, volume.registered_worktrees, formatBytes(volume.bytes))}
+        </div>
+      ))}
       {error && <p role="alert" className="set-db-usage-error">{t('settings.disk.git.failed')}</p>}
       {view && (
         <>
@@ -94,6 +122,7 @@ export function DiskInventory({ report, t, idleLabel, sizeLabel }: Props) {
                     <th align="left">{t('settings.disk.git.origin')}</th>
                     <th className="set-db-usage-num">{t('settings.disk.col.size')}</th>
                     <th className="set-db-usage-num">{t('settings.disk.col.idle')}</th>
+                    <th className="set-db-usage-num">{t('settings.disk.git.lastCommit')}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -111,12 +140,42 @@ export function DiskInventory({ report, t, idleLabel, sizeLabel }: Props) {
                         </td>
                         <td className="set-db-usage-num">{entry ? sizeLabel(entry.bytes, entry.bytes_are_partial, formatBytes) : '—'}</td>
                         <td className="set-db-usage-num">{idleLabel(entry?.idle_seconds ?? null, t)}</td>
+                        <td className="set-db-usage-num">{age(row.committed_at)}</td>
                       </tr>
                     );
                   })}
                 </tbody>
               </table>
             </div>
+          )}
+          {view.refs.length > 0 && (
+            <details data-testid="disk-inventory-refs">
+              <summary>{t('settings.disk.git.refs', view.refs.length)}</summary>
+              <p className="text-sm text-dim">{t('settings.disk.git.refsRule')}</p>
+              <div className="set-db-usage-scroll">
+                <table className="set-db-usage-table">
+                  <thead>
+                    <tr>
+                      <th align="left">{t('settings.disk.git.ref')}</th>
+                      <th align="left">{t('settings.disk.git.origin')}</th>
+                      <th className="set-db-usage-num">{t('settings.disk.git.lastCommit')}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {view.refs.map(ref => (
+                      <tr key={ref.name}>
+                        <td>{ref.name}</td>
+                        <td>
+                          {ref.backup ? t('settings.disk.git.backup') : ref.task ?? t('settings.disk.git.unknown')}
+                          <div className="text-dim text-sm">{mergedLabel(ref.merged, t)}</div>
+                        </td>
+                        <td className="set-db-usage-num">{age(ref.committed_at)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </details>
           )}
         </>
       )}

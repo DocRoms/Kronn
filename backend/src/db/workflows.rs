@@ -2402,6 +2402,19 @@ pub fn delete_run(conn: &Connection, run_id: &str) -> Result<usize> {
     })
 }
 
+/// [`delete_run`] for each of `run_ids`, all or none. Returns how many went.
+pub fn delete_runs(conn: &Connection, run_ids: &[String]) -> Result<u32> {
+    use crate::db::step_artifacts::{self, RunScope};
+    in_transaction(conn, |conn| {
+        let mut deleted = 0;
+        for run_id in run_ids {
+            step_artifacts::delete(conn, RunScope::Run(run_id))?;
+            deleted += conn.execute("DELETE FROM workflow_runs WHERE id = ?1", params![run_id])?;
+        }
+        Ok(deleted as u32)
+    })
+}
+
 /// Delete all runs for a workflow, with the Artifacts made from them
 /// (KT-1990). Returns how many Artifacts went with them.
 pub fn delete_all_runs(conn: &Connection, workflow_id: &str) -> Result<usize> {

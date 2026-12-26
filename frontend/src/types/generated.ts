@@ -5507,9 +5507,23 @@ export type DiscussionWorkspace = { id: string, disc_id: string, session_pk: num
  */
 parent_discussion_id: string | null, base_sha: string | null, task_execution_id: string | null, created_at: string, updated_at: string, };
 
-export type DiskWorktree = { path: string, branch: string | null, main: boolean, external: boolean, locked: boolean, unavailable: boolean, origin: WorktreeOrigin | null, };
+/**
+ * KT-1197 — a `kronn/…` branch no checkout is on, or a backup Kronn wrote.
+ */
+export type DiskGitRef = { name: string, backup: boolean, committed_at: number, merged: boolean,
+/**
+ * The task whose workspace had this branch.
+ */
+task: string | null, };
 
-export type DiskWorktrees = { entries: Array<DiskWorktree>, partial: boolean, count: number, path_bytes: number, max_count: number, max_path_bytes: number, applies: boolean, over_limit: boolean, };
+export type DiskWorktree = { path: string, branch: string | null, main: boolean, external: boolean, locked: boolean, unavailable: boolean, origin: WorktreeOrigin | null,
+/**
+ * Unix seconds of the last commit of its `kronn/…` branch, and whether the
+ * default branch holds it; `None` on another branch.
+ */
+committed_at: number | null, merged: boolean | null, };
+
+export type DiskWorktrees = { entries: Array<DiskWorktree>, refs: Array<DiskGitRef>, partial: boolean, count: number, path_bytes: number, max_count: number, max_path_bytes: number, applies: boolean, over_limit: boolean, };
 
 export type DocProvenanceReport = { docs: Array<DocProvenanceStatus>, to_reconfirm: number,
 /**
@@ -6759,6 +6773,11 @@ step?: number, rollback: boolean, line?: number,
  * Its rank, from 1, among the values the field holds, when there are several.
  */
 occurrence?: number, };
+
+/**
+ * A run its deletion left in place, and why (KT-1197).
+ */
+export type KeptRun = { run_id: string, reason: string, };
 
 export type KronnOwnership = { "type": "NotManaged" } | { "type": "ManagedByMarker", "config_id": string } | { "type": "ManagedByHash", "config_id": string };
 
@@ -11658,6 +11677,15 @@ export type RunAgentRequest = {
  */
 idempotency_key?: string | null, };
 
+/**
+ * What deleting runs did (KT-1197): their folders go with them.
+ */
+export type RunDeletion = { deleted: number, kept: Array<KeptRun>,
+/**
+ * Branches left in place because they hold commits no base has.
+ */
+kept_branches: Array<string>, };
+
 export type RunOutcome = {
 /**
  * Every discussion produced, even beyond the ones listed.
@@ -12054,6 +12082,15 @@ disk_sweep_idle_hours: number,
  */
 disk_stalled_build_days: number,
 /**
+ * KT-1197 — worktrees of one project past which the Disk page warns, set
+ * below the 64 a Claude worker's sandbox takes on macOS. `0` = no warning.
+ */
+disk_worktree_warn_count: number,
+/**
+ * KT-1197 — the same for their total size, in GiB. `0` = no warning.
+ */
+disk_worktree_warn_gib: number,
+/**
  * Maximum concurrent agent processes (default: 5)
  */
 max_concurrent_agents: number,
@@ -12273,7 +12310,15 @@ disk_sweep_idle_hours: number,
  * KT-1691 - days a Blocked/Interrupted execution's build dir must be idle
  * before it becomes purgeable.
  */
-disk_stalled_build_days: number, p2p_enabled: boolean, frontend_origins: Array<string>,
+disk_stalled_build_days: number,
+/**
+ * KT-1197 - worktrees of one project past which the Disk page warns.
+ */
+disk_worktree_warn_count: number,
+/**
+ * KT-1197 - the same for their size, in GiB.
+ */
+disk_worktree_warn_gib: number, p2p_enabled: boolean, frontend_origins: Array<string>,
 /**
  * KT-1438 - copy lane seeds into task worktrees (default on).
  */

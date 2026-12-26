@@ -763,3 +763,42 @@ pub fn release_history_lease(conn: &Connection, disc_id: &str, session_pk: i64) 
     )?;
     Ok(changed > 0)
 }
+
+/// The first column of `sql`, a query without parameters.
+pub fn column(conn: &Connection, sql: &str) -> rusqlite::Result<Vec<String>> {
+    conn.prepare(sql)?
+        .query_map([], |row| row.get(0))?
+        .collect()
+}
+
+/// Whether one of `paths` is the folder `name` or something inside it. By name
+/// alone, in any case: a container sees the folder under another prefix, and a
+/// wrong match only keeps it.
+pub fn any_is_in_folder(paths: &[String], name: &str) -> bool {
+    let name = name.to_lowercase();
+    let holds = |path: &str| {
+        path.to_lowercase()
+            .split(['/', '\\', '"'])
+            .any(|part| part == name)
+    };
+    paths.iter().any(|path| {
+        holds(path) || std::fs::canonicalize(path).is_ok_and(|real| holds(&real.to_string_lossy()))
+    })
+}
+
+/// Whether a discussion, an attached workspace, an open history lease or a
+/// project is on the folder `name` or inside it.
+pub fn folder_is_occupied(conn: &Connection, name: &str) -> rusqlite::Result<bool> {
+    let paths = column(
+        conn,
+        "SELECT workspace_path FROM discussions WHERE workspace_path IS NOT NULL
+         UNION SELECT workspace_path FROM discussion_workspaces
+                WHERE workspace_path IS NOT NULL AND state <> 'detached'
+         UNION SELECT canonical_path FROM discussion_workspaces
+                WHERE canonical_path IS NOT NULL AND state <> 'detached'
+         UNION SELECT canonical_path FROM discussion_workspace_history_leases
+                WHERE released_at IS NULL
+         UNION SELECT path FROM projects",
+    )?;
+    Ok(any_is_in_folder(&paths, name))
+}

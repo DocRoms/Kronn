@@ -370,6 +370,8 @@ fn non_secret_shape(path: &[&str]) -> Option<Shape> {
             | "disk_sweep_idle_hours"
             | "strong_code_valid_secs"
             | "disk_stalled_build_days"
+            | "disk_worktree_warn_count"
+            | "disk_worktree_warn_gib"
             | "max_concurrent_agents"
             | "agent_stall_timeout_min"
             | "agent_global_timeout_min"

@@ -88,6 +88,26 @@ pub fn stalled_build_days() -> u64 {
     }
 }
 
+/// KT-1197 — `(count, GiB)` of a project's worktrees past which the Disk page
+/// warns; `0` is off.
+static WORKTREE_CAPS: [AtomicU64; 2] = [
+    AtomicU64::new(crate::models::setup::DEFAULT_DISK_WORKTREE_WARN_COUNT),
+    AtomicU64::new(crate::models::setup::DEFAULT_DISK_WORKTREE_WARN_GIB),
+];
+
+/// Publish the worktree warnings. Called at boot and on every config save.
+pub fn set_worktree_caps(count: u64, gib: u64) {
+    WORKTREE_CAPS[0].store(count, Ordering::Relaxed);
+    WORKTREE_CAPS[1].store(gib, Ordering::Relaxed);
+}
+
+pub fn worktree_caps() -> (u64, u64) {
+    (
+        WORKTREE_CAPS[0].load(Ordering::Relaxed),
+        WORKTREE_CAPS[1].load(Ordering::Relaxed),
+    )
+}
+
 /// [`stalled_build_days`] as a duration.
 pub fn stalled_build_idle() -> Duration {
     Duration::from_secs(stalled_build_days().saturating_mul(24 * 3600))

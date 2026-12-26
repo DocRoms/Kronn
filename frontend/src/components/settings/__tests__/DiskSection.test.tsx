@@ -40,7 +40,7 @@ function report(overrides: Record<string, unknown> = {}) {
   return {
     available_bytes: 20 * GB,
     under_pressure: false,
-    policy: { launch_min_free_gib: 30, sweep_idle_hours: 6, stalled_build_days: 3, warning_gib: 20, critical_gib: 5 },
+    policy: { launch_min_free_gib: 30, sweep_idle_hours: 6, stalled_build_days: 3, worktree_warn_count: 48, worktree_warn_gib: 100, warning_gib: 20, critical_gib: 5 },
     volumes: [],
     totals: [
       { kind: 'worktree', entries: 1, bytes: GB, unique_bytes: GB, bytes_are_partial: false, orphan_bytes: 0, orphan_unique_bytes: 0 },
@@ -201,6 +201,8 @@ describe('DiskSection', () => {
         disk_launch_min_free_gib: 50,
         disk_sweep_idle_hours: 2,
         disk_stalled_build_days: 5,
+        disk_worktree_warn_count: 48,
+        disk_worktree_warn_gib: 100,
       }),
     );
 
@@ -276,7 +278,7 @@ describe('DiskSection', () => {
 });
 
 describe('Git worktree inventory', () => {
-  const volumes = [{ project_id: 'p1', project_name: 'Atlas' }, { project_id: 'p2', project_name: 'Other' }];
+  const volumes = [{ project_id: 'p1', project_name: 'Atlas', registered_worktrees: 1 }, { project_id: 'p2', project_name: 'Other', registered_worktrees: 1 }];
   const inventory = {
     count: 67, max_count: 64, path_bytes: 4096, max_path_bytes: 32768,
     applies: true, partial: false, over_limit: true,
@@ -285,7 +287,40 @@ describe('Git worktree inventory', () => {
       { path: '/repo/task', branch: 'fix', origin: { kind: 'execution', managed: true, title: 'KT-12', id: 'abc1234567' } },
       { path: '/outside', branch: null, external: true, locked: true },
     ],
+    refs: [],
   };
+
+  it('warns about a project past either limit, and about none when they are off (KT-1197)', async () => {
+    const folder = entry({ path: '/repo/task', kind: 'worktree', bytes: 200 * GB, unique_bytes: 120 * GB });
+    const over = [{ ...volumes[0] }, { ...volumes[1], registered_worktrees: 49 }];
+    await measured(report({ volumes: over, entries: [folder] }));
+    expect(screen.getByText('settings.disk.git.overLimit(Atlas|1|120 Go)')).toBeTruthy();
+    expect(screen.getByText(/overLimit\(Other\|49\|/)).toBeTruthy();
+    cleanup();
+    const policy = { ...report().policy, worktree_warn_count: 0, worktree_warn_gib: 0 };
+    await measured(report({ volumes: over, entries: [folder], policy }));
+    expect(screen.queryByText(/overLimit/)).toBeNull();
+  });
+
+  it('lists the branches and backups no folder is on, with their task and merge state (KT-1197)', async () => {
+    const committed_at = Math.floor(Date.now() / 1000) - 8 * 3600;
+    diskApi.worktrees.mockResolvedValue({
+      ...inventory,
+      entries: [{ path: '/repo/task', branch: 'kronn/task/a', merged: false, committed_at }],
+      refs: [
+        { name: 'kronn/task/b', backup: false, merged: true, committed_at, task: 'KT-9' },
+        { name: 'refs/kronn-backup/c', backup: true, merged: false, committed_at, task: null },
+      ],
+    });
+    await measured(report({ volumes }));
+    fireEvent.click(screen.getByTestId('disk-inventory-load'));
+    const refs = within(await screen.findByTestId('disk-inventory-refs'));
+    expect(refs.getByText('settings.disk.git.refs(2)')).toBeTruthy();
+    const shown = refs.getAllByRole('row').slice(1).map(row => row.textContent);
+    expect(shown[0]).toContain('kronn/task/bKT-9settings.disk.git.mergedsettings.disk.hours(8)');
+    expect(shown[1]).toContain('settings.disk.git.backupsettings.disk.git.unmerged');
+    expect(screen.getAllByText('settings.disk.git.unmerged')).toHaveLength(2);
+  });
 
   it('only reads the selected project on request and reuses measured sizes without a purge action', async () => {
     diskApi.worktrees.mockResolvedValue(inventory);

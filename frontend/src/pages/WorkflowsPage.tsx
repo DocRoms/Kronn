@@ -1475,8 +1475,17 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
       : deleteAllRunsConfirmation(t, tp, detailRunTotal + detailNoOpHidden, artifacts);
     if (!confirm(confirmation)) return;
     try {
-      if (runId) await workflowsApi.deleteRun(workflow.id, runId);
-      else await workflowsApi.deleteAllRuns(workflow.id);
+      // KT-1197: a run whose folder holds work stays, and the answer says why.
+      const outcome = runId
+        ? await workflowsApi.deleteRun(workflow.id, runId)
+        : await workflowsApi.deleteAllRuns(workflow.id);
+      const firstKept = outcome.kept[0];
+      const notes = [
+        firstKept && tp('wf.deleteRunsKept', outcome.kept.length, firstKept.reason),
+        outcome.kept_branches.length > 0
+          && t('wf.deleteRunsBranches', outcome.kept_branches.join(', ')),
+      ].filter(Boolean);
+      if (notes.length > 0) toastProp?.(notes.join(' '), 'info');
     } catch (e) {
       if (toastProp) toastProp(userError(e), 'error');
     }

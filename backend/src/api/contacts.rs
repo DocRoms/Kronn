@@ -1032,6 +1032,8 @@ mod tests {
             disk_launch_min_free_gib: crate::models::setup::DEFAULT_DISK_LAUNCH_MIN_FREE_GIB,
             disk_sweep_idle_hours: crate::models::setup::DEFAULT_DISK_SWEEP_IDLE_HOURS,
             disk_stalled_build_days: crate::models::setup::DEFAULT_DISK_STALLED_BUILD_DAYS,
+            disk_worktree_warn_count: crate::models::setup::DEFAULT_DISK_WORKTREE_WARN_COUNT,
+            disk_worktree_warn_gib: crate::models::setup::DEFAULT_DISK_WORKTREE_WARN_GIB,
             regenerable_outputs: vec![],
             max_concurrent_agents: 5,
             agent_stall_timeout_min: 5,

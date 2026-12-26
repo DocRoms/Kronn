@@ -2443,6 +2443,24 @@ fn default_run_type() -> String {
     "linear".to_string()
 }
 
+/// A run its deletion left in place, and why (KT-1197).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct KeptRun {
+    pub run_id: String,
+    pub reason: String,
+}
+
+/// What deleting runs did (KT-1197): their folders go with them.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct RunDeletion {
+    pub deleted: u32,
+    pub kept: Vec<KeptRun>,
+    /// Branches left in place because they hold commits no base has.
+    pub kept_branches: Vec<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub enum RunStatus {
