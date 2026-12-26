@@ -237,7 +237,7 @@ ceiling; saves refuse `0` and anything over 86400 s (24 h). Set it below the
 run's own guard so the step is cut on its own instead of the whole run being
 stopped.
 [src: file: backend/src/models/setup.rs:1430-1443#MAX_AGENT_GLOBAL_TIMEOUT_MIN]
-[src: file: backend/src/api/setup.rs:2016-2023#clamp_stall_timeout_min]
+[src: file: backend/src/api/setup.rs:2153-2160#clamp_stall_timeout_min]
 [src: file: backend/src/api/discussions/streaming.rs:5706-5717#agent_stall_timeout_min]
 [src: file: backend/src/api/discussions/orchestration.rs:323-337#configured_agent_global_timeout]
 
@@ -1085,7 +1085,7 @@ definition from the database — keep it, and the step provenance names the agen
 actually used. Only agent, model and effort are replaced; tier, budget, tools
 stay, and a named connection stays only while the agent does.
 `[src: file: backend/src/workflows/step_agents.rs:91-155#validate]` `[src: file: backend/src/workflows/step_agents.rs:253-310#apply_to_step]` `[src: file: backend/src/workflows/runner.rs:1738-1758#apply_from_run]`
-`[src: file: backend/src/api/workflows.rs:8751-8753#admit_step_agents]` `[src: file: backend/src/api/workflows.rs:8747-8806#admit_step_agents]` `[src: file: backend/src/api/workflows.rs:8511#TRIGGER_CONTEXT_KEY]`
+`[src: file: backend/src/api/workflows.rs:8734-8736#admit_step_agents]` `[src: file: backend/src/api/workflows.rs:8730-8789#admit_step_agents]` `[src: file: backend/src/api/workflows.rs:8494#TRIGGER_CONTEXT_KEY]`
 
 **Run preflight and the connection/key rule (KT-2045, KT-2055).** A fresh run
 (not a resume) is checked before anything runs, its `before_run` hook included:

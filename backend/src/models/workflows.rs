@@ -1744,7 +1744,7 @@ impl StepType {
     /// for the server's messages about a step.
     pub fn interface_term(&self) -> &'static str {
         match self {
-            StepType::Agent => "Agent",
+            StepType::Agent => "Agent (IA)",
             StepType::ApiCall => "API",
             StepType::BatchQuickPrompt => "Quick Prompt en lot",
             StepType::Notify => "Notification",
@@ -1766,7 +1766,7 @@ impl StepType {
     /// The English wizard label for API diagnostics.
     pub fn interface_term_en(&self) -> &'static str {
         match self {
-            StepType::Agent => "Agent",
+            StepType::Agent => "Agent (AI)",
             StepType::ApiCall => "API",
             StepType::BatchQuickPrompt => "Batch QP",
             StepType::Notify => "Notify",

@@ -183,7 +183,7 @@ discussion's participant order. Several mentions fan out once per durable
 identity. The legacy single `target_agent` field remains accepted during
 rolling upgrades, with its historical provider-level semantics.
 [src: file: backend/scripts/disc-introspection-mcp.py:5477-5563#_structured_message_targets]
-[src: file: backend/src/api/disc_source.rs:533-553#legacy_requested_target]
+[src: file: backend/src/api/disc_source.rs:558-583#legacy_requested_target]
 
 For each native identity, the message and its dispatch obligation commit in one
 transaction. Exact CLI identities create no local runner: the addressed session
@@ -210,7 +210,7 @@ historical CLI wrote them. `disc_wait_for_peer` and `disc_get_message` expose
 the identity as `reply_target` so agents can inspect the decision without
 loading session tables.
 [src: file: backend/src/db/sql/100_message_cli_authors.sql:1-14#message_cli_authors]
-[src: file: backend/src/api/disc_source.rs:526-559#author_cli_session_id] [src: file: backend/src/api/disc_source.rs:647-674#message_cli_author_target]
+[src: file: backend/src/api/disc_source.rs:551-589#author_cli_session_id] [src: file: backend/src/api/disc_source.rs:678-705#message_cli_author_target]
 [src: file: backend/src/api/disc_invite.rs:1852-1910#reply_target]
 [src: file: backend/src/api/disc_invite.rs:2329-2349#addressed_to_session]
 [src: file: backend/src/api/disc_introspection.rs:85-88#reply_target] [src: file: backend/src/api/disc_introspection.rs:565-578#reply_target]
@@ -222,7 +222,7 @@ Use an explicit mention to hand work back. The bridge distinguishes a native
 author keeps its exact address. Legacy `target_agent` still checks presence.
 A failed lookup cannot start the native runner.
 [src: file: backend/src/api/discussions/routing.rs:41-54#route_joined_peer_turn]
-[src: file: backend/src/api/disc_source.rs:849-886#route_joined_peer_turn]
+[src: file: backend/src/api/disc_source.rs:884-921#route_joined_peer_turn]
 [src: file: backend/src/db/discussion_sessions.rs:201-214#cli_trigger_stem]
 
 ### A burst of wake-ups is one turn (KT-1539)

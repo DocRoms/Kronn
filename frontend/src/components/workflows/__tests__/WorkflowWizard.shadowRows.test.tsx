@@ -115,18 +115,19 @@ describe('WorkflowWizard — shadow sub-rows under the step agent (KT-1696)', ()
     expect(principal).toHaveTextContent('wf.shadow.rows.alwaysActive');
   });
 
-  it('turns the agent line into the block with the first shadow and back with the last one (KT-1707)', async () => {
+  it('keeps the Principal row before the first shadow and after the last one (KT-1712)', async () => {
     toStepsPage([mkStep(), mkStep({ id: '22222222-2222-4222-8222-222222222222', name: 'publish' })]);
-    expect(screen.queryByTestId('wf-wiz-shadow-rows-0-principal')).toBeNull();
     const routing = screen.getByTestId('wf-wiz-shadow-rows-0-add').closest('.wf-step-agent-routing') as HTMLElement;
-    expect(routing.querySelector(':scope > .kr-agent-switch, :scope > .kr-agent-switch-static')).not.toBeNull();
+    const onlyInTheRow = () => {
+      expect(screen.getByTestId('wf-wiz-shadow-rows-0-principal').querySelector('.kr-agent-switch-btn, .kr-agent-switch-static')).not.toBeNull();
+      expect(routing.querySelector(':scope > .kr-agent-switch, :scope > .kr-agent-switch-static')).toBeNull();
+    };
+    onlyInTheRow();
     fireEvent.click(screen.getByTestId('wf-wiz-shadow-rows-0-add'));
     fireEvent.click(await screen.findByTestId('wf-wiz-shadow-rows-0-add-same'));
-    expect(screen.getByTestId('wf-wiz-shadow-rows-0-principal')).toBeInTheDocument();
-    expect(routing.querySelector(':scope > .kr-agent-switch, :scope > .kr-agent-switch-static')).toBeNull();
+    onlyInTheRow();
     fireEvent.click(screen.getByTestId('wf-wiz-shadow-rows-0-shadow-1-remove'));
-    expect(screen.queryByTestId('wf-wiz-shadow-rows-0-principal')).toBeNull();
-    expect(routing.querySelector(':scope > .kr-agent-switch, :scope > .kr-agent-switch-static')).not.toBeNull();
+    onlyInTheRow();
   });
 
   it('KT-2327: the shadow picker badges an agent not enabled yet, as the step\'s own picker does', async () => {

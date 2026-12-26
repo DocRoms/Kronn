@@ -37,7 +37,7 @@ describe('stepTypeLabel', () => {
     ];
     for (const type of types) expect(stepTypeLabel(fr, type), type).not.toMatch(/^wiz\./);
     expect(stepTypeLabel(fr, 'PublishPageData')).toBe('Mettre à jour un Artifact');
-    expect(stepTypeLabel(fr, undefined)).toBe('Agent');
+    expect(stepTypeLabel(fr, undefined)).toBe('Agent (IA)');
     expect(stepTypeLabel(fr, 'Teleport')).toBe("Type d'étape inconnu (Teleport)");
   });
 });

@@ -8097,7 +8097,7 @@ suggestion KRONN:APPLY ; cela écraserait la vraie valeur par un placeholder
   'wiz.stepTypeGroupControl': 'Contrôle et sortie',
   'wiz.stepTypeGroupControlHint': 'Valider, exécuter ou notifier.',
   'wiz.removeStep': 'Supprimer cette étape',
-  'wiz.stepTypeAgent': 'Agent',
+  'wiz.stepTypeAgent': 'Agent (IA)',
   'wiz.stepTypeAgentHint': 'Un agent IA qui raisonne, lit du code, écrit des fichiers et appelle des serveurs MCP. L\'étape la plus polyvalente, mais elle consomme des tokens.',
   'wiz.stepTypeApiCall': 'API',
   'wiz.stepTypeApiCallHint': 'Appel API direct (Chartbeat, Jira, Cloudflare…) — ne lance aucun modèle. Récupère des données et les transmet à l\'étape suivante.',

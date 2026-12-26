@@ -7985,7 +7985,7 @@ const zh: TranslationDict = {
   "wiz.stepTypeGroupControl": "控制与输出",
   "wiz.stepTypeGroupControlHint": "审批、执行或通知。",
   "wiz.removeStep": "删除此步骤",
-  "wiz.stepTypeAgent": "代理",
+  "wiz.stepTypeAgent": "代理（AI）",
   "wiz.stepTypeAgentHint": "一个能够推理、读取代码、写入文件、调用MCP的AI代理——最灵活的步骤，但会消耗令牌。",
   "wiz.stepTypeApiCall": "API",
   "wiz.stepTypeApiCallHint": "直接API调用（Chartbeat、Jira、Cloudflare等）——不启动模型。获取数据并传递给下一步。",

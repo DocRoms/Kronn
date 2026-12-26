@@ -8084,7 +8084,7 @@ suggestion; that would overwrite the real value with a placeholder
   'wiz.stepTypeGroupControl': 'Control and output',
   'wiz.stepTypeGroupControlHint': 'Approve, execute, or notify.',
   'wiz.removeStep': 'Remove this step',
-  'wiz.stepTypeAgent': 'Agent',
+  'wiz.stepTypeAgent': 'Agent (AI)',
   'wiz.stepTypeAgentHint': 'An AI agent that reasons, reads code, writes files, calls MCPs. The most flexible step — but consumes tokens.',
   'wiz.stepTypeApiCall': 'API',
   'wiz.stepTypeApiCallHint': 'Direct API call (Chartbeat, Jira, Cloudflare…) — starts no model. Fetches data and passes it to the next step.',

@@ -268,8 +268,8 @@ for the full side-by-side results. The bridge's compact run detail does not
 expose every shadow output.
 [src: file: backend/src/api/workflow_step_schema.json:12-15]
 [src: file: backend/src/workflows/shadow.rs:469-473#can_run_shadows]
-[src: file: backend/src/workflows/shadow.rs:1990-1999#keep_stored_shadows]
-[src: file: backend/src/api/workflows.rs:4358-4378#run_step_shadows]
+[src: file: backend/src/workflows/shadow.rs:1988-1997#keep_stored_shadows]
+[src: file: backend/src/api/workflows.rs:4341-4361#run_step_shadows]
 [src: file: backend/scripts/disc-introspection-mcp.py:9213-9256#call_workflow_run_get]
 
 ### Distinguish quota fallback from a failed test
@@ -1089,7 +1089,7 @@ one, it has no influence. The regression test uses two real concurrent
 executions and forges B's valid id in worker A's call to prove that A remains
 the only target.
 `[src: file: backend/src/api/agent_tools.rs:5053-5075#native_worker_execution_for_trusted_dispatch]`
-`[src: file: backend/src/api_tests_tests_up.rs:8085-8224#worker_delivery_ignores_a_forged_valid_execution_id_and_uses_its_dispatch]`
+`[src: file: backend/src/api_tests_tests_up.rs:8098-8237#worker_delivery_ignores_a_forged_valid_execution_id_and_uses_its_dispatch]`
 
 Accepting a CLI worker control offer (`task_exec_accept_worker_offer`) crosses
 two deliberately distinct identity domains. The live
@@ -1407,7 +1407,7 @@ reads the encrypted snapshot and uses the same field conversion as a foreach
 child. A variable explicitly declared by the workflow keeps its own rules.
 This manual input supplies template values only. It does not create the
 parent's shared worktree or write `.kronn/current_task.json`.
-[src: file: backend/src/api/workflows.rs:8341-8493#create_manual_run_coded]
+[src: file: backend/src/api/workflows.rs:8324-8476#create_manual_run_coded]
 [src: file: backend/src/workflows/sub_workflow_step.rs:1192-1205#current_task_template_vars]
 
 ## Workflow trigger agents
@@ -1577,7 +1577,7 @@ other visible timeline message.
 
 [src: file: backend/src/api/disc_introspection.rs:634-707#disc_note_list]
 [src: file: backend/src/api/disc_invite.rs:131-133#note_count] [src: file: backend/src/api/disc_invite.rs:483-488#note_count]
-[src: file: backend/src/api/disc_source.rs:1931-2018#disc_load_other]
+[src: file: backend/src/api/disc_source.rs:2023-2120#disc_load_other]
 [src: file: backend/src/api/discussions/messaging.rs:673-750#MessageChannel]
 [src: file: backend/src/db/discussions.rs:1754-1794#insert_note_message]
 

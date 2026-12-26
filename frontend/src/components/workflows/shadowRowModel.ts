@@ -1,20 +1,16 @@
 /**
- * KT-1707 — what the rows of a shadowed step say: whether the step reads as a block
- * (Principal row + shadows), and the `Agent · model` a row names.
+ * KT-1707 — what the rows of an AI step say: the `Agent · model` a row names, and
+ * what it runs with.
  */
 import { AGENT_LABELS } from '../../lib/constants';
 import { labelNamesAnotherModel, relabelForAgent } from '../../lib/shadowNaming';
 import type { AgentSwitchTarget, MainAgent } from '../AgentSwitchPicker';
-import { stepCanCarryShadows } from './shadowEditorModel';
 import { resolveCatalogTier } from '../../lib/modelCatalogSelection';
 import { skillBaseId, skillPinnedVersion } from '../../lib/automationSkills';
 import type { ModelTiersConfig, QuickPrompt, ShadowAgent, Skill, StepShadow, WorkflowStep } from '../../types/generated';
 
 type Translate = (key: string, ...args: (string | number)[]) => string;
 type TranslatePlural = (key: string, count: number, ...args: (string | number)[]) => string;
-
-/** Whether the step reads as a block (Principal row + shadows) rather than as its single agent line. */
-export const hasShadowBlock = (step: WorkflowStep) => stepCanCarryShadows(step) && (step.shadows?.length ?? 0) > 0;
 
 /** The agent a step runs on: what its picker shows, and what a shadow without an agent of its own runs on. */
 export const stepMainAgent = (step: WorkflowStep): MainAgent => ({

@@ -10,6 +10,9 @@
  * first (the step's own picker, always active, the base of the merge), then the
  * « Shadow » rows indented under it.
  *
+ * KT-1712 — every AI step has the Principal row, with or without shadows. A
+ * Decide step has it too, and no shadows of its own yet.
+ *
  * KT-2196 — a shadow's label is written on its row, and in a narrow card the
  * row takes two lines instead of cutting the agent and model.
  */
@@ -43,9 +46,7 @@ interface Props {
   onEdit?: (edit: ShadowEdit) => void;
   /** Quick Prompt and skill names: with them each row says the prompt and skills it runs. */
   names?: LoadNames;
-  /** Offer « + Shadow » on a step that has none yet. */
-  addWhenEmpty?: boolean;
-  /** The step's own agent/model picker: it moves into the Principal row once the step has shadows. */
+  /** The step's own agent/model picker, or a Decide step's decision model picker: the Principal row hosts it. */
   mainPicker?: ReactNode;
   /** KT-1710 — opens the detailed settings (compare, merge prompt, versions) of a step that has shadows. */
   onOpenSettings?: () => void;
@@ -151,7 +152,7 @@ function Toggle({ kind, on, label, title, disabled, onClick, testId }: {
 }
 
 export function StepShadowRows({
-  step, nextStepName, choices, modelTiers, needsFullAccess, names, onEdit, addWhenEmpty = false, mainPicker, onOpenSettings, focusAdd = false, onFocused, t, testId = 'wf-shadow-rows',
+  step, nextStepName, choices, modelTiers, needsFullAccess, names, onEdit, mainPicker, onOpenSettings, focusAdd = false, onFocused, t, testId = 'wf-shadow-rows',
 }: Props) {
   const tp = usePlural(t);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -164,9 +165,11 @@ export function StepShadowRows({
     // `onFocused` is rebuilt each render; the focus request is the trigger.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focusAdd]);
-  const shadows = step.shadows ?? [];
+  const canShadow = stepCanCarryShadows(step);
+  const shadows = canShadow ? step.shadows ?? [] : [];
   const merge = step.shadow_merge;
-  if (!stepCanCarryShadows(step) || (shadows.length === 0 && !(addWhenEmpty && onEdit))) return null;
+  const decides = step.step_type?.type === 'Decide';
+  if (!decides && step.step_type && step.step_type.type !== 'Agent') return null;
 
   const main: MainAgent = stepMainAgent(step);
   const merged = activeMergedIds(merge, shadows);
@@ -175,24 +178,23 @@ export function StepShadowRows({
   const agentName = (shadow: StepShadow) => agentModelLabel(shadow.agent, main, targets, t, modelTiers);
   const mergedNames = shadows.filter(shadow => merged.includes(shadow.id)).map(shadow => t('wf.shadow.rows.shadowNamed', agentName(shadow)));
   const editable = !!onEdit;
-  const load = names ? stepLoadLabel(step, names, t, tp) : '';
+  const load = names && shadows.length > 0 ? stepLoadLabel(step, names, t, tp) : '';
 
   return (
     <div ref={rootRef} className="wf-shadow-rows" data-testid={testId} data-block={shadows.length > 0} onClick={event => event.stopPropagation()}>
-      {shadows.length > 0 && (
-        <div className="wf-shadow-subrow wf-shadow-principal" data-role="principal" data-testid={`${testId}-principal`}>
-          <span className="wf-shadow-subrow-name">{t('wf.shadow.rows.principal')}</span>
-          <span className="wf-shadow-subrow-agent" data-testid={`${testId}-principal-agent`}>
-            {mainPicker ?? <span className="wf-shadow-static" title={mainLabel}>{mainLabel}</span>}
-          </span>
-          <TransportBadge agent={step.agent} connectionId={step.agent_settings?.connection_id} t={t} />
-          <span className="wf-shadow-subrow-toggles">
-            <span className="wf-shadow-chip" data-testid={`${testId}-principal-active`}>{t('wf.shadow.rows.alwaysActive')}</span>
-            {merged.length > 0 && <span className="wf-shadow-base" data-testid={`${testId}-principal-base`}>{t('wf.shadow.rows.mergeBase')}</span>}
-          </span>
-          {load && <span className="wf-shadow-load" data-testid={`${testId}-principal-load`}>{load}</span>}
-        </div>
-      )}
+      <div className="wf-shadow-subrow wf-shadow-principal" data-role="principal" data-testid={`${testId}-principal`}>
+        <span className="wf-shadow-subrow-name">{t('wf.shadow.rows.principal')}</span>
+        <span className="wf-shadow-subrow-agent" data-testid={`${testId}-principal-agent`}>
+          {mainPicker ?? <span className="wf-shadow-static" title={mainLabel}>{mainLabel}</span>}
+        </span>
+        {/* The decision model picker carries its own badge. */}
+        {!decides && <TransportBadge agent={step.agent} connectionId={step.agent_settings?.connection_id} t={t} />}
+        <span className="wf-shadow-subrow-toggles">
+          <span className="wf-shadow-chip" data-testid={`${testId}-principal-active`}>{t('wf.shadow.rows.alwaysActive')}</span>
+          {merged.length > 0 && <span className="wf-shadow-base" data-testid={`${testId}-principal-base`}>{t('wf.shadow.rows.mergeBase')}</span>}
+        </span>
+        {load && <span className="wf-shadow-load" data-testid={`${testId}-principal-load`}>{load}</span>}
+      </div>
       {shadows.map(shadow => {
         const rowId = `${testId}-${shadow.id}`;
         const isMerged = merged.includes(shadow.id);
@@ -273,7 +275,7 @@ export function StepShadowRows({
           </div>
         );
       })}
-      {editable && shadows.length < MAX_SHADOWS && (
+      {editable && canShadow && shadows.length < MAX_SHADOWS && (
         <ExactModelPicker
           value={undefined}
           choices={choices}

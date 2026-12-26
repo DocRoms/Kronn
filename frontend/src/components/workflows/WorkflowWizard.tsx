@@ -50,7 +50,6 @@ import QuickPromptVersionPin from '../QuickPromptVersionPin';
 import { StepShadowsEditor } from './StepShadowsEditor';
 import { StepOwnerBrowser } from './StepOwnerBrowser';
 import { StepShadowRows } from './StepShadowRows';
-import { hasShadowBlock } from './shadowRowModel';
 import type { ShadowEdit } from '../../lib/shadowMerge';
 import { WorkflowRefsCard } from './WorkflowRefsCard';
 import type { RefOptions } from '../../lib/workflowRefs';
@@ -1907,7 +1906,6 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
             {t('wiz.agentAndTierLabel')} <HelpTip hint={t('wiz.helpAgent')} />
           </label>
           <div className="wf-wizard-agent-tier mb-6">
-            {steps[0] && !hasShadowBlock(steps[0]) && renderAgentTierPicker(steps[0], patch => updateStep(0, patch))}
             {steps[0] && (
               <StepShadowRows
                 step={steps[0]}
@@ -1915,9 +1913,8 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                 modelTiers={agentAccess?.model_tiers}
                 needsFullAccess={agent => requiresFullAccessToRun(agentAccess, agent)}
                 names={shadowLoadNames}
-                mainPicker={hasShadowBlock(steps[0]) ? renderAgentTierPicker(steps[0], patch => updateStep(0, patch)) : undefined}
+                mainPicker={renderAgentTierPicker(steps[0], patch => updateStep(0, patch))}
                 onEdit={edit => applyShadowEdit(0, edit)}
-                addWhenEmpty
                 onOpenSettings={() => openShadowSettings(0)}
                 focusAdd={shadowFocusStep !== null && (steps[0].shadows ?? []).length === 0}
                 onFocused={() => setShadowFocusStep(null)}
@@ -2685,11 +2682,9 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                 {activeStepType === 'Agent' && (
                   <div className="wf-step-agent-routing">
                     <label className="wf-label">{t('wiz.agentAndTierLabel')}</label>
-                    {!hasShadowBlock(step) && renderAgentTierPicker(step, patch => updateStep(i, patch))}
-                    {!hasShadowBlock(step) && renderStepFallback(step, i)}
                     {/* KT-1696 — the shadows sit right under the agent, not in « Advanced ».
-                        KT-1707 — with shadows, the agent picker moves into the Principal row
-                        and the step fallback (KT-1693) follows the block. */}
+                        KT-1707, KT-1712 — the Principal row hosts the agent picker and the
+                        step fallback (KT-1693) follows the block. */}
                     <StepShadowRows
                       step={step}
                       nextStepName={steps[i + 1]?.name}
@@ -2697,16 +2692,15 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                       modelTiers={agentAccess?.model_tiers}
                       needsFullAccess={agent => requiresFullAccessToRun(agentAccess, agent)}
                       names={shadowLoadNames}
-                      mainPicker={hasShadowBlock(step) ? renderAgentTierPicker(step, patch => updateStep(i, patch)) : undefined}
+                      mainPicker={renderAgentTierPicker(step, patch => updateStep(i, patch))}
                       onEdit={edit => applyShadowEdit(i, edit)}
-                      addWhenEmpty
                       onOpenSettings={() => openShadowSettings(i)}
                       focusAdd={shadowFocusStep === i && (step.shadows ?? []).length === 0}
                       onFocused={() => setShadowFocusStep(null)}
                       t={t}
                       testId={`wf-wiz-shadow-rows-${i}`}
                     />
-                    {hasShadowBlock(step) && renderStepFallback(step, i)}
+                    {renderStepFallback(step, i)}
                   </div>
                 )}
                 {stepRunsAgent(step) && (isAgentRestricted(agentAccess, step.agent, workflowAccess, inContainer) || requiresFullAccessToRun(agentAccess, step.agent)) && (

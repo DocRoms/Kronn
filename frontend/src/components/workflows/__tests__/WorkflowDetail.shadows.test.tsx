@@ -1,8 +1,8 @@
 // KT-1696 — the shadows and the merged result in the workflow overview: sub-rows
 // under the Agent step with their toggles, the lines on the branch map, the
 // header button, and the runs list.
-// KT-1707 — a doubled step opens with a highlighted Principal row, which hosts the
-// step's own agent picker; a step without shadows keeps its single agent line.
+// KT-1707, KT-1712 — every AI step opens with a highlighted Principal row, which
+// hosts the step's own picker.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { buildApiMock } from '../../../test/apiMock';
@@ -63,8 +63,7 @@ describe('WorkflowDetail — shadows in the step list', () => {
     expect(chips).toHaveLength(3);
     expect(within(chips[1] as HTMLElement).getByTestId('wf-shadow-rows-1-argon')).toBeInTheDocument();
     expect(within(chips[1] as HTMLElement).getByTestId('wf-shadow-rows-1-twin')).toBeInTheDocument();
-    expect(within(chips[0] as HTMLElement).queryByTestId(/wf-shadow-rows/)).toBeNull();
-    expect(within(chips[2] as HTMLElement).queryByTestId(/wf-shadow-rows/)).toBeNull();
+    for (const chip of [chips[0], chips[2]]) expect(chip.querySelector('[data-role="shadow"]')).toBeNull();
     // Without a way to save, the toggles only show.
     expect(screen.getByTestId('wf-shadow-rows-1-twin-merge')).toBeDisabled();
   });
@@ -123,38 +122,24 @@ describe('WorkflowDetail — the Principal row (KT-1707)', () => {
     expect(chip.querySelector('.wf-pipe-chip-meta .wf-pipe-chip-agent')).toBeNull();
   });
 
-  it('keeps the single agent line, with no block, on a step without shadows', () => {
+  it('opens a step without shadows with the same Principal row, and no agent line of its own (KT-1712)', () => {
     const { container } = renderDetail();
-    const [collect, , publish] = chipsOf(container);
-    for (const chip of [collect, publish]) {
-      expect(chip.querySelector('.wf-pipe-chip-meta .wf-pipe-chip-agent')).not.toBeNull();
-      expect(within(chip).queryByTestId(/principal/)).toBeNull();
-    }
+    chipsOf(container).forEach((chip, i) => {
+      const principal = within(chip).getByTestId(`wf-shadow-rows-${i}-principal`);
+      expect(principal.querySelector('.wf-pipe-chip-agent')).not.toBeNull();
+      expect(chip.querySelectorAll('.wf-pipe-chip-agent')).toHaveLength(1);
+    });
   });
 
   it('offers « + Shadow » on a step without shadows only when the card can be edited (KT-1712)', () => {
     const { unmount } = renderDetail({ onChangeStepShadows: vi.fn().mockResolvedValue(undefined) });
     expect(screen.getByTestId('wf-shadow-rows-0-add')).toBeInTheDocument();
-    expect(screen.queryByTestId('wf-shadow-rows-0-principal')).toBeNull();
     unmount();
     renderDetail();
     expect(screen.queryByTestId('wf-shadow-rows-0-add')).toBeNull();
   });
 
-  it('turns the line into the block with the first shadow, and back with the last one', () => {
-    const plain = [steps[0], mkStep({ name: 'advise' }), steps[2]];
-    const withOne = [steps[0], mkStep({ name: 'advise', shadows: [twin] }), steps[2]];
-    const { container, rerender } = renderDetail({ workflow: mkWorkflow({ steps: plain }) });
-    const advise = () => chipsOf(container)[1];
-    expect(advise().querySelector('.wf-pipe-chip-meta .wf-pipe-chip-agent')).not.toBeNull();
-    expect(within(advise()).queryByTestId('wf-shadow-rows-1-principal')).toBeNull();
-    rerender(<WorkflowDetail workflow={mkWorkflow({ steps: withOne })} runs={[]} liveRun={null} onTrigger={vi.fn()} onRefresh={vi.fn()} onEdit={vi.fn()} onDeleteRun={vi.fn()} onDeleteAllRuns={vi.fn()} triggering={false} />);
-    expect(within(advise()).getByTestId('wf-shadow-rows-1-principal')).toBeInTheDocument();
-    expect(advise().querySelector('.wf-pipe-chip-meta .wf-pipe-chip-agent')).toBeNull();
-    rerender(<WorkflowDetail workflow={mkWorkflow({ steps: plain })} runs={[]} liveRun={null} onTrigger={vi.fn()} onRefresh={vi.fn()} onEdit={vi.fn()} onDeleteRun={vi.fn()} onDeleteAllRuns={vi.fn()} triggering={false} />);
-    expect(within(advise()).queryByTestId('wf-shadow-rows-1-principal')).toBeNull();
-    expect(advise().querySelector('.wf-pipe-chip-meta .wf-pipe-chip-agent')).not.toBeNull();
-  });
+
 
   it('lists the principal line on the branch map before the shadow lines', () => {
     renderDetail();

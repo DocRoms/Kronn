@@ -657,6 +657,9 @@ Release notes for 0.9.3 and earlier are available in the
 - Export: a script that holds one value to hide keeps the rest of its code. Only the value is replaced, and the export and the import preview name its line. When the end of the value is not certain, the whole script is still hidden (KT-2126).
 - Two shadows or two task workers that start together in one project no longer lose one of them: Git could stop on the other's half-created worktree. Their worktrees are now created one after the other (KT-1938).
 - A pnpm command run by a worker or a validation no longer reinstalls the packages of your own checkout. pnpm 11 and later did it through the links of the worker's folder, and the commands of your `node_modules` stopped working once that folder was removed; `pnpm install --frozen-lockfile` in your checkout repairs one already hit (KT-2690).
+- Every AI step of a workflow shows its main agent or decision model in the same
+  « Principal » row, with or without shadows, and the Agent step reads « Agent (AI) »
+  (KT-1712).
 - Settings → Disk says which of Kronn's own folders hold unsaved work (KT-1197).
 - Settings → Disk lists the Kronn branches and backups that no folder is on, with their task, last commit and merge state, and warns when a project passes a number or a size of folders you can set (48 folders and 100 GiB by default, 0 turns it off). Kronn now removes its own empty folders and merged branches that nothing has used for 7 days; anything holding work stays (KT-1197).
 - When a workflow step fails, Artifacts can still receive data from successful steps. The run stays failed and lists the datasets published, unavailable or refused (KT-718).

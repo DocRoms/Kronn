@@ -305,7 +305,7 @@ configuration. The callback updates only the compensation step, not the main
 pipeline. Search, exact connection namespaces, provenance and unavailable tiers
 therefore share the existing picker behavior.
 [src: file: frontend/src/components/workflows/WorkflowWizard.tsx:460-489#renderAgentTierPicker]
-[src: file: frontend/src/components/workflows/WorkflowWizard.tsx:5343-5346#updateRb]
+[src: file: frontend/src/components/workflows/WorkflowWizard.tsx:5337-5340#updateRb]
 [src: file: frontend/src/components/workflows/WorkflowWizard.tsx:461-465#renderAgentTierPicker]
 [src: file: frontend/src/components/workflows/__tests__/WorkflowWizard.coverage.test.tsx:1040-1104#recover]
 
