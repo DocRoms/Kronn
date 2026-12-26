@@ -3407,7 +3407,10 @@ mod tests {
             "{}",
             outcome.result.output
         );
-        assert!(outcome.result.output.contains(&format!("WT={work_dir}")));
+        // The output is JSON, which doubles the separators of a Windows path.
+        let expected = format!("WT={work_dir}").replace('\\', r"\\");
+        let output = &outcome.result.output;
+        assert!(output.contains(&expected), "{output}");
 
         // Without a carrying repository the declared scripts cannot be verified.
         let refused = execute_exec_step_for_project(

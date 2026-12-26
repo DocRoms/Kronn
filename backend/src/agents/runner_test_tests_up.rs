@@ -21008,12 +21008,14 @@ fn rule_path(path: &std::path::Path) -> std::path::PathBuf {
         .into()
 }
 
+#[cfg(unix)]
 /// The Claude `--settings` document of a launch.
 fn claude_settings(args: &[String]) -> serde_json::Value {
     let at = args.iter().position(|arg| arg == "--settings").unwrap();
     serde_json::from_str(&args[at + 1]).unwrap()
 }
 
+#[cfg(unix)]
 fn json_paths(value: &serde_json::Value) -> Vec<std::path::PathBuf> {
     value
         .as_array()
@@ -21025,6 +21027,7 @@ fn json_paths(value: &serde_json::Value) -> Vec<std::path::PathBuf> {
         .unwrap_or_default()
 }
 
+#[cfg(unix)]
 /// The directories the Read rules of a Claude settings document close.
 fn claude_read_rules(settings: &serde_json::Value) -> Vec<std::path::PathBuf> {
     settings["permissions"]["deny"]
@@ -21036,6 +21039,7 @@ fn claude_read_rules(settings: &serde_json::Value) -> Vec<std::path::PathBuf> {
         .collect()
 }
 
+#[cfg(unix)]
 /// The launch of a step granted `artifacts`, as `try_spawn` receives it,
 /// with the typed grant the launch carries next to it.
 fn granted_launch_args(
@@ -21045,6 +21049,7 @@ fn granted_launch_args(
     granted_launch_args_with(agent, artifacts, "p", "")
 }
 
+#[cfg(unix)]
 /// [`granted_launch_args`] for a step whose `prompt` and system prompt
 /// (`extra_context`) are given.
 fn granted_launch_args_with(
@@ -21072,6 +21077,7 @@ fn granted_launch_args_with(
 /// KT-1585, KT-1587 — a real Claude launch for a step granted its run
 /// artifacts directory: no Read rule hides it, the sandbox re-opens it
 /// inside the denied root, every other run and the data dir stay closed.
+#[cfg(unix)] // ReadOnlyRepos refuses Windows: sandbox-exec or bwrap only
 #[test]
 #[serial_test::serial]
 fn a_claude_step_reads_its_own_run_artifacts_and_no_other_run() {
@@ -21205,6 +21211,7 @@ fn a_wrapped_claude_launch_reads_only_the_run_it_was_granted() {
 
 /// KT-1587 — on Linux a tmpfs covers the root and only the granted run is
 /// bound back, read-only, for Claude and for Codex.
+#[cfg(unix)] // ReadOnlyRepos refuses Windows: sandbox-exec or bwrap only
 #[test]
 #[serial_test::serial]
 fn bubblewrap_binds_back_only_the_granted_run() {
@@ -21242,6 +21249,7 @@ fn bubblewrap_binds_back_only_the_granted_run() {
 /// artifacts, behind the Seatbelt profile that replaces its sandbox: its
 /// own run is readable, another run and the data dir are not. On macOS a
 /// shell under that profile proves it.
+#[cfg(unix)] // ReadOnlyRepos refuses Windows: sandbox-exec or bwrap only
 #[test]
 #[serial_test::serial]
 fn a_codex_step_reads_its_own_run_artifacts_and_no_other_run() {
@@ -21304,6 +21312,7 @@ fn a_codex_step_reads_its_own_run_artifacts_and_no_other_run() {
 /// `"<victim run>"="read"`. It travels in the prompt and in the system
 /// prompt, and a hostile argument could even stand alone in the vector: the
 /// grant is the typed one, so no layer opens the victim.
+#[cfg(unix)] // ReadOnlyRepos refuses Windows: sandbox-exec or bwrap only
 #[test]
 #[serial_test::serial]
 fn a_forged_grant_in_the_prompt_or_the_arguments_opens_no_other_run() {

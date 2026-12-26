@@ -113,6 +113,7 @@ fn what_does_not_fit_is_named() {
     assert_eq!(context.left_out, ["big.rs (over the size limit)"]);
     assert_eq!(context.diff_only, ["small.rs"]);
     write(root, "huge.rs", &"x".repeat(MAX_BLOB_BYTES as usize + 1));
+    #[cfg(unix)] // Windows cannot hold a newline in a file name
     write(root, "a\nb.rs", "fn odd() {}\n");
     let huge = commit(root, "three");
     let refused = build_context(root, &huge, None, usize::MAX).err().unwrap();
@@ -120,6 +121,7 @@ fn what_does_not_fit_is_named() {
         refused.contains("huge.rs (over the size limit)"),
         "{refused}"
     );
+    #[cfg(unix)]
     assert!(refused.contains("a b.rs (unusual name)"), "{refused}");
     let text = prompt(&context, "masking", None);
     assert!(text.contains("big.rs (over the size limit), small.rs (diff only)"));

@@ -392,8 +392,11 @@ fn a_directory_is_classified_as_given_before_anything_resolves_it() {
     // Under the root, but not a run directory it may open.
     assert_eq!(vet_run_dir(&root), RunDir::Refused);
     assert_eq!(vet_run_dir(&root.join("a/../b")), RunDir::Refused);
+    // Written, not joined: `join` resolves a `..` on a resolved Windows path.
+    let sep = std::path::MAIN_SEPARATOR;
+    let dotted = format!("{}{sep}{OTHER}{sep}..{sep}{OWN}", root.display());
     assert_eq!(
-        vet_run_dir(&root.join(OTHER).join("..").join(OWN)),
+        vet_run_dir(std::path::Path::new(&dotted)),
         RunDir::Refused,
         "a `..` is never normalised into a grant"
     );
