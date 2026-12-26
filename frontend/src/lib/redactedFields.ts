@@ -86,9 +86,10 @@ export function redactedFieldLabel(path: string, t: Translate): string {
   return path;
 }
 
-export function describeRedacted(field: Pick<RedactedField, 'kind' | 'name' | 'field'>, t: Translate): string {
+export function describeRedacted(field: Pick<RedactedField, 'kind' | 'name' | 'field' | 'line'>, t: Translate): string {
   const kind = t(`imp.redactedKind.${field.kind}`);
-  return `${kind} « ${field.name} » : ${redactedFieldLabel(field.field, t)}`;
+  const line = field.line === undefined ? '' : ` · ${t('exp.keep.line', field.line)}`;
+  return `${kind} « ${field.name} » : ${redactedFieldLabel(field.field, t)}${line}`;
 }
 
 /** Notice to show after an export download, or null when nothing was masked. */

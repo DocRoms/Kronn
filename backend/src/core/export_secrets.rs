@@ -36,6 +36,10 @@ pub struct RedactedField {
     pub name: String,
     /// Dotted location, e.g. `api_headers.Authorization` or `args.3`.
     pub field: String,
+    /// The line, from 1, of a script where only this value is masked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub line: Option<u32>,
 }
 
 const SECRET_HEADERS: &[&str] = &[
@@ -3427,6 +3431,7 @@ impl Scope<'_> {
             resource_id: self.resource_id.to_owned(),
             name: self.name.to_owned(),
             field,
+            line: None,
         });
     }
 
@@ -4597,6 +4602,7 @@ fn join_found(
             resource_id: field.resource_id,
             name: field.name,
             field: field.field,
+            line: None,
         };
         if listed.insert(field.clone()) {
             found.push(field);

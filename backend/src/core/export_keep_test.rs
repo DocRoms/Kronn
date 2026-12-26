@@ -315,3 +315,131 @@ fn the_values_past_the_limit_are_counted() {
         (MAX_CHOICES, 3)
     );
 }
+
+/// What the export writes of a python script, and the masked rows.
+fn exported(script: &str) -> (String, Vec<RedactedField>) {
+    let mut step = exec("sanitize", script);
+    step.exec_command = Some("python3".into());
+    let (file, _) = export(&[step], &[]);
+    (
+        file["workflow"]["steps"][0]["exec_args"][1]
+            .as_str()
+            .unwrap()
+            .to_owned(),
+        serde_json::from_value(file["redacted_fields"].clone()).unwrap(),
+    )
+}
+
+/// KT-2126 — only the value goes: the rest of the script is byte for byte the
+/// same, and the row names its line.
+#[test]
+fn a_script_loses_only_the_value_it_holds() {
+    for (line, value) in [
+        ("password = \"hunter2-literal\"", "hunter2-literal"),
+        ("password = 'hunter2-literal';", "hunter2-literal"),
+        ("  'pass': 'nouvelle passe',  # label", "nouvelle passe"),
+        (&format!("key = '{FIRST}'"), FIRST),
+        (&format!("send({{'X': \"{FIRST}\"}})"), FIRST),
+    ] {
+        let script = format!("import json\nd = {{\n{line}\nprint(d)\n");
+        let (written, rows) = exported(&script);
+        assert_eq!(written, script.replace(value, REDACTED), "{line}");
+        let at: Vec<_> = rows
+            .iter()
+            .map(|row| (row.name.as_str(), row.field.as_str(), row.line))
+            .collect();
+        assert_eq!(at, [("Nightly › sanitize", "exec_args.1", Some(3))]);
+    }
+}
+
+/// KT-2126 — a value joined to another text, repeated, or without a certain
+/// end: what is left could still hold it, so the script goes whole.
+#[test]
+fn a_script_whose_value_has_no_certain_end_goes_whole() {
+    for lines in [
+        "password = 'hunter2-first' + 'second-half'",
+        "password = 'hunter2-first' 'second-half'",
+        "password = ('hunter2-first'\n  'second-half')",
+        "password = ('hunter2-first'  # one\n  f'second-half')",
+        "password = 'hunter2-first' \\\n  'second-half'",
+        "password = 'hunter2-first'.replace('-', 'x')",
+        "password = 'hunter2-first' % 'second-half'",
+        "password = \"\"\"hunter2-first\nsecond-half\"\"\"",
+        "password = 'hunter2-first'\nlogin('ada', 'hunter2-first')",
+        "password = 'hunter2\\'first'",
+    ] {
+        let script = format!("import json\n{lines}\nprint(1)\n");
+        let (written, rows) = exported(&script);
+        assert_eq!(written, REDACTED, "{lines}");
+        assert_eq!(rows.len(), 1, "{lines}: {rows:?}");
+        assert_eq!(rows[0].line, None, "{lines}");
+    }
+}
+
+/// KT-2126 — the labels of a review script: words the script also uses.
+#[test]
+fn a_label_named_like_a_secret_costs_its_own_text_only() {
+    let script = "labels = {\n  'new': 'new pass', 'pass': 'pass',\n}\nprint(labels['pass'])\n";
+    let (written, rows) = exported(script);
+    assert_eq!(
+        written,
+        script.replace("'pass': 'pass'", &format!("'pass': '{REDACTED}'"))
+    );
+    assert_eq!(rows[0].line, Some(2));
+    // Any other word that shows again would tell the value.
+    for told in [
+        "password = 'orchid'\nlogin('ada', 'orchid')\n",
+        "password = 'orchid'\ncurl -u ada:orchid example.test\n",
+        "password = 'orchid'\nprint('user orchid')\n",
+        "password = 'passwords'\nprint('passwords')\n",
+        "d = {'password': 'passwords12'}\nprint('passwords12')\n",
+    ] {
+        assert_eq!(exported(told).0, REDACTED, "{told}");
+    }
+}
+
+/// KT-2126 — no value is left in the whole file nor in what the dialog shows,
+/// and one uncertain value among several hides the script.
+#[test]
+fn several_values_of_a_script_leave_no_trace() {
+    let certain = "import json\npassword = 'sentinel-alpha'\ntoken = 'sentinel-bravo'\nprint(1)\n";
+    let doubtful = format!("{certain}secret = 'sentinel-charlie' + 'tail'\n");
+    for (script, lines) in [(certain, vec![Some(2), Some(3)]), (&doubtful, vec![None])] {
+        let (file, originals) = export(&[exec("a", script)], &[exec("b", script)]);
+        let offered = serde_json::to_string(&offer(&file, &originals, &none())).unwrap();
+        for shown in [file.to_string(), offered] {
+            assert!(!shown.contains("sentinel"), "{shown}");
+        }
+        let rows: Vec<RedactedField> =
+            serde_json::from_value(file["redacted_fields"].clone()).unwrap();
+        for step in ["Nightly › a", "Nightly › b"] {
+            let of_step = rows.iter().filter(|row| row.name == step);
+            assert_eq!(of_step.map(|row| row.line).collect::<Vec<_>>(), lines);
+        }
+    }
+}
+
+/// KT-2126 — a one-line argument stays masked whole, whatever its option.
+#[test]
+fn an_argument_that_is_no_script_goes_whole() {
+    let mut step = exec("push", "unused");
+    step.exec_args = vec!["--token".into(), "abc123def456ghi789".into()];
+    let (file, _) = export(&[step], &[]);
+    assert_eq!(file["workflow"]["steps"][0]["exec_args"][1], REDACTED);
+}
+
+/// KT-2126 — what was masked in a script is still offered, one value at a time.
+#[test]
+fn a_value_masked_in_a_script_can_be_kept() {
+    let script = "import json\npassword = 'hunter2-literal'\nprint(1)\n";
+    let (mut file, originals) = export(&[exec("sanitize", script)], &[]);
+    let offered = offer(&file, &originals, &none());
+    assert_eq!(offered.choices.len(), 1);
+    assert_eq!(offered.choices[0].line, Some(2));
+    assert_eq!(offered.choices[0].opens, None);
+    let kept = ids(&offered);
+    let approved = offer(&file, &originals, &asked(&[&kept[0]])).approval;
+    keep(&mut file, &originals, &asked(&[&kept[0]]), &approved).unwrap();
+    assert_eq!(file["workflow"]["steps"][0]["exec_args"][1], script);
+    assert_eq!(file["redacted_fields"], serde_json::json!([]));
+}

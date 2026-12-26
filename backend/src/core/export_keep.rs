@@ -11,7 +11,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use serde::{Deserialize, Serialize};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::Value;
 use ts_rs::TS;
 
@@ -21,6 +21,7 @@ use super::export_secrets::{
     redact_quick_prompt, redact_workflow, RedactedField, RedactionError, Resource, REDACTED,
 };
 use super::redact::redact_for_audit_artifact_extended;
+use super::script_code;
 
 /// Values offered for one export; the ones after are counted, and stay masked.
 const MAX_CHOICES: usize = 500;
@@ -76,7 +77,10 @@ macro_rules! mask {
                     serde_json::to_value(item).ok()
                 },
             });
-            $redact(item, found)
+            let before = found.len();
+            $redact(item, found)?;
+            let original = self.0.last().expect("just pushed");
+            narrow_scripts(original, item, found, before)
         }
     };
 }
@@ -347,6 +351,10 @@ impl Placed {
         text("kind") == self.choice.kind
             && text("resource_id") == self.choice.resource_id
             && text("name") == self.choice.name
+            && row
+                .get("line")
+                .and_then(Value::as_u64)
+                .is_none_or(|line| self.choice.line.map(u64::from) == Some(line))
             && (under(listed, field) || under(field, listed))
     }
 }
@@ -397,7 +405,11 @@ fn opened(original: &Original, masked: &Value) -> Value {
     let mut readable: Vec<(String, String)> = whole
         .into_iter()
         .filter_map(|(pointer, text)| {
-            let (cut, _) = redact_for_audit_artifact_extended(text);
+            let (mut cut, _) = redact_for_audit_artifact_extended(text);
+            // `'gh*_•••'` names the kind of token, not the text it replaced.
+            if script_code::is_script(&original.value, &pointer) && !reads_once(text, &cut) {
+                cut = script_code::whole_texts(&cut, AUDIT_MASK);
+            }
             (cut != AUDIT_MASK && reads_once(text, &cut)).then_some((pointer, cut))
         })
         .collect();
@@ -425,6 +437,68 @@ fn opened(original: &Original, masked: &Value) -> Value {
         }
     }
     opened
+}
+
+/// KT-2126 — a script masked whole keeps its code: only its values are masked,
+/// when their bounds are certain ([`opened`], [`script_code::stands_alone`]).
+/// `found` names their lines in place of the whole argument.
+fn narrow_scripts<T: Serialize + DeserializeOwned>(
+    original: &Original,
+    item: &mut T,
+    found: &mut Vec<RedactedField>,
+    before: usize,
+) -> Result<(), RedactionError> {
+    if found.len() == before {
+        return Ok(());
+    }
+    let failed = |error| RedactionError::new(original.kind, &original.name, error);
+    let mut masked = serde_json::to_value(&*item).map_err(failed)?;
+    let mut whole = Vec::new();
+    masked_whole(&mut String::new(), &original.value, &masked, &mut whole);
+    whole.retain(|(pointer, _)| script_code::is_script(&original.value, pointer));
+    if whole.is_empty() {
+        return Ok(());
+    }
+    let opened = opened(original, &masked);
+    let mut lines: Vec<RedactedField> = Vec::new();
+    for (pointer, text) in whole {
+        let Some(cut) = opened.pointer(&pointer).and_then(Value::as_str) else {
+            continue;
+        };
+        if cut == REDACTED || !script_code::stands_alone(text, cut, REDACTED) {
+            continue;
+        }
+        let mut rows: Vec<RedactedField> = literals(&original.value, &opened)
+            .iter()
+            .filter(|literal| literal.pointer == pointer)
+            .map(|literal| choice_of(original, &opened, literal))
+            .map(|choice| RedactedField {
+                kind: choice.kind,
+                resource_id: choice.resource_id,
+                name: choice.name,
+                field: choice.field,
+                line: choice.line,
+            })
+            .collect();
+        rows.dedup();
+        let (Some(field), false) = (masked.pointer_mut(&pointer), rows.is_empty()) else {
+            continue;
+        };
+        *field = Value::String(cut.to_owned());
+        lines.append(&mut rows);
+    }
+    if lines.is_empty() {
+        return Ok(());
+    }
+    *item = serde_json::from_value(masked).map_err(failed)?;
+    let same = |a: &RedactedField, b: &RedactedField| {
+        (&a.kind, &a.resource_id, &a.name, &a.field) == (&b.kind, &b.resource_id, &b.name, &b.field)
+    };
+    let mut listed = found.split_off(before);
+    listed.retain(|row| !lines.iter().any(|line| same(row, line)));
+    found.append(&mut listed);
+    found.append(&mut lines);
+    Ok(())
 }
 
 /// Every text of `original` that `masked` replaced whole, with its place.
