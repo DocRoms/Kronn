@@ -1432,14 +1432,12 @@ class TaskExecPrincipalSurfaceTests(unittest.TestCase):
         # An agent Kronn launched in a plain discussion has no room session. It
         # still has to reach the catalogue: it is the only place a media
         # connection id can be learned.
-        http = mock.MagicMock(return_value={
-            "success": True,
-            "data": {"workers": []},
-        })
+        catalogue = {"workers": [], "models": "2 cached model entries. Read `model_list` for the inventory."}
+        http = mock.MagicMock(return_value={"success": True, "data": catalogue})
         with mock.patch.object(
             self.mod, "_session_id_for_caller", return_value="",
         ), mock.patch.object(self.mod, "_http", http):
-            self.assertEqual(self.mod.call_agent_list({}), {"workers": []})
+            self.assertEqual(self.mod.call_agent_list({}), catalogue)
         http.assert_called_once_with("POST", "/api/orchestration/tool/workers", {
             "parent_discussion_id": "disc-parent",
             "compact": True,

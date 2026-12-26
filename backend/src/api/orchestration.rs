@@ -25287,7 +25287,7 @@ pub fn compact_worker_catalogue(
     serde_json::json!({ "workers": rows.collect::<Vec<_>>() })
 }
 
-/// Say how many models `model_list` can show, next to the workers.
+/// A cached row count only. The live inventory can also include ComfyUI.
 pub async fn with_model_count(
     state: &AppState,
     mut catalogue: serde_json::Value,
@@ -25302,9 +25302,11 @@ pub async fn with_model_count(
             )
         })
         .await;
-    if let Ok(count) = count {
-        catalogue["models"] = format!("{count} known: read `model_list`").into();
+    catalogue["models"] = match count {
+        Ok(count) => format!("{count} cached model entries. Read `model_list` for the inventory."),
+        Err(_) => "Cache count unavailable. Read `model_list` for the inventory.".into(),
     }
+    .into();
     catalogue
 }
 
