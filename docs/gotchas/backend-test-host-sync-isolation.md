@@ -6,9 +6,9 @@ The MCP create, update, delete, and agent-change handlers invoke
 `sync_affected_projects` or `sync_all_projects`; the former enumerates the
 Codex, Copilot, Claude, and Gemini host adapters. Any router fixture that
 exercises those MCP handlers therefore needs both owned configuration and host
-roots. [src: file: backend/src/api/mcps.rs:2624-2631#sync_pids]
-[src: file: backend/src/api/mcps.rs:3931-3942#secrets_changed]
-[src: file: backend/src/api/mcps.rs:4193-4200#cfg]
+roots. [src: file: backend/src/api/mcps.rs:2666-2673#sync_pids]
+[src: file: backend/src/api/mcps.rs:3973-3984#secrets_changed]
+[src: file: backend/src/api/mcps.rs:4235-4242#cfg]
 [src: file: backend/src/api/agents.rs:6-22#resync_mcp_configs_after_install]
 [src: file: backend/src/core/mcp_scanner.rs:3242-3245#registry]
 [src: file: backend/src/core/mcp_scanner.rs:4574-4584#sync_all_projects]

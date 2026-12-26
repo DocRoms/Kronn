@@ -183,3 +183,65 @@ async fn probe_reports_the_declared_fastly_and_gitlab_shapes_without_panicking()
         );
     }
 }
+
+#[cfg(unix)] // The synthetic glab is a POSIX shell script on PATH.
+#[test]
+fn gitlab_native_and_container_probes_keep_session_and_mcp_support_separate() {
+    use crate::core::test_mode;
+    let bin = tempfile::tempdir().unwrap();
+    test_mode::write_executable(
+        &bin.path().join("glab"),
+        r#"#!/bin/sh
+case "$*" in
+    --version) echo 'glab 1.130.0' ;;
+    'auth status') test -f keyring ;;
+    'mcp serve --help') test ! -f upgraded ;;
+    *) exit 2 ;;
+esac
+"#,
+    );
+    test_mode::in_own_process_with(
+        module_path!(),
+        "gitlab_native_and_container_probes_keep_session_and_mcp_support_separate",
+        &[("PATH", bin.path().as_os_str())],
+        || {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(async {
+                    let declared = crate::core::registry::cli_access_probe("mcp-gitlab").unwrap();
+                    let cancel = CancellationToken::new();
+                    let (native, host_roots) = roots();
+                    let (docker, mount_roots) = roots();
+                    for scene in [&native, &docker] {
+                        std::fs::write(
+                            scene.path().join("config.yml"),
+                            "hosts:\n  gitlab.example.com: {}\n",
+                        )
+                        .unwrap();
+                    }
+                    std::fs::write(native.path().join("keyring"), "").unwrap();
+                    assert_eq!(
+                        probe(&declared, &host_roots, &cancel).await.code,
+                        ProbeDiagnosticCode::Ok
+                    );
+                    assert_eq!(
+                        probe(&declared, &mount_roots, &cancel).await.code,
+                        ProbeDiagnosticCode::CliNotAuthenticated
+                    );
+                    assert!(!glab_mcp_unavailable(&mount_roots).await);
+                    std::fs::write(native.path().join("upgraded"), "").unwrap();
+                    assert!(glab_mcp_unavailable(&host_roots).await);
+                    assert_eq!(
+                        probe(&declared, &host_roots, &cancel).await.code,
+                        ProbeDiagnosticCode::Ok
+                    );
+                    assert_eq!(
+                        std::fs::read(native.path().join("config.yml")).unwrap(),
+                        std::fs::read(docker.path().join("config.yml")).unwrap()
+                    );
+                });
+        },
+    );
+}

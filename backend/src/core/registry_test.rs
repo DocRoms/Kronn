@@ -945,4 +945,24 @@ mod tests {
                 m.id);
         }
     }
+
+    #[test]
+    fn gitlab_http_uses_client_login_independently_of_the_legacy_cli() {
+        let reg = builtin_registry();
+        let http = reg
+            .iter()
+            .find(|m| m.id == "mcp-gitlab-http")
+            .expect("GitLab HTTP");
+        assert!(
+            matches!(&http.transport, McpTransport::Streamable { url } if url == "https://gitlab.com/api/v4/mcp")
+        );
+        assert!(http.env_keys.is_empty());
+        assert!(cli_access_probe(&http.id).is_none());
+        assert!(!http.tags.iter().any(|tag| tag == "cli"));
+        assert!(http.token_help.as_deref().unwrap().contains("OAuth"));
+        let legacy = reg.iter().find(|m| m.id == "mcp-gitlab").unwrap();
+        assert!(
+            matches!(&legacy.transport,McpTransport::Stdio {command,args} if command=="glab" && args==&["mcp","serve"])
+        );
+    }
 }

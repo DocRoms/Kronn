@@ -110,7 +110,8 @@ export function accessHealth(
   if (liveCheck) {
     return {
       access,
-      state: liveCheck.ok ? 'ok' : liveCheck.required ? 'error' : 'warning',
+      // OAuth belongs to the remote client. The backend cannot verify its session.
+      state: liveCheck.ok ? 'ok' : liveCheck.required && liveCheck.code !== 'gitlab_client_auth' ? 'error' : 'warning',
       code: liveCheck.code,
       testedAt: context.liveTestedAt ?? null,
       missingTool: liveCheck.missing_tool,
@@ -129,7 +130,7 @@ export function accessHealth(
   }
   return {
     access,
-    state: stored.ok ? 'ok' : 'error',
+    state: stored.ok ? 'ok' : stored.code === 'gitlab_client_auth' ? 'warning' : 'error',
     code: stored.code,
     testedAt: stored.tested_at,
     missingTool: stored.missing_tool,

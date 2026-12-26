@@ -823,6 +823,23 @@ _doctor_host_sync_labels() {
     fi
 }
 
+# Check the actual command. New glab releases can still publish merge requests
+# after dropping the experimental MCP server. Never read or export a login.
+_doctor_gitlab() {
+    if ! command -v glab >/dev/null 2>&1; then
+        info "glab — missing (optional for GitLab.com HTTP, needed for CLI merge requests)"
+        return 0
+    fi
+    local glab_v
+    glab_v=$(glab --version 2>/dev/null | head -1 || true)
+    if glab mcp serve --help </dev/null >/dev/null 2>&1; then
+        success "${glab_v:-glab} — glab mcp serve available"
+    else
+        warn "${glab_v:-glab} — glab mcp serve unavailable. Use GitLab.com (HTTP) or https://<host>/api/v4/mcp with client OAuth. Keep glab for merge requests."
+        return 1
+    fi
+}
+
 cmd_doctor() {
     # Diagnostic command — surfaces the kind of host-state corruption
     # that silently breaks Kronn-mounted bind dirs (TD-20260429).
@@ -1004,28 +1021,7 @@ cmd_doctor() {
         printf "    ${DIM}Install: curl -LsSf https://astral.sh/uv/install.sh | sh${RESET}\n"
         tooling_issues=$((tooling_issues + 1))
     fi
-    # glab — GitLab MCP integration. ≥ 1.59 required for the agent-friendly
-    # `glab mcp serve` subcommand (added in 1.59).
-    if command -v glab >/dev/null 2>&1; then
-        local glab_v
-        glab_v=$(glab --version 2>/dev/null | head -1 | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1 || echo "")
-        if [[ -n "$glab_v" ]]; then
-            # Lexicographic compare on dotted-version is wrong (1.10 < 1.9).
-            # Use sort -V to pick the lowest of {observed, 1.59.0}.
-            local lowest
-            lowest=$(printf '%s\n%s\n' "$glab_v" "1.59.0" | sort -V | head -1)
-            if [[ "$lowest" == "1.59.0" ]]; then
-                success "glab — $glab_v (≥ 1.59 required)"
-            else
-                warn "glab — $glab_v (< 1.59 required for 'glab mcp serve' — please upgrade)"
-                tooling_issues=$((tooling_issues + 1))
-            fi
-        else
-            warn "glab — installed but version not parseable"
-        fi
-    else
-        info "glab — not found in PATH (only needed if you use the GitLab MCP)"
-    fi
+    _doctor_gitlab || tooling_issues=$((tooling_issues + 1))
     # npx — npm-based MCP servers (rate-limited at first use, but always works).
     if command -v npx >/dev/null 2>&1; then
         success "npx — $(npx --version 2>/dev/null | head -1)"

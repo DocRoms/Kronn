@@ -96,6 +96,13 @@ pub struct QuickExecSpec {
 }
 
 impl ValidatedSpec {
+    /// Host plugin probes must check the installed CLI, even when the
+    /// declared working directory has a namesake in node_modules/.bin.
+    pub fn for_host_cli(mut self) -> Self {
+        self.prefer_project_tools = false;
+        self
+    }
+
     /// The limit this run will be cut at.
     pub fn timeout_secs(&self) -> u64 {
         self.timeout_secs
@@ -115,6 +122,7 @@ pub struct ValidatedSpec {
     /// KT-1751 — the resolved file of a repository-relative executable, so the
     /// process that runs is the file that was checked.
     local_executable: Option<PathBuf>,
+    prefer_project_tools: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -273,6 +281,7 @@ pub fn validate_with_ceiling(
         stdin: spec.stdin.clone(),
         summariser: spec.summariser,
         local_executable,
+        prefer_project_tools: true,
     })
 }
 
@@ -973,7 +982,7 @@ fn resolve_binary(spec: &ValidatedSpec) -> PathBuf {
         .join("node_modules")
         .join(".bin")
         .join(&spec.binary);
-    if local.is_file() {
+    if spec.prefer_project_tools && local.is_file() {
         return local;
     }
     PathBuf::from(&spec.binary)
