@@ -5494,6 +5494,52 @@ async fn a_failed_run_whose_worktree_is_gone_refuses_typed() {
     assert_eq!(answer.error_params.get("path"), Some(&worktree));
 }
 
+/// KT-2377 — an interrupted run says why it does not resume: its worktree is
+/// gone (with the branch that keeps its commits), or the limit is reached.
+#[tokio::test]
+#[serial_test::parallel]
+async fn an_interrupted_run_refuses_a_resume_with_its_reason() {
+    let (state, _tokens, _agents) = test_state_and_configs();
+    let (_repo, _control, workflow, run) = kt2088_failed_run(&state, "kt2377-why").await;
+    let (id, workflow_id) = (run.id.clone(), workflow.id.clone());
+    let other = pending_run("run-kt2377-other", &workflow.id);
+    state
+        .db
+        .with_conn(move |conn| {
+            conn.execute(
+                "UPDATE workflow_runs SET status = 'Interrupted' WHERE id = ?1",
+                [&id],
+            )?;
+            conn.execute(
+                "UPDATE workflows SET concurrency_limit = 1 WHERE id = ?1",
+                [&workflow_id],
+            )?;
+            crate::db::workflows::insert_run(conn, &other)
+        })
+        .await
+        .unwrap();
+    let limited = kt2088_resume_api(&state, &run.id, true).await;
+    assert_eq!(
+        limited.error_code.as_deref(),
+        Some("run_resume_limit_reached"),
+        "{:?}",
+        limited.error
+    );
+    assert_eq!(limited.error_params["running"], "1");
+    assert_eq!(limited.error_params["max"], "1");
+
+    let worktree = kt2088_stored(&state, &run.id).await.workspace_path.unwrap();
+    std::fs::remove_dir_all(&worktree).unwrap();
+    let gone = kt2088_resume_api(&state, &run.id, true).await;
+    assert_eq!(
+        gone.error_code.as_deref(),
+        Some("run_resume_worktree_gone"),
+        "{:?}",
+        gone.error
+    );
+    assert_eq!(gone.error_params.get("path"), Some(&worktree));
+}
+
 /// KT-2088 — the run's pinned definition is the one replayed: an edit of the
 /// workflow after the failure is not picked up, and a run whose pin is gone is
 /// refused rather than run on the live definition.

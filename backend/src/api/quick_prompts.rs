@@ -55,7 +55,10 @@ pub async fn list(State(state): State<AppState>) -> Json<ApiResponse<Vec<QuickPr
         .await
     {
         Ok(items) => Json(ApiResponse::ok(items)),
-        Err(e) => Json(ApiResponse::err(format!("DB error: {}", e))),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::QuickReadFailed,
+            format!("DB error: {}", e),
+        )),
     }
 }
 
@@ -315,8 +318,14 @@ pub async fn update_pinned(
         .await
     {
         Ok(Some(item)) => Json(ApiResponse::ok(item)),
-        Ok(None) => Json(ApiResponse::err("Quick prompt not found")),
-        Err(error) => Json(ApiResponse::err(format!("DB error: {error}"))),
+        Ok(None) => Json(ApiResponse::err_coded(
+            ApiErrorCode::QuickMissing,
+            "Quick prompt not found",
+        )),
+        Err(error) => Json(ApiResponse::err_coded(
+            ApiErrorCode::QuickSaveFailed,
+            format!("DB error: {error}"),
+        )),
     }
 }
 
@@ -331,7 +340,10 @@ pub async fn delete(
         .await
     {
         Ok(()) => Json(ApiResponse::ok(())),
-        Err(e) => Json(ApiResponse::err(format!("DB error: {}", e))),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::QuickDeleteFailed,
+            format!("DB error: {}", e),
+        )),
     }
 }
 
@@ -349,7 +361,10 @@ pub async fn usage(
         .await
     {
         Ok(count) => Json(ApiResponse::ok(count)),
-        Err(e) => Json(ApiResponse::err(format!("DB error: {}", e))),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::QuickReadFailed,
+            format!("DB error: {}", e),
+        )),
     }
 }
 
@@ -369,7 +384,10 @@ pub async fn history(
         .await
     {
         Ok(v) => Json(ApiResponse::ok(v)),
-        Err(e) => Json(ApiResponse::err(format!("DB error: {}", e))),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::QuickReadFailed,
+            format!("DB error: {}", e),
+        )),
     }
 }
 
@@ -392,7 +410,17 @@ pub async fn delete_version(
         .await
     {
         Ok(b) => Json(ApiResponse::ok(b)),
-        Err(e) => Json(ApiResponse::err(format!("{}", e))),
+        Err(error) => {
+            let response = if let Some(current) =
+                error.downcast_ref::<crate::db::quick_prompts::CurrentQuickPromptVersion>()
+            {
+                ApiResponse::err_coded(ApiErrorCode::QuickCurrentVersion, error.to_string())
+                    .with_error_params([("version".into(), current.version.to_string())].into())
+            } else {
+                ApiResponse::err_coded(ApiErrorCode::QuickDeleteFailed, error.to_string())
+            };
+            Json(response)
+        }
     }
 }
 
@@ -416,7 +444,10 @@ pub async fn metrics(
         .await
     {
         Ok(v) => Json(ApiResponse::ok(v)),
-        Err(e) => Json(ApiResponse::err(format!("DB error: {}", e))),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::QuickReadFailed,
+            format!("DB error: {}", e),
+        )),
     }
 }
 
@@ -684,7 +715,7 @@ pub(crate) fn isolated_base_refusal<T: serde::Serialize>(
     if error.starts_with(ISOLATED_BASE_UNRESOLVED) {
         ApiResponse::err_coded(crate::models::ApiErrorCode::IsolatedBaseUnresolved, message)
     } else {
-        ApiResponse::err(message)
+        ApiResponse::err_coded(ApiErrorCode::QuickIsolatedCheck, message)
     }
 }
 
@@ -721,17 +752,34 @@ pub async fn batch_run(
     // Hard cap to prevent accidental megabatches
     const MAX_BATCH_SIZE: usize = 50;
     if req.items.is_empty() {
-        return Json(ApiResponse::err("Batch must contain at least 1 item"));
+        return Json(
+            Refusal::new(
+                ApiErrorCode::QuickBatchSize,
+                "Batch must contain at least 1 item",
+            )
+            .with_max(MAX_BATCH_SIZE)
+            .response(),
+        );
     }
     if req.items.len() > MAX_BATCH_SIZE {
-        return Json(ApiResponse::err(format!(
-            "Batch too large: {} items (max {})",
-            req.items.len(),
-            MAX_BATCH_SIZE
-        )));
+        return Json(
+            Refusal::new(
+                ApiErrorCode::QuickBatchSize,
+                format!(
+                    "Batch too large: {} items (max {})",
+                    req.items.len(),
+                    MAX_BATCH_SIZE
+                ),
+            )
+            .with_max(MAX_BATCH_SIZE)
+            .response(),
+        );
     }
     if req.batch_name.trim().is_empty() {
-        return Json(ApiResponse::err("batch_name is required"));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::QuickBatchName,
+            "batch_name is required",
+        ));
     }
 
     // Load the QP to get agent + skill_ids + tier
@@ -742,8 +790,18 @@ pub async fn batch_run(
         .await
     {
         Ok(Some(q)) => q,
-        Ok(None) => return Json(ApiResponse::err("Quick prompt not found")),
-        Err(e) => return Json(ApiResponse::err(format!("DB error: {}", e))),
+        Ok(None) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::QuickMissing,
+                "Quick prompt not found",
+            ))
+        }
+        Err(e) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::QuickLaunchFailed,
+                format!("DB error: {}", e),
+            ))
+        }
     };
     let approval_prompt = qp.clone();
     if let Err(error) = state
@@ -757,7 +815,10 @@ pub async fn batch_run(
         })
         .await
     {
-        return Json(ApiResponse::err(format!("preflight_failed:{error}")));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::QuickLaunchApproval,
+            format!("preflight_failed:{error}"),
+        ));
     }
 
     // Read user identity for message attribution
@@ -775,7 +836,8 @@ pub async fn batch_run(
     let (secret, retention_days) = {
         let config = state.config.read().await;
         let Some(secret) = config.encryption_secret.clone() else {
-            return Json(ApiResponse::err(
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::QuickLaunchKey,
                 "Variable preflight unavailable: encryption key missing",
             ));
         };
@@ -801,7 +863,14 @@ pub async fn batch_run(
         effective_project.as_deref(),
     ) {
         Ok((mode, _)) => mode,
-        Err(error) => return Json(ApiResponse::err(error)),
+        Err(error) => {
+            let code = if req.workspace_mode.as_deref() == Some("Isolated") {
+                ApiErrorCode::QuickBatchProject
+            } else {
+                ApiErrorCode::QuickBatchWorkspace
+            };
+            return Json(ApiResponse::err_coded(code, error));
+        }
     };
     // KT-2209 — an Isolated batch on a project that is not a git repository
     // (or whose default branch is missing) is refused here, like the MCP
@@ -873,7 +942,12 @@ pub async fn batch_run(
         .await;
     let items = match prepared_items {
         Ok(items) => items,
-        Err(error) => return Json(ApiResponse::err(error.to_string())),
+        Err(error) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::QuickLaunchVariables,
+                error.to_string(),
+            ))
+        }
     };
     // Captured before the `move` closure below takes ownership of `qp`/`req` —
     // used to stamp the shared runs created per child discussion.
@@ -933,7 +1007,10 @@ pub async fn batch_run(
                     persist_error
                 );
             }
-            return Json(ApiResponse::err(format!("Failed to create batch: {}", e)));
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::QuickLaunchFailed,
+                format!("Failed to create batch: {}", e),
+            ));
         }
     };
 
@@ -1090,21 +1167,39 @@ pub async fn compare_agents(
         req.targets.len()
     };
     if target_count == 0 {
-        return Json(ApiResponse::err(
-            "Compare needs at least 1 agent/model target",
-        ));
+        return Json(
+            Refusal::new(
+                ApiErrorCode::QuickCompareSize,
+                "Compare needs at least 1 agent/model target",
+            )
+            .with_max(MAX_BATCH_SIZE)
+            .response(),
+        );
     }
     if target_count > MAX_BATCH_SIZE {
-        return Json(ApiResponse::err(format!(
-            "Compare too large: {} targets (max {})",
-            target_count, MAX_BATCH_SIZE
-        )));
+        return Json(
+            Refusal::new(
+                ApiErrorCode::QuickCompareSize,
+                format!(
+                    "Compare too large: {} targets (max {})",
+                    target_count, MAX_BATCH_SIZE
+                ),
+            )
+            .with_max(MAX_BATCH_SIZE)
+            .response(),
+        );
     }
     if req.prompt.trim().is_empty() {
-        return Json(ApiResponse::err("Prompt is required"));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::QuickComparePrompt,
+            "Prompt is required",
+        ));
     }
     if req.batch_name.trim().is_empty() {
-        return Json(ApiResponse::err("batch_name is required"));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::QuickBatchName,
+            "batch_name is required",
+        ));
     }
 
     // Load the QP for skill_ids + tier defaults + (optional)
@@ -1116,8 +1211,18 @@ pub async fn compare_agents(
         .await
     {
         Ok(Some(q)) => q,
-        Ok(None) => return Json(ApiResponse::err("Quick prompt not found")),
-        Err(e) => return Json(ApiResponse::err(format!("DB error: {}", e))),
+        Ok(None) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::QuickMissing,
+                "Quick prompt not found",
+            ))
+        }
+        Err(e) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::QuickLaunchFailed,
+                format!("DB error: {}", e),
+            ))
+        }
     };
     let approval_prompt = qp.clone();
     if let Err(error) = state
@@ -1131,7 +1236,10 @@ pub async fn compare_agents(
         })
         .await
     {
-        return Json(ApiResponse::err(format!("preflight_failed:{error}")));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::QuickLaunchApproval,
+            format!("preflight_failed:{error}"),
+        ));
     }
 
     // Normalize old agent-only callers into the new target shape, then de-dupe
@@ -1190,7 +1298,7 @@ pub async fn compare_agents(
         .await
     {
         Ok(targets) => targets,
-        Err(error) => return Json(ApiResponse::err(error.to_string())),
+        Err(error) => return Json(ApiResponse::err_coded(ApiErrorCode::QuickConnectionInvalid, error.to_string())),
     };
 
     let (author_pseudo, author_avatar_email) = {
@@ -1206,7 +1314,8 @@ pub async fn compare_agents(
     let (secret, retention_days) = {
         let config = state.config.read().await;
         let Some(secret) = config.encryption_secret.clone() else {
-            return Json(ApiResponse::err(
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::QuickLaunchKey,
                 "Variable preflight unavailable: encryption key missing",
             ));
         };
@@ -1243,12 +1352,20 @@ pub async fn compare_agents(
     match prepared {
         Ok(Ok(_)) => {}
         Ok(Err(failures)) => {
-            return Json(ApiResponse::err(format!(
-                "preflight_failed:{}",
-                serde_json::to_string(&failures).unwrap_or_default()
-            )))
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::QuickLaunchVariables,
+                format!(
+                    "preflight_failed:{}",
+                    serde_json::to_string(&failures).unwrap_or_default()
+                ),
+            ))
         }
-        Err(error) => return Json(ApiResponse::err(error.to_string())),
+        Err(error) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::QuickLaunchFailed,
+                error.to_string(),
+            ))
+        }
     }
     let prompt = qp.prompt_template.clone();
     let qp_display_name = qp.name.clone();
@@ -1327,10 +1444,10 @@ pub async fn compare_agents(
                     persist_error
                 );
             }
-            return Json(ApiResponse::err(format!(
-                "Failed to create compare-agents batch: {}",
-                e
-            )));
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::QuickLaunchFailed,
+                format!("Failed to create compare-agents batch: {}", e),
+            ));
         }
     };
 
@@ -1404,6 +1521,106 @@ mod compare_tests {
             "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z"
         }))
         .unwrap()
+    }
+
+    #[tokio::test]
+    async fn quick_prompt_batch_and_compare_refusals_name_the_input_and_limit() {
+        let state = prompt_test_state();
+        let launch = async |count: usize, name: &str, mode: Option<&str>| {
+            let item = BatchItem {
+                title: "item".into(),
+                variables: Default::default(),
+            };
+            batch_run(
+                State(state.clone()),
+                Path("qp".into()),
+                Json(BatchRunRequest {
+                    items: vec![item; count],
+                    batch_name: name.into(),
+                    project_id: None,
+                    workspace_mode: mode.map(str::to_owned),
+                }),
+            )
+            .await
+            .0
+        };
+        let compare = async |count: usize, prompt: &str, name: &str| {
+            compare_agents(
+                State(state.clone()),
+                Path("qp".into()),
+                Json(CompareAgentsRequest {
+                    agents: vec![AgentType::ClaudeCode; count],
+                    targets: vec![],
+                    tier: None,
+                    prompt: prompt.into(),
+                    batch_name: name.into(),
+                    variables: Default::default(),
+                    project_id: None,
+                }),
+            )
+            .await
+            .0
+        };
+        for count in [0, 51] {
+            for (refusal, code) in [
+                (launch(count, "batch", None).await, "quick_batch_size"),
+                (
+                    compare(count, "review", "compare").await,
+                    "quick_compare_size",
+                ),
+            ] {
+                assert_eq!(refusal.error_code.as_deref(), Some(code));
+                assert_eq!(refusal.error_params["max"], "50");
+            }
+        }
+        for response in [launch(1, " ", None).await, compare(1, "review", " ").await] {
+            assert_eq!(response.error_code.as_deref(), Some("quick_batch_name"));
+        }
+        let empty = compare(1, " ", "compare").await;
+        assert_eq!(empty.error_code.as_deref(), Some("quick_compare_prompt"));
+        assert_eq!(empty.error.as_deref(), Some("Prompt is required"));
+        for response in [
+            launch(50, "batch", None).await,
+            compare(50, "review", "compare").await,
+        ] {
+            assert_eq!(response.error_code.as_deref(), Some("quick_missing"));
+        }
+        state
+            .db
+            .with_conn(|conn| {
+                crate::db::quick_prompts::insert_quick_prompt(conn, &stored_prompt("qp", "Review"))
+            })
+            .await
+            .unwrap();
+        state.config.write().await.encryption_secret = Some("fixture".into());
+        for (mode, code) in [
+            ("Isolated", "quick_batch_project"),
+            ("unknown", "quick_batch_workspace"),
+        ] {
+            let response = launch(1, "batch", Some(mode)).await;
+            assert_eq!(
+                response.error_code.as_deref(),
+                Some(code),
+                "{:?}",
+                response.error
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn quick_prompt_current_version_refusal_keeps_the_version_number() {
+        let state = prompt_test_state();
+        state
+            .db
+            .with_conn(|conn| {
+                crate::db::quick_prompts::insert_quick_prompt(conn, &stored_prompt("qp", "Review"))
+            })
+            .await
+            .unwrap();
+        let Json(reply) = delete_version(State(state), Path(("qp".into(), 1))).await;
+        assert_eq!(reply.error_code.as_deref(), Some("quick_current_version"));
+        assert_eq!(reply.error_params["version"], "1");
+        assert!(reply.error.unwrap().contains("current version v1"));
     }
 
     async fn insert_prompt_user(

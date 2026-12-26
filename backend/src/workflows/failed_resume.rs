@@ -45,7 +45,10 @@ pub enum FailedResumeRefusal {
     /// It did not stop on a failed step of its own, or what it kept expired.
     NotResumable,
     /// Its worktree is gone: resuming would run in the main checkout.
-    WorktreeGone { path: String },
+    /// `branches` keep the commits the run made there.
+    WorktreeGone { path: String, branches: Vec<String> },
+    /// Other runs hold the workflow's concurrency limit; `reason` names them.
+    LimitReached { reason: String },
     /// Its pinned definition is gone: the resume would read the live one.
     DefinitionGone,
     /// The failed step may already have had its external effect.
@@ -74,6 +77,7 @@ impl FailedResumeRefusal {
             Self::Compensated => ApiErrorCode::RunResumeCompensated,
             Self::NotResumable => ApiErrorCode::RunResumeNotResumable,
             Self::WorktreeGone { .. } => ApiErrorCode::RunResumeWorktreeGone,
+            Self::LimitReached { .. } => ApiErrorCode::RunResumeLimitReached,
             Self::DefinitionGone => ApiErrorCode::RunResumeDefinitionGone,
             Self::UncertainEffect { .. } => ApiErrorCode::RunResumeUncertainEffect,
             Self::Stale => ApiErrorCode::RunResumeStale,
@@ -100,9 +104,17 @@ impl FailedResumeRefusal {
             Self::NotResumable => "the run did not stop on a failed step of its own, or what a \
                  resume needs expired (server.interrupted_worktree_ttl_days)"
                 .into(),
-            Self::WorktreeGone { path } => format!(
-                "worktree `{path}` no longer exists: refusing to resume in the main checkout"
-            ),
+            Self::WorktreeGone { path, branches } => {
+                let kept = if branches.is_empty() {
+                    String::new()
+                } else {
+                    format!(". Its commits are kept on `{}`", branches.join("`, `"))
+                };
+                format!(
+                    "worktree `{path}` no longer exists: refusing to resume in the main checkout{kept}"
+                )
+            }
+            Self::LimitReached { reason } => reason.clone(),
             Self::DefinitionGone => "the run's pinned definition is gone: a resume would run \
                  the current one instead of the one the run started with"
                 .into(),
@@ -136,8 +148,21 @@ impl FailedResumeRefusal {
             Self::Child { parent_run_id } => {
                 params.insert("parent_run_id".into(), parent_run_id.clone());
             }
-            Self::WorktreeGone { path } => {
+            Self::WorktreeGone { path, branches } => {
                 params.insert("path".into(), path.clone());
+                if !branches.is_empty() {
+                    params.insert("branches".into(), branches.join(", "));
+                }
+            }
+            Self::LimitReached { reason } => {
+                let counts = reason
+                    .split_once('(')
+                    .and_then(|(_, rest)| rest.split_once(')'))
+                    .and_then(|(counts, _)| counts.split_once('/'));
+                if let Some((running, max)) = counts {
+                    params.insert("running".into(), running.into());
+                    params.insert("max".into(), max.into());
+                }
             }
             Self::UncertainEffect { step, step_type } => {
                 params.insert("step".into(), step.clone());
@@ -150,6 +175,22 @@ impl FailedResumeRefusal {
         }
         params
     }
+}
+
+/// The refusal of a run whose recorded worktree is gone.
+pub(crate) fn worktree_gone(run: &WorkflowRun) -> Option<FailedResumeRefusal> {
+    let path = run.workspace_path.as_deref()?;
+    if std::path::Path::new(path).exists() {
+        return None;
+    }
+    Some(FailedResumeRefusal::WorktreeGone {
+        path: path.to_string(),
+        branches: run
+            .produced_branches
+            .iter()
+            .map(|branch| branch.branch_name.clone())
+            .collect(),
+    })
 }
 
 /// The step a Failed run stopped on when it is a step of its own that failed:

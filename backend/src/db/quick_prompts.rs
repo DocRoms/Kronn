@@ -385,6 +385,13 @@ pub fn list_quick_prompt_version_metrics_in(
     Ok(rows.filter_map(|r| r.ok()).collect())
 }
 
+#[derive(Debug, thiserror::Error)]
+#[error("Cannot delete the current version v{version} of QP {id} — it's the anchor for the live QP body. Edit the QP to create a new version, then delete the old one.")]
+pub struct CurrentQuickPromptVersion {
+    pub version: u32,
+    id: String,
+}
+
 /// Delete a single archived version from the snapshot table. Refuses
 /// to delete the CURRENT version (= `MAX(version_index)` for the QP)
 /// because that's the anchor between the live QP body and the
@@ -406,11 +413,11 @@ pub fn delete_quick_prompt_version(
 ) -> Result<bool> {
     let current: Option<u32> = current_version_index(conn, qp_id)?;
     if current == Some(version_index) {
-        anyhow::bail!(
-            "Cannot delete the current version v{} of QP {} — it's the anchor for the live QP body. \
-             Edit the QP to create a new version, then delete the old one.",
-            version_index, qp_id
-        );
+        return Err(CurrentQuickPromptVersion {
+            version: version_index,
+            id: qp_id.to_owned(),
+        }
+        .into());
     }
     // Clear lineage on any disc that referenced this version so the
     // metrics aggregator stops counting those launches under this QP.

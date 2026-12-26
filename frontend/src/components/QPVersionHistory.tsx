@@ -7,6 +7,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useAsyncGuard } from '../hooks/useAsyncGuard';
 import { useConfirm } from './ui/useConfirm';
 import { useT } from '../lib/I18nContext';
+import { localizedRefusal } from '../lib/userError';
 import { quickPrompts as quickPromptsApi } from '../lib/api';
 import type { QuickPromptVersion, QuickPromptVersionMetrics } from '../types/generated';
 import { diffLines } from '../lib/qp-history-diff';
@@ -29,7 +30,7 @@ interface HistoryLoadResult {
   key: string;
   history: QuickPromptVersion[];
   metrics: QuickPromptVersionMetrics[];
-  error: string | null;
+  error: unknown;
 }
 
 /** Pertinence-Δ noise floor. Below this many launches per side, the
@@ -87,7 +88,7 @@ function computeDelta(
 export function QPVersionHistory({ qpId, refreshTrigger, onCountChange }: Props) {
   const { t, locale } = useT();
   const [historyLoad, setHistoryLoad] = useState<HistoryLoadResult | null>(null);
-  const [actionError, setActionError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<unknown>(null);
   const [expandedVersion, setExpandedVersion] = useState<number | null>(null);
   const [diffOpen, setDiffOpen] = useState<number | null>(null);
   const [deletingVersion, setDeletingVersion] = useState<number | null>(null);
@@ -122,7 +123,7 @@ export function QPVersionHistory({ qpId, refreshTrigger, onCountChange }: Props)
       if (expandedVersion === version_index) setExpandedVersion(null);
       if (diffOpen === version_index) setDiffOpen(null);
     } catch (e) {
-      setActionError(String((e as Error).message ?? e));
+      setActionError(e);
     } finally {
       setDeletingVersion(null);
     }
@@ -142,7 +143,7 @@ export function QPVersionHistory({ qpId, refreshTrigger, onCountChange }: Props)
         countRef.current?.((hist ?? []).length);
       } catch (e) {
         if (!cancelled) {
-          setHistoryLoad({ key, history: [], metrics: [], error: String((e as Error).message ?? e) });
+          setHistoryLoad({ key, history: [], metrics: [], error: e });
         }
       }
     })();
@@ -163,9 +164,9 @@ export function QPVersionHistory({ qpId, refreshTrigger, onCountChange }: Props)
         standalone={null}
       />
       {loading && <p>{t('common.loading')}</p>}
-      {error && <p className="qph-error">{error}</p>}
+      {error != null && <p className="qph-error">{localizedRefusal(error, t)}</p>}
 
-      {!loading && history.length === 0 && (
+      {!loading && error == null && history.length === 0 && (
         <p className="qph-empty">{t('qp.history.empty')}</p>
       )}
 

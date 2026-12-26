@@ -5,6 +5,7 @@ import { insideLayerAbove } from '../../hooks/useDialogFocus';
 import { useIsMobile } from '../../hooks/useMediaQuery';
 import { BREAKPOINTS } from '../../styles/designTokens';
 import { useT } from '../../lib/I18nContext';
+import { localizedRefusal, runActionRefusal } from '../../lib/userError';
 import { formatResourceDate } from '../../lib/formatResourceDate';
 import { localizeAutoDisableSummary } from '../../lib/autoDisableReason';
 import {
@@ -63,8 +64,10 @@ export interface ActivityPanelProps {
   onTogglePin?: () => void;
 }
 
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+function errorText(action: string, error: unknown, t: ReturnType<typeof useT>['t'], locale: string): string {
+  return action === 'resume_workflow_run'
+    ? runActionRefusal('resume', error, t, undefined, locale)
+    : localizedRefusal(error, t, undefined, locale);
 }
 
 const ACTION_ICON = {
@@ -132,7 +135,7 @@ export function ActivityPanel({
     try {
       await handler(action.args);
     } catch (error) {
-      setErrors(current => ({ ...current, [row.id]: t('activity.action.failed', errorText(error)) }));
+      setErrors(current => ({ ...current, [row.id]: t('activity.action.failed', errorText(action.id, error, t, locale)) }));
     } finally {
       pending.current.delete(key);
       setBusy(new Set(pending.current));
