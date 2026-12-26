@@ -7240,3 +7240,31 @@ async fn the_projects_a_grant_would_leave_closed_are_read_by_the_human_only() {
         assert_eq!(status, 403, "{query}: {body}");
     }
 }
+
+#[tokio::test]
+async fn disk_worktrees_refuses_even_the_projects_own_bridge() {
+    let (app, _repos) = fixture().await;
+    assert_eq!(
+        call(
+            &app,
+            "GET",
+            "/api/maintenance/disk/worktrees?path=/tmp",
+            None,
+            None
+        )
+        .await
+        .0,
+        400
+    );
+    let guard = bridge_for("room-a");
+    let (status, body) = call(
+        &app,
+        "GET",
+        "/api/maintenance/disk/worktrees?project_id=p1",
+        Some(guard.value()),
+        None,
+    )
+    .await;
+    assert_eq!(status, 403, "{body}");
+    assert!(body.get("data").is_none_or(Value::is_null));
+}

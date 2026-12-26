@@ -14,6 +14,9 @@
 //! Nothing here decides ownership. That is `core::worktree` (the ownership
 //! marker and the durable execution state); this module only asks it.
 
+#[path = "disk_worktrees.rs"]
+pub mod worktrees;
+
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 

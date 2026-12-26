@@ -120,6 +120,7 @@ Release notes for 0.9.3 and earlier are available in the
   the original values, which you can edit, and names the steps that may repeat
   an external effect; only you can confirm those. The two runs link to each
   other (KT-2088, KT-2577).
+- Settings → Disk now lists Git working folders on demand for each project, including linked repositories, recorded origins and both macOS Claude worker limits. The operator can inspect these folders without triggering cleanup (KT-1197).
 
 ### Changed
 

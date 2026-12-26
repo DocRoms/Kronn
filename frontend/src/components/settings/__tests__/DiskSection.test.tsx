@@ -6,7 +6,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { acceptConfirm, dismissConfirm } from '../../../test/confirmDialog';
 
 const { diskApi, configApi } = vi.hoisted(() => ({
-  diskApi: { report: vi.fn(), purgeOrphans: vi.fn(), purgeEntries: vi.fn() },
+  diskApi: { report: vi.fn(), worktrees: vi.fn(), purgeOrphans: vi.fn(), purgeEntries: vi.fn() },
   configApi: { setServerConfig: vi.fn() },
 }));
 
@@ -272,5 +272,61 @@ describe('DiskSection', () => {
     render(<DiskSection toast={vi.fn()} t={t} />);
     fireEvent.click(screen.getByTestId('disk-measure'));
     expect((await screen.findByRole('alert')).textContent).toContain('backend down');
+  });
+});
+
+describe('Git worktree inventory', () => {
+  const volumes = [{ project_id: 'p1', project_name: 'Atlas' }, { project_id: 'p2', project_name: 'Other' }];
+  const inventory = {
+    count: 67, max_count: 64, path_bytes: 4096, max_path_bytes: 32768,
+    applies: true, partial: false, over_limit: true,
+    entries: [
+      { path: '/repo', branch: 'main', main: true },
+      { path: '/repo/task', branch: 'fix', origin: { kind: 'execution', managed: true, title: 'KT-12', id: 'abc1234567' } },
+      { path: '/outside', branch: null, external: true, locked: true },
+    ],
+  };
+
+  it('only reads the selected project on request and reuses measured sizes without a purge action', async () => {
+    diskApi.worktrees.mockResolvedValue(inventory);
+    await measured(report({ volumes, entries: [entry({ path: '/repo/task', kind: 'worktree', bytes_are_partial: true })] }));
+    expect(diskApi.worktrees).not.toHaveBeenCalled();
+    const panel = within(screen.getByRole('region', { name: 'settings.disk.git.title' }));
+    fireEvent.click(panel.getByTestId('disk-inventory-load'));
+    await panel.findByText('/outside');
+    expect(diskApi.worktrees).toHaveBeenCalledWith('p1');
+    expect(panel.getByText('settings.disk.git.excess(3)')).toBeTruthy();
+    expect(panel.getByText('settings.disk.git.rule(64|32768)')).toBeTruthy();
+    expect(panel.getByText('settings.disk.git.execution(KT-12|abc12345)')).toBeTruthy();
+    expect(panel.getByText('settings.disk.git.unknown')).toBeTruthy();
+    expect(panel.getByText('settings.disk.git.external · settings.disk.git.locked')).toBeTruthy();
+    expect(panel.getByText('settings.disk.git.detached')).toBeTruthy();
+    expect(panel.getByText('≥ 12 Go')).toBeTruthy();
+    expect(panel.getByText('settings.disk.hours(8)')).toBeTruthy();
+    expect(panel.getAllByRole('button')).toHaveLength(1);
+    fireEvent.change(panel.getByRole('combobox'), { target: { value: 'p2' } });
+    expect(panel.queryByText('/outside')).toBeNull();
+    expect(diskApi.worktrees).toHaveBeenCalledTimes(1);
+    diskApi.worktrees.mockResolvedValueOnce({ ...inventory, count: 2, applies: false, partial: true, entries: [] });
+    fireEvent.click(panel.getByTestId('disk-inventory-load'));
+    expect((await panel.findByRole('alert')).textContent).toBe('settings.disk.git.partial');
+    expect(diskApi.worktrees).toHaveBeenLastCalledWith('p2');
+    expect(panel.queryByRole('table')).toBeNull();
+    expect(panel.getByText('settings.disk.git.rule(64|32768)').classList.contains('set-expose-warn')).toBe(false);
+  });
+
+  it('can retry a failed lookup and shows a byte-only overflow on macOS', async () => {
+    diskApi.worktrees.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce({
+      ...inventory, count: 61, path_bytes: 32769,
+    });
+    await measured(report({ volumes }));
+    const button = screen.getByTestId('disk-inventory-load');
+    fireEvent.click(button);
+    expect((await screen.findByRole('alert')).textContent).toBe('settings.disk.git.failed');
+    fireEvent.click(button);
+    await screen.findByText('settings.disk.git.paths(32769|32768)');
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByText('settings.disk.git.rule(64|32768)').classList.contains('set-expose-warn')).toBe(true);
+    expect(screen.queryByText(/settings.disk.git.excess/)).toBeNull();
   });
 });

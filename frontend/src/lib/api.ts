@@ -2,7 +2,7 @@ import type { AcceptAuditStepResponse, ActivateQuickExecBatchLine, ApproveWorkfl
 import type { BriefingDetectedDoc, BriefingDocsAnswers, BriefingProjectAnswers, BriefingProjectRules, CrossAuditEstimate, LinkedRepoDocStatus, SavedBriefing } from '../types/generated';
 import type { ActivityOverview, WorkerConnectivity, WorkersConfig } from '../types/generated';
 import type { PublishRequest, PublishResult, RoomPublication } from '../types/generated';
-import type { BackupInventory, BackupPurgeItem, CompactNowResult, DatabaseDiskReport, RetentionProgress } from '../types/generated';
+import type { BackupInventory, BackupPurgeItem, CompactNowResult, DatabaseDiskReport, DiskWorktrees, RetentionProgress } from '../types/generated';
 import type { ComfyUiConfig, ComfyUiStatus, ExternalApiConnection, SetComfyUiSlotsRequest, SetComfyUiSettingsRequest, SetComfyUiModelFamilyRequest } from '../types/generated';
 import type {
   DecideScopeRequest, DiscussionProjectGrant, DiscussionScope, GrantDiscussionProjectRequest, LeftOutProject,
@@ -4765,6 +4765,8 @@ export interface DiskPurgeResult {
 /** What Kronn keeps on the disk, and the purge. Without `paths` the purge takes
  *  orphans only; named `paths` are deleted only with `confirm`. */
 export const diskApi = {
+  worktrees: (projectId: string) =>
+    api<DiskWorktrees>('GET', '/maintenance/disk/worktrees?project_id=' + encodeURIComponent(projectId)),
   report: (projectId?: string) =>
     api<DiskReport>('GET', `/maintenance/disk${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ''}`),
   purgeOrphans: (projectId?: string) =>

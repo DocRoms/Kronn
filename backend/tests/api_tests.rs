@@ -39231,3 +39231,104 @@ async fn disc_load_other_returns_a_five_message_tail_and_the_full_visible_count(
 // KT-2448 — kept last so no line above it moves (docs cite this file by line).
 #[path = "support/gravatar_proxy.rs"]
 mod gravatar_proxy;
+
+#[tokio::test]
+async fn disk_worktrees_reports_registrations_without_changing_them() {
+    let state = test_state();
+    let tmp = tempfile::tempdir().unwrap();
+    let base = tmp.path().canonicalize().unwrap();
+    let repo = base.join("project");
+    std::fs::create_dir(&repo).unwrap();
+    let git = |args: &[&str]| {
+        let out = kronn::core::cmd::git_cmd()
+            .current_dir(&repo)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{args:?} {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap()
+    };
+    git(&["init", "-b", "main"]);
+    git(&[
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=t@example.org",
+        "commit",
+        "--allow-empty",
+        "-m",
+        "root",
+    ]);
+    git(&["worktree", "add", "--detach", "../external"]);
+    git(&["worktree", "lock", "../external"]);
+    git(&["worktree", "add", "-b", "build", "build"]);
+    git(&["worktree", "add", "-b", "kronn/unknown", "unknown"]);
+    git(&["worktree", "add", "-b", "task", "task"]);
+    let list = || git(&["worktree", "list", "--porcelain"]);
+    let before = list();
+    let path = repo.to_string_lossy().to_string();
+    let external = base.join("external").to_string_lossy().to_string();
+    let task_path = repo.join("task").to_string_lossy().to_string();
+    let build_path = repo.join("build").to_string_lossy().to_string();
+    state.db.with_conn(move |conn| {
+        let now = chrono::Utc::now().to_rfc3339();
+        conn.execute("INSERT INTO projects(id,name,path,created_at,updated_at) VALUES ('inventory','Inventory',?1,?2,?2)", rusqlite::params![path,now])?;
+        conn.execute("INSERT INTO discussions(id,title,project_id,created_at,updated_at) VALUES ('d','Review','inventory',?1,?1)",[&now])?;
+        conn.execute("INSERT INTO discussion_workspaces(id,disc_id,project_id,canonical_path,branch,ownership,state,created_at,updated_at)
+            VALUES ('ws','d','inventory',?1,'topic','external','attached',?2,?2)", rusqlite::params![external,now])?;
+        conn.execute("INSERT INTO workflows(id,name,project_id,trigger_json,steps_json,created_at,updated_at)
+            VALUES ('wf','Build','inventory','{}','[]',?1,?1)",[&now])?;
+        conn.execute("INSERT INTO workflow_runs(id,workflow_id,workspace_path,started_at) VALUES ('r','wf',?1,?2)",rusqlite::params![build_path,now])?;
+        conn.execute("INSERT INTO planning_tasks(id,task_number,title,created_at,updated_at) VALUES ('t',701,'Test',?1,?1)",[&now])?;
+        conn.execute("INSERT INTO orchestration_runs(id,discussion_id,created_at,updated_at) VALUES ('o','d',?1,?1)",[&now])?;
+        conn.execute("INSERT INTO task_executions(id,orchestration_run_id,task_id,parent_discussion_id,created_at,updated_at)
+            VALUES ('exec','o','t','d',?1,?1)",[&now])?;
+        conn.execute("INSERT INTO discussion_workspaces(id,disc_id,project_id,workspace_path,branch,ownership,state,created_at,updated_at,task_execution_id)
+            VALUES ('wst','d','inventory',?1,'task','managed','attached',?2,?2,'exec')", rusqlite::params![task_path,now])?;
+        Ok(())
+    }).await.unwrap();
+    let app = build_router_with_auth(state, false);
+    let route = "/api/maintenance/disk/worktrees";
+    let (status, body) = get_json(app.clone(), &format!("{route}?project_id=inventory")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let view = &body["data"];
+    assert_eq!(view["count"], 5, "{body}");
+    assert_eq!(view["partial"], false);
+    assert_eq!(
+        view["path_bytes"],
+        before
+            .lines()
+            .filter_map(|s| s.strip_prefix("worktree "))
+            .map(str::len)
+            .sum::<usize>()
+    );
+    let rows = view["entries"].as_array().unwrap();
+    assert_eq!(rows.len(), 5);
+    assert_eq!(rows[0]["main"], true);
+    let task = rows.iter().find(|r| r["branch"] == "task").unwrap();
+    assert_eq!(task["origin"]["kind"], "execution");
+    assert_eq!(task["origin"]["title"], "KT-701");
+    assert_eq!(task["origin"]["managed"], true);
+    let ext = rows.iter().find(|r| r["locked"] == true).unwrap();
+    assert!(ext["branch"].is_null());
+    assert_eq!(ext["origin"]["kind"], "discussion");
+    assert_eq!(ext["origin"]["title"], "Review");
+    assert_eq!(ext["origin"]["managed"], false);
+    let run = rows.iter().find(|r| r["branch"] == "build").unwrap();
+    assert_eq!(run["origin"]["kind"], "run");
+    assert_eq!(run["origin"]["id"], "r");
+    assert!(rows
+        .iter()
+        .find(|r| r["branch"] == "kronn/unknown")
+        .unwrap()["origin"]
+        .is_null());
+    assert_eq!(before, list());
+    assert_eq!(
+        get_json(app, &format!("{route}?project_id=absent")).await.1["success"],
+        false
+    );
+}
