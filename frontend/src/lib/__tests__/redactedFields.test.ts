@@ -50,6 +50,11 @@ describe('redactedFieldLabel', () => {
     expect(describeRedacted({ kind: 'workflow_step', name: 'Daily › Notify', field: 'notify_config.url' }, frT))
       .toBe('Étape « Daily › Notify » : URL de notification');
   });
+
+  it('names the line of a script where one value is masked (KT-2126)', () => {
+    expect(describeRedacted({ kind: 'workflow_step', name: 'Review › sanitize', field: 'exec_args.1', line: 18 }, frT))
+      .toMatch(/^Étape « Review › sanitize » : .+ · ligne 18$/);
+  });
 });
 
 describe('exportRedactionNotice', () => {

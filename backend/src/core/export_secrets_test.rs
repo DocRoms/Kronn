@@ -9697,6 +9697,7 @@ mod baseline_union {
                     resource_id: "wf".into(),
                     name: "n".into(),
                     field: format!("{at}.{i}"),
+                    line: None,
                 })
                 .collect()
         };

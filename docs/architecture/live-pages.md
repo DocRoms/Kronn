@@ -209,7 +209,9 @@ the file for the owner's confirmation code: another content or selection gets 40
 gets 403 `export_keep_forbidden`, and a download with `?keep=` is refused the same way. The file lists what it holds in
 clear in `kept_fields`, by place, and the import preview says so first.
 
-A script, a command or a prompt is masked whole. In a `python -c` script, a line
+A command or a prompt is masked whole. So is a script, unless each value in it
+is a whole quoted text shown nowhere else: then only the values are masked, and
+each row names its line (KT-2126). In a `python -c` script, a line
 that only calls a function (`pin = json.load(f)`) or sets `None` is read without
 its variable's name: it holds no literal (KT-2126)
 [src: file: backend/src/core/script_code.rs:19#CODE_LINE]. One of its values can be kept

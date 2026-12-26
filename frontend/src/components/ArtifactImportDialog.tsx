@@ -276,7 +276,7 @@ export function ArtifactImportDialog({ onClose, onImported, initialProjectId, in
           const masked = redactedFieldsIn(content);
           return masked.length > 0 && <div className="artifact-import-warning" role="note" data-testid="import-redacted-fields">
             <strong>{t('imp.redactedTitle')}</strong><p>{t('imp.redactedHint')}</p>
-            <ul>{masked.map(field => <li key={`${field.kind}:${field.resource_id}:${field.field}`} title={field.field}>{describeRedacted(field, t)}</li>)}</ul></div>;
+            <ul>{masked.map(field => <li key={`${field.kind}:${field.resource_id}:${field.field}:${field.line ?? ''}`} title={field.field}>{describeRedacted(field, t)}</li>)}</ul></div>;
         })()}
         <ConnectionImportRows needs={preview.connections ?? []} picks={connectionPicks} onPick={setConnectionPicks} disabled={busy} t={t} />
         {preview.warnings.length > 0 && <div className="artifact-import-warning"><strong>{t('pages.import.configureLater')}</strong>

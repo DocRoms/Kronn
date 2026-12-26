@@ -10762,7 +10762,11 @@ kind: string, resource_id: string, name: string,
 /**
  * Dotted location, e.g. `api_headers.Authorization` or `args.3`.
  */
-field: string, };
+field: string,
+/**
+ * The line, from 1, of a script where only this value is masked.
+ */
+line?: number, };
 
 /**
  * `POST /api/workflows/reenable` body: one id or many.

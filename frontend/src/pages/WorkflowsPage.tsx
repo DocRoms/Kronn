@@ -5656,7 +5656,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
                       <p className="text-sm text-muted">{t('imp.redactedHint')}</p>
                       <ul className="text-sm">
                         {masked.map(field => (
-                          <li key={`${field.kind}:${field.resource_id}:${field.field}`} title={field.field}>{describeRedacted(field, t)}</li>
+                          <li key={`${field.kind}:${field.resource_id}:${field.field}:${field.line ?? ''}`} title={field.field}>{describeRedacted(field, t)}</li>
                         ))}
                       </ul>
                     </div>
