@@ -2819,6 +2819,7 @@ dependencies = [
  "axum",
  "include_dir",
  "kronn",
+ "nix",
  "open",
  "serde",
  "serde_json",

@@ -797,7 +797,14 @@ Pas de migration SQL : steps en JSON dans `workflows.steps_json`, les nouveaux c
 ### Desktop app (Tauri)
 
 - **System tray**: closing the window hides to tray, backend + scheduler keep running. Tray menu: "Ouvrir Kronn" / "Quitter". Double-click to reopen.
-- **Wake lock**: when cron workflows are active, prevents OS sleep (Windows: `SetThreadExecutionState`, macOS: `caffeinate -w`). Auto-releases when no cron workflows remain.
+- **Wake lock**. Enabled cron workflows keep the desktop awake. Windows uses
+  `SetThreadExecutionState`. On macOS, the cron watcher and active runs share
+  one `caffeinate` process. The backend marks inherited descriptors for closure
+  before launch so the helper cannot hold a command's output pipe open.
+  Disabling the last cron workflow releases the watcher's lease. The helper
+  stops when the last lease ends.
+  [src: file: desktop/src-tauri/src/main.rs:36-58#cron_lease]
+  [src: file: backend/src/core/power_guard.rs:77-97#caffeinate_command]
 - **PATH enrichment**: GUI apps on macOS inherit minimal PATH. `enrich_path()` at startup adds homebrew, npm global, cargo, nvm, fnm, bun, uv directories if they exist.
 - **Desktop signing and verification**: Tauri applies an ad-hoc macOS identity
   before assembling the DMG unless CI supplies a Developer ID. The release job

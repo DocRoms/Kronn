@@ -26,6 +26,39 @@ const BACKEND_STARTUP_POLL: std::time::Duration = std::time::Duration::from_mill
 
 // ── Wake lock ──────────────────────────────────────────────────────────────
 
+#[cfg(target_os = "macos")] // Share the backend's descriptor-safe caffeinate process.
+mod wake_lock {
+    use kronn::core::power_guard::{self, PowerLease};
+    use std::sync::{Mutex, MutexGuard};
+
+    // Only the cron watcher owns this lease. A run can hold another one
+    // without making the watcher think it already acquired its own.
+    fn cron_lease() -> MutexGuard<'static, Option<PowerLease>> {
+        static LEASE: Mutex<Option<PowerLease>> = Mutex::new(None);
+        LEASE
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    pub fn is_active() -> bool {
+        cron_lease().is_some()
+    }
+
+    pub fn acquire() {
+        cron_lease().get_or_insert_with(|| {
+            tracing::info!("Acquiring the cron wake lock");
+            power_guard::acquire()
+        });
+    }
+
+    pub fn release() {
+        if cron_lease().take().is_some() {
+            tracing::info!("Released the cron wake lock");
+        }
+    }
+}
+
+#[cfg(not(target_os = "macos"))] // Windows uses SetThreadExecutionState, other platforms only track state.
 mod wake_lock {
     use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -46,17 +79,6 @@ mod wake_lock {
             // ES_CONTINUOUS | ES_SYSTEM_REQUIRED — prevent sleep, allow screen off
             windows_set_execution_state(0x80000001 | 0x00000001);
         }
-        #[cfg(target_os = "macos")]
-        {
-            // Spawn caffeinate in background — it will be killed on release
-            std::thread::spawn(|| {
-                let _ = kronn::core::cmd::sync_tool_cmd("caffeinate")
-                    .arg("-i") // prevent idle sleep
-                    .arg("-w")
-                    .arg(std::process::id().to_string()) // tied to this process
-                    .spawn();
-            });
-        }
         // Linux: systemd-inhibit or similar — most Linux desktops don't auto-sleep
     }
 
@@ -71,7 +93,6 @@ mod wake_lock {
             // ES_CONTINUOUS only — restore normal sleep behavior
             windows_set_execution_state(0x80000001);
         }
-        // macOS: caffeinate was tied to our PID with -w, it self-terminates
     }
 
     #[cfg(target_os = "windows")]
@@ -85,56 +106,124 @@ mod wake_lock {
             SetThreadExecutionState(flags);
         }
     }
+}
 
-    #[cfg(test)]
-    mod tests {
-        use super::*;
+#[cfg(test)]
+mod wake_lock_tests {
+    use super::wake_lock::*;
 
-        static TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    static TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-        fn test_guard() -> std::sync::MutexGuard<'static, ()> {
-            TEST_LOCK
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-        }
+    fn test_guard() -> std::sync::MutexGuard<'static, ()> {
+        TEST_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
 
-        #[test]
-        fn acquire_sets_active() {
-            let _guard = test_guard();
-            // Reset state
-            ACTIVE.store(false, Ordering::SeqCst);
-            assert!(!is_active());
-            acquire();
-            assert!(is_active());
-        }
+    #[test]
+    fn acquire_sets_active() {
+        let _guard = test_guard();
+        assert!(!is_active());
+        acquire();
+        assert!(is_active());
+        release();
+    }
 
-        #[test]
-        fn release_clears_active() {
-            let _guard = test_guard();
-            ACTIVE.store(true, Ordering::SeqCst);
-            release();
-            assert!(!is_active());
-        }
+    #[test]
+    fn release_clears_active() {
+        let _guard = test_guard();
+        acquire();
+        release();
+        assert!(!is_active());
+    }
 
-        #[test]
-        fn double_acquire_is_idempotent() {
-            let _guard = test_guard();
-            ACTIVE.store(false, Ordering::SeqCst);
-            acquire();
-            acquire(); // Should not panic or double-lock
-            assert!(is_active());
-            release();
-            assert!(!is_active());
-        }
+    #[test]
+    fn double_acquire_is_idempotent() {
+        let _guard = test_guard();
+        acquire();
+        acquire(); // Should not panic or double-lock
+        assert!(is_active());
+        release();
+        assert!(!is_active());
+    }
 
-        #[test]
-        fn double_release_is_idempotent() {
-            let _guard = test_guard();
-            ACTIVE.store(false, Ordering::SeqCst);
-            release();
-            release(); // Should not panic
-            assert!(!is_active());
-        }
+    #[test]
+    fn double_release_is_idempotent() {
+        let _guard = test_guard();
+        acquire();
+        release();
+        release(); // Should not panic
+        assert!(!is_active());
+    }
+
+    #[cfg(target_os = "macos")] // caffeinate is the macOS sleep inhibitor.
+    #[test]
+    fn cron_and_runs_share_a_pipe_safe_helper() {
+        use kronn::core::{child_env, cmd::sync_tool_cmd, power_guard};
+        use nix::errno::Errno;
+        use nix::fcntl::{FcntlArg, OFlag, fcntl};
+        use nix::sys::wait::{WaitPidFlag, WaitStatus, waitpid};
+        use nix::unistd::{Pid, pipe, read};
+        use std::fs;
+        use std::os::unix::fs::PermissionsExt;
+        use std::time::{Duration, Instant};
+
+        // Confine the inheritable pipe and PATH to one test in a fresh process.
+        // A stand-in avoids requiring a live macOS power service on the runner.
+        const PROBE: &str = "KRONN_TEST_CRON_POWER_PROBE";
+        let Ok(dir) = child_env::var(PROBE) else {
+            let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+            fs::create_dir(&dir).unwrap();
+            let helper = dir.join("caffeinate");
+            fs::write(
+                &helper,
+                "#!/bin/sh\nexec >/dev/null 2>&1\necho $$ >> \"$0.pids\"\nexec /bin/sleep 15\n",
+            )
+            .unwrap();
+            fs::set_permissions(&helper, fs::Permissions::from_mode(0o700)).unwrap();
+            let output = sync_tool_cmd(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "wake_lock_tests::cron_and_runs_share_a_pipe_safe_helper",
+                    "--nocapture",
+                ])
+                .env(PROBE, &dir)
+                .env("PATH", &dir)
+                .output()
+                .unwrap();
+            fs::remove_dir_all(dir).unwrap();
+            assert!(output.status.success(), "{output:?}");
+            assert!(String::from_utf8_lossy(&output.stdout).contains("probe complete"));
+            return;
+        };
+
+        // Reproduce the interval between pipe() and setting FD_CLOEXEC.
+        // A leaked writer gives EAGAIN immediately instead of hanging the suite.
+        let (reader, writer) = pipe().unwrap();
+        fcntl(&reader, FcntlArg::F_SETFL(OFlag::O_NONBLOCK)).unwrap();
+        acquire();
+        let path = std::path::Path::new(&dir).join("caffeinate.pids");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let pid = loop {
+            if let Ok(pids) = fs::read_to_string(&path)
+                && pids.ends_with('\n')
+            {
+                break Pid::from_raw(pids.trim().parse().unwrap());
+            }
+            assert!(Instant::now() < deadline, "helper did not start");
+            std::thread::yield_now();
+        };
+        drop(writer);
+        assert_eq!(read(&reader, &mut [0]), Ok(0), "helper kept the pipe open");
+        let run = power_guard::acquire();
+        release();
+        assert!(!is_active(), "the run owns its own lease");
+        let nonblocking = Some(WaitPidFlag::WNOHANG);
+        assert_eq!(waitpid(pid, nonblocking), Ok(WaitStatus::StillAlive));
+        drop(run);
+        assert_eq!(waitpid(None, nonblocking), Err(Errno::ECHILD));
+        assert_eq!(fs::read_to_string(path).unwrap(), format!("{pid}\n"));
+        println!("probe complete");
     }
 }
 

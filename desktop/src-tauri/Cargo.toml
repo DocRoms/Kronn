@@ -42,6 +42,10 @@ serde_json = "1"
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }
 
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+# Exercise descriptor inheritance with an intentionally unprotected pipe.
+nix = { version = "0.32", features = ["fs", "process"] }
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
