@@ -32,11 +32,11 @@ references for the lifecycle actions they steer. A worker is still offered
 `task_exec_status`, but it accepts a task reference as well as an execution id,
 so a local model never has to reconstruct an opaque UUID, and it answers only
 the execution's principal or its own native worker.
-`[src: file: backend/src/api/agent_tools.rs:1768-1911#worker_room_catalogue]`
-`[src: file: backend/src/api/agent_tools.rs:4857-4881#native_worker_execution_for_trusted_dispatch]`
-`[src: file: backend/src/api/agent_tools.rs:4857-4879#native_worker_execution_for_trusted_dispatch]`
-`[src: file: backend/src/api/agent_tools.rs:3187-3220#task_exec_status]`
-`[src: file: backend/src/api/agent_tools.rs:4819-4855#native_execution_for_caller]`
+`[src: file: backend/src/api/agent_tools.rs:1821-1972#worker_room_catalogue]`
+`[src: file: backend/src/api/agent_tools.rs:5053-5077#native_worker_execution_for_trusted_dispatch]`
+`[src: file: backend/src/api/agent_tools.rs:5053-5075#native_worker_execution_for_trusted_dispatch]`
+`[src: file: backend/src/api/agent_tools.rs:3374-3407#task_exec_status]`
+`[src: file: backend/src/api/agent_tools.rs:5010-5051#native_execution_for_caller]`
 
 The discussion SSE path resolves this scope from the durable
 `task_executions.sub_discussion_id` lineage before it constructs the HTTP tool
@@ -169,7 +169,7 @@ or parent-milestone section: a bounded edit has neither.
 `[src: file: backend/src/api/agent_workspace_tools.rs:2314-2331#validate_range_indentation]`
 `[src: file: backend/src/agents/runner.rs:1401-1415#structural_refusal]`
 `[src: file: backend/src/agents/runner.rs:1417-1434#worker_repair_iteration_limit]`
-`[src: file: backend/src/api/orchestration.rs:15605-15616#worker_scope]`
+`[src: file: backend/src/api/orchestration.rs:15739-15750#worker_scope]`
 
 For a pure insertion, do not make the worker reproduce a paragraph inside a
 replacement range. Use one verified anchor line:
@@ -212,8 +212,8 @@ range. When anything outside the range changed, the range was deleted
 entirely, or it grew past 200 lines, the rework is refused with
 `stale range: …; relaunch with a new worker_scope`, naming the launch range
 and the observed change.
-`[src: file: backend/src/api/orchestration.rs:5675-5743#reanchor_worker_scope]`
-`[src: file: backend/src/api/orchestration.rs:5799-5856#reanchor_execution_scope]`
+`[src: file: backend/src/api/orchestration.rs:5702-5770#reanchor_worker_scope]`
+`[src: file: backend/src/api/orchestration.rs:5826-5883#reanchor_execution_scope]`
 `task_exec_status` now exposes `usage.http` — cumulative HTTP traffic, context peak, and per-phase detail — without prompts or arguments.
 
 Native HTTP delivery — and delivery from a spawned host CLI worker that uses
@@ -304,8 +304,8 @@ like the other HTTP families; it cannot choose or invoke an embedded model.
 This is based on the caller's control flow, not an assumption from its comment.
 [src: file: backend/src/agents/runner.rs:3947-3952#is_http_chat_agent]
 [src: file: backend/src/agents/runner.rs:11583-11620#start_ollama_http_with_idle]
-[src: file: backend/src/agents/runner.rs:16212-16225#agent_command_with_task_worker_policy]
-[src: file: backend/src/agents/runner.rs:16551-16556#Ollama]
+[src: file: backend/src/agents/runner.rs:16213-16226#agent_command_with_task_worker_policy]
+[src: file: backend/src/agents/runner.rs:16552-16557#Ollama]
 
 Preflight checks the exact durable target/tier assignment, including unavailable
 rows, before using any HTTP Default assignment. Otherwise the launch cache's
@@ -636,7 +636,7 @@ can select: a 198 KB answer, the full catalogue and a 32,768-token window ended 
    validation are unchanged.
    Missing required line fields are reported separately from present-but-invalid
    values so the model can correct the shape instead of guessing a new number.
-   [src: file: backend/src/api/agent_tools.rs:4902-4930#count_arg] [src: file: backend/src/api/agent_tools.rs:4334-4377#edit_lines]
+   [src: file: backend/src/api/agent_tools.rs:5098-5126#count_arg] [src: file: backend/src/api/agent_tools.rs:4525-4568#edit_lines]
 5. **Rust edits are structurally atomic** — `write_file`, `edit_file` and
    `edit_lines` parse a proposed `.rs` file in memory before the first durable
    byte. A refusal reports the exact parser position and leaves the prior bytes
@@ -658,7 +658,7 @@ can select: a 198 KB answer, the full catalogue and a 32,768-token window ended 
    repository path, file list and message when supplied. Each request uses
    its own position in the run's capture, including rejected calls.
    [src: file: backend/src/agents/tools.rs:494-547#HttpToolInputs]
-   [src: file: backend/src/api/discussions/streaming.rs:975-991#http_tool_calls]
+   [src: file: backend/src/api/discussions/streaming.rs:984-1000#http_tool_calls]
    A runner refusal records its category separately from execution failures.
    [src: file: backend/src/agents/tools.rs:323-378#commit_failure_reason]
    [src: file: backend/src/agents/tools.rs:380-421#trace_status]

@@ -54,7 +54,7 @@ discussion identity. Switching Claude to Codex or Ollama changes more than the
 Kronn already has the useful abstraction needed for routing: `ModelTier` plus a
 per-agent `ModelTierConfig`. Concrete models are resolved independently for
 Claude, Codex, Gemini, Copilot, Ollama, and LiteLLM. An explicit per-step model
-currently wins over the tier. [src: file: backend/src/models/setup.rs:2211-2257#ModelTier]
+currently wins over the tier. [src: file: backend/src/models/setup.rs:2219-2265#ModelTier]
 [src: file: backend/src/agents/runner.rs:4040-4074#resolve_model_flag]
 
 Consequently, a fallback target must be represented as:
@@ -70,7 +70,7 @@ FallbackTarget {
 “Installed” is not enough to select that target. Current detection separately
 tracks installed, enabled, runtime-available, authentication-ready, and runtime
 warning states. HTTP providers additionally need endpoint health, model
-availability, and model capability checks. [src: file: backend/src/models/setup.rs:2369-2447#AgentDetection]
+availability, and model capability checks. [src: file: backend/src/models/setup.rs:2377-2455#AgentDetection]
 
 ## Policy and precedence
 
@@ -120,7 +120,7 @@ three coarse discussion outcomes (`Finished { success }`, `PreflightFailed`,
 `RuntimeUnavailable`). The richer rate-limit/auth/server detection is a
 presentation helper that scans raw output after execution; it is not a routing
 contract. [src: file: backend/src/agents/runner.rs:4925-4926#start_agent_with_config]
-[src: file: backend/src/api/discussions/streaming.rs:1746-1751#AgentExecutionOutcome]
+[src: file: backend/src/api/discussions/streaming.rs:1755-1760#AgentExecutionOutcome]
 [src: file: backend/src/api/discussions/orchestration.rs:1436-1591#detect_agent_error_hint]
 
 Fallback first needs a runner-level, provider-normalized error such as:
@@ -232,8 +232,8 @@ This matters today because HTTP agents have a different execution path: since
 project/run-scoped catalogue without Planning mutations, and no per-model
 capability gate checks that the model can call tools. A local Ollama
 model therefore cannot safely replace every CLI step merely because the model
-is pulled. [src: file: backend/src/api/agent_tools.rs:243-265#workflow_arc]
-[src: file: backend/src/api/agent_tools.rs:255-267#workflow_room_arc]
+is pulled. [src: file: backend/src/api/agent_tools.rs:267-289#workflow_arc]
+[src: file: backend/src/api/agent_tools.rs:279-291#workflow_room_arc]
 [src: file: docs/tech-debt/TD-20260808-http-agents-no-tool-calling.md:51-53#capability]
 
 No-capability declaration should mean “unknown/ineligible”, not “probably
@@ -249,7 +249,7 @@ The current spawn audit found these distinct Kronn-owned paths:
 
 | Current spawn path | What it covers |
 |---|---|
-| Discussion streaming | Normal replies, manual/forced runs, durable dispatch, and Quick Prompt / Batch Quick Prompt child discussions. HTTP tools are attached here, on workflow Agent steps and on audit steps. [src: file: backend/src/api/discussions/streaming.rs:5743-5787#native_http_tools] |
+| Discussion streaming | Normal replies, manual/forced runs, durable dispatch, and Quick Prompt / Batch Quick Prompt child discussions. HTTP tools are attached here, on workflow Agent steps and on audit steps. [src: file: backend/src/api/discussions/streaming.rs:5767-5811#native_http_tools] |
 | Debate pre-summary | Compresses the shared context before debate. [src: file: backend/src/api/discussions/orchestration.rs:633-729#ToolFreeSummary] |
 | Debate participants | Starts every participant/round independently. [src: file: backend/src/api/discussions/orchestration.rs:803-1049#start_agent_with_config] |
 | Debate final synthesis | Starts the primary synthesis agent. [src: file: backend/src/api/discussions/orchestration.rs:987-1152#synthesis_external_http] |

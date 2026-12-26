@@ -73,7 +73,7 @@ container sandbox-bypass marker when a mandatory sandbox policy is present.
 [src: file: backend/src/agents/runner.rs:6566-6569#adapter_launch_args]
 [src: file: backend/src/agents/runner.rs:5844-5846#launch_policy]
 [src: file: backend/src/agents/read_only_repos.rs:3776-3786#apply]
-[src: file: backend/src/agents/runner.rs:17196-17205#sandbox_required]
+[src: file: backend/src/agents/runner.rs:17197-17206#sandbox_required]
 [src: file: backend/src/agents/runner.rs:17465-17469#CLAUDE_CODE_BUBBLEWRAP]
 [src: file: backend/src/acp/codex_adapter.rs:160-177#worker_args]
 
@@ -82,7 +82,7 @@ All Codex `exec` launches, with or without `--strict-config`, receive one
 applicable, its `KRONN_HOST_HOME` alias for `/host-home`. The same launcher
 handles direct CLI, adapter, worker and resumed turns. Path keys are serialized
 as TOML; identical aliases are deduplicated.
-[src: file: backend/src/agents/runner.rs:17020-17039#codex_project_trust_override]
+[src: file: backend/src/agents/runner.rs:17021-17040#codex_project_trust_override]
 [src: file: backend/src/agents/runner.rs:17207-17222#is_codex]
 
 The principal's 2026-09-28 check found that Codex 0.156.1 rejects the previous
@@ -458,8 +458,8 @@ setup output, a `CollectApiData` source and a Quick Exec run keep the
 historical `[... output tronqué — limite N KB ...]` suffix and write no file,
 so a collected value never carries a local path. The file goes with the run's
 directory.
-[src: file: backend/src/workflows/exec_step.rs:1826-1871#captured_text]
-[src: file: backend/src/workflows/exec_step.rs:1846-1863#truncation_marker@use]
+[src: file: backend/src/workflows/exec_step.rs:1854-1899#captured_text]
+[src: file: backend/src/workflows/exec_step.rs:1874-1891#truncation_marker@use]
 
 ### Run folders on native Windows (KT-2652)
 

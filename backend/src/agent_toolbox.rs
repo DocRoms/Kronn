@@ -29,6 +29,7 @@ pub mod api {
     pub use kronn_rooms::api::{
         disc_helpers, disc_introspection, disc_invite, disc_prompts, disc_turns,
     };
+    pub mod agent_run;
     pub mod agent_tools;
     pub mod discussion_scope_request;
     pub mod model_inventory;

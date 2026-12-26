@@ -74,7 +74,7 @@ a fresh session (`--session-id`) and sends it the full discussion history, not
 the delta. A Claude result that fails with no text reports its `errors` array,
 else the end of stderr.
 [src: file: backend/src/acp/claude_adapter.rs:314]
-[src: file: backend/src/agents/runner.rs:15038-15041#claude_session_is_stored]
+[src: file: backend/src/agents/runner.rs:15039-15042#claude_session_is_stored]
 [src: file: backend/src/agents/runner.rs:6109]
 [src: file: backend/src/agents/runner.rs:6214]
 [src: file: backend/src/api/discussions/streaming.rs:4942]
@@ -106,13 +106,13 @@ with a specific diagnostic; this does not disable ordinary Claude discussions
 or relax worker isolation. Workers run through WSL instead; the boundary
 (`WSLENV`, translated paths, backend URL in NAT mode, native ACP refusal) is in
 [`windows-wsl-agents.md`](windows-wsl-agents.md).
-[src: file: backend/src/agents/runner.rs:15667-15718#claude_task_worker_platform_check]
+[src: file: backend/src/agents/runner.rs:15668-15719#claude_task_worker_platform_check]
 [Claude sandbox platform support](https://code.claude.com/docs/en/sandboxing)
 
 After replacing a frozen bridge, reconnect the MCP session. Frozen and Windows
 runtimes report that a restart is required instead of attempting the Unix
 file-descriptor script reload used during source development.
-[src: file: backend/scripts/disc-introspection-mcp.py:12551-12561#_schedule_bridge_reload]
+[src: file: backend/scripts/disc-introspection-mcp.py:12656-12666#_schedule_bridge_reload]
 
 The desktop sidecar build runs an MCP smoke test from a relocated directory
 with spaces and non-ASCII characters, an empty PATH and an ephemeral HTTP
@@ -183,7 +183,7 @@ status).
 [src: file: backend/src/agents/tool_trace.rs:247-311#from_codex]
 [src: file: backend/src/agents/tool_trace.rs:313-502#from_claude_line]
 [src: file: backend/src/agents/tool_trace.rs:504-543#collect]
-[src: file: backend/src/api/discussions/streaming.rs:993-1041#lift_acp_tool_calls]
+[src: file: backend/src/api/discussions/streaming.rs:1002-1050#lift_acp_tool_calls]
 
 Native ACP sessions receive Kronn's bridge even when no project is attached.
 The runtime reconstructs the reserved `kronn-internal` entry from its own
@@ -293,7 +293,7 @@ project path never reuses that identifier.
   user prompt, the history attaches them only when that prompt has one
   response. Unattributed calls remain in a separate disclosure. An MCP call
   can finish while the service it contacted rejected the request.
-  [src: file: backend/src/api/discussions/streaming.rs:7848-7875#saved_tool_call]
+  [src: file: backend/src/api/discussions/streaming.rs:7872-7899#saved_tool_call]
   [src: file: frontend/src/lib/discussionMessageGrouping.ts:54-112#groupMessagesWithToolFold]
   [src: file: frontend/src/components/ToolCallsGroup.tsx:52-93#ToolCallsGroup]
   [src: file: frontend/src/hooks/useTurnLogs.ts:7-29#useTurnLogs]
@@ -423,9 +423,9 @@ workflow Agent step is launched with. Undeclared, the argv is unchanged.
   server. [src: file: backend/src/agents/runner.rs:7608-7629#declared_mcp_servers]
 - The bridge, given `--step-tools=`, lists and dispatches only those tools
   and sends no catalogue instructions on `initialize` (only the decision-card bullet when `disc_append` is declared).
-  [src: file: backend/scripts/disc-introspection-mcp.py:6305-6320#_declared_step_tools@use]
-  [src: file: backend/scripts/disc-introspection-mcp.py:6305-6320#_declared_step_tools@use]
-  [src: file: backend/scripts/disc-introspection-mcp.py:6305-6314#_declared_step_tools]
+  [src: file: backend/scripts/disc-introspection-mcp.py:6320-6335#_declared_step_tools@use]
+  [src: file: backend/scripts/disc-introspection-mcp.py:6320-6335#_declared_step_tools@use]
+  [src: file: backend/scripts/disc-introspection-mcp.py:6320-6329#_declared_step_tools]
 - The direct CLI fallback (`KRONN_ACP_ADAPTER_*=0`) refuses a declared step
   rather than launch it with every tool.
 

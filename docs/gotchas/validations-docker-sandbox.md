@@ -15,7 +15,7 @@ itself is stopped.
 - A validation that fails because of its environment (Docker unreachable or
   closed, a launch the sandbox refused) is not sent back to the worker: the
   execution is held with a card naming the fix, and its approval stays.
-  [src: file: backend/src/api/orchestration.rs:10672-10760#environment_cause]
+  [src: file: backend/src/api/orchestration.rs:10699-10787#environment_cause]
 - When the sandbox kept Docker closed, Kronn also posts an elevation card:
   refuse, allow for this discussion, or allow for the project. An answer that
   allows records the grant and resumes the integration on its own. It comes
@@ -23,7 +23,7 @@ itself is stopped.
   authenticator enrolled it asks for the code first; a refusal needs neither
   (KT-2332). Only a message Kronn posted counts, and no agent token can answer
   it, even with a code.
-  [src: file: backend/src/db/orchestration.rs:5661-5716#record_docker_elevation]
+  [src: file: backend/src/db/orchestration.rs:5667-5722#record_docker_elevation]
 - The same environment refusal twice in a row on one candidate (same
   command, same cause) is not run a third time (KT-1485): Kronn posts one card
   to the human, and every other attempt, the principal's resume or a restart,
@@ -44,19 +44,19 @@ itself is stopped.
   Kronn's data folder (keys, database) into a container. With it off, a
   validation a level ran that needed Docker is held with a message naming the
   setting, and no elevation card is posted.
-  [src: file: backend/src/api/orchestration.rs:10567#of_run]
-  [src: file: backend/src/api/orchestration.rs:10779-10788#docker_held_fix]
+  [src: file: backend/src/api/orchestration.rs:10594#of_run]
+  [src: file: backend/src/api/orchestration.rs:10806-10815#docker_held_fix]
 - The reach changes the sandbox, never where a validation builds (KT-2024):
   at every reach the command gets the environment of its lane (its build and
   data directories, ports and build budget), whatever target directory the
   Kronn process itself was started with. What exists only because the sandbox
   refuses something (the offline switch, caches moved out of the home) is
   left out of a validation that runs without it.
-  [src: file: backend/src/api/orchestration.rs:11499-11558#launch_for_reach@use]
+  [src: file: backend/src/api/orchestration.rs:11537-11596#launch_for_reach@use]
 - The socket comes from `DOCKER_HOST` (Unix only), then `docker context
   inspect`, then the known OrbStack, Docker Desktop, Colima and `/var/run`
   paths. A TCP endpoint is refused.
-  [src: file: backend/src/core/task_worker_sandbox.rs:843-859#host_docker_socket]
+  [src: file: backend/src/core/task_worker_sandbox.rs:872-888#host_docker_socket]
 
 The Docker socket carries the host's rights: allow it only for a project whose
 validations you trust.
@@ -92,7 +92,7 @@ name that merely contains `localhost` keeps the gate red. The hold names those t
 and says to keep them out of the gate. A real failure next to them, or more
 failures than the stored output explains one by one, keeps the gate the
 worker's. With full access no sandbox runs the gate, and the rule is off.
-[src: file: backend/src/api/orchestration.rs:11075-11111#loopback_refused_tests]
+[src: file: backend/src/api/orchestration.rs:11102-11138#loopback_refused_tests]
 
 Kronn's own autoCode dry runs, which call a loopback stub, probe a loopback
 connect once and skip with an explicit message where it is refused.

@@ -129,7 +129,7 @@ encrypted with the instance key in the `stored_credentials` table since 0.14.3
 `config.toml` without them. `#[ts(skip)]` only keeps the value out of the
 generated TypeScript model. See [key-management.md](key-management.md).
 [src: file: backend/src/core/credential_store.rs:347-350#sync_for_save]
-[src: file: backend/src/models/setup.rs:1474-1479#ApiKey]
+[src: file: backend/src/models/setup.rs:1482-1487#ApiKey]
 
 Deletion is not transactional across SQLite and the local configuration. Kronn
 deletes the connection row first, then removes the matching token entry from a
@@ -262,7 +262,7 @@ those tokens ahead of the call.
   tokens** in the plugin list header (`POST /api/mcps/check-tokens`). The desktop
   app starts the same scheduler.
   [src: file: backend/src/core/token_checks.rs:316-334#spawn_scheduler]
-  [src: file: backend/src/lib.rs:2487-2489#check_token]
+  [src: file: backend/src/lib.rs:2492-2494#check_token]
 - **What it sends.** One authenticated GET to the connection's own provider,
   through the same ApiCall path as any call (SSRF policy, secret injection and
   OAuth / token-exchange refresh included), with the 15 s timeout of the
@@ -330,8 +330,8 @@ those tokens ahead of the call.
   tried instead. The catalogue now answers in every discussion, and a
   generation accepts the connection's id, alias or display name; a refusal
   lists the connections that can generate the requested modality.
-  [src: file: backend/src/api/orchestration.rs:25355-25364#task_worker_catalogue]
-  [src: file: backend/scripts/disc-introspection-mcp.py:6520-6535#call_agent_list]
+  [src: file: backend/src/api/orchestration.rs:25531-25540#task_worker_catalogue]
+  [src: file: backend/scripts/disc-introspection-mcp.py:6535-6550#call_agent_list]
   [src: file: backend/src/db/external_api_connections.rs:201-219#resolve]
   [src: file: backend/src/api/media.rs:150-206#ConnectionReference]
   [src: file: backend/src/api/media.rs:463-492#usable_connections]

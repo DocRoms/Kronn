@@ -13,8 +13,8 @@ get SIGTERM, then SIGKILL, and the table is re-read for what was started
 meanwhile. Only the ended dispatch's id is matched.
 [src: file: backend/src/core/dispatch_reaper.rs:29-30#DISPATCH_ENV]
 [src: file: backend/src/core/child_env.rs:179-191#DISPATCH_ENV]
-[src: file: backend/src/api/orchestration.rs:1020-1034#stop_worker_dispatch_processes]
-[src: file: backend/src/api/orchestration.rs:1030-1036#stop_worker_dispatch_processes_with@use]
+[src: file: backend/src/api/orchestration.rs:1026-1040#stop_worker_dispatch_processes]
+[src: file: backend/src/api/orchestration.rs:1036-1042#stop_worker_dispatch_processes_with@use]
 [src: file: backend/src/core/dispatch_reaper.rs:714-770#reap_dispatch]
 
 What is taken, and what is not:
@@ -132,7 +132,7 @@ lane and no `--configLoader native` is needed. A whole-directory link from an
 earlier launch is replaced; packages installed in the main checkout since are
 linked at the next launch. An entry the lane already holds as a real directory
 is left alone and does not stop the entries after it.
-[src: file: backend/src/core/task_worker_env.rs:750-797#link_frontend_deps]
+[src: file: backend/src/core/task_worker_env.rs:754-801#link_frontend_deps]
 [src: file: backend/src/core/task_worker_env.rs:759-803#layer_frontend_deps@use]
 [src: file: backend/src/core/task_worker_env.rs:831-849#link_entries]
 
@@ -143,4 +143,4 @@ lane's first build (KT-1255): the deny-default profile, never the backend's own
 rights. If vitest cannot load its config under that profile the frontend reads
 as unavailable, with the command's output as the reason.
 [src: file: backend/src/core/task_worker_env_probes.rs:104-180#check_frontend]
-[src: file: backend/src/api/orchestration.rs:5113-5133#worker_probe_runner]
+[src: file: backend/src/api/orchestration.rs:5140-5160#worker_probe_runner]

@@ -675,13 +675,13 @@ TOOLS = [
         "inputSchema": {
             "type": "object",
             "properties": {
-                "title": {"type": "string", "description": "Discussion title."},
-                "agent": {"type": "string", "description": "Agent type, e.g. ClaudeCode, Codex."},
+                "title": {"type": "string"},
+                "agent": {"type": "string", "description": "ClaudeCode, Codex… or a `target` of model_list."},
                 "language": {"type": "string", "description": "Locale (fr/en/es). Default 'en'."},
-                "project_id": {"type": "string", "description": "Kronn project to bind."},
-                "source_agent": {"type": "string", "description": "Source CLI label, e.g. 'ClaudeCode'."},
-                "source_session_id": {"type": "string", "description": "CLI session id."},
-                "no_agent": {"type": "boolean", "description": "Disable the native principal so only explicitly joined peers answer. Default false; disc_create_room sets true."},
+                "project_id": {"type": "string"},
+                "source_agent": {"type": "string", "description": "E.g. ClaudeCode."},
+                "source_session_id": {"type": "string"},
+                "no_agent": {"type": "boolean"},
                 "model": {"type": "string", "description": "Exact id from model_list."},
             },
             "required": ["title", "agent"],
@@ -795,7 +795,6 @@ TOOLS = [
                 "force_reassign": {
                     "type": "boolean",
                     "default": False,
-                    "description": "Transfer an already-bound session. Explicit user intent required.",
                 },
             },
             "required": [],
@@ -824,7 +823,6 @@ TOOLS = [
                 },
                 "confirm_transfer": {
                     "type": "boolean",
-                    "description": "Must be true after an explicit human request to change rooms.",
                 },
             },
             "required": ["from_disc_id", "confirm_transfer"],
@@ -963,6 +961,22 @@ TOOLS = [
             "question": {"type": "string"},
             "reviewers": {"type": "array", "items": {"type": "object"}, "description": "`{target, model, fallbacks?}`: `http:` or `agent:ollama` rows of model_list."},
             "review_id": {"type": "string"}, "wait_secs": {"type": "integer"},
+        }, "required": []},
+    },
+    {
+        "name": "agent_run",
+        "description": (
+            "Ask any agent or model and get its answer: `target` (model_list) and `prompt`. "
+            "Follow or continue with `run_id`. `mode: code` puts a worker on a ready task. "
+            "May be billed. See tool_manual."
+        ),
+        "inputSchema": {"type": "object", "properties": {
+            "target": {"type": "string"}, "model": {"type": "string"},
+            "prompt": {"type": "string"}, "run_id": {"type": "string"},
+            "wait_secs": {"type": "integer"}, "mode": {"enum": ["ask", "code"]},
+            "task_reference": {"type": "string"}, "base_rev": {"type": "string"},
+            "validations": {"type": "array", "items": {"type": "object"}},
+            "idempotency_key": {"type": "string"},
         }, "required": []},
     },
     {
@@ -1371,7 +1385,7 @@ TOOLS = [
         "inputSchema": {
             "type": "object",
             "properties": {
-                "title": {"type": "string", "description": "Room title shown in the Kronn UI."},
+                "title": {"type": "string"},
                 "language": {"type": "string", "description": "Locale (fr/en/es). Default 'en'."},
                 "project_id": {"type": "string", "description": "Bind to a Kronn project, optional."},
             },
@@ -2672,10 +2686,9 @@ TOOLS = [
         "inputSchema": {
             "type": "object",
             "properties": {
-                "run_id": {"type": "string", "description": "Run id to wait on."},
+                "run_id": {"type": "string"},
                 "timeout_s": {
                     "type": "integer",
-                    "description": "Max seconds to wait (default 60, clamped [1, 60]).",
                 },
             },
             "required": ["run_id"],
@@ -2738,19 +2751,16 @@ TOOLS = [
                 "kind": {
                     "type": "string",
                     "enum": ["fact", "preference", "inference"],
-                    "description": "fact | preference | inference.",
                 },
                 "evidence": {
                     "type": "array",
                     "minItems": 1,
-                    "description": "≥1 source backing the claim. MANDATORY — no evidence = refused.",
                     "items": {
                         "type": "object",
                         "properties": {
                             "kind": {
                                 "type": "string",
                                 "enum": ["file", "url", "disc", "cmd", "user"],
-                                "description": "Source type.",
                             },
                             "ref": {
                                 "type": "string",
@@ -6012,6 +6022,9 @@ def call_disc_append(args):
     # and `wait_for_reply: false` opts out for an agent posting twice in a row.
     if not is_live_single or args.get("wait_for_reply") is False:
         return appended
+    # KT-2685 — it named nobody and nobody else is here: no answer can come.
+    if appended.get("started_nobody"):
+        return appended
 
     cursor = _read_cursor(disc_id)
     try:
@@ -6559,6 +6572,21 @@ def call_review_request(args):
     return _unwrap(_http("POST", path, body))
 
 
+def call_agent_run(args):
+    _reject_unknown_args("agent_run", args)
+    body = {name: value for name, value in args.items() if value is not None}
+    if body.get("mode") == "code":
+        _require_fresh_bridge("agent_run")
+        body.update(_task_exec_principal("agent_run"))
+    else:
+        # Kronn reads who asks from this session, so a model cannot declare it.
+        session_id = _session_id_for_caller()
+        if session_id:
+            body["session_id"] = session_id
+    path = f"/api/discussions/{urllib.parse.quote(_disc_id(), safe='')}/agent-runs"
+    return _unwrap(_http("POST", path, body))
+
+
 def _forward_review_rounds(args, body):
     """KT-1345 — `max_review_rounds` is absent (the Settings > Workers default
     applies) or it is sent as given. An explicit null is forwarded, not dropped
@@ -6981,7 +7009,11 @@ def call_task_exec_review(args):
     decision = args.get("decision")
     if not isinstance(decision, dict):
         raise RuntimeError(
-            "task_exec_review: decision (a ReviewDecision v1 object) is required"
+            'task_exec_review: `decision` is an object, for example {"version": "1", "task_ref": '
+            '"KT-1", "decision": "approve", "reviewed_head_sha": "<head_sha>", "dod_verifications": '
+            '[{"dod_id": "<id>", "met": true, "evidence": "<what you checked>"}]}. head_sha and the '
+            'dod ids: task_exec_status with view "full". To send it back: "request_changes" and a '
+            '`comment`.'
         )
     # `_unwrap` raises on a refused decision, preserving the backend's message. The
     # caller sends only the execution id + decision; the bridge derives its identity
@@ -10941,6 +10973,25 @@ TOOL_MANUALS = {
         "`media_generate` with the `connection_id` of `agent_list`. To open a discussion on an exact model: `disc_create({title: \"…\", agent: \"ClaudeCode\", model: \"<id>\"})`. For a review, pass an `http:` or `agent:ollama` row to `review_request`. To delegate a task, the "
         "worker comes from `agent_list`."
     ),
+    "agent_run": (
+        "Ask another agent or model, or hand it a task, in one call.\n\n"
+        "Ask: `agent_run({target: \"agent:ollama\", model: \"<id>\", prompt: \"…\"})`, with a "
+        "`target` and a `model` of `model_list`. Without `model`, the one its owner chose runs. "
+        "The agent answers in its own discussion of this project, never above your access "
+        "level. It does not see this discussion: put what it needs in the prompt.\n\n"
+        "The call waits up to 90 s (`wait_secs`), then `agent_run({run_id})` follows. Once it "
+        "answered, `agent_run({run_id, prompt})` asks more. `state` is `queued`, `running`, "
+        "`review`, `blocked`, `succeeded` or `stopped`; `outcome` tells a failure from a "
+        "cancellation; `next_call` is ready to send, or null when nothing more runs. `cost` is "
+        "what the catalogue says before the run; `cost_usd` and `tokens` come with the answer "
+        "when the provider gives them. `idempotency_key` makes a repeated call safe.\n\n"
+        "Work on code: `agent_run({mode: \"code\", target, model?, task_reference: \"KT-1\", base_rev?, "
+        "validations?})` launches a worker on a ready task, with the checks of "
+        "`task_exec_launch`. Then review it as usual: tool_manual({tool: \"task_exec_prepare\"}). "
+        "`base_rev` is the branch that receives the work: one no checkout holds, never the branch "
+        "its owner works on; leave it out when the room declares one.\n\n"
+        "An asked agent and a worker cannot start others. Five questions at once per discussion."
+    ),
     "review_request": (
         "A second opinion on a change of this discussion's project, in one call.\n\n"
         "Start: `review_request({head: \"<commit or branch>\", base: \"main\", angle: "
@@ -12452,6 +12503,7 @@ DISPATCH = {
     "agent_list": call_agent_list,
     "model_list": call_model_list,
     "review_request": call_review_request,
+    "agent_run": call_agent_run,
     "task_exec_prepare": call_task_exec_prepare,
     "task_exec_launch": call_task_exec_launch,
     "task_exec_status": call_task_exec_status,

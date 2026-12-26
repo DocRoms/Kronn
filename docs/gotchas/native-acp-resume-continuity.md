@@ -6,7 +6,7 @@ directory. The discussion layer selects the resume identity and delta together;
 `start_agent_with_config` never independently reloads a rejected identity.
 A first turn, incomplete checkpoint, missing marker or delta without a size
 saving uses the ordinary bounded full prompt and no resume identity.
-[src: file: backend/src/api/discussions/streaming.rs:3359-3491#resume_with_delta_if_possible]
+[src: file: backend/src/api/discussions/streaming.rs:3368-3500#resume_with_delta_if_possible]
 [src: file: backend/src/agents/runner.rs:5714-5718#acp_resume_id]
 
 ## Two boundaries, one completed turn
@@ -27,8 +27,8 @@ summary/pinning indices. It never silently truncates unseen messages: if the
 complete delta is not smaller than the bounded full prompt, resume is declined.
 [src: file: backend/src/api/disc_prompts.rs:414-435#build_agent_delta_prompt]
 [src: file: backend/src/api/disc_prompts.rs:677-682#is_delta]
-[src: file: backend/src/api/discussions/streaming.rs:3288-3310#messages_not_yet_seen]
-[src: file: backend/src/api/discussions/streaming.rs:3268-3311#unseen]
+[src: file: backend/src/api/discussions/streaming.rs:3297-3319#messages_not_yet_seen]
+[src: file: backend/src/api/discussions/streaming.rs:3277-3320#unseen]
 
 Migration 173 adds the output marker and an active turn identity, without
 inferring historical checkpoints. Native ACP invalidates old progress before
@@ -50,7 +50,7 @@ database failure there prevents the spawn rather than leaving a stale frontier.
 [src: file: backend/src/agents/runner.rs:3245-3252#CLI_PRINT_RUNTIME]
 [src: file: backend/src/agents/runner.rs:3257-3312#prepare_cli_print_turn]
 [src: file: backend/src/agents/runner.rs:3257-3266#prepare_cli_print_turn]
-[src: file: backend/src/api/discussions/streaming.rs:3384-3396#acp_delta]
+[src: file: backend/src/api/discussions/streaming.rs:3393-3405#acp_delta]
 
 ## Negotiated resumption
 
@@ -89,8 +89,8 @@ Each agent reply records which path its turn took in
 (resume refused by the runtime), with a reason when it did not resume. The
 discussion layer decides `new` and its reason; the runner reports a refused
 resume once the runtime answered it. Runtimes that never resume record nothing.
-[src: file: backend/src/api/discussions/streaming.rs:3359-3491#resume_with_delta_if_possible]
-[src: file: backend/src/api/discussions/streaming.rs:3493-3503#settle_turn_continuity]
+[src: file: backend/src/api/discussions/streaming.rs:3368-3500#resume_with_delta_if_possible]
+[src: file: backend/src/api/discussions/streaming.rs:3502-3512#settle_turn_continuity]
 [src: file: backend/src/agents/runner.rs:7538-7550#resume_refused]
 
 ## Deterministic qualification boundaries
@@ -109,10 +109,10 @@ Additional tests cover scope isolation, stale turn/session events, incomplete
 legacy progress and atomic response/checkpoint rollback. Existing ACP fixtures
 cover capability absence, missing sessions, ambiguous errors, cancellation and
 redacted prompt/persistence failures.
-[src: file: backend/src/api/discussions/streaming.rs:10600-10936#two_turns_through_the_real_decision_and_spawn_chain_survive_a_db_reopen]
+[src: file: backend/src/api/discussions/streaming.rs:10624-10960#two_turns_through_the_real_decision_and_spawn_chain_survive_a_db_reopen]
 [src: file: backend/src/db/acp_runtime_sessions.rs:402-531#completed_checkpoint_is_scoped_and_a_new_turn_invalidates_it_before_prompt]
-[src: file: backend/src/agents/runner.rs:18717-18818#cli_print_checkpoint_requires_the_same_turn_store_and_is_retired_before_init]
-[src: file: backend/src/agents/runner.rs:18875-19079#run_acp_session_uses_resume_and_keeps_the_existing_fallback]
+[src: file: backend/src/agents/runner.rs:18718-18819#cli_print_checkpoint_requires_the_same_turn_store_and_is_retired_before_init]
+[src: file: backend/src/agents/runner.rs:18876-19080#run_acp_session_uses_resume_and_keeps_the_existing_fallback]
 
 These tests do not launch a live provider or qualify real model behavior.
 Kronn normalizes ACP token counts but does not yet normalize optional cumulative

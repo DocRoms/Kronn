@@ -1867,6 +1867,40 @@ class TaskExecPrincipalSurfaceTests(unittest.TestCase):
             ("POST", "/api/discussions/room%201/reviews", {"review_id": "r"}),
         ])
 
+    def test_agent_run_says_who_asks_and_a_task_launch_who_leads(self):
+        declared = next(t for t in self.mod.TOOLS if t["name"] == "agent_run")
+        ask = {"target": "http:a", "model": "m", "prompt": "why?", "wait_secs": 0,
+               "idempotency_key": "k", "run_id": None}
+        code = {"mode": "code", "target": "agent:codex", "task_reference": "KT-1",
+                "base_rev": "main", "validations": []}
+        self.assertEqual({*ask, *code}, set(declared["inputSchema"]["properties"]))
+        leader = {"source_agent": "Codex", "source_session_id": "s2"}
+        with mock.patch.object(self.mod, "_http", return_value={"success": True, "data": {}}) as http, \
+             mock.patch.object(self.mod, "_disc_id", return_value="room 1"), \
+             mock.patch.object(self.mod, "_require_fresh_bridge"), \
+             mock.patch.object(self.mod, "_task_exec_principal", return_value=leader), \
+             mock.patch.object(self.mod, "_session_id_for_caller", return_value="s1"):
+            self.mod.call_agent_run(ask)
+            self.mod.call_agent_run(code)
+            with self.assertRaises(RuntimeError):
+                self.mod.call_agent_run({"prompt": "x", "session_id": "forged"})
+        sent = {key: value for key, value in ask.items() if value is not None}
+        path = "/api/discussions/room%201/agent-runs"
+        self.assertEqual([c.args for c in http.call_args_list], [
+            ("POST", path, {**sent, "session_id": "s1"}),
+            ("POST", path, {**code, **leader}),
+        ])
+
+    def test_a_message_nobody_reads_returns_without_waiting(self):
+        nobody = {"hint": "names nobody", "targets": [{"kind": "discussion_agent"}]}
+        for extra, waits in [({"started_nobody": nobody}, 0), ({}, 1)]:
+            posted = {"appended": 1, "last_sort_order": 1, **extra}
+            with mock.patch.object(self.mod, "_post_room_message", return_value=posted), \
+                 mock.patch.object(self.mod, "_wait_once", return_value={}) as wait:
+                reply = self.mod.call_disc_append({"disc_id": "d", "content": "Hello?"})
+            self.assertEqual(wait.call_count, waits)
+            self.assertEqual(reply.get("started_nobody"), extra.get("started_nobody"))
+
     def test_stale_bridge_refuses_capability_mutations_before_http(self):
         self.mod._BRIDGE_SCRIPT_MTIME_AT_LOAD = 1.0
         self.mod._BRIDGE_SCRIPT_SHA256_AT_LOAD = "outdated-contract"

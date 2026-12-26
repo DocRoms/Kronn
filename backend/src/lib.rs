@@ -2320,6 +2320,10 @@ pub fn build_router_with_auth(state: AppState, enable_auth: bool) -> Router {
             post(api::review_request::review),
         )
         .route(
+            "/api/discussions/{id}/agent-runs",
+            post(api::agent_run::run),
+        )
+        .route(
             "/api/model-catalogs/refresh",
             post(api::model_catalog::refresh),
         )

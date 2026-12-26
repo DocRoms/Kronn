@@ -834,7 +834,17 @@ pub fn model_not_offered(
         || agent_runtime_target_id(agent),
         |connection| http_runtime_target_id(&connection.id),
     );
-    let entries = list_for_target(conn, &target)?;
+    model_not_offered_by(conn, agent, &target, model)
+}
+
+/// [`model_not_offered`], for the list of one target.
+pub fn model_not_offered_by(
+    conn: &Connection,
+    agent: &AgentType,
+    target: &str,
+    model: &str,
+) -> Result<Option<String>> {
+    let entries = list_for_target(conn, target)?;
     let named = |entry: &&CatalogModelEntry| {
         entry.model_id == model || entry.resolved_model.as_deref() == Some(model)
     };
@@ -843,7 +853,7 @@ pub fn model_not_offered(
         .iter()
         .filter(named)
         .any(|entry| entry.availability == ModelAvailability::Available);
-    if offered || (!known && !list_is_whole(conn, &target)?) {
+    if offered || (!known && !list_is_whole(conn, target)?) {
         return Ok(None);
     }
     let words = |text: &str| -> std::collections::BTreeSet<String> {

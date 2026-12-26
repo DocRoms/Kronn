@@ -1284,6 +1284,10 @@ fn every_session_keyed_request_is_reviewed() {
             "DiscWorkspaceHistoryLeaseRequest",
             "/api/disc/workspace/history-lease",
         ),
+        (
+            "AgentRunRequest",
+            "own discussion by path; `code` goes through task_exec_launch",
+        ),
         ("TaskExecPrepareRequest", "joined session's room + ids"),
         ("TaskExecLaunchRequest", "joined session's room + ids"),
         ("TaskExecCallerRequest", "joined session's room + ids"),

@@ -2838,28 +2838,28 @@ async fn native_principal_launch_persists_exact_validations_via_mcp_catalogue() 
 
     // delegation is a family now: the declaration is the same,
     // it simply arrives when the agent asks for it.
-    let launch_tool = crate::api::agent_tools::declarations_for_family("delegation")
+    let prepare_tool = crate::api::agent_tools::declarations_for_family("delegation")
         .into_iter()
-        .find(|tool| tool["function"]["name"] == "task_exec_launch")
+        .find(|tool| tool["function"]["name"] == "task_exec_prepare")
         .expect("task_exec_launch must be in the native catalogue");
     let _ = exec.catalogue();
-    let items = &launch_tool["function"]["parameters"]["properties"]["validations"]["items"];
+    let items = &prepare_tool["function"]["parameters"]["properties"]["validations"]["items"];
     assert_eq!(
         items["properties"]["command"]["minLength"], 1,
-        "the published schema must match the enforced non-empty command: {launch_tool}"
+        "the published schema must match the enforced non-empty command: {prepare_tool}"
     );
     assert_eq!(
         items["properties"]["timeout_secs"]["minimum"], 1,
-        "the published schema must match the enforced positive timeout: {launch_tool}"
+        "the published schema must match the enforced positive timeout: {prepare_tool}"
     );
     assert_eq!(
         items["required"],
         serde_json::json!(["command"]),
-        "the published schema must mark command required: {launch_tool}"
+        "the published schema must mark command required: {prepare_tool}"
     );
     assert_eq!(
             items["additionalProperties"], false,
-            "the published schema must reject unknown fields, matching ValidationSpec's deny_unknown_fields: {launch_tool}"
+            "the published schema must reject unknown fields, matching ValidationSpec's deny_unknown_fields: {prepare_tool}"
         );
 
     let validations = serde_json::json!([
@@ -2941,12 +2941,12 @@ async fn native_principal_launch_persists_and_dispatches_exact_prelocalized_scop
         start_line: 1,
         end_line: 1,
     };
-    let launch_tool = crate::api::agent_tools::declarations_for_family("delegation")
+    let prepare_tool = crate::api::agent_tools::declarations_for_family("delegation")
         .into_iter()
-        .find(|tool| tool["function"]["name"] == "task_exec_launch")
-        .expect("task_exec_launch schema");
+        .find(|tool| tool["function"]["name"] == "task_exec_prepare")
+        .expect("task_exec_prepare schema");
     assert_eq!(
-        launch_tool["function"]["parameters"]["properties"]["worker_scope"]["properties"]["mode"]
+        prepare_tool["function"]["parameters"]["properties"]["worker_scope"]["properties"]["mode"]
             ["enum"],
         serde_json::json!(["prelocalized_edit", "prelocalized_insert_after"])
     );
@@ -23420,6 +23420,7 @@ async fn a_launch_names_its_fallback_agents_and_only_those_are_used() {
                 Vec::new(),
                 SingleTaskLaunchOptions {
                     leader: None,
+                    worker_model: None,
                     max_review_rounds: Some(3),
                     quota_fallback_agents: agents,
                 },
@@ -49340,7 +49341,10 @@ async fn agent_run_view_http_principals_can_wait_and_execute_the_suggested_resum
         let read = worker.execute(&status("run")).await;
         assert!(read.ok, "{read:?}");
         assert!(read.content["next_call"].is_null());
-        assert!(read.content["reason"].as_str().unwrap().contains("parent"));
+        assert!(read.content["reason"]
+            .as_str()
+            .unwrap()
+            .contains("Another agent leads"));
         assert!(!worker
             .catalogue()
             .iter()

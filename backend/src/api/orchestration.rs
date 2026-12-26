@@ -81,6 +81,7 @@ struct CampaignLaunchContext {
 
 struct BeginProvisioningContext<'a> {
     leader: Option<MessageTarget>,
+    worker_model: Option<String>,
     target_branch: Option<&'a str>,
     idempotency_key: Option<&'a str>,
     validations: &'a [crate::models::ValidationSpec],
@@ -4430,6 +4431,8 @@ pub async fn provision_single_task_execution_with_scope_and_validations(
 #[derive(Debug, Clone, Default)]
 pub struct SingleTaskLaunchOptions {
     pub leader: Option<MessageTarget>,
+    /// The exact model of the worker, instead of the one of its tier.
+    pub worker_model: Option<String>,
     pub max_review_rounds: Option<u32>,
     pub quota_fallback_agents: Vec<crate::models::AgentType>,
 }
@@ -4444,6 +4447,18 @@ pub async fn provision_single_task_execution_with_options(
     validations: Vec<crate::models::ValidationSpec>,
     options: SingleTaskLaunchOptions,
 ) -> Result<TaskExecution, ProvisionError> {
+    let refusal = match options.worker_model.as_deref() {
+        Some(model) => worker_model_refusal(&state.db, &input.worker, model)
+            .await
+            .map_err(|error| ProvisionError::Internal(error.to_string()))?,
+        None => worker_catalog_verdict(state, &input.worker)
+            .await
+            .0
+            .map(|reason| reason.detail),
+    };
+    if let Some(reason) = refusal {
+        return Err(ProvisionError::NotLaunchable(reason));
+    }
     let rounds = match options.max_review_rounds {
         Some(rounds) => rounds,
         None => state
@@ -4462,6 +4477,7 @@ pub async fn provision_single_task_execution_with_options(
         validations,
         SingleTaskLaunchOptions {
             leader: options.leader,
+            worker_model: options.worker_model,
             max_review_rounds: Some(rounds),
             quota_fallback_agents: options.quota_fallback_agents,
         },
@@ -4539,6 +4555,7 @@ async fn provision_task_execution_inner(
 ) -> Result<TaskExecution, ProvisionError> {
     let SingleTaskLaunchOptions {
         leader,
+        worker_model,
         max_review_rounds,
         quota_fallback_agents,
     } = options;
@@ -4570,6 +4587,7 @@ async fn provision_task_execution_inner(
                 &worker,
                 BeginProvisioningContext {
                     leader,
+                    worker_model,
                     target_branch: target_branch.as_deref(),
                     idempotency_key: idem.as_deref(),
                     validations: &validations,
@@ -15667,6 +15685,7 @@ fn begin_provisioning(
 ) -> Result<Result<Prepared, ProvisionError>> {
     let BeginProvisioningContext {
         leader,
+        worker_model,
         target_branch,
         idempotency_key,
         validations,
@@ -15909,6 +15928,7 @@ fn begin_provisioning(
             .map(|item| item.id.clone())
             .collect(),
     );
+    launch.worker_model = worker_model;
     if let Some(campaign) = campaign {
         launch.worker_model = campaign.selection.model.clone();
         launch.worker_profile_id = campaign.selection.profile_id.clone();
@@ -20152,6 +20172,13 @@ pub fn prepare_task_execution(
         crate::db::orchestration::get_active_execution_for_task(conn, &task.summary.id)?;
     let mut reasons = Vec::new();
 
+    if crate::db::agent_dispatch::is_asked_room(conn, parent_discussion_id)? {
+        reasons.push(preparation_reason(
+            "asked_agent",
+            "an agent that answers a question starts no worker: say what is needed in the answer",
+        ));
+    }
+
     if !task
         .summary
         .discussion_ids
@@ -23838,6 +23865,9 @@ pub struct TaskExecLaunchRequest {
     pub task_reference: String,
     pub parent_discussion_id: String,
     pub worker: MessageTarget,
+    /// Set by `agent_run`; `None` runs the model of the worker's tier.
+    #[serde(default)]
+    pub worker_model: Option<String>,
     #[serde(default)]
     pub base_rev: Option<String>,
     /// KT-2387 — creates `base_rev` from this local branch when it does not exist.
@@ -24385,6 +24415,30 @@ async fn bounded_tier_verdicts(
         }
     }
     verdicts
+}
+
+/// Why `worker` cannot run `model`, when its list says so.
+async fn worker_model_refusal(
+    db: &Database,
+    worker: &MessageTarget,
+    model: &str,
+) -> Result<Option<String>> {
+    if worker.kind == MessageTargetKind::Cli {
+        return Ok(Some(
+            "a CLI already open keeps its own model: leave `model` out".into(),
+        ));
+    }
+    let (worker, model) = (worker.clone(), model.to_string());
+    db.with_read_conn(move |conn| match worker.connection_id.as_deref() {
+        Some(connection) => crate::db::model_catalog::model_not_offered_by(
+            conn,
+            &worker.agent_type,
+            &crate::db::model_catalog::http_runtime_target_id(connection),
+            &model,
+        ),
+        None => crate::db::model_catalog::model_not_offered(conn, &worker.agent_type, &model),
+    })
+    .await
 }
 
 /// The catalogue verdict for a native worker's tier: a refusal the preflight
@@ -25674,7 +25728,18 @@ pub async fn task_exec_launch(
         Ok(rounds) => rounds,
         Err(detail) => return Json(ApiResponse::err_coded(ApiErrorCode::Validation, detail)),
     };
-    let (catalog_refusal, _) = worker_catalog_verdict(&state, &request.worker).await;
+    let catalog_refusal = match request.worker_model.as_deref() {
+        Some(model) => match worker_model_refusal(&state.db, &request.worker, model).await {
+            Ok(refusal) => refusal.map(|detail| preparation_reason("model_unavailable", detail)),
+            Err(error) => {
+                return Json(ApiResponse::err_coded(
+                    ApiErrorCode::Internal,
+                    error.to_string(),
+                ))
+            }
+        },
+        None => worker_catalog_verdict(&state, &request.worker).await.0,
+    };
     let preflight = {
         let task = request.task_reference.trim().to_string();
         let principal = parent.clone();
@@ -25748,6 +25813,7 @@ pub async fn task_exec_launch(
         request.validations,
         SingleTaskLaunchOptions {
             leader: Some(leader),
+            worker_model: request.worker_model,
             max_review_rounds,
             quota_fallback_agents: request.quota_fallback_agents,
         },
@@ -27468,6 +27534,7 @@ pub async fn provision(
         request.validations,
         SingleTaskLaunchOptions {
             leader: None,
+            worker_model: None,
             max_review_rounds,
             quota_fallback_agents: request.quota_fallback_agents,
         },

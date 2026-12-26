@@ -48,7 +48,9 @@ use super::discussions::routing::{route_human_turn, route_joined_peer_turn, Disp
 #[ts(export)]
 pub struct DiscCreateRequest {
     pub title: String,
-    pub agent: AgentType,
+    /// An agent type, or a `target` of `model_list`.
+    #[ts(type = "string")]
+    pub agent: AskedAgent,
     #[serde(default)]
     pub language: Option<String>,
     #[serde(default)]
@@ -70,6 +72,13 @@ pub struct DiscCreateRequest {
     pub model: Option<String>,
 }
 
+#[derive(Debug, Clone, Deserialize)]
+#[serde(untagged)]
+pub enum AskedAgent {
+    Type(AgentType),
+    Target(String),
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct DiscCreateResponse {
@@ -78,24 +87,6 @@ pub struct DiscCreateResponse {
     /// disc was returned because (source_agent, source_session_id)
     /// already mapped.
     pub created: bool,
-}
-
-/// The exact model id, when `agent` offers it.
-pub async fn offered_model(
-    state: &AppState,
-    agent: &AgentType,
-    model: &str,
-) -> Result<String, String> {
-    let model = crate::models::setup::normalize_exact_model(model)?;
-    let (agent, asked) = (agent.clone(), model.clone());
-    let refusal = state
-        .db
-        .with_read_conn(move |conn| {
-            crate::db::model_catalog::model_not_offered(conn, &agent, &asked)
-        })
-        .await
-        .map_err(|error| format!("DB error: {error}"))?;
-    refusal.map_or(Ok(model), Err)
 }
 
 /// `POST /api/disc/create`
@@ -154,55 +145,38 @@ pub async fn disc_create(
         }
     }
 
+    let asked = match req.agent {
+        AskedAgent::Type(agent) => Ok((agent, None)),
+        AskedAgent::Target(target) => super::agent_run::resolve_target(&state, &target).await,
+    };
+    let (agent, connection_id) = match asked {
+        Ok(asked) => asked,
+        Err(refusal) => return Json(ApiResponse::err_coded(ApiErrorCode::Validation, refusal)),
+    };
     let model = match req.model.as_deref() {
         None => None,
-        Some(model) => match offered_model(&state, &req.agent, model).await {
-            Ok(model) => Some(model),
-            Err(refusal) => return Json(ApiResponse::err_coded(ApiErrorCode::Validation, refusal)),
-        },
+        Some(model) => {
+            match super::agent_run::offered_model(&state, &agent, connection_id.as_deref(), model)
+                .await
+            {
+                Ok(model) => Some(model),
+                Err(refusal) => {
+                    return Json(ApiResponse::err_coded(ApiErrorCode::Validation, refusal))
+                }
+            }
+        }
     };
 
-    let now = Utc::now();
-    let language = req.language.unwrap_or_else(|| "en".to_string());
-    let disc_id = Uuid::new_v4().to_string();
-    let agent = req.agent.clone();
     let no_agent = req.no_agent;
-    let disc = Discussion {
-        connection_id: None,
-        awaiting_agent: false,
-        agent_running: false,
-        id: disc_id.clone(),
-        project_id: req.project_id.clone(),
-        title: req.title.clone(),
-        agent: agent.clone(),
-        language,
-        participants: vec![agent],
-        messages: vec![],
-        message_count: 0,
-        non_system_message_count: 0,
-        skill_ids: vec![],
-        profile_ids: vec![],
-        directive_ids: vec![],
-        archived: false,
-        pinned: false,
-        workspace_mode: "Direct".to_string(),
-        workspace_path: None,
-        worktree_branch: None,
-        tier: ModelTier::Reasoning,
+    let disc = super::agent_run::new_discussion(
+        req.title,
+        agent,
+        connection_id,
         model,
-        pin_first_message: false,
-        summary_cache: None,
-        summary_up_to_msg_idx: None,
-        summary_strategy: SummaryStrategy::default(),
-        introspection_call_count: 0,
-        shared_id: None,
-        shared_with: vec![],
-        workflow_run_id: None,
-        test_mode_restore_branch: None,
-        test_mode_stash_ref: None,
-        created_at: now,
-        updated_at: now,
-    };
+        req.language.unwrap_or_else(|| "en".to_string()),
+        req.project_id,
+    );
+    let disc_id = disc.id.clone();
 
     let disc_for_insert = disc.clone();
     let inserted = state
@@ -427,6 +401,48 @@ pub struct DiscAppendResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub latest_peer_role: Option<String>,
+    /// The message named nobody and no other session is here to read it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub started_nobody: Option<StartedNobody>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct StartedNobody {
+    pub hint: String,
+    /// The `targets` to send for the one agent that could answer.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub targets: Option<Vec<MessageTarget>>,
+}
+
+/// Why nobody answers a live message without a recipient.
+fn started_nobody(
+    conn: &rusqlite::Connection,
+    discussion_id: &str,
+    session_id: &str,
+    agent: &AgentType,
+) -> anyhow::Result<Option<StartedNobody>> {
+    let read_by_others: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM discussion_sessions
+          WHERE disc_id = ?1 AND status = 'active' AND session_id IS NOT ?2)",
+        rusqlite::params![discussion_id, session_id],
+        |row| row.get(0),
+    )?;
+    if read_by_others {
+        return Ok(None);
+    }
+    let targets = (!crate::db::discussions::disc_is_no_agent(conn, discussion_id)?)
+        .then(|| vec![MessageTarget::discussion_agent(agent.clone())]);
+    let next = match targets {
+        Some(_) => "Send it again with these `targets` to start the agent of this discussion.",
+        None => "This discussion has no agent of its own and no other session is in it.",
+    };
+    Ok(Some(StartedNobody {
+        hint: format!("Message posted. It names nobody, so no agent was started. {next}"),
+        targets,
+    }))
 }
 
 fn is_live_peer_turn(single_agent_append: bool, session_id: Option<&str>, appended: u32) -> bool {
@@ -1292,7 +1308,28 @@ pub async fn disc_append(
             _ => (0, None),
         };
 
+    let named_nobody = appended_live_turn
+        && native_turn.is_none()
+        && requested_targets.is_empty()
+        && legacy_requested_target.is_none()
+        && req.messages[0].expects_reply != Some(false);
+    let started_nobody = match req.session_id.clone().filter(|_| named_nobody) {
+        Some(session) => {
+            let (did, agent) = (req.disc_id.clone(), disc.agent.clone());
+            state
+                .db
+                .with_read_conn(move |conn| started_nobody(conn, &did, &session, &agent))
+                .await
+                .unwrap_or_else(|error| {
+                    tracing::warn!("disc_append: who reads this message is unknown: {error}");
+                    None
+                })
+        }
+        None => None,
+    };
+
     Json(ApiResponse::ok(DiscAppendResponse {
+        started_nobody,
         appended,
         acknowledged,
         skipped_as_duplicates: skipped,
@@ -2452,7 +2489,10 @@ mod tests {
             axum::extract::State(state.clone()),
             Json(DiscAppendRequest {
                 disc_id: "d-lint".into(),
-                messages: vec![agent_msg("my-only-message", "still working")],
+                messages: vec![DiscAppendMessage {
+                    expects_reply: Some(false),
+                    ..agent_msg("my-only-message", "still working")
+                }],
                 session_id: Some("cli-me".into()),
                 since_sort_order: Some(0),
                 session_credential: None,
@@ -2767,6 +2807,102 @@ mod tests {
             state.cancel_registry.lock().unwrap().is_empty(),
             "a no-agent room persists the peer message without starting a native runner"
         );
+    }
+
+    #[tokio::test]
+    #[serial]
+    async fn a_message_without_a_recipient_says_nobody_was_started() {
+        let _mode = crate::core::anti_halluc::ModeOverride::set("off");
+        let (state, _tmp) = lint_state(false).await;
+        let sql = |text: &'static str| {
+            let db = state.db.clone();
+            async move { db.with_conn(move |conn| Ok(conn.execute(text, [])?)).await }
+        };
+        sql("UPDATE discussions SET agent='Ollama', no_agent=0 WHERE id='d-lint'")
+            .await
+            .unwrap();
+        let said = |id: &'static str, expects: Option<bool>| {
+            let mut message = agent_msg(id, "What do you think?");
+            message.expects_reply = expects;
+            append_as(&state, vec![message], Some("mine"))
+        };
+        let nobody = said("a", None).await.started_nobody.expect("said so");
+        assert!(nobody.hint.contains("no agent was started"));
+        assert_eq!(
+            nobody.targets,
+            Some(vec![MessageTarget::discussion_agent(AgentType::Ollama)])
+        );
+        assert_eq!(said("a", None).await.started_nobody, None, "a repeat");
+        assert_eq!(said("b", Some(false)).await.started_nobody, None, "news");
+        let mut named = agent_msg("c", "And you?");
+        named.targets = nobody.targets.unwrap();
+        let named = append_as(&state, vec![named], Some("mine")).await;
+        assert_eq!(named.started_nobody, None);
+
+        sql("UPDATE discussions SET no_agent=1 WHERE id='d-lint'")
+            .await
+            .unwrap();
+        assert_eq!(said("d", None).await.started_nobody.unwrap().targets, None);
+        state
+            .db
+            .with_conn(|conn| {
+                crate::db::discussion_sessions::create_session(
+                    conn,
+                    "d-lint",
+                    "Codex",
+                    Some("theirs"),
+                    "peer",
+                )
+            })
+            .await
+            .unwrap();
+        assert_eq!(said("e", None).await.started_nobody, None, "a peer reads");
+    }
+
+    #[tokio::test]
+    async fn disc_create_takes_the_target_of_model_list() {
+        let (state, _tmp) = lint_state(false).await;
+        state
+            .db
+            .with_conn(|conn| {
+                conn.execute(
+                    "INSERT INTO external_api_connections
+                         (id, display_name, mention_alias, credential_slug, origin_preset, endpoint)
+                     VALUES ('c', 'C', 'c', 'c', 'other', 'http://127.0.0.1:9')",
+                    [],
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        for (agent, expected) in [
+            ("http:c", Some((AgentType::Custom, Some("c")))),
+            ("agent:codex", Some((AgentType::Codex, None))),
+            ("Codex", Some((AgentType::Codex, None))),
+            ("http:gone", None),
+            ("Nobody", None),
+        ] {
+            let body = serde_json::json!({"title": "Asked", "agent": agent});
+            let Json(reply) = disc_create(
+                State(state.clone()),
+                None,
+                Json(serde_json::from_value(body).unwrap()),
+            )
+            .await;
+            let Some((kind, connection)) = expected else {
+                assert!(reply.error.unwrap().contains("model_list"), "{agent}");
+                continue;
+            };
+            let id = reply.data.expect(agent).disc_id;
+            let disc = state
+                .db
+                .with_conn(move |conn| crate::db::discussions::get_discussion(conn, &id))
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(disc.agent, kind);
+            assert_eq!(disc.connection_id.as_deref(), connection);
+        }
     }
 
     #[tokio::test]
@@ -4945,7 +5081,7 @@ mod tests {
             None,
             Json(DiscCreateRequest {
                 title: "Peer-only room".into(),
-                agent: AgentType::Codex,
+                agent: AskedAgent::Type(AgentType::Codex),
                 language: Some("fr".into()),
                 project_id: None,
                 source_agent: None,
