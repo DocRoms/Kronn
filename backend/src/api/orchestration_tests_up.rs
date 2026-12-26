@@ -49030,3 +49030,234 @@ async fn a_task_moved_during_its_warm_up_parks_a_resumable_execution() {
     let after = exec_of(&db, &launched.id).await;
     assert_eq!(after.workspace_id, parked.workspace_id, "the same lane");
 }
+
+fn verify_only_request(head: &str, checks: Vec<ValidationSpec>) -> String {
+    serde_json::json!({
+        "version": "1", "task_ref": "KT-1", "decision": "request_changes",
+        "comment": "Review the principal fix.",
+        "verify_only": { "head_sha": head, "checks": checks }
+    })
+    .to_string()
+}
+
+#[tokio::test]
+async fn verify_only_refuses_malformed_requests_and_explains_a_joined_cli_fallback() {
+    let repo = init_repo();
+    let db = Database::open_in_memory().unwrap();
+    let (_, _, id, head, _) = delivered_awaiting_review(&db, repo.path()).await;
+    let check = ValidationSpec {
+        command: "cargo test".into(),
+        quick_exec_id: None,
+        timeout_secs: Some(5),
+    };
+    let valid = verify_only_request(&head, vec![check.clone()]);
+    for invalid in [
+        verify_only_request(&head, vec![]),
+        verify_only_request(&head[..12], vec![check.clone()]),
+        verify_only_request(&"z".repeat(40), vec![check.clone()]),
+        valid.replace("request_changes", "approve"),
+        valid.replace("cargo test", ""),
+    ] {
+        let outcome = decide_review(&db, &id, &invalid, "ClaudeCode", "sess-b")
+            .await
+            .unwrap();
+        assert!(
+            matches!(outcome, ReviewOutcome::InvalidDecision(_)),
+            "{outcome:?}"
+        );
+    }
+    let outcome = decide_review(&db, &id, &valid, "ClaudeCode", "sess-b")
+        .await
+        .unwrap();
+    let ReviewOutcome::FullRework { reason, execution } = outcome else {
+        panic!("joined worker keeps the full turn: {outcome:?}");
+    };
+    assert!(reason.contains("native HTTP"));
+    assert_eq!(execution.attempt_no, 1);
+    assert_eq!(execution.review_rounds, 1);
+    let checked = db
+        .with_conn(move |conn| crate::db::worker_reviews::checked_head(conn, &execution))
+        .await
+        .unwrap();
+    assert!(checked.is_none());
+}
+
+#[tokio::test]
+async fn verify_only_confines_checks_and_pins_the_delivery_to_the_principals_commit() {
+    use crate::agents::tools::ToolCall;
+    use crate::core::task_worker_env::WorkerLane;
+    if host_sandbox_that_applies().is_none() {
+        return crate::core::cmd::skip_without_real_sandbox("verification requires OS confinement");
+    }
+    let repo = init_repo();
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    let (_, child, id, old, dir) = delivered_awaiting_review(&db, repo.path()).await;
+    let eid = id.clone();
+    db.with_conn(move |conn| {
+        conn.execute(
+            "UPDATE task_executions SET worker_target_kind = 'discussion_agent',
+             worker_cli_session_id = NULL, worker_agent_type = 'Ollama' WHERE id = ?1",
+            [&eid],
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let dir = Path::new(&dir);
+    std::fs::write(dir.join("fix"), "principal").unwrap();
+    commit_everything(dir, "principal fix");
+    let head = git_rev(dir, "HEAD");
+    let lane = WorkerLane::for_worktree(&dir.canonicalize().unwrap()).unwrap();
+    std::fs::create_dir_all(&lane.cargo_target_dir).unwrap();
+    std::fs::write(lane.cargo_target_dir.join("warm"), "cached").unwrap();
+    // A folder the sandbox opens: on Linux it hides the host's `/tmp`.
+    let control = lane.cargo_target_dir.clone();
+    let red = scripted_validation(&control, &["print('regression')", "raise SystemExit(3)"]);
+    for (sha, reason) in [(&old, "lane HEAD"), (&head, "regression")] {
+        let invalid = verify_only_request(sha, vec![red.clone()]);
+        let outcome = decide_review(&db, &id, &invalid, "ClaudeCode", "sess-b")
+            .await
+            .unwrap();
+        assert!(
+            matches!(outcome, ReviewOutcome::InvalidDecision(ref detail) if detail.contains(reason)),
+            "{outcome:?}"
+        );
+        let e = exec_of(&db, &id).await;
+        assert_eq!(e.status, TaskExecutionStatus::AwaitingReview);
+        assert_eq!((e.attempt_no, e.review_rounds), (0, 0));
+    }
+    let green = scripted_validation(
+        &control,
+        &[
+            "import os, pathlib",
+            "target = pathlib.Path(os.environ['CARGO_TARGET_DIR'])",
+            "assert (target/'warm').read_text() == 'cached'",
+            "(target/'verified').write_text('ok')",
+            "for path in ['fix', 'ignored-cache']:",
+            "    try: pathlib.Path(path).write_text('forbidden')",
+            "    except OSError: continue",
+            "    raise AssertionError('worktree writable')",
+        ],
+    );
+    let valid = verify_only_request(&head, vec![green]);
+    let outcome = decide_review(&db, &id, &valid, "ClaudeCode", "sess-b")
+        .await
+        .unwrap();
+    let ReviewOutcome::Reviewed { execution, .. } = outcome else {
+        panic!("{outcome:?}")
+    };
+    assert_eq!(execution.attempt_no, 1);
+    assert!(lane.cargo_target_dir.join("verified").is_file());
+    assert_eq!(
+        std::fs::read_to_string(dir.join("fix")).unwrap(),
+        "principal"
+    );
+    assert!(!dir.join("ignored-cache").exists());
+    let dispatch = execution.dispatch_job_id.unwrap();
+    let key = dispatch.clone();
+    let job = db
+        .with_conn(move |conn| crate::db::agent_dispatch::get(conn, &key))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(job.dedupe_key, format!("orch-verify:{id}:1"));
+    let (_, brief) = message_row(&db, &job.trigger_message_id).await.unwrap();
+    assert!(
+        brief.contains(&head) && brief.contains("validate.py") && brief.contains("OK"),
+        "{brief}"
+    );
+    let worker = crate::api::discussions::streaming::native_http_tools_for_discussion(
+        &state_for(&db),
+        &child,
+        &AgentType::Ollama,
+        Some(job.trigger_message_id),
+        Some(dispatch),
+        false,
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(worker.delivery_only());
+    let tools = worker.catalogue();
+    assert_eq!(tools.len(), 1);
+    assert_eq!(tools[0]["function"]["name"], "task_exec_deliver");
+    for name in ["git_commit", "write_file", "task_exec_review", "api_call"] {
+        let refusal = worker
+            .execute(&ToolCall {
+                id: "forged".into(),
+                name: name.into(),
+                arguments: serde_json::json!({}),
+            })
+            .await;
+        assert!(
+            !refusal.ok && refusal.content.to_string().contains("not available"),
+            "{refusal:?}"
+        );
+    }
+    let manifest: serde_json::Value =
+        serde_json::from_str(&projected_manifest_for_execution(&db, &id).await).unwrap();
+    let deliver = ToolCall {
+        id: "deliver".into(),
+        name: "task_exec_deliver".into(),
+        arguments: serde_json::json!({"manifest":manifest}),
+    };
+    std::fs::write(dir.join("other"), "drift").unwrap();
+    commit_everything(dir, "unexpected change");
+    let drift = worker.execute(&deliver).await;
+    assert!(
+        !drift.ok && drift.content.to_string().contains("HEAD changed"),
+        "{drift:?}"
+    );
+    assert!(git(dir, &["checkout", "--detach", &head]).status.success());
+    let sent = worker.execute(&deliver).await;
+    assert!(sent.ok, "{sent:?}");
+    assert_exec_status(&db, &id, TaskExecutionStatus::AwaitingReview).await;
+}
+
+#[tokio::test]
+async fn verify_only_reports_a_cache_write_refusal_as_a_full_rework() {
+    if host_sandbox_that_applies().is_none() {
+        return crate::core::cmd::skip_without_real_sandbox("verification requires OS confinement");
+    }
+    let repo = init_repo();
+    let db = Database::open_in_memory().unwrap();
+    let (_, _, id, _, dir) = delivered_awaiting_review(&db, repo.path()).await;
+    let eid = id.clone();
+    db.with_conn(move |conn| {
+        conn.execute(
+            "UPDATE task_executions SET worker_target_kind = 'discussion_agent',
+             worker_cli_session_id = NULL, worker_agent_type = 'Ollama' WHERE id = ?1",
+            [&eid],
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let dir = Path::new(&dir);
+    std::fs::write(dir.join("fix"), "principal").unwrap();
+    commit_everything(dir, "principal fix");
+    let head = git_rev(dir, "HEAD");
+    let lane = crate::core::task_worker_env::WorkerLane::for_worktree(&dir.canonicalize().unwrap())
+        .unwrap();
+    std::fs::create_dir_all(&lane.cargo_target_dir).unwrap();
+    let spec = scripted_validation(
+        &lane.cargo_target_dir,
+        &["open('cache.tsbuildinfo', 'w').close()"],
+    );
+    let request = verify_only_request(&head, vec![spec]);
+    let outcome = decide_review(&db, &id, &request, "ClaudeCode", "sess-b")
+        .await
+        .unwrap();
+    let ReviewOutcome::FullRework { reason, execution } = outcome else {
+        panic!("{outcome:?}")
+    };
+    assert!(reason.contains("cache.tsbuildinfo"), "{reason}");
+    assert!(!dir.join("cache.tsbuildinfo").exists());
+    let dispatch = execution.dispatch_job_id.unwrap();
+    let job = db
+        .with_conn(move |conn| crate::db::agent_dispatch::get(conn, &dispatch))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(job.dedupe_key, format!("orch-rework:{id}:1"));
+}

@@ -491,6 +491,62 @@ fn a_root_or_temp_dir_reached_through_a_link_on_the_way_is_never_granted() {
     assert!(std::fs::symlink_metadata(victim.join("new")).is_err());
 }
 
+#[test]
+fn a_runtime_channel_inside_a_folder_bound_back_keeps_its_mask() {
+    for dir in ["/run/kt-1771", "/tmp/kt-1771"] {
+        let runtimes = crate::core::trust_sandbox::RuntimeChannels {
+            files: vec![format!("{dir}/tree/docker.sock").into()],
+            dirs: vec![format!("{dir}/tree/podman").into()],
+            ..Default::default()
+        };
+        let kept = |root: &str| {
+            let kept = lane_runtime_channels(&runtimes, None, &[format!("{dir}/{root}").into()]);
+            (kept.files.len(), kept.dirs.len())
+        };
+        assert_eq!(kept("tree"), (1, 1), "{dir}");
+        assert_eq!(kept("elsewhere"), (0, 0), "{dir}");
+    }
+}
+
+#[test]
+fn a_read_only_worktree_in_an_emptied_folder_is_shown_under_the_masks() {
+    let tree = PathBuf::from("/run/kt-1771/tree");
+    let secret = tempfile::tempdir().unwrap();
+    let secret = real_path(secret.path());
+    let mut policy = SandboxPolicy {
+        write_roots: vec!["/run/kt-1771/target".into()],
+        temp_dir: "/run/kt-1771/target/tmp".into(),
+        docker_socket: None,
+        hidden: vec![secret.clone()],
+        read_only: Vec::new(),
+        read_only_git_under: vec![tree.clone()],
+    };
+    let at = |args: &[String], kind: &str, path: &str| {
+        args.windows(3).position(|w| w == [kind, path, path])
+    };
+    let path = tree.to_str().unwrap();
+    let args = bubblewrap_args_showing(&policy, &policy.write_roots).unwrap();
+    let shown = at(&args, "--ro-bind", path).expect("the worktree is there, read-only");
+    assert_eq!(at(&args, "--bind", path), None);
+    assert!(at(&args, "--bind", "/run/kt-1771/target").is_some());
+    assert!(tmpfs_of(&args, Path::new("/run")).unwrap() < shown);
+    assert!(shown < tmpfs_of(&args, &secret).unwrap());
+
+    // A worktree the command may write keeps its one writable bind.
+    policy.write_roots.push(tree.clone());
+    let args = bubblewrap_args_showing(&policy, &policy.write_roots).unwrap();
+    assert_eq!(at(&args, "--ro-bind", path), None);
+    assert!(at(&args, "--bind", path).is_some());
+
+    // Never the emptied folder itself, nor a tree the host already shows.
+    for tree in ["/run", "/srv/kt-1771"] {
+        policy.write_roots.truncate(1);
+        policy.read_only_git_under = vec![tree.into()];
+        let args = bubblewrap_args_showing(&policy, &policy.write_roots).unwrap();
+        assert_eq!(at(&args, "--ro-bind", tree), None);
+    }
+}
+
 // ── KT-2311: the Linux lane masks the host's runtimes ────────────────────
 
 fn mask_of(args: &[String], path: &Path) -> Option<usize> {

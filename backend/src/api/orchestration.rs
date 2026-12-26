@@ -31,6 +31,7 @@ pub mod delivery_merge;
 mod held_reviews;
 pub mod overlaps;
 pub mod removed_symbols;
+mod verify;
 pub use crate::core::orchestration_messages::{
     fenced_output, orchestrator_message, parse_timeout_marker, timeout_marker,
     PREVIOUS_WORKER_SESSION_ALIVE, REWORK_OUTPUT_LIMIT,
@@ -13017,9 +13018,10 @@ async fn deliver_authorized_worker_manifest_inner(
     }
     // ── 3. Resolve the task + the parent's principal AFTER authz. A stranger
     // still gets no task, manifest or worktree validation oracle. ──
-    let (task, principal_target) = {
+    let (task, principal_target, checked_head) = {
         let (tid, parent) = (exec.task_id.clone(), exec.parent_discussion_id.clone());
         let eid = exec.id.clone();
+        let checked = exec.clone();
         db.with_conn(move |conn| {
             let task = crate::db::planning::get_task(conn, &tid)?
                 .context("task vanished before delivery")?;
@@ -13027,11 +13029,25 @@ async fn deliver_authorized_worker_manifest_inner(
                 .context("parent discussion vanished before delivery")?;
             let target =
                 crate::db::orchestration::principal_notice_target(conn, &eid, parent.agent)?;
-            Ok((task, target))
+            Ok((
+                task,
+                target,
+                crate::db::worker_reviews::checked_head(conn, &checked)?,
+            ))
         })
         .await
         .map_err(|e| ProvisionError::Internal(e.to_string()))?
     };
+
+    if checked_head.is_some()
+        && (!matches!(authorship, DeliveryManifestAuthorship::NativeProjection)
+            || !matches!(
+                dispatch_expectation,
+                crate::db::orchestration::DeliveryDispatchExpectation::Exact(_)
+            ))
+    {
+        return Ok(DeliverOutcome::NotAddressed);
+    }
 
     // ── 4. Validate and normalize the manifest. CLI workers submit the public
     // DeliveryManifest v1 unchanged. Native HTTP workers submit only semantic
@@ -13112,6 +13128,14 @@ async fn deliver_authorized_worker_manifest_inner(
             Err(detail) => return Ok(DeliverOutcome::InvalidManifest(detail)),
         },
     };
+    if let Some(head) = checked_head {
+        if head != git_facts.head_sha {
+            return Ok(DeliverOutcome::InvalidManifest(format!(
+                "verify_only checked {head}, lane HEAD changed to {}",
+                git_facts.head_sha
+            )));
+        }
+    }
     if let Err(detail) = validate_delivery_git_facts(&git_facts, &manifest).await {
         return Ok(DeliverOutcome::InvalidManifest(detail));
     }
@@ -14097,6 +14121,11 @@ pub enum ReviewOutcome {
         verdict: ReviewVerdict,
         execution: TaskExecution,
     },
+    /// Verification unavailable. The principal gets the reason with the ordinary rework.
+    FullRework {
+        execution: TaskExecution,
+        reason: String,
+    },
     /// The execution is unknown OR the caller is neither its worker nor a principal (member)
     /// of its parent room — FUSED into ONE opaque refusal (anti-oracle): a stranger cannot
     /// probe which executions exist, who their worker is, or which room is their principal.
@@ -14441,6 +14470,13 @@ async fn decide_authorized_review(
         Err(error) => return Ok(ReviewOutcome::InvalidDecision(error.to_string())),
     };
 
+    if decision.verify_only.is_some()
+        && (!reviewer_is_principal || exec.status != TaskExecutionStatus::AwaitingReview)
+    {
+        return Ok(ReviewOutcome::InvalidDecision(
+            "verify_only requires the principal and a delivery awaiting review".into(),
+        ));
+    }
     // KT-2239 — an integration held because a validation hit its time limit:
     // the principal's request_changes is the send-back Kronn did not do itself.
     if exec.status == TaskExecutionStatus::Interrupted
@@ -14542,13 +14578,14 @@ async fn decide_authorized_review(
         Vec::new()
     };
 
+    let mut fallback = None;
     // ── 6. Atomic review checkpoint (request_changes hands findings to the worker in the
     // child; approve touches neither child nor worktree). ──
     let outcome = {
         let eid = exec.id.clone();
         let attempt = exec.attempt_no;
         let verdict = decision.decision;
-        let decision_owned = decision_json.to_string();
+        let mut decision_owned = decision_json.to_string();
         let alias_owned = alias.to_string();
         let actor_session_id = actor_session_id.clone();
         // ── request_changes pre-build (owned to move into the DB closure); approve builds none
@@ -14601,6 +14638,33 @@ async fn decide_authorized_review(
 
             // (a) findings → the worker in the child (DoD-4).
             let lang = room_lang(db, &exec.parent_discussion_id).await;
+            let mut decision = decision.clone();
+            let mut checked_brief = None;
+            if let Some(request) = decision.verify_only.as_ref() {
+                if decision.task_ref != task.summary.reference {
+                    return Ok(ReviewOutcome::InvalidDecision(
+                        "verify_only task_ref mismatch".into(),
+                    ));
+                }
+                let mode = if reworks {
+                    match verify::prepare(db, &exec, &worker_target, request, lang).await {
+                        Ok(mode) => mode,
+                        Err(detail) => return Ok(ReviewOutcome::InvalidDecision(detail)),
+                    }
+                } else {
+                    verify::Mode::Ordinary
+                };
+                match mode {
+                    verify::Mode::Checked(brief) => checked_brief = Some(brief),
+                    verify::Mode::Full(reason) => fallback = Some(reason),
+                    verify::Mode::Ordinary => {}
+                }
+                if checked_brief.is_none() {
+                    decision.verify_only = None;
+                    decision_owned = serde_json::to_string(&decision)
+                        .map_err(|error| ProvisionError::Internal(error.to_string()))?;
+                }
+            }
             let mut findings_msg = build_review_findings_message(
                 &exec.id,
                 exec.attempt_no,
@@ -14608,6 +14672,7 @@ async fn decide_authorized_review(
                 &child,
                 &task.definition_of_done,
                 lang,
+                checked_brief.as_deref(),
             );
             if let Some(reanchored) = reanchored.as_ref() {
                 findings_msg
@@ -14680,7 +14745,15 @@ async fn decide_authorized_review(
                 let new_attempt = exec.attempt_no + 1;
                 Some((
                     Uuid::new_v4().to_string(),
-                    format!("orch-rework:{}:{}", exec.id, new_attempt),
+                    if checked_brief.is_some() {
+                        format!(
+                            "{}{}:{new_attempt}",
+                            crate::db::agent_dispatch::VERIFY_PREFIX,
+                            exec.id
+                        )
+                    } else {
+                        format!("orch-rework:{}:{}", exec.id, new_attempt)
+                    },
                 ))
             } else {
                 None
@@ -14774,6 +14847,9 @@ async fn decide_authorized_review(
                 })
                 .await
                 .map_err(|e| ProvisionError::Internal(e.to_string()))?;
+            if let Some(reason) = fallback {
+                return Ok(ReviewOutcome::FullRework { execution, reason });
+            }
             Ok(ReviewOutcome::Reviewed {
                 verdict: decision.decision,
                 execution,
@@ -15198,6 +15274,7 @@ fn build_review_findings_message(
     _child_discussion_id: &str,
     dod: &[PlanningDodItem],
     lang: RoomLang,
+    checked_brief: Option<&str>,
 ) -> DiscussionMessage {
     let comment = decision.comment.as_deref().unwrap_or("").trim();
     let findings = if decision.findings.is_empty() {
@@ -15266,6 +15343,9 @@ fn build_review_findings_message(
              ## 需要处理的要点\n{findings}"
         ),
     );
+    if let Some(brief) = checked_brief {
+        content = format!("{brief}\n{comment}");
+    }
     // KT-2125 — the items the next delivery must evidence, the current DoD (a
     // request_changes adopts it), in the order `dod_status` takes them.
     if !dod.is_empty() {
@@ -27128,6 +27208,7 @@ async fn reoffer_after_review_budget_extension(
                 &child,
                 &dod,
                 lang,
+                None,
             );
             let child_id = child.clone();
             // A message already posted for this attempt is the same findings.
@@ -28006,6 +28087,7 @@ pub(crate) fn parse_review_decision(decision_json: &str) -> Result<ReviewDecisio
     {
         bail!("ReviewDecision v1 : `request_changes` exige un `comment` non vide");
     }
+    verify::validate(&decision)?;
     let mut verification_ids = std::collections::HashSet::new();
     for verification in &decision.dod_verifications {
         if !verification_ids.insert(verification.dod_id.as_str()) {
@@ -28055,6 +28137,8 @@ pub struct HumanReviewRequest {
 pub struct ReviewResponse {
     /// "approve" | "request_changes".
     pub verdict: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub verify_only_fallback: Option<String>,
     pub execution: TaskExecution,
 }
 
@@ -28101,7 +28185,13 @@ fn approve_block_message(reason: &ApproveBlockReason) -> String {
 /// the real reason there is not an oracle.
 pub fn review_outcome_to_response(outcome: ReviewOutcome) -> ApiResponse<ReviewResponse> {
     match outcome {
+        ReviewOutcome::FullRework { execution, reason } => ApiResponse::ok(ReviewResponse {
+            verdict: "request_changes".to_string(),
+            execution,
+            verify_only_fallback: Some(reason),
+        }),
         ReviewOutcome::Reviewed { verdict, execution } => ApiResponse::ok(ReviewResponse {
+            verify_only_fallback: None,
             verdict: match verdict {
                 ReviewVerdict::Approve => "approve".to_string(),
                 ReviewVerdict::RequestChanges => "request_changes".to_string(),
@@ -28135,6 +28225,7 @@ pub fn review_outcome_to_response(outcome: ReviewOutcome) -> ApiResponse<ReviewR
         // the execution is now `Escalated` (its `status` carries the signal). Returned `ok` — it
         // is a valid outcome, not a refusal — so the principal reads `execution.status`.
         ReviewOutcome::Escalated { execution } => ApiResponse::ok(ReviewResponse {
+            verify_only_fallback: None,
             verdict: "request_changes".to_string(),
             execution,
         }),

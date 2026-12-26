@@ -96,6 +96,7 @@ pub struct KronnToolExecutor {
     /// the catalogue: a worker has one task, already briefed, and no business
     /// browsing or mutating the backlog.
     worker_room: bool,
+    delivery_only: bool,
     /// Principal-authored mechanical target for a tiny native HTTP worker.
     /// Kept separate from the prompt so the runner can freeze its catalogue.
     worker_scope: Option<crate::models::TaskWorkerScope>,
@@ -139,6 +140,7 @@ impl KronnToolExecutor {
             source_message_id: None,
             source_dispatch_job_id: None,
             worker_room: false,
+            delivery_only: false,
             worker_scope: None,
             audit_workspace: None,
             step_workspace: None,
@@ -171,6 +173,7 @@ impl KronnToolExecutor {
             source_message_id,
             source_dispatch_job_id,
             worker_room: false,
+            delivery_only: false,
             worker_scope: None,
             audit_workspace: None,
             step_workspace: None,
@@ -221,6 +224,26 @@ impl KronnToolExecutor {
         source_dispatch_job_id: Option<String>,
         worker_scope: Option<crate::models::TaskWorkerScope>,
     ) -> std::sync::Arc<dyn ToolExecutor> {
+        Self::worker_tools(
+            state,
+            disc_id,
+            actor_type,
+            source_message_id,
+            source_dispatch_job_id,
+            worker_scope,
+            false,
+        )
+    }
+
+    pub fn worker_tools(
+        state: AppState,
+        disc_id: Option<String>,
+        actor_type: AgentType,
+        source_message_id: Option<String>,
+        source_dispatch_job_id: Option<String>,
+        worker_scope: Option<crate::models::TaskWorkerScope>,
+        delivery_only: bool,
+    ) -> std::sync::Arc<dyn ToolExecutor> {
         let actor_id = crate::api::disc_helpers::agent_display_name(&actor_type);
         std::sync::Arc::new(Self {
             state,
@@ -232,6 +255,7 @@ impl KronnToolExecutor {
             source_message_id,
             source_dispatch_job_id,
             worker_room: true,
+            delivery_only,
             worker_scope,
             audit_workspace: None,
             step_workspace: None,
@@ -312,6 +336,7 @@ impl KronnToolExecutor {
             source_message_id: None,
             source_dispatch_job_id: None,
             worker_room: false,
+            delivery_only: false,
             worker_scope: None,
             audit_workspace: None,
             step_workspace: None,
@@ -402,6 +427,7 @@ impl KronnToolExecutor {
             source_message_id: None,
             source_dispatch_job_id: None,
             worker_room: false,
+            delivery_only: false,
             worker_scope: None,
             audit_workspace: Some(workspace),
             step_workspace: None,
@@ -1501,7 +1527,7 @@ fn orchestration_tool_catalogue() -> Vec<Value> {
             "As the parent-room principal, submit a ReviewDecision v1. Approval must name the exact reviewed_head_sha plus one dod_verifications entry per DoD item (except a post-integration live check), each with evidence from your own validation; a mutable Planning checkbox is not review evidence. request_changes requires an actionable comment; on an integration held by a validation time limit, it sends the work back with that comment.",
             json!({
                 "task_execution_id": {"type": "string"},
-                "decision": {"type": "object", "description": "ReviewDecision v1: version \"1\" (string), task_ref, decision ('approve' | 'request_changes'), reviewed_head_sha (required for approve), dod_verifications [{dod_id, met, evidence, verification?}] (required for approve: one per DoD item except a live check, which is `post_integration` + met false, never a blocker), comment (required for request_changes), findings [{path?, line?, issue}]."}
+                "decision": {"type": "object", "description": "ReviewDecision v1: version \"1\" (string), task_ref, decision ('approve' | 'request_changes'), reviewed_head_sha (required for approve), dod_verifications [{dod_id, met, evidence, verification?}] (required for approve: one per DoD item except a live check, which is `post_integration` + met false, never a blocker), comment (required for request_changes), findings [{path?, line?, issue}]. Optional on request_changes for a committed fix: verify_only {head_sha (full), checks [{command, timeout_secs?}]}. Check verify_only_fallback for a full rework."}
             }),
             json!(["task_execution_id", "decision"]),
         ),
@@ -1876,7 +1902,11 @@ impl ToolExecutor for KronnToolExecutor {
                 catalogue.extend(agent_resume_tool_catalogue());
             }
             if self.worker_room {
-                return worker_room_catalogue(catalogue);
+                let mut tools = worker_room_catalogue(catalogue);
+                if self.delivery_only {
+                    tools.retain(|tool| tool["function"]["name"] == "task_exec_deliver");
+                }
+                return tools;
             }
             // Outside a worker, only a room at Accès complet commits (KT-2316,
             // KT-2400): offered anywhere else, the tool is refused on every call.
@@ -1905,6 +1935,10 @@ impl ToolExecutor for KronnToolExecutor {
             catalogue.extend(room_tools::declarations());
         }
         catalogue
+    }
+
+    fn delivery_only(&self) -> bool {
+        self.delivery_only
     }
 
     fn run_mode(&self) -> crate::agents::tools::ToolRunMode {
@@ -1956,7 +1990,9 @@ impl ToolExecutor for KronnToolExecutor {
     async fn execute(&self, call: &ToolCall) -> ToolOutcome {
         // The worker catalogue leaves these out; a worker naming one anyway is
         // refused here too, before the gate and any handler.
-        if self.worker_room && NOT_FOR_A_WORKER.contains(&call.name.as_str()) {
+        if (self.delivery_only && call.name != "task_exec_deliver")
+            || (self.worker_room && NOT_FOR_A_WORKER.contains(&call.name.as_str()))
+        {
             return fail(
                 call,
                 format!(
@@ -6287,6 +6323,8 @@ mod tests {
             "dod_verifications [{dod_id, met, evidence, verification?}]",
             "one per DoD item except a live check",
             "post_integration",
+            "verify_only",
+            "checks",
             "comment",
             "findings",
         ] {

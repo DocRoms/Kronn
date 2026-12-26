@@ -3828,7 +3828,7 @@ pub fn http_agent_tools_notice(has_tools: bool) -> &'static str {
     }
 }
 
-fn prelocalized_http_worker_notice() -> &'static str {
+fn restricted_http_worker_notice() -> &'static str {
     "=== MANAGED WORKER ===\n\nKronn exposes exactly one phase-specific native tool at a time. \
      You have no shell, no MCP server and no capability outside the frozen target. \
      Call only the declared tool; its schema contains the complete arguments Kronn \
@@ -5341,16 +5341,16 @@ pub async fn start_agent_classified(
         config.tools.clone()
     };
 
-    // A prelocalized HTTP worker is not a smaller general-purpose agent. Its
-    // executor exposes one frozen tool per phase, so injecting user memory,
-    // project-wide AGENTS.md and the full general tool tutorial only makes the
-    // model repeatedly pay for capabilities it cannot use. Explicit skills,
-    // profiles, directives and context files remain honoured below.
-    let prelocalized_http_worker = is_http_chat_agent(config.agent_type)
+    // A prelocalized or delivery-only HTTP worker gets one tool per
+    // phase. The general tutorial would suggest tools it cannot call.
+    // Keep the brief focused on the one action and its evidence. Omit
+    // cross-project memory, inline AGENTS.md and doc authoring guidance.
+    // Explicit skills, profiles, directives and context files are still
+    // honoured below.
+    let restricted_http_worker = is_http_chat_agent(config.agent_type)
         && http_tools
             .as_ref()
-            .and_then(|executor| executor.worker_scope())
-            .is_some();
+            .is_some_and(|tools| tools.delivery_only() || tools.worker_scope().is_some());
 
     // Workspace access controls project-doc and memory guidance, regardless of transport.
     // Only an HTTP agent reads the catalogue: a CLI step never builds it here.
@@ -5391,7 +5391,7 @@ pub async fn start_agent_classified(
     if let Some(preamble) = crate::core::anti_halluc::preamble_if_active() {
         parts.push(docs_root.relocate(preamble).into_owned());
     }
-    if !prelocalized_http_worker && !user_context.is_empty() {
+    if !restricted_http_worker && !user_context.is_empty() {
         parts.push(format!(
             "=== USER CONTEXT (cross-project) ===\n\n{}",
             user_context
@@ -5403,7 +5403,7 @@ pub async fn start_agent_classified(
     if !skills_prompt.is_empty() {
         parts.push(format!("=== YOUR EXPERTISE ===\n\n{}", skills_prompt));
     }
-    if !prelocalized_http_worker && !doc_author_prompt.is_empty() {
+    if !restricted_http_worker && !doc_author_prompt.is_empty() {
         parts.push(format!(
             "=== DOC AUTHORING DISCIPLINE (enforce) ===\n\n{}",
             doc_author_prompt
@@ -5427,7 +5427,7 @@ pub async fn start_agent_classified(
     // capability). Tools are DECLARED instead, on the request's `tools` field —
     // see `agents::tools`.
     if is_http_chat_agent(config.agent_type) {
-        if project_has_agents_md && !prelocalized_http_worker {
+        if project_has_agents_md && !restricted_http_worker {
             if http_agent_reads_files {
                 // Inline section headings to guide discovery; file-capable agents read the full
                 // entry document on demand.
@@ -5474,8 +5474,8 @@ pub async fn start_agent_classified(
                 ));
             }
         }
-        parts.push(if prelocalized_http_worker {
-            prelocalized_http_worker_notice().to_string()
+        parts.push(if restricted_http_worker {
+            restricted_http_worker_notice().to_string()
         } else {
             http_agent_tools_notice(http_tools.is_some()).to_string()
         });
@@ -12321,7 +12321,8 @@ pub async fn start_ollama_http_with_idle(
         let mut worker_strict_syntax_repair = false;
         let mut worker_repair_target: Option<crate::agents::tools::ToolCall> = None;
         let mut prelocalized_read_receipt: Option<String> = None;
-        let mut worker_delivery_phase = false;
+        let mut worker_delivery_phase =
+            worker_run && executor.as_ref().is_some_and(|tools| tools.delivery_only());
         let mut worker_delivery_turns = 0usize;
         let mut worker_prose_only_turns = 0usize;
         let mut worker_mutated_paths = std::collections::BTreeSet::<String>::new();

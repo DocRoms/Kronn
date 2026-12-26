@@ -459,6 +459,10 @@ impl WorkerLane {
     /// `CARGO_HOME` is set only when its registry link is in place; otherwise
     /// Cargo keeps the host's default and the smoke check reports what happens.
     pub fn env(&self, provisioned: &Provisioned) -> Vec<(&'static str, OsString)> {
+        self.env_with_home(self.effective_cargo_home(provisioned))
+    }
+
+    fn env_with_home(&self, home: Option<PathBuf>) -> Vec<(&'static str, OsString)> {
         let mut env = vec![
             (KRONN_DATA_DIR_ENV, self.data_dir.clone().into_os_string()),
             (
@@ -487,7 +491,7 @@ impl WorkerLane {
         env.push((E2E_CHROMIUM_SINGLE_PROCESS_ENV, OsString::from("1")));
         env.extend(self.compiler_temp_env());
         env.extend(self.package_manager_cache_env());
-        if let Some(home) = self.effective_cargo_home(provisioned) {
+        if let Some(home) = home {
             env.push((CARGO_HOME_ENV, home.into_os_string()));
         }
         env
@@ -914,6 +918,24 @@ impl crate::core::task_worker_sandbox::SandboxLane for WorkerLane {
 
     fn tmp_dir(&self) -> PathBuf {
         WorkerLane::tmp_dir(self)
+    }
+
+    fn verification_env(&self) -> Vec<(&'static str, OsString)> {
+        // Reuse dependencies without provisioning links or writing Git excludes.
+        let mut lane = self.clone();
+        lane.data_dir = self.tmp_dir();
+        let home = if private_cargo_home_requested() {
+            self.cargo_home.is_dir().then(|| self.cargo_home.clone())
+        } else {
+            SharedCaches::discover(self.main_checkout.as_deref()).cargo_home
+        };
+        let mut env = lane.env_with_home(home);
+        env.push(("PYTHONDONTWRITEBYTECODE", "1".into()));
+        env.push((
+            "XDG_CACHE_HOME",
+            lane.data_dir.join("cache").into_os_string(),
+        ));
+        env
     }
 
     fn warnings(provisioned: &Provisioned) -> &[String] {

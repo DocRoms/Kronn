@@ -6607,8 +6607,11 @@ pub fn commit_review_checkpoint(
     let tx = conn.unchecked_transaction()?;
     let row: Option<(String, i64, i64)> = tx
         .query_row(
-            "SELECT status, review_rounds, max_review_rounds FROM task_executions WHERE id = ?1",
-            params![input.exec_id],
+            // The lane may have returned to AwaitingReview on a later
+            // attempt while the principal's verification was running.
+            "SELECT status, review_rounds, max_review_rounds FROM task_executions
+             WHERE id = ?1 AND attempt_no = ?2",
+            params![input.exec_id, input.attempt_no],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .optional()?;
@@ -11753,10 +11756,14 @@ pub fn reassign_execution_worker_keeping_origin(
         // KT-648: a DELIVERY is enough. An escalation that never produced a review —
         // a review-wait or total timeout, or a worker that became unavailable —
         // leaves the attempt reviewless while it already owns its message identities.
-        let repaired_rework_attempt =
-            crate::db::worker_reviews::get_review(conn, exec_id, execution.attempt_no)?.is_some()
-                || crate::db::worker_deliveries::get_delivery(conn, exec_id, execution.attempt_no)?
-                    .is_some();
+        // An explicit replacement starts a full attempt. A restart of the
+        // same assignment keeps the pin to the SHA checked by the principal.
+        let was_verification = crate::db::worker_reviews::checked_head(conn, &execution)?.is_some();
+        let repaired_rework_attempt = was_verification
+            || crate::db::worker_reviews::get_review(conn, exec_id, execution.attempt_no)?
+                .is_some()
+            || crate::db::worker_deliveries::get_delivery(conn, exec_id, execution.attempt_no)?
+                .is_some();
         if repaired_rework_attempt {
             conn.execute(
                 "UPDATE task_executions SET attempt_no = attempt_no + 1, updated_at = ?2 \
@@ -11773,7 +11780,7 @@ pub fn reassign_execution_worker_keeping_origin(
                 serde_json::json!({
                     "from_attempt": execution.attempt_no,
                     "to_attempt": execution.attempt_no + 1,
-                    "reason": "reviewed_attempt_was_not_advanced",
+                    "reason": if was_verification { "verification_reassigned" } else { "reviewed_attempt_was_not_advanced" },
                 }),
             )?;
         }

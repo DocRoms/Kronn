@@ -295,6 +295,8 @@ pub trait SandboxLane: Sized {
     fn write_roots(&self) -> Vec<PathBuf>;
     fn tmp_dir(&self) -> PathBuf;
     fn warnings(provisioned: &Self::Provisioned) -> &[String];
+    /// Environment for an already provisioned lane whose sources stay read-only.
+    fn verification_env(&self) -> Vec<(&'static str, OsString)>;
     fn env(&self, provisioned: &Self::Provisioned) -> Vec<(&'static str, OsString)>;
     /// The environment of a command that runs in the lane without its sandbox.
     fn unconfined_env(&self, provisioned: &Self::Provisioned) -> Vec<(&'static str, OsString)>;
@@ -537,6 +539,35 @@ pub(crate) fn bubblewrap_args_hiding(
     )
 }
 
+/// [`bubblewrap_args_hiding`] for `policy`. The lane empties `/tmp` and `/run`: a
+/// worktree there that the command may not write is bound back read-only, where a
+/// write root would be, so every mask still comes after it.
+fn bubblewrap_args_showing(
+    policy: &SandboxPolicy,
+    writable: &[PathBuf],
+) -> Result<Vec<String>, String> {
+    let emptied = ["/tmp", "/run"].map(Path::new);
+    let shown: Vec<PathBuf> = policy
+        .read_only_git_under
+        .iter()
+        .map(|tree| real_path(tree))
+        .filter(|tree| {
+            emptied
+                .iter()
+                .any(|dir| tree.starts_with(dir) && tree != dir)
+        })
+        .filter(|tree| !writable.iter().any(|root| tree.starts_with(root)))
+        .collect();
+    let roots = [shown.as_slice(), writable].concat();
+    let mut args = bubblewrap_args_hiding(&roots, policy.docker_socket.as_deref(), &policy.hidden)?;
+    for tree in &shown {
+        let tree = sandbox_text(tree)?;
+        let bind = args.windows(3).position(|w| w == ["--bind", tree, tree]);
+        args[bind.ok_or("a worktree lost its bind")?] = "--ro-bind".to_string();
+    }
+    Ok(args)
+}
+
 /// [`bubblewrap_args_hiding`] with the host's container and VM runtimes masked
 /// (KT-2311): a socket or key under the home is reached by path, and the empty
 /// network namespace does not cut it. The given `docker_socket` is bound back
@@ -614,7 +645,7 @@ pub(crate) fn lane_runtime_channels(
             .any(|path| bound.iter().any(|root| path.starts_with(root)));
         forms
             .iter()
-            .any(|path| path.starts_with("/run") || (path.starts_with("/tmp") && !bound_back))
+            .any(|path| (path.starts_with("/run") || path.starts_with("/tmp")) && !bound_back)
     };
     crate::core::trust_sandbox::RuntimeChannels {
         files: runtimes
@@ -662,7 +693,7 @@ pub fn confine(
         Mechanism::Bubblewrap => (
             mechanism.launcher().to_string(),
             bubblewrap_args_read_only(
-                bubblewrap_args_hiding(&writable, policy.docker_socket.as_deref(), &policy.hidden)?,
+                bubblewrap_args_showing(policy, &writable)?,
                 &policy.read_only,
                 &policy.read_only_git_under,
             )?,
@@ -965,6 +996,50 @@ pub struct Confinement {
 }
 
 impl Confinement {
+    /// KT-1771. Do not provision the worktree on a verification turn. Even
+    /// ignored files and intermediate writes there must remain out of reach.
+    pub fn for_verification<L: SandboxLane>(work_dir: &Path) -> Result<Self, String> {
+        Self::verification_with::<L>(work_dir, Mechanism::usable_on_host()?)
+    }
+
+    fn verification_with<L: SandboxLane>(
+        work_dir: &Path,
+        mechanism: Mechanism,
+    ) -> Result<Self, String> {
+        let tree = work_dir.canonicalize().map_err(|e| e.to_string())?;
+        let lane = L::for_worktree(&tree)?;
+        let mut policy = SandboxPolicy::for_lane(&lane);
+        policy.write_roots.retain(|root| root != &tree);
+        let [target] = policy.write_roots.as_slice() else {
+            return Err("verification needs a separate warm target".into());
+        };
+        if target.starts_with(&tree)
+            || tree.starts_with(target)
+            || !policy.temp_dir.starts_with(target)
+            || target.canonicalize().as_ref().ok() != Some(target)
+        {
+            return Err(format!(
+                "verification needs the original lane target at {}",
+                target.display()
+            ));
+        }
+        create_temp_dir(&policy)?;
+        let lane_env = lane
+            .verification_env()
+            .into_iter()
+            .map(|(key, value)| (key.to_string(), value))
+            .collect();
+        Ok(Self {
+            mechanism,
+            policy,
+            lane_env,
+        }
+        .hiding(crate::core::home_credentials::hidden(
+            None,
+            crate::core::home_credentials::Reach::FullAccess,
+        )))
+    }
+
     /// The confinement of a task worktree on this host: its mechanism, once
     /// the host proved it can apply it ([`Mechanism::check_usable`]).
     ///

@@ -86,6 +86,11 @@ pub trait ToolExecutor: Send + Sync {
         ToolRunMode::General
     }
 
+    /// Only the checked HEAD may be delivered in this worker turn.
+    fn delivery_only(&self) -> bool {
+        false
+    }
+
     /// Durable machine scope attached by the principal to a deliberately tiny
     /// worker task. The runner consumes this authority boundary before the
     /// first provider request; model prose can never broaden it.

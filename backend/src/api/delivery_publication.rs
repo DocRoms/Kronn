@@ -986,6 +986,7 @@ mod tests {
             task_ref: "KT-613".into(),
             decision: ReviewVerdict::Approve,
             reviewed_head_sha: Some(manifest.head_sha.clone()),
+            verify_only: None,
             dod_verifications: vec![verification(
                 "dod-1",
                 true,

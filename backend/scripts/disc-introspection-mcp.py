@@ -1188,12 +1188,10 @@ TOOLS = [
     {
         "name": "task_exec_review",
         "description": (
-            "Decide a delivered task attempt as the principal (identity: the room's "
-            "native agent in its own turn, else this bridge's joined CLI session; the "
-            "worker only if the run enables self-review). approve is REFUSED without a "
-            "manifest, after HEAD drift since delivery, or with a DoD unmet; "
-            "request_changes hands your findings to the worker, keeps the worktree. "
-            "A non-party gets one opaque refusal."
+            "Review a delivery as principal (room agent or joined CLI). A CLI worker needs "
+            "self-review enabled. approve requires a manifest, unchanged HEAD and met DoD. "
+            "request_changes keeps the lane. For a committed fix check verify_only_fallback "
+            "for a full rework."
         ),
         "inputSchema": {
             "type": "object",
@@ -1211,7 +1209,8 @@ TOOLS = [
                         "verification?}] (required for approve: one per DoD item except a "
                         "live check, which is `post_integration` + met false, never a "
                         "blocker), comment (required for request_changes), findings "
-                        "[{path?, line?, issue}]."
+                        "[{path?, line?, issue}]. Optional on request_changes: verify_only "
+                        "{head_sha (full), checks [{command, timeout_secs?}]}."
                     ),
                 },
             },
@@ -6957,11 +6956,21 @@ def call_task_exec_review(args):
     # caller sends only the execution id + decision; the bridge derives its identity
     # itself (the room's native agent, else the joined CLI session, exactly as for
     # task_exec_launch), so the model can never name a session id.
+    # Verification runs before the checkpoint. Leave time for each command
+    # (Quick Exec defaults to 600s), its metadata probe and the review itself.
+    options = {}
+    verify = decision.get("verify_only")
+    if isinstance(verify, dict) and isinstance(verify.get("checks"), list):
+        seconds = 180
+        for check in verify["checks"]:
+            limit = check.get("timeout_secs", 600) if isinstance(check, dict) else 600
+            seconds += 15 + (limit if isinstance(limit, int) and 0 < limit <= 2**32-1 else 600)
+        options["timeout"] = seconds
     return _unwrap(_http("POST", "/api/orchestration/review", {
         "task_execution_id": task_execution_id,
         "decision": decision,
         **_task_exec_principal("task_exec_review"),
-    }))
+    }, **options))
 
 
 def call_disc_update(args):
