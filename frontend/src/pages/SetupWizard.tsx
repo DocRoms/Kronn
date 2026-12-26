@@ -52,6 +52,9 @@ export function SetupWizard({ initialStatus, onComplete, inDocker = false }: Pro
   const completingRef = useRef(false);
   const [completeError, setCompleteError] = useState<string | null>(null);
   const scannedRef = useRef(false);
+  const [pathRead, setPathRead] = useState<'pending' | 'ready' | 'failed'>('pending');
+  const [readAttempt, setReadAttempt] = useState(0);
+  const pendingEdit = useRef<((saved: string[]) => void) | null>(null);
   const [error, setError] = useState<string | ApiRequestError | null>(null);
   const [showManualPath, setShowManualPath] = useState(true);
   const [showHidden, setShowHidden] = useState(false);
@@ -112,15 +115,26 @@ export function SetupWizard({ initialStatus, onComplete, inDocker = false }: Pro
     let active = true;
     configApi.getScanPaths()
       .then(saved => {
-        if (!active || saved.length === 0 || scannedRef.current) return;
-        setPaths(saved);
-        setExplored(saved);
-        // Listed again from these paths when the repositories step opens.
-        setRepos([]);
+        if (!active) return;
+        setPathRead('ready');
+        const edit = pendingEdit.current;
+        pendingEdit.current = null;
+        if (edit) {
+          edit(saved);
+        } else if (saved.length > 0) {
+          setPaths(saved);
+          setExplored(saved);
+          // A live scan already uses these folders. Only discard cached results.
+          if (!scannedRef.current) setRepos([]);
+        }
       })
-      .catch(() => { /* the default path stays */ });
+      .catch(() => {
+        if (!active) return;
+        setPathRead('failed');
+        if (pendingEdit.current) setScanning(false);
+      });
     return () => { active = false; };
-  }, []);
+  }, [readAttempt]);
 
   const handleInstallAgent = async (agent: AgentDetection) => {
     setInstalling(agent.name);
@@ -145,7 +159,7 @@ export function SetupWizard({ initialStatus, onComplete, inDocker = false }: Pro
 
   const handleGoToRepos = async () => {
     setStep(2);
-    if (repos.length === 0) {
+    if (repos.length === 0 || pathRead !== 'ready') {
       await handleScan();
     }
   };
@@ -175,38 +189,55 @@ export function SetupWizard({ initialStatus, onComplete, inDocker = false }: Pro
     }
   };
 
-  const handleRescan = () => {
-    void handleScan(paths);
-  };
-
-  const handleAddPath = () => {
-    if (newPath && !scanning) {
-      const updated = [...paths, newPath];
+  // KT-2691 — a scan reads the server's folders, but a write replaces the whole
+  // list. Defer the first edit until we know that list. The scan lock keeps a
+  // second edit from overtaking it, including while a failed read is retried.
+  const editPaths = (change: (current: string[]) => string[]) => {
+    if (scanning || pathRead === 'failed') return;
+    const apply = (current: string[]) => {
+      const updated = change(current);
       setPaths(updated);
-      setNewPath('');
-      handleScan(updated);
+      void handleScan(updated);
+    };
+    if (pathRead === 'ready') apply(paths);
+    else {
+      setScanning(true);
+      pendingEdit.current = saved => apply(saved.length ? saved : paths);
     }
   };
 
-  const handleRemovePath = (index: number) => {
-    const remaining = paths.filter((_, j) => j !== index);
-    setPaths(remaining);
-    void handleScan(remaining);
+  const handleRescan = () => editPaths(current => current);
+
+  const handleAddPath = () => {
+    if (newPath && !scanning && pathRead !== 'failed') {
+      editPaths(current => Array.from(new Set([...current, newPath])));
+      setNewPath('');
+    }
+  };
+
+  const handleRemovePath = (path: string) => {
+    editPaths(current => current.filter(folder => folder !== path));
   };
 
   const handlePicked = (chosen: string[]) => {
     setPicking(false);
-    const merged = Array.from(new Set([...paths, ...chosen]));
-    setPaths(merged);
-    void handleScan(merged);
+    editPaths(current => Array.from(new Set([...current, ...chosen])));
   };
+
+  const retryPaths = () => {
+    setPathRead('pending');
+    if (pendingEdit.current) setScanning(true);
+    setReadAttempt(attempt => attempt + 1);
+  };
+
+  const pathsDisabled = scanning || pathRead === 'failed';
 
   const handleComplete = async () => {
     // Race-free guard. The Complete button calls `projectsApi.create`
     // for each detected repo — a fast double-click would fire the loop
     // twice in parallel and create duplicate projects (the backend
     // rejects only on the SAME path, but the request order matters).
-    if (completingRef.current) return;
+    if (completingRef.current || pathRead !== 'ready') return;
     completingRef.current = true;
     setCompleting(true);
     setCompleteError(null);
@@ -483,10 +514,19 @@ export function SetupWizard({ initialStatus, onComplete, inDocker = false }: Pro
             <div>
               <div className="flex-between">
                 <h2 className="setup-h2">{t('setup.detectedRepos')}</h2>
-                <button className="btn btn-icon btn-secondary" onClick={handleRescan} disabled={scanning} title={t('setup.rescan')}>
+                <button className="btn btn-icon btn-secondary" onClick={handleRescan} disabled={pathsDisabled} title={t('setup.rescan')}>
                   <RefreshCw size={14} style={scanning ? { animation: 'spin 1s linear infinite' } : undefined} />
                 </button>
               </div>
+
+              {pathRead === 'failed' && (
+                <div className="setup-error" role="alert">
+                  {t('setup.pathsReadFailed')}
+                  <button className="btn btn-secondary" disabled={scanning} onClick={retryPaths}>
+                    {t('setup.retry')}
+                  </button>
+                </div>
+              )}
 
               {scanning ? (
                 <div className="text-center py-8">
@@ -557,10 +597,10 @@ export function SetupWizard({ initialStatus, onComplete, inDocker = false }: Pro
                       onChange={(e) => setNewPath(e.target.value)}
                       onKeyDown={(e) => { if (e.key === 'Enter') handleAddPath(); }}
                     />
-                    <button className="btn btn-secondary" disabled={scanning} onClick={() => setPicking(true)}>
+                    <button className="btn btn-secondary" disabled={pathsDisabled} onClick={() => setPicking(true)}>
                       <FolderOpen size={14} /> {t('setup.browse')}
                     </button>
-                    <button className="btn btn-secondary" disabled={scanning} onClick={handleAddPath}>
+                    <button className="btn btn-secondary" disabled={pathsDisabled} onClick={handleAddPath}>
                       <Scan size={14} /> {t('setup.scan')}
                     </button>
                   </div>
@@ -569,7 +609,7 @@ export function SetupWizard({ initialStatus, onComplete, inDocker = false }: Pro
                       {paths.map((p, i) => (
                         <div key={i} className="setup-path-row">
                           <code className="code">{p}</code>
-                          <button className="btn btn-ghost btn-icon" disabled={scanning} onClick={() => handleRemovePath(i)}>&times;</button>
+                          <button className="btn btn-ghost btn-icon" disabled={pathsDisabled} onClick={() => handleRemovePath(p)}>&times;</button>
                         </div>
                       ))}
                     </div>
@@ -585,7 +625,7 @@ export function SetupWizard({ initialStatus, onComplete, inDocker = false }: Pro
                 />
               )}
 
-              <Button variant="primary" size="lg" className="setup-btn-primary" disabled={scanning} onClick={() => setStep(3)}>
+              <Button variant="primary" size="lg" className="setup-btn-primary" disabled={scanning || pathRead !== 'ready'} onClick={() => setStep(3)}>
                 {visibleRepos.length > 0
                   ? <>{t('setup.continue')} <ChevronRight size={16} /></>
                   : <>{t('setup.skip')} <ChevronRight size={16} /></>}

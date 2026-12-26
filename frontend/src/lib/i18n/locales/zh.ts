@@ -8790,6 +8790,7 @@ const zh: TranslationDict = {
   "setup.detectionFailed": "检测失败",
   "setup.installFailed": "安装失败",
   "setup.scanFailed": "扫描失败",
+  "setup.pathsReadFailed": "无法读取已保存的文件夹。请重试后再继续。",
   "setup.completeFailed": "无法完成设置：{0}",
   "setup.retry": "重试",
   "settings.voice": "语音",

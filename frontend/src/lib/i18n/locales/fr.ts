@@ -8996,6 +8996,7 @@ Terminez par [SIGNAL: OK].`,
   'setup.detectionFailed': 'Échec de la détection',
   'setup.installFailed': 'Échec de l’installation',
   'setup.scanFailed': 'Échec de l’analyse',
+  'setup.pathsReadFailed': 'Impossible de lire les dossiers enregistrés. Réessayez avant de continuer.',
   'setup.completeFailed': 'La mise en route n’a pas pu être terminée : {0}',
   'setup.retry': 'Réessayer',
 
