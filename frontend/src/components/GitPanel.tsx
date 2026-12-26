@@ -14,6 +14,11 @@ import { SidePanelHeaderSlot } from './SidePanelHeaderSlot';
 import type { DiffLine } from '../lib/diff-syntax';
 import type { DiscussionWorkspace } from '../types/generated';
 import { useWidePanel } from '../lib/widePanel';
+import { isLocalizedRefusal, storedLocaleRefusal } from '../lib/userError';
+
+function gitError(error: unknown): string {
+  return isLocalizedRefusal(error) ? storedLocaleRefusal(error) : String(error);
+}
 
 // ─── Types (mirrors backend GitStatusResponse / GitDiffResponse) ─────────────
 
@@ -228,7 +233,7 @@ export function GitPanel({
         setError('No project or discussion ID');
       }
     } catch (e) {
-      if (statusScopeRef.current === requestScope) setError(String(e));
+      if (statusScopeRef.current === requestScope) setError(gitError(e));
     } finally {
       if (statusScopeRef.current === requestScope) setLoading(false);
     }
@@ -265,7 +270,7 @@ export function GitPanel({
         };
       });
     } catch (e) {
-      if (statusScopeRef.current === requestScope) setError(String(e));
+      if (statusScopeRef.current === requestScope) setError(gitError(e));
     } finally {
       if (statusScopeRef.current === requestScope) setLoadingMoreCommits(false);
     }
@@ -341,7 +346,7 @@ export function GitPanel({
       }
       setDiffContent(res.diff);
     } catch (e) {
-      setDiffContent(`Error: ${e}`);
+      setDiffContent(isLocalizedRefusal(e) ? storedLocaleRefusal(e) : `Error: ${e}`);
     } finally {
       setDiffLoading(false);
     }
@@ -444,7 +449,7 @@ export function GitPanel({
       setBranchName('');
       await fetchStatus();
     } catch (e) {
-      setError(String(e));
+      setError(gitError(e));
     } finally {
       setBranchLoading(false);
     }
@@ -472,7 +477,7 @@ export function GitPanel({
       setCommitAmend(false);
       await fetchStatus();
     } catch (e) {
-      setError(String(e));
+      setError(gitError(e));
     } finally {
       setCommitLoading(false);
     }
@@ -496,7 +501,7 @@ export function GitPanel({
       setPushResult('success');
       await fetchStatus();
     } catch (e) {
-      setPushResult(String(e));
+      setPushResult(gitError(e));
     } finally {
       setPushLoading(false);
     }
@@ -519,7 +524,8 @@ export function GitPanel({
         : await projectsApi.prTemplate(id);
       setPrBody(res.template);
       setPrTemplateSource(res.source);
-    } catch {
+    } catch (e) {
+      if (isLocalizedRefusal(e)) setError(storedLocaleRefusal(e));
       setPrBody('');
       setPrTemplateSource('');
     }
@@ -554,7 +560,7 @@ export function GitPanel({
       setShowPrForm(false);
       await fetchStatus();
     } catch (e) {
-      setPushResult(String(e));
+      setPushResult(gitError(e));
     } finally {
       setPrLoading(false);
     }

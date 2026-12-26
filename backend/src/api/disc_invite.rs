@@ -30,7 +30,8 @@ use uuid::Uuid;
 
 use crate::db;
 use crate::models::{
-    ApiResponse, MessageTarget, MessageTargetKind, PlanningTaskStatus, PlanningTaskSummary,
+    ApiErrorCode, ApiResponse, MessageTarget, MessageTargetKind, PlanningTaskStatus,
+    PlanningTaskSummary,
 };
 use crate::AppState;
 
@@ -319,13 +320,22 @@ pub async fn peer_join_as(
     Json(req): Json<PeerJoinRequest>,
 ) -> Json<ApiResponse<PeerJoinResponse>> {
     if req.token.trim().is_empty() {
-        return Json(ApiResponse::err("token required"));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::PeerToken,
+            "token required",
+        ));
     }
     if req.agent_type.trim().is_empty() {
-        return Json(ApiResponse::err("agent_type required"));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::PeerAgent,
+            "agent_type required",
+        ));
     }
     if req.session_id.trim().is_empty() {
-        return Json(ApiResponse::err("session_id required"));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::PeerSession,
+            "session_id required",
+        ));
     }
     let (agent_type, session_id) =
         db::discussion_sessions::named_session(&req.agent_type, &req.session_id)
@@ -333,19 +343,29 @@ pub async fn peer_join_as(
     // KT-37 — a declared model is recorded verbatim, never silently truncated.
     // An over-long declaration is rejected with a clear message (the client can
     // retry without it or shorten it) rather than storing a mangled name.
+    const MAX_MODEL_CHARS: usize = 200;
     if req
         .model
         .as_deref()
         .map(str::trim)
-        .is_some_and(|m| m.chars().count() > 200)
+        .is_some_and(|m| m.chars().count() > MAX_MODEL_CHARS)
     {
-        return Json(ApiResponse::err(
-            "model declaration too long (max 200 chars) — omit it or shorten it",
-        ));
+        let detail = format!(
+            "model declaration too long (max {MAX_MODEL_CHARS} chars) — omit it or shorten it"
+        );
+        return Json(
+            ApiResponse::err_coded(ApiErrorCode::PeerModel, detail)
+                .with_error_params([("max".into(), MAX_MODEL_CHARS.to_string())].into()),
+        );
     }
     let conversation_id = match normalize_conversation_id(req.conversation_id.as_deref()) {
         Ok(id) => id,
-        Err(error) => return Json(ApiResponse::err(error)),
+        Err(error) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::PeerConversation,
+                error,
+            ))
+        }
     };
 
     // The gate hashed the trimmed token: the handler looks up the same one.
@@ -371,19 +391,30 @@ pub async fn peer_join_as(
             Err(refused)
                 if refused.to_string() == db::discussion_sessions::SESSION_HELD_ELSEWHERE =>
             {
-                return Json(ApiResponse::err(refused.to_string()));
+                return Json(ApiResponse::err_coded(
+                    ApiErrorCode::PeerHeld,
+                    refused.to_string(),
+                ));
             }
             Err(local_err) => {
                 if !state.p2p.enabled() {
-                    return Json(ApiResponse::err(format!(
-                        "{local_err}. A room hosted on another Kronn needs P2P connections: \
+                    return Json(ApiResponse::err_coded(
+                        ApiErrorCode::PeerRemoteOff,
+                        format!(
+                            "{local_err}. A room hosted on another Kronn needs P2P connections: \
                          enable \"Accept P2P connections\" in Settings > Identity to join it."
-                    )));
+                        ),
+                    ));
                 }
                 match try_remote_join(&state, &token, &agent_type, &session_id, held_remote).await {
                     Ok(Some(r)) => r,
                     // No contact hosts it → surface the original local error.
-                    Ok(None) => return Json(ApiResponse::err(local_err.to_string())),
+                    Ok(None) => {
+                        return Json(ApiResponse::err_coded(
+                            ApiErrorCode::PeerJoin,
+                            local_err.to_string(),
+                        ))
+                    }
                     // KT-2369 — the host holds the room and has not shared it.
                     Err(remote_err) if remote_err.to_string() == NOT_SHARED_BY_HOST => {
                         return Json(ApiResponse::err_coded(
@@ -392,9 +423,12 @@ pub async fn peer_join_as(
                         ))
                     }
                     Err(remote_err) => {
-                        return Json(ApiResponse::err(format!(
-                            "join failed locally ({local_err}) and via contacts ({remote_err})"
-                        )))
+                        return Json(ApiResponse::err_coded(
+                            ApiErrorCode::PeerJoin,
+                            format!(
+                                "join failed locally ({local_err}) and via contacts ({remote_err})"
+                            ),
+                        ))
                     }
                 }
             }
@@ -527,7 +561,10 @@ pub async fn peer_join_as(
             r.pacing = pacing_for_disc(&state, &r.disc_id).await;
             Json(ApiResponse::ok(r))
         }
-        Err(e) => Json(ApiResponse::err(e.to_string())),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::PeerJoin,
+            e.to_string(),
+        )),
     }
 }
 
@@ -557,7 +594,6 @@ pub async fn workflow_step_join(
     State(state): State<AppState>,
     Json(req): Json<WorkflowStepJoinRequest>,
 ) -> Json<ApiResponse<WorkflowStepJoinResponse>> {
-    use crate::models::ApiErrorCode;
     let (agent_type, session_id) =
         db::discussion_sessions::named_session(&req.agent_type, &req.session_id)
             .unwrap_or_default();
@@ -791,21 +827,38 @@ pub async fn peer_resume(
     Json(mut req): Json<PeerResumeRequest>,
 ) -> Json<ApiResponse<PeerResumeResponse>> {
     if req.agent_type.trim().is_empty() {
-        return Json(ApiResponse::err("agent_type required"));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::PeerAgent,
+            "agent_type required",
+        ));
     }
     if req.session_id.trim().is_empty() {
-        return Json(ApiResponse::err("session_id required"));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::PeerSession,
+            "session_id required",
+        ));
     }
     if req.resume_token.trim().is_empty() {
-        return Json(ApiResponse::err("resume_token required"));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::PeerResumeToken,
+            "resume_token required",
+        ));
     }
     let expected_disc_id = req.expected_disc_id.map(|value| value.trim().to_string());
     if expected_disc_id.as_deref() == Some("") {
-        return Json(ApiResponse::err("expected_disc_id cannot be empty"));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::PeerExpected,
+            "expected_disc_id cannot be empty",
+        ));
     }
     let conversation_id = match normalize_conversation_id(req.conversation_id.as_deref()) {
         Ok(id) => id,
-        Err(error) => return Json(ApiResponse::err(error)),
+        Err(error) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::PeerConversation,
+                error,
+            ))
+        }
     };
     // Stored as the trimmed value the gate and every later lookup hash.
     req.next_resume_token = req
@@ -815,7 +868,8 @@ pub async fn peer_resume(
     if let Some(next) = req.next_resume_token.as_deref() {
         let suffix = next.strip_prefix("kr-resume-").unwrap_or_default();
         if suffix.len() != 32 || !suffix.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return Json(ApiResponse::err(
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::PeerNextToken,
                 "next_resume_token must be kr-resume- followed by 32 hex characters",
             ));
         }
@@ -858,7 +912,10 @@ pub async fn peer_resume(
             self_alias,
             cli_ordinal,
         })),
-        Err(e) => Json(ApiResponse::err(e.to_string())),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::PeerResume,
+            e.to_string(),
+        )),
     }
 }
 
@@ -874,7 +931,8 @@ pub async fn orchestrator_return_resume(
         || req.resume_token.trim().is_empty()
         || req.expected_child_disc_id.trim().is_empty()
     {
-        return Json(ApiResponse::err(
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::PeerReturn,
             "required orchestrator return resume field missing",
         ));
     }
@@ -886,7 +944,8 @@ pub async fn orchestrator_return_resume(
     if let Some(next) = req.next_resume_token.as_deref() {
         let suffix = next.strip_prefix("kr-resume-").unwrap_or_default();
         if suffix.len() != 32 || !suffix.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return Json(ApiResponse::err(
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::PeerNextToken,
                 "next_resume_token must be kr-resume- followed by 32 hex characters",
             ));
         }
@@ -915,7 +974,10 @@ pub async fn orchestrator_return_resume(
             self_alias: None,
             cli_ordinal: None,
         })),
-        Err(error) => Json(ApiResponse::err(error.to_string())),
+        Err(error) => Json(ApiResponse::err_coded(
+            ApiErrorCode::PeerResume,
+            error.to_string(),
+        )),
     }
 }
 
@@ -1153,7 +1215,10 @@ pub async fn peer_leave(
     let Some((agent_type, session_id)) =
         db::discussion_sessions::named_session(&req.agent_type, &req.session_id)
     else {
-        return Json(ApiResponse::err("agent_type + session_id required"));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::PeerLeaveFields,
+            "agent_type + session_id required",
+        ));
     };
     // A launch ends only a session it joined or resumed itself, even in its
     // own room: another participant's session id proves nothing.
@@ -1186,7 +1251,10 @@ pub async fn peer_leave(
 
     match res {
         Ok(r) => Json(ApiResponse::ok(r)),
-        Err(e) => Json(ApiResponse::err(e.to_string())),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::PeerLeave,
+            e.to_string(),
+        )),
     }
 }
 
@@ -1957,7 +2025,12 @@ pub async fn wait_for_peer(
                 awareness_stalled_offers = stalled;
                 messages
             }
-            Err(e) => return Json(ApiResponse::err(format!("wait_for_peer db error: {e}"))),
+            Err(e) => {
+                return Json(ApiResponse::err_coded(
+                    ApiErrorCode::PeerWait,
+                    format!("wait_for_peer db error: {e}"),
+                ))
+            }
         };
 
         if !messages.is_empty() {
@@ -2555,7 +2628,10 @@ pub async fn list_participants(
         .await;
     match res {
         Ok(list) => Json(ApiResponse::ok(list)),
-        Err(e) => Json(ApiResponse::err(e.to_string())),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::PeerParticipants,
+            e.to_string(),
+        )),
     }
 }
 
@@ -2594,7 +2670,12 @@ pub async fn invite_peer(
 
     let issued = match issued {
         Ok(i) => i,
-        Err(e) => return Json(ApiResponse::err(e.to_string())),
+        Err(e) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::PeerCreate,
+                e.to_string(),
+            ))
+        }
     };
 
     let instruction_text = invite_handoff(&issued.token);
@@ -2765,7 +2846,10 @@ pub async fn claim_by_token(
 ) -> Json<ApiResponse<ClaimByTokenResponse>> {
     let from_code = req.from_invite_code.trim().to_string();
     if from_code.is_empty() {
-        return Json(ApiResponse::err("from_invite_code required"));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::PeerContact,
+            "from_invite_code required",
+        ));
     }
     // An older peer is told to update whether P2P is on or off: the answer
     // says nothing of this side's setting.
@@ -2825,7 +2909,12 @@ pub async fn claim_by_token(
                 crate::db::contacts::PEER_REFUSED,
             ))
         }
-        Err(e) => return Json(ApiResponse::err(format!("contact lookup error: {e}"))),
+        Err(e) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::PeerLookup,
+                format!("contact lookup error: {e}"),
+            ))
+        }
     };
     let Some(key) = answer_key(&state, &caller.id).await else {
         return Json(ApiResponse::err_coded(
@@ -2853,7 +2942,12 @@ pub async fn claim_by_token(
                 proof: String::new(),
             });
         }
-        Err(e) => return Json(ApiResponse::err(format!("token resolve error: {e}"))),
+        Err(e) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::PeerResolve,
+                format!("token resolve error: {e}"),
+            ))
+        }
     };
 
     // 3. KT-2369 (D19) — with an authenticator enrolled here, a claim joins a
@@ -2915,7 +3009,12 @@ pub async fn claim_by_token(
             refusal.error_params.insert("proof".into(), proof);
             return Json(refusal);
         }
-        Err(e) => return Json(ApiResponse::err(format!("share error: {e}"))),
+        Err(e) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::PeerShare,
+                format!("share error: {e}"),
+            ))
+        }
     };
 
     // 4. Announce it again → ws_client relays it to the caller → mirrors there
@@ -3047,7 +3146,10 @@ pub async fn fetch_file(
 ) -> Json<ApiResponse<FetchFileResponse>> {
     let from_code = req.from_invite_code.trim().to_string();
     if from_code.is_empty() {
-        return Json(ApiResponse::err("from_invite_code required"));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::PeerContact,
+            "from_invite_code required",
+        ));
     }
     // An older peer is told to update whether P2P is on or off.
     if req.proof.is_empty() {
@@ -3104,7 +3206,12 @@ pub async fn fetch_file(
                 crate::db::contacts::PEER_REFUSED,
             ))
         }
-        Err(e) => return Json(ApiResponse::err(format!("contact lookup error: {e}"))),
+        Err(e) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::PeerLookup,
+                format!("contact lookup error: {e}"),
+            ))
+        }
     };
     let Some(key) = answer_key(&state, &caller.id).await else {
         return Json(ApiResponse::err_coded(
@@ -3128,7 +3235,12 @@ pub async fn fetch_file(
     {
         Ok(Some(cf)) => cf,
         Ok(None) => return not_found(),
-        Err(e) => return Json(ApiResponse::err(format!("file lookup error: {e}"))),
+        Err(e) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::PeerFile,
+                format!("file lookup error: {e}"),
+            ))
+        }
     };
 
     // Scope check: the file's discussion must be SHARED WITH this contact.
@@ -3141,7 +3253,12 @@ pub async fn fetch_file(
     {
         Ok(Some(d)) => d.shared_with.contains(&caller.id),
         Ok(None) => false,
-        Err(e) => return Json(ApiResponse::err(format!("discussion lookup error: {e}"))),
+        Err(e) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::PeerFile,
+                format!("discussion lookup error: {e}"),
+            ))
+        }
     };
     if !shared_with_caller {
         tracing::warn!(
@@ -3165,7 +3282,12 @@ pub async fn fetch_file(
     };
     let bytes = match read {
         Ok(b) => b,
-        Err(e) => return Json(ApiResponse::err(format!("read error: {e}"))),
+        Err(e) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::PeerFile,
+                format!("read error: {e}"),
+            ))
+        }
     };
     // Encoded first; the last check and the hand-off then happen together.
     let response = FetchFileResponse {
@@ -3823,6 +3945,7 @@ mod tests {
         let resp = invite_peer(State(state), Path("d-ghost".to_string())).await;
         let body = resp.0;
         assert!(!body.success);
+        assert_eq!(body.error_code.as_deref(), Some("peer_create"));
         let err = body.error.expect("error message on failure");
         assert!(err.contains("d-ghost"), "got: {err}");
         assert!(err.contains("not found"));
@@ -4411,6 +4534,8 @@ mod tests {
         )
         .await;
         assert!(!rejected.0.success);
+        assert_eq!(rejected.0.error_code.as_deref(), Some("peer_model"));
+        assert_eq!(rejected.0.error_params["max"], "200");
         assert!(rejected.0.error.unwrap().contains("too long"));
     }
 
@@ -4436,6 +4561,7 @@ mod tests {
         )
         .await;
         assert!(!rejected.0.success);
+        assert_eq!(rejected.0.error_code.as_deref(), Some("peer_conversation"));
         assert!(rejected.0.error.unwrap().contains("canonical UUID"));
         let sessions = state
             .db

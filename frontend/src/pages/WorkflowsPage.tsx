@@ -1410,7 +1410,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
             await workflowsApi.update(imported.id, { name: wanted });
             name = wanted;
           } catch (e) {
-            if (toastProp && !isStrongDeclined(e)) toastProp(userError(e), 'error');
+            if (toastProp && !isStrongDeclined(e)) toastProp(localizedRefusal(e, t, tp, locale), 'error');
           }
         }
         if (toastProp) toastProp(t(updated ? 'imp.workflowUpdated' : 'imp.workflowDone').replace('{name}', name), 'success');
@@ -1487,7 +1487,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
       ].filter(Boolean);
       if (notes.length > 0) toastProp?.(notes.join(' '), 'info');
     } catch (e) {
-      if (toastProp) toastProp(userError(e), 'error');
+      if (toastProp) toastProp(localizedRefusal(e, t, tp, locale), 'error');
     }
     openDetail(workflow.id);
     refetch();
@@ -1545,7 +1545,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
       void refetch();
       toastProp?.(t('wf.unsafeApplied', issue.step_name), 'success');
     } catch (error) {
-      if (!isStrongDeclined(error)) toastProp?.(userError(error), 'error');
+      if (!isStrongDeclined(error)) toastProp?.(localizedRefusal(error, t, tp, locale), 'error');
     }
   };
 
@@ -1575,7 +1575,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
       void refetch();
       toastProp?.(t('wf.unsafeApproved', issue.step_name), 'success');
     } catch (error) {
-      if (!isStrongDeclined(error)) toastProp?.(userError(error), 'error');
+      if (!isStrongDeclined(error)) toastProp?.(localizedRefusal(error, t, tp, locale), 'error');
     }
   };
 
@@ -1608,7 +1608,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
         'success',
       );
     } catch (error) {
-      if (!isStrongDeclined(error)) toastProp?.(userError(error), 'error');
+      if (!isStrongDeclined(error)) toastProp?.(localizedRefusal(error, t, tp, locale), 'error');
       throw error;
     }
   };
@@ -1628,7 +1628,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
       void refetch();
       toastProp?.(t('decisionPicker.changed', step.name, choice.model ?? t('decisionPicker.defaultShort')), 'success');
     } catch (error) {
-      if (!isStrongDeclined(error)) toastProp?.(userError(error), 'error');
+      if (!isStrongDeclined(error)) toastProp?.(localizedRefusal(error, t, tp, locale), 'error');
       throw error;
     }
   };
@@ -1655,7 +1655,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
       void refetch();
     } catch (error) {
       setDetailWorkflow(withStep(step));
-      if (!isStrongDeclined(error)) toastProp?.(t('wf.shadow.rows.saveFailed', userError(error)), 'error');
+      if (!isStrongDeclined(error)) toastProp?.(t('wf.shadow.rows.saveFailed', localizedRefusal(error, t, tp, locale)), 'error');
     }
   };
 
@@ -2028,7 +2028,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
     try {
       if (await updateWorkflowOnce(wf.id, patch)) refetch();
     } catch (e) {
-      console.warn('Workflow action failed:', e);
+      if (!isStrongDeclined(e)) toastProp?.(localizedRefusal(e, t, tp, locale), 'error');
     }
   };
   const setDetailEnabled = async (id: string, enabled: boolean) => {
@@ -2041,7 +2041,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
       if (toastProp) toastProp(t(enabled ? 'wf.enabledToast' : 'wf.disabledToast'), 'success');
       refetch();
     } catch (e) {
-      if (toastProp && !isStrongDeclined(e)) toastProp(String(e), 'error');
+      if (toastProp && !isStrongDeclined(e)) toastProp(localizedRefusal(e, t, tp, locale), 'error');
     }
   };
   const handleToggle = (wf: WorkflowSummary) => toggleWorkflowField(wf, { enabled: !wf.enabled });
@@ -2081,9 +2081,8 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
     });
     try {
       await workflowsApi.cancelRun(workflowId, runId);
-    } catch {
-      // Refetch reconciles the UI; errors here mean the run was already
-      // finished or the registry lost the token — nothing actionable.
+    } catch (error) {
+      if (isLocalizedRefusal(error)) toastProp?.(localizedRefusal(error, t, tp, locale), 'error');
     }
     refetch();
   };
@@ -2288,7 +2287,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
         durationMs: response.duration_ms,
       });
     } catch (error) {
-      setRunQEState({ runId: null, busy: false, data: null, error: userError(error), durationMs: null });
+      setRunQEState({ runId: null, busy: false, data: null, error: localizedRefusal(error, t, tp, locale), durationMs: null });
     }
   };
 
@@ -2447,7 +2446,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
     } catch (e) {
       // The form keeps its values so the user can fix and relaunch.
       console.warn('Launch failed:', e);
-      if (!reportAgentsRefusal(e)) toastProp?.(t('qp.launch.failed', userError(e)), 'error');
+      if (!reportAgentsRefusal(e)) toastProp?.(t('qp.launch.failed', localizedRefusal(e, t, tp, locale)), 'error');
     } finally {
       launchingRef.current = false;
       setLaunching(false);
@@ -2539,7 +2538,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
       onNavigateDiscussion?.(disc.id);
     } catch (e) {
       console.warn('QP improve failed:', e);
-      if (!reportAgentsRefusal(e) && toastProp) toastProp(userError(e), 'error');
+      if (!reportAgentsRefusal(e) && toastProp) toastProp(localizedRefusal(e, t, tp, locale), 'error');
     }
   };
 
@@ -2810,7 +2809,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
       onNavigateDiscussion(disc.id);
     } catch (e) {
       console.warn('Failed to create AI discussion:', e);
-      reportAgentsRefusal(e);
+      if (!reportAgentsRefusal(e) && isLocalizedRefusal(e)) toastProp?.(localizedRefusal(e, t, tp, locale), 'error');
     }
   };
 

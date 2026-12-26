@@ -1347,6 +1347,19 @@ describe('WorkflowWizard — save handler', () => {
     expect(onDone).not.toHaveBeenCalled();
   });
 
+  it('shows the JSON limit and its precise diagnostic together, once', async () => {
+    const raw = 'Étape de données : JSON manquant';
+    createMock.mockRejectedValueOnce(new ApiRequestError(raw, 'workflow_json_data', {
+      error: raw, error_params: { max: '1' },
+    }));
+    toSummary();
+    fireEvent.click(screen.getByText('wiz.create'));
+    const alert = (await screen.findByText('refusal.workflowJsonData:1')).closest('[role="alert"]');
+    expect(alert?.querySelector('details')).toHaveTextContent(raw);
+    expect(alert?.querySelector('details')).toHaveAttribute('open');
+    expect(alert?.textContent?.split(raw)).toHaveLength(2);
+  });
+
   it('explains a coded save refusal, keeps the draft and folds the technical detail', async () => {
     const raw = 'Workflow name too long (max 200 chars)';
     createMock.mockRejectedValueOnce(new ApiRequestError(raw, 'workflow_save_name_long', {

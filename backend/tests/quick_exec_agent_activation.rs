@@ -787,6 +787,7 @@ async fn an_activation_is_refused_once_a_variable_switched_to_a_project_secret()
 
     let clicked = call(&fx.app, &Caller::Human, "POST", &activate_path(&id), read).await;
     assert_ne!(clicked["success"], true, "{clicked}");
+    assert_eq!(clicked["error_code"], "quick_exec_changed", "{clicked}");
     assert!(
         clicked["error"]
             .as_str()

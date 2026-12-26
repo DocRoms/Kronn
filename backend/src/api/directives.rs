@@ -80,6 +80,13 @@ pub async fn update(
 pub async fn delete(Path(id): Path<String>, _state: State<AppState>) -> Json<ApiResponse<bool>> {
     match directives::delete_custom_directive(&id) {
         Ok(deleted) => Json(ApiResponse::ok(deleted)),
-        Err(e) => Json(ApiResponse::err(e)),
+        Err(e) => Json(ApiResponse::err_coded(
+            if id.starts_with("custom-") {
+                ApiErrorCode::InstructionDeleteFailed
+            } else {
+                ApiErrorCode::InstructionBuiltin
+            },
+            e,
+        )),
     }
 }

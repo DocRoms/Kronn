@@ -8,6 +8,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Layers, FlaskConical, ArrowUpCircle, ArrowRight, CheckCircle2, RefreshCw } from 'lucide-react';
 import { useT } from '../lib/I18nContext';
+import { localizedRefusal } from '../lib/userError';
 import { pages as pagesApi, workflows as workflowsApi, skills as skillsApi, quickPrompts as quickPromptsApi } from '../lib/api';
 import { automationPath, workflowPath, workflowShadowSettingsPath } from '../lib/routes';
 import { skillBaseId, skillPinnedVersion } from '../lib/automationSkills';
@@ -100,7 +101,7 @@ export function LivePageResources({ pageId, onNavigateWorkflow }: Props) {
       setDone(saved);
       refresh();
     } catch (e) {
-      if (!isStrongDeclined(e)) setError(String((e as Error).message ?? e));
+      if (!isStrongDeclined(e)) setError(localizedRefusal(e, t, tp));
     }
   });
 
@@ -126,7 +127,7 @@ export function LivePageResources({ pageId, onNavigateWorkflow }: Props) {
         : t('pages.resources.promotedQp', resource.name, label));
       refresh();
     } catch (e) {
-      setError(String((e as Error).message ?? e));
+      setError(localizedRefusal(e, t, tp));
     } finally {
       setPromoting(null);
     }

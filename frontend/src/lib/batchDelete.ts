@@ -2,7 +2,7 @@
 // Isolated child's worktree and branch. A refusal and each kept item come with a
 // code the interface words (KT-2270); the English texts stay for agents.
 
-import { localizedRefusal, refusalDetail, refusalMessage, refusalParams } from './userError';
+import { localizedRefusal, refusalDetail, refusalParams } from './userError';
 import { ApiRequestError } from './apiRequestError';
 import type { BatchDeleteKept, BatchDeleteKeptReason } from '../types/generated';
 
@@ -123,7 +123,7 @@ export async function stopBatch(
     deps.forget(runId);
     deps.refresh();
   } catch (e) {
-    deps.toast(deps.t('disc.batchStopError', isBatchGone(e) ? deps.t('refusal.batchGone') : refusalMessage(e)), 'error');
+    deps.toast(deps.t('disc.batchStopError', batchRefusalText(e, deps.t)), 'error');
   }
 }
 

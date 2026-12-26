@@ -2,7 +2,7 @@
 use crate::models::{ApiErrorCode, ApiResponse};
 
 pub(super) struct Refusal {
-    code: ApiErrorCode,
+    pub(super) code: ApiErrorCode,
     pub detail: String,
     max: Option<usize>,
 }

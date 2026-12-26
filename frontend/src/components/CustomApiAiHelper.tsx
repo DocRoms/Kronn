@@ -17,6 +17,7 @@ import {
   ClipboardPaste, Link2, MessageSquareText, AlertTriangle,
 } from 'lucide-react';
 import { assistantConversations, discussions as discussionsApi } from '../lib/api';
+import { isLocalizedRefusal, localizedRefusal } from '../lib/userError';
 import { isLocaleLoaded, loadLocale, t as translate, type UILocale } from '../lib/i18n';
 import type { AgentType, AssistantConversation, CustomApiPayload } from '../types/generated';
 import { sanitizeForAssistant, scrubSecrets } from '../lib/assistantSecrets';
@@ -265,7 +266,7 @@ export function CustomApiAiHelper({
     } catch (e) {
       if (session !== sessionRef.current) return;
       console.error('[CustomApiAiHelper] startWithAgent failed:', e);
-      setError(launchRefusal(t, e) ?? String(e));
+      setError(launchRefusal(t, e) ?? (isLocalizedRefusal(e) ? localizedRefusal(e, t) : String(e)));
     }
   }, [t, configLanguage, agentLocale, agentT, formSnapshot.name, targetId, onConversationStarted, beginSession, formSecrets]);
 

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { AlertTriangle } from 'lucide-react';
 import { useT } from '../../lib/I18nContext';
+import { isLocalizedRefusal, localizedRefusal } from '../../lib/userError';
 import { workflows as workflowsApi } from '../../lib/api';
 import type { ExecScriptFile, ExecScriptFileStatus } from '../../types/generated';
 import { parseScriptPaths } from './execScriptPaths';
@@ -24,7 +25,7 @@ const STATE_COLOR: Record<ExecScriptFileStatus['state'], string> = {
 export function ExecScriptFilesEditor({ files, projectId, onChange }: Props) {
   const { t } = useT();
   const [text, setText] = useState(() => files.map(file => file.path).join('\n'));
-  const [statuses, setStatuses] = useState<{ key: string; list: ExecScriptFileStatus[] } | null>(null);
+  const [statuses, setStatuses] = useState<{ key: string; list: ExecScriptFileStatus[]; error?: unknown } | null>(null);
   const key = JSON.stringify([projectId ?? null, files]);
 
   useEffect(() => {
@@ -33,7 +34,7 @@ export function ExecScriptFilesEditor({ files, projectId, onChange }: Props) {
     const timer = setTimeout(() => {
       workflowsApi.execScriptStatus({ project_id: projectId, files })
         .then(list => { if (alive) setStatuses({ key, list }); })
-        .catch(() => { if (alive) setStatuses({ key, list: [] }); });
+        .catch(error => { if (alive) setStatuses({ key, list: [], error }); });
     }, 300);
     return () => { alive = false; clearTimeout(timer); };
   }, [projectId, files, key]);
@@ -67,6 +68,9 @@ export function ExecScriptFilesEditor({ files, projectId, onChange }: Props) {
           <AlertTriangle size={12} />
           <span className="flex-1">{t('wiz.execScriptsNoProject')}</span>
         </div>
+      )}
+      {projectId && files.length > 0 && statuses?.key === key && isLocalizedRefusal(statuses.error) && (
+        <p role="alert" className="text-xs text-error mt-1">{localizedRefusal(statuses.error, t)}</p>
       )}
       {current.length > 0 && (
         <ul className="text-xs mt-1" style={{ listStyle: 'none', padding: 0 }} data-testid="exec-script-status">

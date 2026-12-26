@@ -10,6 +10,7 @@ import { useConfirm } from './ui/useConfirm';
 import { Button } from './ui/Button';
 import { Drawer } from './ui/Drawer';
 import { useT } from '../lib/I18nContext';
+import { localizedRefusal } from '../lib/userError';
 import { skills as skillsApi } from '../lib/api';
 import type { SkillVersion } from '../types/generated';
 import { diffLines } from '../lib/qp-history-diff';
@@ -28,7 +29,7 @@ interface Props {
 interface Load {
   key: string;
   history: SkillVersion[];
-  error: string | null;
+  error: unknown;
 }
 
 const EMPTY: SkillVersion[] = [];
@@ -59,7 +60,7 @@ export default function SkillHistoryDrawer({ skillId, skillName, refreshKey, onR
   const current = open && load?.key === key;
   const history = current ? load.history : EMPTY;
   const loading = open && !current;
-  const error = actionError ?? (current ? load.error : null);
+  const error = actionError ?? (current && load.error != null ? localizedRefusal(load.error, t) : null);
 
   useEffect(() => {
     let cancelled = false;
@@ -72,7 +73,7 @@ export default function SkillHistoryDrawer({ skillId, skillName, refreshKey, onR
       } catch (e) {
         if (cancelled) return;
         setCount(0);
-        setLoad({ key, history: [], error: String((e as Error).message ?? e) });
+        setLoad({ key, history: [], error: e });
       }
     })();
     return () => { cancelled = true; };
@@ -99,7 +100,7 @@ export default function SkillHistoryDrawer({ skillId, skillName, refreshKey, onR
       setReloads(n => n + 1);
       onRestored?.();
     } catch (e) {
-      setActionError(String((e as Error).message ?? e));
+      setActionError(localizedRefusal(e, t));
     } finally {
       setRestoring(null);
     }

@@ -4,6 +4,7 @@ import { describeViolations, runAxe } from '../../test/axe';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { I18nProvider } from '../../lib/I18nContext';
+import { ApiRequestError } from '../../lib/apiRequestError';
 import type { ReactElement } from 'react';
 import type { SkillVersion } from '../../types/generated';
 
@@ -38,6 +39,13 @@ beforeEach(() => {
 });
 
 describe('SkillHistoryDrawer (KT-1434)', () => {
+  it('words a refused history read in the current locale', async () => {
+    vi.mocked(skillsApi.history).mockRejectedValue(new ApiRequestError('IO detail', 'instruction_history_failed'));
+    wrap(<SkillHistoryDrawer skillId="custom-review" skillName="Review" refreshKey="a" />);
+    fireEvent.click(screen.getByTestId('skill-history-toggle'));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Impossible de charger les versions du skill');
+  });
+
   it('counts the versions and shows the diff of a version with the previous one', async () => {
     wrap(<SkillHistoryDrawer skillId="custom-review" skillName="Review" refreshKey="a" />);
     await waitFor(() => expect(screen.getByTestId('skill-history-toggle').textContent).toContain('2'));

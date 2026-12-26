@@ -60,7 +60,7 @@ import '../../pages/WorkflowsPage.css';
 import { usePlural } from '../settings/usePlural';
 import { runStatusLabel, stepTypeLabel } from '../../lib/automationLabels';
 import { isStrongDeclined } from '../../lib/strongConfirm';
-import { localizedRefusal, runActionRefusal } from '../../lib/userError';
+import { isLocalizedRefusal, localizedRefusal, runActionRefusal } from '../../lib/userError';
 import { Notice } from '../ui/Notice';
 import { formatTenthsOfSecond, tenthsOfSecond } from '../../lib/secondsFormat';
 
@@ -1951,7 +1951,8 @@ export function WorkflowDetail({ workflow, runs, availableAgentTypes, agentChoic
     try {
       await workflowsApi.cancelRun(workflow.id, runId);
     } catch (e) {
-      console.warn('cancelRun failed:', e);
+      if (isLocalizedRefusal(e)) toast?.(localizedRefusal(e, t, tp, locale), 'error');
+      else console.warn('cancelRun failed:', e);
     }
   };
 
@@ -2695,17 +2696,10 @@ export function WorkflowDetail({ workflow, runs, availableAgentTypes, agentChoic
               onDelete={() => onDeleteRun(run.id)}
               onCancel={async () => {
                 try {
-                  const res = await workflowsApi.cancelRun(workflow.id, run.id);
-                  // No toast system here — use a silent refresh so the user
-                  // sees the status flip to Cancelled without a popup.
-                  // (Removed console.info — eslint no-console; the WS event
-                  // path provides confirmation.)
-                  void res;
+                  await workflowsApi.cancelRun(workflow.id, run.id);
                   onRefresh();
-                } catch {
-                  // Cancel errors are rare (run already finished, registry
-                  // poisoned) — the UI refreshes automatically via onRefresh
-                  // so we just swallow silently.
+                } catch (error) {
+                  if (isLocalizedRefusal(error)) toast?.(localizedRefusal(error, t, tp, locale), 'error');
                 }
               }}
               onOpenRootRun={run.parent_run_id && onNavigateToRun ? async () => {

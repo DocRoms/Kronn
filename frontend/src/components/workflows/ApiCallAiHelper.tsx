@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Bot, X, Send, Sparkles, Loader2, Minus, Maximize2, ClipboardPaste, Link2, MessageSquareText } from 'lucide-react';
 import '../aiHelper.css';
 import { assistantConversations, discussions as discussionsApi } from '../../lib/api';
+import { isLocalizedRefusal, localizedRefusal } from '../../lib/userError';
 import { isLocaleLoaded, loadLocale, t as translate, type UILocale } from '../../lib/i18n';
 import type { AgentType, AssistantConversation, McpServer, WorkflowStep } from '../../types/generated';
 import { sanitizeForAssistant, scrubSecrets } from '../../lib/assistantSecrets';
@@ -362,7 +363,7 @@ export function ApiCallAiHelper({
     } catch (e) {
       if (session !== sessionRef.current) return;
       console.error('[ApiCallAiHelper] startWithAgent failed:', e);
-      setError(launchRefusal(t, e) ?? String(e));
+      setError(launchRefusal(t, e) ?? (isLocalizedRefusal(e) ? localizedRefusal(e, t) : String(e)));
     }
   }, [projectId, selectedServer, step, stepKey, lastTestResponse, lastTestError, t, configLanguage, agentLocale, agentT, ownerId, onConversationStarted, beginSession, formSecrets]);
 

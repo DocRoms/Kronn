@@ -575,16 +575,19 @@ pub async fn disc_git_status(
         .await
         {
             Ok(status) => Json(ApiResponse::ok(status)),
-            Err(error) => Json(ApiResponse::err(error)),
+            Err(error) => Json(ApiResponse::err_coded(ApiErrorCode::DiscGitStatus, error)),
         };
     }
     let (work_dir, _) =
         match resolve_discussion_work_dir(&state, &id, query.workspace_id.as_deref()).await {
             Ok(v) => v,
-            Err(e) => return Json(ApiResponse::err(e)),
+            Err(e) => return Json(ApiResponse::err_coded(ApiErrorCode::DiscGitWorkspace, e)),
         };
     if let Err(reason) = git_allowed_in(&work_dir) {
-        return Json(ApiResponse::err(reason));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::DiscGitUnavailable,
+            reason,
+        ));
     }
     let display_path = work_dir.to_string_lossy().to_string();
     let status_dir = work_dir;
@@ -628,7 +631,7 @@ pub async fn disc_git_status(
             }
             Json(ApiResponse::ok(status))
         }
-        Err(e) => Json(ApiResponse::err(e)),
+        Err(e) => Json(ApiResponse::err_coded(ApiErrorCode::DiscGitStatus, e)),
     }
 }
 
@@ -649,7 +652,10 @@ pub async fn disc_git_diff(
     Query(query): Query<DiscGitDiffQuery>,
 ) -> Json<ApiResponse<GitDiffResponse>> {
     if query.path.contains("..") {
-        return Json(ApiResponse::err("Invalid path"));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::DiscGitPath,
+            "Invalid path",
+        ));
     }
 
     if query.committed.unwrap_or(false) {
@@ -657,7 +663,12 @@ pub async fn disc_git_diff(
             let context = selected_workspace_context(&state, &id, workspace_id).await;
             let (workspace, project, _execution, delivery) = match context {
                 Ok(context) => context,
-                Err(error) => return Json(ApiResponse::err(error)),
+                Err(error) => {
+                    return Json(ApiResponse::err_coded(
+                        ApiErrorCode::DiscGitWorkspace,
+                        error,
+                    ))
+                }
             };
             let head = delivery
                 .as_ref()
@@ -672,7 +683,7 @@ pub async fn disc_git_diff(
                 .await;
                 return match diff {
                     Ok(diff) => Json(ApiResponse::ok(diff)),
-                    Err(error) => Json(ApiResponse::err(error)),
+                    Err(error) => Json(ApiResponse::err_coded(ApiErrorCode::DiscGitDiff, error)),
                 };
             }
         }
@@ -681,7 +692,7 @@ pub async fn disc_git_diff(
     let (work_dir, _) =
         match resolve_discussion_work_dir(&state, &id, query.workspace_id.as_deref()).await {
             Ok(v) => v,
-            Err(e) => return Json(ApiResponse::err(e)),
+            Err(e) => return Json(ApiResponse::err_coded(ApiErrorCode::DiscGitWorkspace, e)),
         };
 
     let file_path = query.path.clone();
@@ -698,7 +709,7 @@ pub async fn disc_git_diff(
 
     match result {
         Ok(diff) => Json(ApiResponse::ok(diff)),
-        Err(e) => Json(ApiResponse::err(e)),
+        Err(e) => Json(ApiResponse::err_coded(ApiErrorCode::DiscGitDiff, e)),
     }
 }
 
@@ -709,21 +720,30 @@ pub async fn disc_git_commit(
     Json(req): Json<DiscGitCommitRequest>,
 ) -> Json<ApiResponse<GitCommitResponse>> {
     if req.files.is_empty() {
-        return Json(ApiResponse::err("No files specified"));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::DiscGitFiles,
+            "No files specified",
+        ));
     }
     if req.message.is_empty() {
-        return Json(ApiResponse::err("Commit message is required"));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::DiscGitMessage,
+            "Commit message is required",
+        ));
     }
     for f in &req.files {
         if f.contains("..") {
-            return Json(ApiResponse::err(format!("Invalid file path: {}", f)));
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::DiscGitPath,
+                format!("Invalid file path: {}", f),
+            ));
         }
     }
 
     let (work_dir, _) =
         match resolve_discussion_work_dir(&state, &id, req.workspace_id.as_deref()).await {
             Ok(v) => v,
-            Err(e) => return Json(ApiResponse::err(e)),
+            Err(e) => return Json(ApiResponse::err_coded(ApiErrorCode::DiscGitWorkspace, e)),
         };
 
     let files = req.files.clone();
@@ -738,7 +758,7 @@ pub async fn disc_git_commit(
 
     match result {
         Ok(resp) => Json(ApiResponse::ok(resp)),
-        Err(e) => Json(ApiResponse::err(e)),
+        Err(e) => Json(ApiResponse::err_coded(ApiErrorCode::DiscGitCommit, e)),
     }
 }
 
@@ -751,12 +771,12 @@ pub async fn disc_git_push(
     let (work_dir, _) =
         match resolve_discussion_work_dir(&state, &id, req.workspace_id.as_deref()).await {
             Ok(v) => v,
-            Err(e) => return Json(ApiResponse::err(e)),
+            Err(e) => return Json(ApiResponse::err_coded(ApiErrorCode::DiscGitWorkspace, e)),
         };
 
     let own_branch = match discussion_push_branch(&state, &id, req.workspace_id.as_deref()).await {
         Ok(v) => v,
-        Err(e) => return Json(ApiResponse::err(e)),
+        Err(e) => return Json(ApiResponse::err_coded(ApiErrorCode::DiscGitBranch, e)),
     };
     let github_env = discussion_github_env(&state, &id).await;
     let result = tokio::task::spawn_blocking(move || {
@@ -767,7 +787,7 @@ pub async fn disc_git_push(
 
     match result {
         Ok(resp) => Json(ApiResponse::ok(resp)),
-        Err(e) => Json(ApiResponse::err(e)),
+        Err(e) => Json(ApiResponse::err_coded(ApiErrorCode::DiscGitPush, e)),
     }
 }
 
@@ -788,27 +808,53 @@ pub async fn worktree_unlock(
         .await
     {
         Ok(Some(d)) => d,
-        Ok(None) => return Json(ApiResponse::err("Discussion not found")),
-        Err(e) => return Json(ApiResponse::err(format!("DB error: {}", e))),
+        Ok(None) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::DiscussionMissing,
+                "Discussion not found",
+            ))
+        }
+        Err(e) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::DiscussionReadFailed,
+                format!("DB error: {}", e),
+            ))
+        }
     };
 
     // KT-1645 — a review has no branch to re-lock, and without its worktree its
     // agent would have only the project's main checkout left.
     if disc.workspace_mode == crate::core::worktree::REVIEW_WORKSPACE_MODE {
-        return Json(ApiResponse::err(
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::DiscGitReview,
             "A review's worktree cannot be unlocked: delete the discussion to remove it",
         ));
     }
 
     let wp = match &disc.workspace_path {
         Some(p) if crate::core::worktree::is_worktree_path(std::path::Path::new(p)) => p.clone(),
-        Some(_) => return Json(ApiResponse::err("Workspace is not a worktree")),
-        None => return Json(ApiResponse::err("No worktree to unlock")),
+        Some(_) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::DiscGitNotWorktree,
+                "Workspace is not a worktree",
+            ))
+        }
+        None => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::DiscGitNoWorktree,
+                "No worktree to unlock",
+            ))
+        }
     };
 
     let pid = match &disc.project_id {
         Some(p) => p.clone(),
-        None => return Json(ApiResponse::err("No project associated")),
+        None => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::DiscGitNoProject,
+                "No project associated",
+            ))
+        }
     };
 
     let project_path = state
@@ -821,7 +867,10 @@ pub async fn worktree_unlock(
         .unwrap_or_default();
 
     if project_path.is_empty() {
-        return Json(ApiResponse::err("Project not found"));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::ProjectMissing,
+            "Project not found",
+        ));
     }
 
     let repo_path = crate::core::scanner::resolve_host_path(&project_path);
@@ -832,7 +881,10 @@ pub async fn worktree_unlock(
     })
     .await;
     if let Err(e) = removed {
-        return Json(ApiResponse::err(format!("Failed to unlock: {}", e)));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::DiscGitUnlock,
+            format!("Failed to unlock: {}", e),
+        ));
     }
 
     // Clear workspace_path in DB (worktree_branch stays so we can re-lock later)
@@ -879,18 +931,32 @@ pub async fn worktree_lock(
         .await
     {
         Ok(Some(d)) => d,
-        Ok(None) => return Json(ApiResponse::err("Discussion not found")),
-        Err(e) => return Json(ApiResponse::err(format!("DB error: {}", e))),
+        Ok(None) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::DiscussionMissing,
+                "Discussion not found",
+            ))
+        }
+        Err(e) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::DiscussionReadFailed,
+                format!("DB error: {}", e),
+            ))
+        }
     };
 
     if disc.workspace_path.is_some() {
-        return Json(ApiResponse::err("Worktree already locked"));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::DiscGitLocked,
+            "Worktree already locked",
+        ));
     }
 
     let branch = match &disc.worktree_branch {
         Some(b) => b.clone(),
         None => {
-            return Json(ApiResponse::err(
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::DiscGitNoBranch,
                 "No branch associated with this discussion",
             ))
         }
@@ -898,7 +964,12 @@ pub async fn worktree_lock(
 
     let pid = match &disc.project_id {
         Some(p) => p.clone(),
-        None => return Json(ApiResponse::err("No project associated")),
+        None => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::DiscGitNoProject,
+                "No project associated",
+            ))
+        }
     };
 
     let project = match state
@@ -907,7 +978,12 @@ pub async fn worktree_lock(
         .await
     {
         Ok(Some(p)) => p,
-        _ => return Json(ApiResponse::err("Project not found")),
+        _ => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::ProjectMissing,
+                "Project not found",
+            ))
+        }
     };
 
     let repo_path = crate::core::scanner::resolve_host_path(&project.path);
@@ -944,7 +1020,10 @@ pub async fn worktree_lock(
                 info.path
             )))
         }
-        Err(e) => Json(ApiResponse::err(format!("Failed to lock: {}", e))),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::DiscGitLock,
+            format!("Failed to lock: {}", e),
+        )),
     }
 }
 
@@ -982,9 +1061,8 @@ pub struct TestModeEnterResponse {
 }
 
 /// Envelope wrapping either a successful enter or a structured preflight
-/// blocker. Using a dedicated enum (rather than `ApiResponse::err(...)`)
-/// lets the UI match on `kind` to show the right modal (commit CTA vs
-/// stash-or-cancel dialog) instead of parsing free-form error strings.
+/// blocker. The UI matches on the structured kind to offer a commit
+/// or a stash dialog without parsing free-form error strings.
 #[derive(serde::Serialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum TestModeEnterResult {
@@ -1002,7 +1080,7 @@ pub struct TestModeExitResponse {
     /// succeeded — the user is back on `restored_branch`, test_mode
     /// fields are cleared in the DB — but the operator may need to
     /// `git stash list` / `git stash pop` manually. `None` on the
-    /// happy path. Pre-fix this travelled as `ApiResponse::err(...)`,
+    /// happy path. This used to travel as an error response,
     /// which made the frontend think the entire exit had failed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub warning: Option<String>,
@@ -1032,7 +1110,7 @@ pub async fn test_mode_enter(
 ) -> Json<ApiResponse<TestModeEnterResult>> {
     // Inline shortcut — preflight blockers travel inside `ApiResponse::ok`
     // because the request itself succeeded (we answered with a reason);
-    // only infra failures use `ApiResponse::err(...)`. The UI matches on
+    // only infrastructure failures are errors. The UI matches on
     // `status: "blocked"` (tag) to show the right modal.
     let blocked = |kind: &str, message: String, details: Option<serde_json::Value>| {
         Json(ApiResponse::ok(TestModeEnterResult::Blocked(
@@ -1054,8 +1132,18 @@ pub async fn test_mode_enter(
         .await
     {
         Ok(Some(d)) => d,
-        Ok(None) => return Json(ApiResponse::err("Discussion not found")),
-        Err(e) => return Json(ApiResponse::err(format!("DB error: {}", e))),
+        Ok(None) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::DiscussionMissing,
+                "Discussion not found",
+            ))
+        }
+        Err(e) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::DiscussionReadFailed,
+                format!("DB error: {}", e),
+            ))
+        }
     };
 
     if disc.test_mode_restore_branch.is_some() {
@@ -1088,7 +1176,12 @@ pub async fn test_mode_enter(
         .await
     {
         Ok(Some(p)) => p,
-        _ => return Json(ApiResponse::err("Project not found")),
+        _ => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::ProjectMissing,
+                "Project not found",
+            ))
+        }
     };
 
     let repo_path = crate::core::scanner::resolve_host_path(&project.path);
@@ -1110,7 +1203,12 @@ pub async fn test_mode_enter(
                     Some(serde_json::json!({ "files": files })),
                 );
             }
-            Err(e) => return Json(ApiResponse::err(format!("Failed to check worktree: {}", e))),
+            Err(e) => {
+                return Json(ApiResponse::err_coded(
+                    ApiErrorCode::DiscGitCheck,
+                    format!("Failed to check worktree: {}", e),
+                ))
+            }
             _ => {}
         }
     }
@@ -1124,10 +1222,10 @@ pub async fn test_mode_enter(
     let state_before = match state_before {
         Ok(s) => s,
         Err(e) => {
-            return Json(ApiResponse::err(format!(
-                "Failed to check main repo: {}",
-                e
-            )))
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::DiscGitCheck,
+                format!("Failed to check main repo: {}", e),
+            ))
         }
     };
 
@@ -1167,10 +1265,10 @@ pub async fn test_mode_enter(
             }
             Ok(false) => {} // no-op, tree cleaned itself between checks
             Err(e) => {
-                return Json(ApiResponse::err(format!(
-                    "Failed to stash dirty files: {}",
-                    e
-                )))
+                return Json(ApiResponse::err_coded(
+                    ApiErrorCode::DiscGitStash,
+                    format!("Failed to stash dirty files: {}", e),
+                ))
             }
         }
     }
@@ -1190,10 +1288,10 @@ pub async fn test_mode_enter(
         })
         .await;
         if let Err(e) = removed {
-            return Json(ApiResponse::err(format!(
-                "Failed to unlock worktree: {}",
-                e
-            )));
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::DiscGitUnlock,
+                format!("Failed to unlock worktree: {}", e),
+            ));
         }
         let did = disc.id.clone();
         if let Err(e) = state
@@ -1237,10 +1335,10 @@ pub async fn test_mode_enter(
     })
     .await;
     if let Err(e) = checked_out {
-        return Json(ApiResponse::err(format!(
-            "Checkout failed, rolled back: {}",
-            e
-        )));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::DiscGitCheckout,
+            format!("Checkout failed, rolled back: {}", e),
+        ));
     }
 
     // ── Persist test-mode state in DB ────────────────────────────────────
@@ -1290,9 +1388,13 @@ pub async fn test_mode_enter(
             }
         })
         .await;
-        return Json(ApiResponse::err(format!(
+        let detail = format!(
             "Could not persist test-mode restore state ({e}) — checkout rolled back to `{previous_branch}`"
-        )));
+        );
+        return Json(
+            ApiResponse::err_coded(ApiErrorCode::DiscGitRestoreState, detail)
+                .with_error_params([("branch".into(), previous_branch)].into()),
+        );
     }
 
     tracing::info!(
@@ -1327,19 +1429,39 @@ pub async fn test_mode_exit(
         .await
     {
         Ok(Some(d)) => d,
-        Ok(None) => return Json(ApiResponse::err("Discussion not found")),
-        Err(e) => return Json(ApiResponse::err(format!("DB error: {}", e))),
+        Ok(None) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::DiscussionMissing,
+                "Discussion not found",
+            ))
+        }
+        Err(e) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::DiscussionReadFailed,
+                format!("DB error: {}", e),
+            ))
+        }
     };
 
     let restore_branch = match &disc.test_mode_restore_branch {
         Some(b) if !b.is_empty() => b.clone(),
-        _ => return Json(ApiResponse::err("Not in test mode")),
+        _ => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::DiscGitTestInactive,
+                "Not in test mode",
+            ))
+        }
     };
     let stash_ref = disc.test_mode_stash_ref.clone();
 
     let pid = match &disc.project_id {
         Some(p) => p.clone(),
-        None => return Json(ApiResponse::err("Discussion has no project")),
+        None => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::DiscGitNoProject,
+                "Discussion has no project",
+            ))
+        }
     };
     let project = match state
         .db
@@ -1347,7 +1469,12 @@ pub async fn test_mode_exit(
         .await
     {
         Ok(Some(p)) => p,
-        _ => return Json(ApiResponse::err("Project not found")),
+        _ => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::ProjectMissing,
+                "Project not found",
+            ))
+        }
     };
     let repo_path = crate::core::scanner::resolve_host_path(&project.path);
 
@@ -1360,10 +1487,14 @@ pub async fn test_mode_exit(
     })
     .await;
     if let Err(e) = checked_out {
-        return Json(ApiResponse::err(format!(
+        let detail = format!(
             "Failed to checkout back to `{}`: {}. Resolve manually, then call /test-mode/exit again.",
             restore_branch, e
-        )));
+        );
+        return Json(
+            ApiResponse::err_coded(ApiErrorCode::DiscGitRestore, detail)
+                .with_error_params([("branch".into(), restore_branch)].into()),
+        );
     }
 
     // Pop the stash if we had one. On conflict we warn but leave the
@@ -1466,14 +1597,18 @@ pub async fn disc_exec(
 ) -> Json<ApiResponse<ExecResponse>> {
     let cmd = req.command.trim().to_string();
     if cmd.is_empty() {
-        return Json(ApiResponse::err("Empty command"));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::DiscGitCommandEmpty,
+            "Empty command",
+        ));
     }
 
     // Require full_access on at least one agent (only enforced when agents are installed)
     {
         let config = state.config.read().await;
         if config.agents.any_installed() && !config.agents.any_full_access() {
-            return Json(ApiResponse::err(
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::DiscGitAccess,
                 "Terminal requires full_access enabled on at least one agent",
             ));
         }
@@ -1481,19 +1616,27 @@ pub async fn disc_exec(
 
     // Validate command against strict allowlist
     if let Err(msg) = super::git_ops::validate_exec_command(&cmd) {
-        return Json(ApiResponse::err(msg));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::DiscGitCommandRefused,
+            msg,
+        ));
     }
 
     let (work_dir, _) =
         match resolve_discussion_work_dir(&state, &id, req.workspace_id.as_deref()).await {
             Ok(v) => v,
-            Err(e) => return Json(ApiResponse::err(e)),
+            Err(e) => return Json(ApiResponse::err_coded(ApiErrorCode::DiscGitWorkspace, e)),
         };
 
     // Rate-limit concurrent exec calls via the shared agent semaphore
     let _permit = match state.agent_semaphore.acquire().await {
         Ok(p) => p,
-        Err(_) => return Json(ApiResponse::err("Server is shutting down")),
+        Err(_) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::DiscGitShutdown,
+                "Server is shutting down",
+            ))
+        }
     };
 
     let github_env = discussion_github_env(&state, &id).await;
@@ -1504,7 +1647,10 @@ pub async fn disc_exec(
 
     match result {
         Ok(resp) => Json(ApiResponse::ok(resp)),
-        Err(e) => Json(ApiResponse::err(e)),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::DiscGitCommandFailed,
+            e,
+        )),
     }
 }
 
@@ -1517,12 +1663,12 @@ pub async fn disc_create_pr(
     let (work_dir, _) =
         match resolve_discussion_work_dir(&state, &id, req.workspace_id.as_deref()).await {
             Ok(v) => v,
-            Err(e) => return Json(ApiResponse::err(e)),
+            Err(e) => return Json(ApiResponse::err_coded(ApiErrorCode::DiscGitWorkspace, e)),
         };
 
     let own_branch = match discussion_push_branch(&state, &id, req.workspace_id.as_deref()).await {
         Ok(v) => v,
-        Err(e) => return Json(ApiResponse::err(e)),
+        Err(e) => return Json(ApiResponse::err_coded(ApiErrorCode::DiscGitBranch, e)),
     };
     let title = req.title;
     let body = req.body;
@@ -1543,7 +1689,7 @@ pub async fn disc_create_pr(
 
     match result {
         Ok(url) => Json(ApiResponse::ok(serde_json::json!({ "url": url }))),
-        Err(e) => Json(ApiResponse::err(e)),
+        Err(e) => Json(ApiResponse::err_coded(ApiErrorCode::DiscGitPullRequest, e)),
     }
 }
 
@@ -1568,13 +1714,13 @@ pub async fn disc_pr_template(
     let (work_dir, _) =
         match resolve_discussion_work_dir(&state, &id, query.workspace_id.as_deref()).await {
             Ok(v) => v,
-            Err(e) => return Json(ApiResponse::err(e)),
+            Err(e) => return Json(ApiResponse::err_coded(ApiErrorCode::DiscGitWorkspace, e)),
         };
 
     // The git and the read off the runtime, the git within its time bound (KT-2084).
     let (template, source) = match off_runtime(move || Ok(pr_template_of(&work_dir))).await {
         Ok(found) => found,
-        Err(e) => return Json(ApiResponse::err(e)),
+        Err(e) => return Json(ApiResponse::err_coded(ApiErrorCode::DiscGitTemplate, e)),
     };
 
     Json(ApiResponse::ok(serde_json::json!({
@@ -1705,6 +1851,35 @@ mod tests {
             .unwrap();
         assert!(output.status.success(), "git {args:?} failed");
         String::from_utf8_lossy(&output.stdout).trim().to_string()
+    }
+
+    #[tokio::test]
+    async fn discussion_git_commit_validation_keeps_the_file_in_the_detail() {
+        let state = AppState::new_defaults(
+            Arc::new(RwLock::new(default_config())),
+            Arc::new(Database::open_in_memory().expect("in-memory DB")),
+            DEFAULT_MAX_CONCURRENT_AGENTS,
+        );
+        for (files, message, code, detail) in [
+            (vec![], "save", "disc_git_files", "No files"),
+            (vec!["a".into()], "", "disc_git_message", "Commit message"),
+            (vec!["../a".into()], "save", "disc_git_path", "../a"),
+        ] {
+            let request = DiscGitCommitRequest {
+                files,
+                message: message.into(),
+                sign: false,
+                amend: false,
+                workspace_id: None,
+            };
+            let Json(response) =
+                disc_git_commit(State(state.clone()), Path("room".into()), Json(request)).await;
+            assert_eq!(response.error_code.as_deref(), Some(code));
+            assert!(response
+                .error
+                .as_deref()
+                .is_some_and(|s| s.contains(detail)));
+        }
     }
 
     #[tokio::test]

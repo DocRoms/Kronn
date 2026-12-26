@@ -66,7 +66,7 @@ import type { NewDiscConfig } from '../components/NewDiscussionForm';
 import { AgentQuestionForm } from '../components/AgentQuestionForm';
 import { useCustomApiHelperIds } from '../components/assistantConversation';
 import { parseAgentQuestions } from '../lib/agent-question-parse';
-import { isLocalizedRefusal, localizedRefusal, refusalMessage, userError } from '../lib/userError';
+import { isLocalizedRefusal, localizedRefusal, storedLocaleRefusal, userError } from '../lib/userError';
 import { contactAddress, type ListedContact } from '../lib/contactTransport';
 import { isStrongDeclined } from '../lib/strongConfirm';
 import { contactNames, isContactInvite, readableAgentName } from '../lib/sharedDiscussions';
@@ -1023,7 +1023,7 @@ export function DiscussionsPage({
         } catch (error) {
           // A refresh failure keeps the current state; a first load has none.
           if (!detailRevisionsRef.current[discId]) {
-            setDetailLoadErrors(prev => ({ ...prev, [discId]: userError(error) }));
+            setDetailLoadErrors(prev => ({ ...prev, [discId]: isLocalizedRefusal(error) ? storedLocaleRefusal(error) : userError(error) }));
           }
         }
       } while (reload.again);
@@ -2551,7 +2551,7 @@ export function DiscussionsPage({
       // KT-2209 — a refused creation (an Isolated worktree that cannot be
       // made, a path in its reason) is shown whole; KT-2323 — one refused for
       // its agents in the interface's language.
-      toast(launchRefusal(t, e, agents) ?? refusalMessage(e), 'error');
+      toast(launchRefusal(t, e, agents) ?? localizedRefusal(e, t, tp, locale), 'error');
       return;
     }
     setShowNewDiscussion(false);
@@ -2572,7 +2572,7 @@ export function DiscussionsPage({
             [disc.id]: [...(prev[disc.id] ?? []), resp.file],
           }));
         } catch (e) {
-          toast(`${file.name}: ${userError(e)}`, 'error');
+          toast(`${file.name}: ${localizedRefusal(e, t, tp, locale)}`, 'error');
         }
       }
       // Pin them to the FIRST message (the initial_prompt). Unlike the in-disc
@@ -2586,7 +2586,8 @@ export function DiscussionsPage({
           await discussionsApi.linkPendingContextFiles(disc.id, firstMsgId);
           await loadContextFiles(disc.id);
         } catch (e) {
-          console.warn('[create] link pending files failed:', e);
+          if (isLocalizedRefusal(e)) toast(localizedRefusal(e, t, tp, locale), 'error');
+          else console.warn('[create] link pending files failed:', e);
         }
       }
     }
@@ -2896,12 +2897,12 @@ export function DiscussionsPage({
         };
       });
     };
-    const handleSendError = (error: string) => {
+    const handleSendError = (error: string, refusal?: ApiRequestError) => {
       if (sendErrorHandled) return;
       sendErrorHandled = true;
-      onStreamError(discId, () => handleHeldSendError(error));
+      onStreamError(discId, () => handleHeldSendError(error, refusal));
     };
-    const handleHeldSendError = (error: string) => {
+    const handleHeldSendError = (error: string, refusal?: ApiRequestError) => {
       console.error('Agent error:', error);
       if (!acceptedReceipt) {
         unconfirmedSendRef.current[discId] = { send, id: clientMessageId };
@@ -2913,10 +2914,10 @@ export function DiscussionsPage({
         }
         publishSettlement('refused');
       }
-      const errStr = userError(error);
-      if (errStr.includes('checked out') || errStr.includes('worktree')) {
+      const errStr = refusal ? error : userError(error);
+      if (!refusal && (errStr.includes('checked out') || errStr.includes('worktree'))) {
         setWorktreeError(errStr);
-      } else if (errStr.includes('partial_pending')) {
+      } else if (!refusal && errStr.includes('partial_pending')) {
         // Backend refused: previous run still in recovery. Surface a banner with
         // a one-click force instead of a modal — `confirm()` freezes the whole
         // tab, and the user cannot even copy their text while waiting.
@@ -3080,8 +3081,8 @@ export function DiscussionsPage({
     const publication = prepared.fields;
     await new Promise<void>((resolve, reject) => {
       let accepted = false;
-      const refuseBeforeReceipt = (error: string) => {
-        if (!accepted) reject(new Error(userError(error)));
+      const refuseBeforeReceipt = (error: string, refusal?: ApiRequestError) => {
+        if (!accepted) reject(new Error(refusal ? error : userError(error)));
       };
       void discussionsApi.sendMessageStream(
         discId,
@@ -3203,7 +3204,7 @@ export function DiscussionsPage({
       reloadDiscussion(discId);
       refetchDiscussions();
     } catch (error) {
-      toast(t('disc.stopAgentError', userError(error)), 'error');
+      toast(t('disc.stopAgentError', localizedRefusal(error, t)), 'error');
     } finally {
       setStoppingDispatchIds(current => {
         const next = new Set(current);
@@ -3243,7 +3244,7 @@ export function DiscussionsPage({
       reloadDiscussion(activeDiscussionId);
       toast(t('disc.worktreeLock') + ' ✓', 'success');
     } catch (err) {
-      setWorktreeError(String(err));
+      setWorktreeError(isLocalizedRefusal(err) ? storedLocaleRefusal(err) : String(err));
     }
   }, [activeDiscussionId, reloadDiscussion, toast, t]);
 
@@ -3335,11 +3336,11 @@ export function DiscussionsPage({
           [activeDiscussionId]: [...(prev[activeDiscussionId] ?? []), resp.file],
         }));
       } catch (e) {
-        toast(userError(e), 'error');
+        toast(localizedRefusal(e, t), 'error');
       }
     }
     setUploadingFiles(false);
-  }, [activeDiscussionId, toast]);
+  }, [activeDiscussionId, t, toast]);
 
   const handleDeleteContextFile = useCallback(async (fileId: string) => {
     if (!activeDiscussionId) return;
@@ -3350,9 +3351,9 @@ export function DiscussionsPage({
         [activeDiscussionId]: (prev[activeDiscussionId] ?? []).filter(f => f.id !== fileId),
       }));
     } catch (e) {
-      toast(userError(e), 'error');
+      toast(localizedRefusal(e, t), 'error');
     }
-  }, [activeDiscussionId, toast]);
+  }, [activeDiscussionId, t, toast]);
 
   // Split the discussion's files into "pending" (still in the composer, no
   // message_id) and "attached" (pinned to a message, grouped by message id).
@@ -3458,12 +3459,12 @@ export function DiscussionsPage({
         },
         (text) => appendRememberedStreamChunk(discId, text),
         () => cleanupStream(discId),
-        (error) => onStreamError(discId, () => {
+        (error, refusal) => onStreamError(discId, () => {
           console.error('Agent error:', error);
-          const errStr = userError(error);
+          const errStr = refusal ? error : userError(error);
           if (errStr.startsWith('HTTP 409') && errStr.includes('already in progress')) {
             toast(t('disc.retry.alreadyRunning'), 'warning');
-          } else if (errStr.includes('checked out') || errStr.includes('worktree')) {
+          } else if (!refusal && (errStr.includes('checked out') || errStr.includes('worktree'))) {
             setWorktreeError(errStr);
           } else {
             toast(errStr, 'error');
@@ -3504,7 +3505,7 @@ export function DiscussionsPage({
       await reloadDiscussion(activeDiscussionId);
       refetchDiscussions();
     } catch (error) {
-      toast(t('disc.agentRetryFailed', userError(error)), 'error');
+      toast(t('disc.agentRetryFailed', localizedRefusal(error, t)), 'error');
     }
   }, [activeDiscussionId, refetchDiscussions, reloadDiscussion, t, toast]);
 
@@ -3612,7 +3613,7 @@ export function DiscussionsPage({
       await discussionsApi.update(discId, { pinned });
       refetchDiscussions();
     } catch (e) {
-      toast(t('disc.pinError', userError(e)), 'error');
+      toast(t('disc.pinError', localizedRefusal(e, t)), 'error');
     }
   }, [refetchDiscussions, t, toast]);
   const handleDiscStop = useCallback(async (discId: string) => {
@@ -3630,7 +3631,7 @@ export function DiscussionsPage({
         toast(t('disc.stopAgentNothing'), 'info');
       }
     } catch (e) {
-      toast(t('disc.stopAgentError', userError(e)), 'error');
+      toast(t('disc.stopAgentError', localizedRefusal(e, t)), 'error');
     }
   }, [refetchDiscussions, t, toast]);
   // KT-2084 — the stream is cut only once the server deleted the discussion (it
@@ -3718,7 +3719,7 @@ export function DiscussionsPage({
       refetchDiscussions();
       toast(t('testMode.enterSuccess', res.tested_branch), 'success');
     } catch (e) {
-      toast(t('testMode.enterError', userError(e)), 'error');
+      toast(isLocalizedRefusal(e) ? localizedRefusal(e, t) : t('testMode.enterError', userError(e)), 'error');
     } finally {
       setTestModeBusy(false);
     }
@@ -3745,7 +3746,7 @@ export function DiscussionsPage({
       // Hard failure (checkout itself failed, DB error, …). The server
       // never cleared `test_mode_*` fields in that case, so the disc
       // is still considered "in test mode" — surface as error.
-      toast(t('testMode.exitError', userError(e)), 'error');
+      toast(isLocalizedRefusal(e) ? localizedRefusal(e, t) : t('testMode.exitError', userError(e)), 'error');
     } finally {
       setTestModeBusy(false);
     }
@@ -3922,10 +3923,10 @@ export function DiscussionsPage({
         },
         (text) => appendRememberedStreamChunk(discId, text),
         () => cleanupStream(discId),
-        (error) => onStreamError(discId, () => {
+        (error, refusal) => onStreamError(discId, () => {
           console.error('Agent error:', error);
-          const e = userError(error);
-          if (e.includes('checked out') || e.includes('worktree')) {
+          const e = refusal ? error : userError(error);
+          if (!refusal && (e.includes('checked out') || e.includes('worktree'))) {
             setWorktreeError(e);
           } else {
             toast(e, 'error');
@@ -5671,7 +5672,7 @@ export function DiscussionsPage({
                           reloadDiscussion(activeDiscussion.id);
                           refetchDiscussions();
                         } catch (error) {
-                          if (!isStrongDeclined(error)) toast(t('disc.shareFailed', userError(error)), 'error');
+                          if (!isStrongDeclined(error)) toast(t('disc.shareFailed', localizedRefusal(error, t, tp, locale)), 'error');
                         }
                       }}
                       // KT-2371 — only a room's host takes a member's access back.
@@ -5686,7 +5687,7 @@ export function DiscussionsPage({
                           reloadDiscussion(activeDiscussion.id);
                           refetchDiscussions();
                         } catch (error) {
-                          if (!isStrongDeclined(error)) toast(t('disc.shareFailed', userError(error)), 'error');
+                          if (!isStrongDeclined(error)) toast(t('disc.shareFailed', localizedRefusal(error, t, tp, locale)), 'error');
                         }
                       }}
                       toast={toast}

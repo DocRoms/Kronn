@@ -3,15 +3,11 @@ import { Clock, Loader2, RotateCcw } from 'lucide-react';
 import { agents as agentsApi, config as configApi, workflows as workflowsApi } from '../../lib/api';
 import { supportsStep } from '../../lib/stepAgentRequirements';
 import { AGENT_LABELS } from '../../lib/constants';
-import { runActionRefusal } from '../../lib/userError';
+import { localizedRefusal, runActionRefusal } from '../../lib/userError';
 import { useT } from '../../lib/I18nContext';
 import { quotaPauseLabel, type QuotaWakeInfo } from '../../lib/quotaPause';
 import type { AgentType } from '../../types/generated';
 import './QuotaPauseControls.css';
-
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
 
 /**
  * "Resume now" for a run paused on a provider quota, reachable without opening
@@ -151,7 +147,7 @@ export function QuotaAgentSwitch({
       setMessage({ kind: 'ok', text: t('wf.quota.switched', label(selected)) });
       onSwitched?.();
     } catch (e) {
-      setMessage({ kind: 'error', text: t('wf.quota.switchFailed', errorText(e)) });
+      setMessage({ kind: 'error', text: t('wf.quota.switchFailed', localizedRefusal(e, t)) });
     } finally {
       setBusy(false);
     }

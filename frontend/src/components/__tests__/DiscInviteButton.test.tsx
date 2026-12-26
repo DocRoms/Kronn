@@ -185,6 +185,18 @@ describe('DiscInviteButton', () => {
     });
   });
 
+  it('explains a refused invitation without exposing storage details', async () => {
+    const { ApiRequestError } = await import('../../lib/apiRequestError');
+    vi.mocked(discussionsApi.invitePeer).mockRejectedValueOnce(
+      new ApiRequestError('database unavailable', 'peer_create'),
+    );
+    const { container } = render(<DiscInviteButton discId="d-err" toast={toast} t={t} />);
+    await act(async () => {
+      fireEvent.click(container.querySelector('.disc-participants-invite-btn') as HTMLButtonElement);
+    });
+    expect(toast).toHaveBeenCalledWith('refusal.peerCreate', 'error');
+  });
+
   it('toasts an error when the invite-peer call fails', async () => {
     (discussionsApi.invitePeer as ReturnType<typeof vi.fn>).mockRejectedValue(
       new Error('boom')

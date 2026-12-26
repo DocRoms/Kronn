@@ -557,9 +557,27 @@ pub async fn running_discussions(State(state): State<AppState>) -> Json<ApiRespo
     Json(ApiResponse::ok(resolved))
 }
 
+fn refused_stream(code: ApiErrorCode, detail: impl Into<String>) -> Sse<SseStream> {
+    let payload = serde_json::json!({ "error": detail.into(), "error_code": code.as_str() });
+    sse_events(vec![Event::default()
+        .event("error")
+        .data(payload.to_string())])
+}
+
+fn text_limit_stream(detail: String, max: usize) -> Sse<SseStream> {
+    let payload = serde_json::json!({
+        "error": detail, "error_code": ApiErrorCode::DiscussionTextLimit.as_str(),
+        "error_params": { "max": max.to_string() },
+    });
+    sse_events(vec![Event::default()
+        .event("error")
+        .data(payload.to_string())])
+}
+
 fn message_id_conflict() -> Sse<SseStream> {
     let detail = serde_json::json!({
         "error": "Message ID already used for a different message",
+        "error_code": ApiErrorCode::DiscussionMessageConflict.as_str(),
         "code": "message_id_conflict"
     });
     sse_events(vec![Event::default()
@@ -643,32 +661,23 @@ pub async fn send_message(
                 )]);
             }
             tracing::warn!(target: "kronn::assistant", discussion_id = %id, "secret masking failed: {error}");
-            return sse_events(vec![Event::default().event("error").data(
-                serde_json::json!({ "error": "Secret masking failed" }).to_string(),
-            )]);
+            return refused_stream(ApiErrorCode::DiscussionMask, "Secret masking failed");
         }
     };
     drop(description);
     // Input validation
     // KT-1529 — the hard ceiling first (cheap, before any DB work); the
     // model-derived limit follows once the targets are known.
-    if let Err(refusal) = prompt_limit::check_hard_ceiling(
-        req.content.len(),
-        prompt_limit::hard_ceiling(&state).await,
-        "Message",
-    ) {
-        return sse_events(vec![Event::default()
-            .event("error")
-            .data(serde_json::json!({ "error": refusal }).to_string())]);
+    let ceiling = prompt_limit::hard_ceiling(&state).await;
+    if let Err(detail) = prompt_limit::check_hard_ceiling(req.content.len(), ceiling, "Message") {
+        return text_limit_stream(detail, ceiling);
     }
 
     let message_id = match req.client_message_id.as_deref() {
         Some(raw) => match Uuid::parse_str(raw) {
             Ok(id) => id.to_string(),
             Err(_) => {
-                return sse_events(vec![Event::default().event("error").data(
-                    serde_json::json!({ "error": "Invalid client_message_id" }).to_string(),
-                )]);
+                return refused_stream(ApiErrorCode::DiscussionKey, "Invalid client_message_id");
             }
         },
         None => Uuid::new_v4().to_string(),
@@ -696,12 +705,10 @@ pub async fn send_message(
             .await
             .unwrap_or(false);
         if !belongs_to_discussion {
-            return sse_events(vec![Event::default().event("error").data(
-                serde_json::json!({
-                    "error": "Reply target not found in this discussion"
-                })
-                .to_string(),
-            )]);
+            return refused_stream(
+                ApiErrorCode::DiscussionReply,
+                "Reply target not found in this discussion",
+            );
         }
     }
 
@@ -792,9 +799,7 @@ pub async fn send_message(
             }
             Err(error) => {
                 tracing::error!("Failed to save out-of-context note: {error}");
-                sse_events(vec![Event::default().event("error").data(
-                    serde_json::json!({ "error": "Failed to save note" }).to_string(),
-                )])
+                refused_stream(ApiErrorCode::DiscussionNoteSave, "Failed to save note")
             }
         };
     }
@@ -814,26 +819,22 @@ pub async fn send_message(
     )
     .await
     {
-        return sse_events(vec![Event::default().event("error").data(
-            serde_json::json!({ "error": format!("Failed to resolve connection aliases: {error}") })
-                .to_string(),
-        )]);
+        return refused_stream(
+            ApiErrorCode::DiscussionTargets,
+            format!("Failed to resolve connection aliases: {error}"),
+        );
     }
     let targets = match canonical_targets(&state, &id, requested_targets, req.target_all).await {
         Ok(targets) => targets,
         Err(error) => {
-            return sse_events(vec![Event::default()
-                .event("error")
-                .data(serde_json::json!({ "error": error }).to_string())]);
+            return refused_stream(ApiErrorCode::DiscussionTargets, error);
         }
     };
-    if let Err(refusal) =
+    if let Err((detail, max)) =
         prompt_limit::enforce_for_discussion(&state, &id, &targets, req.content.len(), "Message")
             .await
     {
-        return sse_events(vec![Event::default()
-            .event("error")
-            .data(serde_json::json!({ "error": refusal }).to_string())]);
+        return text_limit_stream(detail, max);
     }
     let target = targets.first().map(|target| target.agent_type.clone());
     // Resolve responder ownership before the acceptance transaction so human-
@@ -1041,14 +1042,7 @@ pub async fn send_message(
         Ok(outcome) => outcome,
         Err(e) => {
             tracing::error!("Failed to save user message: {e}");
-            let stream: SseStream = Box::pin(futures::stream::once(async move {
-                Ok::<_, Infallible>(
-                    Event::default()
-                        .event("error")
-                        .data(serde_json::json!({ "error": "Failed to save message" }).to_string()),
-                )
-            }));
-            return Sse::new(stream);
+            return refused_stream(ApiErrorCode::DiscussionSend, "Failed to save message");
         }
     };
 
@@ -1197,25 +1191,29 @@ pub async fn revise_message(
     if request.content.trim().is_empty() {
         return (
             StatusCode::BAD_REQUEST,
-            Json(ApiResponse::<()>::err("Invalid revised message content")),
+            Json(ApiResponse::<()>::err_coded(
+                ApiErrorCode::DiscussionEmptyMessage,
+                "Invalid revised message content",
+            )),
         )
             .into_response();
     }
-    if let Err(refusal) = prompt_limit::check_hard_ceiling(
-        request.content.len(),
-        prompt_limit::hard_ceiling(&state).await,
-        "Message",
-    ) {
+    let ceiling = prompt_limit::hard_ceiling(&state).await;
+    if let Err(detail) = prompt_limit::check_hard_ceiling(request.content.len(), ceiling, "Message")
+    {
         return (
             StatusCode::BAD_REQUEST,
-            Json(ApiResponse::<()>::err(refusal)),
+            Json(super::text_limit_refusal::<()>(detail, ceiling)),
         )
             .into_response();
     }
     if Uuid::parse_str(&request.idempotency_key).is_err() {
         return (
             StatusCode::BAD_REQUEST,
-            Json(ApiResponse::<()>::err("Invalid idempotency_key")),
+            Json(ApiResponse::<()>::err_coded(
+                ApiErrorCode::DiscussionKey,
+                "Invalid idempotency_key",
+            )),
         )
             .into_response();
     }
@@ -1292,7 +1290,10 @@ pub async fn revise_message(
                 tracing::error!("Revise target presence check failed for {id}: {error}");
                 return (
                     StatusCode::INTERNAL_SERVER_ERROR,
-                    Json(ApiResponse::<()>::err("Failed to revise message")),
+                    Json(ApiResponse::<()>::err_coded(
+                        ApiErrorCode::DiscussionRevise,
+                        "Failed to revise message",
+                    )),
                 )
                     .into_response();
             }
@@ -1302,10 +1303,17 @@ pub async fn revise_message(
     {
         Ok(targets) => targets,
         Err(error) => {
-            return (StatusCode::BAD_REQUEST, Json(ApiResponse::<()>::err(error))).into_response();
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(ApiResponse::<()>::err_coded(
+                    ApiErrorCode::DiscussionTargets,
+                    error,
+                )),
+            )
+                .into_response();
         }
     };
-    if let Err(refusal) = prompt_limit::enforce_for_discussion(
+    if let Err((detail, max)) = prompt_limit::enforce_for_discussion(
         &state,
         &id,
         &targets,
@@ -1316,7 +1324,7 @@ pub async fn revise_message(
     {
         return (
             StatusCode::BAD_REQUEST,
-            Json(ApiResponse::<()>::err(refusal)),
+            Json(super::text_limit_refusal::<()>(detail, max)),
         )
             .into_response();
     }
@@ -1407,7 +1415,10 @@ pub async fn revise_message(
             tracing::error!("Atomic message revision failed for {id}: {error}");
             return (
                 StatusCode::INTERNAL_SERVER_ERROR,
-                Json(ApiResponse::<()>::err("Failed to revise message")),
+                Json(ApiResponse::<()>::err_coded(
+                    ApiErrorCode::DiscussionRevise,
+                    "Failed to revise message",
+                )),
             )
                 .into_response();
         }
@@ -1415,7 +1426,10 @@ pub async fn revise_message(
             tracing::error!("Atomic message revision DB task failed for {id}: {error}");
             return (
                 StatusCode::INTERNAL_SERVER_ERROR,
-                Json(ApiResponse::<()>::err("Failed to revise message")),
+                Json(ApiResponse::<()>::err_coded(
+                    ApiErrorCode::DiscussionRevise,
+                    "Failed to revise message",
+                )),
             )
                 .into_response();
         }
@@ -1464,9 +1478,7 @@ pub async fn run_agent(
         .as_ref()
         .is_some_and(|key| Uuid::parse_str(key).is_err())
     {
-        return sse_events(vec![Event::default().event("error").data(
-            serde_json::json!({ "error": "Invalid idempotency_key" }).to_string(),
-        )]);
+        return refused_stream(ApiErrorCode::DiscussionKey, "Invalid idempotency_key");
     }
     let run_key = requested_key.unwrap_or_else(|| Uuid::new_v4().to_string());
     let jobs = state
@@ -1518,9 +1530,7 @@ pub async fn run_agent(
         Ok((true, _)) => return sse_events(Vec::new()),
         Err(error) => {
             tracing::error!("Force-run durable enqueue failed for {id}: {error}");
-            return sse_events(vec![Event::default().event("error").data(
-                serde_json::json!({ "error": "Failed to queue agent run" }).to_string(),
-            )]);
+            return refused_stream(ApiErrorCode::DiscussionQueue, "Failed to queue agent run");
         }
     };
     state.agent_dispatch_notify.notify_one();
@@ -1542,7 +1552,7 @@ pub async fn run_agent(
     let events = match settled {
         Ok(Some(job)) => run_not_started_event(&job).into_iter().collect(),
         Ok(None) => vec![Event::default().event("error").data(
-            serde_json::json!({ "error": "The agent run was not found", "dispatch_id": job_id })
+            serde_json::json!({ "error": "The agent run was not found", "error_code": ApiErrorCode::DiscussionResponseMissing.as_str(), "dispatch_id": job_id })
                 .to_string(),
         )],
         Err(error) => {
@@ -1613,7 +1623,10 @@ pub async fn retry_agent_dispatch(
     if Uuid::parse_str(&request.idempotency_key).is_err() {
         return (
             StatusCode::BAD_REQUEST,
-            Json(ApiResponse::<()>::err("Invalid idempotency_key")),
+            Json(ApiResponse::<()>::err_coded(
+                ApiErrorCode::DiscussionKey,
+                "Invalid idempotency_key",
+            )),
         )
             .into_response();
     }
@@ -1667,7 +1680,14 @@ pub async fn retry_agent_dispatch(
                 tracing::error!(discussion_id = %id, "Failed to retry agent dispatch: {error}");
                 StatusCode::INTERNAL_SERVER_ERROR
             };
-            return (status, Json(ApiResponse::<()>::err(&message))).into_response();
+            return (
+                status,
+                Json(ApiResponse::<()>::err_coded(
+                    ApiErrorCode::DiscussionRetry,
+                    &message,
+                )),
+            )
+                .into_response();
         }
     };
     if should_wake {
@@ -1706,7 +1726,12 @@ pub async fn dismiss_partial(
         .await
     {
         Ok(list) => list,
-        Err(e) => return Json(ApiResponse::err(format!("Recovery failed: {}", e))),
+        Err(e) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::DiscussionRecovery,
+                format!("Recovery failed: {}", e),
+            ))
+        }
     };
     let recovered_this = ids.iter().any(|d| d == &id);
     if !ids.is_empty() {
@@ -1742,7 +1767,12 @@ pub async fn stop_agent(
     let cancelled_legacy_process = {
         let mut map = match state.cancel_registry.lock() {
             Ok(m) => m,
-            Err(_) => return Json(ApiResponse::err("Cancel registry poisoned")),
+            Err(_) => {
+                return Json(ApiResponse::err_coded(
+                    ApiErrorCode::DiscussionStop,
+                    "Cancel registry poisoned",
+                ))
+            }
         };
         if let Some(token) = map.remove(&id) {
             token.cancel();
@@ -2033,12 +2063,14 @@ pub async fn stop_agent_dispatch(
     let Some((cancelled, still_awaiting, batch_run)) = (match cancelled_job {
         Ok(result) => result,
         Err(error) => {
-            return Json(ApiResponse::err(format!(
-                "Failed to stop agent response: {error}"
-            )))
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::DiscussionStop,
+                format!("Failed to stop agent response: {error}"),
+            ))
         }
     }) else {
-        return Json(ApiResponse::err(
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::DiscussionResponseMissing,
             "Agent response not found in this discussion",
         ));
     };
@@ -2311,6 +2343,65 @@ mod tests {
             .await
             .expect("collect SSE body");
         String::from_utf8_lossy(&bytes).to_string()
+    }
+
+    #[tokio::test]
+    async fn discussion_text_limit_is_the_same_in_the_stream_and_the_edit_response() {
+        let id = "refused-long-message";
+        let state = make_state_with_disc(id).await;
+        state.config.write().await.server.max_prompt_bytes = 12_345;
+        let text = "é".repeat(6_173);
+        let send = serde_json::from_value(serde_json::json!({"content": text})).unwrap();
+        let body = sse_body_to_string(
+            send_message(State(state.clone()), Path(id.into()), Json(send)).await,
+        )
+        .await;
+        assert!(!body.contains("event: accepted"));
+        let data = body
+            .lines()
+            .find_map(|line| line.strip_prefix("data: "))
+            .expect("error event");
+        let sent: serde_json::Value = serde_json::from_str(data).unwrap();
+        let revision = serde_json::from_value(serde_json::json!({
+            "content": text, "message_id": "original", "expected_revision": "one",
+            "idempotency_key": Uuid::new_v4().to_string()
+        }))
+        .unwrap();
+        let response = revise_message(State(state), Path(id.into()), Json(revision)).await;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let revised: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        for refusal in [sent, revised] {
+            assert_eq!(refusal["error_code"], "discussion_text_limit");
+            assert_eq!(refusal["error_params"]["max"], "12345");
+            assert!(refusal["error"]
+                .as_str()
+                .is_some_and(|s| s.contains("12346")));
+        }
+    }
+
+    #[tokio::test]
+    async fn discussion_attachment_refusal_reports_the_link_limit() {
+        let id = "attachment-limit";
+        let state = make_state_with_disc(id).await;
+        let max = crate::core::context_files::MAX_PENDING_FILES_PER_DISCUSSION;
+        let request = crate::api::discussions::LinkPendingRequest {
+            message_id: "original".into(),
+            file_ids: Some(vec!["attachment".into(); max + 1]),
+        };
+        let Json(response) = crate::api::discussions::link_pending_context_files(
+            State(state),
+            Path(id.into()),
+            Json(request),
+        )
+        .await;
+        assert_eq!(
+            response.error_code.as_deref(),
+            Some("discussion_file_count")
+        );
+        assert_eq!(response.error_params["max"], max.to_string());
     }
 
     #[tokio::test]

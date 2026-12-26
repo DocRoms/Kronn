@@ -11,6 +11,7 @@ import { createPortal } from 'react-dom';
 import { ChevronLeft, ChevronRight, Download, ExternalLink, FileText, Image as ImageIcon, Loader2, MessageSquare, Scissors, Sparkles, Trash2, X } from 'lucide-react';
 import type { ContextFile } from '../types/generated';
 import { discussions as discussionsApi, media, type ExternalApiConnectionView, type MediaModality, type MediaReferenceMode } from '../lib/api';
+import { localizedRefusal } from '../lib/userError';
 import { triggerDownload } from '../lib/downloadBlob';
 import { isImageFile, isVideoFile, isTextAttachment, isPreviewableAttachment } from '../lib/mediaKind';
 import { extractLastFrame, LastFrameError, lastFrameFilename } from '../lib/lastFrame';
@@ -532,7 +533,7 @@ export function MessageAttachments({
       patchAssetState({
         extractError: e instanceof LastFrameError
           ? t(`disc.media.lastFrame.error.${e.cause_}`)
-          : e instanceof Error ? e.message : String(e),
+          : localizedRefusal(e, t),
       });
     } finally {
       setExtracting(false);
@@ -714,7 +715,7 @@ export function MessageAttachments({
                       })
                       // The asset stays on screen: it must never disappear
                       // from the UI without having been deleted on the server.
-                      .catch((e: unknown) => patchAssetState({ deleteError: e instanceof Error ? e.message : String(e) }))
+                      .catch((e: unknown) => patchAssetState({ deleteError: localizedRefusal(e, t) }))
                       .finally(() => setDeleting(false));
                   }}
                   aria-label={t('disc.attachmentDeleteConfirm')}

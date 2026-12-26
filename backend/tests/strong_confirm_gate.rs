@@ -1155,6 +1155,7 @@ async fn a_batch_activation_takes_one_proof_and_activates_all_or_nothing() {
     // Round 8: the line's id comes apart, in `error_subject`, for the client
     // to name the line as the human read it; never in the message.
     let error = answer["error"].as_str().unwrap_or("");
+    assert_eq!(answer["error_code"], "quick_exec_changed", "{answer}");
     assert_eq!(answer["error_subject"], second_id.as_str(), "{answer}");
     assert!(!error.contains(&second_id), "{answer}");
     assert!(

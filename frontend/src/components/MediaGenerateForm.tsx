@@ -9,6 +9,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowUp, ArrowDown, Clapperboard, Image as ImageIcon, Loader2, Paperclip, Sparkles, X } from 'lucide-react';
 import type { MediaRetry } from '../lib/mediaRunResult';
 import { media, discussions as discussionsApi } from '../lib/api';
+import { localizedRefusal } from '../lib/userError';
 import { Dropdown, type DropdownOption } from './Dropdown';
 import { SearchableSelect, type SearchableSelectOption } from './SearchableSelect';
 import type {
@@ -404,11 +405,11 @@ export function MediaGenerateForm({
       // control exists to remove.
       pickImage(uploaded.file.id);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(localizedRefusal(e, t));
     } finally {
       setAttaching(false);
     }
-  }, [discussionId, onImageAttached, pickImage]);
+  }, [discussionId, onImageAttached, pickImage, t]);
 
   const dropImage = useCallback((assetId: string) => {
     setReference(current => {

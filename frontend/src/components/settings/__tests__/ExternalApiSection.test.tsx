@@ -113,6 +113,13 @@ beforeEach(() => {
   });
 });
 
+it('explains a connection list failure without showing database details', async () => {
+  const { ApiRequestError } = await import('../../../lib/apiRequestError');
+  listMock.mockRejectedValueOnce(new ApiRequestError('database unavailable', 'connection_list'));
+  const { toast } = renderSection();
+  await waitFor(() => expect(toast).toHaveBeenCalledWith('common.actionFailed:refusal.connectionList', 'error'));
+});
+
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();

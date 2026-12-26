@@ -17,6 +17,8 @@ vi.mock('../../lib/I18nContext', () => ({
 }));
 
 import { DiscussionSettingsPanel } from '../DiscussionSettingsPanel';
+import { ApiRequestError } from '../../lib/apiRequestError';
+import type { ToastFn } from '../../hooks/useToast';
 import { discussions as discussionsApi, projects as projectsApi, skills as skillsApi } from '../../lib/api';
 import type { Discussion, Skill, AgentProfile, Directive, Project } from '../../types/generated';
 
@@ -73,7 +75,7 @@ const directives: Directive[] = [
 
 function renderPanel(
   disc: Discussion = makeDiscussion(),
-  options: { contacts?: any[]; onShare?: (ids: string[]) => void; noAgent?: boolean } = {},
+  options: { contacts?: any[]; onShare?: (ids: string[]) => void; noAgent?: boolean; toast?: ToastFn } = {},
 ) {
   return render(
     <DiscussionSettingsPanel
@@ -88,7 +90,7 @@ function renderPanel(
       onClose={noop}
       onDiscussionUpdated={noop}
       onShare={options.onShare ?? noop}
-      toast={vi.fn()}
+      toast={options.toast ?? vi.fn()}
       noAgent={options.noAgent}
     />
   );
@@ -227,6 +229,19 @@ describe('DiscussionSettingsPanel — collapsed context sections', () => {
       agent_handoffs_unlimited: false,
     });
     expect(await screen.findByText('disc.agentHandoffDiscussionOff')).toBeInTheDocument();
+  });
+
+  it('explains a refused handoff change and restores the previous choice', async () => {
+    vi.mocked(discussionsApi.agentHandoffMode).mockResolvedValueOnce({
+      global_enabled: true, disabled: false, unlimited_override: false, effective_enabled: true, paid_limit: 2,
+    });
+    vi.mocked(discussionsApi.update).mockRejectedValueOnce(new ApiRequestError('DB error', 'discussion_update'));
+    const toast = vi.fn();
+    renderPanel(makeDiscussion(), { toast });
+    const unlimited = await screen.findByRole('radio', { name: 'disc.agentHandoffMode.unlimited' });
+    fireEvent.click(unlimited);
+    await waitFor(() => expect(toast).toHaveBeenCalledWith('refusal.discussionUpdate', 'error'));
+    expect(unlimited).not.toBeChecked();
   });
 
   it('can remove the financial limit for one discussion with a warning', async () => {

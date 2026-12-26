@@ -5,10 +5,11 @@
  * server has deleted it, and the reason reaches the human word for word.
  */
 import { ApiRequestError } from './apiRequestError';
-import { userError } from './userError';
+import { isLocalizedRefusal, storedLocaleRefusal, userError } from './userError';
 
-/** The server's own words for a refusal; anything else goes through `userError`. */
+/** Keep uncoded refusals intact, including recovery instructions. */
 export function deleteRefusalReason(error: unknown): string {
+  if (isLocalizedRefusal(error)) return storedLocaleRefusal(error);
   return error instanceof ApiRequestError && error.message.trim()
     ? error.message.trim()
     : userError(error);

@@ -24,7 +24,7 @@ import { fullAccessRequiredText } from '../lib/serverReason';
 import { AgentSwitchPicker } from '../components/AgentSwitchPicker';
 import { requiresFullAccessToRun } from '../lib/agentFullAccess';
 import { hydrateTtsVoicesFromBackend } from '../lib/tts-models';
-import { localizedRefusal, projectLocationRefusal } from '../lib/userError';
+import { isLocalizedRefusal, localizedRefusal, projectLocationRefusal } from '../lib/userError';
 import { isStrongDeclined } from '../lib/strongConfirm';
 import { TourProvider } from '../components/tour/TourProvider';
 import { KronnMark } from '../components/KronnMark';
@@ -575,7 +575,8 @@ export function Dashboard({ onReset }: DashboardProps) {
         try {
           await discussionsApi.uploadContextFile(res.discussion_id, file);
         } catch (e) {
-          console.warn('Failed to upload context file:', e);
+          if (isLocalizedRefusal(e)) toast(file.name + ' — ' + localizedRefusal(e, t, tp, locale), 'error');
+          else console.warn('Failed to upload context file:', e);
         }
       }
       setShowBootstrap(false);

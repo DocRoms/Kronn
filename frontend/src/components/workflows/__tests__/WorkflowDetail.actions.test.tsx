@@ -553,6 +553,21 @@ describe('WorkflowDetail — per-run actions', () => {
     await waitFor(() => expect(props.onRefresh).toHaveBeenCalled());
   });
 
+  it('explains a coded cancellation refusal without refreshing the run', async () => {
+    vi.stubGlobal('confirm', vi.fn().mockReturnValue(true));
+    cancelRun.mockRejectedValueOnce(new ApiRequestError('cannot cancel', 'workflow_run_cancel'));
+    const toast = vi.fn();
+    const { props } = renderDetail({
+      runs: [mkRun({ id: 'run-run', status: 'Running', finished_at: null })],
+      toast,
+    });
+    const cancel = screen.getAllByTitle('wf.cancelRun').at(-1);
+    if (!cancel) throw new Error('Missing cancellation button');
+    fireEvent.click(cancel);
+    await waitFor(() => expect(toast).toHaveBeenCalledWith('refusal.workflowRunCancel', 'error'));
+    expect(props.onRefresh).not.toHaveBeenCalled();
+  });
+
   it('swallows a cancelRun rejection without crashing (catch branch)', async () => {
     vi.stubGlobal('confirm', vi.fn().mockReturnValue(true));
     cancelRun.mockRejectedValue(new Error('already finished'));

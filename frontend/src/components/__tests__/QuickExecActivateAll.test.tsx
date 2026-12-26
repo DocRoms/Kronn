@@ -266,6 +266,19 @@ describe('activate all', () => {
   // KT-2212 (round 6) — all lines or none: one line changed since it was
   // read refuses the whole list; the server's message names it, and the
   // caller rereads the lines.
+  it('localizes a rejected batch using the name the person read', async () => {
+    mocks.activateBatch.mockRejectedValue(new ApiRequestError('DB detail', 'quick_exec_changed', {
+      error_subject: 'qe-3',
+    }));
+    render(<PendingActivationNotice items={[logs, start]} />);
+    open();
+    fireEvent.click(screen.getByRole('checkbox'));
+    fireEvent.click(confirmButton(2));
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('qeActivateAll.noneActivated:qeActivateAll.refusedLine:Start query/refusal.quickExecChanged');
+    expect(alert).not.toHaveTextContent(/DB detail|qe-3/);
+  });
+
   it('activates nothing when the server refuses one line, says why and rereads', async () => {
     mocks.activateBatch.mockRejectedValue(batchRefusal('qe-3'));
     const onActivated = vi.fn();

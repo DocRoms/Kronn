@@ -136,7 +136,7 @@ export function UnsafeStepsPanel({ workflow, onApply, onApprove, onActivated, on
       setReload(value => value + 1);
       onActivated?.();
     } catch (error) {
-      if (!isStrongDeclined(error)) setApproveError(error instanceof Error ? error.message : String(error));
+      if (!isStrongDeclined(error)) setApproveError(localizedRefusal(error, t, tp, locale));
       setReload(value => value + 1);
     } finally {
       setApplying(null);

@@ -315,14 +315,15 @@ pub async fn resolve_for_targets(
 /// Check `len` against the discussion's responders: the tightest window among
 /// `targets` (or the discussion's own agent when none is named). A room with no
 /// native agent and no explicit target is human-only, so only the hard ceiling
-/// applies. An unknown discussion passes: the caller reports it as missing.
+/// applies. An unknown discussion also uses the hard ceiling. Return the
+/// diagnostic and the effective byte limit together.
 pub async fn enforce_for_discussion(
     state: &crate::AppState,
     discussion_id: &str,
     targets: &[MessageTarget],
     len: usize,
     subject: &str,
-) -> Result<(), String> {
+) -> Result<(), (String, usize)> {
     let did = discussion_id.to_string();
     let loaded = state
         .db
@@ -334,14 +335,14 @@ pub async fn enforce_for_discussion(
         .await
         .ok()
         .flatten();
-    let Some((agent, tier, model, no_agent)) = loaded else {
-        return check_hard_ceiling(len, hard_ceiling(state).await, subject);
-    };
-    if no_agent && targets.is_empty() {
-        return check_hard_ceiling(len, hard_ceiling(state).await, subject);
+    if let Some((agent, tier, model, _)) =
+        loaded.filter(|(_, _, _, no_agent)| !no_agent || !targets.is_empty())
+    {
+        let limit = resolve_for_targets(state, targets, &agent, tier, model.as_deref()).await;
+        return check(len, &limit, subject).map_err(|detail| (detail, limit.bytes));
     }
-    let limit = resolve_for_targets(state, targets, &agent, tier, model.as_deref()).await;
-    check(len, &limit, subject)
+    let ceiling = hard_ceiling(state).await;
+    check_hard_ceiling(len, ceiling, subject).map_err(|detail| (detail, ceiling))
 }
 
 /// The configured hard ceiling alone, for entry points that have not resolved

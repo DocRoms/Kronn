@@ -9,6 +9,7 @@
 import { useEffect, useState } from 'react';
 import { FlaskConical, GitBranch, Info, Lock, Unlock } from 'lucide-react';
 import { discussions as discussionsApi } from '../lib/api';
+import { isLocalizedRefusal, localizedRefusal } from '../lib/userError';
 import type { Discussion, DiscussionWorkspace, Project } from '../types/generated';
 import type { ToastFn } from '../hooks/useToast';
 import { DiscussionSessionBinding } from './DiscussionSessionBinding';
@@ -101,7 +102,7 @@ export function DiscussionDetailsSection({
                     }
                     onDiscussionUpdated();
                   } catch (err) {
-                    toast(String(err), 'error');
+                    toast(isLocalizedRefusal(err) ? localizedRefusal(err, t) : String(err), 'error');
                   }
                 }}
               >
