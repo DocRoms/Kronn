@@ -22,7 +22,7 @@ project. Names load on demand. Picking one inserts the reference at the
 caret and returns focus to the editor. The picker receives names only.
 
 [src: file: backend/src/models/quick.rs:308-315#declarations_with_template_environment_variables]
-[src: file: backend/src/api/quick_prompts.rs:1215-1227#declarations_with_template_environment_variables]
+[src: file: backend/src/api/quick_prompts.rs:1324-1336#declarations_with_template_environment_variables]
 [src: file: backend/src/api/mcps.rs:1222-1243#project_environment_names]
 [src: file: frontend/src/components/workflows/QuickPromptForm.tsx:46-63#EnvironmentNames]
 [src: file: frontend/src/components/workflows/QuickPromptForm.tsx:273-275#EnvironmentNames@use]
@@ -67,7 +67,7 @@ the human left empty or no binding filled, launches like a manual trigger
 without the key. A present empty value from any other source (a step output,
 a trigger field) still does not fall back.
 [src: file: backend/src/workflows/template.rs:91-112#set_launch_variables]
-[src: file: backend/src/workflows/runner.rs:2639#set_launch_variables]
+[src: file: backend/src/workflows/runner.rs:2641#set_launch_variables]
 
 [src: file: backend/src/core/execution_variables.rs:47-181#resolve]
 [src: file: backend/src/api/execution_variables.rs:23-101#preview]

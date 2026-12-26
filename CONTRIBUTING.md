@@ -71,6 +71,11 @@ Signed-off-by: Your Name <your@email.com>
 
 The name and email come from your git config (`user.name` and `user.email`). Use your **real name** (no pseudonyms) — the DCO is a legal declaration.
 
+Use the standard `Signed-off-by` spelling shown above. The check also accepts
+other capitalizations of the label, such as `signed-off-by`. The sign-off
+is still required, and the name and email must match the commit author
+exactly, including capitalization.
+
 ### Forgot to sign off?
 
 ```bash

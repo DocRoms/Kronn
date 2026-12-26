@@ -293,7 +293,7 @@ rest of the workflow. Measured on the pull-request review above, two different
 first passes merged find more than either alone; but a shadow on a small local
 model may invent a finding, so the merge **verifies every point before it keeps
 it**.
-[src: file: backend/src/workflows/shadow_merge.rs:1196-1201#merge_step]
+[src: file: backend/src/workflows/shadow_merge.rs:1206-1211#merge_step]
 
 - **Which shadows merge**: one, several or all of the step's shadows
   (`shadows`, empty means all). The others still run and are compared.
@@ -466,7 +466,7 @@ that step. The role (`witness`, `contributor`) is gone. The migration moves only
 the stored shadow: the steps are left as they were.
 [src: file: backend/src/workflows/shadow.rs:2319#legacy_shadow_to_steps]
 [src: file: backend/src/workflows/shadow.rs:2319#migrate_workflow_shadows]
-[src: file: backend/src/db/workflows.rs:2743-2746#split_shadows]
+[src: file: backend/src/db/workflows.rs:2756-2759#split_shadows]
 
 Runs the former shadow recorded stay in the run list with a **Shadow** badge.
 An export written before this change carries a `shadow` key that an import now

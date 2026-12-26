@@ -214,8 +214,8 @@ through clicks and navigation; the pin is a UI preference. Below 640 px it is fu
 screen. A synchronous per-action guard as well as the disabled button prevents a
 double stop; a failure shows a localized alert and allows an explicit retry. See
 [activity-navigation.md](../gotchas/activity-navigation.md).
-[src: file: frontend/src/components/activity/ActivityPanel.tsx:79-87#ActivityPanel]
-[src: file: frontend/src/components/activity/ActivityPanel.tsx:209#SidePanelShell]
+[src: file: frontend/src/components/activity/ActivityPanel.tsx:82-90#ActivityPanel]
+[src: file: frontend/src/components/activity/ActivityPanel.tsx:212#SidePanelShell]
 [src: file: frontend/src/components/SidePanelShell.tsx:69#landmark]
 
 ### Three sections by urgency, one scroll
@@ -229,10 +229,10 @@ double stop; a failure shows a localized alert and allows an explicit retry. See
 Each section is hidden while it is empty; with all three empty the panel says so.
 One row of category chips at the top filters every section. Out of scope here and
 later: the notification history page (KT-1126) and the event bus (KT-1176).
-[src: file: frontend/src/components/activity/ActivityPanel.tsx:177-178#needs_decision]
+[src: file: frontend/src/components/activity/ActivityPanel.tsx:180-181#needs_decision]
 [src: file: frontend/src/components/activity/RecentSection.tsx:44#RecentSection]
 [src: file: frontend/src/lib/activity.ts:34#ACTIVITY_COMPARTMENTS]
-[src: file: frontend/src/components/activity/__tests__/ActivityPanel.test.tsx:316#tabs]
+[src: file: frontend/src/components/activity/__tests__/ActivityPanel.test.tsx:331#tabs]
 
 ### One endpoint, one generic row, no store
 
@@ -394,9 +394,9 @@ Automation has no additional page-title band: the selected workflow, Quick
 Prompt, Quick API or Quick Exec header, drawn by `DetailHeader`, is the single
 visible content header.
 `[src: file: frontend/src/components/workflows/WorkflowDetail.tsx:2025#DetailHeader]`
-`[src: file: frontend/src/pages/WorkflowsPage.tsx:4055#DetailHeader]`
-`[src: file: frontend/src/pages/WorkflowsPage.tsx:4565#DetailHeader]`
-`[src: file: frontend/src/pages/WorkflowsPage.tsx:4990#DetailHeader]`
+`[src: file: frontend/src/pages/WorkflowsPage.tsx:4064#DetailHeader]`
+`[src: file: frontend/src/pages/WorkflowsPage.tsx:4574#DetailHeader]`
+`[src: file: frontend/src/pages/WorkflowsPage.tsx:4999#DetailHeader]`
 
 The Projects initial loading state keeps the complete master/detail shell
 mounted. The page passes `loadState` to the list shell, which shows its loader
@@ -424,7 +424,7 @@ categories only temporarily.
 `[src: file: frontend/src/lib/automationNavigation.ts:35-41#writeAutomationLastVisit]`
 `[src: file: frontend/src/pages/WorkflowsPage.tsx:227-237#readCollapsedAutomationSections]`
 `[src: file: frontend/src/pages/WorkflowsPage.tsx:182-191#AUTOMATION_COLLAPSED_STORAGE_KEY]`
-`[src: file: frontend/src/pages/WorkflowsPage.tsx:3157-3174#unfolded]`
+`[src: file: frontend/src/pages/WorkflowsPage.tsx:3166-3183#unfolded]`
 Artifacts follows the same contract for its active Artifact and sidebar categories, including a safe
 fallback when a saved Artifact was removed.
 `[src: file: frontend/src/pages/PagesPage.tsx:100#PAGE_NAVIGATION_STORAGE_KEY]`
@@ -705,8 +705,8 @@ run list and never encrypted, so it holds plain labels such as the ticket a run
 is about, never a secret. `GET /api/workflows/{id}/runs?state_key=ticketKey&state_value=EW-7791&limit=1`
 returns the newest run carrying that entry, whether it was seeded or written by
 a step, without reading any step output.
-`[src: file: backend/src/api/workflows.rs:8585-8617#validate_initial_run_state]`
-`[src: file: backend/src/api/workflows.rs:9326-9340#list_runs_by_state_visible]`
+`[src: file: backend/src/api/workflows.rs:8611-8643#validate_initial_run_state]`
+`[src: file: backend/src/api/workflows.rs:9352-9366#list_runs_by_state_visible]`
 `[src: file: backend/src/db/workflows.rs:1301-1337#list_runs_by_state_visible]`
 
 **6. Rollback / `on_failure`.** `Workflow.on_failure: Vec<WorkflowStep>` — a separate step list that fires **only** when the run terminates with `RunStatus::Failed`. Skipped on `Cancelled`, `StoppedByGuard`, and Gate `reject`. Templates `{{failed_step.name}}` and `{{failed_step.output}}` are exposed inside on_failure prompts. Migration `041_workflow_on_failure.sql`. The wizard rejects `Gate` inside the rollback list (Notify + Agent + ApiCall accepted).

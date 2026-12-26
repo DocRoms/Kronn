@@ -214,11 +214,11 @@ is a whole quoted text shown nowhere else: then only the values are masked, and
 each row names its line (KT-2126). In a `python -c` script, a line
 that only calls a function (`pin = json.load(f)`) or sets `None` is read without
 its variable's name: it holds no literal (KT-2126)
-[src: file: backend/src/core/script_code.rs:19#CODE_LINE]. One of its values can be kept
+[src: file: backend/src/core/script_code.rs:23#CODE_LINE]. One of its values can be kept
 only when its bounds are certain and the export's masks, run again on the rest,
 find nothing more there; the dialog shows that rest, which the file then holds.
-[src: file: backend/src/core/export_keep.rs:394-394#opened]
-[src: file: backend/src/core/export_keep.rs:250-250#keep]
+[src: file: backend/src/core/export_keep.rs:402#opened]
+[src: file: backend/src/core/export_keep.rs:254#keep]
 
 Every string of those definitions is read: each is exported as JSON and walked
 with a rule table that says how a field is read (header map, argv, shell line,
@@ -228,7 +228,7 @@ same masking applies to a workflow export, a single Quick Prompt export and a
 repository render, except that a render replaces a secret inside free text by a
 `secret://NAME` reference itself and keeps the rest of the text. A field that
 cannot take the marker back fails the export with a message instead.
-[src: file: backend/src/core/export_secrets.rs:4289-4321#redact_as]
+[src: file: backend/src/core/export_secrets.rs:4294-4326#redact_as]
 The selected project applies to newly created automation definitions and
 Artifact action scopes. A deliberately reused local definition is unchanged.
 [src: file: backend/src/api/artifact_portability/import.rs:471-475#remap_value]
@@ -381,7 +381,7 @@ transaction as the runs; the confirmations count them apart from the run's
 working files. `DELETE /api/workflows/{id}/runs/{run_id}` deletes only a run of
 workflow `id`: a run of another workflow, or an unknown one, answers `Run not
 found` and nothing is deleted.
-[src: file: backend/src/api/workflows.rs:10779-10805#delete_run]
+[src: file: backend/src/api/workflows.rs:10819-10845#delete_run]
 A link names its run in `run_retention::REFERENCING_COLUMNS`, so retention
 never trims nor deletes such a run.
 [src: file: backend/src/db/step_artifacts.rs:198-207#delete]
@@ -1007,8 +1007,8 @@ Other text is published as a string. The Exec output is scrubbed of the
 project's GitHub token before it reaches the run record or an Artifact.
 `[src: file: backend/src/workflows/exec_step.rs:61-63#MAX_PUBLISH_OUTPUT_BYTES]`
 `[src: file: backend/src/workflows/exec_step.rs:1010-1015#secrets]`
-`[src: file: backend/src/workflows/publish_page_step.rs:158-171#from_exec]`
-`[src: file: backend/src/workflows/publish_page_step.rs:186-232#exec_value]`
+`[src: file: backend/src/workflows/publish_page_step.rs:182-195#from_exec]`
+`[src: file: backend/src/workflows/publish_page_step.rs:210-256#exec_value]`
 
 Every publication that changes at least one dataset increments the Artifact data
 revision once and writes one ledger row with its workflow run id when
@@ -1289,7 +1289,7 @@ Quick APIs, Quick Execs, root and child workflows. A late validation or SQL
 failure rolls everything back and preserves existing resources. The Artifact
 creation helper accepts the caller's transaction; starting and committing a
 separate Artifact transaction inside an import would break this guarantee.
-[src: file: backend/src/api/workflows.rs:7935-7937#create_live_page_in_transaction]
+[src: file: backend/src/api/workflows.rs:7961-7963#create_live_page_in_transaction]
 [src: file: backend/src/db/live_pages.rs:131-263#create_live_page_in_transaction]
 
 Kronn-bundled declarative charts are the default. Custom JavaScript and D3 are
@@ -1338,7 +1338,7 @@ bridge-token list and the handlers refuse a bridge caller.
   and one action allows 30 per minute.
 - **Revocation.** Deletes the row; the next click opens the card.
 [src: file: backend/src/api/live_page_actions.rs:288-295]
-[src: file: backend/src/api/workflows.rs:8096-8119#create_manual_run_coded]
+[src: file: backend/src/api/workflows.rs:8122-8145#create_manual_run_coded]
 [src: file: backend/src/workflows/run_pins.rs:105-111#pin_within_with_profiles]
 [src: file: backend/src/db/live_page_action_trusts.rs:31-35#ROW_MIN_INTERVAL_SECS]
 

@@ -61,7 +61,7 @@ WORKFLOWS = {
         "ci-quality-gates": ":setup :gate :gate :gate",
         "ci-build-gates": ":setup :gate :gate :gate",
     }),
-    "dco": ("13a3e8d1a42bb9c8", {"dco": "signoffs"}),
+    "dco": ("8bcf44fa0f57e390", {"dco": "signoffs"}),
     "ui-captures": ("862edf199499e81f", {
         "plan": ":setup :screens",
         "capture": ":setup :setup :screens :screens :screens :artifact",

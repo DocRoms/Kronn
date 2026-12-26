@@ -261,7 +261,7 @@ temporary evidence directory. [src: file: docs/releases/0.13.0-rust-profile-benc
 This measurement completes the profile comparison, not release qualification.
 The combined unfiltered backend, frontend, Python, shell, desktop and browser
 gates remain separate requirements; backend tests must run against their own
-data directory, never the real install. [src: file: docs/testing-quality.md:44-62#test-backend] [src: file: docs/testing-quality.md:114-116#ci-test.yml]
+data directory, never the real install. [src: file: docs/testing-quality.md:44-62#test-backend] [src: file: docs/testing-quality.md:115-117#ci-test.yml]
 [src: file: docs/testing-quality.md:78-83#KRONN_DATA_DIR]
 
 ## Background priority of workers and validations (KT-1633)
@@ -1069,7 +1069,7 @@ load, not a performance guarantee.
 [src: file: backend/src/models/setup.rs:384-391#effective_bash_timeouts_ms]
 [src: file: backend/src/core/task_worker_env.rs:1237-1247#apply_bash_timeouts]
 [src: file: backend/src/agents/runner.rs:17505#apply_bash_timeouts]
-[src: file: backend/src/core/worktree.rs:6760-6761#set_bash_timeouts]
+[src: file: backend/src/core/worktree.rs:6783-6784#set_bash_timeouts]
 [src: file: backend/src/core/process_env.rs:321-322#BASH_DEFAULT_TIMEOUT_MS]
 [src: file: backend/src/api/orchestration.rs:11553-11563]
 [src: file: backend/src/core/task_worker_lane_warm.rs:949]
