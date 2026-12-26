@@ -530,6 +530,7 @@ pub const TOOL_FAMILIES: &[(&str, &str, &[&str])] = &[
             "task_exec_prepare",
             "task_exec_launch",
             "task_exec_status",
+            "task_exec_resume",
             "task_exec_deliver",
             "task_exec_review",
             "task_exec_cancel",
@@ -1506,12 +1507,21 @@ fn orchestration_tool_catalogue() -> Vec<Value> {
         ),
         tool(
             "task_exec_status",
-            "Read one execution you are a party to: state, lineage, DoD, attempts, validation, recovery, duration and tokens. After reconnect, a KT task_reference recovers its active/latest execution.",
+            "Follow an execution by id or task_reference. Use view run for state and next_call, compact for progress, full for evidence. wait_for accepts execution statuses such as AwaitingReview or Done.",
             json!({
                 "task_execution_id": {"type": "string"},
-                "task_reference": {"type": "string"}
+                "task_reference": {"type": "string"},
+                "view": {"type": "string", "enum": ["run", "compact", "full"]},
+                "wait_for": {"type": "array", "items": {"type": "string"}},
+                "timeout_secs": {"type": "integer", "minimum": 1}
             }),
             json!([]),
+        ),
+        tool(
+            "task_exec_resume",
+            "As the parent-room principal, resume only when task_exec_status advises it.",
+            json!({"task_execution_id": {"type": "string"}}),
+            json!(["task_execution_id"]),
         ),
         tool(
             "task_exec_deliver",
@@ -1753,6 +1763,7 @@ const NOT_FOR_A_WORKER: &[&str] = &[
     "task_exec_prepare",
     "task_exec_launch",
     "task_exec_cancel",
+    "task_exec_resume",
     "task_exec_reassign",
     "task_exec_review",
     // Durable jobs are a principal/recovery capability. A bounded worker
@@ -3253,14 +3264,15 @@ impl KronnToolExecutor {
                     }
                 }
             }
-            "task_exec_status" => {
+            "task_exec_status" | "task_exec_resume" => {
+                if let Some(refusal) = unknown_argument_refusal(call) {
+                    return fail(call, refusal);
+                }
+                let resume = call.name == "task_exec_resume";
                 let Some(execution_id) = required_string(call, "task_execution_id")
                     .or_else(|| required_string(call, "task_reference"))
                 else {
-                    return fail(
-                        call,
-                        "missing required field `task_execution_id` or `task_reference`",
-                    );
+                    return fail(call, "missing task_execution_id or task_reference");
                 };
                 let source_message_id = self.source_message_id.clone();
                 let result = self
@@ -3273,22 +3285,58 @@ impl KronnToolExecutor {
                             &discussion_id,
                             &actor_type,
                             source_message_id.as_deref(),
-                            false,
+                            resume,
                         )?;
-                        crate::api::orchestration::execution_detail(conn, &execution.id)
+                        use crate::api::orchestration::ExecutionStatusReader;
+                        let reader = if execution.parent_discussion_id == discussion_id {
+                            ExecutionStatusReader::Principal
+                        } else {
+                            ExecutionStatusReader::Worker
+                        };
+                        Ok((execution.id, reader))
                     })
                     .await;
-                match result {
-                    Ok(mut detail) => {
-                        crate::api::orchestration::delivery_merge::refresh_review_merge(
-                            &self.state.db,
-                            &mut detail,
-                        )
-                        .await;
-                        ok(call, json!(detail))
+                let (id, reader) = match result {
+                    Ok(authorized) => authorized,
+                    Err(error) => return fail(call, error.to_string()),
+                };
+                if resume {
+                    let Json(response) = crate::api::orchestration::resume_execution(
+                        State(self.state.clone()),
+                        Path(id),
+                    )
+                    .await;
+                    if !response.success {
+                        return ToolOutcome {
+                            call: call.clone(),
+                            ok: false,
+                            content: json!({"error":response.error, "error_code":response.error_code,
+                                "error_params":response.error_params}),
+                        };
                     }
-                    Err(error) => fail(call, error.to_string()),
+                    return unwrap_api(call, response.success, response.data, response.error);
                 }
+                let options: crate::api::orchestration::TaskExecStatusRequest =
+                    match serde_json::from_value(call.arguments.clone()) {
+                        Ok(options) => options,
+                        Err(error) => {
+                            return fail(call, format!("invalid status options: {error}"))
+                        }
+                    };
+                if call.arguments.get("wait_for").is_some() && options.wait_for.is_empty() {
+                    return fail(call, "wait_for must name at least one execution status");
+                }
+                let Json(response) = crate::api::orchestration::authorized_execution_status(
+                    self.state.clone(),
+                    id,
+                    reader,
+                    options.view,
+                    options.wait_for,
+                    options.timeout_secs,
+                    None,
+                )
+                .await;
+                unwrap_api(call, response.success, response.data, response.error)
             }
             "task_exec_deliver" => {
                 let execution_id = if self.worker_room {
@@ -6353,6 +6401,7 @@ mod tests {
                 "task_exec_prepare",
                 "task_exec_launch",
                 "task_exec_status",
+                "task_exec_resume",
                 "task_exec_deliver",
                 "task_exec_review",
                 "task_exec_cancel",

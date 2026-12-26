@@ -37,10 +37,6 @@ const MCP_ONLY: &[(&str, &str)] = &[
         "task_exec_accept_worker_offer",
         "only a CLI worker takes an offer; a native worker is launched directly",
     ),
-    (
-        "task_exec_resume",
-        "resumes a CLI worker's session; a native worker is relaunched",
-    ),
     ("disc_load_other", "HTTP equivalent: disc_read"),
     ("skill_delete", HUMAN_ONLY),
     ("profile_create", HUMAN_ONLY),

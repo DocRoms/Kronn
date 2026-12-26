@@ -35352,6 +35352,18 @@ async fn a_second_undelivered_end_after_a_resume_stays_parked_across_a_restart()
     assert_eq!(dispatches, 2, "no boot may relaunch the parked worker");
 }
 
+async fn principal_run_view(db: &Database, exec_id: &str) -> crate::models::AgentRunView {
+    let id = exec_id.to_owned();
+    db.with_conn(move |conn| {
+        Ok(run_view::execution_run_view(
+            &execution_detail(conn, &id)?,
+            true,
+        ))
+    })
+    .await
+    .unwrap()
+}
+
 async fn escalated_next_action(db: &std::sync::Arc<Database>, exec_id: &str) -> CompactNextAction {
     let id = exec_id.to_string();
     db.with_conn(move |conn| Ok(compact_next_action(&execution_detail(conn, &id)?)))
@@ -35376,6 +35388,9 @@ async fn an_escalated_undelivered_worker_resumes_once_on_the_same_worker() {
     assert!(!recovery_of(&db, &parked.id).await.pending);
     let next = escalated_next_action(&db, &parked.id).await;
     assert_eq!(next.tool, Some("task_exec_resume"), "{}", next.reason);
+    let suggested = principal_run_view(&db, &parked.id).await.next_call.unwrap();
+    assert_eq!(suggested.tool, "task_exec_resume");
+    assert_eq!(suggested.arguments["task_execution_id"], parked.id);
 
     let Json(resumed) =
         resume_execution(State(recovery_test_state(&db)), Path(parked.id.clone())).await;
@@ -35694,6 +35709,9 @@ async fn an_escalated_worker_that_ended_twice_undelivered_is_not_resumed() {
         "worker_failed_without_delivery",
     )
     .await;
+    let run = principal_run_view(&db, &escalated.id).await;
+    assert_eq!(run.reason_code, "reassignment_required");
+    assert!(run.next_call.is_none());
     let next = escalated_next_action(&db, &escalated.id).await;
     assert_eq!(next.tool, Some("task_exec_reassign"), "{}", next.reason);
     let before = escalation_footprint(&db, &escalated).await;
@@ -35760,6 +35778,9 @@ async fn an_escalated_stall_with_processes_left_keeps_the_stop_them_first_warnin
     .unwrap();
     let parked = escalated_next_action(&db, &execution.id).await;
     assert_eq!(parked.tool, Some("task_exec_resume"), "{}", parked.reason);
+    let run = principal_run_view(&db, &execution.id).await;
+    assert_eq!(run.reason_code, "processes_left");
+    assert!(run.next_call.is_none());
     assert!(
         parked.reason.contains("stop them first"),
         "{}",
@@ -49260,4 +49281,171 @@ async fn verify_only_reports_a_cache_write_refusal_as_a_full_rework() {
         .unwrap()
         .unwrap();
     assert_eq!(job.dedupe_key, format!("orch-rework:{id}:1"));
+}
+
+#[tokio::test]
+async fn agent_run_view_http_principals_can_wait_and_execute_the_suggested_resume() {
+    use crate::agents::tools::ToolCall;
+    use crate::api::agent_tools::KronnToolExecutor;
+    use serde_json::json;
+    for agent in [AgentType::LiteLlm, AgentType::Ollama] {
+        let repo = init_repo();
+        let db = Arc::new(Database::open_in_memory().unwrap());
+        let execution = undelivered_native_worker(&db, repo.path(), "http-run-status").await;
+        let state = recovery_test_state(&db);
+        let parent = Some(execution.parent_discussion_id.clone());
+        let principal = KronnToolExecutor::arc(state.clone(), parent, agent.clone(), None, None);
+        let status = |view: &str| ToolCall {
+            name: "task_exec_status".into(),
+            id: "read".into(),
+            arguments: json!({"task_execution_id":execution.id,"view":view,
+                "wait_for":["Interrupted"],"timeout_secs":1}),
+        };
+        let compact = principal.execute(&status("compact")).await;
+        assert!(compact.ok, "{compact:?}");
+        assert_eq!(compact.content["status"], "Interrupted");
+        assert_eq!(compact.content["wait"]["matched"], true);
+        let run = principal.execute(&status("run")).await;
+        assert!(run.ok, "{run:?}");
+        assert_eq!(run.content["state"], "blocked");
+        assert_eq!(run.content["wait"]["matched"], true);
+        let next = &run.content["next_call"];
+        assert_eq!(next["tool"], "task_exec_resume");
+        let resume = ToolCall {
+            id: "resume".into(),
+            name: next["tool"].as_str().unwrap().into(),
+            arguments: next["arguments"].clone(),
+        };
+        let dispatch = execution.dispatch_job_id.clone().unwrap();
+        let trigger = db
+            .with_conn(move |conn| crate::db::agent_dispatch::get(conn, &dispatch))
+            .await
+            .unwrap()
+            .unwrap()
+            .trigger_message_id;
+        let worker = KronnToolExecutor::arc_for_worker_room(
+            state.clone(),
+            execution.sub_discussion_id.clone(),
+            AgentType::ClaudeCode,
+            Some(trigger),
+            execution.dispatch_job_id.clone(),
+            None,
+        );
+        let read = worker.execute(&status("run")).await;
+        assert!(read.ok, "{read:?}");
+        assert!(read.content["next_call"].is_null());
+        assert!(read.content["reason"].as_str().unwrap().contains("parent"));
+        assert!(!worker
+            .catalogue()
+            .iter()
+            .any(|t| t["function"]["name"] == resume.name));
+        assert!(!worker.execute(&resume).await.ok);
+        let stranger =
+            KronnToolExecutor::arc(state, Some("another-room".into()), agent, None, None);
+        assert!(!stranger.execute(&resume).await.ok);
+        let mut forged = resume.clone();
+        forged.arguments["source_session_id"] = json!("principal");
+        assert!(!principal.execute(&forged).await.ok);
+        assert_exec_status(&db, &execution.id, TaskExecutionStatus::Interrupted).await;
+        let resumed = principal.execute(&resume).await;
+        assert!(resumed.ok, "{resumed:?}");
+        let after = exec_of(&db, &execution.id).await;
+        assert_eq!(after.status, TaskExecutionStatus::Working);
+        assert_ne!(after.dispatch_job_id, execution.dispatch_job_id);
+        assert!(!principal.execute(&resume).await.ok);
+        assert_eq!(
+            after.dispatch_job_id,
+            exec_of(&db, &execution.id).await.dispatch_job_id
+        );
+    }
+}
+
+#[tokio::test]
+async fn agent_run_view_joined_worker_cannot_steer_and_a_refusal_is_not_progress() {
+    let repo = init_repo();
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    let (_, parent, _, id) = attached_cli_worker(&db, repo.path()).await;
+    seed_cli_session(&db, 202, &parent, "principal-sess").await;
+    let state = kt790_state(&db);
+    let mut request = kt790_principal_status(Vec::new(), None);
+    request.view = TaskExecStatusView::Run;
+    request.caller.source_session_id = "sess-a".into();
+    let Json(response) =
+        task_exec_status(State(state.clone()), Path(id.clone()), None, Json(request)).await;
+    let run = response.data.unwrap();
+    assert!(run["next_call"].is_null());
+    assert!(!run["reason"].as_str().unwrap().is_empty());
+    let refused = deliver_worker_manifest(&db, &id, "ClaudeCode", "sess-a", "{}")
+        .await
+        .unwrap();
+    assert!(matches!(refused, DeliverOutcome::InvalidManifest(_)));
+    let (compact, _) = kt791_status(&state, &id, TaskExecStatusView::Compact).await;
+    assert!(compact["next_action"]["tool"].is_null(), "{compact}");
+    assert!(compact["next_action"]["reason"]
+        .as_str()
+        .unwrap()
+        .contains("refused"));
+    let (run, _) = kt791_status(&state, &id, TaskExecStatusView::Run).await;
+    assert_eq!(run["state"], "blocked");
+    assert_eq!(run["reason_code"], "delivery_refused");
+    let manifest = clean_manifest_for_execution(&db, &id).await;
+    let sent = deliver_worker_manifest(&db, &id, "ClaudeCode", "sess-a", &manifest)
+        .await
+        .unwrap();
+    assert!(matches!(sent, DeliverOutcome::Delivered { .. }));
+    let (review, _) = kt791_status(&state, &id, TaskExecStatusView::Run).await;
+    assert_eq!(review["state"], "review");
+    let next = &review["next_call"];
+    assert_eq!(next["tool"], "task_exec_status");
+    let mut request = kt790_principal_status(Vec::new(), None);
+    request.view = serde_json::from_value(next["arguments"]["view"].clone()).unwrap();
+    let Json(result) = task_exec_status(
+        State(state),
+        Path(
+            next["arguments"]["task_execution_id"]
+                .as_str()
+                .unwrap()
+                .into(),
+        ),
+        None,
+        Json(request),
+    )
+    .await;
+    let full = result.data.unwrap();
+    assert_eq!(full["run"], review);
+    assert_eq!(full["lineage"]["execution"]["id"], id);
+}
+
+#[tokio::test]
+async fn agent_run_view_rechecks_the_readers_role_after_a_wait() {
+    let repo = init_repo();
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    let (_, parent, _, id) = attached_cli_worker(&db, repo.path()).await;
+    seed_cli_session(&db, 202, &parent, "principal-sess").await;
+    let state = kt790_state(&db);
+    let (before, _) = kt791_status(&state, &id, TaskExecStatusView::Run).await;
+    assert_eq!(before["next_call"]["tool"], "task_exec_status");
+    let mut request = kt790_principal_status(vec![TaskExecutionStatus::AwaitingReview], Some(1));
+    request.view = TaskExecStatusView::Run;
+    // The session takes over the work while its status call is waiting.
+    let change = async {
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        let id = id.clone();
+        db.with_conn(move |conn| {
+            conn.execute(
+                "UPDATE task_executions SET worker_cli_session_id = 202 WHERE id = ?1",
+                [id],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap()
+    };
+    let (Json(reply), ()) = tokio::join!(
+        task_exec_status(State(state), Path(id.clone()), None, Json(request)),
+        change,
+    );
+    let run = reply.data.unwrap();
+    assert_eq!(run["wait"]["timed_out"], true);
+    assert!(run["next_call"].is_null(), "{run}");
 }

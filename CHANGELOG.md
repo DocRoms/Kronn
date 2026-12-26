@@ -126,6 +126,7 @@ Release notes for 0.9.3 and earlier are available in the
 - Agents: `model_list` reads every model page by page with `offset`, and `refresh` first reads again the lists older than ten minutes, without calling a model. Local and API agents can now read the manuals of `model_list` and `review_request` (KT-1679, #539).
 - Task workers: when two open tasks change the same files, their principals are told while both are still at work, with the files, instead of finding the conflict at the second integration (KT-1772, #1096).
 - Principals can request a priority, delivery-only HTTP worker turn for a fix already committed in the lane. KRONN checks the named commit in a read-only worktree and explains when a full rework is needed (KT-1771).
+- Agents can follow a worker with `task_exec_status` using `view: "run"`. The response shows the state, outcome and reason, with a call the reader can make when one is available. HTTP and Ollama principals can now wait, use compact status and resume workers. A refused CLI delivery is shown as blocked (KT-2686).
 
 ### Changed
 

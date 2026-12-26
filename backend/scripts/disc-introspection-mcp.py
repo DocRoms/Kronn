@@ -1042,16 +1042,15 @@ TOOLS = [
     {
         "name": "task_exec_status",
         "description": (
-            "Read a party-visible TaskExecution by id or task_reference (KT-###); obey its "
-            "`next_action`, never infer state from chat. Poll with `view: compact` (<1 KB); "
-            "`wait_for` blocks until one of those statuses: tool_manual({tool: \"task_exec_status\"})."
+            "Follow by id or task_reference. Use view run for state and next_call, compact "
+            "for progress and next_action, full for evidence. wait_for blocks on execution statuses."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
                 "task_execution_id": {"type": "string"},
                 "task_reference": {"type": "string"},
-                "view": {"type": "string", "enum": ["compact", "full"]},
+                "view": {"type": "string", "enum": ["compact", "full", "run"]},
                 "wait_for": {"type": "array", "items": {"type": "string"}},
                 "timeout_secs": {"type": "integer"},
             },
@@ -1079,8 +1078,7 @@ TOOLS = [
     {
         "name": "task_exec_resume",
         "description": (
-            "Resume only when task_exec_status returns "
-            "`next_action.tool=task_exec_resume`; the guarded checkpoint is retry-safe. "
+            "Resume only when task_exec_status advises it in next_call or next_action. "
             "See tool_manual({tool: \"task_exec_resume\"})."
         ),
         "inputSchema": {
@@ -6634,8 +6632,8 @@ def _task_exec_status_options(args):
     options = {}
     view = args.get("view")
     if view is not None:
-        if view not in ("compact", "full"):
-            raise RuntimeError('task_exec_status: view must be "compact" or "full"')
+        if view not in ("compact", "full", "run"):
+            raise RuntimeError('task_exec_status: view must be "compact", "full" or "run"')
         options["view"] = view
     wait_for = args.get("wait_for")
     if wait_for is not None:
@@ -6684,9 +6682,21 @@ def call_task_exec_status(args):
         f"/api/orchestration/tool/executions/{urllib.parse.quote(execution_id, safe='')}/status",
         {**_task_exec_principal("task_exec_status"), **options},
     ))
-    if options.get("view") == "compact":
-        # The backend already derives `next_action` for this projection.
+    if options.get("view") in ("compact", "run"):
         return result
+    # Current servers derive steering authority from the reader's actual
+    # session. Never reconstruct a principal-only suggestion for a worker.
+    run = result.get("run")
+    if isinstance(run, dict):
+        call = run.get("next_call")
+        if isinstance(call, dict) and call.get("tool") == "task_exec_resume":
+            result["next_action"] = {
+                "tool": "task_exec_resume",
+                "task_execution_id": run["run_id"],
+                "reason": run.get("reason"),
+            }
+        return result
+    # Compatibility with servers predating the shared run view.
     execution = ((result.get("lineage") or {}).get("execution") or {})
     status = execution.get("status")
     blocked_from = execution.get("blocked_from_status")
@@ -11095,6 +11105,10 @@ TOOL_MANUALS = {
         "the capability gap instead of fabricating a handoff."
     ),
     "task_exec_status": (
+        "Use view run for state (queued, running, review, blocked, succeeded or stopped), "
+        "outcome, reason_code, reason and next_call. Use its tool and arguments as given. "
+        "When next_call is null, read the reason. Workers cannot steer their own runs. "
+        "The full view also includes this projection under run.\n\n"
         "`view: \"compact\"` returns only id, task, status, attempt, review_rounds, head_sha, "
         "last_error, the latest candidate's validations (command, exit_code, duration_ms) and "
         "`next_action`, in under 1 000 characters: use it to poll. The default `view: \"full\"` "
@@ -11115,8 +11129,8 @@ TOOL_MANUALS = {
         "`disc_wait_for_peer` wakes on them too."
     ),
     "task_exec_resume": (
-        "Call resume only when `task_exec_status` returns the exact "
-        "`next_action.tool: task_exec_resume`. The backend rechecks parent "
+        "Resume when the run's `next_call.tool` names `task_exec_resume` or after "
+        "resolving the condition in the compact `next_action`. The backend rechecks parent "
         "cleanliness and checkpoint SHAs, cannot skip provisioning or review, "
         "and returns the existing terminal result when an Applying-origin "
         "resume already succeeded. After reconnect, recover with status rather "

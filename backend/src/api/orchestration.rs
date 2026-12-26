@@ -31,6 +31,7 @@ pub mod delivery_merge;
 mod held_reviews;
 pub mod overlaps;
 pub mod removed_symbols;
+pub mod run_view;
 mod verify;
 pub use crate::core::orchestration_messages::{
     fenced_output, orchestrator_message, parse_timeout_marker, timeout_marker,
@@ -25787,6 +25788,7 @@ pub enum TaskExecStatusView {
     #[default]
     Full,
     Compact,
+    Run,
 }
 
 /// The compact view is measured as the bridge prints it (2-space JSON) and
@@ -26016,6 +26018,13 @@ pub fn compact_next_action(
         return Some(CompactNextAction {
             tool: Some("task_exec_resume"),
             reason: "integration hold: resume once its cause is fixed",
+        });
+    }
+    // A joined worker has no dispatch to park when its delivery is refused.
+    if run_view::refused_cli_delivery(detail) {
+        return Some(CompactNextAction {
+            tool: None,
+            reason: "delivery refused (see last_error). The joined worker must correct its delivery before review",
         });
     }
     // KT-1782 — a failed or cancelled dispatch delivers nothing: waiting on it
@@ -26485,7 +26494,7 @@ pub async fn task_exec_status(
     let bridge = bridge.map(|extension| extension.0);
     // KT-1408 — a spawned worker is told how close the execution limit is.
     let mut worker_limit_clock: Option<(AgentType, String)> = None;
-    let execution_id = if let Some(caller) = request.spawned_agent {
+    let (execution_id, reader) = if let Some(caller) = request.spawned_agent {
         if !request.source_agent.trim().is_empty()
             || !request.source_session_id.trim().is_empty()
             || request.room_agent.is_some()
@@ -26522,7 +26531,7 @@ pub async fn task_exec_status(
         )
         .await
         {
-            Ok(Some(execution)) => execution.id,
+            Ok(Some(execution)) => (execution.id, ExecutionStatusReader::Worker),
             Ok(None) => {
                 return Json(ApiResponse::err_coded(
                     ApiErrorCode::NotFound,
@@ -26555,7 +26564,7 @@ pub async fn task_exec_status(
                 {
                     bail!("execution not found or caller is not a party");
                 }
-                Ok(execution.id)
+                Ok((execution.id, ExecutionStatusReader::Principal))
             })
             .await;
         match authorized {
@@ -26586,7 +26595,14 @@ pub async fn task_exec_status(
                 {
                     bail!("execution not found or caller is not a party");
                 }
-                Ok(execution.id)
+                Ok((
+                    execution.id,
+                    ExecutionStatusReader::JoinedCli {
+                        agent,
+                        session_id,
+                        bridge: bridge.map(Box::new),
+                    },
+                ))
             })
             .await;
         match authorized {
@@ -26599,6 +26615,78 @@ pub async fn task_exec_status(
             }
         }
     };
+    authorized_execution_status(
+        state,
+        execution_id,
+        reader,
+        view,
+        wait_for,
+        timeout_secs,
+        worker_limit_clock,
+    )
+    .await
+}
+
+/// Native roles are scoped to the parent or worker room. A joined CLI
+/// may take the work over without leaving the parent room during a wait.
+pub enum ExecutionStatusReader {
+    Principal,
+    Worker,
+    JoinedCli {
+        agent: String,
+        session_id: String,
+        bridge: Option<Box<crate::core::bridge_token::BridgeCaller>>,
+    },
+}
+
+impl ExecutionStatusReader {
+    fn resolve_principal_role(
+        self,
+        conn: &rusqlite::Connection,
+        execution: &TaskExecution,
+    ) -> Result<bool> {
+        let Self::JoinedCli {
+            agent,
+            session_id,
+            bridge,
+        } = self
+        else {
+            return Ok(matches!(self, Self::Principal));
+        };
+        let session =
+            crate::db::discussion_sessions::find_active_session(conn, &agent, &session_id)?
+                .context("execution not found or caller is not a party")?;
+        let worker = execution.worker_cli_session_id == Some(session.id);
+        let bridge = bridge.as_deref();
+        if (!worker && session.disc_id != execution.parent_discussion_id)
+            || !bridge_is_execution_party(bridge, execution)
+        {
+            bail!("execution not found or caller is not a party");
+        }
+        let caller = PrincipalCaller::Cli { agent, session_id };
+        Ok(!worker
+            && bridge_holds_execution_principal(bridge, &caller, execution)
+            && principal_session_is_the_grants(conn, bridge, &caller, execution)?)
+    }
+}
+
+/// Shared by the bridge and the native HTTP executor after each transport
+/// established party membership. Never hold a connection during the wait.
+pub async fn authorized_execution_status(
+    state: AppState,
+    execution_id: String,
+    reader: ExecutionStatusReader,
+    view: TaskExecStatusView,
+    wait_for: Vec<TaskExecutionStatus>,
+    timeout_secs: Option<u64>,
+    worker_limit_clock: Option<(AgentType, String)>,
+) -> Json<ApiResponse<serde_json::Value>> {
+    if timeout_secs == Some(0) {
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::Validation,
+            "timeout_secs must be positive",
+        ));
+    }
     let wait = if wait_for.is_empty() {
         None
     } else {
@@ -26631,9 +26719,13 @@ pub async fn task_exec_status(
     };
     let detail = state
         .db
-        .with_conn(move |conn| execution_detail(conn, &execution_id))
+        .with_conn(move |conn| {
+            let detail = execution_detail(conn, &execution_id)?;
+            let principal = reader.resolve_principal_role(conn, &detail.lineage.execution)?;
+            Ok((detail, principal))
+        })
         .await;
-    let mut detail = match detail {
+    let (mut detail, principal) = match detail {
         Ok(detail) => detail,
         Err(error) => {
             return Json(ApiResponse::err_coded(
@@ -26646,12 +26738,17 @@ pub async fn task_exec_status(
     delivery_merge::refresh_review_merge(&state.db, &mut detail).await;
     let body = match view {
         TaskExecStatusView::Compact => {
-            serde_json::to_value(compact_execution_status(&detail, wait))
+            let mut compact = compact_execution_status(&detail, wait);
+            if !principal {
+                compact.next_action = None;
+            }
+            serde_json::to_value(compact)
+        }
+        TaskExecStatusView::Run => {
+            serde_json::to_value(run_view::execution_run_view(&detail, principal))
         }
         TaskExecStatusView::Full => serde_json::to_value(&detail).map(|mut body| {
-            if let (Some(wait), Some(object)) = (wait, body.as_object_mut()) {
-                object.insert("wait".into(), serde_json::json!(wait));
-            }
+            body["run"] = serde_json::json!(run_view::execution_run_view(&detail, principal));
             body
         }),
     };
@@ -26669,6 +26766,9 @@ pub async fn task_exec_status(
     match body {
         Ok(mut body) => {
             if let Some(object) = body.as_object_mut() {
+                if let Some(wait) = wait {
+                    object.insert("wait".into(), serde_json::json!(wait));
+                }
                 if let Some(time_limit) = time_limit {
                     object.insert("time_limit".into(), time_limit);
                 }
