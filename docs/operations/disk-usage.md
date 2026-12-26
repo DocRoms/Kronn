@@ -337,7 +337,7 @@ provisioning and builds; see [worktree-build-artifacts.md](worktree-build-artifa
   the branch, path and recorded origin (discussion, task execution or workflow run) where known.
   A branch name alone cannot establish ownership. Sizes and idle times come from the last disk report.
   A dash means no measurement. The inventory reads Git registration metadata without traversing
-  external folders. A partial result cannot establish that the project is under the limits.
+  external folders. It says whether a folder Kronn made in the checkout holds unsaved work. A partial result cannot establish that the project is under the limits.
   It also lists the `kronn/…` branches no folder is on and the `refs/kronn-backup/` refs, with their
   task, last commit and whether the default branch holds them.
   Viewing it triggers no cleanup and adds no purge targets. Bridge tokens cannot access this route.

@@ -49,6 +49,7 @@ function flags(row: DiskWorktree, t: Translate) {
     row.locked && t('settings.disk.git.locked'),
     row.unavailable && t('settings.disk.git.unavailable'),
     typeof row.merged === 'boolean' && mergedLabel(row.merged, t),
+    typeof row.unsaved === 'boolean' && t(row.unsaved ? 'settings.disk.git.unsaved' : 'settings.disk.git.saved'),
   ].filter(Boolean).join(' · ');
 }
 

@@ -4110,6 +4110,8 @@ const zh: TranslationDict = {
   "settings.disk.git.detached": "无分支",
   "settings.disk.git.merged": "已合并",
   "settings.disk.git.unmerged": "未合并",
+  "settings.disk.git.unsaved": "有未保存的工作",
+  "settings.disk.git.saved": "没有未保存的工作",
   "settings.disk.git.overLimit": "{0} · {1} 个目录，{2}。已超过您设置的上限。请删除不再需要的目录。",
   "settings.disk.git.lastCommit": "最近提交",
   "settings.disk.git.refs": "没有目录的分支和备份 · {0}",
