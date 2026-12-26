@@ -1106,6 +1106,8 @@ pub async fn delete_branch_at(repo_path: &Path, branch: &str, expected_sha: &str
         repo_path,
         &[
             "update-ref",
+            // The named branch only, never the one a symbolic ref points at.
+            "--no-deref",
             "-d",
             "--end-of-options",
             &format!("refs/heads/{branch}"),

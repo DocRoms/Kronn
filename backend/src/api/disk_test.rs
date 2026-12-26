@@ -134,6 +134,7 @@ fn report_of_two_projects() -> DiskReport {
         path: format!("/repos/{id}"),
         available_bytes: Some(10),
         total_bytes: Some(100),
+        registered_worktrees: 1,
     };
     DiskReport {
         available_bytes: Some(10),

@@ -1226,6 +1226,8 @@ pub(crate) async fn get_server_config(
         disk_launch_min_free_gib: config.server.disk_launch_min_free_gib,
         disk_sweep_idle_hours: config.server.disk_sweep_idle_hours,
         disk_stalled_build_days: config.server.disk_stalled_build_days,
+        disk_worktree_warn_count: config.server.disk_worktree_warn_count,
+        disk_worktree_warn_gib: config.server.disk_worktree_warn_gib,
         p2p_enabled: config.server.p2p_enabled,
         frontend_origins: config.server.frontend_origins.clone(),
         lane_seeds_copy_enabled: config.server.lane_seeds_copy_enabled,
@@ -1346,6 +1348,12 @@ pub(crate) async fn set_server_config(
     if let Some(days) = req.disk_stalled_build_days {
         config.server.disk_stalled_build_days =
             days.clamp(crate::core::disk_usage::MIN_STALLED_BUILD_DAYS, 365);
+    }
+    if let Some(count) = req.disk_worktree_warn_count {
+        config.server.disk_worktree_warn_count = count.min(100_000);
+    }
+    if let Some(gib) = req.disk_worktree_warn_gib {
+        config.server.disk_worktree_warn_gib = gib.min(100_000);
     }
     if let Some(domain) = req.domain {
         config.server.domain = if domain.is_empty() {

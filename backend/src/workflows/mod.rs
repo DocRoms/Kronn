@@ -20,6 +20,7 @@ pub mod delegate_subtasks_step;
 pub mod failed_resume;
 pub mod quota_wait;
 pub mod readiness;
+pub mod run_checkout_release;
 pub mod run_effect;
 pub mod run_preflight;
 pub mod run_relaunch;

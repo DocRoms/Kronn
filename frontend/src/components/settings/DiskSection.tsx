@@ -60,6 +60,8 @@ export function DiskSection({ toast, t }: DiskSectionProps) {
   const [launchMin, setLaunchMin] = useState('');
   const [idleHours, setIdleHours] = useState('');
   const [stalledDays, setStalledDays] = useState('');
+  const [warnCount, setWarnCount] = useState('');
+  const [warnGib, setWarnGib] = useState('');
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -70,6 +72,8 @@ export function DiskSection({ toast, t }: DiskSectionProps) {
       setLaunchMin(String(next.policy.launch_min_free_gib));
       setIdleHours(String(next.policy.sweep_idle_hours));
       setStalledDays(String(next.policy.stalled_build_days));
+      setWarnCount(String(next.policy.worktree_warn_count));
+      setWarnGib(String(next.policy.worktree_warn_gib));
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
@@ -127,12 +131,15 @@ export function DiskSection({ toast, t }: DiskSectionProps) {
     const min = Number(launchMin);
     const hours = Number(idleHours);
     const days = Number(stalledDays);
-    if (!Number.isInteger(min) || min < 0 || !Number.isInteger(hours) || hours < 1 || !Number.isInteger(days) || days < 1) {
+    const caps = [warnCount, warnGib].map(Number);
+    if (!Number.isInteger(min) || min < 0 || !Number.isInteger(hours) || hours < 1 || !Number.isInteger(days) || days < 1
+      || caps.some(cap => !Number.isInteger(cap) || cap < 0)) {
       toast(t('settings.disk.invalidPolicy'), 'error');
       return;
     }
     try {
-      await configApi.setServerConfig({ disk_launch_min_free_gib: min, disk_sweep_idle_hours: hours, disk_stalled_build_days: days });
+      await configApi.setServerConfig({ disk_launch_min_free_gib: min, disk_sweep_idle_hours: hours, disk_stalled_build_days: days,
+        disk_worktree_warn_count: caps[0], disk_worktree_warn_gib: caps[1] });
       toast(t('settings.disk.policySaved'), 'success');
       await load();
     } catch (cause) {
@@ -296,6 +303,28 @@ export function DiskSection({ toast, t }: DiskSectionProps) {
                   value={stalledDays}
                   onChange={event => setStalledDays(event.target.value)}
                   aria-label={t('settings.disk.stalledDays')}
+                />
+              </label>
+              <label className="text-sm">
+                {t('settings.disk.worktreeWarnCount')}{' '}
+                <input
+                  className="set-input set-input-sm"
+                  type="number"
+                  min={0}
+                  value={warnCount}
+                  onChange={event => setWarnCount(event.target.value)}
+                  aria-label={t('settings.disk.worktreeWarnCount')}
+                />
+              </label>
+              <label className="text-sm">
+                {t('settings.disk.worktreeWarnGib')}{' '}
+                <input
+                  className="set-input set-input-sm"
+                  type="number"
+                  min={0}
+                  value={warnGib}
+                  onChange={event => setWarnGib(event.target.value)}
+                  aria-label={t('settings.disk.worktreeWarnGib')}
                 />
               </label>
               <Button variant="primary" onClick={savePolicy}>

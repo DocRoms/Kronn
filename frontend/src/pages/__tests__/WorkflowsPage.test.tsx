@@ -2232,13 +2232,34 @@ describe('deleting runs or a workflow counts the library Artifacts made from the
     const confirm = vi.fn(() => true);
     vi.stubGlobal('confirm', confirm);
     mockWorkflowsApi.stepArtifactCount.mockResolvedValue({ count: 5 });
-    mockWorkflowsApi.deleteAllRuns.mockResolvedValue(undefined);
+    mockWorkflowsApi.deleteAllRuns.mockResolvedValue({ deleted: 1, kept: [], kept_branches: [] });
     await openDetail();
     await act(async () => { fireEvent.click(await screen.findByText('Tout supprimer')); });
     await waitFor(() => expect(mockWorkflowsApi.deleteAllRuns).toHaveBeenCalledWith('wf-games'));
     expect(mockWorkflowsApi.stepArtifactCount).toHaveBeenCalledWith('wf-games');
     const text = String((confirm.mock.calls[0] as unknown[])[0]);
     expect(text).toContain('5 Artifacts de la bibliothèque');
+    vi.unstubAllGlobals();
+  });
+
+  // KT-1197 — what a deletion leaves in place is said, with the reason.
+  it('deleting every run names the runs and branches it kept', async () => {
+    vi.stubGlobal('confirm', vi.fn(() => true));
+    const toast = vi.fn();
+    mockWorkflowsApi.stepArtifactCount.mockResolvedValue({ count: 0 });
+    mockWorkflowsApi.deleteAllRuns.mockResolvedValue({
+      deleted: 3,
+      kept: [{ run_id: 'run-7', reason: 'its folder /w/run-7 holds 2 uncommitted change(s)' }],
+      kept_branches: ['kronn/games/run-8'],
+    });
+    await openDetail(undefined, toast);
+    await act(async () => { fireEvent.click(await screen.findByText('Tout supprimer')); });
+    await waitFor(() => expect(toast).toHaveBeenCalled());
+    const [text, kind] = toast.mock.calls[0] ?? [];
+    expect(text).toContain('1 run conservé');
+    expect(text).toContain('/w/run-7');
+    expect(text).toContain('kronn/games/run-8');
+    expect(kind).toBe('info');
     vi.unstubAllGlobals();
   });
 
@@ -2249,8 +2270,8 @@ describe('deleting runs or a workflow counts the library Artifacts made from the
     vi.stubGlobal('confirm', confirm);
     let answer: (count: { count: number }) => void = () => {};
     mockWorkflowsApi.stepArtifactCount.mockImplementation(() => new Promise(resolve => { answer = resolve; }));
-    mockWorkflowsApi.deleteRun.mockResolvedValue(undefined);
-    mockWorkflowsApi.deleteAllRuns.mockResolvedValue(undefined);
+    mockWorkflowsApi.deleteRun.mockResolvedValue({ deleted: 1, kept: [], kept_branches: [] });
+    mockWorkflowsApi.deleteAllRuns.mockResolvedValue({ deleted: 1, kept: [], kept_branches: [] });
     await openDetail('run-7');
     const button = await screen.findByTitle('Supprimer ce run');
     await act(async () => { fireEvent.click(button); });

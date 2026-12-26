@@ -979,6 +979,8 @@ async fn start_backend(
     // KT-984 — periodic, chunked run retention. Mirror of the spawn in
     // backend/src/main.rs (feature in the lib, spawn per-binary).
     kronn::core::run_retention::spawn(state.db.clone(), state.config.clone());
+    // KT-1197 — the server binary's periodic sweep of what no record names any more.
+    kronn::api::disk::spawn_periodic_sweep(state.db.clone());
     // KT-2141 — drop what interrupted database copies left behind.
     kronn::core::backup_files::spawn_boot_sweep(state.db.path().clone());
 

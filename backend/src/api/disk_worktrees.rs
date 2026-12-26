@@ -47,12 +47,31 @@ pub struct DiskWorktree {
     locked: bool,
     unavailable: bool,
     origin: Option<WorktreeOrigin>,
+    /// Unix seconds of the last commit of its `kronn/…` branch, and whether the
+    /// default branch holds it; `None` on another branch.
+    #[ts(type = "number | null")]
+    committed_at: Option<i64>,
+    merged: Option<bool>,
+}
+
+/// KT-1197 — a `kronn/…` branch no checkout is on, or a backup Kronn wrote.
+#[derive(Debug, Serialize, ts_rs::TS)]
+#[ts(export)]
+pub struct DiskGitRef {
+    name: String,
+    backup: bool,
+    #[ts(type = "number")]
+    committed_at: i64,
+    merged: bool,
+    /// The task whose workspace had this branch.
+    task: Option<String>,
 }
 
 #[derive(Debug, Serialize, ts_rs::TS)]
 #[ts(export)]
 pub struct DiskWorktrees {
     entries: Vec<DiskWorktree>,
+    refs: Vec<DiskGitRef>,
     partial: bool,
     count: usize,
     path_bytes: usize,
@@ -66,6 +85,7 @@ fn inventory(roots: Vec<ClaudeSandboxCatalogueRoot>) -> DiskWorktrees {
     let mut repos = HashSet::new();
     let mut paths = HashSet::new();
     let mut entries = Vec::new();
+    let mut refs = Vec::new();
     let mut partial = false;
     for root in roots {
         let Ok(common) = lane_git::common_dir_of(&root.path) else {
@@ -81,13 +101,23 @@ fn inventory(roots: Vec<ClaudeSandboxCatalogueRoot>) -> DiskWorktrees {
         };
         // Git counts a bare root but there is no corresponding checkout to show.
         partial |= rows.first().is_none_or(|row| row.admin.is_some());
+        let mut found = super::reconcile::kronn_refs(&root.path).unwrap_or_else(|| {
+            partial = true;
+            Vec::new()
+        });
         for row in rows {
             let path = row.path.to_string_lossy().into_owned();
             partial |= !row.readable || path.chars().any(char::is_control);
             if !paths.insert(path.clone()) {
                 continue;
             }
+            let at = found
+                .iter()
+                .position(|one| !one.backup && Some(&one.name) == row.branch.as_ref());
+            let on = at.map(|at| found.swap_remove(at));
             entries.push(DiskWorktree {
+                committed_at: on.as_ref().map(|on| on.committed_at),
+                merged: on.map(|on| on.merged),
                 path,
                 branch: row.branch,
                 main: row.admin.is_none(),
@@ -97,7 +127,16 @@ fn inventory(roots: Vec<ClaudeSandboxCatalogueRoot>) -> DiskWorktrees {
                 origin: None,
             });
         }
+        refs.extend(found.into_iter().map(|one| DiskGitRef {
+            name: one.name,
+            backup: one.backup,
+            committed_at: one.committed_at,
+            merged: one.merged,
+            task: None,
+        }));
     }
+    // Oldest first: what is worth a look.
+    refs.sort_by(|a, b| (a.committed_at, &a.name).cmp(&(b.committed_at, &b.name)));
     // Same distinct paths and byte accounting as the Claude launch check,
     // using the guarded registration reader instead of spawning git in lanes.
     let receipt = ClaudeSandboxCatalogueReceipt {
@@ -107,6 +146,7 @@ fn inventory(roots: Vec<ClaudeSandboxCatalogueRoot>) -> DiskWorktrees {
     };
     DiskWorktrees {
         entries,
+        refs,
         partial,
         count: receipt.worktree_count,
         path_bytes: receipt.worktree_bytes,
@@ -170,6 +210,24 @@ fn origins(conn: &rusqlite::Connection, entries: &mut [DiskWorktree]) -> rusqlit
     Ok(())
 }
 
+/// The task each branch was made for, from the workspace that recorded it.
+fn ref_tasks(conn: &rusqlite::Connection, refs: &mut [DiskGitRef]) -> rusqlite::Result<()> {
+    let mut statement = conn.prepare(
+        "SELECT dw.branch, pt.task_number FROM discussion_workspaces dw
+           JOIN task_executions te ON te.id = dw.task_execution_id
+           JOIN planning_tasks pt ON pt.id = te.task_id",
+    )?;
+    let tasks = statement
+        .query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+        })?
+        .collect::<rusqlite::Result<HashMap<_, _>>>()?;
+    for one in refs.iter_mut().filter(|one| !one.backup) {
+        one.task = tasks.get(&one.name).map(|number| format!("KT-{number}"));
+    }
+    Ok(())
+}
+
 /// GET /api/maintenance/disk/worktrees?project_id=... . Deliberately absent
 /// from the bridge allowlist, including for a caller in the same project.
 pub async fn list(
@@ -207,6 +265,7 @@ pub async fn list(
         .db
         .with_read_conn(move |conn| {
             origins(conn, &mut view.entries)?;
+            ref_tasks(conn, &mut view.refs)?;
             Ok(view)
         })
         .await

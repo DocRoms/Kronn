@@ -14,6 +14,8 @@
 //! Nothing here decides ownership. That is `core::worktree` (the ownership
 //! marker and the durable execution state); this module only asks it.
 
+#[path = "disk_reconcile.rs"]
+mod reconcile;
 #[path = "disk_worktrees.rs"]
 pub mod worktrees;
 
@@ -111,6 +113,8 @@ pub struct DiskVolume {
     pub path: String,
     pub available_bytes: Option<u64>,
     pub total_bytes: Option<u64>,
+    /// KT-1197 — checkouts git has registered there, the project's own included.
+    pub registered_worktrees: usize,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -120,6 +124,9 @@ pub struct DiskPolicy {
     /// KT-1691 — days a Blocked or Interrupted execution's build dir must be
     /// idle before it is offered for a purge.
     pub stalled_build_days: u64,
+    /// KT-1197 — a project past either is warned about; `0` turns it off.
+    pub worktree_warn_count: u64,
+    pub worktree_warn_gib: u64,
     pub warning_gib: u64,
     pub critical_gib: u64,
 }
@@ -724,6 +731,8 @@ fn thresholds_policy() -> DiskPolicy {
         launch_min_free_gib,
         sweep_idle_hours,
         stalled_build_days: disk_usage::stalled_build_days(),
+        worktree_warn_count: disk_usage::worktree_caps().0,
+        worktree_warn_gib: disk_usage::worktree_caps().1,
         warning_gib,
         critical_gib,
     }
@@ -797,6 +806,8 @@ pub async fn build_disk_report(
             path: repo.to_string_lossy().to_string(),
             available_bytes: disk_usage::available_bytes(&repo),
             total_bytes: disk_usage::total_bytes(&repo),
+            registered_worktrees: crate::core::lane_git::registered_worktrees(&repo)
+                .map_or(0, |rows| rows.len()),
         });
         match project_entries(db, project, &repo, report_deadline, min_idle).await {
             Ok(found) => entries.extend(found),
@@ -1437,6 +1448,13 @@ pub fn spawn_periodic_sweep(db: std::sync::Arc<Database>) {
             let reviews = crate::api::disc_git::sweep_archived_review_worktrees(&db).await;
             if reviews > 0 {
                 tracing::info!(reviews, "periodic sweep released archived review worktrees");
+            }
+            for project in &projects {
+                let repo = scanner::resolve_host_path(&project.path);
+                let done = reconcile::reconcile(&db, &repo, reconcile::GRACE).await;
+                if done != Default::default() {
+                    tracing::info!(project = %project.id, ?done, "periodic sweep removed what no record names");
+                }
             }
             let (items, _) = sweep_orphans(&db, &projects).await;
             if !items.is_empty() {

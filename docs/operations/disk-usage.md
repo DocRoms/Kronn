@@ -37,7 +37,7 @@ no workspace row names, and the build dirs of executions Blocked or Interrupted 
 A lane's env is set in `WorkerLane::for_worktree`: a managed worktree gets `<repo>/target/wt-<lane>`, and the
 worker runs with it as `CARGO_TARGET_DIR`. The scratch dir, the private `CARGO_HOME` and the Vite cache live
 inside the lane or the worktree, so they go with it.
-[src: file: backend/src/core/task_worker_env.rs:260-315#for_worktree]
+[src: file: backend/src/core/task_worker_env.rs:267-322#for_worktree]
 
 **Ownership is a manifest, not a name.** `wt-*` proves nothing: humans and other tooling build in
 `target/wt-0151-integration`. Kronn writes `.kronn-lane.json` (execution id, lane, worktree) when it
@@ -215,7 +215,7 @@ Where the git Kronn runs predates 2.48, the sweep first turns a relative `gitdir
 into git's absolute path: such a git finds no worktree at a relative one to unlock or remove (KT-2449, see
 `docs/gotchas/worktree-gitdir-depth.md`).
 [src: file: backend/src/core/worktree.rs:3134-3142#sweep_kronn_registrations]
-[src: file: backend/src/workflows/workspace.rs:1219#recorded_checkouts]
+[src: file: backend/src/workflows/workspace.rs:1220-1221#recorded_checkouts]
 
 ### Closed tasks (KT-1676)
 
@@ -338,6 +338,8 @@ provisioning and builds; see [worktree-build-artifacts.md](worktree-build-artifa
   A branch name alone cannot establish ownership. Sizes and idle times come from the last disk report.
   A dash means no measurement. The inventory reads Git registration metadata without traversing
   external folders. A partial result cannot establish that the project is under the limits.
+  It also lists the `kronn/…` branches no folder is on and the `refs/kronn-backup/` refs, with their
+  task, last commit and whether the default branch holds them.
   Viewing it triggers no cleanup and adds no purge targets. Bridge tokens cannot access this route.
   [src: file: backend/src/api/disk_worktrees.rs:175#list]
 - `POST /api/maintenance/disk/purge` — no `paths`: purge **orphans only**. With `paths`: delete exactly
@@ -366,6 +368,21 @@ per-entry delete) and `stalled` (an execution Blocked or Interrupted whose build
 Purge button reads.
 [src: file: backend/src/core/disk_usage.rs:233-248#DiskState]
 
+## What no record names any more
+
+The periodic sweep also takes what Kronn created and nothing uses (KT-1197)
+[src: file: backend/src/api/disk_reconcile.rs:245-247#reconcile]:
+
+- a folder directly under `.kronn/worktrees`, on a branch it named, unused for 7 days, that no discussion,
+  workspace, run or project records. It has no change, no commit its base lacks, no ignored file that nothing
+  regenerates (a `.env`), no other checkout inside it and no build running;
+- a merged branch it named (`kronn/task/<ref>-<id>`, `kronn/<workflow>/<id>`) without a folder, made or moved more than 7 days ago by its own log, that no
+  discussion, live task, active integration or unfinished run names.
+
+Any doubt keeps it: an age or a record that cannot be read is not a proof.
+Everything else stays and is listed in the inventory: a folder with work, a lane on another branch (an
+agent or the user made it) and every backup ref.
+
 ## Settings
 
 | Key | Default | Meaning |
@@ -373,9 +390,11 @@ Purge button reads.
 | `server.disk_launch_min_free_gib` | 30 | free GiB a worker launch / full audit needs; sweep first, then refuse |
 | `server.disk_sweep_idle_hours` | 6 | hours (minimum 1; `0` is read as 1) a lane must be unwritten before the sweeper may take it |
 | `server.disk_stalled_build_days` | 3 | days (minimum 1; `0` is read as 1) a Blocked or Interrupted execution's build dir must be unwritten before it is offered for a purge (KT-1691) |
+| `server.disk_worktree_warn_count` | 48 | registered folders of one project past which the Disk page warns (`0` = off), below the 64 a Claude worker takes on macOS (KT-1197) |
+| `server.disk_worktree_warn_gib` | 100 | the same for the real size of its folders, in GiB (`0` = off) |
 | `server.disk_warning_gib` / `disk_critical_gib` | 20 / 5 | KT-373 floor, unchanged |
 
-The first three keys are editable in Settings → Disk or `POST /api/config/server`, and apply without a restart.
+The first five keys are editable in Settings → Disk or `POST /api/config/server`, and apply without a restart.
 
 ## Limits
 

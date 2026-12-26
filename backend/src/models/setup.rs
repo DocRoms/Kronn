@@ -1171,6 +1171,13 @@ pub struct ServerConfig {
     /// per-entry delete, never by a sweep). Its worktree and branch stay.
     #[serde(default = "default_disk_stalled_build_days")]
     pub disk_stalled_build_days: u64,
+    /// KT-1197 — worktrees of one project past which the Disk page warns, set
+    /// below the 64 a Claude worker's sandbox takes on macOS. `0` = no warning.
+    #[serde(default = "default_disk_worktree_warn_count")]
+    pub disk_worktree_warn_count: u64,
+    /// KT-1197 — the same for their total size, in GiB. `0` = no warning.
+    #[serde(default = "default_disk_worktree_warn_gib")]
+    pub disk_worktree_warn_gib: u64,
     /// KT-2084 — added to `core::worktree::REGENERABLE_OUTPUTS`, server-wide: what never blocks
     /// a discussion delete when ignored. A name or glob (`*.gen.ts`) matches an ignored
     /// entry's own name; an entry holding `/` names a path from the worktree root and what is
@@ -1367,6 +1374,8 @@ pub const DEFAULT_DISK_SWEEP_IDLE_HOURS: u64 = 6;
 /// KT-1691 — a Blocked or Interrupted execution that left its build dir alone
 /// this long is not coming back soon; the next resume rebuilds.
 pub const DEFAULT_DISK_STALLED_BUILD_DAYS: u64 = 3;
+pub const DEFAULT_DISK_WORKTREE_WARN_COUNT: u64 = 48;
+pub const DEFAULT_DISK_WORKTREE_WARN_GIB: u64 = 100;
 fn default_disk_launch_min_free_gib() -> u64 {
     DEFAULT_DISK_LAUNCH_MIN_FREE_GIB
 }
@@ -1375,6 +1384,12 @@ fn default_disk_sweep_idle_hours() -> u64 {
 }
 fn default_disk_stalled_build_days() -> u64 {
     DEFAULT_DISK_STALLED_BUILD_DAYS
+}
+fn default_disk_worktree_warn_count() -> u64 {
+    DEFAULT_DISK_WORKTREE_WARN_COUNT
+}
+fn default_disk_worktree_warn_gib() -> u64 {
+    DEFAULT_DISK_WORKTREE_WARN_GIB
 }
 fn default_disk_critical_gib() -> u64 {
     DEFAULT_DISK_CRITICAL_GIB
@@ -2643,6 +2658,10 @@ pub struct ServerConfigPublic {
     /// KT-1691 - days a Blocked/Interrupted execution's build dir must be idle
     /// before it becomes purgeable.
     pub disk_stalled_build_days: u64,
+    /// KT-1197 - worktrees of one project past which the Disk page warns.
+    pub disk_worktree_warn_count: u64,
+    /// KT-1197 - the same for their size, in GiB.
+    pub disk_worktree_warn_gib: u64,
     pub p2p_enabled: bool,
     pub frontend_origins: Vec<String>,
     /// KT-1438 - copy lane seeds into task worktrees (default on).
@@ -2719,6 +2738,12 @@ pub struct UpdateServerConfigRequest {
     /// KT-1691 - `server.disk_stalled_build_days`.
     #[serde(default)]
     pub disk_stalled_build_days: Option<u64>,
+    /// KT-1197 - `server.disk_worktree_warn_count`; zero turns it off.
+    #[serde(default)]
+    pub disk_worktree_warn_count: Option<u64>,
+    /// KT-1197 - `server.disk_worktree_warn_gib`; zero turns it off.
+    #[serde(default)]
+    pub disk_worktree_warn_gib: Option<u64>,
     /// KT-1438 - `server.lane_seeds_copy_enabled`.
     #[serde(default)]
     pub lane_seeds_copy_enabled: Option<bool>,

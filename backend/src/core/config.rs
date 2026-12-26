@@ -773,6 +773,10 @@ pub async fn save(config: &AppConfig) -> Result<()> {
         config.server.disk_sweep_idle_hours,
     );
     crate::core::disk_usage::set_stalled_build_days(config.server.disk_stalled_build_days);
+    crate::core::disk_usage::set_worktree_caps(
+        config.server.disk_worktree_warn_count,
+        config.server.disk_worktree_warn_gib,
+    );
     crate::core::disk_usage::set_step_output_max_kib(config.server.run_step_output_max_kib);
     // KT-1633 — Settings > Workers: background priority of the workers' processes.
     crate::core::background_priority::set_enabled(config.workers.background_priority);
@@ -1077,6 +1081,8 @@ pub fn default_config() -> AppConfig {
             disk_launch_min_free_gib: crate::models::setup::DEFAULT_DISK_LAUNCH_MIN_FREE_GIB,
             disk_sweep_idle_hours: crate::models::setup::DEFAULT_DISK_SWEEP_IDLE_HOURS,
             disk_stalled_build_days: crate::models::setup::DEFAULT_DISK_STALLED_BUILD_DAYS,
+            disk_worktree_warn_count: crate::models::setup::DEFAULT_DISK_WORKTREE_WARN_COUNT,
+            disk_worktree_warn_gib: crate::models::setup::DEFAULT_DISK_WORKTREE_WARN_GIB,
             regenerable_outputs: vec![],
             max_concurrent_agents: 5,
             agent_stall_timeout_min: 5,
