@@ -4717,10 +4717,9 @@ async fn an_approved_script_loads_its_approved_helper_not_the_worktree_one() {
     assert_eq!(run.status, RunStatus::Success, "{output}");
     assert!(output.contains("SENTINEL=APPROVED"), "{output}");
     assert!(!output.contains("MUTATED"), "{output}");
-    assert!(
-        output.contains(&format!("WT={}", target.path().display())),
-        "{output}"
-    );
+    // The output is JSON, which doubles the separators of a Windows path.
+    let expected = format!("WT={}", target.path().display()).replace('\\', r"\\");
+    assert!(output.contains(&expected), "{output}");
     assert_eq!(
         std::fs::read_to_string(target.path().join("ran")).unwrap(),
         "APPROVED"
