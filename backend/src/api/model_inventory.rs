@@ -15,7 +15,7 @@ use crate::core::model_catalog::{AgentStart, CAPABILITY_NO_TOOLS, CAPABILITY_TOO
 use crate::db::{external_api_connections, model_catalog as store};
 use crate::models::{
     AgentType, ApiErrorCode, ApiResponse, CatalogModelEntry, ExternalApiConnection, MediaModality,
-    ModelAvailability, ModelCostHint, ModelTier,
+    ModelAvailability, ModelCostHint, ModelTier, WorkerConnectivity, WorkerConnectivityState,
 };
 use crate::AppState;
 
@@ -111,6 +111,11 @@ pub struct ModelInventory {
     /// Sources whose list is over a day old or whose last refresh failed.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub stale_sources: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stale_sources_note: Option<&'static str>,
+    /// One dated failure per HTTP target, even when usable=true hides all its models.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub unreachable_connections: BTreeMap<String, WorkerConnectivity>,
     /// Sources that cannot be read at all now.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub unread_sources: BTreeMap<String, String>,
@@ -392,8 +397,37 @@ fn select(mut rows: Vec<ModelRow>, query: &ModelQuery) -> Result<ModelInventory,
         models: rows,
         left_out_unknown,
         stale_sources: Vec::new(),
+        stale_sources_note: None,
+        unreachable_connections: BTreeMap::new(),
         unread_sources: BTreeMap::new(),
     })
+}
+
+/// A past answer remains useful history. Only a fresh transport failure
+/// overrides it, without erasing a more specific refusal or its expiry.
+fn apply_connectivity(
+    rows: &mut [ModelRow],
+    observations: &[(
+        String,
+        crate::core::endpoint_reachability::EndpointObservation,
+    )],
+    now: DateTime<Utc>,
+) -> BTreeMap<String, WorkerConnectivity> {
+    let failures: BTreeMap<_, _> = observations
+        .iter()
+        .filter_map(|(id, observation)| {
+            let status = crate::api::orchestration::connection_connectivity(Some(observation), now);
+            (status.state == WorkerConnectivityState::Unreachable)
+                .then(|| (store::http_runtime_target_id(id), status))
+        })
+        .collect();
+    for model in rows {
+        if failures.contains_key(&model.target) && model.state != ModelState::Blocked {
+            model.state = ModelState::Blocked;
+            model.reason = Some("connection_unreachable".into());
+        }
+    }
+    failures
 }
 
 fn cli_agents() -> [AgentType; 7] {
@@ -578,7 +612,11 @@ pub async fn read(
 
     let mut unread_sources = BTreeMap::new();
     let base = crate::api::comfyui::base_url(&config.comfyui);
-    if crate::api::comfyui::probe_version(&base).await.is_none() {
+    let (observations, version) = tokio::join!(
+        crate::api::orchestration::bounded_connection_reachability(&connections),
+        crate::api::comfyui::probe_version(&base),
+    );
+    if version.is_none() {
         if crate::api::comfyui::install_dir(&config.comfyui).is_dir()
             || crate::api::comfyui::local_connection(&config.comfyui).is_some()
         {
@@ -619,8 +657,13 @@ pub async fn read(
         .map(|(_, source)| source.label.clone())
         .collect();
     stale_sources.sort();
+    let unreachable_connections = apply_connectivity(&mut rows, &observations, Utc::now());
     Ok(select(rows, query).map(|inventory| ModelInventory {
+        stale_sources_note: (!stale_sources.is_empty()).then_some(
+            "Model list refresh failed or no successful refresh in 24h. A running model can still answer.",
+        ),
         stale_sources,
+        unreachable_connections,
         unread_sources,
         ..inventory
     }))

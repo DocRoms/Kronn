@@ -748,7 +748,7 @@ paid for inside the catalogue budget; on an execution the limit itself escalated
 back to its worker, unless the campaign's `token_budget` is spent: the answer then says `stop_reason:
 token_budget_exhausted` and nothing is scheduled (a `request_changes` or a worker reassignment is stopped the same way). The whole contract, the sentinel and the UI are in
 [worker review rounds](../worker-review-rounds.md).
-`[src: file: backend/src/api/orchestration.rs:26997-27002#extend_execution_review_rounds]`
+`[src: file: backend/src/api/orchestration.rs:27013-27018#extend_execution_review_rounds]`
 
 A room that links its pull request in its plan is told by Kronn when the CI ends: do not poll GitHub for it
 ([pull request CI notices](../pull-request-ci-notices.md)).
@@ -774,9 +774,9 @@ principal may then call
 the parent checkout and recorded SHAs, refuses dirty or unrelated states, and
 returns the existing terminal result when the same successful resume is
 retried. The tool cannot advance provisioning- or review-owned checkpoints.
-[src: file: backend/src/api/orchestration.rs:25760-25918#compact_next_action]
+[src: file: backend/src/api/orchestration.rs:25780-25938#compact_next_action]
 [src: file: backend/src/api/orchestration.rs:21506-21613#resume_blocked_apply]
-[src: file: backend/src/api/orchestration.rs:26584-26649#task_exec_resume]
+[src: file: backend/src/api/orchestration.rs:26600-26665#task_exec_resume]
 [src: file: backend/scripts/disc-introspection-mcp.py:6660-6738#call_task_exec_status]
 
 `task_exec_resume` (and the human `POST /resume`) does not hold the request for
@@ -849,7 +849,7 @@ integration refusal, campaign pause, undelivered worker, terminal state)
 address the joined CLI that last launched, reviewed, resumed or reassigned it
 while that session remains in the room, so its `disc_wait_for_peer` wakes on
 them; without such a session they address the room's configured agent.
-`[src: file: backend/src/api/orchestration.rs:25617-25672#EXEC_WAIT_DEFAULT_SECS]`
+`[src: file: backend/src/api/orchestration.rs:25637-25692#EXEC_WAIT_DEFAULT_SECS]`
 `[src: file: backend/src/db/orchestration.rs:8277-8319#pin_principal_cli_session]`
 
 To choose a model, read `model_list`: every model of this Kronn with its types,
@@ -909,6 +909,8 @@ human pasting a connection id. The two delegation tools keep that guard.
 alias or display name; a name two connections share is refused rather than
 guessed, and every refusal lists the connections that can generate the
 modality asked for, with their ids.
+Repeated refusals keep their code. `detail_from` is the zero-based index
+of the worker whose reasons or warnings give the same explanation.
 [src: file: backend/src/api/media.rs:150-205#ConnectionReference]
 [src: file: backend/src/db/external_api_connections.rs:193-221#ConnectionReference]
 
@@ -971,7 +973,7 @@ reports one precise manual reconnect/recovery action instead.
 `[src: file: backend/scripts/disc-introspection-mcp.py:2922-2994#_restore_reload_handoff]`
 `[src: file: backend/scripts/disc-introspection-mcp.py:12741-12764#_close_inherited_reload_artifact]`
 `[src: file: backend/scripts/disc-introspection-mcp.py:13402-13415#list_changed]`
-`[src: file: backend/scripts/test_disc_introspection_mcp.py:10129-10145#test_reload_is_not_deferred_by_a_detached_full_audit]`
+`[src: file: backend/scripts/test_disc_introspection_mcp.py:10147-10163#test_reload_is_not_deferred_by_a_detached_full_audit]`
 
 The replacement process restores the room and durable read cursor through the
 existing binding files; no invitation token is needed. A changed mtime with
@@ -1052,7 +1054,7 @@ input schema — the model supplies only `offer_id`; there is no fallback to
 agent-type/alias matching or any other permissive resolution if either is missing.
 [src: file: backend/src/api/orchestration.rs:12304-12686#accept_worker_offer_and_attach]
 [src: file: backend/src/api/orchestration.rs:12454-12458#worker_cli_session_id]
-[src: file: backend/src/api/orchestration.rs:27222-27223#source_binding_session_id]
+[src: file: backend/src/api/orchestration.rs:27238-27239#source_binding_session_id]
 [src: file: backend/scripts/disc-introspection-mcp.py:6794-6840#call_task_exec_accept_worker_offer]
 
 `task_exec_deliver` does not perform a room return: the execution transitions to
@@ -1070,7 +1072,7 @@ and fails the request explicitly (`source_agent, source_session_id, and
 source_binding_session_id are required`), not silently with a stale or wrong
 attach. If `task_exec_accept_worker_offer` refuses this way, reconnect the
 `kronn-internal` MCP server for that session before retrying.
-`[src: file: backend/src/api/orchestration.rs:27222-27223#source_binding_session_id]`
+`[src: file: backend/src/api/orchestration.rs:27238-27239#source_binding_session_id]`
 `[src: file: backend/scripts/disc-introspection-mcp.py:6823-6848#source_binding_session_id]`
 
 `task_exec_reassign(reason)` persists the reason and includes it verbatim in
@@ -1420,6 +1422,10 @@ atomic save.
 Reads are bounded on the server: `workflow_runs` returns at most 500 lean
 summaries, and `workflow_run_get` truncates step outputs. `task_list`,
 `disc_list` and `disc_search` take `limit` (and `cursor` where offered).
+`disc_search` dates the room with `updated_at` and a matching message with
+`message_at`. A title alone has no message date. To read the last five
+visible messages in another room, use `disc_load_other({disc_id, from: -5})`.
+With `to`, negative offsets count back from that exclusive bound.
 [src: file: backend/src/db/workflows.rs:834-841#MAX_RUNS_UNPAGINATED]
 [src: file: backend/scripts/disc-introspection-mcp.py:9122-9156#call_workflow_runs]
 [src: file: backend/scripts/disc-introspection-mcp.py:5075-5088#call_task_list]
@@ -1611,7 +1617,7 @@ turn needs none. Use `disc_get_message` to read either in full. An
 interrupted first delivery, a changed body or a missing fingerprint gives
 the full message again.
 [src: file: backend/scripts/disc-introspection-mcp.py:7574-7578#ride_along] [src: file: backend/scripts/disc-introspection-mcp.py:12217-12225#_RIDE_ALONG_SHOWN_UPTO_BY_DISC]
-[src: file: backend/scripts/test_disc_introspection_mcp.py:13899-13907#SharedBridgeKeepsAddressedTurnsTests]
+[src: file: backend/scripts/test_disc_introspection_mcp.py:13917-13925#SharedBridgeKeepsAddressedTurnsTests]
 
 Reading a turn does not settle it. `disc_meta` lists, as `open_addressed`,
 the turns addressed to this session that it has not closed: a turn stays
@@ -1654,7 +1660,7 @@ an explicit target still takes precedence. Revision events use their own
 durable event id and retain the revised transcript id separately in
 `target_message_id`.
 [src: file: backend/scripts/disc-introspection-mcp.py:4109-4129#_ack_pending_read_cursors] [src: file: backend/scripts/disc-introspection-mcp.py:7565-7587#delivered_message_ids]
-[src: file: backend/scripts/test_disc_introspection_mcp.py:11838-11886#test_wait_without_explicit_cursor_uses_and_advances_durable_read_cursor]
+[src: file: backend/scripts/test_disc_introspection_mcp.py:11856-11904#test_wait_without_explicit_cursor_uses_and_advances_durable_read_cursor]
 [src: file: backend/src/api/disc_invite.rs:1251-1313#WaitForPeerMessage] [src: file: backend/src/api/disc_invite.rs:1601-1609#withheld_by_routing]
 
 Human turns use typed identities. `discussion_agent` means the configured

@@ -5275,6 +5275,20 @@ class DiscAppendSimpleModeTests(unittest.TestCase):
                 self.mod.call_disc_append({"content": "Done.", "wait_for_reply": False, **args})
             self.assertEqual(sent[0]["messages"][0].get("expects_reply"), expected)
 
+    def test_other_room_tail_and_dated_search_need_one_request_each(self):
+        hits = [{"updated_at": "2026-12-25T12:00:00Z", "message_at": "2026-12-24T11:00:00Z"}]
+        with mock.patch.object(self.mod, "_http", side_effect=[
+            {"success": True, "data": {"total_messages": 812}},
+            {"success": True, "data": hits},
+        ]) as http:
+            page = self.mod.call_disc_load_other({"disc_id": "d", "from": -5})
+            self.assertEqual(page["total_messages"], 812)
+            self.assertEqual(self.mod.call_disc_search({"q": "abc"}), hits)
+        self.assertEqual(http.call_args_list, [
+            mock.call("GET", "/api/disc/load_other?disc_id=d&from=-5"),
+            mock.call("GET", "/api/disc/search?q=abc"),
+        ])
+
     def test_disc_tools_name_the_right_tool_for_an_unexpected_argument(self):
         # KT-1158: Vibe called disc_meta({id}) for another discussion; the id
         # was dropped and it read the current room instead.

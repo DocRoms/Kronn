@@ -24870,7 +24870,7 @@ async fn bounded_http_worker_reachability(state: &AppState) -> Vec<(AgentType, b
 
 /// One transport probe per named connection, all at once, each bounded and
 /// served from the shared short-lived cache when warm.
-async fn bounded_connection_reachability(
+pub async fn bounded_connection_reachability(
     connections: &[crate::models::ExternalApiConnection],
 ) -> Vec<(
     String,
@@ -25044,8 +25044,8 @@ async fn bounded_provider_holds(
         .unwrap_or_default()
 }
 
-/// The catalogue as an agent reads it: nothing empty, and a tier does not
-/// repeat the sentence its row already gives.
+/// Keep the reason code on every worker. For identical explanations across
+/// workers, detail_from points to the first worker's zero-based index.
 pub fn compact_worker_catalogue(
     catalogue: &crate::models::TaskWorkerCatalogue,
 ) -> serde_json::Value {
@@ -25063,8 +25063,24 @@ pub fn compact_worker_catalogue(
             _ => {}
         }
     }
-    let rows = catalogue.workers.iter().map(|entry| {
+    let mut seen = std::collections::HashMap::new();
+    let rows = catalogue.workers.iter().enumerate().map(|(index, entry)| {
         let mut row = serde_json::to_value(entry).unwrap_or_default();
+        for (field, reasons) in [("reasons", &entry.reasons), ("warnings", &entry.warnings)] {
+            let Some(notes) = row[field].as_array_mut() else {
+                continue;
+            };
+            for (note, reason) in notes.iter_mut().zip(reasons) {
+                let first = *seen.entry((&reason.code, &reason.detail)).or_insert(index);
+                if first == index {
+                    continue;
+                }
+                if let Some(fields) = note.as_object_mut() {
+                    fields.remove("detail");
+                    fields.insert("detail_from".into(), first.into());
+                }
+            }
+        }
         let said: Vec<&str> = entry
             .reasons
             .iter()
@@ -29635,6 +29651,27 @@ pub mod tests {
         let catalogue = read(hold(Trigger::QuotaExhausted, Some("conn-or")));
         assert!(!codex(&catalogue).reasons[0].detail.contains(&date));
         assert!(reason_codes(connection_entry(&catalogue)).contains(&"quota_exhausted"));
+    }
+
+    #[test]
+    fn compact_catalogue_shares_repeated_details_but_keeps_distinct_reasons() {
+        let mut catalogue = catalogue_with(&[media_connection(None, None)]);
+        let reason = fixed_worker_reason("model_unavailable");
+        let mut other = reason.clone();
+        other.detail = "A different explanation for this model".into();
+        for entry in &mut catalogue.workers[..2] {
+            entry.reasons = vec![reason.clone()];
+        }
+        catalogue.workers[1].warnings = vec![other.clone()];
+        let compact = compact_worker_catalogue(&catalogue);
+        assert_eq!(compact.to_string().matches(&reason.detail).count(), 1);
+        assert_eq!(
+            compact["workers"][1]["reasons"][0]["code"],
+            "model_unavailable"
+        );
+        assert_eq!(compact["workers"][1]["reasons"][0]["detail_from"], 0);
+        assert_eq!(compact["workers"][1]["warnings"][0]["detail"], other.detail);
+        assert_eq!(catalogue.workers[1].reasons[0].detail, reason.detail);
     }
 
     #[test]

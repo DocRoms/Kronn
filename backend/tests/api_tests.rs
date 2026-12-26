@@ -39193,6 +39193,41 @@ async fn gate_choices_route_offers_the_pinned_revisions_targets() {
     assert_eq!(refused["error_code"], "run_resume_failed", "{refused}");
 }
 
+#[tokio::test]
+async fn disc_load_other_returns_a_five_message_tail_and_the_full_visible_count() {
+    let app = test_app();
+    let (_, created) = post_json(
+        app.clone(),
+        "/api/disc/create",
+        serde_json::json!({ "title": "Tail", "agent": "ClaudeCode" }),
+    )
+    .await;
+    let id = created["data"]["disc_id"].as_str().unwrap();
+    let messages: Vec<_> = (0..12)
+        .map(|i| serde_json::json!({
+            "source_msg_id": format!("msg-{i}"), "role": "User", "content": format!("message {i}")
+        }))
+        .collect();
+    let (_, appended) = post_json(
+        app.clone(),
+        "/api/disc/append",
+        serde_json::json!({ "disc_id": id, "messages": messages }),
+    )
+    .await;
+    assert_eq!(appended["success"], true, "{appended}");
+    let (_, response) = get_json(app, &format!("/api/disc/load_other?disc_id={id}&from=-5")).await;
+    let data = &response["data"];
+    assert_eq!(data["total_messages"], 12, "{response}");
+    assert_eq!(data["from_idx"], 7);
+    assert_eq!(data["to_idx"], 12);
+    let tail = data["messages"].as_array().unwrap();
+    assert_eq!(tail.len(), 5);
+    for (index, message) in tail.iter().enumerate() {
+        assert_eq!(message["idx"], index + 7);
+        assert_eq!(message["content"], format!("message {}", index + 7));
+    }
+}
+
 // KT-2448 — kept last so no line above it moves (docs cite this file by line).
 #[path = "support/gravatar_proxy.rs"]
 mod gravatar_proxy;
