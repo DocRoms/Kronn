@@ -2048,7 +2048,7 @@ async fn live_page_resources_list_what_its_workflows_load_per_shadow() {
 }
 
 /// KT-2073 — an Artifact the reader already holds is not sent again, any
-/// change is, and only a reader on another machine gets it compressed.
+/// change is, and only direct local reads skip compression.
 #[tokio::test]
 async fn an_artifact_already_held_is_not_sent_again() {
     use std::io::Read as _;
@@ -2091,6 +2091,39 @@ async fn an_artifact_already_held_is_not_sent_again() {
     assert_eq!(headers["cache-control"], "private, no-cache");
     assert!(!headers.contains_key("content-encoding"));
     let tag = headers["etag"].to_str().unwrap().to_string();
+
+    // A TLS proxy on the same host may be serving a remote reader. Changing
+    // this setting must take effect on the existing router, as it does for auth.
+    state.config.write().await.server.tls_terminated_by_proxy = true;
+    let (status, headers, proxied) = read(&app, &page, HERE, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        headers
+            .get("content-encoding")
+            .and_then(|v| v.to_str().ok()),
+        Some("gzip"),
+        "declared TLS proxy, {} bytes instead of {} plain",
+        proxied.len(),
+        plain.len()
+    );
+    assert_eq!(headers["etag"].to_str().unwrap(), tag);
+    assert_eq!(headers["vary"], "accept-encoding");
+    assert!(proxied.len() < plain.len() / 10);
+    let mut decoded = Vec::new();
+    flate2::read::GzDecoder::new(&proxied[..])
+        .read_to_end(&mut decoded)
+        .unwrap();
+    assert_eq!(decoded, plain);
+    let (status, _, body) = read(&app, &page, HERE, Some(&tag)).await;
+    assert_eq!(status, StatusCode::NOT_MODIFIED);
+    assert!(body.is_empty());
+    let (_, headers, _) = read(&app, "/api/pages/missing", HERE, None).await;
+    assert_eq!(headers["cache-control"], "no-store");
+    assert!(!headers.contains_key("content-encoding"));
+    state.config.write().await.server.tls_terminated_by_proxy = false;
+    let (_, headers, direct) = read(&app, &page, HERE, None).await;
+    assert!(!headers.contains_key("content-encoding"));
+    assert_eq!(direct, plain);
 
     let (status, headers, packed) = read(&app, &page, ELSEWHERE, None).await;
     assert_eq!(status, StatusCode::OK);

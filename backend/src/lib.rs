@@ -1365,7 +1365,7 @@ pub fn build_router_with_auth(state: AppState, enable_auth: bool) -> Router {
         )
         .route(
             "/api/pages/{id}",
-            api::page_transfer::page_reads(get(api::live_pages::get))
+            api::page_transfer::page_reads(get(api::live_pages::get), &state)
                 .patch(api::live_pages::update)
                 .delete(api::live_pages::delete),
         )
@@ -1381,12 +1381,12 @@ pub fn build_router_with_auth(state: AppState, enable_auth: bool) -> Router {
         )
         .route(
             "/api/pages/{id}/data",
-            api::page_transfer::page_reads(get(api::live_pages::data)),
+            api::page_transfer::page_reads(get(api::live_pages::data), &state),
         )
         .route("/api/pages/{id}/revisions", get(api::live_pages::revisions))
         .route(
             "/api/pages/{id}/revisions/{revision_id}",
-            api::page_transfer::page_reads(get(api::live_pages::revision)),
+            api::page_transfer::page_reads(get(api::live_pages::revision), &state),
         )
         .route("/api/pages/{id}/workflows", get(api::live_pages::workflows))
         .route("/api/pages/{id}/resources", get(api::live_pages::resources))
