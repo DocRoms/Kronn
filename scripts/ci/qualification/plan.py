@@ -87,7 +87,8 @@ def plan(system=None, which=shutil.which):
     yield rust("debug", "cargo build --locked -p kronn --bin kronn")
     yield Check("install", ("pnpm install --frozen-lockfile",), "frontend", "ui")
     for name, command in {
-        "ts-native": "typecheck:native", "ts-legacy": "typecheck:legacy", "oxlint": "lint:fast",
+        "ts-native": "typecheck:native", "ts-legacy": "typecheck:legacy",
+        "ts-strict": "typecheck:strict", "oxlint": "lint:fast",
         "eslint": "lint --max-warnings 60", "i18n": "lint:i18n", "theme": "lint:theme",
         "vitest": "test:coverage", "pnpm-audit": "audit --audit-level=moderate",
         "bundle": "build", "browser": "exec playwright install chromium --only-shell",

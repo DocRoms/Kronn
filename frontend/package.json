@@ -11,6 +11,7 @@
     "build": "tsc -b && vite build",
     "typecheck:native": "tsc -b --pretty false",
     "typecheck:legacy": "tsc6 -b --pretty false",
+    "typecheck:strict": "node scripts/strict-types.mjs",
     "preview": "vite preview",
     "lint": "eslint src/",
     "lint:fast": "oxlint src --max-warnings 0",

@@ -15,7 +15,8 @@ export function findLastAgentMessage(
   messages: DiscussionMessage[],
 ): DiscussionMessage | null {
   for (let i = messages.length - 1; i >= 0; i--) {
-    if (messages[i].role === 'Agent') return messages[i];
+    const message = messages[i];
+    if (message?.role === 'Agent') return message;
   }
   return null;
 }

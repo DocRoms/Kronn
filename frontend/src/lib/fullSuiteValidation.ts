@@ -26,6 +26,7 @@ export function isFullSuiteValidation(command: string): boolean {
   }
   for (let i = 0; i < args.length; i += 1) {
     const word = args[i];
+    if (word === undefined) continue;
     if (word === '--') return !args.slice(i + 1).some(rest2 => !rest2.startsWith('-'));
     if (NARROWING.test(word)) return false;
     if (VALUE_FLAGS.has(word)) { i += 1; continue; }

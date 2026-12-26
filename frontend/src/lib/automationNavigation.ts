@@ -22,10 +22,10 @@ export function readAutomationLastVisit(): AutomationLastVisit {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return FIRST_VISIT;
-    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    const { tab, resourceId } = JSON.parse(raw) as Record<string, unknown>;
     return {
-      tab: isAutomationTab(parsed.tab) ? parsed.tab : 'workflows',
-      resourceId: typeof parsed.resourceId === 'string' && parsed.resourceId.trim() ? parsed.resourceId : null,
+      tab: isAutomationTab(tab) ? tab : 'workflows',
+      resourceId: typeof resourceId === 'string' && resourceId.trim() ? resourceId : null,
     };
   } catch {
     return FIRST_VISIT;

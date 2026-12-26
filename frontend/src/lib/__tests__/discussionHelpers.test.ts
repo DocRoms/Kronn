@@ -18,6 +18,13 @@ function msg(role: MessageRole, content = ''): DiscussionMessage {
 }
 
 describe('findLastAgentMessage', () => {
+  it('skips an unfilled position after the last reply', () => {
+    const reply = msg('Agent');
+    const messages = [reply];
+    messages.length = 2;
+    expect(findLastAgentMessage(messages)).toBe(reply);
+  });
+
   it('returns null for an empty slice', () => {
     expect(findLastAgentMessage([])).toBeNull();
   });

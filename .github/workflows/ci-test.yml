@@ -746,6 +746,9 @@ jobs:
       - name: TypeScript 6 API compatibility check
         run: pnpm typecheck:legacy
 
+      - name: Check incremental TypeScript strictness
+        run: pnpm typecheck:strict
+
       # Keep frontend gates in the frontend job. They previously lived in
       # test-backend solely because that job also builds the Tauri assets, so an
       # ESLint regression appeared in GitHub as a red "backend" check and Rust
