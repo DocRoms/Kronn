@@ -8983,6 +8983,7 @@ Termina con [SIGNAL: OK].`,
   'setup.detectionFailed': 'Detección fallida',
   'setup.installFailed': 'Instalación fallida',
   'setup.scanFailed': 'Escaneo fallido',
+  'setup.pathsReadFailed': 'No se pudieron leer las carpetas guardadas. Vuelve a intentarlo antes de continuar.',
   'setup.completeFailed': 'No se pudo terminar la puesta en marcha: {0}',
   'setup.retry': 'Reintentar',
 

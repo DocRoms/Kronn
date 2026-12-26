@@ -664,6 +664,7 @@ Release notes for 0.9.3 and earlier are available in the
 - Workflows, Quick Exec, skills, profiles and directives explain refusals in the interface language. The workflow editor reports failed script checks. A refused Quick Exec batch identifies the command the person read and explains that none were activated (KT-2377).
 - Discussions explain refused messages, edits, settings and attachments in the selected language. A new discussion title can contain up to 500 Unicode characters, including accented letters and emoji (KT-2377).
 - Discussions keep the Git diagnostic alongside guidance in the selected language. Invitations and external API connections explain failures, including partial saves (KT-2377).
+- The setup wizard keeps saved scan folders and your changes when the folder list arrives late after a reload. If it cannot read the list, you can retry before saving (KT-2691).
 
 ### Internal
 

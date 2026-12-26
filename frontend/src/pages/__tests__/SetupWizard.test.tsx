@@ -624,6 +624,77 @@ describe('SetupWizard — step 2 (completion)', () => {
     expect(projectsApi.create).toHaveBeenCalledWith(work);
   });
 
+  // KT-2691 — the first scan can finish before the list of saved folders arrives.
+  const openWithPendingPaths = async () => {
+    let finish!: (paths: string[]) => void;
+    let fail!: (reason: Error) => void;
+    vi.mocked(configApi.getScanPaths).mockReturnValueOnce(new Promise((resolve, reject) => {
+      finish = resolve;
+      fail = reject;
+    }));
+    vi.mocked(agentsApi.detect).mockResolvedValue([makeAgent({ installed: true })]);
+    vi.mocked(projectsApi.scan).mockResolvedValue([makeRepo({ name: 'work-repo', path: '/work/work-repo' })]);
+    await wrap(<SetupWizard
+      initialStatus={makeStatus({ default_scan_path: '/home/u', repos_detected: [] })}
+      onComplete={vi.fn()}
+    />);
+    await clickButton('Continuer');
+    await passAccessStep();
+    expect(projectsApi.scan).toHaveBeenCalledOnce();
+    return { finish, fail };
+  };
+
+  it.each([
+    ['no edit', ['/home/u', '/work']],
+    ['add', ['/home/u', '/work', '/extra']],
+    ['remove', ['/work']],
+  ] as const)('keeps saved folders and any edit made before the answer (%s)', async (edit, expected) => {
+    const { finish } = await openWithPendingPaths();
+    if (edit === 'add') {
+      const field = document.querySelector<HTMLInputElement>('input[placeholder*="~/work"]')!;
+      fireEvent.change(field, { target: { value: '/extra' } });
+      await clickButton('Scanner');
+    } else if (edit === 'remove') {
+      await act(async () => { document.querySelector<HTMLButtonElement>('.setup-path-row button')!.click(); });
+    }
+    expect(setupApi.setScanPaths).not.toHaveBeenCalled();
+    await act(async () => { finish(['/home/u', '/work']); });
+    expect(Array.from(document.querySelectorAll('.setup-path-row code'), c => c.textContent)).toEqual(expected);
+    expect(document.body.textContent).toContain('work-repo');
+    await clickButton('Continuer');
+    await clickButton('Accéder au dashboard');
+    expect(setupApi.setScanPaths).toHaveBeenLastCalledWith({ paths: expected });
+  });
+
+  it('replays a pending removal exactly once after a successful retry', async () => {
+    const { fail } = await openWithPendingPaths();
+    await act(async () => { document.querySelector<HTMLButtonElement>('.setup-path-row button')!.click(); });
+    await act(async () => { fail(new Error('offline')); });
+    expect(setupApi.setScanPaths).not.toHaveBeenCalled();
+    vi.mocked(configApi.getScanPaths).mockResolvedValueOnce(['/work', '/home/u']);
+    await clickButton('Réessayer');
+    expect(setupApi.setScanPaths).toHaveBeenCalledTimes(1);
+    expect(setupApi.setScanPaths).toHaveBeenCalledWith({ paths: ['/work'] });
+  });
+
+  it('explains a failed folder read and retries it without saving the default', async () => {
+    vi.mocked(configApi.getScanPaths).mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(['/work']);
+    vi.mocked(agentsApi.detect).mockResolvedValue([makeAgent({ installed: true })]);
+    vi.mocked(projectsApi.scan).mockResolvedValue([makeRepo()]);
+    await wrap(<SetupWizard initialStatus={makeStatus({ default_scan_path: '/home/u' })} onComplete={vi.fn()} />);
+    await clickButton('Continuer');
+    await passAccessStep();
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain('dossiers enregistrés');
+    expect(document.querySelector<HTMLButtonElement>('.setup-btn-primary')?.disabled).toBe(true);
+    expect(setupApi.setScanPaths).not.toHaveBeenCalled();
+    await clickButton('Réessayer');
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+    expect(setupApi.setScanPaths).not.toHaveBeenCalled();
+    await clickButton('Continuer');
+    await clickButton('Accéder au dashboard');
+    expect(setupApi.setScanPaths).toHaveBeenLastCalledWith({ paths: ['/work'] });
+  });
+
   it.each([
     [new ApiRequestError('disk full'), 'disk full'],
     [new ApiRequestError('A project with this path already exists', 'project_path_taken'), 'Un projet utilise déjà ce dossier.'],

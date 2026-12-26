@@ -8983,6 +8983,7 @@ End with [SIGNAL: OK].`,
   'setup.detectionFailed': 'Detection failed',
   'setup.installFailed': 'Install failed',
   'setup.scanFailed': 'Scan failed',
+  'setup.pathsReadFailed': 'Could not read the saved folders. Try again before continuing.',
   'setup.completeFailed': 'Setup could not be finished: {0}',
   'setup.retry': 'Retry',
 
