@@ -683,6 +683,14 @@ export type AgentResumeJobStatus = "pending" | "running" | "completed" | "failed
 export type AgentResumeJobView = { id: string, discussion_id: string, target_agent: AgentType, source_dispatch_job_id: string | null, task_execution_id: string | null, quick_exec_id: string | null, kind: AgentResumeJobKind, status: AgentResumeJobStatus, reason: string, scheduled_at: string, chain_depth: number, wake_budget: number, watchdog_redispatches: number, completion_dispatch_id: string | null, result: QuickExecResult | null, failure_kind: AgentResumeFailureKind | null, started_at: string | null, completed_at: string | null, last_error: string | null, created_at: string, updated_at: string, };
 
 /**
+ * An immediately usable call for this reader. The receiving tool still
+ * checks the caller and the current state when it handles the call.
+ */
+export type AgentRunNextCall = { tool: string, arguments: Record<string, unknown>, };
+
+export type AgentRunOutcome = "succeeded" | "failed" | "cancelled";
+
+/**
  * What a running agent is doing, as its live reply bubble shows it
  * (KT-1108). The startup phases come first, in launch order; the last three
  * follow the agent's own output once the prompt is sent.
@@ -732,10 +740,26 @@ idle_limit_ms: number | null,
  */
 provider_retry_at_ms?: number, stopped: AgentRunStop | null, };
 
+export type AgentRunState = "queued" | "running" | "review" | "blocked" | "succeeded" | "stopped";
+
 /**
  * Why a run's live progress ended.
  */
 export type AgentRunStop = "finished" | "failed" | "cancelled" | "idle" | "timed_out";
+
+export type AgentRunView = { run_id: string,
+/**
+ * Opaque version of the observed run, echoed unchanged on handover.
+ */
+version: string, state: AgentRunState,
+/**
+ * Present only when the run has ended.
+ */
+outcome: AgentRunOutcome | null, reason_code: string, reason: string,
+/**
+ * Absent when a person must decide or no further action is available.
+ */
+next_call: AgentRunNextCall | null, };
 
 export type AgentSettings = {
 /**

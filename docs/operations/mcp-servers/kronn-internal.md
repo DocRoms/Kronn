@@ -769,18 +769,28 @@ hands the turn back to wait ends without delivering,
 `worker_completed_without_delivery`).
 `[src: file: backend/src/api/orchestration.rs:18122#can_run_shell]`
 
-`task_exec_status` returns `next_action.tool = task_exec_resume` for an
-integration hold (an Applying-origin checkpoint, a pending integration recovery
-decision, or an approved integration held on a coded cause) and for an
-`Interrupted` worker whose resume is pending: stopped at the run time limit, stopped
-after a stretch without output, or ended without delivering (resume it once).
-From the second completed or failed end in a row without a delivery (since the
-last delivery or reassignment), it returns `task_exec_reassign` instead. The
-principal may then call
-`task_exec_resume`, which uses the backend's guarded resume path: it rechecks
-the parent checkout and recorded SHAs, refuses dirty or unrelated states, and
-returns the existing terminal result when the same successful resume is
-retried. The tool cannot advance provisioning- or review-owned checkpoints.
+A principal can follow an execution from a CLI, an HTTP agent or Ollama.
+Call `task_exec_status({task_execution_id, view: "run"})` for the public
+`run_id`, `version`, `state`, `outcome`, `reason_code`, `reason` and `next_call`.
+The state is `queued`, `running`, `review`, `blocked`, `succeeded` or `stopped`.
+Only a finished run has an outcome (`succeeded`, `failed` or `cancelled`).
+When present, `next_call` supplies the tool and its arguments. A review
+opens the full delivery for inspection. The principal must still decide.
+A worker reading its assignment gets no steering call. A finished run, a
+refused CLI delivery or a step requiring a choice or repair also has
+`next_call: null`. Read the reason before acting.
+[src: file: backend/src/api/orchestration/run_view.rs:34#execution_run_view]
+
+The compact view names the principal's possible action even when it needs
+input. For an integration hold, fix its cause before resuming. For an
+`Interrupted` worker, check the time limit or the lack of output before
+resuming. A worker that ended without delivering may resume once, even
+when a restart moved it to `Escalated`. After two such ends in a row since
+the last delivery or reassignment, reassign it with a reason or cancel it.
+Stop any processes left by the old dispatch before relaunching it. Other
+escalations cannot resume. `task_exec_resume` rechecks the parent checkout
+and recorded SHAs for an integration and refuses dirty or unrelated states.
+It cannot advance provisioning or review checkpoints.
 [src: file: backend/src/api/orchestration.rs:25788-25946#compact_next_action]
 [src: file: backend/src/api/orchestration.rs:21507-21614#resume_blocked_apply]
 [src: file: backend/src/api/orchestration.rs:26608-26673#task_exec_resume]
@@ -831,8 +841,8 @@ the re-validation does not rewind the attempt the send-back opened.
 review rounds, delivered `head_sha`, last error, the latest candidate's
 validations (command, exit code, duration) and a backend-derived
 `next_action`, trimmed to stay under 1 000 characters as the bridge prints it.
-The default `view: "full"` is unchanged: worker briefs and reviews read its
-lineage, attempts and manifests.
+The default `view: "full"` includes the same projection under `run` along
+with the lineage, attempts and manifests used in worker briefs and reviews.
 
 `view: "full"` also lists `worker_sessions` (KT-911): one entry per CLI process
 the worker started, oldest first, with its `attempt_no`, the `dispatch_job_id`
@@ -847,7 +857,8 @@ one, so a replaced worker cannot relabel it. `view: "compact"` carries the
 [src: file: backend/src/api/delivery_publication.rs:315-447#ServedModelRecorder]
 
 `task_exec_status({task_execution_id, wait_for, timeout_secs})` blocks until
-the execution is in one of the `wait_for` statuses and adds
+the execution is in one of the internal `wait_for` statuses (such as
+`Working` or `AwaitingReview`) and adds
 `wait: {matched, timed_out, waited_ms}` to the usual response. A status already
 reached returns at once, a terminal execution returns unmatched, and
 `timeout_secs` defaults to 60 s, capped at 170 s below the bridge's HTTP

@@ -2272,6 +2272,26 @@ class TaskExecPrincipalSurfaceTests(unittest.TestCase):
         self.assertIn("awaiting-review", reassign["description"])
         self.assertIn("AwaitingReview", self.mod.TOOL_MANUALS["task_exec_reassign"])
 
+    def test_task_exec_status_preserves_run_and_respects_the_readers_authority(self):
+        run = {"run_id": "exec-1", "state": "blocked", "next_call": None,
+               "reason": "The parent controls this run."}
+        full = {"lineage": {"execution": {"id": "exec-1", "status": "Blocked",
+                                           "blocked_from_status": "Applying"}}, "run": run}
+        http = mock.MagicMock(side_effect=[{"success": True, "data": body}
+                                           for body in (run, full)])
+        with mock.patch.object(
+            self.mod, "_task_exec_identity", return_value=("Codex", "session-1"),
+        ), mock.patch.object(self.mod, "_http", http):
+            args = {"task_execution_id": "exec-1", "view": "run",
+                    "wait_for": ["Blocked"], "timeout_secs": 2}
+            self.assertEqual(self.mod.call_task_exec_status(args), run)
+            self.assertEqual(http.call_args.args[2], {
+                "source_agent": "Codex", "source_session_id": "session-1",
+                "view": "run", "wait_for": ["Blocked"], "timeout_secs": 2,
+            })
+            self.assertNotIn("next_action", self.mod.call_task_exec_status(
+                {"task_execution_id": "exec-1"}))
+
     def test_task_exec_reassign_accepts_every_message_target_kind_from_agent_list(self):
         """KT-492 — `worker` is the flat MessageTarget object copied verbatim
         from `agent_list`, for every transport it can report: an HTTP provider

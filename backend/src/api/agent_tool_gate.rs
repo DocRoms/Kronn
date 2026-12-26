@@ -169,6 +169,7 @@ pub(super) const UNGATED_TOOLS: &[(&str, &str)] = &[
         "task_exec_reassign",
         "the execution's principal or worker only",
     ),
+    ("task_exec_resume", "the execution's principal only"),
     ("task_exec_deliver", "the worker's own dispatch only"),
     ("task_exec_review", "the execution's principal only"),
     ("agent_job_start", "the room's own job, in its workspace"),
