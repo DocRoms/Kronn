@@ -1394,13 +1394,13 @@ fn orchestration_tool_catalogue() -> Vec<Value> {
         ),
         tool(
             "model_list",
-            "Every model Kronn can reach: types, cost, location, state. `answered` is a past reply, not a right to delegate; `unknown`: the source does not say. `local: true` lists models classified as local.",
+            "Use before choosing a model. Lists types, cost, location and state. `answered` means a past reply, not permission to delegate. `unknown` means unspecified. `local: true` lists models classified as local.",
             crate::api::model_inventory::query_schema(),
             json!([]),
         ),
         tool(
             "review_request",
-            "HTTP or Ollama models only review a commit or branch of this project, without tools. While `status` is `running`, read with `review_id`. Check each finding in the code. May be billed.",
+            "Use `head` and `reviewers` to send this project's masked diff and files to HTTP or Ollama. No tools. May be billed. Poll `review_id` while `status` is `running`. Verify findings in code.",
             crate::api::review_request::request_schema(),
             json!([]),
         ),
@@ -1469,7 +1469,7 @@ fn orchestration_tool_catalogue() -> Vec<Value> {
                 "worker": {"type": "object"},
                 "worker_scope_intent": {"type": "string", "enum": ["generic", "scoped"], "description": "Must exactly match the preflighted scope intent."},
                 "worker_scope": worker_scope_schema,
-                "base_rev": {"type": "string", "description": "The integration branch: the task branch is cut from it and integrates back into it. Absent: the room's declared one; with none, the launch is refused, never `main`. A branch checked out in the owner's working checkout is refused."},
+                "base_rev": {"type": "string", "description": "Branch the task starts from and merges back into. Defaults to the room's integration branch. If neither is set, launch fails (no fallback to `main`). Refused if checked out in the owner's checkout."},
                 "create_from": {"type": "string", "description": "As preflighted: creates base_rev from this local branch when it does not exist."},
                 "idempotency_key": {"type": "string"},
                 "validations": validations_schema("Principal-owned mechanical gates run on the candidate before integration. Never read from the worker's own manifest. Refused at launch when a command could never run."),
@@ -7514,6 +7514,29 @@ mod tests {
         assert_eq!(encoded.len(), 64);
         assert!(encoded.bytes().all(|byte| byte.is_ascii_hexdigit()));
         assert_eq!(encoded, encoded.to_ascii_lowercase());
+    }
+
+    #[test]
+    fn catalogue_explains_model_selection_review_and_branch_defaults() {
+        let catalogue = orchestration_tool_catalogue();
+        let function = |name: &str| {
+            &catalogue
+                .iter()
+                .find(|tool| tool["function"]["name"] == name)
+                .unwrap_or_else(|| panic!("missing {name}"))["function"]
+        };
+        let models = function("model_list")["description"].as_str().unwrap();
+        assert!(models.contains("before choosing a model"));
+        let review = function("review_request")["description"].as_str().unwrap();
+        for field in ["head", "reviewers", "review_id"] {
+            assert!(review.contains(field), "missing {field} in {review}");
+        }
+        assert!(review.contains("masked diff") && review.contains("files"));
+        let base = &function("task_exec_launch")["parameters"]["properties"]["base_rev"];
+        assert!(base["description"]
+            .as_str()
+            .unwrap()
+            .contains("no fallback to `main`"));
     }
 
     #[test]
