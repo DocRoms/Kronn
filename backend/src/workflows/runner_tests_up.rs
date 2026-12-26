@@ -4964,6 +4964,8 @@ mod named_connection_preflight_runs;
 mod native_full_access_runs;
 #[path = "runner/tests/owner_browser_preflight_runs.rs"]
 mod owner_browser_preflight_runs;
+#[path = "runner/tests/partial_publish_runs.rs"]
+mod partial_publish_runs;
 #[path = "runner/tests/quota_recheck_runs.rs"]
 mod quota_recheck_runs;
 #[path = "runner/tests/quota_wait_foreach_runs.rs"]

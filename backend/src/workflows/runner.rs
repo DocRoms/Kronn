@@ -14,6 +14,8 @@ use super::steps::{resolve_step_connection, step_model_override, StepOutcome};
 use super::template::TemplateContext;
 use super::workspace::Workspace;
 
+mod partial_publish;
+
 /// KT-2175 — whether the routing below will honour a failed step's own rule:
 /// a Skip, or a Goto to an existing step under its `max_iterations`. A Stop,
 /// no rule, a missing target or a spent cap leave the step Failed.
@@ -4427,6 +4429,29 @@ async fn execute_run_body(
 
         if step_failed {
             all_success = false;
+            // KT-718. A gate, an explicit control action or a safety stop
+            // must never turn into permission to write a downstream Artifact.
+            if step.step_type != StepType::Gate
+                && outcome.condition_action.is_none()
+                && super::safety::run_terminal_stop(run).is_none()
+            {
+                if let Err(error) = partial_publish::after_failure(
+                    &state,
+                    workflow,
+                    run,
+                    &mut ctx,
+                    step_idx,
+                    &cancel_token,
+                    timeout_deadline,
+                )
+                .await
+                {
+                    // Failure to journal a new intent starts no publication.
+                    // Preserve the original failure and its compensation.
+                    run.state.remove(UNCERTAIN_SIDE_EFFECT_STATE_KEY);
+                    tracing::warn!(run_id = %run.id, %error, "Could not record Artifact publication after failure");
+                }
+            }
             // A rule that routes the failure made the step Routed above (KT-2175).
             // What is left ends the run and runs the rollback chain: no rule, a
             // Stop, a Goto to a missing step or past its max_iterations.
@@ -5993,6 +6018,7 @@ pub(crate) async fn claim_failed_occurrence(
         Ok(refused) => FailedResumeError::Refused(refused.refusal),
         Err(error) => FailedResumeError::Failed(error),
     })?;
+    run.state.remove(partial_publish::REPORT);
     let read = run
         .state
         .remove(failed_resume::RESUMABLE_FAILURE_STATE_KEY)
