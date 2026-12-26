@@ -333,6 +333,8 @@ describe('localizedRefusal (KT-2270)', () => {
     ['run_gate_busy', 'Server detail', {}, null],
     ['run_resume_disabled', 'Server detail', {}, null],
     ['run_resume_failed', 'Server detail', {}, null],
+    ['run_resume_limit_reached', 'Server detail', { running: '2', max: '2' }, '2/2'],
+    ['run_resume_worktree_gone', 'Server detail', { path: '/w/run' }, '/w/run'],
     ['run_resume_human_confirmation_required', 'Server detail', {}, null],
     ['instruction_missing', 'Server detail', {}, null],
     ['plugin_key_missing', 'Server detail', {}, null],
@@ -376,6 +378,17 @@ describe('localizedRefusal (KT-2270)', () => {
     ['instruction_workflows_failed', 'Server detail', {}, null],
     ['quick_name_invalid', 'Server detail', { max: '200' }, '200'],
     ['quick_prompt_empty', 'Server detail', {}, null],
+    ['quick_batch_size', 'Server detail', { max: '50' }, '50'],
+    ['quick_compare_size', 'Server detail', { max: '50' }, '50'],
+    ['quick_batch_name', 'Server detail', {}, null],
+    ['quick_compare_prompt', 'Server detail', {}, null],
+    ['quick_batch_project', 'Server detail', {}, null],
+    ['quick_batch_workspace', 'Server detail', {}, null],
+    ['quick_launch_approval', 'Server detail', {}, null],
+    ['quick_launch_key', 'Server detail', {}, null],
+    ['quick_launch_variables', 'Server detail', {}, null],
+    ['quick_launch_failed', 'Server detail', {}, null],
+    ['quick_isolated_check', 'Server detail', {}, null],
     ['quick_variables_invalid', 'Server detail', {}, null],
     ['quick_skills_invalid', 'Server detail', {}, null],
     ['quick_directives_invalid', 'Server detail', {}, null],
@@ -383,6 +396,9 @@ describe('localizedRefusal (KT-2270)', () => {
     ['quick_connection_invalid', 'Server detail', {}, null],
     ['quick_save_failed', 'Server detail', {}, null],
     ['quick_missing', 'Server detail', {}, null],
+    ['quick_read_failed', 'Server detail', {}, null],
+    ['quick_delete_failed', 'Server detail', {}, null],
+    ['quick_current_version', 'Server detail', { version: '17' }, '17'],
     ['quick_import_invalid', 'Server detail', {}, null],
     ['quick_exec_command_invalid', 'Server detail', {}, null],
     ['quick_exec_args_invalid', 'Server detail', { max: '200' }, '200'],
@@ -423,6 +439,14 @@ describe('localizedRefusal (KT-2270)', () => {
         .toBe(locale['refusal.runResumeFailed']);
       expect(localizedRefusal(target, translate)).toBe('Invalid target');
       expect(localizedRefusal(missing, translate)).toBe('Run not found');
+    }
+  });
+
+  it('names the branch that keeps the commits of a run whose worktree is gone', () => {
+    const gone = new ApiRequestError('Server detail', 'run_resume_worktree_gone', { error_params: { path: '/w/run', branches: 'kronn/run-1' } });
+    for (const locale of [en, fr, es, zh] as Record<string, string>[]) {
+      const translate = (key: string, ...args: (string | number)[]) => args.reduce<string>((text, value, i) => text.replace(`{${i}}`, String(value)), locale[key] ?? key);
+      expect(runActionRefusal('resume', gone, translate)).toMatch(/\/w\/run.*kronn\/run-1/s);
     }
   });
 

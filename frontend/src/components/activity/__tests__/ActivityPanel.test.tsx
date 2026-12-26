@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ApiRequestError } from '../../../lib/apiRequestError';
 import { I18nProvider } from '../../../lib/I18nContext';
 import { getNotifications, markNotificationsSeen, recordServerError, resetNotifications, setNotices } from '../../../lib/notifications';
 import type { ActivityOverview, ActivityRow } from '../../../types/generated';
@@ -128,6 +129,20 @@ describe('ActivityPanel — « En cours »', () => {
     expect(within(item).getByTestId('activity-wake')).not.toHaveTextContent(/AM|PM/);
     fireEvent.click(within(item).getByRole('button', { name: /Reprendre maintenant/ }));
     expect(handler).toHaveBeenCalledWith({ run_id: 'paused' });
+  });
+
+  it('words a refused resume in the interface language', async () => {
+    vi.useRealTimers();
+    const handler = vi.fn().mockRejectedValue(new ApiRequestError('Server detail', 'run_resume_limit_reached', { error_params: { running: '1', max: '1' } }));
+    renderPanel([
+      row({
+        id: 'workflow_runs:paused', type: 'workflow_run', state: 'paused',
+        actions: [{ id: 'resume_workflow_run', kind: 'resume_now', args: { run_id: 'paused' } }],
+      }),
+    ], { handlers: { resume_workflow_run: handler } });
+    fireEvent.click(screen.getByRole('button', { name: /Reprendre maintenant/ }));
+    expect(await screen.findByText(/nombre de runs simultanés \(1\/1\)/)).toBeInTheDocument();
+    expect(screen.queryByText(/Server detail/)).toBeNull();
   });
 
   it('says a parked run waits for a person when no wake time is scheduled', () => {

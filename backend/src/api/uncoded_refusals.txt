@@ -85,7 +85,6 @@ projects/template_reinstall.rs 4
 projects/validations_access.rs 2
 quick_apis.rs 42
 quick_execs.rs 24
-quick_prompts.rs 31
 rtk.rs 2
 rtk_state.rs 2
 security_scan.rs 4

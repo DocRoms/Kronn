@@ -1104,7 +1104,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
     try {
       await remove();
     } catch (e) {
-      toastProp?.(userError(e), 'error');
+      toastProp?.(localizedRefusal(e, t, tp, locale), 'error');
     }
   };
   // Persist collapse state across reloads — same convention as the
@@ -2065,7 +2065,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
       await mutate(id, !pinned);
       refresh();
     } catch (error) {
-      toastProp?.(userError(error), 'error');
+      toastProp?.(localizedRefusal(error, t, tp, locale), 'error');
     } finally {
       quickFavoriteInFlightRef.current.delete(key);
     }
@@ -2173,7 +2173,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
         'success',
       );
     } catch (error) {
-      toastProp?.(userError(error), 'error');
+      toastProp?.(localizedRefusal(error, t, tp, locale), 'error');
       throw error;
     } finally {
       setWritingQP(null);
@@ -2622,7 +2622,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
       }
     } catch (e) {
       console.warn('Compare-agents launch failed:', e);
-      if (!reportAgentsRefusal(e)) toastProp?.(t('qp.launch.failed', userError(e)), 'error');
+      if (!reportAgentsRefusal(e)) toastProp?.(t('qp.launch.failed', localizedRefusal(e, t)), 'error');
     } finally {
       launchingRef.current = false;
       setLaunching(false);
@@ -3315,7 +3315,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
               try {
                 await deleteAutomationResource(resource);
               } catch (e) {
-                failures.push(`${resource.name}: ${userError(e)}`);
+                failures.push(`${resource.name}: ${localizedRefusal(e, t, tp, locale)}`);
               }
             }
             refetchAutomations();

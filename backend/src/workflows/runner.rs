@@ -5867,7 +5867,13 @@ pub(crate) async fn claim_interrupted_run_opened(
     let id = run.id.clone();
     try_claim_interrupted_run_row_opened(state, run, None, opener)
         .await?
-        .map_err(|reason| anyhow::anyhow!("Run {id} cannot resume: {reason}"))
+        .map_err(|reason| {
+            let message = format!("Run {id} cannot resume: {reason}");
+            resume_refused(
+                super::failed_resume::FailedResumeRefusal::LimitReached { reason },
+                message,
+            )
+        })
 }
 
 /// KT-2088 — why a Failed run is not claimed for a resume from its failed step.
@@ -5966,14 +5972,8 @@ pub(crate) async fn claim_failed_occurrence(
     if pinned.is_none() {
         return refused(Refusal::DefinitionGone);
     }
-    if let Some(path) = run
-        .workspace_path
-        .as_deref()
-        .filter(|path| !std::path::Path::new(path).exists())
-    {
-        return refused(Refusal::WorktreeGone {
-            path: path.to_string(),
-        });
+    if let Some(gone) = failed_resume::worktree_gone(run) {
+        return refused(gone);
     }
     if let Some(intent) = uncertain_side_effect_intent(run) {
         if !retry_uncertain_effect {
@@ -6003,9 +6003,7 @@ pub(crate) async fn claim_failed_occurrence(
     let id = run.id.clone();
     match try_claim_paused_run_row(state, run, None, opener, Some(read)).await {
         Ok(Ok(())) => Ok(()),
-        Ok(Err(reason)) => Err(FailedResumeError::Failed(anyhow::anyhow!(
-            "Run {id} cannot resume: {reason}"
-        ))),
+        Ok(Err(reason)) => refused(Refusal::LimitReached { reason }),
         Err(error) => {
             // Still Failed, but not on the failure read: it failed again since.
             let lookup = id.clone();
@@ -6025,14 +6023,13 @@ pub(crate) async fn claim_failed_occurrence(
 /// The refusals every top-level resume applies, manual or after a quota reset
 /// (KT-811): children and batches, a vanished worktree, and an external effect
 /// with no durable result (fail-closed, KT-150), or one whose record cannot be
-/// read (KT-2088). Children, batches and effects are refused typed
+/// read (KT-2088). Each is refused typed
 /// ([`ResumeRefused`]).
 pub fn check_resume_preconditions(
     run: &mut WorkflowRun,
     retry_uncertain_effect: bool,
 ) -> Result<()> {
     use super::failed_resume::FailedResumeRefusal as Refusal;
-    use anyhow::anyhow;
     if run.run_type == "subworkflow" || run.parent_run_id.is_some() {
         return Err(resume_refused(
             Refusal::Child {
@@ -6053,24 +6050,13 @@ pub fn check_resume_preconditions(
             ),
         ));
     }
-    if let Some(ws) = run.workspace_path.as_deref() {
-        if !std::path::Path::new(ws).exists() {
-            let preserved = run
-                .produced_branches
-                .iter()
-                .map(|branch| format!("`{}`", branch.branch_name))
-                .collect::<Vec<_>>();
-            let kept = if preserved.is_empty() {
-                String::new()
-            } else {
-                format!(" Its commits are kept on {}.", preserved.join(", "))
-            };
-            return Err(anyhow!(
-                "Worktree `{}` no longer exists — refusing to resume in the main checkout. Re-trigger the workflow for a fresh run.{}",
-                ws,
-                kept
-            ));
-        }
+    if let Some(gone) = super::failed_resume::worktree_gone(run) {
+        let message = format!(
+            "Run {} cannot resume: {}. Re-trigger the workflow for a fresh run.",
+            run.id,
+            gone.message()
+        );
+        return Err(resume_refused(gone, message));
     }
     if run.state.contains_key(UNCERTAIN_SIDE_EFFECT_STATE_KEY) {
         // A record that cannot be read names no step: nothing a human could
