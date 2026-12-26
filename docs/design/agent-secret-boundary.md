@@ -418,7 +418,7 @@ the user, outside the vault sandbox, with its output returned to the model.
     Win32 drops them: `env.exe.` is `env`)
     [src: file: backend/src/core/argv_roles.rs:51#UNMODELLED_LAUNCHERS]
     [src: file: backend/src/core/argv_roles.rs:346-370#is_wrapper_or_launcher]
-    [src: file: backend/src/models/setup.rs:799-802#trim_end_matches]. The
+    [src: file: backend/src/models/setup.rs:807-810#trim_end_matches]. The
     dynamic loaders are matched by name family (`ld-linux-x86-64.so.2`,
     `ld-musl-x86_64.so.1`) [src: file: backend/src/core/argv_roles.rs:158-163#LAUNCHER_FAMILIES].
     qemu's user-mode emulators (`qemu-x86_64 cmd`, `qemu-aarch64-static cmd`)
@@ -439,7 +439,7 @@ the user, outside the vault sandbox, with its output returned to the model.
     including the repository import, which now runs the whole create
     validation [src: file: backend/src/api/projects/resources.rs:2328#validate_saved],
     and a backup restore, which leaves out and names a line a create refuses
-    [src: file: backend/src/api/setup.rs:3102#validate_saved],
+    [src: file: backend/src/api/setup.rs:3103#validate_saved],
     and to a workflow's Exec command, setup command, allowlist entries and
     inline CollectApiData source commands, which all pass the allowlist rule
     [src: file: backend/src/api/workflows.rs:393#wrapper_command_refusal].
@@ -467,7 +467,7 @@ the user, outside the vault sandbox, with its output returned to the model.
     read as `pnpm exec` [src: file: backend/src/core/argv_roles.rs:2615-2618#package_subcommand];
     a Windows program suffix is dropped before any comparison (`npm.cmd`,
     `NPM.CMD.` are `npm`), one list shared with the binary a block records
-    [src: file: backend/src/models/setup.rs:791#WINDOWS_PROGRAM_EXTENSIONS];
+    [src: file: backend/src/models/setup.rs:799#WINDOWS_PROGRAM_EXTENSIONS];
     and `docker`/`podman run --entrypoint PROG` names the program that runs
     [src: file: backend/src/core/argv_roles.rs:1986#entrypoint].
     Round 14 reads more of the package managers as they read their argv
@@ -729,12 +729,12 @@ the user, outside the vault sandbox, with its output returned to the model.
     absent from every bridge token). Off, Trusted no longer widens a validation
     to Docker and Full access runs it with the runtimes closed; a human who
     opened Docker to the project keeps it under Full access
-    [src: file: backend/src/api/orchestration.rs:10567#of_run]. A validation
+    [src: file: backend/src/api/orchestration.rs:10594#of_run]. A validation
     that needed Docker is recognised as before, by the runtime's refusal at the
     end of its output (KT-1433), Podman's « Cannot connect to Podman » too,
     and is held with a message that names the setting and where to turn it on,
     never sent back to the worker
-    [src: file: backend/src/api/orchestration.rs:10779-10788#docker_held_fix]. It is
+    [src: file: backend/src/api/orchestration.rs:10806-10815#docker_held_fix]. It is
     held only where a sandbox closed Docker: the lane's for a Trusted
     validation, which the vault protection does not turn off, and for Full
     access the level's, which it does. With no sandbox on the host, neither
@@ -772,7 +772,7 @@ the user, outside the vault sandbox, with its output returned to the model.
     binds, except those under `/run` and `/tmp`, which it already empties
     (unless a writable root binds the path back), and the one socket a
     validation was given Docker through, bound back after the masks
-    [src: file: backend/src/core/task_worker_sandbox.rs:572-575#lane_runtime_channels@use].
+    [src: file: backend/src/core/task_worker_sandbox.rs:601-604#lane_runtime_channels@use].
     On macOS the lane already refuses every outbound connection but that
     socket.
   - **Lines stored before the rule.** A saved Quick Exec whose stored command
@@ -786,7 +786,7 @@ the user, outside the vault sandbox, with its output returned to the model.
     [src: file: backend/src/api/quick_execs.rs:95#stale_quick_exec_refusal];
     an HTTP agent's `qe_list` lists it too, marked `stale` (« cannot run
     until edited »), so the agent can fix it with `qe_update` (round 14)
-    [src: file: backend/src/api/agent_tools.rs:5626-5627#stale],
+    [src: file: backend/src/api/agent_tools.rs:5830-5831#stale],
     and readiness reports it as a command to edit, not an approval to give
     [src: file: backend/src/workflows/readiness.rs:22-24#STALE_COMMAND_REASON].
     Round 11: such a line can be neither activated nor refused — `/activate`,
@@ -819,18 +819,18 @@ the user, outside the vault sandbox, with its output returned to the model.
     agent may start lists it marked `stale` (« cannot run until edited »)
     rather than leaving it out, so the agent can fix it (round 14)
     [src: file: backend/src/api/agent_jobs.rs:517#stale_quick_exec_refusal]
-    [src: file: backend/src/api/agent_tools.rs:5626#stale_quick_exec_refusal].
+    [src: file: backend/src/api/agent_tools.rs:5830#stale_quick_exec_refusal].
     An Exec allowlist entry with `~` or `:` is refused: on Windows an 8.3
     short name (`POWERS~1.EXE`) or a stream suffix (`x.exe::$DATA`) names
     another program than the binary compared [src: file: backend/src/api/workflows.rs:367-372#FORBIDDEN].
   - **A backup restore.** An archive this instance did not seal drops every
     approval and keeps the file's agent mark, as every other import does: a
     static agent line comes back the agent's and waiting, never a human's
-    active line [src: file: backend/src/api/setup.rs:2598#imported_mark]. A
+    active line [src: file: backend/src/api/setup.rs:2599#imported_mark]. A
     sealed archive keeps its approvals, but a level's mark only while this
     instance's journal still holds the grant behind it: the journal is not in
     the backup, and a mark without its grant would never be withdrawn by a
-    lowered level [src: file: backend/src/api/setup.rs:2608-2614#keep_only_journaled_level_marks]
+    lowered level [src: file: backend/src/api/setup.rs:2609-2615#keep_only_journaled_level_marks]
     [src: file: backend/src/db/trust.rs:2116#has_active_grant].
   - **The refused line's own level approval.** Refusing a line takes back the
     level's approval of it and journals the withdrawal, so a line refused

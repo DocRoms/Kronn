@@ -1433,8 +1433,14 @@ fn orchestration_tool_catalogue() -> Vec<Value> {
             json!([]),
         ),
         tool(
+            "agent_run",
+            "Ask any agent or model of `model_list` and get its answer: `target` and `prompt`. While `state` is `queued` or `running`, call again with `run_id`. `mode: code` launches a worker on a ready task instead. May be billed.",
+            crate::api::agent_run::request_schema(),
+            json!([]),
+        ),
+        tool(
             "media_generate",
-            "Generate an image or a video on a configured media source; returns {job_id, status, model, connection_id}. Never ask a human for the connection: omit it and Kronn uses the only one configured for this modality, or names the candidates. The configured slot fixes the model; a modality with no slot is refused. `agent_list`'s `media` gives each `connection_id` and its `capabilities`: take duration, resolution and ratio from there, never from habit. A video can start from a picture of this room (generate it first, then pass its context file id in `reference_asset_ids`) when `capabilities.frame_positions` lists `first_frame` or `last_frame`; `max_input_references` only governs `reference_mode: reference`, and null there means unknown, never no. Billed: video per second, image per picture; keep the clip short. The asset lands in the discussion on its own: poll `media_job_status` only when you need it inside this very answer.",
+            "Generate an image or a video on a configured media source; returns {job_id, status, model, connection_id}. Never ask a human for the connection: omit it and Kronn picks it or names the candidates. `agent_list`'s `media` gives each source's `capabilities`: take duration, resolution and ratio from there. Billed: keep a clip short. The asset lands in the discussion on its own. A video can start from a picture (`reference_asset_ids`): tool_manual media_generate.",
             json!({
                 "connection_id": {
                     "type": "string",
@@ -1450,16 +1456,16 @@ fn orchestration_tool_catalogue() -> Vec<Value> {
                 "reference_asset_ids": {
                     "type": "array",
                     "items": {"type": "string"},
-                    "description": "Ordered context file ids of images in this room; several need reference mode, up to agent_list's effective max_input_references. reference_support.blocker names what Kronn or ComfyUI lacks, not a limit of the model. To continue an earlier clip, ask the human to keep its LAST IMAGE from the Assets carousel, then use first_frame."
+                    "description": "Ordered context file ids of images in this room; several need reference mode."
                 },
                 "wake_when_ready": {
                     "type": "boolean",
-                    "description": "Wake this room when the generation settles, success or failure, instead of polling: for a result that drives your next step. Without it the asset still arrives, but you are not told."
+                    "description": "Wake this room when the generation settles, success or failure, instead of polling."
                 },
                 "reference_mode": {
                     "type": "string",
                     "enum": ["first_frame", "last_frame", "reference"],
-                    "description": "first_frame or last_frame pins ONE exact picture in a video. reference uses one or more sources where max_input_references permits it: select it explicitly for multiple sources. Default: first_frame for a video."
+                    "description": "Default for a video: first_frame."
                 },
                 "idempotency_key": {
                     "type": "string",
@@ -1476,12 +1482,12 @@ fn orchestration_tool_catalogue() -> Vec<Value> {
         ),
         tool(
             "task_exec_prepare",
-            "Preflight a Todo task from this principal room. Returns launchable plus stable reasons; creates nothing. Call before launch. Ollama only for one atomic unit, with explicit scope and principal-owned mechanical validations; never for trust or protocol boundaries, concurrency, migrations, architecture or cross-cutting parity. The principal reviews the delivered SHA and runs its validations: at most one targeted local rework, then reassign to a stronger worker.",
+            "Preflight a Todo task from this principal room. Returns launchable plus stable reasons; creates nothing. Call before launch. A local model takes one atomic unit only, with explicit scope and principal-owned mechanical validations; never for trust or protocol boundaries, concurrency, migrations, architecture or cross-cutting parity. The principal reviews the delivered SHA and runs its validations: at most one targeted local rework, then reassign to a stronger worker.",
             json!({
                 "task_reference": {"type": "string"},
                 "worker": {"type": "object", "description": "Typed MessageTarget: kind, agent_type, optional exact cli_session_id and tier."},
                 "worker_scope_intent": {"type": "string", "enum": ["generic", "scoped"], "description": "scoped requires worker_scope; generic forbids it."},
-                "worker_scope": worker_scope_schema.clone(),
+                "worker_scope": worker_scope_schema,
                 "validations": validations_schema("Optional: the gates you will launch with. A command that could never run (shell syntax, a binary off the allowlist) makes launchable false, with the form that runs."),
                 "base_rev": {"type": "string", "description": "Optional: the integration branch you will launch with. One checked out in the owner's checkout or in a worktree Kronn does not own makes launchable false. Absent: the room's declared one."},
                 "create_from": {"type": "string", "description": "Optional: create missing base_rev from this local branch in the room project, with a code grant or at Full access."},
@@ -1491,12 +1497,12 @@ fn orchestration_tool_catalogue() -> Vec<Value> {
         ),
         tool(
             "task_exec_launch",
-            "Launch a task accepted by preflight from this principal room. Creates a durable execution, child discussion and worktree. Use one stable idempotency_key for retries. Ollama only for one atomic unit, with explicit scope and principal-owned mechanical validations; never for trust or protocol boundaries, concurrency, migrations, architecture or cross-cutting parity. The principal reviews the delivered SHA and runs its validations: at most one targeted local rework, then reassign to a stronger worker.",
+            "Launch a task accepted by preflight from this principal room. Creates a durable execution, child discussion and worktree. Use one stable idempotency_key for retries. Which work suits a local model: task_exec_prepare.",
             json!({
                 "task_reference": {"type": "string"},
                 "worker": {"type": "object"},
                 "worker_scope_intent": {"type": "string", "enum": ["generic", "scoped"], "description": "Must exactly match the preflighted scope intent."},
-                "worker_scope": worker_scope_schema,
+                "worker_scope": {"type": "object", "description": "As preflighted."},
                 "base_rev": {"type": "string", "description": "Branch the task starts from and merges back into. Defaults to the room's integration branch. If neither is set, launch fails (no fallback to `main`). Refused if checked out in the owner's checkout."},
                 "create_from": {"type": "string", "description": "As preflighted: creates base_rev from this local branch when it does not exist."},
                 "idempotency_key": {"type": "string"},
@@ -1541,7 +1547,7 @@ fn orchestration_tool_catalogue() -> Vec<Value> {
         ),
         tool(
             "task_exec_review",
-            "As the parent-room principal, submit a ReviewDecision v1. Approval must name the exact reviewed_head_sha plus one dod_verifications entry per DoD item (except a post-integration live check), each with evidence from your own validation; a mutable Planning checkbox is not review evidence. request_changes requires an actionable comment; on an integration held by a validation time limit, it sends the work back with that comment.",
+            "As the parent-room principal, submit a ReviewDecision v1. Evidence comes from your own validation, never from a mutable Planning checkbox. A request_changes comment must be actionable; on an integration held by a validation time limit, it sends the work back with that comment.",
             json!({
                 "task_execution_id": {"type": "string"},
                 "decision": {"type": "object", "description": "ReviewDecision v1: version \"1\" (string), task_ref, decision ('approve' | 'request_changes'), reviewed_head_sha (required for approve), dod_verifications [{dod_id, met, evidence, verification?}] (required for approve: one per DoD item except a live check, which is `post_integration` + met false, never a blocker), comment (required for request_changes), findings [{path?, line?, issue}]. Optional on request_changes for a committed fix: verify_only {head_sha (full), checks [{command, timeout_secs?}]}. Check verify_only_fallback for a full rework."}
@@ -1593,7 +1599,8 @@ fn unknown_argument_refusal(call: &ToolCall) -> Option<String> {
         .as_object()?
         .keys()
         .map(String::as_str)
-        .filter(|key| !declared.contains_key(*key))
+        // `agent_run` hands the model it was given to the launch.
+        .filter(|key| !declared.contains_key(*key) && *key != "worker_model")
         .collect();
     (!unknown.is_empty()).then(|| {
         let mut allowed: Vec<&str> = declared.keys().map(String::as_str).collect();
@@ -1767,6 +1774,7 @@ const NOT_FOR_A_WORKER: &[&str] = &[
     "agent_list",
     "model_list",
     "review_request",
+    "agent_run",
     "task_exec_prepare",
     "task_exec_launch",
     "task_exec_cancel",
@@ -2911,6 +2919,50 @@ fn as_plain_string(v: &Value) -> String {
 }
 
 impl KronnToolExecutor {
+    /// `code` goes through `task_exec_launch`, so both have the same checks.
+    async fn run_agent(
+        &self,
+        call: &ToolCall,
+        discussion_id: &str,
+        actor: AgentType,
+        request: crate::api::agent_run::AgentRunRequest,
+    ) -> ToolOutcome {
+        use crate::api::agent_run;
+        let reply = if request.mode == agent_run::AgentRunMode::Code {
+            let arguments = match agent_run::launch_arguments(&self.state, &request).await {
+                Ok(arguments) => arguments,
+                Err((_, refusal)) => return fail(call, refusal),
+            };
+            let launch = ToolCall {
+                id: call.id.clone(),
+                name: "task_exec_launch".into(),
+                arguments,
+            };
+            let launched = Box::pin(self.execute_orchestration_tool(&launch)).await;
+            let Some(run_id) = launched.content["id"].as_str().filter(|_| launched.ok) else {
+                return ToolOutcome {
+                    call: call.clone(),
+                    ..launched
+                };
+            };
+            let lead = agent_run::Reader::Native(actor);
+            agent_run::wait_and_load(&self.state, discussion_id, run_id, lead, None, Some(0)).await
+        } else {
+            agent_run::request(
+                &self.state,
+                discussion_id,
+                Some(actor),
+                Some(self.trust_origin()),
+                request,
+            )
+            .await
+        };
+        match reply {
+            Ok(reply) => ok(call, json!(reply)),
+            Err((_, refusal)) => fail(call, refusal),
+        }
+    }
+
     /// Native counterpart of the stdio task-execution tools. Caller discussion and
     /// provider come from this trusted executor; model arguments contain only the
     /// business payload. Unknown executions and foreign callers stay fused.
@@ -2972,6 +3024,15 @@ impl KronnToolExecutor {
                     Ok(view) => ok(call, json!(view)),
                     Err((_, refusal)) => fail(call, refusal),
                 }
+            }
+            "agent_run" => {
+                let request: crate::api::agent_run::AgentRunRequest =
+                    match serde_json::from_value(call.arguments.clone()) {
+                        Ok(request) => request,
+                        Err(error) => return fail(call, error.to_string()),
+                    };
+                self.run_agent(call, &discussion_id, actor_type, request)
+                    .await
             }
             "model_list" => {
                 let query = serde_json::from_value(call.arguments.clone());
@@ -3260,6 +3321,7 @@ impl KronnToolExecutor {
                     validations,
                     crate::api::orchestration::SingleTaskLaunchOptions {
                         leader: Some(crate::models::MessageTarget::agent(actor_type)),
+                        worker_model: required_string(call, "worker_model"),
                         max_review_rounds,
                         quota_fallback_agents,
                     },
@@ -5384,11 +5446,19 @@ pub const MODEL_LIST_MANUAL: &str = "One row per source and model. No model is r
 
 pub const REVIEW_REQUEST_MANUAL: &str = "Start: review_request({head: \"<commit or branch>\", base: \"main\", angle: \"security\", reviewers: [{target: \"http:<id>\", model: \"<id>\", fallbacks: [{target: \"agent:ollama\", model: \"<id>\"}]}]}). Copy target and model from an http: or agent:ollama row of model_list; a CLI agent is refused. Five reviewers at most, three fallbacks each. Without base, the last commit of head is read; with it, what head adds since the two parted. Then read with review_request({review_id}) while status is running; wait_secs waits for the answer. Secrets are masked, left_out and diff_only name what a reviewer did not see whole. The content goes to the providers you name and may be billed. A finding is an opinion: check it in the code.";
 
+/// What the declaration of `media_generate` leaves out: every local model would
+/// otherwise carry it on every turn.
+pub const MEDIA_GENERATE_MANUAL: &str = "The configured slot fixes the model; a modality with no slot is refused. connection_id is only needed when several connections serve the modality. A video can start from a picture of this room: generate it first, then pass its context file id in reference_asset_ids, when agent_list's capabilities.frame_positions lists first_frame or last_frame. reference_mode first_frame or last_frame pins ONE exact picture in a video; reference uses one or more sources, up to the effective max_input_references, and must be named for several. max_input_references only governs reference mode, and null there means unknown, never no. reference_support.blocker names what Kronn or ComfyUI lacks, not a limit of the model. To continue an earlier clip, ask the human to keep its LAST IMAGE from the Assets carousel, then use first_frame. Billed: video per second, image per picture. Poll media_job_status only when you need the asset inside this very answer; wake_when_ready tells you when it settles, success or failure: use it when the result drives your next step. Without it the asset still arrives, but you are not told.";
+
+pub const AGENT_RUN_MANUAL: &str = "Ask: agent_run({target: \"agent:ollama\", model: \"<id>\", prompt: \"...\"}) with a target and model of model_list; no model means the one its owner chose. The agent answers in its own discussion of this project, never above your access level, and does not see this discussion: put what it needs in the prompt. The call waits up to 90 s (wait_secs), then follow with agent_run({run_id}); add prompt to ask more once it answered. state: queued, running, review, blocked, succeeded or stopped; outcome tells a failure from a cancellation; next_call is ready to send, or null when nothing more runs. cost is what the catalogue says before the run; cost_usd and tokens come with the answer when the provider gives them. idempotency_key makes a repeated call safe. Work on code: agent_run({mode: \"code\", target, model?, task_reference: \"KT-1\", base_rev?, validations?}) launches a worker on a ready task with the checks of task_exec_launch, then review it as usual. base_rev is the branch that receives the work: one no checkout holds, never the branch its owner works on; leave it out when the room declares one. An asked agent and a worker cannot start others. Five questions at once per discussion.";
+
 fn tool_manual(name: Option<&str>, section: Option<&str>) -> Value {
     const MANUALS: &[(&str, &str)] = &[
         ("room_scope", ROOM_SCOPE_MANUAL),
         ("model_list", MODEL_LIST_MANUAL),
         ("review_request", REVIEW_REQUEST_MANUAL),
+        ("agent_run", AGENT_RUN_MANUAL),
+        ("media_generate", MEDIA_GENERATE_MANUAL),
         ("git_commit", "Use only if declared for this turn. In a Full access room, commit explicitly named files in one repository per call. Use git_status to select its root. A task worker commits only in its managed worktree. Standard and Trusted rooms can never commit via this tool, even with a code grant. Report what remains uncommitted. A human can commit it or choose Full access for a new turn. Never create a ticket or launch a worker to bypass the restriction."),
         ("page_create", page_tools::CREATE_MANUAL),
         ("page_update_html", page_tools::UPDATE_MANUAL),
@@ -6446,6 +6516,7 @@ mod tests {
                 "agent_list",
                 "model_list",
                 "review_request",
+                "agent_run",
                 "media_generate",
                 "media_job_status",
                 "task_exec_prepare",
@@ -7232,7 +7303,11 @@ mod tests {
         );
 
         // Both are named by a description or by another manual.
-        for (tool, word) in [("model_list", "offset"), ("review_request", "review_id")] {
+        for (tool, word) in [
+            ("model_list", "offset"),
+            ("review_request", "review_id"),
+            ("agent_run", "run_id"),
+        ] {
             let page = tool_manual(Some(tool), None);
             assert!(page["manual"].as_str().unwrap().contains(word), "{page}");
         }
@@ -7692,16 +7767,20 @@ mod tests {
     #[test]
     fn orchestration_catalogue_exposes_local_delegation_policy() {
         let catalogue = orchestration_tool_catalogue();
-        for tool_name in ["task_exec_prepare", "task_exec_launch"] {
-            let tool = catalogue
+        let description = |tool_name: &str| {
+            catalogue
                 .iter()
                 .find(|tool| tool["function"]["name"] == tool_name)
-                .unwrap_or_else(|| panic!("{tool_name} must exist in catalogue"));
-            let description = tool["function"]["description"]
-                .as_str()
-                .expect("orchestration tool description must be text");
+                .and_then(|tool| tool["function"]["description"].as_str())
+                .unwrap_or_else(|| panic!("{tool_name} must exist in catalogue"))
+        };
+        // Said once: a launch follows a preflight, and names it.
+        assert!(description("task_exec_launch").contains("local model: task_exec_prepare"));
+        {
+            let tool_name = "task_exec_prepare";
+            let description = description(tool_name);
             for invariant in [
-                "Ollama only for one atomic unit",
+                "A local model takes one atomic unit only",
                 "explicit scope",
                 "principal-owned mechanical validations",
                 "trust or protocol boundaries",

@@ -120,11 +120,15 @@ pub fn execution_run_view(detail: &TaskExecutionDetail, principal: bool) -> Agen
         None if refused => super::compact_last_error(detail)
             .unwrap_or_else(|| "The worker must correct its delivery.".into()),
         None if !principal => {
-            "Only the current leader in the parent room can steer this run.".into()
+            "Another agent leads this run. If it left, take over with agent_handover({run_id, version}).".into()
         }
-        None => advice
-            .map(|action| action.reason.to_owned())
-            .unwrap_or_else(|| "A decision is required.".into()),
+        None => {
+            let next = advice.map_or("A decision is required.", |action| action.reason);
+            match super::compact_last_error(detail).filter(|_| state == AgentRunState::Blocked) {
+                Some(error) => format!("{error} — {next}"),
+                None => next.to_owned(),
+            }
+        }
     };
     AgentRunView {
         run_id: exec.id.clone(),

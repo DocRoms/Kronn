@@ -50,6 +50,26 @@ them on both campaign runs and the implicit run created by a single-task
 `task_exec_launch`; a worker manifest can report observations but cannot add,
 remove or replace these gates.
 
+### From an agent, in one call
+
+An agent of the discussion launches the same worker with `agent_run`, from a
+CLI, an HTTP connection or Ollama:
+
+```text
+agent_run({mode: "code", target: "agent:ollama", model: "<id>",
+           task_reference: "KT-12", base_rev: "<integration branch>"})
+```
+
+`target` and `model` come from `model_list`; without `model` the worker runs
+the one set for its agent. A model the list does not offer is refused before
+anything starts. `agent_run({run_id})` then follows the execution and gives its
+lead the next call to send. Without `mode`, `agent_run({target, prompt})` only
+asks a question and returns the answer.
+
+An agent that answers a question and a worker cannot start others. Another
+member of the discussion takes the lead with `agent_handover` when the first
+one passes it or left.
+
 ### Where integration happens
 
 An integration advances the target branch, and a checkout that holds that
@@ -236,10 +256,10 @@ without that tool asks the principal to relay it. This follows the accepted
 KT-635 brief policy, not a guarantee that every external host CLI obeys it.
 An unreviewed delivery never appears as an accepted report. After approval,
 Kronn derives one fixed-layout report; replay does not produce another.
-[src: file: backend/src/api/orchestration.rs:18209-18210#has_room_publication]
-[src: file: backend/src/api/orchestration.rs:18224-18306#parent_milestones]
-[src: file: backend/src/api/orchestration.rs:14885-14909#publish_accepted_delivery_or_warn]
-[src: file: backend/src/api/orchestration_tests_up.rs:27181-27291#approving_a_delivery_publishes_one_derived_report_in_the_parent]
+[src: file: backend/src/api/orchestration.rs:18345-18346#has_room_publication]
+[src: file: backend/src/api/orchestration.rs:18360-18442#parent_milestones]
+[src: file: backend/src/api/orchestration.rs:15013-15037#publish_accepted_delivery_or_warn]
+[src: file: backend/src/api/orchestration_tests_up.rs:27186-27296#approving_a_delivery_publishes_one_derived_report_in_the_parent]
 
 Native conversational handoffs are a separate opt-in from launching a planning
 task. Their paid/unknown allowance is configurable and shared by the originating
@@ -247,7 +267,7 @@ human turn. Removing that allowance explicitly does not remove structural
 guards: only attached, not-already-scheduled targets can run, delegation depth
 remains bounded and local handoffs retain a fixed ceiling. A typed wake to a
 joined CLI never silently substitutes a native responder.
-[src: file: backend/src/models/setup.rs:1287-1298#agent_handoff_paid_limit]
+[src: file: backend/src/models/setup.rs:1295-1306#agent_handoff_paid_limit]
 [src: file: backend/src/db/discussions.rs:2020-2021#MAX_AGENT_HANDOFF_DEPTH]
 [src: file: backend/src/db/discussions.rs:2025-2060#agent_handoff_root]
 [src: file: backend/src/db/discussions.rs:2268-2308#cli_mention_targets]
@@ -271,7 +291,7 @@ The activity clock default is 20 minutes
 (`KRONN_TASK_ACTIVITY_TIMEOUT_SECS`, or the campaign's resilience policy, which
 wins). A tool call in flight (a cold build run by the worker itself) is activity
 up to `KRONN_TASK_TOOL_IN_FLIGHT_CAP_SECS` (2 h by default).
-[src: file: backend/src/db/orchestration.rs:10389-10394#DEFAULT_ACTIVITY_TIMEOUT_SECS]
+[src: file: backend/src/db/orchestration.rs:10429-10434#DEFAULT_ACTIVITY_TIMEOUT_SECS]
 
 Two silences are not counted. A command the worker's process still runs holds
 the clock up to that same bound; past it, the notice names the command.
@@ -292,8 +312,8 @@ deadline is 6 hours by default and is set host-wide with
 `KRONN_TASK_QUEUE_TIMEOUT_SECS` (a positive number of seconds; an unusable value
 falls back to the default). It counts from the creation of the queued dispatch.
 A resumed execution queues a new dispatch and gets its own deadline.
-[src: file: backend/src/db/orchestration.rs:10422-10425#DEFAULT_QUEUE_TIMEOUT_SECS]
-[src: file: backend/src/db/orchestration.rs:10433-10435#queue_wait_reported]
+[src: file: backend/src/db/orchestration.rs:10462-10465#DEFAULT_QUEUE_TIMEOUT_SECS]
+[src: file: backend/src/db/orchestration.rs:10473-10475#queue_wait_reported]
 
 ### Highlight a message without changing the task
 
@@ -734,7 +754,7 @@ Three rules:
   choice of an HTTP agent for a generic worker, by a person or by the
   principal (at launch, with `task_exec_reassign` or in the UI), stays
   possible.
-  [src: file: backend/src/api/orchestration.rs:23126#QuotaFallback]
+  [src: file: backend/src/api/orchestration.rs:23273#QuotaFallback]
   When nothing is left, the worker is not moved, and what follows depends on
   the path:
   - a **failed turn** (rate limit, outage, authentication): both rooms read the

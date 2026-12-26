@@ -1794,6 +1794,21 @@ fn has_active_for_discussion_by_job(conn: &Connection, id: &str) -> Result<bool>
     .map_err(Into::into)
 }
 
+/// Key prefix of a question one discussion asks an agent (KT-2685):
+/// `agent-run:<asking discussion>:…`.
+pub const ASKED_PREFIX: &str = "agent-run:";
+
+/// Whether `discussion_id` is where an asked agent answers. Such an agent
+/// starts no other one.
+pub fn is_asked_room(conn: &Connection, discussion_id: &str) -> Result<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM agent_dispatch_jobs
+          WHERE discussion_id = ?1 AND substr(dedupe_key, 1, length(?2)) = ?2)",
+        params![discussion_id, ASKED_PREFIX],
+        |row| row.get(0),
+    )?)
+}
+
 pub fn has_active_for_discussion(conn: &Connection, discussion_id: &str) -> Result<bool> {
     conn.query_row(
         "SELECT EXISTS(

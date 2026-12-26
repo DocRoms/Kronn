@@ -451,7 +451,7 @@ fn apply_connectivity(
     failures
 }
 
-fn cli_agents() -> [AgentType; 7] {
+pub(super) fn cli_agents() -> [AgentType; 7] {
     [
         AgentType::ClaudeCode,
         AgentType::Codex,
@@ -461,6 +461,14 @@ fn cli_agents() -> [AgentType; 7] {
         AgentType::CopilotCli,
         AgentType::Vibe,
     ]
+}
+
+/// Whether the Ollama Kronn uses runs `model` here, so for free. Its `cloud`
+/// models run on the servers of Ollama.
+pub(super) fn ollama_runs_here(state: &AppState, model: &str) -> bool {
+    let url =
+        crate::api::ollama_health::resolve_base_url_pub(state.ollama_base_url_override.as_deref());
+    on_this_machine(&url) && !model.ends_with("cloud")
 }
 
 fn on_this_machine(endpoint: &str) -> bool {
@@ -515,15 +523,9 @@ fn connection_roles(connection: &ExternalApiConnection) -> Vec<(&'static str, St
 async fn refresh_lists(state: &AppState, budget: std::time::Duration) -> anyhow::Result<bool> {
     let config = state.config.read().await.clone();
     let usable = crate::workflows::run_preflight::usable_agents(state).await;
-    let ollama = store::agent_runtime_target_id(&AgentType::Ollama);
-    let (connections, ollama_read) = state
+    let connections = state
         .db
-        .with_read_conn(move |conn| {
-            Ok((
-                external_api_connections::list(conn)?,
-                store::get_refresh_log(conn, &ollama)?,
-            ))
-        })
+        .with_read_conn(external_api_connections::list)
         .await?;
     let agents = cli_agents().into_iter().filter(|agent| {
         let start = crate::workflows::run_preflight::agent_start(agent, &usable, &config);
@@ -539,24 +541,45 @@ async fn refresh_lists(state: &AppState, budget: std::time::Duration) -> anyhow:
         crate::core::uplink_state::refresh_stale_http_catalog(state, &target).await;
     }));
     let local = async {
-        let recent = ollama_read.is_some_and(|log| {
-            (Utc::now() - log.last_attempt_at)
-                .to_std()
-                .unwrap_or_default()
-                <= LIVE_CATALOG_TTL
-        });
-        if recent || config.disabled_agents.contains(&AgentType::Ollama) {
-            return;
-        }
-        let base = crate::api::ollama_health::resolve_base_url_pub(
-            state.ollama_base_url_override.as_deref(),
-        );
-        if let Err(error) = refresh_ollama_catalog_at(&state.db, &base).await {
-            tracing::warn!(%error, "Ollama model list not read again");
+        if !config.disabled_agents.contains(&AgentType::Ollama) {
+            refresh_ollama_list(state).await;
         }
     };
     let all = async { tokio::join!(clis, https, local) };
     Ok(tokio::time::timeout(budget, all).await.is_ok())
+}
+
+async fn refresh_ollama_list(state: &AppState) {
+    let ollama = store::agent_runtime_target_id(&AgentType::Ollama);
+    let log = state
+        .db
+        .with_read_conn(move |conn| store::get_refresh_log(conn, &ollama))
+        .await;
+    let recent = log.ok().flatten().is_some_and(|log| {
+        (Utc::now() - log.last_attempt_at)
+            .to_std()
+            .unwrap_or_default()
+            <= LIVE_CATALOG_TTL
+    });
+    if recent {
+        return;
+    }
+    let base =
+        crate::api::ollama_health::resolve_base_url_pub(state.ollama_base_url_override.as_deref());
+    if let Err(error) = refresh_ollama_catalog_at(&state.db, &base).await {
+        tracing::warn!(%error, "Ollama model list not read again");
+    }
+}
+
+/// Read the list of a model server again when it is old, so a model it does not
+/// have is refused before anything starts.
+pub(super) async fn refresh_target(state: &AppState, agent: &AgentType, connection: Option<&str>) {
+    if let Some(connection) = connection {
+        let target = store::http_runtime_target_id(connection);
+        crate::core::uplink_state::refresh_stale_http_catalog(state, &target).await;
+    } else if *agent == AgentType::Ollama {
+        refresh_ollama_list(state).await;
+    }
 }
 
 /// Read every source and answer the query. No model is called: only ComfyUI,
@@ -568,8 +591,16 @@ pub async fn read(
     if let Some(refusal) = unknown_type(query) {
         return Ok(Err(refusal));
     }
-    let refresh_incomplete =
-        query.refresh == Some(true) && !refresh_lists(state, REFRESH_BUDGET).await?;
+    // A new installation has read no list yet: its first question reads them.
+    let refresh = match query.refresh {
+        Some(asked) => asked,
+        None => state
+            .db
+            .with_read_conn(store::list_refresh_logs)
+            .await?
+            .is_empty(),
+    };
+    let refresh_incomplete = refresh && !refresh_lists(state, REFRESH_BUDGET).await?;
     let config = state.config.read().await.clone();
     let usable = crate::workflows::run_preflight::usable_agents(state).await;
     let refused_sign_in: Vec<AgentType> = crate::agents::detect_configured(&state.config)

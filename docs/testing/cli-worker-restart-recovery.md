@@ -8,15 +8,15 @@ the durable source binding and live membership stay in the principal room. The
 child remains the task/evidence room, and acceptance returns the work instructions
 directly to the CLI. A bridge reload therefore resumes the principal room instead
 of the child.
-[src: file: backend/src/api/orchestration.rs:12305-12325#accept_worker_offer_and_attach]
-[src: file: backend/src/api/orchestration.rs:12455-12459#worker_cli_session_id]
-[src: file: backend/src/api/orchestration.rs:27246-27247#source_binding_session_id]
-[src: file: backend/scripts/disc-introspection-mcp.py:6794-6829#call_task_exec_accept_worker_offer]
+[src: file: backend/src/api/orchestration.rs:12343-12363#accept_worker_offer_and_attach]
+[src: file: backend/src/api/orchestration.rs:12493-12497#worker_cli_session_id]
+[src: file: backend/src/api/orchestration.rs:27559-27560#source_binding_session_id]
+[src: file: backend/scripts/disc-introspection-mcp.py:6852-6887#call_task_exec_accept_worker_offer]
 
 The terminal return path remains compatibility code for offers accepted by older
 bridges. It emits return messages only when it actually moved legacy child-owned
 state; an execution-scoped worker already in its origin is a no-op.
-[src: file: backend/src/db/orchestration.rs:8603-8646#return_cli_worker_to_origin]
+[src: file: backend/src/db/orchestration.rs:8618-8661#return_cli_worker_to_origin]
 
 ## Historical pre-KT-837 recovery contract
 
@@ -48,10 +48,10 @@ The four `cli_restart_*` tests in `backend/src/api/orchestration.rs` exercise:
 - Departed, third-room, wrong-provider and missing-child refusals, plus retained
   quota arbitration even when another same-provider CLI is present.
 - Preservation of an unaccepted offer in the principal room.
-[src: file: backend/src/api/orchestration_tests_up.rs:16363-16453#cli_restart_recovers_the_exact_worker_after_accepted_child_handoff]
-[src: file: backend/src/api/orchestration_tests_up.rs:16456-16588#cli_restart_same_worker_reassignment_keeps_principal_room_and_requires_acceptance]
-[src: file: backend/src/api/orchestration_tests_up.rs:16591-16693#cli_restart_keeps_foreign_left_missing_and_quota_workers_gated]
-[src: file: backend/src/api/orchestration_tests_up.rs:16696-16735#cli_restart_preserves_the_unaccepted_offer_in_the_parent]
+[src: file: backend/src/api/orchestration_tests_up.rs:16368-16458#cli_restart_recovers_the_exact_worker_after_accepted_child_handoff]
+[src: file: backend/src/api/orchestration_tests_up.rs:16461-16593#cli_restart_same_worker_reassignment_keeps_principal_room_and_requires_acceptance]
+[src: file: backend/src/api/orchestration_tests_up.rs:16596-16698#cli_restart_keeps_foreign_left_missing_and_quota_workers_gated]
+[src: file: backend/src/api/orchestration_tests_up.rs:16701-16740#cli_restart_preserves_the_unaccepted_offer_in_the_parent]
 
 Run with `cargo test --manifest-path backend/Cargo.toml --lib cli_restart`.
 These are isolated SQLite/Git protocol tests, not a live provider or host-reboot
@@ -94,8 +94,8 @@ do not require a return because they never transfer the session.
 [src: file: backend/src/db/sql/171_cli_worker_bindings.sql:1-11#task_execution_cli_bindings]
 [src: file: backend/src/db/worker_offers.rs:523-533#pin]
 [src: file: backend/src/db/cli_worker_bindings.rs:33-73#pin]
-[src: file: backend/src/db/orchestration.rs:8606-8613#return_cli_worker_to_origin]
-[src: file: backend/src/db/orchestration.rs:11504-11528#restore_reassigned_cli_worker_to_origin]
+[src: file: backend/src/db/orchestration.rs:8621-8628#return_cli_worker_to_origin]
+[src: file: backend/src/db/orchestration.rs:11544-11568#restore_reassigned_cli_worker_to_origin]
 
 The return refuses a source binding or active membership moved to a third room,
 and rolls back the associated state transition. An explicitly unlinked known
@@ -115,7 +115,7 @@ deliveries and their evidence are never rewritten.
 [src: file: backend/src/db/cli_worker_bindings.rs:110-115#was_pinned]
 [src: file: backend/src/db/cli_worker_bindings.rs:150-165#unresolved_child_binding]
 [src: file: backend/src/api/orchestration_tests_up.rs:15958-15998#cli_durable_return_legacy_worker_can_explicitly_reconfirm_its_accepted_offer]
-[src: file: backend/src/api/orchestration_tests_up.rs:16038-16040#cli_durable_return_old_offer_cannot_recapture_a_terminal_worker]
+[src: file: backend/src/api/orchestration_tests_up.rs:16043-16045#cli_durable_return_old_offer_cannot_recapture_a_terminal_worker]
 
 The original KT-618 report remains a historical independent review: it did not
 execute these later regressions and did not establish the subsequently reproduced

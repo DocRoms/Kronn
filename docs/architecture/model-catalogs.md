@@ -168,7 +168,7 @@ this is permission to attempt execution, not proof of account access. Missing CL
 authentication failures and unavailable/unknown identities are not covered by
 that exception, and other runtimes keep their existing failure policy.
 [src: file: backend/src/core/model_catalog/mod.rs:1357-1367#retained_claude_model]
-[src: file: backend/src/api/discussions/streaming.rs:5254-5301#preflight_resolve]
+[src: file: backend/src/api/discussions/streaming.rs:5278-5325#preflight_resolve]
 [src: file: backend/src/workflows/runner.rs:2108-2222#preflight_resolve]
 [src: file: backend/src/workflows/steps.rs:1857-1914#preflight_workflow_launch]
 
@@ -207,7 +207,7 @@ alongside each tier's model (`economy_effort`/`default_effort`/
 deserializes every new field to `None`. Without an execution override or a
 preset, no effort flag is sent: the runtime's own default applies, never a
 silently assigned `high`/`max`.
-[src: file: backend/src/models/setup.rs:2247-2277#ModelTierConfig]
+[src: file: backend/src/models/setup.rs:2255-2285#ModelTierConfig]
 
 Resolution is a single precedence, mirrored on `effective_model_flag`:
 `runner::resolve_reasoning_effort` — explicit per-step/per-QP
@@ -239,7 +239,7 @@ is transmitted on every supported fresh/resumed invocation; this feature does
 not add resume to the direct Codex runner. Delegated task workers take the
 same route as ordinary turns, with their isolated worker arguments.
 [src: file: backend/src/agents/runner.rs:16191-16231#reasoning_effort]
-[src: file: backend/src/agents/runner.rs:16322-16353#model_reasoning_effort]
+[src: file: backend/src/agents/runner.rs:16323-16354#model_reasoning_effort]
 [src: file: backend/src/acp/claude_adapter.rs:399-412#reasoning_effort]
 [src: file: backend/src/acp/codex_adapter.rs:688-717#model_reasoning_effort]
 [src: file: backend/src/agents/runner.rs:6375-6403#adapter_task_worker_args]
@@ -281,7 +281,7 @@ when it was not. QPs with no effort or only whitespace keep the old behavior.
 [src: file: backend/src/db/sql/176_discussion_effort_snapshots.sql:1-8#discussion_effort_snapshots]
 [src: file: backend/src/api/discussions/crud.rs:787-820#capture]
 [src: file: backend/src/api/discussions/crud.rs:897-905#UnresolvedQuickPromptEffort]
-[src: file: backend/src/api/discussions/streaming.rs:5170-5207#for_run]
+[src: file: backend/src/api/discussions/streaming.rs:5194-5231#for_run]
 [src: file: backend/src/db/discussion_effort.rs:56-76#for_run]
 
 These snapshots are local execution state, not a portable QP setting. Exporting
@@ -334,7 +334,7 @@ passes `model` to `disc_create`. Both refuse a model the agent's catalogue does
 not offer and name the closest ones.
 [src: file: backend/src/api/model_inventory.rs:56#ModelRow]
 [src: file: backend/src/db/model_catalog.rs:827#model_not_offered]
-[src: file: backend/src/api/setup.rs:1140#change_model_tier]
+[src: file: backend/src/api/setup.rs:1141#change_model_tier]
 
 ## Migration and test invariants
 
@@ -346,10 +346,10 @@ capability isolation and same-model isolation across HTTP connections.
 Generated TypeScript remains owned by `make typegen`.
 [src: file: backend/src/db/migrations.rs:2291-2324#model_catalog_upgrades_from_its_immediate_predecessor]
 [src: file: backend/src/db/sql/162_model_catalog.sql:32-42#model_catalog_refresh_log]
-[src: file: backend/src/db/model_catalog.rs:1259-1305#reconcile_live_promotes_manual_entry_preserving_overrides]
-[src: file: backend/src/db/model_catalog.rs:1307-1329#reconcile_live_is_idempotent]
-[src: file: backend/src/db/model_catalog.rs:1481-1569#disappearance_downgrades_to_cached_never_deletes]
-[src: file: backend/src/db/model_catalog.rs:1737-1756#identical_http_model_ids_are_isolated_by_connection]
+[src: file: backend/src/db/model_catalog.rs:1269-1315#reconcile_live_promotes_manual_entry_preserving_overrides]
+[src: file: backend/src/db/model_catalog.rs:1317-1339#reconcile_live_is_idempotent]
+[src: file: backend/src/db/model_catalog.rs:1491-1579#disappearance_downgrades_to_cached_never_deletes]
+[src: file: backend/src/db/model_catalog.rs:1747-1766#identical_http_model_ids_are_isolated_by_connection]
 [src: file: docs/testing-quality.md:15-16#typegen]
 
 ## OpenCode Zen: cost hint and privacy note (KT-543)

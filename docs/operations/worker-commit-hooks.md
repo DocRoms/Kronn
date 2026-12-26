@@ -263,10 +263,10 @@ cover it.
 - Kronn's Seatbelt profile denies writes to the pointer and, by a case-insensitive
   regular expression per directory, to the `.git` of the worktree and of each
   nested repository found at launch
-  ([src: file: backend/src/core/task_worker_sandbox.rs:713-714#seatbelt_profile_read_only]);
+  ([src: file: backend/src/core/task_worker_sandbox.rs:744-745#seatbelt_profile_read_only]);
   bubblewrap binds the pointer and every nested `.git` that exists at launch
   read-only
-  ([src: file: backend/src/core/task_worker_sandbox.rs:813-816#bubblewrap_args_read_only]);
+  ([src: file: backend/src/core/task_worker_sandbox.rs:844-847#bubblewrap_args_read_only]);
 - Claude's task-worker settings carry `sandbox.filesystem.denyWrite` for the
   pointer and for each existing nested `.git` (and its content), and
   `Edit/Write/MultiEdit/NotebookEdit` permission denies

@@ -1019,7 +1019,7 @@ pub async fn request(
 }
 
 /// The agent of a session that joined this discussion and has not left it.
-async fn joined_agent(
+pub async fn joined_agent(
     state: &AppState,
     discussion_id: &str,
     session_id: String,

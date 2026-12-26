@@ -83,8 +83,8 @@ fixtures and mocked UI APIs; they do not assert an authorized billable call.
 [src: file: backend/src/core/model_catalog/claude_discovery.rs:272-427#tests]
 [src: file: backend/src/core/model_catalog/mod.rs:1939-1977#overlapping_forced_refreshes_share_one_attempt_but_an_explicit_later_recheck_runs]
 [src: file: backend/src/core/model_catalog/mod.rs:1979-2109#claude_refresh_preserves_manual_tiers_http_namespace_and_last_good_on_failure]
-[src: file: backend/src/db/model_catalog.rs:1480-1506#disappearance_downgrades_to_cached_never_deletes]
-[src: file: backend/src/db/model_catalog.rs:1545-1568#mark_unavailable_then_reappear_reactivates]
+[src: file: backend/src/db/model_catalog.rs:1490-1516#disappearance_downgrades_to_cached_never_deletes]
+[src: file: backend/src/db/model_catalog.rs:1555-1578#mark_unavailable_then_reappear_reactivates]
 [src: file: frontend/src/hooks/__tests__/useModelCatalogSnapshot.test.tsx:25-107#refreshes]
 [src: file: frontend/src/components/settings/__tests__/AgentsSection.catalog.test.tsx:77-100#Fable]
 

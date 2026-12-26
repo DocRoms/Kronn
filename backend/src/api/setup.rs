@@ -1151,7 +1151,7 @@ pub(crate) async fn change_model_tier(
     let model = match change.model.as_deref() {
         None => None,
         Some(model) => {
-            match crate::api::disc_source::offered_model(&state, &change.agent, model).await {
+            match crate::api::agent_run::offered_model(&state, &change.agent, None, model).await {
                 Ok(model) => Some(model),
                 Err(refusal) => return refused(refusal),
             }

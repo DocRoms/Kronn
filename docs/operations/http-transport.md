@@ -229,7 +229,7 @@ without a `room_id` is offered exactly the workflow catalogue it had before,
 because every tool declaration costs a small model context. The model-facing
 behaviour is the same as for a joined CLI; see
 [kronn-internal.md](mcp-servers/kronn-internal.md) for the full contract.
-`[src: file: backend/src/api/agent_tools.rs:1860-1862#catalogue]`
+`[src: file: backend/src/api/agent_tools.rs:1913-1915#catalogue]`
 `[src: file: backend/src/api/agent_room_tools.rs:19-65#declarations]`
 
 ## Known limitations
@@ -310,7 +310,7 @@ Ollama `/api/show` and LiteLLM `/model/info` may confirm vision for the exact
 model. A missing declaration never causes an image to be sent speculatively.
 [src: file: backend/src/agents/vision.rs:520-551#attach_to_chat_body]
 [src: file: backend/src/agents/vision.rs:145-169#ollama_show_vision]
-[src: file: backend/src/api/discussions/streaming.rs:3505-3546#http_context_images]
+[src: file: backend/src/api/discussions/streaming.rs:3514-3555#http_context_images]
 
 Every withheld image is named in the model's context with an explicit instruction
 not to describe its contents, and a way for the user to supply the information.
@@ -336,7 +336,7 @@ without a project. This exception grants no directory listing or writing rights;
 `.kronn/context-files` remains read-only inside a project too. Symlink
 attachments are refused. Unrelated files outside the workspace keep the existing
 refusal. Images are never returned as lossy text by `read_file`.
-[src: file: backend/src/api/agent_tools.rs:4026-4058#read_attached_file]
+[src: file: backend/src/api/agent_tools.rs:4217-4249#read_attached_file]
 [src: file: backend/src/api/agent_workspace_tools.rs:1902-1946#read_attachment_payload]
 
 CLI agents retain the existing attachment prompt: an image's path and an

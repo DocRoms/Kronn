@@ -54,8 +54,8 @@ stack, not to start a task. Content verbatim.
   back up `config.toml` and restore `server.port = 3140` for the standard dev
   launcher; preserve all other settings and encryption keys. Install a fixed
   desktop build before switching back to desktop mode.
-  [src: file: backend/src/models/setup.rs:1002-1005#runtime_port]
-  [src: file: backend/src/models/setup.rs:1321-1324#listening_port]
+  [src: file: backend/src/models/setup.rs:1010-1013#runtime_port]
+  [src: file: backend/src/models/setup.rs:1329-1332#listening_port]
   [src: file: desktop/src-tauri/src/main.rs:675-680#configure_embedded_server]
 - After changing Rust models with `#[derive(TS)]`: run `make typegen` to regenerate `frontend/src/types/generated.ts`.
 - The project Docker tab reads the machine's hosts file to flag published

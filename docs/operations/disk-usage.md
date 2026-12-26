@@ -85,7 +85,7 @@ keeps its months-old mtime and is exactly what a lane wants):
   list — a removed dependency — is stale whatever its age. No lock read means no such rule, never "everything
   is stale".
 [src: file: backend/src/core/seed_prune.rs:282-357#stale_units]
-[src: file: backend/src/core/task_worker_lane_warm.rs:911-929#main_checkout_locked_packages]
+[src: file: backend/src/core/task_worker_lane_warm.rs:957-975#main_checkout_locked_packages]
 
 `incremental/` is left alone: its directories are keyed by crate name, and a library and its tests share one
 and are both current. Pruning a seed at worst makes a lane rebuild one crate it would have found warm: it
@@ -96,7 +96,7 @@ a held lock, shared or exclusive, makes the prune a no-op and the seed is not cl
 empty, as before). The lock is then handed back *shared* for the clone, so a build that starts waits instead of
 changing what is being cloned. The result (units, entries and bytes removed) is recorded on the lane's
 `lane_warm_start` event (`seed.pruned`) and logged.
-[src: file: backend/src/core/task_worker_lane_warm.rs:955-1032#seed_lane]
+[src: file: backend/src/core/task_worker_lane_warm.rs:1001-1078#seed_lane]
 
 Only the main checkout's `target/` is ever a seed, and so the only one ever pruned: a lane's own target is
 never a seed source (a worker may write it, KT-1250).
@@ -246,8 +246,8 @@ and the next sweep judges the checkout again. A finished execution cannot be rea
 (`reassign_execution_worker_keeping_origin` and `extend_review_rounds` refuse a terminal one), so there is no
 released checkout to provision again; the claim guards the gap between the check and the removal.
 
-[src: file: backend/src/api/orchestration.rs:7751-7789#cleanup_integrated_execution]
-[src: file: backend/src/api/orchestration.rs:22542-22553#settle_cancelled_workspace]
+[src: file: backend/src/api/orchestration.rs:7778-7816#cleanup_integrated_execution]
+[src: file: backend/src/api/orchestration.rs:22689-22700#settle_cancelled_workspace]
 
 ### The sweeper's rules
 
@@ -311,7 +311,7 @@ Kronn reads the free space of the volume holding the worktrees and `target/` (O(
    space is free) and posts a system message in the **principal room**.
 
 [src: file: backend/src/api/disk.rs:1345-1413#ensure_launch_headroom]
-[src: file: backend/src/api/orchestration.rs:16460-16483#post_disk_pressure_alert]
+[src: file: backend/src/api/orchestration.rs:16596-16619#post_disk_pressure_alert]
 
 Until a config is published at boot the guard is off (`0`), so a process that never loaded one — a unit
 test — is never refused by a threshold nobody chose.
@@ -353,7 +353,7 @@ provisioning and builds; see [worktree-build-artifacts.md](worktree-build-artifa
   [src: file: backend/src/api/disk.rs:201-202#database_report]
 - MCP tool **`disk_usage`** (`project_id`) — the scoped report above, read-only, bounded to the 25 largest
   entries. It never calls the purge; a leftover `purge_orphans: true` argument returns a note that purging
-  is a human action in Settings > Disk. [src: file: backend/scripts/disc-introspection-mcp.py:8251-8283#call_disk_usage]
+  is a human action in Settings > Disk. [src: file: backend/scripts/disc-introspection-mcp.py:8323-8355#call_disk_usage]
 - **Settings → Disk** — measure on demand (never on page open), totals by kind, the table, **Purge
   orphans**, a per-entry delete behind a confirmation, and the two thresholds.
 
