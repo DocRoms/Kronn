@@ -132,6 +132,15 @@ describe('WorkflowDetail — the Principal row (KT-1707)', () => {
     }
   });
 
+  it('offers « + Shadow » on a step without shadows only when the card can be edited (KT-1712)', () => {
+    const { unmount } = renderDetail({ onChangeStepShadows: vi.fn().mockResolvedValue(undefined) });
+    expect(screen.getByTestId('wf-shadow-rows-0-add')).toBeInTheDocument();
+    expect(screen.queryByTestId('wf-shadow-rows-0-principal')).toBeNull();
+    unmount();
+    renderDetail();
+    expect(screen.queryByTestId('wf-shadow-rows-0-add')).toBeNull();
+  });
+
   it('turns the line into the block with the first shadow, and back with the last one', () => {
     const plain = [steps[0], mkStep({ name: 'advise' }), steps[2]];
     const withOne = [steps[0], mkStep({ name: 'advise', shadows: [twin] }), steps[2]];
