@@ -11,6 +11,7 @@ import { config as configApi, diskApi } from '../../lib/api';
 import type { DiskEntry, DiskReport, DiskState } from '../../lib/api';
 import { useFormatBytes } from '../../hooks/useFormatBytes';
 import type { ToastFn } from '../../hooks/useToast';
+import { DiskInventory } from './DiskInventory';
 import { DiskBackups, DiskDatabase } from './DiskDatabase';
 import { usePlural } from './usePlural';
 import { Button } from '../ui/Button';
@@ -196,6 +197,10 @@ export function DiskSection({ toast, t }: DiskSectionProps) {
                 `${t('settings.disk.totalReal', formatBytes(report.unique_bytes), formatBytes(report.apparent_bytes))} — `}
               {t('settings.disk.sizeRule')}
             </p>
+
+            {!loading && report.volumes.length > 0 && (
+              <DiskInventory report={report} t={t} idleLabel={idleLabel} sizeLabel={sizeLabel} />
+            )}
 
             <div className="flex-row flex-wrap gap-4 mb-8">
               <Button

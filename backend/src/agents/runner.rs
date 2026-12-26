@@ -15442,8 +15442,8 @@ pub fn claude_task_worker_auth_result(stdout: &[u8], exit_success: bool) -> Resu
     }
 }
 
-const MAX_CLAUDE_SANDBOX_WORKTREES: usize = 64;
-const MAX_CLAUDE_SANDBOX_WORKTREE_BYTES: usize = 32 * 1024;
+pub const MAX_CLAUDE_SANDBOX_WORKTREES: usize = 64;
+pub const MAX_CLAUDE_SANDBOX_WORKTREE_BYTES: usize = 32 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ClaudeSandboxCatalogueReceipt {

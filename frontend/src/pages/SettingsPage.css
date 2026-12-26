@@ -6259,3 +6259,40 @@
   font-size: var(--kr-fs-xs);
   color: rgb(var(--kr-error-rgb));
 }
+
+/* KT-1197 — keep the read-only catalogue apart from disk purge controls. */
+.set-disk-inventory {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--kr-sp-3);
+  padding: var(--kr-sp-4);
+  margin-block: var(--kr-sp-4);
+  border: 1px solid var(--kr-border);
+  border-radius: var(--kr-r-md);
+}
+
+.set-disk-inventory .ui-select {
+  width: min(100%, 16rem);
+}
+
+.set-disk-inventory .set-expose-warn {
+  margin: 0;
+}
+
+.set-disk-inventory .set-db-usage-scroll {
+  max-height: 22rem;
+}
+
+.set-disk-inventory td {
+  border-top: 1px solid var(--kr-border);
+  overflow-wrap: anywhere;
+}
+
+.set-disk-inventory td:first-child {
+  min-width: 11rem;
+  width: 45%;
+}
+
+.set-disk-inventory td:nth-child(2) {
+  min-width: 9rem;
+}

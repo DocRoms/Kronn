@@ -3306,6 +3306,10 @@ pub fn build_router_with_auth(state: AppState, enable_auth: bool) -> Router {
         )
         .route("/api/maintenance/disk", get(api::disk::get_disk_report))
         .route(
+            "/api/maintenance/disk/worktrees",
+            get(api::disk::worktrees::list),
+        )
+        .route(
             "/api/maintenance/disk/purge",
             post(api::disk::post_disk_purge),
         )

@@ -225,6 +225,7 @@ const PLAIN_COUNT_ALLOWLIST = [
     'refusal.workflowSaveNameLong', 'refusal.workflowSaveTooManySteps', 'refusal.workflowSaveKeepHours', 'refusal.workflowSaveKeepDays',
     'refusal.docsDirTooLong', 'refusal.instructionSkillDescriptionTooLong', 'refusal.pluginArgsLimit',
     'refusal.quickNameInvalid', 'refusal.quickModelInvalid', 'refusal.quickExecArgsInvalid', 'refusal.quickExecTimeoutInvalid',
+    'settings.disk.git.paths', 'settings.disk.git.rule',
   ]],
   // KT-2340 — the scan limits of core/l0_scan.rs and api/security_scan.rs: 200 findings, 2 000
   // addresses, 3 decoding layers, 64 JSON levels, 200 skill files, 2 000 folder entries.

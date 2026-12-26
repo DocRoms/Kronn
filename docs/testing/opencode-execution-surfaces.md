@@ -18,7 +18,7 @@ its create request has no agent field. [src: file: frontend/src/components/workf
 `{ variables }` to `quickApis.runQa`. [src: file: frontend/src/pages/WorkflowsPage.tsx:2282-2292#handleLaunchQA] [src: file: frontend/src/types/generated.ts:11628-11639#RunQuickApiRequest]
 The Quick Exec form instead persists a command, arguments, timeout, output
 format, and variables; its create request likewise has no agent field. [src: file: frontend/src/components/workflows/QuickExecForm.tsx:46-66] [src: file: frontend/src/types/generated.ts:3612-3616#CreateQuickExecRequest] Its direct-run handler sends only
-`{ variables }` to `quickExecs.run`. [src: file: frontend/src/pages/WorkflowsPage.tsx:2265-2270#handleRunQE] [src: file: frontend/src/types/generated.ts:11655#RunQuickExecRequest]
+`{ variables }` to `quickExecs.run`. [src: file: frontend/src/pages/WorkflowsPage.tsx:2265-2270#handleRunQE] [src: file: frontend/src/types/generated.ts:11659#RunQuickExecRequest]
 Therefore this task makes no QA/QE OpenCode-selection assertion; that absence
 comes from their UI/request/executor contracts, rather than from the `AgentType`
 enum.

@@ -5464,6 +5464,10 @@ export type DiscussionWorkspace = { id: string, disc_id: string, session_pk: num
  */
 parent_discussion_id: string | null, base_sha: string | null, task_execution_id: string | null, created_at: string, updated_at: string, };
 
+export type DiskWorktree = { path: string, branch: string | null, main: boolean, external: boolean, locked: boolean, unavailable: boolean, origin: WorktreeOrigin | null, };
+
+export type DiskWorktrees = { entries: Array<DiskWorktree>, partial: boolean, count: number, path_bytes: number, max_count: number, max_path_bytes: number, applies: boolean, over_limit: boolean, };
+
 export type DocProvenanceReport = { docs: Array<DocProvenanceStatus>, to_reconfirm: number,
 /**
  * Docs that differ from what Kronn recorded though no Kronn write
@@ -16678,6 +16682,8 @@ base_ref?: string | null, };
 export type WorkspaceHistoryLease = { id: string, disc_id: string, session_pk: number, session_agent_type: string, session_id: string | null, canonical_path: string, branch: string, backup_ref: string, head_sha: string, acquired_at: string, expires_at: string, };
 
 export type WorkspaceHooks = { after_create?: string | null, before_run?: string | null, after_run?: string | null, before_remove?: string | null, };
+
+export type WorktreeOrigin = { "kind": "discussion", id: string, title: string, managed: boolean, } | { "kind": "execution", id: string, title: string, managed: boolean, } | { "kind": "run", id: string, title: string, };
 
 export type WriteOutcome = "created" | "already_present";
 

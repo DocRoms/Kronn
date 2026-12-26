@@ -177,9 +177,10 @@ holds unmerged paths, nothing is removed. Each distinct *kept* reason is recorde
 
 ### Worktree cap at launch (KT-1646)
 
-A Claude task worker is refused (`claude_sandbox_catalogue_unsafe`) once the repository lists more than 64 Git
-worktrees: the sandbox policy enumerates them. The cap is not raised. When a launch (or `task_exec_prepare`) is
-over it, Kronn first records the worktrees removed outside Kronn as gone (and prunes their Git entries), then
+On macOS, the Claude task worker sandbox enumerates the Git worktrees of the project and its local linked
+repositories. Its two limits are 64 distinct folders and 32,768 bytes across their paths, including main
+checkouts. Exceeding either after cleanup leads to `claude_sandbox_catalogue_unsafe`.
+When a launch (or `task_exec_prepare`) exceeds a limit, Kronn first records the worktrees removed outside Kronn as gone (and prunes their Git entries), then
 removes the **clean** checkouts of finished (Done, Failed, Cancelled) executions of that project **and of
 executions of closed tasks** (KT-1676), keeping their branches. It also checks archived reviews
 in the same project (KT-1520). A review checkout must be detached, clean, idle and have all commits
@@ -309,7 +310,7 @@ Kronn reads the free space of the volume holding the worktrees and `target/` (O(
    gave back, **before creating anything**. A worker launch parks its execution `Blocked` (resumable once
    space is free) and posts a system message in the **principal room**.
 
-[src: file: backend/src/api/disk.rs:1337-1405#ensure_launch_headroom]
+[src: file: backend/src/api/disk.rs:1345-1413#ensure_launch_headroom]
 [src: file: backend/src/api/orchestration.rs:16459-16482#post_disk_pressure_alert]
 
 Until a config is published at boot the guard is off (`0`), so a process that never loaded one — a unit
@@ -331,6 +332,14 @@ provisioning and builds; see [worktree-build-artifacts.md](worktree-build-artifa
   the token's own project only — none for a project-less launch — and the report carries `scoped: true`.
   Naming another project in `?project_id=` is refused (403). The operator and the UI keep the full report.
   [src: file: backend/src/api/disk.rs:835-844#scoped_for_bridge]
+- `GET /api/maintenance/disk/worktrees?project_id=…` (KT-1197) gives the operator a read-only inventory.
+  In **Settings → Disk**, measure usage, select a project and choose **Show folders**. Each row shows
+  the branch, path and recorded origin (discussion, task execution or workflow run) where known.
+  A branch name alone cannot establish ownership. Sizes and idle times come from the last disk report.
+  A dash means no measurement. The inventory reads Git registration metadata without traversing
+  external folders. A partial result cannot establish that the project is under the limits.
+  Viewing it triggers no cleanup and adds no purge targets. Bridge tokens cannot access this route.
+  [src: file: backend/src/api/disk_worktrees.rs:175#list]
 - `POST /api/maintenance/disk/purge` — no `paths`: purge **orphans only**. With `paths`: delete exactly
   those entries, and only with `confirm: true`; each is re-judged at deletion time, so a report never
   authorises a delete. **Human / UI only**: the route is deliberately not on `BRIDGE_ROUTES`, so a bridge
@@ -341,7 +350,7 @@ provisioning and builds; see [worktree-build-artifacts.md](worktree-build-artifa
   pass) and `backups` (every database copy and the leftovers of interrupted ones). A bridge token's view
   has neither. *Compact now* and the copy purge are human only; see
   [db-backup.md](db-backup.md#run-retention-and-compaction).
-  [src: file: backend/src/api/disk.rs:198-199#database_report]
+  [src: file: backend/src/api/disk.rs:201-202#database_report]
 - MCP tool **`disk_usage`** (`project_id`) — the scoped report above, read-only, bounded to the 25 largest
   entries. It never calls the purge; a leftover `purge_orphans: true` argument returns a note that purging
   is a human action in Settings > Disk. [src: file: backend/scripts/disc-introspection-mcp.py:8251-8283#call_disk_usage]
