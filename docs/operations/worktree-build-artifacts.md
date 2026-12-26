@@ -1069,7 +1069,7 @@ load, not a performance guarantee.
 [src: file: backend/src/models/setup.rs:384-391#effective_bash_timeouts_ms]
 [src: file: backend/src/core/task_worker_env.rs:1237-1247#apply_bash_timeouts]
 [src: file: backend/src/agents/runner.rs:17505#apply_bash_timeouts]
-[src: file: backend/src/core/worktree.rs:6783-6784#set_bash_timeouts]
+[src: file: backend/src/core/worktree.rs:6786-6787#set_bash_timeouts]
 [src: file: backend/src/core/process_env.rs:321-322#BASH_DEFAULT_TIMEOUT_MS]
 [src: file: backend/src/api/orchestration.rs:11553-11563]
 [src: file: backend/src/core/task_worker_lane_warm.rs:949]

@@ -2,10 +2,12 @@
 //! already holds is not sent again, and a remote reader gets it compressed.
 
 use std::convert::Infallible;
+use std::sync::Arc;
+use tokio::sync::RwLock;
 
 use axum::{
     body::Body,
-    extract::Request,
+    extract::{Request, State},
     http::{header, Extensions, HeaderMap, HeaderValue, StatusCode, Version},
     middleware::{self, Next},
     response::{IntoResponse, Response},
@@ -31,7 +33,7 @@ const SUCCESS: &[u8] = b"{\"success\":true";
 /// For the reads of an Artifact only. What they answer on success never repeats
 /// the request, so its compressed size tells nothing about what sits next to it;
 /// a route that echoes its input beside a secret must not come through here.
-pub fn page_reads(route: MethodRouter<AppState>) -> MethodRouter<AppState> {
+pub fn page_reads(route: MethodRouter<AppState>, state: &AppState) -> MethodRouter<AppState> {
     route
         .layer::<_, Infallible>(middleware::from_fn(answer_not_modified))
         .layer::<_, Infallible>(
@@ -43,12 +45,23 @@ pub fn page_reads(route: MethodRouter<AppState>) -> MethodRouter<AppState> {
                     },
                 )),
         )
-        .layer(middleware::from_fn(plain_on_this_machine))
+        .layer(middleware::from_fn_with_state(
+            state.config.clone(),
+            plain_on_this_machine,
+        ))
 }
 
 /// Between two programs of one machine, compressing takes longer than sending.
-async fn plain_on_this_machine(mut request: Request, next: Next) -> Response {
-    if crate::request_is_local_ip(request.headers(), &request) {
+/// A declared TLS proxy may forward a remote reader over loopback. Use
+/// the live setting because the operator can change it without a restart.
+async fn plain_on_this_machine(
+    State(config): State<Arc<RwLock<crate::AppConfig>>>,
+    mut request: Request,
+    next: Next,
+) -> Response {
+    if crate::request_is_local_ip(request.headers(), &request)
+        && !crate::core::net_expose::proxy_declared_for(&config.read().await.server)
+    {
         request.headers_mut().remove(header::ACCEPT_ENCODING);
     }
     next.run(request).await

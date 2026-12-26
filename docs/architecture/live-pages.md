@@ -608,8 +608,11 @@ run list only says what is happening now.
   Artifact. `fetch` sends the validator by itself; the UI has no code for it.
   The access check comes before: a revoked reader is refused, even with a valid
   `ETag`. The copy the browser stored earlier stays on that reader's disk.
-- **Compressed for another machine only**, from 1 KB. On the same machine,
-  compressing takes longer than sending. Under Docker, nginx already compresses.
+- **Compression starts at 1 KB** for remote readers that request it.
+  Direct local reads skip compression. When the operator declares a TLS
+  proxy, a loopback connection can carry a remote request, so the server
+  also honors compression on that connection. Changing the declaration
+  takes effect without restarting the server.
 - **A refusal is neither kept (`no-store`) nor compressed.** Only routes whose successful
   answer never repeats the request may use `page_reads`: the compressed size of
   an answer that echoes its input can reveal a secret placed next to it.
@@ -617,7 +620,8 @@ run list only says what is happening now.
 The database read is the same: this saves the transfer, not the query. Reopening
 a 16 MB Artifact in Chromium (25/12/2026) sends 0 bytes instead of 16 MB: 0.4 s
 instead of 3.0 s at 50 Mb/s, and no real change on the same machine.
-`[src: file: backend/src/api/page_transfer.rs:34-47#page_reads]`
+`[src: file: backend/src/api/page_transfer.rs:36-52#page_reads]`
+`[src: file: backend/src/api/page_transfer.rs:54-68#plain_on_this_machine]`
 
 ### Incremental read (KT-1819)
 
@@ -1289,7 +1293,7 @@ Quick APIs, Quick Execs, root and child workflows. A late validation or SQL
 failure rolls everything back and preserves existing resources. The Artifact
 creation helper accepts the caller's transaction; starting and committing a
 separate Artifact transaction inside an import would break this guarantee.
-[src: file: backend/src/api/workflows.rs:7961-7963#create_live_page_in_transaction]
+[src: file: backend/src/api/workflows.rs:7966-7968#create_live_page_in_transaction]
 [src: file: backend/src/db/live_pages.rs:131-263#create_live_page_in_transaction]
 
 Kronn-bundled declarative charts are the default. Custom JavaScript and D3 are
