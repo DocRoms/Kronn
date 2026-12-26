@@ -19,7 +19,7 @@ alone does not establish a user-visible duration.
 
 1. `GET /api/discussions/{id}` invokes `get_discussion`, then additionally
    obtains active dispatches, a partial response, and the message-target map.
-   [src: file: backend/src/api/discussions/crud.rs:92-132#load_detail]
+   [src: file: backend/src/api/discussions/crud.rs:119-159#load_detail]
 2. `get_discussion` loads every message for the selected discussion and derives
    both message counters by iterating that returned array.
    [src: file: backend/src/db/discussions.rs:2966-2976#list_messages]
@@ -35,7 +35,7 @@ alone does not establish a user-visible duration.
    The server builds the complete detail on every poll and omits it only when
    its revision matches the one the client holds; a changed response replaces
    that discussion's cached detail object.
-   [src: file: backend/src/api/discussions/crud.rs:214-244#poll]
+   [src: file: backend/src/api/discussions/crud.rs:247-283#poll]
    [src: file: frontend/src/pages/DiscussionsPage.tsx:960-961#reconcileLoadedDiscussion]
 5. The detail response also queries all message targets belonging to the
    discussion and groups them in a map.
@@ -49,16 +49,16 @@ alone does not establish a user-visible duration.
 1. The active transcript is rendered as the complete `activeDiscussion.messages`
    collection inside one scrolling container; this code does not window or
    paginate visible message rows.
-   [src: file: frontend/src/pages/DiscussionsPage.tsx:4060-4080#transcriptElements]
+   [src: file: frontend/src/pages/DiscussionsPage.tsx:4061-4081#transcriptElements]
    Each normal item creates a
    `MessageBubble`; tool groups create `ToolCallsGroup`.
-   [src: file: frontend/src/pages/DiscussionsPage.tsx:4233-4292#MessageBubble]
+   [src: file: frontend/src/pages/DiscussionsPage.tsx:4234-4293#MessageBubble]
 2. Before mapping rows, the page filters notes, projects messages into
    conversation order and builds lookup maps, memoized per transcript change;
    the memoized element list then makes several more passes to calculate
    metadata and reply/turn anchors.
-   [src: file: frontend/src/pages/DiscussionsPage.tsx:3377-3394#transcriptIndex]
-   [src: file: frontend/src/pages/DiscussionsPage.tsx:4060-4133#transcriptElements]
+   [src: file: frontend/src/pages/DiscussionsPage.tsx:3378-3395#transcriptIndex]
+   [src: file: frontend/src/pages/DiscussionsPage.tsx:4061-4134#transcriptElements]
 3. The conversation-order projection maps every message and sorts the resulting
    array; resolving a reply chain can walk up to 16 links for an eligible row.
    [src: file: frontend/src/lib/messageTargets.ts:333-381#messagesInConversationOrder]

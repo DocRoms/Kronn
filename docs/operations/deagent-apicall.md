@@ -65,7 +65,7 @@ like a credential, so a plugin export never carries a secret. Agents only see
 the header names in their API context, never the values.
 [src: file: backend/src/api/mcps.rs:2798-2803#validate_custom_payload]
 [src: file: backend/src/api/mcps.rs:2928-2992#validate_default_headers]
-[src: file: backend/src/core/mcp_scanner.rs:4920-4931#default_headers]
+[src: file: backend/src/core/mcp_scanner.rs:4893-4904#default_headers]
 
 ## Test endpoint of a plugin
 
@@ -121,7 +121,7 @@ Omitting the field (or `{"type": "Json"}`) keeps the JSON behaviour unchanged.
 [src: file: backend/src/workflows/api_call_binary.rs:51-97#resolve_binary_policy]
 [src: file: backend/src/workflows/api_call_binary.rs:101-150#read_binary_body]
 [src: file: backend/src/workflows/api_call_binary.rs:152-157#binary_summary]
-[src: file: backend/src/api/workflows.rs:1666-1667#resolve_binary_policy]
+[src: file: backend/src/api/workflows.rs:1711-1712#resolve_binary_policy]
 
 `base64` and `data_uri` carry the same bytes. Use `api_extract` to keep the one
 you need, for example `{"path": "$.data_uri"}` for an Artifact image, so the payload

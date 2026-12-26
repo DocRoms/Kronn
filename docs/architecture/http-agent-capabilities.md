@@ -209,7 +209,7 @@ A named connection can be reachable and offer media while lacking the scoped
 workspace and commit tools for task delivery. Check `media` separately.
 [src: file: backend/src/api/orchestration.rs:25443-25473#target_aware_task_worker_catalogue_for_discussion]
 [src: file: backend/src/core/agent_fallback.rs:340-343#worker_static_refusal]
-[src: file: backend/src/api/orchestration.rs:30145-30146#a_reachable_connection_keeps_its_models_without_claiming_task_delivery]
+[src: file: backend/src/api/orchestration.rs:30147-30148#a_reachable_connection_keeps_its_models_without_claiming_task_delivery]
 
 ## The one capability that spends money
 
@@ -381,7 +381,7 @@ mutable Quick Prompt. CLI effort keeps its existing snapshot format.
 [src: file: backend/src/api/mcp_remote.rs:718-756#create_batch_run_with_launch_settings]
 [src: file: backend/src/db/discussion_launch_settings.rs:18-117#capture]
 [src: file: backend/src/db/sql/186_discussion_http_settings.sql:1-10#discussion_http_settings]
-[src: file: backend/src/api/discussions/crud.rs:782-793#capture]
+[src: file: backend/src/api/discussions/crud.rs:868-879#capture]
 
 HTTP launches transmit explicit `reasoning_effort` and `max_tokens` on the
 OpenAI-compatible wire. Ollama receives `think` and `options.num_predict` after
@@ -633,7 +633,7 @@ Cron and Tracker drafts default to concurrency 1. The existing workflow HTTP
 handlers validate steps, references, allowlists and stored command bindings.
 [src: file: backend/src/api/agent_workflow_tools.rs:63-120#draft_patch]
 [src: file: backend/src/api/agent_workflow_tools.rs:217-219#enabled]
-[src: file: backend/src/api/workflows.rs:4339-4402#validate_step_references]
+[src: file: backend/src/api/workflows.rs:4439-4505#validate_step_references]
 
 The canonical schema lives in `workflow_step_schema.json`. MCP reads the complete
 contract from `GET /api/workflows/step-schema`; native agents receive the same

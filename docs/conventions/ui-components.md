@@ -691,8 +691,8 @@ native one) or a joined CLI session.
 `[src: file: frontend/src/components/ui/useAnchoredLayer.ts:34#useAnchoredLayer]`
 `[src: file: frontend/src/components/ParticipantsStrip.tsx:48#ParticipantsStrip]`
 `[src: file: frontend/src/components/HeaderScrollLine.tsx:28#HeaderScrollLine]`
-`[src: file: frontend/src/components/ChatHeader.tsx:314-318#DiscussionAccessChip]`
-`[src: file: frontend/src/components/workflows/WorkflowDetail.tsx:2040-2046#WorkflowAccessChip]`
+`[src: file: frontend/src/components/ChatHeader.tsx:324-328#DiscussionAccessChip]`
+`[src: file: frontend/src/components/workflows/WorkflowDetail.tsx:2041-2047#WorkflowAccessChip]`
 `[src: file: frontend/src/lib/stripOverflow.ts:5#measureStripOverflow]`
 `[src: file: frontend/src/lib/stripOverflow.ts:15#measureChipsOutOfView]`
 `[src: file: frontend/src/components/DiscParticipantsHeader.tsx:126-129#participantRole]`
@@ -865,7 +865,7 @@ replies of the previous connection read as the new one's.
 `[src: file: frontend/src/components/AgentSwitchPicker.tsx:1146#renderRecent]`
 `[src: file: frontend/src/components/AgentSwitchPicker.tsx:1680#isMain]`
 `[src: file: frontend/src/lib/agentModelResolution.ts:100#lastReplyModel]`
-`[src: file: frontend/src/components/ChatHeader.tsx:159#droppedExact]`
+`[src: file: frontend/src/components/ChatHeader.tsx:160#droppedExact]`
 `[src: file: frontend/src/lib/agentPickerRecents.ts:54#readAgentPickerRecents]`
 `[src: file: frontend/src/lib/uiPreferences.ts:53]`
 

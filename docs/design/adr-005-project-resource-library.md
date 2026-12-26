@@ -46,7 +46,7 @@ What the code does today:
 - `.kronn/` is the runtime directory (worktrees, MCP backups, ownership
   ledgers, temporary files), kept out of `git status` through the repository's
   local `info/exclude`, never through its `.gitignore`
-  [src: file: backend/src/core/mcp_scanner.rs:4585-4594#ensure_local_exclude]
+  [src: file: backend/src/core/mcp_scanner.rs:4558-4567#ensure_local_exclude]
   [src: file: backend/src/core/native_files.rs:17-20#LEDGER_PATH].
 - Secrets are masked on export by `core/export_secrets.rs`.
 
@@ -210,7 +210,7 @@ parent `node_modules`, Python's site-packages) are not covered
 [src: file: backend/src/core/approved_scripts.rs:159-166#validate_files]
 [src: file: backend/src/core/approved_scripts.rs:205-211#copy_dir]
 [src: file: backend/src/core/approved_scripts.rs:213-263#prepare_copy]
-[src: file: backend/src/api/workflows.rs:2214-2293#pin_exec_script_files]
+[src: file: backend/src/api/workflows.rs:2259-2338#pin_exec_script_files]
 [src: file: backend/src/workflows/runner.rs:1949-1968#carrying_repository]
 [src: file: backend/src/workflows/exec_step.rs:254-300#approved_script_child].
 
@@ -331,7 +331,7 @@ the step by name. A discussion still reads the checkout as it is.
   `workflow:triage`, `skill:block-migration`, `plugin:github`.
 - Instance-bound references (API config, MCP config, connection, agent or
   model) are requirements resolved locally on import, as `rebind_api_configs`
-  already does for API configs [src: file: backend/src/api/workflows.rs:6643-6670#rebind_api_configs].
+  already does for API configs [src: file: backend/src/api/workflows.rs:6831-6858#rebind_api_configs].
 - Ids embedded in artifact HTML are rewritten on import, as `remap_html`
   already does [src: file: backend/src/api/artifact_portability/import.rs:430-469#remap_html].
 - Workflows (KT-917). One resolver serves every kind (`workflow`, `qe`, `qa`,

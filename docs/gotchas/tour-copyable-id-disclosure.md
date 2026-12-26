@@ -8,11 +8,11 @@ click it to mention the object to an agent.
 - Discussion: `DetailHeader` renders the `idChip` slot after the title (and
   its favourite); `ChatHeader` fills it with `DiscussionIdPill`, which carries
   the `data-tour-id="discussion-id-pill"` anchor.
-  [src: file: frontend/src/components/ChatHeader.tsx:300#DiscussionIdPill] [src: file: frontend/src/components/DiscussionIdPill.tsx:43#discussion-id-pill]
+  [src: file: frontend/src/components/ChatHeader.tsx:310#DiscussionIdPill] [src: file: frontend/src/components/DiscussionIdPill.tsx:43#discussion-id-pill]
 - Artifact: the same slot holds a `CopyIdPill`.
   [src: file: frontend/src/pages/PagesPage.tsx:1470#CopyIdPill]
 - Workflow: `.wf-id-pill` in the same slot of `WorkflowDetail`.
-  [src: file: frontend/src/components/workflows/WorkflowDetail.tsx:2032#wf-id-pill]
+  [src: file: frontend/src/components/workflows/WorkflowDetail.tsx:2033#wf-id-pill]
 
 The required `copyable-ids` guided-tour step therefore opens nothing: the anchor
 is already on screen, and `revealCopyableIds` only brings the latest message id

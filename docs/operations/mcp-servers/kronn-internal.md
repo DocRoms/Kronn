@@ -269,7 +269,7 @@ expose every shadow output.
 [src: file: backend/src/api/workflow_step_schema.json:12-15]
 [src: file: backend/src/workflows/shadow.rs:469-473#can_run_shadows]
 [src: file: backend/src/workflows/shadow.rs:1990-1999#keep_stored_shadows]
-[src: file: backend/src/api/workflows.rs:4264-4281#run_step_shadows]
+[src: file: backend/src/api/workflows.rs:4358-4378#run_step_shadows]
 [src: file: backend/scripts/disc-introspection-mcp.py:9213-9256#call_workflow_run_get]
 
 ### Distinguish quota fallback from a failed test
@@ -755,7 +755,7 @@ paid for inside the catalogue budget; on an execution the limit itself escalated
 back to its worker, unless the campaign's `token_budget` is spent: the answer then says `stop_reason:
 token_budget_exhausted` and nothing is scheduled (a `request_changes` or a worker reassignment is stopped the same way). The whole contract, the sentinel and the UI are in
 [worker review rounds](../worker-review-rounds.md).
-`[src: file: backend/src/api/orchestration.rs:27333-27338#extend_execution_review_rounds]`
+`[src: file: backend/src/api/orchestration.rs:27335-27340#extend_execution_review_rounds]`
 
 A room that links its pull request in its plan is told by Kronn when the CI ends: do not poll GitHub for it
 ([pull request CI notices](../pull-request-ci-notices.md)).
@@ -1028,7 +1028,7 @@ reports one precise manual reconnect/recovery action instead.
 `[src: file: backend/scripts/disc-introspection-mcp.py:2934-3006#_restore_reload_handoff]`
 `[src: file: backend/scripts/disc-introspection-mcp.py:12846-12869#_close_inherited_reload_artifact]`
 `[src: file: backend/scripts/disc-introspection-mcp.py:13507-13520#list_changed]`
-`[src: file: backend/scripts/test_disc_introspection_mcp.py:10232-10248#test_reload_is_not_deferred_by_a_detached_full_audit]`
+`[src: file: backend/scripts/test_disc_introspection_mcp.py:10230-10246#test_reload_is_not_deferred_by_a_detached_full_audit]`
 
 The replacement process restores the room and durable read cursor through the
 existing binding files; no invitation token is needed. A changed mtime with
@@ -1109,7 +1109,7 @@ input schema — the model supplies only `offer_id`; there is no fallback to
 agent-type/alias matching or any other permissive resolution if either is missing.
 [src: file: backend/src/api/orchestration.rs:12343-12725#accept_worker_offer_and_attach]
 [src: file: backend/src/api/orchestration.rs:12493-12497#worker_cli_session_id]
-[src: file: backend/src/api/orchestration.rs:27561-27562#source_binding_session_id]
+[src: file: backend/src/api/orchestration.rs:27563-27564#source_binding_session_id]
 [src: file: backend/scripts/disc-introspection-mcp.py:6852-6898#call_task_exec_accept_worker_offer]
 
 `task_exec_deliver` does not perform a room return: the execution transitions to
@@ -1127,7 +1127,7 @@ and fails the request explicitly (`source_agent, source_session_id, and
 source_binding_session_id are required`), not silently with a stale or wrong
 attach. If `task_exec_accept_worker_offer` refuses this way, reconnect the
 `kronn-internal` MCP server for that session before retrying.
-`[src: file: backend/src/api/orchestration.rs:27561-27562#source_binding_session_id]`
+`[src: file: backend/src/api/orchestration.rs:27563-27564#source_binding_session_id]`
 `[src: file: backend/scripts/disc-introspection-mcp.py:6881-6906#source_binding_session_id]`
 
 `task_exec_reassign(reason)` persists the reason and includes it verbatim in
@@ -1245,12 +1245,12 @@ catalogue does not pay for a long manual.
 `[src: file: backend/scripts/disc-introspection-mcp.py:13315-13321#first_contact]`
 `[src: file: frontend/src/components/MermaidDiagram.tsx:126-133#validRoots]`
 `[src: file: backend/src/api/disc_prompts.rs:484-489#rich_output_notice]`
-`[src: file: backend/src/api/disc_invite.rs:639-769#join_next_steps]`
+`[src: file: backend/src/api/disc_invite.rs:675-805#join_next_steps]`
 `[src: file: backend/scripts/disc-introspection-mcp.py:13203-13312#initialize]`
 `[src: file: backend/scripts/disc-introspection-mcp.py:4704-4720#MAX_DISC_APPEND_ATTACHMENTS] [src: file: backend/scripts/disc-introspection-mcp.py:54#MAX_DISC_APPEND_ATTACHMENTS]`
 `[src: file: backend/scripts/disc-introspection-mcp.py:4804-4869#_attach_files_to_appended_message]`
 `[src: file: frontend/src/components/MessageAttachments.tsx:114-299#AttachmentThumb]`
-`[src: file: frontend/src/components/DiscussionAssetsPanel.tsx:138-149#filteredFiles] [src: file: frontend/src/components/DiscussionAssetsPanel.tsx:259-275#disc-assets-filters] [src: file: frontend/src/pages/DiscussionsPage.tsx:5729-5741#assets]`
+`[src: file: frontend/src/components/DiscussionAssetsPanel.tsx:138-149#filteredFiles] [src: file: frontend/src/components/DiscussionAssetsPanel.tsx:259-275#disc-assets-filters] [src: file: frontend/src/pages/DiscussionsPage.tsx:5730-5742#assets]`
 
 Agent-library catalogs deliberately stay compact:
 `skills_list` / `profiles_list` / `directives_list` omit their potentially long
@@ -1407,7 +1407,7 @@ reads the encrypted snapshot and uses the same field conversion as a foreach
 child. A variable explicitly declared by the workflow keeps its own rules.
 This manual input supplies template values only. It does not create the
 parent's shared worktree or write `.kronn/current_task.json`.
-[src: file: backend/src/api/workflows.rs:8120-8272#create_manual_run_coded]
+[src: file: backend/src/api/workflows.rs:8341-8493#create_manual_run_coded]
 [src: file: backend/src/workflows/sub_workflow_step.rs:1192-1205#current_task_template_vars]
 
 ## Workflow trigger agents
@@ -1576,7 +1576,7 @@ portable discussion exports include their content and attachments like any
 other visible timeline message.
 
 [src: file: backend/src/api/disc_introspection.rs:634-707#disc_note_list]
-[src: file: backend/src/api/disc_invite.rs:130-132#note_count] [src: file: backend/src/api/disc_invite.rs:449-454#note_count]
+[src: file: backend/src/api/disc_invite.rs:131-133#note_count] [src: file: backend/src/api/disc_invite.rs:483-488#note_count]
 [src: file: backend/src/api/disc_source.rs:1931-2018#disc_load_other]
 [src: file: backend/src/api/discussions/messaging.rs:673-750#MessageChannel]
 [src: file: backend/src/db/discussions.rs:1754-1794#insert_note_message]
@@ -1593,7 +1593,7 @@ Discussion creation currently persists an initial `User`/`main` message even
 when `initial_prompt` is empty and `no_agent` is true. An empty opening bubble
 therefore does not prove that a later workflow Agent step received an empty
 prompt; inspect the workflow input separately.
-[src: file: backend/src/api/discussions/crud.rs:690-713#initial_message]
+[src: file: backend/src/api/discussions/crud.rs:776-799#initial_message]
 [src: file: backend/src/api/discussions/crud.rs:632-649]
 
 ## Multi-agent collab — required protocol
@@ -1633,7 +1633,7 @@ When a user gives you a `kr-join-…` invite token :
    turn asks the room); `awareness` is context, not a turn to answer.
 6. Call `disc_leave()` when the task is done or the user says stop.
 
-[src: file: backend/src/api/disc_invite.rs:639-769#join_next_steps]
+[src: file: backend/src/api/disc_invite.rs:675-805#join_next_steps]
 
 The Python catalogue distinguishes bounded work from idle listening, and one
 shared orientation supplies the join manual, wait manual and initialize text.
@@ -1672,7 +1672,7 @@ turn needs none. Use `disc_get_message` to read either in full. An
 interrupted first delivery, a changed body or a missing fingerprint gives
 the full message again.
 [src: file: backend/scripts/disc-introspection-mcp.py:7646-7650#ride_along] [src: file: backend/scripts/disc-introspection-mcp.py:12322-12330#_RIDE_ALONG_SHOWN_UPTO_BY_DISC]
-[src: file: backend/scripts/test_disc_introspection_mcp.py:14002-14010#SharedBridgeKeepsAddressedTurnsTests]
+[src: file: backend/scripts/test_disc_introspection_mcp.py:14000-14008#SharedBridgeKeepsAddressedTurnsTests]
 
 Reading a turn does not settle it. `disc_meta` lists, as `open_addressed`,
 the turns addressed to this session that it has not closed: a turn stays
@@ -1698,10 +1698,10 @@ with `no_reply_expected: true`, and never joins the list. The list holds
 the newest ten, oldest first, with their `total`; each item gives the
 `message_id`, the author's role and provider and a 160-character excerpt,
 and `disc_get_message` reads the whole turn.
-[src: file: backend/src/api/disc_invite.rs:2193-2235#open_addressed_turns] [src: file: backend/src/api/disc_introspection.rs:324-332#DiscussionMetaReply]
+[src: file: backend/src/api/disc_invite.rs:2266-2308#open_addressed_turns] [src: file: backend/src/api/disc_introspection.rs:324-332#DiscussionMetaReply]
 [src: file: backend/scripts/disc-introspection-mcp.py:4921-4928#open_addressed]
 [src: file: backend/src/api/disc_turns.rs:87-91#settle_turns] [src: file: backend/src/api/disc_turns.rs:21-24#OWED_TURNS]
-[src: file: backend/src/api/disc_invite.rs:6948-6952#disc_meta_lists_the_turns_a_cli_has_not_closed]
+[src: file: backend/src/api/disc_invite.rs:7074-7078#disc_meta_lists_the_turns_a_cli_has_not_closed]
 `withheld_by_routing` separately reports how many newer peer turns were omitted
 because they target another identity; their content stays private, but cursor
 movement is no longer silent or indistinguishable from transport loss.
@@ -1715,8 +1715,8 @@ an explicit target still takes precedence. Revision events use their own
 durable event id and retain the revised transcript id separately in
 `target_message_id`.
 [src: file: backend/scripts/disc-introspection-mcp.py:4121-4141#_ack_pending_read_cursors] [src: file: backend/scripts/disc-introspection-mcp.py:7637-7659#delivered_message_ids]
-[src: file: backend/scripts/test_disc_introspection_mcp.py:11941-11989#test_wait_without_explicit_cursor_uses_and_advances_durable_read_cursor]
-[src: file: backend/src/api/disc_invite.rs:1251-1313#WaitForPeerMessage] [src: file: backend/src/api/disc_invite.rs:1601-1609#withheld_by_routing]
+[src: file: backend/scripts/test_disc_introspection_mcp.py:11939-11987#test_wait_without_explicit_cursor_uses_and_advances_durable_read_cursor]
+[src: file: backend/src/api/disc_invite.rs:1319-1381#WaitForPeerMessage] [src: file: backend/src/api/disc_invite.rs:1669-1677#withheld_by_routing]
 
 Human turns use typed identities. `discussion_agent` means the configured
 native agent, `agent` means a punctual native invocation, and `cli` means one

@@ -129,9 +129,9 @@ model (KT-1994).
 [src: file: frontend/src/lib/modelCatalogSelection.ts:140-203#catalogModelOptions]
 [src: file: frontend/src/hooks/useModelCatalogSnapshot.ts:32-93#useModelCatalogSnapshot]
 [src: file: frontend/src/lib/modelCatalogSelection.ts:112-115#catalogModelProvenance]
-[src: file: frontend/src/components/ChatHeader.tsx:357#customModel]
+[src: file: frontend/src/components/ChatHeader.tsx:367#customModel]
 [src: file: frontend/src/pages/WorkflowsPage.tsx:2143-2174#changeQuickPromptAgent]
-[src: file: frontend/src/pages/WorkflowsPage.tsx:4041-4042#currentModel]
+[src: file: frontend/src/pages/WorkflowsPage.tsx:4040-4041#currentModel]
 
 KT-627 separately removed the HTTP runner's embedded fallback and qualified
 production-library resolution/preflight. The final migration and cross-surface
@@ -331,8 +331,8 @@ Resending the same agent no longer clears an existing connection or invalidates
 the summary cache. A lightweight agent lookup avoids loading the transcript
 merely to compare targets.
 [src: file: backend/src/models/discussions.rs:673-682#connection_id]
-[src: file: backend/src/api/discussions/crud.rs:1146-1176#validate_connection_target]
-[src: file: backend/src/api/discussions/crud.rs:1212-1236#invalidate_summary_cache]
+[src: file: backend/src/api/discussions/crud.rs:1232-1268#validate_connection_target]
+[src: file: backend/src/api/discussions/crud.rs:1304-1328#invalidate_summary_cache]
 [src: file: backend/src/db/discussions.rs:1362-1371#get_discussion_agent]
 
 Seven isolated Router/SQLite regressions cover changed and unchanged targets,

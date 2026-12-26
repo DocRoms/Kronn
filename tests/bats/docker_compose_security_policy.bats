@@ -76,3 +76,40 @@ volumes() {
     done
     grep -q "exec -T -u 0 backend chown kronn:kronn /home/kronn/.claude/projects /home/kronn/.claude/sessions" "$PROJECT_ROOT/Makefile"
 }
+
+# KT-2488: off by default, and nothing but what bubblewrap needs.
+@test "the agent sandbox profile is Docker's own plus five calls" {
+    run python3 - "$PROJECT_ROOT/.docker/seccomp-agent-sandbox.json" <<'PY'
+import json, sys
+rules = json.load(open(sys.argv[1]))
+assert rules["defaultAction"] == "SCMP_ACT_ERRNO"
+free = [r for r in rules["syscalls"] if r["action"] == "SCMP_ACT_ALLOW" and "bubblewrap" in r.get("comment", "")]
+assert [r["names"] for r in free] == [["clone", "mount", "pivot_root", "umount2", "unshare"]], free
+for call in ("bpf", "setns", "init_module", "reboot"):
+    allowed = [r for r in rules["syscalls"] if call in r["names"] and r["action"] == "SCMP_ACT_ALLOW"]
+    assert all(r.get("includes", {}).get("caps") for r in allowed), call
+PY
+    assert_success
+}
+
+@test "only KRONN_AGENT_SANDBOX=1 relaxes the container, and the choice is kept" {
+    export HOME="$BATS_TEST_TMPDIR/home" KRONN_REPOS_DIR="$BATS_TEST_TMPDIR/home/repos"
+    unset KRONN_DOCKER_SOCKET KRONN_EXTRA_REPOS KRONN_AGENT_SANDBOX
+    mkdir -p "$KRONN_REPOS_DIR/kronn/scripts"
+    cd "$KRONN_REPOS_DIR/kronn"
+    cp "$PROJECT_ROOT/Makefile" .
+    cp "$PROJECT_ROOT/scripts/docker-secret-masks.sh" scripts/
+    make .env _gen-override </dev/null
+    [ ! -e docker-compose.override.yml ]
+    KRONN_AGENT_SANDBOX=true make .env _gen-override </dev/null
+    [ ! -e docker-compose.override.yml ]
+    KRONN_AGENT_SANDBOX=1 make .env _gen-override </dev/null
+    make .env _gen-override </dev/null
+    grep -qx 'KRONN_AGENT_SANDBOX=1' .env
+    grep -qF 'seccomp=./.docker/seccomp-agent-sandbox.json' docker-compose.override.yml
+    grep -qF 'systempaths=unconfined' docker-compose.override.yml
+    forbid grep -q 'volumes:' docker-compose.override.yml
+    # In parallel too: the override reads the .env being rewritten.
+    KRONN_AGENT_SANDBOX='' make -j4 _gen-override .env </dev/null
+    [ ! -e docker-compose.override.yml ]
+}

@@ -86,7 +86,7 @@ time, so any other Kronn call ends that wait; the call's result carries
 `wait_preempted` and the agent must re-arm. True zero-turn silence on such a
 host needs an out-of-band push capability.
 [src: file: backend/src/api/disc_invite.rs:1807-1876#addressed_to_caller]
-[src: file: backend/src/api/disc_invite.rs:1232-1236#AWARENESS_MAX_MESSAGES]
+[src: file: backend/src/api/disc_invite.rs:1300-1304#AWARENESS_MAX_MESSAGES]
 [src: file: backend/scripts/disc-introspection-mcp.py:7895-7926#_WAIT_PREEMPTED_NOTICE]
 [src: file: backend/scripts/disc-introspection-mcp.py:13443-13450#_with_wait_preempted@use]
 
@@ -102,7 +102,7 @@ replay, never a skipped turn. Message revision events ride the same backlog.
 New and migrated sessions start both cursors at the room's current tip.
 [src: file: backend/src/db/sql/105_user_turn_catchup.sql:12-23#user_catchup_cursor]
 [src: file: backend/src/db/sql/106_awareness_offered_cursor.sql:1-11#awareness_offered_upto]
-[src: file: backend/src/api/disc_invite.rs:1520-1548#ack_awareness_upto]
+[src: file: backend/src/api/disc_invite.rs:1588-1616#ack_awareness_upto]
 [src: file: backend/scripts/disc-introspection-mcp.py:3548-3647#_PENDING_AWARENESS_ACK_BY_DISC]
 [src: file: backend/scripts/disc-introspection-mcp.py:4121-4138#_ack_pending_read_cursors]
 [src: file: backend/scripts/disc-introspection-mcp.py:4164-4176#_stage_awareness_ack]
@@ -126,7 +126,7 @@ New and migrated sessions start both cursors at the room's current tip.
 [src: file: backend/src/db/discussions.rs:1637-1657#insert_user_message_with_dispatches]
 [src: file: backend/src/db/agent_dispatch.rs:1231-1405#recover_after_restart]
 [src: file: backend/src/db/discussions.rs:4050-4052#DispatchInProgress]
-[src: file: backend/src/api/discussions/messaging.rs:1381-1389#DispatchInProgress]
+[src: file: backend/src/api/discussions/messaging.rs:1389-1397#DispatchInProgress]
 [src: file: backend/src/db/discussions.rs:4302-4557#revise_message_with_dispatch]
 [src: file: backend/src/api/federation.rs:16-73#federate_message]
 [src: file: backend/src/api/federation.rs:332-377#federate_message_revision]
@@ -166,9 +166,9 @@ mention that launched nobody is annotated with its reason (already scheduled
 on the root turn, or no marker), computed from `message_targets`.
 [src: file: frontend/src/lib/agentDelegation.ts:62-149#detectDelegation]
 [src: file: backend/src/db/discussions.rs:2091-2135#native_agents_scheduled_for_root_turn]
-[src: file: backend/src/api/discussions/crud.rs:722-734#initial_participants]
+[src: file: backend/src/api/discussions/crud.rs:808-820#initial_participants]
 [src: file: backend/src/api/discussions/messaging.rs:121-164#enqueue_dispatches_for_trigger]
-[src: file: backend/src/api/discussions/crud.rs:1249-1253#attach_discussion_participants]
+[src: file: backend/src/api/discussions/crud.rs:1341-1345#attach_discussion_participants]
 [src: file: backend/src/api/discussions/streaming.rs:3011-3123#independent_sibling_notice]
 [src: file: backend/src/api/discussions/streaming.rs:2906-2961#discussion_at_dispatch_trigger]
 [src: file: backend/src/api/discussions/streaming.rs:2964-2999#thread_under_trigger]
@@ -191,7 +191,7 @@ receives the Agent turn through its next poll, while every unrelated CLI skips
 it and advances its cursor. Bulk imports, historical appends, duplicates and
 appends without a live JOIN session never start a runner.
 [src: file: backend/src/db/discussions.rs:1876-1939#insert_message_with_targets_and_dispatches_within_tx]
-[src: file: backend/src/api/disc_invite.rs:1791-1810#addressed_to_caller]
+[src: file: backend/src/api/disc_invite.rs:1859-1878#addressed_to_caller]
 
 Every verified live MCP append also records its exact author session in
 `message_cli_authors`. This is local routing provenance, not portable transcript
@@ -211,8 +211,8 @@ the identity as `reply_target` so agents can inspect the decision without
 loading session tables.
 [src: file: backend/src/db/sql/100_message_cli_authors.sql:1-14#message_cli_authors]
 [src: file: backend/src/api/disc_source.rs:526-559#author_cli_session_id] [src: file: backend/src/api/disc_source.rs:647-674#message_cli_author_target]
-[src: file: backend/src/api/disc_invite.rs:1784-1842#reply_target]
-[src: file: backend/src/api/disc_invite.rs:2256-2276#addressed_to_session]
+[src: file: backend/src/api/disc_invite.rs:1852-1910#reply_target]
+[src: file: backend/src/api/disc_invite.rs:2329-2349#addressed_to_session]
 [src: file: backend/src/api/disc_introspection.rs:85-88#reply_target] [src: file: backend/src/api/disc_introspection.rs:565-578#reply_target]
 
 A joined CLI or a workflow Agent step posting a report without a recipient
@@ -339,7 +339,7 @@ the model its tier maps to.
   New-discussion `@alias` routing is persisted on the initial user message
   before its independent dispatches start, so every responder resolves its own tier;
   targets without an override inherit the discussion tier.
-  [src: file: backend/src/api/discussions/crud.rs:840-887#replace_message_targets]
+  [src: file: backend/src/api/discussions/crud.rs:926-973#replace_message_targets]
   [src: file: backend/src/api/discussions/runtime.rs:1272-1291#dispatch_target_tier]
 - `message_cli_authors` records the exact local CLI author for verified live MCP
   appends, enabling deterministic `reply_to` routing across same-provider peers.

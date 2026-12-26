@@ -67,13 +67,26 @@ running untrusted work until protection is active.
    `/usr/bin/socat` for CLI bridge sockets. If either is missing, update
    the backend image and recreate the container. A binary under
    `/host-bin` comes from a host mount.
-2. If the launcher reports a namespace permission error, the installed
-   binary could not create the sandbox. Ask the administrator to check
-   the host's Linux user namespaces and the container's
-   [seccomp policy](https://docs.docker.com/engine/security/seccomp/).
-   The error alone does not identify which restriction applied. Keep
-   Docker's protections enabled. Use a host where the sandbox probe
-   succeeds if the current policy prevents isolation.
+2. If the launcher reports a namespace permission error, Docker's default
+   policy refuses what `bwrap` needs. Allow it for Kronn's backend only:
+
+   ```sh
+   KRONN_AGENT_SANDBOX=1 make start
+   ```
+
+   The choice is kept in `.env`; `KRONN_AGENT_SANDBOX= make start` takes it
+   back. It applies `.docker/seccomp-agent-sandbox.json`, which is Docker's
+   own profile plus `clone`, `mount`, `pivot_root`, `umount2` and `unshare`.
+   `bwrap` also needs a `/proc` of its own, which `systempaths=unconfined`
+   allows.
+
+   It is a trade-off, so it is off by default. The whole backend container
+   can use more of the host's kernel, and Docker stops hiding its sensitive
+   system paths or keeping them read-only: `/proc/sys`,
+   `/proc/sysrq-trigger`, `/proc/kcore`, `/sys/firmware`… A process running
+   as root in the container could then change settings of the host's kernel.
+   Kronn and its agents do not run as root there. If the error stays, check
+   the host's own limits on user namespaces.
 3. Check Default access again before starting a new run. With protection
    enabled, both `available` and `protected` should be true. A CLI bridge
    socket error is a separate check even when Kronn's probe succeeds.

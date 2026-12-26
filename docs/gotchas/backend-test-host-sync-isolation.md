@@ -10,8 +10,8 @@ roots. [src: file: backend/src/api/mcps.rs:2666-2673#sync_pids]
 [src: file: backend/src/api/mcps.rs:3973-3984#secrets_changed]
 [src: file: backend/src/api/mcps.rs:4235-4242#cfg]
 [src: file: backend/src/api/agents.rs:6-22#resync_mcp_configs_after_install]
-[src: file: backend/src/core/mcp_scanner.rs:3242-3245#registry]
-[src: file: backend/src/core/mcp_scanner.rs:4574-4584#sync_all_projects]
+[src: file: backend/src/core/mcp_scanner.rs:3216-3219#registry]
+[src: file: backend/src/core/mcp_scanner.rs:4547-4557#sync_all_projects]
 
 `backend/tests/api_tests.rs` is a module of the single integration binary
 (`backend/tests/it.rs`), and nextest runs each of its tests in its own process. Its ordinary
@@ -64,12 +64,12 @@ override it changes. [src: file: backend/src/core/mcp_scanner_test.rs:49-61]
 [src: file: backend/src/core/mcp_scanner_test.rs:64-113#HOST_ENV]
 [src: file: backend/src/core/mcp_scanner_test.rs:3583-3662#unavailable_command_is_skipped_by_codex_and_copilot_writers]
 [src: file: backend/src/core/mcp_scanner_test.rs:3799-3832#copilot_global_sync_emits_kronn_internal_into_mcp_config_json]
-[src: file: backend/src/core/mcp_scanner.rs:6649-6696#host_mcp_sync_switch_leaves_every_host_cli_config_untouched]
-[src: file: backend/src/core/mcp_scanner.rs:6698-6780#project_sync_receipt_distinguishes_written_unchanged_and_read_only]
+[src: file: backend/src/core/mcp_scanner.rs:6622-6669#host_mcp_sync_switch_leaves_every_host_cli_config_untouched]
+[src: file: backend/src/core/mcp_scanner.rs:6711-6793#project_sync_receipt_distinguishes_written_unchanged_and_read_only]
 
 Host-discovery and agent-auth unit tests that change `KRONN_HOST_HOME` are
 serial and restore the saved value; they exercise discovery/auth reads rather
-than the MCP host-sync adapters. [src: file: backend/src/core/host_mcp_discovery.rs:876-887#resolve_home_prefers_kronn_host_home]
+than the MCP host-sync adapters. [src: file: backend/src/core/env.rs:164-187#an_agent_folder_is_found_where_the_container_mounts_it]
 [src: file: backend/src/agents/mod.rs:2210-2272#gemini_without_auth_reports_setup_requirement]
 [src: file: backend/src/agents/mod.rs:2303-2322#opencode_missing_auth_file_is_unknown_not_blocked]
 
