@@ -23,6 +23,13 @@ function page(overrides: Partial<PlanningTaskListResponse>): PlanningTaskListRes
 describe('listAllPlanningTasks', () => {
   beforeEach(() => mocks.list.mockReset());
 
+  it('omits the first cursor and sends the next one even when it is zero', async () => {
+    mocks.list.mockResolvedValueOnce(page({ next_cursor: 0 })).mockResolvedValueOnce(page({}));
+    await listAllPlanningTasks({});
+    expect(mocks.list.mock.calls[0]?.[0]).not.toHaveProperty('cursor');
+    expect(mocks.list.mock.calls[1]?.[0]).toHaveProperty('cursor', 0);
+  });
+
   it('takes the grouped counts from the first page, the only one that carries them', async () => {
     mocks.list
       .mockResolvedValueOnce(page({ next_cursor: 100, total: 2, project_totals: { a: 2 }, unassigned_total: 0 }))

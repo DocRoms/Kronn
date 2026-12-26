@@ -725,6 +725,7 @@ Release notes for 0.9.3 and earlier are available in the
   and single-document rule still apply (KT-2618).
 - Before pushing, `make qualify` runs the local PR checks and reports skipped checks and reused commits. `make qualify-status` shows which builds are waiting and who holds each slot (KT-2678, KT-1772).
 - Windows tests check that Cargo seed outputs stay intact and lane checks report `NotChecked`. Tests that require POSIX path relocation run on Unix (KT-2244).
+- Check three stricter TypeScript options per source file with both compilers in CI. The discussion helper now skips missing entries and the first planning request omits the cursor (KT-2609).
 
 ## [0.15.4] - 2026-12-20
 

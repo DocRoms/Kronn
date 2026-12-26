@@ -28,7 +28,11 @@ export async function listAllPlanningTasks(
   let counts: Omit<AllPlanningTasks, 'items' | 'truncated'> | null = null;
   let cursor: number | undefined;
   for (let pages = 1; ; pages += 1) {
-    const page = await planning.list({ ...filters, limit: PAGE_SIZE, cursor });
+    const page = await planning.list({
+      ...filters,
+      limit: PAGE_SIZE,
+      ...(cursor === undefined ? {} : { cursor }),
+    });
     if (isCancelled()) return null;
     items.push(...page.items);
     // The first page always carries the grouped counts; the fallback only

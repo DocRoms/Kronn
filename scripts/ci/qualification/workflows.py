@@ -32,7 +32,7 @@ WORKFLOWS = {
         "boot-scope": ":setup :scope",
         "test-boot-windows": ":setup :setup :setup install bundle :cache debug browser boot :artifact :cache",
     }),
-    "ci-test": ("dbcd3101d19116a6", {
+    "ci-test": ("5ad31e6762fd073b", {
         "require-ci-label": ":setup :gate",
         "test-backend-build": (
             ":setup :cache :cache :cache :setup :setup :cache :cache :cache :cache :cache "
@@ -47,7 +47,7 @@ WORKFLOWS = {
         "duplication-check": ":setup :setup duplicates",
         "diff-hygiene": ":setup diff",
         "test-python": ":setup :setup :setup slo exporter-floor private-identifiers captures mcp-tests sidecar",
-        "test-frontend": ":setup :setup :setup install ts-native ts-legacy oxlint eslint i18n theme vitest",
+        "test-frontend": ":setup :setup :setup install ts-native ts-legacy ts-strict oxlint eslint i18n theme vitest",
         "test-e2e": (
             ":setup :setup :setup :setup install :cache debug :cache "
             "e2e e2e e2e publication e2e :artifact :artifact :artifact"

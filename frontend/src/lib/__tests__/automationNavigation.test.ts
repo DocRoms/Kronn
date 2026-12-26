@@ -20,6 +20,8 @@ describe('automation last visit', () => {
   });
 
   it.each([
+    ['{"tab":"profiles"}', { tab: 'profiles', resourceId: null }],
+    ['{"resourceId":"old"}', { tab: 'workflows', resourceId: 'old' }],
     ['not json', { tab: 'workflows', resourceId: null }],
     ['{"tab":"elsewhere","resourceId":"x"}', { tab: 'workflows', resourceId: 'x' }],
     ['{"tab":"quickApis","resourceId":"  "}', { tab: 'quickApis', resourceId: null }],

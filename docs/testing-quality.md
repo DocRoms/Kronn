@@ -53,6 +53,7 @@ Run from the repository root unless a working directory is shown.
 | Shell | `make test-shell` | Entire bats suite passes |
 | Frontend native TS | `cd frontend && pnpm typecheck:native` | Clean |
 | Frontend legacy TS | `cd frontend && pnpm typecheck:legacy` | Clean |
+| Frontend strictness | `cd frontend && pnpm typecheck:strict` | No increase per file, compiler and option |
 | Frontend ESLint | `cd frontend && pnpm lint` | Zero errors; CI's pinned warning budget must not increase |
 | Frontend fast lint | `cd frontend && pnpm lint:fast` | Zero warnings |
 | i18n | `cd frontend && pnpm lint:i18n` | `fr`, `en`, `es` and `zh` have matching, valid keys |
@@ -139,6 +140,32 @@ and a TERM-during-build test guard both.
 `[src: file: scripts/dev-backend-supervisor.sh:30-33]`
 `[src: file: scripts/dev-backend-supervisor.sh:90-103]`
 `[src: file: tests/bats/ui.bats:704-808]`
+
+### Incremental TypeScript checks (KT-2609)
+
+From `frontend/`, run `pnpm typecheck:strict` to measure each option separately
+with both compilers. The initial counts below precede the first fixes in the
+discussion, planning and automation helpers. Options can overlap, so adding
+the rows would double-count some problems.
+
+| Option | TypeScript 7 | TypeScript 6 |
+| --- | ---: | ---: |
+| `noUncheckedIndexedAccess` | 2,745 | 2,689 |
+| `exactOptionalPropertyTypes` | 665 | 665 |
+| `noPropertyAccessFromIndexSignature` | 615 | 615 |
+
+The current limits in `scripts/strict-types-baseline.json` are grouped by compiler,
+option and source file. An unlisted file has a limit of zero. A reduction in one
+file cannot pay for an increase in another. The checks use a fresh program for
+each pass because a warm TypeScript 6 cache can change the location of a
+diagnostic. `[src: file: frontend/scripts/strict-types.mjs:39-78]`
+
+After fixing a group of modules, cover missing values with focused tests and
+run `pnpm typecheck:strict --update`. Review and commit the reduced limits with
+the fixes. The command refuses to write if any count grew. All three options
+remain off in `tsconfig.json`. Enable an option when both compilers reach zero
+for it, then rerun the other checks with that option enabled.
+`[src: file: frontend/scripts/strict-types.mjs:80-101]`
 
 ### Doc citations in CI
 

@@ -34,13 +34,13 @@ const MARKDOWN_EXTENSIONS = /\.(?:md|markdown)$/i;
 /** Older Markdown attachments carry text/plain, so keep the filename fallback. */
 export function isMarkdownAttachment(file: ContextFile): boolean {
   return MARKDOWN_EXTENSIONS.test(file.filename)
-    || /^text\/(?:x-)?markdown$/i.test(file.mime_type.split(';')[0].trim());
+    || /^text\/(?:x-)?markdown$/i.test(file.mime_type.split(';')[0]?.trim() ?? '');
 }
 
 /** Text previews include Markdown and escaped source such as HTML and XML. */
 export function isTextAttachment(file: ContextFile): boolean {
   if (!file.disk_path || isViewableMedia(file) || BINARY_DOCUMENT_EXTENSIONS.test(file.filename)) return false;
-  const mime = file.mime_type.split(';')[0].trim().toLowerCase();
+  const mime = file.mime_type.split(';')[0]?.trim().toLowerCase() ?? '';
   return mime.startsWith('text/')
     || /^application\/(?:json|[\w.+-]+\+json|x-ndjson|xml|[\w.+-]+\+xml|yaml|x-yaml|toml|javascript)$/.test(mime)
     || MARKDOWN_EXTENSIONS.test(file.filename)
