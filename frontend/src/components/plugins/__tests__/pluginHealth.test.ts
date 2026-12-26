@@ -28,6 +28,21 @@ const config = (overrides: Partial<McpConfigDisplay> = {}): McpConfigDisplay => 
 });
 
 describe('plugin health projection', () => {
+  it('distinguishes client OAuth from an absent CLI, dropped command or unavailable glab login', () => {
+    const target = config({ interfaces: ['mcp'], last_probes: [
+      { access: 'mcp', ok: false, code: 'gitlab_client_auth', summary: '', tested_at: '2026-12-26T08:00:00Z' },
+    ] });
+    expect(configHealth(target)).toBe('warning');
+    for (const code of ['gitlab_client_auth', 'gitlab_mcp_unavailable', 'gitlab_cli_auth', 'cli_missing'] as const) {
+      const probe = { server_id: target.server_id, ready: false, checks: [
+        { id: 'mcp', label: 'GitLab', required: true, ok: false, code, detail: '' },
+      ] };
+      const state = accessHealth(target, 'mcp', { liveProbe: probe });
+      expect(state.state).toBe(code === 'gitlab_client_auth' ? 'warning' : 'error');
+      expect(diagnosticLabel(key => key, state.code)).toBe(`mcp.probeDiagnostic.${code}`);
+    }
+  });
+
   // KT-2355 — nothing starts a launch no human approved: an older good test does not say otherwise.
   it('reads an unapproved launch as such on its MCP access only', () => {
     const target = config({

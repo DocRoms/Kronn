@@ -51,3 +51,31 @@ teardown() {
     assert_output --partial "Secrets store missing"
     assert_output --partial "missing referenced secrets GITHUB_PERSONAL_ACCESS_TOKEN"
 }
+
+@test "doctor detects an unsupported glab MCP command even on an updated CLI" {
+    glab() {
+        case "$*" in
+            --version) echo "glab 1.131.0" ;;
+            "mcp serve --help") echo "unknown command" >&2; return 1 ;;
+            *) return 2 ;;
+        esac
+    }
+    run _doctor_gitlab
+    assert_failure
+    assert_output --partial "glab mcp serve"
+    assert_output --partial "/api/v4/mcp"
+}
+
+@test "doctor accepts a working GitLab MCP command without inspecting credentials" {
+    glab() {
+        case "$*" in
+            --version) echo "glab 1.130.0" ;;
+            "mcp serve --help") echo "server help" ;;
+            *) echo unexpected >> "$TEST_TMPDIR/commands"; return 2 ;;
+        esac
+    }
+    run _doctor_gitlab
+    assert_success
+    assert_output --partial "1.130.0"
+    [ ! -f "$TEST_TMPDIR/commands" ]
+}

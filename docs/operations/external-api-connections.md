@@ -273,7 +273,7 @@ those tokens ahead of the call.
   the heuristic redaction of stored run output, 240 characters at most) and the
   date of its last good probe or good call. The card shows them
   (`McpConfigDisplay.token_check`).
-  [src: file: backend/src/db/mcps.rs:934-954#record_token_check]
+  [src: file: backend/src/db/mcps.rs:940-960#record_token_check]
 - **A refused probe is a refused call.** The probe runs `track_outcome`, so a 401,
   a 403 that blames the credential or a refused OAuth refresh flags the
   connection exactly as in KT-1524 (`mcp_auth_failures`, the "token refused"

@@ -331,7 +331,7 @@ answer is known a spawn runs at normal priority while a re-check, at most every
 [src: file: backend/src/core/task_worker_env.rs:853]
 [src: file: backend/src/core/task_worker_lane_warm.rs:917]
 [src: file: backend/src/agents/runner.rs:16983-16992#agent_launch_priority]
-[src: file: backend/src/core/quick_exec.rs:683-707#build_command]
+[src: file: backend/src/core/quick_exec.rs:694-718#build_command]
 [src: file: backend/src/workflows/steps.rs:1413]
 [src: file: backend/src/workflows/exec_step.rs:74-90#EXEC_STEP_PRIORITY]
 [src: file: backend/src/core/config.rs:610-611]
@@ -1612,8 +1612,8 @@ result carries the same `build` measure when cargo printed its phases.
   line per package, not per unit.
 - The measure is journalled best effort: losing it never fails a validation.
 
-[src: file: backend/src/core/quick_exec.rs:1385-1397#run_build_measure]
-[src: file: backend/src/core/quick_exec.rs:1409-1459#build_measure]
+[src: file: backend/src/core/quick_exec.rs:1399-1411#run_build_measure]
+[src: file: backend/src/core/quick_exec.rs:1416-1466#build_measure]
 [src: file: backend/src/models/agent_jobs.rs:81-95#BuildMeasure]
 [src: file: backend/src/api/orchestration.rs:11457-11485#record_validation_result]
 [src: file: backend/src/db/orchestration.rs:10219-10242#lane_gate_wait_ms]

@@ -1381,7 +1381,7 @@ async fn probe_plugin(
         );
     }
     if !matches!(server.transport, McpTransport::ApiOnly) {
-        let (check, listing) = probe_mcp(
+        let (mut check, listing) = probe_mcp(
             server,
             config,
             env,
@@ -1389,6 +1389,15 @@ async fn probe_plugin(
             launch_approved,
         )
         .await;
+        // An older glab still serves MCP. Only diagnose the exact legacy
+        // launch after a failed handshake, never on a user's override.
+        if needs_glab_help(server, config, &check)
+            && cli_access_probe::glab_mcp_unavailable(cli_roots).await
+        {
+            check.code = ProbeDiagnosticCode::GitlabMcpUnavailable;
+            check.detail =
+                "glab mcp serve is unavailable. Use GitLab.com (HTTP) or glab 1.130.0.".into();
+        }
         checks.push(check);
         // KT-2257: every connection that got through the handshake has its
         // tools/list answer hashed, scanned and compared with the pinned one.
@@ -1593,6 +1602,13 @@ fn env_invalid_detail(invalid: &plugin_launch::EnvInvalid) -> String {
     )
 }
 
+fn needs_glab_help(server: &McpServer, config: &McpConfig, check: &McpProbeCheck) -> bool {
+    server.id == "mcp-gitlab"
+        && config.args_override.is_none()
+        && matches!(&server.transport, McpTransport::Stdio {command,args} if command=="glab" && args==&["mcp","serve"])
+        && check.code == ProbeDiagnosticCode::Other
+}
+
 async fn probe_mcp(
     server: &McpServer,
     config: &McpConfig,
@@ -1672,7 +1688,12 @@ async fn probe_mcp(
             "MCP initialize handshake succeeded",
         ),
         Err(detail) => {
-            let code = classify_probe_failure(&detail);
+            let code = match classify_probe_failure(&detail) {
+                ProbeDiagnosticCode::Unauthorized if server.id == "mcp-gitlab-http" => {
+                    ProbeDiagnosticCode::GitlabClientAuth
+                }
+                code => code,
+            };
             failed_probe("mcp", "MCP handshake", required, code, &detail)
         }
     };
@@ -1690,6 +1711,26 @@ async fn probe_cli(server: &McpServer, roots: &[PathBuf], required: bool) -> Mcp
         );
     };
     let result = cli_access_probe::probe(&declared, roots, &CancellationToken::new()).await;
+    cli_check(&server.id, declared.binary, result, required)
+}
+
+fn cli_check(
+    server_id: &str,
+    binary: &str,
+    result: cli_access_probe::CliAccessResult,
+    required: bool,
+) -> McpProbeCheck {
+    if server_id == "mcp-gitlab" && result.code == ProbeDiagnosticCode::CliNotAuthenticated {
+        // Never persist the output of glab auth status. A mounted config
+        // can name a host even when its keyring is unavailable here.
+        return failed_probe(
+            "cli",
+            "Authenticated CLI",
+            required,
+            ProbeDiagnosticCode::GitlabCliAuth,
+            "Check glab auth status in this environment. Docker cannot use the host keyring.",
+        );
+    }
     if result.code == ProbeDiagnosticCode::Ok {
         passed_probe("cli", "Authenticated CLI", required, &result.detail)
     } else {
@@ -1701,7 +1742,7 @@ async fn probe_cli(server: &McpServer, roots: &[PathBuf], required: bool) -> Mcp
             &result.detail,
         );
         if result.code == ProbeDiagnosticCode::CliMissing {
-            check.missing_tool = Some(declared.binary.to_string());
+            check.missing_tool = Some(binary.to_string());
         }
         check
     }
@@ -12758,6 +12799,154 @@ mod launch_args_tests {
 #[cfg(all(test, feature = "full-tests"))]
 mod launch_approval_tests {
     use super::*;
+
+    #[test]
+    fn gitlab_cli_and_mcp_diagnostics_are_independent() {
+        let (mut server, mut config) = stdio_plugin("glab", &["mcp", "serve"]);
+        server.id = "mcp-gitlab".into();
+        let check = |code| failed_probe("mcp", "MCP", true, code, "failed");
+        assert!(needs_glab_help(
+            &server,
+            &config,
+            &check(ProbeDiagnosticCode::Other)
+        ));
+        for code in [
+            ProbeDiagnosticCode::CliMissing,
+            ProbeDiagnosticCode::EnvInvalid,
+            ProbeDiagnosticCode::LaunchUnapproved,
+            ProbeDiagnosticCode::Network,
+        ] {
+            assert!(!needs_glab_help(&server, &config, &check(code)));
+        }
+        config.args_override = Some(vec!["custom".into()]);
+        assert!(!needs_glab_help(
+            &server,
+            &config,
+            &check(ProbeDiagnosticCode::Other)
+        ));
+        let outcome = |code| {
+            cli_check(
+                &server.id,
+                "glab",
+                cli_access_probe::CliAccessResult {
+                    code,
+                    detail: "private-host-account".into(),
+                },
+                true,
+            )
+        };
+        let missing = outcome(ProbeDiagnosticCode::CliMissing);
+        assert_eq!(missing.missing_tool.as_deref(), Some("glab"));
+        // Same installation, session present natively but inaccessible to
+        // the container with only the host configuration mounted.
+        assert!(outcome(ProbeDiagnosticCode::Ok).ok);
+        let unavailable = outcome(ProbeDiagnosticCode::CliNotAuthenticated);
+        assert_eq!(unavailable.code, ProbeDiagnosticCode::GitlabCliAuth);
+        assert!(unavailable.detail.contains("keyring"));
+        assert!(!unavailable.detail.contains("private-host-account"));
+    }
+
+    #[tokio::test]
+    async fn gitlab_http_probe_never_copies_a_cli_token_and_reports_client_oauth() {
+        use wiremock::{
+            matchers::{method, path},
+            Mock, MockServer, ResponseTemplate,
+        };
+        let endpoint = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/api/v4/mcp"))
+            .respond_with(ResponseTemplate::new(401))
+            .expect(1)
+            .mount(&endpoint)
+            .await;
+        let (mut server, mut config) = stdio_plugin("unused", &[]);
+        server.id = "mcp-gitlab-http".into();
+        config.server_id.clone_from(&server.id);
+        server.transport = McpTransport::Streamable {
+            url: format!("{}/api/v4/mcp", endpoint.uri()),
+        };
+        let env =
+            std::collections::HashMap::from([("GITLAB_TOKEN".into(), "private-fixture".into())]);
+        let (check, listing) = probe_mcp(&server, &config, &env, true, true).await;
+        assert_eq!(check.code, ProbeDiagnosticCode::GitlabClientAuth);
+        assert!(!check.ok && listing.is_none());
+        let requests = endpoint.received_requests().await.unwrap();
+        for r in requests {
+            assert!(!r.headers.contains_key("authorization"));
+            assert!(!r.headers.contains_key("private-token"));
+            assert!(!format!("{r:?}").contains("private-fixture"));
+        }
+    }
+
+    #[tokio::test]
+    async fn gitlab_http_discovers_and_reads_one_merge_request_in_the_same_session() {
+        use serde_json::json;
+        use wiremock::{
+            matchers::{body_partial_json, header, method, path},
+            Mock, MockServer, ResponseTemplate,
+        };
+        let endpoint = MockServer::start().await;
+        let route = "/api/v4/mcp";
+        let url = format!("{}{route}", endpoint.uri());
+        let post = |op: &str| {
+            Mock::given(method("POST"))
+                .and(path(route))
+                .and(body_partial_json(json!({"method":op})))
+        };
+        post("initialize")
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header("mcp-session-id", "gitlab-session")
+                    .set_body_json(
+                        json!({"jsonrpc":"2.0","id":1,"result":{"capabilities":{"tools":{}}}}),
+                    ),
+            )
+            .expect(1)
+            .mount(&endpoint)
+            .await;
+        post("notifications/initialized")
+            .respond_with(ResponseTemplate::new(202))
+            .expect(1)
+            .mount(&endpoint)
+            .await;
+        post("tools/list")
+            .and(header("mcp-session-id", "gitlab-session"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(json!({"jsonrpc":"2.0","id":2,"result":{
+                "tools":[{"name":"get_merge_request","inputSchema":{"type":"object"}}]}})),
+            )
+            .expect(1)
+            .mount(&endpoint)
+            .await;
+        post("tools/call")
+            .and(header("mcp-session-id", "gitlab-session"))
+            .and(body_partial_json(
+                json!({"params":{"name":"get_merge_request"}}),
+            ))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(json!({"jsonrpc":"2.0","id":3,
+                "result":{"content":[{"type":"text","text":"MR 7"}]}})),
+            )
+            .expect(1)
+            .mount(&endpoint)
+            .await;
+        let (client, url) =
+            mcp_probe_client(&url, crate::core::safe_http::SafeHttpPolicy::Configured).unwrap();
+        let session = mcp_streamable_initialize(&client, url.clone())
+            .await
+            .unwrap()
+            .unwrap();
+        let listing =
+            super::super::security_scan::list_tools_streamable(&client, &url, Some(&session)).await;
+        assert_eq!(listing.problem, None);
+        assert_eq!(listing.tools[0]["name"], "get_merge_request");
+        // Only the fixture client invokes a tool. A Kronn health probe stops at tools/list.
+        let response=client.post(url).header("mcp-session-id",session.as_str())
+            .json(&json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{
+                "name":listing.tools[0]["name"],"arguments":{"project_id":"test/project","merge_request_iid":7}}}))
+            .send().await.unwrap().json::<serde_json::Value>().await.unwrap();
+        assert_eq!(response["result"]["content"][0]["text"], "MR 7");
+    }
 
     fn stdio_plugin(command: &str, args: &[&str]) -> (McpServer, McpConfig) {
         let server = McpServer {

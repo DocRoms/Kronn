@@ -114,6 +114,23 @@ pub async fn probe(
     }
 }
 
+/// Only a non-zero exit from the fixed help command is evidence that
+/// glab cannot serve MCP. A timeout or refusal says nothing about support.
+pub async fn glab_mcp_unavailable(roots: &[PathBuf]) -> bool {
+    let Some(cwd) = roots.iter().find(|path| path.is_dir()) else {
+        return false;
+    };
+    run_step(
+        "glab",
+        &["mcp", "serve", "--help"],
+        cwd,
+        roots,
+        &CancellationToken::new(),
+    )
+    .await
+    .is_ok_and(|result| result.status == QuickExecStatus::Failed && result.exit_code.is_some())
+}
+
 /// Validate + run one Quick Exec step. `Err` means the binary itself could
 /// not be spawned (missing, or refused by the allowlist) — the caller
 /// classifies that as `CliMissing`.
@@ -134,7 +151,7 @@ async fn run_step(
     };
     let validated = quick_exec::validate(&spec, roots)
         .map_err(|rejection| format!("`{binary}` could not be spawned: {rejection}"))?;
-    let result = quick_exec::run(&validated, None, cancel)
+    let result = quick_exec::run(&validated.for_host_cli(), None, cancel)
         .await
         .map_err(|error| format!("`{binary}` could not be spawned: {error}"))?;
     if matches!(result.status, QuickExecStatus::Rejected) {

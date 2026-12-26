@@ -2912,3 +2912,21 @@ fn kt1727_odd_durations_saturate() {
     assert_eq!(sum.local_crates_compiled, u32::MAX);
     assert_eq!(sum.dependencies_compiled, 2);
 }
+
+#[test]
+fn gitlab_host_cli_probe_ignores_a_project_namesake_without_affecting_builds() {
+    let dir = tempfile::tempdir().unwrap();
+    let local = dir.path().join("node_modules/.bin/glab");
+    std::fs::create_dir_all(local.parent().unwrap()).unwrap();
+    std::fs::write(&local, "").unwrap();
+    let spec = validate(
+        &spec("glab", &["--version"], dir.path()),
+        &[dir.path().to_path_buf()],
+    )
+    .unwrap();
+    assert_eq!(
+        resolve_binary(&spec).canonicalize().unwrap(),
+        local.canonicalize().unwrap()
+    );
+    assert_eq!(resolve_binary(&spec.for_host_cli()), PathBuf::from("glab"));
+}

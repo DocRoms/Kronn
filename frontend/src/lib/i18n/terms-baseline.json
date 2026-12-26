@@ -8,7 +8,7 @@
         "rooms?": 11
       },
       "plugin": {
-        "MCPs?": 59
+        "MCPs?": 58
       },
       "quick-action": {
         "Quick APIs?": 16,
@@ -49,7 +49,7 @@
         "items?": 7
       },
       "plugin": {
-        "MCPs?": 56
+        "MCPs?": 55
       },
       "provider": {
         "providers?": 1
@@ -105,7 +105,7 @@
         "ítems?": 1
       },
       "plugin": {
-        "MCPs?": 59
+        "MCPs?": 58
       },
       "quick-action": {
         "Quick APIs?": 16,
@@ -147,12 +147,12 @@
         "凭证": 10
       },
       "discussion": {
-        "会话": 28,
+        "会话": 27,
         "对话": 58,
         "房间": 8
       },
       "plugin": {
-        "MCPs?": 51
+        "MCPs?": 50
       },
       "provider": {
         "提供方": 17
@@ -292,7 +292,6 @@
       "mcp.deleteDangerHint": ["ca7045aa","term:settings:configurations?"],
       "mcp.diagnosticsHint": ["0fb9a422","term:plugin:MCPs?"],
       "mcp.help.api-microsoft-365": ["1e590125","term:settings:configs?","term:plugin:MCPs?"],
-      "mcp.help.mcp-gitlab": ["a6ffb1cb","term:plugin:MCPs?"],
       "mcp.hostScope.kronnOnlyHint": ["85ada4df","term:settings:configurations?"],
       "mcp.hostScope.localCliHint": ["83c6179a","term:settings:configurations?"],
       "mcp.hostSync.hybridNote": ["455bcd54","term:settings:configs?","term:plugin:MCPs?"],
@@ -669,7 +668,6 @@
       "mcp.diagnosticsHint": ["29e379ae","term:plugin:MCPs?"],
       "mcp.help.api-microsoft-365": ["675c0090","term:settings:configs?","term:plugin:MCPs?"],
       "mcp.help.mcp-fastly": ["b72947c2","term:token:jetons?"],
-      "mcp.help.mcp-gitlab": ["16fe4a16","term:plugin:MCPs?"],
       "mcp.hostScope.kronnOnlyHint": ["ffe284af","term:settings:configurations?"],
       "mcp.hostScope.localCliHint": ["3bce5380","term:settings:configurations?"],
       "mcp.hostSync.hybridNote": ["3aa3460c","term:plugin:MCPs?"],
@@ -1111,7 +1109,6 @@
       "mcp.deleteDangerHint": ["e77cfe4e","term:settings:configuraci(?:ón|ones)"],
       "mcp.diagnosticsHint": ["7ed7c953","term:plugin:MCPs?"],
       "mcp.help.api-microsoft-365": ["ea7da990","term:settings:configs?"],
-      "mcp.help.mcp-gitlab": ["8243ef8e","term:plugin:MCPs?"],
       "mcp.hostScope.kronnOnlyHint": ["30ef00bf","term:settings:configuraci(?:ón|ones)"],
       "mcp.hostScope.localCliHint": ["75460fe4","term:settings:configuraci(?:ón|ones)"],
       "mcp.hostSync.hybridNote": ["57be9a19","term:plugin:MCPs?"],
@@ -1615,7 +1612,6 @@
       "mcp.deleteDangerHint": ["9c8fde80","term:settings:配置"],
       "mcp.diagnosticsHint": ["a1e37c46","term:plugin:MCPs?"],
       "mcp.help.api-microsoft-365": ["db23ed8c","term:settings:配置"],
-      "mcp.help.mcp-gitlab": ["4c70a358","term:discussion:会话","term:plugin:MCPs?"],
       "mcp.hostScope.kronnOnlyHint": ["2364a3b5","term:settings:配置"],
       "mcp.hostScope.localCliHint": ["4b7011c5","term:settings:配置"],
       "mcp.hostSync.apiOnlyNote": ["ac9e7a68","term:agent:智能体"],

@@ -818,6 +818,12 @@ pub enum ProbeDiagnosticCode {
     CliVersionTooOld,
     /// The CLI binary is present and current, but not logged in.
     CliNotAuthenticated,
+    /// The installed glab cannot start its legacy MCP server.
+    GitlabMcpUnavailable,
+    /// No usable glab session in the environment Kronn checked.
+    GitlabCliAuth,
+    /// The remote server needs an OAuth session held by the client.
+    GitlabClientAuth,
     /// KT-2355 — the launch waits for a human's approval: nothing was started.
     LaunchUnapproved,
     /// KT-2355 — an env variable no launch may carry: nothing was started.

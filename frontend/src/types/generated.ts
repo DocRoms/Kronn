@@ -9434,7 +9434,7 @@ export type PrincipalAttention = { active_executions: number, cli_executions: nu
  * probe. Stable across releases so the frontend can translate it instead of
  * pattern-matching `detail` (free English text meant for logs, not i18n).
  */
-export type ProbeDiagnosticCode = "ok" | "unauthorized" | "forbidden" | "not_found" | "invalid_header" | "unexpected_output" | "network" | "cli_missing" | "cli_version_too_old" | "cli_not_authenticated" | "launch_unapproved" | "env_invalid" | "other";
+export type ProbeDiagnosticCode = "ok" | "unauthorized" | "forbidden" | "not_found" | "invalid_header" | "unexpected_output" | "network" | "cli_missing" | "cli_version_too_old" | "cli_not_authenticated" | "gitlab_mcp_unavailable" | "gitlab_cli_auth" | "gitlab_client_auth" | "launch_unapproved" | "env_invalid" | "other";
 
 /**
  * One preserved branch on a workflow run. Mirrors `workspace::PreservedBranch`

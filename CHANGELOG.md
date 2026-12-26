@@ -121,6 +121,7 @@ Release notes for 0.9.3 and earlier are available in the
   an external effect; only you can confirm those. The two runs link to each
   other (KT-2088, KT-2577).
 - Settings → Disk now lists Git working folders on demand for each project, including linked repositories, recorded origins and both macOS Claude worker limits. The operator can inspect these folders without triggering cleanup (KT-1197).
+- GitLab.com can connect over HTTP with OAuth in the client. Existing glab connections stay in place. Connection checks distinguish a missing CLI, an unavailable MCP command and an inaccessible local login. The doctor checks the command directly (KT-2607).
 
 ### Changed
 

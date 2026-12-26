@@ -247,6 +247,25 @@ pub fn builtin_registry() -> Vec<McpDefinition> {
                 test_endpoint: None,
             }),
         },
+        // KT-2607. A new id keeps local glab sign-ins, overrides and host sync
+        // intact. The HTTP client owns OAuth. No legacy values migrate to it.
+        McpDefinition {
+            id: "mcp-gitlab-http".into(),
+            name: "GitLab.com (HTTP)".into(),
+            description: "GitLab.com issues, merge requests and pipelines over HTTP. Requires an MCP client with OAuth.".into(),
+            transport: McpTransport::Streamable {
+                url: "https://gitlab.com/api/v4/mcp".into(),
+            },
+            env_keys: vec![],
+            tags: vec!["git".into(), "ci".into(), "code".into()],
+            token_url: None,
+            token_help: Some("Enable MCP for your GitLab.com group. Sign in through your MCP client using OAuth. If your client lacks OAuth, use the GitLab CLI connector with glab 1.130.0. For a private instance, configure https://<host>/api/v4/mcp in your client. Keep glab for publishing merge requests.".into()),
+            publisher: "GitLab".into(),
+            official: true,
+            alt_packages: vec![],
+            default_context: None,
+            api_spec: None,
+        },
         McpDefinition {
             id: "mcp-gitlab".into(),
             name: "GitLab".into(),
@@ -263,7 +282,7 @@ pub fn builtin_registry() -> Vec<McpDefinition> {
             // install required).
             tags: vec!["cli".into(), "git".into(), "ci".into(), "code".into()],
             token_url: Some("https://gitlab.com/-/user_settings/personal_access_tokens".into()),
-            token_help: Some("Requires the glab CLI. Recommended: authenticate locally with `glab auth login` and verify with `glab auth status`; Kronn reuses that session for MCP and repository discovery. As an optional fallback, Kronn can store an encrypted `GITLAB_TOKEN` (PAT with api scope) and `GITLAB_HOST`; when present, these values are supplied to glab for this plugin configuration.".into()),
+            token_help: Some("Check `glab mcp serve --help` first. If unavailable, use GitLab.com (HTTP) or glab 1.130.0. Run `glab auth login` and `glab auth status` where glab runs. Docker cannot read the host keyring. An encrypted GITLAB_TOKEN is an optional fallback for this connector. Set GITLAB_HOST for a private instance.".into()),
             publisher: "GitLab".into(),
             official: true,
             alt_packages: vec!["@modelcontextprotocol/server-gitlab".into()],

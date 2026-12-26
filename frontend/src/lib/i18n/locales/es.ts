@@ -6390,7 +6390,7 @@ const es: TranslationDict = {
   "mcp.runtimeInstall.npx": "Instala Node.js, que incluye npx: https://nodejs.org/",
   "mcp.runtimeInstall.uvx": "Instala uv, que incluye uvx: https://docs.astral.sh/uv/getting-started/installation/ (en macOS: brew install uv).",
   "mcp.runtimeInstall.docker": "Instala Docker: https://docs.docker.com/get-docker/",
-  "mcp.runtimeInstall.glab": "Instala la CLI de GitLab: https://gitlab.com/gitlab-org/cli (en macOS: brew install glab).",
+  "mcp.runtimeInstall.glab": "Para el plugin GitLab anterior, instale glab 1.130.0 desde https://gitlab.com/gitlab-org/cli/-/releases/v1.130.0 o use GitLab.com (HTTP) con OAuth.",
   "mcp.runtimeInstall.az": "Instala la CLI de Azure: https://aka.ms/installazurecli (en macOS: brew install azure-cli).",
   "mcp.runtimeInstall.other": "Instala «{0}», comprueba que está en el PATH de Kronn y vuelve a probar.",
   "mcp.runtimeMissing.title": "Programa ausente en esta máquina",
@@ -6619,7 +6619,12 @@ const es: TranslationDict = {
 
   // ── MCP setup help (i18n overrides for token_help) ──
   'mcp.help.mcp-fastly': "Kronn incluye el CLI de Fastly y el servidor MCP oficial.\n\nAutenticación local recomendada:\n   fastly auth login\n   fastly auth list\n\nTambién puede guardar un FASTLY_API_TOKEN cifrado abajo. Kronn lo utiliza como respaldo si el CLI local no puede proporcionar su token.",
-  'mcp.help.mcp-gitlab': "Requiere el CLI de GitLab (glab).\n\nAutenticación local recomendada:\n   glab auth login\n   glab auth status\n\nKronn reutiliza esta sesión para MCP y la detección de repositorios. Deje vacíos los campos siguientes o guarde un GITLAB_TOKEN cifrado (PAT con scope api) como respaldo. Para una instancia autogestionada, introduzca también su URL completa en GITLAB_HOST.",
+  "mcp.desc.mcp-gitlab-http": "Incidencias, solicitudes de fusión y pipelines de GitLab.com por HTTP. Requiere un cliente con OAuth.",
+  "mcp.help.mcp-gitlab-http": "Permita el acceso al plugin en su grupo de GitLab.com. Inicie sesión con OAuth en el cliente. Si el cliente no admite OAuth, use el plugin GitLab con glab 1.130.0. Para una instancia privada, añada /api/v4/mcp a su URL en el cliente. Conserve glab para publicar solicitudes de fusión.",
+  "mcp.help.mcp-gitlab": "Compruebe `glab mcp serve --help`. Si falta, use GitLab.com (HTTP) o glab 1.130.0. Ejecute `glab auth login` y `glab auth status` donde se ejecuta glab. Docker no puede leer el llavero del equipo. Puede guardar GITLAB_TOKEN cifrado para este conector y GITLAB_HOST para una instancia privada.",
+  "mcp.probeDiagnostic.gitlab_mcp_unavailable": "Este glab no admite `glab mcp serve`. Use GitLab.com (HTTP) o glab 1.130.0.",
+  "mcp.probeDiagnostic.gitlab_cli_auth": "Compruebe `glab auth status` donde se ejecuta Kronn. Docker no puede usar el llavero del equipo. Inicie sesión allí o use GitLab.com (HTTP).",
+  "mcp.probeDiagnostic.gitlab_client_auth": "Kronn no puede verificar la sesión OAuth del cliente. Inicie sesión en un cliente con OAuth o use glab 1.130.0.",
   'mcp.help.api-microsoft-365': "Microsoft 365 (Outlook, Teams, OneDrive) a través de la API de Microsoft Graph, reutilizando la credencial de Azure CLI — sin token almacenado.\n\nInstala Azure CLI (multiplataforma):\n- macOS:   brew install azure-cli\n- Windows: winget install Microsoft.AzureCLI\n- Linux:   curl -sL https://aka.ms/InstallAzureCLIDeb | sudo bash  (Debian/Ubuntu)\n- Cualquier SO: https://aka.ms/installazurecli\n\nLuego, una vez: az login (usa el SSO/broker de tu organización — pasa la Conditional Access donde un device-code puro está bloqueado).\n\nVerifica: az account get-access-token --resource https://graph.microsoft.com\n\nKronn resuelve un token de Graph al vuelo vía el CLI, en memoria — nada se almacena en los ajustes ni en la config generada.",
 
   // ── Workflows ──
