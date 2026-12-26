@@ -8464,8 +8464,18 @@ fn parse_porcelain_z(stdout: &[u8]) -> Vec<DirtyFile> {
 /// dirty, unlocking it would lose the changes. We surface the list so the UI
 /// can block with a "commit first" CTA rather than a blind refusal.
 pub fn worktree_dirty_files(worktree_path: &Path) -> Result<Vec<DirtyFile>, String> {
+    dirty_files_with(worktree_path, &[])
+}
+
+/// [`worktree_dirty_files`], every file by its own path: a new folder is not one
+/// entry, and a rename names both its ends.
+pub fn worktree_dirty_paths(worktree_path: &Path) -> Result<Vec<DirtyFile>, String> {
+    dirty_files_with(worktree_path, &["--untracked-files=all", "--no-renames"])
+}
+
+fn dirty_files_with(worktree_path: &Path, more: &[&str]) -> Result<Vec<DirtyFile>, String> {
     let mut command = crate::core::lane_git::git(worktree_path)?;
-    command.args(DIRTY_STATUS);
+    command.args(DIRTY_STATUS).args(more);
     // Within git's time bound (KT-2084): a FIFO in the worktree never holds the caller.
     let output =
         bounded(command, "status").map_err(|e| format!("git status failed in worktree: {}", e))?;

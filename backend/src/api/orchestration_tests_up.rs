@@ -24877,6 +24877,121 @@ async fn merge_fixture(
     (parent, id, manifest)
 }
 
+/// Two tasks at work on `main`, the second one in `second_room`.
+async fn two_open_lanes(db: &Database, repo: &Path, second_room: &str) -> [TaskExecution; 2] {
+    let (first, _, _) = provision_native_for_dod_edit(db, repo, "overlap-a").await;
+    let room = second_room.to_string();
+    let task_reference = db
+        .with_conn(move |conn| {
+            if room != "parent-1" {
+                crate::db::discussions::insert_discussion(
+                    conn,
+                    &plain_discussion(&room, "proj-1"),
+                )?;
+            }
+            Ok(create_todo_task(conn, "proj-1", "Faire l'autre chose")
+                .summary
+                .reference)
+        })
+        .await
+        .unwrap();
+    let second = provision_single_task_execution(
+        db,
+        ProvisionInput {
+            task_reference,
+            parent_discussion_id: second_room.into(),
+            worker: native_worker(),
+            base_rev: Some("main".into()),
+            idempotency_key: Some("overlap-b".into()),
+        },
+    )
+    .await
+    .unwrap();
+    db.with_conn(|conn| {
+        conn.execute("UPDATE orchestration_runs SET target_branch='main'", [])?;
+        conn.execute("UPDATE task_executions SET status='Working'", [])?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    [first, second]
+}
+
+async fn overlap_notices(db: &Database, room: &str) -> Vec<DiscussionMessage> {
+    let mut messages = messages_of(db, room).await;
+    messages.retain(|m| m.id.starts_with("orch-overlap:"));
+    messages
+}
+
+/// KT-1772 — both principals learn of a shared file while the tasks are at work,
+/// once, committed or not; a file only one of them changes says nothing.
+#[tokio::test]
+async fn two_open_tasks_that_change_the_same_file_are_told_once() {
+    let repo = init_repo();
+    commit_merge_fixture(repo.path(), "shared.txt", "base\n");
+    let db = Database::open_in_memory().unwrap();
+    let [first, second] = two_open_lanes(&db, repo.path(), "parent-2").await;
+    let lane_a = managed_worktree_path(&db, &first.id).await;
+    let lane_b = managed_worktree_path(&db, &second.id).await;
+    let (lane_a, lane_b) = (Path::new(&lane_a), Path::new(&lane_b));
+    commit_merge_fixture(lane_b, "only-b.txt", "b\n");
+    // What the target gained since is nobody's change, and two new files of one
+    // new folder are two files.
+    commit_merge_fixture(repo.path(), "only-b.txt", "target\n");
+    for (lane, name) in [(lane_a, "a.rs"), (lane_b, "b.rs")] {
+        std::fs::create_dir(lane.join("new")).unwrap();
+        std::fs::write(lane.join("new").join(name), "\n").unwrap();
+    }
+    assert_eq!(overlaps::sweep(&db).await.unwrap(), 0);
+
+    // One lane moved the file away, the other edits it.
+    git(lane_a, &["mv", "shared.txt", "moved.txt"]);
+    std::fs::write(lane_b.join("shared.txt"), "b\n").unwrap();
+    assert_eq!(overlaps::sweep(&db).await.unwrap(), 1);
+    assert_eq!(overlaps::sweep(&db).await.unwrap(), 0, "told once");
+    for room in [&first.parent_discussion_id, &second.parent_discussion_id] {
+        let told = overlap_notices(&db, room).await;
+        assert_eq!(told.len(), 1);
+        let text = &told[0].content;
+        assert!(text.contains("shared.txt"), "{text}");
+        assert!(!text.contains("only-b.txt"), "{text}");
+    }
+}
+
+/// Two principals of one room read one message that names both.
+#[tokio::test]
+async fn an_overlap_in_one_room_names_both_principals() {
+    let repo = init_repo();
+    let db = Database::open_in_memory().unwrap();
+    let lanes = two_open_lanes(&db, repo.path(), "parent-1").await;
+    for (session, lane) in [(71, &lanes[0]), (72, &lanes[1])] {
+        seed_cli_session(&db, session, "parent-1", &format!("sess-{session}")).await;
+        let id = lane.id.clone();
+        db.with_conn(move |conn| {
+            conn.execute(
+                "UPDATE task_executions SET principal_cli_session_id = ?2 WHERE id = ?1",
+                rusqlite::params![id, session],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        let path = managed_worktree_path(&db, &lane.id).await;
+        std::fs::create_dir(Path::new(&path).join("new")).unwrap();
+        std::fs::write(Path::new(&path).join("new/same.rs"), "\n").unwrap();
+    }
+    assert_eq!(overlaps::sweep(&db).await.unwrap(), 1);
+    let told = overlap_notices(&db, "parent-1").await;
+    assert_eq!(told.len(), 1);
+    let mut sessions: Vec<_> = message_targets(&db, &told[0].id)
+        .await
+        .into_iter()
+        .filter_map(|target| target.cli_session_id)
+        .collect();
+    sessions.sort_unstable();
+    assert_eq!(sessions, [71, 72]);
+}
+
 #[tokio::test]
 async fn delivery_merge_conflicts_refused_without_review_or_worktree_changes() {
     let repo = init_repo();
