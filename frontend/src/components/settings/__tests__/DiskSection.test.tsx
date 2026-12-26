@@ -306,7 +306,7 @@ describe('Git worktree inventory', () => {
     const committed_at = Math.floor(Date.now() / 1000) - 8 * 3600;
     diskApi.worktrees.mockResolvedValue({
       ...inventory,
-      entries: [{ path: '/repo/task', branch: 'kronn/task/a', merged: false, committed_at }],
+      entries: [{ path: '/repo/task', branch: 'kronn/task/a', merged: false, unsaved: true, committed_at }],
       refs: [
         { name: 'kronn/task/b', backup: false, merged: true, committed_at, task: 'KT-9' },
         { name: 'refs/kronn-backup/c', backup: true, merged: false, committed_at, task: null },
@@ -319,7 +319,8 @@ describe('Git worktree inventory', () => {
     const shown = refs.getAllByRole('row').slice(1).map(row => row.textContent);
     expect(shown[0]).toContain('kronn/task/bKT-9settings.disk.git.mergedsettings.disk.hours(8)');
     expect(shown[1]).toContain('settings.disk.git.backupsettings.disk.git.unmerged');
-    expect(screen.getAllByText('settings.disk.git.unmerged')).toHaveLength(2);
+    expect(screen.getAllByText('settings.disk.git.unmerged')).toHaveLength(1);
+    expect(screen.getByText('settings.disk.git.unmerged · settings.disk.git.unsaved')).toBeTruthy();
   });
 
   it('only reads the selected project on request and reuses measured sizes without a purge action', async () => {

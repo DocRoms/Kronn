@@ -5521,7 +5521,12 @@ export type DiskWorktree = { path: string, branch: string | null, main: boolean,
  * Unix seconds of the last commit of its `kronn/…` branch, and whether the
  * default branch holds it; `None` on another branch.
  */
-committed_at: number | null, merged: boolean | null, };
+committed_at: number | null, merged: boolean | null,
+/**
+ * Whether deleting the folder would lose files; `None` when nobody looked:
+ * only folders inside the checkout whose branch has a name Kronn writes are read.
+ */
+unsaved: boolean | null, };
 
 export type DiskWorktrees = { entries: Array<DiskWorktree>, refs: Array<DiskGitRef>, partial: boolean, count: number, path_bytes: number, max_count: number, max_path_bytes: number, applies: boolean, over_limit: boolean, };
 

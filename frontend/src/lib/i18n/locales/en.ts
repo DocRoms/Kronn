@@ -4133,6 +4133,8 @@ const en: TranslationDict = {
   'settings.disk.git.detached': 'Detached',
   'settings.disk.git.merged': "Merged",
   'settings.disk.git.unmerged': "Not merged",
+  'settings.disk.git.unsaved': 'Unsaved work',
+  'settings.disk.git.saved': 'No unsaved work',
   'settings.disk.git.overLimit': "{0} · Folders: {1}, {2}. This is past the limit you set. Remove the folders you no longer need.",
   'settings.disk.git.lastCommit': "Last commit",
   'settings.disk.git.refs': "Branches and backups without a folder · {0}",

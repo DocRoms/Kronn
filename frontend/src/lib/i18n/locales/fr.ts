@@ -4143,6 +4143,8 @@ const fr: TranslationDict = {
   'settings.disk.git.detached': 'Sans branche',
   'settings.disk.git.merged': "Fusionnée",
   'settings.disk.git.unmerged': "Non fusionnée",
+  'settings.disk.git.unsaved': 'Travail non enregistré',
+  'settings.disk.git.saved': 'Aucun travail non enregistré',
   'settings.disk.git.overLimit': "{0} · Dossiers : {1}, {2}. C'est au-dessus de votre limite. Supprimez les dossiers dont vous n'avez plus besoin.",
   'settings.disk.git.lastCommit': "Dernier commit",
   'settings.disk.git.refs': "Branches et sauvegardes sans dossier · {0}",

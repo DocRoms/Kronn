@@ -2,7 +2,7 @@
 //! purge candidates. In particular no filesystem lookup follows an external path.
 
 use crate::agents::runner::{self, ClaudeSandboxCatalogueReceipt, ClaudeSandboxCatalogueRoot};
-use crate::core::lane_git;
+use crate::core::{lane_git, worktree};
 use crate::models::{ApiErrorCode, ApiResponse};
 use crate::AppState;
 use axum::{
@@ -52,6 +52,9 @@ pub struct DiskWorktree {
     #[ts(type = "number | null")]
     committed_at: Option<i64>,
     merged: Option<bool>,
+    /// Whether deleting the folder would lose files; `None` when nobody looked:
+    /// only folders inside the checkout whose branch has a name Kronn writes are read.
+    unsaved: Option<bool>,
 }
 
 /// KT-1197 — a `kronn/…` branch no checkout is on, or a backup Kronn wrote.
@@ -115,15 +118,25 @@ fn inventory(roots: Vec<ClaudeSandboxCatalogueRoot>) -> DiskWorktrees {
                 .iter()
                 .position(|one| !one.backup && Some(&one.name) == row.branch.as_ref());
             let on = at.map(|at| found.swap_remove(at));
+            let readable = row.readable && !row.prunable;
+            let generated = row
+                .branch
+                .as_deref()
+                .is_some_and(super::reconcile::is_generated);
+            let looked = generated && readable && row.inside_checkout && row.admin.is_some();
             entries.push(DiskWorktree {
                 committed_at: on.as_ref().map(|on| on.committed_at),
                 merged: on.map(|on| on.merged),
+                unsaved: looked
+                    .then(|| worktree::unsaved_work(&root.path, &row.path, "it").ok())
+                    .flatten()
+                    .map(|work| work.is_some()),
                 path,
                 branch: row.branch,
                 main: row.admin.is_none(),
                 external: !row.inside_checkout,
                 locked: row.locked,
-                unavailable: !row.readable || row.prunable,
+                unavailable: !readable,
                 origin: None,
             });
         }
@@ -317,6 +330,63 @@ mod tests {
         let over = inventory(vec![root()]);
         assert_eq!(over.count, limit + 1);
         assert!(over.path_bytes < over.max_path_bytes && over.over_limit);
+    }
+
+    #[test]
+    fn disk_worktrees_says_which_kronn_folder_holds_unsaved_work() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = std::fs::canonicalize(tmp.path()).unwrap().join("repo");
+        std::fs::create_dir(&repo).unwrap();
+        let git = |args: &[&str]| {
+            let done = crate::core::cmd::git_cmd()
+                .current_dir(&repo)
+                .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+                .args(args)
+                .status()
+                .unwrap();
+            assert!(done.success(), "{args:?}");
+        };
+        git(&["init", "-q", "-b", "main"]);
+        git(&["commit", "-q", "--allow-empty", "-m", "one"]);
+        let folder = |name: &str, branch: &str| {
+            let path = repo.join(".kronn/worktrees").join(name);
+            git(&[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                branch,
+                path.to_str().unwrap(),
+            ]);
+            path
+        };
+        folder("clean", "kronn/task/kt-1-0a1b2c3d");
+        std::fs::write(
+            folder("dirty", "kronn/task/kt-2-4e5f6a7b").join("new.txt"),
+            "x",
+        )
+        .unwrap();
+        for (name, branch) in [("own", "my-branch"), ("notes", "kronn/notes")] {
+            std::fs::write(folder(name, branch).join("new.txt"), "x").unwrap();
+        }
+        let view = inventory(vec![ClaudeSandboxCatalogueRoot {
+            label: "fixture".into(),
+            path: repo.clone(),
+        }]);
+        let unsaved = |end: &str| {
+            let entry = view.entries.iter().find(|e| e.path.ends_with(end));
+            entry.unwrap().unsaved
+        };
+        assert_eq!(unsaved("clean"), Some(false));
+        assert_eq!(unsaved("dirty"), Some(true));
+        for name in ["own", "notes"] {
+            assert_eq!(
+                unsaved(name),
+                None,
+                "{name}: a folder of the user is not read"
+            );
+        }
+        assert_eq!(unsaved("repo"), None);
     }
 
     #[test]

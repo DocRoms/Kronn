@@ -4133,6 +4133,8 @@ const es: TranslationDict = {
   'settings.disk.git.detached': 'Sin rama',
   'settings.disk.git.merged': "Fusionada",
   'settings.disk.git.unmerged': "Sin fusionar",
+  'settings.disk.git.unsaved': 'Trabajo sin guardar',
+  'settings.disk.git.saved': 'Sin trabajo pendiente de guardar',
   'settings.disk.git.overLimit': "{0} · Carpetas: {1}, {2}. Supera el límite que ha fijado. Elimine las carpetas que ya no necesite.",
   'settings.disk.git.lastCommit': "Último commit",
   'settings.disk.git.refs': "Ramas y copias de seguridad sin carpeta · {0}",

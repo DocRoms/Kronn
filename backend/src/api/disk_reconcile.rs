@@ -23,7 +23,7 @@ const BACKUP_REFS: &str = "refs/kronn-backup/";
 /// or a run (`kronn/<workflow>/<id>`), `<id>` being the first eight characters
 /// of its own. Anybody may name a branch `kronn/notes`, or `kronn/release/` and
 /// a date: an id of digits alone is not taken for one.
-fn is_generated(branch: &str) -> bool {
+pub(crate) fn is_generated(branch: &str) -> bool {
     let Some((space, name)) = branch
         .strip_prefix("kronn/")
         .and_then(|rest| rest.split_once('/'))
