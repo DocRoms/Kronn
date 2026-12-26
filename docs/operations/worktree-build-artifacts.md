@@ -542,7 +542,7 @@ project whose seed lacks a fresh `aws-lc-sys`, then read `lane_warm_start`
 `.kronn-warm.json`.
 
 [src: file: backend/src/core/process_probe.rs:451-494#drain_output]
-[src: file: backend/src/core/task_worker_env.rs:73-85#CLANG_KEEP_TEMPS_IN_OBJ_DIR]
+[src: file: backend/src/core/task_worker_env.rs:77-89#CLANG_KEEP_TEMPS_IN_OBJ_DIR]
 [src: file: backend/src/core/task_worker_env.rs:152-172#compiler_temp_env_for]
 [src: file: backend/src/core/task_worker_lane_warm.rs:1748-1760#warm_lane_cancellable]
 [src: file: backend/src/core/task_worker_lane_warm.rs:3474-3486#first_build_args]
@@ -996,7 +996,7 @@ project, read each `lane_warm_start` (`seed.aligned`, `crates`,
 [src: file: backend/src/core/task_worker_lane_settings.rs:91-94#resolve]
 [src: file: backend/src/core/project_toolchains.rs:157#select_roots]
 [src: file: backend/src/core/project_toolchains.rs:116#rust_roots]
-[src: file: backend/src/core/task_worker_env.rs:73-85#CLANG_KEEP_TEMPS_IN_OBJ_DIR]
+[src: file: backend/src/core/task_worker_env.rs:77-89#CLANG_KEEP_TEMPS_IN_OBJ_DIR]
 [src: file: backend/src/core/task_worker_env.rs:152-172#compiler_temp_env_for]
 
 ## Long builds in a task worker (KT-1718)
@@ -1067,7 +1067,7 @@ load, not a performance guarantee.
 
 [src: file: backend/src/models/setup.rs:154-168#bash_max_timeout_min]
 [src: file: backend/src/models/setup.rs:384-391#effective_bash_timeouts_ms]
-[src: file: backend/src/core/task_worker_env.rs:1237-1247#apply_bash_timeouts]
+[src: file: backend/src/core/task_worker_env.rs:1247-1257#apply_bash_timeouts]
 [src: file: backend/src/agents/runner.rs:17505#apply_bash_timeouts]
 [src: file: backend/src/core/worktree.rs:6786-6787#set_bash_timeouts]
 [src: file: backend/src/core/process_env.rs:321-322#BASH_DEFAULT_TIMEOUT_MS]

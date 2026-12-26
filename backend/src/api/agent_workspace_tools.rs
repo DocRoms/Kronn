@@ -2320,7 +2320,11 @@ pub fn edit_lines_payload(
         new_string,
     )?;
     if text[region_start..region_end] == replacement {
-        return Err("the selected lines already equal `new_string` — nothing would change.".into());
+        return Err(
+            "the selected lines already equal `new_string` — nothing would change. To delete a \
+             line, select it with its neighbour and send only the lines to keep."
+                .into(),
+        );
     }
 
     let mut replaced =
@@ -3196,6 +3200,12 @@ mod tests {
         let twig = "<ul>\n  {% if a %}\n    <li>{{ a }}</li>\n  {% endif %}\n</ul>\n";
         write_file_payload(root.path(), "list.twig", twig).unwrap();
         let receipt = revision(root.path(), "list.twig");
+        let current = std::fs::read_to_string(root.path().join("list.twig")).unwrap();
+        let first = current.lines().next().unwrap();
+        let unchanged =
+            edit_lines_payload(root.path(), "list.twig", 1, 1, first, &receipt).unwrap_err();
+        assert!(unchanged.contains("To delete a line"), "{unchanged}");
+
         let shifted = edit_lines_payload(
             root.path(),
             "list.twig",

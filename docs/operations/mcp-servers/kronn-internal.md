@@ -755,7 +755,7 @@ paid for inside the catalogue budget; on an execution the limit itself escalated
 back to its worker, unless the campaign's `token_budget` is spent: the answer then says `stop_reason:
 token_budget_exhausted` and nothing is scheduled (a `request_changes` or a worker reassignment is stopped the same way). The whole contract, the sentinel and the UI are in
 [worker review rounds](../worker-review-rounds.md).
-`[src: file: backend/src/api/orchestration.rs:27331-27336#extend_execution_review_rounds]`
+`[src: file: backend/src/api/orchestration.rs:27333-27338#extend_execution_review_rounds]`
 
 A room that links its pull request in its plan is told by Kronn when the CI ends: do not poll GitHub for it
 ([pull request CI notices](../pull-request-ci-notices.md)).
@@ -1104,7 +1104,7 @@ input schema — the model supplies only `offer_id`; there is no fallback to
 agent-type/alias matching or any other permissive resolution if either is missing.
 [src: file: backend/src/api/orchestration.rs:12343-12725#accept_worker_offer_and_attach]
 [src: file: backend/src/api/orchestration.rs:12493-12497#worker_cli_session_id]
-[src: file: backend/src/api/orchestration.rs:27559-27560#source_binding_session_id]
+[src: file: backend/src/api/orchestration.rs:27561-27562#source_binding_session_id]
 [src: file: backend/scripts/disc-introspection-mcp.py:6852-6898#call_task_exec_accept_worker_offer]
 
 `task_exec_deliver` does not perform a room return: the execution transitions to
@@ -1122,7 +1122,7 @@ and fails the request explicitly (`source_agent, source_session_id, and
 source_binding_session_id are required`), not silently with a stale or wrong
 attach. If `task_exec_accept_worker_offer` refuses this way, reconnect the
 `kronn-internal` MCP server for that session before retrying.
-`[src: file: backend/src/api/orchestration.rs:27559-27560#source_binding_session_id]`
+`[src: file: backend/src/api/orchestration.rs:27561-27562#source_binding_session_id]`
 `[src: file: backend/scripts/disc-introspection-mcp.py:6881-6906#source_binding_session_id]`
 
 `task_exec_reassign(reason)` persists the reason and includes it verbatim in

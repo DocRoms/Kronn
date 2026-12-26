@@ -16,7 +16,7 @@
 //!   checkout's package; copied as the same relative link it resolves to the
 //!   lane's own.
 
-use super::{ensure_symlink, NODE_MODULES_LANE_OWNED};
+use super::{ensure_symlink, remove_link, same_target, NODE_MODULES_LANE_OWNED};
 use std::path::{Component, Path, PathBuf};
 
 /// What Composer generates and PHP resolves against, so the lane owns it.
@@ -31,6 +31,16 @@ pub(super) fn link_entries(source: &Path, destination: &Path) -> Result<(), Stri
     // One entry that cannot be linked (a real directory the lane already has)
     // must not leave the entries after it unlinked: go on, report the first.
     let mut first_error = None;
+    // Linked by a Kronn that did not know one of these (KT-2690), even if the
+    // main checkout has cleared it since. Any other link or directory stays.
+    for name in NODE_MODULES_LANE_OWNED {
+        let old = destination.join(name);
+        if std::fs::read_link(&old).is_ok_and(|to| same_target(to, &source.join(name))) {
+            if let Err(error) = remove_link(&old) {
+                first_error.get_or_insert(format!("cannot unlink {}: {error}", old.display()));
+            }
+        }
+    }
     for entry in entries.flatten() {
         let name = entry.file_name();
         if NODE_MODULES_LANE_OWNED.iter().any(|owned| name == *owned) {

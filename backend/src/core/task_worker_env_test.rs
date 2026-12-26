@@ -200,6 +200,13 @@ fn a_provisioned_lane_exports_data_dir_target_offline_and_cargo_home() {
         env_value(&env, CARGO_NET_OFFLINE_ENV),
         Some(OsString::from("true"))
     );
+    // Confined or not: with Full access, pnpm would write in the owner's checkout.
+    for env in [&env, &lane.unconfined_env(&provisioned)] {
+        assert_eq!(
+            env_value(env, PNPM_VERIFY_DEPS_ENV),
+            Some(OsString::from("false"))
+        );
+    }
     // The host's own home: a warm target is only reusable under the registry
     // paths it was built with (KT-1250), and the sandbox only reads it.
     assert_eq!(
@@ -547,6 +554,37 @@ fn frontend_deps_are_linked_entry_by_entry_and_never_a_write_root() {
         assert!(!source.starts_with(&root), "{source:?} is under {root:?}");
     }
     assert!(lane.read_roots(&caches_of(&home, &fx)).contains(&source));
+}
+
+/// KT-2690: a test run in the lane must not write Vitest's cache in the owner's
+/// checkout, nor in a lane an older Kronn had linked it from.
+#[cfg(unix)] // creates a symlink through std::os::unix
+#[test]
+fn the_vitest_cache_stays_in_the_lane_even_when_it_was_linked_before() {
+    let fx = fixture();
+    fx.with_project_files();
+    let source = fx.with_main_node_modules();
+    std::fs::create_dir_all(source.join(".vitest-cache")).unwrap();
+    let home = fake_cargo_home(true);
+    let lane = fx.lane();
+    let caches = caches_of(&home, &fx);
+    lane.provision(&caches);
+    let cache = fx.worktree.join("frontend/node_modules/.vitest-cache");
+    assert!(!cache.exists());
+
+    std::os::unix::fs::symlink(source.join(".vitest-cache"), &cache).unwrap();
+    lane.provision(&caches);
+    assert!(std::fs::symlink_metadata(&cache).is_err());
+    assert!(source.join(".vitest-cache").is_dir());
+
+    // Cleared in the main checkout since, and a link to somewhere else.
+    std::os::unix::fs::symlink(source.join(".vitest-cache"), &cache).unwrap();
+    std::fs::remove_dir_all(source.join(".vitest-cache")).unwrap();
+    let other = fx.worktree.join("frontend/node_modules/.cache");
+    std::os::unix::fs::symlink(home.path(), &other).unwrap();
+    lane.provision(&caches);
+    assert!(std::fs::symlink_metadata(&cache).is_err());
+    assert!(std::fs::read_link(&other).is_ok());
 }
 
 #[cfg(unix)] // creates symlinks through std::os::unix; runs a POSIX shell script fixture
