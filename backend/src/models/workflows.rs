@@ -1763,6 +1763,28 @@ impl StepType {
         }
     }
 
+    /// The English wizard label for API diagnostics.
+    pub fn interface_term_en(&self) -> &'static str {
+        match self {
+            StepType::Agent => "Agent",
+            StepType::ApiCall => "API",
+            StepType::BatchQuickPrompt => "Batch QP",
+            StepType::Notify => "Notify",
+            StepType::Gate => "Gate",
+            StepType::Exec => "Exec",
+            StepType::BatchApiCall => "Batch API",
+            StepType::JsonData => "JSON",
+            StepType::CollectApiData => "Collect data",
+            StepType::TransformData => "Transform data",
+            StepType::PublishPageData => "Update an Artifact",
+            StepType::SubWorkflow => "Sub-workflow",
+            StepType::TriggerWorkflow => "Trigger a workflow",
+            StepType::DelegateSubtasks => "Delegate subtasks",
+            StepType::TaskBoard => "Task board",
+            StepType::Decide => "Decision (AI)",
+        }
+    }
+
     /// The names of [`StepType::ALL`].
     pub fn names() -> Vec<&'static str> {
         Self::ALL.iter().map(StepType::name).collect()

@@ -41,7 +41,7 @@ import {
 } from '../lib/repositoryResourceRows';
 import { migratableSkillCount, SKILLS_TARGET_ROOT } from '../lib/skillMigration';
 import { groupSkills, resourceRowSkillTraits, skillGroupLabelKey } from '../lib/skillGroups';
-import { userError } from '../lib/userError';
+import { isLocalizedRefusal, storedLocaleRefusal, userError } from '../lib/userError';
 import type {
   ProjectRepositoryResourceKind,
   ProjectRepositoryResourceStatus,
@@ -194,7 +194,7 @@ export function ProjectRepositoryResourcesPanel({ projectId, onAttentionChange, 
       applyResult(await projectsApi.repositoryResources(targetProjectId));
       return true;
     } catch (reason) {
-      if (!isStrongDeclined(reason)) setActionError(userError(reason));
+      if (!isStrongDeclined(reason)) setActionError(isLocalizedRefusal(reason) ? storedLocaleRefusal(reason) : userError(reason));
       try {
         applyResult(await projectsApi.repositoryResources(targetProjectId));
       } catch {
@@ -211,7 +211,7 @@ export function ProjectRepositoryResourcesPanel({ projectId, onAttentionChange, 
     try {
       applyResult(await projectsApi.repositoryResources(targetProjectId));
     } catch (reason) {
-      setActionError(userError(reason));
+      setActionError(isLocalizedRefusal(reason) ? storedLocaleRefusal(reason) : userError(reason));
     }
   });
 
@@ -223,7 +223,7 @@ export function ProjectRepositoryResourcesPanel({ projectId, onAttentionChange, 
     try {
       setData(await projectsApi.repositoryResources(targetProjectId));
     } catch (reason) {
-      setActionError(userError(reason));
+      setActionError(isLocalizedRefusal(reason) ? storedLocaleRefusal(reason) : userError(reason));
     } finally {
       setBusyKey(null);
     }
@@ -243,7 +243,7 @@ export function ProjectRepositoryResourcesPanel({ projectId, onAttentionChange, 
       const { content } = await projectsApi.repositoryBundleContent(projectId, bundle.path);
       setArtifactBundle({ content, filename: bundle.path.split('/').pop() ?? bundle.path, origin });
     } catch (reason) {
-      setActionError(userError(reason));
+      setActionError(isLocalizedRefusal(reason) ? storedLocaleRefusal(reason) : userError(reason));
     } finally {
       setBundleBusy(null);
     }

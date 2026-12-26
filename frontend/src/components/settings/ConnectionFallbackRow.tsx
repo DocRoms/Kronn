@@ -1,3 +1,4 @@
+import { settingsRefusal } from '../../lib/userError';
 import { useRef, useState, type ReactNode } from 'react';
 import { AlertTriangle, Plus } from 'lucide-react';
 import { useT } from '../../lib/I18nContext';
@@ -56,7 +57,7 @@ export function ConnectionFallbackRow({ testId, mode, owner, model, view, option
       await onChange(next);
       setRefusal(null);
     } catch (error) {
-      setRefusal(error instanceof Error ? error.message : String(error));
+      setRefusal(settingsRefusal(error, t));
     } finally {
       saving.current = false;
       setBusy(false);

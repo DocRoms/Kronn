@@ -4,7 +4,7 @@
 import { useState } from 'react';
 import { config as configApi } from '../../lib/api';
 import { useT } from '../../lib/I18nContext';
-import { userError } from '../../lib/userError';
+import { settingsRefusal, userError } from '../../lib/userError';
 import { useAsyncGuard } from '../../hooks/useAsyncGuard';
 import type { AgentType } from '../../types/generated';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
@@ -30,7 +30,7 @@ export function NativeEnableSwitch({
       // on carries the dialog's confirmation, which the server requires.
       await configApi.setAgentAccess({ agent, full_access: next, acknowledged_risks: next });
     } catch (error) {
-      if (!isStrongDeclined(error)) onError(t('common.actionFailed', userError(error)));
+      if (!isStrongDeclined(error)) onError(settingsRefusal(error, t, t('common.actionFailed', userError(error))));
     }
     onChanged();
   });

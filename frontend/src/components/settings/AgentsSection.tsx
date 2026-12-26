@@ -2,7 +2,7 @@ import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, type 
 import { useT } from '../../lib/I18nContext';
 import { config as configApi, agents as agentsApi, usage as usageApi, nvidia as nvidiaApi, externalApi, comfyui as comfyuiApi } from '../../lib/api';
 import { catalogModelOptions, modelRuntimeTargetId } from '../../lib/modelCatalogSelection';
-import { userError } from '../../lib/userError';
+import { settingsRefusal, userError } from '../../lib/userError';
 import { ApiRequestError } from '../../lib/apiRequestError';
 import { AgentInstallRefusal } from '../AgentInstallRefusal';
 import { isStrongDeclined } from '../../lib/strongConfirm';
@@ -303,7 +303,7 @@ export function AgentsSection({
       fallbackData.refetch();
       if (!cleared) toast(t('agents.cooldownChanged'), 'info');
     } catch (error) {
-      toast(t('common.actionFailed', userError(error)), 'error');
+      toast(t('common.actionFailed', settingsRefusal(error, t, userError(error))), 'error');
     }
   });
   // KT-1706 — the media sources an image or video fallback can be: ComfyUI and the named connections.
@@ -369,8 +369,8 @@ export function AgentsSection({
       void fallbackData.reload();
       setTierEditing(editableTiers(next));
       toast(t('config.saved'), 'success');
-    } catch {
-      toast(t('config.saveError'), 'error');
+    } catch (error) {
+      toast(settingsRefusal(error, t, t('config.saveError')), 'error');
     } finally {
       setSavingTiers(false);
     }
@@ -531,14 +531,14 @@ export function AgentsSection({
       refetchAgentAccess();
       window.dispatchEvent(new Event('kronn:agent-mention-colors-changed'));
       toast(t('config.saved'), 'success');
-    } catch {
+    } catch (error) {
       setMentionColorOverrides(current => {
         const next = { ...current };
         if (previous) next[agent] = previous;
         else delete next[agent];
         return next;
       });
-      toast(t('config.saveError'), 'error');
+      toast(settingsRefusal(error, t, t('config.saveError')), 'error');
     }
   };
 
@@ -550,7 +550,7 @@ export function AgentsSection({
       await refetchProviderQuotaStates();
       toast(t('config.quotaRearmed', AGENT_LABELS[provider]), 'success');
     } catch (error) {
-      toast(t('common.actionFailed', userError(error)), 'error');
+      toast(t('common.actionFailed', settingsRefusal(error, t, userError(error))), 'error');
     } finally {
       setRearmingProvider(null);
     }
@@ -565,7 +565,7 @@ export function AgentsSection({
       toast(t('config.saved'), 'success');
     } catch (error) {
       setDefaultTier(previous);
-      if (!isStrongDeclined(error)) toast(t('config.saveError'), 'error');
+      if (!isStrongDeclined(error)) toast(settingsRefusal(error, t, t('config.saveError')), 'error');
     }
   };
 
@@ -577,7 +577,7 @@ export function AgentsSection({
       toast(t('config.saved'), 'success');
     } catch (error) {
       setDefaultSummaryStrategy(previous);
-      if (!isStrongDeclined(error)) toast(t('config.saveError'), 'error');
+      if (!isStrongDeclined(error)) toast(settingsRefusal(error, t, t('config.saveError')), 'error');
     }
   };
 
@@ -589,7 +589,7 @@ export function AgentsSection({
       toast(t('config.saved'), 'success');
     } catch (error) {
       setAgentHandoffsEnabled(previous);
-      if (!isStrongDeclined(error)) toast(t('config.saveError'), 'error');
+      if (!isStrongDeclined(error)) toast(settingsRefusal(error, t, t('config.saveError')), 'error');
     }
   };
 
@@ -608,7 +608,7 @@ export function AgentsSection({
     } catch (error) {
       setAgentHandoffPaidLimit(previousLimit);
       setAgentHandoffPaidUnlimited(previousUnlimited);
-      if (!isStrongDeclined(error)) toast(t('config.saveError'), 'error');
+      if (!isStrongDeclined(error)) toast(settingsRefusal(error, t, t('config.saveError')), 'error');
     }
   };
 
@@ -623,7 +623,7 @@ export function AgentsSection({
       toast(t('config.saved'), 'success');
     } catch (error) {
       setAgentHandoffBlockedAgents(previous);
-      if (!isStrongDeclined(error)) toast(t('config.saveError'), 'error');
+      if (!isStrongDeclined(error)) toast(settingsRefusal(error, t, t('config.saveError')), 'error');
     }
   };
 
@@ -749,7 +749,7 @@ export function AgentsSection({
               await configApi.setAgentConcurrency({ agent: agentType, concurrency: next });
             } catch (err) {
               console.warn('Settings action failed:', err);
-              toast(t('common.actionFailed', userError(err)), 'error');
+              toast(t('common.actionFailed', settingsRefusal(err, t, userError(err))), 'error');
             }
             refetchAgentAccess();
           }}
@@ -868,7 +868,7 @@ export function AgentsSection({
             await configApi.setAgentTools({ agent: agentType, enabled: next ? null : false });
           } catch (err) {
             console.warn('Settings action failed:', err);
-            toast(t('common.actionFailed', userError(err)), 'error');
+            toast(t('common.actionFailed', settingsRefusal(err, t, userError(err))), 'error');
           }
           refetchAgentAccess();
         }}
@@ -1203,7 +1203,7 @@ export function AgentsSection({
               onSelect: () => void (async () => {
                 try {
                   await agentsApi.toggle(agent.agent_type);
-                } catch (e) { toast(String(e) || t('config.saveError'), 'error'); }
+                } catch (e) { toast(settingsRefusal(e, t, String(e) || t('config.saveError')), 'error'); }
                 refetchAgents();
               })(),
             }] : []),
@@ -1542,7 +1542,7 @@ export function AgentsSection({
                       size="sm"
                       label={isDisabled ? t('config.enableOverride') : t('config.disableOverride')}
                       onClick={async () => {
-                        try { await configApi.toggleTokenOverride(tf.key); } catch (err) { console.warn('Settings action failed:', err); toast(t('common.actionFailed', userError(err)), 'error'); }
+                        try { await configApi.toggleTokenOverride(tf.key); } catch (err) { console.warn('Settings action failed:', err); toast(t('common.actionFailed', settingsRefusal(err, t, userError(err))), 'error'); }
                         refetchTokens();
                       }}
                       icon={isDisabled ? <Play size={10} /> : <StopCircle size={10} />}
@@ -1562,7 +1562,7 @@ export function AgentsSection({
                       <Check size={9} style={{ color: 'rgba(var(--kr-success-rgb), 0.7)' }} className="flex-shrink-0" />
                     ) : (
                       <IconButton size="sm" label={t('config.activateKey')}
-                        onClick={async () => { try { await configApi.activateApiKey(k.id); } catch (err) { console.warn('Settings action failed:', err); toast(t('common.actionFailed', userError(err)), 'error'); } refetchTokens(); }}
+                        onClick={async () => { try { await configApi.activateApiKey(k.id); } catch (err) { console.warn('Settings action failed:', err); toast(t('common.actionFailed', settingsRefusal(err, t, userError(err))), 'error'); } refetchTokens(); }}
                         icon={<Circle size={9} />} />
                     )}
                     <span className="text-xs text-tertiary truncate" style={{ minWidth: 60 }}>
@@ -1584,7 +1584,7 @@ export function AgentsSection({
                     <IconButton size="sm" variant="danger" label={t('config.deleteKey')}
                       onClick={async () => {
                         if (await confirm({ title: t('config.deleteKeyConfirm').replace('{0}', k.name), confirmLabel: t('config.deleteKey') })) {
-                          try { await configApi.deleteApiKey(k.id); } catch (err) { if (!isStrongDeclined(err)) { console.warn('Settings action failed:', err); toast(t('common.actionFailed', userError(err)), 'error'); } }
+                          try { await configApi.deleteApiKey(k.id); } catch (err) { if (!isStrongDeclined(err)) { console.warn('Settings action failed:', err); toast(t('common.actionFailed', settingsRefusal(err, t, userError(err))), 'error'); } }
                           refetchTokens();
                         }
                       }}
@@ -1641,7 +1641,7 @@ export function AgentsSection({
                                 toast(t('config.syncTokensNone'), 'info');
                               }
                             }
-                          } catch (e) { if (!isStrongDeclined(e)) toast(String(e) || t('config.saveError'), 'error'); }
+                          } catch (e) { if (!isStrongDeclined(e)) toast(settingsRefusal(e, t, String(e) || t('config.saveError')), 'error'); }
                         }} />
                     )}
                     <IconButton size="sm" variant="neutral" onClick={() => setAddingKeyFor(null)} label={t('common.cancel')} icon={<X size={10} />} />
@@ -1956,7 +1956,7 @@ export function AgentsSection({
                   } else {
                     toast(t('config.discoverKeysNone'), 'info');
                   }
-                } catch { toast(t('config.discoverKeysNone'), 'error'); }
+                } catch (error) { toast(settingsRefusal(error, t, t('config.discoverKeysNone')), 'error'); }
               }}
             >
               {t('config.discoverKeys')}

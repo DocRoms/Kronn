@@ -98,7 +98,10 @@ pub async fn list(State(state): State<AppState>) -> Json<ApiResponse<Vec<Project
             });
             Json(ApiResponse::ok(projects))
         }
-        Err(e) => Json(ApiResponse::err(format!("DB error: {}", e))),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::ProjectList,
+            format!("DB error: {}", e),
+        )),
     }
 }
 
@@ -140,9 +143,20 @@ pub async fn get(
         })
         .await
         .map(|p| Json(ApiResponse::ok(p)))
-        .unwrap_or_else(|e| Json(ApiResponse::err(format!("Enrich failed: {e}")))),
-        Ok(None) => Json(ApiResponse::err("Project not found")),
-        Err(e) => Json(ApiResponse::err(format!("DB error: {}", e))),
+        .unwrap_or_else(|e| {
+            Json(ApiResponse::err_coded(
+                ApiErrorCode::ProjectReadFailed,
+                format!("Enrich failed: {e}"),
+            ))
+        }),
+        Ok(None) => Json(ApiResponse::err_coded(
+            ApiErrorCode::ProjectMissing,
+            "Project not found",
+        )),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::ProjectReadFailed,
+            format!("DB error: {}", e),
+        )),
     }
 }
 
@@ -161,8 +175,18 @@ pub async fn update_project(
             .await
         {
             Ok(true) => {}
-            Ok(false) => return Json(ApiResponse::err("Project not found")),
-            Err(e) => return Json(ApiResponse::err(format!("DB error: {}", e))),
+            Ok(false) => {
+                return Json(ApiResponse::err_coded(
+                    ApiErrorCode::ProjectMissing,
+                    "Project not found",
+                ))
+            }
+            Err(e) => {
+                return Json(ApiResponse::err_coded(
+                    ApiErrorCode::ProjectSaveFailed,
+                    format!("DB error: {}", e),
+                ))
+            }
         }
     }
     get(State(state), Path(id)).await
@@ -331,7 +355,10 @@ pub async fn scan(State(state): State<AppState>) -> Json<ApiResponse<Vec<Detecte
             }
             Json(ApiResponse::ok(repos))
         }
-        Err(e) => Json(ApiResponse::err(format!("Scan failed: {}", e))),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::ProjectScan,
+            format!("Scan failed: {}", e),
+        )),
     }
 }
 
@@ -358,14 +385,18 @@ pub async fn hide_scanned_repo(
 ) -> Json<ApiResponse<()>> {
     let path = req.path.trim();
     if path.is_empty() || scanner::contains_parent_dir(path) {
-        return Json(ApiResponse::err(
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::ProjectHiddenPath,
             "Repository path is empty or contains '..' components",
         ));
     }
     let mut config = state.config.write().await;
     if remember_hidden_repo(&mut config.scan, path) {
         if let Err(e) = crate::core::config::save(&config).await {
-            return Json(ApiResponse::err(format!("Failed to save: {}", e)));
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::SetupSave,
+                format!("Failed to save: {}", e),
+            ));
         }
     }
     Json(ApiResponse::ok(()))
@@ -788,8 +819,18 @@ pub async fn delete(
             .await
         {
             Ok(Some(p)) => Some(p),
-            Ok(None) => return Json(ApiResponse::err("Project not found")),
-            Err(e) => return Json(ApiResponse::err(format!("DB error: {}", e))),
+            Ok(None) => {
+                return Json(ApiResponse::err_coded(
+                    ApiErrorCode::ProjectMissing,
+                    "Project not found",
+                ))
+            }
+            Err(e) => {
+                return Json(ApiResponse::err_coded(
+                    ApiErrorCode::ProjectReadFailed,
+                    format!("DB error: {}", e),
+                ))
+            }
         }
     } else {
         None
@@ -816,7 +857,10 @@ pub async fn delete(
             &scan_paths,
             &home_folders(),
         ) {
-            return Json(ApiResponse::err(refusal));
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::ProjectProtectedDelete,
+                refusal,
+            ));
         }
         // KT-2096 — nothing goes from under an agent, a command or a run.
         let folders = vec![std::path::PathBuf::from(&proj.path), path.clone()];
@@ -829,10 +873,10 @@ pub async fn delete(
 
         if path.exists() {
             if let Err(e) = std::fs::remove_dir_all(&path) {
-                return Json(ApiResponse::err(format!(
-                    "Failed to remove directory: {}",
-                    e
-                )));
+                return Json(ApiResponse::err_coded(
+                    ApiErrorCode::ProjectRemoveFolder,
+                    format!("Failed to remove directory: {}", e),
+                ));
             }
         }
     }
@@ -893,8 +937,14 @@ pub async fn delete(
             }
             Json(ApiResponse::ok(()))
         }
-        Ok(false) => Json(ApiResponse::err("Project not found")),
-        Err(e) => Json(ApiResponse::err(format!("DB error: {}", e))),
+        Ok(false) => Json(ApiResponse::err_coded(
+            ApiErrorCode::ProjectMissing,
+            "Project not found",
+        )),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::ProjectRemove,
+            format!("DB error: {}", e),
+        )),
     }
 }
 
@@ -934,8 +984,14 @@ pub async fn set_default_skills(
                 .await;
             Json(ApiResponse::ok(true))
         }
-        Ok(false) => Json(ApiResponse::err("Project not found")),
-        Err(e) => Json(ApiResponse::err(format!("DB error: {}", e))),
+        Ok(false) => Json(ApiResponse::err_coded(
+            ApiErrorCode::ProjectMissing,
+            "Project not found",
+        )),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::ProjectSaveFailed,
+            format!("DB error: {}", e),
+        )),
     }
 }
 
@@ -951,8 +1007,14 @@ pub async fn get_project_workspace(
         .await
     {
         Ok(Some(project)) => Json(ApiResponse::ok(project.workspace)),
-        Ok(None) => Json(ApiResponse::err("Project not found")),
-        Err(e) => Json(ApiResponse::err(format!("DB error: {e}"))),
+        Ok(None) => Json(ApiResponse::err_coded(
+            ApiErrorCode::ProjectMissing,
+            "Project not found",
+        )),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::ProjectReadFailed,
+            format!("DB error: {e}"),
+        )),
     }
 }
 
@@ -969,8 +1031,18 @@ pub async fn get_project_rust_roots(
         .await
     {
         Ok(Some(project)) => project,
-        Ok(None) => return Json(ApiResponse::err("Project not found")),
-        Err(e) => return Json(ApiResponse::err(format!("DB error: {e}"))),
+        Ok(None) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::ProjectMissing,
+                "Project not found",
+            ))
+        }
+        Err(e) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::ProjectReadFailed,
+                format!("DB error: {e}"),
+            ))
+        }
     };
     let repo = scanner::resolve_host_path(&project.path);
     let scan = tokio::task::spawn_blocking(move || {
@@ -982,9 +1054,10 @@ pub async fn get_project_rust_roots(
     .await;
     match scan {
         Ok(roots) => Json(ApiResponse::ok(roots)),
-        Err(e) => Json(ApiResponse::err(format!(
-            "the Rust root scan did not complete: {e}"
-        ))),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::ProjectRustRoots,
+            format!("the Rust root scan did not complete: {e}"),
+        )),
     }
 }
 
@@ -1008,9 +1081,19 @@ pub async fn set_project_workspace(
                 .as_deref()
                 .is_some_and(|value| value.len() > MAX_HOOK_BYTES)
             {
-                return Json(ApiResponse::err(format!(
-                    "`{name}` is limited to {MAX_HOOK_BYTES} characters; put a long recipe in a script the hook calls."
-                )));
+                let detail = format!(
+                    "`{name}` is limited to {MAX_HOOK_BYTES} bytes; put a long recipe in a script the hook calls."
+                );
+                return Json(
+                    ApiResponse::err_coded(ApiErrorCode::ProjectHookLimit, detail)
+                        .with_error_params(
+                            [
+                                ("hook".into(), name.into()),
+                                ("max".into(), MAX_HOOK_BYTES.to_string()),
+                            ]
+                            .into(),
+                        ),
+                );
             }
         }
     }
@@ -1018,12 +1101,15 @@ pub async fn set_project_workspace(
         if let Err(reason) =
             crate::models::validate_managed_worktree_roots(&workspace.managed_worktree_roots)
         {
-            return Json(ApiResponse::err(reason));
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::ProjectWorktreeRoots,
+                reason,
+            ));
         }
         // KT-1742 — the project's lane warm-up settings are refused or stored whole,
         // like the hooks: a first-build command runs on the host.
         if let Err(reason) = workspace.lane_warm.validate() {
-            return Json(ApiResponse::err(reason));
+            return Json(ApiResponse::err_coded(ApiErrorCode::ProjectWarm, reason));
         }
     }
     let payload = match payload {
@@ -1075,7 +1161,10 @@ pub async fn set_project_workspace(
             }
             Json(ApiResponse::ok(true))
         }
-        Err(e) => Json(ApiResponse::err(format!("DB error: {e}"))),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::ProjectSaveFailed,
+            format!("DB error: {e}"),
+        )),
     }
 }
 
@@ -1114,21 +1203,35 @@ pub async fn set_linked_repos(
     };
     for (idx, repo) in payload.iter().enumerate() {
         if repo.name.trim().is_empty() {
-            return Json(ApiResponse::err(format!(
-                "linked_repos[{idx}] requires a non-empty `name`"
-            )));
+            return Json(
+                ApiResponse::err_coded(
+                    ApiErrorCode::ProjectLinkedName,
+                    format!("linked_repos[{idx}] requires a non-empty `name`"),
+                )
+                .with_error_params([("position".into(), (idx + 1).to_string())].into()),
+            );
         }
         if repo.location.trim().is_empty() {
-            return Json(ApiResponse::err(format!(
-                "linked_repos[{idx}] requires a non-empty `location`"
-            )));
+            return Json(
+                ApiResponse::err_coded(
+                    ApiErrorCode::ProjectLinkedLocation,
+                    format!("linked_repos[{idx}] requires a non-empty `location`"),
+                )
+                .with_error_params([("position".into(), (idx + 1).to_string())].into()),
+            );
         }
         if !ALLOWED_KINDS.contains(&repo.kind.as_str()) {
-            return Json(ApiResponse::err(format!(
-                "linked_repos[{idx}] has unknown kind `{}` — expected one of: {}",
-                repo.kind,
-                ALLOWED_KINDS.join(", ")
-            )));
+            return Json(
+                ApiResponse::err_coded(
+                    ApiErrorCode::ProjectLinkedKind,
+                    format!(
+                        "linked_repos[{idx}] has unknown kind `{}` — expected one of: {}",
+                        repo.kind,
+                        ALLOWED_KINDS.join(", ")
+                    ),
+                )
+                .with_error_params([("position".into(), (idx + 1).to_string())].into()),
+            );
         }
         // A missing local path cannot be read by agents here; `try_exists` keeps
         // permission errors out of this check.
@@ -1141,25 +1244,45 @@ pub async fn set_linked_repos(
                 crate::core::scanner::resolve_host_path(location).try_exists(),
                 Ok(false)
             ) {
-                return Json(ApiResponse::err(format!(
+                let detail = format!(
                     "Linked repository `{}`: the local path `{location}` does not exist on this machine. Fix the path, or use a remote URL.",
                     repo.name.trim()
-                )));
+                );
+                return Json(
+                    ApiResponse::err_coded(ApiErrorCode::ProjectLinkedMissing, detail)
+                        .with_error_params(
+                            [
+                                ("name".into(), repo.name.trim().to_owned()),
+                                ("folder".into(), location.to_owned()),
+                            ]
+                            .into(),
+                        ),
+                );
             }
         }
     }
 
     // Cap the list at 20 to keep the prompt prelude bounded.
-    if payload.len() > 20 {
-        return Json(ApiResponse::err(format!(
-            "Too many linked repos ({} ; max 20). A project usually needs 1-5 companions; if you need more, consider grouping them.",
+    const MAX_LINKED_REPOS: usize = 20;
+    if payload.len() > MAX_LINKED_REPOS {
+        let detail = format!(
+            "Too many linked repos ({} ; max {MAX_LINKED_REPOS}). A project usually needs 1-5 companions; if you need more, consider grouping them.",
             payload.len()
-        )));
+        );
+        return Json(
+            ApiResponse::err_coded(ApiErrorCode::ProjectLinkedLimit, detail)
+                .with_error_params([("max".into(), MAX_LINKED_REPOS.to_string())].into()),
+        );
     }
 
     let _lease = match crate::core::docs_write::DocsWriteLease::acquire(&state, &id).await {
         Ok(lease) => lease,
-        Err(error) => return Json(ApiResponse::err(error)),
+        Err(error) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::ProjectLinkedBusy,
+                error,
+            ))
+        }
     };
 
     let pid = id.clone();
@@ -1278,8 +1401,14 @@ pub async fn set_linked_repos(
             }
             Json(ApiResponse::ok(true))
         }
-        Ok(false) => Json(ApiResponse::err("Project not found")),
-        Err(e) => Json(ApiResponse::err(format!("DB error: {}", e))),
+        Ok(false) => Json(ApiResponse::err_coded(
+            ApiErrorCode::ProjectMissing,
+            "Project not found",
+        )),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::ProjectSaveFailed,
+            format!("DB error: {}", e),
+        )),
     }
 }
 
@@ -1495,7 +1624,10 @@ pub async fn linked_repos_candidates(
 
     match res {
         Ok(list) => Json(ApiResponse::ok(list)),
-        Err(e) => Json(ApiResponse::err(format!("DB error: {e}"))),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::ProjectLinkedCandidates,
+            format!("DB error: {e}"),
+        )),
     }
 }
 
@@ -1511,8 +1643,18 @@ pub async fn linked_repos_docs(
         .await;
     let repos = match project {
         Ok(Some(project)) => project.linked_repos,
-        Ok(None) => return Json(ApiResponse::err("Project not found")),
-        Err(e) => return Json(ApiResponse::err(format!("DB error: {e}"))),
+        Ok(None) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::ProjectMissing,
+                "Project not found",
+            ))
+        }
+        Err(e) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::ProjectReadFailed,
+                format!("DB error: {e}"),
+            ))
+        }
     };
     let statuses = tokio::task::spawn_blocking(move || {
         repos
@@ -1562,8 +1704,14 @@ pub async fn set_default_profile(
                 .await;
             Json(ApiResponse::ok(true))
         }
-        Ok(false) => Json(ApiResponse::err("Project not found")),
-        Err(e) => Json(ApiResponse::err(format!("DB error: {}", e))),
+        Ok(false) => Json(ApiResponse::err_coded(
+            ApiErrorCode::ProjectMissing,
+            "Project not found",
+        )),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::ProjectSaveFailed,
+            format!("DB error: {}", e),
+        )),
     }
 }
 

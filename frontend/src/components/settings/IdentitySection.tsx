@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { AtSign, ChevronDown, Copy, FileText, Network, ShieldCheck, UserCircle } from 'lucide-react';
 import { config as configApi, contacts as contactsApi, setAuthToken, type NetworkExposure } from '../../lib/api';
-import { userError } from '../../lib/userError';
+import { settingsRefusal, userError } from '../../lib/userError';
 import { isStrongDeclined } from '../../lib/strongConfirm';
 import { invokeTauri, isTauriRuntime } from '../../lib/tauri';
 import { flushUiPreferences } from '../../lib/uiPreferences';
@@ -129,7 +129,7 @@ export function IdentitySection({ toast, t, onExposureChange }: IdentitySectionP
     }
   };
 
-  const refusalMessage = (error: unknown) => (error instanceof Error ? error.message : String(error));
+  const refusalMessage = (error: unknown) => settingsRefusal(error, t);
 
   const adoptExposure = (updated: NetworkExposure) => {
     // Declaring a proxy withdraws the loopback bypass: the local UI keeps the token
@@ -170,7 +170,7 @@ export function IdentitySection({ toast, t, onExposureChange }: IdentitySectionP
   // A declined code is a choice, not a failure: nothing to report (KT-2332).
   const reportSaveError = (error: unknown) => {
     if (isStrongDeclined(error)) return;
-    toast(t('common.actionFailed', userError(error)), 'error');
+    toast(t('common.actionFailed', settingsRefusal(error, t, userError(error))), 'error');
   };
 
   const saveProfileField = async (field: ProfileField, value: string) => {
@@ -356,7 +356,7 @@ export function IdentitySection({ toast, t, onExposureChange }: IdentitySectionP
                   setGlobalContextDirty(false);
                 }).catch(error => {
                   console.warn('Failed to save global context:', error);
-                  toast(t('settings.globalContextSaveFailed', userError(error)), 'error');
+                  toast(t('settings.globalContextSaveFailed', settingsRefusal(error, t, userError(error))), 'error');
                 });
               }}
               className="set-input set-identity-context-input"

@@ -67,7 +67,7 @@ pub(crate) fn secret_mapping_error(
     for (name, template) in mappings {
         if name.trim().is_empty() {
             return Some(format!(
-                "Étape « {} » : un nom de variable est vide dans `sub_workflow_variables`.",
+                "Step “{}” — A variable name is empty in `sub_workflow_variables`.",
                 step.name
             ));
         }
@@ -76,7 +76,7 @@ pub(crate) fn secret_mapping_error(
             Err(error) => {
                 let step_name = &step.name;
                 return Some(format!(
-                    "Étape « {step_name} » : gabarit invalide dans `sub_workflow_variables.{name}`. {error}"
+                    "Step “{step_name}” — Invalid template in `sub_workflow_variables.{name}`. {error}"
                 ));
             }
         };
@@ -88,7 +88,7 @@ pub(crate) fn secret_mapping_error(
             });
             if secret {
                 return Some(format!(
-                    "Étape « {} » : `sub_workflow_variables.{name}` lit `{path}` dans l’environnement du projet ou le contexte de Kronn. Les secrets ne sont pas transmis. Déclarez cette variable dans le sous-workflow avec sa propre source.",
+                    "Step “{}” — `sub_workflow_variables.{name}` reads `{path}` from the project environment or the Kronn context. Secrets are never forwarded. Declare the variable in the sub-workflow with its own source.",
                     step.name
                 ));
             }
@@ -116,7 +116,7 @@ pub(crate) fn is_foreach(step: &WorkflowStep) -> bool {
 /// readiness check gives the same reason before a run.
 pub fn foreach_pinned_refusal(child_name: &str) -> String {
     format!(
-        "Le sous-workflow « {child_name} » est rattaché à un autre projet. Dans une boucle, il partage le worktree du parent et doit utiliser le même projet."
+        "Sub-workflow “{child_name}” belongs to another project. In a loop it shares the parent worktree and must use the same project."
     )
 }
 
@@ -134,7 +134,7 @@ pub(crate) fn undeclared_mapping_error(step: &WorkflowStep, child: &Workflow) ->
         })
         .map(|name| {
             format!(
-                "Étape « {} » : le workflow « {} » ne déclare aucune variable de lancement `{name}`.",
+                "Step “{}” — Workflow “{}” does not declare a launch variable named `{name}`.",
                 step.name, child.name
             )
         })
@@ -152,7 +152,7 @@ pub(crate) fn render_child_variables(
                 .map(|value| (name.clone(), value))
                 .map_err(|error| {
                     format!(
-                        "Étape « {} » : impossible de calculer `sub_workflow_variables.{name}`. {error}",
+                        "Step “{}” — Could not evaluate `sub_workflow_variables.{name}`. {error}",
                         step.name
                     )
                 })
@@ -836,7 +836,7 @@ pub fn reachable_effect(
     };
     let Some(first) = target(step) else {
         return Ok(Some(format!(
-            "aucun sous-workflow choisi pour l’étape « {} »",
+            "No sub-workflow is selected for step “{}”.",
             step.name
         )));
     };
@@ -2019,7 +2019,7 @@ pub(crate) fn forbidden_in_rollback(step: &WorkflowStep) -> StepOutcome {
     fail(
         step,
         Instant::now(),
-        "SubWorkflow n'est pas autorisé dans une chaîne on_failure (rollback) — un sous-pipeline en compensation invite aux boucles/deadlocks.".into(),
+        "A sub-workflow cannot run in an on_failure chain. Starting another pipeline during recovery risks loops and deadlocks.".into(),
     )
 }
 
@@ -2763,7 +2763,7 @@ mod tests {
             undeclared
                 .result
                 .output
-                .contains("ne déclare aucune variable de lancement `ticket_key`"),
+                .contains("does not declare a launch variable named `ticket_key`"),
             "{}",
             undeclared.result.output
         );
@@ -2777,10 +2777,7 @@ mod tests {
         )
         .await;
         assert!(
-            secret
-                .result
-                .output
-                .contains("Les secrets ne sont pas transmis"),
+            secret.result.output.contains("Secrets are never forwarded"),
             "{}",
             secret.result.output
         );

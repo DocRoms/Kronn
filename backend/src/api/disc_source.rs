@@ -139,7 +139,10 @@ pub async fn disc_create(
             }
             Ok(None) => {}
             Err(e) if opener.is_some() => {
-                return Json(ApiResponse::err(format!("DB error: {e}")));
+                return Json(ApiResponse::err_coded(
+                    ApiErrorCode::DiscussionReadFailed,
+                    format!("DB error: {e}"),
+                ));
             }
             Err(_) => {}
         }
@@ -205,7 +208,10 @@ pub async fn disc_create(
         })
         .await;
     if let Err(e) = inserted {
-        return Json(ApiResponse::err(format!("DB error inserting disc: {}", e)));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::DiscussionCreation,
+            format!("DB error inserting disc: {}", e),
+        ));
     }
 
     // Bind to source if requested. Failure to bind is fatal because
@@ -220,7 +226,10 @@ pub async fn disc_create(
             })
             .await;
         if let Err(e) = bind_result {
-            return Json(ApiResponse::err(format!("DB error binding source: {}", e)));
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::SourceBind,
+                format!("DB error binding source: {}", e),
+            ));
         }
     }
 
@@ -461,8 +470,18 @@ pub async fn disc_append(
         .await;
     let disc = match exists {
         Ok(Some(d)) => d,
-        Ok(None) => return Json(ApiResponse::err("Discussion not found")),
-        Err(e) => return Json(ApiResponse::err(format!("DB error: {}", e))),
+        Ok(None) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::DiscussionMissing,
+                "Discussion not found",
+            ))
+        }
+        Err(e) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::DiscussionReadFailed,
+                format!("DB error: {}", e),
+            ))
+        }
     };
 
     // Validate every reply before inserting anything so a malformed bulk call
@@ -496,12 +515,18 @@ pub async fn disc_append(
             .await;
         match missing {
             Ok(Some(target)) => {
-                return Json(ApiResponse::err(format!(
-                    "Reply target `{target}` not found in this discussion"
-                )));
+                return Json(ApiResponse::err_coded(
+                    ApiErrorCode::DiscussionReply,
+                    format!("Reply target `{target}` not found in this discussion"),
+                ));
             }
             Ok(None) => {}
-            Err(error) => return Json(ApiResponse::err(format!("DB error: {error}"))),
+            Err(error) => {
+                return Json(ApiResponse::err_coded(
+                    ApiErrorCode::SourceReply,
+                    format!("DB error: {error}"),
+                ))
+            }
         }
     }
 
@@ -534,7 +559,12 @@ pub async fn disc_append(
         match canonical_targets(&state, &req.disc_id, req.messages[0].targets.clone(), false).await
         {
             Ok(targets) => targets,
-            Err(error) => return Json(ApiResponse::err(error)),
+            Err(error) => {
+                return Json(ApiResponse::err_coded(
+                    ApiErrorCode::DiscussionTargets,
+                    error,
+                ))
+            }
         }
     } else {
         Vec::new()
@@ -570,9 +600,10 @@ pub async fn disc_append(
                 {
                     Ok(session) => session,
                     Err(error) => {
-                        return Json(ApiResponse::err(format!(
-                            "DB error resolving CLI author: {error}"
-                        )))
+                        return Json(ApiResponse::err_coded(
+                            ApiErrorCode::SourceAuthor,
+                            format!("DB error resolving CLI author: {error}"),
+                        ))
                     }
                 }
             }
@@ -676,9 +707,10 @@ pub async fn disc_append(
             {
                 Ok(targets) => targets,
                 Err(error) => {
-                    return Json(ApiResponse::err(format!(
-                        "DB error resolving reply target: {error}"
-                    )))
+                    return Json(ApiResponse::err_coded(
+                        ApiErrorCode::SourceReply,
+                        format!("DB error resolving reply target: {error}"),
+                    ))
                 }
             };
         }
@@ -700,9 +732,10 @@ pub async fn disc_append(
         {
             Ok(targets) => targets,
             Err(error) => {
-                return Json(ApiResponse::err(format!(
-                    "DB error resolving connection mentions: {error}"
-                )))
+                return Json(ApiResponse::err_coded(
+                    ApiErrorCode::SourceMentions,
+                    format!("DB error resolving connection mentions: {error}"),
+                ))
             }
         };
         crate::db::external_api_connections::merge_connection_mention_targets(
@@ -766,9 +799,10 @@ pub async fn disc_append(
                 }
             }
             Err(error) => {
-                return Json(ApiResponse::err(format!(
-                    "DB error resolving CLI mentions: {error}"
-                )))
+                return Json(ApiResponse::err_coded(
+                    ApiErrorCode::SourceMentions,
+                    format!("DB error resolving CLI mentions: {error}"),
+                ))
             }
         }
     }
@@ -829,9 +863,10 @@ pub async fn disc_append(
             {
                 Ok(targets) => targets,
                 Err(error) => {
-                    return Json(ApiResponse::err(format!(
-                        "DB error resolving agent aliases: {error}"
-                    )))
+                    return Json(ApiResponse::err_coded(
+                        ApiErrorCode::SourceMentions,
+                        format!("DB error resolving agent aliases: {error}"),
+                    ))
                 }
             };
         }
@@ -1155,10 +1190,10 @@ pub async fn disc_append(
                 }
             }
             Err(e) => {
-                return Json(ApiResponse::err(format!(
-                    "DB error appending message: {}",
-                    e
-                )))
+                return Json(ApiResponse::err_coded(
+                    ApiErrorCode::DiscussionSend,
+                    format!("DB error appending message: {}", e),
+                ))
             }
         }
         last_message_id = Some(msg.id.clone());
@@ -1378,6 +1413,10 @@ pub struct DiscTransferSessionResponse {
     pub binding_version: i64,
 }
 
+const MAX_SOURCE_AGENT_CHARS: usize = 80;
+const MAX_SOURCE_SESSION_CHARS: usize = 512;
+const MAX_TRANSFER_DISC_CHARS: usize = 128;
+
 /// `POST /api/disc/link`
 pub async fn disc_link(
     State(state): State<AppState>,
@@ -1386,14 +1425,27 @@ pub async fn disc_link(
     let Some((source_agent, source_session_id)) =
         crate::db::discussion_sessions::named_session(&req.source_agent, &req.source_session_id)
     else {
-        return Json(ApiResponse::err(
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::SourceSession,
             "source_agent and source_session_id are required",
         ));
     };
-    if source_agent.chars().count() > 80 || source_session_id.chars().count() > 512 {
-        return Json(ApiResponse::err(
-            "source_agent or source_session_id exceeds the supported length",
-        ));
+    if source_agent.chars().count() > MAX_SOURCE_AGENT_CHARS
+        || source_session_id.chars().count() > MAX_SOURCE_SESSION_CHARS
+    {
+        return Json(
+            ApiResponse::err_coded(
+                ApiErrorCode::SourceLength,
+                "source_agent or source_session_id exceeds the supported length",
+            )
+            .with_error_params(
+                [
+                    ("agent".into(), MAX_SOURCE_AGENT_CHARS.to_string()),
+                    ("session".into(), MAX_SOURCE_SESSION_CHARS.to_string()),
+                ]
+                .into(),
+            ),
+        );
     }
 
     let result = state
@@ -1432,7 +1484,10 @@ pub async fn disc_link(
             crate::models::ApiErrorCode::Conflict,
             format!("DB error linking: {conflict}"),
         )),
-        Err(e) => Json(ApiResponse::err(format!("DB error linking: {}", e))),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::SourceLink,
+            format!("DB error linking: {}", e),
+        )),
     }
 }
 
@@ -1447,7 +1502,8 @@ pub async fn disc_transfer_session(
         crate::db::discussion_sessions::named_session(&req.source_agent, &req.source_session_id)
             .unwrap_or_default();
     if !req.confirm_transfer {
-        return Json(ApiResponse::err(
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::SourceConfirm,
             "confirm_transfer=true is required for an explicit session handoff",
         ));
     }
@@ -1456,18 +1512,30 @@ pub async fn disc_transfer_session(
         || source_agent.is_empty()
         || source_session_id.is_empty()
     {
-        return Json(ApiResponse::err(
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::SourceTransferFields,
             "from_disc_id, to_disc_id, source_agent and source_session_id are required",
         ));
     }
-    if from_disc_id.chars().count() > 128
-        || to_disc_id.chars().count() > 128
-        || source_agent.chars().count() > 80
-        || source_session_id.chars().count() > 512
+    if from_disc_id.chars().count() > MAX_TRANSFER_DISC_CHARS
+        || to_disc_id.chars().count() > MAX_TRANSFER_DISC_CHARS
+        || source_agent.chars().count() > MAX_SOURCE_AGENT_CHARS
+        || source_session_id.chars().count() > MAX_SOURCE_SESSION_CHARS
     {
-        return Json(ApiResponse::err(
-            "session transfer identity exceeds the supported length",
-        ));
+        return Json(
+            ApiResponse::err_coded(
+                ApiErrorCode::SourceTransferLength,
+                "session transfer identity exceeds the supported length",
+            )
+            .with_error_params(
+                [
+                    ("agent".into(), MAX_SOURCE_AGENT_CHARS.to_string()),
+                    ("session".into(), MAX_SOURCE_SESSION_CHARS.to_string()),
+                    ("discussion".into(), MAX_TRANSFER_DISC_CHARS.to_string()),
+                ]
+                .into(),
+            ),
+        );
     }
 
     let response_from = from_disc_id.clone();
@@ -1492,9 +1560,10 @@ pub async fn disc_transfer_session(
             transferred,
             binding_version: crate::db::disc_source::SOURCE_BINDING_VERSION,
         })),
-        Err(error) => Json(ApiResponse::err(format!(
-            "DB error transferring session: {error}"
-        ))),
+        Err(error) => Json(ApiResponse::err_coded(
+            ApiErrorCode::SourceTransfer,
+            format!("DB error transferring session: {error}"),
+        )),
     }
 }
 
@@ -1529,7 +1598,8 @@ pub async fn disc_session_status(
         &query.source_agent,
         &query.source_session_id,
     ) else {
-        return Json(ApiResponse::err(
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::SourceSession,
             "source_agent and source_session_id are required",
         ));
     };
@@ -1556,9 +1626,10 @@ pub async fn disc_session_status(
         .await;
     match result {
         Ok(status) => Json(ApiResponse::ok(status)),
-        Err(error) => Json(ApiResponse::err(format!(
-            "DB error resolving session status: {error}"
-        ))),
+        Err(error) => Json(ApiResponse::err_coded(
+            ApiErrorCode::SourceStatus,
+            format!("DB error resolving session status: {error}"),
+        )),
     }
 }
 
@@ -1605,7 +1676,10 @@ pub async fn disc_unlink(
         .await;
     match result {
         Ok(closed) => Json(ApiResponse::ok(closed)),
-        Err(e) => Json(ApiResponse::err(format!("DB error unlinking: {}", e))),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::SourceUnlink,
+            format!("DB error unlinking: {}", e),
+        )),
     }
 }
 
@@ -1686,7 +1760,10 @@ pub async fn disc_find_by_session(
                 cli_ordinal,
             }))
         }
-        Err(e) => Json(ApiResponse::err(format!("DB error: {}", e))),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::SourceFind,
+            format!("DB error: {}", e),
+        )),
     }
 }
 
@@ -1711,7 +1788,10 @@ pub async fn disc_search(
     Query(q): Query<DiscSearchQuery>,
 ) -> Json<ApiResponse<Vec<crate::db::disc_source::DiscSearchHit>>> {
     if q.q.trim().is_empty() {
-        return Json(ApiResponse::err("query string `q` must not be empty"));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::SourceQuery,
+            "query string `q` must not be empty",
+        ));
     }
     let limit = q.limit.unwrap_or(20);
     let caller = bridge.map(|axum::Extension(caller)| caller);
@@ -1759,7 +1839,10 @@ pub async fn disc_search(
         .await;
     match result {
         Ok(hits) => Json(ApiResponse::ok(hits)),
-        Err(e) => Json(ApiResponse::err(format!("DB error: {}", e))),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::SourceSearch,
+            format!("DB error: {}", e),
+        )),
     }
 }
 
@@ -1801,7 +1884,10 @@ pub async fn message_search(
     Query(q): Query<MessageSearchQuery>,
 ) -> Json<ApiResponse<Vec<crate::db::disc_source::MessageSearchHit>>> {
     if q.q.trim().is_empty() {
-        return Json(ApiResponse::err("query string `q` must not be empty"));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::SourceQuery,
+            "query string `q` must not be empty",
+        ));
     }
     let limit = q.limit.unwrap_or(20);
     let offset = q.offset.unwrap_or(0);
@@ -1821,7 +1907,10 @@ pub async fn message_search(
         .await;
     match result {
         Ok(hits) => Json(ApiResponse::ok(hits)),
-        Err(e) => Json(ApiResponse::err(format!("DB error: {}", e))),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::SourceSearch,
+            format!("DB error: {}", e),
+        )),
     }
 }
 
@@ -1886,7 +1975,10 @@ pub async fn list_source_bindings(
         .await;
     match result {
         Ok(bindings) => Json(ApiResponse::ok(bindings)),
-        Err(e) => Json(ApiResponse::err(format!("DB error: {}", e))),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::SourceBindings,
+            format!("DB error: {}", e),
+        )),
     }
 }
 
@@ -1944,8 +2036,18 @@ pub async fn disc_load_other(
         .await;
     let disc = match result {
         Ok(Some(d)) => d,
-        Ok(None) => return Json(ApiResponse::err("Discussion not found")),
-        Err(e) => return Json(ApiResponse::err(format!("DB error: {}", e))),
+        Ok(None) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::DiscussionMissing,
+                "Discussion not found",
+            ))
+        }
+        Err(e) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::DiscussionReadFailed,
+                format!("DB error: {}", e),
+            ))
+        }
     };
 
     let non_system: Vec<&DiscussionMessage> = disc
@@ -2724,6 +2826,7 @@ mod tests {
             }),
         )
         .await;
+        assert_eq!(response.0.error_code.as_deref(), Some("discussion_reply"));
         let error = response.0.error.expect("invalid target rejected");
         assert!(error.contains("not found in this discussion"));
 
@@ -5037,6 +5140,31 @@ mod tests {
         )
         .await;
         assert!(out.lint.is_none(), "mode off → no lint");
+    }
+
+    #[tokio::test]
+    async fn source_link_checks_identity_before_accessing_a_discussion() {
+        let (state, _tmp) = lint_state(false).await;
+        for (agent, code) in [
+            (" ".to_string(), "source_session"),
+            ("x".repeat(81), "source_length"),
+        ] {
+            let Json(reply) = disc_link(
+                State(state.clone()),
+                Json(DiscLinkRequest {
+                    disc_id: "d-lint".into(),
+                    source_agent: agent,
+                    source_session_id: "local".into(),
+                    force_reassign: false,
+                }),
+            )
+            .await;
+            assert_eq!(reply.error_code.as_deref(), Some(code));
+            if code == "source_length" {
+                assert_eq!(reply.error_params["agent"], "80");
+                assert_eq!(reply.error_params["session"], "512");
+            }
+        }
     }
 
     #[test]

@@ -4,6 +4,7 @@
 // original key from their recovery passphrase (+ the saved recovery code when
 // the local sidecar is gone too). Collapsed to a single CTA by default —
 // re-entering each token by hand remains the other path.
+import { settingsRefusal } from '../lib/userError';
 import { useEffect, useState } from 'react';
 import { config as configApi } from '../lib/api';
 import type { ToastFn } from '../hooks/useToast';
@@ -72,7 +73,7 @@ export function RecoveryRestorePanel({ toast, t, onRestored, mode = 'auto', init
     } catch (e) {
       // Backend messages are precise here (wrong passphrase / wrong instance /
       // no recovery data) — surface them verbatim.
-      if (!isStrongDeclined(e)) toast(e instanceof Error ? e.message : String(e), 'error');
+      if (!isStrongDeclined(e)) toast(settingsRefusal(e, t), 'error');
     } finally {
       setBusy(false);
     }

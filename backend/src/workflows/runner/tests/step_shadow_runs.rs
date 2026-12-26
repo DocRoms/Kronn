@@ -1673,20 +1673,20 @@ fn shadows_are_checked_when_a_person_saves_them() {
     let refused =
         |shadows: Vec<StepShadow>| shadow::validate(&[with(shadows)]).expect_err("must be refused");
     assert!(shadow::validate(&[with(vec![shadow_of("a"), shadow_of("b")])]).is_ok());
-    assert!(refused(vec![shadow_of("a"), shadow_of("a")]).contains("deux fois"));
-    assert!(refused(vec![shadow_of("Not A Slug")]).contains("de 1 à 40"));
-    assert!(refused(vec![shadow_of("")]).contains("de 1 à 40"));
+    assert!(refused(vec![shadow_of("a"), shadow_of("a")]).contains("twice"));
+    assert!(refused(vec![shadow_of("Not A Slug")]).contains("1 to 40"));
+    assert!(refused(vec![shadow_of("")]).contains("1 to 40"));
     let many: Vec<StepShadow> = (0..9).map(|n| shadow_of(&format!("s{n}"))).collect();
-    assert!(refused(many).contains("au maximum 8"));
+    assert!(refused(many).contains("at most 8"));
     let mut sampled = shadow_of("s");
     sampled.sample_every = Some(0);
-    assert!(refused(vec![sampled]).contains("un intervalle entre"));
+    assert!(refused(vec![sampled]).contains("an interval of"));
     let mut pinned = shadow_of("s");
     pinned.skills = [("custom-x".to_string(), "custom-x@zero".to_string())].into();
     assert!(refused(vec![pinned]).contains("custom-x"));
     let mut versions = shadow_of("s");
     versions.quick_prompt_versions = [("qp".to_string(), 0)].into();
-    assert!(refused(vec![versions]).contains("pas de version 0"));
+    assert!(refused(vec![versions]).contains("no version 0"));
     let mut custom = shadow_of("s");
     custom.agent = Some(ShadowAgent {
         agent: AgentType::Custom,
@@ -1694,19 +1694,19 @@ fn shadows_are_checked_when_a_person_saves_them() {
         connection_id: None,
         reasoning_effort: None,
     });
-    assert!(refused(vec![custom]).contains("indiquez la connexion"));
+    assert!(refused(vec![custom]).contains("Specify the connection"));
 
     // Only an Agent step that stays inside Kronn.
     let mut posts = with(vec![shadow_of("s")]);
     posts.external_effect = true;
     assert!(shadow::validate(&[posts])
         .unwrap_err()
-        .contains("en dehors de Kronn"));
+        .contains("outside Kronn"));
     let mut gate = with(vec![shadow_of("s")]);
     gate.step_type = StepType::Gate;
     assert!(shadow::validate(&[gate])
         .unwrap_err()
-        .contains("étape Agent"));
+        .contains("Only Agent steps"));
     // A step without shadows is never in question.
     let mut plain = fake_step("p");
     plain.external_effect = true;

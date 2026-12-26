@@ -5,7 +5,7 @@
 import { useEffect, useState } from 'react';
 import { Loader2, UserCog } from 'lucide-react';
 import { projects as projectsApi } from '../lib/api';
-import { userError } from '../lib/userError';
+import { isLocalizedRefusal, storedLocaleRefusal, userError } from '../lib/userError';
 import { settingsSectionPath } from '../lib/serverReason';
 import type { ProjectWorkspace } from '../types/generated';
 
@@ -34,7 +34,7 @@ export function ProjectUserConfigSetting({ projectId, t }: Props) {
         setChoice(choiceOf(value?.agents_read_user_config));
         setLoaded(true);
       })
-      .catch(e => { if (live) setError(userError(e)); });
+      .catch(e => { if (live) setError(isLocalizedRefusal(e) ? storedLocaleRefusal(e) : userError(e)); });
     return () => { live = false; };
   }, [projectId]);
 
@@ -55,7 +55,7 @@ export function ProjectUserConfigSetting({ projectId, t }: Props) {
       await projectsApi.setWorkspace(projectId, workspace);
     } catch (e) {
       setChoice(before);
-      setError(userError(e));
+      setError(isLocalizedRefusal(e) ? storedLocaleRefusal(e) : userError(e));
     } finally {
       setSaving(false);
     }

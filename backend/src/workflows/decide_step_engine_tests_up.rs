@@ -15,7 +15,7 @@ fn saving_refuses_a_misconfigured_decide_step() {
         ..Default::default()
     };
     let missing = crate::api::workflows::validate_step_required_fields(&step).unwrap_err();
-    assert!(missing.contains("`decide` est obligatoire"), "{missing}");
+    assert!(missing.contains("`decide` is required"), "{missing}");
     step.decide = Some(config(vec![]));
     let empty = crate::api::workflows::validate_step_required_fields(&step).unwrap_err();
     assert!(empty.contains("1 to 64"), "{empty}");

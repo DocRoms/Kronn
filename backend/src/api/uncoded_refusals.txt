@@ -34,7 +34,6 @@ default_contents.rs 2
 desktop_port.rs 5
 disc_introspection.rs 12
 disc_portability.rs 6
-disc_source.rs 32
 discover.rs 1
 discussion_actions.rs 8
 discussion_important.rs 1
@@ -63,10 +62,8 @@ plugin_portability.rs 2
 projects/agent_files.rs 3
 projects/anti_hallu_inject.rs 9
 projects/commit_policy.rs 3
-projects/crud.rs 39
 projects/dependencies.rs 7
 projects/docker.rs 17
-projects/git.rs 42
 projects/lane_seeds.rs 14
 projects/migrate.rs 7
 projects/resources.rs 7
@@ -79,7 +76,6 @@ quick_apis.rs 42
 rtk.rs 2
 rtk_state.rs 2
 security_scan.rs 4
-setup.rs 99
 shared_runs.rs 9
 stats.rs 2
 themes.rs 3

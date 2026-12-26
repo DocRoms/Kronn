@@ -987,7 +987,7 @@ pub fn validate_step_references(steps: &[crate::models::WorkflowStep]) -> Result
     for (idx, step) in steps.iter().enumerate() {
         for placeholder in PLACEHOLDER.captures_iter(&step.prompt_template) {
             if let Err(error) = split_fallback(placeholder[1].trim()) {
-                errors.push(format!("Étape '{}' : {error}", step.name));
+                errors.push(format!("Step “{}” — {error}", step.name));
             }
         }
         for caps in RE.captures_iter(&step.prompt_template) {
@@ -1001,7 +1001,7 @@ pub fn validate_step_references(steps: &[crate::models::WorkflowStep]) -> Result
                     && caps.get(3).map(|m| !m.as_str().is_empty()).unwrap_or(false)
                 {
                     errors.push(format!(
-                        "Étape '{}' référence {{{{steps.{}.output{}}}}} — `.output` est du texte brut, il n'a pas de sous-chemin. Utilisez {{{{steps.{}.output}}}} tel quel, ou passez par .data pour du JSON structuré.",
+                        "Step “{}” references {{{{steps.{}.output{}}}}}. `.output` is plain text and has no subfields. Use {{{{steps.{}.output}}}} as is or use .data for structured JSON.",
                         step.name, target_name, caps.get(3).map(|m| m.as_str()).unwrap_or(""), target_name
                     ));
                     continue;
@@ -1020,19 +1020,19 @@ pub fn validate_step_references(steps: &[crate::models::WorkflowStep]) -> Result
                     Some(_) if target_field == "output" => {}
                     Some(target) if produces_structured(target) => {}
                     Some(target) => errors.push(format!(
-                        "Étape '{}' référence {{{{steps.{}.{}}}}}, mais l'étape '{}' est en output_format: FreeText. Passez-la en Structured pour qu'elle expose .data / .summary / .status.",
+                        "Step “{}” references {{{{steps.{}.{}}}}} but step “{}” uses FreeText. Set its output format to Structured to expose .data, .summary and .status.",
                         step.name, target_name, target_field, target.name
                     )),
                     None => {
                         if steps.iter().any(|s| s.name == target_name) {
                             // Either self-reference or forward-reference
                             errors.push(format!(
-                                "Étape '{}' référence {{{{steps.{}.{}}}}}, mais cette étape n'est pas exécutée avant. Les références en avant ou sur soi-même ne sont pas supportées.",
+                                "Step “{}” references {{{{steps.{}.{}}}}}. Only earlier steps can be referenced. A step cannot reference itself or a later step.",
                                 step.name, target_name, target_field
                             ));
                         } else {
                             errors.push(format!(
-                                "Étape '{}' référence {{{{steps.{}.{}}}}}, mais aucune étape ne porte le nom '{}'.",
+                                "Step “{}” references {{{{steps.{}.{}}}}} but no step is named “{}”.",
                                 step.name, target_name, target_field, target_name
                             ));
                         }
@@ -1044,7 +1044,7 @@ pub fn validate_step_references(steps: &[crate::models::WorkflowStep]) -> Result
                     && caps.get(5).map(|m| !m.as_str().is_empty()).unwrap_or(false)
                 {
                     errors.push(format!(
-                        "Étape '{}' référence {{{{previous_step.output{}}}}} — `.output` est du texte brut, il n'a pas de sous-chemin.",
+                        "Step “{}” references {{{{previous_step.output{}}}}}. `.output` is plain text and has no subfields.",
                         step.name, caps.get(5).map(|m| m.as_str()).unwrap_or("")
                     ));
                     continue;
@@ -1054,14 +1054,14 @@ pub fn validate_step_references(steps: &[crate::models::WorkflowStep]) -> Result
                         continue;
                     }
                     errors.push(format!(
-                        "Étape '{}' utilise {{{{previous_step.{}}}}} mais c'est la première étape du workflow — il n'y a pas de précédente.",
+                        "Step “{}” uses {{{{previous_step.{}}}}} but the first step has no previous step.",
                         step.name, target_field
                     ));
                 } else {
                     let prev = &steps[idx - 1];
                     if target_field != "output" && !produces_structured(prev) {
                         errors.push(format!(
-                            "Étape '{}' utilise {{{{previous_step.{}}}}}, mais l'étape précédente '{}' est en output_format: FreeText. Passez-la en Structured.",
+                            "Step “{}” uses {{{{previous_step.{}}}}} but the previous step “{}” uses FreeText. Set its output format to Structured.",
                             step.name, target_field, prev.name
                         ));
                     }
@@ -3113,7 +3113,7 @@ mod tests {
             step("b", "resume: {{steps.typo.output}}", FreeText),
         ];
         let errs = validate_step_references(&typo).unwrap_err();
-        assert!(errs[0].contains("aucune étape ne porte le nom"), "{errs:?}");
+        assert!(errs[0].contains("no step is named"), "{errs:?}");
 
         // Self-reference → error.
         let selfref = vec![step("a", "loop: {{steps.a.output}}", FreeText)];
@@ -3125,7 +3125,7 @@ mod tests {
             step("b", "do", FreeText),
         ];
         let errs = validate_step_references(&fwd).unwrap_err();
-        assert!(errs[0].contains("pas exécutée avant"), "{errs:?}");
+        assert!(errs[0].contains("Only earlier steps"), "{errs:?}");
 
         // previous_step.output on the FIRST step → error.
         let first = vec![step("a", "{{previous_step.output}}", FreeText)];
@@ -3137,13 +3137,13 @@ mod tests {
             step("b", "x: {{steps.a.output.foo}}", FreeText),
         ];
         let errs = validate_step_references(&nested).unwrap_err();
-        assert!(errs[0].contains("texte brut"), "{errs:?}");
+        assert!(errs[0].contains("plain text"), "{errs:?}");
         let nested_prev = vec![
             step("a", "do", FreeText),
             step("b", "x: {{previous_step.output.foo}}", FreeText),
         ];
         let errs = validate_step_references(&nested_prev).unwrap_err();
-        assert!(errs[0].contains("texte brut"), "{errs:?}");
+        assert!(errs[0].contains("plain text"), "{errs:?}");
     }
 
     #[test]
@@ -3201,7 +3201,7 @@ mod tests {
         ];
         let err = validate_step_references(&steps).unwrap_err();
         assert!(
-            err[0].contains("en avant"),
+            err[0].contains("Only earlier steps"),
             "Error must explain forward-ref is unsupported, got {:?}",
             err
         );
@@ -3213,7 +3213,7 @@ mod tests {
         let steps = vec![step("loop", "Refer to {{steps.loop.data}}", Structured)];
         let err = validate_step_references(&steps).unwrap_err();
         assert!(
-            err[0].contains("en avant") || err[0].contains("soi"),
+            err[0].contains("cannot reference itself"),
             "Self-ref must be flagged, got {:?}",
             err
         );
@@ -3233,7 +3233,7 @@ mod tests {
         let steps = vec![step("first", "{{previous_step.data}}", FreeText)];
         let err = validate_step_references(&steps).unwrap_err();
         assert!(
-            err[0].contains("première étape") || err[0].contains("précédente"),
+            err[0].contains("first step has no previous step"),
             "Must flag that the first step has no predecessor, got {:?}",
             err
         );
@@ -3248,7 +3248,7 @@ mod tests {
         ];
         let err = validate_step_references(&steps).unwrap_err();
         assert!(
-            err[0].contains("'a'") || err[0].contains("a "),
+            err[0].contains("previous step “a”"),
             "Must point at the predecessor by name, got {:?}",
             err
         );
@@ -4055,7 +4055,7 @@ mod tests {
             step("porte_check", "check", Structured),
         ];
         let errors = validate_step_references(&unguarded).unwrap_err();
-        assert!(errors[0].contains("n'est pas exécutée avant"), "{errors:?}");
+        assert!(errors[0].contains("Only earlier steps"), "{errors:?}");
 
         let first = vec![step("a", r#"{{previous_step.output ?? ""}}"#, FreeText)];
         assert_eq!(validate_step_references(&first), Ok(()));
@@ -4069,10 +4069,7 @@ mod tests {
             step("enchaine", r#"{{steps.porte_chek.data ?? ""}}"#, FreeText),
         ];
         let errors = validate_step_references(&typo).unwrap_err();
-        assert!(
-            errors[0].contains("aucune étape ne porte le nom"),
-            "{errors:?}"
-        );
+        assert!(errors[0].contains("no step is named"), "{errors:?}");
 
         let freetext = vec![
             step("porte_check", "check", FreeText),

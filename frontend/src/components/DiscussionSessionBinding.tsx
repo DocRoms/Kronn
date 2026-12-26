@@ -16,6 +16,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Check, Link2, Loader2, Unlink, X } from 'lucide-react';
 import { discussions as discussionsApi } from '../lib/api';
+import { isLocalizedRefusal, localizedRefusal } from '../lib/userError';
 import type { DiscSessionStatusResponse } from '../types/generated';
 import type { ToastFn } from '../hooks/useToast';
 import { CopyIdPill } from './CopyIdPill';
@@ -122,8 +123,8 @@ function DiscussionSessionBindingContent({ discussionId, toast, t }: Props) {
       await refresh();
       window.dispatchEvent(new Event('kronn:disc-source-changed'));
       toast(t('disc.session.unlinked'), 'success');
-    } catch {
-      setError(t('disc.session.unlinkFailed'));
+    } catch (e) {
+      setError(isLocalizedRefusal(e) ? localizedRefusal(e, t) : t('disc.session.unlinkFailed'));
     } finally {
       setSaving(false);
     }

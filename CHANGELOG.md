@@ -665,6 +665,9 @@ Release notes for 0.9.3 and earlier are available in the
 - Discussions explain refused messages, edits, settings and attachments in the selected language. A new discussion title can contain up to 500 Unicode characters, including accented letters and emoji (KT-2377).
 - Discussions keep the Git diagnostic alongside guidance in the selected language. Invitations and external API connections explain failures, including partial saves (KT-2377).
 - The setup wizard keeps saved scan folders and your changes when the folder list arrives late after a reload. If it cannot read the list, you can retry before saving (KT-2691).
+- Setup, settings, message search and session links explain more failures in the selected language. Recovery and reset messages identify which changes took effect (KT-2377).
+- Project settings and Git actions explain refusals in the selected language. A blocked branch switch identifies the discussions using it, and the hook limit is shown in bytes (KT-2377).
+- Workflow validation and readiness checks now give technical details in English alongside localized guidance. Command refusals show the affected step, binary and allowed programs (KT-2377).
 
 ### Internal
 

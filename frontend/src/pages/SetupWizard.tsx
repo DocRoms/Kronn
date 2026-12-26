@@ -4,7 +4,7 @@ import type { SetupStatus, AgentDetection, DetectedRepo } from '../types/generat
 import { useT } from '../lib/I18nContext';
 import { isStrongDeclined } from '../lib/strongConfirm';
 import { ApiRequestError } from '../lib/apiRequestError';
-import { isLocalizedRefusal, localizedRefusal, projectLocationRefusal } from '../lib/userError';
+import { isLocalizedRefusal, localizedRefusal, projectLocationRefusal, settingsRefusal } from '../lib/userError';
 import { AgentInstallRefusal } from '../components/AgentInstallRefusal';
 import {
   Cpu, FolderSearch, Scan, ChevronRight, Check, ClipboardList, Download, Loader2, RefreshCw,
@@ -50,7 +50,7 @@ export function SetupWizard({ initialStatus, onComplete, inDocker = false }: Pro
   const [detecting, setDetecting] = useState(true);
   const [completing, setCompleting] = useState(false);
   const completingRef = useRef(false);
-  const [completeError, setCompleteError] = useState<string | null>(null);
+  const [completeError, setCompleteError] = useState<string | ApiRequestError | null>(null);
   const scannedRef = useRef(false);
   const [pathRead, setPathRead] = useState<'pending' | 'ready' | 'failed'>('pending');
   const [readAttempt, setReadAttempt] = useState(0);
@@ -183,7 +183,7 @@ export function SetupWizard({ initialStatus, onComplete, inDocker = false }: Pro
       }
     } catch (e) {
       setRepos([]);
-      setError(e instanceof Error ? e.message : t('setup.scanFailed'));
+      setError(settingsRefusal(e, t, e instanceof Error ? e.message : t('setup.scanFailed')));
     } finally {
       setScanning(false);
     }
@@ -261,7 +261,9 @@ export function SetupWizard({ initialStatus, onComplete, inDocker = false }: Pro
       await setupApi.complete();
     } catch (e) {
       // KT-2331 — setup is not complete: say so on this step, which retries.
-      setCompleteError(e instanceof Error ? e.message : String(e));
+      setCompleteError(e instanceof ApiRequestError && isLocalizedRefusal(e)
+        ? e
+        : e instanceof Error ? e.message : String(e));
       setCompleting(false);
       completingRef.current = false;
       return;
@@ -654,7 +656,9 @@ export function SetupWizard({ initialStatus, onComplete, inDocker = false }: Pro
                   </p>
                   {completeError && (
                     <div className="setup-error" role="alert" data-testid="setup-complete-error">
-                      {t('setup.completeFailed', completeError)}
+                      {typeof completeError === 'string'
+                        ? t('setup.completeFailed', completeError)
+                        : localizedRefusal(completeError, t)}
                     </div>
                   )}
                   {completeError && (

@@ -7730,7 +7730,7 @@ async fn a_block_holds_exec_steps_setup_commands_and_inline_sources() {
     raced_source.exec_unmodelled_args_approved = Some(true);
     raced_source.exec_approved_by_trust = Some(true);
     let collected = collect_in_pa(&state, &raced_source, &["aws"]).await;
-    assert!(collected.contains("a bloqué `aws`"), "{collected}");
+    assert!(collected.contains("a human blocked `aws`"), "{collected}");
 }
 
 /// KT-2212 (round 10, item 6) — the blocked-commands list is a human's: a
@@ -8566,7 +8566,7 @@ fn readiness_flags_a_legacy_level_approved_step_a_level_never_approves() {
         assert_eq!(found[0].kind, WorkflowBlockerKind::HumanApproval);
         assert!(found[0].human_only);
         assert!(
-            found[0].message.contains("Une personne doit cliquer"),
+            found[0].message.contains("A human must click"),
             "{}",
             found[0].message
         );
@@ -8642,7 +8642,7 @@ async fn an_exec_allowlist_refuses_short_names_and_streams() {
         let error = created.error.unwrap_or_default();
         assert!(
             error.contains(&format!(
-                "Exec allowlist « {entry} » : caractères spéciaux interdits"
+                "Exec allowlist entry “{entry}” contains special characters"
             )),
             "{entry}: {error}"
         );

@@ -225,6 +225,8 @@ const PLAIN_COUNT_ALLOWLIST = [
     'refusal.workflowSaveNameLong', 'refusal.workflowSaveTooManySteps', 'refusal.workflowSaveKeepHours', 'refusal.workflowSaveKeepDays',
     'refusal.docsDirTooLong', 'refusal.instructionSkillDescriptionTooLong', 'refusal.pluginArgsLimit',
     'refusal.workflowScriptLimit', 'refusal.quickExecBatchSize', 'refusal.quickNameInvalid', 'refusal.quickModelInvalid', 'refusal.quickExecArgsInvalid', 'refusal.quickExecTimeoutInvalid',
+    // A project allows 4000 bytes per hook and up to 20 linked repositories.
+    'refusal.projectHookLimit', 'refusal.projectLinkedLimit',
     'settings.disk.git.paths', 'settings.disk.git.rule',
   ]],
   // KT-2377 — MAX_TITLE_LEN is 500 characters, MAX_PENDING_FILES_PER_DISCUSSION is 20.
@@ -232,6 +234,8 @@ const PLAIN_COUNT_ALLOWLIST = [
   // A joining agent's model declaration is limited to 200 characters.
   ['discussion limits that cannot equal one', [
     'refusal.peerModel',
+    // Session links allow 80 characters for an agent, 512 for a session, 128 for a discussion.
+    'refusal.sourceLength', 'refusal.sourceTransferLength',
     'refusal.discussionTitle', 'refusal.discussionFilePending', 'refusal.discussionFileCount', 'refusal.discussionTextLimit',
   ]],
   // KT-2340 — the scan limits of core/l0_scan.rs and api/security_scan.rs: 200 findings, 2 000

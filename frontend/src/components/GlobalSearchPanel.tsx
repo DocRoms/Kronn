@@ -12,6 +12,8 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { discussions as discussionsApi } from '../lib/api';
+import { ApiRequestError } from '../lib/apiRequestError';
+import { isLocalizedRefusal, localizedRefusal } from '../lib/userError';
 import { formatRelativeTime } from '../lib/relativeTime';
 import { Search, X, Loader2 } from 'lucide-react';
 import type { DiscSearchScope, MessageSearchHit, Project } from '../types/generated';
@@ -80,7 +82,7 @@ export function GlobalSearchPanel({
   const [hits, setHits] = useState<MessageSearchHit[]>([]);
   const [offset, setOffset] = useState(0);
   const [loadingMore, setLoadingMore] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | ApiRequestError | null>(null);
   const [exhausted, setExhausted] = useState(false);
   // The search the shown hits answer; the panel is loading until it is the current one.
   const [settledKey, setSettledKey] = useState<string | null>(null);
@@ -129,7 +131,9 @@ export function GlobalSearchPanel({
         setError(null);
       },
       (e: unknown) => {
-        if (runId === runIdRef.current) setError(String(e));
+        if (runId === runIdRef.current) {
+          setError(e instanceof ApiRequestError && isLocalizedRefusal(e) ? e : String(e));
+        }
       },
     ).finally(() => {
       if (runId !== runIdRef.current) return;
@@ -216,7 +220,11 @@ export function GlobalSearchPanel({
         />
       </div>
 
-      {error && <p className="disc-global-search-error">{t('disc.globalSearch.failed', error)}</p>}
+      {error && (
+        <p className="disc-global-search-error">
+          {typeof error === 'string' ? t('disc.globalSearch.failed', error) : localizedRefusal(error, t)}
+        </p>
+      )}
 
       <div className="disc-global-search-results">
         {hits.map(hit => (

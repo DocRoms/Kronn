@@ -6,6 +6,7 @@ import {
   Loader2, Search, X,
 } from 'lucide-react';
 import { projects as projectsApi } from '../lib/api';
+import { isLocalizedRefusal, storedLocaleRefusal } from '../lib/userError';
 import type {
   GitBlameLine, GitCommitDetail, SourceDirectoryListing, SourceFileNode,
 } from '../types/generated';
@@ -58,7 +59,7 @@ interface BlameResult {
   projectId: string;
   path: string;
   lines: GitBlameLine[];
-  error: boolean;
+  error: boolean | string;
 }
 
 interface CommitResult {
@@ -348,8 +349,11 @@ function SourceCodeViewerProject({ projectId, initialPath, initialLine, onOpenCo
       .then(result => {
         if (alive) setBlameResult({ projectId, path, lines: result.lines, error: false });
       })
-      .catch(() => {
-        if (alive) setBlameResult({ projectId, path, lines: [], error: true });
+      .catch(error => {
+        if (alive) setBlameResult({
+          projectId, path, lines: [],
+          error: isLocalizedRefusal(error) ? storedLocaleRefusal(error) : true,
+        });
       });
     return () => { alive = false; };
   }, [annotate, projectId, selectedPath]);
@@ -365,7 +369,7 @@ function SourceCodeViewerProject({ projectId, initialPath, initialLine, onOpenCo
         if (alive) setCommitResult({ projectId, sha, detail, error: null });
       })
       .catch(error => {
-        if (alive) setCommitResult({ projectId, sha, detail: null, error: String(error) });
+        if (alive) setCommitResult({ projectId, sha, detail: null, error: isLocalizedRefusal(error) ? storedLocaleRefusal(error) : String(error) });
       });
     return () => { alive = false; };
   }, [commitSha, projectId]);
@@ -812,7 +816,7 @@ function SourceCodeViewerProject({ projectId, initialPath, initialLine, onOpenCo
             <span>{branch ?? '—'}</span>
           </span>
           <span className="source-annotate-zone">
-            {blameError && <span className="source-blame-error">{t('projects.source.blameError')}</span>}
+            {blameError && <span className="source-blame-error">{typeof blameError === 'string' ? blameError : t('projects.source.blameError')}</span>}
             <button
               type="button"
               data-active={annotate}

@@ -745,9 +745,13 @@ describe('SetupWizard — step 2 (completion)', () => {
   });
 
   // KT-2331 — a failed completion is said on the Done step, which retries.
-  it('shows a failed completion inline and retries it', async () => {
+  it.each([
+    [new ApiRequestError('Failed to finalize: disk full'), 'La mise en route n’a pas pu être terminée : Failed to finalize: disk full'],
+    [new ApiRequestError('disk full', 'setup_complete', { error: 'disk full' }),
+      'Impossible de terminer l’installation. Vérifiez que Kronn peut enregistrer ses paramètres et réessayez.\ndisk full'],
+  ] as const)('shows a failed completion inline and retries it (%s)', async (failure, message) => {
     vi.mocked(agentsApi.detect).mockResolvedValue([makeAgent({ installed: true })]);
-    vi.mocked(setupApi.complete).mockRejectedValueOnce(new ApiRequestError('Failed to finalize: disk full'));
+    vi.mocked(setupApi.complete).mockRejectedValueOnce(failure);
     const onComplete = vi.fn();
 
     await wrap(<SetupWizard initialStatus={null} onComplete={onComplete} />);
@@ -758,7 +762,7 @@ describe('SetupWizard — step 2 (completion)', () => {
 
     const alert = document.body.querySelector('[data-testid="setup-complete-error"]');
     expect(alert?.getAttribute('role')).toBe('alert');
-    expect(alert?.textContent).toBe('La mise en route n’a pas pu être terminée : Failed to finalize: disk full');
+    expect(alert?.textContent).toBe(message);
     expect(onComplete).not.toHaveBeenCalled();
 
     await clickButton('Réessayer');

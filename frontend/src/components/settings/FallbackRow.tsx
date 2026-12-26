@@ -1,3 +1,4 @@
+import { settingsRefusal } from '../../lib/userError';
 import {
   useCallback, useEffect, useLayoutEffect, useRef, useState,
   type KeyboardEvent as ReactKeyboardEvent, type ReactNode,
@@ -506,7 +507,7 @@ export function FallbackRow({
       await onChange(next);
       setRefusal(null);
     } catch (error) {
-      setRefusal(error instanceof Error ? error.message : String(error));
+      setRefusal(settingsRefusal(error, t));
     } finally {
       setBusy(false);
     }

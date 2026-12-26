@@ -109,10 +109,7 @@ fn validate_artifact_specs(
             return Err("Artifact name cannot be empty.".into());
         }
         if spec.path.trim().is_empty() {
-            return Err(format!(
-                "Artifact « {} » : le chemin est obligatoire.",
-                name
-            ));
+            return Err(format!("Artifact “{}” needs a path.", name));
         }
         // Judged as text: a workflow travels between hosts, and on Windows
         // `Path` calls neither `/x` nor `C:x` absolute.
@@ -120,13 +117,13 @@ fn validate_artifact_specs(
         let drive = matches!(path.as_bytes(), [letter, b':', ..] if letter.is_ascii_alphabetic());
         if drive || path.starts_with(['/', '\\']) {
             return Err(format!(
-                "Artifact « {} » : chemin absolu interdit ({}). Utilisez un chemin relatif au workspace, ex. `.kronn/{}.md`.",
+                "Artifact “{}” cannot use the absolute path ({}). Use a path relative to the workspace such as `.kronn/{}.md`.",
                 name, spec.path, name
             ));
         }
         if path.split(['/', '\\']).any(|part| part == "..") {
             return Err(format!(
-                "Artifact « {} » : « .. » interdit dans le chemin ({}). Restez dans le workspace.",
+                "Artifact “{}” cannot use `..` in its path ({}). Keep it inside the workspace.",
                 name, spec.path
             ));
         }
@@ -189,8 +186,7 @@ fn validate_guards(g: &WorkflowGuards) -> Result<(), WorkflowRefusal> {
     if g.timeout_seconds == Some(0) {
         return Err(WorkflowRefusal {
             code: ApiErrorCode::WorkflowSaveTimeout,
-            detail: "Limite « durée max » : 0 seconde n'a pas de sens — laissez \
-                     vide pour le défaut, ou indiquez au moins 60 secondes."
+            detail: "A duration of zero seconds is invalid. Leave the maximum duration blank for the default or enter at least 60 seconds."
                 .into(),
             max: None,
         });
@@ -198,8 +194,7 @@ fn validate_guards(g: &WorkflowGuards) -> Result<(), WorkflowRefusal> {
     if g.max_llm_calls == Some(0) {
         return Err(WorkflowRefusal {
             code: ApiErrorCode::WorkflowSaveCalls,
-            detail: "Limite « appels IA max » : 0 stoppe le run avant le 1er step. \
-                     Laissez vide pour le défaut, ou indiquez au moins 1."
+            detail: "A limit of zero AI calls stops the run before the first step. Leave it blank for the default or enter at least 1."
                 .into(),
             max: None,
         });
@@ -207,8 +202,7 @@ fn validate_guards(g: &WorkflowGuards) -> Result<(), WorkflowRefusal> {
     if g.loop_detection_max_revisits == Some(0) {
         return Err(WorkflowRefusal {
             code: ApiErrorCode::WorkflowSaveRevisits,
-            detail: "Limite « détection de boucle » : 0 stoppe au 1er Goto. Laissez \
-                     vide pour le défaut, ou indiquez au moins 1."
+            detail: "A loop detection limit of zero stops the run at the first Goto. Leave it blank for the default or enter at least 1."
                 .into(),
             max: None,
         });
@@ -256,14 +250,14 @@ fn validate_on_failure_steps(steps: &[WorkflowStep]) -> Result<(), String> {
     for s in steps {
         if matches!(s.step_type, StepType::Gate) {
             return Err(format!(
-                "Étape de reprise « {} » : {} est interdite dans `on_failure` car le run a déjà échoué.",
-                s.name, s.step_type.interface_term()
+                "Recovery step “{}” cannot use {} in `on_failure` because the run has already failed.",
+                s.name, s.step_type.interface_term_en()
             ));
         }
         if matches!(s.step_type, StepType::DelegateSubtasks) {
             return Err(format!(
-                "Étape de reprise « {} » : « {} » est interdit dans `on_failure`. Une compensation ne peut pas lancer de nouveau travail.",
-                s.name, s.step_type.interface_term()
+                "Recovery step “{}” cannot use “{}” in `on_failure`. Recovery cannot start new work.",
+                s.name, s.step_type.interface_term_en()
             ));
         }
     }
@@ -275,29 +269,29 @@ fn validate_delegate_subtasks(s: &WorkflowStep) -> Result<(), String> {
     use crate::workflows::delegate_subtasks_step::{MAX_CONCURRENCY, MAX_REVIEW_ROUNDS};
     let Some(config) = s.delegate_subtasks.as_ref() else {
         return Err(format!(
-            "Étape {} « {} » : `delegate_subtasks` est obligatoire.",
-            StepType::DelegateSubtasks.interface_term(),
+            "Step {} “{}” — `delegate_subtasks` is required.",
+            StepType::DelegateSubtasks.interface_term_en(),
             s.name
         ));
     };
     if config.parent_task.trim().is_empty() {
         return Err(format!(
-            "Étape {} « {} » : `delegate_subtasks.parent_task` est obligatoire (référence ou gabarit, ex. `{{{{steps.garde.data.tacheId}}}}`).",
-            StepType::DelegateSubtasks.interface_term(),
+            "Step {} “{}” — `delegate_subtasks.parent_task` needs a reference or template such as `{{{{steps.garde.data.tacheId}}}}`.",
+            StepType::DelegateSubtasks.interface_term_en(),
             s.name
         ));
     }
     if config.worker_map.is_empty() && config.default_worker.is_none() {
         return Err(format!(
-            "Étape {} « {} » : déclarez `worker_map` ou `default_worker`.",
-            StepType::DelegateSubtasks.interface_term(),
+            "Step {} “{}” — Set `worker_map` or `default_worker`.",
+            StepType::DelegateSubtasks.interface_term_en(),
             s.name
         ));
     }
     if config.worker_map.keys().any(|key| key.trim().is_empty()) {
         return Err(format!(
-            "Étape {} « {} » : une clé de `worker_map` est vide.",
-            StepType::DelegateSubtasks.interface_term(),
+            "Step {} “{}” — A `worker_map` key is empty.",
+            StepType::DelegateSubtasks.interface_term_en(),
             s.name
         ));
     }
@@ -306,8 +300,8 @@ fn validate_delegate_subtasks(s: &WorkflowStep) -> Result<(), String> {
         .is_some_and(|value| value == 0 || value > MAX_CONCURRENCY)
     {
         return Err(format!(
-            "Étape {} « {} » : `concurrency` doit être entre 1 et {MAX_CONCURRENCY}.",
-            StepType::DelegateSubtasks.interface_term(),
+            "Step {} “{}” — `concurrency` must be between 1 and {MAX_CONCURRENCY}.",
+            StepType::DelegateSubtasks.interface_term_en(),
             s.name
         ));
     }
@@ -316,22 +310,22 @@ fn validate_delegate_subtasks(s: &WorkflowStep) -> Result<(), String> {
         .is_some_and(|value| value == 0 || value > MAX_REVIEW_ROUNDS)
     {
         return Err(format!(
-            "Étape {} « {} » : `max_review_rounds` doit être entre 1 et {MAX_REVIEW_ROUNDS}.",
-            StepType::DelegateSubtasks.interface_term(),
+            "Step {} “{}” — `max_review_rounds` must be between 1 and {MAX_REVIEW_ROUNDS}.",
+            StepType::DelegateSubtasks.interface_term_en(),
             s.name
         ));
     }
     if config.timeout_secs == Some(0) {
         return Err(format!(
-            "Étape {} « {} » : `timeout_secs` doit être > 0.",
-            StepType::DelegateSubtasks.interface_term(),
+            "Step {} “{}” — `timeout_secs` must be greater than zero.",
+            StepType::DelegateSubtasks.interface_term_en(),
             s.name
         ));
     }
     crate::api::orchestration::validate_new_validation_specs(&config.validations).map_err(|error| {
         format!(
-            "Étape {} « {} » : validations : {error}",
-            StepType::DelegateSubtasks.interface_term(),
+            "Step {} “{}” — Validation failed. {error}",
+            StepType::DelegateSubtasks.interface_term_en(),
             s.name
         )
     })
@@ -350,18 +344,19 @@ fn validate_exec_allowlist(entries: &[String]) -> Result<(), String> {
     for raw in entries {
         let entry = raw.trim();
         if entry.is_empty() {
-            return Err(
-                "Exec allowlist : chaque entrée doit être un nom de binaire non vide.".into(),
-            );
+            return Err("An Exec allowlist entry cannot be empty. Enter a binary name.".into());
         }
         if entry.contains('/') || entry.contains('\\') {
             return Err(format!(
-                "Exec allowlist « {} » : pas de séparateur de chemin (`/` ou `\\`). Utilisez juste le nom du binaire (ex. `npm`, `cargo`).",
+                "Exec allowlist entry “{}” contains a path separator (`/` or `\\`). Use only the binary name, such as `npm` or `cargo`.",
                 entry
             ));
         }
         if entry.contains("..") {
-            return Err(format!("Exec allowlist « {} » : « .. » interdit.", entry));
+            return Err(format!(
+                "Exec allowlist entry “{}” cannot contain `..`.",
+                entry
+            ));
         }
         // KT-2212 round 13: `~` and `:` too. On Windows an 8.3 short name
         // (`POWERS~1.EXE`) or a stream suffix (`x.exe::$DATA`) names another
@@ -372,7 +367,7 @@ fn validate_exec_allowlist(entries: &[String]) -> Result<(), String> {
         ];
         if entry.chars().any(|c| FORBIDDEN.contains(&c)) {
             return Err(format!(
-                "Exec allowlist « {} » : caractères spéciaux interdits. Utilisez un nom de binaire simple (ex. `npm`, `cargo`, `make`).",
+                "Exec allowlist entry “{}” contains special characters. Use a simple binary name such as `npm`, `cargo` or `make`.",
                 entry
             ));
         }
@@ -381,7 +376,7 @@ fn validate_exec_allowlist(entries: &[String]) -> Result<(), String> {
         // spelled with them is another program than the one it names.
         if !entry.is_ascii() || entry.chars().any(|c| c.is_ascii_control()) {
             return Err(format!(
-                "Exec allowlist « {} » : un nom de binaire s'écrit en caractères ASCII uniquement.",
+                "Exec allowlist entry “{}” must contain only ASCII characters.",
                 entry
             ));
         }
@@ -391,7 +386,7 @@ fn validate_exec_allowlist(entries: &[String]) -> Result<(), String> {
         // Every Exec command, setup command and inline source command is
         // checked here too.
         if let Some(refusal) = crate::core::quick_exec_rules::wrapper_command_refusal(entry) {
-            return Err(format!("Exec allowlist « {entry} » : {refusal}."));
+            return Err(format!("Exec allowlist entry “{entry}” — {refusal}."));
         }
     }
     Ok(())
@@ -462,24 +457,24 @@ fn validate_json_data_steps(steps: &[WorkflowStep]) -> Result<(), StepRefusal> {
             Some(p) => p,
             None => {
                 return Err(format!(
-                    "Étape {} « {} » : `json_data_payload` est obligatoire (le JSON à émettre).",
-                    StepType::JsonData.interface_term(),
+                    "Step {} “{}” — Set `json_data_payload` to the JSON to emit.",
+                    StepType::JsonData.interface_term_en(),
                     s.name
                 ));
             }
         };
         let serialized = serde_json::to_string(payload).map_err(|e| {
             format!(
-                "Étape {} « {} » : payload non sérialisable ({}).",
-                StepType::JsonData.interface_term(),
+                "Step {} “{}” — The payload could not be serialized ({}).",
+                StepType::JsonData.interface_term_en(),
                 s.name,
                 e
             )
         })?;
         if serialized.len() > MAX_PAYLOAD_BYTES {
             return Err(format!(
-                "Étape {} « {} » : payload de {} octets > limite {} ({} MiB). Pour des données plus volumineuses, utilisez une étape API qui pointe vers une vraie source.",
-                StepType::JsonData.interface_term(),
+                "Step {} “{}” — The payload is {} bytes and exceeds the limit of {} bytes ({} MiB). For more data, use an API step that reads from the source.",
+                StepType::JsonData.interface_term_en(),
                 s.name,
                 serialized.len(),
                 MAX_PAYLOAD_BYTES,
@@ -523,7 +518,7 @@ pub(crate) fn validate_launch_variables(
             .unwrap_or("");
         if d.required && val.is_empty() {
             return Err(format!(
-                "Variable « {label} » est obligatoire pour lancer ce workflow."
+                "Variable “{label}” is required to start this workflow."
             ));
         }
         if val.is_empty() {
@@ -531,14 +526,14 @@ pub(crate) fn validate_launch_variables(
         }
         if !d.accepts_value(val) {
             return Err(format!(
-                "Variable « {label} » utilise une option inactive ou inconnue."
+                "Variable “{label}” uses an inactive or unknown option."
             ));
         }
         if let Some(pat) = d.pattern.as_deref().filter(|p| !p.trim().is_empty()) {
             match regex_lite::Regex::new(&format!("^(?:{pat})$")) {
                 Ok(re) if !re.is_match(val) => {
                     return Err(format!(
-                        "Variable « {label} » = « {val} » ne respecte pas le format attendu ({pat})."
+                        "Variable “{label}” has the value “{val}”, which does not match the expected pattern ({pat})."
                     ));
                 }
                 Ok(_) => {}
@@ -606,7 +601,7 @@ fn known_step_directives(steps: &[WorkflowStep], saved: &[WorkflowStep]) -> Resu
             })
             .map_or(&[], |old| &old.directive_ids);
         crate::api::quick_prompts::known_directives(&step.directive_ids, kept)
-            .map_err(|e| format!("Étape « {} » : {e}", step.name))
+            .map_err(|e| format!("Step “{}” — {e}", step.name))
     })
 }
 
@@ -621,7 +616,7 @@ fn validate_gate_request_changes_targets(steps: &[WorkflowStep]) -> Result<(), S
     {
         if !matches!(gate.step_type, StepType::Gate) {
             return Err(format!(
-                "Étape « {} » : `gate_request_changes_targets` n'a de sens que sur une étape Gate.",
+                "Step “{}” — Only a Gate step can use `gate_request_changes_targets`.",
                 gate.name
             ));
         }
@@ -630,13 +625,13 @@ fn validate_gate_request_changes_targets(steps: &[WorkflowStep]) -> Result<(), S
         for target in &gate.gate_request_changes_targets {
             if target == &gate.name {
                 return Err(format!(
-                    "Étape Validation humaine « {} » : `gate_request_changes_targets` ne peut pas se désigner elle-même.",
+                    "Gate step “{}” cannot target itself in `gate_request_changes_targets`.",
                     gate.name
                 ));
             }
             let Some(target_pos) = steps.iter().position(|s| &s.name == target) else {
                 return Err(format!(
-                    "Étape Validation humaine « {} » : la cible `{target}` de `gate_request_changes_targets` n'existe pas dans ce workflow.",
+                    "Gate step “{}” — Target `{target}` in `gate_request_changes_targets` does not exist in this workflow.",
                     gate.name
                 ));
             };
@@ -644,13 +639,13 @@ fn validate_gate_request_changes_targets(steps: &[WorkflowStep]) -> Result<(), S
             // after it would jump forward and skip the Gate's own review.
             if gate_pos.is_some_and(|gate_pos| target_pos > gate_pos) {
                 return Err(format!(
-                    "Étape Validation humaine « {} » : la cible `{target}` de `gate_request_changes_targets` vient après cette validation.",
+                    "Gate step “{}” — Target `{target}` in `gate_request_changes_targets` comes after this gate.",
                     gate.name
                 ));
             }
             if !seen.insert(target) {
                 return Err(format!(
-                    "Étape Validation humaine « {} » : la cible `{target}` est listée deux fois dans `gate_request_changes_targets`.",
+                    "Gate step “{}” lists target `{target}` twice in `gate_request_changes_targets`.",
                     gate.name
                 ));
             }
@@ -674,7 +669,7 @@ pub fn validate_workflow_models(wf: &Workflow) -> Result<(), String> {
 fn validate_step_models(step: &WorkflowStep) -> Result<(), String> {
     let name = &step.name;
     crate::models::check_agent_settings_model(step.agent_settings.as_ref())
-        .map_err(|error| format!("Étape « {name} » : {error}"))?;
+        .map_err(|error| format!("Step “{name}” — {error}"))?;
     if let Some(delegate) = step.delegate_subtasks.as_ref() {
         let workers = delegate
             .worker_map
@@ -688,12 +683,12 @@ fn validate_step_models(step: &WorkflowStep) -> Result<(), String> {
             );
         for (key, worker) in workers {
             crate::models::setup::check_optional_model(worker.model.as_deref())
-                .map_err(|error| format!("Étape « {name} », agent délégué `{key}` : {error}"))?;
+                .map_err(|error| format!("Step “{name}”, delegated agent `{key}` — {error}"))?;
         }
     }
     if let Some(decide) = step.decide.as_ref() {
         crate::models::setup::check_optional_model(decide.model.as_deref())
-            .map_err(|error| format!("Étape « {name} », décision : {error}"))?;
+            .map_err(|error| format!("Step “{name}”, decision — {error}"))?;
     }
     let shadow_models = step
         .shadows
@@ -706,7 +701,7 @@ fn validate_step_models(step: &WorkflowStep) -> Result<(), String> {
         );
     for (shadow, agent) in shadow_models {
         crate::models::setup::check_optional_model(agent.and_then(|a| a.model.as_deref()))
-            .map_err(|error| format!("Étape « {name} », ombre « {shadow} » : {error}"))?;
+            .map_err(|error| format!("Step “{name}”, shadow “{shadow}” — {error}"))?;
     }
     Ok(())
 }
@@ -747,19 +742,19 @@ pub fn validate_sub_workflow_graph(
             // Cycle: the target is an ancestor on the current path.
             if path.iter().any(|a| a == target) {
                 return Err(format!(
-                    "Cycle de sous-workflows détecté : {} → {target} (un workflow ne peut pas se rappeler lui-même, même indirectement).",
+                    "Sub-workflow cycle detected ({} → {target}). A workflow cannot call itself, even indirectly.",
                     path.join(" → ")
                 ));
             }
             // Depth: path already holds the ancestors; descending one more.
             if path.len() >= MAX_SUBWORKFLOW_DEPTH {
                 return Err(format!(
-                    "Profondeur de sous-workflows trop grande (> {MAX_SUBWORKFLOW_DEPTH}) : {} → {target}.",
+                    "Sub-workflow depth exceeds {MAX_SUBWORKFLOW_DEPTH} ({} → {target}).",
                     path.join(" → ")
                 ));
             }
             let child_steps = graph.get(target).ok_or_else(|| {
-                format!("Le sous-workflow référencé « {target} » est introuvable (supprimé ? id erroné ?).")
+                format!("Referenced sub-workflow “{target}” was not found. Check the ID and whether the workflow still exists.")
             })?;
             // MVP: no Gate inside a sub-workflow (can't resume a nested gate).
             if child_steps
@@ -767,7 +762,7 @@ pub fn validate_sub_workflow_graph(
                 .any(|s| matches!(s.step_type, StepType::Gate))
             {
                 return Err(format!(
-                    "Le sous-workflow « {target} » contient une étape Gate — interdit en sous-workflow (un gate imbriqué n'est pas encore reprenable). Retirez le Gate du sous-workflow ou ne l'utilisez pas comme sous-workflow.",
+                    "Sub-workflow “{target}” contains a Gate step. A nested gate cannot resume. Remove the Gate or run this workflow on its own.",
                 ));
             }
             path.push(target.to_string());
@@ -830,8 +825,8 @@ pub(crate) fn validate_child_targets(
         let Some(child) = child else {
             if step.step_type == StepType::TriggerWorkflow {
                 return Err(format!(
-                    "Étape {} « {} » : le workflow « {target} » est introuvable (supprimé ? id erroné ?).",
-                    StepType::TriggerWorkflow.interface_term(),
+                    "Step {} “{}” — Workflow “{target}” was not found. Check the ID and whether the workflow still exists.",
+                    StepType::TriggerWorkflow.interface_term_en(),
                     step.name
                 ));
             }
@@ -862,19 +857,15 @@ fn foreach_worktree_refusal(wf: &Workflow) -> Option<ApiResponse<Workflow>> {
         MissingWorktree::NotRequested => (
             ApiErrorCode::SubWorkflowForeachNeedsWorktree,
             format!(
-                "Étape {} « {step} » : sa boucle foreach lit un fichier du worktree, le \
-                 workflow doit donc tourner dans un worktree git. Activez \
-                 `workspace_config.require_isolation: true`, ou enregistrez le workflow désactivé.",
-                StepType::SubWorkflow.interface_term()
+                "Step {} “{step}” — The foreach loop reads a file from a Git worktree. Set `workspace_config.require_isolation: true` or save the workflow as disabled.",
+                StepType::SubWorkflow.interface_term_en()
             ),
         ),
         MissingWorktree::NoProject => (
             ApiErrorCode::SubWorkflowForeachNeedsProject,
             format!(
-                "Étape {} « {step} » : sa boucle foreach demande un worktree git, et ce \
-                 workflow n'a pas de projet dont le tirer. Rattachez-le à un projet, ou \
-                 enregistrez-le désactivé.",
-                StepType::SubWorkflow.interface_term()
+                "Step {} “{step}” — The foreach loop needs a Git worktree. Attach the workflow to a project or save it as disabled.",
+                StepType::SubWorkflow.interface_term_en()
             ),
         ),
     };
@@ -1026,7 +1017,7 @@ pub(crate) fn validate_sub_workflow_parents(
         }
         validate_sub_workflow_graph(&parent.id, &graph[&parent.id], &graph).map_err(|e| {
             format!(
-                "Le workflow « {} » utilise celui-ci comme sous-workflow : {e}",
+                "Workflow “{}” uses this workflow as a sub-workflow. {e}",
                 parent.name
             )
         })?;
@@ -1072,19 +1063,19 @@ fn validate_owner_browser(s: &WorkflowStep, in_docker: bool) -> Result<(), Strin
     }
     if !matches!(s.step_type, StepType::Agent) {
         return Err(format!(
-            "Étape « {} » : `agent_settings.owner_browser` s’applique uniquement aux étapes Agent",
+            "Step “{}” — Only Agent steps can use `agent_settings.owner_browser`.",
             s.name
         ));
     }
     if let Some(why) = crate::models::AgentSettings::owner_browser_refusal(&s.agent) {
         return Err(format!(
-            "Étape « {} » : accès au navigateur du propriétaire refusé (`agent_settings.owner_browser`). {why}",
+            "Step “{}” — Access to the owner's browser was denied (`agent_settings.owner_browser`). {why}",
             s.name
         ));
     }
     if in_docker {
         return Err(format!(
-            "Étape « {} » : Sous Docker, le navigateur du propriétaire et son extension restent sur l’hôte. Désactivez `agent_settings.owner_browser`.",
+            "Step “{}” — Under Docker, the owner's browser and extension stay on the host. Turn off `agent_settings.owner_browser`.",
             s.name
         ));
     }
@@ -1113,21 +1104,21 @@ pub fn validate_step_required_fields(s: &WorkflowStep) -> Result<(), String> {
             )),
             chain,
         )
-        .map_err(|e| format!("Étape « {} » : {e}", s.name))?;
+        .map_err(|e| format!("Step “{}” — {e}", s.name))?;
     }
     crate::core::skill_versions::validate_pins(&s.skill_ids)
-        .map_err(|e| format!("Étape « {} » : {e}", s.name))?;
+        .map_err(|e| format!("Step “{}” — {e}", s.name))?;
     if let Some(max) = s.max_duration_secs {
         use crate::workflows::steps::MAX_STEP_DURATION_SECS;
         if max == 0 || max > MAX_STEP_DURATION_SECS {
             return Err(format!(
-                "Étape « {} » : indiquez une durée entre 1 et {MAX_STEP_DURATION_SECS} secondes pour `max_duration_secs` (valeur reçue : {max}). Omettez ce champ pour ne pas fixer de limite.",
+                "Step “{}” — Set `max_duration_secs` to a value between 1 and {MAX_STEP_DURATION_SECS} seconds (received {max}). Omit the field for no limit.",
                 s.name
             ));
         }
         if !matches!(s.step_type, StepType::Agent | StepType::Exec) {
             return Err(format!(
-                "Étape « {} » : `max_duration_secs` s’applique uniquement aux étapes Agent et Exec",
+                "Step “{}” — Only Agent and Exec steps can use `max_duration_secs`.",
                 s.name
             ));
         }
@@ -1135,28 +1126,26 @@ pub fn validate_step_required_fields(s: &WorkflowStep) -> Result<(), String> {
     match (s.quick_prompt_version, s.quick_prompt_id.as_deref()) {
         (Some(0), _) => {
             return Err(format!(
-                "Étape « {} » : les versions de Quick Prompt commencent à 1",
+                "Step “{}” — Quick Prompt versions start at 1.",
                 s.name
             ))
         }
-        (Some(_), None) => {
-            return Err(format!(
-                "Étape « {} » : renseignez `quick_prompt_id` pour choisir une version avec `quick_prompt_version`",
-                s.name
-            ))
-        }
+        (Some(_), None) => return Err(format!(
+            "Step “{}” — Using `quick_prompt_version` requires a linked Quick Prompt. Set `quick_prompt_id` to its ID.",
+            s.name
+        )),
         _ => {}
     }
     if let Some(tools) = s.agent_settings.as_ref().and_then(|a| a.tools.as_ref()) {
         if !matches!(s.step_type, StepType::Agent) {
             return Err(format!(
-                "Étape « {} » : `agent_settings.tools` s’applique uniquement aux étapes Agent",
+                "Step “{}” — Only Agent steps can use `agent_settings.tools`.",
                 s.name
             ));
         }
         tools
             .validate(&s.agent)
-            .map_err(|error| format!("Étape « {} » : {error}", s.name))?;
+            .map_err(|error| format!("Step “{}” — {error}", s.name))?;
     }
     validate_owner_browser(s, crate::core::env::is_docker())?;
     if !s.read_only_repos.is_empty() {
@@ -1164,7 +1153,7 @@ pub fn validate_step_required_fields(s: &WorkflowStep) -> Result<(), String> {
             || !matches!(s.agent, AgentType::ClaudeCode | AgentType::Codex)
         {
             return Err(format!(
-                "Étape « {} » : `read_only_repos` nécessite une étape Agent avec Claude Code ou Codex",
+                "Step “{}” — `read_only_repos` requires an Agent step with Claude Code or Codex.",
                 s.name
             ));
         }
@@ -1172,7 +1161,7 @@ pub fn validate_step_required_fields(s: &WorkflowStep) -> Result<(), String> {
             path.trim().is_empty() || !crate::core::scanner::resolve_host_path(path).is_absolute()
         }) {
             return Err(format!(
-                "Étape « {} » : indiquez les chemins absolus des dépôts locaux dans `read_only_repos`",
+                "Step “{}” — Use absolute paths to local repositories in `read_only_repos`.",
                 s.name
             ));
         }
@@ -1180,21 +1169,21 @@ pub fn validate_step_required_fields(s: &WorkflowStep) -> Result<(), String> {
     if let Some(room) = s.room_id.as_deref() {
         if !matches!(s.step_type, StepType::Agent) {
             return Err(format!(
-                "Étape « {} » : `room_id` ne s'applique qu'à une étape Agent.",
+                "Step “{}” — Only Agent steps can use `room_id`.",
                 s.name
             ));
         }
         if room.trim().is_empty() {
             return Err(format!(
-                "Étape {} « {} » : `room_id` ne peut pas être vide (retirez-le ou donnez un id de discussion, gabarit accepté).",
-                StepType::Agent.interface_term(),
+                "Step {} “{}” — `room_id` cannot be blank. Remove it or supply a discussion ID or template.",
+                StepType::Agent.interface_term_en(),
                 s.name
             ));
         }
         if !crate::workflows::step_room::can_carry_room(&s.agent) {
             return Err(format!(
-                "Étape {} « {} » : `room_id` demande Claude Code, Codex ou un agent HTTP (LiteLLM, Ollama, connexion custom), seuls agents que Kronn peut faire entrer dans une room.",
-                StepType::Agent.interface_term(),
+                "Step {} “{}” — `room_id` requires Claude Code, Codex or an HTTP agent (LiteLLM, Ollama or a custom connection). Kronn can only join these agents to a room.",
+                StepType::Agent.interface_term_en(),
                 s.name
             ));
         }
@@ -1209,8 +1198,8 @@ pub fn validate_step_required_fields(s: &WorkflowStep) -> Result<(), String> {
                 .unwrap_or(false);
             if !has_inline && !has_qp_ref {
                 return Err(format!(
-                        "Étape {} « {} » : `prompt_template` est obligatoire (ou bien liez un Quick Prompt via `quick_prompt_id`).",
-                        StepType::Agent.interface_term(),
+                        "Step {} “{}” — Set `prompt_template` or link a Quick Prompt with `quick_prompt_id`.",
+                        StepType::Agent.interface_term_en(),
                         s.name
                     ));
             }
@@ -1225,8 +1214,8 @@ pub fn validate_step_required_fields(s: &WorkflowStep) -> Result<(), String> {
                 .is_empty()
             {
                 return Err(format!(
-                    "Étape {} « {} » : `batch_quick_prompt_id` est obligatoire (le QP à fan-out).",
-                    StepType::BatchQuickPrompt.interface_term(),
+                    "Step {} “{}” — Set `batch_quick_prompt_id` to the Quick Prompt to run for each item.",
+                    StepType::BatchQuickPrompt.interface_term_en(),
                     s.name
                 ));
             }
@@ -1237,8 +1226,8 @@ pub fn validate_step_required_fields(s: &WorkflowStep) -> Result<(), String> {
                 .is_empty()
             {
                 return Err(format!(
-                        "Étape {} « {} » : `batch_items_from` est obligatoire (ex. `{{{{steps.fetch.data.items}}}}`).",
-                        StepType::BatchQuickPrompt.interface_term(),
+                        "Step {} “{}” — Set `batch_items_from` to the input list, for example `{{{{steps.fetch.data.items}}}}`.",
+                        StepType::BatchQuickPrompt.interface_term_en(),
                         s.name
                     ));
             }
@@ -1248,16 +1237,16 @@ pub fn validate_step_required_fields(s: &WorkflowStep) -> Result<(), String> {
                 Some(c) => c,
                 None => {
                     return Err(format!(
-                        "Étape {} « {} » : `notify_config` est obligatoire (URL + body).",
-                        StepType::Notify.interface_term(),
+                        "Step {} “{}” — `notify_config` must specify a URL and body.",
+                        StepType::Notify.interface_term_en(),
                         s.name
                     ))
                 }
             };
             if cfg.url.trim().is_empty() {
                 return Err(format!(
-                    "Étape {} « {} » : `notify_config.url` ne peut pas être vide.",
-                    StepType::Notify.interface_term(),
+                    "Step {} “{}” — `notify_config.url` cannot be blank.",
+                    StepType::Notify.interface_term_en(),
                     s.name
                 ));
             }
@@ -1271,15 +1260,15 @@ pub fn validate_step_required_fields(s: &WorkflowStep) -> Result<(), String> {
             if let Some(secs) = s.gate_auto_approve_after_secs {
                 if secs == 0 {
                     return Err(format!(
-                            "Étape {} « {} » : `gate_auto_approve_after_secs` doit être > 0 (un 0 reviendrait à supprimer la gate).",
-                            StepType::Gate.interface_term(),
+                            "Step {} “{}” — `gate_auto_approve_after_secs` must be greater than zero. Zero would bypass the gate.",
+                            StepType::Gate.interface_term_en(),
                             s.name
                         ));
                 }
                 if secs > 86400 {
                     return Err(format!(
-                            "Étape {} « {} » : `gate_auto_approve_after_secs` ne peut pas dépasser 86400s (24h). Reçu : {}s.",
-                            StepType::Gate.interface_term(),
+                            "Step {} “{}” — `gate_auto_approve_after_secs` cannot exceed 86400 seconds (24 hours). Received {} seconds.",
+                            StepType::Gate.interface_term_en(),
                             s.name, secs
                         ));
                 }
@@ -1298,16 +1287,16 @@ pub fn validate_step_required_fields(s: &WorkflowStep) -> Result<(), String> {
                 .is_empty()
             {
                 return Err(format!(
-                        "Étape {} « {} » : `sub_workflow_id` est requis (choisissez le workflow enfant à lancer).",
-                        StepType::SubWorkflow.interface_term(),
-                        s.name
-                    ));
+                    "Step {} “{}” — Set `sub_workflow_id` to the child workflow to run.",
+                    StepType::SubWorkflow.interface_term_en(),
+                    s.name
+                ));
             }
             if let Some(file) = s.sub_workflow_foreach_file.as_deref() {
                 crate::workflows::sub_workflow_step::validate_foreach_file(file).map_err(|e| {
                     format!(
-                        "Étape {} « {} » : {e}",
-                        StepType::SubWorkflow.interface_term(),
+                        "Step {} “{}” — {e}",
+                        StepType::SubWorkflow.interface_term_en(),
                         s.name
                     )
                 })?;
@@ -1322,8 +1311,8 @@ pub fn validate_step_required_fields(s: &WorkflowStep) -> Result<(), String> {
                 .is_empty()
             {
                 return Err(format!(
-                    "Étape {} « {} » : `sub_workflow_id` est requis (choisissez le workflow à lancer).",
-                    StepType::TriggerWorkflow.interface_term(),
+                    "Step {} “{}” — Set `sub_workflow_id` to the workflow to start.",
+                    StepType::TriggerWorkflow.interface_term_en(),
                     s.name
                 ));
             }
@@ -1331,22 +1320,22 @@ pub fn validate_step_required_fields(s: &WorkflowStep) -> Result<(), String> {
         StepType::PublishPageData => {
             let Some(config) = s.page_publish.as_ref() else {
                 return Err(format!(
-                    "Étape {} « {} » : `page_publish` est obligatoire.",
-                    StepType::PublishPageData.interface_term(),
+                    "Step {} “{}” — `page_publish` is required.",
+                    StepType::PublishPageData.interface_term_en(),
                     s.name
                 ));
             };
             if config.page_id.trim().is_empty() {
                 return Err(format!(
-                    "Étape {} « {} » : `page_publish.page_id` est obligatoire.",
-                    StepType::PublishPageData.interface_term(),
+                    "Step {} “{}” — `page_publish.page_id` is required.",
+                    StepType::PublishPageData.interface_term_en(),
                     s.name
                 ));
             }
             if config.writes.is_empty() {
                 return Err(format!(
-                    "Étape {} « {} » : configurez au moins une écriture de dataset.",
-                    StepType::PublishPageData.interface_term(),
+                    "Step {} “{}” — Configure at least one dataset write.",
+                    StepType::PublishPageData.interface_term_en(),
                     s.name
                 ));
             }
@@ -1356,8 +1345,8 @@ pub fn validate_step_required_fields(s: &WorkflowStep) -> Result<(), String> {
                     || (needs_value && write.value_from.trim().is_empty())
                 {
                     return Err(format!(
-                        "Étape {} « {} » : chaque écriture requiert `dataset` et `value_from`.",
-                        StepType::PublishPageData.interface_term(),
+                        "Step {} “{}” — Each write requires `dataset` and `value_from`.",
+                        StepType::PublishPageData.interface_term_en(),
                         s.name
                     ));
                 }
@@ -1370,8 +1359,8 @@ pub fn validate_step_required_fields(s: &WorkflowStep) -> Result<(), String> {
                         .is_empty()
                 {
                     return Err(format!(
-                        "Étape {} « {} » : une écriture upsert requiert `key_field`.",
-                        StepType::PublishPageData.interface_term(),
+                        "Step {} “{}” — An upsert requires `key_field`.",
+                        StepType::PublishPageData.interface_term_en(),
                         s.name
                     ));
                 }
@@ -1380,29 +1369,29 @@ pub fn validate_step_required_fields(s: &WorkflowStep) -> Result<(), String> {
         StepType::CollectApiData => {
             let Some(config) = s.collect_api_data.as_ref() else {
                 return Err(format!(
-                    "Étape {} « {} » : `collect_api_data` est obligatoire.",
-                    StepType::CollectApiData.interface_term(),
+                    "Step {} “{}” — `collect_api_data` is required.",
+                    StepType::CollectApiData.interface_term_en(),
                     s.name
                 ));
             };
             if config.sources.is_empty() {
                 return Err(format!(
-                    "Étape {} « {} » : configurez au moins une source action rapide API ou CLI.",
-                    StepType::CollectApiData.interface_term(),
+                    "Step {} “{}” — Configure at least one API or CLI quick action as a source.",
+                    StepType::CollectApiData.interface_term_en(),
                     s.name
                 ));
             }
             if config.sources.len() > 50 {
                 return Err(format!(
-                    "Étape {} « {} » : 50 sources maximum.",
-                    StepType::CollectApiData.interface_term(),
+                    "Step {} “{}” — Use at most 50 sources.",
+                    StepType::CollectApiData.interface_term_en(),
                     s.name
                 ));
             }
             if matches!(config.concurrent_limit, Some(0 | 21..)) {
                 return Err(format!(
-                    "Étape {} « {} » : la concurrence doit être comprise entre 1 et 20.",
-                    StepType::CollectApiData.interface_term(),
+                    "Step {} “{}” — Concurrency must be between 1 and 20.",
+                    StepType::CollectApiData.interface_term_en(),
                     s.name
                 ));
             }
@@ -1415,16 +1404,16 @@ pub fn validate_step_required_fields(s: &WorkflowStep) -> Result<(), String> {
                     })
                 {
                     return Err(format!(
-                        "Étape {} « {} » : alias source invalide `{}`.",
-                        StepType::CollectApiData.interface_term(),
+                        "Step {} “{}” — Invalid source alias `{}`.",
+                        StepType::CollectApiData.interface_term_en(),
                         s.name,
                         source.alias
                     ));
                 }
                 if !aliases.insert(alias) {
                     return Err(format!(
-                        "Étape {} « {} » : alias source dupliqué `{alias}`.",
-                        StepType::CollectApiData.interface_term(),
+                        "Step {} “{}” — Duplicate source alias `{alias}`.",
+                        StepType::CollectApiData.interface_term_en(),
                         s.name
                     ));
                 }
@@ -1437,23 +1426,23 @@ pub fn validate_step_required_fields(s: &WorkflowStep) -> Result<(), String> {
                     != 1
                 {
                     return Err(format!(
-                        "Étape {} « {} » : chaque source requiert exactement une action rapide API ou CLI.",
-                        StepType::CollectApiData.interface_term(),
+                        "Step {} “{}” — Each source needs exactly one API or CLI quick action.",
+                        StepType::CollectApiData.interface_term_en(),
                         s.name
                     ));
                 }
                 if let Some(exec) = &source.quick_exec {
                     if exec.command.trim().is_empty() {
                         return Err(format!(
-                            "Étape {} « {} » : la source `{alias}` requiert la commande de son action rapide CLI.",
-                            StepType::CollectApiData.interface_term(),
+                            "Step {} “{}” — Source `{alias}` needs the command for its CLI quick action.",
+                            StepType::CollectApiData.interface_term_en(),
                             s.name
                         ));
                     }
                     if exec.args.len() > 64 || matches!(exec.timeout_secs, Some(0 | 1801..)) {
                         return Err(format!(
-                            "Étape {} « {} » : configuration d'action rapide CLI invalide pour `{alias}`.",
-                            StepType::CollectApiData.interface_term(),
+                            "Step {} “{}” — Invalid CLI quick action configuration for `{alias}`.",
+                            StepType::CollectApiData.interface_term_en(),
                             s.name
                         ));
                     }
@@ -1463,15 +1452,15 @@ pub fn validate_step_required_fields(s: &WorkflowStep) -> Result<(), String> {
         StepType::Decide => {
             let Some(config) = s.decide.as_ref() else {
                 return Err(format!(
-                    "Étape {} « {} » : `decide` est obligatoire.",
-                    StepType::Decide.interface_term(),
+                    "Step {} “{}” — `decide` is required.",
+                    StepType::Decide.interface_term_en(),
                     s.name
                 ));
             };
             if let Some(problem) = crate::workflows::decide_step::config_problem(config) {
                 return Err(format!(
-                    "Étape {} « {} » : {problem}.",
-                    StepType::Decide.interface_term(),
+                    "Step {} “{}” — {problem}.",
+                    StepType::Decide.interface_term_en(),
                     s.name
                 ));
             }
@@ -1480,8 +1469,8 @@ pub fn validate_step_required_fields(s: &WorkflowStep) -> Result<(), String> {
             use crate::models::TaskBoardOperation as Op;
             let Some(config) = s.task_board.as_ref() else {
                 return Err(format!(
-                    "Étape {} « {} » : `task_board` est obligatoire.",
-                    StepType::TaskBoard.interface_term(),
+                    "Step {} “{}” — `task_board` is required.",
+                    StepType::TaskBoard.interface_term_en(),
                     s.name
                 ));
             };
@@ -1491,8 +1480,8 @@ pub fn validate_step_required_fields(s: &WorkflowStep) -> Result<(), String> {
                     && crate::workflows::task_board_step::validate_tag(tag).is_err())
             {
                 return Err(format!(
-                    "Étape {} « {} » : `task_board.tag` doit être un tag de 1 à 80 caractères, sans virgule.",
-                    StepType::TaskBoard.interface_term(),
+                    "Step {} “{}” — `task_board.tag` must contain 1 to 80 characters without commas.",
+                    StepType::TaskBoard.interface_term_en(),
                     s.name
                 ));
             }
@@ -1504,12 +1493,12 @@ pub fn validate_step_required_fields(s: &WorkflowStep) -> Result<(), String> {
                 }
                 Op::Move => (config.task.trim().is_empty()
                     || (config.before.trim().is_empty() && config.column.trim().is_empty()))
-                .then_some("task, et before ou column"),
+                .then_some("task and either before or column"),
             };
             if let Some(field) = missing {
                 return Err(format!(
-                    "Étape {} « {} » : cette opération requiert `{field}`.",
-                    StepType::TaskBoard.interface_term(),
+                    "Step {} “{}” — This operation requires `{field}`.",
+                    StepType::TaskBoard.interface_term_en(),
                     s.name
                 ));
             }
@@ -1517,22 +1506,22 @@ pub fn validate_step_required_fields(s: &WorkflowStep) -> Result<(), String> {
         StepType::TransformData => {
             let Some(config) = s.transform_data.as_ref() else {
                 return Err(format!(
-                    "Étape {} « {} » : `transform_data` est obligatoire.",
-                    StepType::TransformData.interface_term(),
+                    "Step {} “{}” — `transform_data` is required.",
+                    StepType::TransformData.interface_term_en(),
                     s.name
                 ));
             };
             if config.input_from.trim().is_empty() || config.fields.is_empty() {
                 return Err(format!(
-                    "Étape {} « {} » : configurez une entrée et au moins un champ de sortie.",
-                    StepType::TransformData.interface_term(),
+                    "Step {} “{}” — Configure an input and at least one output field.",
+                    StepType::TransformData.interface_term_en(),
                     s.name
                 ));
             }
             if config.fields.len() > 200 {
                 return Err(format!(
-                    "Étape {} « {} » : 200 champs de sortie maximum.",
-                    StepType::TransformData.interface_term(),
+                    "Step {} “{}” — Use at most 200 output fields.",
+                    StepType::TransformData.interface_term_en(),
                     s.name
                 ));
             }
@@ -1541,8 +1530,8 @@ pub fn validate_step_required_fields(s: &WorkflowStep) -> Result<(), String> {
                 let target = field.target.trim();
                 if target.is_empty() || field.source.trim().is_empty() {
                     return Err(format!(
-                        "Étape {} « {} » : chaque règle requiert `target` et `source`.",
-                        StepType::TransformData.interface_term(),
+                        "Step {} “{}” — Each rule requires `target` and `source`.",
+                        StepType::TransformData.interface_term_en(),
                         s.name
                     ));
                 }
@@ -1553,22 +1542,22 @@ pub fn validate_step_required_fields(s: &WorkflowStep) -> Result<(), String> {
                         })
                 }) {
                     return Err(format!(
-                        "Étape {} « {} » : cible invalide `{target}`.",
-                        StepType::TransformData.interface_term(),
+                        "Step {} “{}” — Invalid target `{target}`.",
+                        StepType::TransformData.interface_term_en(),
                         s.name
                     ));
                 }
                 if !targets.insert(target) {
                     return Err(format!(
-                        "Étape {} « {} » : cible dupliquée `{target}`.",
-                        StepType::TransformData.interface_term(),
+                        "Step {} “{}” — Duplicate target `{target}`.",
+                        StepType::TransformData.interface_term_en(),
                         s.name
                     ));
                 }
                 if let Err(error) = serde_json_path::JsonPath::parse(field.source.trim()) {
                     return Err(format!(
-                        "Étape {} « {} » : JSONPath invalide `{}` ({error}).",
-                        StepType::TransformData.interface_term(),
+                        "Step {} “{}” — Invalid JSONPath `{}` ({error}).",
+                        StepType::TransformData.interface_term_en(),
                         s.name,
                         field.source
                     ));
@@ -1638,14 +1627,14 @@ fn validate_sub_workflow_foreach_concurrency(
 
     let Some(limit) = limit else {
         return Err(format!(
-            "Étape {} « {} » : `concurrency_key` laisse se chevaucher des runs de clés différentes, alors que la boucle foreach d'un sous-workflow est séquentielle dans le worktree partagé. Activez `workspace_config.require_isolation: true` pour que chaque run ait son propre worktree, ou retirez la clé.",
-            StepType::SubWorkflow.interface_term(),
+            "Step {} “{}” — `concurrency_key` allows runs with different keys to overlap. A foreach loop runs sequentially in a shared worktree. Set `workspace_config.require_isolation: true` to give each run its own worktree or remove the key.",
+            StepType::SubWorkflow.interface_term_en(),
             step.name
         ));
     };
     Err(format!(
-        "Étape {} « {} » : `concurrency_limit: {limit}` règle le chevauchement de runs complets du workflow et ne parallélise pas les éléments d'une boucle foreach, séquentielle dans le worktree partagé. Activez `workspace_config.require_isolation: true` pour que chaque run ait son propre worktree, retirez la valeur (ou mettez-la à 1), ou utilisez une étape Quick Prompt en lot pour un fan-out parallèle.",
-        StepType::SubWorkflow.interface_term(),
+        "Step {} “{}” — `concurrency_limit: {limit}` controls how many workflow runs can overlap. It cannot run foreach items in parallel in the shared worktree. Set `workspace_config.require_isolation: true` to give each run its own worktree, remove the limit or set it to 1. Use a Batch QP step for parallel items.",
+        StepType::SubWorkflow.interface_term_en(),
         step.name
     ))
 }
@@ -1658,7 +1647,7 @@ fn validate_api_call_minimum(s: &WorkflowStep, is_batch: bool) -> Result<(), Str
     } else {
         StepType::ApiCall
     }
-    .interface_term();
+    .interface_term_en();
     let has_qa_ref = s
         .quick_api_id
         .as_deref()
@@ -1678,7 +1667,7 @@ fn validate_api_call_minimum(s: &WorkflowStep, is_batch: bool) -> Result<(), Str
             .is_empty()
         {
             return Err(format!(
-                "Étape {} « {} » : `api_endpoint_path` est obligatoire (ex. `/rest/api/3/issue/{{{{issue_key}}}}`).",
+                "Step {} “{}” — Set `api_endpoint_path`, for example `/rest/api/3/issue/{{{{issue_key}}}}`.",
                 kind, s.name
             ));
         }
@@ -1690,7 +1679,7 @@ fn validate_api_call_minimum(s: &WorkflowStep, is_batch: bool) -> Result<(), Str
             .unwrap_or(false);
         if !has_plugin {
             return Err(format!(
-                "Étape {} « {} » : il faut soit `api_plugin_slug` (registry MCP) soit `quick_api_id` (action rapide API enregistrée).",
+                "Step {} “{}” — Set either `api_plugin_slug` (MCP registry) or `quick_api_id` (saved API quick action).",
                 kind, s.name
             ));
         }
@@ -1703,13 +1692,13 @@ fn validate_api_call_minimum(s: &WorkflowStep, is_batch: bool) -> Result<(), Str
             .is_empty()
     {
         return Err(format!(
-            "Étape {} « {} » : `batch_items_from` est obligatoire (la source d'items à itérer).",
-            StepType::BatchApiCall.interface_term(),
+            "Step {} “{}” — Set `batch_items_from` to the list to process.",
+            StepType::BatchApiCall.interface_term_en(),
             s.name
         ));
     }
     crate::workflows::api_call_binary::resolve_binary_policy(s)
-        .map_err(|error| format!("Étape {} « {} » : {error}", kind, s.name))?;
+        .map_err(|error| format!("Step {} “{}” — {error}", kind, s.name))?;
     Ok(())
 }
 
@@ -1867,15 +1856,15 @@ fn validate_exec_steps_under(
         if !s.exec_script_files.is_empty() {
             if !matches!(s.step_type, StepType::Exec) {
                 return Err(format!(
-                    "Étape « {} » : `exec_script_files` s’applique uniquement aux étapes Exec.",
+                    "Step “{}” — Only Exec steps can use `exec_script_files`.",
                     s.name
                 ));
             }
             crate::core::approved_scripts::validate_declaration(&s.exec_script_files).map_err(
                 |error| {
                     format!(
-                        "Étape {} « {} » : {error}",
-                        StepType::Exec.interface_term(),
+                        "Step {} “{}” — {error}",
+                        StepType::Exec.interface_term_en(),
                         s.name
                     )
                 },
@@ -1889,8 +1878,8 @@ fn validate_exec_steps_under(
                     )
                     .map_err(|error| {
                         format!(
-                            "Étape {} « {} », source « {} » : {error}",
-                            StepType::CollectApiData.interface_term(),
+                            "Step {} “{}”, source “{}” — {error}",
+                            StepType::CollectApiData.interface_term_en(),
                             s.name,
                             source.alias
                         )
@@ -1901,8 +1890,8 @@ fn validate_exec_steps_under(
                     let cmd = exec.command.trim();
                     if let Err(error) = validate_exec_allowlist(&[cmd.to_string()]) {
                         return Err(format!(
-                            "Étape {} « {} », source « {} » : {}",
-                            StepType::CollectApiData.interface_term(),
+                            "Step {} “{}”, source “{}” — {}",
+                            StepType::CollectApiData.interface_term_en(),
                             s.name,
                             source.alias,
                             error
@@ -1912,21 +1901,21 @@ fn validate_exec_steps_under(
                         crate::core::quick_exec_rules::quick_exec_command_refusal(cmd)
                     {
                         return Err(format!(
-                            "Étape {} « {} », source « {} » : `{}` ne peut pas servir de commande Quick Exec ({refusal}). Indiquez directement le nom du programme.",
-                            s.step_type.interface_term(), s.name, source.alias, cmd
+                            "Step {} “{}”, source “{}” — `{}` cannot be used as a Quick Exec command ({refusal}). Name the program directly.",
+                            s.step_type.interface_term_en(), s.name, source.alias, cmd
                         ));
                     }
                     if !allowlist.iter().any(|allowed| allowed == cmd) {
                         return Err(format!(
-                            "Étape {} « {} », source « {} » : binaire `{}` absent de l'allowlist du workflow.",
-                            StepType::CollectApiData.interface_term(),
-                            s.name, source.alias, cmd
+                            "Step {} “{}”, source “{}” — Binary `{}` is missing from the workflow allowlist. Allowed binaries [{}].",
+                            StepType::CollectApiData.interface_term_en(),
+                            s.name, source.alias, cmd, allowlist.join(", ")
                         ));
                     }
                     if exec.args.len() > MAX_ARGS {
                         return Err(format!(
-                            "Étape {} « {} », source « {} » : trop d'arguments ({}, max {}).",
-                            StepType::CollectApiData.interface_term(),
+                            "Step {} “{}”, source “{}” — Too many arguments ({} given, maximum {}).",
+                            StepType::CollectApiData.interface_term_en(),
                             s.name,
                             source.alias,
                             exec.args.len(),
@@ -1935,8 +1924,8 @@ fn validate_exec_steps_under(
                     }
                     if matches!(exec.timeout_secs, Some(0 | 1801..)) {
                         return Err(format!(
-                            "Étape {} « {} », source « {} » : timeout hors limites (1-{} s).",
-                            StepType::CollectApiData.interface_term(),
+                            "Step {} “{}”, source “{}” — Timeout must be between 1 and {} seconds.",
+                            StepType::CollectApiData.interface_term_en(),
                             s.name,
                             source.alias,
                             MAX_TIMEOUT_SECS
@@ -1978,8 +1967,8 @@ fn validate_exec_steps_under(
             Some(c) if !c.is_empty() => c,
             _ => {
                 return Err(format!(
-                    "Étape {} « {} » : `exec_command` est obligatoire (le binaire à exécuter).",
-                    StepType::Exec.interface_term(),
+                    "Step {} “{}” — Set `exec_command` to the binary to run.",
+                    StepType::Exec.interface_term_en(),
                     s.name
                 ))
             }
@@ -1988,23 +1977,23 @@ fn validate_exec_steps_under(
         // character-level discipline (rejects `bash -c`, `npm; rm`, etc.).
         if let Err(e) = validate_exec_allowlist(&[cmd.to_string()]) {
             return Err(format!(
-                "Étape {} « {} » : {}",
-                StepType::Exec.interface_term(),
+                "Step {} “{}” — {}",
+                StepType::Exec.interface_term_en(),
                 s.name,
                 e
             ));
         }
         if allowlist.is_empty() {
             return Err(format!(
-                "Étape {} « {} » : impossible — l'allowlist du workflow est vide. Configurez `exec_allowlist` avec les binaires autorisés (ex. [\"npm\", \"cargo\"]).",
-                StepType::Exec.interface_term(),
+                "Step {} “{}” — Cannot run `{cmd}` because the workflow allowlist is empty. Add permitted binaries to `exec_allowlist`, for example `[\"npm\", \"cargo\"]`.",
+                StepType::Exec.interface_term_en(),
                 s.name
             ));
         }
         if !allowlist.iter().any(|a| a == cmd) {
             return Err(format!(
-                "Étape {} « {} » : binaire `{}` absent de l'allowlist. Allowlist actuelle : [{}].",
-                StepType::Exec.interface_term(),
+                "Step {} “{}” — Binary `{}` is missing from the workflow allowlist. Allowed binaries [{}].",
+                StepType::Exec.interface_term_en(),
                 s.name,
                 cmd,
                 allowlist.join(", ")
@@ -2012,8 +2001,8 @@ fn validate_exec_steps_under(
         }
         if s.exec_args.len() > MAX_ARGS {
             return Err(format!(
-                "Étape {} « {} » : trop d'arguments ({}, max {}).",
-                StepType::Exec.interface_term(),
+                "Step {} “{}” — Too many arguments ({} given, maximum {}).",
+                StepType::Exec.interface_term_en(),
                 s.name,
                 s.exec_args.len(),
                 MAX_ARGS
@@ -2069,15 +2058,8 @@ fn validate_exec_steps_under(
                 first.contains(' ') || first.contains(';') || first.contains('|');
             if looks_like_oneliner && first != "-c" {
                 return Err(format!(
-                    "Étape {} « {step} » : commande `{shell}` avec un argument multi-mots `{arg}` — \
-                     `{shell}` interprète le premier arg comme un nom de FICHIER, pas comme une commande. \
-                     Choisissez l'une des deux formes :\n\
-                     - Pour un binaire simple : `exec_command=<binaire>`, `exec_args=[<args…>]` \
-                     (ex. `make` + `[\"test\"]` au lieu de `bash` + `[\"make test\"]`).\n\
-                     - Pour une ligne shell : `exec_command=bash`, `exec_args=[\"-c\", \"<votre-commande>\"]` \
-                     (ex. `bash` + `[\"-c\", \"make test\"]`). Une valeur de template va en argument \
-                     positionnel, jamais dans le script : `[\"-c\", \"echo \\\"$1\\\"\", \"_\", \"{{{{issue.title}}}}\"]`.",
-                    StepType::Exec.interface_term(),
+                    "Step {} “{step}” — `{shell}` treats the multi-word argument `{arg}` as a file name. For a single program, use `exec_command=make` and `exec_args=[\"test\"]`.\nFor a shell command, use `exec_command=bash` and `exec_args=[\"-c\", \"make test\"]`. Pass template values as positional arguments outside the script, for example `[\"-c\", \"echo \\\"$1\\\"\", \"_\", \"{{{{issue.title}}}}\"]`.",
+                    StepType::Exec.interface_term_en(),
                     step = s.name,
                     shell = cmd,
                     arg = first,
@@ -2095,16 +2077,16 @@ fn validate_exec_steps_under(
         {
             if let Err(e) = validate_exec_allowlist(&[setup_cmd.to_string()]) {
                 return Err(format!(
-                    "Étape {} « {} » setup : {}",
-                    StepType::Exec.interface_term(),
+                    "Step {} “{}” setup — {}",
+                    StepType::Exec.interface_term_en(),
                     s.name,
                     e
                 ));
             }
             if !allowlist.iter().any(|a| a == setup_cmd) {
                 return Err(format!(
-                    "Étape {} « {} » setup : binaire `{}` absent de l'allowlist. Allowlist : [{}].",
-                    StepType::Exec.interface_term(),
+                    "Step {} “{}” setup — Binary `{}` is missing from the workflow allowlist. Allowed binaries [{}].",
+                    StepType::Exec.interface_term_en(),
                     s.name,
                     setup_cmd,
                     allowlist.join(", ")
@@ -2112,8 +2094,8 @@ fn validate_exec_steps_under(
             }
             if s.exec_setup_args.len() > MAX_ARGS {
                 return Err(format!(
-                    "Étape {} « {} » setup : trop d'arguments ({}, max {}).",
-                    StepType::Exec.interface_term(),
+                    "Step {} “{}” setup — Too many arguments ({} given, maximum {}).",
+                    StepType::Exec.interface_term_en(),
                     s.name,
                     s.exec_setup_args.len(),
                     MAX_ARGS
@@ -2136,8 +2118,8 @@ fn validate_exec_steps_under(
                     first.contains(' ') || first.contains(';') || first.contains('|');
                 if looks_like_oneliner && first != "-c" {
                     return Err(format!(
-                        "Étape {} « {} » setup : `{}` avec argument multi-mots `{}` — utilisez `bash` + `[\"-c\", \"<commande>\"]`.",
-                        StepType::Exec.interface_term(),
+                        "Step {} “{}” setup — `{}` received the multi-word argument `{}`. Use `bash` with `[\"-c\", \"<command>\"]`.",
+                        StepType::Exec.interface_term_en(),
                         s.name, setup_cmd, first
                     ));
                 }
@@ -2146,10 +2128,8 @@ fn validate_exec_steps_under(
         if let Some(t) = s.exec_timeout_secs {
             if t == 0 || t > ceiling {
                 return Err(format!(
-                    "Étape {} « {} » : `exec_timeout_secs` doit être entre 1 et {} (reçu : {}). \
-                     Le plafond est de {} s : relevez-le dans Paramètres > Workers, ou dans les \
-                     réglages du projet du workflow (au plus {} s).",
-                    StepType::Exec.interface_term(),
+                    "Step {} “{}” — `exec_timeout_secs` must be between 1 and {} seconds (received {}). Raise the {} second limit in Settings > Workers or in the workflow project settings (maximum {} seconds).",
+                    StepType::Exec.interface_term_en(),
                     s.name,
                     ceiling,
                     t,
@@ -2279,8 +2259,8 @@ async fn pin_exec_script_files(
     };
     let Some(root) = carrying_repository_root(state, project_id).await? else {
         return Err(format!(
-            "Étape {} « {first} » : les scripts du dépôt demandent un projet. Rattachez le workflow au projet dont le dépôt les contient.",
-            StepType::Exec.interface_term()
+            "Step {} “{first}” — Repository scripts need a project. Attach the workflow to the project containing the scripts.",
+            StepType::Exec.interface_term_en()
         ));
     };
     let chains = [(steps, stored_steps), (on_failure, stored_failure)];
@@ -2328,8 +2308,8 @@ async fn pin_exec_script_files(
             };
             checked.map_err(|error| {
                 format!(
-                    "Étape {} « {} » : {error}",
-                    StepType::Exec.interface_term(),
+                    "Step {} “{}” — {error}",
+                    StepType::Exec.interface_term_en(),
                     step.name
                 )
             })?;
@@ -2479,14 +2459,17 @@ async fn validate_saved_quick_exec_refs(
         .await
         .map_err(|error| StepRefusal {
             step: None,
-            detail: format!("Impossible de valider les actions rapides CLI : {error}"),
+            detail: format!("Could not validate CLI quick actions. {error}"),
         })?;
     for (step_name, alias, id, item) in resolved {
         let Some(item) = item else {
-            return Err(StepRefusal::at(&step_name, format!(
-                "Étape {} « {step_name} », source « {alias} » : action rapide CLI `{id}` introuvable.",
-                StepType::CollectApiData.interface_term()
-            )));
+            return Err(StepRefusal::at(
+                &step_name,
+                format!(
+                "Step {} “{step_name}”, source “{alias}” — CLI quick action `{id}` was not found.",
+                StepType::CollectApiData.interface_term_en()
+            ),
+            ));
         };
         if item
             .project_id
@@ -2494,15 +2477,15 @@ async fn validate_saved_quick_exec_refs(
             .is_some_and(|quick_exec_project| Some(quick_exec_project) != workflow_project_id)
         {
             return Err(StepRefusal::at(&step_name, format!(
-                "Étape {} « {step_name} », source « {alias} » : l'action rapide CLI `{id}` appartient à un autre projet.",
-                StepType::CollectApiData.interface_term()
+                "Step {} “{step_name}”, source “{alias}” — CLI quick action `{id}` belongs to another project.",
+                StepType::CollectApiData.interface_term_en()
             )));
         }
         if !allowlist.iter().any(|allowed| allowed == &item.command) {
             return Err(StepRefusal::at(&step_name, format!(
-                "Étape {} « {step_name} », source « {alias} » : binaire `{}` de l'action rapide CLI `{id}` absent de l'allowlist du workflow.",
-                StepType::CollectApiData.interface_term(),
-                item.command
+                "Step {} “{step_name}”, source “{alias}” — Binary `{}` from CLI quick action `{id}` is missing from the workflow allowlist. Allowed binaries [{}].",
+                StepType::CollectApiData.interface_term_en(),
+                item.command, allowlist.join(", ")
             )));
         }
     }
@@ -4500,7 +4483,7 @@ async fn create_written(
     if let Err(errors) = crate::workflows::template::validate_step_references(&req.steps) {
         return Json(ApiResponse::err_coded(
             ApiErrorCode::WorkflowSaveReferences,
-            format!("Références d'étapes invalides :\n- {}", errors.join("\n- ")),
+            format!("Invalid step references\n- {}", errors.join("\n- ")),
         ));
     }
 
@@ -5582,7 +5565,7 @@ async fn prepare_update(
         if let Err(errors) = crate::workflows::template::validate_step_references(steps) {
             return Err(ApiResponse::err_coded(
                 ApiErrorCode::WorkflowSaveReferences,
-                format!("Références d'étapes invalides :\n- {}", errors.join("\n- ")),
+                format!("Invalid step references\n- {}", errors.join("\n- ")),
             ));
         }
     }
@@ -6744,8 +6727,8 @@ pub fn validate_foreach_files(wf: &Workflow) -> Result<(), String> {
         if let Some(file) = step.sub_workflow_foreach_file.as_deref() {
             crate::workflows::sub_workflow_step::validate_foreach_file(file).map_err(|e| {
                 format!(
-                    "Étape {} « {} » : {e}",
-                    StepType::SubWorkflow.interface_term(),
+                    "Step {} “{}” — {e}",
+                    StepType::SubWorkflow.interface_term_en(),
                     step.name
                 )
             })?;
@@ -6788,7 +6771,7 @@ fn check_import_definition(wf: &Workflow, kept: &[KeptLine]) -> Result<(), Workf
     crate::workflows::template::validate_step_references(&wf.steps).map_err(|errors| {
         WorkflowRefusal::new(
             ApiErrorCode::WorkflowSaveReferences,
-            format!("Références d'étapes invalides :\n- {}", errors.join("\n- ")),
+            format!("Invalid step references\n- {}", errors.join("\n- ")),
         )
     })?;
     if let Some(ref guards) = wf.guards {
@@ -6959,7 +6942,7 @@ pub fn remap_workflow_step_dependencies(
             Ok(())
         } else if require_complete_bundle {
             Err(format!(
-                "L’étape « {step_name} » référence {kind} `{id}`, qui manque au bundle. Ré-exportez le workflow source avec Kronn 0.10.0 ou plus récent."
+                "Step “{step_name}” references {kind} `{id}`, which is missing from the bundle. Export the source workflow again with Kronn 0.10.0 or later."
             ))
         } else {
             Ok(())
@@ -6967,25 +6950,25 @@ pub fn remap_workflow_step_dependencies(
     };
 
     if let Some(id) = &mut step.quick_prompt_id {
-        remap_required("le Quick Prompt", &step.name, id, quick_prompts)?;
+        remap_required("Quick Prompt", &step.name, id, quick_prompts)?;
     }
     // A Quick Prompt comes over without its history: a pinned version of it
     // has nothing to name here, the step loads its latest one.
     step.quick_prompt_version = None;
     if let Some(id) = &mut step.batch_quick_prompt_id {
-        remap_required("le Quick Prompt", &step.name, id, quick_prompts)?;
+        remap_required("Quick Prompt", &step.name, id, quick_prompts)?;
     }
     for id in &mut step.batch_chain_prompt_ids {
-        remap_required("le Quick Prompt", &step.name, id, quick_prompts)?;
+        remap_required("Quick Prompt", &step.name, id, quick_prompts)?;
     }
     if let Some(id) = &mut step.quick_api_id {
-        remap_required("l'action rapide API", &step.name, id, quick_apis)?;
+        remap_required("API quick action", &step.name, id, quick_apis)?;
     }
     if let Some(config) = &mut step.collect_api_data {
         for source in &mut config.sources {
             if !source.quick_api_id.trim().is_empty() {
                 remap_required(
-                    "l'action rapide API",
+                    "API quick action",
                     &step.name,
                     &mut source.quick_api_id,
                     quick_apis,
@@ -6993,7 +6976,7 @@ pub fn remap_workflow_step_dependencies(
             }
             if !source.quick_exec_id.trim().is_empty() {
                 remap_required(
-                    "l'action rapide CLI",
+                    "CLI quick action",
                     &step.name,
                     &mut source.quick_exec_id,
                     quick_execs,
@@ -7003,7 +6986,7 @@ pub fn remap_workflow_step_dependencies(
     }
     if let Some(config) = &mut step.page_publish {
         if !config.page_id.contains("{{") {
-            remap_required("l’Artifact", &step.name, &mut config.page_id, pages)?;
+            remap_required("Artifact", &step.name, &mut config.page_id, pages)?;
         }
     }
     Ok(())
@@ -7205,7 +7188,7 @@ fn parse_import_envelope(content: &str) -> Result<WorkflowExportEnvelope, Workfl
     })?;
     if envelope.kind != WORKFLOW_EXPORT_KIND {
         let detail = format!(
-            "Type incorrect : attendu `{}`, reçu `{}`. Vérifiez que vous importez bien un workflow exporté depuis Kronn.",
+            "Expected `{}` but received `{}`. Import a workflow exported from Kronn.",
             WORKFLOW_EXPORT_KIND, envelope.kind
         );
         return Err(WorkflowRefusal::new(
@@ -7215,7 +7198,7 @@ fn parse_import_envelope(content: &str) -> Result<WorkflowExportEnvelope, Workfl
     }
     if envelope.version > EXPORT_VERSION {
         let detail = format!(
-            "Version d'export non supportée ({} > {} max). Mettez à jour Kronn pour importer ce fichier.",
+            "Unsupported export version ({} exceeds the maximum of {}). Update Kronn to import this file.",
             envelope.version, EXPORT_VERSION
         );
         return Err(WorkflowRefusal {
@@ -7848,7 +7831,7 @@ async fn import_workflow_written(
         for cid in workflow_sub_workflow_child_ids(w) {
             if !new_ids.contains(&cid) && !db_ids.contains(&cid) {
                 let detail = format!(
-                    "Le workflow « {} » référence un sous-workflow introuvable (ni bundlé, ni présent sur cette instance). Ré-exportez le workflow source pour bundler ses enfants.",
+                    "Workflow “{}” references a sub-workflow missing from both the bundle and this instance. Export the source workflow again to include its children.",
                     w.name
                 );
                 return Json(
@@ -8186,7 +8169,7 @@ async fn import_workflow_written(
                 )?;
             }
             let root_out = root_out.ok_or_else(|| {
-                anyhow::anyhow!("Import interne : workflow racine introuvable après insertion")
+                anyhow::anyhow!("The root workflow could not be found after import.")
             })?;
             if let Some((origin, import_project_id, oid)) = &bundle_origin {
                 crate::db::repository_bundles::record_origin(
@@ -9212,9 +9195,7 @@ pub async fn test_batch_step(
     // check. Catch it here and tell the user exactly what's missing.
     if rendered.contains("{{") && rendered.contains("}}") {
         errors.push(format!(
-            "Le template contient une variable non résolue : {}. \
-             Avez-vous testé le step précédent pour qu'il produise un output ? \
-             Ou collez manuellement un exemple dans « Mock input » ci-dessus.",
+            "The template contains an unresolved variable ({}). Test the previous step to produce output or paste a sample in “Mock input”.",
             rendered.trim()
         ));
         return Json(ApiResponse::ok(empty_preview(&req.step, errors)));
@@ -12279,9 +12260,9 @@ mod tests {
             None,
         )
         .expect_err("foreach plus a limit above one must not be silently accepted");
-        assert!(error.contains("ne parallélise pas les éléments d'une boucle foreach"));
+        assert!(error.contains("cannot run foreach items in parallel"));
         assert!(error.contains("require_isolation"));
-        assert!(error.contains("Quick Prompt en lot"));
+        assert!(error.contains("Batch QP"));
         // A key lets runs with different keys overlap in the same checkout.
         let keyed = validate_sub_workflow_foreach_concurrency(
             std::slice::from_ref(&foreach),
@@ -12586,7 +12567,7 @@ mod tests {
         let exec =
             validate_owner_browser(&browser_step(AgentType::ClaudeCode, StepType::Exec), false)
                 .unwrap_err();
-        assert!(exec.contains("uniquement aux étapes Agent"), "{exec}");
+        assert!(exec.contains("Only Agent steps"), "{exec}");
         let off = WorkflowStep {
             agent_settings: None,
             ..browser_step(AgentType::Codex, StepType::Agent)
@@ -12794,12 +12775,12 @@ mod tests {
         g.insert("B".to_string(), vec![subwf_step("s", "A")]);
         // Saving A (A→B→A) must be rejected.
         let err = validate_sub_workflow_graph("A", &g["A"], &g).unwrap_err();
-        assert!(err.contains("Cycle"), "got: {err}");
+        assert!(err.contains("cycle"), "got: {err}");
         // Self-reference too.
         let self_ref = vec![subwf_step("s", "A")];
         assert!(validate_sub_workflow_graph("A", &self_ref, &g)
             .unwrap_err()
-            .contains("Cycle"));
+            .contains("cycle"));
     }
 
     #[test]
@@ -12812,12 +12793,12 @@ mod tests {
         g.insert("F".to_string(), vec![agent_step("done")]);
         assert!(validate_sub_workflow_graph("A", &g["A"], &g)
             .unwrap_err()
-            .contains("Profondeur"));
+            .contains("depth"));
         // Dangling target.
         let dangling = vec![subwf_step("s", "GHOST")];
         assert!(validate_sub_workflow_graph("X", &dangling, &g)
             .unwrap_err()
-            .contains("introuvable"));
+            .contains("was not found"));
     }
 
     #[test]
@@ -12867,7 +12848,7 @@ mod tests {
         let mut provided = std::collections::HashMap::new();
         provided.insert("ticket_key".to_string(), "7152".to_string()); // the live bug
         let err = validate_launch_variables(&declared, &provided).unwrap_err();
-        assert!(err.contains("format attendu"), "got: {err}");
+        assert!(err.contains("expected pattern"), "got: {err}");
         // The correct shape passes.
         provided.insert("ticket_key".to_string(), "EW-7152".to_string());
         assert!(validate_launch_variables(&declared, &provided).is_ok());
@@ -12927,7 +12908,7 @@ mod tests {
             let provided =
                 std::collections::HashMap::from([("target".to_string(), rejected.to_string())]);
             let error = validate_launch_variables(&[choice.clone()], &provided).unwrap_err();
-            assert!(error.contains("inactive ou inconnue"), "got: {error}");
+            assert!(error.contains("inactive or unknown"), "got: {error}");
         }
     }
 
@@ -13143,7 +13124,7 @@ mod tests {
             "error should name the offending step, got: {}",
             err
         );
-        assert!(err.contains("Validation humaine"));
+        assert!(err.contains("Gate"));
     }
 
     // ─── Phase 5 — Exec allowlist validation ─────────────────────────────
@@ -13174,9 +13155,9 @@ mod tests {
         // Path-separator-bearing entries bypass the bare-name guarantee
         // (would let `cargo` and `/etc/cargo` look like the same entry).
         let err1 = validate_exec_allowlist(&["/usr/bin/npm".to_string()]).unwrap_err();
-        assert!(err1.contains("séparateur de chemin"), "got: {}", err1);
+        assert!(err1.contains("path separator"), "got: {}", err1);
         let err2 = validate_exec_allowlist(&["bin\\npm".to_string()]).unwrap_err();
-        assert!(err2.contains("séparateur de chemin"));
+        assert!(err2.contains("path separator"));
     }
 
     #[test]
@@ -13198,7 +13179,7 @@ mod tests {
         for raw in cases {
             let err = validate_exec_allowlist(&[raw.into()]).unwrap_err();
             assert!(
-                err.contains("caractères spéciaux"),
+                err.contains("special characters"),
                 "case `{}` got: {}",
                 raw,
                 err
@@ -13217,15 +13198,15 @@ mod tests {
     #[test]
     fn validate_allowlist_rejects_whitespace() {
         let err = validate_exec_allowlist(&["bash -c".into()]).unwrap_err();
-        assert!(err.contains("caractères spéciaux"), "got: {}", err);
+        assert!(err.contains("special characters"), "got: {}", err);
     }
 
     #[test]
     fn validate_allowlist_rejects_empty_entry() {
         let err = validate_exec_allowlist(&["".into()]).unwrap_err();
-        assert!(err.to_lowercase().contains("vide"), "got: {}", err);
+        assert!(err.to_lowercase().contains("empty"), "got: {}", err);
         let err2 = validate_exec_allowlist(&["  ".into()]).unwrap_err();
-        assert!(err2.to_lowercase().contains("vide"), "got: {}", err2);
+        assert!(err2.to_lowercase().contains("empty"), "got: {}", err2);
     }
 
     // ─── Phase 5 — Exec step validation ──────────────────────────────────
@@ -13640,7 +13621,10 @@ mod tests {
             "{:?}",
             refused.error
         );
-        assert!(refused.error.unwrap().contains("Rattachez-le à un projet"));
+        assert!(refused
+            .error
+            .unwrap()
+            .contains("Attach the workflow to a project"));
 
         let mut draft = calling(&child_id, true, cron());
         draft.workspace_config = isolation();
@@ -13821,10 +13805,7 @@ mod tests {
             .find(|b| b.reason.as_deref() == Some("sub_workflow_child_disabled"))
             .map(|b| b.message.clone())
             .unwrap_or_default();
-        assert!(
-            said.contains("la reprise après échec s’arrête ici"),
-            "{said}"
-        );
+        assert!(said.contains("recovery stops here"), "{said}");
         assert!(!said.contains("chaque run"), "{said}");
         assert_eq!(
             crate::workflows::schedule_pause::static_cause(&parent, &lookup),
@@ -14958,13 +14939,13 @@ mod tests {
             step.max_duration_secs = Some(too_long);
             assert!(validate_step_required_fields(&step)
                 .unwrap_err()
-                .contains("entre 1 et 86400"));
+                .contains("between 1 and 86400"));
         }
         step.max_duration_secs = Some(60);
         step.step_type = StepType::Notify;
         assert!(validate_step_required_fields(&step)
             .unwrap_err()
-            .contains("uniquement aux étapes Agent et Exec"));
+            .contains("Only Agent and Exec steps"));
     }
 
     #[test]
@@ -14980,7 +14961,11 @@ mod tests {
         let chain = vec![mk_exec_step("run", Some("echo"), vec![], None)];
         let err = validate_exec_steps(&chain, &[]).unwrap_err();
         assert!(err.to_lowercase().contains("allowlist"), "got: {}", err);
-        assert!(err.contains("vide"), "got: {}", err);
+        assert!(
+            err.contains("`echo`") && err.contains("empty"),
+            "got: {}",
+            err
+        );
     }
 
     /// KT-2212 (round 8 review) — an Exec command and an allowlist entry are
@@ -14999,8 +14984,7 @@ mod tests {
     fn validate_exec_step_rejects_command_not_in_allowlist() {
         let chain = vec![mk_exec_step("run", Some("rm"), vec!["-rf", "/"], None)];
         let err = validate_exec_steps(&chain, &["echo".into(), "npm".into()]).unwrap_err();
-        assert!(err.contains("absent de l'allowlist"), "got: {}", err);
-        assert!(err.contains("rm"));
+        assert_eq!(err, "Step Exec “run” — Binary `rm` is missing from the workflow allowlist. Allowed binaries [echo, npm].");
     }
 
     #[test]
@@ -15008,8 +14992,8 @@ mod tests {
         let chain = vec![mk_exec_step("run", Some("../../etc/passwd"), vec![], None)];
         let err = validate_exec_steps(&chain, &["passwd".into()]).unwrap_err();
         // Same character-level guard as the allowlist — blocks before
-        // the allowlist check, with a "Étape Exec" prefix.
-        assert!(err.starts_with("Étape Exec « run »"), "got: {}", err);
+        // the allowlist check, with a "Step Exec" prefix.
+        assert!(err.starts_with("Step Exec “run”"), "got: {}", err);
     }
 
     #[test]
@@ -15018,7 +15002,7 @@ mod tests {
         // past the allowlist via args. Whitespace check catches it.
         let chain = vec![mk_exec_step("run", Some("bash -c"), vec!["echo hi"], None)];
         let err = validate_exec_steps(&chain, &["bash".into()]).unwrap_err();
-        assert!(err.starts_with("Étape Exec « run »"), "got: {}", err);
+        assert!(err.starts_with("Step Exec “run”"), "got: {}", err);
     }
 
     #[test]
@@ -15062,7 +15046,7 @@ mod tests {
         let error = validate_exec_steps(&[shell], &["bash".into()])
             .expect_err("shell binaries must fail at save time");
         assert!(
-            error.contains("ne peut pas servir de commande Quick Exec"),
+            error.contains("cannot be used as a Quick Exec command"),
             "got: {error}"
         );
         let error = validate_exec_steps(&[collect], &[]).expect_err("missing allowlist must fail");
@@ -15088,7 +15072,7 @@ mod tests {
         let err = validate_exec_steps(&chain, &["bash".into(), "make".into()]).unwrap_err();
         assert!(err.contains("run_tests"), "got: {}", err);
         assert!(
-            err.contains("multi-mots"),
+            err.contains("multi-word"),
             "must explain the multi-word issue: {}",
             err
         );
@@ -15128,7 +15112,7 @@ mod tests {
             let chain = vec![mk_exec_step("run", Some(shell), vec!["foo bar"], None)];
             let err = validate_exec_steps(&chain, &[shell.to_string()]).unwrap_err();
             assert!(
-                err.contains("multi-mots"),
+                err.contains("multi-word"),
                 "{} should be caught by the multi-word guard, got: {}",
                 shell,
                 err
@@ -15172,7 +15156,7 @@ mod tests {
         let err = validate_exec_steps(&[step], &["make".into(), "bash".into()]).unwrap_err();
         assert!(err.contains("setup"), "must mention setup: {}", err);
         assert!(
-            err.contains("multi-mots"),
+            err.contains("multi-word"),
             "must explain the multi-word issue: {}",
             err
         );
@@ -15207,8 +15191,8 @@ mod tests {
             .unwrap_err()
             .detail;
         assert!(err.contains("1800"), "{err}");
-        assert!(err.contains("Paramètres > Workers"), "{err}");
-        assert!(err.contains("projet"), "{err}");
+        assert!(err.contains("Settings > Workers"), "{err}");
+        assert!(err.contains("project"), "{err}");
     }
 
     #[test]
@@ -15217,7 +15201,7 @@ mod tests {
         let mut step = mk_exec_step("run", Some("echo"), vec![], None);
         step.exec_args = too_many;
         let err = validate_exec_steps(&[step], &["echo".into()]).unwrap_err();
-        assert!(err.contains("trop d'arguments"), "got: {}", err);
+        assert!(err.contains("Too many arguments"), "got: {}", err);
     }
 
     #[test]
@@ -18569,7 +18553,7 @@ mod tests {
     }
 
     /// KT-2328 — no server message about a step opens on its enum (« Step DelegateSubtasks »):
-    /// the step-validation sources name the kind with `StepType::interface_term`.
+    /// the step-validation sources name the kind with `StepType::interface_term_en`.
     #[test]
     fn no_step_message_names_the_kind_by_its_enum() {
         let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -18613,6 +18597,7 @@ mod tests {
                 }
                 for kind in StepType::names() {
                     if line.contains(&format!("Step {kind} «"))
+                        || line.contains(&format!("Step {kind} “"))
                         || line.contains(&format!("{kind} step «"))
                     {
                         found.push(format!("{}:{}: {}", file.display(), index + 1, line.trim()));
@@ -18635,21 +18620,15 @@ mod tests {
         for (step, lead) in [
             (
                 collect,
-                "Étape Collecter des données « collecte » : configurez au moins une source",
+                "Step Collect data “collecte” — Configure at least one API or CLI quick action",
             ),
-            (
-                api,
-                "Étape API « lecture » : `api_endpoint_path` est obligatoire",
-            ),
-            (
-                batch,
-                "Étape API en lot « lot » : `batch_items_from` est obligatoire",
-            ),
+            (api, "Step API “lecture” — Set `api_endpoint_path`"),
+            (batch, "Step Batch API “lot” — Set `batch_items_from`"),
         ] {
             let error = validate_step_required_fields(&step).expect_err(lead);
             assert!(error.starts_with(lead), "{error}");
             assert!(
-                !error.contains("Step ") && !error.contains("ApiCall"),
+                !error.contains("BatchApiCall") && !error.contains("ApiCall"),
                 "{error}"
             );
         }
@@ -18738,7 +18717,7 @@ mod tests {
         step.step_type = StepType::ApiCall;
         assert!(validate_step_required_fields(&step)
             .unwrap_err()
-            .contains("uniquement aux étapes Agent"));
+            .contains("Only Agent steps"));
 
         let legacy: crate::models::AgentSettings =
             serde_json::from_value(serde_json::json!({"tier": "economy"})).unwrap();
@@ -18925,7 +18904,7 @@ mod tests {
             concurrent_limit: Some(5),
         });
         let error = validate_required_fields_per_type(&[step]).expect_err("must reject");
-        assert!(error.contains("dupliqué"), "got: {error}");
+        assert!(error.contains("Duplicate source alias"), "got: {error}");
     }
 
     #[test]
@@ -18933,7 +18912,7 @@ mod tests {
         let mut step = mk_step("shape", StepType::TransformData);
         step.transform_data = Some(crate::models::TransformDataConfig::default());
         let error = validate_required_fields_per_type(&[step]).expect_err("must reject");
-        assert!(error.contains("entrée"), "got: {error}");
+        assert!(error.contains("input"), "got: {error}");
     }
 
     #[test]
@@ -18952,14 +18931,14 @@ mod tests {
         });
         let error = validate_required_fields_per_type(std::slice::from_ref(&step))
             .expect_err("must reject invalid JSONPath");
-        assert!(error.contains("JSONPath invalide"), "got: {error}");
+        assert!(error.contains("Invalid JSONPath"), "got: {error}");
 
         step.transform_data.as_mut().expect("config").fields = vec![
             mapping("summary.total", "$.one"),
             mapping("summary.total", "$.two"),
         ];
         let error = validate_required_fields_per_type(&[step]).expect_err("must reject duplicate");
-        assert!(error.contains("cible dupliquée"), "got: {error}");
+        assert!(error.contains("Duplicate target"), "got: {error}");
     }
 
     #[test]
@@ -19110,16 +19089,16 @@ mod tests {
         let missing =
             validate_required_fields_per_type(&chain(gate_with_targets(&["nope"]))).unwrap_err();
         assert!(
-            missing.contains("`nope`") && missing.contains("n'existe pas"),
+            missing.contains("`nope`") && missing.contains("does not exist"),
             "{missing}"
         );
         let twice =
             validate_required_fields_per_type(&chain(gate_with_targets(&["develop", "develop"])))
                 .unwrap_err();
-        assert!(twice.contains("deux fois"), "{twice}");
+        assert!(twice.contains("twice"), "{twice}");
         let itself =
             validate_required_fields_per_type(&chain(gate_with_targets(&["releve"]))).unwrap_err();
-        assert!(itself.contains("elle-même"), "{itself}");
+        assert!(itself.contains("itself"), "{itself}");
         let mut not_a_gate = mk_step("develop", StepType::Agent);
         not_a_gate.gate_request_changes_targets = vec!["develop".into()];
         assert!(validate_required_fields_per_type(&[not_a_gate])
@@ -19142,7 +19121,7 @@ mod tests {
         }
         let err = validate_required_fields_per_type(&steps).unwrap_err();
         assert!(
-            err.contains("`publish`") && err.contains("vient après cette validation"),
+            err.contains("`publish`") && err.contains("comes after this gate"),
             "{err}"
         );
         steps[1].gate_request_changes_targets = vec!["develop".into()];
@@ -19291,7 +19270,7 @@ mod tests {
         .expect("a workflow may trigger itself");
         let missing = validate_child_targets("phase-2", &own, &[step("gone", mapping)], &workflows)
             .unwrap_err();
-        assert!(missing.contains("introuvable"), "{missing}");
+        assert!(missing.contains("was not found"), "{missing}");
         let undeclared = validate_child_targets(
             "phase-2",
             &own,
@@ -19300,7 +19279,7 @@ mod tests {
         )
         .unwrap_err();
         assert!(
-            undeclared.contains("ne déclare aucune variable de lancement `ticket`"),
+            undeclared.contains("does not declare a launch variable named `ticket`"),
             "{undeclared}"
         );
         assert!(validate_required_fields_per_type(&[step(" ", serde_json::json!({}))]).is_err());
@@ -19353,6 +19332,6 @@ mod tests {
         workflow.steps[0].exec_script_files[0].path = "scripts/run.cjs".into();
         assert!(validate_exec_definition(&workflow)
             .unwrap_err()
-            .contains("uniquement aux étapes Exec"));
+            .contains("Only Exec steps"));
     }
 }

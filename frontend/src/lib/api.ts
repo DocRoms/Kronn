@@ -1173,6 +1173,7 @@ export const config = {
     }, '/api/config/import');
     if (!res.ok) throw new Error(`Import failed: ${res.status}`);
     const json = await res.json();
+    if (json.error_code && json.error) throw new ApiRequestError(json.error, json.error_code, json);
     if (json.error) throw new Error(json.error);
     return json.data;
   },

@@ -13,6 +13,7 @@ vi.mock('../../lib/api', () => ({
 
 import { GlobalSearchPanel } from '../GlobalSearchPanel';
 import { discussions as discussionsApi } from '../../lib/api';
+import { ApiRequestError } from '../../lib/apiRequestError';
 import type { MessageSearchHit, Project } from '../../types/generated';
 
 const t = (key: string, ...args: (string | number)[]) =>
@@ -219,11 +220,14 @@ describe('GlobalSearchPanel', () => {
     }));
   });
 
-  it('reports a failure instead of showing an empty result', async () => {
+  it.each([
+    [new Error('backend down'), 'backend down'],
+    [new ApiRequestError('DB error', 'source_search'), 'refusal.sourceSearch'],
+  ] as const)('reports a failure instead of showing an empty result (%s)', async (failure, expected) => {
     renderPanel();
-    searchMessages().mockRejectedValue(new Error('backend down'));
+    searchMessages().mockRejectedValue(failure);
     await submit('Fastly');
-    expect(document.querySelector('.disc-global-search-error')?.textContent).toContain('backend down');
+    expect(document.querySelector('.disc-global-search-error')?.textContent).toContain(expected);
     expect(document.querySelector('.disc-global-search-empty')).toBeNull();
   });
 
