@@ -2893,21 +2893,7 @@ impl HostMcpSync for CodexSync {
         inject_kronn_internal_codex(&mut mcp_entries);
 
         // Read existing config.toml and preserve non-MCP settings.
-        // Inside Docker the host home is mounted at /root, but we use KRONN_HOST_HOME
-        // to support native Linux/macOS execution where /root is not the user's home.
-        let codex_dir = if let Ok(host_home) = crate::core::child_env::var("KRONN_HOST_HOME") {
-            PathBuf::from(format!("{}/.codex", host_home))
-        } else {
-            crate::core::child_env::var("HOME")
-                .or_else(|_| crate::core::child_env::var("USERPROFILE"))
-                .map(|h| PathBuf::from(format!("{}/.codex", h)))
-                .unwrap_or_else(|_| directories::BaseDirs::new()
-                    .map(|d| d.home_dir().join(".codex"))
-                    .unwrap_or_else(|| {
-                        tracing::warn!("Cannot determine home directory for Codex config — using /tmp/.codex");
-                        PathBuf::from("/tmp/.codex")
-                    }))
-        };
+        let codex_dir = resolve_home_subpath(".codex");
         let codex_config = codex_dir.join("config.toml");
 
         // Drift detection: if both KRONN_HOST_HOME/.codex and the local user's
@@ -3096,19 +3082,7 @@ impl HostMcpSync for CopilotSync {
         inject_kronn_internal(&mut copilot_file);
         let mcp_servers = copilot_file.mcp_servers;
 
-        let copilot_dir = if let Ok(host_home) = crate::core::child_env::var("KRONN_HOST_HOME") {
-            PathBuf::from(format!("{}/.copilot", host_home))
-        } else {
-            crate::core::child_env::var("HOME")
-                .or_else(|_| crate::core::child_env::var("USERPROFILE"))
-                .map(|h| PathBuf::from(format!("{}/.copilot", h)))
-                .unwrap_or_else(|_| directories::BaseDirs::new()
-                    .map(|d| d.home_dir().join(".copilot"))
-                    .unwrap_or_else(|| {
-                        tracing::warn!("Cannot determine home directory for Copilot config — using /tmp/.copilot");
-                        PathBuf::from("/tmp/.copilot")
-                    }))
-        };
+        let copilot_dir = resolve_home_subpath(".copilot");
         let config_path = copilot_dir.join("mcp-config.json");
         let state_path = copilot_dir.join(HOST_KRONN_STATE);
         if mcp_servers.is_empty() && !config_path.exists() && !state_path.exists() {
@@ -3641,22 +3615,16 @@ fn ensure_user_only_perms(path: &Path) {
     }
 }
 
-/// Resolve a path under the user's HOME, mirroring `sync_codex_global_config`.
+/// Resolve a path under the home that holds the agent's own folder.
 fn resolve_home_subpath(subpath: &str) -> PathBuf {
-    if let Ok(host_home) = crate::core::child_env::var("KRONN_HOST_HOME") {
-        return PathBuf::from(format!("{}/{}", host_home, subpath));
-    }
-    crate::core::child_env::var("HOME")
-        .or_else(|_| crate::core::child_env::var("USERPROFILE"))
-        .map(|h| PathBuf::from(format!("{}/{}", h, subpath)))
-        .unwrap_or_else(|_| {
-            directories::BaseDirs::new()
-                .map(|d| d.home_dir().join(subpath))
-                .unwrap_or_else(|| {
-                    tracing::warn!("Cannot determine home directory — using /tmp/{}", subpath);
-                    PathBuf::from(format!("/tmp/{}", subpath))
-                })
-        })
+    let folder = subpath.split('/').next().unwrap_or(subpath);
+    crate::core::env::agent_home(folder).map_or_else(
+        || {
+            tracing::warn!("Cannot determine home directory — using /tmp/{}", subpath);
+            PathBuf::from("/tmp").join(subpath)
+        },
+        |home| home.join(subpath),
+    )
 }
 
 /// Build a JSON entry for a config + decrypted env, with the `_kronn`
@@ -3908,6 +3876,13 @@ impl HostMcpSync for ClaudeSync {
     fn prepare(&self, conn: &rusqlite::Connection, secret: &str) -> Option<HostSyncPlan> {
         use crate::db;
 
+        let path = resolve_home_subpath(".claude.json");
+        // Compose mounts this one read-only: projects keep their `.mcp.json`.
+        let host_home = crate::core::child_env::var("KRONN_HOST_HOME");
+        if crate::core::env::is_docker() && host_home.is_ok_and(|home| !path.starts_with(home)) {
+            return None;
+        }
+
         let all_configs = match db::mcps::list_configs(conn) {
             Ok(c) => c,
             Err(e) => {
@@ -4015,8 +3990,6 @@ impl HostMcpSync for ClaudeSync {
         if !clashes.is_empty() {
             tracing::warn!("Plugins sharing a name left out of ~/.claude.json: {clashes:?}");
         }
-
-        let path = resolve_home_subpath(".claude.json");
 
         if top_level.is_empty() && by_project.is_empty() && !path.exists() {
             return None;
@@ -6698,6 +6671,41 @@ Always send emails from contact@example.com
             );
         }
         assert_eq!(crate::core::child_env::var_os("KRONN_HOST_HOME"), before);
+    }
+
+    /// #1212: in Docker, Codex and Copilot got no Kronn tools at all.
+    #[test]
+    #[serial]
+    fn codex_and_copilot_are_synced_in_the_folders_compose_mounts() {
+        let _restore = EnvRestore::capture(&[
+            "KRONN_IN_DOCKER",
+            "KRONN_HOST_HOME",
+            "HOME",
+            "KRONN_INTROSPECTION_PUBLIC_PATH",
+        ]);
+        let root = tempfile::tempdir().unwrap();
+        let own = root.path().join("own");
+        std::fs::create_dir_all(own.join(".codex")).unwrap();
+        std::fs::create_dir_all(own.join(".copilot")).unwrap();
+        crate::core::child_env::set_var("KRONN_IN_DOCKER", "1");
+        crate::core::child_env::set_var("KRONN_HOST_HOME", root.path().join("absent"));
+        crate::core::child_env::set_var("HOME", &own);
+        let bridge = root.path().join("disc-introspection-mcp.py");
+        std::fs::write(&bridge, "").unwrap();
+        crate::core::child_env::set_var("KRONN_INTROSPECTION_PUBLIC_PATH", &bridge);
+
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        crate::db::migrations::run(&conn).unwrap();
+        run_host_sync_in_fixture(&own, &CodexSync, &conn, "test-secret");
+        run_host_sync_in_fixture(&own, &CopilotSync, &conn, "test-secret");
+        for file in [".codex/config.toml", ".copilot/mcp-config.json"] {
+            let text = std::fs::read_to_string(own.join(file)).unwrap();
+            assert!(text.contains("kronn-internal"), "{file}: {text}");
+        }
+        let claude = own.join(".claude.json");
+        std::fs::write(&claude, r#"{"mcpServers":{}}"#).unwrap();
+        assert!(ClaudeSync.prepare(&conn, "test-secret").is_none());
+        assert!(!root.path().join("absent").exists());
     }
 
     #[test]

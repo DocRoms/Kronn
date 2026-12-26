@@ -42,14 +42,7 @@ pub(crate) fn vibe_home() -> Option<PathBuf> {
             return Some(PathBuf::from(explicit));
         }
     }
-    for key in ["KRONN_HOST_HOME", "HOME", "USERPROFILE"] {
-        if let Ok(home) = crate::core::child_env::var(key) {
-            if !home.trim().is_empty() {
-                return Some(PathBuf::from(home).join(".vibe"));
-            }
-        }
-    }
-    None
+    crate::core::env::agent_home(".vibe").map(|home| home.join(".vibe"))
 }
 
 pub(crate) fn trusted_folders_path() -> Option<PathBuf> {
