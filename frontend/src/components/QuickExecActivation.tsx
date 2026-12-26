@@ -7,6 +7,7 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { AlertTriangle, CheckCircle2, Loader2 } from 'lucide-react';
 import { quickExecs as quickExecsApi } from '../lib/api';
 import { useT } from '../lib/I18nContext';
+import { isLocalizedRefusal, localizedRefusal } from '../lib/userError';
 import { workflowPath } from '../lib/routes';
 import type { ActivationCardPayload } from '../lib/activationCard';
 import { commandLine } from '../lib/commandLine';
@@ -127,7 +128,7 @@ export function QuickExecActivationCard({ card }: CardProps) {
     } catch (cause) {
       // KT-2332: a closed code dialog activates nothing and reports nothing.
       if (isStrongDeclined(cause)) return;
-      setError(cause instanceof Error ? cause.message : String(cause));
+      setError(localizedRefusal(cause, t));
       setVersion(value => value + 1);
     } finally {
       setBusy(false);
@@ -146,7 +147,7 @@ export function QuickExecActivationCard({ card }: CardProps) {
       // Read again, so the block the refusal set shows at once (round 8).
       setVersion(value => value + 1);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      setError(localizedRefusal(cause, t));
       setVersion(value => value + 1);
     } finally {
       setBusy(false);
@@ -304,12 +305,13 @@ export function ActivateAllQuickExecs({ items: listed, onActivated, onRefresh, d
       // KT-2212 — the line is named as the human saw it: the server gives its
       // id apart (`error_subject`), never its stored name, which an agent may
       // have changed since.
-      const message = cause instanceof Error ? cause.message : String(cause);
+      const message = localizedRefusal(cause, t);
       const subject = cause instanceof ApiRequestError
         ? (cause.body as { error_subject?: string } | undefined)?.error_subject
         : undefined;
       const named = subject ? items.find(item => item.id === subject) : undefined;
-      setErrors([named ? t('qeActivateAll.refusedLine', named.name, message) : message]);
+      const reason = named ? t('qeActivateAll.refusedLine', named.name, message) : message;
+      setErrors([subject && isLocalizedRefusal(cause) ? t('qeActivateAll.noneActivated', reason) : reason]);
       setRunning(false);
       onRefresh?.();
       return;
@@ -451,7 +453,7 @@ export function PendingActivationNotice({ items, steps = [], onActivated, onRefr
       onActivated?.();
     } catch (cause) {
       if (isStrongDeclined(cause)) return;
-      setError(cause instanceof Error ? cause.message : String(cause));
+      setError(localizedRefusal(cause, t));
       onRefresh?.();
     } finally {
       setBusy(null);

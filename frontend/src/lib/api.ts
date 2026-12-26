@@ -477,25 +477,24 @@ export function isTrustRoute(path: string): boolean {
 
 // ─── Shared SSE stream parser ────────────────────────────────────────────────
 
-/**
- * Parse an SSE response body and dispatch events to handlers.
- * Extracts the duplicated ReadableStream SSE parsing loop used by
- * auditStream, partialAuditStream, fullAuditStream, _streamSSE, etc.
- */
-/** `HTTP <status>`, plus the backend's own plain-text reason when the refusal
- *  carried one (an `ApiResponse` body). A JSON-encoded reason (e.g. a revision
- *  conflict payload) is not a sentence for a human, so it is left out. */
-async function sseHttpError(res: Response): Promise<string> {
+/** An HTTP refusal and an error event can carry the same named parameters. */
+function streamRefusal(body: { error_code?: unknown }, reason: string): ApiRequestError | null {
+  if (typeof body.error_code !== 'string') return null;
+  const coded = new ApiRequestError(reason, body.error_code, body);
+  return isLocalizedRefusal(coded) ? coded : null;
+}
+
+/** Keep the HTTP status for uncoded reasons. A JSON-encoded reason such as
+ *  a revision conflict is handled separately by the caller. */
+async function sseHttpError(res: Response): Promise<string | ApiRequestError> {
   const base = `HTTP ${res.status}`;
   if (res.ok) return base;
   try {
     const body = await res.clone().json() as { error?: unknown; error_code?: unknown };
     const reason = typeof body?.error === 'string' ? body.error.trim() : '';
     // A refusal the interface words itself reads in its language.
-    if (typeof body?.error_code === 'string') {
-      const coded = new ApiRequestError(reason, body.error_code, body);
-      if (isLocalizedRefusal(coded)) return storedLocaleRefusal(coded);
-    }
+    const refusal = body && streamRefusal(body, reason);
+    if (refusal) return refusal;
     return reason && !reason.startsWith('{') ? `${base}: ${reason}` : base;
   } catch {
     return base;
@@ -559,12 +558,16 @@ async function parseSSEStream(
     onEvent: (type: string, data: unknown) => void;
     onDone: () => void;
     onError: (error: string) => void;
+    onRefusal?: (error: ApiRequestError) => void;
   },
   /** Read when the stream is lost: a send is a run only once Kronn confirmed it. */
   kind: StreamKind | (() => StreamKind) = 'run',
 ) {
   if (!res.ok || !res.body) {
-    handlers.onError(await sseHttpError(res));
+    const error = await sseHttpError(res);
+    if (typeof error === 'string') handlers.onError(error);
+    else if (handlers.onRefusal) handlers.onRefusal(error);
+    else handlers.onError(storedLocaleRefusal(error));
     return;
   }
 
@@ -796,6 +799,7 @@ async function fetchAndParseSSE(
     onEvent: (type: string, data: unknown) => void;
     onDone: () => void;
     onError: (error: string) => void;
+    onRefusal?: (error: ApiRequestError) => void;
   },
   onResponse?: (res: Response) => void,
   kind: StreamKind | (() => StreamKind) = 'run',
@@ -2497,7 +2501,7 @@ export const discussions = {
     body: unknown | null,
     onChunk: (text: string) => void,
     onDone: () => void,
-    onError: (error: string) => void,
+    onError: (error: string, refusal?: ApiRequestError) => void,
     signal?: AbortSignal,
     onStart?: () => void,
     onLog?: (text: string) => void,
@@ -2508,6 +2512,9 @@ export const discussions = {
   ) => {
     let finished = false;
     let receipt = false;
+    // The discussion can display the translated sentence verbatim without
+    // running it through network-error heuristics a second time.
+    const onRefusal = (error: ApiRequestError) => onError(storedLocaleRefusal(error), error);
     const done = () => { if (!finished) { finished = true; onDone(); } };
 
     const hdrs: Record<string, string> = { ...authHeaders() };
@@ -2521,6 +2528,7 @@ export const discussions = {
           const parsed = payload as {
             text?: string;
             error?: string;
+            error_code?: string;
             message_id?: string;
             sort_order?: number;
             duplicate?: boolean;
@@ -2569,11 +2577,15 @@ export const discussions = {
           } else if (type === 'done') {
             done();
           } else if (type === 'error') {
-            onError(parsed.error ?? 'Unknown error');
+            const reason = parsed.error ?? 'Unknown error';
+            const refusal = streamRefusal(parsed, reason);
+            if (refusal) onRefusal(refusal);
+            else onError(reason);
           }
         },
         onDone: done,
         onError,
+        onRefusal,
       },
       // Response headers only mean the SSE stream opened. Persistence is
       // confirmed separately by the `accepted` event.
@@ -2681,12 +2693,12 @@ export const discussions = {
     // as a generic toast. Surface the status so userError() maps it ("413" →
     // "fichier trop volumineux").
     if (!res.ok) {
-      let detail = '';
-      try { const j = await res.json(); detail = j?.error ?? ''; } catch { /* non-JSON body */ }
-      throw new Error(detail || `Upload failed (HTTP ${res.status})`);
+      const response = await res.json().catch(() => null);
+      if (response?.error_code) throw new ApiRequestError(response.error ?? 'Upload failed', response.error_code, response);
+      throw new Error(response?.error || `Upload failed (HTTP ${res.status})`);
     }
     const json = await res.json();
-    if (!json.success) throw new Error(json.error ?? 'Upload failed');
+    if (!json.success) throw new ApiRequestError(json.error ?? 'Upload failed', json.error_code, json);
     return json.data;
   },
 
@@ -2855,7 +2867,7 @@ export const discussions = {
     req: ReviseMessageRequest,
     onChunk: (text: string) => void,
     onDone: () => void,
-    onError: (error: string) => void,
+    onError: (error: string, refusal?: ApiRequestError) => void,
     signal?: AbortSignal,
     onStart?: () => void,
     onLog?: (text: string) => void,
@@ -2880,7 +2892,7 @@ export const discussions = {
     req: SendMessageRequest,
     onChunk: (text: string) => void,
     onDone: () => void,
-    onError: (error: string) => void,
+    onError: (error: string, refusal?: ApiRequestError) => void,
     signal?: AbortSignal,
     onStart?: () => void,
     onLog?: (text: string) => void,
@@ -2904,7 +2916,7 @@ export const discussions = {
     id: string,
     onChunk: (text: string) => void,
     onDone: () => void,
-    onError: (error: string) => void,
+    onError: (error: string, refusal?: ApiRequestError) => void,
     signal?: AbortSignal,
     onLog?: (text: string) => void,
     idempotencyKey?: string,

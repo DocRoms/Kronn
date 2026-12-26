@@ -26,7 +26,7 @@ import {
   isHiddenPath,
 } from '../lib/constants';
 import { useT } from '../lib/I18nContext';
-import { userError } from '../lib/userError';
+import { localizedRefusal } from '../lib/userError';
 import type { ToastFn } from '../hooks/useToast';
 import type {
   AgentFallback,
@@ -202,7 +202,7 @@ export function DiscussionSettingsPanel({
       await discussionsApi.update(discussion.id, patch);
       onDiscussionUpdated();
     } catch (cause) {
-      toast(userError(cause), 'error');
+      toast(localizedRefusal(cause, t, tp), 'error');
     }
   };
 
@@ -225,7 +225,7 @@ export function DiscussionSettingsPanel({
       onDiscussionUpdated();
     } catch (cause) {
       setHandoffMode(previous);
-      toast(userError(cause), 'error');
+      toast(localizedRefusal(cause, t, tp), 'error');
     }
   };
 
@@ -559,7 +559,7 @@ export function DiscussionSettingsPanel({
                   onDiscussionUpdated();
                 } catch (cause) {
                   setVariableRetention(previous);
-                  toast(userError(cause), 'error');
+                  toast(localizedRefusal(cause, t, tp), 'error');
                 }
               }}
             >

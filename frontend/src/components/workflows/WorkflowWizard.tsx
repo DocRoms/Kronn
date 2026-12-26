@@ -65,7 +65,7 @@ import {
 import { DecideStepForm } from './DecideStepForm';
 import { blankDecideConfig, decideConfigProblem } from '../../lib/decideStep';
 import { scanUndeclaredVars } from '../../lib/scanUndeclaredVars';
-import { localizedRefusal, refusalDetail, refusalMessage, userError } from '../../lib/userError';
+import { localizedRefusalSummary, needsRefusalDetail, refusalDetail, refusalMessage, userError } from '../../lib/userError';
 import { ApiRequestError } from '../../lib/apiRequestError';
 import { PromptVariableControlEditor } from './PromptVariableControlEditor';
 import { ChildWorkflowVariablesEditor } from './ChildWorkflowVariablesEditor';
@@ -868,7 +868,7 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
   const [saveError, setSaveError] = useState<string | ApiRequestError | null>(null);
   const saveDetail = refusalDetail(saveError);
   const saveMessage = saveError instanceof ApiRequestError
-    ? localizedRefusal(saveError, t, tp, locale) : saveError;
+    ? localizedRefusalSummary(saveError, t, tp, locale) : saveError;
   const [availableSkills, setAvailableSkills] = useState<Skill[]>([]);
   const [usedSkills, setUsedSkills] = useState<ProjectUsedSkill[]>([]);
   // Another project's skill is never offered; one already picked stays visible so it can be removed.
@@ -6129,7 +6129,7 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
             <div className="flex-1">
               {saveMessage}
               {saveDetail && saveDetail !== saveMessage && (
-                <details>
+                <details open={needsRefusalDetail(saveError)}>
                   <summary>{t('common.details')}</summary>
                   {saveDetail}
                 </details>

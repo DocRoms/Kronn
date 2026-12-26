@@ -18,7 +18,7 @@ import { pluralForm } from '../lib/i18n/plural';
 import {
   readAgentPickerRecents, recordAgentPickerRecent, recentKey, type AgentPickerRecent,
 } from '../lib/agentPickerRecents';
-import { userError } from '../lib/userError';
+import { isLocalizedRefusal, localizedRefusal, userError } from '../lib/userError';
 import {
   AGENT_COLORS,
   AGENT_LABELS,
@@ -1440,7 +1440,7 @@ function TierPicker({
       remember({ agent: target.agent, connectionId: target.connectionId, model: chosen });
       close();
     } catch (error) {
-      setModelError({ key: targetKey(target), row, message: userError(error) });
+      setModelError({ key: targetKey(target), row, message: isLocalizedRefusal(error) ? localizedRefusal(error, t, tp) : userError(error) });
     } finally {
       savingRef.current = false;
       setSaving(false);

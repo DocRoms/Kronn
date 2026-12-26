@@ -556,6 +556,42 @@ describe('discussions.orchestrate', () => {
 // discussions.sendMessageStream / reviseMessageStream / runAgent — delegate to _streamSSE
 // ════════════════════════════════════════════════════════════════════════════
 describe('discussions.sendMessageStream / reviseMessageStream / runAgent', () => {
+  it('words a refused send in the stored language with its byte limit and no receipt', async () => {
+    await (await import('../i18n')).loadLocale('fr');
+    mockStreamingFetch([sse('error', { error: 'Message too long', error_code: 'discussion_text_limit', error_params: { max: '12345' } })]);
+    const { discussions } = await import('../api');
+    const onError = vi.fn();
+    const accepted = vi.fn();
+    await discussions.sendMessageStream('d-1', { content: 'message' } as never, vi.fn(), vi.fn(), onError, undefined, undefined, undefined, accepted);
+    expect(onError).toHaveBeenCalledWith(
+      fr['refusal.discussionTextLimit']?.replace('{0}', '12345'),
+      expect.objectContaining({ code: 'discussion_text_limit' }),
+    );
+    expect(accepted).not.toHaveBeenCalled();
+  });
+
+  it('keeps the invalid target alongside the translated guidance on an HTTP revision refusal', async () => {
+    await (await import('../i18n')).loadLocale('fr');
+    const { discussions } = await import('../api');
+    const raw = 'CLI target 102 is not part of this discussion';
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(Response.json({
+      error: raw, error_code: 'discussion_targets',
+    }, { status: 400 }));
+    const onError = vi.fn();
+    await discussions.reviseMessageStream('d-1', {} as never, vi.fn(), vi.fn(), onError);
+    expect(onError).toHaveBeenCalledWith(
+      fr['refusal.discussionTargets'] + '\n' + raw, expect.objectContaining({ code: 'discussion_targets' }),
+    );
+  });
+
+  it('keeps the previous recovery signal for the retry banner', async () => {
+    mockStreamingFetch([sse('error', { error: 'partial_pending', blocking_message_id: 'prior' })]);
+    const { discussions } = await import('../api');
+    const onError = vi.fn();
+    await discussions.sendMessageStream('d-1', { content: 'message' } as never, vi.fn(), vi.fn(), onError);
+    expect(onError).toHaveBeenCalledWith('partial_pending');
+  });
+
   it('sendMessageStream streams chunks then done, POSTing to /messages', async () => {
     mockStreamingFetch([sse('chunk', { text: 'hi' }), sse('done', {})]);
     const { discussions } = await import('../api');

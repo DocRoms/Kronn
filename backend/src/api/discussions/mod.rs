@@ -51,6 +51,15 @@ pub use runtime::*;
 
 /// Maximum title length for discussions (characters).
 pub(super) const MAX_TITLE_LEN: usize = 500;
+
+fn text_limit_refusal<T: serde::Serialize>(
+    detail: String,
+    max: usize,
+) -> crate::models::ApiResponse<T> {
+    crate::models::ApiResponse::err_coded(crate::models::ApiErrorCode::DiscussionTextLimit, detail)
+        .with_error_params([("max".into(), max.to_string())].into())
+}
+
 pub(super) use crate::api::disc_introspection::configured_agent_global_timeout;
 /// Default stall timeout (5 minutes) — overridden by config.server.agent_stall_timeout_min
 pub(super) const DEFAULT_STALL_TIMEOUT_MIN: u32 = 5;

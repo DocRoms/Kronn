@@ -9,6 +9,7 @@ vi.mock('../../lib/I18nContext', () => ({
 }));
 
 import { discussions as discussionsApi, trust as trustApi } from '../../lib/api';
+import { ApiRequestError } from '../../lib/apiRequestError';
 import { ChatHeader } from '../ChatHeader';
 import { AgentSwitchPicker } from '../AgentSwitchPicker';
 import type { AgentDetection, AgentType, Discussion, ModelTiersConfig } from '../../types/generated';
@@ -641,6 +642,19 @@ describe('ChatHeader — shared agent switcher', () => {
         { agent: 'ClaudeCode', tier: 'default', connection_id: null },
       );
     });
+  });
+
+  it('keeps a refused title available to edit and explains the refusal once', async () => {
+    vi.mocked(discussionsApi.update).mockRejectedValueOnce(new ApiRequestError('DB error', 'discussion_update'));
+    const { toast } = renderHeader();
+    fireEvent.doubleClick(screen.getByText('Agent picker'));
+    const title = screen.getByRole('textbox', { name: 'disc.editTitle' });
+    fireEvent.change(title, { target: { value: 'Draft title' } });
+    fireEvent.keyDown(title, { key: 'Enter' });
+    fireEvent.blur(title);
+    await waitFor(() => expect(toast).toHaveBeenCalledWith('refusal.discussionUpdate', 'error'));
+    expect(toast).toHaveBeenCalledTimes(1);
+    expect(title).toHaveValue('Draft title');
   });
 
   it('keeps the choices open and reports the API error', async () => {

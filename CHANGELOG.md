@@ -653,6 +653,9 @@ Release notes for 0.9.3 and earlier are available in the
 - When a workflow step fails, Artifacts can still receive data from successful steps. The run stays failed and lists the datasets published, unavailable or refused (KT-718).
 - Artifact reads now honor compression through a declared TLS proxy on the same host. Direct local reads still skip it (KT-2073).
 - Agents: `agent_list` identifies the cached model count and points to `model_list` even when the count is unavailable (KT-1679).
+- Workflows, Quick Exec, skills, profiles and directives explain refusals in the interface language. The workflow editor reports failed script checks. A refused Quick Exec batch identifies the command the person read and explains that none were activated (KT-2377).
+- Discussions explain refused messages, edits, settings and attachments in the selected language. A new discussion title can contain up to 500 Unicode characters, including accented letters and emoji (KT-2377).
+- Discussions keep the Git diagnostic alongside guidance in the selected language. Invitations and external API connections explain failures, including partial saves (KT-2377).
 
 ### Internal
 

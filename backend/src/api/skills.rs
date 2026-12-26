@@ -29,7 +29,10 @@ pub async fn guide(
 ) -> Json<ApiResponse<serde_json::Value>> {
     match crate::core::skill_guide::guide(&id, query.section.as_deref()) {
         Some(guide) => Json(ApiResponse::ok(guide)),
-        None => Json(ApiResponse::err(format!("no built-in skill `{id}`"))),
+        None => Json(ApiResponse::err_coded(
+            ApiErrorCode::InstructionMissing,
+            format!("no built-in skill `{id}`"),
+        )),
     }
 }
 
@@ -239,7 +242,10 @@ pub async fn update(
 pub async fn history(Path(id): Path<String>) -> Json<ApiResponse<Vec<SkillVersion>>> {
     match crate::core::skill_versions::history(&id) {
         Ok(versions) => Json(ApiResponse::ok(versions)),
-        Err(e) => Json(ApiResponse::err(e)),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::InstructionHistoryFailed,
+            e,
+        )),
     }
 }
 
@@ -247,7 +253,10 @@ pub async fn history(Path(id): Path<String>) -> Json<ApiResponse<Vec<SkillVersio
 pub async fn version(Path((id, index)): Path<(String, u32)>) -> Json<ApiResponse<SkillVersion>> {
     match crate::core::skill_versions::version(&id, index) {
         Ok(version) => Json(ApiResponse::ok(version)),
-        Err(e) => Json(ApiResponse::err(e)),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::InstructionHistoryFailed,
+            e,
+        )),
     }
 }
 
@@ -256,7 +265,10 @@ pub async fn version(Path((id, index)): Path<(String, u32)>) -> Json<ApiResponse
 pub async fn restore(Path((id, index)): Path<(String, u32)>) -> Json<ApiResponse<SkillVersion>> {
     match crate::core::skill_versions::restore(&id, index) {
         Ok(version) => Json(ApiResponse::ok(version)),
-        Err(e) => Json(ApiResponse::err(e)),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::InstructionRestoreFailed,
+            e,
+        )),
     }
 }
 
@@ -268,9 +280,19 @@ pub async fn delete(
     match skills::delete_custom_skill(&id) {
         Ok(deleted) => match forget_origin(&state, &id).await {
             Ok(()) => Json(ApiResponse::ok(deleted)),
-            Err(error) => Json(ApiResponse::err(error)),
+            Err(error) => Json(ApiResponse::err_coded(
+                ApiErrorCode::InstructionUnlinkFailed,
+                error,
+            )),
         },
-        Err(e) => Json(ApiResponse::err(e)),
+        Err(e) => Json(ApiResponse::err_coded(
+            if id.starts_with("custom-") {
+                ApiErrorCode::InstructionDeleteFailed
+            } else {
+                ApiErrorCode::InstructionBuiltin
+            },
+            e,
+        )),
     }
 }
 

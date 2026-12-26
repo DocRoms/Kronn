@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Loader2, Terminal, X } from 'lucide-react';
 import { discussions as discussionsApi } from '../lib/api';
+import { isLocalizedRefusal, localizedRefusal } from '../lib/userError';
 import { useT } from '../lib/I18nContext';
 import type { DiscussionWorkspace } from '../types/generated';
 import { SidePanelHeaderSlot } from './SidePanelHeaderSlot';
@@ -117,7 +118,7 @@ export function TerminalPanel({ discussionId, onClose }: TerminalPanelProps) {
       setHistory(current => [...current, {
         command,
         stdout: '',
-        stderr: String(error),
+        stderr: isLocalizedRefusal(error) ? localizedRefusal(error, t) : String(error),
         exitCode: 1,
       }]);
     } finally {

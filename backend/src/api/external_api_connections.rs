@@ -1816,7 +1816,12 @@ pub async fn test(
                 .await
             {
                 Ok(connection) => connection,
-                Err(_) => return Json(ApiResponse::err("Could not read the saved connection")),
+                Err(_) => {
+                    return Json(ApiResponse::err_coded(
+                        ApiErrorCode::ConnectionRead,
+                        "Could not read the saved connection",
+                    ))
+                }
             }
         } else {
             None
@@ -1987,7 +1992,8 @@ pub async fn test(
                         .await
                         .is_err()
                     {
-                        return Json(ApiResponse::err(
+                        return Json(ApiResponse::err_coded(
+                            ApiErrorCode::ConnectionCatalogReload,
                             "Could not reload the saved connection's model catalog",
                         ));
                     }
@@ -1995,7 +2001,8 @@ pub async fn test(
                 Ok(_) => {}
                 Err(error) => {
                     tracing::warn!("failed to persist HTTP model catalog probe: {error}");
-                    return Json(ApiResponse::err(
+                    return Json(ApiResponse::err_coded(
+                        ApiErrorCode::ConnectionCatalogSave,
                         "Could not persist the saved connection's model catalog",
                     ));
                 }
@@ -2053,7 +2060,12 @@ fn credential_slug_for(alias: &str) -> String {
 pub async fn list(State(state): State<AppState>) -> Json<ApiResponse<Vec<ConnectionView>>> {
     let connections = match state.db.with_read_conn(store::list).await {
         Ok(rows) => rows,
-        Err(e) => return Json(ApiResponse::err(format!("Failed to list connections: {e}"))),
+        Err(e) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::ConnectionList,
+                format!("Failed to list connections: {e}"),
+            ))
+        }
     };
     let config = state.config.read().await;
     let views = connections
@@ -2082,7 +2094,12 @@ pub async fn reveal_credential(
                 "Connection not found",
             ))
         }
-        Err(e) => return Json(ApiResponse::err(format!("{e}"))),
+        Err(e) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::ConnectionRead,
+                format!("{e}"),
+            ))
+        }
     };
 
     let config = state.config.read().await;
@@ -2102,7 +2119,10 @@ pub async fn create(
 ) -> Json<ApiResponse<ConnectionView>> {
     if req.api_key.is_some() {
         if let Err(locked) = crate::core::credential_store::refuse_credential_change() {
-            return Json(ApiResponse::err(locked));
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::ConnectionLocked,
+                locked,
+            ));
         }
     }
     if let Err(message) = check_connection_models(&req) {
@@ -2191,10 +2211,13 @@ pub async fn create(
     if runtime_changed || req.api_key.is_some() {
         if let Err(e) = config::save(&cfg).await {
             tracing::warn!("external API connection runtime configuration save failed: {e}");
-            return Json(ApiResponse::err(format!(
-                "The connection was saved, but its key and settings could not be stored ({e:#}). \
-                 Save it again."
-            )));
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::ConnectionSettings,
+                format!(
+                    "The connection was saved, but its key and settings could not be stored ({e:#}). \
+                     Save it again."
+                ),
+            ));
         }
     }
     *live = cfg;
@@ -2240,7 +2263,10 @@ async fn update_inner(
 ) -> Json<ApiResponse<ConnectionView>> {
     if req.api_key.is_some() {
         if let Err(locked) = crate::core::credential_store::refuse_credential_change() {
-            return Json(ApiResponse::err(locked));
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::ConnectionLocked,
+                locked,
+            ));
         }
     }
     if let Err(message) = check_connection_models(&req) {
@@ -2283,7 +2309,12 @@ async fn update_inner(
                 "Connection not found",
             ))
         }
-        Err(e) => return Json(ApiResponse::err(format!("{e}"))),
+        Err(e) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::ConnectionRead,
+                format!("{e}"),
+            ))
+        }
     };
 
     // The credential slug is the store key: keep it stable across edits so a
@@ -2384,10 +2415,13 @@ async fn update_inner(
     if runtime_changed || req.api_key.is_some() {
         if let Err(e) = config::save(&cfg).await {
             tracing::warn!("external API connection runtime configuration save failed: {e}");
-            return Json(ApiResponse::err(format!(
-                "The connection was saved, but its key and settings could not be stored ({e:#}). \
-                 Save it again."
-            )));
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::ConnectionSettings,
+                format!(
+                    "The connection was saved, but its key and settings could not be stored ({e:#}). \
+                     Save it again."
+                ),
+            ));
         }
     }
     *live = cfg;
@@ -2413,7 +2447,12 @@ pub async fn delete(
                 "Connection not found",
             ))
         }
-        Err(e) => return Json(ApiResponse::err(format!("{e}"))),
+        Err(e) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::ConnectionRead,
+                format!("{e}"),
+            ))
+        }
     };
 
     let slug = existing.credential_slug.clone();
@@ -2423,7 +2462,10 @@ pub async fn delete(
         .with_conn(move |conn| store::delete(conn, &delete_id))
         .await
     {
-        return Json(ApiResponse::err(format!("{e}")));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::ConnectionRemove,
+            format!("{e}"),
+        ));
     }
 
     let mut live = state.config.write().await;
@@ -2433,14 +2475,44 @@ pub async fn delete(
     if cfg.tokens.keys.len() != before {
         if let Err(e) = config::save(&cfg).await {
             tracing::warn!("external API connection credential cleanup failed: {e}");
-            return Json(ApiResponse::err(format!(
-                "The connection was removed, but its stored key could not be removed ({e:#}); \
-                 delete it from the API keys."
-            )));
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::ConnectionKeyRemoval,
+                format!(
+                    "The connection was removed, but its stored key could not be removed ({e:#}); \
+                     delete it from the API keys."
+                ),
+            ));
         }
     }
     *live = cfg;
     Json(ApiResponse::ok(()))
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn connection_read_failures_distinguish_listing_from_revealing_a_key() {
+    let db = std::sync::Arc::new(crate::db::Database::open_in_memory().expect("db"));
+    let state = AppState::new_defaults(
+        std::sync::Arc::new(tokio::sync::RwLock::new(config::default_config())),
+        db,
+        crate::DEFAULT_MAX_CONCURRENT_AGENTS,
+    );
+    state
+        .db
+        .with_conn(|conn| {
+            conn.execute_batch(
+                "ALTER TABLE external_api_connections RENAME TO unavailable_connections",
+            )?;
+            Ok(())
+        })
+        .await
+        .expect("simulate unavailable connection storage");
+
+    let Json(refused) = list(State(state.clone())).await;
+    assert_eq!(refused.error_code.as_deref(), Some("connection_list"));
+    let Json(read) = reveal_credential(State(state), Path("no-such".into())).await;
+    assert_eq!(read.error_code.as_deref(), Some("connection_read"));
+    assert!(read.data.is_none());
 }
 
 #[cfg(test)]

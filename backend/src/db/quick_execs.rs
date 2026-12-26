@@ -424,13 +424,23 @@ pub fn refuse_blocked_level_line(conn: &Connection, item: &QuickExec) -> anyhow:
     Ok(())
 }
 
+/// Why an activation or refusal could not be recorded. Keep the reason typed
+/// across the transaction so the interface never has to parse a diagnostic.
+#[derive(Debug)]
+pub enum WaitingLineIssue {
+    Stale(String),
+    Changed,
+    NotWaiting,
+    NotRead,
+}
+
 /// What a human's decision on a waiting line came to (KT-1490).
 #[derive(Debug)]
 pub enum WaitingLineOutcome {
     /// The Quick Exec no longer exists.
     Gone,
     /// The check refused the stored line, or the line changed under the write.
-    Refused(String),
+    Refused(WaitingLineIssue),
     /// The decision is recorded; the Quick Exec as it now stands.
     Settled(Box<QuickExec>),
 }
@@ -451,7 +461,7 @@ pub fn settle_waiting_line(
     id: &str,
     activate: bool,
     digest: impl Fn(&QuickExec) -> String,
-    check: impl Fn(&QuickExec) -> Result<(), String>,
+    check: impl Fn(&QuickExec) -> Result<(), WaitingLineIssue>,
 ) -> Result<WaitingLineOutcome> {
     let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
     let outcome = settle_in(&tx, id, activate, &digest, &check)?;
@@ -470,7 +480,7 @@ pub fn activate_waiting_lines(
     conn: &Connection,
     ids: &[String],
     digest: impl Fn(&QuickExec) -> String,
-    check: impl Fn(&QuickExec) -> Result<(), String>,
+    check: impl Fn(&QuickExec) -> Result<(), WaitingLineIssue>,
 ) -> Result<Result<Vec<QuickExec>, (String, WaitingLineOutcome)>> {
     let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
     let mut settled = Vec::with_capacity(ids.len());
@@ -490,7 +500,7 @@ fn settle_in(
     id: &str,
     activate: bool,
     digest: &dyn Fn(&QuickExec) -> String,
-    check: &dyn Fn(&QuickExec) -> Result<(), String>,
+    check: &dyn Fn(&QuickExec) -> Result<(), WaitingLineIssue>,
 ) -> Result<WaitingLineOutcome> {
     let Some(mut item) = get_quick_exec(tx, id)? else {
         return Ok(WaitingLineOutcome::Gone);
@@ -515,12 +525,7 @@ fn settle_in(
         return Ok(WaitingLineOutcome::Refused(why));
     }
     let execution = digest(&item);
-    let changed = || {
-        WaitingLineOutcome::Refused(
-            "La ligne de cette action rapide CLI a changé depuis que vous l'avez lue : relisez-la avant de décider."
-                .into(),
-        )
-    };
+    let changed = || WaitingLineOutcome::Refused(WaitingLineIssue::Changed);
     if activate {
         let updated_at = chrono::Utc::now();
         let rows = tx.execute(

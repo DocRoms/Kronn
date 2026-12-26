@@ -8,6 +8,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Loader2, NotebookPen, Pencil, Plus, Trash2, X, Check } from 'lucide-react';
 import { config as configApi, discussions as discussionsApi } from '../lib/api';
+import { isLocalizedRefusal, localizedRefusal } from '../lib/userError';
 import type { DiscussionNote } from '../types/generated';
 import type { ToastFn } from '../hooks/useToast';
 import { SidePanelHeaderSlot } from './SidePanelHeaderSlot';
@@ -162,7 +163,7 @@ export function DiscussionNotesPanel({
       setEditing(null);
       await load();
     } catch (saveError) {
-      toast(String(saveError), 'error');
+      toast(isLocalizedRefusal(saveError) ? localizedRefusal(saveError, t) : String(saveError), 'error');
     } finally {
       setBusyId(null);
     }

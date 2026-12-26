@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { workflows as workflowsApi } from '../../lib/api';
 import { useT } from '../../lib/I18nContext';
+import { localizedRefusal } from '../../lib/userError';
 import type { WorkflowRun } from '../../types/generated';
 import { RunDetail, type RunDetailProps } from './RunDetail';
 
@@ -13,7 +14,7 @@ export function LoadedRunDetail(props: RunDetailProps) {
     source: WorkflowRun;
     attempt: number;
     detail?: WorkflowRun;
-    error?: string;
+    error?: unknown;
   } | null>(null);
   const needsDetail = run.step_results.some(step => step.output === '');
   const current = result?.source === run && result.attempt === attempt ? result : null;
@@ -26,7 +27,7 @@ export function LoadedRunDetail(props: RunDetailProps) {
         const detail = await workflowsApi.getRun(run.workflow_id, run.id);
         if (active) setResult({ source: run, attempt, ...(detail ? { detail } : { error: '' }) });
       } catch (error) {
-        if (active) setResult({ source: run, attempt, error: error instanceof Error ? error.message : String(error) });
+        if (active) setResult({ source: run, attempt, error: error ?? '' });
       }
     })();
     return () => { active = false; };
@@ -35,7 +36,7 @@ export function LoadedRunDetail(props: RunDetailProps) {
   return <>
     {needsDetail && !current && <p role="status" className="text-xs text-ghost">{t('common.loading')}</p>}
     {needsDetail && current?.error !== undefined && <div role="alert" className="text-sm">
-      <p>{t('wf.runDetailError')}{current.error && ` — ${current.error}`}</p>
+      <p>{t('wf.runDetailError')}{current.error ? ` — ${localizedRefusal(current.error, t)}` : ''}</p>
       <button type="button" className="wf-small-btn" onClick={() => setAttempt(value => value + 1)}>
         {t('wf.runDetailRetry')}
       </button>

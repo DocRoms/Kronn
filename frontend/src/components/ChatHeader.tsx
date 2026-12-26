@@ -2,6 +2,7 @@ import { detailPanelDomId } from './useDetailPanel';
 import { useState, useEffect, useMemo, useRef, type Ref } from 'react';
 import '../pages/DiscussionsPage.css';
 import { discussions as discussionsApi } from '../lib/api';
+import { isLocalizedRefusal, localizedRefusal } from '../lib/userError';
 import type {
   AgentDetection,
   Discussion,
@@ -200,7 +201,7 @@ export function ChatHeader({
         'success',
       );
     } catch (error) {
-      toast(String(error), 'error');
+      toast(isLocalizedRefusal(error) ? localizedRefusal(error, t) : String(error), 'error');
     } finally {
       nativeAgentModeInFlight.current = false;
       setNativeAgentModeSaving(false);
@@ -208,6 +209,25 @@ export function ChatHeader({
   };
 
   const specialDisc = isValidationDisc(discussion.title) || isBootstrapDisc(discussion.title) || isBriefingDisc(discussion.title);
+  const pendingTitle = useRef<string | null>(null);
+  const saveTitle = async () => {
+    const title = editingTitleText.trim();
+    if (pendingTitle.current === discussion.id) return;
+    if (!title || title === discussion.title) {
+      setEditingTitleId(null);
+      return;
+    }
+    pendingTitle.current = discussion.id;
+    try {
+      await discussionsApi.update(discussion.id, { title });
+      setEditingTitleId(current => current === discussion.id ? null : current);
+      onDiscussionUpdated();
+    } catch (error) {
+      toast(isLocalizedRefusal(error) ? localizedRefusal(error, t) : String(error), 'error');
+    } finally {
+      if (pendingTitle.current === discussion.id) pendingTitle.current = null;
+    }
+  };
   const startRename = () => {
     setEditingTitleId(discussion.id);
     setEditingTitleText(discussion.title);
@@ -250,23 +270,11 @@ export function ChatHeader({
             aria-label={t('disc.editTitle')}
             value={editingTitleText}
             onChange={e => setEditingTitleText(e.target.value)}
-            onKeyDown={async e => {
-              if (e.key === 'Enter' && editingTitleText.trim()) {
-                const newTitle = editingTitleText.trim();
-                await discussionsApi.update(discussion.id, { title: newTitle });
-                setEditingTitleId(null);
-                onDiscussionUpdated();
-              }
+            onKeyDown={e => {
+              if (e.key === 'Enter' && editingTitleText.trim()) void saveTitle();
               if (e.key === 'Escape') setEditingTitleId(null);
             }}
-            onBlur={async () => {
-              if (editingTitleText.trim() && editingTitleText.trim() !== discussion.title) {
-                const newTitle = editingTitleText.trim();
-                await discussionsApi.update(discussion.id, { title: newTitle });
-                onDiscussionUpdated();
-              }
-              setEditingTitleId(null);
-            }}
+            onBlur={() => { void saveTitle(); }}
           />
         ) : (
           <span
@@ -293,7 +301,9 @@ export function ChatHeader({
               try {
                 await discussionsApi.update(discussion.id, { pinned: !discussion.pinned });
                 onDiscussionUpdated();
-              } catch { /* silent — toast from parent */ }
+              } catch (error) {
+                toast(isLocalizedRefusal(error) ? localizedRefusal(error, t) : String(error), 'error');
+              }
             }}
           />
         )}
@@ -389,7 +399,7 @@ export function ChatHeader({
                       });
                       onAgentSwitch(target.agent);
                     } catch (err) {
-                      toast(String(err), 'error');
+                      toast(isLocalizedRefusal(err) ? localizedRefusal(err, t) : String(err), 'error');
                       throw err;
                     }
                   }}

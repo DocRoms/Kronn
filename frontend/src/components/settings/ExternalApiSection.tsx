@@ -24,7 +24,7 @@ import type { CatalogModelEntry, FallbackMode } from '../../types/generated';
 import { useModelCatalogSnapshot } from '../../hooks/useModelCatalogSnapshot';
 import { modelCallVerdict, modelSweepCounts } from '../../lib/modelCatalogSelection';
 import { serverReasonText } from '../../lib/serverReason';
-import { userError } from '../../lib/userError';
+import { isLocalizedRefusal, localizedRefusal, userError } from '../../lib/userError';
 import type { ToastFn } from '../../hooks/useToast';
 import { ContextHelp } from '../ContextHelp';
 import { SearchableSelect } from '../SearchableSelect';
@@ -58,6 +58,10 @@ import { useConfirm } from '../ui/useConfirm';
 import '../../pages/SettingsPage.css';
 import { useT } from '../../lib/I18nContext';
 import { isStrongDeclined } from '../../lib/strongConfirm';
+
+function connectionError(error: unknown, t: ExternalApiSectionProps['t']): string {
+  return isLocalizedRefusal(error) ? localizedRefusal(error, t) : userError(error);
+}
 
 interface ExternalApiSectionProps {
   revealConnection?: { id: string } | null;
@@ -755,7 +759,7 @@ export function ExternalApiSection({ t, toast, revealConnection, modelCostSuffix
       }
     } catch (e) {
       if (draftTestGenerationRef.current === generation) {
-        setTestResult({ ok: false, status: 'transport_error', models: [], hint: userError(e) });
+        setTestResult({ ok: false, status: 'transport_error', models: [], hint: connectionError(e, t) });
       }
     } finally {
       sweep.stop();
@@ -804,7 +808,7 @@ export function ExternalApiSection({ t, toast, revealConnection, modelCostSuffix
       if (savedTestGenerationRef.current === generation) {
         setSavedTests(prev => ({
           ...prev,
-          [connection.id]: { ok: false, status: 'transport_error', models: [], hint: userError(e) },
+          [connection.id]: { ok: false, status: 'transport_error', models: [], hint: connectionError(e, t) },
         }));
       }
     } finally {
@@ -821,7 +825,7 @@ export function ExternalApiSection({ t, toast, revealConnection, modelCostSuffix
     try {
       setConnections(await externalApi.list());
     } catch (e) {
-      toast(t('common.actionFailed', userError(e)), 'error');
+      toast(t('common.actionFailed', connectionError(e, t)), 'error');
       setConnections([]);
     }
   }, [t, toast]);
@@ -898,7 +902,7 @@ export function ExternalApiSection({ t, toast, revealConnection, modelCostSuffix
       setSelected(created.id);
       await load();
     } catch (e) {
-      toast(t('common.actionFailed', userError(e)), 'error');
+      toast(t('common.actionFailed', connectionError(e, t)), 'error');
     } finally {
       setSubmitting(false);
     }
@@ -914,7 +918,7 @@ export function ExternalApiSection({ t, toast, revealConnection, modelCostSuffix
       await load();
     } catch (e) {
       if (isStrongDeclined(e)) return;
-      toast(t('common.actionFailed', userError(e)), 'error');
+      toast(t('common.actionFailed', connectionError(e, t)), 'error');
     } finally {
       setSubmitting(false);
     }
@@ -928,7 +932,7 @@ export function ExternalApiSection({ t, toast, revealConnection, modelCostSuffix
       await load();
     } catch (e) {
       if (isStrongDeclined(e)) return;
-      toast(t('common.actionFailed', userError(e)), 'error');
+      toast(t('common.actionFailed', connectionError(e, t)), 'error');
     }
   };
 
@@ -952,7 +956,7 @@ export function ExternalApiSection({ t, toast, revealConnection, modelCostSuffix
       onModelTiersChanged?.();
       window.dispatchEvent(new Event('kronn:connections-changed'));
     } catch (error) {
-      if (!isStrongDeclined(error)) toast(t('common.actionFailed', userError(error)), 'error');
+      if (!isStrongDeclined(error)) toast(t('common.actionFailed', connectionError(error, t)), 'error');
     } finally {
       savingModelRef.current = false;
       setSavingModel(null);
@@ -1110,7 +1114,10 @@ export function ExternalApiSection({ t, toast, revealConnection, modelCostSuffix
         modelCostSuffix={modelCostSuffix}
         title={c.display_name}
         storedCredential={c.has_credential}
-        onRevealStored={() => externalApi.reveal(c.id)}
+        onRevealStored={() => externalApi.reveal(c.id).catch(error => {
+          if (isLocalizedRefusal(error)) toast(localizedRefusal(error, t), 'error');
+          throw error;
+        })}
         savedModels={editedModels}
       />
     ) : (

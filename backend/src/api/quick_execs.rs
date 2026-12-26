@@ -10,6 +10,7 @@ use chrono::Utc;
 use uuid::Uuid;
 
 use super::quick_save::{validate_name, Refusal};
+use crate::db::quick_execs::WaitingLineIssue;
 use crate::db::trust::TrustOrigin;
 use crate::models::*;
 use crate::workflows::template::{extract_step_envelope, TemplateContext};
@@ -26,7 +27,10 @@ pub async fn list(State(state): State<AppState>) -> Json<ApiResponse<Vec<QuickEx
         .await
     {
         Ok(items) => Json(ApiResponse::ok(items)),
-        Err(error) => Json(ApiResponse::err(format!("DB error: {error}"))),
+        Err(error) => Json(ApiResponse::err_coded(
+            ApiErrorCode::QuickExecLoadFailed,
+            format!("DB error: {error}"),
+        )),
     }
 }
 
@@ -112,7 +116,10 @@ pub async fn pending_approvals(
                 })
                 .collect(),
         )),
-        Err(error) => Json(ApiResponse::err(format!("DB error: {error}"))),
+        Err(error) => Json(ApiResponse::err_coded(
+            ApiErrorCode::QuickExecLoadFailed,
+            format!("DB error: {error}"),
+        )),
     }
 }
 
@@ -1107,8 +1114,14 @@ pub async fn update_pinned(
         .await
     {
         Ok(Some(item)) => Json(ApiResponse::ok(item)),
-        Ok(None) => Json(ApiResponse::err("Quick Exec not found")),
-        Err(error) => Json(ApiResponse::err(format!("DB error: {error}"))),
+        Ok(None) => Json(ApiResponse::err_coded(
+            ApiErrorCode::QuickMissing,
+            "Quick Exec not found",
+        )),
+        Err(error) => Json(ApiResponse::err_coded(
+            ApiErrorCode::QuickSaveFailed,
+            format!("DB error: {error}"),
+        )),
     }
 }
 
@@ -1122,7 +1135,10 @@ pub async fn delete(
         .await
     {
         Ok(()) => Json(ApiResponse::ok(())),
-        Err(error) => Json(ApiResponse::err(format!("DB error: {error}"))),
+        Err(error) => Json(ApiResponse::err_coded(
+            ApiErrorCode::QuickDeleteFailed,
+            format!("DB error: {error}"),
+        )),
     }
 }
 
@@ -1176,7 +1192,10 @@ pub async fn run(
         updated_at: created_at,
     };
     if let Err(error) = crate::api::shared_runs::persist_and_broadcast(&state, queued).await {
-        return Json(ApiResponse::err(format!("DB error: {error}")));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::QuickExecRunFailed,
+            format!("DB error: {error}"),
+        ));
     }
 
     let lookup_id = id.clone();
@@ -1208,11 +1227,19 @@ pub async fn run(
             )
             .await
             {
-                return Json(ApiResponse::err(format!("DB error: {error}")));
+                return Json(ApiResponse::err_coded(
+                    ApiErrorCode::QuickExecRunFailed,
+                    format!("DB error: {error}"),
+                ));
             }
             return Json(ApiResponse::ok(response));
         }
-        Err(error) => return Json(ApiResponse::err(format!("DB error: {error}"))),
+        Err(error) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::QuickExecRunFailed,
+                format!("DB error: {error}"),
+            ))
+        }
     };
     let approval_item = item.clone();
     let approval = state
@@ -1281,7 +1308,10 @@ pub async fn run(
         )
         .await
         {
-            return Json(ApiResponse::err(format!("DB error: {error}")));
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::QuickExecRunFailed,
+                format!("DB error: {error}"),
+            ));
         }
         return Json(ApiResponse::ok(response));
     }
@@ -1365,14 +1395,18 @@ pub async fn run(
             )
             .await
             {
-                return Json(ApiResponse::err(format!("DB error: {error}")));
+                return Json(ApiResponse::err_coded(
+                    ApiErrorCode::QuickExecRunFailed,
+                    format!("DB error: {error}"),
+                ));
             }
             return Json(ApiResponse::ok(response));
         }
         Err(error) => {
-            return Json(ApiResponse::err(format!(
-                "Variable preflight failed: {error}"
-            )))
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::QuickExecVariablesFailed,
+                format!("Variable preflight failed: {error}"),
+            ))
         }
     };
     let work_dir = if let Some(pid) = project_id.clone() {
@@ -1404,11 +1438,19 @@ pub async fn run(
                 )
                 .await
                 {
-                    return Json(ApiResponse::err(format!("DB error: {error}")));
+                    return Json(ApiResponse::err_coded(
+                        ApiErrorCode::QuickExecRunFailed,
+                        format!("DB error: {error}"),
+                    ));
                 }
                 return Json(ApiResponse::ok(response));
             }
-            Err(error) => return Json(ApiResponse::err(format!("DB error: {error}"))),
+            Err(error) => {
+                return Json(ApiResponse::err_coded(
+                    ApiErrorCode::QuickExecRunFailed,
+                    format!("DB error: {error}"),
+                ))
+            }
         }
     } else {
         std::env::temp_dir().to_string_lossy().into_owned()
@@ -1437,7 +1479,10 @@ pub async fn run(
         updated_at: running_at,
     };
     if let Err(error) = crate::api::shared_runs::persist_and_broadcast(&state, running).await {
-        return Json(ApiResponse::err(format!("DB error: {error}")));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::QuickExecRunFailed,
+            format!("DB error: {error}"),
+        ));
     }
     let outcome = crate::workflows::exec_step::execute_quick_exec_line(
         &step,
@@ -1521,7 +1566,10 @@ pub async fn run(
     )
     .await
     {
-        return Json(ApiResponse::err(format!("DB error: {error}")));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::QuickExecRunFailed,
+            format!("DB error: {error}"),
+        ));
     }
     Json(ApiResponse::ok(response))
 }
@@ -1989,19 +2037,37 @@ fn digest_of(
         .collect()
 }
 
+fn line_refusal(issue: WaitingLineIssue) -> Refusal {
+    match issue {
+        WaitingLineIssue::Stale(detail) => Refusal::new(ApiErrorCode::QuickExecStale, detail),
+        WaitingLineIssue::Changed => Refusal::new(
+            ApiErrorCode::QuickExecChanged,
+            "La ligne de cette action rapide CLI a changé depuis que vous l'avez lue : relisez-la avant de décider.",
+        ),
+        WaitingLineIssue::NotWaiting => Refusal::new(
+            ApiErrorCode::QuickExecNotWaiting,
+            "Cette action rapide CLI n'attend aucune activation de ce type",
+        ),
+        WaitingLineIssue::NotRead => Refusal::new(
+            ApiErrorCode::QuickExecChanged,
+            "Cette action rapide CLI ne fait pas partie des lignes lues.",
+        ),
+    }
+}
+
 /// Whether the stored execution is still the one a human read and still waits
 /// for an activation. Run inside the transaction that records the decision.
 fn check_waiting_line(
     existing: &QuickExec,
     request: &ActivateQuickExecRequest,
-) -> Result<(), String> {
+) -> Result<(), WaitingLineIssue> {
     // KT-2212 round 11: a line whose stored command no longer passes the save
     // rules never runs, whatever a human decides, so it is neither activated
     // nor refused: an activation would look like it worked and the run would
     // still refuse it, and a refusal would block the wrapper it names rather
     // than the program behind it. The way out is to edit (or delete) the line.
     if let Some(refusal) = stale_quick_exec_refusal(existing) {
-        return Err(refusal);
+        return Err(WaitingLineIssue::Stale(refusal));
     }
     let read = digest_of(
         &request.command,
@@ -2012,14 +2078,10 @@ fn check_waiting_line(
         request.output_format,
     );
     if read != execution_digest(existing) {
-        return Err(
-            "La ligne de cette action rapide CLI a changé depuis que vous l'avez lue (programme, arguments \
-             ou variables) : relisez-la avant de l'activer."
-                .into(),
-        );
+        return Err(WaitingLineIssue::Changed);
     }
     if !waits_without_approval(&existing.command, &existing.args, existing.agent_written) {
-        return Err("Cette action rapide CLI n'attend aucune activation de ce type".into());
+        return Err(WaitingLineIssue::NotWaiting);
     }
     Ok(())
 }
@@ -2031,7 +2093,7 @@ async fn settle_waiting_line(
     id: &str,
     request: ActivateQuickExecRequest,
     activate: bool,
-) -> Result<QuickExec, String> {
+) -> Result<QuickExec, Refusal> {
     use crate::db::quick_execs::{settle_waiting_line, WaitingLineOutcome};
     let id = id.to_owned();
     match state
@@ -2044,9 +2106,15 @@ async fn settle_waiting_line(
         .await
     {
         Ok(WaitingLineOutcome::Settled(item)) => Ok(*item),
-        Ok(WaitingLineOutcome::Refused(why)) => Err(why),
-        Ok(WaitingLineOutcome::Gone) => Err("Quick Exec not found".into()),
-        Err(error) => Err(format!("DB error: {error}")),
+        Ok(WaitingLineOutcome::Refused(why)) => Err(line_refusal(why)),
+        Ok(WaitingLineOutcome::Gone) => Err(Refusal::new(
+            ApiErrorCode::QuickMissing,
+            "Quick Exec not found",
+        )),
+        Err(error) => Err(Refusal::new(
+            ApiErrorCode::QuickExecDecisionFailed,
+            format!("DB error: {error}"),
+        )),
     }
 }
 
@@ -2062,13 +2130,14 @@ pub async fn activate(
     Json(request): Json<ActivateQuickExecRequest>,
 ) -> Json<ApiResponse<QuickExec>> {
     if crate::core::bridge_token::agent_authored(&bridge, &marker) {
-        return Json(ApiResponse::err(
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::QuickExecHumanOnly,
             "Only a human activates a Quick Exec: an agent cannot",
         ));
     }
     match settle_waiting_line(&state, &id, request, true).await {
         Ok(item) => Json(ApiResponse::ok(item)),
-        Err(error) => Json(ApiResponse::err(error)),
+        Err(error) => Json(error.response()),
     }
 }
 
@@ -2104,29 +2173,42 @@ pub async fn activate_batch(
 ) -> Json<ApiResponse<Vec<QuickExec>>> {
     use crate::db::quick_execs::{activate_waiting_lines, WaitingLineOutcome};
     if crate::core::bridge_token::agent_authored(&bridge, &marker) {
-        return Json(ApiResponse::err(
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::QuickExecHumanOnly,
             "Only a human activates a Quick Exec: an agent cannot",
         ));
     }
     if request.lines.is_empty() {
-        return Json(ApiResponse::err("No Quick Exec to activate"));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::QuickExecBatchEmpty,
+            "No Quick Exec to activate",
+        ));
     }
     // Round 7: one IMMEDIATE transaction holds the database for the batch.
     if request.lines.len() > MAX_BATCH_ACTIVATION {
-        return Json(ApiResponse::err(format!(
+        let requested = request.lines.len();
+        let detail = format!(
             "Rien n'a été activé : une activation groupée porte sur {MAX_BATCH_ACTIVATION} Quick \
-             Execs au plus ({} demandées). Activez-les en plusieurs fois.",
-            request.lines.len()
-        )));
+             Execs au plus ({requested} demandées). Activez-les en plusieurs fois."
+        );
+        return Json(
+            ApiResponse::err_coded(ApiErrorCode::QuickExecBatchSize, detail).with_error_params(
+                [
+                    ("max".into(), MAX_BATCH_ACTIVATION.to_string()),
+                    ("requested".into(), requested.to_string()),
+                ]
+                .into(),
+            ),
+        );
     }
     let mut read = std::collections::HashMap::new();
     let mut ids = Vec::with_capacity(request.lines.len());
     for line in request.lines {
         if read.insert(line.id.clone(), line.execution).is_some() {
-            return Json(ApiResponse::err(format!(
-                "Quick Exec {} is listed twice",
-                line.id
-            )));
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::QuickExecBatchDuplicate,
+                format!("Quick Exec {} is listed twice", line.id),
+            ));
         }
         ids.push(line.id);
     }
@@ -2134,49 +2216,42 @@ pub async fn activate_batch(
         .db
         .with_conn(move |conn| {
             activate_waiting_lines(conn, &ids, execution_digest, |existing| {
-                // One language per message (round 12): the stale refusal is
-                // English, so is what wraps it; the other refusals are French.
-                if let Some(stale) = stale_quick_exec_refusal(existing) {
-                    return Err(format!("Nothing was activated: {stale}"));
-                }
-                match read.get(&existing.id) {
-                    Some(request) => check_waiting_line(existing, request)
-                        .map_err(|why| format!("Rien n'a été activé : {why}")),
-                    None => Err(
-                        "Rien n'a été activé : cette action rapide CLI ne fait pas partie des lignes lues."
-                            .into(),
-                    ),
-                }
+                let request = read.get(&existing.id).ok_or(WaitingLineIssue::NotRead)?;
+                check_waiting_line(existing, request)
             })
         })
         .await;
     match outcome {
         Ok(Ok(items)) => Json(ApiResponse::ok(items)),
         Ok(Err((id, refused))) => {
-            let why = match refused {
-                // The check above wraps its own refusals; the write's (« la
-                // ligne a changé ») is French and gets the French wrapper.
-                WaitingLineOutcome::Refused(why)
-                    if why.starts_with("Rien n'a été activé")
-                        || why.starts_with("Nothing was activated") =>
-                {
-                    why
+            let mut refusal = match refused {
+                WaitingLineOutcome::Refused(issue) => line_refusal(issue),
+                WaitingLineOutcome::Gone => Refusal::new(
+                    ApiErrorCode::QuickMissing,
+                    "Cette action rapide CLI n'existe plus.",
+                ),
+                WaitingLineOutcome::Settled(_) => {
+                    return Json(ApiResponse::err_coded(
+                        ApiErrorCode::QuickExecDecisionFailed,
+                        "Unexpected settled line in rejected batch",
+                    ))
                 }
-                WaitingLineOutcome::Refused(why) => format!("Rien n'a été activé : {why}"),
-                WaitingLineOutcome::Gone => {
-                    "Rien n'a été activé : cette action rapide CLI n'existe plus.".into()
-                }
-                WaitingLineOutcome::Settled(_) => String::new(),
             };
+            let notice = if refusal.code == ApiErrorCode::QuickExecStale {
+                "Nothing was activated: "
+            } else {
+                "Rien n'a été activé : "
+            };
+            refusal.detail.insert_str(0, notice);
             // The line is named by the client, with the name the human read
             // (round 8): its stored name may be an agent's since. Its id goes
             // in `error_subject`, never in the message.
-            Json(
-                ApiResponse::err_coded(crate::models::ApiErrorCode::Conflict, why)
-                    .with_error_subject(id),
-            )
+            Json(refusal.response().with_error_subject(id))
         }
-        Err(error) => Json(ApiResponse::err(format!("DB error: {error}"))),
+        Err(error) => Json(ApiResponse::err_coded(
+            ApiErrorCode::QuickExecDecisionFailed,
+            format!("DB error: {error}"),
+        )),
     }
 }
 
@@ -2193,13 +2268,14 @@ pub async fn refuse_activation(
     Json(request): Json<ActivateQuickExecRequest>,
 ) -> Json<ApiResponse<bool>> {
     if crate::core::bridge_token::agent_authored(&bridge, &marker) {
-        return Json(ApiResponse::err(
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::QuickExecHumanOnly,
             "Only a human refuses a Quick Exec's activation: an agent cannot",
         ));
     }
     match settle_waiting_line(&state, &id, request, false).await {
         Ok(_) => Json(ApiResponse::ok(true)),
-        Err(error) => Json(ApiResponse::err(error)),
+        Err(error) => Json(error.response()),
     }
 }
 
@@ -2609,6 +2685,46 @@ mod tests {
         crate::AppState::new_defaults(config, db, crate::DEFAULT_MAX_CONCURRENT_AGENTS)
     }
 
+    #[tokio::test]
+    async fn batch_refusals_report_the_limit_and_keep_the_subject_separate() {
+        let state = state();
+        let line = ActivateQuickExecBatchLine {
+            id: "missing".into(),
+            execution: ActivateQuickExecRequest {
+                command: "wc".into(),
+                args: vec!["-l".into()],
+                variables: vec![],
+                project_id: None,
+                timeout_secs: 60,
+                output_format: CollectQuickExecOutputFormat::Json,
+            },
+        };
+        for (size, code) in [
+            (0, "quick_exec_batch_empty"),
+            (1, "quick_missing"),
+            (2, "quick_exec_batch_duplicate"),
+            (MAX_BATCH_ACTIVATION + 1, "quick_exec_batch_size"),
+        ] {
+            let Json(answer) = activate_batch(
+                State(state.clone()),
+                None,
+                None,
+                Json(ActivateQuickExecBatchRequest {
+                    lines: vec![line.clone(); size],
+                }),
+            )
+            .await;
+            assert_eq!(answer.error_code.as_deref(), Some(code));
+            if size > MAX_BATCH_ACTIVATION {
+                assert_eq!(answer.error_params["max"], MAX_BATCH_ACTIVATION.to_string());
+                assert_eq!(answer.error_params["requested"], size.to_string());
+            }
+            if size == 1 {
+                assert_eq!(answer.error_subject.as_deref(), Some("missing"));
+            }
+        }
+    }
+
     fn bridge() -> Option<axum::Extension<crate::core::bridge_token::BridgeCaller>> {
         Some(axum::Extension(crate::core::bridge_token::BridgeCaller {
             token_id: "t".into(),
@@ -2861,6 +2977,10 @@ mod tests {
         )
         .await;
         assert!(!by_agent.success);
+        assert_eq!(
+            by_agent.error_code.as_deref(),
+            Some("quick_exec_human_only")
+        );
         assert!(
             crate::core::bridge_token::route_for("POST", "/api/quick-execs/{id}/activate")
                 .is_none()
@@ -2889,6 +3009,7 @@ mod tests {
         )
         .await;
         assert!(!stale.success);
+        assert_eq!(stale.error_code.as_deref(), Some("quick_exec_changed"));
 
         let step = |item: &QuickExec| WorkflowStep {
             name: item.name.clone(),
@@ -3195,7 +3316,10 @@ mod tests {
             })
             .await
             .unwrap();
-        assert!(matches!(outcome, WaitingLineOutcome::Refused(why) if why.contains("a changé")));
+        assert!(matches!(
+            outcome,
+            WaitingLineOutcome::Refused(WaitingLineIssue::Changed)
+        ));
         assert_eq!(
             stored(&state, &item.id).await.unmodelled_args_approved,
             None
@@ -3220,7 +3344,10 @@ mod tests {
             })
             .await
             .unwrap();
-        assert!(matches!(outcome, WaitingLineOutcome::Refused(why) if why.contains("a changé")));
+        assert!(matches!(
+            outcome,
+            WaitingLineOutcome::Refused(WaitingLineIssue::Changed)
+        ));
         assert_eq!(
             stored(&state, &timed.id).await.unmodelled_args_approved,
             None

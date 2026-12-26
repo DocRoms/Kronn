@@ -224,8 +224,15 @@ const PLAIN_COUNT_ALLOWLIST = [
     'fallback.tooDeep', 'mcp.portability.passphrase', 'settings.recovery.tooShort', 'wf.guards.summaryDefaults',
     'refusal.workflowSaveNameLong', 'refusal.workflowSaveTooManySteps', 'refusal.workflowSaveKeepHours', 'refusal.workflowSaveKeepDays',
     'refusal.docsDirTooLong', 'refusal.instructionSkillDescriptionTooLong', 'refusal.pluginArgsLimit',
-    'refusal.quickNameInvalid', 'refusal.quickModelInvalid', 'refusal.quickExecArgsInvalid', 'refusal.quickExecTimeoutInvalid',
+    'refusal.workflowScriptLimit', 'refusal.quickExecBatchSize', 'refusal.quickNameInvalid', 'refusal.quickModelInvalid', 'refusal.quickExecArgsInvalid', 'refusal.quickExecTimeoutInvalid',
     'settings.disk.git.paths', 'settings.disk.git.rule',
+  ]],
+  // KT-2377 — MAX_TITLE_LEN is 500 characters, MAX_PENDING_FILES_PER_DISCUSSION is 20.
+  // The text limit is the smaller of a ceiling of at least 10,000 bytes and 3 bytes per token.
+  // A joining agent's model declaration is limited to 200 characters.
+  ['discussion limits that cannot equal one', [
+    'refusal.peerModel',
+    'refusal.discussionTitle', 'refusal.discussionFilePending', 'refusal.discussionFileCount', 'refusal.discussionTextLimit',
   ]],
   // KT-2340 — the scan limits of core/l0_scan.rs and api/security_scan.rs: 200 findings, 2 000
   // addresses, 3 decoding layers, 64 JSON levels, 200 skill files, 2 000 folder entries.

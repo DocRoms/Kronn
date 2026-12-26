@@ -13,6 +13,7 @@ vi.mock('../../../lib/I18nContext', () => ({
 }));
 
 import { workflows as workflowsApi } from '../../../lib/api';
+import { ApiRequestError } from '../../../lib/apiRequestError';
 import { ExecScriptFilesEditor } from '../ExecScriptFilesEditor';
 import { parseScriptPaths } from '../execScriptPaths';
 
@@ -20,6 +21,18 @@ const HASH = 'a'.repeat(64);
 
 describe('ExecScriptFilesEditor (KT-918)', () => {
   beforeEach(() => vi.mocked(workflowsApi.execScriptStatus).mockReset());
+  it('shows the script limit only for the list that was checked', async () => {
+    vi.mocked(workflowsApi.execScriptStatus).mockRejectedValueOnce(
+      new ApiRequestError('technical detail', 'workflow_script_limit', { error_params: { max: '12' } }),
+    );
+    const { rerender } = render(
+      <ExecScriptFilesEditor files={[{ path: 'a.cjs', sha256: '' }]} projectId="p" onChange={vi.fn()} />,
+    );
+    expect(await screen.findByRole('alert')).toHaveTextContent('refusal.workflowScriptLimit:12');
+    rerender(<ExecScriptFilesEditor files={[]} projectId="p" onChange={vi.fn()} />);
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
 
   it('keeps the approved hash of a path that stays and leaves a new one to approve at save', () => {
     expect(parseScriptPaths('a.cjs\n  lib/b.cjs \n\na.cjs\n', [{ path: 'a.cjs', sha256: HASH }])).toEqual([

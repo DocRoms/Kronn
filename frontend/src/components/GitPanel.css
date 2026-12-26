@@ -892,6 +892,8 @@
 }
 
 .git-error {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   margin: 4px 12px;
   padding: 6px 10px;
   border-radius: var(--kr-r-md);

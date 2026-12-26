@@ -19,6 +19,24 @@ use crate::AppState;
 
 use super::MAX_TITLE_LEN;
 
+fn model_refusal<T: serde::Serialize>(detail: String) -> ApiResponse<T> {
+    ApiResponse::err_coded(ApiErrorCode::QuickModelInvalid, detail).with_error_params(
+        [(
+            "max".into(),
+            crate::models::setup::MAX_MODEL_ID_CHARS.to_string(),
+        )]
+        .into(),
+    )
+}
+
+fn directive_refusal<T: serde::Serialize>(pairs: String) -> ApiResponse<T> {
+    ApiResponse::err_coded(
+        ApiErrorCode::DiscussionDirectives,
+        format!("Conflicting directives: {pairs}"),
+    )
+    .with_error_params([("pairs".into(), pairs)].into())
+}
+
 pub async fn list(
     State(state): State<AppState>,
     bridge: Option<axum::Extension<crate::core::bridge_token::BridgeCaller>>,
@@ -48,7 +66,10 @@ pub async fn list(
             .await
         {
             Ok(discussions) => Json(ApiResponse::ok(discussions)),
-            Err(e) => Json(ApiResponse::err(format!("DB error: {}", e))),
+            Err(e) => Json(ApiResponse::err_coded(
+                ApiErrorCode::DiscussionReadFailed,
+                format!("DB error: {}", e),
+            )),
         };
     }
     // page > 0 → paginated response; page == 0 (default) → return all
@@ -71,7 +92,10 @@ pub async fn list(
             .await
         {
             Ok(discussions) => Json(ApiResponse::ok(discussions)),
-            Err(e) => Json(ApiResponse::err(format!("DB error: {}", e))),
+            Err(e) => Json(ApiResponse::err_coded(
+                ApiErrorCode::DiscussionReadFailed,
+                format!("DB error: {}", e),
+            )),
         };
     }
     match state
@@ -83,7 +107,10 @@ pub async fn list(
         .await
     {
         Ok(discussions) => Json(ApiResponse::ok(discussions)),
-        Err(e) => Json(ApiResponse::err(format!("DB error: {}", e))),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::DiscussionReadFailed,
+            format!("DB error: {}", e),
+        )),
     }
 }
 
@@ -169,8 +196,14 @@ pub async fn get(
         .await
     {
         Ok(Some(d)) => Json(ApiResponse::ok(d)),
-        Ok(None) => Json(ApiResponse::err("Discussion not found")),
-        Err(e) => Json(ApiResponse::err(format!("DB error: {}", e))),
+        Ok(None) => Json(ApiResponse::err_coded(
+            ApiErrorCode::DiscussionMissing,
+            "Discussion not found",
+        )),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::DiscussionReadFailed,
+            format!("DB error: {}", e),
+        )),
     }
 }
 
@@ -238,8 +271,14 @@ pub async fn poll(
                 detail: (!unchanged).then_some(detail),
             }))
         }
-        Ok(None) => Json(ApiResponse::err("Discussion not found")),
-        Err(e) => Json(ApiResponse::err(format!("DB error: {}", e))),
+        Ok(None) => Json(ApiResponse::err_coded(
+            ApiErrorCode::DiscussionMissing,
+            "Discussion not found",
+        )),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::DiscussionReadFailed,
+            format!("DB error: {}", e),
+        )),
     }
 }
 
@@ -266,8 +305,14 @@ pub async fn native_agent_mode(
         .await
     {
         Ok(Some(disabled)) => Json(ApiResponse::ok(DiscussionNativeAgentMode { disabled })),
-        Ok(None) => Json(ApiResponse::err("Discussion not found")),
-        Err(error) => Json(ApiResponse::err(format!("DB error: {error}"))),
+        Ok(None) => Json(ApiResponse::err_coded(
+            ApiErrorCode::DiscussionMissing,
+            "Discussion not found",
+        )),
+        Err(error) => Json(ApiResponse::err_coded(
+            ApiErrorCode::DiscussionReadFailed,
+            format!("DB error: {error}"),
+        )),
     }
 }
 
@@ -304,8 +349,14 @@ pub async fn agent_handoff_mode(
                 },
             }))
         }
-        Ok(None) => Json(ApiResponse::err("Discussion not found")),
-        Err(error) => Json(ApiResponse::err(format!("DB error: {error}"))),
+        Ok(None) => Json(ApiResponse::err_coded(
+            ApiErrorCode::DiscussionMissing,
+            "Discussion not found",
+        )),
+        Err(error) => Json(ApiResponse::err_coded(
+            ApiErrorCode::DiscussionReadFailed,
+            format!("DB error: {error}"),
+        )),
     }
 }
 
@@ -332,8 +383,14 @@ pub async fn execution_variable_retention(
             global_days,
             override_days,
         })),
-        Ok(None) => Json(ApiResponse::err("Discussion not found")),
-        Err(error) => Json(ApiResponse::err(format!("DB error: {error}"))),
+        Ok(None) => Json(ApiResponse::err_coded(
+            ApiErrorCode::DiscussionMissing,
+            "Discussion not found",
+        )),
+        Err(error) => Json(ApiResponse::err_coded(
+            ApiErrorCode::DiscussionReadFailed,
+            format!("DB error: {error}"),
+        )),
     }
 }
 
@@ -353,16 +410,15 @@ async fn create_discussion(
     check_agents: bool,
 ) -> Json<ApiResponse<Discussion>> {
     if let Err(error) = crate::core::skill_versions::validate_pins(&req.skill_ids) {
-        return Json(ApiResponse::err(error));
+        return Json(ApiResponse::err_coded(ApiErrorCode::DiscussionSkill, error));
     }
     // KT-1529 — the hard ceiling first (cheap, before any DB work); the
     // model-derived limit follows once the Quick Prompt and targets are known.
-    if let Err(refusal) = super::prompt_limit::check_hard_ceiling(
-        req.initial_prompt.len(),
-        super::prompt_limit::hard_ceiling(&state).await,
-        "Prompt",
-    ) {
-        return Json(ApiResponse::err(refusal));
+    let ceiling = super::prompt_limit::hard_ceiling(&state).await;
+    if let Err(detail) =
+        super::prompt_limit::check_hard_ceiling(req.initial_prompt.len(), ceiling, "Prompt")
+    {
+        return Json(super::text_limit_refusal(detail, ceiling));
     }
     let discussion_id = Uuid::new_v4().to_string();
     let mut launch_qp = None;
@@ -381,8 +437,18 @@ async fn create_discussion(
             .await
         {
             Ok(Some(qp)) => qp,
-            Ok(None) => return Json(ApiResponse::err("Quick prompt not found")),
-            Err(error) => return Json(ApiResponse::err(format!("DB error: {error}"))),
+            Ok(None) => {
+                return Json(ApiResponse::err_coded(
+                    ApiErrorCode::QuickMissing,
+                    "Quick prompt not found",
+                ))
+            }
+            Err(error) => {
+                return Json(ApiResponse::err_coded(
+                    ApiErrorCode::DiscussionReadFailed,
+                    format!("DB error: {error}"),
+                ))
+            }
         };
         let approval_prompt = qp.clone();
         if let Err(error) = state
@@ -396,7 +462,10 @@ async fn create_discussion(
             })
             .await
         {
-            return Json(ApiResponse::err(format!("preflight_failed:{error}")));
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::QuickLaunchApproval,
+                format!("preflight_failed:{error}"),
+            ));
         }
         // KT-2323 — a Quick Prompt whose agent cannot start here creates nothing.
         if !req.no_agent {
@@ -413,7 +482,8 @@ async fn create_discussion(
         let (secret, retention_days) = {
             let config = state.config.read().await;
             let Some(secret) = config.encryption_secret.clone() else {
-                return Json(ApiResponse::err(
+                return Json(ApiResponse::err_coded(
+                    ApiErrorCode::QuickLaunchKey,
                     "Variable preflight unavailable: encryption key missing",
                 ));
             };
@@ -449,15 +519,19 @@ async fn create_discussion(
         match prepared {
             Ok(Ok(_)) => {}
             Ok(Err(failures)) => {
-                return Json(ApiResponse::err(format!(
-                    "preflight_failed:{}",
-                    serde_json::to_string(&failures).unwrap_or_default()
-                )))
+                return Json(ApiResponse::err_coded(
+                    ApiErrorCode::QuickLaunchVariables,
+                    format!(
+                        "preflight_failed:{}",
+                        serde_json::to_string(&failures).unwrap_or_default()
+                    ),
+                ))
             }
             Err(error) => {
-                return Json(ApiResponse::err(format!(
-                    "Variable preflight failed: {error}"
-                )))
+                return Json(ApiResponse::err_coded(
+                    ApiErrorCode::DiscussionVariablesUnavailable,
+                    format!("Variable preflight failed: {error}"),
+                ))
             }
         }
         // Persist only the canonical template. The encrypted snapshot is
@@ -479,7 +553,12 @@ async fn create_discussion(
         .await
         {
             Ok(link) => Some(link),
-            Err(error) => return Json(ApiResponse::err(error)),
+            Err(error) => {
+                return Json(ApiResponse::err_coded(
+                    ApiErrorCode::DiscussionAssistant,
+                    error,
+                ))
+            }
         },
         None => None,
     };
@@ -491,16 +570,20 @@ async fn create_discussion(
         .transpose()
     {
         Ok(model) => model,
-        Err(error) => return Json(ApiResponse::err(error)),
+        Err(error) => return Json(model_refusal(error)),
     };
     // Input validation
-    if req.title.len() > MAX_TITLE_LEN {
-        return Json(ApiResponse::err(format!(
-            "Title too long ({} chars, max {})",
-            req.title.len(),
-            MAX_TITLE_LEN
-        )));
+    let chars = req.title.chars().count();
+    if chars > MAX_TITLE_LEN {
+        return Json(
+            ApiResponse::err_coded(
+                ApiErrorCode::DiscussionTitle,
+                format!("Title too long ({chars} chars, max {MAX_TITLE_LEN})"),
+            )
+            .with_error_params([("max".into(), MAX_TITLE_LEN.to_string())].into()),
+        );
     }
+
     // KT-1529 — the limit follows the target model's context window, with the
     // configured hard ceiling as the safety net.
     // The model a Quick Prompt pins is stamped on the discussion at insert
@@ -536,17 +619,17 @@ async fn create_discussion(
     )
     .await;
     // A human-only discussion has no model to protect: only the ceiling applies.
-    let verdict = if req.no_agent {
-        super::prompt_limit::check_hard_ceiling(
-            req.initial_prompt.len(),
-            super::prompt_limit::hard_ceiling(&state).await,
-            "Prompt",
-        )
-    } else {
+    if req.no_agent {
+        let ceiling = super::prompt_limit::hard_ceiling(&state).await;
+        if let Err(detail) =
+            super::prompt_limit::check_hard_ceiling(req.initial_prompt.len(), ceiling, "Prompt")
+        {
+            return Json(super::text_limit_refusal(detail, ceiling));
+        }
+    } else if let Err(detail) =
         super::prompt_limit::check(req.initial_prompt.len(), &prompt_limit, "Prompt")
-    };
-    if let Err(refusal) = verdict {
-        return Json(ApiResponse::err(refusal));
+    {
+        return Json(super::text_limit_refusal(detail, prompt_limit.bytes));
     }
 
     // Reject conflicting directives (eco: avoids injecting contradictory instructions that waste tokens)
@@ -557,10 +640,7 @@ async fn create_discussion(
                 .iter()
                 .map(|(a, b)| format!("{} <> {}", a, b))
                 .collect();
-            return Json(ApiResponse::err(format!(
-                "Conflicting directives: {}",
-                pairs.join(", ")
-            )));
+            return Json(directive_refusal(pairs.join(", ")));
         }
     }
 
@@ -573,7 +653,10 @@ async fn create_discussion(
     )
     .await
     {
-        return Json(ApiResponse::err(error));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::QuickConnectionInvalid,
+            error,
+        ));
     }
 
     // Validate project exists (if specified)
@@ -591,7 +674,10 @@ async fn create_discussion(
             .unwrap_or(false);
 
         if !project_exists {
-            return Json(ApiResponse::err("Project not found"));
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::ProjectMissing,
+                "Project not found",
+            ));
         }
     }
 
@@ -908,7 +994,10 @@ async fn create_discussion(
                     e.to_string(),
                 ))
             } else {
-                Json(ApiResponse::err(format!("DB error: {}", e)))
+                Json(ApiResponse::err_coded(
+                    ApiErrorCode::DiscussionCreation,
+                    format!("DB error: {}", e),
+                ))
             }
         }
     }
@@ -1086,7 +1175,7 @@ pub async fn update(
     let skill_ids = req.skill_ids;
     if let Some(ids) = &skill_ids {
         if let Err(error) = crate::core::skill_versions::validate_pins(ids) {
-            return Json(ApiResponse::err(error));
+            return Json(ApiResponse::err_coded(ApiErrorCode::DiscussionSkill, error));
         }
     }
     let profile_ids = req.profile_ids;
@@ -1106,7 +1195,7 @@ pub async fn update(
     let new_model = match req.model {
         Some(Some(model)) => match crate::models::setup::normalize_exact_model(&model) {
             Ok(model) => Some(Some(model)),
-            Err(error) => return Json(ApiResponse::err(error)),
+            Err(error) => return Json(model_refusal(error)),
         },
         other => other,
     };
@@ -1120,10 +1209,7 @@ pub async fn update(
                     .iter()
                     .map(|(a, b)| format!("{} <> {}", a, b))
                     .collect();
-                return Json(ApiResponse::err(format!(
-                    "Conflicting directives: {}",
-                    pairs.join(", ")
-                )));
+                return Json(directive_refusal(pairs.join(", ")));
             }
         }
     }
@@ -1147,7 +1233,10 @@ pub async fn update(
             }
         };
         let Some(effective_agent) = effective_agent else {
-            return Json(ApiResponse::err("Discussion not found"));
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::DiscussionMissing,
+                "Discussion not found",
+            ));
         };
         if let Err(error) = crate::http_transport::validate_connection_target(
             &state,
@@ -1156,7 +1245,10 @@ pub async fn update(
         )
         .await
         {
-            return Json(ApiResponse::err(error));
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::QuickConnectionInvalid,
+                error,
+            ));
         }
     }
 
@@ -1288,10 +1380,14 @@ pub async fn update(
             }
             Json(ApiResponse::ok(()))
         }
-        Ok(false) => Json(ApiResponse::err(
+        Ok(false) => Json(ApiResponse::err_coded(
+            ApiErrorCode::DiscussionNoChange,
             "Discussion not found or no fields to update",
         )),
-        Err(e) => Json(ApiResponse::err(format!("DB error: {}", e))),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::DiscussionUpdate,
+            format!("DB error: {}", e),
+        )),
     }
 }
 
@@ -1479,7 +1575,10 @@ async fn cancel_and_delete(
         Ok(DiscussionDelete::Refused(reason)) => {
             Json(ApiResponse::err_coded(ApiErrorCode::Conflict, reason))
         }
-        Err(e) => Json(ApiResponse::err(format!("DB error: {}", e))),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::DiscussionDelete,
+            format!("DB error: {}", e),
+        )),
     }
 }
 
@@ -1777,11 +1876,10 @@ pub async fn delete_batch_run_and_worktrees(
         }
         Err(error) => match error.downcast::<BatchDeleteRefused>() {
             Ok(BatchDeleteRefused(refusal)) => refusal.response(&released, &kept),
-            Err(error) => Json(ApiResponse::err(after_releases(
-                format!("Failed to delete batch: {error}"),
-                &released,
-                &kept,
-            ))),
+            Err(error) => Json(ApiResponse::err_coded(
+                ApiErrorCode::DiscussionBatchDelete,
+                after_releases(format!("Failed to delete batch: {error}"), &released, &kept),
+            )),
         },
     }
 }
@@ -2930,7 +3028,10 @@ pub async fn share(
             Ok(Json(ApiResponse::ok(shared_id)))
         }
         Ok(Share::Widens) => Err(crate::api::strong_confirm::proof_required()),
-        Err(e) => Ok(Json(ApiResponse::err(format!("{}", e)))),
+        Err(e) => Ok(Json(ApiResponse::err_coded(
+            ApiErrorCode::DiscussionShare,
+            format!("{}", e),
+        ))),
     }
 }
 
@@ -3018,7 +3119,10 @@ pub async fn revise_note(
     if content.is_empty() {
         return (
             StatusCode::BAD_REQUEST,
-            Json(ApiResponse::<()>::err("An empty note says nothing")),
+            Json(ApiResponse::<()>::err_coded(
+                ApiErrorCode::DiscussionEmptyNote,
+                "An empty note says nothing",
+            )),
         )
             .into_response();
     }
@@ -3037,12 +3141,18 @@ pub async fn revise_note(
         Ok(Ok(revision)) => (StatusCode::OK, Json(ApiResponse::ok(revision))).into_response(),
         Ok(Err(error)) => (
             StatusCode::NOT_FOUND,
-            Json(ApiResponse::<()>::err(error.to_string())),
+            Json(ApiResponse::<()>::err_coded(
+                ApiErrorCode::DiscussionNoteMissing,
+                error.to_string(),
+            )),
         )
             .into_response(),
         Err(error) => (
             StatusCode::INTERNAL_SERVER_ERROR,
-            Json(ApiResponse::<()>::err(format!("DB error: {error}"))),
+            Json(ApiResponse::<()>::err_coded(
+                ApiErrorCode::DiscussionNoteSave,
+                format!("DB error: {error}"),
+            )),
         )
             .into_response(),
     }
@@ -3678,6 +3788,24 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn discussion_title_limit_counts_characters_and_names_the_maximum() {
+        let state = state_with_disc("title-limit").await;
+        state.declare_installed(&[AgentType::ClaudeCode]);
+        let mut request = exact_model_create_request(None);
+        let title = format!("{}🔎", "é".repeat(MAX_TITLE_LEN - 1));
+        request.title = title.clone();
+        let Json(created) = create(State(state.clone()), Json(request)).await;
+        assert_eq!(created.data.expect("title fits").title, title);
+
+        let mut request = exact_model_create_request(None);
+        request.title = format!("{title}界");
+        let Json(refused) = create(State(state), Json(request)).await;
+        assert_eq!(refused.error_code.as_deref(), Some("discussion_title"));
+        assert_eq!(refused.error_params["max"], MAX_TITLE_LEN.to_string());
+        assert!(refused.error.is_some_and(|s| s.contains("501 chars")));
+    }
+
+    #[tokio::test]
     async fn exact_model_create_refuses_an_invalid_id_and_creates_nothing() {
         let state = state_with_disc("exact-refuse-create").await;
         let too_long = "m".repeat(crate::models::setup::MAX_MODEL_ID_CHARS + 1);
@@ -3694,6 +3822,14 @@ mod tests {
             )
             .await;
             assert!(!response.0.success, "{bad:?} must be refused");
+            assert_eq!(
+                response.0.error_code.as_deref(),
+                Some("quick_model_invalid")
+            );
+            assert_eq!(
+                response.0.error_params["max"],
+                crate::models::setup::MAX_MODEL_ID_CHARS.to_string()
+            );
             let error = response.0.error.unwrap_or_default();
             assert!(error.contains("model"), "clear error: {error}");
         }

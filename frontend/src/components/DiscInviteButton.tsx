@@ -9,6 +9,7 @@
 // what the button does, and nothing in the chip strip reads them.
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { discussions as discussionsApi } from '../lib/api';
+import { isLocalizedRefusal, localizedRefusal } from '../lib/userError';
 import { browserCopyEnv, copyAsset } from '../lib/copyAsset';
 import type { ToastFn } from '../hooks/useToast';
 import { UserPlus, Copy, X } from 'lucide-react';
@@ -112,7 +113,7 @@ export function DiscInviteButton({ discId, toast, t, onInvited }: DiscInviteButt
       // Refresh in case a previous peer just left.
       onInvited?.();
     } catch (e) {
-      toast(t('disc.inviteFailed', String(e)), 'error');
+      toast(isLocalizedRefusal(e) ? localizedRefusal(e, t) : t('disc.inviteFailed', String(e)), 'error');
     } finally {
       setInviting(false);
     }

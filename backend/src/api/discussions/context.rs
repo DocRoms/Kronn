@@ -40,7 +40,10 @@ pub async fn upload_context_file(
                             }
                         }
                         Err(e) => {
-                            return Json(ApiResponse::err(format!("Failed to read upload: {e}")))
+                            return Json(ApiResponse::err_coded(
+                                ApiErrorCode::DiscussionFileRead,
+                                format!("Failed to read upload: {e}"),
+                            ))
                         }
                     }
                     continue;
@@ -51,22 +54,29 @@ pub async fn upload_context_file(
                             upload = Some((file_name.unwrap_or_else(|| "unknown".into()), bytes));
                         }
                     }
-                    Err(e) => return Json(ApiResponse::err(format!("Failed to read upload: {e}"))),
+                    Err(e) => {
+                        return Json(ApiResponse::err_coded(
+                            ApiErrorCode::DiscussionFileRead,
+                            format!("Failed to read upload: {e}"),
+                        ))
+                    }
                 }
             }
             Ok(None) => break,
             Err(e) => {
                 return Json(
-                    ApiResponse::<crate::models::UploadContextFileResponse>::err(format!(
-                        "Multipart error: {e}"
-                    )),
+                    ApiResponse::<crate::models::UploadContextFileResponse>::err_coded(
+                        ApiErrorCode::DiscussionFileRead,
+                        format!("Multipart error: {e}"),
+                    ),
                 )
             }
         }
     }
     let Some((filename, data)) = upload else {
         return Json(
-            ApiResponse::<crate::models::UploadContextFileResponse>::err(
+            ApiResponse::<crate::models::UploadContextFileResponse>::err_coded(
+                ApiErrorCode::DiscussionFileRequired,
                 "No file provided".to_string(),
             ),
         );
@@ -86,10 +96,14 @@ pub async fn upload_context_file(
         .unwrap_or(0);
 
     if count >= crate::core::context_files::MAX_PENDING_FILES_PER_DISCUSSION {
-        return Json(ApiResponse::err(format!(
-            "Maximum {} pending context files per discussion reached",
-            crate::core::context_files::MAX_PENDING_FILES_PER_DISCUSSION
-        )));
+        let max = crate::core::context_files::MAX_PENDING_FILES_PER_DISCUSSION;
+        return Json(
+            ApiResponse::err_coded(
+                ApiErrorCode::DiscussionFilePending,
+                format!("Maximum {max} pending context files per discussion reached"),
+            )
+            .with_error_params([("max".into(), max.to_string())].into()),
+        );
     }
 
     let owner = match extracted_from {
@@ -103,7 +117,7 @@ pub async fn upload_context_file(
                 suggested_skills,
             }))
         }
-        Err(e) => Json(ApiResponse::err(e)),
+        Err(e) => Json(ApiResponse::err_coded(ApiErrorCode::DiscussionFileSave, e)),
     }
 }
 
@@ -571,7 +585,10 @@ pub async fn list_context_files(
         .await
     {
         Ok(files) => Json(ApiResponse::ok(files)),
-        Err(e) => Json(ApiResponse::err(format!("DB error: {e}"))),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::DiscussionFileList,
+            format!("DB error: {e}"),
+        )),
     }
 }
 
@@ -606,10 +623,14 @@ pub async fn link_pending_context_files(
         .as_ref()
         .is_some_and(|ids| ids.len() > crate::core::context_files::MAX_PENDING_FILES_PER_DISCUSSION)
     {
-        return Json(ApiResponse::err(format!(
-            "Cannot link more than {} context files at once",
-            crate::core::context_files::MAX_PENDING_FILES_PER_DISCUSSION
-        )));
+        let max = crate::core::context_files::MAX_PENDING_FILES_PER_DISCUSSION;
+        return Json(
+            ApiResponse::err_coded(
+                ApiErrorCode::DiscussionFileCount,
+                format!("Cannot link more than {max} context files at once"),
+            )
+            .with_error_params([("max".into(), max.to_string())].into()),
+        );
     }
     let did = discussion_id.clone();
     let message_id = req.message_id.clone();
@@ -650,7 +671,10 @@ pub async fn link_pending_context_files(
             }
             Json(ApiResponse::ok(n))
         }
-        Err(e) => Json(ApiResponse::err(format!("DB error: {e}"))),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::DiscussionFileLink,
+            format!("DB error: {e}"),
+        )),
     }
 }
 
@@ -759,8 +783,14 @@ pub async fn delete_context_file(
             forget_deleted_media_asset(&state, &deleted_file_id).await;
             Json(ApiResponse::<()>::ok(()))
         }
-        Ok(false) => Json(ApiResponse::<()>::err("Context file not found".to_string())),
-        Err(e) => Json(ApiResponse::<()>::err(format!("DB error: {e}"))),
+        Ok(false) => Json(ApiResponse::<()>::err_coded(
+            ApiErrorCode::DiscussionFileMissing,
+            "Context file not found".to_string(),
+        )),
+        Err(e) => Json(ApiResponse::<()>::err_coded(
+            ApiErrorCode::DiscussionFileDelete,
+            format!("DB error: {e}"),
+        )),
     }
 }
 

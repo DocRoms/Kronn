@@ -21,7 +21,7 @@ pub async fn list(state: State<AppState>) -> Json<ApiResponse<Vec<AgentProfile>>
 }
 
 /// GET /api/profiles/:id — get a single profile. Returns 404 (via
-/// ApiResponse::err) if the id is a secret and not unlocked — same
+/// ApiResponse::err_coded) if the id is a secret and not unlocked — same
 /// payload shape as a truly missing profile, so an attacker probing
 /// ids can't distinguish "locked" from "doesn't exist".
 pub async fn get(
@@ -31,12 +31,18 @@ pub async fn get(
     if profiles::is_secret_profile(&id) {
         let unlocked = state.config.read().await.unlocked_profiles.clone();
         if !unlocked.iter().any(|u| u == &id) {
-            return Json(ApiResponse::err("Profile not found"));
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::InstructionMissing,
+                "Profile not found",
+            ));
         }
     }
     match profiles::get_profile(&id) {
         Some(profile) => Json(ApiResponse::ok(profile)),
-        None => Json(ApiResponse::err("Profile not found")),
+        None => Json(ApiResponse::err_coded(
+            ApiErrorCode::InstructionMissing,
+            "Profile not found",
+        )),
     }
 }
 
@@ -136,6 +142,13 @@ pub async fn update_persona_name(
 pub async fn delete(Path(id): Path<String>, _state: State<AppState>) -> Json<ApiResponse<bool>> {
     match profiles::delete_custom_profile(&id) {
         Ok(deleted) => Json(ApiResponse::ok(deleted)),
-        Err(e) => Json(ApiResponse::err(e)),
+        Err(e) => Json(ApiResponse::err_coded(
+            if id.starts_with("custom-") {
+                ApiErrorCode::InstructionDeleteFailed
+            } else {
+                ApiErrorCode::InstructionBuiltin
+            },
+            e,
+        )),
     }
 }

@@ -397,6 +397,51 @@ fn validate_exec_allowlist(entries: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+const MAX_JSON_MIB: u32 = 1;
+
+/// Keep the failing step alongside the validator's diagnostic. A database
+/// error while resolving saved actions may have no individual step.
+#[derive(Debug)]
+struct StepRefusal {
+    step: Option<String>,
+    detail: String,
+}
+
+impl StepRefusal {
+    fn at(step: &str, detail: String) -> Self {
+        Self {
+            step: Some(step.to_owned()),
+            detail,
+        }
+    }
+
+    fn response<T: serde::Serialize>(self, code: ApiErrorCode) -> ApiResponse<T> {
+        let mut response = ApiResponse::err_coded(code, self.detail);
+        if let Some(step) = self.step.filter(|name| !name.trim().is_empty()) {
+            response.error_params.insert("step".into(), step);
+        }
+        response
+    }
+}
+
+fn check_steps(
+    steps: &[WorkflowStep],
+    check: impl Fn(usize, &WorkflowStep) -> Result<(), String>,
+) -> Result<(), StepRefusal> {
+    for (index, step) in steps.iter().enumerate() {
+        check(index, step).map_err(|detail| StepRefusal::at(&step.name, detail))?;
+    }
+    Ok(())
+}
+
+fn json_data_refusal<T: serde::Serialize>(error: StepRefusal) -> ApiResponse<T> {
+    let mut response = error.response(ApiErrorCode::WorkflowJsonData);
+    response
+        .error_params
+        .insert("max".into(), MAX_JSON_MIB.to_string());
+    response
+}
+
 /// 0.7+ — valide chaque `StepType::JsonData` step :
 ///   - `json_data_payload` est set (sinon erreur claire pour le wizard)
 ///   - sa sérialisation tient sous une limite raisonnable
@@ -405,13 +450,13 @@ fn validate_exec_allowlist(entries: &[String]) -> Result<(), String> {
 /// valide (array, object, scalaire). La taille max protège contre un
 /// payload géant collé par erreur — au-delà, l'utilisateur veut sans
 /// doute une vraie API.
-fn validate_json_data_steps(steps: &[WorkflowStep]) -> Result<(), String> {
+fn validate_json_data_steps(steps: &[WorkflowStep]) -> Result<(), StepRefusal> {
     /// 1 MiB : largement plus que ce qu'un workflow batch peut consommer
     /// avant que les agents downstream ne saturent leur context window.
-    const MAX_PAYLOAD_BYTES: usize = 1024 * 1024;
-    for s in steps {
+    const MAX_PAYLOAD_BYTES: usize = MAX_JSON_MIB as usize * 1024 * 1024;
+    check_steps(steps, |_, s| {
         if !matches!(s.step_type, StepType::JsonData) {
-            continue;
+            return Ok(());
         }
         let payload = match s.json_data_payload.as_ref() {
             Some(p) => p,
@@ -441,8 +486,8 @@ fn validate_json_data_steps(steps: &[WorkflowStep]) -> Result<(), String> {
                 MAX_PAYLOAD_BYTES / (1024 * 1024)
             ));
         }
-    }
-    Ok(())
+        Ok(())
+    })
 }
 
 /// 2026-06-10 — validate launch-time variables against their declared
@@ -1805,7 +1850,7 @@ fn validate_exec_steps_keeping(
 ) -> Result<(), String> {
     // Paths that do not know the project accept the highest ceiling any scope holds.
     let ceiling = crate::core::task_worker_lane_settings::intake_validation_ceiling() as u32;
-    validate_exec_steps_under(steps, allowlist, kept, rollback, ceiling)
+    validate_exec_steps_under(steps, allowlist, kept, rollback, ceiling).map_err(|e| e.detail)
 }
 
 fn validate_exec_steps_under(
@@ -1814,11 +1859,11 @@ fn validate_exec_steps_under(
     kept: &[KeptLine],
     rollback: bool,
     ceiling: u32,
-) -> Result<(), String> {
+) -> Result<(), StepRefusal> {
     const MAX_ARGS: usize = 64;
     // Collector Quick Execs keep their own bound.
     const MAX_TIMEOUT_SECS: u32 = 1800;
-    for (index, s) in steps.iter().enumerate() {
+    check_steps(steps, |index, s| {
         if !s.exec_script_files.is_empty() {
             if !matches!(s.step_type, StepType::Exec) {
                 return Err(format!(
@@ -1924,10 +1969,10 @@ fn validate_exec_steps_under(
                     }
                 }
             }
-            continue;
+            return Ok(());
         }
         if !matches!(s.step_type, StepType::Exec) {
-            continue;
+            return Ok(());
         }
         let cmd = match s.exec_command.as_deref().map(str::trim) {
             Some(c) if !c.is_empty() => c,
@@ -2113,8 +2158,8 @@ fn validate_exec_steps_under(
                 ));
             }
         }
-    }
-    Ok(())
+        Ok(())
+    })
 }
 
 /// KT-2202 — the committed bundle an import names as its origin: of the
@@ -2362,15 +2407,23 @@ pub async fn exec_script_status(
     Json(req): Json<ExecScriptStatusRequest>,
 ) -> Json<ApiResponse<Vec<ExecScriptFileStatus>>> {
     if req.files.len() > crate::core::approved_scripts::MAX_FILES {
-        return Json(ApiResponse::err(format!(
-            "too many script files ({}, max {})",
-            req.files.len(),
-            crate::core::approved_scripts::MAX_FILES
-        )));
+        let max = crate::core::approved_scripts::MAX_FILES;
+        return Json(
+            ApiResponse::err_coded(
+                ApiErrorCode::WorkflowScriptLimit,
+                format!("too many script files ({}, max {max})", req.files.len()),
+            )
+            .with_error_params([("max".into(), max.to_string())].into()),
+        );
     }
     let root = match carrying_repository_root(&state, req.project_id).await {
         Ok(root) => root,
-        Err(error) => return Json(ApiResponse::err(error)),
+        Err(error) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::WorkflowScriptCheck,
+                error,
+            ))
+        }
     };
     let files = req.files;
     match tokio::task::spawn_blocking(move || {
@@ -2379,7 +2432,10 @@ pub async fn exec_script_status(
     .await
     {
         Ok(statuses) => Json(ApiResponse::ok(statuses)),
-        Err(error) => Json(ApiResponse::err(format!("status check failed: {error}"))),
+        Err(error) => Json(ApiResponse::err_coded(
+            ApiErrorCode::WorkflowScriptCheck,
+            format!("status check failed: {error}"),
+        )),
     }
 }
 
@@ -2391,7 +2447,7 @@ async fn validate_saved_quick_exec_refs(
     steps: &[WorkflowStep],
     allowlist: &[String],
     workflow_project_id: Option<&str>,
-) -> Result<(), String> {
+) -> Result<(), StepRefusal> {
     let references = steps
         .iter()
         .filter_map(|step| step.collect_api_data.as_ref().map(|config| (step, config)))
@@ -2421,30 +2477,33 @@ async fn validate_saved_quick_exec_refs(
                 .collect::<anyhow::Result<Vec<_>>>()
         })
         .await
-        .map_err(|error| format!("Impossible de valider les actions rapides CLI : {error}"))?;
+        .map_err(|error| StepRefusal {
+            step: None,
+            detail: format!("Impossible de valider les actions rapides CLI : {error}"),
+        })?;
     for (step_name, alias, id, item) in resolved {
         let Some(item) = item else {
-            return Err(format!(
+            return Err(StepRefusal::at(&step_name, format!(
                 "Étape {} « {step_name} », source « {alias} » : action rapide CLI `{id}` introuvable.",
                 StepType::CollectApiData.interface_term()
-            ));
+            )));
         };
         if item
             .project_id
             .as_deref()
             .is_some_and(|quick_exec_project| Some(quick_exec_project) != workflow_project_id)
         {
-            return Err(format!(
+            return Err(StepRefusal::at(&step_name, format!(
                 "Étape {} « {step_name} », source « {alias} » : l'action rapide CLI `{id}` appartient à un autre projet.",
                 StepType::CollectApiData.interface_term()
-            ));
+            )));
         }
         if !allowlist.iter().any(|allowed| allowed == &item.command) {
-            return Err(format!(
+            return Err(StepRefusal::at(&step_name, format!(
                 "Étape {} « {step_name} », source « {alias} » : binaire `{}` de l'action rapide CLI `{id}` absent de l'allowlist du workflow.",
                 StepType::CollectApiData.interface_term(),
                 item.command
-            ));
+            )));
         }
     }
     Ok(())
@@ -2589,7 +2648,10 @@ pub async fn step_schema(
 ) -> Json<ApiResponse<serde_json::Value>> {
     match step_schema_view(query.step_type.as_deref(), query.section.as_deref()) {
         Ok(view) => Json(ApiResponse::ok(view)),
-        Err(error) => Json(ApiResponse::err(error)),
+        Err(error) => Json(ApiResponse::err_coded(
+            ApiErrorCode::WorkflowStepSchema,
+            error,
+        )),
     }
 }
 
@@ -2702,7 +2764,10 @@ pub async fn list_with_visibility(
         .await
     {
         Ok(summaries) => Json(ApiResponse::ok(summaries)),
-        Err(e) => Json(ApiResponse::err(format!("DB error: {}", e))),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::WorkflowReadFailed,
+            format!("DB error: {}", e),
+        )),
     }
 }
 
@@ -2724,7 +2789,10 @@ pub async fn get(
             ApiErrorCode::NotFound,
             "Workflow not found",
         )),
-        Err(e) => Json(ApiResponse::err(format!("DB error: {}", e))),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::WorkflowReadFailed,
+            format!("DB error: {}", e),
+        )),
     }
 }
 
@@ -2744,7 +2812,10 @@ pub async fn readiness(
             ApiErrorCode::NotFound,
             "Workflow not found",
         )),
-        Err(e) => Json(ApiResponse::err(format!("DB error: {}", e))),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::WorkflowReadFailed,
+            format!("DB error: {}", e),
+        )),
     }
 }
 
@@ -2820,7 +2891,10 @@ pub async fn unsafe_steps(
             ApiErrorCode::NotFound,
             "Workflow not found",
         )),
-        Err(e) => Json(ApiResponse::err(format!("DB error: {}", e))),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::WorkflowReadFailed,
+            format!("DB error: {}", e),
+        )),
     }
 }
 
@@ -3479,11 +3553,17 @@ pub async fn list_auto_disabled(
     marker: crate::core::bridge_token::AgentMark,
 ) -> Json<ApiResponse<Vec<AutoDisabledWorkflow>>> {
     if crate::core::bridge_token::agent_authored(&bridge, &marker) {
-        return Json(ApiResponse::err(AGENT_ENABLE_REFUSAL));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::WorkflowEnableHuman,
+            AGENT_ENABLE_REFUSAL,
+        ));
     }
     match state.db.with_read_conn(approval_review).await {
         Ok(items) => Json(ApiResponse::ok(items)),
-        Err(e) => Json(ApiResponse::err(format!("DB error: {e}"))),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::WorkflowReadFailed,
+            format!("DB error: {e}"),
+        )),
     }
 }
 
@@ -3557,7 +3637,10 @@ pub async fn reenable(
     Json(req): Json<ReenableWorkflowsRequest>,
 ) -> Json<ApiResponse<Vec<Workflow>>> {
     if crate::core::bridge_token::agent_authored(&bridge, &marker) {
-        return Json(ApiResponse::err(AGENT_ENABLE_REFUSAL));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::WorkflowEnableHuman,
+            AGENT_ENABLE_REFUSAL,
+        ));
     }
     reenable_as_human(state, req.ids).await
 }
@@ -3571,7 +3654,12 @@ pub async fn reenable_as_human(
         let request: UpdateWorkflowRequest =
             match serde_json::from_value(serde_json::json!({"enabled": true})) {
                 Ok(request) => request,
-                Err(e) => return Json(ApiResponse::err(e.to_string())),
+                Err(e) => {
+                    return Json(ApiResponse::err_coded(
+                        ApiErrorCode::WorkflowEnableFailed,
+                        e.to_string(),
+                    ))
+                }
             };
         let Json(response) =
             update_as(state.clone(), id.clone(), request, WorkflowWriter::Human).await;
@@ -3579,12 +3667,15 @@ pub async fn reenable_as_human(
             Some(workflow) if response.success => enabled.push(workflow),
             _ => {
                 // The code and its values stay: the interface words the refusal.
-                let mut refused = ApiResponse::err(format!(
-                    "Workflow {id} could not be enabled: {}",
-                    response.error.unwrap_or_default()
-                ))
+                let mut refused = ApiResponse::err_coded(
+                    ApiErrorCode::WorkflowEnableFailed,
+                    format!(
+                        "Workflow {id} could not be enabled: {}",
+                        response.error.unwrap_or_default()
+                    ),
+                )
                 .with_error_subject(id);
-                refused.error_code = response.error_code;
+                refused.error_code = response.error_code.or(refused.error_code);
                 refused.error_params = response.error_params;
                 return Json(refused);
             }
@@ -4156,7 +4247,10 @@ pub async fn promote_shadow(
         .await;
     match result {
         Ok(workflow) => Json(ApiResponse::ok(workflow)),
-        Err(error) => Json(ApiResponse::err(error.to_string())),
+        Err(error) => Json(ApiResponse::err_coded(
+            ApiErrorCode::WorkflowShadowPromotion,
+            error.to_string(),
+        )),
     }
 }
 
@@ -4276,7 +4370,10 @@ pub async fn run_step_shadows(
         .await;
     match result {
         Ok(steps) => Json(ApiResponse::ok(steps)),
-        Err(error) => Json(ApiResponse::err(error.to_string())),
+        Err(error) => Json(ApiResponse::err_coded(
+            ApiErrorCode::WorkflowShadowRead,
+            error.to_string(),
+        )),
     }
 }
 
@@ -4334,7 +4431,10 @@ async fn create_written(
 ) -> Json<ApiResponse<Workflow>> {
     if writer == WorkflowWriter::Agent {
         if req.enabled == Some(true) {
-            return Json(ApiResponse::err(AGENT_ENABLE_REFUSAL));
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::WorkflowEnableHuman,
+                AGENT_ENABLE_REFUSAL,
+            ));
         }
         req.enabled = Some(false);
         clear_human_approvals(&mut req.steps);
@@ -4347,7 +4447,10 @@ async fn create_written(
     clear_stale_approvals(&mut req.steps);
     clear_stale_approvals(&mut req.on_failure);
     if let Err(e) = validate_project_scope_db(&state, req.project_scope.clone()).await {
-        return Json(ApiResponse::err(e));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::WorkflowProjectScope,
+            e,
+        ));
     }
     let keep_resource_refs = req.project_scope.is_some();
     if let Err(e) = resolve_saved_references(
@@ -4359,7 +4462,7 @@ async fn create_written(
     )
     .await
     {
-        return Json(ApiResponse::err(e));
+        return Json(ApiResponse::err_coded(ApiErrorCode::WorkflowResources, e));
     }
     if let Err(e) = validate_refs(
         &state,
@@ -4371,7 +4474,7 @@ async fn create_written(
     )
     .await
     {
-        return Json(ApiResponse::err(e));
+        return Json(ApiResponse::err_coded(ApiErrorCode::WorkflowBindings, e));
     }
     if req.steps.is_empty() {
         return Json(ApiResponse::err_coded(
@@ -4414,39 +4517,51 @@ async fn create_written(
     if writer == WorkflowWriter::Agent
         && (grants_owner_browser(&req.steps, &[]) || grants_owner_browser(&req.on_failure, &[]))
     {
-        return Json(ApiResponse::err(AGENT_OWNER_BROWSER_REFUSAL));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::WorkflowBrowserHuman,
+            AGENT_OWNER_BROWSER_REFUSAL,
+        ));
     }
     if carries_shadows(&req.steps) || carries_shadows(&req.on_failure) {
         if writer == WorkflowWriter::Agent {
-            return Json(ApiResponse::err(AGENT_SHADOW_REFUSAL));
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::WorkflowShadowHuman,
+                AGENT_SHADOW_REFUSAL,
+            ));
         }
         if let Err(e) =
             validate_shadows(&req.steps).and_then(|()| validate_shadows(&req.on_failure))
         {
-            return Json(ApiResponse::err(e));
+            return Json(ApiResponse::err_coded(ApiErrorCode::WorkflowShadows, e));
         }
     }
     if let Err(e) = validate_connection_pairs(&state, &req.steps, &req.on_failure).await {
-        return Json(ApiResponse::err(e));
+        return Json(ApiResponse::err_coded(ApiErrorCode::WorkflowConnections, e));
     }
 
     if let Err(e) = validate_artifact_specs(&req.artifacts) {
-        return Json(ApiResponse::err(e));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::WorkflowArtifactPath,
+            e,
+        ));
     }
 
     if let Err(e) = validate_on_failure_steps(&req.on_failure) {
-        return Json(ApiResponse::err(e));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::WorkflowRecoveryStep,
+            e,
+        ));
     }
 
     if let Err(e) = validate_exec_allowlist(&req.exec_allowlist) {
-        return Json(ApiResponse::err(e));
+        return Json(ApiResponse::err_coded(ApiErrorCode::WorkflowAllowlist, e));
     }
 
     let exec_ceiling = exec_ceiling_for(&state, req.project_id.as_deref()).await;
     if let Err(e) =
         validate_exec_steps_under(&req.steps, &req.exec_allowlist, &[], false, exec_ceiling)
     {
-        return Json(ApiResponse::err(e));
+        return Json(e.response(ApiErrorCode::WorkflowCommand));
     }
     if let Err(e) = validate_exec_steps_under(
         &req.on_failure,
@@ -4455,7 +4570,7 @@ async fn create_written(
         false,
         exec_ceiling,
     ) {
-        return Json(ApiResponse::err(e));
+        return Json(e.response(ApiErrorCode::WorkflowCommand));
     }
     if let Err(e) = validate_saved_quick_exec_refs(
         &state,
@@ -4465,7 +4580,7 @@ async fn create_written(
     )
     .await
     {
-        return Json(ApiResponse::err(e));
+        return Json(e.response(ApiErrorCode::WorkflowQuickExec));
     }
     if let Err(e) = validate_saved_quick_exec_refs(
         &state,
@@ -4475,14 +4590,14 @@ async fn create_written(
     )
     .await
     {
-        return Json(ApiResponse::err(e));
+        return Json(e.response(ApiErrorCode::WorkflowQuickExec));
     }
 
     if let Err(e) = validate_json_data_steps(&req.steps) {
-        return Json(ApiResponse::err(e));
+        return Json(json_data_refusal(e));
     }
     if let Err(e) = validate_json_data_steps(&req.on_failure) {
-        return Json(ApiResponse::err(e));
+        return Json(json_data_refusal(e));
     }
 
     if let Err(e) = validate_required_fields_per_type(&req.steps) {
@@ -4502,7 +4617,7 @@ async fn create_written(
         req.concurrency_limit,
         &req.variables,
     ) {
-        return Json(ApiResponse::err(e));
+        return Json(ApiResponse::err_coded(ApiErrorCode::WorkflowConcurrency, e));
     }
     if let Err(e) = validate_sub_workflow_foreach_concurrency(
         &req.steps,
@@ -4510,21 +4625,24 @@ async fn create_written(
         concurrency_key.as_deref(),
         req.workspace_config.as_ref(),
     ) {
-        return Json(ApiResponse::err(e));
+        return Json(ApiResponse::err_coded(ApiErrorCode::WorkflowForeach, e));
     }
     if let Err(e) = validate_workspace_config(req.workspace_config.as_ref()) {
-        return Json(ApiResponse::err(e));
+        return Json(ApiResponse::err_coded(ApiErrorCode::WorkflowBaseRef, e));
     }
     if let Err(e) = validate_child_variable_mappings(&req.steps, &req.variables)
         .and_then(|()| validate_child_variable_mappings(&req.on_failure, &req.variables))
     {
-        return Json(ApiResponse::err(e));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::WorkflowChildVariables,
+            e,
+        ));
     }
     // 2026-06-11 Phase 1 — SubWorkflow graph: cycle/depth/dangling/no-gate.
     // A create can't be in a cycle with itself (its id doesn't exist yet),
     // so a placeholder start id is safe.
     if let Err(e) = validate_sub_workflow_graph_db(&state, "__new__", &req.steps).await {
-        return Json(ApiResponse::err(e));
+        return Json(ApiResponse::err_coded(ApiErrorCode::WorkflowChildGraph, e));
     }
 
     let now = Utc::now();
@@ -4542,7 +4660,7 @@ async fn create_written(
     )
     .await
     {
-        return Json(ApiResponse::err(e));
+        return Json(ApiResponse::err_coded(ApiErrorCode::WorkflowScriptPin, e));
     }
     let wf = Workflow {
         retention: req.retention,
@@ -4581,7 +4699,7 @@ async fn create_written(
         return Json(refusal);
     }
     if let Err(e) = validate_child_targets_db(&state, &wf.id, &wf).await {
-        return Json(ApiResponse::err(e));
+        return Json(ApiResponse::err_coded(ApiErrorCode::WorkflowChildTarget, e));
     }
 
     let w = wf.clone();
@@ -4591,7 +4709,10 @@ async fn create_written(
         .await
     {
         Ok(()) => Json(ApiResponse::ok(wf)),
-        Err(e) => Json(ApiResponse::err(format!("DB error: {}", e))),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::WorkflowSaveFailed,
+            format!("DB error: {}", e),
+        )),
     }
 }
 
@@ -4623,14 +4744,18 @@ pub async fn list_agent_decisions(
                 .await
         }
         _ => {
-            return Json(ApiResponse::err(
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::WorkflowDecisionScope,
                 "Provide exactly one of `run_id` or `project_id` as a query parameter",
             ))
         }
     };
     match result {
         Ok(rows) => Json(ApiResponse::ok(rows)),
-        Err(e) => Json(ApiResponse::err(format!("DB error: {}", e))),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::WorkflowDecisionRead,
+            format!("DB error: {}", e),
+        )),
     }
 }
 
@@ -4831,7 +4956,11 @@ pub async fn update(
             }
             Ok(None) => {}
             Err(e) => {
-                return Json(ApiResponse::<Workflow>::err(format!("DB error: {e}"))).into_response()
+                return Json(ApiResponse::<Workflow>::err_coded(
+                    ApiErrorCode::WorkflowReadFailed,
+                    format!("DB error: {e}"),
+                ))
+                .into_response()
             }
         }
     }
@@ -5089,7 +5218,12 @@ pub(crate) async fn update_step_as(
                 "Workflow not found",
             )))
         }
-        Err(e) => return Ok(Json(ApiResponse::err(format!("DB error: {}", e)))),
+        Err(e) => {
+            return Ok(Json(ApiResponse::err_coded(
+                ApiErrorCode::WorkflowReadFailed,
+                format!("DB error: {}", e),
+            )))
+        }
     };
     #[cfg(any(test, feature = "test-support"))]
     before_write_hook::pause(&format!("{id}#step-read")).await;
@@ -5101,7 +5235,12 @@ pub(crate) async fn update_step_as(
     let stored = list.clone();
     let steps = match patch_step(list, &req) {
         Ok(steps) => steps,
-        Err(e) => return Ok(Json(ApiResponse::err(e))),
+        Err(e) => {
+            return Ok(Json(ApiResponse::err_coded(
+                ApiErrorCode::WorkflowStepPatch,
+                e,
+            )))
+        }
     };
     let writer = WorkflowWriter::from_caller(&bridge, &marker);
     // KT-2212 rounds 15-17: a human's new approval of a step asks for the
@@ -5117,7 +5256,12 @@ pub(crate) async fn update_step_as(
     let update: UpdateWorkflowRequest =
         match serde_json::from_value(serde_json::json!({ key: steps })) {
             Ok(update) => update,
-            Err(e) => return Ok(Json(ApiResponse::err(format!("Invalid step: {e}")))),
+            Err(e) => {
+                return Ok(Json(ApiResponse::err_coded(
+                    ApiErrorCode::WorkflowStepPatch,
+                    format!("Invalid step: {e}"),
+                )))
+            }
         };
     let label = agent_label(&state, &bridge, &marker).await;
     let Json(response) =
@@ -5233,7 +5377,10 @@ async fn update_written(
             ApiErrorCode::NotFound,
             "Workflow not found",
         )),
-        Err(e) => Json(ApiResponse::err(format!("DB error: {}", e))),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::WorkflowSaveFailed,
+            format!("DB error: {}", e),
+        )),
     }
 }
 
@@ -5272,17 +5419,28 @@ async fn prepare_update(
                 "Workflow not found",
             ))
         }
-        Err(e) => return Err(ApiResponse::err(format!("DB error: {}", e))),
+        Err(e) => {
+            return Err(ApiResponse::err_coded(
+                ApiErrorCode::WorkflowReadFailed,
+                format!("DB error: {}", e),
+            ))
+        }
     };
     if writer == WorkflowWriter::Agent && req.enabled == Some(true) && !existing.enabled {
-        return Err(ApiResponse::err(AGENT_ENABLE_REFUSAL));
+        return Err(ApiResponse::err_coded(
+            ApiErrorCode::WorkflowEnableHuman,
+            AGENT_ENABLE_REFUSAL,
+        ));
     }
     if writer == WorkflowWriter::Agent
         && req
             .retention
             .is_some_and(|retention| retention != existing.retention)
     {
-        return Err(ApiResponse::err(AGENT_RETENTION_REFUSAL));
+        return Err(ApiResponse::err_coded(
+            ApiErrorCode::WorkflowRetentionHuman,
+            AGENT_RETENTION_REFUSAL,
+        ));
     }
     // The owner's browser is human-only like the shadows: sent back as stored,
     // it is kept; set or moved onto another step, it is refused.
@@ -5293,7 +5451,10 @@ async fn prepare_update(
                 .is_some_and(|steps| grants_owner_browser(steps, stored))
         };
         if granted(&req.steps, &existing.steps) || granted(&req.on_failure, &existing.on_failure) {
-            return Err(ApiResponse::err(AGENT_OWNER_BROWSER_REFUSAL));
+            return Err(ApiResponse::err_coded(
+                ApiErrorCode::WorkflowBrowserHuman,
+                AGENT_OWNER_BROWSER_REFUSAL,
+            ));
         }
     }
     // Shadows are human-only: an agent that sends the steps back with the
@@ -5311,7 +5472,10 @@ async fn prepare_update(
             })
         };
         if changed(&req.steps, &existing.steps) || changed(&req.on_failure, &existing.on_failure) {
-            return Err(ApiResponse::err(AGENT_SHADOW_REFUSAL));
+            return Err(ApiResponse::err_coded(
+                ApiErrorCode::WorkflowShadowHuman,
+                AGENT_SHADOW_REFUSAL,
+            ));
         }
     }
     // An agent's change to what an enabled workflow executes would run under
@@ -5390,7 +5554,7 @@ async fn prepare_update(
         )
         .await
         {
-            return Err(ApiResponse::err(e));
+            return Err(ApiResponse::err_coded(ApiErrorCode::WorkflowResources, e));
         }
         if req.steps.is_some() {
             req.steps = Some(steps);
@@ -5401,7 +5565,10 @@ async fn prepare_update(
     }
     if let Some(scope) = req.project_scope.clone() {
         if let Err(e) = validate_project_scope_db(&state, scope).await {
-            return Err(ApiResponse::err(e));
+            return Err(ApiResponse::err_coded(
+                ApiErrorCode::WorkflowProjectScope,
+                e,
+            ));
         }
     }
     // Child targets are re-read only when what they depend on changes, so a
@@ -5454,12 +5621,12 @@ async fn prepare_update(
     }
     if let Some(steps) = req.steps.as_deref() {
         if let Err(e) = validate_shadows(steps) {
-            return Err(ApiResponse::err(e));
+            return Err(ApiResponse::err_coded(ApiErrorCode::WorkflowShadows, e));
         }
     }
     if let Some(on_failure) = req.on_failure.as_deref() {
         if let Err(e) = validate_shadows(on_failure) {
-            return Err(ApiResponse::err(e));
+            return Err(ApiResponse::err_coded(ApiErrorCode::WorkflowShadows, e));
         }
     }
     if let Err(e) = validate_connection_pairs(
@@ -5469,24 +5636,30 @@ async fn prepare_update(
     )
     .await
     {
-        return Err(ApiResponse::err(e));
+        return Err(ApiResponse::err_coded(ApiErrorCode::WorkflowConnections, e));
     }
 
     if let Some(ref new_artifacts) = req.artifacts {
         if let Err(e) = validate_artifact_specs(new_artifacts) {
-            return Err(ApiResponse::err(e));
+            return Err(ApiResponse::err_coded(
+                ApiErrorCode::WorkflowArtifactPath,
+                e,
+            ));
         }
     }
 
     if let Some(ref new_on_failure) = req.on_failure {
         if let Err(e) = validate_on_failure_steps(new_on_failure) {
-            return Err(ApiResponse::err(e));
+            return Err(ApiResponse::err_coded(
+                ApiErrorCode::WorkflowRecoveryStep,
+                e,
+            ));
         }
     }
 
     if let Some(ref new_allowlist) = req.exec_allowlist {
         if let Err(e) = validate_exec_allowlist(new_allowlist) {
-            return Err(ApiResponse::err(e));
+            return Err(ApiResponse::err_coded(ApiErrorCode::WorkflowAllowlist, e));
         }
     }
 
@@ -5510,10 +5683,10 @@ async fn prepare_update(
             false,
             exec_ceiling,
         ) {
-            return Err(ApiResponse::err(e));
+            return Err(e.response(ApiErrorCode::WorkflowCommand));
         }
         if let Err(e) = validate_json_data_steps(new_steps) {
-            return Err(ApiResponse::err(e));
+            return Err(json_data_refusal(e));
         }
         if let Err(e) = validate_required_fields_per_type(new_steps) {
             return Err(ApiResponse::err(e));
@@ -5523,7 +5696,7 @@ async fn prepare_update(
         }
         // 2026-06-11 Phase 1 — SubWorkflow graph (cycle incl. self via `id`).
         if let Err(e) = validate_sub_workflow_graph_db(&state, &id, new_steps).await {
-            return Err(ApiResponse::err(e));
+            return Err(ApiResponse::err_coded(ApiErrorCode::WorkflowChildGraph, e));
         }
     }
     if let Some(ref new_on_failure) = req.on_failure {
@@ -5534,10 +5707,10 @@ async fn prepare_update(
             true,
             exec_ceiling,
         ) {
-            return Err(ApiResponse::err(e));
+            return Err(e.response(ApiErrorCode::WorkflowCommand));
         }
         if let Err(e) = validate_json_data_steps(new_on_failure) {
-            return Err(ApiResponse::err(e));
+            return Err(json_data_refusal(e));
         }
         if let Err(e) = validate_required_fields_per_type(new_on_failure) {
             return Err(ApiResponse::err(e));
@@ -5574,7 +5747,7 @@ async fn prepare_update(
         )
         .await
         {
-            return Err(ApiResponse::err(e));
+            return Err(ApiResponse::err_coded(ApiErrorCode::WorkflowScriptPin, e));
         }
     }
 
@@ -5609,7 +5782,10 @@ async fn prepare_update(
         updated_at: Utc::now(),
     };
     if browser_guard.is_some_and(|before| before != execution_fingerprint(&updated)) {
-        return Err(ApiResponse::err(AGENT_OWNER_BROWSER_REFUSAL));
+        return Err(ApiResponse::err_coded(
+            ApiErrorCode::WorkflowBrowserHuman,
+            AGENT_OWNER_BROWSER_REFUSAL,
+        ));
     }
     let was_enabled = agent_guard.is_some();
     let mut auto_disable_summary = None;
@@ -5637,16 +5813,19 @@ async fn prepare_update(
         updated.concurrency_limit,
         &updated.variables,
     ) {
-        return Err(ApiResponse::err(e));
+        return Err(ApiResponse::err_coded(ApiErrorCode::WorkflowConcurrency, e));
     }
     if let Err(e) = validate_child_variable_mappings(&updated.steps, &updated.variables)
         .and_then(|()| validate_child_variable_mappings(&updated.on_failure, &updated.variables))
     {
-        return Err(ApiResponse::err(e));
+        return Err(ApiResponse::err_coded(
+            ApiErrorCode::WorkflowChildVariables,
+            e,
+        ));
     }
     if child_launches_changed {
         if let Err(e) = validate_child_targets_db(&state, &updated.id, &updated).await {
-            return Err(ApiResponse::err(e));
+            return Err(ApiResponse::err_coded(ApiErrorCode::WorkflowChildTarget, e));
         }
     }
     if let Err(e) = validate_sub_workflow_foreach_concurrency(
@@ -5655,10 +5834,10 @@ async fn prepare_update(
         updated.concurrency_key.as_deref(),
         updated.workspace_config.as_ref(),
     ) {
-        return Err(ApiResponse::err(e));
+        return Err(ApiResponse::err_coded(ApiErrorCode::WorkflowForeach, e));
     }
     if let Err(e) = validate_workspace_config(updated.workspace_config.as_ref()) {
-        return Err(ApiResponse::err(e));
+        return Err(ApiResponse::err_coded(ApiErrorCode::WorkflowBaseRef, e));
     }
     if let Some(refusal) = foreach_worktree_refusal(&updated) {
         return Err(refusal);
@@ -5673,7 +5852,7 @@ async fn prepare_update(
     )
     .await
     {
-        return Err(ApiResponse::err(e));
+        return Err(ApiResponse::err_coded(ApiErrorCode::WorkflowBindings, e));
     }
     if let Err(e) = validate_saved_quick_exec_refs(
         &state,
@@ -5683,7 +5862,7 @@ async fn prepare_update(
     )
     .await
     {
-        return Err(ApiResponse::err(e));
+        return Err(e.response(ApiErrorCode::WorkflowQuickExec));
     }
     if let Err(e) = validate_saved_quick_exec_refs(
         &state,
@@ -5693,7 +5872,7 @@ async fn prepare_update(
     )
     .await
     {
-        return Err(ApiResponse::err(e));
+        return Err(e.response(ApiErrorCode::WorkflowQuickExec));
     }
 
     Ok(PreparedUpdate {
@@ -5844,11 +6023,20 @@ pub async fn delete(
         .await
     {
         Ok(None) => Json(ApiResponse::ok(())),
-        Ok(Some(blocking)) => Json(ApiResponse::err(format!(
-            "{blocking} run(s) of this workflow are in progress, paused or interrupted with a \
-             worktree; finish, cancel or discard them before deleting the workflow"
-        ))),
-        Err(e) => Json(ApiResponse::err(format!("DB error: {}", e))),
+        Ok(Some(blocking)) => {
+            let detail = format!(
+                "{blocking} run(s) of this workflow are in progress, paused or interrupted with a \
+                 worktree; finish, cancel or discard them before deleting the workflow"
+            );
+            Json(
+                ApiResponse::err_coded(ApiErrorCode::WorkflowDeleteBlocked, detail)
+                    .with_error_params([("count".into(), blocking.to_string())].into()),
+            )
+        }
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::WorkflowDeleteFailed,
+            format!("DB error: {}", e),
+        )),
     }
 }
 
@@ -7062,7 +7250,12 @@ pub async fn import_workflow_preview(
     // wrote names, where the file pastes an object's id, that import's copy.
     let copies = match earlier_copies_of(&state, &envelope, req.project_id.clone()).await {
         Ok(copies) => copies,
-        Err(error) => return Json(ApiResponse::err(error)),
+        Err(error) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::WorkflowImportCopy,
+                error,
+            ))
+        }
     };
     let copy_of = |file: &str, local: &str| copied(&copies, file, local);
     let skills = match crate::core::skill_bundle::plan_pasted(
@@ -7109,7 +7302,12 @@ pub async fn import_workflow_preview(
         .await
     {
         Ok(result) => result,
-        Err(error) => return Json(ApiResponse::err(format!("DB error: {error}"))),
+        Err(error) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::WorkflowImportRead,
+                format!("DB error: {error}"),
+            ))
+        }
     };
     let (repository, connections, envelope) = repository;
     missing_skills.extend(repository.missing);
@@ -7233,13 +7431,23 @@ async fn import_workflow_written(
                 error.to_string(),
             ))
         }
-        Err(error) => return Json(ApiResponse::err(format!("DB error: {error}"))),
+        Err(error) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::WorkflowImportRead,
+                format!("DB error: {error}"),
+            ))
+        }
     };
     let connection_plugins = envelope.connection_plugins.clone();
     // KT-2206 — what an earlier import of this file wrote names its copies.
     let copies = match earlier_copies_of(&state, &envelope, req.project_id.clone()).await {
         Ok(copies) => copies,
-        Err(error) => return Json(ApiResponse::err(error)),
+        Err(error) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::WorkflowImportCopy,
+                error,
+            ))
+        }
     };
     let copy_of = |file: &str, local: &str| copied(&copies, file, local);
     // KT-1446 — each bundled custom skill is reused, created or settled as
@@ -7304,7 +7512,10 @@ async fn import_workflow_written(
             grants_owner_browser(&w.steps, &[]) || grants_owner_browser(&w.on_failure, &[])
         })
     {
-        return Json(ApiResponse::err(AGENT_OWNER_BROWSER_REFUSAL));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::WorkflowBrowserHuman,
+            AGENT_OWNER_BROWSER_REFUSAL,
+        ));
     }
     for w in &mut all_wfs {
         clear_human_approvals(&mut w.steps);
@@ -7607,10 +7818,7 @@ async fn import_workflow_written(
             )
             .await
             {
-                return Json(ApiResponse::err_coded(
-                    ApiErrorCode::WorkflowImportExecReference,
-                    e,
-                ));
+                return Json(e.response(ApiErrorCode::WorkflowImportExecReference));
             }
         }
     }
@@ -7629,7 +7837,12 @@ async fn import_workflow_written(
         .await
     {
         Ok(s) => s,
-        Err(e) => return Json(ApiResponse::err(format!("DB error: {}", e))),
+        Err(e) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::WorkflowImportRead,
+                format!("DB error: {}", e),
+            ))
+        }
     };
     for w in &prepared {
         for cid in workflow_sub_workflow_child_ids(w) {
@@ -7690,7 +7903,12 @@ async fn import_workflow_written(
         .await
     {
         Ok(rebind) => rebind,
-        Err(error) => return Json(ApiResponse::err(format!("DB error: {error}"))),
+        Err(error) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::WorkflowImportRead,
+                format!("DB error: {error}"),
+            ))
+        }
     };
     skill_ids.extend(repository_skills.ids);
     let binding_ids = match crate::core::binding_bundle::apply_decided(
@@ -8009,7 +8227,10 @@ async fn import_workflow_written(
                     .with_connection_notes(connection_notes),
             )
         }
-        Err(e) => Json(ApiResponse::err(format!("DB error: {}", e))),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::WorkflowImportFailed,
+            format!("DB error: {}", e),
+        )),
     }
 }
 
@@ -9414,7 +9635,10 @@ pub async fn list_runs(
             }
             Json(ApiResponse::ok(runs))
         }
-        Err(e) => Json(ApiResponse::err(format!("DB error: {}", e))),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::WorkflowRunRead,
+            format!("DB error: {}", e),
+        )),
     }
 }
 
@@ -9439,7 +9663,10 @@ pub async fn count_runs(
         .await
     {
         Ok(count) => Json(ApiResponse::ok(count)),
-        Err(e) => Json(ApiResponse::err(format!("DB error: {}", e))),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::WorkflowRunRead,
+            format!("DB error: {}", e),
+        )),
     }
 }
 
@@ -9478,7 +9705,10 @@ pub async fn list_batch_run_summaries(
         .await
     {
         Ok(summaries) => Json(ApiResponse::ok(summaries)),
-        Err(e) => Json(ApiResponse::err(format!("DB error: {}", e))),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::WorkflowRunRead,
+            format!("DB error: {}", e),
+        )),
     }
 }
 
@@ -9517,7 +9747,10 @@ pub async fn cancel_run(
             run_cancelled: outcome.run_cancelled,
             child_discs_cancelled: outcome.child_discs_cancelled,
         })),
-        Err(error) => Json(ApiResponse::err(format!("Cancel run failed: {error}"))),
+        Err(error) => Json(ApiResponse::err_coded(
+            ApiErrorCode::WorkflowRunCancel,
+            format!("Cancel run failed: {error}"),
+        )),
     }
 }
 
@@ -9690,7 +9923,12 @@ pub async fn safety_check(
         .await;
     let (path, used_as_sub_workflow) = match loaded {
         Ok(found) => found,
-        Err(e) => return Json(ApiResponse::err(format!("DB error: {e}"))),
+        Err(e) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::WorkflowReadFailed,
+                format!("DB error: {e}"),
+            ))
+        }
     };
     let directory = if req.per_run_project == Some(true) {
         DirectoryState::PerRun
@@ -10281,7 +10519,10 @@ pub async fn active_runs(
         .await
     {
         Ok(runs) => Json(ApiResponse::ok(runs)),
-        Err(e) => Json(ApiResponse::err(format!("DB error: {}", e))),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::WorkflowRunRead,
+            format!("DB error: {}", e),
+        )),
     }
 }
 
@@ -10310,7 +10551,10 @@ pub async fn switch_quota_agent(
 ) -> Json<ApiResponse<SwitchQuotaAgentResponse>> {
     match switch_quota_agent_inner(&state, run_id, choice).await {
         Ok(switched) => Json(ApiResponse::ok(switched)),
-        Err(message) => Json(ApiResponse::err(message)),
+        Err(message) => Json(ApiResponse::err_coded(
+            ApiErrorCode::WorkflowQuotaSwitch,
+            message,
+        )),
     }
 }
 
@@ -10484,7 +10728,12 @@ pub async fn retry_batch_run(
             }
         }
         Ok(_) => {}
-        Err(error) => return Json(ApiResponse::err(format!("Failed to retry batch: {error}"))),
+        Err(error) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::WorkflowBatchRetry,
+                format!("Failed to retry batch: {error}"),
+            ))
+        }
     }
     match state
         .db
@@ -10503,7 +10752,10 @@ pub async fn retry_batch_run(
             discussion_ids: outcome.discussion_ids,
             batch_total: outcome.batch_total,
         })),
-        Err(error) => Json(ApiResponse::err(format!("Failed to retry batch: {error}"))),
+        Err(error) => Json(ApiResponse::err_coded(
+            ApiErrorCode::WorkflowBatchRetry,
+            format!("Failed to retry batch: {error}"),
+        )),
     }
 }
 
@@ -10562,7 +10814,10 @@ pub fn deleted_batch_response(
             notes: deleted.notes,
             kept: deleted.kept,
         })),
-        Err(e) => Json(ApiResponse::err(format!("Failed to delete batch: {}", e))),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::WorkflowBatchDelete,
+            format!("Failed to delete batch: {}", e),
+        )),
     }
 }
 
@@ -10633,7 +10888,12 @@ pub async fn stop_batch_run(
         .await;
     let jobs = match jobs {
         Ok(jobs) => jobs,
-        Err(error) => return Json(ApiResponse::err(format!("Stop batch failed: {error}"))),
+        Err(error) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::WorkflowBatchStop,
+                format!("Stop batch failed: {error}"),
+            ))
+        }
     };
     if let Ok(map) = state.cancel_registry.lock() {
         for job in &jobs {
@@ -10650,7 +10910,10 @@ pub async fn stop_batch_run(
             run_cancelled: outcome.run_cancelled,
             child_discs_cancelled: outcome.child_discs_cancelled.saturating_add(jobs_stopped),
         })),
-        Err(error) => Json(ApiResponse::err(format!("Stop batch failed: {error}"))),
+        Err(error) => Json(ApiResponse::err_coded(
+            ApiErrorCode::WorkflowBatchStop,
+            format!("Stop batch failed: {error}"),
+        )),
     }
 }
 
@@ -10778,7 +11041,10 @@ pub async fn get_run(
                 Ok(run) => Json(ApiResponse::ok(run)),
                 Err(error) => {
                     tracing::error!("masking the step outputs of a run failed: {error}");
-                    Json(ApiResponse::err("Failed to mask the run's step outputs"))
+                    Json(ApiResponse::err_coded(
+                        ApiErrorCode::WorkflowMaskFailed,
+                        "Failed to mask the run's step outputs",
+                    ))
                 }
             }
         }
@@ -10786,7 +11052,10 @@ pub async fn get_run(
             ApiErrorCode::NotFound,
             "Run not found",
         )),
-        Err(e) => Json(ApiResponse::err(format!("DB error: {}", e))),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::WorkflowRunRead,
+            format!("DB error: {}", e),
+        )),
     }
 }
 
@@ -10799,7 +11068,10 @@ pub async fn delete_all_runs(
 ) -> Json<ApiResponse<RunDeletion>> {
     match delete_runs_and_checkouts(&state.db, &id, None).await {
         Ok(deletion) => Json(ApiResponse::ok(deletion)),
-        Err(e) => Json(ApiResponse::err(format!("DB error: {}", e))),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::WorkflowRunDelete,
+            format!("DB error: {}", e),
+        )),
     }
 }
 
@@ -10841,7 +11113,10 @@ pub async fn delete_run(
             )),
             None => Json(ApiResponse::ok(deletion)),
         },
-        Err(e) => Json(ApiResponse::err(format!("DB error: {}", e))),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::WorkflowRunDelete,
+            format!("DB error: {}", e),
+        )),
     }
 }
 
@@ -13132,6 +13407,63 @@ mod tests {
         .unwrap()
     }
 
+    #[tokio::test]
+    async fn workflow_create_and_update_report_the_same_refusal_and_limit() {
+        let state = agent_state();
+        let valid = serde_json::json!([{
+            "name": "emit", "step_type": {"type": "JsonData"}, "json_data_payload": {"a": 1}
+        }]);
+        let Json(saved) = create_as(
+            state.clone(),
+            exec_request(valid.clone()),
+            WorkflowWriter::Human,
+        )
+        .await;
+        let id = saved.data.expect("valid workflow").id;
+        let invalid = serde_json::json!([{"name":"emit", "step_type":{"type":"JsonData"}}]);
+        for (steps, programs, code) in [
+            (invalid, vec![], "workflow_json_data"),
+            (
+                serde_json::json!([
+                    {"name":"first", "step_type":{"type":"JsonData"}, "json_data_payload": 2},
+                    {"name":"build", "step_type":{"type":"Exec"}, "exec_command":"cargo"}
+                ]),
+                vec!["wc".to_owned()],
+                "workflow_command",
+            ),
+            (valid, vec!["/bin/wc".to_owned()], "workflow_allowlist"),
+        ] {
+            let mut create = exec_request(steps.clone());
+            create.exec_allowlist = programs.clone();
+            let update = serde_json::from_value(serde_json::json!({
+                "steps": steps, "exec_allowlist": programs
+            }))
+            .unwrap();
+            let Json(created) = create_as(state.clone(), create, WorkflowWriter::Human).await;
+            let Json(updated) =
+                update_as(state.clone(), id.clone(), update, WorkflowWriter::Human).await;
+            for answer in [created, updated] {
+                assert_eq!(
+                    answer.error_code.as_deref(),
+                    Some(code),
+                    "{:?}",
+                    answer.error
+                );
+                assert!(answer.error.is_some());
+                if code == "workflow_json_data" {
+                    assert_eq!(answer.error_params["max"], MAX_JSON_MIB.to_string());
+                    assert_eq!(answer.error_params["step"], "emit");
+                } else if code == "workflow_command" {
+                    assert_eq!(answer.error_params["step"], "build");
+                    assert!(answer
+                        .error
+                        .as_deref()
+                        .is_some_and(|text| text.contains("cargo")));
+                }
+            }
+        }
+    }
+
     async fn project_in(state: &AppState, id: &str) {
         let project: crate::models::Project = serde_json::from_value(serde_json::json!({
             "id": id, "name": id, "path": format!("/nonexistent/{id}"),
@@ -14871,7 +15203,9 @@ mod tests {
         assert!(validate_exec_steps_under(&chain(3_600), &allow, &[], false, 1_800).is_err());
         assert!(validate_exec_steps_under(&chain(3_600), &allow, &[], false, 7_200).is_ok());
         assert!(validate_exec_steps_under(&chain(7_200), &allow, &[], false, 7_200).is_ok());
-        let err = validate_exec_steps_under(&chain(3_600), &allow, &[], false, 1_800).unwrap_err();
+        let err = validate_exec_steps_under(&chain(3_600), &allow, &[], false, 1_800)
+            .unwrap_err()
+            .detail;
         assert!(err.contains("1800"), "{err}");
         assert!(err.contains("Paramètres > Workers"), "{err}");
         assert!(err.contains("projet"), "{err}");
@@ -16951,6 +17285,7 @@ mod tests {
         let Json(refused) =
             create_as(state.clone(), request(Some(true)), WorkflowWriter::Agent).await;
         assert!(!refused.success);
+        assert_eq!(refused.error_code.as_deref(), Some("workflow_enable_human"));
         assert!(refused.error.unwrap().contains("human"));
         let Json(created) = create_as(state.clone(), request(None), WorkflowWriter::Agent).await;
         assert!(created.success, "{:?}", created.error);

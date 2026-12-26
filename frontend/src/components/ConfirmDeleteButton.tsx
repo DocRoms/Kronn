@@ -8,7 +8,8 @@
 // screen next to the thing it refused.
 import { useEffect, useId, useRef, useState } from 'react';
 import { Loader2, Trash2 } from 'lucide-react';
-import { userError } from '../lib/userError';
+import { localizedRefusal } from '../lib/userError';
+import { useT } from '../lib/I18nContext';
 import './ConfirmDeleteButton.css';
 
 export function ConfirmDeleteButton({
@@ -42,6 +43,7 @@ export function ConfirmDeleteButton({
   /** Also reported outside, when the surface has a toast of its own. */
   onError?: (message: string) => void;
 }) {
+  const { t, tp, locale } = useT();
   const [armed, setArmed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -109,7 +111,7 @@ export function ConfirmDeleteButton({
             .catch((e: unknown) => {
               // Stays on screen: an object must never look deleted when the
               // server refused to delete it.
-              const message = userError(e);
+              const message = localizedRefusal(e, t, tp, locale);
               setError(message);
               setArmed(false);
               onError?.(message);

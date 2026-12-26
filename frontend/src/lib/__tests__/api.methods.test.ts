@@ -391,6 +391,13 @@ describe('api.discussions (rest)', () => {
     );
     expect(body).toBeInstanceOf(FormData);
   });
+  it.each([200, 400])('uploadContextFile preserves the attachment limit on HTTP %s', async status => {
+    const body = { success: false, error: 'pending files', error_code: 'discussion_file_pending', error_params: { max: '20' } };
+    fetchMock.mockResolvedValue({ ok: status === 200, status, json: async () => body });
+    await expect(discussions.uploadContextFile('d-1', new File(['x'], 'file.txt')))
+      .rejects.toMatchObject({ code: body.error_code, body });
+  });
+
   it('uploadContextFile throws on success=false', async () => {
     fetchMock.mockResolvedValue({ ok: true, json: async () => ({ success: false, error: 'too big' }) });
     await expect(discussions.uploadContextFile('d-1', new File([''], 'x'))).rejects.toThrow(/too big/);

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import type { AgentProfile, Directive, Project } from '../../types/generated';
+import { ApiRequestError } from '../../lib/apiRequestError';
 
 // KT-1924 — the profile and directive tabs of Automation › « Consignes des
 // agents »: read in place, every field editable, a profile made the default
@@ -300,4 +301,18 @@ describe('DirectiveForm', () => {
     await act(async () => { fireEvent.click(within(form).getByRole('button', { name: /skills.saveChanges/ })); });
     expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ name: 'Terse', icon: '✂️', conflicts: undefined }));
   });
+});
+
+it.each(['profile', 'directive'])('localizes a failed %s deletion in place', async kind => {
+  const onDelete = vi.fn().mockRejectedValue(new ApiRequestError('IO detail', 'instruction_delete_failed'));
+  const props = { pinned: false, onTogglePinned: noop, onDelete };
+  render(kind === 'profile'
+    ? <ProfileSheet profile={profile()} projects={projects} onEdit={noop} onSetDefault={vi.fn()} {...props} />
+    : <DirectiveSheet directive={directive()} {...props} />);
+  const id = kind === 'profile' ? 'profile-delete-custom-kai' : 'directive-delete-custom-terse';
+  const button = screen.getByTestId(id);
+  fireEvent.click(button);
+  fireEvent.click(button);
+  expect(await screen.findByTestId(id + '-error')).toHaveTextContent('refusal.instructionDeleteFailed');
+  expect(onDelete).toHaveBeenCalledOnce();
 });

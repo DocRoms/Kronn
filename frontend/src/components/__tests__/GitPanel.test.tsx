@@ -2,7 +2,9 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, renderHook, screen, fireEvent, waitFor } from '@testing-library/react';
 import { useSidePanelWide } from '../../lib/widePanel';
 import { GitPanel } from '../GitPanel';
-import { projects as projectsApi } from '../../lib/api';
+import { projects as projectsApi, discussions as discussionsApi } from '../../lib/api';
+import { ApiRequestError } from '../../lib/apiRequestError';
+import { getUILocale, loadLocale, t } from '../../lib/i18n';
 
 // ─── Mock API ────────────────────────────────────────────────────────────────
 
@@ -82,6 +84,18 @@ describe('GitPanel', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     gitStatusOverride = null;
+  });
+
+  it('keeps the original Git diagnostic below the localized explanation', async () => {
+    const locale = getUILocale();
+    await loadLocale(locale);
+    const detail = 'fatal: repository unavailable';
+    vi.mocked(discussionsApi.gitStatus).mockRejectedValueOnce(
+      new ApiRequestError(detail, 'disc_git_status', { error: detail }),
+    );
+    const { container } = render(<GitPanel discussionId="d1" onClose={onClose} />);
+    await waitFor(() => expect(container.querySelector('.git-error')?.textContent)
+      .toBe(`${t(locale, 'refusal.discGitStatus')}\n${detail}`));
   });
 
   it('renders loading state initially', () => {
