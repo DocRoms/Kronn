@@ -306,6 +306,68 @@ pub async fn answer(
     .await
 }
 
+/// POST /api/discussions/{id}/questions/answers (#1076). Records several
+/// answers at once and gives the asker one turn for all of them. A card that
+/// can grant access or that Kronn acts on is refused here: it keeps the checks
+/// of `answer`. Human-only: this route is on no bridge-token list.
+pub async fn answer_together(
+    State(state): State<AppState>,
+    Path(discussion_id): Path<String>,
+    Json(request): Json<discussion_questions::AnswerDiscussionQuestionsRequest>,
+) -> (
+    StatusCode,
+    Json<ApiResponse<discussion_questions::AnsweredDiscussionQuestions>>,
+) {
+    let (pseudo, email) = {
+        let config = state.config.read().await;
+        (
+            config.server.pseudo.clone(),
+            config.server.avatar_email.clone(),
+        )
+    };
+    let room = discussion_id.clone();
+    let result = state
+        .db
+        .with_conn(move |conn| {
+            Ok(discussion_questions::answer_together(
+                conn,
+                &room,
+                &request,
+                pseudo.as_deref().unwrap_or("Human"),
+                email.as_deref(),
+            ))
+        })
+        .await;
+    match result {
+        Ok(Ok(mut done)) => {
+            state.agent_dispatch_notify.notify_one();
+            for question in &mut done.questions {
+                release_held_reviews(&state, &discussion_id, question).await;
+                *question = resume_and_reload(&state, &discussion_id, question.clone()).await;
+            }
+            (StatusCode::OK, Json(ApiResponse::ok(done)))
+        }
+        Ok(Err(AnswerError::Invalid(message))) => (
+            StatusCode::BAD_REQUEST,
+            Json(ApiResponse::err_coded(ApiErrorCode::Validation, message)),
+        ),
+        Ok(Err(error)) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(ApiResponse::err_coded(
+                ApiErrorCode::Internal,
+                error.to_string(),
+            )),
+        ),
+        Err(error) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(ApiResponse::err_coded(
+                ApiErrorCode::Internal,
+                error.to_string(),
+            )),
+        ),
+    }
+}
+
 const OPENS_ACCESS_LOCALLY: &str =
     "granting access requires an answer from the machine Kronn runs on, or with the API token";
 

@@ -820,6 +820,10 @@ export type AnswerDiscussionQuestionRequest = {
  */
 revision?: number, selected_option_ids?: Array<string>, item_answers?: Array<DiscussionQuestionItemAnswer>, text?: string | null, idempotency_key: string, };
 
+export type AnswerDiscussionQuestionsRequest = { answers: Array<DiscussionQuestionBatchAnswer>, };
+
+export type AnsweredDiscussionQuestions = { questions: Array<DiscussionQuestion>, errors: Array<DiscussionQuestionBatchError>, };
+
 /**
  * A plugin's access policy. Its presence switches the broker to strict mode:
  * only declared endpoints (the spec's and these) may be called.
@@ -5202,6 +5206,13 @@ revision: number,
 history: Array<DiscussionQuestionEvent>, created_at: string, updated_at: string, };
 
 export type DiscussionQuestionAnswer = { selected_option_ids: Array<string>, item_answers: Array<DiscussionQuestionItemAnswer>, text: string | null, author_pseudo: string, answered_at: string, message_id: string, };
+
+export type DiscussionQuestionBatchAnswer = { question_id: string, answer: AnswerDiscussionQuestionRequest, };
+
+/**
+ * A card left as it was, and why. The other answers are recorded.
+ */
+export type DiscussionQuestionBatchError = { question_id: string, error: string, };
 
 /**
  * Who refused a card without a message, and when (KT-1955).

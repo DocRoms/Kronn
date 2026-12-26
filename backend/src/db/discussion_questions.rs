@@ -5,8 +5,13 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use ts_rs::TS;
 
+mod batch;
 pub mod briefing;
 mod withdrawal;
+pub use batch::{
+    answer_together, AnswerDiscussionQuestionsRequest, AnsweredDiscussionQuestions,
+    DiscussionQuestionBatchAnswer, DiscussionQuestionBatchError,
+};
 pub use withdrawal::{
     may_take_back, reopen, DiscussionQuestionEvent, DiscussionQuestionEventKind,
     ReopenDiscussionQuestionRequest,
@@ -1889,6 +1894,7 @@ pub(crate) fn answer_with_confirmation(
         (author_pseudo, author_avatar_email),
         confirmed,
         &mut briefing_after,
+        batch::AnswerTurn::Own,
     );
     match outcome {
         Ok(question) => {
@@ -2014,6 +2020,7 @@ pub(crate) fn answer_refusal(
         .then_some("Select valid options or provide a non-empty answer (maximum 8000 characters)")
 }
 
+#[allow(clippy::too_many_arguments)]
 fn answer_inner(
     conn: &Connection,
     discussion_id: &str,
@@ -2022,6 +2029,7 @@ fn answer_inner(
     (author_pseudo, author_avatar_email): (&str, Option<&str>),
     confirmed: bool,
     briefing_after: &mut Option<briefing::AfterCommit>,
+    turn: batch::AnswerTurn,
 ) -> Result<DiscussionQuestion, AnswerError> {
     let mut question = list(conn, discussion_id)?
         .questions
@@ -2326,21 +2334,28 @@ fn answer_inner(
         .requester_workflow_step
         .as_ref()
         .is_some_and(|source| !source.active);
-    if step_ended && dispatch {
+    let carrying = turn == batch::AnswerTurn::Carrying;
+    if dispatch && (step_ended || carrying) {
         let siblings = list(conn, discussion_id)?
             .questions
             .into_iter()
             .filter(|q| q.source_message_id == question.source_message_id && q.id != question.id)
             .collect::<Vec<_>>();
-        wake = RoomAgentWake::Deferred;
-        if siblings
+        let complete = siblings
             .iter()
-            .all(|q| q.state != DiscussionQuestionState::Pending)
-        {
-            wake = RoomAgentWake::ForAnswer;
+            .all(|q| q.state != DiscussionQuestionState::Pending);
+        if step_ended {
+            wake = if complete {
+                RoomAgentWake::ForAnswer
+            } else {
+                RoomAgentWake::Deferred
+            };
+        }
+        if complete || !step_ended {
             let recap = siblings
                 .iter()
                 .map(recap_line)
+                .filter(|line| !line.is_empty())
                 .collect::<Vec<_>>()
                 .join("\n");
             if !recap.is_empty() {
@@ -2360,7 +2375,8 @@ fn answer_inner(
         now,
         author_pseudo,
         author_avatar_email,
-        dispatch,
+        // An ended step already waits for its last card (KT-1401).
+        dispatch && (step_ended || turn != batch::AnswerTurn::Carried),
         wake,
     )?;
     conn.execute("UPDATE discussion_questions SET state='answered', answer_json=?2, answer_idempotency_key=?3, updated_at=?4 WHERE id=?1 AND state='pending'",
@@ -2374,6 +2390,9 @@ fn answer_inner(
 
 #[cfg(all(test, feature = "full-tests"))]
 mod tests;
+
+#[cfg(all(test, feature = "full-tests"))]
+mod batch_tests;
 
 #[cfg(all(test, feature = "full-tests"))]
 mod question_cancel_tests;

@@ -17,11 +17,14 @@ import {
 import { useT } from '../lib/I18nContext';
 import { agentsRefusalText, configRefusalText } from '../lib/agentLaunch';
 import { findFenceProblem, withdrawnKey } from '../lib/questionFence';
+import { canAnswerTogether, draftsOf, holdDraft, useDraftCount } from '../lib/questionDrafts';
 import { QuestionRevealContext } from '../lib/questionReveal';
 import { settingsSectionPath } from '../lib/routes';
 import { isStrongDeclined } from '../lib/strongConfirm';
 import { localizedRefusal, userError } from '../lib/userError';
-import type { DiscussionQuestion, DiscussionQuestionAnswer, DiscussionQuestionEvent } from '../types/generated';
+import type {
+  AnswerDiscussionQuestionRequest, DiscussionQuestion, DiscussionQuestionAnswer, DiscussionQuestionEvent,
+} from '../types/generated';
 import { AppLink } from './AppLink';
 import { TRUST_SETTINGS_SECTION } from './TrustLevel';
 import './ui/visuallyHidden.css';
@@ -159,7 +162,7 @@ function QuestionBody({
   pending: readonly DiscussionQuestion[];
   onOpenSettingsSection?: (sectionId: string) => void;
 }) {
-  const { t } = useT();
+  const { t, tp } = useT();
   const [selected, setSelected] = useState<string[]>([]);
   const [itemSelections, setItemSelections] = useState<Record<string, string>>({});
   const [text, setText] = useState('');
@@ -301,6 +304,57 @@ function QuestionBody({
     }
   };
 
+  const answer = (): Omit<AnswerDiscussionQuestionRequest, 'idempotency_key'> => ({
+    revision: question.revision,
+    selected_option_ids: hasItems ? [] : selected,
+    item_answers: hasItems
+      ? items.flatMap(item => {
+        const selectedOptionId = itemSelections[item.id];
+        return selectedOptionId === undefined
+          ? []
+          : [{ item_id: item.id, selected_option_id: selectedOptionId }];
+      })
+      : [],
+    text: text.trim() || null,
+  });
+
+  // #1076 — a choice made here can leave with the others of the message. Text
+  // alone does not count: it may be a comment being written.
+  const drafted = question.state === 'pending' && canAnswerTogether(question)
+    && canSend && (hasItems || selected.length > 0);
+  const draft = drafted ? JSON.stringify(answer()) : null;
+  const messageId = question.source_message_id;
+  useEffect(() => {
+    if (draft === null) return undefined;
+    return holdDraft(messageId, {
+      question_id: question.id,
+      // Renewed with every change of the draft, so read along with it.
+      answer: { ...JSON.parse(draft), idempotency_key: idempotencyKey.current } as AnswerDiscussionQuestionRequest,
+    });
+  }, [draft, messageId, question.id]);
+  const draftCount = useDraftCount(messageId);
+
+  const sendTogether = async () => {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setSending(true);
+    setError('');
+    try {
+      const done = await discussionsApi.answerQuestions(discussionId, { answers: draftsOf(messageId) });
+      done.questions.forEach(updated => applyAnsweredQuestion(discussionId, updated));
+      if (done.errors.length > 0) {
+        setError(tp('disc.question.sendTogetherRefused', done.errors.length));
+        refreshDiscussionQuestions(discussionId);
+      }
+    } catch (cause) {
+      setError(localizedRefusal(cause, t));
+      refreshDiscussionQuestions(discussionId);
+    } finally {
+      inFlight.current = false;
+      setSending(false);
+    }
+  };
+
   const send = async (decision?: string) => {
     if ((!decision && !canSend) || inFlight.current) return;
     if (decision && lastDecision.current !== decision) {
@@ -312,17 +366,8 @@ function QuestionBody({
     setError('');
     try {
       const updated = await discussionsApi.answerQuestion(discussionId, question.id, {
-        revision: question.revision,
-        selected_option_ids: decision ? [decision] : hasItems ? [] : selected,
-        item_answers: hasItems
-          ? items.flatMap(item => {
-            const selectedOptionId = itemSelections[item.id];
-            return selectedOptionId === undefined
-              ? []
-              : [{ item_id: item.id, selected_option_id: selectedOptionId }];
-          })
-          : [],
-        text: text.trim() || null,
+        ...answer(),
+        ...(decision ? { selected_option_ids: [decision] } : {}),
         idempotency_key: idempotencyKey.current,
       });
       applyAnsweredQuestion(discussionId, updated);
@@ -407,6 +452,13 @@ function QuestionBody({
           testId: 'disc-question-decline',
           buttonProps: { ref: declineButtonRef, title: t('disc.question.declineHint'), 'aria-describedby': declineHintId },
         },
+        ...(drafted && draftCount > 1 ? [{
+          label: t('disc.question.sendTogether', draftCount),
+          onClick: () => void sendTogether(),
+          disabled: sending,
+          testId: 'disc-question-send-together',
+          buttonProps: { title: t('disc.question.sendTogetherHint') },
+        }] : []),
       ]}
       primary={settled ? undefined : direct ? {
         label: access.label,

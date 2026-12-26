@@ -158,6 +158,13 @@ API contract: `GET /api/discussions/{id}/questions` returns
 `POST /api/discussions/{id}/questions/{question_id}/answer` accepts
 `{selected_option_ids, text?, revision?, idempotency_key}` and returns the updated
 question (an absent `revision` means the first one, here and below);
+`POST /api/discussions/{id}/questions/answers` accepts
+`{answers: [{question_id, answer}]}`, where `answer` is the body above, and
+returns `{questions, errors}` (#1076). Every accepted answer is recorded and the
+agent that asked takes one turn per message, with all its decisions; a refused
+card is named in `errors` and stops no other. Cards that Kronn itself acts on
+(access, budget, disputed finding, audit briefing or debt, relaunch) are refused
+there and answered one by one;
 `POST /api/discussions/{id}/questions/{question_id}/decline` settles it as
 declined. Answering and declining share one resolution path
 (`publish_human_resolution`), so a declined card produces the same receipt,

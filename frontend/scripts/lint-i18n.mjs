@@ -245,6 +245,7 @@ const PLAIN_COUNT_ALLOWLIST = [
   ]],
   ['only shown when two or more are involved (a guard in the component, or a loop that needs two turns)', [
     'disc.parallelLaunchCount', 'disc.multiAgentIndependentHint', 'wf.guards.stoppedBy.loopDetection', 'qeActivateAll.overLimit',
+    'disc.question.sendTogether',
   ]],
   ['a buffer capacity or a figure made of token amounts: the unit is never exactly 1', [
     'settings.debugBufferedCount', 'usage.analysis.tokensPerDollar', 'config.rtk.savings', 'wf.tokensCount',
