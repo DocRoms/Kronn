@@ -17,6 +17,7 @@
 pub mod core {
     pub mod atomic_file;
     pub mod background_priority;
+    pub mod build_queue;
     pub mod checkout_release;
     pub mod child_env;
     pub mod cli_args;

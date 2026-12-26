@@ -235,9 +235,16 @@ the fetch keeps; a proxy URL with credentials in it is passed as set.
 
 ## Known limits
 
-- The gate governs Kronn's first build only. Builds and tests a worker later
-  runs itself are bounded by the same `build_jobs` budget (KT-1634), but several
-  workers compiling at once can still load the host.
+- Warm-ups, seed refreshes, integration validations and direct build commands
+  run by Kronn share the [host queue](../guides/qualify.md) (KT-1772).
+  A build launched inside a third-party CLI still inherits the per-build
+  `build_jobs` budget (KT-1634). It needs the qualification wrapper to queue.
+- Pending integration checks take one slot each (KT-1635). During contention
+  `task_exec_status` shows `Queued`, the reason and the start of the wait.
+  The `validation_build_queue` events record the wait separately from the
+  command duration. A wait that exceeds the host first-build bound stops
+  before launch. A resumed integration skips checks already passed for
+  that candidate.
 - The budget (`task_worker_env::build_budget_env`) sets `CARGO_BUILD_JOBS`,
   `RUST_TEST_THREADS`, `NEXTEST_TEST_THREADS` and `VITEST_MAX_WORKERS` from the
   one `build_jobs` value (jest is not used by the project) [src: file:
@@ -310,7 +317,7 @@ The clone itself takes 14-38 s and no disk space.
 | Variable | Default | Effect |
 | --- | --- | --- |
 | `KRONN_WORKER_CARGO_JOBS` | performance cores / 2 | `CARGO_BUILD_JOBS` of a worker, and the budget of its test and build tools (KT-1634) |
-| `KRONN_WORKER_MAX_CONCURRENT_BUILDS` | 2 | first builds running at once on this backend process |
+| `KRONN_WORKER_MAX_CONCURRENT_BUILDS` | 1 per 4 logical CPUs, minimum 1 and maximum 2 | slots shared across checkouts for this user. Settings → Workers overrides this value for the backend |
 | `KRONN_WORKER_FIRST_BUILD_TIMEOUT_SECS` | 3600 (was 1800 until KT-1742) | bound of the first build (since KT-2260 neither of its queue wait nor of a seed build); used only when neither the project's nor the global `first_build_timeout_min` is set (project > global > this variable > default) |
 | `KRONN_WORKER_PRIVATE_CARGO_HOME` | unset | `1` keeps KT-1246's lane-private `CARGO_HOME` (no seeding) |
 

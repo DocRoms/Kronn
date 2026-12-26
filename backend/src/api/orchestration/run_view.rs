@@ -50,8 +50,10 @@ pub fn execution_run_view(detail: &TaskExecutionDetail, principal: bool) -> Agen
             .starts_with(crate::db::orchestration::WORKER_STALLED_PROCESSES_LEFT_REASON)
     });
     if waiting_offer
-        || (exec.status == TaskExecutionStatus::Working
-            && detail.progress.phase == TaskExecutionProgressPhase::Queued
+        || (matches!(
+            exec.status,
+            TaskExecutionStatus::Working | TaskExecutionStatus::Validating
+        ) && detail.progress.phase == TaskExecutionProgressPhase::Queued
             && !refused)
     {
         state = AgentRunState::Queued;
@@ -113,6 +115,8 @@ pub fn execution_run_view(detail: &TaskExecutionDetail, principal: bool) -> Agen
             super::compact_last_error(detail).unwrap_or_else(|| "The execution failed.".into())
         }
         Some(AgentRunOutcome::Cancelled) => "The execution was cancelled.".into(),
+        None if state == AgentRunState::Queued && exec.status == TaskExecutionStatus::Validating =>
+            detail.progress.reason.clone().unwrap_or_else(|| "Waiting for a build slot.".into()),
         None if refused => super::compact_last_error(detail)
             .unwrap_or_else(|| "The worker must correct its delivery.".into()),
         None if !principal => {

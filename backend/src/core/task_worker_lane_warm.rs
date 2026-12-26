@@ -51,7 +51,7 @@ use crate::models::{WarmingRelocationReason, WarmingRelocationStatus, WarmingSte
 
 pub use crate::core::task_worker_lane_settings::{worker_build_jobs, BUILD_JOBS_OVERRIDE_ENV};
 /// Overrides how many task workers may compile at once on this host.
-pub const MAX_CONCURRENT_BUILDS_ENV: &str = "KRONN_WORKER_MAX_CONCURRENT_BUILDS";
+pub const MAX_CONCURRENT_BUILDS_ENV: &str = crate::core::build_queue::LIMIT_ENV;
 /// Overrides the first build's time limit, in seconds.
 pub const FIRST_BUILD_TIMEOUT_ENV: &str = "KRONN_WORKER_FIRST_BUILD_TIMEOUT_SECS";
 
@@ -59,7 +59,6 @@ pub const FIRST_BUILD_TIMEOUT_ENV: &str = "KRONN_WORKER_FIRST_BUILD_TIMEOUT_SECS
 /// `toolchain_capabilities` event, so the capability record keeps its shape).
 pub const WARM_START_EVENT_ACTION: &str = "lane_warm_start";
 
-const DEFAULT_MAX_CONCURRENT_BUILDS: usize = 2;
 /// KT-1742: 60 min, not 30. Even from a perfect seed, the `kronn` crate's own
 /// two compiles (then a lib with a feature and the lib test binary; since KT-1744
 /// only the latter) took 32 min 56 s at host load 14, so a 30-min bound killed a healthy warm-up
@@ -99,7 +98,7 @@ impl WarmStartSettings {
         };
         Self::resolve(
             var(BUILD_JOBS_OVERRIDE_ENV).as_deref(),
-            var(MAX_CONCURRENT_BUILDS_ENV).as_deref(),
+            Some(&crate::core::build_queue::limit().to_string()),
             var(FIRST_BUILD_TIMEOUT_ENV).as_deref(),
             task_worker_lane_settings::performance_cores(),
         )
@@ -169,7 +168,7 @@ impl WarmStartSettings {
             build_jobs: task_worker_lane_settings::resolve_build_jobs(jobs, performance_cores),
             max_concurrent_builds: positive(max_concurrent)
                 .map(|max| max as usize)
-                .unwrap_or(DEFAULT_MAX_CONCURRENT_BUILDS),
+                .unwrap_or_else(|| crate::core::build_queue::default_limit(performance_cores)),
             first_build_timeout: positive(timeout_secs)
                 .map(Duration::from_secs)
                 .unwrap_or(DEFAULT_FIRST_BUILD_TIMEOUT),
@@ -194,6 +193,7 @@ struct GateState {
     /// Permits whose slot was freed by [`BuildGate::forfeit`] while their
     /// thread still holds them: dropping one frees nothing more.
     forfeited: Vec<u64>,
+    tickets: Vec<(u64, crate::core::build_queue::Ticket)>,
 }
 
 /// Held for the duration of one first build; dropping it frees the slot.
@@ -209,6 +209,7 @@ impl BuildGate {
                 running: 0,
                 leased: Vec::new(),
                 forfeited: Vec::new(),
+                tickets: Vec::new(),
             }),
             released: Condvar::new(),
         }
@@ -243,6 +244,7 @@ impl BuildGate {
         for (id, _) in &freed {
             state.running = state.running.saturating_sub(1);
             state.forfeited.push(*id);
+            state.tickets.retain(|(serial, _)| serial != id);
         }
         if !freed.is_empty() {
             self.released.notify_all();
@@ -300,6 +302,7 @@ impl BuildGate {
     /// stops waiting as soon as `cancel` fires, taking no slot.
     pub(crate) fn acquire_within(
         &self,
+        cwd: &Path,
         limit: usize,
         max_wait: Duration,
         cancel: &CancellationToken,
@@ -307,12 +310,50 @@ impl BuildGate {
     ) -> GateWait<'_> {
         let limit = limit.max(1);
         let deadline = Instant::now() + max_wait;
+        let mut on_wait = Some(on_wait);
+        // Keep the cross-process ticket in GateState so a revoked warming
+        // lease releases both slots even if its thread never returns.
+        let mut ticket = None;
+        if std::ptr::eq(self, host_build_gate()) {
+            let mut request = match crate::core::build_queue::Ticket::new(cwd, "lane warm-up") {
+                Ok(request) => request,
+                Err(error) => {
+                    tracing::warn!(%error, "cannot enter the host build queue");
+                    return GateWait::TimedOut;
+                }
+            };
+            loop {
+                if cancel.is_cancelled() {
+                    return GateWait::Cancelled;
+                }
+                match request.poll() {
+                    Ok(None) => break,
+                    Ok(Some(reason)) => {
+                        if let Some(announce) = on_wait.take() {
+                            tracing::info!(%reason, "lane queued for a build slot");
+                            announce(limit);
+                        }
+                    }
+                    Err(error) => {
+                        tracing::warn!(%error, "cannot read the host build queue");
+                        return GateWait::TimedOut;
+                    }
+                }
+                let Some(left) = deadline.checked_duration_since(Instant::now()) else {
+                    return GateWait::TimedOut;
+                };
+                std::thread::sleep(left.min(GATE_POLL));
+            }
+            ticket = Some(request);
+        }
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         if cancel.is_cancelled() {
             return GateWait::Cancelled;
         }
         if state.running >= limit {
-            on_wait(state.running);
+            if let Some(announce) = on_wait {
+                announce(state.running);
+            }
             while state.running >= limit {
                 if cancel.is_cancelled() {
                     return GateWait::Cancelled;
@@ -327,7 +368,11 @@ impl BuildGate {
                     .0;
             }
         }
-        GateWait::Acquired(self.permit(&mut state))
+        let permit = self.permit(&mut state);
+        if let Some(request) = ticket {
+            state.tickets.push((permit.id, request));
+        }
+        GateWait::Acquired(permit)
     }
 }
 
@@ -345,6 +390,7 @@ impl Drop for BuildPermit<'_> {
             state.forfeited.swap_remove(at);
             return;
         }
+        state.tickets.retain(|(id, _)| *id != self.id);
         state.leased.retain(|(id, _)| *id != self.id);
         state.running = state.running.saturating_sub(1);
         self.gate.released.notify_one();
@@ -1344,6 +1390,7 @@ enum SlotFailure {
 /// The lane's place in the host's build gate, taken at most once and only when
 /// something is about to build (the seed's alignment, or the first build).
 struct Slot<'a, F: FnOnce(usize)> {
+    cwd: &'a Path,
     gate: &'a BuildGate,
     limit: usize,
     /// KT-2260 — the wait's own bound, not the first build's.
@@ -1372,14 +1419,14 @@ impl<'a, F: FnOnce(usize)> Slot<'a, F> {
         let queued = Instant::now();
         let mut waited = false;
         let on_wait = self.on_wait.take();
-        let acquired = self
-            .gate
-            .acquire_within(self.limit, self.max_wait, self.cancel, |ahead| {
-                waited = true;
-                if let Some(on_wait) = on_wait {
-                    on_wait(ahead);
-                }
-            });
+        let acquired =
+            self.gate
+                .acquire_within(self.cwd, self.limit, self.max_wait, self.cancel, |ahead| {
+                    waited = true;
+                    if let Some(on_wait) = on_wait {
+                        on_wait(ahead);
+                    }
+                });
         let waited_ms = queued.elapsed().as_millis() as u64;
         match acquired {
             GateWait::Acquired(permit) => {
@@ -1853,6 +1900,7 @@ fn warm_lane_inner(
     #[cfg(any(test, feature = "test-support"))]
     let max_wait = pinned_slot_wait(lane).unwrap_or(max_wait);
     let mut slot = Slot {
+        cwd: &lane.worktree,
         gate,
         limit: settings.max_concurrent_builds,
         max_wait,
@@ -3722,11 +3770,11 @@ fn refresh_newest(
             }
         }
         let left = deadline.saturating_duration_since(Instant::now());
-        let permit = match gate.acquire_within(settings.max_concurrent_builds, left, cancel, |_| {})
-        {
-            GateWait::Acquired(permit) => permit,
-            GateWait::TimedOut | GateWait::Cancelled => return None,
-        };
+        let permit =
+            match gate.acquire_within(repo, settings.max_concurrent_builds, left, cancel, |_| {}) {
+                GateWait::Acquired(permit) => permit,
+                GateWait::TimedOut | GateWait::Cancelled => return None,
+            };
         let refresh = integration_seed::refresh(&request, runner, cancel);
         drop(permit);
         let busy =

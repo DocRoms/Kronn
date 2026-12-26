@@ -6095,6 +6095,9 @@ async fn campaign_with_two_approvals(
 /// Holds any validation of a candidate carrying `slow.marker` until the test
 /// writes `release` into `control`.
 fn gated_validation(control: &Path) -> ValidationSpec {
+    // The held validation and the one landing meanwhile each need a build slot;
+    // a host with few cores gives one.
+    crate::core::build_queue::configure(Some(2));
     let control_path = format!("{:?}", control.to_str().unwrap());
     scripted_validation(
         control,
@@ -13946,6 +13949,8 @@ async fn a_launch_returns_provisioning_while_the_first_build_runs_and_dispatches
 
 #[tokio::test]
 async fn a_restart_during_the_warm_up_resumes_without_dispatching_twice() {
+    // The held build keeps its slot, which a real process death would free.
+    crate::core::build_queue::configure(Some(2));
     let repo = init_repo();
     let db = std::sync::Arc::new(Database::open_in_memory().unwrap());
     let before = HeldFirstBuild::succeeding();
@@ -49762,4 +49767,92 @@ async fn agent_handover_launch_records_the_leader_and_a_replay_cannot_take_it_ba
     .await;
     assert!(!reply.success);
     assert_exec_status(&db, &id, TaskExecutionStatus::Working).await;
+}
+
+/// KT-1635. A pending validation reports contention in both status views.
+/// Its wait is separate from the command's own time and result.
+#[tokio::test]
+async fn validation_build_queue_shows_the_wait_then_releases_the_slot() {
+    use crate::core::build_queue::Ticket;
+    use crate::models::{AgentRunState, TaskExecutionProgressPhase};
+    let repo = init_repo();
+    let db = Database::open_in_memory().unwrap();
+    let (execution, _, child) = approved_execution_with_commit(
+        &db,
+        repo.path(),
+        "validation-queue",
+        "worker.txt",
+        "done",
+        vec![],
+    )
+    .await;
+    let id = &execution.id;
+    let target = git_rev(repo.path(), "main");
+    checkpoint(&db, id, CheckpointStep::Anchored(target.clone()))
+        .await
+        .unwrap();
+    let merge = match worktree::build_candidate(&child, &target).unwrap() {
+        worktree::CandidateOutcome::Built { sha } => sha,
+        other => panic!("expected a candidate, got {other:?}"),
+    };
+    checkpoint(&db, id, CheckpointStep::Built(merge))
+        .await
+        .unwrap();
+    checkpoint(&db, id, CheckpointStep::Validating)
+        .await
+        .unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let ticket = |label| Ticket::isolated(tmp.path(), label).unwrap();
+    let mut warm = ticket("lane warm-up");
+    assert!(warm.poll().unwrap().is_none());
+    let detail = || {
+        let id = id.to_owned();
+        db.with_read_conn(move |conn| execution_detail(conn, &id))
+    };
+    let waiting = validation_queue::take(&db, id, ticket("validation"), Duration::from_secs(30));
+    tokio::pin!(waiting);
+    let queued = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            tokio::select! {
+                _ = &mut waiting => panic!("validation left the queue before admission"),
+                _ = tokio::time::sleep(Duration::from_millis(20)) => {}
+            }
+            let status = detail().await.unwrap();
+            if status.progress.phase == TaskExecutionProgressPhase::Queued {
+                break status;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    let run = run_view::execution_run_view(&queued, true);
+    assert_eq!(run.state, AgentRunState::Queued);
+    assert!(run.reason.contains("1/1 slots"), "{}", run.reason);
+    assert!(queued.progress.queued_since.is_some());
+    drop(warm);
+    let slot = waiting.await.unwrap();
+    let admitted = detail().await.unwrap();
+    assert_ne!(admitted.progress.phase, TaskExecutionProgressPhase::Queued);
+    let mut next = ticket("review");
+    slot.run(async {
+        assert!(next.poll().unwrap().is_some());
+    })
+    .await;
+    assert!(next.poll().unwrap().is_none());
+    // An exhausted waiting budget must never authorize an unmetered launch.
+    assert!(
+        validation_queue::take(&db, id, ticket("timeout"), Duration::from_millis(350))
+            .await
+            .is_err()
+    );
+    let timed_out = detail().await.unwrap();
+    assert_ne!(timed_out.progress.phase, TaskExecutionProgressPhase::Queued);
+    let lookup = id.to_owned();
+    let count = db
+        .with_read_conn(move |conn| {
+            Ok(crate::db::orchestration::list_validation_runs(conn, &lookup)?.len())
+        })
+        .await
+        .unwrap();
+    assert_eq!(count, 0);
 }

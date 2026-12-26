@@ -1137,6 +1137,26 @@ async fn execute_exec_step_under(
         _ => (timeout_secs, None),
     };
 
+    // The setup and main command share one deadline, including any time in
+    // the build queue. Never start a child after that deadline has expired.
+    let remaining = || Duration::from_secs(timeout_secs).saturating_sub(start.elapsed());
+    let admit = async |program: &str, args: &[String], previous: &str| {
+        let request =
+            crate::core::build_queue::Ticket::for_command(Path::new(work_dir), program, args);
+        match tokio::time::timeout(remaining(), request).await {
+            Ok(Ok(ticket)) if !remaining().is_zero() => Ok(ticket),
+            Ok(Err(error)) => Err(fail(step, start, format!("host build queue: {error}"))),
+            _ => Err(match max_duration {
+                Some(max) => max_duration_outcome(step, start, max, previous),
+                None => fail(
+                    step,
+                    start,
+                    "Exec step timed out waiting for a host build slot",
+                ),
+            }),
+        }
+    };
+
     // ── 0.8.2 — Setup phase (worktree dep install) ──
     // When `exec_setup_command` is set, run it FIRST. Same allowlist +
     // path-validation rules. Same workdir. If it fails (non-zero exit
@@ -1197,6 +1217,10 @@ async fn execute_exec_step_under(
                 Ok(launch) => launch,
                 Err(refusal) => return fail(step, start, refusal),
             };
+        let _build = match admit(setup_cmd, &setup_args, "").await {
+            Ok(ticket) => ticket,
+            Err(outcome) => return outcome,
+        };
         let mut sc = exec_child(&setup_program, github_env, &ctx.refs_env());
         if let Err(refusal) = harden_step_git(step, &mut sc, work_dir) {
             return fail(step, start, format!("{refusal} (setup)"));
@@ -1212,7 +1236,7 @@ async fn execute_exec_step_under(
             None,
             MAX_OUTPUT_BYTES,
             MAX_OUTPUT_BYTES,
-            Duration::from_secs(timeout_secs),
+            remaining(),
         )
         .await
         {
@@ -1346,6 +1370,10 @@ async fn execute_exec_step_under(
             Ok(launch) => launch,
             Err(refusal) => return fail(step, start, refusal),
         };
+    let _build = match admit(raw_command, &rendered_args, &setup_output_prefix).await {
+        Ok(ticket) => ticket,
+        Err(outcome) => return outcome,
+    };
     let mut cmd = match approved_copy.as_deref() {
         Some(copy) => approved_script_child(&program, github_env, &ctx.refs_env(), work_dir, copy),
         None => exec_child(&program, github_env, &ctx.refs_env()),
@@ -2015,6 +2043,45 @@ mod engine_tests_fixture;
 mod tests {
     use super::engine_tests_fixture::{exec_step, run_dir};
     use super::*;
+
+    #[test]
+    fn host_build_budget_wait_obeys_the_exec_step_deadline() {
+        crate::core::test_mode::in_own_process_async(
+            module_path!(),
+            "host_build_budget_wait_obeys_the_exec_step_deadline",
+            || async {
+                use crate::core::build_queue;
+                let dir = tempfile::tempdir().unwrap();
+                build_queue::configure(Some(1));
+                let mut first = build_queue::Ticket::new(dir.path(), "first build").unwrap();
+                assert!(first.poll().unwrap().is_none());
+                let mut step = exec_step("queued", Some("cargo"), vec!["check"], Some(600));
+                step.max_duration_secs = Some(1);
+                let result = execute_exec_step_under(
+                    &step,
+                    &["cargo".into()],
+                    dir.path().to_str().unwrap(),
+                    &TemplateContext::new(),
+                    OutputPolicy::plain(MAX_OUTPUT_BYTES),
+                    &[],
+                    None,
+                    3600,
+                )
+                .await;
+                assert!(
+                    result
+                        .result
+                        .output
+                        .contains("Maximum duration exceeded (1s)"),
+                    "{}",
+                    result.result.output
+                );
+                drop(first);
+                let mut next = build_queue::Ticket::new(dir.path(), "next build").unwrap();
+                assert!(next.poll().unwrap().is_none());
+            },
+        );
+    }
 
     #[test]
     fn an_exec_step_child_gets_a_built_environment() {

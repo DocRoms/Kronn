@@ -787,6 +787,15 @@ async fn run_with(
     confinement: Option<&dyn CommandConfinement>,
     priority: Priority,
 ) -> Result<QuickExecResult> {
+    let _build = tokio::select! {
+        biased;
+        _ = cancel.cancelled() => {
+            let mut result = spawn_failure(&spec.binary, "cancelled before launch", 0);
+            result.status = QuickExecStatus::Cancelled;
+            return Ok(result);
+        }
+        ticket = crate::core::build_queue::Ticket::for_command(&spec.cwd, &spec.binary, &spec.argv) => ticket.context("host build queue")?,
+    };
     let started = std::time::Instant::now();
 
     let mut command = match build_command(spec, confinement, priority) {
@@ -799,6 +808,9 @@ async fn run_with(
             ))
         }
     };
+    if let Some(ticket) = crate::core::build_queue::qualification_ticket(&spec.binary, &spec.argv) {
+        command.env("KRONN_VALIDATION_TICKET", ticket);
+    }
     command
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

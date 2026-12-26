@@ -141,6 +141,10 @@ pub struct WorkersConfig {
     /// behind them, so it cannot bound the machine load on its own.
     #[serde(default = "default_workers_max_concurrent_task_workers")]
     pub max_concurrent_task_workers: u32,
+    /// Host build slots. Unset uses the environment or a CPU-derived cap.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub max_concurrent_builds: Option<u32>,
     /// KT-2129 — the longest, in seconds, a task validation, an integration gate
     /// or a workflow Exec command may run (60 to 14400); a project may set its
     /// own. Runs of the same project are cut at it.
@@ -210,6 +214,7 @@ impl Default for WorkersConfig {
             background_priority: true,
             agents_read_user_config: true,
             max_concurrent_task_workers: DEFAULT_MAX_CONCURRENT_TASK_WORKERS,
+            max_concurrent_builds: None,
             validation_max_timeout_secs: DEFAULT_VALIDATION_MAX_TIMEOUT_SECS,
             heavy_output_kb: DEFAULT_HEAVY_OUTPUT_KB,
             bash_default_timeout_min: DEFAULT_BASH_DEFAULT_TIMEOUT_MIN,
@@ -465,6 +470,9 @@ impl WorkersConfig {
             return Err(format!(
                 "pull_request_ci_poll_min must be between 0 and {MAX_PULL_REQUEST_CI_POLL_MIN}"
             ));
+        }
+        if self.max_concurrent_builds == Some(0) {
+            return Err("max_concurrent_builds must be positive".into());
         }
         if !(1..=MAX_CONCURRENT_TASK_WORKERS_LIMIT).contains(&self.max_concurrent_task_workers) {
             return Err(format!(

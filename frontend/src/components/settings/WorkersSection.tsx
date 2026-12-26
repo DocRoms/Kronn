@@ -81,6 +81,7 @@ export function WorkersSection({ t }: Props) {
   const [background, setBackground] = useState(true);
   const [readsUserConfig, setReadsUserConfig] = useState(true);
   const [taskWorkers, setTaskWorkers] = useState(String(DEFAULT_TASK_WORKERS));
+  const [buildSlots, setBuildSlots] = useState('');
   const [ceiling, setCeiling] = useState(String(DEFAULT_VALIDATION_CEILING_SECS));
   const [heavyKb, setHeavyKb] = useState(String(DEFAULT_HEAVY_OUTPUT_KB));
   const [bashDefault, setBashDefault] = useState(String(DEFAULT_BASH_DEFAULT_TIMEOUT_MIN));
@@ -126,6 +127,7 @@ export function WorkersSection({ t }: Props) {
         setBackground(value.background_priority !== false);
         setReadsUserConfig(value.agents_read_user_config !== false);
         setTaskWorkers(String(value.max_concurrent_task_workers));
+        setBuildSlots(String(value.max_concurrent_builds ?? ''));
         setCeiling(String(value.validation_max_timeout_secs ?? DEFAULT_VALIDATION_CEILING_SECS));
         setHeavyKb(String(value.heavy_output_kb ?? DEFAULT_HEAVY_OUTPUT_KB));
         setBashDefault(String(value.bash_default_timeout_min ?? DEFAULT_BASH_DEFAULT_TIMEOUT_MIN));
@@ -147,6 +149,8 @@ export function WorkersSection({ t }: Props) {
   const count = Number(rounds);
   const validCount = Number.isInteger(count) && count >= MIN_REVIEW_ROUNDS && count <= MAX_REVIEW_ROUNDS;
   const workerCap = Number(taskWorkers);
+  const buildCap = buildSlots === '' ? undefined : Number(buildSlots);
+  const validBuildCap = buildCap === undefined || (Number.isInteger(buildCap) && buildCap > 0 && buildCap <= 0xffff_ffff);
   const validWorkerCap = Number.isInteger(workerCap)
     && workerCap >= MIN_TASK_WORKERS && workerCap <= MAX_TASK_WORKERS;
   // Unlimited keeps the integer for when the box is unticked again, so an
@@ -175,7 +179,7 @@ export function WorkersSection({ t }: Props) {
   const rootsUnchanged = rootList.length === savedRoots.length
     && rootList.every((root, index) => root === savedRoots[index]);
   const validGlobalCeiling = validCeiling(ceiling);
-  const valid = (unlimited || validCount) && validWorkerCap && validGlobalCeiling && validHeavy && validBash && validRateWait && validCiMinutes && validJunk
+  const valid = (unlimited || validCount) && validWorkerCap && validBuildCap && validGlobalCeiling && validHeavy && validBash && validRateWait && validCiMinutes && validJunk
     && !halfCommit && validRoots && validLaneWarm;
   const roundsUnchanged = saved !== null
     && unlimited === saved.review_rounds_unlimited
@@ -185,6 +189,7 @@ export function WorkersSection({ t }: Props) {
   const unchanged = roundsUnchanged
     && rootsUnchanged
     && saved !== null && workerCap === saved.max_concurrent_task_workers
+    && buildCap === saved.max_concurrent_builds
     && Number(ceiling) === (saved.validation_max_timeout_secs ?? DEFAULT_VALIDATION_CEILING_SECS)
     && heavy === (saved.heavy_output_kb ?? DEFAULT_HEAVY_OUTPUT_KB)
     && bashDefaultMin === (saved.bash_default_timeout_min ?? DEFAULT_BASH_DEFAULT_TIMEOUT_MIN)
@@ -206,6 +211,7 @@ export function WorkersSection({ t }: Props) {
         background_priority: background,
         agents_read_user_config: readsUserConfig,
         max_concurrent_task_workers: workerCap,
+        ...(buildCap === undefined ? {} : { max_concurrent_builds: buildCap }),
         validation_max_timeout_secs: Number(ceiling),
         heavy_output_kb: heavy,
         bash_default_timeout_min: bashDefaultMin,
@@ -226,6 +232,7 @@ export function WorkersSection({ t }: Props) {
       setBackground(next.background_priority !== false);
       setReadsUserConfig(next.agents_read_user_config !== false);
       setTaskWorkers(String(next.max_concurrent_task_workers));
+      setBuildSlots(String(next.max_concurrent_builds ?? ''));
       setCeiling(String(next.validation_max_timeout_secs ?? DEFAULT_VALIDATION_CEILING_SECS));
       setHeavyKb(String(next.heavy_output_kb ?? DEFAULT_HEAVY_OUTPUT_KB));
       setBashDefault(String(next.bash_default_timeout_min ?? DEFAULT_BASH_DEFAULT_TIMEOUT_MIN));
@@ -370,6 +377,29 @@ export function WorkersSection({ t }: Props) {
             {t('config.workers.maxConcurrentInvalid', MIN_TASK_WORKERS, MAX_TASK_WORKERS)}
           </p>
         )}
+
+        <div className="flex-row gap-4 mb-3" style={{ marginTop: 16 }}>
+          <label className="label" htmlFor="workers-build-cap">{t('config.workers.buildSlots')}</label>
+          <span className="text-base font-semibold text-accent" style={{ marginLeft: 'auto' }}>
+            {saved === null ? '…' : saved.max_concurrent_builds ?? t('config.workers.buildAutomatic')}
+          </span>
+        </div>
+        <p id="workers-build-hint" className="text-sm text-faint mb-4">{t('config.workers.buildSlotsHint')}</p>
+        <input
+          id="workers-build-cap"
+          data-testid="workers-build-cap-input"
+          aria-describedby="workers-build-hint"
+          aria-invalid={!validBuildCap}
+          className="set-input set-input-sm"
+          type="number"
+          min={1}
+          value={buildSlots}
+          placeholder={t('config.workers.buildAutomatic')}
+          disabled={saved === null}
+          onChange={event => setBuildSlots(event.target.value)}
+          onKeyDown={event => { if (event.key === 'Enter' && valid && !unchanged) void save(); }}
+        />
+        {!validBuildCap && <p role="alert" className="default-docs-dir-error">{t('config.workers.buildSlotsInvalid')}</p>}
 
         <div className="flex-row gap-4 mb-3" style={{ marginTop: 16 }}>
           <span className="label">{t('config.workers.validationCeiling')}</span>

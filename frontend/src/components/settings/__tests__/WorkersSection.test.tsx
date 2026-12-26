@@ -20,6 +20,27 @@ afterEach(() => {
 });
 
 describe('WorkersSection (KT-1345)', () => {
+  it('saves the host build limit separately and can return to automatic sizing', async () => {
+    getMock.mockResolvedValue({ default_max_review_rounds: 5, review_rounds_unlimited: false, max_concurrent_task_workers: 2, max_concurrent_builds: 3 });
+    saveMock.mockImplementation(async value => value);
+    render(<WorkersSection t={t} />);
+    const builds = await screen.findByTestId('workers-build-cap-input');
+    await waitFor(() => expect(builds).toHaveValue(3));
+    const save = screen.getByTestId('workers-save');
+    fireEvent.change(builds, { target: { value: '0' } });
+    expect(save).toBeDisabled();
+    fireEvent.change(builds, { target: { value: '1' } });
+    fireEvent.click(save);
+    await waitFor(() => expect(saveMock).toHaveBeenCalledWith(expect.objectContaining({
+      max_concurrent_task_workers: 2, max_concurrent_builds: 1,
+    })));
+    await waitFor(() => expect(save).toBeDisabled());
+    fireEvent.change(builds, { target: { value: '' } });
+    fireEvent.click(save);
+    await waitFor(() => expect(saveMock).toHaveBeenCalledTimes(2));
+    expect(saveMock.mock.calls[1][0]).not.toHaveProperty('max_concurrent_builds');
+  });
+
   it('shows the saved value and where it applies, without a warning for a number', async () => {
     getMock.mockResolvedValue({ default_max_review_rounds: 5, review_rounds_unlimited: false, max_concurrent_task_workers: 2, background_priority: true, agents_read_user_config: true });
     render(<WorkersSection t={t} />);

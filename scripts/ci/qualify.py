@@ -98,9 +98,15 @@ def main():
     queue = None if args.plan else Queue()
     if args.status:
         rows = queue.status()
-        print(f"{len(rows)} builds, {capacity()} configured slots")
+        limit = min((row["limit"] for row in rows), default=capacity())
+        running = sum(row["state"] == "running" for row in rows)
+        print(f"{len(rows)} builds, {running}/{limit} slots in use")
+        ahead = 0
         for row in rows:
-            reason = " (waiting for build slot)" if row["state"] == "waiting" else ""
+            reason = ""
+            if row["state"] == "waiting":
+                reason = f" (waiting for build slot, {ahead} waiting ahead)"
+                ahead += 1
             print(f"{row['state']} {describe(row)}{reason}")
         return 0
     if args.build is not None:

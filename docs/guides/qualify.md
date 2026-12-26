@@ -62,9 +62,21 @@ releases each process's ticket on exit.
 A review or manual validation can join the same queue from its working
 directory. For example, from `backend`, run
 `python3 ../scripts/ci/qualify.py --build cargo check --locked`. This form
-only queues the command. Keep its build directory private. Direct Cargo
-invocations and the backend's worker warm-up gate have separate scheduling
-until the remaining work in KT-1772 is complete.
+only queues the command. Keep its build directory private.
+
+The backend uses this same queue for worker warm-ups, seed refreshes,
+integration validations and recognized build commands in Quick Exec and
+workflow Exec steps, including setup. **Settings → Workers** sets the
+backend's limit for new tickets. Clear it to use the environment or CPU
+default. Standalone qualification still reads the environment. Backend
+tickets show a working directory name and a category, keeping potentially
+sensitive arguments out of the queue.
+
+Kronn recognizes direct commands such as `cargo test`, `go build` and
+`npm run build`. It cannot see inside a third-party CLI, arbitrary script
+or terminal. Use the wrapper above for a manual build. Lightweight worker
+turns do not reserve a build slot. The capacity dashboard (KT-1690) and
+task-worker priority (KT-1700) are separate from this FIFO (KT-1772).
 
 ## Changing CI
 

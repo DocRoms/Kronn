@@ -33,6 +33,7 @@ mod held_reviews;
 pub mod overlaps;
 pub mod removed_symbols;
 pub mod run_view;
+pub mod validation_queue;
 mod verify;
 pub use crate::core::orchestration_messages::{
     fenced_output, orchestrator_message, parse_timeout_marker, timeout_marker,
@@ -11446,7 +11447,18 @@ pub async fn run_pending_validations(
         // A validation can be the first build in a lane, for instance
         // for a joined CLI worker. Mark its target before building.
         mark_lane_target_for_worker(exec_id, child).await;
-        let result = run_validation_measured(spec, child, reach.clone()).await;
+        let ticket = crate::core::build_queue::Ticket::new(child, "integration validation")
+            .map_err(|error| ProvisionError::Internal(format!("host build queue: {error}")))?;
+        let slot = validation_queue::take(
+            db,
+            exec_id,
+            ticket,
+            crate::core::task_worker_lane_warm::WarmStartSettings::from_host().first_build_timeout,
+        )
+        .await?;
+        let result = slot
+            .run(run_validation_measured(spec, child, reach.clone()))
+            .await;
         let id = exec_id.to_string();
         let spec = spec.clone();
         let command = spec.command.clone();
@@ -21006,6 +21018,9 @@ fn execution_progress(
     execution: &crate::models::TaskExecution,
 ) -> Result<crate::models::TaskExecutionProgress> {
     let mut progress = execution_phase_progress(conn, execution)?;
+    if execution.status == TaskExecutionStatus::Validating {
+        validation_queue::show_wait(conn, &execution.id, &mut progress)?;
+    }
     let (steps, total_ms) = warming_timings(conn, execution)?;
     progress.warming_steps = steps;
     progress.warming_total_ms = total_ms;
@@ -26319,6 +26334,9 @@ fn task_worker_queue_reason(progress: &crate::models::TaskExecutionProgress) -> 
         return None;
     }
     let reason = progress.reason.as_deref()?;
+    if reason.starts_with("host build queue:") {
+        return Some(reason.to_owned());
+    }
     if let Some(restart) = reason.strip_prefix(RATE_LIMIT_WAIT_PREFIX) {
         // The marker carries the RFC 3339 instant (KT-2117); an agent reads the
         // stamp the notices use.
