@@ -86,6 +86,7 @@ fn the_routes_that_decide_in_the_handler_are_conditional() {
         ("PUT", "/api/projects/{id}/validations-access"),
         // KT-2332: the prerequisite is checked before the code is asked.
         ("POST", "/api/agents/install"),
+        ("POST", "/api/mcps/playwright/install-browser"),
         // KT-2342: a plugin's reach widened asks, a proven narrowing does not.
         ("PATCH", "/api/mcps/configs/{id}"),
         ("PATCH", "/api/mcps/configs/{id}/projects"),

@@ -1,5 +1,8 @@
 import { useId, useState } from 'react';
 import { Clock } from 'lucide-react';
+import { mcps } from '../lib/api';
+import { ApiRequestError } from '../lib/apiRequestError';
+import { isStrongDeclined } from '../lib/strongConfirm';
 import { Button } from './ui/Button';
 import { Select } from './ui/Select';
 import { formatStepDuration } from '../lib/agentRunProgress';
@@ -115,6 +118,7 @@ function ToolHistory({ id, calls, targetMessageId, t }: ToolHistoryProps) {
           {visible.map(({ message, call, source, name, input, state, startup }) => {
             const duration = message.duration_ms;
             const response = responseText(call, state, startup, t);
+            const browser = state === 'failed' ? missingBrowser(call) : null;
             return (
               <li key={message.id} data-current={message.id === targetMessageId || undefined}>
                 <div className="disc-tool-heading">
@@ -136,6 +140,7 @@ function ToolHistory({ id, calls, targetMessageId, t }: ToolHistoryProps) {
                     </> : t('disc.toolInputUnavailable')}
                   </div>
                 ) : input && <pre>{input}</pre>}
+                {browser && <BrowserInstall key={browser} packageName={browser} t={t} />}
                 {response && (
                   <details>
                     <summary>{t('disc.kronnToolResult')}</summary>
@@ -194,4 +199,41 @@ function commitRequest(input: string) {
     // Older CLI traces can be truncated. Do not complete missing arguments.
     return input;
   }
+}
+
+// KT-1975. Recognise only the pinned missing-browser hint on a failed native
+// browser call. The server verifies the version and supplies every argument.
+function missingBrowser(call: KronnToolCall) {
+  if (call.source !== 'agent-native' || !/^mcp__.+?__browser_\w+$/.test(call.name)) return null;
+  const text = call.result ?? '';
+  if (!text.includes('Browser "chrome-for-testing" is not installed')) return null;
+  return /\x60npx -y (@playwright\/mcp@\d+\.\d+\.\d+) install-browser chrome-for-testing\x60/.exec(text)?.[1] ?? null;
+}
+
+function BrowserInstall({ packageName, t }: { packageName: string; t: ToolCallsGroupProps['t'] }) {
+  const [phase, setPhase] = useState<'idle' | 'working' | 'done' | 'failed' | 'conflict' | 'missingNpx'>('idle');
+  const install = async () => {
+    setPhase('working');
+    try {
+      setPhase(await mcps.installPlaywrightBrowser(packageName) ? 'done' : 'failed');
+    } catch (error) {
+      if (isStrongDeclined(error)) return setPhase('idle');
+      const code = error instanceof ApiRequestError ? error.code : null;
+      setPhase(code === 'conflict' ? 'conflict' : code === 'agent_prerequisite_missing' ? 'missingNpx' : 'failed');
+    }
+  };
+  return (
+    <div className="disc-browser-install">
+      <code>npx -y {packageName} install-browser chrome-for-testing</code>
+      {phase !== 'done' && (
+        <Button size="sm" onClick={install} disabled={phase === 'working'}>
+          {t(phase === 'working' ? 'disc.browserInstall.working' : 'disc.browserInstall.action')}
+        </Button>
+      )}
+      {phase === 'done' && <span role="status">{t('disc.browserInstall.done')}</span>}
+      {phase !== 'idle' && phase !== 'working' && phase !== 'done' && (
+        <span role="alert">{t(`disc.browserInstall.${phase}`)}</span>
+      )}
+    </div>
+  );
 }

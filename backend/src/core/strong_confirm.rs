@@ -154,6 +154,7 @@ pub const CONDITIONAL: &[(&str, &str)] = &[
     // Installing an agent CLI always asks, after its prerequisite is checked, so
     // no code is spent on an install that cannot run (KT-2332).
     ("POST", "/api/agents/install"),
+    ("POST", "/api/mcps/playwright/install-browser"),
     // A plugin's credential reaching more projects, discussions or CLI files
     // asks; a save the handler proves narrower or unchanged does not (KT-2342).
     // So does a launch only a human may approve, changed (KT-2355).

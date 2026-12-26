@@ -2168,6 +2168,8 @@ function rememberPluginOverview(overview: McpOverview | null | undefined) {
 }
 
 export const mcps = {
+  installPlaywrightBrowser: (packageName: string) =>
+    api<boolean>('POST', '/mcps/playwright/install-browser', { package: packageName }),
   overview: () => api<McpOverview>('GET', '/mcps').then(overview => {
     rememberPluginOverview(overview);
     return overview;

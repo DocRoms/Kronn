@@ -162,8 +162,15 @@ nothing, nor does a failed shell, file or Kronn call. When that answer is
 `@playwright/mcp`'s missing-browser error, its fix names the version the
 project's server runs (`npx -y @playwright/mcp@<version> install-browser …`):
 the unpinned command it prints installs the build of the latest release, which
-a pinned server may not drive. The command is only shown, as text for the user
-to run in a terminal: Kronn runs nothing, and the turn offers no button for it.
+a pinned server may not drive. The failed browser call shows the exact command
+and a button to install Chrome for Testing on the Kronn server. In Docker
+this targets the container. A separate client on another machine needs the
+command in its own environment. The operator must click the button and supply
+the usual confirmation if enrolled. No agent can invoke the installation with
+a bridge token. The server checks the requested package against the catalogue,
+uses fixed arguments in an empty directory and refuses concurrent installations.
+An old turn naming a different version can never make Kronn install it.
+[src: file: backend/src/api/playwright_install.rs:37#install]
 A plugin Claude's `init` reports as failed to start made no call: the turn
 lists it under its own name, with the CLI's detail when it gives one, else
 « failed to start, no detail from the CLI » (Claude 2.1.353 gives only the

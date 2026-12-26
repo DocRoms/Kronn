@@ -2441,6 +2441,10 @@ pub fn build_router_with_auth(state: AppState, enable_auth: bool) -> Router {
         )
         .route("/api/mcps/registry", get(api::mcps::list_registry))
         .route(
+            "/api/mcps/playwright/install-browser",
+            post(api::mcps::playwright_install::install),
+        )
+        .route(
             "/api/mcps/registry/missing-runtimes",
             get(api::mcps::missing_runtimes),
         )
