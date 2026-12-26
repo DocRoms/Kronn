@@ -7024,3 +7024,22 @@ async fn no_value_is_kept_without_an_authenticator() {
     assert_eq!(body["error_code"], "not_enrolled");
     assert!(!holds_a_value(&body));
 }
+
+#[tokio::test]
+async fn playwright_install_requires_the_enrolled_operators_proof() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "playwright_install_requires_the_enrolled_operators_proof",
+    ) {
+        return;
+    }
+    let harness = Harness::new(true).await;
+    let (status, refused) = harness
+        .send(req(
+            "POST",
+            "/api/mcps/playwright/install-browser",
+            Some(json!({"package":kronn::core::registry::PLAYWRIGHT_MCP_PACKAGE})),
+        ))
+        .await;
+    assert!(asks(status, &refused), "{status} {refused}");
+}

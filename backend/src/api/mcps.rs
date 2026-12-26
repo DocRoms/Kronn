@@ -13351,3 +13351,6 @@ mod launch_approval_tests {
         assert!(mcp_probe_command_under(None, "sh", &[], &fine).is_ok());
     }
 }
+
+#[path = "playwright_install.rs"]
+pub mod playwright_install;

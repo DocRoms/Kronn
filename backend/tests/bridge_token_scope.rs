@@ -7268,3 +7268,18 @@ async fn disk_worktrees_refuses_even_the_projects_own_bridge() {
     assert_eq!(status, 403, "{body}");
     assert!(body.get("data").is_none_or(Value::is_null));
 }
+
+#[tokio::test]
+async fn playwright_install_is_closed_to_bridge_tokens() {
+    let (app, _repos) = fixture().await;
+    let guard = bridge_for("room-a");
+    let (status, _) = call(
+        &app,
+        "POST",
+        "/api/mcps/playwright/install-browser",
+        Some(guard.value()),
+        Some(json!({"package":"@playwright/mcp@latest"})),
+    )
+    .await;
+    assert_eq!(status, 403);
+}

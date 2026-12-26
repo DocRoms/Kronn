@@ -39332,3 +39332,23 @@ async fn disk_worktrees_reports_registrations_without_changing_them() {
         false
     );
 }
+
+#[tokio::test]
+async fn playwright_install_rejects_an_unpinned_or_stale_package_before_spawning() {
+    let app = build_router_with_auth(test_state(), false);
+    for package in [
+        "@playwright/mcp",
+        "@playwright/mcp@latest",
+        "@playwright/mcp@0.0.1",
+        "other",
+    ] {
+        let (status, body) = post_json(
+            app.clone(),
+            "/api/mcps/playwright/install-browser",
+            serde_json::json!({"package":package}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CONFLICT, "{body}");
+        assert_eq!(body["error_code"], "conflict");
+    }
+}

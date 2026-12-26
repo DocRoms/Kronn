@@ -102,3 +102,23 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+.disc-browser-install {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--kr-sp-3);
+  margin-top: var(--kr-sp-3);
+  padding: var(--kr-sp-3);
+  background: var(--kr-bg-raised);
+  border-radius: var(--kr-r-md);
+}
+
+.disc-browser-install code {
+  flex: 1 1 16rem;
+  font-family: var(--kr-font-mono);
+}
+
+.disc-browser-install [role] {
+  flex-basis: 100%;
+}

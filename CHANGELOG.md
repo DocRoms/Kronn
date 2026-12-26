@@ -627,6 +627,7 @@ Release notes for 0.9.3 and earlier are available in the
 - The room and bell show planned reviews, project suggestions and open findings alongside CI. A green check no longer suggests merging while a required review is outstanding (KT-2595).
 - On macOS, enabling scheduled workflows can no longer leave the desktop waiting for a command whose output pipe the keep-awake helper inherited. Scheduled workflows and active runs now share one helper, which exits when the last one releases it (KT-2684).
 - Agents now see when an HTTP connection failed its latest check, and `model_list` excludes its models from `usable` results while that check is fresh. `agent_list` shares repeated explanations, `disc_search` dates matches and `disc_load_other` accepts `from: -5` for the last five visible messages (KT-2681).
+- A failed Playwright call that reports a missing Chrome for Testing now offers the operator a button to install the pinned browser on the Kronn server. The button shows the command and respects strong confirmation (KT-1975).
 
 ### Internal
 

@@ -190,6 +190,7 @@ const RULES: readonly Rule[] = [
   { method: 'PUT', pattern: '/api/mcps/servers/{id}/access-policy', key: accessPolicyKey, reason: 'reach', subject: 'plugin' },
   { method: 'POST', pattern: '/api/projects/bootstrap', key: 'strongConfirm.do.bootstrapPlugins', reason: 'reach' },
   { method: 'POST', pattern: '/api/discussions/{id}/questions/{question_id}/answer', key: elevationKey, reason: 'reach' },
+  { method: 'POST', pattern: '/api/mcps/playwright/install-browser', key: 'disc.browserInstall.action', reason: 'instance' },
   { method: 'POST', pattern: '/api/agents/install', key: 'strongConfirm.do.agentInstall', reason: 'instance', subject: 'agent' },
   { method: 'POST', pattern: '/api/agents/uninstall', key: 'strongConfirm.do.agentUninstall', reason: 'instance', subject: 'agent' },
   { method: 'POST', pattern: '/api/setup/reset', key: 'strongConfirm.do.setupReset', reason: 'instance' },

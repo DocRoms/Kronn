@@ -471,12 +471,12 @@ on stored messages only record when the transcript was saved.
 For `git_commit`, the requested tool call appears separately from its result.
 Arguments can be missing on older calls. A refusal is never reconstructed as
 a shell command.
-`[src: file: frontend/src/components/ToolCallsGroup.tsx:187-194#commitRequest]`
+`[src: file: frontend/src/components/ToolCallsGroup.tsx:193-200#commitRequest]`
 
 Failed calls show the recorded diagnostic or a localized explanation of a
 known refusal under the response disclosure. If only a failure status was
 saved, the disclosure explicitly says the reason was not recorded.
-`[src: file: frontend/src/components/ToolCallsGroup.tsx:171-183#responseText]`
+`[src: file: frontend/src/components/ToolCallsGroup.tsx:179-191#responseText]`
 `[src: file: frontend/src/components/ToolCallsGroup.tsx:79-126#ToolHistory]`
 `[src: file: backend/src/agents/tool_trace.rs:53-76#ToolCallTimer]`
 `[src: file: backend/src/api/discussions/streaming.rs:7848-7875#saved_tool_call]`

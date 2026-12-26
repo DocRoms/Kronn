@@ -1,4 +1,9 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
+import { mcps } from '../../lib/api';
+import { ApiRequestError } from '../../lib/apiRequestError';
+import { StrongConfirmDeclined } from '../../lib/strongConfirm';
+
+vi.mock('../../lib/api', () => ({ mcps: { installPlaywrightBrowser: vi.fn() } }));
 import { render, screen, fireEvent } from '@testing-library/react';
 import { ToolCallsGroup } from '../ToolCallsGroup';
 import type { DiscussionMessage } from '../../types/generated';
@@ -212,5 +217,48 @@ describe('tool calls in a reply', () => {
     expect(list[2]).toHaveTextContent('run.status.failed');
     fireEvent.click(toggle);
     expect(screen.queryByRole('list')).toBeNull();
+  });
+});
+
+describe('Playwright browser installation', () => {
+  const hint = 'Browser "chrome-for-testing" is not installed. Run `npx -y @playwright/mcp@0.0.88 install-browser chrome-for-testing` to install';
+  function trace(result = hint, tool = 'mcp__Browser__browser_navigate', state = 'failed') {
+    return `[agent-native: ${tool}(status=${state}; {}) → ${result}]`;
+  }
+  function show(...lines: string[]) {
+    const messages = lines.map((line, i) => mkMsg(line, '2026-12-26T14:00:00Z', String(i)));
+    render(<ToolCallsGroup messages={messages} t={t} />);
+    fireEvent.click(screen.getByRole('button'));
+  }
+
+  it('offers the exact pinned browser command and sends only the package on a click', async () => {
+    const install = vi.mocked(mcps.installPlaywrightBrowser).mockResolvedValueOnce(true);
+    show(trace());
+    expect(install).not.toHaveBeenCalled();
+    expect(screen.getByText('npx -y @playwright/mcp@0.0.88 install-browser chrome-for-testing')).toBeTruthy();
+    const button = screen.getByRole('button', { name: 'disc.browserInstall.action' });
+    fireEvent.click(button);
+    expect(button).toBeDisabled();
+    expect(install).toHaveBeenCalledExactlyOnceWith('@playwright/mcp@0.0.88');
+    expect(await screen.findByText('disc.browserInstall.done')).toBeTruthy();
+    expect(screen.queryByText('disc.browserInstall.action')).toBeNull();
+  });
+
+  it('offers nothing for other tools, successful calls, unpinned hints or modified commands', () => {
+    show(trace(hint, 'Bash'), trace(hint, 'mcp__name__read_file'), trace(hint, undefined, 'completed'),
+      trace(hint.replace('0.0.88', 'latest')), trace(hint.replace('chrome-for-testing`', 'chrome-for-testing --extra`')));
+    expect(screen.queryByText('disc.browserInstall.action')).toBeNull();
+  });
+
+  it('keeps the action available after a declined confirmation and explains a version conflict', async () => {
+    vi.mocked(mcps.installPlaywrightBrowser)
+      .mockRejectedValueOnce(new StrongConfirmDeclined(new ApiRequestError('declined')))
+      .mockRejectedValueOnce(new ApiRequestError('old', 'conflict'));
+    show(trace());
+    fireEvent.click(screen.getByText('disc.browserInstall.action'));
+    const retry = await screen.findByText('disc.browserInstall.action');
+    expect(screen.queryByRole('alert')).toBeNull();
+    fireEvent.click(retry);
+    expect(await screen.findByText('disc.browserInstall.conflict')).toBeTruthy();
   });
 });

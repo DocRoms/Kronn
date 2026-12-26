@@ -42,6 +42,7 @@ tokio-util = { workspace = true }
 toml = { workspace = true }
 tracing = { workspace = true }
 ts-rs = { workspace = true }
+tempfile = { workspace = true }
 uuid = { workspace = true }
 
 [dev-dependencies]
@@ -53,7 +54,6 @@ kronn-portability = { path = "../portability", default-features = false, feature
 kronn-l2 = { path = "../l2", default-features = false, features = ["test-support"] }
 proptest = { workspace = true }
 serial_test = { workspace = true }
-tempfile = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }
 tracing-subscriber = { workspace = true }
 wiremock = { workspace = true }
