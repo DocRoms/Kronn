@@ -1810,3 +1810,27 @@ describe('RunDetail — the run total counts every execution', () => {
     expect(screen.getByTestId('wf-run-total').textContent).toContain('\u2265 $1.40');
   });
 });
+
+describe('Artifact publication after failure', () => {
+  it('distinguishes published, missing and rejected datasets while retaining the original failure', () => {
+    const report = [{ step: 'send', published: ['pages'], missing: ['advice'], refused: ['metrics'] }];
+    const run = mkRun({
+      status: 'Failed',
+      step_results: [mkResult({ step_name: 'advise', status: 'Failed', output: 'Model unavailable' })],
+      state: { '__kronn.artifact_publication': JSON.stringify(report) },
+    });
+    render(<RunDetail run={run} onDelete={() => {}} />);
+    const notice = screen.getByTestId('wf-publication');
+    expect(notice).toHaveTextContent('wf.publishAfterFailure.step:send');
+    expect(notice).toHaveTextContent('wf.publishAfterFailure.published:pages');
+    expect(notice).toHaveTextContent('wf.publishAfterFailure.missing:advice');
+    expect(notice).toHaveTextContent('wf.publishAfterFailure.refused:metrics');
+    expect(screen.getByText('Model unavailable')).toBeInTheDocument();
+  });
+
+  it('does not claim publication from an unreadable record', () => {
+    const run = mkRun({ status: 'Failed', state: { '__kronn.artifact_publication': '[{"published":"bad"}]' } });
+    render(<RunDetail run={run} onDelete={() => {}} />);
+    expect(screen.queryByTestId('wf-publication')).toBeNull();
+  });
+});

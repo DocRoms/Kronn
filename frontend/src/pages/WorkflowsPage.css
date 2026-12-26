@@ -7964,6 +7964,8 @@
 }
 
 /* KT-1796 — possible secrets of a run: a warning, nothing was blocked. */
+.wf-publication { overflow-wrap: anywhere; }
+.wf-publication,
 .wf-possible-secrets {
   margin: 10px 0 6px;
   padding: 8px 10px;
@@ -7973,6 +7975,7 @@
   border-radius: var(--kr-r-md);
 }
 
+.wf-publication strong,
 .wf-possible-secrets strong {
   display: flex;
   align-items: center;
@@ -7980,6 +7983,7 @@
   color: var(--kr-warning);
 }
 
+.wf-publication p,
 .wf-possible-secrets p {
   margin: 4px 0 0;
 }

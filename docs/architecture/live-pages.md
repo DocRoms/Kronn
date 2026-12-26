@@ -941,7 +941,41 @@ rows or scroll position across that render is the Artifact's responsibility.
 
 One `PublishPageData` execution contains one or more writes. The database
 applies all writes and the publication-ledger insert in one SQLite transaction.
-The visible page therefore never combines datasets from two partial publishes.
+On the normal path the runner resolves every source before submitting the
+request. A missing source prevents that step from writing anything.
+[src: file: backend/src/workflows/publish_page_step.rs:21-37#execute_publish_page_data_step]
+[src: file: backend/src/workflows/publish_page_step.rs:105-130#build_request]
+
+### After an upstream failure (KT-718)
+
+Kronn selects independent writes within each downstream publication. For
+example, if shaping page counts succeeded but generating advice failed, the
+page receives the new counts and keeps its previous advice. Requiring every
+source in the step would keep both datasets stale. The run stays failed and
+its compensation steps still see the original failure.
+[src: file: backend/src/workflows/runner/tests/partial_publish_runs.rs:131-171#publish_only_available_sources_after_failure_and_keep_the_original_failure]
+
+The runner executes no intervening steps. It stops before an approval gate
+or a route whose decision is unknown. A cancellation, a safety stop or an
+explicit control action does not trigger this pass. It never clears a
+dataset. The page target, value, timestamp and deduplication key must be
+available independently. A failed producer cannot supply an error message
+or a fallback as fresh data.
+[src: file: backend/src/workflows/runner.rs:4430-4456#partial_publish]
+[src: file: backend/src/workflows/runner/partial_publish.rs:29-76#available]
+[src: file: backend/src/workflows/runner/partial_publish.rs:80-145#after_failure]
+
+Each eligible subset retains the normal project check and one transaction.
+A database refusal rolls back that subset. An independent later publication
+can still succeed. Append keys retain the original write positions so a
+retry can add missing data without duplicating samples. The run detail lists
+the datasets published, unavailable or refused for each attempted step.
+[src: file: backend/src/workflows/runner/partial_publish.rs:145-178#report]
+[src: file: backend/src/workflows/publish_page_step.rs:39-80#publish_request]
+[src: file: backend/src/workflows/runner/tests/partial_publish_runs.rs:174-214#filtered_append_keeps_its_original_key_and_does_not_clear_other_data]
+[src: file: frontend/src/components/workflows/PublicationNotice.tsx:34-49#PublicationNotice]
+
+### Operations
 
 Supported operations:
 

@@ -18,6 +18,7 @@ import { stepTokensUnknown } from './stepTokenStatus';
 import { parseForeachEnvelope, isZeroTokenItem } from '../../lib/foreach-envelope';
 import { collectSourceWeights, isHeavyOutput, stepOutputBytes } from '../../lib/heavyOutput';
 import { runPossibleSecrets } from '../../lib/docsPossibleSecrets';
+import { PublicationNotice } from './PublicationNotice';
 import { useFormatBytes } from '../../hooks/useFormatBytes';
 import { formatTenthsOfSecond } from '../../lib/secondsFormat';
 import { runStatusLabel, stepTypeLabel } from '../../lib/automationLabels';
@@ -1275,6 +1276,8 @@ export function RunDetail({ run, workflowSteps, shadowSteps, onDelete, onCancel,
           </div>
         );
       })()}
+
+      <PublicationNotice run={run} />
 
       {(() => {
         // KT-1796 — a possible secret fails no step: said here, never silent.

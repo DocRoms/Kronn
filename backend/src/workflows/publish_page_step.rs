@@ -31,6 +31,19 @@ pub async fn execute_publish_page_data_step(
         Ok(request) => request,
         Err(error) => return fail(step, started, error),
     };
+    publish_request(step, request, run_project, state, context, started).await
+}
+
+/// Both ordinary and post-failure publications retain the same project check,
+/// SQLite transaction, publication ledger and change notification.
+pub async fn publish_request(
+    step: &WorkflowStep,
+    request: PublishLivePageRequest,
+    run_project: Option<&str>,
+    state: &AppState,
+    context: &TemplateContext,
+    started: Instant,
+) -> StepOutcome {
     let page_id = match step.page_publish.as_ref() {
         Some(config) => match context.render_strict(&config.page_id) {
             Ok(value) if !value.trim().is_empty() => value,
@@ -105,53 +118,64 @@ pub fn build_request(
 
     let mut writes = Vec::with_capacity(config.writes.len());
     for (index, write) in config.writes.iter().enumerate() {
-        if write.dataset.trim().is_empty() {
-            bail!("Artifact dataset name cannot be empty");
-        }
-        let value = if write.operation == LivePageWriteOperation::Clear {
-            serde_json::Value::Null
-        } else {
-            let key = typed_source_key(&write.value_from)?;
-            let value = context
-                .resolve_value(key)
-                .ok_or_else(|| anyhow!("Unknown typed Artifact data source '{key}'"))?;
-            if from_exec(key, &value, context) {
-                exec_value(write.dataset.trim(), key, value, context)?
-            } else {
-                value
-            }
-        };
-        let observed_at = write
-            .observed_at
-            .as_deref()
-            .map(|template| {
-                let rendered = context.render_strict(template)?;
-                DateTime::parse_from_rfc3339(&rendered)
-                    .map(|value| value.with_timezone(&Utc))
-                    .with_context(|| format!("Invalid Artifact observed_at '{rendered}'"))
-            })
-            .transpose()?;
-        let dedupe_key = match write.dedupe_key.as_deref() {
-            Some(template) => Some(context.render_strict(template)?),
-            None if write.operation == LivePageWriteOperation::Append => {
-                Some(format!("{run_id}:{index}"))
-            }
-            None => None,
-        };
-        writes.push(LivePageWrite {
-            dataset: write.dataset.trim().to_string(),
-            operation: write.operation,
-            value,
-            observed_at,
-            dedupe_key,
-            key_field: write.key_field.clone(),
-        });
+        writes.push(build_write(write, index, run_id, context)?);
     }
 
     Ok(PublishLivePageRequest {
         workflow_id: Some(workflow_id.to_string()),
         workflow_run_id: Some(run_id.to_string()),
         writes,
+    })
+}
+
+/// Use the original write index even when other sources are unavailable.
+/// Append deduplication must agree with a later retry of the full step.
+pub fn build_write(
+    write: &crate::models::PublishPageDataWrite,
+    index: usize,
+    run_id: &str,
+    context: &TemplateContext,
+) -> Result<LivePageWrite> {
+    if write.dataset.trim().is_empty() {
+        bail!("Artifact dataset name cannot be empty");
+    }
+    let value = if write.operation == LivePageWriteOperation::Clear {
+        serde_json::Value::Null
+    } else {
+        let key = typed_source_key(&write.value_from)?;
+        let value = context
+            .resolve_value(key)
+            .ok_or_else(|| anyhow!("Unknown typed Artifact data source '{key}'"))?;
+        if from_exec(key, &value, context) {
+            exec_value(write.dataset.trim(), key, value, context)?
+        } else {
+            value
+        }
+    };
+    let observed_at = write
+        .observed_at
+        .as_deref()
+        .map(|template| {
+            let rendered = context.render_strict(template)?;
+            DateTime::parse_from_rfc3339(&rendered)
+                .map(|value| value.with_timezone(&Utc))
+                .with_context(|| format!("Invalid Artifact observed_at '{rendered}'"))
+        })
+        .transpose()?;
+    let dedupe_key = match write.dedupe_key.as_deref() {
+        Some(template) => Some(context.render_strict(template)?),
+        None if write.operation == LivePageWriteOperation::Append => {
+            Some(format!("{run_id}:{index}"))
+        }
+        None => None,
+    };
+    Ok(LivePageWrite {
+        dataset: write.dataset.trim().to_string(),
+        operation: write.operation,
+        value,
+        observed_at,
+        dedupe_key,
+        key_field: write.key_field.clone(),
     })
 }
 
@@ -231,7 +255,7 @@ fn exec_value(
     })
 }
 
-pub(crate) fn typed_source_key(source: &str) -> Result<&str> {
+pub fn typed_source_key(source: &str) -> Result<&str> {
     let source = source.trim();
     if let Some(inner) = source
         .strip_prefix("{{")
