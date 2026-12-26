@@ -5796,6 +5796,11 @@ prompt: string,
 skills: Array<string>, };
 
 /**
+ * The parent-room member who can steer the run. The worker assignment is separate.
+ */
+export type ExecutionLead = { target: MessageTarget, generation: number, lease_until: string, };
+
+/**
  * Durable decision produced by boot reconciliation. `Interrupted` remains the
  * visible execution status until this decision is applied, so merely opening
  * the database can never claim that a worker, review or Git mutation resumed.
@@ -13633,7 +13638,7 @@ validations: Array<TaskExecutionValidationBuild>, };
  * sourced from the orchestration aggregate; task DoD, manifests, validations
  * and telemetry are joined here so clients never reconstruct lineage from chat.
  */
-export type TaskExecutionDetail = {
+export type TaskExecutionDetail = { lead?: ExecutionLead,
 /**
  * While awaiting review, the delivered commit checked against the current target.
  */

@@ -116,7 +116,7 @@ pub fn execution_run_view(detail: &TaskExecutionDetail, principal: bool) -> Agen
         None if refused => super::compact_last_error(detail)
             .unwrap_or_else(|| "The worker must correct its delivery.".into()),
         None if !principal => {
-            "The worker can report progress. The parent room controls this run.".into()
+            "Only the current leader in the parent room can steer this run.".into()
         }
         None => advice
             .map(|action| action.reason.to_owned())
@@ -124,7 +124,7 @@ pub fn execution_run_view(detail: &TaskExecutionDetail, principal: bool) -> Agen
     };
     AgentRunView {
         run_id: exec.id.clone(),
-        version: exec.updated_at.to_rfc3339(),
+        version: crate::db::orchestration::lead::version(exec, detail.lead.as_ref()),
         state,
         outcome,
         reason_code: code.into(),

@@ -3361,6 +3361,10 @@ pub fn build_router_with_auth(state: AppState, enable_auth: bool) -> Router {
             post(api::orchestration::task_exec_status),
         )
         .route(
+            "/api/orchestration/tool/executions/{id}/handover",
+            post(api::orchestration::handover::agent_handover),
+        )
+        .route(
             "/api/orchestration/tool/executions/{id}/resume",
             post(api::orchestration::task_exec_resume),
         )

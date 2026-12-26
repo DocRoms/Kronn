@@ -20,6 +20,15 @@ use super::{
     PlanningDodVerification, PlanningTaskSummary,
 };
 
+/// The parent-room member who can steer the run. The worker assignment is separate.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ExecutionLead {
+    pub target: MessageTarget,
+    pub generation: u32,
+    pub lease_until: DateTime<Utc>,
+}
+
 /// Versioned so downstream contract changes stay backward-compatible: new struct
 /// fields are added with `#[serde(default)]`, and a consumer can branch on this.
 pub const ORCHESTRATION_SCHEMA_VERSION: u32 = 1;
@@ -1172,6 +1181,7 @@ impl OrchestrationRunInput {
 /// The parameters of a single-task "Create and run" launch (ADR §1).
 #[derive(Debug, Clone)]
 pub struct LaunchSingleTaskInput {
+    pub leader: Option<MessageTarget>,
     pub task_id: String,
     pub parent_discussion_id: String,
     pub project_id: Option<String>,
@@ -1205,6 +1215,7 @@ pub struct LaunchSingleTaskInput {
 impl LaunchSingleTaskInput {
     pub fn new(task_id: impl Into<String>, parent_discussion_id: impl Into<String>) -> Self {
         Self {
+            leader: None,
             task_id: task_id.into(),
             parent_discussion_id: parent_discussion_id.into(),
             project_id: None,
@@ -1685,6 +1696,9 @@ pub struct TaskExecutionIntegrationTarget {
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct TaskExecutionDetail {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub lead: Option<ExecutionLead>,
     /// While awaiting review, the delivered commit checked against the current target.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]

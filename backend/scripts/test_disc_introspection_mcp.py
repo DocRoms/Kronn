@@ -1780,6 +1780,7 @@ class TaskExecPrincipalSurfaceTests(unittest.TestCase):
             self.assertNotIn("source_session_id", body)
 
     ROOM_AGENT_LIFECYCLE_CALLS = (
+        ("agent_handover", {"run_id": "exec-1", "version": "v1"}),
         ("task_exec_status", {"task_execution_id": "exec-1"}),
         ("task_exec_review", {
             "task_execution_id": "exec-1",
@@ -2291,6 +2292,22 @@ class TaskExecPrincipalSurfaceTests(unittest.TestCase):
             })
             self.assertNotIn("next_action", self.mod.call_task_exec_status(
                 {"task_execution_id": "exec-1"}))
+
+    def test_agent_handover_binds_the_caller_and_forwards_the_observed_version(self):
+        target = {"kind": "cli", "agent_type": "Codex", "cli_session_id": 42}
+        args = {"run_id": "exec-1", "version": "v1", "to": target}
+        http = mock.MagicMock(return_value={"success": True, "data": {"changed": True}})
+        with mock.patch.object(
+            self.mod, "_task_exec_identity", return_value=("Codex", "session-1"),
+        ), mock.patch.object(self.mod, "_http", http):
+            self.assertTrue(self.mod.call_agent_handover(args)["changed"])
+            with self.assertRaises(RuntimeError):
+                self.mod.call_agent_handover({**args, "source_session_id": "forged"})
+        http.assert_called_once_with(
+            "POST", "/api/orchestration/tool/executions/exec-1/handover", {
+                "source_agent": "Codex", "source_session_id": "session-1", "version": "v1", "to": target,
+            },
+        )
 
     def test_task_exec_reassign_accepts_every_message_target_kind_from_agent_list(self):
         """KT-492 — `worker` is the flat MessageTarget object copied verbatim

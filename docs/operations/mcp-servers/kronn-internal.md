@@ -769,6 +769,38 @@ hands the turn back to wait ends without delivering,
 `worker_completed_without_delivery`).
 `[src: file: backend/src/api/orchestration.rs:18122#can_run_shell]`
 
+#### Pass a task to another leader
+
+The CLI session or room agent that launches a task leads it. The other
+members of its parent discussion can read the execution. To change the
+leader, read `task_exec_status({task_execution_id, view: "run"})` and copy
+its `run_id` and opaque `version`. The full view also shows `lead.target`,
+`lead.generation` and `lead.lease_until` when a leader is recorded.
+
+- To pass the lead, call `agent_handover({run_id, version, to})` with the
+  receiving member's `MessageTarget`. The target must belong to this room.
+  The new leader takes over review, resume, cancellation and reassignment.
+- To recover the lead yourself, call `agent_handover({run_id, version})`.
+  Recovery requires the previous CLI to have left or the one-hour lease to
+  have expired. Reading status as leader renews the lease. A CLI heartbeat
+  also extends it. A running command in the parent room or a running turn
+  of the leader still prevents recovery. An external process that Kronn
+  cannot observe needs its leader to keep the lease current.
+- Read `changed`, `reason_code`, `lead` and `run` in the reply. On
+  `version_changed`, reconsider the returned state before taking action.
+  On `leader_active`, ask the current leader to pass control explicitly.
+
+The transfer records the new leader and sends a notice in one transaction.
+The worker keeps its checkout and dispatch. A handover does not replay a
+workflow action or grant permission to retry an uncertain external effect.
+Older executions with no recorded leader retain room control until the
+first handover.
+[src: file: backend/src/db/orchestration/lead.rs:182#handover]
+[src: file: backend/src/db/orchestration/lead.rs:123#can_recover]
+[src: file: backend/src/api/orchestration/handover.rs:52#agent_handover]
+
+#### Follow a task
+
 A principal can follow an execution from a CLI, an HTTP agent or Ollama.
 Call `task_exec_status({task_execution_id, view: "run"})` for the public
 `run_id`, `version`, `state`, `outcome`, `reason_code`, `reason` and `next_call`.

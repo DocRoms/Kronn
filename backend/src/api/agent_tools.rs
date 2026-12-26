@@ -530,6 +530,7 @@ pub const TOOL_FAMILIES: &[(&str, &str, &[&str])] = &[
             "task_exec_prepare",
             "task_exec_launch",
             "task_exec_status",
+            "agent_handover",
             "task_exec_resume",
             "task_exec_deliver",
             "task_exec_review",
@@ -1518,6 +1519,12 @@ fn orchestration_tool_catalogue() -> Vec<Value> {
             json!([]),
         ),
         tool(
+            "agent_handover",
+            "Pass task leadership with a MessageTarget in `to`. Omit `to` to recover after departure or lease expiry. Use the version from task_exec_status view run.",
+            json!({"run_id":{"type":"string"}, "version":{"type":"string"}, "to":{"type":"object"}}),
+            json!(["run_id","version"]),
+        ),
+        tool(
             "task_exec_resume",
             "As the parent-room principal, resume only when task_exec_status advises it.",
             json!({"task_execution_id": {"type": "string"}}),
@@ -1763,6 +1770,7 @@ const NOT_FOR_A_WORKER: &[&str] = &[
     "task_exec_prepare",
     "task_exec_launch",
     "task_exec_cancel",
+    "agent_handover",
     "task_exec_resume",
     "task_exec_reassign",
     "task_exec_review",
@@ -3251,6 +3259,7 @@ impl KronnToolExecutor {
                     worker_scope,
                     validations,
                     crate::api::orchestration::SingleTaskLaunchOptions {
+                        leader: Some(crate::models::MessageTarget::agent(actor_type)),
                         max_review_rounds,
                         quota_fallback_agents,
                     },
@@ -3262,6 +3271,42 @@ impl KronnToolExecutor {
                         let (_, message) = crate::api::orchestration::provision_error_parts(&error);
                         fail(call, message)
                     }
+                }
+            }
+            "agent_handover" => {
+                if let Some(refusal) = unknown_argument_refusal(call) {
+                    return fail(call, refusal);
+                }
+                let (Some(id), Some(version)) = (
+                    required_string(call, "run_id"),
+                    required_string(call, "version"),
+                ) else {
+                    return fail(call, "run_id and version are required");
+                };
+                let to = match call.arguments.get("to") {
+                    None => None,
+                    Some(target) => match serde_json::from_value(target.clone()) {
+                        Ok(target) => Some(target),
+                        Err(error) => return fail(call, format!("invalid target: {error}")),
+                    },
+                };
+                match self
+                    .state
+                    .db
+                    .with_conn(move |conn| {
+                        crate::api::orchestration::handover::change(
+                            conn,
+                            &id,
+                            &discussion_id,
+                            crate::models::MessageTarget::agent(actor_type),
+                            &version,
+                            to,
+                        )
+                    })
+                    .await
+                {
+                    Ok(reply) => ok(call, reply),
+                    Err(error) => fail(call, error.to_string()),
                 }
             }
             "task_exec_status" | "task_exec_resume" => {
@@ -3289,7 +3334,7 @@ impl KronnToolExecutor {
                         )?;
                         use crate::api::orchestration::ExecutionStatusReader;
                         let reader = if execution.parent_discussion_id == discussion_id {
-                            ExecutionStatusReader::Principal
+                            ExecutionStatusReader::Principal(actor_type)
                         } else {
                             ExecutionStatusReader::Worker
                         };
@@ -4931,7 +4976,12 @@ fn native_execution_for_caller(
             &execution,
             source_message_id,
         )?;
-    let authorized = is_principal || (!principal_only && is_native_worker);
+    let authorized = if principal_only {
+        is_principal
+            && crate::db::orchestration::lead::permits(conn, &execution.id, None, actor_type)?
+    } else {
+        is_principal || is_native_worker
+    };
     if !authorized {
         anyhow::bail!(if principal_only {
             "execution not found or caller is not its principal"
@@ -6401,6 +6451,7 @@ mod tests {
                 "task_exec_prepare",
                 "task_exec_launch",
                 "task_exec_status",
+                "agent_handover",
                 "task_exec_resume",
                 "task_exec_deliver",
                 "task_exec_review",

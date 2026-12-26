@@ -32,6 +32,8 @@ use crate::models::{
     TaskExecutionValidationRun, ValidationSpec,
 };
 
+pub mod lead;
+
 const RUN_STATE_TABLE: &str = "task_executions";
 
 type TerminalWorkerContext = (
@@ -2546,6 +2548,10 @@ pub fn launch_single_task(
                 input.worker_connection_id,
             ],
         )?;
+
+        if let Some(leader) = &input.leader {
+            lead::record_launch(conn, &id, leader)?;
+        }
 
         record_execution_event(
             conn,
@@ -8291,6 +8297,7 @@ pub fn pin_principal_cli_session(
     let changed = conn.execute(
         "UPDATE task_executions SET principal_cli_session_id = ?2 \
          WHERE id = ?1 AND principal_cli_session_id IS NOT ?2 \
+           AND lead_agent_type IS NULL \
            AND EXISTS (SELECT 1 FROM discussion_sessions s \
                        WHERE s.id = ?2 AND s.disc_id = task_executions.parent_discussion_id \
                          AND s.status <> 'left')",
@@ -8307,6 +8314,11 @@ pub fn principal_notice_target(
     exec_id: &str,
     room_agent: AgentType,
 ) -> Result<MessageTarget> {
+    if let Some(leader) = lead::current(conn, exec_id)? {
+        if leader.target.cli_session_id.is_none() {
+            return Ok(leader.target);
+        }
+    }
     let pinned: Option<(i64, String)> = conn
         .query_row(
             "SELECT s.id, s.agent_type FROM task_executions e \

@@ -1060,10 +1060,8 @@ TOOLS = [
     {
         "name": "task_exec_cancel",
         "description": (
-            "Cancel a non-terminal TaskExecution as its principal. Dispatches stop, commits "
-            "stay, the task status is NOT changed (to relaunch: task_update status=todo). "
-            "Worktree kept by default; `remove_if_clean` removes only a proven-clean owned "
-            "one, refusing dirty/unproven paths."
+            "Principal stops dispatches, keeps commits and task status. Relaunch via "
+            "task_update status=todo. Worktree kept unless remove_if_clean proves clean ownership."
         ),
         "inputSchema": {
             "type": "object",
@@ -1073,6 +1071,16 @@ TOOLS = [
                 "cleanup_policy": {"type": "string", "enum": ["preserve", "remove_if_clean"]},
             },
             "required": ["task_execution_id", "reason"],
+        },
+    },
+    {
+        "name": "agent_handover",
+        "description": "Pass or recover a task run. See tool_manual.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"run_id": {"type": "string"}, "version": {"type": "string"},
+                           "to": {"type": "object"}},
+            "required": ["run_id", "version"],
         },
     },
     {
@@ -1092,9 +1100,8 @@ TOOLS = [
     {
         "name": "task_exec_reassign",
         "description": (
-            "Amend an execution as its principal, keeping its room and evidence. ONE change per "
-            "call: `worker` reassigns an interrupted, blocked or awaiting-review one; "
-            "`validations` replaces its gates; `extend_review_rounds` raises its round limit. "
+            "Principal changes ONE of worker (interrupted, blocked or awaiting-review), "
+            "validations (replace gates) or extend_review_rounds. "
             "See tool_manual({tool: \"task_exec_reassign\"})."
         ),
         "inputSchema": {
@@ -1122,9 +1129,7 @@ TOOLS = [
     {
         "name": "task_exec_accept_worker_offer",
         "description": (
-            "Accept THIS CLI's worker offer by opaque offer_id. Grants "
-            "execution-scoped authority, preserves its principal room, and returns "
-            "the worker instructions. See "
+            "Accept this CLI's offer for one execution and read its worker brief. See "
             "tool_manual({tool: \"task_exec_accept_worker_offer\"})."
         ),
         "inputSchema": {
@@ -6735,6 +6740,22 @@ _INTEGRATION_RECOVERY_ACTIONS = frozenset({
 })
 
 
+def call_agent_handover(args):
+    _reject_unknown_args("agent_handover", args)
+    run_id = (args.get("run_id") or "").strip()
+    version = (args.get("version") or "").strip()
+    if not run_id or not version:
+        raise RuntimeError("agent_handover requires run_id and version")
+    body = {**_task_exec_principal("agent_handover"), "version": version}
+    if "to" in args:
+        if not isinstance(args["to"], dict):
+            raise RuntimeError("to must be a MessageTarget")
+        body["to"] = args["to"]
+    return _unwrap(_http(
+        "POST", f"/api/orchestration/tool/executions/{urllib.parse.quote(run_id, safe='')}/handover", body,
+    ))
+
+
 def call_task_exec_resume(args):
     execution_id = (args.get("task_execution_id") or "").strip()
     if not execution_id:
@@ -11128,6 +11149,13 @@ TOOL_MANUALS = {
         "that launched, reviewed, resumed or reassigned the execution, so its "
         "`disc_wait_for_peer` wakes on them too."
     ),
+    "agent_handover": (
+        "Use run_id and version from task_exec_status with view run. As leader pass to "
+        "another member of the parent room using its MessageTarget in to. Omit to to "
+        "recover after departure or lease expiry. Running commands still protect the lead. "
+        "Check changed, reason_code, lead and run. If the version changed, read the new "
+        "state before deciding again. The worker stays on the same assignment."
+    ),
     "task_exec_resume": (
         "Resume when the run's `next_call.tool` names `task_exec_resume` or after "
         "resolving the condition in the compact `next_action`. The backend rechecks parent "
@@ -11914,6 +11942,7 @@ _GUARDED_ORCHESTRATION_TOOLS = frozenset({
     "agent_list",
     "task_exec_prepare",
     "task_exec_launch",
+    "agent_handover",
     "task_exec_resume",
     "task_exec_cancel",
     "task_exec_reassign",
@@ -12426,6 +12455,7 @@ DISPATCH = {
     "task_exec_prepare": call_task_exec_prepare,
     "task_exec_launch": call_task_exec_launch,
     "task_exec_status": call_task_exec_status,
+    "agent_handover": call_agent_handover,
     "task_exec_resume": call_task_exec_resume,
     "task_exec_cancel": call_task_exec_cancel,
     "task_exec_reassign": call_task_exec_reassign,
