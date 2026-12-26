@@ -1267,10 +1267,10 @@ TOOLS = [
     {
         "name": "disc_search",
         "description": (
-            "LIKE-based full-text search across disc titles + message "
-            "content. Returns up to `limit` (default 20) hits with "
-            "snippet + source binding metadata. Use this to find a past "
-            "thread by keyword when the user references it loosely."
+            "Search titles and messages by keyword. "
+            "Up to `limit` hits (default 20) with snippet, "
+            "room `updated_at`, matching `message_at` if any, "
+            "and source binding."
         ),
         "inputSchema": {
             "type": "object",
@@ -1422,17 +1422,17 @@ TOOLS = [
     {
         "name": "disc_load_other",
         "description": (
-            "Load a slice of messages from a disc OTHER than the current one. "
-            "Returns `{disc_id, title, total_messages, from_idx, to_idx, "
-            "messages}`. **No range = the LAST ~40 messages, not the whole "
-            "disc** (one real thread is 1 427). An explicit `from`/`to` is "
-            "honoured at any size."
+            "Read another discussion. Returns "
+            "`{disc_id, title, total_messages, from_idx, to_idx, messages}`. "
+            "Default last 40. Use `from: -5` for the last five "
+            "or `from` and `to` for an explicit range "
+            "of any size."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
                 "disc_id": {"type": "string", "description": "Discussion id, or the # pill of its header."},
-                "from": {"type": "integer", "description": "Inclusive start (0-based)."},
+                "from": {"type": "integer", "description": "Inclusive start (0-based). Negative counts back from to or the end."},
                 "to": {"type": "integer", "description": "Exclusive end."},
                 "include_notes": {"type": "boolean", "description": "Explicit audit opt-in. Default false."},
             },
@@ -10891,9 +10891,9 @@ TOOL_MANUALS = {
         "- `roles`: what the owner chose the model for in Kronn. A choice, not a limit.\n\n"
         "`usable: true` keeps `answered` rows only: a past reply, not a right to delegate. `query` searches source and model names. `left_out_unknown` counts the rows a "
         "filter removed because their source does not say: widen the filter to see them. "
-        "`total` above `shown` means more rows match: raise `limit` (30 by default, 200 at most) or add a "
-        "filter. `stale_sources` were last read over a day ago; a source in "
-        "`unread_sources` could not be read.\n\n"
+        "If `total` exceeds `shown`, filter or raise `limit` (default 30, maximum 200). "
+        "`unreachable_connections` dates HTTP failures even with `usable: true`. `stale_sources` "
+        "means a failed list refresh or none in 24h. `unread_sources` could not be read.\n\n"
         "Examples: a free local helper is `model_list({free: true, local: true, "
         "type: \"chat\"})`; a way to make a picture is `model_list({type: \"image\"})`, then "
         "`media_generate` with the `connection_id` of `agent_list`. To open a discussion on an exact model: `disc_create({title: \"…\", agent: \"ClaudeCode\", model: \"<id>\"})`. For a review, pass an `http:` or `agent:ollama` row to `review_request`. To delegate a task, the "

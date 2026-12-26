@@ -499,15 +499,19 @@ pub fn message_id_for_source_id(
 /// — SQLite's LIKE is CI on ASCII by default; for non-ASCII queries
 /// the user just adds wildcards).
 ///
-/// Returns (disc_id, title, snippet) tuples — snippet is the first
-/// 80 chars of the first matching message body, or the title if the
-/// match was on the title.
+/// Every hit carries the discussion update time. The passage and its
+/// timestamp come from the same visible message. A match on the title
+/// alone has no message timestamp.
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct DiscSearchHit {
     pub disc_id: String,
     pub title: String,
     pub snippet: String,
+    pub updated_at: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub message_at: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source_agent: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -557,25 +561,19 @@ pub fn search_discussions(
 
     let mut stmt = conn.prepare(
         "SELECT d.id, d.title, d.source_agent, d.source_session_id,
-                COALESCE(
-                    (SELECT m.content FROM messages m
-                     WHERE m.discussion_id = d.id
-                       AND (?3 = 1 OR m.channel = 'main')
-                       AND (?6 = 0 OR m.channel = 'note')
-                       AND m.content LIKE ?1 ESCAPE '\\'
-                     ORDER BY m.sort_order ASC LIMIT 1),
-                    d.title
-                ) AS snippet,
+                COALESCE(hit.content, d.title) AS snippet,
+                d.updated_at, hit.timestamp,
                 (?4 = 1 AND d.title LIKE ?1 ESCAPE '\\') AS title_hit
          FROM discussions d
-         WHERE (?4 = 1 AND d.title LIKE ?1 ESCAPE '\\')
-            OR (?5 = 1 AND EXISTS (
-                SELECT 1 FROM messages m
-                WHERE m.discussion_id = d.id
+         LEFT JOIN messages hit ON hit.id = (
+                SELECT m.id FROM messages m
+                WHERE ?5 = 1 AND m.discussion_id = d.id
                   AND (?3 = 1 OR m.channel = 'main')
                   AND (?6 = 0 OR m.channel = 'note')
                   AND m.content LIKE ?1 ESCAPE '\\'
-            ))
+                ORDER BY m.sort_order ASC LIMIT 1
+            )
+         WHERE (?4 = 1 AND d.title LIKE ?1 ESCAPE '\\') OR hit.id IS NOT NULL
          ORDER BY title_hit DESC, d.updated_at DESC
          LIMIT ?2",
     )?;
@@ -596,6 +594,8 @@ pub fn search_discussions(
                 source_agent: row.get(2)?,
                 source_session_id: row.get(3)?,
                 snippet: trimmed,
+                updated_at: row.get(5)?,
+                message_at: row.get(6)?,
             })
         },
     )?;
@@ -1257,6 +1257,26 @@ mod tests {
         assert!(shown.chars().count() <= 202);
         assert_eq!(passage("court", "absent"), "court");
         assert_eq!(passage("Kronn", "kronn"), "Kronn");
+    }
+
+    #[test]
+    fn a_search_hit_dates_the_matching_passage_separately_from_room_activity() {
+        let conn = fresh_conn();
+        conn.execute(
+            "UPDATE messages SET timestamp = '2026-04-04T10:00:00Z' WHERE id = 'm1'",
+            [],
+        )
+        .unwrap();
+        let hit = |query, scope| {
+            let hits = search_discussions(&conn, query, 10, false, scope).unwrap();
+            serde_json::to_value(&hits[0]).unwrap()
+        };
+        let content = hit("ClaudeCode", DiscSearchScope::All);
+        assert_eq!(content["message_at"], "2026-04-04T10:00:00Z");
+        assert_eq!(content["updated_at"], "2026-05-15T10:00:00Z");
+        let title = hit("Second", DiscSearchScope::Title);
+        assert_eq!(title["updated_at"], "2026-05-15T11:00:00Z");
+        assert!(title.get("message_at").is_none());
     }
 
     #[test]

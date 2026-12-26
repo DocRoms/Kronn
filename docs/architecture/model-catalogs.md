@@ -304,9 +304,15 @@ model picker; the cards of other runtimes carry none (KT-1807).
 ## One list for agents (KT-1679)
 
 `GET /api/models` and the `model_list` tool give one row per (source, model)
-over the CLI agents, the named connections, Ollama and ComfyUI. Nothing is
-called to build it, except ComfyUI, which is asked for its files.
-Two sources with the same model name stay two rows.
+over the CLI agents, the named connections, Ollama and ComfyUI. ComfyUI supplies
+its files. Named HTTP connections share the bounded, cached transport check
+used by `agent_list`. Two sources with the same model name stay two rows.
+
+Only a fresh failed check blocks a connection's models. `unreachable_connections`
+keeps the reason and `checked_at` once per target, even if `usable: true` hides
+every blocked row. The past answer date and any quota expiry stay on the model.
+`stale_sources` describes a failed model list refresh or no successful refresh
+within 24 hours. An Ollama model can keep answering while its list is stale.
 
 | Field | Where it comes from |
 |---|---|

@@ -158,6 +158,61 @@ fn a_model_that_answered_and_is_now_refused_is_blocked() {
 }
 
 #[test]
+fn only_a_fresh_transport_failure_blocks_an_answer_and_preserves_a_quota() {
+    use crate::core::endpoint_reachability::{
+        EndpointObservation, ProbeOutcome, UnreachableReason,
+    };
+    let now = Utc::now();
+    let none = HashMap::new();
+    let from = source(ModelLocation::Remote, &none);
+    let mut model = entry("http:one", "shared", &["chat"]);
+    model.last_answered_at = Some(now - chrono::Duration::days(1));
+    let answered = row(&from, &model);
+    let dns = EndpointObservation {
+        outcome: ProbeOutcome::Unreachable {
+            reason: UnreachableReason::Dns,
+            http_status: None,
+        },
+        checked_at: now,
+    };
+    let mut paused = answered.clone();
+    paused.state = ModelState::Blocked;
+    paused.reason = Some("quota_exhausted".into());
+    paused.blocked_until = Some(now + chrono::Duration::hours(1));
+    let mut rows = [answered.clone(), paused.clone()];
+    let failures = apply_connectivity(&mut rows, &[("one".into(), dns)], now);
+    assert_eq!(
+        failures["http:one"].unreachable_reason.as_deref(),
+        Some("dns")
+    );
+    assert_eq!(failures["http:one"].checked_at, Some(now.to_rfc3339()));
+    assert_eq!(rows[0].reason.as_deref(), Some("connection_unreachable"));
+    assert_eq!(rows[0].last_answered_at, model.last_answered_at);
+    assert_eq!(rows[1], paused);
+    for probes in [
+        vec![],
+        vec![(
+            "one".into(),
+            EndpointObservation {
+                checked_at: now - chrono::Duration::days(1),
+                ..dns
+            },
+        )],
+        vec![(
+            "one".into(),
+            EndpointObservation {
+                outcome: ProbeOutcome::Reachable { http_status: 401 },
+                ..dns
+            },
+        )],
+    ] {
+        let mut rows = [answered.clone()];
+        assert!(apply_connectivity(&mut rows, &probes, now).is_empty());
+        assert_eq!(rows[0], answered);
+    }
+}
+
+#[test]
 fn a_filter_counts_what_it_removes_without_knowing() {
     let none = HashMap::new();
     let from = source(ModelLocation::Remote, &none);
@@ -241,14 +296,27 @@ fn connection(id: &str) -> ExternalApiConnection {
     }
 }
 
-/// Two connections offering one name share nothing: not the price, not the
-/// answers, not the refusals.
+/// A shared name does not share prices, answers or transport failures.
 #[tokio::test]
-async fn one_name_on_two_connections_stays_two_models() {
+async fn one_model_name_on_distinct_connections_keeps_independent_states() {
+    let up = wiremock::MockServer::start().await;
+    let down = wiremock::MockServer::start().await;
+    wiremock::Mock::given(wiremock::matchers::method("GET"))
+        .respond_with(wiremock::ResponseTemplate::new(503))
+        .expect(1)
+        .mount(&down)
+        .await;
+    let (online, unavailable) = (up.uri(), down.uri());
     let db = std::sync::Arc::new(crate::db::Database::open_in_memory().unwrap());
-    db.with_conn(|conn| {
-        for id in ["one", "two"] {
-            external_api_connections::insert(conn, &connection(id))?;
+    db.with_conn(move |conn| {
+        for (id, endpoint) in [
+            ("one", online.clone()),
+            ("two", online),
+            ("down", unavailable),
+        ] {
+            let mut connection = connection(id);
+            connection.endpoint = Some(endpoint);
+            external_api_connections::insert(conn, &connection)?;
             let target = store::http_runtime_target_id(id);
             let model = store::DiscoveredModel {
                 model_id: "shared".into(),
@@ -264,6 +332,14 @@ async fn one_name_on_two_connections_stays_two_models() {
         let one = store::http_runtime_target_id("one");
         store::record_listed_costs(conn, &one, &[("shared".into(), Some(ModelCostHint::Free))])?;
         store::clear_model_failure(conn, &one, "shared")?;
+        store::record_refresh_failure(
+            conn,
+            &one,
+            &AgentType::Custom,
+            crate::models::ModelUnavailableReason::AccessDenied,
+            "listing refused",
+        )?;
+        store::clear_model_failure(conn, &store::http_runtime_target_id("down"), "shared")?;
         Ok(())
     })
     .await
@@ -281,6 +357,8 @@ async fn one_name_on_two_connections_stays_two_models() {
         ..Default::default()
     };
     let found = read(&state, &query).await.unwrap().unwrap();
+    assert!(found.stale_sources.iter().any(|label| label == "ONE"));
+    assert!(found.stale_sources_note.unwrap().contains("Model list"));
     let facts: Vec<_> = found
         .models
         .iter()
@@ -296,7 +374,26 @@ async fn one_name_on_two_connections_stays_two_models() {
                 ModelState::Answered,
                 economy.clone()
             ),
-            ("TWO", ModelCostHint::Unknown, ModelState::Untried, economy),
+            (
+                "TWO",
+                ModelCostHint::Unknown,
+                ModelState::Untried,
+                economy.clone()
+            ),
+            ("DOWN", ModelCostHint::Unknown, ModelState::Blocked, economy),
         ]
     );
+    assert!(found.models[2].last_answered_at.is_some());
+    let query = ModelQuery {
+        usable: Some(true),
+        ..query
+    };
+    let response = list(State(state), Query(query)).await.0.data.unwrap();
+    assert_eq!(response.total, 1);
+    assert_eq!(response.models[0].source, "ONE");
+    let json = serde_json::to_value(response).unwrap();
+    let failure = &json["unreachable_connections"]["http:down"];
+    assert_eq!(failure["unreachable_reason"], "http_status");
+    assert_eq!(failure["http_status"], 503);
+    assert!(failure["checked_at"].is_string());
 }

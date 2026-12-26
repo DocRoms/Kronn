@@ -1168,8 +1168,8 @@ merely to guess whether a quota is available.
 [src: file: backend/src/models/orchestration.rs:1242-1265#TaskWorkerTier]
 [src: file: backend/src/api/orchestration.rs:23405-23606#reassign_execution]
 [src: file: backend/src/api/orchestration.rs:24953-25099#bounded_provider_quota_details]
-[src: file: backend/src/api/orchestration.rs:25327-25375#task_worker_catalogue]
-[src: file: backend/src/api/orchestration.rs:25381-25451#task_exec_prepare]
+[src: file: backend/src/api/orchestration.rs:25347-25395#task_worker_catalogue]
+[src: file: backend/src/api/orchestration.rs:25401-25471#task_exec_prepare]
 
 A `user_input` value may also carry a `<page.…>` `source_ref`: when the card
 opens, `POST /api/live-page-actions/{id}/prefill` resolves it server-side for

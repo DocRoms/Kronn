@@ -1793,7 +1793,8 @@ pub async fn message_search(
 pub struct DiscLoadOtherQuery {
     pub disc_id: String,
     #[serde(default)]
-    pub from: Option<u32>,
+    #[ts(type = "number | null")]
+    pub from: Option<i64>,
     #[serde(default)]
     pub to: Option<u32>,
     #[serde(default)]
@@ -1995,12 +1996,22 @@ const LOAD_OTHER_DEFAULT_WINDOW: u32 = 40;
 ///
 /// An EXPLICIT range is honoured as given: retrieval stays on demand, and a
 /// caller who names a span owns its size.
-pub(crate) fn load_other_window(from: Option<u32>, to: Option<u32>, total: u32) -> (u32, u32) {
+pub(crate) fn load_other_window(from: Option<i64>, to: Option<u32>, total: u32) -> (u32, u32) {
+    // A negative start requests a tail of the visible messages ending at
+    // the exclusive upper bound. Even i64::MIN clamps to the first message.
+    if let Some(offset) = from.filter(|offset| *offset < 0) {
+        let end = to.unwrap_or(total).min(total);
+        return (u32::try_from(i64::from(end) + offset).unwrap_or(0), end);
+    }
+    let from = from.map(|value| u32::try_from(value).unwrap_or(total));
     let (from, to) = match (from, to) {
         (Some(from), Some(to)) => (from.min(total), to.min(total)),
         (Some(from), None) => {
             let from = from.min(total);
-            (from, (from + LOAD_OTHER_DEFAULT_WINDOW).min(total))
+            (
+                from,
+                from.saturating_add(LOAD_OTHER_DEFAULT_WINDOW).min(total),
+            )
         }
         (None, Some(to)) => {
             let to = to.min(total);
@@ -5883,6 +5894,23 @@ mod load_other_window_tests {
     //! release exists to stop.
 
     use super::*;
+
+    #[test]
+    fn a_negative_start_reads_the_last_n_visible_messages_in_one_call() {
+        let window = |from: i64, to: Option<u32>, total| {
+            let query: DiscLoadOtherQuery = serde_json::from_value(serde_json::json!({
+                "disc_id": "d", "from": from, "to": to
+            }))
+            .unwrap();
+            load_other_window(query.from, query.to, total)
+        };
+        assert_eq!(window(-3, None, 100), (97, 100));
+        assert_eq!(window(-62, None, 100), (38, 100));
+        assert_eq!(window(-5, Some(30), 100), (25, 30));
+        assert_eq!(window(i64::MIN, None, 7), (0, 7));
+        assert_eq!(window(-1, None, 0), (0, 0));
+        assert_eq!(window(i64::from(u32::MAX), None, 4), (4, 4));
+    }
 
     #[test]
     fn no_range_returns_the_most_recent_window_not_everything() {

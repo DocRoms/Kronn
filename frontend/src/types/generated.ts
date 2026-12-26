@@ -4379,11 +4379,11 @@ export type DiscLoadOtherResponse = { disc_id: string, title: string, total_mess
  * — SQLite's LIKE is CI on ASCII by default; for non-ASCII queries
  * the user just adds wildcards).
  *
- * Returns (disc_id, title, snippet) tuples — snippet is the first
- * 80 chars of the first matching message body, or the title if the
- * match was on the title.
+ * Every hit carries the discussion update time. The passage and its
+ * timestamp come from the same visible message. A match on the title
+ * alone has no message timestamp.
  */
-export type DiscSearchHit = { disc_id: string, title: string, snippet: string, source_agent: string | null, source_session_id: string | null, };
+export type DiscSearchHit = { disc_id: string, title: string, snippet: string, updated_at: string, message_at?: string, source_agent: string | null, source_session_id: string | null, };
 
 export type DiscSearchQuery = { q: string, limit?: number | null, include_notes?: boolean,
 /**
