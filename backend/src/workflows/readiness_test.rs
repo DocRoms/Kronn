@@ -267,7 +267,7 @@ fn a_scripted_step_is_flagged_where_no_run_folder_can_hold_its_copy() {
         b.reason.as_deref() == Some(SCRIPTS_NEED_RUN_FOLDER_REASON)
             && b.step.as_deref() == Some("script")
     });
-    assert_eq!(flagged, cfg!(windows), "{:?}", readiness.blockers);
+    assert!(!flagged, "{:?}", readiness.blockers);
 }
 
 #[test]

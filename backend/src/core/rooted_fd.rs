@@ -14,9 +14,9 @@
 //! [`MAX_DEPTH`]: a deeper tree is refused, never followed. Such a tree is
 //! never deleted by Kronn either: the sweep warns at each start and the
 //! operator removes it by hand (docs/operations/workflow-read-only-repos.md).
-//! Off unix there is no such API: every operation is refused, so nothing is
-//! created, deleted or moved there (`core::fs_guard` keeps its own
-//! documented path-based behaviour on Windows).
+//! Native Windows uses a pinned directory handle and one relative name per
+//! operation (KT-2652). Other platforms refuse every operation. This does
+//! not change the separate Windows fallback in `core::fs_guard`.
 
 use std::ffi::{OsStr, OsString};
 use std::io;
@@ -26,8 +26,8 @@ use std::path::{Path, PathBuf};
 /// a copy stays well under macOS's default limit of 256 open files.
 pub const MAX_DEPTH: usize = 64;
 
-/// Whether run folders exist on this platform: off unix every operation here is refused.
-pub const SUPPORTED: bool = cfg!(unix);
+/// Whether this platform can hold a run folder without following links.
+pub const SUPPORTED: bool = cfg!(any(unix, windows));
 
 /// The most names a bounded removal lists at once in one directory.
 pub const REMOVAL_BATCH: usize = 1024;
@@ -35,7 +35,12 @@ pub const REMOVAL_BATCH: usize = 1024;
 #[cfg(unix)]
 pub use unix::{Dir, EntryStat, Identity};
 
-#[cfg(not(unix))]
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+pub use windows::Dir;
+
+#[cfg(not(any(unix, windows)))]
 pub use fallback::Dir;
 
 fn too_deep() -> io::Error {
@@ -1100,7 +1105,7 @@ mod unix {
     }
 }
 
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 mod fallback {
     use super::*;
 

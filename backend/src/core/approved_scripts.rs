@@ -89,10 +89,40 @@ pub fn validate_declaration(files: &[ExecScriptFile]) -> Result<(), String> {
 /// symlink that leaves it, a missing file and anything but a regular file.
 pub(crate) fn read_declared(root: &Path, path: &str) -> Result<Vec<u8>, String> {
     let relative = normalized(path)?;
-    let resolved = crate::core::fs_guard::resolve_contained_read(root, Path::new(&relative))
-        .map_err(|_| format!("script file `{relative}` resolves outside the repository"))?;
-    let metadata = std::fs::metadata(&resolved)
-        .map_err(|error| format!("script file `{relative}` cannot be read: {error}"))?;
+    use std::io::Read;
+    let unreadable = |error| format!("script file `{relative}` cannot be read: {error}");
+    #[cfg(windows)]
+    let file = {
+        use crate::core::rooted_fd::Dir;
+        let mut parts: Vec<_> = relative.split('/').collect();
+        let leaf = parts
+            .pop()
+            .ok_or_else(|| format!("missing file `{relative}`"))?;
+        let missing = || format!("script file `{relative}` cannot be read: missing");
+        Dir::open_under(root, &parts, false)
+            .map_err(unreadable)?
+            .ok_or_else(missing)?
+            .open_regular(leaf)
+            .map_err(|error| {
+                if error.kind() == std::io::ErrorKind::InvalidInput {
+                    format!("script file `{relative}` is not a regular file")
+                } else {
+                    unreadable(error)
+                }
+            })?
+            .ok_or_else(missing)?
+    };
+    #[cfg(not(windows))]
+    let file = {
+        let resolved = crate::core::fs_guard::resolve_contained_read(root, Path::new(&relative))
+            .map_err(|_| format!("script file `{relative}` resolves outside the repository"))?;
+        // Do not open a FIFO or device even to check its size.
+        if !std::fs::metadata(&resolved).map_err(unreadable)?.is_file() {
+            return Err(format!("script file `{relative}` is not a regular file"));
+        }
+        std::fs::File::open(resolved).map_err(unreadable)?
+    };
+    let metadata = file.metadata().map_err(unreadable)?;
     if !metadata.is_file() {
         return Err(format!("script file `{relative}` is not a regular file"));
     }
@@ -101,8 +131,10 @@ pub(crate) fn read_declared(root: &Path, path: &str) -> Result<Vec<u8>, String> 
             "script file `{relative}` is larger than {MAX_FILE_BYTES} bytes"
         ));
     }
-    let bytes = std::fs::read(&resolved)
-        .map_err(|error| format!("script file `{relative}` cannot be read: {error}"))?;
+    let mut bytes = Vec::new();
+    file.take(MAX_FILE_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(unreadable)?;
     if bytes.len() as u64 > MAX_FILE_BYTES {
         return Err(format!(
             "script file `{relative}` is larger than {MAX_FILE_BYTES} bytes"

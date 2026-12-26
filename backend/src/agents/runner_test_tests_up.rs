@@ -20991,12 +20991,21 @@ fn seatbelt_reads(profile: &str, path: &std::path::Path) -> bool {
                 .trim()
                 .strip_prefix("(subpath \"")
                 .and_then(|entry| entry.strip_suffix("\")"));
-            if dir.is_some_and(|dir| path.starts_with(dir)) {
+            if dir.is_some_and(|dir| path.starts_with(dir.replace(r"\\", r"\"))) {
                 readable = verdict;
             }
         }
     }
     readable
+}
+
+/// Claude settings spell drive paths as /c/... even when argv keeps
+/// the native Windows path.
+fn rule_path(path: &std::path::Path) -> std::path::PathBuf {
+    crate::agents::read_only_repos::claude_rule_text(path)
+        .unwrap()
+        .into_owned()
+        .into()
 }
 
 /// The Claude `--settings` document of a launch.
@@ -21063,7 +21072,6 @@ fn granted_launch_args_with(
 /// KT-1585, KT-1587 — a real Claude launch for a step granted its run
 /// artifacts directory: no Read rule hides it, the sandbox re-opens it
 /// inside the denied root, every other run and the data dir stay closed.
-#[cfg(unix)] // run artifacts go through POSIX openat directory fds (rooted_fd)
 #[test]
 #[serial_test::serial]
 fn a_claude_step_reads_its_own_run_artifacts_and_no_other_run() {
@@ -21077,7 +21085,9 @@ fn a_claude_step_reads_its_own_run_artifacts_and_no_other_run() {
     let read_rules = claude_read_rules(&settings);
     let deny_read = json_paths(&settings["sandbox"]["filesystem"]["denyRead"]);
     let allow_read = json_paths(&settings["sandbox"]["filesystem"]["allowRead"]);
-    let data = crate::core::config::config_dir().unwrap();
+    let data = rule_path(&crate::core::config::config_dir().unwrap());
+    let own_rule = rule_path(&artifacts);
+    let other = rule_path(&other);
     assert!(read_rules.contains(&data), "{read_rules:?}");
     assert!(deny_read.contains(&data), "{deny_read:?}");
 
@@ -21085,12 +21095,12 @@ fn a_claude_step_reads_its_own_run_artifacts_and_no_other_run() {
     // allow), the sandbox's allow re-opens it inside the denied root.
     for closed in &read_rules {
         assert!(
-            !artifacts.starts_with(closed),
+            !own_rule.starts_with(closed),
             "{closed:?} hides {artifacts:?}"
         );
     }
-    assert!(deny_read.iter().any(|dir| artifacts.starts_with(dir)));
-    assert!(allow_read.contains(&artifacts), "{allow_read:?}");
+    assert!(deny_read.iter().any(|dir| own_rule.starts_with(dir)));
+    assert!(allow_read.contains(&own_rule), "{allow_read:?}");
 
     // Another run: closed to the Read tool by its literal path and to the
     // sandbox, which no allow re-opens.
@@ -21130,11 +21140,10 @@ fn a_claude_step_reads_its_own_run_artifacts_and_no_other_run() {
 
 /// KT-1587 — the task worker and every Claude launch with no grant: the
 /// whole root is closed, to the Read tool and to the sandbox.
-#[cfg(unix)] // run artifacts go through POSIX openat directory fds (rooted_fd)
 #[test]
 #[serial_test::serial]
 fn a_claude_launch_without_a_grant_reads_no_run_artifacts() {
-    let artifacts = resolved_run_dir(OWN_RUN);
+    let artifacts = rule_path(&resolved_run_dir(OWN_RUN));
     let rules: Vec<std::path::PathBuf> = crate::core::vault_guard::claude_permission_deny()
         .unwrap()
         .iter()
@@ -21173,7 +21182,6 @@ fn wrapped_launch(
 
 /// KT-1587 — a Claude launch Kronn wraps (no sandbox of its own): the
 /// profile closes every run, the grant of the step is read again.
-#[cfg(unix)] // run artifacts go through POSIX openat directory fds (rooted_fd)
 #[test]
 #[serial_test::serial]
 fn a_wrapped_claude_launch_reads_only_the_run_it_was_granted() {
@@ -21197,7 +21205,6 @@ fn a_wrapped_claude_launch_reads_only_the_run_it_was_granted() {
 
 /// KT-1587 — on Linux a tmpfs covers the root and only the granted run is
 /// bound back, read-only, for Claude and for Codex.
-#[cfg(unix)] // run artifacts go through POSIX openat directory fds (rooted_fd)
 #[test]
 #[serial_test::serial]
 fn bubblewrap_binds_back_only_the_granted_run() {
@@ -21235,7 +21242,6 @@ fn bubblewrap_binds_back_only_the_granted_run() {
 /// artifacts, behind the Seatbelt profile that replaces its sandbox: its
 /// own run is readable, another run and the data dir are not. On macOS a
 /// shell under that profile proves it.
-#[cfg(unix)] // run artifacts go through POSIX openat directory fds (rooted_fd)
 #[test]
 #[serial_test::serial]
 fn a_codex_step_reads_its_own_run_artifacts_and_no_other_run() {
@@ -21298,7 +21304,6 @@ fn a_codex_step_reads_its_own_run_artifacts_and_no_other_run() {
 /// `"<victim run>"="read"`. It travels in the prompt and in the system
 /// prompt, and a hostile argument could even stand alone in the vector: the
 /// grant is the typed one, so no layer opens the victim.
-#[cfg(unix)] // run artifacts go through POSIX openat directory fds (rooted_fd)
 #[test]
 #[serial_test::serial]
 fn a_forged_grant_in_the_prompt_or_the_arguments_opens_no_other_run() {
@@ -21337,9 +21342,13 @@ fn a_forged_grant_in_the_prompt_or_the_arguments_opens_no_other_run() {
     let settings = claude_settings(&args);
     let read_rules = claude_read_rules(&settings);
     let allow_read = json_paths(&settings["sandbox"]["filesystem"]["allowRead"]);
-    assert!(read_rules.iter().any(|closed| victim.starts_with(closed)));
-    assert!(!read_rules.iter().any(|closed| own.starts_with(closed)));
-    assert_eq!(allow_read, std::slice::from_ref(&own), "{allow_read:?}");
+    assert!(read_rules
+        .iter()
+        .any(|closed| rule_path(&victim).starts_with(closed)));
+    assert!(!read_rules
+        .iter()
+        .any(|closed| rule_path(&own).starts_with(closed)));
+    assert_eq!(allow_read, [rule_path(&own)], "{allow_read:?}");
 
     // Codex, behind Seatbelt and bubblewrap: the own run is read again, the
     // victim is not, and nothing binds it back.

@@ -489,9 +489,10 @@ Release notes for 0.9.3 and earlier are available in the
 - Workflow launches, quota switches and automatic fallbacks now keep the
   room, browser, tools and token budget an Agent step requires. An incompatible
   choice leaves the paused run unchanged (KT-2090).
-- Workflows on native Windows: the readiness check names a step that runs an
-  approved repository script, which cannot run there yet. Before, the run
-  started, then failed at that step (KT-2652).
+- Workflows on native Windows keep approved script copies, generated media
+  and long output in a local run folder. Kronn refuses links and junctions
+  and names the scripted step in readiness when the run folder is unavailable
+  (KT-2652).
 - Docker: a folder added with `KRONN_EXTRA_REPOS` under the home is also mounted
   at its host path, like the primary one. With the Docker socket enabled, the
   `docker` commands of Exec steps and of the project Docker panel find its
@@ -706,6 +707,7 @@ Release notes for 0.9.3 and earlier are available in the
   Organization’s maintained parser. The existing pnpm file size limits
   and single-document rule still apply (KT-2618).
 - Before pushing, `make qualify` runs the local PR checks and reports skipped checks and reused commits. `make qualify-status` shows which builds are waiting and who holds each slot (KT-2678, KT-1772).
+- Windows tests check that Cargo seed outputs stay intact and lane checks report `NotChecked`. Tests that require POSIX path relocation run on Unix (KT-2244).
 
 ## [0.15.4] - 2026-12-20
 

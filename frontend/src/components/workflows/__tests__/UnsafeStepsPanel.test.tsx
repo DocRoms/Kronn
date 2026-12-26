@@ -797,16 +797,21 @@ describe('a SubWorkflow foreach without a worktree', () => {
   });
 
   // KT-2652 — the server words it for an agent, in French.
-  it('words a script Windows cannot run for the human, with where to run it', async () => {
+  it('names the run folder setting when an approved script has nowhere safe to run', async () => {
     readiness.mockResolvedValue({
       workflow_id: 'wf-1', workflow_name: 'PR review', enabled: true, ready: false,
       blockers: [{ ...foreach, step: 'collect', reason: 'scripts_need_run_folder', phase: 'script', message: 'server message', action: 'server action' }],
       human_approval_count: 0, checked_workflow_ids: ['wf-1'], summary: '',
     } as WorkflowReadiness);
-    render(<UnsafeStepsPanel workflow={workflow} onApply={vi.fn()} />);
-    expect(await screen.findByText('wf.scriptsNeedRunFolder.explain')).toBeInTheDocument();
-    expect(screen.getByTestId('blocker-reason')).toHaveTextContent('wf.blockerReason.scripts_need_run_folder');
-    expect(screen.queryByText(/server (message|action)/)).toBeNull();
+    i18n.dict = (await import('../../../lib/i18n/locales/fr')).default;
+    try {
+      render(<UnsafeStepsPanel workflow={workflow} onApply={vi.fn()} />);
+      expect(await screen.findByText(/KRONN_RUN_ARTIFACTS_DIR/)).toHaveTextContent('sans lien ni jonction');
+      expect(screen.getByTestId('blocker-reason')).toHaveTextContent('dossier du run indisponible');
+      expect(screen.queryByText(/server (message|action)/)).toBeNull();
+    } finally {
+      i18n.dict = null;
+    }
   });
 
   // S2 — a disabled sub-workflow: the human reads it in the interface's words.

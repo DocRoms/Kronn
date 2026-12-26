@@ -52,9 +52,23 @@ pub const FOREACH_CHILD_OTHER_PROJECT_REASON: &str = "sub_workflow_foreach_child
 pub const SCRIPTS_NEED_RUN_FOLDER_REASON: &str = "scripts_need_run_folder";
 
 /// Whether `step` fails because its approved scripts have no run folder to be
-/// copied to: a run folder is only opened where `rooted_fd` is (not Windows).
+/// copied to. Windows requires a local path without reparse points.
 pub fn scripts_without_run_folder(step: &WorkflowStep, run_folders: bool) -> bool {
     !run_folders && step.step_type == StepType::Exec && !step.exec_script_files.is_empty()
+}
+
+/// No creation during readiness. A missing folder can be created on the
+/// first run, while a junction or an unsupported volume must be refused.
+fn run_folder_available() -> bool {
+    #[cfg(windows)]
+    {
+        use crate::core::run_dirs;
+        run_dirs::root().is_some_and(|root| run_dirs::open_root(&root, false).is_ok())
+    }
+    #[cfg(not(windows))]
+    {
+        crate::core::rooted_fd::SUPPORTED
+    }
 }
 
 /// The repository-import gate's refusal of one workflow, as the run applies
@@ -1196,14 +1210,16 @@ fn step_blockers(wf: &Workflow, step: &WorkflowStep, on_failure: bool) -> Vec<Wo
             refused.phase = Some(phase);
             found.push(refused);
         }
-        if scripts_without_run_folder(step, crate::core::rooted_fd::SUPPORTED) {
+        if !step.exec_script_files.is_empty()
+            && scripts_without_run_folder(step, run_folder_available())
+        {
             let mut unsupported = base(
                 WorkflowBlockerKind::MisconfiguredStep,
                 format!(
-                    "Étape « {} » : sous Windows, Kronn ne peut pas encore préparer la copie approuvée d’un script du dépôt. L’étape échoue quand un run l’atteint.",
+                    "Kronn ne peut pas préparer la copie approuvée du script de l’étape « {} » dans le dossier du run.",
                     step.name
                 ),
-                "Lancez ce workflow depuis Kronn sous macOS, Linux, WSL2 ou Docker.".into(),
+                "Choisissez un dossier local sans lien ni jonction pour KRONN_RUN_ARTIFACTS_DIR, puis redémarrez Kronn.".into(),
                 false,
             );
             unsupported.phase = Some("script".into());

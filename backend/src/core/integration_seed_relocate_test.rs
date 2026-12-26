@@ -81,6 +81,7 @@ fn unit_naming(seed: &Seed, unit: &str, target: &Path) -> (PathBuf, PathBuf) {
     (out.join("embed.rs"), dep_info)
 }
 
+#[cfg(unix)] // the Cargo output walk rewrites POSIX absolute paths through openat (KT-2244)
 #[test]
 fn outputs_naming_a_gone_build_directory_name_the_kept_target_with_their_times_kept() {
     let seed = seed();
@@ -131,6 +132,7 @@ fn outputs_naming_a_gone_build_directory_name_the_kept_target_with_their_times_k
     assert!(again.is_empty(), "{again:?}");
 }
 
+#[cfg(unix)] // the Cargo output walk rewrites POSIX absolute paths through openat (KT-2244)
 #[test]
 fn any_other_target_is_relocated_the_owner_s_and_a_resolved_form_included() {
     let seed = seed();
@@ -166,6 +168,7 @@ fn a_build_directory_linked_back_by_hand_is_relocated_as_one_that_is_gone() {
     assert_eq!(read(&embed_rs), embed(&seed.kept, "ui-4444"));
 }
 
+#[cfg(unix)] // the Cargo output walk rewrites POSIX absolute paths through openat (KT-2244)
 #[test]
 fn a_save_temps_listing_naming_the_old_directory_is_never_read_nor_rewritten() {
     let seed = seed();
@@ -200,6 +203,7 @@ fn a_save_temps_listing_naming_the_old_directory_is_never_read_nor_rewritten() {
     );
 }
 
+#[cfg(unix)] // the Cargo output walk rewrites POSIX absolute paths through openat (KT-2244)
 #[test]
 fn only_a_unit_of_this_debug_named_by_another_target_is_rewritten() {
     let seed = seed();
@@ -228,6 +232,7 @@ fn only_a_unit_of_this_debug_named_by_another_target_is_rewritten() {
     assert!(!seed.debug.join(".fingerprint/ui-6666").exists());
 }
 
+#[cfg(unix)] // the Cargo output walk rewrites POSIX absolute paths through openat (KT-2244)
 #[test]
 fn a_unit_naming_a_unit_directory_that_is_gone_and_not_here_builds_again() {
     let seed = seed();
@@ -294,6 +299,7 @@ fn a_unit_whose_output_cannot_be_rewritten_rebuilds_in_either_cargo_layout() {
     assert!(seed.debug.join(".fingerprint/other-8888").exists());
 }
 
+#[cfg(unix)] // the Cargo output walk rewrites POSIX absolute paths through openat (KT-2244)
 #[test]
 fn a_large_file_is_dropped_only_when_it_names_another_target() {
     let seed = seed();
@@ -366,6 +372,7 @@ fn a_link_in_the_outputs_is_neither_read_nor_written_through() {
         .is_symlink());
 }
 
+#[cfg(unix)] // the Cargo output walk rewrites POSIX absolute paths through openat (KT-2244)
 #[test]
 fn a_target_path_with_a_space_is_relocated_as_each_file_writes_it() {
     let seed = seed();
@@ -391,6 +398,7 @@ fn a_target_path_with_a_space_is_relocated_as_each_file_writes_it() {
     );
 }
 
+#[cfg(unix)] // the Cargo output walk rewrites POSIX absolute paths through openat (KT-2244)
 #[test]
 fn what_a_crash_left_staged_is_removed_and_a_survey_writes_nothing() {
     let seed = seed();
@@ -409,6 +417,7 @@ fn what_a_crash_left_staged_is_removed_and_a_survey_writes_nothing() {
     assert_eq!(read(&embed_rs), embed(&seed.kept, "ui-1717"));
 }
 
+#[cfg(unix)] // the Cargo output walk rewrites POSIX absolute paths through openat (KT-2244)
 #[test]
 fn the_report_names_a_bounded_sample() {
     let seed = seed();
@@ -443,6 +452,7 @@ fn lane_under(project: &str) -> (tempfile::TempDir, PathBuf, PathBuf) {
     (tmp, repo, lane)
 }
 
+#[cfg(unix)] // the Cargo output walk rewrites POSIX absolute paths through openat (KT-2244)
 #[test]
 fn a_project_path_holding_brackets_names_its_own_target_and_is_never_doubled() {
     let (_tmp, repo, lane) = lane_under("app (2) [copy] {x},y;z|w");
@@ -486,6 +496,7 @@ fn a_project_path_holding_brackets_names_its_own_target_and_is_never_doubled() {
     assert_eq!(read(&embed_rs), embed(&lane, "ui-1"));
 }
 
+#[cfg(unix)] // the Cargo output walk rewrites POSIX absolute paths through openat (KT-2244)
 #[test]
 fn a_directory_name_holding_an_equals_sign_or_a_quote_is_relocated() {
     let (_tmp, repo, lane) = lane_under("a=b it's:c");
@@ -524,6 +535,7 @@ fn a_directory_name_holding_an_equals_sign_or_a_quote_is_relocated() {
     assert!(survey(&debug, &lane).unwrap().is_empty());
 }
 
+#[cfg(unix)] // the Cargo output walk rewrites POSIX absolute paths through openat (KT-2244)
 #[test]
 fn a_target_nested_in_an_out_dir_is_relocated_by_its_outer_root() {
     let seed = seed();
@@ -586,6 +598,7 @@ fn generated(debug: &Path, unit: &str, target: &Path, line: &str) -> PathBuf {
     file
 }
 
+#[cfg(unix)] // the Cargo output walk rewrites POSIX absolute paths through openat (KT-2244)
 #[test]
 fn a_path_after_a_comma_a_semicolon_or_a_bracket_keeps_the_text_before_it() {
     let seed = seed();
@@ -616,6 +629,7 @@ fn a_path_after_a_comma_a_semicolon_or_a_bracket_keeps_the_text_before_it() {
     assert!(survey(&seed.debug, &seed.kept).unwrap().is_empty());
 }
 
+#[cfg(unix)] // the Cargo output walk rewrites POSIX absolute paths through openat (KT-2244)
 #[test]
 fn a_directory_name_ending_in_an_equals_sign_is_one_path() {
     for project in ["a=", "dir.v2="] {
@@ -762,6 +776,7 @@ fn a_target_that_is_not_utf8_is_reported_lossily_and_serialises() {
 /// KT-2244 (round 5, E-8) — a path list's first element is a path of its own:
 /// `PATH=/usr/lib:<seed>/…` keeps `/usr/lib:`, in an `output` and in a
 /// dep-info's `env-dep` line alike.
+#[cfg(unix)] // the Cargo output walk rewrites POSIX absolute paths through openat (KT-2244)
 #[test]
 fn a_path_list_keeps_its_first_element_beside_a_directory_ending_in_an_equals_sign() {
     let seed = seed();
@@ -795,6 +810,7 @@ fn a_path_list_keeps_its_first_element_beside_a_directory_ending_in_an_equals_si
 /// `build/<pkg>-<hash>`: a file of its `out/` that names a unit directory that
 /// is gone drops `.fingerprint/<pkg>-<hash>`, never a `fingerprint/` the build
 /// script made in its own `out/`.
+#[cfg(unix)] // the Cargo output walk rewrites POSIX absolute paths through openat (KT-2244)
 #[test]
 fn a_v1_out_dir_file_naming_what_is_gone_drops_the_unit_s_own_fingerprint() {
     let seed = seed();
@@ -825,6 +841,7 @@ fn opened(debug: &Path) -> Dir {
 /// KT-2244 (round 5, D-7) — a pass that runs past its time or its entries
 /// stops and fails, saying so; nothing is half done that a later pass cannot
 /// finish.
+#[cfg(unix)] // the Cargo output walk rewrites POSIX absolute paths through openat (KT-2244)
 #[test]
 fn a_relocation_past_its_time_or_its_entries_stops_and_fails() {
     let seed = seed();
@@ -864,6 +881,7 @@ fn a_relocation_past_its_time_or_its_entries_stops_and_fails() {
 /// memory (short paths, a long new target) is never rewritten: its unit
 /// rebuilds; a dep-info outside a unit fails the pass instead. A file larger
 /// than what is scanned cannot vouch for its unit either.
+#[cfg(unix)] // the Cargo output walk rewrites POSIX absolute paths through openat (KT-2244)
 #[test]
 fn a_file_too_dense_or_too_large_is_never_rewritten_its_unit_rebuilds() {
     let tmp = tempfile::tempdir().unwrap();
@@ -920,6 +938,7 @@ fn a_unit_directory_on_another_file_system_is_never_entered() {
 
 /// KT-2244 (round 5, D-7) — a file with several names is read once per
 /// name the walk reaches, and each name ends naming the new target.
+#[cfg(unix)] // the Cargo output walk rewrites POSIX absolute paths through openat (KT-2244)
 #[test]
 fn a_hard_linked_output_has_each_of_its_names_relocated() {
     let seed = seed();
@@ -993,6 +1012,7 @@ fn a_unit_named_outside_the_lane_is_classified_without_a_host_lookup() {
 
 /// KT-2244 (round 6, S1) — the `OUT_DIR` paths kept to be read next are
 /// bounded in bytes, not only in count.
+#[cfg(unix)] // the Cargo output walk rewrites POSIX absolute paths through openat (KT-2244)
 #[test]
 fn named_paths_past_the_byte_cap_stop_the_pass_over_budget() {
     let seed = seed();
@@ -1007,6 +1027,7 @@ fn named_paths_past_the_byte_cap_stop_the_pass_over_budget() {
 
 /// KT-2244 (round 6, S1) — a path named deeper than a rooted walk goes is
 /// refused, never walked.
+#[cfg(unix)] // the Cargo output walk rewrites POSIX absolute paths through openat (KT-2244)
 #[test]
 fn a_named_path_deeper_than_max_depth_is_refused() {
     let seed = seed();
@@ -1024,6 +1045,7 @@ fn a_named_path_deeper_than_max_depth_is_refused() {
 }
 
 /// KT-2244 (round 6, S1) — walking the named files keeps to the pass's clock.
+#[cfg(unix)] // the Cargo output walk rewrites POSIX absolute paths through openat (KT-2244)
 #[test]
 fn the_named_files_walk_stops_at_the_deadline() {
     let seed = seed();
@@ -1051,6 +1073,7 @@ fn the_named_files_walk_stops_at_the_deadline() {
 
 /// KT-2244 (round 6, S2) — what a crash left staged is removed within the
 /// pass's bounds: past them the pass stops, the rest left in place.
+#[cfg(unix)] // the Cargo output walk rewrites POSIX absolute paths through openat (KT-2244)
 #[test]
 fn a_staging_larger_than_the_entry_limit_is_not_swept_past_the_bound() {
     let seed = seed();
@@ -1071,6 +1094,7 @@ fn a_staging_larger_than_the_entry_limit_is_not_swept_past_the_bound() {
 
 /// KT-2244 (round 6, S5) — a file that another process grows while it is read
 /// is no file read whole: the pass fails, and the file is left as it is.
+#[cfg(unix)] // the Cargo output walk rewrites POSIX absolute paths through openat (KT-2244)
 #[test]
 fn a_file_that_grows_during_the_read_fails_the_pass() {
     let seed = seed();
@@ -1097,6 +1121,7 @@ fn a_file_that_grows_during_the_read_fails_the_pass() {
 
 /// KT-2244 (round 6, S6) — a dep-info of no unit too large to rewrite that
 /// names another target fails the pass: no unit could rebuild for it.
+#[cfg(unix)] // the Cargo output walk rewrites POSIX absolute paths through openat (KT-2244)
 #[test]
 fn an_unowned_dep_info_over_32_mib_with_a_foreign_path_fails_the_pass() {
     let seed = seed();
@@ -1166,6 +1191,7 @@ fn a_socket_at_a_dep_info_name_is_skipped() {
 
 /// KT-2244 (round 6, NIT 5) — a file another process replaced since it was
 /// read is never overwritten with what was read.
+#[cfg(unix)] // the Cargo output walk rewrites POSIX absolute paths through openat (KT-2244)
 #[test]
 fn a_file_replaced_before_its_rename_is_kept() {
     let seed = seed();
@@ -1218,6 +1244,7 @@ fn a_link_planted_at_the_staging_fails_the_pass_and_drops_no_unit() {
 
 /// KT-2244 (round 6, NIT 10) — a file two units share by a hard link counts
 /// the same surveyed and relocated: each of its names is.
+#[cfg(unix)] // the Cargo output walk rewrites POSIX absolute paths through openat (KT-2244)
 #[test]
 fn a_hard_linked_output_shared_by_two_units_counts_the_same_surveyed_and_relocated() {
     let seed = seed();
@@ -1240,6 +1267,7 @@ fn a_hard_linked_output_shared_by_two_units_counts_the_same_surveyed_and_relocat
 }
 
 /// KT-2244 (round 6, NIT 11) — the `debug/` is listed once per pass.
+#[cfg(unix)] // the Cargo output walk rewrites POSIX absolute paths through openat (KT-2244)
 #[test]
 fn the_debug_is_listed_once() {
     let tmp = tempfile::tempdir().unwrap();
@@ -1253,4 +1281,23 @@ fn the_debug_is_listed_once() {
         ..Limits::default()
     };
     survey_in(&opened(&debug), &target, exact).unwrap();
+}
+
+/// KT-2244: Windows keeps an existing Cargo tree intact, including a
+/// dep-info file that names the old build directory and its fingerprint.
+#[cfg(windows)]
+#[test]
+fn windows_neither_rewrites_nor_drops_a_seed_unit() {
+    let seed = seed();
+    let (source, dep_info) = unit_naming(&seed, "ui-1111", &seed.gone);
+    let fingerprint = seed.debug.join(".fingerprint/ui-1111/lib-ui");
+    write(&fingerprint, b"saved");
+    let original = read(&dep_info);
+    assert!(survey(&seed.debug, &seed.kept).unwrap().is_empty());
+    assert!(relocate(&seed.debug, &seed.kept, Durability::Throwaway)
+        .unwrap()
+        .is_empty());
+    assert_eq!(read(&source), embed(&seed.gone, "ui-1111"));
+    assert_eq!(read(&dep_info), original);
+    assert_eq!(read(&fingerprint), "saved");
 }

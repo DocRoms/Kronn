@@ -74,7 +74,7 @@ Awareness batches are bounded (20/wake), explicitly flagged
 never end a quiet wait. The bridge itself does not return merely because one
 server poll was quiet.
 [src: file: backend/src/api/disc_invite.rs:1232-1236#AWARENESS_MAX_MESSAGES] [src: file: backend/src/api/disc_invite.rs:1229-1236#awareness]
-[src: file: backend/src/api/disc_invite.rs:2275-2294#load_awareness_batch] [src: file: backend/scripts/disc-introspection-mcp.py:7708-7719#_WAIT_MIN_QUIET_POLL_SECS]
+[src: file: backend/src/api/disc_invite.rs:2275-2294#load_awareness_batch] [src: file: backend/scripts/disc-introspection-mcp.py:7709-7720#_WAIT_MIN_QUIET_POLL_SECS]
 [src: file: docs/architecture/discussion-agent-routing.md:88-100#awareness_offered_upto]
 
 ## 3 bis — Bridge guarantee vs host capability
@@ -112,7 +112,7 @@ the CLI alias.
 [src: file: backend/src/db/discussions.rs:2412-2415#reply_author]
 [src: file: backend/src/api/disc_invite.rs:2253-2273#addressed_to_session]
 [src: file: backend/src/api/disc_invite.rs:1797-1807#addressed_to_caller]
-[src: file: backend/scripts/disc-introspection-mcp.py:12309-12319#attention_required]
+[src: file: backend/scripts/disc-introspection-mcp.py:12311-12321#attention_required]
 [src: file: backend/src/api/discussions/streaming.rs:3149-3197#punctual_identity_notice]
 [src: file: backend/src/api/disc_prompts.rs:334-352#transcript_agent_label]
 [src: file: backend/src/api/disc_invite.rs:1831-1839#reply_target]
@@ -152,7 +152,7 @@ context the short alias stays free (both identities may be wanted).
   native identity rotated (fresh session id) needs one `disc_join` with
   a token, which mints its credential — one-shot, by design. Unacked
   awareness survives reloads (server cursors, migrations 105/106).
-  [src: file: backend/scripts/disc-introspection-mcp.py:3692-3701#_BINDING_DIR]
+  [src: file: backend/scripts/disc-introspection-mcp.py:3693-3702#_BINDING_DIR]
   [src: file: backend/src/db/sql/106_awareness_offered_cursor.sql:1-11#awareness_offered_upto]
 
 ## 7. Autocomplete presentation (KT-211 contract)

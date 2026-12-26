@@ -61,7 +61,7 @@ is what is installed.
 Workflow readiness reports `model_unavailable` for an Agent step on such a
 model, and the run refuses it before any request. A shadow on one gives the
 `shadow_model_unavailable` warning and is skipped with that reason.
-[src: file: backend/src/workflows/readiness.rs:760-815#model_findings]
+[src: file: backend/src/workflows/readiness.rs:774-829#model_findings]
 
 ## Discovery boundaries
 
@@ -332,7 +332,7 @@ keeps the others; `model: null` goes back to the built-in one. Agents cannot
 call it: settings belong to the owner. An agent that needs an exact model
 passes `model` to `disc_create`. Both refuse a model the agent's catalogue does
 not offer and name the closest ones.
-[src: file: backend/src/api/model_inventory.rs:51#ModelRow]
+[src: file: backend/src/api/model_inventory.rs:56#ModelRow]
 [src: file: backend/src/db/model_catalog.rs:827#model_not_offered]
 [src: file: backend/src/api/setup.rs:1140#change_model_tier]
 

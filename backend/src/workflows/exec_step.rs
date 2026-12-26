@@ -2304,7 +2304,6 @@ mod tests {
 
     /// KT-1570 — a 150 KB stdout read by a later step's template says it was
     /// cut, warns on the step, and its full scrubbed copy is readable.
-    #[cfg(unix)] // run artifacts go through POSIX openat directory fds (rooted_fd)
     #[tokio::test]
     async fn a_cut_stdout_is_marked_in_templates_and_kept_whole_on_disk() {
         let token = "ghp_kt1570SecretTokenValue";
@@ -2312,7 +2311,7 @@ mod tests {
             "{}\n---TICKET---\nlate section {token}\n",
             "a".repeat(150 * 1024)
         );
-        let mut step = exec_step("ctx_review", Some("cat"), vec![], Some(30));
+        let mut step = exec_step("ctx_review", Some("git"), vec!["stripspace"], Some(30));
         step.exec_stdin = Some(body.clone());
         let work = tempfile::tempdir().unwrap();
         let (_artifacts_base, artifacts) = run_dir();
@@ -2321,7 +2320,7 @@ mod tests {
         ctx.set_builtin("run.artifacts_dir", artifacts_dir.clone());
         let outcome = execute_exec_step_inner(
             &step,
-            &["cat".into()],
+            &["git".into()],
             work.path().to_str().unwrap(),
             &ctx,
             OutputPolicy::workflow_step(MAX_OUTPUT_BYTES),
@@ -2375,7 +2374,7 @@ mod tests {
         // An output under the limit keeps no file and says nothing.
         step.exec_stdin = Some("short".into());
         let small =
-            execute_exec_step(&step, &["cat".into()], work.path().to_str().unwrap(), &ctx).await;
+            execute_exec_step(&step, &["git".into()], work.path().to_str().unwrap(), &ctx).await;
         ctx.set_step_output("ctx_review", &small.result.output);
         assert_eq!(
             ctx.resolve_value("steps.ctx_review.data.stdout_file"),
@@ -2700,7 +2699,6 @@ mod tests {
     }
 
     /// Past the on-disk cap too, the marker says the file is partial.
-    #[cfg(unix)] // run artifacts go through POSIX openat directory fds (rooted_fd)
     #[test]
     fn a_stdout_past_the_disk_cap_says_its_file_is_partial() {
         let (_dir_base, dir) = run_dir();
@@ -3357,7 +3355,6 @@ mod tests {
 
     // KT-918 — the approved copy is the module root for Python too: a helper
     // found through the cwd is the approved one, never the worktree's.
-    #[cfg(unix)] // run artifacts go through POSIX openat directory fds (rooted_fd)
     #[tokio::test]
     async fn a_python_script_imports_its_approved_helper_from_the_copy() {
         let home = tempfile::tempdir().unwrap();
@@ -3369,7 +3366,8 @@ mod tests {
         std::fs::write(home.path().join("helper.py"), "V = 'APPROVED'\n").unwrap();
         std::fs::write(worktree.path().join("entry.py"), entry).unwrap();
         std::fs::write(worktree.path().join("helper.py"), "V = 'MUTATED'\n").unwrap();
-        let mut step = exec_step("py", Some("python3"), vec!["entry.py"], None);
+        let python = if cfg!(windows) { "python" } else { "python3" };
+        let mut step = exec_step("py", Some(python), vec!["entry.py"], None);
         step.exec_script_files = vec![
             ExecScriptFile {
                 path: "entry.py".into(),
@@ -3384,7 +3382,7 @@ mod tests {
             .unwrap();
         let mut ctx = TemplateContext::new();
         ctx.set_builtin("run.artifacts_dir", artifacts.as_path().to_string_lossy());
-        let allow = vec!["python3".to_string()];
+        let allow = vec![python.to_string()];
         let work_dir = worktree.path().to_string_lossy().to_string();
         let home_dir = home.path().to_string_lossy().to_string();
 

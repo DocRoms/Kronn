@@ -2607,6 +2607,7 @@ fn embed_naming(target: &Path, unit: &str) -> String {
 /// KT-2244 — a seed kept before its outputs were relocated names the build
 /// directory it was built in, pruned since: the lane's warm-up finds it in its
 /// clone, makes it name the lane's own target, and its steps say so.
+#[cfg(unix)] // open_lane_debug requires a POSIX lane write root for relocation (KT-2244)
 #[test]
 fn a_lane_warm_up_relocates_cloned_outputs_naming_a_pruned_seed_build_directory() {
     let fx = fixture();
@@ -2674,6 +2675,7 @@ fn a_lane_warm_up_relocates_cloned_outputs_naming_a_pruned_seed_build_directory(
 /// its next warm-up finds it already there, relocates what names a unit it
 /// holds, makes the unit naming one it lacks build again, before the worker
 /// starts, and its steps say so.
+#[cfg(unix)] // open_lane_debug requires a POSIX lane write root for relocation (KT-2244)
 #[test]
 fn an_already_present_lane_target_naming_a_removed_seed_build_directory_is_repaired_at_warm_up() {
     let fx = fixture();
@@ -2769,6 +2771,7 @@ fn note_of(repair: &PresentRepair) -> String {
 
 /// KT-2244 — a build that holds the lane target's Cargo lock is not waited
 /// for nor raced: the lane is not checked, and the report says why.
+#[cfg(unix)] // open_lane_debug requires a POSIX lane write root for relocation (KT-2244)
 #[test]
 fn a_lane_warm_up_whose_cargo_lock_is_held_does_not_check_the_lane() {
     let fx = fixture();
@@ -3030,6 +3033,7 @@ fn a_lane_warm_up_that_cannot_remove_a_failed_debug_drops_its_warm_marker() {
 
 /// KT-2244 — a warm-up cancelled after the survey, before the relocation,
 /// leaves the lane alone, and says it checked it.
+#[cfg(unix)] // open_lane_debug requires a POSIX lane write root for relocation (KT-2244)
 #[test]
 fn a_cancelled_lane_warm_up_leaves_a_lane_to_relocate_as_it_is() {
     let fx = fixture();
@@ -3057,6 +3061,7 @@ fn a_cancelled_lane_warm_up_leaves_a_lane_to_relocate_as_it_is() {
 /// KT-2244 (round 4, SF-2) — a warm-up given up on never touches the lane:
 /// not even checked when given up on before, left as it is when given up on
 /// after its survey (KT-2226: the worker may be building in it).
+#[cfg(unix)] // open_lane_debug requires a POSIX lane write root for relocation (KT-2244)
 #[test]
 fn a_lane_warm_up_given_up_on_never_touches_the_lane() {
     let fx = fixture();
@@ -3933,6 +3938,7 @@ fn a_survey_that_fails_with_eacces_runs_once() {
 
 /// KT-2244 (round 6, S4) — one deadline bounds the whole check: a survey that
 /// used it up leaves the relocation none.
+#[cfg(unix)] // open_lane_debug requires a POSIX lane write root for relocation (KT-2244)
 #[test]
 fn the_relocation_shares_the_survey_deadline() {
     let fx = fixture();
@@ -3963,6 +3969,7 @@ fn the_relocation_shares_the_survey_deadline() {
 
 /// KT-2244 (round 6, S7) — a relocation a bound stopped half-way reports what
 /// it did, and never that the lane is as it was.
+#[cfg(unix)] // open_lane_debug requires a POSIX lane write root for relocation (KT-2244)
 #[test]
 fn a_relocation_stopped_by_a_bound_does_not_claim_the_lane_is_untouched() {
     let fx = fixture();
@@ -4154,5 +4161,26 @@ fn a_give_up_between_the_seed_checks_is_reported_as_given_up() {
         matches!(&record.seed, SeedOutcome::NoSource { reason } if reason == GIVEN_UP_SEEDING),
         "{:?}",
         record.seed
+    );
+}
+
+/// KT-2244: an existing Windows lane must not be reported as checked
+/// or repaired when the Unix Cargo relocation pass is unavailable.
+#[cfg(windows)]
+#[test]
+fn windows_reports_a_lane_as_not_checked_and_preserves_its_files() {
+    let fx = fixture();
+    let (lane, gone, embed) = lane_naming_a_seed_build_directory(&fx, "kt-2244-win");
+    assert!(lane.main_checkout.is_some());
+    let repair = relocate_present(&lane, &CancellationToken::new());
+    assert_eq!(repair.status(), WarmingRelocationStatus::NotChecked);
+    assert_eq!(
+        repair.report().reason,
+        Some(WarmingRelocationReason::OutsideLayout)
+    );
+    assert!(repair.report().is_empty());
+    assert_eq!(
+        std::fs::read_to_string(&embed).unwrap(),
+        embed_naming(&gone, "utoipa-swagger-ui-eef5")
     );
 }

@@ -8,9 +8,9 @@ the durable source binding and live membership stay in the principal room. The
 child remains the task/evidence room, and acceptance returns the work instructions
 directly to the CLI. A bridge reload therefore resumes the principal room instead
 of the child.
-[src: file: backend/src/api/orchestration.rs:12304-12324#accept_worker_offer_and_attach]
-[src: file: backend/src/api/orchestration.rs:12454-12458#worker_cli_session_id]
-[src: file: backend/src/api/orchestration.rs:27238-27239#source_binding_session_id]
+[src: file: backend/src/api/orchestration.rs:12305-12325#accept_worker_offer_and_attach]
+[src: file: backend/src/api/orchestration.rs:12455-12459#worker_cli_session_id]
+[src: file: backend/src/api/orchestration.rs:27246-27247#source_binding_session_id]
 [src: file: backend/scripts/disc-introspection-mcp.py:6794-6829#call_task_exec_accept_worker_offer]
 
 The terminal return path remains compatibility code for offers accepted by older
