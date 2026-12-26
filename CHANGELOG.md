@@ -191,6 +191,9 @@ Release notes for 0.9.3 and earlier are available in the
 
 ### Fixed
 
+- Docker: `KRONN_AGENT_SANDBOX=1 make start` lets Kronn isolate agents from its
+  data directory. Docker's default policy refused it, and stays the default:
+  the option widens what the container may ask of the kernel (KT-2488).
 - Docker: Codex and Copilot get Kronn's tools. Kronn wrote their
   configuration at the host's path, which does not exist in the container,
   instead of the folders Compose mounts. Plugins found in the CLI files and

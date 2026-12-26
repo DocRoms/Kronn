@@ -852,7 +852,7 @@ where Ollama runs. [src: file: backend/src/api/ollama_health.rs:35-57#fetch_serv
 1. **The host is a Mac on Apple Silicon.** The OS is `host_os_label()`, so a
    Kronn in Docker on a Mac answers for the Mac; the chip is the build's own
    architecture (`aarch64`). An amd64 image emulated on Apple Silicon reads as
-   Intel, which errs towards not offering MLX. [src: file: backend/src/core/env.rs:84-92#host_is_apple_silicon]
+   Intel, which errs towards not offering MLX. [src: file: backend/src/core/env.rs:107-115#host_is_apple_silicon]
 2. **Ollama is at least 0.34.** That is the version the runner already scopes
    its MLX worker mitigations to, and the one MLX was measured on (0.34.2 reused
    9428 of 9500 prompt tokens on a second turn). Older MLX servers lack

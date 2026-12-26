@@ -88,9 +88,9 @@ simulates Docker with `KRONN_IN_DOCKER=1` can still rewrite the developer's
 testing the writes themselves, point `KRONN_HOST_HOME` at a fresh temporary
 directory and restore the previous environment after the test.
 `[src: file: backend/src/core/env.rs:15-22#is_docker]`
-`[src: file: backend/src/core/mcp_scanner.rs:3264-3290#host_sync_gate]`
-`[src: file: backend/src/core/mcp_scanner.rs:3215-3240#sync_global_cli_configs]`
-`[src: file: backend/src/core/mcp_scanner.rs:6649-6679#host_mcp_sync_switch_leaves_every_host_cli_config_untouched]`
+`[src: file: backend/src/core/mcp_scanner.rs:3238-3264#host_sync_gate]`
+`[src: file: backend/src/core/mcp_scanner.rs:3189-3214#sync_global_cli_configs]`
+`[src: file: backend/src/core/mcp_scanner.rs:6622-6652#host_mcp_sync_switch_leaves_every_host_cli_config_untouched]`
 
 A local green does not prove a CI green for tests that read the machine
 (installed CLIs such as LiteLLM, RTK or `npx`, the agent preflight): reproduce

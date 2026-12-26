@@ -267,7 +267,7 @@ project path never reuses that identifier.
   `KRONN_HOST_MCP_SYNC=1`. Project configuration still syncs.
   [src: file: backend/src/core/mcp_scanner.rs:1092-1117]
   [src: file: backend/src/core/mcp_scanner.rs:1136-1139#in_linked_checkout]
-  [src: file: backend/src/core/mcp_scanner.rs:3180-3208#sync_affected_projects]
+  [src: file: backend/src/core/mcp_scanner.rs:3154-3182#sync_affected_projects]
 - **Codex project tools.** Full Access preapproves the tools of the MCP
   servers admitted by the project broker on each turn, including resumes.
   The sandbox flag alone cannot grant this permission. Workers and steps
@@ -276,7 +276,7 @@ project path never reuses that identifier.
   checks both ownership records, the command, arguments and environment
   before using the host key. Only the permission is passed on the command
   line. Ambiguous names and mismatched credential entries get no such grant.
-  [src: file: backend/src/core/mcp_scanner.rs:7682-7763#synced_codex_project_keys]
+  [src: file: backend/src/core/mcp_scanner.rs:7690-7771#synced_codex_project_keys]
   [src: file: backend/src/acp/codex_adapter.rs:1575-1662#synced_project_tools_use_the_codex_key_without_exposing_credentials]
   [src: file: backend/src/acp/codex_adapter.rs:305-446#codex_project_mcp_override]
   [src: file: backend/src/acp/codex_adapter.rs:592-619]
@@ -287,7 +287,7 @@ project path never reuses that identifier.
   saved message without launching an agent.
   [src: file: frontend/src/components/NewDiscussionForm.tsx:1380-1408#new-disc-access]
   [src: file: frontend/src/components/AccessLevel.tsx:404-430#NewRoomAccessGate]
-  [src: file: frontend/src/pages/DiscussionsPage.tsx:2597-2625#launchNewDiscussion]
+  [src: file: frontend/src/pages/DiscussionsPage.tsx:2598-2626#launchNewDiscussion]
 - **Activity per response.** Live logs belong to the stream that started
   them. Saved calls link to their agent message. For older traces linked to a
   user prompt, the history attaches them only when that prompt has one

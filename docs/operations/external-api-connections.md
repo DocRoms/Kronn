@@ -20,7 +20,7 @@ the same final route. Only a final `/v1` path segment is removed: `/v1beta`,
 2. Pick `LiteLLM`, `NVIDIA`, `OpenRouter` or `Other`. The first three presets
    seed their known endpoint; `Other` requires the complete base URL reachable
    from the Kronn backend.
-   [src: file: frontend/src/components/settings/ExternalApiSection.tsx:70-77#PRESET_ENDPOINTS]
+   [src: file: frontend/src/components/settings/ExternalApiSection.tsx:74-81#PRESET_ENDPOINTS]
 3. Enter a display name and a unique mention alias. The stored alias is
    lower-cased without its leading `@`; `@name` is what a discussion uses.
    Whitespace and a second `@` are rejected. [src: file: backend/src/api/external_api_connections.rs:282-299#canonicalize_alias]
@@ -46,8 +46,8 @@ the same final route. Only a final `/v1` path segment is removed: `/v1beta`,
    endpoint and credential have passed that test. Changing the endpoint, key or
    preset invalidates the prior result; previous mappings stay visible but
    cannot be changed until the new connection state succeeds.
-   [src: file: frontend/src/components/settings/ExternalApiSection.tsx:267#modelsUnlocked]
-   [src: file: frontend/src/components/settings/ExternalApiSection.tsx:708-714#changeConnection]
+   [src: file: frontend/src/components/settings/ExternalApiSection.tsx:271#modelsUnlocked]
+   [src: file: frontend/src/components/settings/ExternalApiSection.tsx:712-718#changeConnection]
 
 The model tiers remain optional: leaving one blank stores no per-connection
 override for that tier. The connection card shows the saved endpoint,
@@ -55,10 +55,10 @@ credential presence and all three mappings, and supports a fresh test without
 returning the stored key to the browser. Editing shows a masked key state; only
 an explicit click on the eye requests the stored value. **Replace** opens a
 blank editable field, while saving without replacement preserves the current
-credential. [src: file: backend/src/api/external_api_connections.rs:2066-2072#reveal_credential]
-[src: file: backend/src/api/external_api_connections.rs:2020-2023#set_credential]
+credential. [src: file: backend/src/api/external_api_connections.rs:2078-2084#reveal_credential]
+[src: file: backend/src/api/external_api_connections.rs:2027-2030#set_credential]
 [src: file: frontend/src/components/settings/ExternalApiSection.tsx:1131-1147#has_credential]
-[src: file: frontend/src/components/settings/ExternalApiSection.tsx:346-360#SecretField]
+[src: file: frontend/src/components/settings/ExternalApiSection.tsx:350-364#SecretField]
 
 ## LiteLLM proxy
 
@@ -95,7 +95,7 @@ to the searchable tier selectors. Because the catalogue itself is public,
 Kronn validates the credential separately before treating the connection as
 ready. Testing selected tiers can make billed chat requests; the credential
 check and catalogue request do not select a paid model.
-[src: file: frontend/src/components/settings/ExternalApiSection.tsx:70-77#PRESET_ENDPOINTS]
+[src: file: frontend/src/components/settings/ExternalApiSection.tsx:74-81#PRESET_ENDPOINTS]
 [src: file: backend/src/api/external_api_connections.rs:269-280#validate_credential_format]
 [src: file: backend/src/api/external_api_connections.rs:621-632#probe_openrouter_credential]
 
@@ -119,9 +119,9 @@ request. Create/update accepts the key as a write-only field: omitting it during
 an edit preserves the current key, while an explicit blank value clears it.
 [src: file: backend/src/models/external_api_connection.rs:5-16#credential_slug]
 [src: file: backend/src/api/external_api_connections.rs:27-35#has_credential]
-[src: file: backend/src/api/external_api_connections.rs:2066-2072#reveal_credential]
+[src: file: backend/src/api/external_api_connections.rs:2078-2084#reveal_credential]
 [src: file: backend/src/api/external_api_connections.rs:37-49#api_key]
-[src: file: backend/src/api/external_api_connections.rs:2020-2024#set_credential]
+[src: file: backend/src/api/external_api_connections.rs:2027-2031#set_credential]
 
 Connection keys are `ApiKey` entries of the live configuration, persisted
 encrypted with the instance key in the `stored_credentials` table since 0.14.3
@@ -137,7 +137,7 @@ copy of the configuration and saves it. If that save fails, the failure is
 logged and the API returns an error saying the connection was removed but its
 key was not; the live configuration keeps the key, which must then be deleted
 from the API keys.
-[src: file: backend/src/api/external_api_connections.rs:2402-2426#delete@use]
+[src: file: backend/src/api/external_api_connections.rs:2458-2488#delete@use]
 
 ## Use in a discussion
 
@@ -217,7 +217,7 @@ their endpoint and Economy, Default and Reasoning models. Saving either card
 immediately refreshes the global agent selectors, and startup projects any
 previously saved connection values into the compatibility configuration still
 read by the runner. This prevents selector tooltips and executions from keeping
-stale pre-migration model names. [src: file: backend/src/api/external_api_connections.rs:2377-2381#sync_runtime_config]
+stale pre-migration model names. [src: file: backend/src/api/external_api_connections.rs:2408-2412#sync_runtime_config]
 [src: file: backend/src/db/external_api_connections.rs:44-69#sync_runtime_config]
 [src: file: frontend/src/components/settings/AgentsSection.tsx:2149-2155#onModelTiersChanged]
 
@@ -307,7 +307,7 @@ those tokens ahead of the call.
   [src: file: backend/src/api/external_api_connections.rs:1397-1444#fetch_catalogue]
 - **Authentication error:** re-enter the key. Kronn intentionally refuses to
   reuse a stored credential when the preset or canonical endpoint no longer
-  matches the saved row. [src: file: backend/src/api/external_api_connections.rs:1820-1832#saved_connection]
+  matches the saved row. [src: file: backend/src/api/external_api_connections.rs:1825-1837#saved_connection]
 - **HTTP error during test:** the model catalogue may be public while chat is
   restricted. A connection is considered usable only when both the catalogue
   and, when a key is supplied, the authenticated chat probe succeed. On a
@@ -330,11 +330,11 @@ those tokens ahead of the call.
   tried instead. The catalogue now answers in every discussion, and a
   generation accepts the connection's id, alias or display name; a refusal
   lists the connections that can generate the requested modality.
-  [src: file: backend/src/api/orchestration.rs:25531-25540#task_worker_catalogue]
+  [src: file: backend/src/api/orchestration.rs:25533-25542#task_worker_catalogue]
   [src: file: backend/scripts/disc-introspection-mcp.py:6535-6550#call_agent_list]
   [src: file: backend/src/db/external_api_connections.rs:201-219#resolve]
   [src: file: backend/src/api/media.rs:150-206#ConnectionReference]
   [src: file: backend/src/api/media.rs:463-492#usable_connections]
 - **Wrong model after an endpoint edit:** test again before selecting tiers;
   model choices are tied to the exact tested endpoint and credential state.
-  [src: file: frontend/src/components/settings/ExternalApiSection.tsx:709-715#changeConnection]
+  [src: file: frontend/src/components/settings/ExternalApiSection.tsx:713-719#changeConnection]

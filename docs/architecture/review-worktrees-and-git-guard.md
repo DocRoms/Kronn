@@ -52,7 +52,7 @@ It is never force-removed, and only a `<slug>--review-<id>` directory directly u
 
 [src: file: backend/src/core/worktree.rs:2422-2490#create_review_worktree]
 [src: file: backend/src/core/worktree.rs:2512-2536#release_review_worktree]
-[src: file: backend/src/api/discussions/crud.rs:951-982#provision_review_workspace]
+[src: file: backend/src/api/discussions/crud.rs:1040-1071#provision_review_workspace]
 
 ## Agents cannot move a main checkout
 
