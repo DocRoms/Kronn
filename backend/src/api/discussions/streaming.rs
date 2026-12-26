@@ -110,10 +110,16 @@ pub async fn native_http_tools_for_discussion(
     }
 
     let room = discussion_id.to_string();
-    let worker_execution = state
+    let (worker_execution, delivery_only) = state
         .db
         .with_read_conn(move |conn| {
-            crate::db::orchestration::get_execution_for_sub_discussion(conn, &room)
+            let exec = crate::db::orchestration::get_execution_for_sub_discussion(conn, &room)?;
+            let checked = exec
+                .as_ref()
+                .map(|task| crate::db::worker_reviews::checked_head(conn, task))
+                .transpose()?
+                .flatten();
+            Ok((exec, checked.is_some()))
         })
         .await?;
     let is_worker_room = worker_execution.is_some();
@@ -126,13 +132,16 @@ pub async fn native_http_tools_for_discussion(
 
     let disc_id = Some(discussion_id.to_string());
     let tools = if is_worker_room {
-        crate::api::agent_tools::KronnToolExecutor::arc_for_worker_room(
+        crate::api::agent_tools::KronnToolExecutor::worker_tools(
             state.clone(),
             disc_id,
             agent_type.clone(),
             source_message_id,
             source_dispatch_job_id,
-            worker_execution.and_then(|execution| execution.worker_scope),
+            worker_execution
+                .filter(|_| !delivery_only)
+                .and_then(|execution| execution.worker_scope),
+            delivery_only,
         )
     } else {
         crate::api::agent_tools::KronnToolExecutor::arc_for_room(
@@ -5043,6 +5052,21 @@ pub(super) async fn make_agent_stream_inner(
         .len();
     let mut prompt_disc =
         discussion_at_dispatch_trigger(&disc, dispatch_trigger_message_id.as_deref());
+    // Keep room policy and the current brief. Earlier attempts contain editing
+    // instructions and can bury the checks in a long worker history.
+    if native_http_tools
+        .as_ref()
+        .is_some_and(|tools| tools.delivery_only())
+    {
+        if let Some(trigger) = dispatch_trigger_message_id.as_deref() {
+            if prompt_disc.messages.last().is_some_and(|m| m.id == trigger) {
+                prompt_disc.messages.retain(|m| m.id == trigger);
+                prompt_disc.pin_first_message = false;
+                prompt_disc.summary_cache = None;
+                prompt_disc.summary_up_to_msg_idx = None;
+            }
+        }
+    }
     // QP values are never persisted in messages. Hydrate only this temporary
     // dispatch copy from the immutable encrypted snapshot.
     // Lineage is intentionally not part of the public Discussion model, so

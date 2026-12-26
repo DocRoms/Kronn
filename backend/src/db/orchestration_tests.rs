@@ -8721,3 +8721,60 @@ fn a_running_command_holds_the_silent_worker_clock_up_to_its_bound() {
         "{told}"
     );
 }
+
+#[test]
+fn reassigning_a_verify_only_turn_retires_its_delivery_pin() {
+    let conn = setup();
+    seed_task(&conn, "t-reassign-verify", 1771);
+    let id = launch_single_task(
+        &conn,
+        &LaunchSingleTaskInput::new("t-reassign-verify", DISC),
+        &backend_actor(),
+    )
+    .unwrap()
+    .execution
+    .id;
+    for status in [
+        TaskExecutionStatus::Provisioning,
+        TaskExecutionStatus::Working,
+    ] {
+        transition_execution(&conn, &id, status, &backend_actor(), serde_json::json!({})).unwrap();
+    }
+    crate::db::worker_reviews::upsert_review(
+        &conn,
+        &id,
+        0,
+        "request_changes",
+        &serde_json::json!({
+            "version": "1", "task_ref": "KT-1771", "decision": "request_changes", "comment": "fix",
+            "verify_only": {"head_sha": "a".repeat(40), "checks": [{"command": "cargo test"}]}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    conn.execute("UPDATE task_executions SET attempt_no=1 WHERE id=?1", [&id])
+        .unwrap();
+    let reassigned = reassign_execution_worker(
+        &conn,
+        &id,
+        &CampaignWorkerSelection {
+            target: MessageTarget::discussion_agent(AgentType::Ollama),
+            model: None,
+            profile_id: None,
+        },
+        "new worker needs to edit the worktree",
+        &backend_actor(),
+    )
+    .unwrap();
+    assert_eq!(
+        reassigned.attempt_no, 2,
+        "a replacement has its own full attempt"
+    );
+    assert!(crate::db::worker_reviews::checked_head(&conn, &reassigned)
+        .unwrap()
+        .is_none());
+    assert_eq!(reassigned.review_rounds, 0, "no additional review round");
+    assert!(crate::db::worker_reviews::get_review(&conn, &id, 0)
+        .unwrap()
+        .is_some());
+}

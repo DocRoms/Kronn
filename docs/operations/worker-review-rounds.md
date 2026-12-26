@@ -22,6 +22,53 @@ quota, integration failures) are unchanged. What it does not bound is a worker l
 never converges: that burns tokens until one of those, or the token budget below, stops it. Settings and
 the extend form say so next to the checkbox.
 
+### Delivering a fix committed by the principal
+
+When a delivery awaits review, the principal can commit a fix in the same lane and
+pass the following decision to `task_exec_review`. Replace the task reference, full
+commit ID and check with those of the fix. Keep the comment actionable in case a
+full worker turn is needed.
+
+```json
+{
+  "version": "1",
+  "task_ref": "KT-123",
+  "decision": "request_changes",
+  "comment": "Check the empty-name guard and deliver the fix.",
+  "verify_only": {
+    "head_sha": "0123456789abcdef0123456789abcdef01234567",
+    "checks": [{"command": "cargo test --locked empty_name", "timeout_secs": 120}]
+  }
+}
+```
+
+Kronn runs the listed checks in order before dispatch. The managed tree must be
+clean and at the named commit before and after the checks. Only the lane's warm
+target and its scratch directory are writable. A failed check returns its output
+to the principal and leaves the delivery in `AwaitingReview` without spending a
+round. Fix the issue and submit the new SHA. A CLI worker, missing isolation,
+or a reported write denial triggers a full rework with a reason in
+`verify_only_fallback`.
+[src: file: backend/src/api/orchestration/verify.rs:65-95#prepare]
+[src: file: backend/src/core/task_worker_sandbox.rs:972-974#for_verification]
+
+After the checks pass, the native HTTP worker gets the commit ID, check results
+and ordered Definition of Done. It has only `task_exec_deliver`. Kronn checks the
+commit again at delivery. The principal must still review that delivery. The
+worker gets the next available slot before ordinary work, in arrival order
+among checked deliveries. Running work, room order and existing limits still apply.
+[src: file: backend/src/db/worker_reviews.rs:90#checked_head]
+[src: file: backend/src/db/agent_dispatch.rs:632-646#ahead_of]
+
+To compare two real fixes, record the principal's commit time with
+`git show -s --format=%cI HEAD` in each lane. Measure up to
+`task_execution_deliveries.created_at` for the same execution, attempt and SHA.
+Report the check durations from the worker brief, the wait from
+`agent_dispatch_jobs.created_at` to `agent_started_at`, and the remaining time
+to delivery separately. Use the same worker and comparable checks and queue load.
+Exclude fallbacks and retries from the comparison.
+[src: file: backend/src/db/agent_dispatch.rs:45-76#AgentDispatchJob]
+
 ### Two open tasks on the same files
 
 Every five minutes Kronn compares what the tasks at work change, committed or

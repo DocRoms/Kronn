@@ -11322,7 +11322,7 @@ export type ReviewDecisionV1 = { version: string, task_ref: string, decision: Re
  * layer for approval; optional for request_changes, whose findings may be
  * issued before the reviewer finishes every validation.
  */
-reviewed_head_sha: string | null,
+reviewed_head_sha: string | null, verify_only?: VerifyOnly,
 /**
  * Principal-owned evidence for worker-unmet DoD items, bound durably to
  * this review's execution attempt and reviewed HEAD.
@@ -15158,6 +15158,12 @@ export type VanishedPaths = {
  * The section's key within its doc (its heading).
  */
 section: string, paths: Array<string>, };
+
+/**
+ * A principal-authored commit already on the lane. The checks run before
+ * the delivery-only worker receives authority for the next attempt.
+ */
+export type VerifyOnly = { head_sha: string, checks: Array<ValidationSpec>, };
 
 export type VersionCheck = { current: string, latest: string | null, release_url: string | null, up_to_date: boolean, };
 

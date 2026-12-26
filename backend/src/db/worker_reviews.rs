@@ -84,3 +84,24 @@ pub fn list_reviews(conn: &Connection, exec_id: &str) -> Result<Vec<TaskExecutio
         .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows)
 }
+
+/// An attempt remains pinned across dispatch retries and restarts. A subsequent
+/// ordinary request_changes has its own review row and ends this restriction.
+pub fn checked_head(
+    conn: &rusqlite::Connection,
+    exec: &crate::models::TaskExecution,
+) -> Result<Option<String>> {
+    let Some(previous) = exec.attempt_no.checked_sub(1) else {
+        return Ok(None);
+    };
+    let Some(review) = get_review(conn, &exec.id, previous)? else {
+        return Ok(None);
+    };
+    let row: serde_json::Value = serde_json::from_str(&review.decision_json)?;
+    let Some(request) = row.get("verify_only").filter(|v| !v.is_null()) else {
+        return Ok(None);
+    };
+    let request: crate::models::VerifyOnly = serde_json::from_value(request.clone())?;
+    anyhow::ensure!(!request.checks.is_empty(), "missing verification checks");
+    Ok(Some(request.head_sha))
+}

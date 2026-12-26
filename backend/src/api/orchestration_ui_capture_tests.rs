@@ -72,11 +72,13 @@ fn a_request_changes_hand_back_asks_to_retake_the_captures_of_a_changed_screen()
             task_ref: "KT-1682".into(),
             decision: ReviewVerdict::RequestChanges,
             reviewed_head_sha: None,
+            verify_only: None,
             dod_verifications: vec![],
             comment: Some("Fix the header".into()),
             findings: vec![],
         };
-        let message = build_review_findings_message("exec-1", 1, &decision, "child", &[], lang);
+        let message =
+            build_review_findings_message("exec-1", 1, &decision, "child", &[], lang, None);
         let retake = match lang {
             RoomLang::Fr => "reprenez les captures concernées depuis le nouveau HEAD",
             RoomLang::En => "retake the affected captures from the new HEAD",

@@ -730,7 +730,7 @@ pub fn saga_resume_action(
 // ─── Persisted rows ────────────────────────────────────────────────────────
 
 /// One validation to run on the candidate before the parent is advanced (§6).
-#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 #[serde(deny_unknown_fields)]
 pub struct ValidationSpec {
@@ -2377,6 +2377,16 @@ pub struct ReviewDodVerification {
     pub carried_to: Option<String>,
 }
 
+/// A principal-authored commit already on the lane. The checks run before
+/// the delivery-only worker receives authority for the next attempt.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(deny_unknown_fields)]
+pub struct VerifyOnly {
+    pub head_sha: String,
+    pub checks: Vec<ValidationSpec>,
+}
+
 /// Principal → backend review (ADR §5, KT-319). `comment` is schema-optional but
 /// REQUIRED when `decision == request_changes` (a change request with no reason
 /// is not actionable — DoD-4); that conditional is enforced by the parse layer,
@@ -2392,6 +2402,9 @@ pub struct ReviewDecisionV1 {
     /// issued before the reviewer finishes every validation.
     #[serde(default)]
     pub reviewed_head_sha: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub verify_only: Option<VerifyOnly>,
     /// Principal-owned evidence for worker-unmet DoD items, bound durably to
     /// this review's execution attempt and reviewed HEAD.
     #[serde(default)]
@@ -2412,6 +2425,21 @@ pub fn review_decision_v1_schema() -> serde_json::Value {
             "task_ref": { "type": "string", "minLength": 1 },
             "decision": { "type": "string", "enum": ["approve", "request_changes"] },
             "reviewed_head_sha": { "type": "string", "minLength": 7 },
+            "verify_only": {
+                "type": "object",
+                "required": ["head_sha", "checks"],
+                "properties": {
+                    "head_sha": { "type": "string", "minLength": 40 },
+                    "checks": { "type": "array", "items": {
+                        "type": "object",
+                        "required": ["command"],
+                        "properties": {
+                            "command": { "type": "string", "minLength": 1 },
+                            "timeout_secs": { "type": "integer" }
+                        }
+                    } }
+                }
+            },
             "dod_verifications": {
                 "type": "array",
                 "items": {
@@ -2492,6 +2520,7 @@ mod tests {
                 "task_ref",
                 "decision",
                 "reviewed_head_sha",
+                "verify_only",
                 "dod_verifications",
                 "comment",
                 "findings",

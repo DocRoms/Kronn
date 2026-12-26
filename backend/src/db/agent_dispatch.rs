@@ -625,7 +625,25 @@ fn older_runnable_in_discussion(alias: &str) -> String {
     )
 }
 
-/// Due `Pending` jobs the dispatcher should try now, oldest first. Local task
+/// KT-1771. The server issues this key for a checked delivery. This is
+/// scheduling metadata only, never evidence of a passing check.
+pub const VERIFY_PREFIX: &str = "orch-verify:";
+
+fn queue_class(alias: &str) -> String {
+    format!("CASE WHEN {alias}.dedupe_key GLOB '{VERIFY_PREFIX}*' THEN 0 ELSE 1 END")
+}
+
+fn ahead_of(waiting: &str, job: &str) -> String {
+    let order = |alias: &str| {
+        format!(
+            "({}, {alias}.created_at, {alias}.rowid)",
+            queue_class(alias)
+        )
+    };
+    format!("{} < {}", order(waiting), order(job))
+}
+
+/// Due `Pending` jobs, checked deliveries first then FIFO. Local task
 /// workers and every other job are windowed apart: `limit` of each. Task
 /// workers waiting on the KT-1632 cap stay `Pending` and are re-tried every scan,
 /// so one shared window would let a long queue of them hide the reviews and
@@ -646,12 +664,14 @@ pub fn list_runnable_ids_holding(
     let older = older_runnable_in_discussion("candidate");
     let task_worker = local_task_worker_job("candidate");
     let held = held_task_worker_dispatch("candidate", "?4");
+    let class = queue_class("candidate");
     let mut statement = conn.prepare(&format!(
         "SELECT id FROM (
              SELECT candidate.id AS id, candidate.created_at AS created_at,
+                    candidate.rowid AS seq, {class} AS queue_class,
                     ROW_NUMBER() OVER (
                         PARTITION BY {task_worker}
-                        ORDER BY candidate.created_at, candidate.id
+                        ORDER BY {class}, candidate.created_at, candidate.rowid
                     ) AS place
              FROM agent_dispatch_jobs AS candidate
              JOIN discussions AS discussion ON discussion.id = candidate.discussion_id
@@ -670,7 +690,7 @@ pub fn list_runnable_ids_holding(
                AND NOT {held}
          )
          WHERE place <= ?3
-         ORDER BY created_at, id",
+         ORDER BY queue_class, created_at, seq",
     ))?;
     let rows = statement.query_map(
         params![
@@ -910,12 +930,12 @@ fn admissible_apart_from_task_cap(alias: &str) -> String {
 fn no_older_task_worker_waiting() -> String {
     let waiting = waiting_task_worker("waiting");
     let admissible = admissible_apart_from_task_cap("waiting");
+    let ahead = ahead_of("waiting", "candidate");
     format!(
         "NOT EXISTS (
              SELECT 1 FROM agent_dispatch_jobs AS waiting
              WHERE {waiting}
-               AND (waiting.created_at, waiting.rowid)
-                   < (candidate.created_at, candidate.rowid)
+               AND {ahead}
                AND {admissible}
          )"
     )
@@ -991,48 +1011,28 @@ fn note_task_worker_queued(conn: &Connection, id: &str, limits: Option<&str>) ->
     Ok(())
 }
 
-/// 1-based place of a local task worker in the queue of its peers, in launch
-/// order. Only workers actually waiting count ahead of it (not one in a backoff,
-/// or past its attempts). `None` when the job is not itself waiting — not a
-/// local task worker, not `Pending`, or in a backoff — so it has no place.
+/// The same priority and FIFO order used for admission. A running job or
+/// a job in backoff has no place. Only waiting peers count ahead of it.
 pub fn task_worker_queue_position(conn: &Connection, id: &str) -> Result<Option<u32>> {
-    let own: Option<(String, i64)> = conn
-        .query_row(
-            &format!(
-                "SELECT candidate.created_at, candidate.rowid
-                 FROM agent_dispatch_jobs AS candidate
-                 WHERE candidate.id = ?1 AND {}",
-                waiting_task_worker("candidate")
-            ),
-            params![
-                id,
-                Utc::now().to_rfc3339(),
-                i64::from(MAX_DISPATCH_ATTEMPTS)
-            ],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .optional()?;
-    let Some((created_at, rowid)) = own else {
-        return Ok(None);
-    };
-    let ahead: i64 = conn.query_row(
+    conn.query_row(
         &format!(
-            "SELECT COUNT(*) FROM agent_dispatch_jobs AS waiting
-             WHERE waiting.id <> ?1
-               AND (waiting.created_at, waiting.rowid) < (?4, ?5)
-               AND {}",
-            waiting_task_worker("waiting")
+            "SELECT 1 + (SELECT COUNT(*) FROM agent_dispatch_jobs AS waiting
+                         WHERE {waiting} AND {ahead})
+             FROM agent_dispatch_jobs AS candidate
+             WHERE candidate.id = ?1 AND {eligible}",
+            waiting = waiting_task_worker("waiting"),
+            ahead = ahead_of("waiting", "candidate"),
+            eligible = waiting_task_worker("candidate"),
         ),
         params![
             id,
             Utc::now().to_rfc3339(),
-            i64::from(MAX_DISPATCH_ATTEMPTS),
-            created_at,
-            rowid
+            i64::from(MAX_DISPATCH_ATTEMPTS)
         ],
         |row| row.get(0),
-    )?;
-    Ok(Some(ahead.max(0) as u32 + 1))
+    )
+    .optional()
+    .map_err(Into::into)
 }
 
 /// KT-1758 — a quota fallback's dispatch that has been `Pending` for a while,
@@ -1069,6 +1069,7 @@ pub fn list_waiting_fallback_dispatches(
     let family = effective_agent("family");
     let task_worker = local_task_worker_job("running");
     let waiting = waiting_task_worker("ahead");
+    let ahead = ahead_of("ahead", "job");
     let mut statement = conn.prepare(&format!(
         "SELECT job.id, execution.id, execution.parent_discussion_id,
                 execution.worker_agent_type, CASE WHEN job.last_error = 'transient_upstream_error' OR job.last_error LIKE 'rate_limit_wait%'
@@ -1080,7 +1081,7 @@ pub fn list_waiting_fallback_dispatches(
                  WHERE running.status = 'Running' AND {task_worker}),
                 (SELECT COUNT(*) FROM agent_dispatch_jobs AS ahead
                  WHERE ahead.id <> job.id
-                   AND (ahead.created_at, ahead.rowid) < (job.created_at, job.rowid)
+                   AND {ahead}
                    AND {waiting})
          FROM agent_dispatch_jobs AS job
          JOIN task_executions AS execution ON execution.dispatch_job_id = job.id
@@ -3702,6 +3703,56 @@ mod tests {
                 params![id, room, now, sort_order],
             )
             .unwrap();
+    }
+
+    #[test]
+    fn verify_turns_get_the_next_slot_in_fifo_order_without_preemption() {
+        let connection = connection();
+        let running = task_worker(&connection, "running", "ClaudeCode", "agent");
+        assert!(claim_capped(&connection, &running));
+        let ordinary = task_worker(&connection, "a", "Codex", "agent");
+        let first = task_worker(&connection, "z", "Codex", "agent");
+        let second = task_worker(&connection, "y", "ClaudeCode", "agent");
+        for (name, id) in [("z", &first), ("y", &second)] {
+            connection
+                .execute(
+                    "UPDATE agent_dispatch_jobs SET dedupe_key=?1 WHERE id=?2",
+                    params![format!("orch-verify:exec-{name}:1"), id],
+                )
+                .unwrap();
+        }
+        // A one-job scan must not hide a later check behind ordinary work.
+        assert_eq!(
+            list_runnable_ids(&connection, 1).unwrap().as_slice(),
+            std::slice::from_ref(&first)
+        );
+        for (job, place) in [(&first, 1), (&second, 2), (&ordinary, 3)] {
+            assert_eq!(
+                task_worker_queue_position(&connection, job).unwrap(),
+                Some(place)
+            );
+        }
+        assert!(!claim_capped(&connection, &ordinary));
+        assert!(!claim_capped(&connection, &second));
+        assert!(claim_capped(&connection, &first));
+        assert!(!claim_capped(&connection, &second), "the cap still holds");
+        assert_eq!(running_task_workers(&connection).unwrap(), 2);
+    }
+
+    #[test]
+    fn a_backed_off_verification_does_not_hold_an_available_worker_slot() {
+        let connection = connection();
+        let normal = task_worker(&connection, "normal", "ClaudeCode", "agent");
+        let check = task_worker(&connection, "check", "Codex", "agent");
+        connection.execute(
+            "UPDATE agent_dispatch_jobs SET dedupe_key='orch-verify:exec-check:1', available_at='2999-01-01' WHERE id=?1",
+            [&check],
+        ).unwrap();
+        assert_eq!(
+            task_worker_queue_position(&connection, &check).unwrap(),
+            None
+        );
+        assert!(claim_capped(&connection, &normal));
     }
 
     /// DoD 1 — beyond the cap a worker stays `Pending`, says why, and starts

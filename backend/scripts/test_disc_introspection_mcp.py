@@ -3162,7 +3162,7 @@ class TaskExecReviewTests(unittest.TestCase):
         text = tool["inputSchema"]["properties"]["decision"]["description"]
         for field in (
             "version", "task_ref", "decision", "reviewed_head_sha",
-            "dod_verifications", "comment", "findings",
+            "dod_verifications", "comment", "findings", "verify_only", "head_sha", "checks",
         ):
             self.assertIn(field, text)
         self.assertIn('"1" (string)', text)
@@ -3203,6 +3203,20 @@ class TaskExecReviewTests(unittest.TestCase):
         # Review does NOT move the deciding session, no durable rebind.
         self.assertEqual(self.mod._CURRENT_DISC_ID, "disc-parent")
         write_binding.assert_not_called()
+
+    def test_verify_only_preserves_the_checks_and_waits_for_both(self):
+        decision = {
+            "version": "1", "task_ref": "KT-1", "decision": "request_changes",
+            "comment": "Review my fix",
+            "verify_only": {"head_sha": "a" * 40, "checks": [
+                {"command": "cargo test"}, {"command": "cargo check", "timeout_secs": 45},
+            ]},
+        }
+        with mock.patch.object(self.mod, "_task_exec_principal", return_value={}), \
+             mock.patch.object(self.mod, "_http", return_value={"success": True, "data": {}}) as http:
+            self.mod.call_task_exec_review({"task_execution_id": "e", "decision": decision})
+        self.assertEqual(http.call_args.args[2]["decision"], decision)
+        self.assertGreater(http.call_args.kwargs["timeout"], 645)
 
     def test_review_requires_execution_id_and_decision(self):
         with mock.patch.object(self.mod, "_http") as http:
