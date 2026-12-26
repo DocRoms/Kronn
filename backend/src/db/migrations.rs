@@ -1278,6 +1278,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "343_pull_request_reviews",
         include_str!("sql/343_pull_request_reviews.sql"),
     ),
+    (
+        "344_execution_lead",
+        include_str!("sql/344_execution_lead.sql"),
+    ),
 ];
 
 /// Copy `config.toml` to `config.toml.backup.enc` (owner-only), encrypted whole

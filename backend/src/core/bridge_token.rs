@@ -641,6 +641,12 @@ pub const BRIDGE_ROUTES: &[BridgeRoute] = &[
     ),
     r(
         "POST",
+        "/api/orchestration/tool/executions/{id}/handover",
+        Write,
+        &[("id", X)],
+    ),
+    r(
+        "POST",
         "/api/orchestration/tool/executions/{id}/resume",
         Write,
         &[("id", X)],

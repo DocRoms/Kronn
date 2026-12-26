@@ -28,6 +28,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 pub mod delivery_merge;
+pub mod handover;
 mod held_reviews;
 pub mod overlaps;
 pub mod removed_symbols;
@@ -78,6 +79,7 @@ struct CampaignLaunchContext {
 }
 
 struct BeginProvisioningContext<'a> {
+    leader: Option<MessageTarget>,
     target_branch: Option<&'a str>,
     idempotency_key: Option<&'a str>,
     validations: &'a [crate::models::ValidationSpec],
@@ -4426,6 +4428,7 @@ pub async fn provision_single_task_execution_with_scope_and_validations(
 /// Empty (the default) never falls back to another provider.
 #[derive(Debug, Clone, Default)]
 pub struct SingleTaskLaunchOptions {
+    pub leader: Option<MessageTarget>,
     pub max_review_rounds: Option<u32>,
     pub quota_fallback_agents: Vec<crate::models::AgentType>,
 }
@@ -4457,6 +4460,7 @@ pub async fn provision_single_task_execution_with_options(
         worker_scope,
         validations,
         SingleTaskLaunchOptions {
+            leader: options.leader,
             max_review_rounds: Some(rounds),
             quota_fallback_agents: options.quota_fallback_agents,
         },
@@ -4533,6 +4537,7 @@ async fn provision_task_execution_inner(
     options: SingleTaskLaunchOptions,
 ) -> Result<TaskExecution, ProvisionError> {
     let SingleTaskLaunchOptions {
+        leader,
         max_review_rounds,
         quota_fallback_agents,
     } = options;
@@ -4563,6 +4568,7 @@ async fn provision_task_execution_inner(
                 &parent,
                 &worker,
                 BeginProvisioningContext {
+                    leader,
                     target_branch: target_branch.as_deref(),
                     idempotency_key: idem.as_deref(),
                     validations: &validations,
@@ -14191,7 +14197,7 @@ pub async fn decide_review_as(
     bridge: Option<&crate::core::bridge_token::BridgeCaller>,
 ) -> Result<ReviewOutcome, ProvisionError> {
     // ── 1. Resolve the execution, the caller's session and the run, server-side. ──
-    let (exec, caller, run, shared_room) = {
+    let (exec, caller, run, shared_room, leads) = {
         let (eid, agent, sess) = (
             task_execution_id.to_string(),
             source_agent.to_string(),
@@ -14207,10 +14213,22 @@ pub async fn decide_review_as(
                 None => None,
             };
             let shared_room = match &exec {
-                Some(e) => worker_shares_the_principal_room(conn, e)?,
+                Some(e) => {
+                    worker_shares_the_principal_room(conn, e)?
+                        || crate::db::orchestration::lead::current(conn, &e.id)?.is_some()
+                }
                 None => false,
             };
-            Ok((exec, caller, run, shared_room))
+            let leads = match (&exec, &caller) {
+                (Some(e), Some(s)) => crate::db::orchestration::lead::permits(
+                    conn,
+                    &e.id,
+                    Some(s.id),
+                    &crate::db::orchestration::agent_type_from_db(&s.agent_type)?,
+                )?,
+                _ => false,
+            };
+            Ok((exec, caller, run, shared_room, leads))
         })
         .await
         .map_err(|e| ProvisionError::Internal(e.to_string()))?
@@ -14232,7 +14250,8 @@ pub async fn decide_review_as(
     // When the worker is a CLI of the principal's own room, a grant of that
     // room may be the worker's: the principal's session must be one this
     // very launch joined or resumed.
-    let is_principal = caller.disc_id == exec.parent_discussion_id
+    let is_principal = leads
+        && caller.disc_id == exec.parent_discussion_id
         && bridge.is_none_or(|bridge| {
             bridge_is_execution_principal(bridge, &exec)
                 && (!shared_room
@@ -14244,7 +14263,7 @@ pub async fn decide_review_as(
     }
     // DoD-7: the worker cannot decide its own review unless the run explicitly allows it.
     let allow_self_review = run.as_ref().map(|r| r.allow_self_review).unwrap_or(false);
-    if is_worker && !allow_self_review {
+    if is_worker && (!allow_self_review || !leads) {
         return Ok(ReviewOutcome::SelfReviewForbidden);
     }
 
@@ -14282,7 +14301,8 @@ pub async fn decide_native_review(
     decision_json: &str,
     caller: NativeExecutionCaller<'_>,
 ) -> Result<ReviewOutcome, ProvisionError> {
-    let (execution, dispatch_matches) = {
+    let (execution, dispatch_matches, leads) = {
+        let agent = caller.agent_type.clone();
         let execution_id = task_execution_id.to_string();
         let source_message_id = caller.source_message_id.map(str::to_string);
         db.with_conn(move |conn| {
@@ -14294,7 +14314,8 @@ pub async fn decide_native_review(
                 })
                 .transpose()?
                 .unwrap_or(false);
-            Ok((execution, dispatch_matches))
+            let leads = crate::db::orchestration::lead::permits(conn, &execution_id, None, &agent)?;
+            Ok((execution, dispatch_matches, leads))
         })
         .await
         .map_err(|error| ProvisionError::Internal(error.to_string()))?
@@ -14314,7 +14335,7 @@ pub async fn decide_native_review(
         && execution.sub_discussion_id.as_deref() == Some(caller.discussion_id)
         && provider_matches
         && dispatch_matches;
-    let is_principal = execution.parent_discussion_id == caller.discussion_id;
+    let is_principal = leads && execution.parent_discussion_id == caller.discussion_id;
     if !is_worker && !is_principal {
         return Ok(ReviewOutcome::NotAddressed);
     }
@@ -15633,6 +15654,7 @@ fn begin_provisioning(
     actor: &OrchestrationActor,
 ) -> Result<Result<Prepared, ProvisionError>> {
     let BeginProvisioningContext {
+        leader,
         target_branch,
         idempotency_key,
         validations,
@@ -15846,6 +15868,7 @@ fn begin_provisioning(
     // Launch (idempotent) with the typed worker identity.
     let mut launch =
         crate::models::LaunchSingleTaskInput::new(&task.summary.id, parent_discussion_id);
+    launch.leader = leader;
     launch.project_id = Some(project_id.clone());
     // A single-task launch uses the pinned base revision as its integration
     // target (default `main`). Campaigns reuse their already-persisted run, so
@@ -20897,6 +20920,7 @@ pub fn execution_detail(
     let validation_runs = crate::db::orchestration::list_validation_runs(conn, exec_id)?;
     let build_timing = execution_build_timing(conn, &lineage.execution, &validation_runs)?;
     Ok(crate::models::TaskExecutionDetail {
+        lead: crate::db::orchestration::lead::current(conn, exec_id)?,
         review_merge: None,
         lineage,
         target_branch: run.target_branch,
@@ -24043,7 +24067,8 @@ async fn authorize_execution_principal(
         };
         Ok(
             (principal_is_authorized(conn, &execution.parent_discussion_id, &declared)?
-                && principal_session_is_the_grants(conn, grant.as_ref(), &declared, &execution)?)
+                && principal_session_is_the_grants(conn, grant.as_ref(), &declared, &execution)?
+                && handover::may_steer(conn, &declared, &execution)?)
             .then_some(execution),
         )
     })
@@ -24088,6 +24113,7 @@ pub fn live_check_principal(
         execution.status,
         TaskExecutionStatus::Cancelled | TaskExecutionStatus::Failed
     ) || !principal_is_authorized(conn, &execution.parent_discussion_id, &caller)?
+        || !handover::may_steer(conn, &caller, &execution)?
     {
         return Ok(None);
     }
@@ -25603,27 +25629,26 @@ pub async fn task_exec_launch(
         ));
     }
     let parent = request.parent_discussion_id.trim().to_string();
-    let cli_principal = match &caller {
-        PrincipalCaller::Cli { agent, session_id } => Some((agent.clone(), session_id.clone())),
-        PrincipalCaller::RoomAgent(_) => None,
-    };
     let bridge = bridge.as_ref().map(|extension| &extension.0);
-    let authorized = bridge_holds_room_principal(bridge, &caller, &parent) && {
-        let parent = parent.clone();
-        matches!(
-            state
-                .db
-                .with_conn(move |conn| principal_is_authorized(conn, &parent, &caller))
-                .await,
-            Ok(true)
-        )
-    };
-    if !authorized {
+    let room = parent.clone();
+    let grant = bridge.cloned();
+    let leader = state
+        .db
+        .with_conn(move |conn| {
+            if !bridge_holds_room_principal(grant.as_ref(), &caller, &room)
+                || !principal_is_authorized(conn, &room, &caller)?
+            {
+                bail!(PRINCIPAL_ROOM_REFUSAL);
+            }
+            handover::target(conn, &caller)
+        })
+        .await;
+    let Ok(leader) = leader else {
         return Json(ApiResponse::err_coded(
             ApiErrorCode::NotFound,
             PRINCIPAL_ROOM_REFUSAL,
         ));
-    }
+    };
     if let Some(reason) = worker_scope_refusal(&request.worker, request.worker_scope.as_ref()) {
         return Json(ApiResponse::err_coded(
             ApiErrorCode::Validation,
@@ -25707,18 +25732,14 @@ pub async fn task_exec_launch(
         request.worker_scope,
         request.validations,
         SingleTaskLaunchOptions {
+            leader: Some(leader),
             max_review_rounds,
             quota_fallback_agents: request.quota_fallback_agents,
         },
     )
     .await
     {
-        Ok(execution) => {
-            if let Some((agent, session_id)) = cli_principal {
-                pin_cli_principal(&state.db, &execution.id, &agent, &session_id).await;
-            }
-            Json(ApiResponse::ok(execution))
-        }
+        Ok(execution) => Json(ApiResponse::ok(execution)),
         Err(error) => Json(provision_error_to_response(error)),
     }
 }
@@ -26564,7 +26585,10 @@ pub async fn task_exec_status(
                 {
                     bail!("execution not found or caller is not a party");
                 }
-                Ok((execution.id, ExecutionStatusReader::Principal))
+                Ok((
+                    execution.id,
+                    ExecutionStatusReader::Principal(handover::target(conn, &caller)?.agent_type),
+                ))
             })
             .await;
         match authorized {
@@ -26630,7 +26654,7 @@ pub async fn task_exec_status(
 /// Native roles are scoped to the parent or worker room. A joined CLI
 /// may take the work over without leaving the parent room during a wait.
 pub enum ExecutionStatusReader {
-    Principal,
+    Principal(AgentType),
     Worker,
     JoinedCli {
         agent: String,
@@ -26645,13 +26669,20 @@ impl ExecutionStatusReader {
         conn: &rusqlite::Connection,
         execution: &TaskExecution,
     ) -> Result<bool> {
-        let Self::JoinedCli {
-            agent,
-            session_id,
-            bridge,
-        } = self
-        else {
-            return Ok(matches!(self, Self::Principal));
+        let (agent, session_id, bridge) = match self {
+            Self::Worker => return Ok(false),
+            Self::Principal(agent) => {
+                if !crate::db::orchestration::lead::permits(conn, &execution.id, None, &agent)? {
+                    return Ok(false);
+                }
+                crate::db::orchestration::lead::renew(conn, &execution.id, None, &agent)?;
+                return Ok(true);
+            }
+            Self::JoinedCli {
+                agent,
+                session_id,
+                bridge,
+            } => (agent, session_id, bridge),
         };
         let session =
             crate::db::discussion_sessions::find_active_session(conn, &agent, &session_id)?
@@ -26664,9 +26695,20 @@ impl ExecutionStatusReader {
             bail!("execution not found or caller is not a party");
         }
         let caller = PrincipalCaller::Cli { agent, session_id };
-        Ok(!worker
+        let allowed = !worker
             && bridge_holds_execution_principal(bridge, &caller, execution)
-            && principal_session_is_the_grants(conn, bridge, &caller, execution)?)
+            && principal_session_is_the_grants(conn, bridge, &caller, execution)?
+            && handover::may_steer(conn, &caller, execution)?;
+        if allowed {
+            let member = handover::target(conn, &caller)?;
+            crate::db::orchestration::lead::renew(
+                conn,
+                &execution.id,
+                member.cli_session_id,
+                &member.agent_type,
+            )?;
+        }
+        Ok(allowed)
     }
 }
 
@@ -26928,7 +26970,11 @@ fn principal_session_is_the_grants(
     let (Some(bridge), PrincipalCaller::Cli { agent, session_id }) = (bridge, caller) else {
         return Ok(true);
     };
-    if !worker_shares_the_principal_room(conn, execution)? {
+    // Once leadership is attributed, another member of the same room
+    // cannot present the leader's public session id as its own.
+    if !worker_shares_the_principal_room(conn, execution)?
+        && crate::db::orchestration::lead::current(conn, &execution.id)?.is_none()
+    {
         return Ok(true);
     }
     // The launch that holds the worker's session is the worker, whatever
@@ -27403,6 +27449,7 @@ pub async fn provision(
         request.worker_scope,
         request.validations,
         SingleTaskLaunchOptions {
+            leader: None,
             max_review_rounds,
             quota_fallback_agents: request.quota_fallback_agents,
         },

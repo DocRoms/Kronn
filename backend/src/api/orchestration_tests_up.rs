@@ -23414,6 +23414,7 @@ async fn a_launch_names_its_fallback_agents_and_only_those_are_used() {
                 None,
                 Vec::new(),
                 SingleTaskLaunchOptions {
+                    leader: None,
                     max_review_rounds: Some(3),
                     quota_fallback_agents: agents,
                 },
@@ -49448,4 +49449,317 @@ async fn agent_run_view_rechecks_the_readers_role_after_a_wait() {
     let run = reply.data.unwrap();
     assert_eq!(run["wait"]["timed_out"], true);
     assert!(run["next_call"].is_null(), "{run}");
+}
+
+async fn lead_fixture(db: &Database, room: &str, id: &str) -> String {
+    seed_cli_session(db, 202, room, "principal-sess").await;
+    seed_cli_session(db, 203, room, "next-sess").await;
+    let execution_id = id.to_owned();
+    db.with_conn(move |conn| {
+        let target = MessageTarget::cli(AgentType::ClaudeCode, 202);
+        crate::db::orchestration::lead::record_launch(conn, &execution_id, &target)
+    })
+    .await
+    .unwrap();
+    principal_run_view(db, id).await.version
+}
+
+async fn handover_call(
+    state: &AppState,
+    id: &str,
+    caller: &str,
+    version: &str,
+    to: Option<i64>,
+) -> serde_json::Value {
+    let request = serde_json::from_value(serde_json::json!({
+        "source_agent":"ClaudeCode", "source_session_id":caller, "version":version,
+        "to":to.map(|pk| MessageTarget::cli(AgentType::ClaudeCode, pk)),
+    }))
+    .unwrap();
+    let Json(reply) =
+        handover::agent_handover(State(state.clone()), Path(id.into()), None, Json(request)).await;
+    reply.data.expect("caller belongs to the parent room")
+}
+
+#[tokio::test]
+async fn agent_handover_transfers_review_and_never_lets_the_worker_approve() {
+    let repo = init_repo();
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    let (parent, _, id, _, _) = delivered_awaiting_review(&db, repo.path()).await;
+    let version = lead_fixture(&db, &parent, &id).await;
+    let state = kt790_state(&db);
+    let worker = exec_of(&db, &id).await.worker_cli_session_id.unwrap();
+    let refusal = handover_call(&state, &id, "principal-sess", &version, Some(worker)).await;
+    assert_eq!(refusal["changed"], false);
+    let moved = handover_call(&state, &id, "principal-sess", &version, Some(203)).await;
+    assert_eq!(moved["changed"], true, "{moved}");
+    assert!(moved["run"]["next_call"].is_null());
+    assert_eq!(moved["lead"]["target"]["cli_session_id"], 203);
+    let (read, _) = kt791_status(&state, &id, TaskExecStatusView::Run).await;
+    assert_eq!(read["version"], moved["run"]["version"]);
+    assert!(read["next_call"].is_null());
+    let approve = review_approve(&db, &id).await;
+    for member in ["principal-sess", "sess-a"] {
+        let refused = decide_review_as(&db, &id, &approve, "ClaudeCode", member, None)
+            .await
+            .unwrap();
+        assert!(matches!(
+            refused,
+            ReviewOutcome::NotAddressed | ReviewOutcome::SelfReviewForbidden
+        ));
+    }
+    let approved = decide_review_as(&db, &id, &approve, "ClaudeCode", "next-sess", None)
+        .await
+        .unwrap();
+    assert!(
+        matches!(approved, ReviewOutcome::Reviewed { .. }),
+        "{approved:?}"
+    );
+}
+
+#[tokio::test]
+async fn agent_handover_recovers_only_after_departure_or_lease_expiry_and_only_once() {
+    for left in [false, true] {
+        let repo = init_repo();
+        let db = Arc::new(Database::open_in_memory().unwrap());
+        let (_, parent, _, id) = attached_cli_worker(&db, repo.path()).await;
+        let version = lead_fixture(&db, &parent, &id).await;
+        seed_cli_session(&db, 204, &parent, "other-sess").await;
+        let state = kt790_state(&db);
+        let before = exec_of(&db, &id).await;
+        let refused = handover_call(&state, &id, "next-sess", &version, None).await;
+        assert_eq!(refused["reason_code"], "leader_active");
+        let exec_id = id.clone();
+        db.with_conn(move |conn| {
+            if left {
+                conn.execute(
+                    "UPDATE discussion_sessions SET status='left' WHERE id=202",
+                    [],
+                )?;
+            } else {
+                conn.execute(
+                    "UPDATE task_executions SET lead_lease_until=0 WHERE id=?1",
+                    [exec_id],
+                )?;
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+        let (a, b) = tokio::join!(
+            handover_call(&state, &id, "next-sess", &version, None),
+            handover_call(&state, &id, "other-sess", &version, None),
+        );
+        let (winner, stale) = if a["changed"] == true { (a, b) } else { (b, a) };
+        assert_eq!(winner["changed"], true, "{winner}");
+        assert_eq!(stale["reason_code"], "version_changed");
+        assert_eq!(winner["lead"], stale["lead"]);
+        assert_eq!(winner["run"]["version"], stale["run"]["version"]);
+        assert_ne!(winner["run"]["version"], version);
+        let after = exec_of(&db, &id).await;
+        assert_eq!(before.updated_at, after.updated_at);
+        assert_eq!(before.worker_cli_session_id, after.worker_cli_session_id);
+        assert_eq!(before.workspace_id, after.workspace_id);
+        let messages = db
+            .with_conn(move |conn| crate::db::discussions::list_messages(conn, &parent))
+            .await
+            .unwrap();
+        assert_eq!(
+            messages
+                .iter()
+                .filter(|m| m.content.contains(&id) && m.content.contains("#202"))
+                .count(),
+            1
+        );
+    }
+}
+
+#[tokio::test]
+async fn agent_handover_only_the_new_leader_can_resume_and_cancel() {
+    let repo = init_repo();
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    let exec = undelivered_native_worker(&db, repo.path(), "lead-resume").await;
+    let id = exec.id;
+    let version = lead_fixture(&db, &exec.parent_discussion_id, &id).await;
+    let state = recovery_test_state(&db);
+    let moved = handover_call(&state, &id, "principal-sess", &version, Some(203)).await;
+    assert_eq!(moved["changed"], true, "{moved}");
+    assert_eq!(
+        exec_of(&db, &id).await.dispatch_job_id,
+        exec.dispatch_job_id
+    );
+    for member in ["principal-sess", "next-sess"] {
+        let mut caller = kt790_principal_status(vec![], None).caller;
+        caller.source_session_id = member.into();
+        let Json(reply) =
+            task_exec_resume(State(state.clone()), Path(id.clone()), None, Json(caller)).await;
+        assert_eq!(reply.success, member == "next-sess", "{:?}", reply.error);
+    }
+    for member in ["principal-sess", "next-sess"] {
+        let cancel = serde_json::from_value(serde_json::json!({
+            "source_agent":"ClaudeCode", "source_session_id":member, "reason":"stop after takeover",
+        }))
+        .unwrap();
+        let Json(reply) =
+            task_exec_cancel(State(state.clone()), Path(id.clone()), None, Json(cancel)).await;
+        assert_eq!(reply.success, member == "next-sess", "{:?}", reply.error);
+    }
+    assert_exec_status(&db, &id, TaskExecutionStatus::Cancelled).await;
+}
+
+#[tokio::test]
+async fn agent_handover_native_leader_keeps_a_running_turn_even_after_lease_expiry() {
+    use crate::agents::tools::ToolCall;
+    use crate::api::agent_tools::KronnToolExecutor;
+    use serde_json::json;
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    let id = room_agent_lifecycle_fixture(&db).await;
+    let version = lead_fixture(&db, "d-parent", &id).await;
+    seed_cli_session(&db, 204, "d-other", "other-room").await;
+    let state = recovery_test_state(&db);
+    let refused = handover_call(&state, &id, "principal-sess", &version, Some(204)).await;
+    assert_eq!(refused["reason_code"], "target_not_in_room");
+    let request = serde_json::from_value(json!({
+        "source_agent":"ClaudeCode","source_session_id":"principal-sess","version":version,
+        "to":MessageTarget::agent(AgentType::Codex),
+    }))
+    .unwrap();
+    let Json(reply) =
+        handover::agent_handover(State(state.clone()), Path(id.clone()), None, Json(request)).await;
+    let moved = reply.data.unwrap();
+    assert_eq!(moved["changed"], true, "{moved}");
+    let version = moved["run"]["version"].as_str().unwrap();
+    let exec_id = id.clone();
+    db.with_conn(move |conn| {
+        conn.execute(
+            "UPDATE task_executions SET lead_lease_until=0 WHERE id=?1",
+            [exec_id],
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let refused = handover_call(&state, &id, "next-sess", version, None).await;
+    assert_eq!(refused["reason_code"], "leader_active");
+    let native = KronnToolExecutor::arc(
+        state,
+        Some("d-parent".into()),
+        AgentType::Codex,
+        Some("msg-1".into()),
+        None,
+    );
+    let transfer = ToolCall {
+        name: "agent_handover".into(),
+        id: "handover".into(),
+        arguments: json!({"run_id":id, "version":version, "to":MessageTarget::cli(AgentType::ClaudeCode, 203)}),
+    };
+    let result = native.execute(&transfer).await;
+    assert!(result.ok, "{result:?}");
+    assert_eq!(result.content["changed"], true, "{result:?}");
+    let cancel = ToolCall {
+        name: "task_exec_cancel".into(),
+        id: "old-leader".into(),
+        arguments: json!({"task_execution_id":id,"reason":"old leader"}),
+    };
+    assert!(!native.execute(&cancel).await.ok);
+}
+
+#[tokio::test]
+async fn agent_handover_does_not_interpret_a_long_running_command_as_abandonment() {
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    let id = room_agent_lifecycle_fixture(&db).await;
+    let version = lead_fixture(&db, "d-parent", &id).await;
+    let state = recovery_test_state(&db);
+    let exec_id = id.clone();
+    db.with_conn(move |conn| {
+        conn.execute(
+            "UPDATE task_executions SET lead_lease_until=0 WHERE id=?1",
+            [exec_id],
+        )?;
+        conn.execute(
+            "INSERT INTO agent_resume_jobs (id,discussion_id,target_agent_json,kind,status,
+                dedupe_key,reason,scheduled_at,created_at,updated_at,command_spec_json)
+             VALUES ('lead-test','d-parent','\"ClaudeCode\"','Command','Running',
+                'lead-test','long validation',?1,?1,?1,'{}')",
+            [chrono::Utc::now().to_rfc3339()],
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let refused = handover_call(&state, &id, "next-sess", &version, None).await;
+    assert_eq!(refused["reason_code"], "leader_active");
+    db.with_conn(|conn| {
+        conn.execute(
+            "UPDATE agent_resume_jobs SET status='Completed' WHERE id='lead-test'",
+            [],
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let moved = handover_call(&state, &id, "next-sess", &version, None).await;
+    assert_eq!(moved["changed"], true, "{moved}");
+}
+
+#[tokio::test]
+async fn agent_handover_launch_records_the_leader_and_a_replay_cannot_take_it_back() {
+    use crate::core::bridge_token::BridgeCaller;
+    let repo = init_repo();
+    let db = Arc::new(Database::open_in_memory().unwrap());
+    let (task_ref, parent, _) = seed(&db, repo.path()).await;
+    seed_cli_session(&db, 202, &parent, "principal-sess").await;
+    seed_cli_session(&db, 203, &parent, "next-sess").await;
+    let state = state_for(&db);
+    let launch = || {
+        provision_single_task_execution_with_options(
+            &state,
+            ProvisionInput {
+                task_reference: task_ref.clone(),
+                parent_discussion_id: parent.clone(),
+                worker: native_worker(),
+                base_rev: Some("main".into()),
+                idempotency_key: Some("same-launch".into()),
+            },
+            None,
+            Vec::new(),
+            SingleTaskLaunchOptions {
+                leader: Some(MessageTarget::cli(AgentType::ClaudeCode, 202)),
+                ..Default::default()
+            },
+        )
+    };
+    let id = launch().await.unwrap().id;
+    let version = principal_run_view(&db, &id).await.version;
+    let refused = handover_call(&state, &id, "next-sess", &version, None).await;
+    assert_eq!(refused["reason_code"], "leader_active");
+    let moved = handover_call(&state, &id, "principal-sess", &version, Some(203)).await;
+    assert_eq!(moved["changed"], true, "{moved}");
+    assert_eq!(launch().await.unwrap().id, id);
+    let (full, _) = kt791_status(&state, &id, TaskExecStatusView::Full).await;
+    assert_eq!(full["lead"]["target"]["cli_session_id"], 203);
+    let grant = BridgeCaller {
+        token_id: "former-leader".into(),
+        project: None,
+        own_discussions: vec![parent.clone()],
+        own_run: None,
+        agent: None,
+        room_agent_of: Vec::new(),
+        own_execution: None,
+        own_sessions: vec![202],
+        full_access: false,
+    };
+    let cancel = serde_json::from_value(serde_json::json!({
+        "source_agent":"ClaudeCode", "source_session_id":"next-sess", "reason":"former leader",
+    }))
+    .unwrap();
+    let Json(reply) = task_exec_cancel(
+        State(state.clone()),
+        Path(id.clone()),
+        Some(axum::Extension(grant)),
+        Json(cancel),
+    )
+    .await;
+    assert!(!reply.success);
+    assert_exec_status(&db, &id, TaskExecutionStatus::Working).await;
 }
