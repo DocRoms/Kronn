@@ -7,6 +7,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { discussions } from '../../lib/api';
+import { ApiRequestError } from '../../lib/apiRequestError';
 import { DiscussionSessionBinding } from '../DiscussionSessionBinding';
 
 vi.mock('../../lib/api', () => ({
@@ -174,14 +175,17 @@ describe('DiscussionSessionBinding', () => {
     window.removeEventListener('kronn:disc-source-changed', changed);
   });
 
-  it('reports a failed unlink instead of pretending it worked', async () => {
+  it.each([
+    [new Error('offline'), 'Échec déliaison'],
+    [new ApiRequestError('DB error', 'source_unlink'), 'refusal.sourceUnlink'],
+  ] as const)('reports a failed unlink instead of pretending it worked (%s)', async (failure, expected) => {
     vi.mocked(discussions.sourceDetail).mockResolvedValue(bound);
-    vi.mocked(discussions.unlinkSourceSession).mockRejectedValue(new Error('offline'));
+    vi.mocked(discussions.unlinkSourceSession).mockRejectedValue(failure);
     render(<DiscussionSessionBinding discussionId="disc-a" toast={toast} t={t} />);
     fireEvent.click(await screen.findByRole('button', { name: /ClaudeCode · claude-s/ }));
     fireEvent.click(await screen.findByRole('button', { name: 'Délier' }));
 
-    expect(await screen.findByRole('alert')).toHaveTextContent('Échec déliaison');
+    expect(await screen.findByRole('alert')).toHaveTextContent(expected);
   });
 
   it('survives a failed read without breaking the header', async () => {

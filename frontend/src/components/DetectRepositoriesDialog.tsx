@@ -3,7 +3,7 @@ import { EyeOff, Loader2, X } from 'lucide-react';
 import { projects as projectsApi } from '../lib/api';
 import { useT } from '../lib/I18nContext';
 import { useDialogFocus } from '../hooks/useDialogFocus';
-import { projectLocationRefusal, userError } from '../lib/userError';
+import { isLocalizedRefusal, localizedRefusal, projectLocationRefusal, userError } from '../lib/userError';
 import { Button } from './ui/Button';
 import type { DetectedRepo } from '../types/generated';
 import './DetectRepositoriesDialog.css';
@@ -39,7 +39,7 @@ export function DetectRepositoriesDialog({ onClose, onAdded, toast }: DetectRepo
       setRepos(offered);
       setKept(new Set(offered.map(repo => repo.path)));
     }, e => {
-      if (alive) setError(userError(e, t('projects.scanError')));
+      if (alive) setError(isLocalizedRefusal(e) ? localizedRefusal(e, t) : userError(e, t('projects.scanError')));
     });
     return () => { alive = false; };
     // The scan runs once, when the dialog opens.
@@ -62,7 +62,7 @@ export function DetectRepositoriesDialog({ onClose, onAdded, toast }: DetectRepo
         return next;
       });
     } catch (e) {
-      toast(userError(e), 'error');
+      toast(isLocalizedRefusal(e) ? localizedRefusal(e, t) : userError(e), 'error');
     }
   };
 

@@ -838,12 +838,23 @@ async fn a_project_declares_once_how_its_worktrees_are_prepared() {
     .await;
     assert_eq!(refused["success"], false);
     assert!(
-        refused["error"]
-            .as_str()
-            .unwrap()
-            .contains("4000 characters"),
+        refused["error"].as_str().unwrap().contains("4000 bytes"),
         "{refused}"
     );
+
+    assert_eq!(refused["error_code"], "project_hook_limit");
+    assert_eq!(refused["error_params"]["hook"], "after_create");
+    assert_eq!(refused["error_params"]["max"], "4000");
+
+    // A hook is bounded in bytes even when each character needs two.
+    let (_, refused) = send(
+        state.clone(),
+        false,
+        put(serde_json::json!({"hooks": {"before_run": "é".repeat(2_001)}})),
+    )
+    .await;
+    assert_eq!(refused["error_code"], "project_hook_limit");
+    assert_eq!(refused["error_params"]["hook"], "before_run");
 
     // Cleared, the project goes back to the default behaviour.
     let (_, cleared) = send(state.clone(), false, put(serde_json::Value::Null)).await;
@@ -1712,6 +1723,7 @@ async fn git_switch_refuses_an_active_direct_discussion_and_names_it() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(json["success"], false);
     let error = json["error"].as_str().expect("explicit switch error");
+    assert_eq!(json["error_code"], "project_git_running");
     assert!(error.contains("Release preparation"), "{error}");
     assert!(error.contains("disc-direct-running"), "{error}");
     assert!(error.contains("stop it explicitly"), "{error}");
@@ -1761,6 +1773,7 @@ async fn git_switch_refuses_while_test_mode_holds_the_root() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(json["success"], false);
     let error = json["error"].as_str().expect("explicit switch error");
+    assert_eq!(json["error_code"], "project_git_test");
     assert!(error.contains("test mode"), "must name the cause: {error}");
     assert!(error.contains("Fastly drawer review"), "{error}");
     assert!(error.contains("disc-in-test-mode"), "{error}");

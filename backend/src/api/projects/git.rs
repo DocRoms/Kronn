@@ -56,19 +56,34 @@ fn default_git_commit_limit() -> u32 {
 }
 
 /// Helper: resolve a project's filesystem path from its DB id.
-async fn resolve_project_path(state: &AppState, id: &str) -> Result<std::path::PathBuf, String> {
+async fn resolve_project_path<T: serde::Serialize>(
+    state: &AppState,
+    id: &str,
+) -> Result<std::path::PathBuf, Box<ApiResponse<T>>> {
     let pid = id.to_string();
     let project = state
         .db
         .with_conn(move |conn| crate::db::projects::get_project(conn, &pid))
         .await
-        .map_err(|e| format!("DB error: {}", e))?;
-    let project = project.ok_or_else(|| "Project not found".to_string())?;
+        .map_err(|e| {
+            ApiResponse::err_coded(ApiErrorCode::ProjectReadFailed, format!("DB error: {}", e))
+        })?;
+    let project = project
+        .ok_or_else(|| ApiResponse::err_coded(ApiErrorCode::ProjectMissing, "Project not found"))?;
     let resolved = scanner::resolve_host_path(&project.path);
     if !resolved.exists() {
-        return Err(format!("Project path not found: {}", resolved.display()));
+        return Err(Box::new(missing_project_folder(&resolved)));
     }
     Ok(resolved)
+}
+
+fn missing_project_folder<T: serde::Serialize>(path: &std::path::Path) -> ApiResponse<T> {
+    let folder = path.display().to_string();
+    ApiResponse::err_coded(
+        ApiErrorCode::ProjectPathMissing,
+        format!("Project path not found: {folder}"),
+    )
+    .with_error_params([("folder".into(), folder)].into())
 }
 
 /// Return the active discussions that currently use the project's root
@@ -179,16 +194,23 @@ pub async fn git_status(
         .await
     {
         Ok((Some(project), exclusions)) => (project, exclusions),
-        Ok((None, _)) => return Json(ApiResponse::err("Project not found")),
-        Err(error) => return Json(ApiResponse::err(format!("DB error: {error}"))),
+        Ok((None, _)) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::ProjectMissing,
+                "Project not found",
+            ))
+        }
+        Err(error) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::ProjectReadFailed,
+                format!("DB error: {error}"),
+            ))
+        }
     };
     let (project, exclusions) = project_and_exclusions;
     let repo_path = scanner::resolve_host_path(&project.path);
     if !repo_path.exists() {
-        return Json(ApiResponse::err(format!(
-            "Project path not found: {}",
-            repo_path.display()
-        )));
+        return Json(missing_project_folder(&repo_path));
     }
 
     // KT-94 — the language bar is decorative, yet computing it inline made this
@@ -260,7 +282,7 @@ pub async fn git_status(
                 }
                 Json(ApiResponse::ok(status))
             }
-            Err(e) => Json(ApiResponse::err(e)),
+            Err(e) => Json(ApiResponse::err_coded(ApiErrorCode::DiscGitStatus, e)),
         };
     }
 
@@ -297,7 +319,7 @@ pub async fn git_status(
             }
             Json(ApiResponse::ok(status))
         }
-        Err(e) => Json(ApiResponse::err(e)),
+        Err(e) => Json(ApiResponse::err_coded(ApiErrorCode::DiscGitStatus, e)),
     }
 }
 
@@ -371,12 +393,15 @@ pub async fn git_diff(
 ) -> Json<ApiResponse<GitDiffResponse>> {
     // Path traversal protection
     if query.path.contains("..") {
-        return Json(ApiResponse::err("Invalid path"));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::DiscGitPath,
+            "Invalid path",
+        ));
     }
 
     let repo_path = match resolve_project_path(&state, &id).await {
         Ok(p) => p,
-        Err(e) => return Json(ApiResponse::err(e)),
+        Err(response) => return Json(*response),
     };
 
     let file_path = query.path.clone();
@@ -393,7 +418,7 @@ pub async fn git_diff(
 
     match result {
         Ok(diff) => Json(ApiResponse::ok(diff)),
-        Err(e) => Json(ApiResponse::err(e)),
+        Err(e) => Json(ApiResponse::err_coded(ApiErrorCode::DiscGitDiff, e)),
     }
 }
 
@@ -411,12 +436,15 @@ pub async fn git_blame(
             .components()
             .any(|component| !matches!(component, std::path::Component::Normal(_)))
     {
-        return Json(ApiResponse::err("Invalid source path"));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::ProjectGitSourcePath,
+            "Invalid source path",
+        ));
     }
 
     let repo_path = match resolve_project_path(&state, &id).await {
         Ok(path) => path,
-        Err(error) => return Json(ApiResponse::err(error)),
+        Err(response) => return Json(*response),
     };
     let file_path = query.path;
     let result = tokio::task::spawn_blocking(move || {
@@ -427,7 +455,7 @@ pub async fn git_blame(
 
     match result {
         Ok(blame) => Json(ApiResponse::ok(blame)),
-        Err(error) => Json(ApiResponse::err(error)),
+        Err(error) => Json(ApiResponse::err_coded(ApiErrorCode::ProjectGitBlame, error)),
     }
 }
 
@@ -442,7 +470,7 @@ pub async fn git_commit_detail(
 ) -> Json<ApiResponse<crate::models::git::GitCommitDetail>> {
     let repo_path = match resolve_project_path(&state, &id).await {
         Ok(path) => path,
-        Err(error) => return Json(ApiResponse::err(error)),
+        Err(response) => return Json(*response),
     };
     let sha = query.sha;
     let result = tokio::task::spawn_blocking(move || {
@@ -453,7 +481,10 @@ pub async fn git_commit_detail(
 
     match result {
         Ok(detail) => Json(ApiResponse::ok(detail)),
-        Err(error) => Json(ApiResponse::err(error)),
+        Err(error) => Json(ApiResponse::err_coded(
+            ApiErrorCode::ProjectGitCommitDetail,
+            error,
+        )),
     }
 }
 
@@ -469,7 +500,7 @@ pub async fn git_commit_patch(
 ) -> Json<ApiResponse<crate::models::git::GitCommitPatch>> {
     let repo_path = match resolve_project_path(&state, &id).await {
         Ok(path) => path,
-        Err(error) => return Json(ApiResponse::err(error)),
+        Err(response) => return Json(*response),
     };
     let sha = query.sha;
     let result = tokio::task::spawn_blocking(move || {
@@ -480,7 +511,10 @@ pub async fn git_commit_patch(
 
     match result {
         Ok(patch) => Json(ApiResponse::ok(patch)),
-        Err(error) => Json(ApiResponse::err(error)),
+        Err(error) => Json(ApiResponse::err_coded(
+            ApiErrorCode::ProjectGitCommitDetail,
+            error,
+        )),
     }
 }
 
@@ -491,7 +525,7 @@ pub async fn git_branches(
 ) -> Json<ApiResponse<GitBranchesResponse>> {
     let repo_path = match resolve_project_path(&state, &id).await {
         Ok(path) => path,
-        Err(error) => return Json(ApiResponse::err(error)),
+        Err(response) => return Json(*response),
     };
     let result =
         tokio::task::spawn_blocking(move || crate::api::git_ops::run_git_branches(&repo_path))
@@ -500,7 +534,10 @@ pub async fn git_branches(
 
     match result {
         Ok(branches) => Json(ApiResponse::ok(branches)),
-        Err(error) => Json(ApiResponse::err(error)),
+        Err(error) => Json(ApiResponse::err_coded(
+            ApiErrorCode::ProjectGitBranches,
+            error,
+        )),
     }
 }
 
@@ -512,13 +549,18 @@ pub async fn git_switch(
 ) -> Json<ApiResponse<GitBranchResponse>> {
     let repo_path = match resolve_project_path(&state, &id).await {
         Ok(path) => path,
-        Err(error) => return Json(ApiResponse::err(error)),
+        Err(response) => return Json(*response),
     };
     // Durable occupancy first: it cannot race, and its consequence (a broken test
     // mode restore point) is worse than an interrupted run.
     let in_test_mode = match test_mode_discussions(&state, &id).await {
         Ok(discussions) => discussions,
-        Err(error) => return Json(ApiResponse::err(error)),
+        Err(error) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::ProjectGitOccupancy,
+                error,
+            ))
+        }
     };
     if !in_test_mode.is_empty() {
         let discussions = in_test_mode
@@ -526,16 +568,24 @@ pub async fn git_switch(
             .map(|(discussion_id, title)| format!("\"{title}\" ({discussion_id})"))
             .collect::<Vec<_>>()
             .join(", ");
-        return Json(ApiResponse::err(format!(
-            "Cannot switch branch while test mode is holding this project's root \
-             checkout: {discussions}. Leave test mode from that discussion first — \
-             it restores the previous branch and pops its stash for you."
-        )));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::ProjectGitTest,
+            format!(
+                "Cannot switch branch while test mode is holding this project's root \
+                 checkout: {discussions}. Leave test mode from that discussion first — \
+                 it restores the previous branch and pops its stash for you."
+            ),
+        ));
     }
 
     let running = match running_direct_discussions(&state, &id).await {
         Ok(discussions) => discussions,
-        Err(error) => return Json(ApiResponse::err(error)),
+        Err(error) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::ProjectGitOccupancy,
+                error,
+            ))
+        }
     };
     if !running.is_empty() {
         let discussions = running
@@ -543,10 +593,13 @@ pub async fn git_switch(
             .map(|(discussion_id, title)| format!("\"{title}\" ({discussion_id})"))
             .collect::<Vec<_>>()
             .join(", ");
-        return Json(ApiResponse::err(format!(
-            "Cannot switch branch while an agent run is using this project's root worktree: \
-             {discussions}. Wait for it to finish or stop it explicitly first."
-        )));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::ProjectGitRunning,
+            format!(
+                "Cannot switch branch while an agent run is using this project's root worktree: \
+                 {discussions}. Wait for it to finish or stop it explicitly first."
+            ),
+        ));
     }
 
     let branch = request.branch;
@@ -558,7 +611,10 @@ pub async fn git_switch(
 
     match result {
         Ok(branch) => Json(ApiResponse::ok(branch)),
-        Err(error) => Json(ApiResponse::err(error)),
+        Err(error) => Json(ApiResponse::err_coded(
+            ApiErrorCode::ProjectGitSwitch,
+            error,
+        )),
     }
 }
 
@@ -570,12 +626,15 @@ pub async fn git_branch(
 ) -> Json<ApiResponse<GitBranchResponse>> {
     // Validate branch name (no spaces, no special chars)
     if req.name.is_empty() || req.name.contains(' ') || req.name.contains("..") {
-        return Json(ApiResponse::err("Invalid branch name"));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::ProjectGitBranchName,
+            "Invalid branch name",
+        ));
     }
 
     let repo_path = match resolve_project_path(&state, &id).await {
         Ok(p) => p,
-        Err(e) => return Json(ApiResponse::err(e)),
+        Err(response) => return Json(*response),
     };
 
     let branch_name = req.name.clone();
@@ -600,7 +659,10 @@ pub async fn git_branch(
 
     match result {
         Ok(resp) => Json(ApiResponse::ok(resp)),
-        Err(e) => Json(ApiResponse::err(e)),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::ProjectGitBranchCreate,
+            e,
+        )),
     }
 }
 
@@ -611,20 +673,29 @@ pub async fn git_commit(
     Json(req): Json<GitCommitRequest>,
 ) -> Json<ApiResponse<GitCommitResponse>> {
     if req.files.is_empty() {
-        return Json(ApiResponse::err("No files specified"));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::DiscGitFiles,
+            "No files specified",
+        ));
     }
     if req.message.is_empty() {
-        return Json(ApiResponse::err("Commit message is required"));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::DiscGitMessage,
+            "Commit message is required",
+        ));
     }
     for f in &req.files {
         if f.contains("..") {
-            return Json(ApiResponse::err(format!("Invalid file path: {}", f)));
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::DiscGitPath,
+                format!("Invalid file path: {}", f),
+            ));
         }
     }
 
     let repo_path = match resolve_project_path(&state, &id).await {
         Ok(p) => p,
-        Err(e) => return Json(ApiResponse::err(e)),
+        Err(response) => return Json(*response),
     };
 
     let files = req.files.clone();
@@ -639,7 +710,7 @@ pub async fn git_commit(
 
     match result {
         Ok(resp) => Json(ApiResponse::ok(resp)),
-        Err(e) => Json(ApiResponse::err(e)),
+        Err(e) => Json(ApiResponse::err_coded(ApiErrorCode::DiscGitCommit, e)),
     }
 }
 
@@ -650,7 +721,7 @@ pub async fn git_push(
 ) -> Json<ApiResponse<GitPushResponse>> {
     let repo_path = match resolve_project_path(&state, &id).await {
         Ok(p) => p,
-        Err(e) => return Json(ApiResponse::err(e)),
+        Err(response) => return Json(*response),
     };
 
     let github_env = crate::core::github_connection::env_for_launch(Some(&id)).await;
@@ -662,7 +733,7 @@ pub async fn git_push(
 
     match result {
         Ok(resp) => Json(ApiResponse::ok(resp)),
-        Err(e) => Json(ApiResponse::err(e)),
+        Err(e) => Json(ApiResponse::err_coded(ApiErrorCode::DiscGitPush, e)),
     }
 }
 
@@ -675,14 +746,18 @@ pub async fn project_exec(
 ) -> Json<ApiResponse<ExecResponse>> {
     let cmd = req.command.trim().to_string();
     if cmd.is_empty() {
-        return Json(ApiResponse::err("Empty command"));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::DiscGitCommandEmpty,
+            "Empty command",
+        ));
     }
 
     // Require full_access on at least one agent (only enforced when agents are installed)
     {
         let config = state.config.read().await;
         if config.agents.any_installed() && !config.agents.any_full_access() {
-            return Json(ApiResponse::err(
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::DiscGitAccess,
                 "Terminal requires full_access enabled on at least one agent",
             ));
         }
@@ -690,18 +765,26 @@ pub async fn project_exec(
 
     // Validate command against strict allowlist
     if let Err(msg) = crate::api::git_ops::validate_exec_command(&cmd) {
-        return Json(ApiResponse::err(msg));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::DiscGitCommandRefused,
+            msg,
+        ));
     }
 
     let repo_path = match resolve_project_path(&state, &id).await {
         Ok(p) => p,
-        Err(e) => return Json(ApiResponse::err(e)),
+        Err(response) => return Json(*response),
     };
 
     // Rate-limit concurrent exec calls via the shared agent semaphore
     let _permit = match state.agent_semaphore.acquire().await {
         Ok(p) => p,
-        Err(_) => return Json(ApiResponse::err("Server is shutting down")),
+        Err(_) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::DiscGitShutdown,
+                "Server is shutting down",
+            ))
+        }
     };
 
     let github_env = crate::core::github_connection::env_for_launch(Some(&id)).await;
@@ -713,7 +796,10 @@ pub async fn project_exec(
 
     match result {
         Ok(resp) => Json(ApiResponse::ok(resp)),
-        Err(e) => Json(ApiResponse::err(e)),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::DiscGitCommandFailed,
+            e,
+        )),
     }
 }
 
@@ -725,7 +811,7 @@ pub async fn create_pr(
 ) -> Json<ApiResponse<serde_json::Value>> {
     let repo_path = match resolve_project_path(&state, &id).await {
         Ok(p) => p,
-        Err(e) => return Json(ApiResponse::err(e)),
+        Err(response) => return Json(*response),
     };
 
     let title = req.title.clone();
@@ -740,7 +826,7 @@ pub async fn create_pr(
 
     match result {
         Ok(url) => Json(ApiResponse::ok(serde_json::json!({ "url": url }))),
-        Err(e) => Json(ApiResponse::err(e)),
+        Err(e) => Json(ApiResponse::err_coded(ApiErrorCode::DiscGitPullRequest, e)),
     }
 }
 
@@ -751,7 +837,7 @@ pub async fn pr_template(
 ) -> Json<ApiResponse<serde_json::Value>> {
     let repo_path = match resolve_project_path(&state, &id).await {
         Ok(p) => p,
-        Err(e) => return Json(ApiResponse::err(e)),
+        Err(response) => return Json(*response),
     };
 
     let branch = crate::core::cmd::git_cmd()

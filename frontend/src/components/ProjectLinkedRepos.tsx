@@ -16,6 +16,7 @@ import { useT } from '../lib/I18nContext';
 import { Dropdown } from './Dropdown';
 import { Notice } from './ui/Notice';
 import { projects as projectsApi } from '../lib/api';
+import { isLocalizedRefusal, localizedRefusal } from '../lib/userError';
 import type { LinkedRepo, LinkedRepoDocStatus } from '../types/generated';
 
 // 0.8.6 (#27) — autocomplete picker. Shape mirrors the backend
@@ -173,7 +174,7 @@ export function ProjectLinkedRepos({ projectId, currentRepos, onUpdate, inlineSu
       onUpdate();
       resetDraft();
     } catch (e) {
-      setError((e as Error).message || t('linkedRepos.saveError'));
+      setError(isLocalizedRefusal(e) ? localizedRefusal(e, t) : (e as Error).message || t('linkedRepos.saveError'));
     } finally {
       setSaving(false);
     }

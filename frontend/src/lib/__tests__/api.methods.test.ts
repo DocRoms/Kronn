@@ -108,6 +108,12 @@ describe('api.config (blob/form)', () => {
     await expect(config.importData(new File([''], 'x'))).rejects.toThrow(/corrupt archive/);
   });
 
+  it('keeps the import refusal code for the settings screen', async () => {
+    const body = { success: false, error: 'corrupt archive', error_code: 'setup_archive' };
+    fetchMock.mockResolvedValue({ ok: true, status: 200, json: async () => body });
+    await expect(config.importData(new File([''], 'x'))).rejects.toMatchObject({ code: 'setup_archive', body });
+  });
+
   it('importData throws on non-ok response', async () => {
     fetchMock.mockResolvedValue({ ok: false, status: 413, json: async () => ({}) });
     await expect(config.importData(new File([''], 'x'))).rejects.toThrow(/Import failed: 413/);

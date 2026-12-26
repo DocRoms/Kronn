@@ -673,7 +673,7 @@ pub fn stale_phases(step: &WorkflowStep) -> Vec<StalePhase> {
                 phase: "source",
                 source_alias: Some(source.alias.clone()),
                 refusal: format!(
-                    "Étape « {} » : source intégrée `{}` refusée. {refusal}. Rien n’a été lancé. Appelez directement le programme et indiquez le délai dans le champ prévu pour remplacer `timeout`.",
+                    "Step “{}” — Inline source `{}` was refused. {refusal}. Nothing ran. Call the program directly and set the time limit in the timeout field.",
                     step.name, source.alias
                 ),
             });
@@ -888,7 +888,7 @@ pub(crate) fn destructive_refusal(
         )
     } else {
         format!(
-            "Exec step `{step}`: refused `{cmd} {}` — {reason}. Reformulez l'étape sans cette opération destructive.",
+            "Exec step `{step}` refused `{cmd} {}` — {reason}. Rewrite the step without this destructive operation.",
             args.join(" ")
         )
     })
@@ -1062,17 +1062,13 @@ async fn execute_exec_step_under(
     let trimmed_workdir = work_dir.trim();
     if trimmed_workdir.is_empty() {
         return fail(step, start, format!(
-            "Exec step `{}`: aucun répertoire de travail. Ce workflow n'est attaché à aucun projet, donc \
-             il n'y a pas de `cwd` où exécuter `{}`. Solution : éditez le workflow et choisissez un projet \
-             dans « Configuration → Projet », puis relancez.",
+            "Exec step `{}` has no working directory for `{}` because the workflow has no project. Choose a project in Configuration → Project and run it again.",
             step.name, raw_command
         ));
     }
     if !std::path::Path::new(trimmed_workdir).exists() {
         return fail(step, start, format!(
-            "Exec step `{}`: répertoire de travail introuvable (`{}`). Le projet attaché au workflow \
-             pointe sur un chemin qui n'existe pas (renommé ? supprimé ? worktree non monté ?). \
-             Vérifiez le chemin du projet dans la page Configuration.",
+            "Exec step `{}` could not find the working directory (`{}`). Check the project path in Configuration. The directory may have moved or been deleted, or the worktree may be unmounted.",
             step.name, trimmed_workdir
         ));
     }
@@ -1294,9 +1290,9 @@ async fn execute_exec_step_under(
                 .map(|c| c.to_string())
                 .unwrap_or_else(|| "killed".into());
             return fail(step, start, format!(
-                "Exec step `{}`: setup `{} {}` failed (exit {}). \
-                 stderr (tail):\n{}\n\n— le main `{}` n'a PAS été exécuté. \
-                 Vérifiez que les dépendances peuvent s'installer dans le worktree (réseau, lockfile présent, scopes d'auth).",
+                "Exec step `{}` setup `{} {}` failed (exit {}). \
+                 Last lines of stderr\n{}\n\nThe main command `{}` did not run. \
+                 Check network access, the lockfile and permissions to install dependencies in the worktree.",
                 step.name,
                 setup_cmd,
                 setup_args.join(" "),
@@ -1357,9 +1353,8 @@ async fn execute_exec_step_under(
                 step,
                 start,
                 format!(
-                    "Exec step `{}`: le script `{script}` n'est pas un fichier ordinaire \
-                     (introuvable, périphérique ou lien vers un périphérique) ; refusé avant \
-                     exécution.",
+                    "Exec step `{}` refused to run `{script}`. The script must be a regular file. \
+                     It may be missing, a device or a link to a device.",
                     step.name
                 ),
             );
@@ -2583,7 +2578,7 @@ mod tests {
         );
         // Must mention the real cause + the fix.
         assert!(
-            outcome.result.output.contains("projet"),
+            outcome.result.output.contains("project"),
             "error must point at the missing project, got: {}",
             outcome.result.output
         );
@@ -2602,8 +2597,14 @@ mod tests {
         .await;
         assert_eq!(outcome.result.status, RunStatus::Failed);
         assert!(
-            outcome.result.output.contains("introuvable")
-                || outcome.result.output.contains("not found"),
+            outcome
+                .result
+                .output
+                .contains("could not find the working directory")
+                && outcome
+                    .result
+                    .output
+                    .contains("/this/path/does/not/exist/anywhere"),
             "got: {}",
             outcome.result.output
         );
@@ -2970,7 +2971,11 @@ mod tests {
             outcome.result.output
         );
         assert!(
-            !outcome.result.output.contains("main-NEVER-printed"),
+            outcome
+                .result
+                .output
+                .contains("The main command `echo` did not run")
+                && !outcome.result.output.contains("main-NEVER-printed"),
             "main echo must NOT have run after setup failure: {}",
             outcome.result.output
         );
@@ -3102,7 +3107,7 @@ mod tests {
             outcome.result.output
         );
         assert!(
-            outcome.result.output.contains("fichier ordinaire"),
+            outcome.result.output.contains("regular file"),
             "{}",
             outcome.result.output
         );
@@ -3134,7 +3139,7 @@ mod tests {
             outcome.result.output
         );
         assert!(
-            outcome.result.output.contains("fichier ordinaire"),
+            outcome.result.output.contains("regular file"),
             "{}",
             outcome.result.output
         );
@@ -3161,7 +3166,7 @@ mod tests {
             outcome.result.output
         );
         assert!(
-            outcome.result.output.contains("fichier ordinaire"),
+            outcome.result.output.contains("regular file"),
             "{}",
             outcome.result.output
         );

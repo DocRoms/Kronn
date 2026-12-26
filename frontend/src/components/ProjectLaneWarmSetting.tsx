@@ -4,7 +4,7 @@
 import { useEffect, useState } from 'react';
 import { Flame, Loader2 } from 'lucide-react';
 import { projects as projectsApi } from '../lib/api';
-import { userError } from '../lib/userError';
+import { isLocalizedRefusal, storedLocaleRefusal, userError } from '../lib/userError';
 import { settingsSectionPath } from '../lib/serverReason';
 import { LaneWarmFields } from './LaneWarmFields';
 import {
@@ -48,7 +48,7 @@ export function ProjectLaneWarmSetting({ projectId, t }: Props) {
         setSaved(loaded);
         setDraft(loaded);
       })
-      .catch(e => { if (live) setError(userError(e)); });
+      .catch(e => { if (live) setError(isLocalizedRefusal(e) ? storedLocaleRefusal(e) : userError(e)); });
     return () => { live = false; };
   }, [projectId]);
 
@@ -76,7 +76,7 @@ export function ProjectLaneWarmSetting({ projectId, t }: Props) {
       setWorkspace(next);
       setSaved(draft);
     } catch (e) {
-      setError(userError(e));
+      setError(isLocalizedRefusal(e) ? storedLocaleRefusal(e) : userError(e));
     } finally {
       setSaving(false);
     }

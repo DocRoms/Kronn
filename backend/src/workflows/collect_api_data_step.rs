@@ -202,7 +202,7 @@ pub async fn execute_collect_api_data_step(
                         source.alias.clone(),
                         source.required,
                         format!(
-                            "Source `{}` refusée avant exécution — {message}",
+                            "Source `{}` was refused before execution — {message}",
                             source.alias
                         ),
                     )
@@ -224,13 +224,11 @@ pub async fn execute_collect_api_data_step(
                     let refusal = match block {
                         Ok(None) => None,
                         Ok(Some(block)) => Some(format!(
-                            "Source `{}` refusée : un humain a bloqué `{}` venant des agents dans ce \
-                             projet (refus de « {} »). Le niveau de confiance ne l'approuve plus ; un \
-                             humain doit approuver l'étape ou lever le blocage.",
+                            "Source `{}` was refused because a human blocked `{}` from agents in this project (Quick Exec “{}” was refused). The trust level no longer grants approval. A human must approve the step or lift the block.",
                             source.alias, block.binary, block.quick_exec_name
                         )),
                         Err(error) => Some(format!(
-                            "Source `{}` refusée : blocages illisibles ({error})",
+                            "Source `{}` was refused because the blocks could not be read ({error}).",
                             source.alias
                         )),
                     };
@@ -420,8 +418,7 @@ fn refuse_agent_line_changed_during_run(
     }
     if started.is_some_and(|started| exec.updated_at > started) {
         anyhow::bail!(
-            "Action rapide CLI « {} » modifiée par un agent après le début de ce run : elle ne tourne pas \
-             dans ce run. Un humain relit la ligne et réactive le workflow ; le prochain run la lit.",
+            "An agent changed CLI quick action “{}” after this run started. It cannot run until a human reviews the command and reactivates the workflow. The next run will read the change.",
             exec.name
         );
     }

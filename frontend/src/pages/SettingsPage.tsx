@@ -32,7 +32,7 @@ import {
   Sun, Moon, Monitor, Terminal, Heart, Key, Gamepad2,
   Minimize2, Maximize2, Maximize, Settings2, Palette,
 } from 'lucide-react';
-import { userError } from '../lib/userError';
+import { settingsRefusal, userError } from '../lib/userError';
 import { Button } from '../components/ui/Button';
 import { IconButton } from '../components/ui/IconButton';
 import { useConfirm } from '../components/ui/useConfirm';
@@ -237,7 +237,7 @@ export function SettingsPage({
     // A declined code is a choice, not a failure (KT-2332).
     if (isStrongDeclined(err)) return;
     console.warn('Settings action failed:', err);
-    toast(t('common.actionFailed', userError(err)), 'error');
+    toast(t('common.actionFailed', settingsRefusal(err, t, userError(err))), 'error');
   }, [toast, t]);
 
   // Secret-code state — local to the appearance card. The code is never
@@ -447,7 +447,7 @@ export function SettingsPage({
     try {
       adoptToken(await configApi.regenerateAuthToken());
       toast(t('config.authRegenerated'), 'success');
-    } catch (error) { if (!isStrongDeclined(error)) toast(t('config.authRegenError'), 'error'); }
+    } catch (error) { if (!isStrongDeclined(error)) toast(settingsRefusal(error, t, t('config.authRegenError')), 'error'); }
   };
 
   // Internal API calls
@@ -1275,7 +1275,7 @@ export function SettingsPage({
                     setAuthVisible(true);
                     void navigator.clipboard?.writeText(newToken).catch(() => undefined);
                     toast(t('config.authActivated'), 'success');
-                  } catch (error) { if (!isStrongDeclined(error)) toast(t('config.authRegenError'), 'error'); }
+                  } catch (error) { if (!isStrongDeclined(error)) toast(settingsRefusal(error, t, t('config.authRegenError')), 'error'); }
                 }} data-testid="settings-auth-create">
                   {t('config.authActivate')}
                 </Button>
@@ -1484,7 +1484,7 @@ export function SettingsPage({
                   toast(t('config.dbBackupSuccess', result.backup_path), 'success');
                 } catch (err) {
                   console.warn('DB backup failed:', err);
-                  toast(t('config.dbBackupError'), 'error');
+                  toast(settingsRefusal(err, t, t('config.dbBackupError')), 'error');
                 }
               }}
             >
@@ -1532,7 +1532,7 @@ export function SettingsPage({
                     }
                     toast(t('config.importSuccess'), 'success');
                   } catch (err) {
-                    if (!isStrongDeclined(err)) toast(t('config.importError'), 'error');
+                    if (!isStrongDeclined(err)) toast(settingsRefusal(err, t, t('config.importError')), 'error');
                   }
                 };
                 input.click();

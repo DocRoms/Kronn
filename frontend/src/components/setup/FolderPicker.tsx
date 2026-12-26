@@ -1,3 +1,4 @@
+import { settingsRefusal } from '../../lib/userError';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { setup as setupApi } from '../../lib/api';
 import type { BrowseListing } from '../../types/generated';
@@ -39,7 +40,7 @@ export function FolderPicker({ selected, onConfirm, onClose, single = false }: P
       const next = await setupApi.browse(path);
       if (request === requests.latest) setListing(next);
     } catch (e) {
-      if (request === requests.latest) setError(e instanceof Error ? e.message : String(e));
+      if (request === requests.latest) setError(settingsRefusal(e));
     } finally {
       if (request === requests.latest) setLoading(false);
     }
@@ -54,7 +55,7 @@ export function FolderPicker({ selected, onConfirm, onClose, single = false }: P
     setupApi
       .browse()
       .then(first => { if (request === requests.latest) setListing(first); })
-      .catch(e => { if (request === requests.latest) setError(e instanceof Error ? e.message : String(e)); })
+      .catch(e => { if (request === requests.latest) setError(settingsRefusal(e)); })
       .finally(() => { if (request === requests.latest) setLoading(false); });
     return () => { requests.latest++; };
   }, []);

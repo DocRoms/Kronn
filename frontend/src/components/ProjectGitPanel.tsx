@@ -9,6 +9,8 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { projects } from '../lib/api';
+import { isLocalizedRefusal, localizedRefusal } from '../lib/userError';
+import { ApiRequestError } from '../lib/apiRequestError';
 import { useT } from '../lib/I18nContext';
 import type { GitBranchesResponse } from '../types/generated';
 
@@ -31,7 +33,7 @@ export function ProjectGitPanel({ projectId, onBranchChanged }: ProjectGitPanelP
   const [selectedBranch, setSelectedBranch] = useState('');
   const [loading, setLoading] = useState(true);
   const [switching, setSwitching] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState<string | ApiRequestError>('');
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -41,7 +43,9 @@ export function ProjectGitPanel({ projectId, onBranchChanged }: ProjectGitPanelP
       setOverview(next);
       setSelectedBranch(next.current_branch);
     } catch (loadError) {
-      setError(loadError instanceof Error ? loadError.message : String(loadError));
+      setError(loadError instanceof ApiRequestError && isLocalizedRefusal(loadError)
+        ? loadError
+        : loadError instanceof Error ? loadError.message : String(loadError));
     } finally {
       setLoading(false);
     }
@@ -70,7 +74,9 @@ export function ProjectGitPanel({ projectId, onBranchChanged }: ProjectGitPanelP
       await load();
       onBranchChanged(result.branch);
     } catch (switchError) {
-      setError(switchError instanceof Error ? switchError.message : String(switchError));
+      setError(switchError instanceof ApiRequestError && isLocalizedRefusal(switchError)
+        ? switchError
+        : switchError instanceof Error ? switchError.message : String(switchError));
     } finally {
       setSwitching(false);
     }
@@ -111,7 +117,7 @@ export function ProjectGitPanel({ projectId, onBranchChanged }: ProjectGitPanelP
       {error && (
         <div className="project-git-error" role="alert">
           <AlertTriangle size={15} />
-          <span>{error}</span>
+          <span>{typeof error === 'string' ? error : localizedRefusal(error, t)}</span>
         </div>
       )}
 

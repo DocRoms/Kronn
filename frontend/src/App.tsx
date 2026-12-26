@@ -1,3 +1,4 @@
+import { settingsRefusal } from './lib/userError';
 import { useState, useEffect, useRef, useCallback, useMemo, lazy, Suspense } from 'react';
 import { Navigate, Outlet, useLocation } from 'react-router';
 import { setup as setupApi, config as configApi, health as healthApi } from './lib/api';
@@ -169,7 +170,7 @@ export function App() {
     }).catch(e => {
       // A failed reset opens the bell on it (the backend names what was not done);
       // a declined code reset nothing and reports nothing.
-      if (!isStrongDeclined(e)) setResetError(e instanceof Error ? e.message : String(e));
+      if (!isStrongDeclined(e)) setResetError(settingsRefusal(e));
       fetchStatus(true);
     });
   }, [applySetupStatus, fetchStatus]);

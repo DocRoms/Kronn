@@ -2255,7 +2255,7 @@ async fn another_project_s_quick_exec_is_refused_in_a_workflow() {
     assert!(
         response["error"]
             .as_str()
-            .is_some_and(|error| error.contains("autre projet")),
+            .is_some_and(|error| error.contains("another project")),
         "{response}"
     );
 }

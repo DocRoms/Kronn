@@ -2,7 +2,7 @@ import '../pages/Dashboard.css';
 import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import { planning, projects as projectsApi, externalApi, type ExternalApiConnectionView } from '../lib/api';
 import { useT } from '../lib/I18nContext';
-import { projectLocationRefusal, userError } from '../lib/userError';
+import { isLocalizedRefusal, localizedRefusal, projectLocationRefusal, userError } from '../lib/userError';
 import { isUnverifiedAgentsRefusal } from '../lib/auditRefusal';
 import { useIsMobile } from '../hooks/useMediaQuery';
 import { isValidationDisc, isBriefingDisc, isBootstrapDisc, isTrackerMcp } from '../lib/constants';
@@ -797,7 +797,7 @@ export function ProjectCard({
       await projectsApi.delete(id, hard);
     } catch (e) {
       // A declined code deletes nothing: the dialog stays open, with no error.
-      if (!isStrongDeclined(e)) toast(t('collection.deleteError', userError(e)), 'error');
+      if (!isStrongDeclined(e)) toast(isLocalizedRefusal(e) ? localizedRefusal(e, t) : t('collection.deleteError', userError(e)), 'error');
       return;
     }
     setDeleteConfirmId(null);

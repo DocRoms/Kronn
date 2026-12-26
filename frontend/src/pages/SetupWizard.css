@@ -113,6 +113,8 @@
 
 /* ── Error banner ────────────────────────────────────────── */
 .setup-error {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   background: rgba(var(--kr-error-rgb), 0.1);
   border: 1px solid rgba(var(--kr-error-rgb), 0.2);
   border-radius: var(--kr-r-lg);

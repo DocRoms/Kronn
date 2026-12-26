@@ -13,7 +13,7 @@ import type { CollectionSection } from './CollectionSection';
 import { IconButton } from './ui/IconButton';
 import { projects as projectsApi } from '../lib/api';
 import { useObjectPins } from '../hooks/useObjectPins';
-import { userError } from '../lib/userError';
+import { isLocalizedRefusal, localizedRefusal, userError } from '../lib/userError';
 import { useCollectionView } from '../hooks/useCollectionView';
 import { projectPath, type ProjectLocation } from '../lib/routes';
 import type { Project, AgentDetection, AuditProgress, DriftCheckResponse, Discussion, Skill, McpConfigDisplay, ModelTiersConfig, WorkflowSummary } from '../types/generated';
@@ -141,7 +141,7 @@ export function ProjectList({
       await projectsApi.update(id, { pinned });
       onRefetch();
     },
-    onError: error => toast(t('collection.favoriteError', userError(error)), 'error'),
+    onError: error => toast(isLocalizedRefusal(error) ? localizedRefusal(error, t) : t('collection.favoriteError', userError(error)), 'error'),
   });
   const shellRootRef = useRef<HTMLDivElement | null>(null);
   const [dockerRunningIds, setDockerRunningIds] = useState<Set<string>>(new Set());
@@ -306,7 +306,7 @@ export function ProjectList({
       onRefetch();
       toast(tp('collection.deleteSuccess', deleted.length), 'success');
     }
-    if (failure !== undefined) toast(t('collection.deleteError', userError(failure)), 'error');
+    if (failure !== undefined) toast(isLocalizedRefusal(failure) ? localizedRefusal(failure, t) : t('collection.deleteError', userError(failure)), 'error');
     if (codesRanOut) toast(t('collection.deleteCodesRanOut'), 'error');
     if (left !== undefined) throw left;
   };

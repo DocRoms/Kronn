@@ -6,6 +6,7 @@
 // section lets the user wrap the key under a passphrase (Argon2id, backend
 // /config/recovery/*) and hands back a RECOVERY CODE to store off-machine.
 // Strongly-offered but non-blocking: a nudge when unconfigured, never a gate.
+import { settingsRefusal } from '../../lib/userError';
 import { useState, useEffect } from 'react';
 import { config as configApi } from '../../lib/api';
 import { triggerDownload } from '../../lib/downloadBlob';
@@ -93,7 +94,7 @@ export function RecoverySection({ toast, t }: RecoverySectionProps) {
         dropNotice('key:beside-data');
         toast(t('settings.recovery.codeNotShown'), 'error');
       } else {
-        toast(e instanceof Error ? e.message : String(e), 'error');
+        toast(settingsRefusal(e, t), 'error');
       }
     } finally {
       setSaving(false);
@@ -128,7 +129,7 @@ export function RecoverySection({ toast, t }: RecoverySectionProps) {
       toast(t('settings.recovery.saved'), 'success');
     } catch (e) {
       if (isStrongDeclined(e)) return;
-      toast(e instanceof Error ? e.message : String(e), 'error');
+      toast(settingsRefusal(e, t), 'error');
     } finally {
       setSaving(false);
     }
@@ -146,7 +147,7 @@ export function RecoverySection({ toast, t }: RecoverySectionProps) {
       setStatus(await configApi.getRecoveryStatus());
     } catch (e) {
       if (isStrongDeclined(e)) return;
-      toast(e instanceof Error ? e.message : String(e), 'error');
+      toast(settingsRefusal(e, t), 'error');
     } finally {
       setDeleting(null);
     }

@@ -3,6 +3,7 @@ import {
   Code2, FileCode2, FileEdit, GitCommitHorizontal, GitCompareArrows, Loader2, RefreshCw, X,
 } from 'lucide-react';
 import { projects as projectsApi } from '../lib/api';
+import { isLocalizedRefusal, storedLocaleRefusal } from '../lib/userError';
 import { useT } from '../lib/I18nContext';
 import type { GitCommitPatch, GitFileStatus, GitStatusResponse } from '../types/generated';
 import { splitPatchByFile } from '../lib/commit-patch';
@@ -37,7 +38,7 @@ export function ProjectCodePanel({ projectId, initialPath, initialLine, onPathCh
   const [activeCommitPath, setActiveCommitPath] = useState<string | null>(null);
   const [status, setStatus] = useState<GitStatusResponse | null>(null);
   const [statusLoading, setStatusLoading] = useState(false);
-  const [statusError, setStatusError] = useState(false);
+  const [statusError, setStatusError] = useState<string | null>(null);
   const [selected, setSelected] = useState<SelectedDiff | null>(null);
   const [diff, setDiff] = useState('');
   const [diffLoading, setDiffLoading] = useState(false);
@@ -67,8 +68,8 @@ export function ProjectCodePanel({ projectId, initialPath, initialLine, onPathCh
     try {
       const response = await projectsApi.gitDiff(projectId, next.path, next.committed);
       setDiff(response.diff);
-    } catch {
-      setDiff(t('projects.code.loadError'));
+    } catch (error) {
+      setDiff(isLocalizedRefusal(error) ? storedLocaleRefusal(error) : t('projects.code.loadError'));
     } finally {
       setDiffLoading(false);
     }
@@ -76,7 +77,7 @@ export function ProjectCodePanel({ projectId, initialPath, initialLine, onPathCh
 
   const loadStatus = useCallback(async () => {
     setStatusLoading(true);
-    setStatusError(false);
+    setStatusError(null);
     try {
       const response = await projectsApi.gitStatus(projectId);
       setStatus(response);
@@ -90,12 +91,12 @@ export function ProjectCodePanel({ projectId, initialPath, initialLine, onPathCh
         setSelected(null);
         setDiff('');
       }
-    } catch {
-      setStatusError(true);
+    } catch (error) {
+      setStatusError(isLocalizedRefusal(error) ? storedLocaleRefusal(error) : t('projects.code.loadError'));
     } finally {
       setStatusLoading(false);
     }
-  }, [loadDiff, projectId]);
+  }, [loadDiff, projectId, t]);
 
   const openCommit = useCallback(async (sha: string) => {
     // Open A, open B, then A answers last: without this generation the patch of
@@ -115,11 +116,11 @@ export function ProjectCodePanel({ projectId, initialPath, initialLine, onPathCh
       setCommitPatch(patch);
     } catch (error) {
       if (commitRequestRef.current !== generation) return;
-      setCommitError(String(error));
+      setCommitError(isLocalizedRefusal(error) ? storedLocaleRefusal(error) : t('projects.code.commitLoadError'));
     } finally {
       if (commitRequestRef.current === generation) setCommitLoading(false);
     }
-  }, [projectId]);
+  }, [projectId, t]);
 
   const closeCommit = useCallback(() => {
     commitRequestRef.current += 1;
@@ -225,7 +226,7 @@ export function ProjectCodePanel({ projectId, initialPath, initialLine, onPathCh
             )}
           </header>
           {commitError ? (
-            <div className="project-code-state">{t('projects.code.commitLoadError')}</div>
+            <div className="project-code-state">{commitError}</div>
           ) : !commitLoading && commitPatch && commitPatch.patch.trim() === '' ? (
             <div className="project-code-state">{t('projects.code.commitEmpty')}</div>
           ) : (
@@ -278,7 +279,7 @@ export function ProjectCodePanel({ projectId, initialPath, initialLine, onPathCh
       ) : statusLoading && !status ? (
         <div className="project-code-state"><Loader2 size={18} className="spin" /></div>
       ) : statusError && !status ? (
-        <div className="project-code-state">{t('projects.code.loadError')}</div>
+        <div className="project-code-state">{statusError}</div>
       ) : !status || allFiles.length === 0 ? (
         <div className="project-code-state">
           <FileCode2 size={22} />

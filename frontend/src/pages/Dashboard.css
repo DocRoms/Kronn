@@ -3938,6 +3938,11 @@ button.dash-badge-tech-debt {
   font-size: var(--kr-fs-2xs);
 }
 
+.project-git-error span {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .project-git-error,
 .project-git-state {
   display: flex;

@@ -1,6 +1,7 @@
 // KT-1007 — the way forward when the key is lost for good (no passphrase, no
 // code): the locked secrets are kept in a file and removed, a new key starts,
 // and everything not encrypted (discussions, projects, workflows) stays.
+import { settingsRefusal } from '../lib/userError';
 import { useState } from 'react';
 import { config as configApi } from '../lib/api';
 import { Button } from './ui/Button';
@@ -27,7 +28,7 @@ export function StartNewKeyPanel({ t, onDone }: StartNewKeyPanelProps) {
     try {
       setResult(await configApi.startNewKey());
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(settingsRefusal(e, t));
     } finally {
       setBusy(false);
     }

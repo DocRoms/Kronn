@@ -1203,7 +1203,7 @@ async fn a_run_refuses_an_agent_line_changed_after_it_started() {
     let ran = collect(&fx, "qe-before", Some("run-1")).await;
     assert!(before.exists(), "saved before the run: runs ({ran})");
     let refused = collect(&fx, "qe-after", Some("run-1")).await;
-    assert!(refused.contains("après le début de ce run"), "{refused}");
+    assert!(refused.contains("after this run started"), "{refused}");
     assert!(!after.exists(), "changed during the run: refused");
 }
 

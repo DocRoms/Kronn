@@ -968,10 +968,11 @@ fn api_error_code_strings_are_stable_snake_case() {
 }
 
 /// KT-2328 — the server names a step kind as the wizard does: each term is the
-/// kind's French label in fr.ts.
+/// kind's label in the corresponding wizard locale.
 #[test]
 fn every_step_kind_reads_as_the_wizard_names_it() {
     let fr = include_str!("../../../frontend/src/lib/i18n/locales/fr.ts");
+    let en = include_str!("../../../frontend/src/lib/i18n/locales/en.ts");
     for kind in StepType::ALL {
         let key = match kind {
             StepType::Agent => "wiz.stepTypeAgent",
@@ -993,6 +994,8 @@ fn every_step_kind_reads_as_the_wizard_names_it() {
         };
         let entry = format!("'{key}': '{}',", kind.interface_term());
         assert!(fr.contains(&entry), "fr.ts has no {entry}");
+        let entry = format!("'{key}': '{}',", kind.interface_term_en());
+        assert!(en.contains(&entry), "en.ts has no {entry}");
     }
 }
 

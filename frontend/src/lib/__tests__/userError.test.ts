@@ -14,6 +14,9 @@ describe('userError', () => {
         + 'passe la valeur en argument séparé après le script… Arguments proposés : ["-c","import sys\\nprint(sys.argv[1])","{{ticket}}"]';
       expect(userError(new Error(refusal))).toBe(refusal);
       expect(userError(refusal.replace('Action rapide CLI', 'Étape Exec'))).toBe(refusal.replace('Action rapide CLI', 'Étape Exec'));
+      // A timeout field in a step refusal is unrelated to a network timeout.
+      const source = 'Step Collect data “Suivi”, source “CI” — Timeout must be between 1 and 1800 seconds.';
+      expect(userError(new Error(source))).toBe(source);
       // A server from before KT-2328 still names it « Step Exec ».
       expect(userError(refusal.replace('Action rapide CLI', 'Step Exec'))).toBe(refusal.replace('Action rapide CLI', 'Step Exec'));
       // A server from before the rename still names it « Quick Exec ».
@@ -364,6 +367,114 @@ describe('localizedRefusal (KT-2270)', () => {
     ['peer_share', 'Server detail', {}, null],
     ['peer_file', 'Server detail', {}, null],
     ['peer_model', 'Server detail', { max: '17' }, '17'],
+    ['setup_docker_bind', 'Server detail', {}, null],
+    ['setup_public_origin', 'Server detail', {}, null],
+    ['setup_proxy_origin', 'Server detail', {}, null],
+    ['setup_plain_http', 'Server detail', {}, null],
+    ['setup_save', 'Server detail', {}, null],
+    ['setup_complete', 'Server detail', {}, null],
+    ['setup_key_value', 'Server detail', {}, null],
+    ['setup_key_missing', 'Server detail', {}, null],
+    ['setup_locale', 'Server detail', {}, null],
+    ['setup_context_mode', 'Server detail', {}, null],
+    ['setup_check_mode', 'Server detail', {}, null],
+    ['setup_voice', 'Server detail', {}, null],
+    ['setup_access', 'Server detail', {}, null],
+    ['setup_access_unchanged', 'Server detail', {}, null],
+    ['setup_access_save', 'Server detail', {}, null],
+    ['setup_switch_off', 'Server detail', {}, null],
+    ['setup_level_off', 'Server detail', {}, null],
+    ['setup_concurrency', 'Server detail', {}, null],
+    ['setup_connection_tools', 'Server detail', {}, null],
+    ['setup_tools', 'Server detail', {}, null],
+    ['setup_color', 'Server detail', {}, null],
+    ['setup_custom_color', 'Server detail', {}, null],
+    ['setup_tiers', 'Server detail', {}, null],
+    ['setup_thresholds', 'Server detail', {}, null],
+    ['setup_origin', 'Server detail', {}, null],
+    ['setup_timezone', 'Server detail', {}, null],
+    ['setup_home', 'Server detail', {}, null],
+    ['setup_import_keys', 'Server detail', {}, null],
+    ['setup_database', 'Server detail', {}, null],
+    ['setup_memory', 'Server detail', {}, null],
+    ['setup_backup_path', 'Server detail', {}, null],
+    ['setup_backup_folder', 'Server detail', {}, null],
+    ['setup_backup', 'Server detail', {}, null],
+    ['setup_compact', 'Server detail', {}, null],
+    ['setup_upload', 'Server detail', {}, null],
+    ['setup_multipart', 'Server detail', {}, null],
+    ['setup_archive', 'Server detail', {}, null],
+    ['setup_import', 'Server detail', {}, null],
+    ['setup_json', 'Server detail', {}, null],
+    ['setup_proxy_reset', 'Server detail', {}, null],
+    ['setup_reset', 'Server detail', {}, null],
+    ['setup_reset_folder', 'Server detail', {}, null],
+    ['setup_reset_keys', 'Server detail', {}, null],
+    ['setup_reset_config', 'Server detail', {}, null],
+    ['setup_reset_restart', 'Server detail', {}, null],
+    ['setup_directory', 'Server detail', {}, null],
+    ['setup_key_active', 'Server detail', {}, null],
+    ['setup_set_aside', 'Server detail', {}, null],
+    ['setup_new_key', 'Server detail', {}, null],
+    ['setup_delete_aside', 'Server detail', {}, null],
+    ['setup_recovery', 'Server detail', {}, null],
+    ['setup_restored', 'Server detail', {}, null],
+    ['setup_restore', 'Server detail', {}, null],
+    ['setup_reencrypted', 'Server detail', {}, null],
+    ['setup_reencrypt', 'Server detail', {}, null],
+    ['setup_scheme', 'Server detail', {}, null],
+    ['setup_open', 'Server detail', {}, null],
+    ['setup_browse', 'Server detail', {}, null],
+    ['setup_fallback_model', 'Server detail', {}, null],
+    ['setup_fallback_unknown', 'Server detail', {}, null],
+    ['setup_fallback_mode', 'Server detail', {}, null],
+    ['setup_fallback_chain', 'Server detail', {}, null],
+    ['setup_fallback_media', 'Server detail', {}, null],
+    ['setup_fallback_agent', 'Server detail', {}, null],
+    ['source_bind', 'Server detail', {}, null],
+    ['source_reply', 'Server detail', {}, null],
+    ['source_author', 'Server detail', {}, null],
+    ['source_mentions', 'Server detail', {}, null],
+    ['source_session', 'Server detail', {}, null],
+    ['source_length', 'Server detail', { agent: '17', session: '18' }, '17'],
+    ['source_link', 'Server detail', {}, null],
+    ['source_confirm', 'Server detail', {}, null],
+    ['source_transfer_fields', 'Server detail', {}, null],
+    ['source_transfer_length', 'Server detail', { agent: '17', session: '18', discussion: '19' }, '17'],
+    ['source_transfer', 'Server detail', {}, null],
+    ['source_status', 'Server detail', {}, null],
+    ['source_unlink', 'Server detail', {}, null],
+    ['source_find', 'Server detail', {}, null],
+    ['source_query', 'Server detail', {}, null],
+    ['source_search', 'Server detail', {}, null],
+    ['source_bindings', 'Server detail', {}, null],
+    ['project_git_blame', 'Server detail', {}, null],
+    ['project_git_commit_detail', 'Server detail', {}, null],
+    ['project_git_branches', 'Server detail', {}, null],
+    ['project_git_occupancy', 'Server detail', {}, null],
+    ['project_git_test', 'Server detail', {}, null],
+    ['project_git_running', 'Server detail', {}, null],
+    ['project_git_switch', 'Server detail', {}, null],
+    ['project_git_branch_name', 'Server detail', {}, null],
+    ['project_git_branch_create', 'Server detail', {}, null],
+    ['project_git_source_path', 'Server detail', {}, null],
+    ['project_list', 'Server detail', {}, null],
+    ['project_scan', 'Server detail', {}, null],
+    ['project_hidden_path', 'Server detail', {}, null],
+    ['project_protected_delete', 'Server detail', {}, null],
+    ['project_remove_folder', 'Server detail', {}, null],
+    ['project_remove', 'Server detail', {}, null],
+    ['project_rust_roots', 'Server detail', {}, null],
+    ['project_hook_limit', 'Server detail', { hook: '17', max: '18' }, '17'],
+    ['project_worktree_roots', 'Server detail', {}, null],
+    ['project_warm', 'Server detail', {}, null],
+    ['project_linked_name', 'Server detail', { position: '17' }, '17'],
+    ['project_linked_location', 'Server detail', { position: '17' }, '17'],
+    ['project_linked_kind', 'Server detail', { position: '17' }, '17'],
+    ['project_linked_missing', 'Server detail', { name: '17', folder: '18' }, '17'],
+    ['project_linked_limit', 'Server detail', { max: '17' }, '17'],
+    ['project_linked_busy', 'Server detail', {}, null],
+    ['project_linked_candidates', 'Server detail', {}, null],
     ['discussion_assistant', 'Server detail', {}, null],
     ['discussion_batch_delete', 'Server detail', {}, null],
     ['discussion_creation', 'Server detail', {}, null],
@@ -585,8 +696,18 @@ describe('localizedRefusal (KT-2270)', () => {
     );
   });
 
+  it.each([
+    ['setup_import', 'refusal.setupImport', 'Import aborted, nothing was changed: project unavailable'],
+    ['setup_archive', 'refusal.setupArchive', 'data.json exceeds the 512-byte decompressed limit'],
+  ] as const)('keeps the original cause of %s below the translated message', (code, key, detail) => {
+    const error = new ApiRequestError(detail, code, { error: detail });
+    for (const locale of [en, fr, es, zh] as Record<string, string>[]) {
+      expect(localizedRefusal(error, k => locale[k] ?? k)).toBe(`${locale[key]}\n${detail}`);
+    }
+  });
+
   it('names the refused step and keeps the offending program in a notification', () => {
-    const raw = 'The program cargo is missing from the allowlist.';
+    const raw = 'Step Exec “Build” — Binary `cargo` is missing from the workflow allowlist. Allowed binaries [git].';
     const error = new ApiRequestError(raw, 'workflow_command', { error: raw, error_params: { step: 'Build' } });
     for (const locale of [en, fr, es, zh] as Record<string, string>[]) {
       const translate = (key: string, ...args: (string | number)[]) =>

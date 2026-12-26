@@ -2339,23 +2339,23 @@ async fn a_step_saves_several_shadows_and_refuses_a_bad_one() {
     assert!(read["data"]["steps"][1]["shadows"].is_null(), "{read}");
 
     for (bad, why) in [
-        (serde_json::json!([{"id": "a"}, {"id": "a"}]), "deux fois"),
-        (serde_json::json!([{"id": "Bad Id"}]), "de 1 à 40"),
+        (serde_json::json!([{"id": "a"}, {"id": "a"}]), "twice"),
+        (serde_json::json!([{"id": "Bad Id"}]), "1 to 40"),
         (
             serde_json::json!([{"id": "x", "sample_every": 0}]),
-            "un intervalle entre",
+            "an interval of",
         ),
         (
             serde_json::json!([{"id": "x", "prompt": {"type": "inline", "template": "  "}}]),
-            "le prompt est vide",
+            "prompt is empty",
         ),
         (
             serde_json::json!([{"id": "x", "budget": {"max_tokens": 0}}]),
-            "supérieure à zéro",
+            "greater than zero",
         ),
         (
             serde_json::json!([{"id": "x", "agent": {"agent": "Custom"}}]),
-            "indiquez la connexion",
+            "Specify the connection",
         ),
     ] {
         let (_, refused) = post_json(app.clone(), "/api/workflows", workflow(bad)).await;
@@ -2382,7 +2382,7 @@ async fn a_step_saves_several_shadows_and_refuses_a_bad_one() {
         outside["error"]
             .as_str()
             .unwrap_or_default()
-            .contains("en dehors de Kronn"),
+            .contains("outside Kronn"),
         "{outside}"
     );
     let (_, not_agent) = post_json(
@@ -2399,7 +2399,7 @@ async fn a_step_saves_several_shadows_and_refuses_a_bad_one() {
         not_agent["error"]
             .as_str()
             .unwrap_or_default()
-            .contains("étape Agent"),
+            .contains("Only Agent steps"),
         "{not_agent}"
     );
 
@@ -7939,7 +7939,7 @@ async fn a_trigger_step_launches_a_workflow_with_required_variables_and_links_bo
         undeclared["error"]
             .as_str()
             .unwrap_or_default()
-            .contains("ne déclare aucune variable de lancement"),
+            .contains("does not declare a launch variable named"),
         "{undeclared}"
     );
     let (_, secret) = post_json(
@@ -7958,7 +7958,7 @@ async fn a_trigger_step_launches_a_workflow_with_required_variables_and_links_bo
         secret["error"]
             .as_str()
             .unwrap_or_default()
-            .contains("Les secrets ne sont pas transmis"),
+            .contains("Secrets are never forwarded"),
         "{secret}"
     );
 
@@ -36724,17 +36724,17 @@ async fn a_step_saves_the_merge_of_its_shadows_and_refuses_a_bad_one() {
     for (bad, why) in [
         (
             serde_json::json!({"shadows": ["ghost"]}),
-            "absente de cette étape",
+            "missing from this step",
         ),
         (
             serde_json::json!({"shadows": ["qwen-local", "qwen-local"]}),
-            "deux fois",
+            "twice",
         ),
-        (serde_json::json!({"timeout_secs": 0}), "secondes"),
-        (serde_json::json!({"timeout_secs": 100000}), "secondes"),
+        (serde_json::json!({"timeout_secs": 0}), "seconds"),
+        (serde_json::json!({"timeout_secs": 100000}), "seconds"),
         (
             serde_json::json!({"agent": {"agent": "Custom"}}),
-            "indiquez la connexion",
+            "Specify the connection",
         ),
     ] {
         let (_, refused) = post_json(app.clone(), "/api/workflows", workflow(bad)).await;
@@ -36761,7 +36761,7 @@ async fn a_step_saves_the_merge_of_its_shadows_and_refuses_a_bad_one() {
         alone["error"]
             .as_str()
             .unwrap_or_default()
-            .contains("au moins une ombre"),
+            .contains("at least one shadow"),
         "{alone}"
     );
 }

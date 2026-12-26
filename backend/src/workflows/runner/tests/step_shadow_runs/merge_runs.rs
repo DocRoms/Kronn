@@ -723,16 +723,16 @@ fn a_merge_is_checked_when_a_person_saves_it() {
     assert!(with(picks(&["b"]), two()).is_ok(), "one shadow");
     assert!(with(picks(&["a", "b"]), two()).is_ok(), "several shadows");
     for (setting, shadows, reason) in [
-        (ShadowMerge::default(), vec![], "au moins une ombre"),
-        (picks(&["ghost"]), two(), "absente de cette étape"),
-        (picks(&["a", "a"]), two(), "deux fois"),
+        (ShadowMerge::default(), vec![], "at least one shadow"),
+        (picks(&["ghost"]), two(), "missing from this step"),
+        (picks(&["a", "a"]), two(), "twice"),
         (
             ShadowMerge {
                 timeout_secs: Some(0),
                 ..Default::default()
             },
             two(),
-            "secondes",
+            "seconds",
         ),
         (
             ShadowMerge {
@@ -740,7 +740,7 @@ fn a_merge_is_checked_when_a_person_saves_it() {
                 ..Default::default()
             },
             two(),
-            "secondes",
+            "seconds",
         ),
         (
             ShadowMerge {
@@ -748,7 +748,7 @@ fn a_merge_is_checked_when_a_person_saves_it() {
                 ..Default::default()
             },
             two(),
-            "indiquez la connexion",
+            "Specify the connection",
         ),
     ] {
         let error = with(setting, shadows).expect_err(reason);

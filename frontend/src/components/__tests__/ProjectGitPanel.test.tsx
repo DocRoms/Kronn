@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { projects } from '../../lib/api';
+import { ApiRequestError } from '../../lib/apiRequestError';
 import { ProjectGitPanel } from '../ProjectGitPanel';
 
 vi.mock('../../lib/I18nContext', () => ({
@@ -109,6 +110,19 @@ describe('ProjectGitPanel', () => {
       expect(projects.gitBranches).toHaveBeenCalledTimes(2);
       expect(onBranchChanged).toHaveBeenCalledWith('feature/safe');
     });
+  });
+
+  it('shows the discussion that holds the branch below the translated guidance', async () => {
+    const detail = 'Cannot switch branch during test mode: "Release" (disc-42)';
+    vi.mocked(projects.gitSwitchBranch).mockRejectedValueOnce(
+      new ApiRequestError(detail, 'project_git_test', { error: detail }),
+    );
+    const changed = vi.fn();
+    render(<ProjectGitPanel projectId="p" onBranchChanged={changed} />);
+    fireEvent.change(await screen.findByRole('combobox'), { target: { value: 'feature/safe' } });
+    fireEvent.click(screen.getByRole('button', { name: 'projects.git.switch' }));
+    expect((await screen.findByRole('alert')).textContent).toBe(`refusal.projectGitTest\n${detail}`);
+    expect(changed).not.toHaveBeenCalled();
   });
 
   it('keeps an actionable backend refusal visible', async () => {

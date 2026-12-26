@@ -1,3 +1,4 @@
+import { settingsRefusal } from '../../lib/userError';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { BarChart3, Minimize2 } from 'lucide-react';
 import { config } from '../../lib/api';
@@ -51,7 +52,7 @@ export function DbUsageChart() {
     try {
       setUsage(await config.dbUsage());
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      setError(settingsRefusal(cause));
     } finally {
       setLoading(false);
     }
@@ -72,7 +73,7 @@ export function DbUsageChart() {
       setCompaction(await config.dbCompact());
       setUsage(await config.dbUsage());
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      setError(settingsRefusal(cause));
     } finally {
       compactingRef.current = false;
       setCompacting(false);

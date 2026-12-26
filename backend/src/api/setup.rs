@@ -180,7 +180,10 @@ pub(crate) async fn set_scan_ignore(
     config.scan.ignore = patterns;
     match config::save(&config).await {
         Ok(_) => Json(ApiResponse::ok(())),
-        Err(e) => Json(ApiResponse::err(format!("Failed to save: {}", e))),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::SetupSave,
+            format!("Failed to save: {}", e),
+        )),
     }
 }
 
@@ -195,7 +198,10 @@ pub(crate) async fn set_scan_paths(
 
     match config::save(&config).await {
         Ok(_) => Json(ApiResponse::ok(())),
-        Err(e) => Json(ApiResponse::err(format!("Failed to save: {}", e))),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::SetupSave,
+            format!("Failed to save: {}", e),
+        )),
     }
 }
 
@@ -211,7 +217,10 @@ pub async fn complete(State(state): State<AppState>) -> Json<ApiResponse<()>> {
             *live = config;
             Json(ApiResponse::ok(()))
         }
-        Err(e) => Json(ApiResponse::err(format!("Failed to finalize: {}", e))),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::SetupComplete,
+            format!("Failed to finalize: {}", e),
+        )),
     }
 }
 
@@ -251,10 +260,16 @@ pub(crate) async fn save_api_key(
     let mut config = live.clone();
 
     if req.value.is_empty() || req.value.contains('*') {
-        return Json(ApiResponse::err("Invalid key value"));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::SetupKeyValue,
+            "Invalid key value",
+        ));
     }
     if let Err(locked) = crate::core::credential_store::refuse_credential_change() {
-        return Json(ApiResponse::err(locked));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::ConnectionLocked,
+            locked,
+        ));
     }
 
     let key = if let Some(ref id) = req.id {
@@ -264,7 +279,10 @@ pub(crate) async fn save_api_key(
             k.value = req.value.clone();
             k.clone()
         } else {
-            return Json(ApiResponse::err("Key not found"));
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::SetupKeyMissing,
+                "Key not found",
+            ));
         }
     } else {
         // Create new
@@ -302,7 +320,10 @@ pub(crate) async fn save_api_key(
                 active: key.active,
             }))
         }
-        Err(e) => Json(ApiResponse::err(format!("Failed to save: {}", e))),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::SetupSave,
+            format!("Failed to save: {}", e),
+        )),
     }
 }
 
@@ -336,10 +357,16 @@ pub(crate) async fn delete_api_key(
                 *live = config;
                 Json(ApiResponse::ok(()))
             }
-            Err(e) => Json(ApiResponse::err(format!("Failed to save: {}", e))),
+            Err(e) => Json(ApiResponse::err_coded(
+                ApiErrorCode::SetupSave,
+                format!("Failed to save: {}", e),
+            )),
         }
     } else {
-        Json(ApiResponse::err("Key not found"))
+        Json(ApiResponse::err_coded(
+            ApiErrorCode::SetupKeyMissing,
+            "Key not found",
+        ))
     }
 }
 
@@ -378,10 +405,16 @@ pub(crate) async fn activate_api_key(
                     .await;
                 Json(ApiResponse::ok(()))
             }
-            Err(e) => Json(ApiResponse::err(format!("Failed to save: {}", e))),
+            Err(e) => Json(ApiResponse::err_coded(
+                ApiErrorCode::SetupSave,
+                format!("Failed to save: {}", e),
+            )),
         }
     } else {
-        Json(ApiResponse::err("Key not found"))
+        Json(ApiResponse::err_coded(
+            ApiErrorCode::SetupKeyMissing,
+            "Key not found",
+        ))
     }
 }
 
@@ -430,7 +463,10 @@ pub(crate) async fn toggle_token_override(
         Ok(_) => (StatusCode::OK, Json(ApiResponse::ok(is_now_enabled))),
         Err(e) => (
             StatusCode::OK,
-            Json(ApiResponse::err(format!("Failed to save: {}", e))),
+            Json(ApiResponse::err_coded(
+                ApiErrorCode::SetupSave,
+                format!("Failed to save: {}", e),
+            )),
         ),
     }
 }
@@ -450,7 +486,10 @@ pub(crate) async fn save_language(
     config.language = lang;
     match config::save(&config).await {
         Ok(_) => Json(ApiResponse::ok(())),
-        Err(e) => Json(ApiResponse::err(format!("Failed to save: {}", e))),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::SetupSave,
+            format!("Failed to save: {}", e),
+        )),
     }
 }
 
@@ -473,16 +512,19 @@ pub(crate) async fn save_ui_language(
     // Validate — refuse random strings to avoid poisoning the config. We
     // accept only the locales the frontend actually ships.
     if !matches!(lang.as_str(), "fr" | "en" | "es" | "zh") {
-        return Json(ApiResponse::err(format!(
-            "Invalid ui_language '{}'. Expected fr|en|es|zh.",
-            lang
-        )));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::SetupLocale,
+            format!("Invalid ui_language '{}'. Expected fr|en|es|zh.", lang),
+        ));
     }
     let mut config = state.config.write().await;
     config.ui_language = lang;
     match config::save(&config).await {
         Ok(_) => Json(ApiResponse::ok(())),
-        Err(e) => Json(ApiResponse::err(format!("Failed to save: {}", e))),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::SetupSave,
+            format!("Failed to save: {}", e),
+        )),
     }
 }
 
@@ -507,7 +549,10 @@ pub(crate) async fn save_stt_model(
     };
     match config::save(&config).await {
         Ok(_) => Json(ApiResponse::ok(())),
-        Err(e) => Json(ApiResponse::err(format!("Failed to save: {}", e))),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::SetupSave,
+            format!("Failed to save: {}", e),
+        )),
     }
 }
 
@@ -553,16 +598,19 @@ pub(crate) async fn save_global_context_mode(
     Json(mode): Json<String>,
 ) -> Json<ApiResponse<()>> {
     if !matches!(mode.as_str(), "always" | "no_project" | "never") {
-        return Json(ApiResponse::err(format!(
-            "Invalid mode '{}'. Expected always|no_project|never.",
-            mode
-        )));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::SetupContextMode,
+            format!("Invalid mode '{}'. Expected always|no_project|never.", mode),
+        ));
     }
     let mut config = state.config.write().await;
     config.server.global_context_mode = mode;
     match config::save(&config).await {
         Ok(_) => Json(ApiResponse::ok(())),
-        Err(e) => Json(ApiResponse::err(format!("Failed to save: {}", e))),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::SetupSave,
+            format!("Failed to save: {}", e),
+        )),
     }
 }
 
@@ -582,10 +630,10 @@ pub(crate) async fn save_anti_hallucination_mode(
     Json(mode): Json<String>,
 ) -> Json<ApiResponse<()>> {
     if !crate::core::anti_halluc::is_valid_mode(&mode) {
-        return Json(ApiResponse::err(format!(
-            "Invalid mode '{}'. Expected off|warn|enforce.",
-            mode
-        )));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::SetupCheckMode,
+            format!("Invalid mode '{}'. Expected off|warn|enforce.", mode),
+        ));
     }
     let mut config = state.config.write().await;
     config.server.anti_hallucination_mode = mode.clone();
@@ -596,7 +644,10 @@ pub(crate) async fn save_anti_hallucination_mode(
             crate::core::anti_halluc::set_mode(&mode);
             Json(ApiResponse::ok(()))
         }
-        Err(e) => Json(ApiResponse::err(format!("Failed to save: {}", e))),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::SetupSave,
+            format!("Failed to save: {}", e),
+        )),
     }
 }
 
@@ -620,7 +671,10 @@ pub(crate) async fn save_continual_learning_enabled(
         let mut config = state.config.write().await;
         config.server.continual_learning_enabled = enabled;
         if let Err(e) = config::save(&config).await {
-            return Json(ApiResponse::err(format!("Failed to save: {}", e)));
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::SetupSave,
+                format!("Failed to save: {}", e),
+            ));
         }
     }
     // Doc-wiring: flipping the toggle syncs every project's `docs/AGENTS.md`
@@ -685,7 +739,10 @@ pub(crate) async fn save_global_context(
     };
     match config::save(&config).await {
         Ok(_) => Json(ApiResponse::ok(())),
-        Err(e) => Json(ApiResponse::err(format!("Failed to save: {}", e))),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::SetupSave,
+            format!("Failed to save: {}", e),
+        )),
     }
 }
 
@@ -695,7 +752,10 @@ pub(crate) async fn save_tts_voice(
     Json(req): Json<TtsVoiceRequest>,
 ) -> Json<ApiResponse<()>> {
     if req.lang.is_empty() {
-        return Json(ApiResponse::err("lang is required"));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::SetupVoice,
+            "lang is required",
+        ));
     }
     let mut config = state.config.write().await;
     if req.voice_id.is_empty() {
@@ -705,7 +765,10 @@ pub(crate) async fn save_tts_voice(
     }
     match config::save(&config).await {
         Ok(_) => Json(ApiResponse::ok(())),
-        Err(e) => Json(ApiResponse::err(format!("Failed to save: {}", e))),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::SetupSave,
+            format!("Failed to save: {}", e),
+        )),
     }
 }
 
@@ -725,7 +788,10 @@ pub(crate) async fn set_scan_depth(
     config.scan.scan_depth = clamped;
     match config::save(&config).await {
         Ok(_) => Json(ApiResponse::ok(clamped)),
-        Err(e) => Json(ApiResponse::err(format!("Failed to save: {}", e))),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::SetupSave,
+            format!("Failed to save: {}", e),
+        )),
     }
 }
 
@@ -767,9 +833,10 @@ pub(crate) async fn save_default_docs_dir(
     config.scan.default_docs_dir = normalized.clone();
     if let Err(e) = config::save(&config).await {
         config.scan.default_docs_dir = previous;
-        return Json(ApiResponse::<Option<String>>::err(format!(
-            "Failed to save: {e}"
-        )))
+        return Json(ApiResponse::<Option<String>>::err_coded(
+            ApiErrorCode::SetupSave,
+            format!("Failed to save: {e}"),
+        ))
         .into_response();
     }
     Json(ApiResponse::ok(normalized)).into_response()
@@ -834,9 +901,10 @@ pub(crate) async fn save_workers_config(
     let previous = std::mem::replace(&mut config.workers, value.clone());
     if let Err(e) = config::save(&config).await {
         config.workers = previous;
-        return Json(ApiResponse::<WorkersConfig>::err(format!(
-            "Failed to save: {e}"
-        )))
+        return Json(ApiResponse::<WorkersConfig>::err_coded(
+            ApiErrorCode::SetupSave,
+            format!("Failed to save: {e}"),
+        ))
         .into_response();
     }
     crate::core::build_queue::configure(value.max_concurrent_builds);
@@ -916,7 +984,10 @@ pub(crate) async fn set_agent_access(
     // Validated on a copy: nothing is written for an agent the switch refuses.
     let mut agents = state.config.read().await.agents.clone();
     if let Err(message) = agents.set_full_access(&req.agent, req.full_access) {
-        return (ok, Json(ApiResponse::err(message)));
+        return (
+            ok,
+            Json(ApiResponse::err_coded(ApiErrorCode::SetupAccess, message)),
+        );
     }
     // Turning it on is what the screen's dialog confirms: the server asks for
     // that confirmation too, with or without an authenticator (decision 7).
@@ -946,10 +1017,22 @@ pub(crate) async fn set_agent_access(
     }
     if let Err(e) = crate::api::trust::apply_legacy_switch(&state, &req.agent, true, gated).await {
         let message = format!("The access level was not saved, the switch is unchanged: {e}");
-        return (ok, Json(ApiResponse::err(message)));
+        return (
+            ok,
+            Json(ApiResponse::err_coded(
+                ApiErrorCode::SetupAccessUnchanged,
+                message,
+            )),
+        );
     }
     if let Err(message) = save_agent_switch(&state, &req).await {
-        return (ok, Json(ApiResponse::err(message)));
+        return (
+            ok,
+            Json(ApiResponse::err_coded(
+                ApiErrorCode::SetupAccessSave,
+                message,
+            )),
+        );
     }
     (ok, Json(ApiResponse::ok(())))
 }
@@ -968,13 +1051,13 @@ async fn switch_off_after_save(
         (Ok(()), Ok(())) => (ok, Json(ApiResponse::ok(()))),
         (Err(message), Ok(())) => (
             ok,
-            Json(ApiResponse::err(format!(
+            Json(ApiResponse::err_coded(ApiErrorCode::SetupSwitchOff, format!(
                 "The switch is off and every running turn was stopped, but config.toml was not saved: {message}"
             ))),
         ),
         (_, Err(e)) => (
             ok,
-            Json(ApiResponse::err(format!(
+            Json(ApiResponse::err_coded(ApiErrorCode::SetupLevelOff, format!(
                 "The switch is off and every running turn was stopped, but the access level was not saved: turn it off again: {e}"
             ))),
         ),
@@ -1012,7 +1095,8 @@ pub(crate) async fn set_agent_concurrency(
         AgentType::LiteLlm => &mut config.agents.lite_llm,
         AgentType::Nvidia => &mut config.agents.nvidia,
         AgentType::Custom => {
-            return Json(ApiResponse::err(
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::SetupConcurrency,
                 "Custom agents do not have a configurable concurrency",
             ))
         }
@@ -1020,7 +1104,10 @@ pub(crate) async fn set_agent_concurrency(
     agent.concurrency = concurrency;
     match config::save(&config).await {
         Ok(_) => Json(ApiResponse::ok(())),
-        Err(error) => Json(ApiResponse::err(format!("Failed to save: {error}"))),
+        Err(error) => Json(ApiResponse::err_coded(
+            ApiErrorCode::SetupSave,
+            format!("Failed to save: {error}"),
+        )),
     }
 }
 
@@ -1051,12 +1138,14 @@ pub async fn set_agent_tools(
     let agent = match req.agent {
         AgentType::Ollama => &mut config.agents.ollama,
         AgentType::LiteLlm | AgentType::Nvidia | AgentType::Custom => {
-            return Json(ApiResponse::err(
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::SetupConnectionTools,
                 "Set the tools option on the external API connection itself",
             ))
         }
         _ => {
-            return Json(ApiResponse::err(
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::SetupTools,
                 "Only HTTP agents have a tool executor switch",
             ))
         }
@@ -1064,7 +1153,10 @@ pub async fn set_agent_tools(
     agent.tools_enabled = req.enabled;
     match config::save(&config).await {
         Ok(_) => Json(ApiResponse::ok(())),
-        Err(error) => Json(ApiResponse::err(format!("Failed to save: {error}"))),
+        Err(error) => Json(ApiResponse::err_coded(
+            ApiErrorCode::SetupSave,
+            format!("Failed to save: {error}"),
+        )),
     }
 }
 
@@ -1076,7 +1168,7 @@ pub(crate) async fn set_agent_mention_color(
 ) -> Json<ApiResponse<()>> {
     let color = match normalize_mention_color(req.color.as_deref()) {
         Ok(color) => color,
-        Err(message) => return Json(ApiResponse::err(message)),
+        Err(message) => return Json(ApiResponse::err_coded(ApiErrorCode::SetupColor, message)),
     };
     let mut config = state.config.write().await;
     let agent = match req.agent {
@@ -1091,7 +1183,8 @@ pub(crate) async fn set_agent_mention_color(
         AgentType::LiteLlm => &mut config.agents.lite_llm,
         AgentType::Nvidia => &mut config.agents.nvidia,
         AgentType::Custom => {
-            return Json(ApiResponse::err(
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::SetupCustomColor,
                 "Custom agents do not have a configurable mention color",
             ))
         }
@@ -1099,7 +1192,10 @@ pub(crate) async fn set_agent_mention_color(
     agent.mention_color = color;
     match config::save(&config).await {
         Ok(_) => Json(ApiResponse::ok(())),
-        Err(error) => Json(ApiResponse::err(format!("Failed to save: {error}"))),
+        Err(error) => Json(ApiResponse::err_coded(
+            ApiErrorCode::SetupSave,
+            format!("Failed to save: {error}"),
+        )),
     }
 }
 
@@ -1117,13 +1213,19 @@ pub(crate) async fn set_model_tiers(
     Json(req): Json<ModelTiersConfig>,
 ) -> Json<ApiResponse<()>> {
     if let Err(error) = crate::models::setup::check_model_tiers(&req) {
-        return Json(ApiResponse::err(format!("Model tiers: {error}")));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::SetupTiers,
+            format!("Model tiers: {error}"),
+        ));
     }
     let mut config = state.config.write().await;
     config.agents.model_tiers = req;
     match config::save(&config).await {
         Ok(_) => Json(ApiResponse::ok(())),
-        Err(e) => Json(ApiResponse::err(format!("Failed to save: {}", e))),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::SetupSave,
+            format!("Failed to save: {}", e),
+        )),
     }
 }
 
@@ -1251,15 +1353,16 @@ pub(crate) async fn set_server_config(
     // so refusing late would leave the earlier ones already written.
     if let Some(weight) = req.discussion_weight {
         if let Err(e) = weight.with_thresholds(weight.amber_bytes, weight.red_bytes) {
-            return Json(ApiResponse::err(e));
+            return Json(ApiResponse::err_coded(ApiErrorCode::SetupThresholds, e));
         }
     }
 
     let frontend_origins = match req.frontend_origins.as_deref().map(normalize_origin_list) {
         Some(Err(invalid)) => {
-            return Json(ApiResponse::err(format!(
-                "Invalid frontend origin: {invalid} (expected scheme://host[:port])"
-            )))
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::SetupOrigin,
+                format!("Invalid frontend origin: {invalid} (expected scheme://host[:port])"),
+            ))
         }
         Some(Ok(list)) => Some(list),
         None => None,
@@ -1271,7 +1374,7 @@ pub(crate) async fn set_server_config(
         Some("") => Some(None),
         Some(name) => match crate::core::timezone::parse(name) {
             Ok(tz) => Some(Some(tz.name().to_string())),
-            Err(e) => return Json(ApiResponse::err(e)),
+            Err(e) => return Json(ApiResponse::err_coded(ApiErrorCode::SetupTimezone, e)),
         },
     };
 
@@ -1437,7 +1540,10 @@ pub(crate) async fn set_server_config(
     }
     match config::save(&config).await {
         Ok(_) => Json(ApiResponse::ok(())),
-        Err(e) => Json(ApiResponse::err(format!("Failed to save: {}", e))),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::SetupSave,
+            format!("Failed to save: {}", e),
+        )),
     }
 }
 
@@ -1611,8 +1717,12 @@ fn auth_token_set(server: &crate::models::ServerConfig) -> bool {
 
 type ExposureReply = (StatusCode, Json<ApiResponse<NetworkExposure>>);
 
-fn exposure_refused(status: StatusCode, message: impl Into<String>) -> ExposureReply {
-    (status, Json(ApiResponse::err(message.into())))
+fn exposure_refused(
+    status: StatusCode,
+    code: ApiErrorCode,
+    message: impl Into<String>,
+) -> ExposureReply {
+    (status, Json(ApiResponse::err_coded(code, message.into())))
 }
 
 /// POST /api/config/network-exposure — flip LAN/Tailscale exposure and declare
@@ -1639,96 +1749,107 @@ pub(crate) async fn set_network_exposure(
     if crate::core::env::is_docker() {
         return exposure_refused(
             StatusCode::CONFLICT,
+            ApiErrorCode::SetupDockerBind,
             "In Docker, network exposure is set by KRONN_BIND (docker-compose), not from Settings.",
         );
     }
-    let issued_token = {
-        let mut config = state.config.write().await;
-        // Change a copy, adopt it only once saved: a failed save must not leave
-        // a live token or host that was never stored.
-        let mut next = config.clone();
-        let proxy_declared_before = crate::core::net_expose::proxy_declared_for(&config.server);
-        if let Some(origin) = req.public_origin.as_deref() {
-            let origin = origin.trim();
-            next.server.public_origin = if origin.is_empty() {
-                None
-            } else {
-                match crate::db::contacts::normalize_public_origin(origin) {
-                    Some(normalized) => Some(normalized),
-                    None => {
-                        return exposure_refused(
-                            StatusCode::BAD_REQUEST,
-                            "The public address must be an https:// origin: host and optional \
-                             port, no path (e.g. https://kronn.example.com).",
-                        )
-                    }
-                }
-            };
-        }
-        if let Some(declared) = req.tls_terminated_by_proxy {
-            next.server.tls_terminated_by_proxy = declared;
-        }
-        if next.server.tls_terminated_by_proxy
-            && crate::core::net_expose::public_origin_for(&next.server).is_none()
+    let issued_token =
         {
-            return exposure_refused(
-                StatusCode::BAD_REQUEST,
+            let mut config = state.config.write().await;
+            // Change a copy, adopt it only once saved: a failed save must not leave
+            // a live token or host that was never stored.
+            let mut next = config.clone();
+            let proxy_declared_before = crate::core::net_expose::proxy_declared_for(&config.server);
+            if let Some(origin) = req.public_origin.as_deref() {
+                let origin = origin.trim();
+                next.server.public_origin =
+                    if origin.is_empty() {
+                        None
+                    } else {
+                        match crate::db::contacts::normalize_public_origin(origin) {
+                            Some(normalized) => Some(normalized),
+                            None => return exposure_refused(
+                                StatusCode::BAD_REQUEST,
+                                ApiErrorCode::SetupPublicOrigin,
+                                "The public address must be an https:// origin: host and optional \
+                             port, no path (e.g. https://kronn.example.com).",
+                            ),
+                        }
+                    };
+            }
+            if let Some(declared) = req.tls_terminated_by_proxy {
+                next.server.tls_terminated_by_proxy = declared;
+            }
+            if next.server.tls_terminated_by_proxy
+                && crate::core::net_expose::public_origin_for(&next.server).is_none()
+            {
+                return exposure_refused(
+                StatusCode::BAD_REQUEST, ApiErrorCode::SetupProxyOrigin,
                 "Declaring a TLS proxy needs its public https:// address: invites advertise it \
                  and peers dial it over wss.",
             );
-        }
-        let declared = crate::core::net_expose::proxy_declared_for(&next.server);
-        if req.exposed {
-            if let Some(message) =
-                crate::core::net_expose::plain_http_exposure_refusal(false, declared)
-            {
-                return exposure_refused(StatusCode::CONFLICT, message);
             }
-        }
-        next.server.host = if req.exposed {
-            "0.0.0.0".to_string()
-        } else {
-            "127.0.0.1".to_string()
-        };
-        // A proxy fronting Kronn puts the network behind a loopback peer: it
-        // needs the token as much as a direct LAN bind does.
-        //
-        // The plaintext token leaves this route only when THIS call made it: a
-        // loopback caller before the proxy is declared (strict_localhost still
-        // off) must not be able to read the standing one. Without a token one is
-        // minted; on the transition to a declared proxy the standing one is
-        // rotated, as the local UI has to be handed a token to keep once the
-        // loopback bypass is withdrawn.
-        let mut issued = None;
-        if req.exposed || declared {
-            next.server.auth_enabled = true;
-            let no_token = next.server.auth_token.as_deref().unwrap_or("").is_empty();
-            let proxy_transition = declared && !proxy_declared_before;
-            if no_token || proxy_transition {
-                if let Err(locked) = crate::core::credential_store::refuse_credential_change() {
-                    return exposure_refused(StatusCode::CONFLICT, locked);
+            let declared = crate::core::net_expose::proxy_declared_for(&next.server);
+            if req.exposed {
+                if let Some(message) =
+                    crate::core::net_expose::plain_http_exposure_refusal(false, declared)
+                {
+                    return exposure_refused(
+                        StatusCode::CONFLICT,
+                        ApiErrorCode::SetupPlainHttp,
+                        message,
+                    );
                 }
-                let token = uuid::Uuid::new_v4().to_string();
-                next.server.auth_token = Some(token.clone());
-                next.server.auth_token_session_only = false;
-                next.server.auth_locked = false;
-                issued = Some(token);
             }
-        }
-        if let Err(e) = config::save(&next).await {
-            return exposure_refused(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                format!("Failed to save: {}", e),
-            );
-        }
-        // The recovery proof the owner will need behind this proxy, ready now.
-        crate::core::net_expose::arm_local_proof(&next.server);
-        *config = next;
-        if issued.is_some() {
-            crate::core::strong_window::close_all();
-        }
-        issued
-    };
+            next.server.host = if req.exposed {
+                "0.0.0.0".to_string()
+            } else {
+                "127.0.0.1".to_string()
+            };
+            // A proxy fronting Kronn puts the network behind a loopback peer: it
+            // needs the token as much as a direct LAN bind does.
+            //
+            // The plaintext token leaves this route only when THIS call made it: a
+            // loopback caller before the proxy is declared (strict_localhost still
+            // off) must not be able to read the standing one. Without a token one is
+            // minted; on the transition to a declared proxy the standing one is
+            // rotated, as the local UI has to be handed a token to keep once the
+            // loopback bypass is withdrawn.
+            let mut issued = None;
+            if req.exposed || declared {
+                next.server.auth_enabled = true;
+                let no_token = next.server.auth_token.as_deref().unwrap_or("").is_empty();
+                let proxy_transition = declared && !proxy_declared_before;
+                if no_token || proxy_transition {
+                    if let Err(locked) = crate::core::credential_store::refuse_credential_change() {
+                        return exposure_refused(
+                            StatusCode::CONFLICT,
+                            ApiErrorCode::ConnectionLocked,
+                            locked,
+                        );
+                    }
+                    let token = uuid::Uuid::new_v4().to_string();
+                    next.server.auth_token = Some(token.clone());
+                    next.server.auth_token_session_only = false;
+                    next.server.auth_locked = false;
+                    issued = Some(token);
+                }
+            }
+            if let Err(e) = config::save(&next).await {
+                return exposure_refused(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    ApiErrorCode::SetupSave,
+                    format!("Failed to save: {}", e),
+                );
+            }
+            // The recovery proof the owner will need behind this proxy, ready now.
+            crate::core::net_expose::arm_local_proof(&next.server);
+            *config = next;
+            if issued.is_some() {
+                crate::core::strong_window::close_all();
+            }
+            issued
+        };
     let mut exposure = network_exposure_snapshot(&state).await;
     exposure.issued_auth_token = issued_token;
     (StatusCode::OK, Json(ApiResponse::ok(exposure)))
@@ -1739,7 +1860,10 @@ pub(crate) async fn regenerate_auth_token(
     State(state): State<AppState>,
 ) -> Json<ApiResponse<String>> {
     if let Err(locked) = crate::core::credential_store::refuse_credential_change() {
-        return Json(ApiResponse::err(locked));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::ConnectionLocked,
+            locked,
+        ));
     }
     let mut config = state.config.write().await;
     let new_token = uuid::Uuid::new_v4().to_string();
@@ -1755,7 +1879,10 @@ pub(crate) async fn regenerate_auth_token(
             crate::core::strong_window::close_all();
             Json(ApiResponse::ok(new_token))
         }
-        Err(e) => Json(ApiResponse::err(format!("Failed to save: {}", e))),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::SetupSave,
+            format!("Failed to save: {}", e),
+        )),
     }
 }
 
@@ -1785,8 +1912,12 @@ pub(crate) fn codex_auth_path() -> std::path::PathBuf {
 /// sync it refused to perform.
 fn refuse_home_credential_write<T: serde::Serialize>() -> Option<(StatusCode, Json<ApiResponse<T>>)>
 {
-    crate::core::mcp_scanner::home_credential_write_refusal()
-        .map(|refusal| (StatusCode::CONFLICT, Json(ApiResponse::err(refusal))))
+    crate::core::mcp_scanner::home_credential_write_refusal().map(|refusal| {
+        (
+            StatusCode::CONFLICT,
+            Json(ApiResponse::err_coded(ApiErrorCode::SetupHome, refusal)),
+        )
+    })
 }
 
 /// Merge Kronn's OpenAI key into (or out of) a Codex `auth.json`.
@@ -1947,7 +2078,10 @@ pub async fn discover_keys(
     State(state): State<AppState>,
 ) -> Json<ApiResponse<DiscoverKeysResponse>> {
     if let Err(locked) = crate::core::credential_store::refuse_credential_change() {
-        return Json(ApiResponse::err(locked));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::ConnectionLocked,
+            locked,
+        ));
     }
     let discovered = crate::core::key_discovery::discover_keys().await;
     // Changed on a copy, adopted only once saved.
@@ -1993,9 +2127,12 @@ pub async fn discover_keys(
                     "Found {} API key(s) but saving them failed: {e}; none was imported",
                     imported_count
                 );
-                return Json(ApiResponse::err(format!(
-                    "Found {imported_count} key(s) but storing them failed ({e}); none was imported"
-                )));
+                return Json(ApiResponse::err_coded(
+                    ApiErrorCode::SetupImportKeys,
+                    format!(
+                        "Found {imported_count} key(s) but storing them failed ({e}); none was imported"
+                    ),
+                ));
             }
         }
     }
@@ -2071,7 +2208,10 @@ pub(crate) async fn db_info(State(state): State<AppState>) -> Json<ApiResponse<D
         .await
     {
         Ok(info) => Json(ApiResponse::ok(info)),
-        Err(e) => Json(ApiResponse::err(format!("DB error: {}", e))),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::SetupDatabase,
+            format!("DB error: {}", e),
+        )),
     }
 }
 
@@ -2113,7 +2253,10 @@ pub(crate) async fn db_usage(
         .await
     {
         Ok(usage) => Json(ApiResponse::ok(usage)),
-        Err(e) => Json(ApiResponse::err(format!("DB error: {}", e))),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::SetupDatabase,
+            format!("DB error: {}", e),
+        )),
     }
 }
 
@@ -2260,7 +2403,8 @@ pub(crate) async fn db_backup(
 
     // In-memory DB (test mode) → nothing meaningful to back up.
     if source_path.to_string_lossy() == ":memory:" {
-        return Json(ApiResponse::err(
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::SetupMemory,
             "Database is in-memory; backup is a no-op (check KRONN_DATA_DIR config)".to_string(),
         ));
     }
@@ -2270,16 +2414,17 @@ pub(crate) async fn db_backup(
     let backup_dir = match source_path.parent() {
         Some(p) => p.join("backups"),
         None => {
-            return Json(ApiResponse::err(
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::SetupBackupPath,
                 "Cannot determine backup parent dir from DB path".to_string(),
             ))
         }
     };
     if let Err(e) = std::fs::create_dir_all(&backup_dir) {
-        return Json(ApiResponse::err(format!(
-            "Failed to create backup dir: {}",
-            e
-        )));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::SetupBackupFolder,
+            format!("Failed to create backup dir: {}", e),
+        ));
     }
 
     let now = chrono::Utc::now();
@@ -2315,7 +2460,10 @@ pub(crate) async fn db_backup(
                 taken_at: now,
             }))
         }
-        Err(e) => Json(ApiResponse::err(format!("Backup failed: {}", e))),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::SetupBackup,
+            format!("Backup failed: {}", e),
+        )),
     }
 }
 
@@ -2335,7 +2483,10 @@ pub(crate) async fn db_compact(State(state): State<AppState>) -> Json<ApiRespons
             );
             Json(ApiResponse::ok(report))
         }
-        Err(e) => Json(ApiResponse::err(format!("Compaction refused: {e}"))),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::SetupCompact,
+            format!("Compaction refused: {e}"),
+        )),
     }
 }
 
@@ -3634,10 +3785,25 @@ pub(crate) async fn import_data(
     let file_bytes = match multipart.next_field().await {
         Ok(Some(field)) => match field.bytes().await {
             Ok(b) => b,
-            Err(e) => return Json(ApiResponse::err(format!("Failed to read upload: {}", e))),
+            Err(e) => {
+                return Json(ApiResponse::err_coded(
+                    ApiErrorCode::SetupUpload,
+                    format!("Failed to read upload: {}", e),
+                ))
+            }
         },
-        Ok(None) => return Json(ApiResponse::err("No file uploaded".to_string())),
-        Err(e) => return Json(ApiResponse::err(format!("Multipart error: {}", e))),
+        Ok(None) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::SetupMultipart,
+                "No file uploaded".to_string(),
+            ))
+        }
+        Err(e) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::SetupMultipart,
+                format!("Multipart error: {}", e),
+            ))
+        }
     };
 
     // Detect format: ZIP (starts with PK\x03\x04) or JSON legacy
@@ -3651,13 +3817,13 @@ pub(crate) async fn import_data(
         // Extract ZIP (sync — no await needed, avoids Send issues with zip reader)
         let (data, imported_config, recovery_code, context_blobs) = match extract_zip(&file_bytes) {
             Ok(r) => r,
-            Err(e) => return Json(ApiResponse::err(e)),
+            Err(e) => return Json(ApiResponse::err_coded(ApiErrorCode::SetupArchive, e)),
         };
 
         // Import DB data
         let mut result = match do_import_db(&state, &data, context_blobs).await {
             Ok(r) => r,
-            Err(e) => return Json(ApiResponse::err(e)),
+            Err(e) => return Json(ApiResponse::err_coded(ApiErrorCode::SetupImport, e)),
         };
 
         // Merge config if present
@@ -3681,12 +3847,17 @@ pub(crate) async fn import_data(
         // Legacy JSON import (v2 compat)
         let data: DbExport = match serde_json::from_slice(&file_bytes) {
             Ok(d) => d,
-            Err(e) => return Json(ApiResponse::err(format!("Invalid JSON: {}", e))),
+            Err(e) => {
+                return Json(ApiResponse::err_coded(
+                    ApiErrorCode::SetupJson,
+                    format!("Invalid JSON: {}", e),
+                ))
+            }
         };
 
         let result = match do_import_db(&state, &data, ContextBlobs::default()).await {
             Ok(r) => r,
-            Err(e) => return Json(ApiResponse::err(e)),
+            Err(e) => return Json(ApiResponse::err_coded(ApiErrorCode::SetupImport, e)),
         };
 
         Json(ApiResponse::ok(result))
@@ -3759,16 +3930,23 @@ pub async fn reset(State(state): State<AppState>) -> Json<ApiResponse<()>> {
     // The effective declaration counts: config or env.
     let declared = crate::core::net_expose::proxy_declared_for(&state.config.read().await.server);
     if let Some(refusal) = reset_refusal(declared) {
-        return Json(ApiResponse::err(refusal));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::SetupProxyReset,
+            refusal,
+        ));
     }
     // Clear the data first: a failure reports, and nothing else changes.
     if let Err(e) = reset_data(&state).await {
-        return Json(ApiResponse::err(format!(
-            "Reset failed, nothing was cleared: {e}"
-        )));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::SetupReset,
+            format!("Reset failed, nothing was cleared: {e}"),
+        ));
     }
     let Ok(dir) = config::config_dir() else {
-        return Json(ApiResponse::err("Reset failed: no data directory"));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::SetupResetFolder,
+            "Reset failed: no data directory",
+        ));
     };
     // With the key locked, no key can ever read the token row: it goes too, so
     // the next start finds no ciphertext and mints a key and a token.
@@ -3779,9 +3957,10 @@ pub async fn reset(State(state): State<AppState>) -> Json<ApiResponse<()>> {
         crate::core::credential_store::forget_provider_keys(&dir, &state.db).await
     };
     if let Err(e) = forget {
-        return Json(ApiResponse::err(format!(
-            "Reset cleared the data but not the stored keys: {e}"
-        )));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::SetupResetKeys,
+            format!("Reset cleared the data but not the stored keys: {e}"),
+        ));
     }
     // Remove the settings; a needed copy of the key stays in a key-only file.
     // Under the config lock: no other writer of config.toml changes what the
@@ -3791,9 +3970,10 @@ pub async fn reset(State(state): State<AppState>) -> Json<ApiResponse<()>> {
         config::reset_to_key_only().await
     };
     if let Err(e) = rewritten {
-        return Json(ApiResponse::err(format!(
-            "Reset could not rewrite config.toml: {e}"
-        )));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::SetupResetConfig,
+            format!("Reset could not rewrite config.toml: {e}"),
+        ));
     }
     // The old encrypted credentials go; an older config backup may hold
     // another key, so it is set aside, not deleted.
@@ -3833,10 +4013,13 @@ pub async fn reset(State(state): State<AppState>) -> Json<ApiResponse<()>> {
         // Nothing encrypted is left: resolve the key and arm the store now
         // (adopt or mint), as a fresh start would, instead of staying keyless.
         if let Err(e) = resolve_fresh_key(&mut cfg, &state.db, &dir).await {
-            return Json(ApiResponse::err(format!(
-                "Reset cleared everything, but a new key could not be set up ({e:#}). Restart \
-                 Kronn."
-            )));
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::SetupResetRestart,
+                format!(
+                    "Reset cleared everything, but a new key could not be set up ({e:#}). Restart \
+                     Kronn."
+                ),
+            ));
         }
         // A reset is a first run: the credential boot wrote a full config.toml.
         if let Err(e) = config::reset_to_key_only().await {
@@ -3914,11 +4097,17 @@ pub(crate) async fn start_new_key(
 ) -> Json<ApiResponse<StartNewKeyResponse>> {
     let dir = match config::config_dir() {
         Ok(d) => d,
-        Err(e) => return Json(ApiResponse::err(e.to_string())),
+        Err(e) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::SetupDirectory,
+                e.to_string(),
+            ))
+        }
     };
     let mut cfg = state.config.write().await;
     if cfg.encryption_secret.is_some() {
-        return Json(ApiResponse::err(
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::SetupKeyActive,
             "The encryption key is in use: there are no locked secrets to set aside.",
         ));
     }
@@ -3926,14 +4115,22 @@ pub(crate) async fn start_new_key(
     let set_aside =
         match crate::core::keystore::set_aside_locked_rows(&state.db, &dir, &store).await {
             Ok(s) => s,
-            Err(e) => return Json(ApiResponse::err(format!("{e:#}"))),
+            Err(e) => {
+                return Json(ApiResponse::err_coded(
+                    ApiErrorCode::SetupSetAside,
+                    format!("{e:#}"),
+                ))
+            }
         };
     if let Err(e) = resolve_fresh_key(&mut cfg, &state.db, &dir).await {
-        return Json(ApiResponse::err(format!(
-            "The locked secrets were kept in {} and removed, but a new key could not be set up \
-             ({e:#}). Restart Kronn.",
-            set_aside.file
-        )));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::SetupNewKey,
+            format!(
+                "The locked secrets were kept in {} and removed, but a new key could not be set up \
+                 ({e:#}). Restart Kronn.",
+                set_aside.file
+            ),
+        ));
     }
     let auth_token = cfg
         .server
@@ -4156,7 +4353,12 @@ pub(crate) async fn delete_set_aside_file(
 ) -> Json<ApiResponse<()>> {
     let dir = match config::config_dir() {
         Ok(d) => d,
-        Err(e) => return Json(ApiResponse::err(e.to_string())),
+        Err(e) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::SetupDirectory,
+                e.to_string(),
+            ))
+        }
     };
     // Serializes with the writers of config and the key.
     let config = state.config.write().await;
@@ -4164,7 +4366,10 @@ pub(crate) async fn delete_set_aside_file(
     let vaults = crate::core::keyvault::KeyStore::standard(&dir);
     match crate::core::set_aside::delete(&state.db, &dir, key.as_deref(), &name, &vaults).await {
         Ok(()) => Json(ApiResponse::ok(())),
-        Err(e) => Json(ApiResponse::err(format!("{e:#}"))),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::SetupDeleteAside,
+            format!("{e:#}"),
+        )),
     }
 }
 
@@ -4267,10 +4472,14 @@ pub(crate) async fn set_recovery(
     .await;
     match stored {
         Ok(Ok(recovery_code)) => Json(ApiResponse::ok(SetRecoveryResponse { recovery_code })),
-        Ok(Err(e)) => Json(ApiResponse::err(e.to_string())),
-        Err(e) => Json(ApiResponse::err(format!(
-            "the recovery passphrase task stopped: {e}"
-        ))),
+        Ok(Err(e)) => Json(ApiResponse::err_coded(
+            ApiErrorCode::SetupRecovery,
+            e.to_string(),
+        )),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::SetupRecovery,
+            format!("the recovery passphrase task stopped: {e}"),
+        )),
     }
 }
 
@@ -4284,7 +4493,12 @@ pub(crate) async fn restore_recovery(
 ) -> Json<ApiResponse<()>> {
     let dir = match config::config_dir() {
         Ok(d) => d,
-        Err(e) => return Json(ApiResponse::err(e.to_string())),
+        Err(e) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::SetupDirectory,
+                e.to_string(),
+            ))
+        }
     };
     let store = crate::core::keyvault::KeyStore::standard(&dir);
     let mut config = state.config.write().await;
@@ -4338,14 +4552,20 @@ pub(crate) async fn restore_recovery(
             drop(config);
             crate::core::mcp_scanner::prepare_plugins_in(&state.db, secret).await;
             match booted {
-                Err(e) => Json(ApiResponse::err(format!(
-                    "The key was restored, but loading the stored credentials failed: {e:#}. \
-                     Restart Kronn; nothing was deleted."
-                ))),
+                Err(e) => Json(ApiResponse::err_coded(
+                    ApiErrorCode::SetupRestored,
+                    format!(
+                        "The key was restored, but loading the stored credentials failed: {e:#}. \
+                         Restart Kronn; nothing was deleted."
+                    ),
+                )),
                 Ok(_) => Json(ApiResponse::ok(())),
             }
         }
-        Err(e) => Json(ApiResponse::err(e.to_string())),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::SetupRestore,
+            e.to_string(),
+        )),
     }
 }
 
@@ -4373,7 +4593,12 @@ pub async fn reencrypt_imported(
 ) -> Json<ApiResponse<ReencryptResponse>> {
     let dir = match config::config_dir() {
         Ok(d) => d,
-        Err(e) => return Json(ApiResponse::err(e.to_string())),
+        Err(e) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::SetupDirectory,
+                e.to_string(),
+            ))
+        }
     };
     let mut config = state.config.write().await;
     match crate::core::keystore::reencrypt_imported(
@@ -4413,10 +4638,13 @@ pub async fn reencrypt_imported(
                         &dir,
                         Some(format!("{e:#}")),
                     );
-                    return Json(ApiResponse::err(format!(
-                        "The secrets were re-encrypted, but reloading the stored credentials \
-                         failed ({e:#}): restart Kronn to load them."
-                    )));
+                    return Json(ApiResponse::err_coded(
+                        ApiErrorCode::SetupReencrypted,
+                        format!(
+                            "The secrets were re-encrypted, but reloading the stored credentials \
+                             failed ({e:#}): restart Kronn to load them."
+                        ),
+                    ));
                 }
                 crate::core::credential_store::record_boot_failure(&dir, None);
                 if config.server.auth_token.is_some() {
@@ -4433,7 +4661,10 @@ pub async fn reencrypt_imported(
                 invalid_env: r.invalid_env,
             }))
         }
-        Err(e) => Json(ApiResponse::err(e.to_string())),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::SetupReencrypt,
+            e.to_string(),
+        )),
     }
 }
 
@@ -4449,7 +4680,10 @@ pub struct OpenUrlRequest {
 /// In Docker mode this is a no-op (no desktop to open).
 pub(crate) async fn open_url(Json(req): Json<OpenUrlRequest>) -> Json<ApiResponse<()>> {
     if !req.url.starts_with("http://") && !req.url.starts_with("https://") {
-        return Json(ApiResponse::err("Only http/https URLs are allowed"));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::SetupScheme,
+            "Only http/https URLs are allowed",
+        ));
     }
     // Test binaries must never launch a real browser: the integration suite
     // exercises this endpoint's contract, and on macOS the real open()
@@ -4462,7 +4696,10 @@ pub(crate) async fn open_url(Json(req): Json<OpenUrlRequest>) -> Json<ApiRespons
         Ok(()) => Json(ApiResponse::ok(())),
         Err(e) => {
             tracing::warn!("Failed to open URL '{}': {}", req.url, e);
-            Json(ApiResponse::err(format!("Failed to open URL: {}", e)))
+            Json(ApiResponse::err_coded(
+                ApiErrorCode::SetupOpen,
+                format!("Failed to open URL: {}", e),
+            ))
         }
     }
 }
@@ -4612,18 +4849,18 @@ pub(crate) fn listing_for(
     let mapped = crate::core::scanner::resolve_host_path(requested);
     let resolved = mapped
         .canonicalize()
-        .map_err(|_| format!("Kronn ne trouve pas `{requested}`"))?;
+        .map_err(|_| format!("Kronn cannot find `{requested}`"))?;
     if !resolved.is_dir() {
-        return Err(format!("`{requested}` n'est pas un dossier"));
+        return Err(format!("`{requested}` is not a directory"));
     }
     // After canonicalization, so neither a symlink nor a `..` walks out.
     if !inside_a_root(&resolved, &roots) {
         return Err(format!(
-            "`{requested}` est hors des dossiers que Kronn peut explorer"
+            "`{requested}` is outside the folders Kronn can browse"
         ));
     }
 
-    let unreadable = |error| format!("Kronn ne peut pas lire `{requested}` : {error}");
+    let unreadable = |error| format!("Kronn cannot read `{requested}`: {error}");
     let mut names: Vec<std::path::PathBuf> = std::fs::read_dir(&resolved)
         .map_err(unreadable)?
         .collect::<Result<Vec<_>, _>>()
@@ -4689,7 +4926,7 @@ pub async fn browse(
 
     match listing_for(&requested, roots) {
         Ok(listing) => Json(ApiResponse::ok(listing)),
-        Err(message) => Json(ApiResponse::err(message)),
+        Err(message) => Json(ApiResponse::err_coded(ApiErrorCode::SetupBrowse, message)),
     }
 }
 
@@ -4837,7 +5074,7 @@ mod tests {
         // Restore access even if the assertion below fails, so TempDir can clean up.
         std::fs::set_permissions(&denied, permissions).unwrap();
         let error = result.expect_err("a permission failure must remain visible");
-        assert!(error.contains("ne peut pas lire"), "{error}");
+        assert!(error.contains("cannot read"), "{error}");
         assert!(error.contains("unreadable"), "{error}");
     }
 
@@ -4867,6 +5104,17 @@ mod tests {
         );
     }
 
+    #[test]
+    fn listing_names_a_missing_folder_and_a_file_in_english() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("entry");
+        let requested = path.display().to_string();
+        let lookup = || listing_for(&requested, racine(root.path())).unwrap_err();
+        assert_eq!(lookup(), format!("Kronn cannot find `{requested}`"));
+        std::fs::write(&path, "file").unwrap();
+        assert_eq!(lookup(), format!("`{requested}` is not a directory"));
+    }
+
     /// A root is a directory, not a text prefix: `/work` does not open
     /// `/workspace`. `Path::starts_with` compares components, and this pins it
     /// so a later rewrite in terms of strings fails here.
@@ -4879,8 +5127,8 @@ mod tests {
         std::fs::create_dir_all(long.join("depot/.git")).unwrap();
 
         let refus = listing_for(&long.display().to_string(), racine(&court))
-            .expect_err("`workspace` n'est pas dans `work`");
-        assert!(refus.contains("hors des dossiers"), "{refus}");
+            .expect_err("`workspace` is outside `work`");
+        assert!(refus.contains("outside the folders"), "{refus}");
     }
 
     /// Browsing stops at the roots. A path outside them is refused with a
@@ -4893,7 +5141,7 @@ mod tests {
 
         let refus = listing_for(&dehors.path().display().to_string(), racine(dedans.path()))
             .expect_err("hors racine");
-        assert!(refus.contains("hors des dossiers"), "{refus}");
+        assert!(refus.contains("outside the folders"), "{refus}");
     }
 
     /// And a symlink is not a way around it: the check happens after
@@ -4911,7 +5159,7 @@ mod tests {
             racine(dedans.path()),
         )
         .expect_err("le lien sort de la racine");
-        assert!(refus.contains("hors des dossiers"), "{refus}");
+        assert!(refus.contains("outside the folders"), "{refus}");
     }
 
     /// `..` likewise: it resolves before the check.
@@ -4927,7 +5175,7 @@ mod tests {
         )
         .expect_err("remonte au-dessus de la racine");
         assert!(
-            refus.contains("hors des dossiers") || refus.contains("ne trouve pas"),
+            refus.contains("outside the folders") || refus.contains("cannot find"),
             "{refus}"
         );
     }
@@ -5092,6 +5340,7 @@ mod tests {
             )
             .await;
             assert!(!reply.0.success);
+            assert_eq!(reply.0.error_code.as_deref(), Some("setup_level_off"));
             assert!(!state.config.read().await.agents.full_access_for(&claude));
             assert!(token.is_cancelled());
         })
@@ -5121,6 +5370,7 @@ mod tests {
         .unwrap();
         let (_, reply) = switch_off_after_save(&state, &codex, Err("disk full".into())).await;
         assert!(!reply.0.success);
+        assert_eq!(reply.0.error_code.as_deref(), Some("setup_switch_off"));
         assert!(reply.0.error.unwrap().contains("disk full"));
         let agent = codex.clone();
         let level = db
@@ -6751,6 +7001,15 @@ mod tests {
         AppState::new_defaults(config_arc, db, crate::DEFAULT_MAX_CONCURRENT_AGENTS)
     }
 
+    #[tokio::test]
+    async fn invalid_interface_language_does_not_change_the_saved_choice() {
+        let state = test_state();
+        let before = state.config.read().await.ui_language.clone();
+        let Json(reply) = save_ui_language(State(state.clone()), Json("unknown".into())).await;
+        assert_eq!(reply.error_code.as_deref(), Some("setup_locale"));
+        assert_eq!(state.config.read().await.ui_language, before);
+    }
+
     fn sample_quick_api(id: &str) -> QuickApi {
         QuickApi {
             id: id.into(),
@@ -7736,7 +7995,8 @@ pub(crate) async fn set_connection_fallback(
     {
         Ok(fallback) => fallback,
         Err(why) => {
-            return Json(ApiResponse::err(
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::SetupFallbackModel,
                 media::ConnectionChainError::BadModel(why).to_string(),
             ))
         }
@@ -7753,7 +8013,7 @@ pub(crate) async fn set_connection_fallback(
             .with_read_conn(move |conn| crate::db::external_api_connections::get(conn, &lookup))
             .await;
         if !matches!(known, Ok(Some(_))) {
-            return Json(ApiResponse::err(format!(
+            return Json(ApiResponse::err_coded(ApiErrorCode::SetupFallbackUnknown, format!(
                 "Unknown connection {id}: a media fallback is set between ComfyUI and named connections."
             )));
         }
@@ -7781,7 +8041,8 @@ pub(crate) async fn set_connection_fallback(
                 })
         };
         if !compatible {
-            return Json(ApiResponse::err(
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::SetupFallbackMode,
                 "The fallback must name a configured model of the same mode kind.",
             ));
         }
@@ -7789,10 +8050,14 @@ pub(crate) async fn set_connection_fallback(
     let mut config = state.config.write().await;
     if let Some(target) = &fallback {
         if let Err(error) = media::validate_row(&config.agents, &req.owner, req.mode, target) {
-            return Json(ApiResponse::err(error.to_string()));
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::SetupFallbackChain,
+                error.to_string(),
+            ));
         }
     } else if req.owner == media::COMFYUI_OWNER && media::modality_of(req.mode).is_none() {
-        return Json(ApiResponse::err(
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::SetupFallbackMedia,
             media::ConnectionChainError::NotMedia(req.mode).to_string(),
         ));
     }
@@ -7800,7 +8065,10 @@ pub(crate) async fn set_connection_fallback(
     media::set_row(&mut config.agents, &req.owner, req.mode, fallback);
     if let Err(error) = config::save(&config).await {
         config.agents = previous;
-        return Json(ApiResponse::err(format!("Failed to save: {error}")));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::SetupSave,
+            format!("Failed to save: {error}"),
+        ));
     }
     let agents = config.agents.clone();
     drop(config);
@@ -7837,7 +8105,8 @@ pub(crate) async fn set_agent_fallback(
     {
         Ok(fallback) => fallback,
         Err(why) => {
-            return Json(ApiResponse::err(
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::SetupFallbackModel,
                 crate::core::agent_fallback::ChainError::BadModel(why).to_string(),
             ))
         }
@@ -7847,16 +8116,23 @@ pub(crate) async fn set_agent_fallback(
         if let Err(error) =
             crate::core::agent_fallback::validate_row(&config.agents, &req.agent, req.mode, link)
         {
-            return Json(ApiResponse::err(error.to_string()));
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::SetupFallbackChain,
+                error.to_string(),
+            ));
         }
     }
     if !crate::core::agent_fallback::set_row(&mut config.agents, &req.agent, req.mode, fallback) {
-        return Json(ApiResponse::err(
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::SetupFallbackAgent,
             "This agent cannot have a fallback: a named connection is chosen in the workflow",
         ));
     }
     if let Err(error) = config::save(&config).await {
-        return Json(ApiResponse::err(format!("Failed to save: {error}")));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::SetupSave,
+            format!("Failed to save: {error}"),
+        ));
     }
     let agents = config.agents.clone();
     drop(config);
