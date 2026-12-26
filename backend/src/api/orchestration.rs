@@ -26874,7 +26874,9 @@ pub async fn authorized_execution_status(
             serde_json::to_value(run_view::execution_run_view(&detail, principal))
         }
         TaskExecStatusView::Full => serde_json::to_value(&detail).map(|mut body| {
-            body["run"] = serde_json::json!(run_view::execution_run_view(&detail, principal));
+            body["run"] = serde_json::json!(run_view::beside_the_full_detail(
+                run_view::execution_run_view(&detail, principal)
+            ));
             body
         }),
     };

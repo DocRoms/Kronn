@@ -371,7 +371,7 @@ Purge button reads.
 ## What no record names any more
 
 The periodic sweep also takes what Kronn created and nothing uses (KT-1197)
-[src: file: backend/src/api/disk_reconcile.rs:240-242#reconcile]:
+[src: file: backend/src/api/disk_reconcile.rs:245-247#reconcile]:
 
 - a folder directly under `.kronn/worktrees`, on a branch it named, unused for 7 days, that no discussion,
   workspace, run or project records. It has no change, no commit its base lacks, no ignored file that nothing

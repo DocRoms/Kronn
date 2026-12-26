@@ -132,7 +132,7 @@ lane and no `--configLoader native` is needed. A whole-directory link from an
 earlier launch is replaced; packages installed in the main checkout since are
 linked at the next launch. An entry the lane already holds as a real directory
 is left alone and does not stop the entries after it.
-[src: file: backend/src/core/task_worker_env.rs:754-801#link_frontend_deps]
+[src: file: backend/src/core/task_worker_env.rs:763-810#link_frontend_deps]
 [src: file: backend/src/core/task_worker_env.rs:759-803#layer_frontend_deps@use]
 [src: file: backend/src/core/task_worker_env.rs:831-849#link_entries]
 

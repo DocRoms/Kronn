@@ -62,6 +62,10 @@ pub const VITE_BACKEND_URL_ENV: &str = "KRONN_VITE_BACKEND_URL";
 pub const VITE_DEV_PORT_ENV: &str = "VITE_DEV_PORT";
 /// Vite's cache: the linked node_modules is read-only to the worker.
 pub const VITE_CACHE_DIR_ENV: &str = "VITE_CACHE_DIR";
+/// pnpm (11 and later) reinstalls before `exec` and `run` when the installed
+/// dependencies look out of date. In a lane they always do, and the install goes
+/// through the layer's links into the owner's checkout (KT-2690).
+pub const PNPM_VERIFY_DEPS_ENV: &str = "pnpm_config_verify_deps_before_run";
 /// Playwright's Chromium runs single-process: the sandbox denies its rendezvous.
 pub const E2E_CHROMIUM_SINGLE_PROCESS_ENV: &str = "KRONN_E2E_CHROMIUM_SINGLE_PROCESS";
 /// KT-1742 — the C compiler flags the `cc` crate (and so `aws-lc-sys`,
@@ -109,8 +113,8 @@ const NODE_MODULES: &str = "node_modules";
 /// directory is Kronn's to keep in step rather than the worker's own.
 const LAYER_MARKER: &str = ".kronn-lane-layer";
 /// What a tool writes inside `node_modules` while it runs (Vite's config
-/// bundle and cache): never linked, so it lands in the lane.
-const NODE_MODULES_LANE_OWNED: [&str; 3] = [".vite-temp", ".vite", ".cache"];
+/// bundle and cache, Vitest's cache): never linked, so it lands in the lane.
+const NODE_MODULES_LANE_OWNED: [&str; 4] = [".vite-temp", ".vite", ".vitest-cache", ".cache"];
 
 const NEXTEST_TIMEOUT: Duration = Duration::from_secs(20);
 const OFFLINE_FETCH_TIMEOUT: Duration = Duration::from_secs(90);
@@ -488,6 +492,7 @@ impl WorkerLane {
             VITE_CACHE_DIR_ENV,
             self.data_dir.join("vite-cache").into_os_string(),
         ));
+        env.push((PNPM_VERIFY_DEPS_ENV, OsString::from("false")));
         env.push((E2E_CHROMIUM_SINGLE_PROCESS_ENV, OsString::from("1")));
         env.extend(self.compiler_temp_env());
         env.extend(self.package_manager_cache_env());

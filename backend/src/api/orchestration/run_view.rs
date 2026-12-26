@@ -141,6 +141,15 @@ pub fn execution_run_view(detail: &TaskExecutionDetail, principal: bool) -> Agen
     }
 }
 
+/// The same view inside the full status: its reader already has the delivery, so
+/// the next step is their decision, which no call can fill in for them.
+pub(super) fn beside_the_full_detail(mut view: AgentRunView) -> AgentRunView {
+    if view.state == AgentRunState::Review && view.next_call.take().is_some() {
+        view.reason = format!("{}: send your decision with task_exec_review", view.reason);
+    }
+    view
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -172,5 +181,33 @@ mod tests {
         }
         assert_eq!(base_state(Cancelled).1, Some(AgentRunOutcome::Cancelled));
         assert_eq!(base_state(Failed).1, Some(AgentRunOutcome::Failed));
+    }
+
+    #[test]
+    fn the_full_status_of_a_delivery_asks_for_the_decision_not_for_another_read() {
+        let view = |state| AgentRunView {
+            run_id: "e1".into(),
+            version: "v".into(),
+            state,
+            outcome: None,
+            reason_code: "code".into(),
+            reason: "review the delivery at head_sha".into(),
+            next_call: Some(AgentRunNextCall {
+                tool: "task_exec_status".into(),
+                arguments: json!({"task_execution_id": "e1", "view": "full"}),
+            }),
+        };
+        let review = beside_the_full_detail(view(AgentRunState::Review));
+        assert!(review.next_call.is_none());
+        assert!(review.reason.ends_with("with task_exec_review"));
+        let running = beside_the_full_detail(view(AgentRunState::Running));
+        assert!(running.next_call.is_some());
+        // Another agent leads: nothing to call, and their reason stays.
+        let mut other = view(AgentRunState::Review);
+        other.next_call = None;
+        assert_eq!(
+            beside_the_full_detail(other).reason,
+            "review the delivery at head_sha"
+        );
     }
 }

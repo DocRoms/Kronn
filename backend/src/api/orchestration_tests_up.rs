@@ -49422,7 +49422,13 @@ async fn agent_run_view_joined_worker_cannot_steer_and_a_refusal_is_not_progress
     )
     .await;
     let full = result.data.unwrap();
-    assert_eq!(full["run"], review);
+    // Now the reader has the delivery: what is left is their decision.
+    assert_eq!(full["run"]["version"], review["version"]);
+    assert!(full["run"]["next_call"].is_null());
+    assert!(full["run"]["reason"]
+        .as_str()
+        .unwrap()
+        .contains("task_exec_review"));
     assert_eq!(full["lineage"]["execution"]["id"], id);
 }
 
