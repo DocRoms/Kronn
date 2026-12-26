@@ -252,7 +252,7 @@ does not silently authorize an effort. Discussion preflight may refresh the
 catalog afterward, but the first scheduled workflow does not depend on opening
 Settings first.
 [src: file: backend/src/main.rs:348-352#migrate_hardcoded_catalog_once]
-[src: file: desktop/src-tauri/src/main.rs:729-733#migrate_hardcoded_catalog_once]
+[src: file: desktop/src-tauri/src/main.rs:818-821#migrate_hardcoded_catalog_once]
 [src: file: backend/src/core/model_catalog/mod.rs:156-276#refresh_runtime_cache]
 
 A Quick Prompt's explicit `agent_settings.reasoning_effort` is copied onto a
