@@ -1166,6 +1166,7 @@ async fn save(
     finished_at: Option<String>,
 ) {
     let (run_id, step_name) = (run_id.to_string(), step_name.to_string());
+    let final_status = finished_at.as_ref().map(|_| report.status);
     let (report, started_at) = (report.clone(), started_at.to_string());
     let (logged_run, logged_step) = (run_id.clone(), step_name.clone());
     let saved = state
@@ -1187,7 +1188,16 @@ async fn save(
         tracing::error!(
             run_id = %logged_run,
             step = %logged_step,
+            result_index = index,
             "the merge report could not be saved: {error:#}"
+        );
+    } else if let Some(status) = final_status {
+        tracing::info!(
+            run_id = %logged_run,
+            step = %logged_step,
+            result_index = index,
+            ?status,
+            "saved the final shadow merge report"
         );
     }
 }
@@ -1217,6 +1227,7 @@ pub async fn merge_step(
         tracing::info!(
             run_id = %run.id,
             step = %step.name,
+            result_index = index,
             status = ?outcome.result.status,
             "no merge: the main execution did not succeed"
         );
@@ -1224,7 +1235,12 @@ pub async fn merge_step(
     }
     let started_at = now();
     let started = Instant::now();
-    tracing::info!(run_id = %run.id, step = %step.name, "merging the step with its shadows");
+    tracing::info!(
+        run_id = %run.id,
+        step = %step.name,
+        result_index = index,
+        "merging the step with its shadows"
+    );
     let mut report = ShadowMergeReport {
         status: MergeStatus::Waiting,
         selected: selected_shadows(step, merge)

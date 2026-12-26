@@ -462,14 +462,47 @@ impl Logged {
         )
     }
 
-    fn assert_merge_setting(&self, id: &str, setting: &str) {
+    fn events_for(&self, run: &str, index: usize) -> Vec<String> {
         let text = String::from_utf8(self.0.lock().unwrap().clone()).unwrap();
+        let id = format!("run_id={run}");
+        let at = format!("result_index={index}");
+        let for_result = |line: &&str| {
+            line.split_whitespace().any(|field| field == id)
+                && line.split_whitespace().any(|field| field == at)
+        };
+        text.lines().filter(for_result).map(str::to_owned).collect()
+    }
+
+    fn assert_merge_trace(&self, run: &str, index: usize, saved: bool) {
+        let events = self.events_for(run, index);
         assert!(
-            text.lines().any(|line| {
-                line.contains(&format!("run_id={id}"))
-                    && line.contains("result_index=1")
-                    && line.contains(&format!("shadow_merge={setting}"))
-                    && line.contains("shadows=2")
+            events
+                .iter()
+                .any(|line| line.contains("merging the step with its shadows")),
+            "no indexed merge start"
+        );
+        assert_eq!(
+            events
+                .iter()
+                .any(|line| line.contains("the merge report could not be saved")),
+            !saved
+        );
+        let reports: Vec<_> = events
+            .iter()
+            .filter(|line| line.contains("saved the final shadow merge report"))
+            .collect();
+        assert_eq!(reports.len(), usize::from(saved));
+        if saved {
+            assert!(reports[0].contains("status=Merged"));
+            assert!(!reports[0].contains(MAIN_REVIEW));
+            assert!(!reports[0].contains("SECOND_REVIEW"));
+        }
+    }
+
+    fn assert_merge_setting(&self, id: &str, index: usize, setting: &str) {
+        assert!(
+            self.events_for(id, index).iter().any(|line| {
+                line.contains(&format!("shadow_merge={setting}")) && line.contains("shadows=2")
             }),
             "no record of the effective merge setting for {id}"
         );
@@ -513,11 +546,14 @@ async fn a_saved_merge_is_reported_with_one_or_two_successful_shadows() {
             assert_eq!(report.missing.len(), 1);
             assert_eq!(report.missing[0].shadow_id, "local");
         } else {
+            // The reason first: a lost shadow must say why.
+            let missing: Vec<_> = report.missing.iter().map(|m| &m.reason).collect();
+            assert!(missing.is_empty(), "{missing:?}");
             assert_eq!(report.contributors, ["local", "other"]);
-            assert!(report.missing.is_empty());
         }
         assert_eq!(condense_prompts(&fx).len(), 1);
-        logged.assert_merge_setting(id, "enabled");
+        logged.assert_merge_setting(id, 1, "enabled");
+        logged.assert_merge_trace(id, 1, true);
     }
 }
 
@@ -534,13 +570,10 @@ async fn a_step_that_fails_before_it_starts_says_why_it_did_not_merge() {
     let review = result_of(&run, "review");
     assert_eq!(review.status, RunStatus::Failed, "{review:?}");
     assert!(review.output.contains("no-such-room"), "{}", review.output);
-    let text = String::from_utf8(logged.0.lock().unwrap().clone()).unwrap();
-    let line = text
-        .lines()
-        .find(|line| line.contains("no merge:"))
-        .unwrap_or_else(|| panic!("no line says why no merge ran:\n{text}"));
-    assert!(line.contains("the step failed before it started"), "{line}");
-    assert!(line.contains("run-merge-unstarted"), "{line}");
+    assert!(logged
+        .events_for(&run.id, 1)
+        .iter()
+        .any(|line| line.contains("no merge: the step failed before it started")));
 }
 
 #[tokio::test]
@@ -618,8 +651,8 @@ async fn a_step_with_shadows_only_compares_them_unless_it_merges() {
         assert!(comparison(&fx, id).await.merge.is_none(), "{id}");
     }
     assert!(condense_prompts(&fx).is_empty());
-    logged.assert_merge_setting("run-merge-unset", "unset");
-    logged.assert_merge_setting("run-merge-off", "disabled");
+    logged.assert_merge_setting("run-merge-unset", 1, "unset");
+    logged.assert_merge_setting("run-merge-off", 1, "disabled");
 }
 
 #[tokio::test]
@@ -1006,4 +1039,169 @@ async fn a_resumed_run_gives_a_later_step_the_same_summary() {
         ctx.resolve_value("steps.who.shadows.executions").unwrap(),
         serde_json::json!([])
     );
+}
+
+/// KT-1938. Exercise both native HTTP transports with synthetic responses,
+/// including a refused Ollama prompt. No external credentials or models.
+#[test]
+fn shadow_merge_with_ollama_and_litellm_keeps_the_surviving_review() {
+    crate::core::test_mode::in_own_process_async(
+        module_path!(),
+        "shadow_merge_with_ollama_and_litellm_keeps_the_surviving_review",
+        || async {
+            use wiremock::{
+                matchers::{method, path},
+                Mock, MockServer, ResponseTemplate,
+            };
+            let logged = Logged::default();
+            let _logging = logged.capture();
+            let server = MockServer::start().await;
+            crate::core::child_env::set_var("OLLAMA_HOST", server.uri());
+            Mock::given(method("POST"))
+                .and(path("/api/show"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                    "details":{"format":"gguf"}, "model_info":{"test.context_length":32768}
+                })))
+                .mount(&server)
+                .await;
+            Mock::given(method("POST"))
+                .and(path("/api/chat"))
+                .respond_with(ResponseTemplate::new(400).set_body_json(serde_json::json!({
+                    "error":"prompt exceeds context limit"
+                })))
+                .up_to_n_times(1)
+                .mount(&server)
+                .await;
+            Mock::given(method("POST"))
+                .and(path("/api/chat"))
+                .respond_with(ResponseTemplate::new(200).set_body_string(
+                    "{\"message\":{\"role\":\"assistant\",\"content\":\"LOCAL_REVIEW\"},\"done\":false}\n{\"done\":true,\"prompt_eval_count\":9,\"eval_count\":3}\n"
+                ))
+                .mount(&server)
+                .await;
+            Mock::given(method("POST")).and(path("/v1/chat/completions"))
+                .respond_with(ResponseTemplate::new(200).set_body_string(
+                    "data: {\"choices\":[{\"delta\":{\"content\":\"SECOND_REVIEW\"}}]}\n\ndata: [DONE]\n\n",
+                )).mount(&server).await;
+            let answer = condense_with(r#"{"points":[],"agreement":"no additional findings"}"#);
+            let mut fx = merged_fixture("proj-merge-http", answer).await;
+            fx.agents.ollama.installed = true;
+            fx.agents.ollama.tools_enabled = Some(false);
+            fx.agents.lite_llm.base_url = Some(server.uri());
+            fx.agents.lite_llm.tools_enabled = Some(false);
+            fx.tokens.keys.push(crate::models::ApiKey {
+                id: "fixture".into(),
+                name: "fixture".into(),
+                provider: crate::db::external_api_connections::LITELLM_CREDENTIAL_SLUG.into(),
+                value: "fixture-litellm-key".into(),
+                active: true,
+            });
+            {
+                let mut config = fx.state.config.write().await;
+                config.agents = fx.agents.clone();
+                config.tokens = fx.tokens.clone();
+            }
+            let mut qwen = shadow_of("shadow");
+            qwen.agent = on(AgentType::Ollama, "qwen3.8:27b-mlx");
+            let mut glm = shadow_of("shadow-2");
+            glm.agent = on(AgentType::LiteLlm, "glm-5.2");
+            let mut wf = fx.workflow(vec![qwen, glm]);
+            let mut merge = merge();
+            merge.shadows = vec!["shadow".into(), "shadow-2".into()];
+            wf.steps[1].shadow_merge = Some(merge);
+            seed_qp(&fx.state, "qp-review", "Review PR-42", &["custom-review@4"]).await;
+            wf.steps[1].quick_prompt_id = Some("qp-review".into());
+            wf.steps[1].prompt_template.clear();
+            wf.steps[1].name = "reason".into();
+            wf.steps[2] = exec_step("after", "echo", &["done"]);
+            // The original run reached the review at result index 13.
+            for i in 0..12 {
+                wf.steps
+                    .insert(1, exec_step(&format!("prepare-{i}"), "echo", &["ready"]));
+            }
+            let wf = fx
+                .state
+                .db
+                .with_conn(move |conn| {
+                    crate::db::workflows::insert_workflow(conn, &wf)?;
+                    crate::db::workflows::get_workflow(conn, &wf.id)
+                })
+                .await
+                .unwrap()
+                .unwrap();
+            let id = "run-merge-http";
+            let run = fx.run(&wf, id).await;
+            assert_eq!(run.status, RunStatus::Success, "{:?}", run.step_results);
+            let rows = fx.settled(id, 2).await;
+            assert!(rows.iter().all(|row| row.result_index == 13));
+            assert!(
+                rows.iter().all(|row| row
+                    .identity
+                    .skills
+                    .iter()
+                    .any(|skill| skill == "custom-review@4")),
+                "{rows:?}"
+            );
+            assert!(
+                rows.iter()
+                    .any(|row| row.shadow_id == "shadow-2" && row.output.contains("SECOND_REVIEW")),
+                "{rows:?}"
+            );
+            assert!(
+                rows.iter().any(|row| row.shadow_id == "shadow"
+                    && row.output.contains("prompt exceeds context limit")),
+                "{rows:?}"
+            );
+            let report = comparison(&fx, id)
+                .await
+                .merge
+                .expect("stored report at index 13");
+            assert_eq!(report.contributors, ["shadow-2"]);
+            assert_eq!(report.missing.len(), 1);
+            assert_eq!(report.missing[0].shadow_id, "shadow");
+            let prompts = condense_prompts(&fx);
+            assert_eq!(prompts.len(), 1);
+            assert!(prompts[0].contains("SECOND_REVIEW"));
+            logged.assert_merge_setting(id, 13, "enabled");
+            logged.assert_merge_trace(id, 13, true);
+            // The same stored workflow with two successful HTTP replies.
+            let both = "run-merge-http-both";
+            let run = fx.run(&wf, both).await;
+            assert_eq!(run.status, RunStatus::Success);
+            let report = comparison(&fx, both)
+                .await
+                .merge
+                .expect("second stored report");
+            assert_eq!(report.contributors, ["shadow", "shadow-2"]);
+            assert!(report.missing.is_empty());
+            let prompts = condense_prompts(&fx);
+            assert_eq!(prompts.len(), 2);
+            assert!(prompts[1].contains("LOCAL_REVIEW"));
+            assert!(prompts[1].contains("SECOND_REVIEW"));
+            logged.assert_merge_trace(both, 13, true);
+        },
+    );
+}
+
+#[tokio::test]
+async fn a_failed_shadow_merge_write_identifies_the_result_without_claiming_success() {
+    let logged = Logged::default();
+    let _logging = logged.capture();
+    let fx = merged_fixture("proj-merge-save-failure", faithful_condense()).await;
+    fx.state
+        .db
+        .with_conn(|conn| {
+            conn.execute_batch(
+                "CREATE TRIGGER refuse_report BEFORE INSERT ON step_shadow_merges
+            BEGIN SELECT RAISE(FAIL, 'test report storage failure'); END;",
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let wf = merged_workflow(&fx, Some(merge()));
+    let run = fx.run(&wf, "run-merge-save-failure").await;
+    assert_eq!(run.status, RunStatus::Success);
+    assert!(comparison(&fx, &run.id).await.merge.is_none());
+    logged.assert_merge_trace(&run.id, 1, false);
 }

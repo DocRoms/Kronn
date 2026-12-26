@@ -630,13 +630,19 @@ Release notes for 0.9.3 and earlier are available in the
 - Agents: Gemini CLI can use its stored API key without Kronn reading it.
   Settings separates the permission to start a native agent from sign-in.
   A discussion or Quick Prompt reports all missing setup steps together (KT-2680).
-- Workflows: the log now records whether a step had shadow merging enabled, disabled or unset when its shadows started, even after the run has released its snapshot (KT-1938).
+- The workflow log records the effective shadow merge setting, identifies each attempt by run and result index, and confirms when the final report was saved (KT-1938).
 - Pull requests: CI Verdict checks a later build or test attempt even after several retries. A genuine failure from the latest attempt stays red (KT-2683).
 - Rooms: one CLI reply can acknowledge several peer messages. Confirmed repeats show a short reference and an interrupted first delivery still returns in full (KT-2682).
 - The room and bell show planned reviews, project suggestions and open findings alongside CI. A green check no longer suggests merging while a required review is outstanding (KT-2595).
 - On macOS, enabling scheduled workflows can no longer leave the desktop waiting for a command whose output pipe the keep-awake helper inherited. Scheduled workflows and active runs now share one helper, which exits when the last one releases it (KT-2684).
 - Agents now see when an HTTP connection failed its latest check, and `model_list` excludes its models from `usable` results while that check is fresh. `agent_list` shares repeated explanations, `disc_search` dates matches and `disc_load_other` accepts `from: -5` for the last five visible messages (KT-2681).
 - A failed Playwright call that reports a missing Chrome for Testing now offers the operator a button to install the pinned browser on the Kronn server. The button shows the command and respects strong confirmation (KT-1975).
+- Quick Prompt batches, comparisons, favorites and version history now explain refusals in the selected language. A failed history request no longer looks like an empty history (KT-2377).
+- Resuming an interrupted or paused run says why it is refused again: its worktree is gone, with the branch that keeps its commits, or the workflow's limit is reached. The activity panel says it in the interface language too (KT-2377).
+- Workflow page: the card of an Agent step without a shadow now offers « + Shadow », so the first one no longer needs the step editor (KT-1712).
+- Export: a script that holds one value to hide keeps the rest of its code. Only the value is replaced, and the export and the import preview name its line. When the end of the value is not certain, the whole script is still hidden (KT-2126).
+- Two shadows or two task workers that start together in one project no longer lose one of them: Git could stop on the other's half-created worktree. Their worktrees are now created one after the other (KT-1938).
+- When a workflow step fails, Artifacts can still receive data from successful steps. The run stays failed and lists the datasets published, unavailable or refused (KT-718).
 
 ### Internal
 

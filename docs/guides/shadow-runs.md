@@ -355,6 +355,24 @@ one of them finishes. The MCP status and wait answers keep the steps' tokens,
 next to the steps they list.
 [src: file: frontend/src/lib/shadowRuns.ts:401-406#mergeTally]
 
+### Trace a missing merge report
+
+In `kronn.log`, match both `run_id` and `result_index`. A step can run
+more than once. Start with `step shadow configuration` to see the setting
+the runner used before sampling. The workflow may have changed since then.
+
+- `no merge` explains why a configured merge could not start.
+- `merging the step with its shadows` records the start.
+- `saved the final shadow merge report` confirms storage and gives the
+  outcome. A rejected merge also has a report.
+- `the merge report could not be saved` identifies a failed write. A
+  later write can still succeed, so check the last event for that result.
+
+These events do not include the reviews or the prompt. A missing event
+alone cannot establish what an older binary ran.
+[src: file: backend/src/workflows/shadow_merge.rs:1159-1204#save]
+[src: file: backend/src/workflows/shadow_merge.rs:1211-1243#merge_step]
+
 ## Show the shadows on an Artifact
 
 An Artifact only reads the datasets a workflow published, and a shadow's output
