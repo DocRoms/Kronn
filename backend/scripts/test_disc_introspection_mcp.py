@@ -1841,13 +1841,13 @@ class TaskExecPrincipalSurfaceTests(unittest.TestCase):
     def test_model_list_forwards_the_filters_it_declares(self):
         declared = next(t for t in self.mod.TOOLS if t["name"] == "model_list")
         args = {"type": "chat", "free": True, "local": False, "usable": True,
-                "query": "qwen 4", "limit": 5}
+                "query": "qwen 4", "limit": 5, "offset": 5, "refresh": True}
         self.assertEqual(set(args), set(declared["inputSchema"]["properties"]))
         with mock.patch.object(self.mod, "_http", return_value={"success": True, "data": {}}) as http:
             self.mod.call_model_list(args)
             self.mod.call_model_list({})
         self.assertEqual([c.args for c in http.call_args_list], [
-            ("GET", "/api/models?type=chat&free=true&local=false&usable=true&query=qwen+4&limit=5"),
+            ("GET", "/api/models?type=chat&free=true&local=false&usable=true&query=qwen+4&limit=5&offset=5&refresh=true"),
             ("GET", "/api/models"),
         ])
 

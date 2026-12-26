@@ -5246,9 +5246,15 @@ pub const QP_GET_MANUAL: &str = "qp_get({qp_id}) returns the Quick Prompt whole 
 /// What a workflow author must know of shadow runs, refs and pins.
 pub const WORKFLOW_VARIANTS_MANUAL: &str = "Mark every step that acts outside Kronn (posts, comments, sends, deploys, pushes, moves a ticket) with external_effect: true: a step shadow never runs it and the step cannot carry shadows. Write {{refs.<name>}} (Exec env KRONN_REF_<NAME>) rather than a pasted id. An export carries every object a step names by its whole id, anywhere in its text; an import rewrites those ids, except a custom skill id written in a script. `custom-x@N` in skill_ids pins a skill version. Step shadows are human-only: workflow_get shows each step's shadows, no agent tool sets them and a save keeps the stored ones; a shadow re-runs only its step beside the main execution, on the same input, with another agent, model, prompt or skills (or none, to measure determinism), and never runs a Gate or a step marked external_effect, nor fails or delays the main step; a step's optional shadow_merge (human-only too) waits for the shadows it selects, condenses them with the main output and verifies every point, and its result becomes the step's output; point the user to the step editor's Shadows section, and to the Resources panel of an Artifact the workflow feeds to promote a version. Details: tool_manual({tool: \"workflow-architect\", section: \"Versions and shadow runs\"}).";
 
+pub const MODEL_LIST_MANUAL: &str = "One row per source and model. No model is run to build it. types: chat, agentic (calls tools), vision, decision, image, video, or unknown; types_assumed means the source lists names only. cost: free, paid or unknown (a subscription, or a silent source). state: answered (a past reply, dated), untried, or blocked with a reason. roles: what the owner chose the model for. Filters add up; left_out_unknown counts the rows dropped because their source does not say. total above shown: filter, raise limit (200 at most) or read the next page with offset. refresh: true first reads the lists older than ten minutes again, for up to a minute (refresh_incomplete: some were not read in time). For a review, pass the target and model of an http: or agent:ollama row to review_request.";
+
+pub const REVIEW_REQUEST_MANUAL: &str = "Start: review_request({head: \"<commit or branch>\", base: \"main\", angle: \"security\", reviewers: [{target: \"http:<id>\", model: \"<id>\", fallbacks: [{target: \"agent:ollama\", model: \"<id>\"}]}]}). Copy target and model from an http: or agent:ollama row of model_list; a CLI agent is refused. Five reviewers at most, three fallbacks each. Without base, the last commit of head is read; with it, what head adds since the two parted. Then read with review_request({review_id}) while status is running; wait_secs waits for the answer. Secrets are masked, left_out and diff_only name what a reviewer did not see whole. The content goes to the providers you name and may be billed. A finding is an opinion: check it in the code.";
+
 fn tool_manual(name: Option<&str>, section: Option<&str>) -> Value {
     const MANUALS: &[(&str, &str)] = &[
         ("room_scope", ROOM_SCOPE_MANUAL),
+        ("model_list", MODEL_LIST_MANUAL),
+        ("review_request", REVIEW_REQUEST_MANUAL),
         ("git_commit", "Use only if declared for this turn. In a Full access room, commit explicitly named files in one repository per call. Use git_status to select its root. A task worker commits only in its managed worktree. Standard and Trusted rooms can never commit via this tool, even with a code grant. Report what remains uncommitted. A human can commit it or choose Full access for a new turn. Never create a ticket or launch a worker to bypass the restriction."),
         ("page_create", page_tools::CREATE_MANUAL),
         ("page_update_html", page_tools::UPDATE_MANUAL),
@@ -7086,6 +7092,12 @@ mod tests {
             text.contains("aws"),
             "and it shows the shape, not just the rule"
         );
+
+        // Both are named by a description or by another manual.
+        for (tool, word) in [("model_list", "offset"), ("review_request", "review_id")] {
+            let page = tool_manual(Some(tool), None);
+            assert!(page["manual"].as_str().unwrap().contains(word), "{page}");
+        }
 
         assert!(
             tool_manual(Some("task_list"), None)["error"].is_string(),

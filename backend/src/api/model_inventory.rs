@@ -11,7 +11,10 @@ use axum::Json;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
-use crate::core::model_catalog::{AgentStart, CAPABILITY_NO_TOOLS, CAPABILITY_TOOLS};
+use crate::core::model_catalog::{
+    refresh_if_stale, refresh_ollama_catalog_at, AgentStart, CAPABILITY_NO_TOOLS, CAPABILITY_TOOLS,
+    LIVE_CATALOG_TTL,
+};
 use crate::db::{external_api_connections, model_catalog as store};
 use crate::models::{
     AgentType, ApiErrorCode, ApiResponse, CatalogModelEntry, ExternalApiConnection, MediaModality,
@@ -22,6 +25,8 @@ use crate::AppState;
 const UNKNOWN: &str = "unknown";
 const DEFAULT_LIMIT: usize = 30;
 const MAX_LIMIT: usize = 200;
+/// A silent CLI or server holds the reader no longer than this.
+const REFRESH_BUDGET: std::time::Duration = std::time::Duration::from_secs(60);
 /// Kronn refreshes a list when a launch needs it: the ten minutes it trusts one
 /// for would call every idle source old.
 const OLD_LIST: chrono::TimeDelta = chrono::TimeDelta::days(1);
@@ -97,6 +102,10 @@ pub struct ModelQuery {
     /// Words of the source or the model name.
     pub query: Option<String>,
     pub limit: Option<usize>,
+    /// Rows to skip: the next page.
+    pub offset: Option<usize>,
+    /// Read first the lists older than [`LIVE_CATALOG_TTL`].
+    pub refresh: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -119,6 +128,9 @@ pub struct ModelInventory {
     /// Sources that cannot be read at all now.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub unread_sources: BTreeMap<String, String>,
+    /// The refresh asked for ran out of time: some lists are as they were.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub refresh_incomplete: bool,
 }
 
 /// One source of models: what is true for all of its rows.
@@ -314,19 +326,26 @@ pub fn query_schema() -> serde_json::Value {
         "usable": {"type": "boolean", "description": "Only `answered`."},
         "query": {"type": "string"},
         "limit": {"type": "integer"},
+        "offset": {"type": "integer"},
+        "refresh": {"type": "boolean"},
+    })
+}
+
+fn unknown_type(query: &ModelQuery) -> Option<String> {
+    let kind = query.kind.as_deref()?;
+    (!MODEL_TYPES.contains(&kind)).then(|| {
+        format!(
+            "unknown type `{kind}`: use one of {}",
+            MODEL_TYPES.join(", ")
+        )
     })
 }
 
 /// Apply the filters, put the rows an agent can use first, and keep a page.
 /// `Err` names the unknown type.
 fn select(mut rows: Vec<ModelRow>, query: &ModelQuery) -> Result<ModelInventory, String> {
-    if let Some(kind) = query.kind.as_deref() {
-        if !MODEL_TYPES.contains(&kind) {
-            return Err(format!(
-                "unknown type `{kind}`: use one of {}",
-                MODEL_TYPES.join(", ")
-            ));
-        }
+    if let Some(refusal) = unknown_type(query) {
+        return Err(refusal);
     }
     let words: Vec<String> = query
         .query
@@ -390,6 +409,7 @@ fn select(mut rows: Vec<ModelRow>, query: &ModelQuery) -> Result<ModelInventory,
             .then_with(|| (&a.source, &a.model).cmp(&(&b.source, &b.model)))
     });
     let total = rows.len();
+    rows.drain(..query.offset.unwrap_or(0).min(total));
     rows.truncate(query.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT));
     Ok(ModelInventory {
         total,
@@ -400,6 +420,7 @@ fn select(mut rows: Vec<ModelRow>, query: &ModelQuery) -> Result<ModelInventory,
         stale_sources_note: None,
         unreachable_connections: BTreeMap::new(),
         unread_sources: BTreeMap::new(),
+        refresh_incomplete: false,
     })
 }
 
@@ -488,12 +509,67 @@ fn connection_roles(connection: &ExternalApiConnection) -> Vec<(&'static str, St
     .collect()
 }
 
+/// Read the lists older than [`LIVE_CATALOG_TTL`] again, at once: the CLI agents
+/// that can start, Ollama and the connections. No model is called. A source that
+/// does not answer keeps its known list. `false`: `budget` ended first.
+async fn refresh_lists(state: &AppState, budget: std::time::Duration) -> anyhow::Result<bool> {
+    let config = state.config.read().await.clone();
+    let usable = crate::workflows::run_preflight::usable_agents(state).await;
+    let ollama = store::agent_runtime_target_id(&AgentType::Ollama);
+    let (connections, ollama_read) = state
+        .db
+        .with_read_conn(move |conn| {
+            Ok((
+                external_api_connections::list(conn)?,
+                store::get_refresh_log(conn, &ollama)?,
+            ))
+        })
+        .await?;
+    let agents = cli_agents().into_iter().filter(|agent| {
+        let start = crate::workflows::run_preflight::agent_start(agent, &usable, &config);
+        start_blocker(start).is_none()
+    });
+    let clis = futures::future::join_all(agents.map(|agent| async move {
+        if let Err(error) = refresh_if_stale(&state.db, agent.clone(), false).await {
+            tracing::warn!(?agent, %error, "model list not read again");
+        }
+    }));
+    let https = futures::future::join_all(connections.iter().map(|connection| async move {
+        let target = store::http_runtime_target_id(&connection.id);
+        crate::core::uplink_state::refresh_stale_http_catalog(state, &target).await;
+    }));
+    let local = async {
+        let recent = ollama_read.is_some_and(|log| {
+            (Utc::now() - log.last_attempt_at)
+                .to_std()
+                .unwrap_or_default()
+                <= LIVE_CATALOG_TTL
+        });
+        if recent || config.disabled_agents.contains(&AgentType::Ollama) {
+            return;
+        }
+        let base = crate::api::ollama_health::resolve_base_url_pub(
+            state.ollama_base_url_override.as_deref(),
+        );
+        if let Err(error) = refresh_ollama_catalog_at(&state.db, &base).await {
+            tracing::warn!(%error, "Ollama model list not read again");
+        }
+    };
+    let all = async { tokio::join!(clis, https, local) };
+    Ok(tokio::time::timeout(budget, all).await.is_ok())
+}
+
 /// Read every source and answer the query. No model is called: only ComfyUI,
 /// which keeps no list in Kronn, is asked for its files.
 pub async fn read(
     state: &AppState,
     query: &ModelQuery,
 ) -> anyhow::Result<Result<ModelInventory, String>> {
+    if let Some(refusal) = unknown_type(query) {
+        return Ok(Err(refusal));
+    }
+    let refresh_incomplete =
+        query.refresh == Some(true) && !refresh_lists(state, REFRESH_BUDGET).await?;
     let config = state.config.read().await.clone();
     let usable = crate::workflows::run_preflight::usable_agents(state).await;
     let refused_sign_in: Vec<AgentType> = crate::agents::detect_configured(&state.config)
@@ -665,6 +741,7 @@ pub async fn read(
         stale_sources,
         unreachable_connections,
         unread_sources,
+        refresh_incomplete,
         ..inventory
     }))
 }
