@@ -652,6 +652,7 @@ Release notes for 0.9.3 and earlier are available in the
 - Settings → Disk lists the Kronn branches and backups that no folder is on, with their task, last commit and merge state, and warns when a project passes a number or a size of folders you can set (48 folders and 100 GiB by default, 0 turns it off). Kronn now removes its own empty folders and merged branches that nothing has used for 7 days; anything holding work stays (KT-1197).
 - When a workflow step fails, Artifacts can still receive data from successful steps. The run stays failed and lists the datasets published, unavailable or refused (KT-718).
 - Artifact reads now honor compression through a declared TLS proxy on the same host. Direct local reads still skip it (KT-2073).
+- Agents: `agent_list` identifies the cached model count and points to `model_list` even when the count is unavailable (KT-1679).
 
 ### Internal
 

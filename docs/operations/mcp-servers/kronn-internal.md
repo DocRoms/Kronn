@@ -949,6 +949,11 @@ stays absent otherwise, so reading it is enough — an agent is never told about
 modality the generation request would then refuse.
 [src: file: backend/src/models/media.rs:65-68#MediaModality]
 
+The `models` field in `agent_list` counts cached catalogue entries without
+probing providers. Use `model_list` for the full inventory, including ComfyUI.
+An unavailable cache count still leaves that tool available.
+[src: file: backend/src/api/orchestration.rs:25291-25311#with_model_count]
+
 `agent_list` answers in every discussion, a room or not (0.13.2). Reading the
 catalogue is not a delegation: nothing in it is secret or scoped to one party.
 It used to sit behind the room-membership guard of `task_exec_prepare` and

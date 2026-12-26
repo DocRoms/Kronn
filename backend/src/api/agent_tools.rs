@@ -6553,6 +6553,83 @@ mod tests {
         }
     }
 
+    /// KT-1679. Both readers get the same cache count, even before discovery.
+    #[tokio::test]
+    async fn agent_list_counts_cached_entries_for_the_bridge_and_http_agent() {
+        use crate::api::orchestration::{task_worker_catalogue, TaskWorkerCatalogueRequest};
+        let db = std::sync::Arc::new(crate::db::Database::open_in_memory().unwrap());
+        db.with_conn(|conn| {
+            conn.execute(
+                "INSERT INTO discussions (id, title, created_at, updated_at)
+                 VALUES ('disc-count', 'Models', datetime('now'), datetime('now'))",
+                [],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        let state = crate::AppState::new_defaults(
+            std::sync::Arc::new(tokio::sync::RwLock::new(
+                crate::core::config::default_config(),
+            )),
+            db,
+            crate::DEFAULT_MAX_CONCURRENT_AGENTS,
+        );
+        let executor = KronnToolExecutor::arc(
+            state.clone(),
+            Some("disc-count".into()),
+            crate::models::AgentType::Ollama,
+            None,
+            None,
+        );
+        for count in [0, 2] {
+            if count > 0 {
+                state
+                    .db
+                    .with_conn(|conn| {
+                        for model in ["first", "second"] {
+                            crate::db::model_catalog::create_manual(
+                                conn,
+                                &serde_json::from_value(json!({
+                                    "runtime_target_id": "agent:vibe", "agent_type": "Vibe",
+                                    "model_id": model, "display_name": model,
+                                    "capabilities": [], "reasoning_modes": [],
+                                }))?,
+                            )?;
+                        }
+                        Ok(())
+                    })
+                    .await
+                    .unwrap();
+            }
+            let bridge = task_worker_catalogue(
+                axum::extract::State(state.clone()),
+                axum::Json(TaskWorkerCatalogueRequest {
+                    parent_discussion_id: "disc-count".into(),
+                    project_id: None,
+                    compact: true,
+                }),
+            )
+            .await
+            .0
+            .data
+            .unwrap();
+            let agent = executor
+                .execute(&ToolCall {
+                    id: "count".into(),
+                    name: "agent_list".into(),
+                    arguments: json!({}),
+                })
+                .await;
+            assert!(agent.ok, "{}", agent.content);
+            assert_eq!(agent.content["models"], bridge["models"]);
+            assert_eq!(
+                bridge["models"],
+                format!("{count} cached model entries. Read `model_list` for the inventory.")
+            );
+        }
+    }
+
     /// Parity with a CLI agent: an HTTP agent in a plain discussion finds the
     /// media connection in `agent_list` and generates on it by its alias.
     #[tokio::test]
