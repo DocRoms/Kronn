@@ -73,7 +73,45 @@ const publication = {
   }],
 };
 
+/** The detail of one workflow, with the runs given. */
+const workflowPage = (runs: { id: string }[]) => ({
+  '/api/workflows': [{ ...reviewWorkflow, trigger_type: 'Manual', step_count: 1 }],
+  '/api/workflows/review': reviewWorkflow,
+  '/api/workflows/review/runs': runs,
+  '/api/workflows/review/runs/count': runs.length,
+  ...Object.fromEntries(runs.map(run => ['/api/workflows/review/runs/' + run.id, run])),
+  '/api/agents': ['ClaudeCode', 'Codex'].map(agent_type => ({
+    name: agent_type, agent_type, installed: true, enabled: true, runtime_available: true,
+  })),
+});
+
 const scenarios: Record<string, Scenario> = {
+  'first-shadow': {
+    responses: workflowPage([]),
+    ready: async page => {
+      const step = page.getByText('Relire le guide', { exact: true }).first();
+      await step.waitFor({ timeout: 5000 });
+      await step.evaluate(node => node.scrollIntoView({ block: 'center' }));
+    },
+  },
+  'run-kept': {
+    responses: workflowPage([jsonRun]),
+    ready: async page => {
+      page.on('dialog', dialog => dialog.accept());
+      await page.route('**/api/workflows/review/runs/preview', (route, request) => (
+        request.method() === 'DELETE' ? route.fulfill({ json: { success: true, data: {
+          deleted: 0, kept_branches: [],
+          kept: [{ run_id: 'preview', reason: 'docs/guide.md is modified and not committed' }],
+        }, error: null } }) : route.fallback()
+      ));
+      await page.getByText('Succès', { exact: true }).first().click({ timeout: 5000 });
+      const answer = page.waitForResponse(response => response.request().method() === 'DELETE');
+      await page.getByTitle('Supprimer ce run').first().click({ timeout: 5000 });
+      await answer;
+      // Earlier builds say nothing here.
+      await page.getByText(/run conservé/).waitFor({ timeout: 1500 }).catch(() => undefined);
+    },
+  },
   'artifact-summary': {
     responses: {
       '/api/workflows': [{ ...reviewWorkflow, trigger_type: 'Manual', step_count: 1 }],

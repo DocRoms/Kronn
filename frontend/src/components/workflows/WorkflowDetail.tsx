@@ -2245,6 +2245,7 @@ export function WorkflowDetail({ workflow, runs, availableAgentTypes, agentChoic
                             names={loadNames}
                             mainPicker={hasShadowBlock(step) ? agentPicker(step, i) : undefined}
                             onEdit={onChangeStepShadows ? edit => void onChangeStepShadows(i, edit) : undefined}
+                            addWhenEmpty
                             t={t}
                             testId={`wf-shadow-rows-${i}`}
                           />
