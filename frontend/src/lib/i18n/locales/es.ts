@@ -8084,7 +8084,7 @@ KRONN:APPLY; eso sobreescribiría el valor real con un placeholder
   'wiz.stepTypeGroupControl': 'Control y salida',
   'wiz.stepTypeGroupControlHint': 'Validar, ejecutar o notificar.',
   'wiz.removeStep': 'Eliminar este paso',
-  'wiz.stepTypeAgent': 'Agente',
+  'wiz.stepTypeAgent': 'Agente (IA)',
   'wiz.stepTypeAgentHint': 'Un agente IA que razona, lee código, escribe archivos, llama a servidores MCP. El paso más flexible — pero consume tokens.',
   'wiz.stepTypeApiCall': 'API',
   'wiz.stepTypeApiCallHint': 'Llamada API directa (Chartbeat, Jira, Cloudflare…) — no inicia ningún modelo. Obtiene datos y los pasa al siguiente paso.',

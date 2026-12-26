@@ -199,7 +199,7 @@ identity remains refused; registration does not grant filesystem access.
 An untargeted `disc_append` from a native agent, a workflow step or a
 joined CLI records the message without starting a native reply. Mention an
 agent to hand off. A CLI alias addresses only that session.
-[src: file: backend/src/api/disc_source.rs:849-886#route_joined_peer_turn]
+[src: file: backend/src/api/disc_source.rs:884-921#route_joined_peer_turn]
 
 Claude's SDK model catalogue is discovered independently of these execution
 toggles. It uses an initialization-only, no-prompt CLI process, not the ACP
@@ -407,7 +407,7 @@ project path never reuses that identifier.
 
 `agent_settings.tools` (`{cli: [...], kronn_internal: [...]}`) replaces what a
 workflow Agent step is launched with. Undeclared, the argv is unchanged.
-[src: file: backend/src/models/workflows.rs:2112-2123#StepTools]
+[src: file: backend/src/models/workflows.rs:2134-2145#StepTools]
 
 - Claude adapter: `--tools <cli list>` (empty string = no built-in tool),
   `--disable-slash-commands` (no skill listing), and an MCP config holding
@@ -418,7 +418,7 @@ workflow Agent step is launched with. Undeclared, the argv is unchanged.
 - Codex adapter: the MCP override holds only `kronn-internal` with
   `enabled_tools`, or `mcp_servers={}`; `cli` is refused at save.
   [src: file: backend/src/acp/codex_adapter.rs:305-335#codex_project_mcp_override]
-  [src: file: backend/src/models/workflows.rs:2124-2145#validate]
+  [src: file: backend/src/models/workflows.rs:2146-2167#validate]
 - Native ACP agents: `session/new` offers only the narrowed bridge, or no
   server. [src: file: backend/src/agents/runner.rs:7608-7629#declared_mcp_servers]
 - The bridge, given `--step-tools=`, lists and dispatches only those tools

@@ -2,7 +2,7 @@
 // model like the Agent step card picks its model.
 
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { buildApiMock } from '../../../test/apiMock';
 
 const catalog = vi.hoisted(() => ({
@@ -117,6 +117,18 @@ describe('WorkflowDetail — Decide step model picker (KT-1697)', () => {
     await waitFor(() => expect(pick).toHaveBeenCalledWith(0, {
       model: openRouter.decision_model, connectionId: openRouter.id,
     }));
+  });
+
+  it('sits in the Principal row, keeps the saved model when a save fails, and offers no shadow (KT-1712)', async () => {
+    const onChange = vi.fn().mockRejectedValue(new Error('save failed'));
+    renderDetail(decideStep('clef-pro:27b'), onChange);
+    const principal = await screen.findByTestId('wf-shadow-rows-0-principal');
+    expect(principal).toHaveTextContent('wf.shadow.rows.alwaysActive');
+    fireEvent.click(await within(principal).findByTestId('decision-model-picker'));
+    fireEvent.click(await screen.findByTestId('decision-option-default'));
+    await waitFor(() => expect(onChange).toHaveBeenCalled());
+    expect(within(principal).getByTestId('decision-model-picker')).toHaveTextContent('clef-pro:27b');
+    expect(screen.queryByTestId('wf-shadow-rows-0-add')).toBeNull();
   });
 
   it('is read-only without a save handler', async () => {

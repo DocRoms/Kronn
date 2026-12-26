@@ -56,7 +56,7 @@ autocomplete must always show which one is being picked (KT-211).
   reply context nothing is guessed.
   [src: file: backend/src/db/discussions.rs:4856-4882#agent_alias_cli_target]
   [src: file: backend/src/db/discussions.rs:2335-2378#providers_resolved_to_cli]
-  [src: file: backend/src/api/disc_source.rs:766-818#agent_alias_cli_target]
+  [src: file: backend/src/api/disc_source.rs:799-852#agent_alias_cli_target]
 
 ## 3. Wake vs awareness (per identity, post-KT-189)
 
@@ -97,7 +97,7 @@ AUTHOR of the replied message: a CLI-authored message exposes
 precise CLI even among same-provider siblings; replying to a
 native-authored message keeps untargeted routing. An explicit typed
 target or fan-out always wins over the inferred author.
-[src: file: backend/src/api/disc_source.rs:647-674#message_cli_author_target]
+[src: file: backend/src/api/disc_source.rs:678-705#message_cli_author_target]
 
 The native agent follows the same rule (KT-1201): its reply to a
 CLI-authored turn is stored with that CLI as target unless it names

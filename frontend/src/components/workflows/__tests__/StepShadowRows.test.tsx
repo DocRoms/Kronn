@@ -14,7 +14,6 @@ const { list } = vi.hoisted(() => ({ list: vi.fn() }));
 vi.mock('../../../lib/api', () => buildApiMock({ modelCatalogApi: { list: list as never } }));
 
 import { StepShadowRows } from '../StepShadowRows';
-import { hasShadowBlock } from '../shadowRowModel';
 import type { ShadowEdit } from '../../../lib/shadowMerge';
 
 const t = (key: string, ...args: (string | number)[]) => (args.length ? `${key}(${args.join('|')})` : key);
@@ -151,15 +150,23 @@ describe('StepShadowRows — the sub-rows', () => {
     expect(screen.queryByTestId('wf-shadow-rows-add')).toBeNull();
   });
 
-  it('renders nothing for a step that cannot carry shadows, or has none', () => {
-    const { container } = render(<StepShadowRows step={step({ external_effect: true, shadows: [twin] })} t={t} />);
-    expect(container).toBeEmptyDOMElement();
+  it('shows the Principal row alone on an AI step that cannot carry shadows, and nothing on another step', () => {
+    const only = () => {
+      expect(screen.getByTestId('wf-shadow-rows-principal')).toHaveTextContent('wf.shadow.rows.alwaysActive');
+      expect(screen.queryByTestId('wf-shadow-rows-twin')).toBeNull();
+      expect(screen.queryByTestId('wf-shadow-rows-add')).toBeNull();
+    };
+    renderRows(step({ external_effect: true, shadows: [twin] }));
+    only();
     cleanup();
-    const none = render(<StepShadowRows step={step()} onEdit={vi.fn()} t={t} />);
-    expect(none.container).toBeEmptyDOMElement();
-    none.unmount();
-    render(<StepShadowRows step={step()} onEdit={vi.fn()} addWhenEmpty t={t} />);
-    expect(screen.getByTestId('wf-shadow-rows-add')).toBeInTheDocument();
+    renderRows(step({ step_type: { type: 'Decide' } }), { mainPicker: <span>decider</span> });
+    only();
+    expect(screen.getByTestId('wf-shadow-rows-principal-agent')).toHaveTextContent('decider');
+    // The decision picker says its transport itself.
+    expect(screen.queryByText(/wf\.shadow\.rows\.transport/)).toBeNull();
+    cleanup();
+    const { container } = render(<StepShadowRows step={step({ step_type: { type: 'Exec' } })} onEdit={vi.fn()} t={t} />);
+    expect(container).toBeEmptyDOMElement();
   });
 
   // KT-1710 — one entry point: the rows add a shadow and open the detailed settings.
@@ -170,7 +177,7 @@ describe('StepShadowRows — the sub-rows', () => {
     expect(onOpenSettings).toHaveBeenCalledTimes(1);
     expect(screen.getByTestId('wf-shadow-rows-settings')).toHaveAccessibleName('wf.shadow.title');
     cleanup();
-    renderRows(step(), { onOpenSettings, addWhenEmpty: true });
+    renderRows(step(), { onOpenSettings });
     expect(screen.queryByTestId('wf-shadow-rows-settings')).toBeNull();
   });
 
@@ -184,7 +191,7 @@ describe('StepShadowRows — the sub-rows', () => {
 
   it('brings + Shadow into focus on an arrival at a step without shadows', () => {
     const onFocused = vi.fn();
-    renderRows(step(), { addWhenEmpty: true, focusAdd: true, onFocused });
+    renderRows(step(), { focusAdd: true, onFocused });
     expect(screen.getByTestId('wf-shadow-rows-add')).toHaveFocus();
     expect(onFocused).toHaveBeenCalledTimes(1);
   });
@@ -233,16 +240,14 @@ describe('StepShadowRows — the Principal row', () => {
     expect(within(screen.getByTestId('wf-shadow-rows-principal')).getByTestId('own-picker')).toBeInTheDocument();
   });
 
-  it('appears with the first shadow and goes with the last one', () => {
-    const { rerender } = render(<StepShadowRows step={step()} onEdit={vi.fn()} addWhenEmpty t={t} />);
-    expect(screen.queryByTestId('wf-shadow-rows-principal')).toBeNull();
-    expect(hasShadowBlock(step())).toBe(false);
-    rerender(<StepShadowRows step={step({ shadows: [twin] })} onEdit={vi.fn()} addWhenEmpty t={t} />);
+  it('stays without shadows, with « + Shadow » under it (KT-1712)', () => {
+    renderRows(step());
     expect(screen.getByTestId('wf-shadow-rows-principal')).toBeInTheDocument();
-    expect(hasShadowBlock(step({ shadows: [twin] }))).toBe(true);
-    rerender(<StepShadowRows step={step({ shadows: [] })} onEdit={vi.fn()} addWhenEmpty t={t} />);
-    expect(screen.queryByTestId('wf-shadow-rows-principal')).toBeNull();
     expect(screen.getByTestId('wf-shadow-rows-add')).toBeInTheDocument();
+    cleanup();
+    render(<StepShadowRows step={step()} t={t} />);
+    expect(screen.getByTestId('wf-shadow-rows-principal')).toBeInTheDocument();
+    expect(screen.queryByTestId('wf-shadow-rows-add')).toBeNull();
   });
 
   it('is teal, the shadows violet and indented, in the same grid', () => {

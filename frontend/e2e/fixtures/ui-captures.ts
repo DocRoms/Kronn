@@ -94,6 +94,27 @@ const scenarios: Record<string, Scenario> = {
       await step.evaluate(node => node.scrollIntoView({ block: 'center' }));
     },
   },
+  'ai-steps': {
+    responses: {
+      ...workflowPage([]),
+      '/api/workflows/review': { ...reviewWorkflow, steps: [
+        reviewWorkflow.steps[0],
+        {
+          ...reviewWorkflow.steps[0], id: 'decide', name: 'Choisir la suite', step_type: { type: 'Decide' },
+          decide: { model: 'clef-flash:9b', subject: 'Le guide', questions: [] },
+        },
+        {
+          ...reviewWorkflow.steps[0], id: 'summary', name: 'Résumer le guide',
+          shadows: [{ id: 'twin', label: '', enabled: true, agent: { agent: 'Codex' } }],
+        },
+      ] },
+    },
+    ready: async page => {
+      const step = page.getByText('Choisir la suite', { exact: true }).first();
+      await step.waitFor({ timeout: 5000 });
+      await step.evaluate(node => node.scrollIntoView({ block: 'center' }));
+    },
+  },
   'run-kept': {
     responses: workflowPage([jsonRun]),
     ready: async page => {

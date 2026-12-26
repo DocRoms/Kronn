@@ -334,7 +334,7 @@ passes `model` to `disc_create`. Both refuse a model the agent's catalogue does
 not offer and name the closest ones.
 [src: file: backend/src/api/model_inventory.rs:56#ModelRow]
 [src: file: backend/src/db/model_catalog.rs:827#model_not_offered]
-[src: file: backend/src/api/setup.rs:1141#change_model_tier]
+[src: file: backend/src/api/setup.rs:1243#change_model_tier]
 
 ## Migration and test invariants
 

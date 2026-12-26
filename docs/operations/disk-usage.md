@@ -341,7 +341,7 @@ provisioning and builds; see [worktree-build-artifacts.md](worktree-build-artifa
   It also lists the `kronn/…` branches no folder is on and the `refs/kronn-backup/` refs, with their
   task, last commit and whether the default branch holds them.
   Viewing it triggers no cleanup and adds no purge targets. Bridge tokens cannot access this route.
-  [src: file: backend/src/api/disk_worktrees.rs:233#list]
+  [src: file: backend/src/api/disk_worktrees.rs:246#list]
 - `POST /api/maintenance/disk/purge` — no `paths`: purge **orphans only**. With `paths`: delete exactly
   those entries, and only with `confirm: true`; each is re-judged at deletion time, so a report never
   authorises a delete. **Human / UI only**: the route is deliberately not on `BRIDGE_ROUTES`, so a bridge

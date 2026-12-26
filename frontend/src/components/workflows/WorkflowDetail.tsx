@@ -41,7 +41,7 @@ import { formatDurationCompact } from '../../lib/kronnToolParser';
 import { computeGotoEdges } from '../../lib/stepGraph';
 import { StepBranchMap } from './StepBranchMap';
 import { StepShadowRows } from './StepShadowRows';
-import { hasShadowBlock, resolveAgentModel, stepMainAgent } from './shadowRowModel';
+import { resolveAgentModel, stepMainAgent } from './shadowRowModel';
 import { runShadowSummary, type ShadowEdit } from '../../lib/shadowMerge';
 import { RunStatusTrail } from './RunDetail';
 import { LoadedRunDetail } from './LoadedRunDetail';
@@ -1861,7 +1861,7 @@ export function WorkflowDetail({ workflow, runs, availableAgentTypes, agentChoic
         agentAccess={agentAccess}
         t={t}
         compact
-        showModel={hasShadowBlock(step)}
+        showModel
       />
       {!onChangeStepAgent && <TierBadge step={step} t={t} chip />}
     </>
@@ -2191,6 +2191,7 @@ export function WorkflowDetail({ workflow, runs, availableAgentTypes, agentChoic
                   const meta = compactStepMeta(step);
                   const Icon = meta.Icon;
                   const isAgentStep = !step.step_type || step.step_type.type === 'Agent';
+                  const isDecideStep = step.step_type?.type === 'Decide';
                   return (
                     <Fragment key={i}>
                       <div
@@ -2216,27 +2217,16 @@ export function WorkflowDetail({ workflow, runs, availableAgentTypes, agentChoic
                             </span>
                           </span>
                         </button>
-                        <span className="wf-pipe-chip-meta">
-                          {step.id && (
+                        {step.id && (
+                          <span className="wf-pipe-chip-meta">
                             <CopyIdPill
                               id={step.id}
                               title={t('wf.copyStepId', step.name)}
                               className="wf-step-id-pill"
                             />
-                          )}
-                          {isAgentStep && !hasShadowBlock(step) && agentPicker(step, i)}
-                          {step.step_type?.type === 'Decide' && (
-                            <StepDecisionPicker
-                              step={step}
-                              stepIndex={i}
-                              onChange={onChangeStepDecisionModel}
-                              agentAccess={agentAccess}
-                              t={t}
-                              compact
-                            />
-                          )}
-                        </span>
-                        {isAgentStep && (
+                          </span>
+                        )}
+                        {(isAgentStep || isDecideStep) && (
                           <StepShadowRows
                             step={step}
                             nextStepName={workflow.steps[i + 1]?.name}
@@ -2244,9 +2234,17 @@ export function WorkflowDetail({ workflow, runs, availableAgentTypes, agentChoic
                             modelTiers={agentAccess?.model_tiers}
                             needsFullAccess={agent => requiresFullAccessToRun(agentAccess, agent)}
                             names={loadNames}
-                            mainPicker={hasShadowBlock(step) ? agentPicker(step, i) : undefined}
+                            mainPicker={isDecideStep ? (
+                              <StepDecisionPicker
+                                step={step}
+                                stepIndex={i}
+                                onChange={onChangeStepDecisionModel}
+                                agentAccess={agentAccess}
+                                t={t}
+                                compact
+                              />
+                            ) : agentPicker(step, i)}
                             onEdit={onChangeStepShadows ? edit => void onChangeStepShadows(i, edit) : undefined}
-                            addWhenEmpty
                             t={t}
                             testId={`wf-shadow-rows-${i}`}
                           />

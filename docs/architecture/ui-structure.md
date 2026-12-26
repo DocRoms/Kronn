@@ -69,7 +69,7 @@ entry is an arrival like any other.
 `[src: file: frontend/src/lib/routes.ts:378-385#settingsRedirectPath]`
 `[src: file: frontend/src/lib/revealWhenSettled.ts:32-93#revealWhenSettled]`
 `[src: file: frontend/src/lib/legacyRoutes.ts:11-49]`
-`[src: file: frontend/src/App.tsx:184-187#legacyHashToPath]`
+`[src: file: frontend/src/App.tsx:185-188#legacyHashToPath]`
 
 - **Route table** — `App` is the root route (setup gate, legacy redirect)
   and renders its outlet: the dashboard layout around its pages, or a
@@ -78,7 +78,7 @@ entry is an arrival like any other.
   `[src: file: frontend/src/router.tsx:13-17]`
   `[src: file: frontend/src/routes/appRoutes.tsx:14-31]`
   `[src: file: frontend/src/routes/dashboardRoutes.tsx:19-41#dashboardRoutes]`
-  `[src: file: frontend/src/App.tsx:212-215#Outlet]`
+  `[src: file: frontend/src/App.tsx:213-216#Outlet]`
   `[src: file: frontend/src/pages/Dashboard.tsx:1357-1359#Outlet]`
 - **Paths** — spelled out once, in `lib/routes.ts`. Components navigate with
   `useKronnNavigate()`, never with a literal path.
@@ -705,8 +705,8 @@ run list and never encrypted, so it holds plain labels such as the ticket a run
 is about, never a secret. `GET /api/workflows/{id}/runs?state_key=ticketKey&state_value=EW-7791&limit=1`
 returns the newest run carrying that entry, whether it was seeded or written by
 a step, without reading any step output.
-`[src: file: backend/src/api/workflows.rs:8832-8864#validate_initial_run_state]`
-`[src: file: backend/src/api/workflows.rs:9573-9587#list_runs_by_state_visible]`
+`[src: file: backend/src/api/workflows.rs:8815-8847#validate_initial_run_state]`
+`[src: file: backend/src/api/workflows.rs:9554-9568#list_runs_by_state_visible]`
 `[src: file: backend/src/db/workflows.rs:1301-1337#list_runs_by_state_visible]`
 
 **6. Rollback / `on_failure`.** `Workflow.on_failure: Vec<WorkflowStep>` — a separate step list that fires **only** when the run terminates with `RunStatus::Failed`. Skipped on `Cancelled`, `StoppedByGuard`, and Gate `reject`. Templates `{{failed_step.name}}` and `{{failed_step.output}}` are exposed inside on_failure prompts. Migration `041_workflow_on_failure.sql`. The wizard rejects `Gate` inside the rollback list (Notify + Agent + ApiCall accepted).

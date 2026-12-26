@@ -58,6 +58,7 @@
 .wf-shadow-static { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--kr-text-primary); }
 
 .wf-shadow-subrow-toggles {
+  grid-column: 4;
   display: inline-flex;
   align-items: center;
   justify-content: flex-end;
@@ -301,7 +302,8 @@
   .wf-shadow-subrow { display: flex; flex-wrap: wrap; }
   .wf-shadow-subrow > .wf-shadow-subrow-name { flex: 0 0 4.5rem; }
   .wf-shadow-subrow > .wf-shadow-subrow-agent { flex: 1 1 calc(100% - 4.5rem - 8px); }
-  .wf-shadow-subrow > .wf-shadow-transport { margin-inline-start: auto; }
+  .wf-shadow-subrow > .wf-shadow-transport,
+  .wf-shadow-subrow-agent + .wf-shadow-subrow-toggles { margin-inline-start: auto; }
   .wf-shadow-subrow-toggles { flex-wrap: wrap; }
   .wf-shadow-subrow > .wf-shadow-load { flex-basis: 100%; }
 }
