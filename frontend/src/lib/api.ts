@@ -336,6 +336,8 @@ import type {
   ImportantCategory,
   ImportantMessageList,
   AnswerDiscussionQuestionRequest,
+  AnswerDiscussionQuestionsRequest,
+  AnsweredDiscussionQuestions,
   CommentDiscussionQuestionRequest,
   DeclineDiscussionQuestionRequest,
   ReopenDiscussionQuestionRequest,
@@ -2791,6 +2793,14 @@ export const discussions = {
   ) => api<DiscussionQuestion>(
     'POST',
     `/discussions/${encodeURIComponent(id)}/questions/${encodeURIComponent(questionId)}/answer`,
+    request,
+  ),
+
+  /** #1076 — answer several cards at once: the agent that asked takes one turn
+   *  with all of them. A refused card is named in `errors`. */
+  answerQuestions: (id: string, request: AnswerDiscussionQuestionsRequest) => api<AnsweredDiscussionQuestions>(
+    'POST',
+    `/discussions/${encodeURIComponent(id)}/questions/answers`,
     request,
   ),
 

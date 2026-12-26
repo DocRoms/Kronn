@@ -3003,6 +3003,10 @@ pub fn build_router_with_auth(state: AppState, enable_auth: bool) -> Router {
             get(api::discussion_questions::list),
         )
         .route(
+            "/api/discussions/{id}/questions/answers",
+            post(api::discussion_questions::answer_together),
+        )
+        .route(
             "/api/discussions/{id}/questions/{question_id}/answer",
             post(api::discussion_questions::answer),
         )
@@ -3978,6 +3982,11 @@ mod auth_tests {
             )
             .is_none(),
             "an agent token cannot answer the elevation card"
+        );
+        assert!(
+            crate::core::bridge_token::route_for("POST", "/api/discussions/{id}/questions/answers")
+                .is_none(),
+            "an agent token cannot answer several cards at once"
         );
     }
 
