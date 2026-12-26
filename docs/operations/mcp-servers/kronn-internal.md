@@ -1402,7 +1402,7 @@ reads the encrypted snapshot and uses the same field conversion as a foreach
 child. A variable explicitly declared by the workflow keeps its own rules.
 This manual input supplies template values only. It does not create the
 parent's shared worktree or write `.kronn/current_task.json`.
-[src: file: backend/src/api/workflows.rs:8094-8246#create_manual_run_coded]
+[src: file: backend/src/api/workflows.rs:8120-8272#create_manual_run_coded]
 [src: file: backend/src/workflows/sub_workflow_step.rs:1192-1205#current_task_template_vars]
 
 ## Workflow trigger agents

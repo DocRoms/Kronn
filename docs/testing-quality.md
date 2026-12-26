@@ -277,7 +277,7 @@ aggregates accept those skips only for a push. A save runs only on
 `success()`: a half-built tree saved under the exact key would be restored
 as a hit, and never replaced, until the next `Cargo.lock` change. The
 backend save keeps its own verified `ready` marker instead.
-[src: file: .github/workflows/ci-test.yml:235-247#archive] [src: file: .github/workflows/ci-test.yml:482-517#cache-clippy] [src: file: .github/workflows/ci-test.yml:820-849#cache-e2e-dev]
+[src: file: .github/workflows/ci-test.yml:235-247#archive] [src: file: .github/workflows/ci-test.yml:482-517#cache-clippy] [src: file: .github/workflows/ci-test.yml:823-852#cache-e2e-dev]
 [src: file: .github/workflows/ci-build.yml:253-294#cache-portability] [src: file: .github/workflows/ci-build.yml:341-366#cache-release]
 
 The backend performance observer publishes the duration for every eligible run
@@ -295,7 +295,7 @@ statistics use only successful same-branch pull-request runs whose job records
 a verified restored compiled cache. The v3 key cannot restore the former
 debug layout, so the first run is an explicit warmup.
 [src: file: .cargo/config.toml:1-6] [src: file: scripts/ci/backend_ci_slo.mjs:166-191#main] [src: file: scripts/ci/backend_ci_slo.mjs:100-104#effectiveMeasurementMode] [src: file: scripts/ci/backend_ci_slo.mjs:83-94#comparableSuccessfulHotRuns]
-[src: file: .github/workflows/ci-test.yml:136-165#verify-backend-cache] [src: file: .github/workflows/ci-test.yml:200-211#cold] [src: file: .github/workflows/ci-test.yml:1109-1155#backend-ci-performance]
+[src: file: .github/workflows/ci-test.yml:136-165#verify-backend-cache] [src: file: .github/workflows/ci-test.yml:200-211#cold] [src: file: .github/workflows/ci-test.yml:1112-1158#backend-ci-performance]
 The observer's Node unit test runs in the blocking `test-python` gate.
 [src: file: .github/workflows/ci-test.yml:677-684#SLO]
 
@@ -385,8 +385,8 @@ gate is skipped or fails. A timeout is a functional failure; the SLO observer
 does not retry, sleep, or mask it. An SLO breach is a warning, while missing,
 duplicate, incomplete, or contradictory measurement evidence fails the
 observer instead of publishing a misleading timing.
-[src: file: .github/workflows/ci-test.yml:100#timeout-minutes] [src: file: .github/workflows/ci-test.yml:417#timeout-minutes] [src: file: .github/workflows/ci-test.yml:804#timeout-minutes] [src: file: .github/workflows/ci-build.yml:254-258#timeout-minutes] [src: file: .github/workflows/ci-build.yml:357#timeout-minutes]
-[src: file: .github/workflows/ci-test.yml:1056-1098#ci-quality-gates] [src: file: scripts/ci/backend_ci_slo.mjs:111-135#requireCurrentBackendJob]
+[src: file: .github/workflows/ci-test.yml:100#timeout-minutes] [src: file: .github/workflows/ci-test.yml:417#timeout-minutes] [src: file: .github/workflows/ci-test.yml:807#timeout-minutes] [src: file: .github/workflows/ci-build.yml:254-258#timeout-minutes] [src: file: .github/workflows/ci-build.yml:357#timeout-minutes]
+[src: file: .github/workflows/ci-test.yml:1059-1101#ci-quality-gates] [src: file: scripts/ci/backend_ci_slo.mjs:111-135#requireCurrentBackendJob]
 
 ## Crate size
 

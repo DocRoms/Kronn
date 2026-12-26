@@ -16,6 +16,7 @@ CI = ROOT / "scripts/ci"
 sys.path.insert(0, str(CI))
 
 from qualify import exit_code, main, select
+from qualification.helpers import signoffs
 from qualification.plan import Check, plan
 from qualification.queue import Queue, capacity, describe, locked
 from qualification.reuse import Results, clean, git
@@ -86,6 +87,32 @@ class Qualification(unittest.TestCase):
         self.queue = Queue(self.root / "queue")
         self.checks = list(plan())
         self.names = [check.name for check in self.checks]
+
+    def test_only_the_signoff_key_is_case_insensitive(self):
+        # KT-2614. Exercise Git's trailer parser as the local PR check does.
+        identity = "Local checks <checks@example.com>"
+        cases = [
+            ("Signed-off-by: " + identity, True),
+            ("signed-off-by: " + identity, True),
+            ("sIgNeD-oFf-BY: " + identity, True),
+            ("", False),
+            ("Signed-off-by: Other Person <other@example.com>", False),
+            ("signed-off-by: Local Checks <checks@example.com>", False),
+            ("Signed-off-by: Local checks <Checks@example.com>", False),
+            ("signed-off-by: Local checks <other@example.com>", False),
+        ]
+        author = {"GIT_AUTHOR_NAME": "Local checks", "GIT_AUTHOR_EMAIL": "checks@example.com"}
+        with patch.dict(os.environ, author), checkout(self.root):
+            commit("base", "initial")
+            for trailer, accepted in cases:
+                with self.subTest(trailer=trailer):
+                    base = git("rev-parse", "HEAD")
+                    git("commit", "--allow-empty", "-q", "-m", "fixture", "-m", trailer)
+                    if accepted:
+                        signoffs(base)
+                    else:
+                        with self.assertRaisesRegex(SystemExit, "Missing author Signed-off-by"):
+                            signoffs(base)
 
     def test_every_pr_step_is_classified_and_every_check_is_reachable(self):
         self.assertEqual(list(drift(ROOT / ".github/workflows", self.names)), [])

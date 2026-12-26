@@ -78,6 +78,32 @@ or terminal. Use the wrapper above for a manual build. Lightweight worker
 turns do not reserve a build slot. The capacity dashboard (KT-1690) and
 task-worker priority (KT-1700) are separate from this FIFO (KT-1772).
 
+## Sign-off checks (KT-2614)
+
+The maintainer accepted capitalization variants of the sign-off label.
+Use `git commit -s` to generate the standard trailer. The local
+`signoffs` check and the pull request workflow both require the commit
+author’s name and email with their original capitalization.
+[src: file: scripts/ci/qualification/helpers.py:13-28#signoffs]
+[src: file: .github/workflows/dco.yml:12-15#dco-check]
+
+We compared the [0.5.0](https://github.com/christophebedard/dco-check/blob/0.5.0/dco_check/dco_check.py)
+and [0.6.0](https://github.com/christophebedard/dco-check/blob/0.6.0/dco_check/dco_check.py)
+commit checks on the same eight synthetic Git commits. The local regression
+test repeats the 0.6.0 expectations without a network connection.
+[src: file: backend/scripts/ci/test_qualification.py:91-114#test_only_the_signoff_key_is_case_insensitive]
+
+| Commit trailer | 0.5.0 | 0.6.0 |
+| --- | --- | --- |
+| Standard label and matching author | Pass | Pass |
+| Lowercase label | Fail | Pass |
+| Mixed-case label | Fail | Pass |
+| Missing sign-off | Fail | Fail |
+| Different author | Fail | Fail |
+| Different capitalization of the name | Fail | Fail |
+| Different capitalization of the email | Fail | Fail |
+| Different email with the same name | Fail | Fail |
+
 ## Changing CI
 
 `scripts/ci/qualification/workflows.py` assigns each PR step, in order, to

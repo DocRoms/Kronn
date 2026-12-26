@@ -187,6 +187,7 @@ Release notes for 0.9.3 and earlier are available in the
 - `make check-diff` now points out edits to exported Rust types and their
   documentation so a lane can run `make typegen` before integration. The
   reminder covers commits, the index and local edits without a build (KT-2587).
+- Pull requests now accept any capitalization of the `Signed-off-by` label. The sign-off remains mandatory and the author name and email must match exactly (KT-2614).
 
 ### Fixed
 

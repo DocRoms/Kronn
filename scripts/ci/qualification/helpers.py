@@ -20,7 +20,9 @@ def signoffs(base):
             ["git", "show", "-s", "--format=%an <%ae>%n%(trailers:key=Signed-off-by,valueonly)", sha],
             text=True,
         ).splitlines()
-        if details[0].casefold() not in {line.casefold() for line in details[1:]}:
+        # Git matches the trailer key case-insensitively. dco-check 0.6.0
+        # compares the author's name and email with their original case.
+        if details[0] not in details[1:]:
             failures.append(sha[:12])
     if failures:
         raise SystemExit("Missing author Signed-off-by trailer on " + ", ".join(failures))

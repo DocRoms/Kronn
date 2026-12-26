@@ -207,7 +207,7 @@ alongside each tier's model (`economy_effort`/`default_effort`/
 deserializes every new field to `None`. Without an execution override or a
 preset, no effort flag is sent: the runtime's own default applies, never a
 silently assigned `high`/`max`.
-[src: file: backend/src/models/setup.rs:2255-2285#ModelTierConfig]
+[src: file: backend/src/models/setup.rs:2270-2300#ModelTierConfig]
 
 Resolution is a single precedence, mirrored on `effective_model_flag`:
 `runner::resolve_reasoning_effort` — explicit per-step/per-QP
@@ -289,7 +289,7 @@ or importing a QP preserves its editable `agent_settings`, while it does not
 reconstruct historic discussion launch overrides.
 [src: file: backend/src/db/discussion_effort.rs:1#Immutable]
 [src: file: backend/src/models/quick.rs:956-966#QuickPromptExportEnvelope]
-[src: file: backend/src/api/quick_prompts.rs:426-506#export_qp]
+[src: file: backend/src/api/quick_prompts.rs:457-537#export_qp]
 
 Settings → Agents exposes an effort selector per tier for Claude and Codex.
 It derives choices from the selected model's catalog entry, retains an invalid saved value only as an
