@@ -255,6 +255,13 @@ memory_guard() {
     fi
 }
 
+# Without the plugin every pull below fails, and the image gets the blame.
+if ! $COMPOSE version >/dev/null 2>&1; then
+    info "${RED}✗ Docker Compose is missing: \`${COMPOSE} version\` does not answer.${RESET}"
+    info "  Install the Compose plugin, then start Kronn again: https://docs.docker.com/compose/install/"
+    exit 1
+fi
+
 TAG="$(image_tag)"
 export KRONN_IMAGE_TAG="$TAG"
 export CARGO_PROFILE="${CARGO_PROFILE:-fast}"

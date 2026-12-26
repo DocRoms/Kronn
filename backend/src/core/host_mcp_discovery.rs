@@ -71,30 +71,6 @@ pub struct DiscoveredHostMcp {
     pub managed_by_kronn: KronnOwnership,
 }
 
-// ─── Path resolution ─────────────────────────────────────────────────────────
-
-/// Resolve the user's home directory the same way `mcp_scanner.rs` does.
-/// Returns `None` only when no env var is set AND `directories` cannot infer
-/// it (extremely unusual — would only happen in heavily sandboxed runtimes).
-pub fn resolve_home() -> Option<PathBuf> {
-    if let Ok(host_home) = crate::core::child_env::var("KRONN_HOST_HOME") {
-        if !host_home.is_empty() {
-            return Some(PathBuf::from(host_home));
-        }
-    }
-    if let Ok(h) = crate::core::child_env::var("HOME") {
-        if !h.is_empty() {
-            return Some(PathBuf::from(h));
-        }
-    }
-    if let Ok(p) = crate::core::child_env::var("USERPROFILE") {
-        if !p.is_empty() {
-            return Some(PathBuf::from(p));
-        }
-    }
-    directories::BaseDirs::new().map(|d| d.home_dir().to_path_buf())
-}
-
 // ─── Ownership index ─────────────────────────────────────────────────────────
 
 /// Pre-computed lookup tables built once per scan. Avoids N×M comparison.
@@ -149,13 +125,6 @@ pub(crate) fn scan_all_host_mcps(
     conn: &Connection,
     secret: Option<&str>,
 ) -> Vec<DiscoveredHostMcp> {
-    let home = match resolve_home() {
-        Some(h) => h,
-        None => {
-            tracing::warn!("host_mcp_discovery: cannot resolve home dir");
-            return Vec::new();
-        }
-    };
     let index = match OwnershipIndex::from_db(conn, secret) {
         Ok(idx) => idx,
         Err(e) => {
@@ -166,17 +135,26 @@ pub(crate) fn scan_all_host_mcps(
             }
         }
     };
-    scan_all_with_home(&home, &index)
+    scan_all(crate::core::env::agent_home, &index)
 }
 
-/// Test-friendly variant. Production should call `scan_all_host_mcps`.
-pub(crate) fn scan_all_with_home(home: &Path, index: &OwnershipIndex) -> Vec<DiscoveredHostMcp> {
-    let mut out = Vec::new();
-    out.extend(scan_claude(home, index));
-    out.extend(scan_gemini(home, index));
-    out.extend(scan_codex(home, index));
-    out.extend(scan_copilot(home, index));
-    out
+/// Each file is read in the home that holds its agent's folder.
+pub(crate) fn scan_all(
+    home_of: impl Fn(&str) -> Option<PathBuf>,
+    index: &OwnershipIndex,
+) -> Vec<DiscoveredHostMcp> {
+    type Scan = fn(&Path, &OwnershipIndex) -> Vec<DiscoveredHostMcp>;
+    let scans: [(&str, Scan); 4] = [
+        (".claude.json", scan_claude),
+        (".gemini", scan_gemini),
+        (".codex", scan_codex),
+        (".copilot", scan_copilot),
+    ];
+    scans
+        .into_iter()
+        .filter_map(|(folder, scan)| home_of(folder).map(|home| scan(&home, index)))
+        .flatten()
+        .collect()
 }
 
 // ─── Claude Code: ~/.claude.json ─────────────────────────────────────────────
@@ -507,7 +485,7 @@ mod tests {
     #[test]
     fn empty_home_returns_no_results() {
         let tmp = TempDir::new().unwrap();
-        let result = scan_all_with_home(tmp.path(), &empty_index());
+        let result = scan_all(|_| Some(tmp.path().to_path_buf()), &empty_index());
         assert!(result.is_empty());
     }
 
@@ -610,7 +588,7 @@ mod tests {
     fn missing_files_return_empty() {
         let tmp = TempDir::new().unwrap();
         // No files written — all 4 should produce zero results
-        let result = scan_all_with_home(tmp.path(), &empty_index());
+        let result = scan_all(|_| Some(tmp.path().to_path_buf()), &empty_index());
         assert!(result.is_empty());
     }
 
@@ -853,8 +831,8 @@ ATLASSIAN_TOKEN = "x"
         )
         .unwrap();
 
-        let r1 = scan_all_with_home(tmp.path(), &empty_index());
-        let r2 = scan_all_with_home(tmp.path(), &empty_index());
+        let r1 = scan_all(|_| Some(tmp.path().to_path_buf()), &empty_index());
+        let r2 = scan_all(|_| Some(tmp.path().to_path_buf()), &empty_index());
         assert_eq!(r1.len(), 3);
         assert_eq!(r1.len(), r2.len());
         let names1: HashSet<&str> = r1.iter().map(|d| d.name.as_str()).collect();
@@ -874,22 +852,5 @@ ATLASSIAN_TOKEN = "x"
         fs::write(tmp.path().join(".claude.json"), claude).unwrap();
         let result = scan_claude(tmp.path(), &empty_index());
         assert!(result.is_empty());
-    }
-
-    /// Env-mutating test — single-threaded by serial_test convention is
-    /// not used here because Kronn doesn't pull `serial_test` as a dep.
-    /// Risk is bounded: only KRONN_HOST_HOME is mutated and other tests
-    /// don't read it. If flake surfaces, gate behind `--test-threads=1`.
-    #[test]
-    #[serial]
-    fn resolve_home_prefers_kronn_host_home() {
-        let original = crate::core::child_env::var("KRONN_HOST_HOME").ok();
-        crate::core::child_env::set_var("KRONN_HOST_HOME", "/host/path");
-        let resolved = resolve_home();
-        assert_eq!(resolved, Some(PathBuf::from("/host/path")));
-        match original {
-            Some(v) => crate::core::child_env::set_var("KRONN_HOST_HOME", v),
-            None => crate::core::child_env::remove_var("KRONN_HOST_HOME"),
-        }
     }
 }

@@ -7317,7 +7317,7 @@ mod tests {
     /// host discovery recognises the launch Kronn now writes, not the old one.
     #[tokio::test]
     async fn an_args_only_update_rekeys_the_hash_host_discovery_reads() {
-        use crate::core::host_mcp_discovery::{scan_all_with_home, KronnOwnership, OwnershipIndex};
+        use crate::core::host_mcp_discovery::{scan_all, KronnOwnership, OwnershipIndex};
         let state = kt2333_state();
         let secret = state.config.read().await.encryption_secret.clone().unwrap();
         state
@@ -7365,7 +7365,7 @@ mod tests {
             .with_conn(move |conn| OwnershipIndex::from_db(conn, Some(&secret)))
             .await
             .unwrap();
-        let found = scan_all_with_home(home.path(), &index);
+        let found = scan_all(|_| Some(home.path().to_path_buf()), &index);
         let owner = |name: &str| {
             found
                 .iter()

@@ -85,10 +85,8 @@ cd kronn
 # Open http://localhost:3140
 ```
 
-This installs the 0.13.0 release: image and video generation on HTTP
-connections, local and HTTP agents that reach the saved automations, and
-multi-agent rooms that survive a restart. See the
-[0.13.0 release notes](../CHANGELOG.md) for the complete scope.
+This installs the latest release. The [changelog](../CHANGELOG.md) lists what
+each version brings.
 
 ---
 

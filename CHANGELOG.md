@@ -191,6 +191,11 @@ Release notes for 0.9.3 and earlier are available in the
 
 ### Fixed
 
+- Docker: Codex and Copilot get Kronn's tools. Kronn wrote their
+  configuration at the host's path, which does not exist in the container,
+  instead of the folders Compose mounts. Plugins found in the CLI files and
+  Vibe's trusted folders are read there too. When the Compose plugin is
+  missing, the start says so instead of blaming the published image (KT-1981).
 - Workflows: deleting a run, every run of a workflow or the workflow itself now
   removes the runs' worktrees and test checkouts, which stayed on disk with no
   record left to find them. A run in progress, or whose folder holds uncommitted

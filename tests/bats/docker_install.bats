@@ -37,6 +37,7 @@ case "$1" in
         exit 1 ;;
     compose)
         case "$2" in
+            version) [ -z "${STUB_NO_COMPOSE:-}" ] || { echo "docker: unknown command: docker compose" >&2; exit 1; } ;;
             pull)
                 case " ${STUB_PULL_FAIL:-} " in
                     *" $3 "*|*" all "*) echo "Error: pull access denied for $3" >&2; exit 1 ;;
@@ -63,7 +64,7 @@ STUB
 }
 
 ISOLATED_VARS="KRONN_IMAGE_TAG KRONN_BUILD_FROM_SOURCE KRONN_FORCE_BUILD KRONN_BUILD_MIN_GB CARGO_PROFILE DOCKER_COMP
-    STUB_MEM_BYTES STUB_PULL_FAIL STUB_LOCAL_IMAGES RELEASE_TAG PINNED OTHER MAJOR MINOR R"
+    STUB_NO_COMPOSE STUB_MEM_BYTES STUB_PULL_FAIL STUB_LOCAL_IMAGES RELEASE_TAG PINNED OTHER MAJOR MINOR R"
 
 teardown() {
     rm -rf "$TEST_TMPDIR"
@@ -89,6 +90,16 @@ swap_gib() {
     # The two names the old setup fused into one.
     [ -z "${KRONN_IMAGE_TAG+x}" ]
     [ -z "${KRONN_BUILD_FROM_SOURCE+x}" ]
+}
+
+@test "a missing Compose plugin is named, instead of blaming the published image" {
+    export STUB_NO_COMPOSE=1
+    run bash "$UP"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"Docker Compose is missing"* ]]
+    [[ "$output" != *"could not be pulled"* ]]
+    run grep -E "compose (pull|build|up)" "$CALLS"
+    [ "$status" -eq 1 ]
 }
 
 @test "make start pulls the published images of VERSION and starts them without compiling" {

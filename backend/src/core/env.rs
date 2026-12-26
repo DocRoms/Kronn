@@ -21,6 +21,29 @@ pub fn is_docker() -> bool {
         || std::path::Path::new("/run/.containerenv").exists()
 }
 
+/// The home holding an agent's own folder (`.codex`, `.copilot`…).
+/// `KRONN_HOST_HOME` comes first. Compose mounts these folders under the
+/// container's `HOME`, though, and the host's path names nothing in there.
+pub fn agent_home(folder: &str) -> Option<std::path::PathBuf> {
+    let home = |key: &str| {
+        crate::core::child_env::var(key)
+            .ok()
+            .filter(|value| !value.trim().is_empty())
+            .map(std::path::PathBuf::from)
+    };
+    let host = home("KRONN_HOST_HOME");
+    if let Some(host) = &host {
+        if is_docker() && !host.join(folder).exists() {
+            if let Some(mounted) = home("HOME").filter(|own| own.join(folder).exists()) {
+                return Some(mounted);
+            }
+        }
+    }
+    host.or_else(|| home("HOME"))
+        .or_else(|| home("USERPROFILE"))
+        .or_else(|| directories::BaseDirs::new().map(|dirs| dirs.home_dir().to_path_buf()))
+}
+
 /// `KRONN_IN_DOCKER` counts only when explicitly true: "0" or an empty value
 /// is not a container, and Docker relaxes the security posture.
 fn in_docker_marker(value: Option<&str>) -> bool {
@@ -133,6 +156,34 @@ mod tests {
         } else {
             crate::core::child_env::remove_var("KRONN_IN_DOCKER");
         }
+    }
+
+    /// #1212: Compose mounts `~/.codex` under the container's HOME.
+    #[test]
+    #[serial]
+    fn an_agent_folder_is_found_where_the_container_mounts_it() {
+        const KEYS: [&str; 3] = ["KRONN_IN_DOCKER", "KRONN_HOST_HOME", "HOME"];
+        let before = KEYS.map(|key| (key, crate::core::child_env::var(key).ok()));
+        let root = tempfile::tempdir().unwrap();
+        let (host, own) = (root.path().join("host"), root.path().join("own"));
+        std::fs::create_dir_all(own.join(".codex")).unwrap();
+        std::fs::create_dir_all(host.join(".copilot")).unwrap();
+        std::fs::create_dir_all(own.join(".copilot")).unwrap();
+        crate::core::child_env::set_var("KRONN_IN_DOCKER", "1");
+        crate::core::child_env::set_var("KRONN_HOST_HOME", &host);
+        crate::core::child_env::set_var("HOME", &own);
+        let found = [".codex", ".copilot", ".gemini"].map(agent_home);
+        crate::core::child_env::remove_var("KRONN_HOST_HOME");
+        let without_host = agent_home(".gemini");
+        for (key, value) in before {
+            match value {
+                Some(value) => crate::core::child_env::set_var(key, value),
+                None => crate::core::child_env::remove_var(key),
+            }
+        }
+        // Only mounted here; readable at the host's path; nowhere yet.
+        assert_eq!(found, [Some(own.clone()), Some(host.clone()), Some(host)]);
+        assert_eq!(without_host, Some(own));
     }
 
     #[test]
