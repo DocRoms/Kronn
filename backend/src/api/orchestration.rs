@@ -25097,6 +25097,13 @@ pub fn compact_worker_catalogue(
                 }
             }
         }
+        // An endpoint that answers 401 without a key is up: beside `verified`,
+        // the code reads as a refusal.
+        if row["connectivity"]["state"] == "verified" {
+            if let Some(connectivity) = row["connectivity"].as_object_mut() {
+                connectivity.remove("http_status");
+            }
+        }
         drop_empty(&mut row);
         row
     });
@@ -29718,6 +29725,11 @@ pub mod tests {
             crate::models::WorkerConnectivityState::Verified
         );
         assert!(connectivity.checked_at.is_some());
+        let shown = compact_worker_catalogue(&fresh).to_string();
+        assert!(
+            shown.contains("\"verified\"") && !shown.contains("401"),
+            "a server that is up does not read as a refusal: {shown}"
+        );
 
         // Unknown: no probe ran. Never presented as connectivity.
         let unknown = catalogue_observing(&[media_connection(None, None)], &[], &[]);

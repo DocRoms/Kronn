@@ -947,6 +947,7 @@ TOOLS = [
             "free": {"type": "boolean"}, "local": {"type": "boolean"},
             "usable": {"type": "boolean", "description": "Only models that answered."},
             "query": {"type": "string"}, "limit": {"type": "integer"},
+            "offset": {"type": "integer"}, "refresh": {"type": "boolean"},
         }, "required": []},
     },
     {
@@ -6537,7 +6538,7 @@ def call_agent_list(args):
 
 def call_model_list(args):
     query = {}
-    for name in ("type", "free", "local", "usable", "query", "limit"):
+    for name in ("type", "free", "local", "usable", "query", "limit", "offset", "refresh"):
         value = args.get(name)
         if value is not None:
             query[name] = str(value).lower() if isinstance(value, bool) else value
@@ -10891,7 +10892,8 @@ TOOL_MANUALS = {
         "- `roles`: what the owner chose the model for in Kronn. A choice, not a limit.\n\n"
         "`usable: true` keeps `answered` rows only: a past reply, not a right to delegate. `query` searches source and model names. `left_out_unknown` counts the rows a "
         "filter removed because their source does not say: widen the filter to see them. "
-        "If `total` exceeds `shown`, filter or raise `limit` (default 30, maximum 200). "
+        "If `total` exceeds `shown`, filter, raise `limit` (default 30, maximum 200) or read the next page with `offset`. "
+        "`refresh: true` first reads the lists older than ten minutes again, for up to a minute (`refresh_incomplete`: some were not read in time); no model is called. "
         "`unreachable_connections` dates HTTP failures even with `usable: true`. `stale_sources` "
         "means a failed list refresh or none in 24h. `unread_sources` could not be read.\n\n"
         "Examples: a free local helper is `model_list({free: true, local: true, "

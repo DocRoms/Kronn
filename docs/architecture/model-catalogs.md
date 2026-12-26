@@ -323,7 +323,9 @@ within 24 hours. An Ollama model can keep answering while its list is stale.
 | `roles` | What the owner chose the model for in Kronn. |
 
 A filter leaves out the rows whose source does not say, and
-`left_out_unknown` counts them.
+`left_out_unknown` counts them. `offset` reads the next page. `refresh=true`
+first reads again the lists older than ten minutes (CLI agents that can start,
+Ollama, connections), within a minute; a silent source keeps its known list.
 
 `PATCH /api/config/model-tiers` (`{agent, tier, model}`) changes one tier and
 keeps the others; `model: null` goes back to the built-in one. Agents cannot

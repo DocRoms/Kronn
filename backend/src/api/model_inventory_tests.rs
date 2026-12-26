@@ -397,3 +397,72 @@ async fn one_model_name_on_distinct_connections_keeps_independent_states() {
     assert_eq!(failure["http_status"], 503);
     assert!(failure["checked_at"].is_string());
 }
+
+#[tokio::test]
+async fn pages_follow_each_other_and_a_refresh_reads_an_old_list_once() {
+    use wiremock::{matchers::path, Mock, MockServer, ResponseTemplate};
+    let server = MockServer::start().await;
+    let tags = serde_json::json!({"models": [
+        {"name": "page-a:1b", "model": "page-a:1b", "size": 1, "digest": "a"},
+        {"name": "page-b:1b", "model": "page-b:1b", "size": 1, "digest": "b"},
+    ]});
+    Mock::given(path("/api/tags"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(tags))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let mut config = crate::core::config::default_config();
+    config.comfyui.endpoint = Some("http://127.0.0.1:1".into());
+    // No CLI of this machine is asked for its models.
+    config.disabled_agents = cli_agents().to_vec();
+    let state = AppState::new_defaults(
+        std::sync::Arc::new(tokio::sync::RwLock::new(config)),
+        std::sync::Arc::new(crate::db::Database::open_in_memory().unwrap()),
+        crate::DEFAULT_MAX_CONCURRENT_AGENTS,
+    )
+    .with_ollama_base_url(server.uri());
+    let ask = |refresh, offset| ModelQuery {
+        query: Some("page-".into()),
+        limit: Some(1),
+        offset: Some(offset),
+        refresh: Some(refresh),
+        ..Default::default()
+    };
+    let before = read(&state, &ask(false, 0)).await.unwrap().unwrap();
+    assert_eq!(before.total, 0, "a plain read asks nobody");
+    let wrong = ModelQuery {
+        kind: Some("poem".into()),
+        ..ask(true, 0)
+    };
+    let refusal = read(&state, &wrong).await.unwrap().unwrap_err();
+    assert!(refusal.contains("poem"), "refused before any list is read");
+    let mut seen = Vec::new();
+    for offset in 0..3 {
+        // Each page asks for a refresh: the list just read is not read again.
+        let page = read(&state, &ask(true, offset)).await.unwrap().unwrap();
+        assert_eq!((page.total, page.refresh_incomplete), (2, false));
+        seen.extend(page.models.into_iter().map(|row| row.model));
+    }
+    assert_eq!(seen, ["page-a:1b", "page-b:1b"]);
+}
+
+#[tokio::test]
+async fn a_refresh_that_runs_out_of_time_says_so() {
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+    let server = MockServer::start().await;
+    let late = ResponseTemplate::new(200).set_delay(std::time::Duration::from_secs(20));
+    Mock::given(wiremock::matchers::any())
+        .respond_with(late)
+        .mount(&server)
+        .await;
+    let mut config = crate::core::config::default_config();
+    config.disabled_agents = cli_agents().to_vec();
+    let state = AppState::new_defaults(
+        std::sync::Arc::new(tokio::sync::RwLock::new(config)),
+        std::sync::Arc::new(crate::db::Database::open_in_memory().unwrap()),
+        crate::DEFAULT_MAX_CONCURRENT_AGENTS,
+    )
+    .with_ollama_base_url(server.uri());
+    let budget = std::time::Duration::from_millis(50);
+    assert!(!refresh_lists(&state, budget).await.unwrap());
+}
