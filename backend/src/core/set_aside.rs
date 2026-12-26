@@ -281,6 +281,7 @@ fn non_secret_shape(path: &[&str]) -> Option<Shape> {
         ["embed_allowed_origins", "[]"] => Url,
         ["workers", "default_max_review_rounds"
         | "max_concurrent_task_workers"
+        | "max_concurrent_builds"
         | "heavy_output_kb"
         | "bash_default_timeout_min"
         | "bash_max_timeout_min"

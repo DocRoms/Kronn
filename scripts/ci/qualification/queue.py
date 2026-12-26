@@ -4,6 +4,7 @@ import os
 from contextlib import contextmanager
 from pathlib import Path
 import tempfile
+import threading
 import time
 
 
@@ -53,6 +54,7 @@ def describe(row):
 
 class Queue:
     def __init__(self, directory=None):
+        self.validation_slot = threading.Lock()
         self.directory = directory or Path.home() / ".cache/kronn/build-queue"
         self.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
 
@@ -82,6 +84,20 @@ class Queue:
 
     @contextmanager
     def slot(self, branch, check, stop=None):
+        # A validation can run qualification directly. Its one existing slot
+        # admits only one heavy check at a time, even with multiple lanes.
+        inherited = os.environ.get("KRONN_VALIDATION_TICKET")
+        if inherited:
+            with self.validation_slot:
+                with self.guard():
+                    admitted = any(path.name == inherited and row["state"] == "running"
+                                   and row["check"] == "integration validation"
+                                   for path, row in self.active())
+                if admitted:
+                    if stop is not None and stop.is_set():
+                        raise RuntimeError("build wait cancelled")
+                    yield
+                    return
         row = dict(pid=os.getpid(), branch=branch, check=check, limit=capacity(),
                    state="waiting", since=time.time())
         with self.guard():

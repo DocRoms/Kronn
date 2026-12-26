@@ -9,13 +9,13 @@ import sys
 import tempfile
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[3]
 CI = ROOT / "scripts/ci"
 sys.path.insert(0, str(CI))
 
-from qualify import exit_code, select
+from qualify import exit_code, main, select
 from qualification.plan import Check, plan
 from qualification.queue import Queue, capacity, describe, locked
 from qualification.reuse import Results, clean, git
@@ -49,6 +49,36 @@ def commit(path, body):
 
 
 class Qualification(unittest.TestCase):
+    def test_qualification_reuses_only_a_live_validation_ticket(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(
+                os.environ, {"KRONN_WORKER_MAX_CONCURRENT_BUILDS": "1"}):
+            queue = Queue(Path(tmp))
+            with queue.slot("lane", "integration validation"):
+                name = next(Path(tmp).glob("*.ticket")).name
+                with patch.dict(os.environ, {"KRONN_VALIDATION_TICKET": name}):
+                    stop = Mock()
+                    stop.is_set.return_value = False
+                    stop.wait.return_value = True  # fail promptly on a second reservation
+                    with queue.slot("lane", "inner", stop):
+                        self.assertEqual(len(queue.status()), 1)
+                        self.assertTrue(queue.validation_slot.locked())
+            with patch.dict(os.environ, {"KRONN_VALIDATION_TICKET": name}):
+                with queue.slot("lane", "fresh"):
+                    self.assertEqual(queue.status()[0]["check"], "fresh")
+
+    def test_status_uses_the_active_limit_and_fifo_position(self):
+        rows = [dict(pid=1, branch="lane", check="validation", state=state,
+                     since=1, limit=limit)
+                for state, limit in [("running", 1), ("waiting", 3), ("waiting", 3)]]
+        output = io.StringIO()
+        with patch("qualify.Queue") as queue, patch.object(sys, "argv", ["qualify", "--status"]), \
+                redirect_stdout(output):
+            queue.return_value.status.return_value = rows
+            self.assertEqual(main(), 0)
+        self.assertIn("1/1 slots in use", output.getvalue())
+        self.assertIn("0 waiting ahead", output.getvalue())
+        self.assertIn("1 waiting ahead", output.getvalue())
+
     def setUp(self):
         directory = tempfile.TemporaryDirectory(prefix="qualification-")
         self.addCleanup(directory.cleanup)

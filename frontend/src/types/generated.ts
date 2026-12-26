@@ -4335,7 +4335,11 @@ peer_messages_since_cursor: number,
 /**
  * Role of the newest peer message in that window, when one exists.
  */
-latest_peer_role?: string, };
+latest_peer_role?: string,
+/**
+ * The message named nobody and no other session is here to read it.
+ */
+started_nobody?: StartedNobody, };
 
 /**
  * Body of `POST /api/disc/create`. The triple `(source_agent,
@@ -4343,7 +4347,11 @@ latest_peer_role?: string, };
  * disc already exists for the (agent, session) pair, we return its
  * id instead of creating a duplicate.
  */
-export type DiscCreateRequest = { title: string, agent: AgentType, language?: string | null, project_id?: string | null,
+export type DiscCreateRequest = { title: string,
+/**
+ * An agent type, or a `target` of `model_list`.
+ */
+agent: string, language?: string | null, project_id?: string | null,
 /**
  * When set, the new disc is immediately bound to this
  * (source_agent, source_session_id) pair.
@@ -13074,6 +13082,12 @@ kept_file: string, rows: number,
  */
 auth_token: string | null, };
 
+export type StartedNobody = { hint: string,
+/**
+ * The `targets` to send for the one agent that could answer.
+ */
+targets?: Array<MessageTarget>, };
+
 /**
  * A state file absent from the checked-out branch but present in git history,
  * e.g. committed on a feature branch only.
@@ -15536,6 +15550,10 @@ agents_read_user_config: boolean,
  * behind them, so it cannot bound the machine load on its own.
  */
 max_concurrent_task_workers: number,
+/**
+ * Host build slots. Unset uses the environment or a CPU-derived cap.
+ */
+max_concurrent_builds?: number,
 /**
  * KT-2129 — the longest, in seconds, a task validation, an integration gate
  * or a workflow Exec command may run (60 to 14400); a project may set its

@@ -338,7 +338,11 @@ fn jobs_the_limit_and_the_timeout_are_configurable() {
 
     let invalid = WarmStartSettings::resolve(Some("0"), Some("many"), Some("-4"), 10);
     assert_eq!(invalid.build_jobs, 5, "a non-positive override is ignored");
-    assert_eq!(invalid.max_concurrent_builds, DEFAULT_MAX_CONCURRENT_BUILDS);
+    assert_eq!(invalid.max_concurrent_builds, 2);
+    assert_eq!(
+        WarmStartSettings::resolve(None, None, None, 4).max_concurrent_builds,
+        1
+    );
     assert_eq!(invalid.first_build_timeout, DEFAULT_FIRST_BUILD_TIMEOUT);
 }
 
@@ -1538,9 +1542,13 @@ fn a_bounded_wait_gives_up_when_the_gate_never_drains_and_runs_when_it_does() {
 
     let never = CancellationToken::new();
     let mut announced = None;
-    let refused = gate.acquire_within(1, Duration::from_millis(50), &never, |ahead| {
-        announced = Some(ahead)
-    });
+    let refused = gate.acquire_within(
+        std::path::Path::new("."),
+        1,
+        Duration::from_millis(50),
+        &never,
+        |ahead| announced = Some(ahead),
+    );
     assert!(
         matches!(refused, GateWait::TimedOut),
         "a full gate refuses after the bound"
@@ -1549,7 +1557,13 @@ fn a_bounded_wait_gives_up_when_the_gate_never_drains_and_runs_when_it_does() {
     assert_eq!(gate.running(), 1, "a refused wait takes no slot");
 
     drop(held);
-    let granted = gate.acquire_within(1, Duration::from_millis(50), &never, |_| {});
+    let granted = gate.acquire_within(
+        std::path::Path::new("."),
+        1,
+        Duration::from_millis(50),
+        &never,
+        |_| {},
+    );
     assert!(
         matches!(granted, GateWait::Acquired(_)),
         "a free gate grants at once"

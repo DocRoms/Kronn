@@ -363,6 +363,7 @@ async fn load_startup_config_with(
     // KT-1596 — behind a declared proxy the owner recovers with a proof read from
     // the data directory: have it there before anything can need it.
     crate::core::net_expose::arm_local_proof(&config.server);
+    crate::core::build_queue::configure(config.workers.max_concurrent_builds);
     // Whether agents read the machine's personal configuration: published here,
     // by the step both binaries share, so a desktop restart keeps the saved value.
     crate::core::agent_user_config::set_global(config.workers.agents_read_user_config);

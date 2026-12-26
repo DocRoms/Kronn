@@ -9512,6 +9512,31 @@ pub fn latest_dependency_fetch(
         .transpose()
 }
 
+/// `task_execution_events.action` of a validation's wait for a host build slot
+/// (KT-1635). One event per state change, so the execution's progress shows
+/// that the validation is queued behind first builds and for how long.
+pub const VALIDATION_BUILD_QUEUE_EVENT_ACTION: &str = "validation_build_queue";
+
+/// Journal where a validation stands on the host build gate (KT-1635):
+/// `queued` (with the builds ahead), then `acquired` or `timed_out` (with how
+/// long it waited).
+pub fn record_validation_build_queue(
+    conn: &Connection,
+    exec_id: &str,
+    changes: serde_json::Value,
+    actor: &OrchestrationActor,
+) -> Result<()> {
+    record_execution_event(
+        conn,
+        exec_id,
+        VALIDATION_BUILD_QUEUE_EVENT_ACTION,
+        None,
+        None,
+        actor,
+        changes,
+    )
+}
+
 /// Journal what seeding a task worktree with the project's gitignored assets
 /// did (KT-1438): which paths were cloned, refreshed, left alone or refused,
 /// and why.

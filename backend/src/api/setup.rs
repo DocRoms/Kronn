@@ -839,6 +839,7 @@ pub(crate) async fn save_workers_config(
         )))
         .into_response();
     }
+    crate::core::build_queue::configure(value.max_concurrent_builds);
     Json(ApiResponse::ok(value)).into_response()
 }
 

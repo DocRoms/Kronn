@@ -1488,7 +1488,7 @@ the drop closes, for the main-checkout seed too.
 
 **What happened.** On 2026-12-05 a seed refresh of an integration branch took
 about 51 min (`build_ms: 3062077`) on a lightly loaded host. Later that day two
-seed builds held both build slots (`DEFAULT_MAX_CONCURRENT_BUILDS = 2`) under
+seed builds held both build slots (the default at the time) under
 load and were stopped at 3599 s, the first-build bound they were given. Four
 lanes queued behind them were never built and stayed `Provisioning`
 (`lane_first_build`), holding worker slots, until the principal cancelled them.

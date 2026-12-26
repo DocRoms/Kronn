@@ -66,7 +66,7 @@ const FOLD_BUTTONS: Record<string, number> = {
  * KT-2142: the scheduled runs' last runs and age, and the stored size of a step output;
  * PR #680: the agents' personal-settings switch; KT-2569: the period of a linked PR's CI).
  */
-const ADDED_FIELDS: Record<string, number> = { 'settings-workers': 3, 'settings-database': 3 };
+const ADDED_FIELDS: Record<string, number> = { 'settings-workers': 4, 'settings-database': 3 };
 
 /**
  * KT-2103: the per-agent access switch became a read-only level line with a link to the
@@ -139,6 +139,7 @@ const FORMER_LABELS: readonly (readonly [string, string])[] = [
   ['settings-workers', 'Nombre maximal de tours de revue par défaut'],
   ['settings-workers', "Lancer les workers en priorité d'arrière-plan"],
   ['settings-workers', 'Maximum de workers de tâche locaux simultanés'],
+  ['settings-workers', 'Compilations simultanées'],
   ['settings-workers', "Durée maximale d'une validation ou d'une commande Exec (secondes)"],
   ['settings-workers', "Seuil de sortie lourde d'un workflow (Ko)"],
   ['settings-workers', 'Par défaut, par commande (min)'],

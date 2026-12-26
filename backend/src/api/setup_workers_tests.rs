@@ -38,6 +38,19 @@ async fn workers_config_round_trips_an_integer_unlimited_and_refuses_invalid() {
     let initial = initial.data.unwrap();
     assert_eq!(initial.default_max_review_rounds, 5);
     assert!(!initial.review_rounds_unlimited);
+    assert_eq!(initial.max_concurrent_builds, None);
+    let mut builds = workers(5, false);
+    builds.max_concurrent_builds = Some(3);
+    let (status, body) =
+        workers_reply(save_workers_config(State(state.clone()), Json(builds.clone())).await).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["data"]["max_concurrent_builds"], 3);
+    assert_eq!(crate::core::build_queue::limit(), 3);
+    builds.max_concurrent_builds = Some(0);
+    let (status, _) =
+        workers_reply(save_workers_config(State(state.clone()), Json(builds)).await).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(crate::core::build_queue::limit(), 3);
     assert_eq!(
         state
             .config
