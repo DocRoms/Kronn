@@ -3521,6 +3521,27 @@ pub fn bounded_worktree_add(
     )
 }
 
+/// The turn to add a worktree to `repo_path`, one at a time: git reads every other
+/// registration, and stops on one that a simultaneous add has only half written
+/// (`failed to read .git/worktrees/…/commondir`).
+fn add_turn(repo_path: &Path) -> std::sync::Arc<std::sync::Mutex<()>> {
+    type Turns = std::collections::HashMap<PathBuf, std::sync::Weak<std::sync::Mutex<()>>>;
+    static TURNS: std::sync::LazyLock<std::sync::Mutex<Turns>> =
+        std::sync::LazyLock::new(Default::default);
+    // Two checkouts of one repository share its registrations.
+    let repo = crate::core::lane_git::common_dir_of(repo_path)
+        .or_else(|_| std::fs::canonicalize(repo_path))
+        .unwrap_or_else(|_| repo_path.to_owned());
+    let mut turns = TURNS.lock().unwrap_or_else(|held| held.into_inner());
+    turns.retain(|_, turn| turn.strong_count() > 0);
+    if let Some(turn) = turns.get(&repo).and_then(std::sync::Weak::upgrade) {
+        return turn;
+    }
+    let turn = std::sync::Arc::default();
+    turns.insert(repo, std::sync::Arc::downgrade(&turn));
+    turn
+}
+
 /// [`bounded_worktree_add`] with the lock of the new registration injected. A checkout Kronn
 /// cannot lock is taken back like a stopped add; a branch goes only with its checkout.
 fn add_and_lock(
@@ -3539,7 +3560,12 @@ fn add_and_lock(
     let start = made_branch
         .filter(|(branch, _)| resolve_commit(repo_path, &format!("refs/heads/{branch}")).is_err())
         .and_then(|(_, start)| resolve_commit(repo_path, start).ok());
-    let (error, added) = match bounded_change(add, "worktree add") {
+    let outcome = {
+        let turn = add_turn(repo_path);
+        let _turn = turn.lock().unwrap_or_else(|held| held.into_inner());
+        bounded_change(add, "worktree add")
+    };
+    let (error, added) = match outcome {
         Ok(output) if !output.status.success() => return Ok(output),
         Ok(output) => match lock(repo_path, worktree_path) {
             Ok(()) => return Ok(output),
@@ -15909,6 +15935,36 @@ mod tests {
             resolve_commit(repo.path(), "refs/heads/kronn/before").ok(),
             Some(head_sha(repo.path()))
         );
+    }
+
+    /// KT-1938 — two shadows of one step open their checkouts together: git must
+    /// not run two adds at once in a repository, or one stops on the other's
+    /// half-written registration.
+    #[cfg(unix)] // The overlap probe runs a POSIX sh script.
+    #[test]
+    fn two_worktrees_of_a_repository_are_added_one_after_the_other() {
+        let repo = tempfile::tempdir().unwrap();
+        let start = std::sync::Barrier::new(3);
+        let script = "if mkdir busy; then sleep 0.2; rmdir busy; else echo overlap; fi; exit 1";
+        let said: Vec<String> = std::thread::scope(|scope| {
+            let adds: Vec<_> = ["one", "two", "three"]
+                .map(|name| {
+                    let (repo, start) = (repo.path(), &start);
+                    scope.spawn(move || {
+                        let mut git = std::process::Command::new("sh");
+                        git.args(["-c", script]).current_dir(repo);
+                        start.wait();
+                        let mode = WorktreeAdd::Detached("HEAD");
+                        bounded_worktree_add(repo, git, &repo.join(name), mode, || Ok(())).unwrap()
+                    })
+                })
+                .into_iter()
+                .collect();
+            adds.into_iter()
+                .map(|add| String::from_utf8(add.join().unwrap().stdout).unwrap())
+                .collect()
+        });
+        assert_eq!(said, ["", "", ""]);
     }
 
     /// KT-2100 — a FIFO left at a registration's `commondir` makes git's `worktree add` wait

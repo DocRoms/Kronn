@@ -3358,6 +3358,7 @@ async fn execute_run_body(
                             tracing::warn!(
                                 run_id = %run.id,
                                 step = %step.name,
+                                result_index = in_flight_result_index,
                                 "no merge: the step failed before it started"
                             );
                         }
@@ -3696,6 +3697,7 @@ async fn execute_run_body(
                             tracing::warn!(
                                 run_id = %run.id,
                                 step = %step.name,
+                                result_index = in_flight_result_index,
                                 "no merge: the step started no shadow for this run"
                             );
                         }
