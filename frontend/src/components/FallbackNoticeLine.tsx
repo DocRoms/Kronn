@@ -31,7 +31,7 @@ export function FallbackNoticeLine({ notice }: { notice: FallbackNotice }) {
  * says so; a configured agent that never launched (its cooldown was running)
  * says that too.
  */
-export function StepFallbackHops({ hops, served }: { hops: readonly WorkflowAgentFallback[]; served?: string | null }) {
+export function StepFallbackHops({ hops, served }: { hops: readonly WorkflowAgentFallback[]; served?: string | null | undefined }) {
   const { t } = useT();
   if (hops.length === 0) return null;
   return (

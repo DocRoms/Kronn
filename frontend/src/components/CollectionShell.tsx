@@ -203,12 +203,12 @@ export interface CollectionShellProps<TItem> {
   getLabel: (item: TItem) => string;
   /** The address an item opens at: a modified or middle click on its row
    *  opens it in a new tab. */
-  getItemPath?: (item: TItem) => string | null;
+  getItemPath?: ((item: TItem) => string | null) | undefined;
   /** With it, "Favourites only" is the first filter of the popover. */
   isFavorite?: (item: TItem) => boolean;
-  onToggleFavorite?: (item: TItem) => void;
+  onToggleFavorite?: ((item: TItem) => void) | undefined;
   /** KT-1894 — the list's filters: the only way to declare one. */
-  filters?: readonly CollectionFilterGroup<TItem>[];
+  filters?: readonly CollectionFilterGroup<TItem>[] | undefined;
   /** KT-1894 — the list's sorts, a "Sort by" group of the "…" menu. */
   sorts?: readonly CollectionSortOption[];
   /** A page-applied filter (the filters it applies itself, a scope). */
@@ -219,7 +219,7 @@ export interface CollectionShellProps<TItem> {
   /** The text a query is matched in; the label by default. */
   getSearchText?: (item: TItem) => string;
   /** A line under the search field while it holds text (what Enter does). */
-  searchHint?: string;
+  searchHint?: string | undefined;
   persistence: CollectionPersistence;
   selectedId: CollectionItemId | null;
   onSelect: (id: CollectionItemId) => void;
@@ -240,14 +240,14 @@ export interface CollectionShellProps<TItem> {
   empty: CollectionEmptyStates;
   /** KT-1897 — while loading the list shows a loader; once failed, no empty
    *  state (the page says what failed). Absent: loaded. */
-  loadState?: 'loading' | 'failed';
+  loadState?: 'loading' | 'failed' | undefined;
   /** KT-1892 — the row the shell draws from data. */
   row?: CollectionRowModel<TItem>;
   /** KT-1892 — the list as sections (favourites, recent, all, page groups),
    *  built from the filtered items. Without it the rows are one flat list. */
   sections?: (context: CollectionSectionsContext<TItem>) => CollectionSection<TItem>[];
   /** KT-1892 — the bar's `+`, right of the page action. */
-  createAction?: CollectionCreateAction;
+  createAction?: CollectionCreateAction | undefined;
   /** KT-1893 — the `+` button, for a dialog that gives focus back to it on
    *  close. A prop of its own: a ref inside `createAction` would make every
    *  read of that object a ref access during render. */
@@ -271,10 +271,10 @@ export interface CollectionShellProps<TItem> {
    * active. */
   shortcutsEnabled?: boolean;
   sidebarOpen?: boolean;
-  onSidebarOpenChange?: (open: boolean) => void;
+  onSidebarOpenChange?: ((open: boolean) => void) | undefined;
   /** False when the page itself folds the list beside a widened side panel. */
   foldsBesideWidePanel?: boolean;
-  onSearchSubmit?: () => void;
+  onSearchSubmit?: (() => void) | undefined;
   labels: {
     search: string;
     favorites: string;

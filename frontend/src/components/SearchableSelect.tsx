@@ -23,7 +23,7 @@ interface SearchableSelectProps {
   label: string;
   placeholder: string;
   emptyLabel: string;
-  clearLabel?: string;
+  clearLabel?: string | undefined;
   clearable?: boolean;
   disabled?: boolean;
   testId?: string;
@@ -37,7 +37,7 @@ interface SearchableSelectProps {
   allowCustomValue?: boolean;
   customValueHint?: string;
   /** Id of the hint shown under the field, read with it. */
-  describedBy?: string;
+  describedBy?: string | undefined;
 }
 
 // Mirrors the CSS cap: min(420px, 50vh). The gap is the menu's offset from
@@ -103,7 +103,7 @@ export function SearchableSelect({
     const customOption: SearchableSelectOption = {
       value: trimmedQuery,
       label: trimmedQuery,
-      description: customValueHint,
+      ...(customValueHint !== undefined && { description: customValueHint }),
       custom: true,
     };
     return [...base, customOption];

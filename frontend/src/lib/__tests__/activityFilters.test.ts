@@ -4,7 +4,8 @@ import { FILTER_STORAGE_KEY, categoryOfRow, countByCategory, readFilter, writeFi
 
 const row = (type: string, link?: ActivityRow['link']): ActivityRow => ({
   id: type, type, compartment: 'running', state: 'running', source: 't', title: type,
-  started_at: '2026-11-10T11:56:00Z', stalled: false, actions: [], link,
+  started_at: '2026-11-10T11:56:00Z', stalled: false, actions: [],
+  ...(link !== undefined && { link }),
 });
 
 describe('categories', () => {

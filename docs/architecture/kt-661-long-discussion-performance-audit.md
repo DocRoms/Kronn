@@ -69,7 +69,7 @@ alone does not establish a user-visible duration.
    injected context and sends the content to `ReactMarkdown` with
    `remark-gfm` and `remark-emoji`.
    [src: file: frontend/src/components/MessageBubble.tsx#MessageBody]
-   [src: file: frontend/src/components/MessageBubble.tsx:2474-2487#ReactMarkdown]
+   [src: file: frontend/src/components/MessageBubble.tsx:2468-2474#ReactMarkdown]
    Each message first renders as plain text and upgrades to Markdown once it is
    near the viewport or the browser is idle, so every message is still parsed.
    [src: file: frontend/src/components/MessageBubble.tsx#canDefer]

@@ -18,6 +18,7 @@ export function sendToDiscussion(
   return new Promise((resolve, reject) => {
     let accepted = false;
     const refuse = (error: string) => { if (!accepted) reject(new Error(userError(error))); };
+    const firstAgent = targets?.[0]?.agent_type;
     void discussionsApi.sendMessageStream(
       discussionId,
       {
@@ -26,10 +27,10 @@ export function sendToDiscussion(
         targets: targets ?? [],
         target_all: targetAll,
         target_agents: (targets ?? []).map(target => target.agent_type),
-        target_agent: targets?.[0]?.agent_type,
+        ...(firstAgent !== undefined && { target_agent: firstAgent }),
         client_message_id: clientMessageId,
         defer_dispatch: true,
-        reply_to_message_id: replyToMessageId,
+        ...(replyToMessageId !== undefined && { reply_to_message_id: replyToMessageId }),
       },
       () => undefined,
       () => refuse('Message stream closed before persistence receipt'),

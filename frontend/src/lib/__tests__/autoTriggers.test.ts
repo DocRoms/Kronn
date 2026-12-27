@@ -14,7 +14,7 @@ function skill(id: string, triggers: Skill['auto_triggers']): Skill {
     token_estimate: 0,
     license: null,
     allowed_tools: null,
-    auto_triggers: triggers,
+    ...(triggers !== undefined && { auto_triggers: triggers }),
   };
 }
 

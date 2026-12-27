@@ -22,8 +22,8 @@ export interface ConfirmDialogProps<L extends string = string> {
    *  "OK" or "Yes". Required and not empty. */
   confirmLabel: NonEmptyLabel<L>;
   /** Defaults to "Cancel". */
-  cancelLabel?: string;
-  tone?: ConfirmTone;
+  cancelLabel?: string | undefined;
+  tone?: ConfirmTone | undefined;
   onConfirm: () => void;
   /** Cancel, Escape, the cross and the scrim. */
   onCancel: () => void;

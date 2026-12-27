@@ -50,9 +50,9 @@ interface Props {
   /** The surface's project: its skills first, another project's never offered. */
   projectId?: string | null;
   projects?: readonly Project[];
-  skills?: SkillBinding;
-  profiles?: KindBinding<AgentProfile>;
-  directives?: KindBinding<Directive>;
+  skills?: SkillBinding | undefined;
+  profiles?: KindBinding<AgentProfile> | undefined;
+  directives?: KindBinding<Directive> | undefined;
   /** The chip style of the surface the picker sits in. */
   chipClassName?: string;
   testId?: string;

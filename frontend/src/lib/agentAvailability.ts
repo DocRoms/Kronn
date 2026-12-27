@@ -49,7 +49,8 @@ export function cliMissingState(
 export function tierAvailability(resolution: ResolvedCatalogTier | null | undefined, t: Translate): AgentAvailability | null {
   if (!resolution) return null;
   if (resolution.unavailable) {
-    return { state: 'unavailable', label: t('modelCatalog.unavailable'), title: serverReasonText(t, resolution.refusalSource) || resolution.refusal || undefined };
+    const title = serverReasonText(t, resolution.refusalSource) || resolution.refusal;
+    return { state: 'unavailable', label: t('modelCatalog.unavailable'), ...(title && { title }) };
   }
   if (resolution.notice) {
     return { state: 'not-listed', label: `⚠ ${t('modelCatalog.notListedBadge')}`, title: serverReasonText(t, resolution.noticeSource) || resolution.notice };

@@ -100,6 +100,14 @@ describe('StepShadowsEditor — the merge of a step (KT-1544)', () => {
     expect(onChange).toHaveBeenLastCalledWith(two, { enabled: true, shadows: [] });
   });
 
+  it('clears only the timeout when returning to the default wait', () => {
+    const config = merge({ timeout_secs: 900, shadows: ['local'] });
+    const onChange = renderEditor(step({ shadows: two, shadow_merge: config }));
+    fireEvent.change(screen.getByTestId('wf-step-shadows-merge-timeout'), { target: { value: '' } });
+    expect(onChange.mock.lastCall?.[1]).toStrictEqual({ enabled: true, shadows: config.shadows });
+    expect(config.timeout_secs).toBe(900);
+  });
+
   it('sets how long the merge waits, in minutes, and the condense agent', () => {
     const onChange = renderEditor(step({ shadows: two, shadow_merge: merge() }));
     fireEvent.change(screen.getByTestId('wf-step-shadows-merge-timeout'), { target: { value: '15' } });
@@ -144,7 +152,7 @@ describe('StepShadowsEditor — the merge of a step (KT-1544)', () => {
 });
 
 const exec = (shadowId: string | null, extra: Partial<ShadowExecution> = {}): ShadowExecution => ({
-  shadow_id: shadowId ?? undefined,
+  ...(shadowId !== null && { shadow_id: shadowId }),
   label: shadowId ?? '',
   status: 'success',
   identity: { agent: 'ClaudeCode', model: 'opus', prompt: 'qp-review@13', skills: ['rust'] },
@@ -293,8 +301,10 @@ describe('StepShadowCompare — the merged step (KT-1544)', () => {
 
   it('keeps refreshing while the merge waits for the shadows', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
+    const waiting = merged({ status: 'waiting', merged_output: '', points: [], contributions: [] });
+    if (waiting.merge) delete waiting.merge.tokens_used;
     vi.mocked(workflowsApi.stepShadows)
-      .mockResolvedValueOnce([merged({ status: 'waiting', merged_output: '', points: [], contributions: [], tokens_used: undefined })])
+      .mockResolvedValueOnce([waiting])
       .mockResolvedValue([merged()]);
     renderCompare();
     await waitFor(() => expect(screen.getByTestId('wf-shadow-merge-review')).toHaveAttribute('data-status', 'waiting'));
@@ -303,7 +313,9 @@ describe('StepShadowCompare — the merged step (KT-1544)', () => {
   });
 
   it('shows no merge for a step that only compares its shadows', async () => {
-    vi.mocked(workflowsApi.stepShadows).mockResolvedValue([{ ...merged(), merge: undefined }]);
+    const comparison = merged();
+    delete comparison.merge;
+    vi.mocked(workflowsApi.stepShadows).mockResolvedValue([comparison]);
     renderCompare();
     await screen.findByTestId('wf-step-shadow-compare-review');
     expect(screen.queryByTestId('wf-shadow-merge-review')).toBeNull();

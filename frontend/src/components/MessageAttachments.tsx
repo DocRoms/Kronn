@@ -121,7 +121,7 @@ function AttachmentThumb({ file, url, failed, t, onOpen, onPrepareMedia, variant
   onOpen: () => void;
   onPrepareMedia?: () => void;
   variant: 'message' | 'library';
-  onNavigateMessage?: (messageId: string) => void;
+  onNavigateMessage?: ((messageId: string) => void) | undefined;
   /** The address of a message of this discussion (a new tab on a modified click). */
   messagePath?: (messageId: string) => string;
 }) {
@@ -320,18 +320,18 @@ export function MessageAttachments({
   variant?: 'message' | 'library';
   /** Enables deletion. Absent, no delete control is shown at all: a surface
    *  that cannot refresh its own list must not offer to shorten it. */
-  onDeleted?: (fileId: string) => void;
+  onDeleted?: ((fileId: string) => void) | undefined;
   /** Enables "keep the last frame" on a clip. Same rule as `onDeleted`: a
    *  surface that cannot show the new file must not offer to create it. */
-  onExtracted?: (file: ContextFile) => void;
+  onExtracted?: ((file: ContextFile) => void) | undefined;
   onNavigateMessage?: (messageId: string) => void;
   /// Full sequence to browse once one thumbnail is opened. The grid still
   /// shows `files`; this is what the arrows walk through, so opening an image
   /// under one message reaches every image AND clip of the discussion instead
   /// of stopping at that message's own attachments.
-  carouselScope?: ContextFile[];
+  carouselScope?: ContextFile[] | undefined;
   /** Controlled one-shot open request from outside the attachment grid. */
-  openRequest?: { assetId: string; nonce: number } | null;
+  openRequest?: { assetId: string; nonce: number } | null | undefined;
   /** Configured media slots whose input-image capability is checked before an
    * action is offered in the viewer. */
   generationConnections?: ExternalApiConnectionView[];

@@ -417,7 +417,7 @@ describe('StepShadowRows — the merged result', () => {
     expect(screen.getByTestId('wf-shadow-rows-merged')).toBeInTheDocument();
     rerender(<StepShadowRows step={withShadows({ shadow_merge: merge({ enabled: false, shadows: [], timeout_secs: 600 }) })} nextStepName="publish" choices={choices} onEdit={vi.fn()} t={t} />);
     expect(screen.queryByTestId('wf-shadow-rows-merged')).toBeNull();
-    rerender(<StepShadowRows step={withShadows({ shadow_merge: undefined })} nextStepName="publish" choices={choices} onEdit={vi.fn()} t={t} />);
+    rerender(<StepShadowRows step={step({ shadows: [argon, twin] })} nextStepName="publish" choices={choices} onEdit={vi.fn()} t={t} />);
     expect(screen.queryByTestId('wf-shadow-rows-merged')).toBeNull();
   });
 

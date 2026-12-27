@@ -11,7 +11,7 @@ import {
 } from '../lib/modelCatalogSelection';
 import { useModelCatalogSnapshot } from '../hooks/useModelCatalogSnapshot';
 import { appBarBottom } from '../hooks/useAppBarHeight';
-import { entryReasonText, serverReasonText } from '../lib/serverReason';
+import { catalogReason, entryReasonText, serverReasonText } from '../lib/serverReason';
 import { isFreeModel } from '../lib/freeModel';
 import { useT } from '../lib/I18nContext';
 import { pluralForm } from '../lib/i18n/plural';
@@ -58,7 +58,7 @@ type TranslatePlural = (key: string, count: number, ...args: (string | number)[]
  * when the row has one: a model can be free by its display name only.
  */
 function FreeModelBadge({ modelId, displayName, t }: {
-  modelId: string | null | undefined; displayName?: string | null; t: Translate;
+  modelId: string | null | undefined; displayName: string | null | undefined; t: Translate;
 }) {
   if (!isFreeModel(modelId, displayName)) return null;
   return <span className="kr-agent-switch-free-badge" data-testid="agent-switch-free-badge">{t('agentPicker.freeBadge')}</span>;
@@ -459,7 +459,7 @@ export interface MainAgent {
 }
 
 /** CLI / HTTP / Local, the badge the agent lists carry. */
-export function TransportBadge({ agent, connectionId, t }: { agent: string; connectionId?: string | null; t: Translate }) {
+export function TransportBadge({ agent, connectionId, t }: { agent: string; connectionId?: string | null | undefined; t: Translate }) {
   const transport: AgentTransport = agentTransport(agent, connectionId);
   return <span className="wf-shadow-transport" data-transport={transport}>{t(`wf.shadow.rows.transport.${transport}`)}</span>;
 }
@@ -481,21 +481,21 @@ export interface ExactModelSelection {
 interface AgentSwitchPickerProps {
   currentAgent: AgentType;
   availableAgents: AgentType[];
-  currentConnectionId?: string | null;
-  currentTargetLabel?: string;
-  availableTargets?: AgentSwitchTarget[];
+  currentConnectionId?: string | null | undefined;
+  currentTargetLabel?: string | undefined;
+  availableTargets?: AgentSwitchTarget[] | undefined;
   onChange?: (agent: AgentType) => Promise<void>;
-  currentTier?: ModelTier | null;
+  currentTier?: ModelTier | null | undefined;
   /** Saved per-discussion/QP override; alternative selections resolve their own tiers. */
-  currentModel?: string | null;
+  currentModel?: string | null | undefined;
   onSelectionChange?: (agent: AgentType, tier: ModelTier) => Promise<void>;
-  onTargetSelectionChange?: (target: AgentSwitchTarget, tier: ModelTier) => Promise<void>;
+  onTargetSelectionChange?: ((target: AgentSwitchTarget, tier: ModelTier) => Promise<void>) | undefined;
   /** Optional, explicit return to the caller's agent default (no tier override). */
   onDefaultTierSelection?: (target: AgentSwitchTarget) => Promise<void>;
   tierLabels?: Record<ModelTier, string>;
-  modelTiers?: ModelTiersConfig | null;
+  modelTiers?: ModelTiersConfig | null | undefined;
   defaultModelLabel?: string;
-  disabled?: boolean;
+  disabled?: boolean | undefined;
   /** Shorthand for `variant="compact"`. */
   compact?: boolean;
   /**
@@ -507,7 +507,7 @@ interface AgentSwitchPickerProps {
   ariaLabel: string;
   staticClassName?: string;
   /** The model shown after the agent; defaults to the current tier's resolved model. */
-  suffix?: string;
+  suffix?: string | undefined;
   /**
    * The agent's role, shown as its own label next to the name. A role is
    * never shown alone: the current model stays visible with it, in the
@@ -515,10 +515,10 @@ interface AgentSwitchPickerProps {
    */
   role?: string;
   /** Model named for the current selection when nothing resolves one (instead of `defaultModelLabel`). */
-  currentModelFallback?: string;
+  currentModelFallback?: string | undefined;
   displayName?: string;
   /** Agents that cannot run until their full access is turned on (badged in the list). */
-  needsFullAccess?: (agent: AgentType) => boolean;
+  needsFullAccess?: ((agent: AgentType) => boolean) | undefined;
   /** Why a target cannot be chosen, or runs with a warning: badged, and disabled when it blocks. */
   availability?: (target: AgentSwitchTarget) => AgentAvailability | null | undefined;
   /**
@@ -554,6 +554,11 @@ export interface CustomModelSelection {
 }
 
 const TIER_CHOICES: readonly ModelTier[] = ['economy', 'default', 'reasoning'];
+/** Project a selection onto just its agent and optional connection. */
+function agentTarget(agent: AgentType, connectionId: string | null | undefined): AgentSwitchTarget {
+  return connectionId === undefined ? { agent } : { agent, connectionId };
+}
+
 const targetKey = (target: Pick<AgentSwitchTarget, 'agent' | 'connectionId'>) => `${target.agent}:${target.connectionId ?? ''}`;
 const defaultTargetLabel = (target: AgentSwitchTarget) => target.label ?? AGENT_LABELS[target.agent] ?? target.agent;
 
@@ -930,9 +935,9 @@ function AgentModelList({
       if (reason) return reason;
     }
     const view = viewOf(group.target);
-    return serverReasonText(t, view && {
-      detail: view.last_error_detail, code: view.last_error_code, reason: view.last_error_reason,
-    });
+    return serverReasonText(t, view && catalogReason(
+      view.last_error_detail, view.last_error_code, view.last_error_reason,
+    ));
   };
 
   const header = (group: Group, badge: AgentAvailability | null) => (<>
@@ -1294,9 +1299,8 @@ function TierPicker({
     && (target.connectionId ?? null) === (currentConnectionId ?? null)
   );
   const currentTarget: AgentSwitchTarget = suppliedCurrent ?? {
-    agent: currentAgent,
-    connectionId: currentConnectionId,
-    label: currentTargetLabel,
+    ...agentTarget(currentAgent, currentConnectionId),
+    ...(currentTargetLabel !== undefined && { label: currentTargetLabel }),
   };
   const choices = (multiple ? suppliedTargets : [currentTarget, ...suppliedTargets]).filter((target, index, targets) =>
     targets.findIndex(candidate => targetKey(candidate) === targetKey(target)) === index
@@ -1360,7 +1364,7 @@ function TierPicker({
     : suffix?.trim()
       ? { kind: 'id', id: suffix.trim() }
       : showsCurrentModel && currentTier
-        ? resolveIdentityModel({ mode: configuredId, lastReply: currentModelFallback })
+        ? resolveIdentityModel({ mode: configuredId, lastReply: currentModelFallback ?? null })
         : null;
   const identityTier = tierPicker && currentTier && !custom ? currentTier : null;
   const identity = (name: string, color?: string) => identityModel ? (
@@ -1416,7 +1420,7 @@ function TierPicker({
       } else if (onChange) {
         await onChange(target.agent);
       }
-      if (tierPicker && tier !== undefined) remember({ agent: target.agent, connectionId: target.connectionId, tier });
+      if (tierPicker && tier !== undefined) remember({ ...agentTarget(target.agent, target.connectionId), tier });
       close();
     } catch {
       // The caller owns the user-facing error. Keep the picker open so
@@ -1437,7 +1441,7 @@ function TierPicker({
     setModelError(null);
     try {
       await customModel.onSelect(target, chosen);
-      remember({ agent: target.agent, connectionId: target.connectionId, model: chosen });
+      remember({ ...agentTarget(target.agent, target.connectionId), model: chosen });
       close();
     } catch (error) {
       setModelError({ key: targetKey(target), row, message: isLocalizedRefusal(error) ? localizedRefusal(error, t, tp) : userError(error) });
@@ -1632,12 +1636,13 @@ function ExactModelPicker({
   const [query, setQuery] = useState('');
   const [recents, setRecents] = useState<AgentPickerRecent[]>([]);
   const supplied = availableTargets?.length ? availableTargets : FALLBACK_TARGETS;
+  const selected = value ? agentTarget(value.agent, value.connection_id) : null;
+  const valueKey = selected ? targetKey(selected) : null;
   // A saved connection the page no longer lists stays choosable, under its id.
-  const listed: readonly AgentSwitchTarget[] = value?.connection_id
-    && !supplied.some(target => targetKey(target) === targetKey({ agent: value.agent, connectionId: value.connection_id }))
-    ? [...supplied, { agent: value.agent, connectionId: value.connection_id, label: value.connection_id }]
+  const listed: readonly AgentSwitchTarget[] = selected?.connectionId
+    && !supplied.some(target => targetKey(target) === valueKey)
+    ? [...supplied, { ...selected, label: selected.connectionId }]
     : supplied;
-  const valueKey = value ? targetKey({ agent: value.agent, connectionId: value.connection_id }) : null;
   // KT-1994 — the chosen agent first, then the configured order.
   const targets = valueKey
     ? [...listed.filter(target => targetKey(target) === valueKey), ...listed.filter(target => targetKey(target) !== valueKey)]
@@ -1653,8 +1658,8 @@ function ExactModelPicker({
   const resolve = (target: AgentSwitchTarget, tier: ModelTier) => resolveCatalogTier(catalog, target, tier, modelTiers);
   const tierLabel = (tier: ModelTier) => t(`disc.tier.${tier}`);
   const defaultLabel = t('wf.shadow.rows.defaultModel');
-  const valueTarget = value
-    ? targets.find(target => targetKey(target) === valueKey) ?? { agent: value.agent, connectionId: value.connection_id }
+  const valueTarget = selected
+    ? targets.find(target => targetKey(target) === valueKey) ?? selected
     : null;
   // « Personnalisé »: a model no mode of its agent points to.
   const custom = value?.model && valueTarget
@@ -1674,7 +1679,7 @@ function ExactModelPicker({
   // mode; a mode that names none is greyed as that mode, not as the agent's default.
   const mainKey = targetKey(main);
   const mainTier = main.tier ?? null;
-  const mainTarget = targets.find(target => targetKey(target) === mainKey) ?? { agent: main.agent, connectionId: main.connectionId };
+  const mainTarget = targets.find(target => targetKey(target) === mainKey) ?? agentTarget(main.agent, main.connectionId);
   const mainModel = main.model?.trim()
     || (mainTier ? modeModelId(resolve(mainTarget, mainTier), mainTier) : '');
   const isMain = (target: AgentSwitchTarget, model: string | null, tier?: ModelTier | null) =>
@@ -1768,9 +1773,7 @@ function ExactModelPicker({
             modeTitle={(target, tier) => `${tierLabel(tier)} · ${modeModelId(resolve(target, tier), tier) || defaultLabel}`}
             selection={value && valueTarget ? { target: valueTarget, model: value.model ?? null } : null}
             // The chosen agent, else the step's own (« = principal »).
-            freeTarget={valueTarget
-              ?? targets.find(target => targetKey(target) === targetKey(main))
-              ?? { agent: main.agent, connectionId: main.connectionId }}
+            freeTarget={valueTarget ?? mainTarget}
             place={place}
             disableSelected={false}
             isMain={isMain}

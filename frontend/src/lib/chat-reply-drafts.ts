@@ -20,7 +20,7 @@ export function saveReplyDraft(
   try {
     localStorage.setItem(storageKey(discussionId), JSON.stringify({
       messageId,
-      pendingClientMessageId,
+      ...(pendingClientMessageId !== undefined && { pendingClientMessageId }),
       savedAt: new Date().toISOString(),
     } satisfies ReplyDraft));
   } catch {
@@ -49,7 +49,7 @@ export function loadReplyDraft(
     }
     return {
       messageId: parsed.messageId,
-      pendingClientMessageId: parsed.pendingClientMessageId,
+      ...(parsed.pendingClientMessageId !== undefined && { pendingClientMessageId: parsed.pendingClientMessageId }),
       savedAt: parsed.savedAt,
     };
   } catch {

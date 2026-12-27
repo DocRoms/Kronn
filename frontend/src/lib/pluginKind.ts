@@ -20,7 +20,7 @@ export type PluginKind = 'mcp' | 'api' | 'hybrid' | 'cli';
 export function pluginKind(m: {
   transport: McpDefinition['transport'];
   api_spec?: ApiSpec | null;
-  tags?: string[];
+  tags?: string[] | undefined;
 }): PluginKind {
   const hasApi = !!m.api_spec;
   const hasCliTag = Array.isArray(m.tags) && m.tags.includes('cli');

@@ -17,7 +17,7 @@ export interface NoticeAction {
   label: string;
   onClick: () => void;
   icon?: ReactNode;
-  testId?: string;
+  testId?: string | undefined;
   /** `disabled` while busy, a tooltip, the new-tab handlers of a link-like action. */
   buttonProps?: Omit<ComponentPropsWithRef<'button'>, 'children' | 'onClick' | 'type'>;
 }
@@ -30,10 +30,10 @@ export interface NoticeProps {
   children: ReactNode;
   /** The action that answers the notice ("Retry", "Open the settings"); a
    *  list only when the notice offers a real choice. */
-  action?: NoticeAction | NoticeAction[];
+  action?: NoticeAction | NoticeAction[] | undefined;
   /** Makes the notice dismissible: a cross named "Dismiss" calls it. */
-  onDismiss?: () => void;
-  className?: string;
+  onDismiss?: (() => void) | undefined;
+  className?: string | undefined;
   testId?: string;
 }
 

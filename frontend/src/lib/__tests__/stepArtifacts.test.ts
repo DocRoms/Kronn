@@ -28,7 +28,8 @@ const pluralTranslator = (locale: string, t: ReturnType<typeof translator>) =>
   (key: string, count: number, ...args: (string | number)[]) => t(`${key}.${pluralForm(locale as UILocale, count)}`, count, ...args);
 
 const exec = (shadowId: string | null, extra: Partial<ShadowExecution> = {}): ShadowExecution => ({
-  shadow_id: shadowId ?? undefined, label: shadowId ?? '', status: 'success', identity: { agent: 'Ollama', prompt: 'inline:abc', skills: [] },
+  ...(shadowId !== null && { shadow_id: shadowId }),
+  label: shadowId ?? '', status: 'success', identity: { agent: 'Ollama', prompt: 'inline:abc', skills: [] },
   output: 'x', html: 'complete', ...extra,
 });
 
@@ -57,10 +58,11 @@ describe('step execution Artifacts', () => {
   });
 
   it('labels a library row by execution and model', () => {
-    const link = { page_id: 'p', run_id: 'r', result_index: 0, step_name: 'jeu', shadow_id: 'qwen', label: 'Qwen local', model: 'qwen3:30b', created_at: '' };
+    const main = { page_id: 'p', run_id: 'r', result_index: 0, step_name: 'jeu', shadow_id: '', label: 'main', created_at: '' };
+    const link = { ...main, shadow_id: 'qwen', label: 'Qwen local', model: 'qwen3:30b' };
     // KT-2289 — a shadow's row is named by the model that answered; the label is a note.
     expect(artifactRowLabel(link, 'main')).toBe('qwen3:30b (Qwen local)');
-    expect(artifactRowLabel({ ...link, shadow_id: '', label: 'main', model: undefined }, 'principale')).toBe('principale');
+    expect(artifactRowLabel(main, 'principale')).toBe('principale');
     expect(artifactRowLabel({ ...link, shadow_id: '', label: 'main' }, 'principale')).toBe('principale · qwen3:30b');
     expect(artifactRowLabel({ ...link, label: '' }, 'main')).toBe('qwen3:30b (qwen)');
     // A label naming another model gives way to the id.

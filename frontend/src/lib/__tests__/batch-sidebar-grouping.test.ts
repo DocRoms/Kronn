@@ -9,7 +9,7 @@ import { describe, it, expect } from 'vitest';
 interface MiniDisc {
   id: string;
   updated_at: string;
-  workflow_run_id?: string | null;
+  workflow_run_id?: string | null | undefined;
 }
 
 function splitByBatch(discs: MiniDisc[]) {

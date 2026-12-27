@@ -40,7 +40,7 @@ export interface MenuProps<L extends string = string> {
   /** The destructive action. A menu has at most one, and it is always the
    *  last entry, after a separator, in the danger colour: the API leaves no
    *  other place for it. */
-  destructiveItem?: MenuItem;
+  destructiveItem?: MenuItem | undefined;
   /** Trigger icon (default: three dots). */
   icon?: ReactNode;
   /** A trigger with the label written out, instead of an icon only. */
@@ -50,7 +50,7 @@ export interface MenuProps<L extends string = string> {
   size?: ButtonSize;
   variant?: ButtonVariant;
   /** `data-testid` of the trigger. */
-  triggerTestId?: string;
+  triggerTestId?: string | undefined;
 }
 
 /** KT-1880 — a menu button (WAI-ARIA menu pattern). Enter, Space or Arrow
@@ -78,13 +78,13 @@ export function Menu<L extends string>({
 
   const entries = destructiveItem ? [...items, destructiveItem] : [...items];
   // Runs of items under one heading; an item without one stands alone.
-  const groups: Array<{ heading?: string; from: number; to: number }> = [];
+  const groups: Array<{ heading: string | undefined; from: number; to: number }> = [];
   items.forEach((item, i) => {
     const last = groups[groups.length - 1];
     if (last && item.group !== undefined && last.heading === item.group) last.to = i + 1;
     else groups.push({ heading: item.group, from: i, to: i + 1 });
   });
-  if (destructiveItem) groups.push({ from: items.length, to: items.length + 1 });
+  if (destructiveItem) groups.push({ heading: undefined, from: items.length, to: items.length + 1 });
   const enabled = entries.map((entry, i) => (entry.disabled ? -1 : i)).filter(i => i >= 0);
 
   const openAt = (at: 'first' | 'last') => {

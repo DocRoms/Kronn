@@ -4,7 +4,7 @@
 // the English sentence, never to an empty line or a raw key.
 import { describe, expect, it } from 'vitest';
 import {
-  agentsSettingsLinkLabel, entryReasonText, fullAccessRequiredText, fullAccessSettingsPath, serverReasonText,
+  agentsSettingsLinkLabel, catalogReason, entryReasonText, fullAccessRequiredText, fullAccessSettingsPath, serverReasonText,
   settingsSectionPath,
 } from '../serverReason';
 import { dictionaries } from '../i18n/testing';
@@ -43,6 +43,12 @@ const EVERY_CODE: CatalogReasonCode[] = [
 ];
 
 describe('serverReasonText (KT-2003)', () => {
+  it('keeps null and empty details distinct from fields missing from the catalogue', () => {
+    expect(catalogReason(undefined)).toStrictEqual({});
+    expect(catalogReason(null, undefined, 'not_found')).toStrictEqual({ detail: null, reason: 'not_found' });
+    expect(catalogReason('', null)).toStrictEqual({ detail: '', code: null });
+  });
+
   it.each(LOCALES)('writes every code from the %s locale, with no raw key and no placeholder left', locale => {
     const t = translator(locale);
     for (const code of EVERY_CODE) {

@@ -3,7 +3,9 @@ import type { RepositoryResourceComparison, RepositoryResourceFileContent } from
 import { contentModes, filesOn, isMarkdownContent, splitFrontMatter } from '../repositoryResourceContent';
 
 const file = (path: string, repository?: string, kronn?: string): RepositoryResourceFileContent => ({
-  path, repository, kronn, truncated: false,
+  path, truncated: false,
+  ...(repository !== undefined && { repository }),
+  ...(kronn !== undefined && { kronn }),
 });
 const comparison = (
   files: RepositoryResourceFileContent[],

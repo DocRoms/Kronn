@@ -6,6 +6,7 @@
  * condense pass dedups, verifies each point and records which executions found
  * it: a point it cannot verify is never published.
  */
+import { withOptionalField } from '../../lib/withOptionalField';
 import { Info } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { DEFAULT_MERGE_MINUTES, MAX_MERGE_MINUTES, mergedShadowIds } from '../../lib/shadowRuns';
@@ -97,14 +98,15 @@ export function StepMergeEditor({ shadows, merge, onChange, agentFields, nameOf,
                 onChange={e => {
                   const minutes = Number(e.target.value);
                   const valid = Number.isFinite(minutes) && minutes > 0;
-                  onChange({ ...merge, timeout_secs: valid ? Math.min(MAX_MERGE_MINUTES, Math.round(minutes)) * 60 : undefined });
+                  const seconds = valid ? Math.min(MAX_MERGE_MINUTES, Math.round(minutes)) * 60 : undefined;
+                  onChange(withOptionalField(merge, 'timeout_secs', seconds));
                 }}
               />
             </label>
           </div>
           <p className="wf-shadow-subtitle">{t('wf.shadow.merge.agent')}</p>
           <div className="wf-shadow-item-row">
-            {agentFields(merge.agent, agent => onChange({ ...merge, agent }), `${testId}-merge-condense`)}
+            {agentFields(merge.agent, agent => onChange(withOptionalField(merge, 'agent', agent)), `${testId}-merge-condense`)}
           </div>
           <p className="text-muted wf-retention-help"><Info size={11} /> {t('wf.shadow.merge.cost')}</p>
         </>

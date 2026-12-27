@@ -69,7 +69,7 @@ export const sameTarget = (
   b: Pick<AgentFallback, 'agent' | 'model'> & { mode?: FallbackMode | null },
   replaced: FallbackMode,
 ): boolean =>
-  a.agent === b.agent && (a.model ?? null) === (b.model ?? null) && linkMode({ mode: a.mode }, replaced) === linkMode({ mode: b.mode }, replaced);
+  a.agent === b.agent && (a.model ?? null) === (b.model ?? null) && linkMode(a, replaced) === linkMode(b, replaced);
 
 /** What the menu of a row offers: the options of the same kind as `mode`, never
  *  the agent the row belongs to. An option with no explicit model of its own is

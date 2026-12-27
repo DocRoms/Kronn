@@ -22,7 +22,7 @@ export interface LoadingStateProps {
   phase?: BootPhase;
   /** The sentence beside or under the mark; defaults to the phase's. */
   message?: string;
-  onRetry?: () => void;
+  onRetry?: (() => void) | undefined;
   /** Full window (start-up) rather than the page area; implies lg. */
   fullscreen?: boolean;
   /** md and lg wait behind the cold-start screen (default). False for a

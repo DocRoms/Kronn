@@ -147,8 +147,9 @@ describe('AccessLevelControl', () => {
     await screen.findByTestId('access-origin');
     fireEvent.change(select(), { target: { value: 'standard' } });
     await waitFor(() => expect(trustMock.set).toHaveBeenCalledWith('room', 'r1', {
-      level: 'standard', acknowledged_risks: false, acknowledged_vault_unprotected: false, proof: undefined,
+      level: 'standard', acknowledged_risks: false, acknowledged_vault_unprotected: false,
     }));
+    expect(trustMock.set.mock.calls.at(-1)?.[2]).not.toHaveProperty('proof');
     expect(screen.queryByRole('alertdialog')).toBeNull();
   });
 
@@ -231,8 +232,9 @@ describe('AccessLevelControl', () => {
       .toBe('/config/security#settings-authenticator');
     fireEvent.click(within(dialog).getByRole('button', { name: 'trust.panel.confirm:trust.level.trusted' }));
     await waitFor(() => expect(trustMock.set).toHaveBeenCalledWith('room', 'r1', {
-      level: 'trusted', acknowledged_risks: true, acknowledged_vault_unprotected: false, proof: undefined,
+      level: 'trusted', acknowledged_risks: true, acknowledged_vault_unprotected: false,
     }));
+    expect(trustMock.set.mock.calls.at(-1)?.[2]).not.toHaveProperty('proof');
   });
 
   it('follows the enrolment link to the authenticator card on the page, closing the dialog and writing nothing', async () => {

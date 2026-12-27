@@ -31,7 +31,7 @@ export interface DetailHeaderMenu {
 
 export interface DetailHeaderProps extends HeaderSlots {
   /** Back to the list; drawn under the first breakpoint only. */
-  onBack?: () => void;
+  onBack?: (() => void) | undefined;
   /** The object's icon or emoji, in a tile before the title. */
   icon?: ReactNode;
   /** The favourite toggle, right after the title. */
@@ -43,11 +43,11 @@ export interface DetailHeaderProps extends HeaderSlots {
   /** At most two neutral actions; the rest goes in the menu. */
   secondaryActions?: readonly [ReactNode?, ReactNode?];
   /** "Details", where the detail has a side panel. */
-  details?: DetailHeaderDetails;
+  details?: DetailHeaderDetails | undefined;
   /** The "…" menu, Delete last. */
-  menu?: DetailHeaderMenu;
+  menu?: DetailHeaderMenu | undefined;
   /** Escape leaves the detail: a centre detail draws no cross. */
-  onClose?: () => void;
+  onClose?: (() => void) | undefined;
 }
 
 function editable(target: EventTarget | null): boolean {

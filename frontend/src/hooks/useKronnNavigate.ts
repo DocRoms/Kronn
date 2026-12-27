@@ -54,6 +54,10 @@ export interface KronnNavigate {
   toLivePage: (pageId: string, options?: KronnNavigateOptions) => void;
 }
 
+function historyOptions({ replace }: KronnNavigateOptions = {}): KronnNavigateOptions {
+  return replace === undefined ? {} : { replace };
+}
+
 function intentState({ autoRun, focusBatch, gitWorkspaceId, planTaskId }: DiscussionsIntent): DiscussionsIntent | null {
   const intent: DiscussionsIntent = {};
   if (autoRun) intent.autoRun = true;
@@ -79,60 +83,60 @@ export function useKronnNavigate(): KronnNavigate {
   useLayoutEffect(() => { navigateRef.current = latest; }, [latest]);
   return useMemo(() => ({
     toPage: (page, options) => {
-      void navigateRef.current(PAGE_PATHS[page], { replace: options?.replace });
+      void navigateRef.current(PAGE_PATHS[page], historyOptions(options));
     },
     toProject: (projectId, options = {}) => {
-      void navigateRef.current(projectPath(projectId, options), { replace: options.replace });
+      void navigateRef.current(projectPath(projectId, options), historyOptions(options));
     },
     toDiscussion: (discussionId, options = {}) => {
-      void navigateRef.current(discussionPath(discussionId), { replace: options.replace, state: intentState(options) });
+      void navigateRef.current(discussionPath(discussionId), { ...historyOptions(options), state: intentState(options) });
     },
     toDiscussionCompare: (runId, options) => {
-      void navigateRef.current(discussionComparePath(runId), { replace: options?.replace });
+      void navigateRef.current(discussionComparePath(runId), historyOptions(options));
     },
     toDiscussions: (intent = {}) => {
       void navigateRef.current(PAGE_PATHS.discussions, { state: intentState(intent) });
     },
     toPlanningTask: (taskId, options) => {
-      void navigateRef.current(planningTaskPath(taskId), { replace: options?.replace });
+      void navigateRef.current(planningTaskPath(taskId), historyOptions(options));
     },
     toWorkflow: (workflowId, runId, options) => {
-      void navigateRef.current(workflowPath(workflowId, runId), { replace: options?.replace });
+      void navigateRef.current(workflowPath(workflowId, runId), historyOptions(options));
     },
     toWorkflowReview: workflowId => {
       void navigateRef.current(workflowReviewPath(workflowId));
     },
     toAutomation: (selection, options) => {
-      void navigateRef.current(automationPath(selection), { replace: options?.replace, state: options?.intent ?? null });
+      void navigateRef.current(automationPath(selection), { ...historyOptions(options), state: options?.intent ?? null });
     },
     toWorkflows: (intent = {}) => {
       void navigateRef.current(PAGE_PATHS.workflows, { state: intent.preset ? { preset: intent.preset } : null });
     },
     toInstructions: (kind = 'skills', projectId = null, options) => {
-      void navigateRef.current(instructionsPath(kind, projectId), { replace: options?.replace });
+      void navigateRef.current(instructionsPath(kind, projectId), historyOptions(options));
     },
     toSettingsSection: (sectionId, intent = {}, options) => {
       const state: SettingsIntent = {};
       if (intent.modelTier) state.modelTier = intent.modelTier;
       void navigateRef.current(settingsSectionPath(sectionId), {
-        replace: options?.replace,
+        ...historyOptions(options),
         state: Object.keys(state).length > 0 ? state : null,
       });
     },
     toSettingsSubPage: (page, options) => {
-      void navigateRef.current(settingsSubPagePath(page), { replace: options?.replace });
+      void navigateRef.current(settingsSubPagePath(page), historyOptions(options));
     },
     toDesignSystem: (location, options) => {
-      void navigateRef.current(designSystemPath(location), { replace: options?.replace });
+      void navigateRef.current(designSystemPath(location), historyOptions(options));
     },
     toPlugin: (configId, options) => {
-      void navigateRef.current(pluginPath(configId), { replace: options?.replace });
+      void navigateRef.current(pluginPath(configId), historyOptions(options));
     },
     toPlugins: (projectId, options) => {
-      void navigateRef.current(pluginsPath(projectId), { replace: options?.replace });
+      void navigateRef.current(pluginsPath(projectId), historyOptions(options));
     },
     toLivePage: (pageId, options) => {
-      void navigateRef.current(livePagePath(pageId), { replace: options?.replace });
+      void navigateRef.current(livePagePath(pageId), historyOptions(options));
     },
   }), []);
 }

@@ -875,8 +875,8 @@ async function api<T>(
       res = await fetch(`${_apiBase}/api${path}`, {
         method,
         headers: { ...headers, ...extra },
-        body: hasBody ? JSON.stringify(body) : undefined,
-        signal,
+        ...(hasBody && { body: JSON.stringify(body) }),
+        ...(signal && { signal }),
       });
     } catch (error) {
       if (looksLikeBackendDown(error)) {
@@ -1814,7 +1814,7 @@ export const projects = {
 
     await fetchAndParseSSE(
       `${_apiBase}/api/projects/${id}/partial-audit`,
-      { method: 'POST', headers: { 'Content-Type': 'application/json', ...authHeaders() }, body: JSON.stringify(req), signal },
+      { method: 'POST', headers: { 'Content-Type': 'application/json', ...authHeaders() }, body: JSON.stringify(req), ...(signal && { signal }) },
       {
         onEvent: (type, payload) => {
           const p = payload as AuditSseEvent;
@@ -1890,7 +1890,7 @@ export const projects = {
     const seal = (f: () => void) => { if (!finished) { finished = true; f(); } };
     await fetchAndParseSSE(
       `${_apiBase}/api/projects/${id}/revalidate-audit`,
-      { method: 'POST', headers: { 'Content-Type': 'application/json', ...authHeaders() }, body: JSON.stringify(req), signal },
+      { method: 'POST', headers: { 'Content-Type': 'application/json', ...authHeaders() }, body: JSON.stringify(req), ...(signal && { signal }) },
       {
         onEvent: (type, payload) => {
           const p = payload as Record<string, unknown>;
@@ -2030,7 +2030,7 @@ export const projects = {
 
     await fetchAndParseSSE(
       `${_apiBase}/api/projects/${id}/full-audit`,
-      { method: 'POST', headers: { 'Content-Type': 'application/json', ...authHeaders() }, body: JSON.stringify(req), signal },
+      { method: 'POST', headers: { 'Content-Type': 'application/json', ...authHeaders() }, body: JSON.stringify(req), ...(signal && { signal }) },
       {
         onEvent: (type, payload) => {
           const p = payload as AuditSseEvent;
@@ -2530,7 +2530,7 @@ export const discussions = {
 
     await fetchAndParseSSE(
       url,
-      { method: 'POST', headers: hdrs, body: body ? JSON.stringify(body) : undefined, signal },
+      { method: 'POST', headers: hdrs, ...(body ? { body: JSON.stringify(body) } : {}), ...(signal && { signal }) },
       {
         onEvent: (type, payload) => {
           const parsed = payload as {
@@ -2671,7 +2671,7 @@ export const discussions = {
   contextFileTextPreview: async (id: string, fileId: string, signal?: AbortSignal) => {
     const res = await fetch(`${_apiBase}/api/discussions/${id}/context-files/${fileId}/content`, {
       headers: { ...authHeaders() },
-      signal,
+      ...(signal && { signal }),
     });
     if (!res.ok) throw new Error(`Failed to load attachment (${res.status})`);
     return readTextAttachmentPreview(res.body);
@@ -2979,7 +2979,7 @@ export const discussions = {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...authHeaders() },
       body: JSON.stringify(req),
-      signal,
+      ...(signal && { signal }),
     }).catch(e => {
       if (e.name === 'AbortError') { done(); return null; }
       handlers.onError(String(e));
@@ -3284,8 +3284,8 @@ export const workflows = {
     const res = await fetch(`${_apiBase}/api/workflows/${id}/trigger`, {
       method: 'POST',
       headers,
-      body,
-      signal,
+      ...(body !== undefined && { body }),
+      ...(signal && { signal }),
     }).catch(e => {
       if (e.name !== 'AbortError') lost(e);
       return null;
@@ -3517,7 +3517,7 @@ export const workflows = {
       method: 'POST',
       headers: { ...authHeaders(), 'Content-Type': 'application/json' },
       body: JSON.stringify(req),
-      signal,
+      ...(signal && { signal }),
     }).catch(e => {
       if (e.name !== 'AbortError') onError(String(e));
       return null;

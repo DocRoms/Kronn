@@ -137,7 +137,7 @@ export function useAccessRaise({ report, onDone }: { report: (message: string) =
       await pending.send({
         acknowledged_risks: true,
         acknowledged_vault_unprotected: overview != null && !overview.sandbox.protected,
-        proof: enrolled ? code : undefined,
+        ...(enrolled && { proof: code }),
       });
       setPending(null);
       succeeded();

@@ -21,8 +21,8 @@ type ClipboardItemCtor = {
 
 export type CopyEnv = {
   secure: boolean;
-  clipboard?: Pick<Clipboard, 'writeText' | 'write'>;
-  ClipboardItem?: ClipboardItemCtor;
+  clipboard?: Pick<Clipboard, 'writeText' | 'write'> | undefined;
+  ClipboardItem?: ClipboardItemCtor | undefined;
   /** Browsers only accept PNG images; any other image is re-encoded first. */
   toPng: (blob: Blob) => Promise<Blob>;
 };

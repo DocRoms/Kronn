@@ -39,8 +39,8 @@ export function PendingAgentReplyMessage({
   agent: AgentType;
   triggerMessageId: string;
   status: string;
-  lastError?: string | null;
-  queuePosition?: number | null;
+  lastError?: string | null | undefined;
+  queuePosition?: number | null | undefined;
 }) {
   const { t } = useT();
   const run = useLiveRun(discussionId, { id: replyId, agent, triggerMessageId }, replyIds);
@@ -126,7 +126,7 @@ export function StreamingAgentReplyMessage({
   onToggleLogs: () => void;
   recovering: boolean;
   recoveryLabel: string | null;
-  agentLabel?: string;
+  agentLabel?: string | undefined;
   /** Queued behind another run rather than working — worth saying so. */
   waitingUpstream: boolean;
 }) {

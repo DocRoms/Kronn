@@ -2,6 +2,7 @@
  * KT-1707 — what the rows of an AI step say: the `Agent · model` a row names, and
  * what it runs with.
  */
+import { withOptionalField } from '../../lib/withOptionalField';
 import { AGENT_LABELS } from '../../lib/constants';
 import { labelNamesAnotherModel, relabelForAgent } from '../../lib/shadowNaming';
 import type { AgentSwitchTarget, MainAgent } from '../AgentSwitchPicker';
@@ -15,8 +16,8 @@ type TranslatePlural = (key: string, count: number, ...args: (string | number)[]
 /** The agent a step runs on: what its picker shows, and what a shadow without an agent of its own runs on. */
 export const stepMainAgent = (step: WorkflowStep): MainAgent => ({
   agent: step.agent,
-  connectionId: step.agent_settings?.connection_id,
-  model: step.agent_settings?.model,
+  connectionId: step.agent_settings?.connection_id ?? null,
+  model: step.agent_settings?.model ?? null,
   tier: step.agent_settings?.tier ?? 'default',
 });
 
@@ -32,6 +33,12 @@ export function resolveAgentModel(agent: MainAgent, choices: readonly AgentSwitc
   return resolveCatalogTier(null, target, agent.tier ?? 'default', familyTiers, agent.model).model || '';
 }
 
+function effectiveAgent(value: ShadowAgent | undefined, main: MainAgent): MainAgent {
+  return value
+    ? { agent: value.agent, connectionId: value.connection_id ?? null, model: value.model ?? null }
+    : main;
+}
+
 /**
  * What a row, or a branch-map line, shows for an agent: `Agent · model`. A shadow without
  * an agent of its own runs on the principal, so it shows the principal's agent and model
@@ -44,7 +51,7 @@ export function agentModelLabel(
   t: Translate,
   familyTiers?: ModelTiersConfig | null,
 ): string {
-  const resolved: MainAgent = value ? { agent: value.agent, connectionId: value.connection_id, model: value.model } : main;
+  const resolved = effectiveAgent(value, main);
   const connectionId = resolved.connectionId ?? null;
   const known = choices.find(target => target.agent === resolved.agent && (target.connectionId ?? null) === connectionId);
   const agent = known?.label ?? AGENT_LABELS[resolved.agent] ?? resolved.agent;
@@ -53,7 +60,7 @@ export function agentModelLabel(
 
 /** What runs a shadow, resolved: its own agent and model, else the principal's. */
 function shadowRuns(shadow: StepShadow, main: MainAgent, choices: readonly AgentSwitchTarget[], familyTiers?: ModelTiersConfig | null) {
-  const resolved: MainAgent = shadow.agent ? { agent: shadow.agent.agent, connectionId: shadow.agent.connection_id, model: shadow.agent.model } : main;
+  const resolved = effectiveAgent(shadow.agent, main);
   return { agent: resolved.agent, model: resolveAgentModel(resolved, choices, familyTiers) };
 }
 
@@ -68,7 +75,9 @@ export function withShadowAgent(
   familyTiers?: ModelTiersConfig | null,
 ): StepShadow {
   const nameOf = (value: ShadowAgent | undefined) => agentModelLabel(value, main, choices, t, familyTiers);
-  return { ...shadow, agent, label: relabelForAgent(shadow.label, shadow.agent, agent, nameOf) };
+  const next = withOptionalField(shadow, 'agent', agent);
+  next.label = relabelForAgent(shadow.label, shadow.agent, agent, nameOf);
+  return next;
 }
 
 /** KT-2289 — whether a shadow's label names a model or provider other than the one it runs on. */

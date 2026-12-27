@@ -14,17 +14,17 @@ export interface AgentIdentityProps {
   /** The agent as written: its alias, mention or label. */
   name: string;
   /** The name's colour: `agentTextColor()`, which holds 4.5:1 in every theme. */
-  color?: string;
+  color?: string | undefined;
   /** The concrete model, or an explicit unknown state. Always written. */
   model: AgentIdentityModel;
   /** Who the agent is here, as its own label. Never replaces the model. */
   role?: AgentIdentityRole | null;
   /** Written in the role chip instead of the role's own label. */
-  roleLabel?: string | null;
+  roleLabel?: string | null | undefined;
   /** The mode it runs, as its icon from `MODEL_TIER_ICONS`. */
-  tier?: ModelTier | null;
+  tier?: ModelTier | null | undefined;
   /** The mode's name: the icon's accessible name (hidden when absent). */
-  tierLabel?: string;
+  tierLabel?: string | undefined;
   /** An icon before the name, hidden from assistive technology. */
   icon?: ReactNode;
   size?: AgentIdentitySize;

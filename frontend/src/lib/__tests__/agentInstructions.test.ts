@@ -53,7 +53,7 @@ describe('agentInstructions', () => {
     expect(profileOrigin({ is_builtin: false })).toBe('personal');
     expect(directiveOrigin({ is_builtin: true, source_url: 'https://x.dev' })).toBe('external');
     expect(directiveOrigin({ is_builtin: true, source_url: null })).toBe('kronn');
-    expect(directiveOrigin({ is_builtin: false, source_url: undefined })).toBe('personal');
+    expect(directiveOrigin({ is_builtin: false })).toBe('personal');
   });
 
   it('lists the projects that start with a profile, and reads the conflicts typed in a form', () => {

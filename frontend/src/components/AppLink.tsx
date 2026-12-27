@@ -6,7 +6,7 @@ interface AppLinkProps extends Omit<AnchorHTMLAttributes<HTMLAnchorElement>, 'hr
   to: string;
   /** What a plain click does, in this tab, instead of a page load. Without
    *  it the browser follows the link, which reloads the app there. */
-  onNavigate?: () => void;
+  onNavigate?: (() => void) | undefined;
   children?: ReactNode;
 }
 

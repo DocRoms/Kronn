@@ -19,6 +19,19 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const CSS = readFileSync(join(HERE, 'ThreadCard.css'), 'utf8');
 
 describe('ThreadCard', () => {
+  it('keeps an uncontrolled card open without a state or primary action', () => {
+    render(
+      <ThreadCard kind="action" title="Review" foldable defaultExpanded
+        expanded={undefined} state={undefined} primary={undefined}>
+        <p>Changes</p>
+      </ThreadCard>,
+    );
+    const card = screen.getByRole('region', { name: 'Review' });
+    expect(card).not.toHaveAttribute('data-state');
+    expect(within(card).getByText('Changes')).toBeVisible();
+    expect(within(card).getAllByRole('button')).toHaveLength(1);
+  });
+
   it('is a section named by its title, with its icon and its state read as words', () => {
     render(
       <ThreadCard kind="question" icon={<svg data-testid="icon" />} title="Which one?" state="pending" meta="KT-1">

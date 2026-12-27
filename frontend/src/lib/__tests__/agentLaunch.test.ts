@@ -136,10 +136,10 @@ describe('stepAgentBlocks', () => {
   it('flags an Agent step, its reviewer, and a batch through its Quick Prompt', () => {
     const blocks = stepAgentBlocks([
       step({ agent: 'Codex' }),
-      step({ multi_agent_review: { reviewer_agent: 'GeminiCli', debate_prompt: '', max_rounds: 1 } as WorkflowStep['multi_agent_review'] }),
+      step({ multi_agent_review: { reviewer_agent: 'GeminiCli', debate_prompt: '', max_rounds: 1 } }),
       step({ step_type: { type: 'BatchQuickPrompt' } as WorkflowStep['step_type'], batch_quick_prompt_id: 'qp-codex' }),
       step({ quick_prompt_id: 'qp-claude', agent: 'Codex' }),
-      step({ agent: 'Codex', agent_settings: { connection_id: 'conn-1' } as WorkflowStep['agent_settings'] }),
+      step({ agent: 'Codex', agent_settings: { connection_id: 'conn-1' } }),
       step({ step_type: { type: 'JsonData' } as WorkflowStep['step_type'], agent: 'Codex' }),
       step({ quick_prompt_id: 'qp-not-loaded', agent: 'Codex' }),
     ], [

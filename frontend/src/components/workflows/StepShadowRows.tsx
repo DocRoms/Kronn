@@ -36,14 +36,14 @@ type Translate = (key: string, ...args: (string | number)[]) => string;
 interface Props {
   step: WorkflowStep;
   /** The step the result goes to, when there is one. */
-  nextStepName?: string;
-  choices?: readonly AgentSwitchTarget[];
+  nextStepName?: string | undefined;
+  choices?: readonly AgentSwitchTarget[] | undefined;
   /** The agent families' configured models: they name the default model of an agent. */
-  modelTiers?: ModelTiersConfig | null;
+  modelTiers?: ModelTiersConfig | null | undefined;
   /** KT-2327 — agents not enabled yet, badged in the pickers as in the step's own. */
-  needsFullAccess?: (agent: AgentType) => boolean;
+  needsFullAccess?: ((agent: AgentType) => boolean) | undefined;
   /** Applies an edit; without it the rows only show. */
-  onEdit?: (edit: ShadowEdit) => void;
+  onEdit?: ((edit: ShadowEdit) => void) | undefined;
   /** Quick Prompt and skill names: with them each row says the prompt and skills it runs. */
   names?: LoadNames;
   /** The step's own agent/model picker, or a Decide step's decision model picker: the Principal row hosts it. */
@@ -106,10 +106,7 @@ function MergeHelp({ merged, next, timeoutSecs, t, testId }: { merged: string; n
 }
 
 /** KT-1885 — the shared agent picker in its « exact model » mode: agent + model id, « = principal », main model greyed. */
-function ExactModelPicker({ choices, modelTiers, needsFullAccess, disabled, ariaLabel, ...selection }: ExactModelSelection & {
-  choices?: readonly AgentSwitchTarget[];
-  modelTiers?: ModelTiersConfig | null;
-  needsFullAccess?: (agent: AgentType) => boolean;
+function ExactModelPicker({ choices, modelTiers, needsFullAccess, disabled, ariaLabel, ...selection }: ExactModelSelection & Pick<Props, 'choices' | 'modelTiers' | 'needsFullAccess'> & {
   disabled?: boolean;
   ariaLabel: string;
 }) {

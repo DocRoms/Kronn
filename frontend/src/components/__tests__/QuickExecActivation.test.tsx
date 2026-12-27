@@ -64,13 +64,12 @@ const purge: QuickExec = {
   output_format: 'text',
   variables: [],
   pinned: false,
-  unmodelled_args_approved: undefined,
   // A human's line handing run values to a program Kronn does not model: the
   // « receives run values » wording (an agent's line is code, KT-2212 S-1).
   agent_written: false,
   created_at: '2026-10-28T10:00:00Z',
   updated_at: '2026-10-28T10:00:00Z',
-} as QuickExec;
+};
 
 const waiting = { id: 'qe-1', program: 'fastly', message: 'en attente', refused: false };
 
@@ -139,8 +138,9 @@ describe('the room activation card', () => {
     expect(mocks.lift).not.toHaveBeenCalled();
     fireEvent.click(screen.getByText('qeBlock.confirm:fastly'));
     await waitFor(() => expect(mocks.lift).toHaveBeenCalledWith({
-      project_id: 'p1', binary: 'fastly', confirmed: true, proof: undefined,
+      project_id: 'p1', binary: 'fastly', confirmed: true,
     }));
+    expect(mocks.lift.mock.calls.at(-1)?.[0]).not.toHaveProperty('proof');
     await waitFor(() => expect(mocks.pendingApprovals).toHaveBeenCalledTimes(2));
     // Activating stays a separate act: nothing was activated.
     expect(mocks.activate).not.toHaveBeenCalled();

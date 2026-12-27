@@ -11,7 +11,7 @@ import type { AgentIdentityModel, AgentIdentityRole } from './ui/agentIdentityKi
 export function ActivityAgentIdentity({ agent, label, role = 'main', model }: {
   agent: AgentType;
   label?: string;
-  role?: AgentIdentityRole;
+  role?: AgentIdentityRole | undefined;
   model: AgentIdentityModel;
 }) {
   const name = label ?? AGENT_LABELS[agent] ?? agent;

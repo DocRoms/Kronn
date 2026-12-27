@@ -42,7 +42,7 @@ export interface NoResultEmptyState extends EmptyStateBase {
  *  optional action creates an item from the detail area. */
 export interface NothingSelectedEmptyState extends EmptyStateBase {
   kind: 'nothingSelected';
-  action?: EmptyStateAction;
+  action?: EmptyStateAction | undefined;
 }
 
 export type EmptyStateProps = FirstUseEmptyState | NoResultEmptyState | NothingSelectedEmptyState;

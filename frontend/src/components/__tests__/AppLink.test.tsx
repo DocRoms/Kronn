@@ -43,6 +43,13 @@ describe('AppLink', () => {
     expect(click.defaultPrevented).toBe(false);
   });
 
+  it('also lets the browser navigate when the parent forwards an undefined callback', () => {
+    render(<AppLink to="/discussions/d-1" onNavigate={undefined}>Open</AppLink>);
+    const click = new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 });
+    screen.getByRole('link').dispatchEvent(click);
+    expect(click.defaultPrevented).toBe(false);
+  });
+
   it('lets the browser follow the link when nothing handles the click in the app', () => {
     render(<AppLink to="/discussions/d-1">Open</AppLink>);
     const click = new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 });

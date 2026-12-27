@@ -116,7 +116,8 @@ function MergeSection({ comparison, merge, t }: { comparison: StepShadowComparis
   const { main, shadows, step_name: step } = comparison;
   const mainLabel = t('wf.shadow.compare.main');
   const name = (token: string) => mergeExecutionLabel(token, comparison, mainLabel, t);
-  const merged: ShadowExecution = { ...main, shadow_id: undefined, output: merge.merged_output };
+  const merged: ShadowExecution = { ...main, output: merge.merged_output };
+  delete merged.shadow_id;
   // The execution names the agent and model that ran; the stored label alone may not (KT-2289).
   const missingName = (missing: MissingShadow) => {
     const execution = shadows.find(shadow => shadow.shadow_id === missing.shadow_id);
@@ -236,7 +237,7 @@ function MergeSection({ comparison, merge, t }: { comparison: StepShadowComparis
 }
 
 function StepComparison({ comparison, names, t, artifacts }: {
-  comparison: StepShadowComparison; names: IdentityNames; t: Translate; artifacts?: StepArtifactContext;
+  comparison: StepShadowComparison; names: IdentityNames; t: Translate; artifacts: StepArtifactContext | undefined;
 }) {
   const { tp } = useT();
   const { main, shadows, step_name: step } = comparison;
@@ -391,7 +392,7 @@ export function StepShadowCompareView({ steps, names = NO_NAMES, run }: {
   // elsewhere is offered to be made again). What was made belongs to its run:
   // the view rendered for another run starts empty, and an answer that comes
   // back for the run it left is not written in it.
-  const [made, setMade] = useState<{ runId?: string; pages: Record<string, string> }>(() => ({ runId, pages: {} }));
+  const [made, setMade] = useState<{ runId: string | undefined; pages: Record<string, string> }>(() => ({ runId, pages: {} }));
   const [madeSince, setMadeSince] = useState(steps);
   if (madeSince !== steps || made.runId !== runId) {
     setMadeSince(steps);
