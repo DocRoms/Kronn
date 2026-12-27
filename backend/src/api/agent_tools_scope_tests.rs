@@ -1316,6 +1316,28 @@ async fn a_room_agent_lists_its_project_s_tasks_only_when_it_asks() {
         text.contains("task-a") && !text.contains("task-b"),
         "{text}"
     );
+    // A page as short as a CLI agent's, unless more is asked for.
+    state
+        .db
+        .with_conn(|conn| {
+            for n in 0..25 {
+                let request: CreatePlanningTaskRequest = serde_json::from_value(
+                    json!({"title": format!("more-{n}"), "project_ids": ["a"]}),
+                )?;
+                crate::db::planning::create_task(conn, &request)?;
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+    for (asked, shown) in [
+        (json!({"scope": "project"}), 20),
+        (json!({"scope": "project", "limit": 25}), 25),
+    ] {
+        let page = call(agent.as_ref(), "task_list", asked).await;
+        assert_eq!(page.content["total"], 26);
+        assert_eq!(page.content["items"].as_array().unwrap().len(), shown);
+    }
 
     for refused in [
         json!({"scope": "project", "project_id": "b"}),

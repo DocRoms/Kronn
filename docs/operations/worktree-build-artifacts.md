@@ -1538,7 +1538,7 @@ gives such a wait up at the first-build bound and dispatches it cold.
 [src: file: backend/src/core/task_worker_lane_warm.rs#exceeded]
 [src: file: backend/src/api/orchestration.rs#park_lane_wait_exceeded]
 [src: file: backend/src/api/orchestration.rs:22128#LaneWaitExceeded]
-[src: file: backend/src/api/orchestration.rs:26173#LaneWaitExceeded]
+[src: file: backend/src/api/orchestration.rs:26161#LaneWaitExceeded]
 [src: file: backend/src/core/task_worker_lane_warm.rs#choose_integration_seed]
 [src: file: backend/src/core/task_worker_lane_warm.rs#refresh_newest]
 [src: file: backend/src/core/warm_beacon.rs#mark_beyond]

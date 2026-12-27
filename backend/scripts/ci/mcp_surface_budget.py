@@ -221,7 +221,7 @@ BRIDGE = "backend/scripts/disc-introspection-mcp.py"
 # KT-1679: `model_list`, paid for by the two `variables` contracts (their manuals
 # carry them). KT-2682: extra peer ids on one reply. KT-2677: `review_request`,
 # paid for by ids and `variables` described once.
-CATALOGUE_MAX_BYTES = 82_560
+CATALOGUE_MAX_BYTES = 82_549
 
 # Per-declaration ceiling. The five heaviest tools were 29% of the catalogue for
 # 6% of the tools; their descriptions had grown into manuals. A per-tool cap is

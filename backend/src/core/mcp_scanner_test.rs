@@ -2387,6 +2387,10 @@ args = ["@example/old-mcp"]
             "the full native API discovery path must be explicit: {out}"
         );
         assert!(
+            out.contains("`mcp_list({server_id})` for a CLI agent"),
+            "a CLI agent has no `api_endpoints` tool: {out}"
+        );
+        assert!(
             out.contains("2 endpoints"),
             "endpoint COUNT surfaced, got: {out}"
         );

@@ -1054,7 +1054,7 @@ Kronn has **three** ways to ship a workflow from a discussion. Pick by intent:
 **Read the Authoring doctrine before you compose** (above, or `authoring_doctrine` in `workflow_step_schema`): it decides which step type to use when several fit. Its checklist is part of what `kronn_readiness` watches: the same script copied into several `Exec` steps, or an `Exec` calling `gh`/`curl` for a service that has a configured plugin, come back as non-blocking `warnings`.
 
 **Always list before you create.** Before drafting a brand-new workflow, call:
-- `workflow_list()` — surfaces every existing workflow (id, name, enabled, project, trigger_type, step_count, last_run_status). If a fitting one already exists, propose editing it instead of duplicating.
+- `workflow_list()` — surfaces the existing workflows, 30 at a time; `workflow_list({query})` searches a name, project or id, and `next_offset` says rows are left (id, name, enabled, project, trigger_type, step_count, last_run_status). If a fitting one already exists, propose editing it instead of duplicating.
 - `qp_list()` — every Quick Prompt in the user's library. If a step in your draft could reuse an existing QP via `quick_prompt_id` / `batch_quick_prompt_id`, do that instead of inlining the same prompt.
 - `qa_list()` — every Quick API. Same logic for `quick_api_id` on `ApiCall` / `BatchApiCall` steps.
 - `page_list()` — every shared Artifact. Required before any `PublishPageData` step. Reuse a matching id; if none fits and the user authorized autonomous creation, call `page_create()` first and use its returned id. For an existing Artifact whose contract lacks a required dataset, call `page_add_dataset()` with its stable name and kind instead of recreating the Artifact.
