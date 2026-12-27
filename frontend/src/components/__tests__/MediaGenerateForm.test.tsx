@@ -183,6 +183,56 @@ describe('MediaGenerateForm', () => {
     });
   });
 
+  describe('transparent background', () => {
+    const answer = (transparent?: boolean) => mediaApi.capabilities.mockResolvedValue({
+      model: 'm',
+      capabilities: {
+        durations_secs: [], resolutions: [], aspect_ratios: ['1:1'], generate_audio: null,
+        ...(transparent === undefined ? {} : { transparent_background: transparent }),
+      },
+    });
+    const show = (requested?: { transparent_background: boolean }) => {
+      const only = { ...connection(), video_model: null };
+      render(
+        <MediaGenerateForm
+          discussionId="d-1" connections={[only]} t={t}
+          retry={{ slotKey: 'conn-1:image', prompt: 'a fox', modality: 'image', ...(requested ? { requested } : {}) }}
+        />,
+      );
+    };
+    const generate = async () => {
+      mediaApi.generate.mockResolvedValue({ job_id: 'j', model: 'm' });
+      const submit = screen.getByRole('button', { name: /disc\.media\.generate/ });
+      await waitFor(() => expect(submit).toBeEnabled());
+      fireEvent.click(submit);
+      await waitFor(() => expect(mediaApi.generate).toHaveBeenCalledTimes(1));
+      return mediaApi.generate.mock.calls[0]?.[0];
+    };
+
+    it('is offered, off, to a model that announces it and sent once checked', async () => {
+      answer(true);
+      show();
+      const box = await screen.findByTestId('media-generate-transparent');
+      expect(box).not.toBeChecked();
+      fireEvent.click(box);
+      expect(await generate()).toMatchObject({ transparent_background: true });
+    });
+
+    it.each([false, undefined])('is not offered when the catalogue answers %s', async announced => {
+      answer(announced);
+      show();
+      expect(await generate()).not.toHaveProperty('transparent_background');
+      expect(screen.queryByTestId('media-generate-transparent')).not.toBeInTheDocument();
+    });
+
+    it('is kept by a retry, never dropped in silence', async () => {
+      answer(false);
+      show({ transparent_background: true });
+      expect(await screen.findByTestId('media-generate-transparent')).toBeChecked();
+      expect(await generate()).toMatchObject({ transparent_background: true });
+    });
+  });
+
   it('requires a new choice if the same connection now uses a different model', () => {
     render(
       <MediaGenerateForm

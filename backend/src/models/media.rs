@@ -214,6 +214,13 @@ pub struct MediaParams {
     pub aspect_ratio: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub generate_audio: Option<bool>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional, as = "Option<bool>")]
+    pub transparent_background: bool,
+    /// Asked by name only when the model's catalogue lists it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub output_format: Option<String>,
     /// Context files of the SAME discussion used as visual sources. Only ids
     /// are stored: the bytes are read at execution time, so a job resumed
     /// after a restart re-reads the same files instead of carrying a copy of

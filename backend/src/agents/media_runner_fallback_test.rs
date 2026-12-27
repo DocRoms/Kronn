@@ -298,6 +298,53 @@ async fn a_job_with_a_source_image_is_not_moved() {
         .unwrap());
 }
 
+/// KT-2711 — another source may not know how, and would bill an opaque image.
+#[tokio::test]
+async fn a_job_with_a_transparent_background_is_not_moved() {
+    let state = state().await;
+    with_connections(&state).await;
+    set_fallback(&state, "conn-a", FallbackMode::Image, to("conn-b")).await;
+    let params = MediaParams {
+        transparent_background: true,
+        ..Default::default()
+    };
+    let job = seed(&state, "conn-a", MediaModality::Image, params, None).await;
+    assert!(!fall_back_if_refused(&state, &job, Some(RATE_LIMIT), now())
+        .await
+        .unwrap());
+}
+
+/// KT-2711 — the connection changed provider while the job waited: nothing is sent.
+#[tokio::test]
+async fn a_queued_transparent_job_is_not_sent_to_a_provider_that_cannot_be_asked() {
+    let state = state().await;
+    with_connections(&state).await;
+    for preset in ["nvidia", "litellm"] {
+        state
+            .db
+            .with_conn(move |conn| {
+                conn.execute("DELETE FROM media_jobs", [])?;
+                conn.execute(
+                    "UPDATE external_api_connections SET origin_preset = ?1 WHERE id = 'conn-a'",
+                    [preset],
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let params = MediaParams {
+            transparent_background: true,
+            ..Default::default()
+        };
+        let job = seed(&state, "conn-a", MediaModality::Image, params, None).await;
+        let refused = super::advance_claimed(&state, &reqwest::Client::new(), &job, now()).await;
+        let Err(super::AdvanceFailure::Permanent(reason)) = refused else {
+            panic!("{preset}: {refused:?}");
+        };
+        assert!(reason.contains("transparent background"), "{reason}");
+    }
+}
+
 #[tokio::test]
 async fn a_target_that_cannot_serve_is_skipped_and_the_walk_goes_on() {
     let state = state().await;

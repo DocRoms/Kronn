@@ -77,6 +77,16 @@ pub struct MediaModelCapabilities {
     /// Whether the model itself advertises a soundtrack switch. A model that
     /// does not name it must not be shown an audio checkbox (KT-553).
     pub generate_audio: Option<bool>,
+    /// Images only. `None` when no catalogue describes the model; one that
+    /// describes it without a word about transparency means no.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub transparent_background: Option<bool>,
+    /// Whether PNG can be asked for by name: some models answer in JPEG, which
+    /// has no transparency, unless told.
+    #[serde(skip)]
+    #[ts(skip)]
+    pub png_by_name: bool,
 }
 
 fn strings(value: Option<&Value>) -> Vec<String> {
@@ -123,6 +133,8 @@ pub(crate) fn video_capabilities(entry: &Value) -> MediaModelCapabilities {
         max_input_references: None,
         reference_support: None,
         generate_audio: entry.get("generate_audio").and_then(Value::as_bool),
+        transparent_background: None,
+        png_by_name: false,
     }
 }
 
@@ -142,6 +154,8 @@ pub(crate) fn image_capabilities(entry: &Value) -> MediaModelCapabilities {
         .and_then(|references| references.get("max"))
         .and_then(Value::as_u64)
         .map(|max| max as u32);
+    let formats = listed("output_format");
+    let png_by_name = formats.iter().any(|format| format == "png");
     MediaModelCapabilities {
         model: entry
             .get("id")
@@ -156,6 +170,13 @@ pub(crate) fn image_capabilities(entry: &Value) -> MediaModelCapabilities {
         max_input_references,
         reference_support: None,
         generate_audio: None,
+        transparent_background: Some(
+            listed("background")
+                .iter()
+                .any(|value| value == "transparent")
+                && (formats.is_empty() || png_by_name),
+        ),
+        png_by_name,
     }
 }
 
@@ -336,6 +357,32 @@ mod tests {
         assert!(caps.durations_secs.is_empty());
         assert!(caps.resolutions.is_empty());
         assert_eq!(caps.generate_audio, None);
+    }
+
+    #[test]
+    fn a_transparent_background_needs_a_format_that_can_carry_it() {
+        let read = |parameters: Value| {
+            let entry = image_capabilities(&json!({"id": "m", "supported_parameters": parameters}));
+            (entry.transparent_background, entry.png_by_name)
+        };
+        let values = |values: &[&str]| json!({"type": "enum", "values": values});
+        let clear = values(&["auto", "transparent"]);
+        assert_eq!(read(json!({"background": clear})), (Some(true), false));
+        assert_eq!(
+            read(json!({"background": clear, "output_format": values(&["png", "jpeg"])})),
+            (Some(true), true)
+        );
+        assert_eq!(
+            read(json!({"background": clear, "output_format": values(&["jpeg"])})),
+            (Some(false), false)
+        );
+        assert_eq!(
+            read(json!({"background": values(&["auto", "opaque"])})).0,
+            Some(false)
+        );
+        assert_eq!(read(json!({})).0, Some(false));
+        let silent = image_capabilities(&json!({"id": "m"}));
+        assert_eq!(silent.transparent_background, Some(false));
     }
 
     #[test]

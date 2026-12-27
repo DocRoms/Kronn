@@ -333,7 +333,7 @@ those tokens ahead of the call.
   [src: file: backend/src/api/orchestration.rs#task_worker_catalogue]
   [src: file: backend/scripts/disc-introspection-mcp.py#call_agent_list]
   [src: file: backend/src/db/external_api_connections.rs#resolve]
-  [src: file: backend/src/api/media.rs:152-221#ConnectionReference]
+  [src: file: backend/src/api/media.rs:157-226#ConnectionReference]
   [src: file: backend/src/api/media.rs#usable_connections]
 - **Wrong model after an endpoint edit:** test again before selecting tiers;
   model choices are tied to the exact tested endpoint and credential state.

@@ -2458,7 +2458,7 @@ TOOLS = [
                 "prompt": {"type": "string", "description": "What to generate."},
                 "discussion_id": {
                     "type": "string",
-                    "description": "Asset's discussion. Defaults to the bound one.",
+                    "description": "Asset's discussion. Default: bound one.",
                 },
                 "duration_secs": {
                     "type": "integer",
@@ -2478,6 +2478,7 @@ TOOLS = [
                         "sound is wanted."
                     ),
                 },
+                "transparent_background": {"type": "boolean", "description": "Images."},
                 "reference_asset_ids": {
                     "type": "array",
                     "items": {"type": "string"},
@@ -2491,7 +2492,7 @@ TOOLS = [
                 },
                 "reference_asset_id": {
                     "type": "string",
-                    "description": "Single-image form of `reference_asset_ids`.",
+                    "description": "One id, same rules.",
                 },
                 "reference_mode": {
                     "type": "string",
@@ -2503,7 +2504,7 @@ TOOLS = [
                 },
                 "wait": {
                     "type": "boolean",
-                    "description": "Block until the media is delivered. Default false — see the description.",
+                    "description": "Wait for delivery. Default false.",
                 },
             },
             "required": ["modality", "prompt"],
@@ -10028,6 +10029,9 @@ def _derived_media_key(body):
         # Serialised, not stringified: `null`, `1` and `"1"` must stay
         # distinguishable — a collision is a generation silently skipped.
         digest.update(json.dumps(body.get(field), sort_keys=True, separators=(',', ':')).encode())
+    # Only when asked: the key of every other request stays what it was.
+    if body.get("transparent_background") is True:
+        digest.update(b"\0transparent_background")
     return digest.hexdigest()
 
 
@@ -10100,6 +10104,10 @@ def call_media_generate(args):
     # clip rejected on audio copyright with nothing in the request to explain
     # it. An explicit value also lands in the stored params, so a past
     # generation can be read back for what it actually asked for.
+    if args.get("transparent_background") is True:
+        if modality != "image":
+            raise RuntimeError("media_generate: transparent_background applies to an image only")
+        body["transparent_background"] = True
     if modality == "video":
         audio = args.get("generate_audio")
         body["generate_audio"] = True if audio is None else bool(audio)
@@ -11232,7 +11240,7 @@ TOOL_MANUALS = {
         "`blocked` with a `reason`.\n"
         "- `roles`: what the owner chose the model for in Kronn. A choice, not a limit.\n"
         "- `media`, with `type: \"image\"` or `\"video\"` only: `durations_secs`, `resolutions`, "
-        "`aspect_ratios`, `generate_audio`, `source_images` (the `reference_mode` values "
+        "`aspect_ratios`, `generate_audio`, `transparent_background`, `source_images` (the `reference_mode` values "
         "`media_generate` takes; `[]` means text only), `max_input_references`, and "
         "`observed_cost`, the average really billed here per image or per second, with its "
         "`samples` (absent: never billed, not free). A field left out is one the source does "
@@ -12188,6 +12196,11 @@ TOOL_MANUALS["media_generate"] = (
     "excludes is refused here, with the list, before the provider is called — "
     "a null `capabilities` means the catalogue could not be read, so keep your "
     "defaults rather than inventing one.\n\n"
+    "Transparent background. `transparent_background: true` asks for a PNG image "
+    "with no background, for a character, an object or an icon. `model_list` with "
+    "`type: \"image\"` says which models announce it; a model whose catalogue "
+    "does not is refused before anything is billed. Without a readable catalogue "
+    "the provider decides. Such a request never moves to a fallback source.\n\n"
     "References. Order matters: providers weigh reference images by position. "
     "Images and videos accept multiple visual references when their effective "
     "`max_input_references` permits it; unknown is not zero. Explicitly pass "

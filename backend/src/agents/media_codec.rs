@@ -95,6 +95,12 @@ pub trait MediaCodec: Send + Sync {
         true
     }
 
+    /// Whether Kronn can ask this provider for a transparent background. `false`
+    /// until its request is known: the image would come back opaque, and billed.
+    fn carries_transparency(&self) -> bool {
+        false
+    }
+
     /// Whether an image is a submit → poll job like a video. ComfyUI queues
     /// every workflow; the HTTP providers answer images in one call.
     fn image_is_async(&self) -> bool {
@@ -209,6 +215,10 @@ fn bounded(message: &str) -> String {
 pub struct OpenRouterMediaCodec;
 
 impl MediaCodec for OpenRouterMediaCodec {
+    fn carries_transparency(&self) -> bool {
+        true
+    }
+
     fn supports(&self, _modality: MediaModality) -> bool {
         true
     }
@@ -247,6 +257,12 @@ impl MediaCodec for OpenRouterMediaCodec {
         }
         if let Some(ratio) = &params.aspect_ratio {
             body["aspect_ratio"] = json!(ratio);
+        }
+        if params.transparent_background {
+            body["background"] = json!("transparent");
+        }
+        if let Some(format) = &params.output_format {
+            body["output_format"] = json!(format);
         }
         if !references.is_empty() {
             // `input_references` is the documented shape of the images route:
@@ -914,6 +930,31 @@ pub fn codec_for(preset: crate::models::ExternalApiConnectionPreset) -> Box<dyn 
 #[cfg(all(test, feature = "full-tests"))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_transparent_background_is_sent_only_when_asked() {
+        let body = |params: &MediaParams| {
+            OpenRouterMediaCodec
+                .image_body("m", "a fox", params, &[])
+                .unwrap()
+        };
+        assert_eq!(
+            body(&MediaParams::default()),
+            json!({"model": "m", "prompt": "a fox"})
+        );
+        let asked = MediaParams {
+            transparent_background: true,
+            output_format: Some("png".into()),
+            ..MediaParams::default()
+        };
+        assert_eq!(
+            body(&asked),
+            json!({"model": "m", "prompt": "a fox", "background": "transparent",
+                   "output_format": "png"})
+        );
+        assert!(!LiteLlmMediaCodec.carries_transparency());
+        assert!(!NvidiaMediaCodec.carries_transparency());
+    }
 
     // Captured from a real generation on bytedance/seedance-2.0-mini.
     const SUBMIT: &str = r#"{"id":"Nu908SAyQg81UNYgC4Xh","polling_url":"https://openrouter.ai/api/v1/videos/Nu908SAyQg81UNYgC4Xh","status":"pending"}"#;

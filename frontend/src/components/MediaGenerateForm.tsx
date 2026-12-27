@@ -147,6 +147,8 @@ export function MediaGenerateForm({
   // switchable — a soundtrack nobody asked for is what got a generation
   // rejected for copyright, with no clue in the request that it existed.
   const [generateAudio, setGenerateAudio] = useState(retry?.requested?.generate_audio ?? true);
+  const askedTransparent = retry?.requested?.transparent_background === true;
+  const [transparentBackground, setTransparentBackground] = useState(askedTransparent);
   // A viewer handoff is an explicit request to generate FROM a picture.  Keep
   // the capability request's lifecycle separately from its value: `null` can
   // mean either a provider that advertised no envelope or a request that has
@@ -252,6 +254,11 @@ export function MediaGenerateForm({
   // capabilities keep the box for a video, which is the pre-catalogue
   // behaviour and stays truthful: the provider does generate audio.
   const offersAudio = isVideo && capabilities?.generate_audio !== false;
+
+  // A retry keeps showing its choice: the server refuses it rather than the
+  // form dropping it in silence.
+  const offersTransparent = !isVideo && (capabilities?.transparent_background === true || askedTransparent);
+  const wantsTransparent = offersTransparent && transparentBackground;
 
   // Only what this model advertises. 15 of the 28 video models take both a
   // first and a last frame, 9 only a first, and 4 none at all — so an empty
@@ -501,6 +508,7 @@ export function MediaGenerateForm({
       durationSecs: selected.modality === 'video' ? durationSecs : null,
       resolution: selected.modality === 'video' ? resolution : null,
       generateAudio: selected.modality === 'video' ? generateAudio : null,
+      transparent: wantsTransparent,
       reference: reference ? `${reference.assetIds.join(',')}:${reference.mode}` : null,
     });
     if (pendingLaunchRef.current?.signature !== signature) {
@@ -520,6 +528,7 @@ export function MediaGenerateForm({
           // this box exists to remove.
           ? { duration_secs: durationSecs, resolution, generate_audio: generateAudio }
           : {}),
+        ...(wantsTransparent ? { transparent_background: true } : {}),
         ...(reference
           ? { reference_asset_ids: reference.assetIds, reference_mode: reference.mode }
           : {}),
@@ -535,7 +544,7 @@ export function MediaGenerateForm({
       submissionInFlightRef.current = false;
       setBusy(false);
     }
-  }, [aspectRatio, busy, discussionId, durationSecs, generateAudio, onCreateDiscussion, onDiscussionCreated, onLaunched, prompt, reference, referenceIntentUnresolved, referenceOverLimit, referenceTooNarrow, resolution, retryPending, selected, t]);
+  }, [aspectRatio, busy, discussionId, durationSecs, generateAudio, onCreateDiscussion, onDiscussionCreated, onLaunched, prompt, reference, referenceIntentUnresolved, referenceOverLimit, referenceTooNarrow, resolution, retryPending, selected, t, wantsTransparent]);
 
   if (slots.length === 0) {
     return (
@@ -629,6 +638,18 @@ export function MediaGenerateForm({
             data-testid="media-generate-audio"
           />
           <span>{t('disc.media.generateAudio')}</span>
+        </label>
+      )}
+
+      {offersTransparent && (
+        <label className="media-generate-check">
+          <input
+            type="checkbox"
+            checked={transparentBackground}
+            onChange={event => setTransparentBackground(event.target.checked)}
+            data-testid="media-generate-transparent"
+          />
+          <span>{t('disc.media.transparentBackground')}</span>
         </label>
       )}
 

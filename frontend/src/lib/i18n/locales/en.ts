@@ -2839,6 +2839,7 @@ const en: TranslationDict = {
   'disc.media.generateFromImage.image': 'Generate an image from this picture',
   'disc.media.generateFromImage.video': 'Generate a video from this picture',
   'disc.media.generateAudio': 'Generate audio',
+  'disc.media.transparentBackground': 'Transparent background',
   'disc.media.frame.last_frame': 'Last frame',
   'disc.media.frame.first_frame': 'First frame',
   'disc.media.clearSourceImage': 'Remove the source image',

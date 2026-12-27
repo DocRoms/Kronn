@@ -30384,6 +30384,8 @@ pub mod tests {
                 max_input_references: Some(1),
                 reference_support: None,
                 generate_audio: None,
+                transparent_background: None,
+                png_by_name: false,
             },
         }
     }

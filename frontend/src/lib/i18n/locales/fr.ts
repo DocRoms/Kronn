@@ -2849,6 +2849,7 @@ const fr: TranslationDict = {
   'disc.media.generateFromImage.image': 'Générer une image depuis cette image',
   'disc.media.generateFromImage.video': 'Générer une vidéo depuis cette image',
   'disc.media.generateAudio': 'Générer l\'audio',
+  'disc.media.transparentBackground': 'Fond transparent',
   'disc.media.frame.last_frame': 'Dernière image',
   'disc.media.frame.first_frame': 'Première image',
   'disc.media.clearSourceImage': 'Retirer l’image de départ',

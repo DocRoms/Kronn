@@ -2826,6 +2826,7 @@ const zh: TranslationDict = {
   "disc.media.generateFromImage.image": "基于此图片生成图像",
   "disc.media.generateFromImage.video": "基于此图片生成视频",
   "disc.media.generateAudio": "生成音频",
+  "disc.media.transparentBackground": "透明背景",
   "disc.media.frame.last_frame": "末帧",
   "disc.media.frame.first_frame": "首帧",
   "disc.media.clearSourceImage": "移除源图像",
