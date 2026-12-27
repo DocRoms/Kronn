@@ -10106,6 +10106,163 @@ class AuditToolsTests(unittest.TestCase):
         )
 
 
+class ToolRefreshTests(unittest.TestCase):
+    def setUp(self):
+        self.bridge = _load_module()
+        self.bridge._CURRENT_DISC_ID = None
+        self.bridge._room_peek_for_tool_result = lambda name: None
+        self.bridge._stale_notice = lambda *a, **k: None
+        self.bridge.DISPATCH["bridge_info"] = lambda args: {"saved": True}
+        self.visible = [{"name": "bridge_info", "inputSchema": {"type": "object"}}]
+        self.bridge._visible_tools = lambda: list(self.visible)
+        self.list_tools()
+
+    def list_tools(self):
+        return self.bridge._handle({"method": "tools/list", "id": 2})["result"]["tools"]
+
+    def call(self):
+        blocks = self.bridge._handle({
+            "method": "tools/call", "id": 3,
+            "params": {"name": "bridge_info", "arguments": {}},
+        })["result"]["content"]
+        self.assertEqual(json.loads(blocks[0]["text"]), {"saved": True})
+        return [json.loads(b["text"])["tool_refresh"] for b in blocks[1:]]
+
+    def test_one_notice_per_ignored_version_and_no_warning_after_read(self):
+        self.visible.append({"name": "review_request"})
+        self.bridge._announce_tool_catalogue()
+        self.assertEqual(self.call(), [])
+        warning, = self.call()
+        self.assertEqual(warning["missing_tools"], ["review_request"])
+        self.assertEqual(self.call(), [])
+        self.visible.append({"name": "agent_handover"})
+        self.bridge._announce_tool_catalogue()
+        self.assertEqual(self.call(), [])
+        next_warning, = self.call()
+        self.assertEqual(next_warning["missing_tools"], ["agent_handover", "review_request"])
+        self.assertNotEqual(warning["announced_version"], next_warning["announced_version"])
+        self.assertEqual(self.list_tools(), self.visible)
+        self.assertEqual(self.call(), [])
+
+    def test_no_guess_without_a_read_and_no_change_for_reordering(self):
+        empty = _load_module()
+        empty._announce_tool_catalogue()
+        self.assertIsNone(empty._tool_refresh_notice())
+        self.assertIsNone(empty._tool_refresh_notice())
+        self.visible.append({"name": "offer"})
+        self.list_tools()
+        self.visible.reverse()
+        self.bridge._announce_tool_catalogue()
+        self.assertEqual(self.call() + self.call(), [])
+
+    def test_schema_change_and_removal_are_distinct_from_missing_tools(self):
+        self.visible.append({"name": "removed"})
+        self.list_tools()
+        self.visible.pop()
+        self.visible[0]["inputSchema"]["required"] = ["task"]
+        self.bridge._announce_tool_catalogue()
+        self.assertEqual(self.call(), [])
+        warning, = self.call()
+        self.assertEqual(warning["missing_tools"], [])
+        self.assertEqual(warning["changed_tools"], ["bridge_info"])
+        self.assertEqual(warning["removed_tools"], ["removed"])
+
+    def test_refresh_during_grace_suppresses_notice(self):
+        self.visible.append({"name": "offer"})
+        self.bridge._announce_tool_catalogue()
+        self.assertEqual(self.call(), [])
+        self.list_tools()
+        self.assertEqual(self.call() + self.call(), [])
+
+    def test_only_the_proved_session_reports_and_clears_the_badge(self):
+        m = self.bridge
+        m._CURRENT_DISC_ID = "room"
+        m._read_binding = lambda: {"disc_id": "room", "resume_token": "private"}
+        reports = []
+
+        def http(method, path, body=None, timeout=None):
+            self.assertEqual((method, path), ("POST", "/api/discussions/room/cli-tools"))
+            self.assertEqual(body["resume_token"], "private")
+            reports.append(body["stale_tools"])
+            return {"success": True, "data": {"self_alias": "tester-cli-2"}}
+
+        m._http = http
+        self.visible.append({"name": "offer"})
+        m._announce_tool_catalogue()
+        self.assertEqual(self.call(), [])
+        warning, = self.call()
+        self.assertNotIn("private", json.dumps(warning))
+        self.assertEqual(warning["agent"], "tester-cli-2")
+        self.list_tools()
+        self.assertEqual(reports, [["offer"], []])
+
+    def test_reload_keeps_the_last_read_and_does_not_repeat_the_notice(self):
+        m = self.bridge
+        catalogue = m._TOOL_READ
+        self.visible.append({"name": "offer"})
+        m._announce_tool_catalogue()
+        self.assertEqual(self.call(), [])
+        warning, = self.call()
+        with mock.patch.dict(os.environ), mock.patch.object(m.os, "execv"):
+            self.assertEqual(m._schedule_bridge_reload()["status"], "scheduled")
+            try:
+                self.assertTrue(m._perform_scheduled_bridge_reload())
+                m._TOOL_READ = m._TOOL_NOTIFIED = None
+                m._restore_reload_handoff()
+                self.assertEqual(m._TOOL_READ, catalogue)
+                self.assertEqual(m._TOOL_NOTIFIED, warning["announced_version"])
+                m._announce_tool_catalogue()
+                self.assertEqual(self.call() + self.call(), [])
+            finally:
+                m._close_inherited_reload_artifact()
+
+    def test_diagnostic_failure_keeps_the_original_receipt(self):
+        with mock.patch.object(self.bridge, "_tool_refresh_notice", side_effect=RuntimeError):
+            self.assertEqual(self.call(), [])
+
+    def test_scoped_workflow_never_publishes_its_catalogue(self):
+        m = self.bridge
+        m._CURRENT_DISC_ID = "room"
+        with mock.patch.object(m, "_declared_step_tools", return_value={"bridge_info"}), \
+                mock.patch.object(m, "_read_binding") as binding:
+            self.assertIsNone(m._cli_tools("room", ["offer"]))
+            binding.assert_not_called()
+
+    def test_recovery_is_a_peek_and_never_uses_another_session(self):
+        m = self.bridge
+        m._CURRENT_DISC_ID = None
+        m._durable_session_id = lambda: "stable"
+        m._agent_type_for_session = lambda: "Codex"
+        m._read_binding = lambda: {"disc_id": "room", "resume_token": "private"}
+        m._set_read_cursor("room", 9)
+
+        def resume():
+            m._CURRENT_DISC_ID = "room"
+            return "room"
+
+        m._attempt_resume = resume
+        def http(method, path, body=None, timeout=None):
+            if path.startswith("/api/disc/find_by_session?"):
+                return {"success": True, "data": {"disc_id": "room"}}
+            self.assertEqual(body, {"resume_token": "private"})
+            return {"success": True, "data": {
+                "self_alias": "tester-cli-2", "session_pk": 42, "active_tasks": [{"reference": "KT-42"}],
+            }}
+
+        m._http = http
+        with mock.patch.object(m, "_wait_once", return_value={"messages": [{"sort_order": 10}]}) as wait:
+            found = m.call_disc_find_by_session({})
+            self.assertEqual(found["self_alias"], "tester-cli-2")
+            self.assertEqual(found["active_tasks"][0]["reference"], "KT-42")
+            self.assertEqual(found["unread_messages"], [{"sort_order": 10}])
+            self.assertTrue(wait.call_args.args[0]["_ride_along"])
+            self.assertEqual(m._read_cursor("room"), 9)
+            self.assertNotIn("private", json.dumps(found))
+            other = m.call_disc_find_by_session({"source_session_id": "peer"})
+            self.assertEqual(other, {"disc_id": "room"})
+            self.assertEqual(wait.call_count, 1)
+
+
 class AuditBridgeHardeningTests(unittest.TestCase):
     """0.9.0 dogfooding fixes: bridge_info staleness, briefing signal,
     install-template passthrough, resume_run_id validation placement."""
@@ -10242,7 +10399,7 @@ class AuditBridgeHardeningTests(unittest.TestCase):
         handoff_fd, handoff_path = tempfile.mkstemp(prefix="kronn-mcp-reload-", suffix=".json")
         with os.fdopen(os.dup(handoff_fd), "w", encoding="utf-8") as handoff:
             json.dump({
-                "version": reloaded._BRIDGE_HANDOFF_VERSION,
+                "version": 3,  # the previous bridge supplied no tool catalogue
                 "nonce": nonce,
                 "client_info": {"name": "codex-cli", "version": "9.1"},
                 "requests": [{"jsonrpc": "2.0", "id": 8, "method": "ping"}],
@@ -10501,6 +10658,7 @@ class AuditBridgeHardeningTests(unittest.TestCase):
         with os.fdopen(os.dup(fd), "w", encoding="utf-8") as handoff:
             json.dump({
                 "version": reloaded._BRIDGE_HANDOFF_VERSION,
+                "tool_read": None, "tool_notified": None,
                 "nonce": "c" * 64,
                 "client_info": {"name": "codex-cli", "version": "1"},
                 "requests": [], "cancelled_request_ids": [],

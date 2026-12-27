@@ -79,6 +79,8 @@ interface ParticipantRow {
   presence_state?: HonestPresenceState | null;
   read_live?: boolean;
   pending_without_wait?: boolean;
+  stale_tools?: string[];
+  cli_ordinal?: number | null;
   write_state?: 'ok' | 'failed' | 'unknown';
   wake_mode?: 'native_dispatch' | 'external_poll';
   next_poll_at?: string | null;
@@ -317,7 +319,9 @@ export function DiscParticipantsHeader({ discId, t, refreshKey = 0, hasMainAgent
   const mainRun = participants.find(p => isNative(p) && p.is_main_agent) ?? null;
   const ordered = participants.filter(p => p !== mainRun);
   const identityOf = (p: ParticipantRow) => ({
-    name: mentionOf(p.agent_type),
+    name: p.stale_tools?.length && p.cli_ordinal
+      ? `${mentionOf(p.agent_type)}-cli${p.cli_ordinal > 1 ? `-${p.cli_ordinal}` : ''}`
+      : mentionOf(p.agent_type),
     model: participantModel(p),
     role: participantRole(p),
   });
@@ -406,6 +410,7 @@ export function DiscParticipantsHeader({ discId, t, refreshKey = 0, hasMainAgent
           // A gap alone does not establish that the CLI is offline. Retain
           // an activity the server can still observe, including reading.
           const presence = p.pending_without_wait && observed === 'offline' ? 'dormant' : observed;
+          const toolsLabel = p.stale_tools?.length ? t('disc.staleTools') : null;
           const pendingLabel = p.pending_without_wait ? t('disc.pendingWithoutWait') : null;
           const freshness = freshnessForPresence(presence);
           const label = presenceLabel(p, presence, t);
@@ -421,6 +426,7 @@ export function DiscParticipantsHeader({ discId, t, refreshKey = 0, hasMainAgent
               content={[
                 identityLabel,
                 label,
+                toolsLabel ? t('disc.refreshToolsHint') : null,
                 p.pending_without_wait ? t('disc.resumeWaitHint') : null,
                 // The id is already in the identity: the provenance alone.
                 joinModel ? t('disc.modelDeclaredAtJoin') : null,
@@ -441,7 +447,7 @@ export function DiscParticipantsHeader({ discId, t, refreshKey = 0, hasMainAgent
               aria-expanded={selectedParticipantId === p.id}
               aria-haspopup="dialog"
               aria-controls={selectedParticipantId === p.id ? `disc-participant-details-${p.id}` : undefined}
-              aria-label={[pendingLabel, t('disc.participantDetails', identityLabel)].filter(Boolean).join(' — ')}
+              aria-label={[toolsLabel, pendingLabel, t('disc.participantDetails', identityLabel)].filter(Boolean).join(' — ')}
               onClick={open}
             >
               {presence === 'running' ? (
@@ -467,6 +473,7 @@ export function DiscParticipantsHeader({ discId, t, refreshKey = 0, hasMainAgent
                 color={agentTextColor(p.agent_type)}
                 truncateModel
               />
+              {toolsLabel && <span className="disc-participant-pending">{toolsLabel}</span>}
               {p.workflow_step && (
                 <span className="disc-participant-workflow" data-testid="workflow-step-participant">
                   {p.workflow_step.workflow_name} › {p.workflow_step.step_name}
@@ -575,6 +582,11 @@ export function DiscParticipantsHeader({ discId, t, refreshKey = 0, hasMainAgent
                 </div>
               )}
             </dl>
+            {!!selectedParticipant.stale_tools?.length && (
+              <p className="disc-participant-wait-hint">
+                {t('disc.refreshToolsHint')}<br /><code>{selectedParticipant.stale_tools.join(', ')}</code>
+              </p>
+            )}
             {selectedParticipant.pending_without_wait && (
               <p className="disc-participant-wait-hint">{t('disc.resumeWaitHint')}</p>
             )}

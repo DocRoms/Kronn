@@ -270,7 +270,7 @@ cover it.
 - Claude's task-worker settings carry `sandbox.filesystem.denyWrite` for the
   pointer and for each existing nested `.git` (and its content), and
   `Edit/Write/MultiEdit/NotebookEdit` permission denies
-  ([src: file: backend/src/agents/runner.rs:15308-15335#claude_task_worker_settings]);
+  ([src: file: backend/src/agents/runner.rs:15315-15342#claude_task_worker_settings]);
 - the HTTP agents' write tools refuse any path with a `.git` component
   (compared without regard to case, explicitly) and a symlink to one
   ([src: file: backend/src/api/agent_workspace_tools.rs:677-682#resolve_writable_in_workspace]);

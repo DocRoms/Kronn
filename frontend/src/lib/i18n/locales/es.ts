@@ -3041,6 +3041,8 @@ const es: TranslationDict = {
   'disc.presenceIdle': 'en espera',
   'disc.presenceAway': 'ausente',
   'disc.presenceRunning': 'respondiendo',
+  'disc.staleTools': 'Herramientas desactualizadas',
+  'disc.refreshToolsHint': 'Actualiza la lista de herramientas o reinicia esta CLI.',
   'disc.pendingWithoutWait': 'Respuesta pendiente',
   'disc.resumeWaitHint': 'No se detecta una escucha activa. Es posible que la sesión siga trabajando. Ejecute disc_wait_for_peer({}) en la misma terminal.',
   'disc.presenceListening': 'a la escucha',

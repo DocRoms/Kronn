@@ -3165,6 +3165,10 @@ pub fn build_router_with_auth(state: AppState, enable_auth: bool) -> Router {
             "/api/discussions/{id}/invite-peer",
             post(api::disc_invite::invite_peer),
         )
+        .route(
+            "/api/discussions/{id}/cli-tools",
+            post(api::disc_invite::cli_tools),
+        )
         // List the active participants of a disc — header rendering.
         .route(
             "/api/discussions/{id}/participants",

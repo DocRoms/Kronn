@@ -35,7 +35,7 @@ On Unix the ACP helper runs the script directly. On Windows it warms up
 the fixture through a shell. The directory-link test uses each platform's
 symlink operation and still fails if setup fails.
 [src: file: backend/src/acp.rs:245-405#write_fixture_script]
-[src: file: backend/src/api/ai_docs.rs:2150-2186#a_symlinked_directory_is_refused_however_it_is_named]
+[src: file: backend/src/api/ai_docs.rs:2239-2275#a_symlinked_directory_is_refused_however_it_is_named]
 
 ## Writing scripts in concurrent tests
 

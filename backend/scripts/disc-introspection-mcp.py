@@ -69,7 +69,7 @@ _BRIDGE_PREFLIGHT_ENV = "_KRONN_MCP_PREFLIGHT"
 _BRIDGE_SOURCE_ENV = "_KRONN_MCP_SOURCE"
 _BRIDGE_ARTIFACT_FD_ENV = "_KRONN_MCP_ARTIFACT_FD"
 _BRIDGE_ARTIFACT_SHA_ENV = "_KRONN_MCP_ARTIFACT_SHA256"
-_BRIDGE_HANDOFF_VERSION = 3
+_BRIDGE_HANDOFF_VERSION = 4
 _BRIDGE_HANDOFF_MAX_BYTES = 1024 * 1024
 # Size contract (KT-1139): one JSON-RPC line, newline excluded, in UTF-8 bytes.
 # A longer line is drained and answered with `request_too_large`, never run.
@@ -697,7 +697,7 @@ TOOLS = [
             "`@claude`, `@codex`, `@opencode`, `@vibe`, `@gemini`, `@kiro`, "
             "`@copilot`, `@ollama`; joined CLI: exact `@…-cli[-N]` alias "
             "from `disc_meta`; ambiguous aliases fail. POSTING ALSO LISTENS unless "
-            "`wait_for_reply:false` or a wait is armed; `last_sort_order` is a write receipt, not a "
+            "`wait_for_reply:false`; `last_sort_order` is a write receipt, not a "
             "read cursor. Bulk import/dedup: "
             "`tool_manual({tool: \"disc_append\"})`."
         ),
@@ -1261,12 +1261,12 @@ TOOLS = [
         "name": "disc_find_by_session",
         "description": (
             "Look up the Kronn disc_id bound to a CLI session, or `null` if "
-            "none. ⚠ BOTH ARGUMENTS ARE OPTIONAL: called bare, "
-            "`disc_find_by_session({})` answers which room MY session is "
-            "bound to and restores THIS bridge's runtime binding and durable "
-            "read cursor after an MCP reload. A legacy session with no local "
-            "resume credential returns `rejoin_required: true` and needs one "
-            "fresh kr-join bootstrap. Decides between `disc_create` (no prior "
+            "none. BOTH ARGUMENTS ARE OPTIONAL: called bare after an MCP "
+            "reload, `disc_find_by_session({})` finds MY session's room and "
+            "restores this bridge's binding and read cursor, with "
+            "`active_tasks` and an `unread_messages` preview (not a read). "
+            "Without a local credential it returns `rejoin_required: true`: "
+            "rejoin with a fresh kr-join. Decides between `disc_create` (no prior "
             "thread) and `disc_append` (resume)."
         ),
         "inputSchema": {
@@ -1412,7 +1412,7 @@ TOOLS = [
             "Omit `since_sort_order`: the bridge keeps a durable cursor. Override with a WAIT's "
             "`latest_sort_order`, never `last_sort_order` returned by an append. Each item has a "
             "`message_id`; reply with its exact `reply_to_message_id`. A wait moved to the background "
-            "keeps listening through your other Kronn calls: DO NOT start another wait before its "
+            "keeps listening through other calls: DO NOT start another wait before its "
             "terminal result. Quiet or interruption is not departure. To await a worker, use "
             "`task_exec_status` `wait_for`. Routing: "
             "`tool_manual({tool: \"disc_wait_for_peer\"})`."
@@ -2967,10 +2967,12 @@ def _restore_reload_handoff():
         if len(raw) > _BRIDGE_HANDOFF_MAX_BYTES:
             raise RuntimeError("bridge reload handoff exceeds size limit")
         state = json.loads(raw.decode("utf-8"))
-        if not isinstance(state, dict) or set(state) != {
-            "version", "client_info", "requests", "cancelled_request_ids",
-            "pending_hex", "stdin_eof", "nonce",
-        } or state.get("version") != _BRIDGE_HANDOFF_VERSION:
+        fields = {"version", "client_info", "requests", "cancelled_request_ids",
+                  "pending_hex", "stdin_eof", "nonce"}
+        version = state.get("version") if isinstance(state, dict) else None
+        if version == _BRIDGE_HANDOFF_VERSION:
+            fields.update(("tool_read", "tool_notified"))
+        if version not in (3, _BRIDGE_HANDOFF_VERSION) or set(state) != fields:
             raise RuntimeError("bridge reload handoff schema is invalid")
         nonce = state["nonce"]
         if (not isinstance(nonce, str)
@@ -3002,6 +3004,7 @@ def _restore_reload_handoff():
     finally:
         with contextlib.suppress(OSError):
             os.close(fd)
+    _restore_tool_read(state.get("tool_read"), state.get("tool_notified"))
     _CLIENT_INFO.update(name=client_info["name"], version=client_info["version"])
     _STDIN_PENDING.extend(pending)
     now = time.monotonic()
@@ -6360,6 +6363,127 @@ def _declared_step_tools():
     return None
 
 
+# KT-2693 — the catalogue the client actually read survives an in-place
+# reload. Store descriptions and schemas as fingerprints, never as prompts.
+# An older bridge leaves no evidence of a read. Do not guess in that case.
+_TOOL_READ = None
+_TOOL_ANNOUNCED = None
+_TOOL_NOTIFIED = None
+_TOOL_GRACE = False
+_TOOL_BADGE = None
+_TOOL_BADGE_RETRY_AT = 0
+
+
+def _fingerprint(value):
+    raw = json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def _tool_catalogue(tools):
+    return {tool["name"]: _fingerprint(tool) for tool in tools}
+
+
+def _restore_tool_read(catalogue, notified):
+    global _TOOL_READ, _TOOL_NOTIFIED
+    if catalogue is not None and (
+        not isinstance(catalogue, dict) or len(catalogue) > 1024
+        or any(not re.fullmatch(r"[a-zA-Z0-9_.-]{1,128}", name)
+               or not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest)
+               for name, digest in catalogue.items())
+    ):
+        raise RuntimeError("bridge tool catalogue is invalid")
+    if notified is not None and (
+        not isinstance(notified, str) or not re.fullmatch(r"[0-9a-f]{64}", notified)
+    ):
+        raise RuntimeError("bridge tool notice version is invalid")
+    _TOOL_READ, _TOOL_NOTIFIED = catalogue, notified
+
+
+def _announce_tool_catalogue():
+    global _TOOL_ANNOUNCED, _TOOL_GRACE
+    _TOOL_ANNOUNCED = _tool_catalogue(_visible_tools())
+    _TOOL_GRACE = True
+
+
+def _cli_tools(disc_id, stale_tools=None):
+    """Only our local resume proof can select a participant. Never return it."""
+    if (not disc_id or disc_id != _CURRENT_DISC_ID or _spawned_task_worker_mode()
+            or _declared_step_tools() is not None):
+        return None
+    try:
+        binding = _read_binding()
+        if not binding or binding.get("disc_id") != disc_id:
+            return None
+        body = {"resume_token": binding["resume_token"]}
+        if stale_tools is not None:
+            body["stale_tools"] = stale_tools
+        data = _unwrap(_http("POST", f"/api/discussions/{disc_id}/cli-tools", body, timeout=2))
+        return data if isinstance(data, dict) else None
+    except Exception:
+        # A disconnected or older server cannot invalidate a successful call.
+        return None
+
+
+def _record_tool_read(tools):
+    global _TOOL_READ, _TOOL_BADGE
+    _TOOL_READ = _tool_catalogue(tools)
+    if _TOOL_BADGE and _cli_tools(_TOOL_BADGE, []) is not None:
+        _TOOL_BADGE = None
+
+
+def _tool_refresh_notice():
+    global _TOOL_GRACE, _TOOL_NOTIFIED, _TOOL_BADGE, _TOOL_BADGE_RETRY_AT
+    old, new = _TOOL_READ, _TOOL_ANNOUNCED
+    if old is None or new is None or old == new:
+        if _TOOL_BADGE and time.monotonic() >= _TOOL_BADGE_RETRY_AT:
+            _TOOL_BADGE_RETRY_AT = time.monotonic() + 30
+            if _cli_tools(_TOOL_BADGE, []) is not None:
+                _TOOL_BADGE = None
+        return None
+    if _TOOL_GRACE:
+        _TOOL_GRACE = False
+        return None
+    version = _fingerprint(new)
+    missing = sorted(new.keys() - old.keys())
+    changed = sorted(k for k in old.keys() & new.keys() if old[k] != new[k])
+    removed = sorted(old.keys() - new.keys())
+    identity = None
+    if (_CURRENT_DISC_ID and (version != _TOOL_NOTIFIED
+            or (_TOOL_BADGE != _CURRENT_DISC_ID and time.monotonic() >= _TOOL_BADGE_RETRY_AT))):
+        _TOOL_BADGE_RETRY_AT = time.monotonic() + 30
+        identity = _cli_tools(_CURRENT_DISC_ID, missing + changed + removed)
+        if identity:
+            _TOOL_BADGE = _CURRENT_DISC_ID
+    if version == _TOOL_NOTIFIED:
+        return None
+    _TOOL_NOTIFIED = version
+    return {
+        "agent": (identity or {}).get("self_alias") or _agent_type_for_session(),
+        "read_version": _fingerprint(old), "announced_version": version,
+        "missing_tools": missing, "changed_tools": changed, "removed_tools": removed,
+        "action": "Refresh the tool list or restart this CLI session, then call "
+                  "disc_find_by_session({}) to recover your place. Do not repeat a successful write.",
+    }
+
+
+def _recovered_place(found):
+    if not isinstance(found, dict) or found.get("disc_id") != _CURRENT_DISC_ID:
+        return found
+    disc_id = found["disc_id"]
+    identity = _cli_tools(disc_id)
+    if not identity:
+        return found
+    place = {**found, **{k: identity[k] for k in ("self_alias", "session_pk", "active_tasks")
+                          if k in identity}}
+    try:
+        # Same non-consuming peek as the room context attached to other calls.
+        peek = _wait_once({"_disc_id": disc_id, "timeout_secs": 0, "_ride_along": True})
+        place["unread_messages"] = peek["messages"]
+    except Exception:
+        place["unread_unavailable"] = True
+    return place
+
+
 def _visible_tools():
     if not _spawned_task_worker_mode():
         declared = _declared_step_tools()
@@ -7162,7 +7286,7 @@ def call_disc_find_by_session(args):
             and local_binding.get("return_disc_id") == found_disc_id
             and _attempt_orchestrator_return_resume() == found_disc_id
         ):
-            return _unwrap(_http("GET", f"/api/disc/find_by_session?{qs}"))
+            return _recovered_place(_unwrap(_http("GET", f"/api/disc/find_by_session?{qs}")))
         return {
             "disc_id": found_disc_id,
             "runtime_bound": False,
@@ -7179,12 +7303,12 @@ def call_disc_find_by_session(args):
             ),
         }
     if runtime_disc_id:
-        return found
+        return _recovered_place(found)
     resumed = _attempt_resume()
     if resumed:
         # The resume path re-links the possibly-evolved durable identity. Read
         # once more so the response reflects that authoritative server state.
-        return _unwrap(_http("GET", f"/api/disc/find_by_session?{qs}"))
+        return _recovered_place(_unwrap(_http("GET", f"/api/disc/find_by_session?{qs}")))
 
     if isinstance(found, dict) and found.get("disc_id"):
         # Legacy/pre-fix sessions can have a server-side link but no local
@@ -12124,6 +12248,16 @@ def _with_stale_notice(response, name, args):
             "type": "text",
             "text": json.dumps({"bridge_stale": notice}, ensure_ascii=False),
         })
+    try:
+        refresh = _tool_refresh_notice()
+    except Exception:
+        # Keep the original receipt even if the diagnostic itself fails.
+        refresh = None
+    if refresh:
+        result["content"].append({
+            "type": "text",
+            "text": json.dumps({"tool_refresh": refresh}, ensure_ascii=False),
+        })
     return response
 
 
@@ -12818,6 +12952,8 @@ def _perform_scheduled_bridge_reload():
             "version": _BRIDGE_HANDOFF_VERSION,
             "nonce": handoff_nonce,
             "client_info": dict(_CLIENT_INFO),
+            "tool_read": _TOOL_READ,
+            "tool_notified": _TOOL_NOTIFIED,
             "requests": queued,
             "cancelled_request_ids": cancelled,
             "pending_hex": bytes(_STDIN_PENDING).hex(),
@@ -13443,7 +13579,9 @@ def _handle(req):
         # MCP liveness probe — answered inline even mid-wait (KT-189).
         return {"jsonrpc": "2.0", "id": rid, "result": {}}
     if method == "tools/list":
-        return {"jsonrpc": "2.0", "id": rid, "result": {"tools": _visible_tools()}}
+        tools = _visible_tools()
+        _record_tool_read(tools)
+        return {"jsonrpc": "2.0", "id": rid, "result": {"tools": tools}}
     if method == "tools/call":
         params = req.get("params") or {}
         name = params.get("name") or ""
@@ -13540,7 +13678,9 @@ def _handle(req):
             # for it. Attached only to a dict result: wrapping a list or a
             # string would change a shape callers already parse, and a silent
             # room adds no key at all.
-            if isinstance(data, dict) and "kronn_room" not in data:
+            if isinstance(data, dict) and "kronn_room" not in data and not (
+                name == "disc_find_by_session" and ("unread_messages" in data or "unread_unavailable" in data)
+            ):
                 room = _room_peek_for_tool_result(name)
                 if room:
                     data["kronn_room"] = room
@@ -13601,6 +13741,7 @@ def main():
     reader = threading.Thread(target=_stdin_reader, daemon=True, name="stdin-reader")
     reader.start()
     if os.environ.pop(_BRIDGE_RELOAD_READY_ENV, None) == "1":
+        _announce_tool_catalogue()
         # Emitted by the NEW process, not the stale one. This is a readiness
         # barrier: an eager host cannot race a tools/list request into the old
         # reader thread and lose it when exec replaces that process image.

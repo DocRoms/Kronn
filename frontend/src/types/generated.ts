@@ -8882,7 +8882,11 @@ export type ParticipantView = { id: number, disc_id: string, agent_type: string,
  * An addressed turn is open past the observed wait and pacing grace.
  * No assertion about whether this CLI is online or busy.
  */
-pending_without_wait?: boolean, write_state: WriteState, wake_mode: WakeMode, next_poll_at: string | null, last_write_at: string | null,
+pending_without_wait?: boolean,
+/**
+ * Visible catalogue differences reported by this CLI's bridge.
+ */
+stale_tools?: Array<string>, write_state: WriteState, wake_mode: WakeMode, next_poll_at: string | null, last_write_at: string | null,
 /**
  * What durable command/wake/failure the native chip represents.
  */

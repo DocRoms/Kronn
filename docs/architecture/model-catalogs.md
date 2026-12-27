@@ -41,8 +41,8 @@ catalog refreshes that projection; removing a migrated/manual row therefore
 does not make a hidden hard-coded fallback reappear.
 [src: file: backend/src/core/model_catalog/mod.rs:156-198#refresh_runtime_cache]
 [src: file: backend/src/core/model_catalog/mod.rs:200-320#migrate_hardcoded_catalog_once]
-[src: file: backend/src/api/model_catalog.rs:242-273#update_manual]
-[src: file: backend/src/api/model_catalog.rs:275-301#delete_manual]
+[src: file: backend/src/api/model_catalog.rs:250-282#update_manual]
+[src: file: backend/src/api/model_catalog.rs:284-311#delete_manual]
 [src: file: backend/src/agents/runner.rs:4043-4062#resolve_model_flag]
 
 A named HTTP connection that was read once is read again before a launch when
@@ -238,8 +238,8 @@ adapter supports thread resume. Claude supports resume on both routes. Effort
 is transmitted on every supported fresh/resumed invocation; this feature does
 not add resume to the direct Codex runner. Delegated task workers take the
 same route as ordinary turns, with their isolated worker arguments.
-[src: file: backend/src/agents/runner.rs:16191-16231#reasoning_effort]
-[src: file: backend/src/agents/runner.rs:16323-16354#model_reasoning_effort]
+[src: file: backend/src/agents/runner.rs:16198-16238#reasoning_effort]
+[src: file: backend/src/agents/runner.rs:16330-16361#model_reasoning_effort]
 [src: file: backend/src/acp/claude_adapter.rs:399-412#reasoning_effort]
 [src: file: backend/src/acp/codex_adapter.rs:688-717#model_reasoning_effort]
 [src: file: backend/src/agents/runner.rs:6375-6403#adapter_task_worker_args]

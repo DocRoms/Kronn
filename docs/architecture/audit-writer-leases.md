@@ -21,9 +21,9 @@ use the same guard. A card decision keeps its guard inside the database worker
 that applies the resulting filesystem changes.
 [src: file: backend/src/api/audit/briefing.rs:46-81#set_briefing]
 [src: file: backend/src/api/audit/briefing.rs:194-237#complete_reviewed_briefing]
-[src: file: backend/src/api/audit/briefing.rs:776-823#save_briefing_answers]
+[src: file: backend/src/api/audit/briefing.rs:790-837#save_briefing_answers]
 [src: file: backend/src/api/discussion_questions.rs:14-64#dispute_lease]
-[src: file: backend/src/api/discussion_questions.rs:258-296#answer]
+[src: file: backend/src/api/discussion_questions.rs:264-302#answer]
 
 Linked-repository updates hold the source project's lease and acquire each reverse
 target's lease before syncing its `linked-repos.md`. A busy reverse target keeps
@@ -42,8 +42,8 @@ Human audit validation is deliberately different: it takes the lease first but
 checks its completion gates before stopping validation agents. An unfinished
 validator remains active and the validation request fails.
 [src: file: backend/src/api/audit/validate.rs:337-372#validate_audit]
-[src: file: backend/src/api/audit/validate.rs:523-527#validation_agent_active]
-[src: file: backend/src/api/audit/validate.rs:621-622#stop_validation_agents]
+[src: file: backend/src/api/audit/validate.rs:553-557#validation_agent_active]
+[src: file: backend/src/api/audit/validate.rs:661-662#stop_validation_agents]
 
 Accepted template commits must be integrated into the current checkout before
 Full, Partial, or revalidation launches. The backend checks the merge branch
@@ -53,9 +53,9 @@ skip accepted commits pending integration.
 [src: file: backend/src/api/projects/template_merge.rs:381-389#audit_launch_refusal]
 [src: file: backend/src/api/audit/full.rs:275-277#audit_launch_refusal]
 [src: file: backend/src/api/audit/full.rs:427-448#audit_launch_refusal]
-[src: file: backend/src/api/audit/drift.rs:295-297#audit_launch_refusal]
-[src: file: backend/src/api/audit/drift.rs:549-575#audit_launch_refusal]
-[src: file: backend/src/api/audit/revalidate.rs:732-734#audit_launch_refusal]
+[src: file: backend/src/api/audit/drift.rs:309-311#audit_launch_refusal]
+[src: file: backend/src/api/audit/drift.rs:563-589#audit_launch_refusal]
+[src: file: backend/src/api/audit/revalidate.rs:735-737#audit_launch_refusal]
 [src: file: backend/src/api/audit/revalidate.rs:809-822#audit_launch_refusal]
 [src: file: frontend/src/hooks/useTemplateMergeOffer.ts:28-93#useTemplateMergeOffer]
 

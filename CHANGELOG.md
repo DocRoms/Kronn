@@ -684,6 +684,7 @@ Release notes for 0.9.3 and earlier are available in the
 - A failed folder exclusion now leaves the source tree open and ready to retry. Searches distinguish a refusal from an empty result. Project documents, audit steps, Docker, contacts, learnings and workflow bundles explain refusals in the interface language (KT-2377).
 - Explain why a comparison, audit, project change or model setting failed in the interface language. A refused reference image limit shows the supported maximum and keeps the typed value editable (KT-2377).
 - Show localized instructions for failed setup, imports, workflow steps, discussion actions and audit cancellations. Project settings now show the saved agent file location even when removing old files fails (KT-2377).
+- A CLI that misses a tool update now gets one private warning naming the affected tools. The discussion marks that participant until refresh. After restart, one call recovers the same seat, active tasks and unread messages (KT-2693).
 
 ### Internal
 

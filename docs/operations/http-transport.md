@@ -38,8 +38,8 @@ counters through `AgentProcess`, which Full and partial audits consume. Each
 provider response contributes once, even when a stream repeats cumulative usage
 frames. Unreported usage stays unknown. Sums cover reported values only; they
 are not an independent billing reconciliation.
-[src: file: backend/src/agents/runner.rs:10836-10847#cached_prompt_tokens]
-[src: file: backend/src/agents/runner.rs:2324-2331#reported_usage_counters] [src: file: backend/src/agents/runner.rs:12515-12537#task_usage]
+[src: file: backend/src/agents/runner.rs:10838-10849#cached_prompt_tokens]
+[src: file: backend/src/agents/runner.rs:2324-2331#reported_usage_counters] [src: file: backend/src/agents/runner.rs:12522-12544#task_usage]
 A cost the provider reports itself (OpenRouter's `usage.cost`, requested with
 `usage.include` on OpenRouter only; Claude Code's `total_cost_usd`) is summed
 per response as integer micro-USD and exposed by `reported_cost_usd_micros`;
@@ -49,7 +49,7 @@ no cost, the sum is partial and the run's cost is `None` as well.
 [src: file: backend/src/agents/runner.rs:9964-9970#request_provider_cost]
 [src: file: backend/src/agents/runner.rs:2321-2326#cost_incomplete]
 [src: file: backend/src/api/audit/full.rs:2244#reported_cost_usd_micros]
-[src: file: backend/src/api/audit/drift.rs:1383#reported_cost_usd_micros]
+[src: file: backend/src/api/audit/drift.rs:1397#reported_cost_usd_micros]
 
 Audit executors have a separate bounded policy: 64 calls per file mutation tool
 (`write_file`, `edit_file`, `edit_lines`, `insert_after_line`), 48 for
@@ -71,9 +71,9 @@ spent 1 500 000 cumulative input tokens (`KRONN_HTTP_AUDIT_STEP_INPUT_BUDGET`;
 the estimated prompt counts when the provider reports no usage). Tool results
 are not clamped on this wire, and discussion round caps still follow the
 advertised window (KT-998).
-[src: file: backend/src/agents/runner.rs:9972-9974#HOSTED_STEP_CTX_BUDGET]
-[src: file: backend/src/agents/runner.rs:9976-9978#HOSTED_AUDIT_STEP_INPUT_BUDGET]
-[src: file: backend/src/agents/runner.rs:14814-14829#audit_budget_spent]
+[src: file: backend/src/agents/runner.rs:9974-9976#HOSTED_STEP_CTX_BUDGET]
+[src: file: backend/src/agents/runner.rs:9978-9980#HOSTED_AUDIT_STEP_INPUT_BUDGET]
+[src: file: backend/src/agents/runner.rs:14821-14836#audit_budget_spent]
 
 Full audits check changed documents against the final documentary gate during
 each step. Comma-bundled file references (including a repeated `file:` prefix)
@@ -114,7 +114,7 @@ Partial files remain in place. This failure does not automatically retry the
 request after tool execution or replay that effect (KT-955).
 [src: file: backend/src/agents/http_diagnostics.rs:36-50#failure_summary]
 [src: file: backend/src/api/audit/validation.rs:240-280#with_http_diagnostics]
-[src: file: backend/src/agents/runner.rs:10886#HTTP_PROVIDER_MAX_ATTEMPTS]
+[src: file: backend/src/agents/runner.rs:10888#HTTP_PROVIDER_MAX_ATTEMPTS]
 
 A request that fails before any HTTP status names, for each attempt, what
 ended it, after how long, and the transport error chain without the URL. A
@@ -329,7 +329,7 @@ is the value for `media_generate`'s `reference_asset_ids`. `media_generate` also
 accepts the exact filename of exactly one image of the same discussion, and an
 unknown reference is refused with the list of this discussion's usable images.
 A refused generation is reported to the runner as a failed tool call.
-[src: file: backend/src/api/media.rs:2353-2369#unknown_reference_error]
+[src: file: backend/src/api/media.rs:2454-2470#unknown_reference_error]
 
 `read_file` accepts only file paths registered to the current discussion, even
 without a project. This exception grants no directory listing or writing rights;

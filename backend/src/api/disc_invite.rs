@@ -2636,6 +2636,100 @@ pub async fn list_participants(
     }
 }
 
+/// A CLI can mark only the seat for which it has a current resume credential.
+/// Omitting stale_tools reads the seat and its work. An empty list clears it.
+#[derive(Deserialize)]
+pub struct CliToolsRequest {
+    resume_token: String,
+    stale_tools: Option<Vec<String>>,
+}
+
+#[derive(Serialize)]
+pub struct CliToolsResponse {
+    session_pk: i64,
+    self_alias: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    active_tasks: Option<Vec<PeerJoinPlanTaskPreview>>,
+}
+
+pub async fn cli_tools(
+    State(state): State<AppState>,
+    Path(disc_id): Path<String>,
+    Json(req): Json<CliToolsRequest>,
+) -> Json<ApiResponse<CliToolsResponse>> {
+    if req.stale_tools.as_ref().is_some_and(|tools| {
+        tools.len() > 1024
+            || tools.iter().any(|name| {
+                name.is_empty()
+                    || name.len() > 128
+                    || !name
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
+            })
+    }) {
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::Validation,
+            "invalid tool names",
+        ));
+    }
+    let result = state
+        .db
+        .with_conn(move |conn| {
+            let tx = conn.unchecked_transaction()?;
+            let Some((session_pk, room)) =
+                db::discussion_sessions::authenticate_by_resume_credential(&tx, &req.resume_token)?
+            else {
+                return Ok(None);
+            };
+            if room != disc_id {
+                return Ok(None);
+            }
+            let (_, self_alias) = db::discussion_sessions::cli_session_identity(&tx, session_pk)?;
+            let active_tasks = if let Some(tools) = req.stale_tools {
+                let names = (!tools.is_empty())
+                    .then(|| serde_json::to_string(&tools))
+                    .transpose()?;
+                tx.execute(
+                    "UPDATE discussion_sessions SET stale_tools = ?1, last_seen = ?3 WHERE id = ?2",
+                    rusqlite::params![names, session_pk, chrono::Utc::now().to_rfc3339()],
+                )?;
+                None
+            } else {
+                let mut query = tx.prepare(
+                    "SELECT task_number, title FROM planning_tasks
+                  WHERE status = 'in_progress' AND id IN (
+                    SELECT task_id FROM planning_task_assignees WHERE cli_session_id = ?1
+                    UNION
+                    SELECT task_id FROM task_executions WHERE worker_cli_session_id = ?1
+                      AND status NOT IN ('Done', 'Failed', 'Cancelled')
+                  ) ORDER BY updated_at DESC, task_number DESC LIMIT 8",
+                )?;
+                let rows = query.query_map([session_pk], |row| {
+                    Ok(PeerJoinPlanTaskPreview {
+                        reference: format!("KT-{}", row.get::<_, i64>(0)?),
+                        title: row.get(1)?,
+                        status: PlanningTaskStatus::InProgress,
+                    })
+                })?;
+                Some(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+            };
+            tx.commit()?;
+            Ok(Some(CliToolsResponse {
+                session_pk,
+                self_alias,
+                active_tasks,
+            }))
+        })
+        .await;
+    Json(match result {
+        Ok(Some(place)) => ApiResponse::ok(place),
+        Ok(None) => {
+            ApiResponse::err_coded(ApiErrorCode::PeerResumeToken, "invalid resume credential")
+        }
+        Err(e) => ApiResponse::err_coded(ApiErrorCode::PeerParticipants, e.to_string()),
+    })
+}
+
 /// `POST /api/discussions/:id/invite-peer`
 ///
 /// No request body — the disc is already addressed by the URL, the
@@ -4122,6 +4216,110 @@ mod tests {
         .await
         .0;
         assert!(again.success, "{:?}", again.error);
+    }
+
+    #[tokio::test]
+    async fn cli_tools_follow_one_proven_seat_through_refresh_and_restart() {
+        let state = make_state_with_disc("tools").await;
+        let (first, second) = state.db.with_conn(|conn| {
+            let join = |id| db::discussion_sessions::join_disc_session_resumable(conn, "tools", "Codex", id);
+            let seats = (join("first")?, join("second")?);
+            // Two active peers, neither hidden as a silent old session.
+            conn.execute("UPDATE discussion_sessions SET last_seen = joined_at WHERE disc_id = 'tools'", [])?;
+            for (n, pk, status) in [(1, seats.0.session_pk, "in_progress"), (2, seats.1.session_pk, "in_progress"), (3, seats.1.session_pk, "completed")] {
+                conn.execute("INSERT INTO planning_tasks (id, task_number, title, status, created_at, updated_at)
+                              VALUES (?1, ?1, 'Current work', ?2, datetime('now'), datetime('now'))",
+                             rusqlite::params![n, status])?;
+                conn.execute("INSERT INTO planning_task_assignees (task_id, target_kind, agent_type, cli_session_id, created_at)
+                              VALUES (?1, 'cli', 'Codex', ?2, datetime('now'))", rusqlite::params![n,pk])?;
+            }
+            Ok(seats)
+        }).await.expect("two sessions");
+        let call = |room: &str, token: &str, stale_tools| {
+            cli_tools(
+                State(state.clone()),
+                Path(room.to_owned()),
+                Json(CliToolsRequest {
+                    resume_token: token.to_owned(),
+                    stale_tools,
+                }),
+            )
+        };
+        let report = || Some(vec!["agent_handover".to_owned()]);
+        let seats = || list_participants(State(state.clone()), Path("tools".to_owned()));
+        let token = &second.resume_token;
+        assert!(!call("other", token, report()).await.0.success);
+        assert!(!call("tools", "second", report()).await.0.success);
+        assert!(
+            !call("tools", token, Some(vec!["bad name".into()]))
+                .await
+                .0
+                .success
+        );
+        assert!(seats()
+            .await
+            .0
+            .data
+            .unwrap()
+            .iter()
+            .all(|s| s.stale_tools.is_none()));
+        let marked = call("tools", token, report()).await.0.data.unwrap();
+        assert!(marked.active_tasks.is_none());
+        let rows = seats().await.0.data.unwrap();
+        assert_eq!(rows.len(), 2);
+        assert!(rows
+            .iter()
+            .find(|r| r.id == first.session_pk)
+            .unwrap()
+            .stale_tools
+            .is_none());
+        assert_eq!(
+            rows.iter()
+                .find(|r| r.id == second.session_pk)
+                .unwrap()
+                .stale_tools,
+            report()
+        );
+        assert!(call("tools", token, Some(vec![])).await.0.success);
+        assert!(seats()
+            .await
+            .0
+            .data
+            .unwrap()
+            .iter()
+            .all(|s| s.stale_tools.is_none()));
+
+        assert!(call("tools", token, report()).await.0.success);
+        let resumed = peer_resume(
+            State(state.clone()),
+            Json(PeerResumeRequest {
+                agent_type: "Codex".into(),
+                session_id: "after".into(),
+                resume_token: token.clone(),
+                conversation_id: None,
+                next_resume_token: Some(format!("kr-resume-{}", Uuid::new_v4().simple())),
+                expected_disc_id: Some("tools".into()),
+            }),
+        )
+        .await
+        .0
+        .data
+        .expect("resume");
+        assert!(!call("tools", token, report()).await.0.success);
+        let place = call("tools", &resumed.resume_token, None)
+            .await
+            .0
+            .data
+            .unwrap();
+        assert_eq!(place.session_pk, second.session_pk);
+        assert_eq!(place.self_alias, marked.self_alias);
+        assert_eq!(place.self_alias.as_deref(), Some("@codex-cli-2"));
+        let tasks = place.active_tasks.unwrap();
+        assert_eq!(tasks.len(), 1);
+        assert_eq!(tasks[0].reference, "KT-2");
+        let rows = seats().await.0.data.unwrap();
+        assert_eq!(rows.len(), 2);
+        assert!(rows.iter().all(|s| s.stale_tools.is_none()));
     }
 
     #[tokio::test]
