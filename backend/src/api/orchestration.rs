@@ -24485,6 +24485,9 @@ fn fixed_worker_reason(code: &str) -> crate::models::CampaignTaskReason {
         "model_not_configured" => {
             "No concrete model resolves for this HTTP provider; configure at least one tier."
         }
+        "model_unconfigured" => {
+            "No model is chosen for this connection: a human picks one in Settings > Agents and models."
+        }
         "runtime_degraded" => {
             "The detected runtime reports degraded capabilities; inspect Agent settings."
         }
@@ -30432,7 +30435,12 @@ pub mod tests {
             .find(|entry| entry.worker.agent_type == AgentType::Custom)
             .unwrap();
         assert!(!entry.available);
-        assert!(entry.reasons.iter().any(|r| r.code == "model_unconfigured"));
+        let reason = entry
+            .reasons
+            .iter()
+            .find(|r| r.code == "model_unconfigured")
+            .unwrap();
+        assert!(reason.detail.contains("No model is chosen"), "{reason:?}");
     }
 
     #[test]

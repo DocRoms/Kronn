@@ -202,6 +202,10 @@ Release notes for 0.9.3 and earlier are available in the
 - Disk: the periodic clean-up of unused worktrees works on Windows, and in a
   project opened through a symbolic link. Kronn compared two spellings of the
   same folder and kept every worktree (KT-2706).
+- Agents: `model_list` names old lists of models `old_model_lists` instead of
+  `stale_sources`, which agents read as a broken connection. A connection with
+  no model chosen says so, and `AGENTS.md` no longer sends HTTP agents to tools
+  they do not have (KT-2681).
 - Dictation: spoken text is transcribed correctly again in Chromium browsers,
   where the speech engine returned repeated or meaningless words (KT-1143).
 - Discussions: an agent waiting for a reply keeps listening while it uses other

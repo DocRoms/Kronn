@@ -18,20 +18,19 @@
 > **Discussion notes are routing metadata, not secrets.**
 > Messages on the `note` channel stay visible to humans but are excluded from
 > ordinary agent context and room delivery. Read them only on explicit request
-> through the bounded `disc_note_list` tool; see
+> through the bounded `disc_note_list` tool (CLI agents); see
 > [`operations/mcp-servers/kronn-internal.md`](operations/mcp-servers/kronn-internal.md#out-of-context-discussion-notes).
 
 **Unknown term?** → `docs/glossary.md` first.
 
 **Blocking human decisions in a Kronn room (mandatory).** Use a `kronn-question`
 fence, never prose alone. Read `disc_question_list` first to reuse arbitration;
-its `tool_manual` supplies the full contract and valid JSON example. Use numeric
-`"version":1`, never `"version":"1"` as in delivery/review manifests. Use
-`disc_question_list` to read back the exact key after publication. If absent,
-correct and republish with the same
-key: a receipt or missing card is not arbitration. While pending, do not execute,
-delegate or complete the affected lot; use `disc_wait_for_peer`. Independent
-work may continue. After restart/handoff, read the durable answer by stable key
+its `tool_manual` (HTTP: `disc_append`) has the contract and JSON example. Use numeric
+`"version":1`, never `"version":"1"` as in delivery/review manifests. Read
+back the exact key after publication. If absent, correct and republish with the
+same key: a receipt or missing card is not arbitration. While pending, do not execute,
+delegate or complete the affected lot; use `disc_wait_for_peer` (HTTP agents:
+end the turn). Independent work may continue. After restart/handoff, read the durable answer by stable key
 before resuming. Never answer for humans or treat a recommended choice as consent.
 A human may also **decline**: settled, not pending. Never re-ask by republishing
 the key.
