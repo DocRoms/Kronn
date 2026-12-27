@@ -28,6 +28,9 @@ pub enum Covered {
     Show,
     /// The user confirms the call, without the code.
     Confirm,
+    /// Approves a command: confirmed too, and only by a code typed for one.
+    /// A code typed to read a value never runs anything (KT-2713).
+    Approve,
 }
 
 /// Every route a window covers. A route that can also widen what an agent
@@ -47,6 +50,15 @@ const COVERED: &[(&str, &str, Covered)] = &[
     ),
     ("POST", "/api/mcps/bundles/export", Covered::Confirm),
     ("POST", "/api/exports/{approval}/kept", Covered::Confirm),
+    ("POST", "/api/workflows", Covered::Approve),
+    ("POST", "/api/workflows/bundle/human", Covered::Approve),
+    ("PUT", "/api/workflows/{id}", Covered::Approve),
+    ("PATCH", "/api/workflows/{id}/step", Covered::Approve),
+    ("POST", "/api/workflows/approve-lines", Covered::Approve),
+    ("POST", "/api/quick-execs", Covered::Approve),
+    ("PUT", "/api/quick-execs/{id}", Covered::Approve),
+    ("POST", "/api/quick-execs/{id}/activate", Covered::Approve),
+    ("POST", "/api/quick-execs/activate-batch", Covered::Approve),
 ];
 
 /// What a window is worth on `method` and `path`, a route pattern or the path
@@ -69,10 +81,11 @@ pub fn covered(method: &str, path: &str) -> Option<Covered> {
         .map(|(_, _, covered)| *covered)
 }
 
-/// The windows open, by token, with the time each was opened.
+/// The windows open, by token: the time each was opened, and whether its code
+/// was typed to approve a command.
 #[derive(Default)]
 struct Windows {
-    opened: HashMap<String, u64>,
+    opened: HashMap<String, (u64, bool)>,
     /// How many times every window was closed.
     closed: u64,
 }
@@ -95,7 +108,7 @@ fn left(opened: u64, valid_secs: u32, now: u64) -> u32 {
 }
 
 impl Windows {
-    fn open(&mut self, valid_secs: u32, now: u64, epoch: u64) -> Option<String> {
+    fn open(&mut self, valid_secs: u32, now: u64, epoch: u64, approves: bool) -> Option<String> {
         if valid_secs == 0 || self.closed != epoch {
             return None;
         }
@@ -106,29 +119,33 @@ impl Windows {
             bytes.iter().map(|b| format!("{b:02x}")).collect::<String>()
         );
         let all = &mut self.opened;
-        all.retain(|_, opened| left(*opened, valid_secs, now) > 0);
+        all.retain(|_, (opened, _)| left(*opened, valid_secs, now) > 0);
         while all.len() >= MAX_WINDOWS {
             let Some(oldest) = all
                 .iter()
-                .min_by_key(|(_, opened)| **opened)
+                .min_by_key(|(_, (opened, _))| *opened)
                 .map(|(token, _)| token.clone())
             else {
                 break;
             };
             all.remove(&oldest);
         }
-        all.insert(token.clone(), now);
+        all.insert(token.clone(), (now, approves));
         Some(token)
     }
 
     fn remaining(&mut self, token: &str, valid_secs: u32, now: u64) -> u32 {
         let token = token.trim();
         let opened = self.opened.get(token);
-        let left = opened.map_or(0, |at| left(*at, valid_secs, now));
+        let left = opened.map_or(0, |(at, _)| left(*at, valid_secs, now));
         if left == 0 {
             self.opened.remove(token);
         }
         left
+    }
+
+    fn approves(&self, token: &str) -> bool {
+        self.opened.get(token.trim()).is_some_and(|(_, yes)| *yes)
     }
 
     fn close(&mut self, token: &str) {
@@ -149,8 +166,13 @@ pub fn epoch() -> u64 {
 
 /// Open a window at `now`; `None` when a code is single use, or when every
 /// window was closed since `epoch`.
-pub fn open(valid_secs: u32, now: u64, epoch: u64) -> Option<String> {
-    windows().open(valid_secs, now, epoch)
+pub fn open(valid_secs: u32, now: u64, epoch: u64, approves: bool) -> Option<String> {
+    windows().open(valid_secs, now, epoch, approves)
+}
+
+/// Whether the code of the window `token` names was typed to approve a command.
+pub fn approves(token: &str) -> bool {
+    windows().approves(token)
 }
 
 /// Seconds left of the window `token` names; 0 when there is none.
@@ -180,15 +202,15 @@ mod tests {
         let mut all = Windows::default();
         let before = all.closed;
         all.close_all();
-        assert_eq!(all.open(60, 5, before), None);
-        assert!(all.open(60, 5, all.closed).is_some());
+        assert_eq!(all.open(60, 5, before, false), None);
+        assert!(all.open(60, 5, all.closed, false).is_some());
     }
 
     #[test]
     fn a_window_ends_at_a_fixed_time_and_never_lasts_over_the_limit() {
         let mut all = Windows::default();
-        assert_eq!(all.open(0, 100, 0), None, "single use");
-        let token = all.open(120, 100, 0).unwrap();
+        assert_eq!(all.open(0, 100, 0, false), None, "single use");
+        let token = all.open(120, 100, 0, false).unwrap();
         assert_eq!(all.remaining(&token, 120, 100), 120);
         assert_eq!(all.remaining(&token, 120, 219), 1, "using it adds nothing");
         assert_eq!(all.remaining("kcw_other", 120, 100), 0);
@@ -202,7 +224,7 @@ mod tests {
             0,
             "an ended one stays ended"
         );
-        let token = all.open(u32::MAX, 100, 0).unwrap();
+        let token = all.open(u32::MAX, 100, 0, false).unwrap();
         assert_eq!(all.remaining(&token, u32::MAX, 100), MAX_VALID_SECS);
         assert_eq!(
             all.remaining(&token, u32::MAX, 99),
@@ -214,7 +236,10 @@ mod tests {
     #[test]
     fn closing_ends_one_window_or_all() {
         let mut all = Windows::default();
-        let (one, two) = (all.open(60, 5, 0).unwrap(), all.open(60, 5, 0).unwrap());
+        let (one, two) = (
+            all.open(60, 5, 0, false).unwrap(),
+            all.open(60, 5, 0, false).unwrap(),
+        );
         all.close(&one);
         assert_eq!(all.remaining(&one, 60, 5), 0);
         assert_eq!(all.remaining(&two, 60, 5), 60);
@@ -225,9 +250,9 @@ mod tests {
     #[test]
     fn a_tab_beyond_the_limit_drops_the_oldest_window() {
         let mut all = Windows::default();
-        let first = all.open(60, 1, 0).unwrap();
+        let first = all.open(60, 1, 0, false).unwrap();
         let others: Vec<_> = (0..MAX_WINDOWS)
-            .map(|_| all.open(60, 2, 0).unwrap())
+            .map(|_| all.open(60, 2, 0, false).unwrap())
             .collect();
         assert_eq!(all.remaining(&first, 60, 2), 0);
         assert!(others.iter().all(|token| all.remaining(token, 60, 2) > 0));

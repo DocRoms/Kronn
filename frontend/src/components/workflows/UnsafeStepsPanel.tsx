@@ -24,16 +24,16 @@ import { ReadinessWarnings } from './ReadinessWarnings';
 interface UnsafeStepsPanelProps {
   workflow: Workflow;
   onApply: (issue: UnsafeExecStep) => Promise<void>;
-  /** KT-1017 — a human approves a step whose line needs it. */
-  onApprove?: (issue: ApprovedStep) => Promise<void>;
+  /** KT-1017 — a human approves the steps whose lines need it, in one save. */
+  onApprove?: (...issues: ApprovedStep[]) => Promise<void>;
   /** A Quick Exec was activated here: the page re-reads what still waits. */
   onActivated?: () => void;
   /** Opens the workflow's project setting, for a foreach that needs a project. */
   onAttachProject?: () => void;
 }
 
-/** The step a human approves: its name and chain are all the approval reads. */
-export type ApprovedStep = Pick<UnsafeExecStep, 'step_name' | 'on_failure'>;
+/** The line a human approves, named by its hash; a step a level approved has none. */
+export type ApprovedStep = Pick<UnsafeExecStep, 'step_name' | 'on_failure' | 'approval_hash'>;
 
 const issueKey = (issue: UnsafeExecStep) =>
   `${issue.on_failure ? 'rollback' : 'main'}:${issue.step_name}:${issue.phase}:${issue.source_alias ?? ''}`;
@@ -74,11 +74,14 @@ export function UnsafeStepsPanel({ workflow, onApply, onApprove, onActivated, on
   const { t, tp, locale } = useT();
   const { confirm, dialog } = useConfirm();
   const [found, setFound] = useState<UnsafeExecStep[]>([]);
+  // The version `found` was read for: older lines approve nothing.
+  const [foundFor, setFoundFor] = useState<Workflow | null>(null);
   const [open, setOpen] = useState<string | null>(null);
   const [applying, setApplying] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [readiness, setReadiness] = useState<WorkflowReadiness | null>(null);
   const [reload, setReload] = useState(0);
+  const busy = applying !== null || foundFor !== workflow;
   const [approveError, setApproveError] = useState<string | null>(null);
   // The Quick Execs the blockers name, read with them: the line shown is the
   // line an activation sends.
@@ -88,8 +91,8 @@ export function UnsafeStepsPanel({ workflow, onApply, onApprove, onActivated, on
     let cancelled = false;
     Promise.resolve()
       .then(() => workflowsApi.unsafeSteps(workflow.id))
-      .then(lines => { if (!cancelled) setFound(lines); })
-      .catch(() => { if (!cancelled) setFound([]); });
+      .then(lines => { if (!cancelled) { setFound(lines); setFoundFor(workflow); } })
+      .catch(() => { if (!cancelled) { setFound([]); setFoundFor(workflow); } });
     Promise.resolve()
       .then(() => workflowsApi.readiness(workflow.id))
       .then(async found => {
@@ -244,6 +247,11 @@ export function UnsafeStepsPanel({ workflow, onApply, onApprove, onActivated, on
 
   const codeIssues = issues.filter(issue => issue.reason !== 'unmodelled_program');
   const approvalIssues = issues.filter(issue => issue.reason === 'unmodelled_program');
+  const sameStep = (a: ApprovedStep, b: ApprovedStep) => a.step_name === b.step_name && a.on_failure === b.on_failure;
+  // A script's contents are approved in the editor: its step stays out of the
+  // common approval, which one refused step would refuse whole.
+  const together = approvalIssues.filter(issue => issue.approval_hash && !local.some(
+    blocker => blocker.phase === 'script' && blocker.step === issue.step_name && blocker.on_failure === issue.on_failure));
   const needsHuman = approvalIssues.length > 0 || local.some(blocker => blocker.human_only);
   // The banner, the room card and the messages point to this name: unsafe code beside it never hides it.
   const panelName = t('wf.approvalPanelName');
@@ -290,11 +298,12 @@ export function UnsafeStepsPanel({ workflow, onApply, onApprove, onActivated, on
     }
   };
 
-  const approve = async (issue: UnsafeExecStep) => {
-    if (applying || !onApprove) return;
-    setApplying(issueKey(issue));
+  const approve = async (...shown: UnsafeExecStep[]) => {
+    const [first] = shown;
+    if (applying || !onApprove || !first) return;
+    setApplying(issueKey(first));
     try {
-      await onApprove(issue);
+      await onApprove(...shown);
       setOpen(null);
     } finally {
       setApplying(null);
@@ -312,7 +321,7 @@ export function UnsafeStepsPanel({ workflow, onApply, onApprove, onActivated, on
       {dialog}
       <ActivateAllQuickExecs
         items={activatable}
-        disabled={applying !== null}
+        disabled={busy}
         onActivated={() => { setReload(value => value + 1); onActivated?.(); }}
         onRefresh={() => setReload(value => value + 1)}
         heading={(
@@ -325,6 +334,16 @@ export function UnsafeStepsPanel({ workflow, onApply, onApprove, onActivated, on
       {codeIssues.length > 0 && <p className="wf-unsafe-intro" data-kind="code">{t('wf.unsafeIntro')}</p>}
       {approvalIssues.length > 0 && (
         <p className="wf-unsafe-intro" data-kind="approval">{t('wf.approvalIntro')}</p>
+      )}
+      {onApprove && together.some(issue => together[0] && !sameStep(issue, together[0])) && (
+        <button
+          type="button"
+          className="wf-btn-secondary wf-unsafe-apply"
+          disabled={busy}
+          onClick={() => { void approve(...together); }}
+        >
+          {t('wf.unsafeApproveAll')}
+        </button>
       )}
       {local.length > 0 && (
         <ul className="wf-unsafe-list" data-testid="readiness-local">
@@ -392,7 +411,7 @@ export function UnsafeStepsPanel({ workflow, onApply, onApprove, onActivated, on
                         <button
                           type="button"
                           className="wf-btn-secondary wf-unsafe-apply"
-                          disabled={applying !== null}
+                          disabled={busy}
                           onClick={() => { void approveQuickExec(blocker); }}
                         >
                           {exec && isAgentCode(exec)
@@ -409,7 +428,7 @@ export function UnsafeStepsPanel({ workflow, onApply, onApprove, onActivated, on
                   <button
                     type="button"
                     className="wf-btn-secondary wf-unsafe-apply"
-                    disabled={applying !== null}
+                    disabled={busy}
                     onClick={() => { if (blocker.disabled_sub_workflow) void enableChild(blocker.disabled_sub_workflow); }}
                   >
                     {t('wf.childDisabled.enable')}
@@ -427,7 +446,7 @@ export function UnsafeStepsPanel({ workflow, onApply, onApprove, onActivated, on
                   <button
                     type="button"
                     className="wf-btn-secondary wf-unsafe-apply"
-                    disabled={applying !== null}
+                    disabled={busy}
                     onClick={() => { void requireIsolation(); }}
                   >
                     {t('wiz.requireIsolationAction')}
@@ -442,7 +461,7 @@ export function UnsafeStepsPanel({ workflow, onApply, onApprove, onActivated, on
                   <button
                     type="button"
                     className="wf-btn-secondary wf-unsafe-apply"
-                    disabled={applying !== null}
+                    disabled={busy}
                     onClick={() => {
                       const step = blocker.step ?? '';
                       setApplying(`level:${step}`);
@@ -535,7 +554,7 @@ export function UnsafeStepsPanel({ workflow, onApply, onApprove, onActivated, on
                     <button
                       type="button"
                       className="wf-btn-secondary wf-unsafe-apply"
-                      disabled={applying !== null}
+                      disabled={busy}
                       onClick={() => { void apply(issue); }}
                     >
                       {t('wf.unsafeApply')}
@@ -557,8 +576,8 @@ export function UnsafeStepsPanel({ workflow, onApply, onApprove, onActivated, on
                         <button
                           type="button"
                           className="wf-btn-secondary wf-unsafe-apply"
-                          disabled={applying !== null}
-                          onClick={() => { void approve(issue); }}
+                          disabled={busy}
+                          onClick={() => { void approve(...approvalIssues.filter(other => sameStep(other, issue))); }}
                         >
                           {t('wf.unsafeApprove')}
                         </button>

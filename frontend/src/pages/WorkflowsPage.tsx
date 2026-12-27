@@ -56,7 +56,6 @@ import { quotaResumeTarget } from '../lib/quotaPause';
 import { useWebSocket } from '../hooks/useWebSocket';
 import { WorkflowDetail } from '../components/workflows/WorkflowDetail';
 import { AutoDisabledReview } from '../components/workflows/AutoDisabledReview';
-import { approveShownLines } from '../lib/approveShownLines';
 import { autoDisableReasonKey, localizeAutoDisableSummary } from '../lib/autoDisableReason';
 import { WorkflowWizard, type WorkflowWizardSection } from '../components/workflows/WorkflowWizard';
 import { agentSettingsForSelection } from '../lib/agentSelection';
@@ -155,6 +154,8 @@ import { LoadingState } from '../components/LoadingState';
 import { safeSetItem } from '../lib/safeStorage';
 import { DEFAULT_SKILL_ICON, skillIcon } from '../lib/skillIcon';
 import { isStrongDeclined } from '../lib/strongConfirm';
+import { ApiRequestError } from '../lib/apiRequestError';
+import { approveShownLines } from '../lib/approveShownLines';
 
 type AutomationResource = {
   id: string;
@@ -1550,33 +1551,57 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
     }
   };
 
-  // KT-1017 — the step's one approval covers every line that needs it; a
-  // human's save sets it (an agent's never does).
-  const approveUnsafeStep = async (issue: Pick<UnsafeExecStep, 'step_name' | 'on_failure'>) => {
+  // KT-2713 — the server approves the lines as shown, or nothing: it never
+  // saves the steps this page holds.
+  const approveUnsafeStep = async (...issues: Pick<UnsafeExecStep, 'step_name' | 'on_failure' | 'approval_hash'>[]) => {
     const workflow = detailWorkflow;
     if (!workflow) return;
-    // KT-2212 round 14 (N4) — on a step a trust level approved, the human's
-    // approval replaces the level's: `exec_approved_by_trust: false` says so
-    // explicitly (a read never returns it), so an ordinary save keeps the mark.
-    const approve = (chain: WorkflowStep[]) => chain.map(step => (
-      step.name === issue.step_name
-        ? {
-            ...step,
-            exec_unmodelled_args_approved: true,
-            ...(step.exec_approved_by_trust ? { exec_approved_by_trust: false } : {}),
-          }
-        : step
-    ));
+    const hashes = new Map(issues.flatMap(issue => (issue.approval_hash ? [[issue.approval_hash, issue] as const] : [])));
+    const names = [...new Map(issues.map(issue => [`${issue.on_failure}:${issue.step_name}`, issue.step_name])).values()];
     try {
-      const updated = await workflowsApi.update(
-        workflow.id,
-        issue.on_failure ? { on_failure: approve(workflow.on_failure ?? []) } : { steps: approve(workflow.steps) },
-      );
+      let updated: Workflow;
+      if (issues.every(issue => issue.approval_hash)) {
+        const lines = [...hashes].map(([approval_hash, { step_name, on_failure }]) => (
+          { workflow_id: workflow.id, step: step_name, on_failure, approval_hash }));
+        const outcome = await approveShownLines(lines, []);
+        updated = await workflowsApi.get(workflow.id);
+        if (outcome === 'changed') toastProp?.(t('wf.unsafeChanged'), 'error');
+        else toastProp?.(tp('wf.unsafeApproved', names.length, names.join(', ')), 'success');
+      } else {
+        // KT-2212 round 14 (N4) — on a step a trust level approved, the human's
+        // approval replaces the level's: `exec_approved_by_trust: false` says so.
+        // No line names it, so the save names the version this page shows.
+        const [issue] = issues;
+        if (!issue) return;
+        const approve = (chain: WorkflowStep[]) => chain.map(step => (
+          step.name === issue.step_name
+            ? {
+                ...step,
+                exec_unmodelled_args_approved: true,
+                ...(step.exec_approved_by_trust ? { exec_approved_by_trust: false } : {}),
+              }
+            : step
+        ));
+        updated = await workflowsApi.update(
+          workflow.id,
+          {
+            ...(issue.on_failure ? { on_failure: approve(workflow.on_failure ?? []) } : { steps: approve(workflow.steps) }),
+            expected_updated_at: workflow.updated_at,
+          },
+        );
+        toastProp?.(tp('wf.unsafeApproved', 1, issue.step_name), 'success');
+      }
       setDetailWorkflow(current => current?.id === workflow.id ? updated : current);
       void refetch();
-      toastProp?.(t('wf.unsafeApproved', issue.step_name), 'success');
     } catch (error) {
-      if (!isStrongDeclined(error)) toastProp?.(localizedRefusal(error, t, tp, locale), 'error');
+      if (isStrongDeclined(error)) return;
+      if (!(error instanceof ApiRequestError && error.code === 'changed_meanwhile')) {
+        toastProp?.(localizedRefusal(error, t, tp, locale), 'error');
+        return;
+      }
+      toastProp?.(t('wf.unsafeChanged'), 'error');
+      const fresh = await workflowsApi.get(workflow.id).catch(() => null);
+      if (fresh) setDetailWorkflow(current => current?.id === workflow.id ? fresh : current);
     }
   };
 

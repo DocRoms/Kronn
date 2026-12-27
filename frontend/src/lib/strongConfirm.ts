@@ -199,13 +199,23 @@ async function proofHeaders(
       asked -= 1;
       continue;
     }
-    if (!mint || takesTheCode(method, path)) return { [CONFIRM_HEADER]: code };
+    // A code that stays valid opens its window first, then proves the call by it.
+    const codeOnly = takesTheCode(method, path);
+    const lasting = !!worth?.covered && worth.valid_for_secs > 0;
+    if (!mint || (codeOnly && !lasting)) return { [CONFIRM_HEADER]: code };
     try {
       const minted = await mint(method, callPath(path), code);
       // The code typed last is the one that stays valid.
       if (minted.code_window) {
         closeCodeWindow();
         openCodeWindow(minted.code_window);
+        if (codeOnly) return { [WINDOW_HEADER]: minted.code_window.token, [WINDOW_CONFIRMED_HEADER]: '1' };
+      }
+      // The duration was turned off meanwhile: that code is spent, ask for another.
+      if (codeOnly) {
+        shown = { message: null };
+        worth = undefined;
+        continue;
       }
       return { [GRANT_HEADER]: minted.grant };
     } catch (error) {

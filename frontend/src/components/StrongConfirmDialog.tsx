@@ -10,7 +10,7 @@ import { CONFIRMATION_LOCKED, STRONG_CONFIRMATION_REQUIRED, currentStrongPrompt,
 import { strongActionText } from '../lib/strongActions';
 import { localizedRefusal } from '../lib/userError';
 import { useCodeWindowSeconds } from '../hooks/useCodeWindow';
-import { codeDuration } from '../lib/strongCodeWindow';
+import { codeDuration, confirms, liveCodeWindow } from '../lib/strongCodeWindow';
 import { TRUST_PROOF_SECTION, TrustSectionLink } from './TrustLevel';
 import { LaunchReviewDetails } from './plugins/LaunchReview';
 import './TrustLevel.css';
@@ -29,7 +29,7 @@ function Dialog({ prompt }: { prompt: NonNullable<ReturnType<typeof currentStron
   // KT-2152: with a code still valid the owner confirms without typing it. When
   // it ends while the dialog is open, the code field comes back.
   const left = useCodeWindowSeconds();
-  const confirmOnly = left > 0 && prompt.worth?.covered === 'confirm';
+  const confirmOnly = left > 0 && confirms(liveCodeWindow(), prompt.worth?.covered);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -90,7 +90,7 @@ function Dialog({ prompt }: { prompt: NonNullable<ReturnType<typeof currentStron
             : !prompt.worth ? t('strongConfirm.once')
             : !prompt.worth.covered ? t('strongConfirm.worth.always')
             : prompt.worth.valid_for_secs > 0
-              ? t('strongConfirm.worth.valid', codeDuration(locale, prompt.worth.valid_for_secs))
+              ? t(prompt.worth.covered === 'approve' ? 'strongConfirm.worth.approve' : 'strongConfirm.worth.valid', codeDuration(locale, prompt.worth.valid_for_secs))
               : t('strongConfirm.worth.single')}
           {prompt.worth?.covered && !confirmOnly && (
             <>

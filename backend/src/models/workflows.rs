@@ -3105,6 +3105,11 @@ pub struct UpdateWorkflowRequest {
     #[serde(default)]
     #[ts(optional)]
     pub refs: Option<WorkflowRefs>,
+    /// The `updated_at` the caller read: a save that approves a step is refused
+    /// (`changed_meanwhile`) when the workflow was saved since.
+    #[serde(default)]
+    #[ts(optional)]
+    pub expected_updated_at: Option<DateTime<Utc>>,
 }
 
 #[derive(Debug, Serialize, Deserialize, TS)]
@@ -3227,6 +3232,10 @@ pub struct UnsafeExecStep {
     /// An agent wrote the line: it waits for a human's approval.
     #[serde(default)]
     pub agent_written: bool,
+    /// Names a line `POST /api/workflows/approve-lines` can approve as shown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub approval_hash: Option<String>,
 }
 
 /// What keeps a run from starting (KT-1138).

@@ -11,7 +11,7 @@ const CHANGED = 'changed_meanwhile';
  * the lines are still the ones shown; when they moved, nothing is approved
  * (`'changed'`).
  */
-export async function approveShownLines(lines: PendingApprovalLine[], ids: string[]): Promise<'approved' | 'changed'> {
+export async function approveShownLines(lines: Pick<PendingApprovalLine, 'workflow_id' | 'step' | 'on_failure' | 'approval_hash'>[], ids: string[]): Promise<'approved' | 'changed'> {
   try {
     await workflowsApi.approveLines({
       lines: lines.map(({ workflow_id, step, on_failure, approval_hash }) => ({ workflow_id, step, on_failure, approval_hash })),

@@ -110,6 +110,63 @@ async fn the_shown_lines_are_approved_and_their_workflows_enabled_exactly() {
     assert_eq!(waiting.pending_lines.len(), 1);
 }
 
+/// KT-2713: the workflow page approves the steps it shows and leaves the rest
+/// waiting, without enabling; a step is approved with all its lines or not at
+/// all, and a workflow enabled leaves none waiting.
+#[tokio::test]
+async fn a_step_shown_is_approved_alone_with_all_its_lines() {
+    let state = state();
+    let wf = agent_workflow(&state, "a", true).await;
+    let page: Vec<ShownApprovalLine> = unsafe_steps_of(&wf)
+        .into_iter()
+        .map(|line| ShownApprovalLine {
+            workflow_id: wf.id.clone(),
+            step: line.step_name,
+            on_failure: line.on_failure,
+            approval_hash: line.approval_hash.expect("a line to approve"),
+        })
+        .collect();
+    let list = review(&state).await;
+    let named = |lines: &[ShownApprovalLine]| -> std::collections::BTreeSet<String> {
+        lines.iter().map(|l| l.approval_hash.clone()).collect()
+    };
+    assert_eq!(
+        named(&page),
+        named(&shown(&list, &[&wf.id])),
+        "one identity"
+    );
+    let main: Vec<_> = page.iter().filter(|l| !l.on_failure).cloned().collect();
+    assert!(!shown_lines_match(&list, &request(main.clone(), &[&wf.id])));
+
+    let mut two_lines = list.clone();
+    let item = two_lines.iter_mut().find(|i| i.id == wf.id).unwrap();
+    let mut setup = item.pending_lines[0].clone();
+    setup.approval_hash = "another line of the step".into();
+    item.pending_lines.push(setup);
+    assert!(!shown_lines_match(&two_lines, &request(main.clone(), &[])));
+
+    // The step keeps its name but runs something else: neither chain is written.
+    let other = agent_workflow(&state, "b", true).await;
+    let before = shown(&review(&state).await, &[&other.id]);
+    stored_edit(&state, &other.id, |wf| {
+        wf.steps[0].exec_args.push("--more".into());
+    })
+    .await;
+    let answer = approve_shown_lines(state.clone(), request(before, &[])).await;
+    assert_eq!(answer.error_code.as_deref(), Some("changed_meanwhile"));
+    assert!(!approved(&stored(&state, &other.id).await));
+
+    let answer = approve_shown_lines(state.clone(), request(main, &[])).await;
+    assert!(answer.success, "{:?}", answer.error);
+    let saved = stored(&state, &wf.id).await;
+    assert!(!saved.enabled);
+    assert_eq!(saved.steps[0].exec_unmodelled_args_approved, Some(true));
+    assert_ne!(
+        saved.on_failure[0].exec_unmodelled_args_approved,
+        Some(true)
+    );
+}
+
 /// Checked again in the transaction that writes: a line added since the list
 /// was shown, or a shown line changed since, refuses the whole list.
 #[tokio::test]

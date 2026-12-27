@@ -205,6 +205,11 @@ Release notes for 0.9.3 and earlier are available in the
 
 ### Fixed
 
+- Workflows: a code typed to activate a command and still valid lets the next
+  activations be confirmed without typing it again, and one button activates
+  every step a workflow is waiting for, in a single save. Exactly the commands
+  shown are activated: if one changed meanwhile, nothing is. A code typed to
+  show a value never activates a command (KT-2713).
 - Media: the price shown before a generation is averaged on the connection that will
   be billed, no longer on every connection that serves the same model (KT-2710).
 - Disk: the periodic clean-up of unused worktrees works on Windows, and in a

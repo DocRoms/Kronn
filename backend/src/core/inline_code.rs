@@ -594,6 +594,7 @@ pub fn classify_step(step: &WorkflowStep, on_failure: bool) -> Vec<UnsafeExecSte
             suggested_args,
             manual_fix,
             agent_written: trust.agent_written,
+            approval_hash: None,
         });
     };
     match step.step_type {
@@ -644,6 +645,7 @@ pub fn classify_step(step: &WorkflowStep, on_failure: bool) -> Vec<UnsafeExecSte
                         suggested_args: None,
                         manual_fix: Some(manual_fix),
                         agent_written: trust.agent_written,
+                        approval_hash: None,
                     });
                 }
             }

@@ -2,7 +2,7 @@
 // its token lives in this module's memory, never in storage, a cookie or a URL.
 // The server decides what it covers and when it ends; this copy only drives the
 // dialog and the countdown.
-import type { StrongCodeWindow } from '../types/generated';
+import type { StrongCodeCovered, StrongCodeWindow } from '../types/generated';
 
 export const WINDOW_HEADER = 'X-Kronn-Code-Window';
 /** The owner confirmed this very call in the dialog. */
@@ -12,6 +12,8 @@ export interface LiveCodeWindow {
   token: string;
   /** `Date.now()` at which it ends. */
   until: number;
+  /** Its code was typed to approve a command. */
+  approves: boolean;
 }
 
 type Listener = () => void;
@@ -34,13 +36,17 @@ export function registerWindowCloser(closer: (token: string) => void) {
 
 export function openCodeWindow(opened: StrongCodeWindow) {
   if (opened.valid_for_secs <= 0) return;
-  set({ token: opened.token, until: Date.now() + opened.valid_for_secs * 1000 });
+  set({ token: opened.token, until: Date.now() + opened.valid_for_secs * 1000, approves: opened.approves });
 }
 
 export function liveCodeWindow(): LiveCodeWindow | null {
   if (live && live.until <= Date.now()) return null;
   return live;
 }
+
+/** Whether this window spares the code on a call the owner confirms. */
+export const confirms = (window: LiveCodeWindow | null, covered: StrongCodeCovered | null | undefined) =>
+  window !== null && (covered === 'confirm' || (covered === 'approve' && window.approves));
 
 /** Whole seconds left, 0 once it ended. */
 export const secondsLeft = (window: LiveCodeWindow | null) =>

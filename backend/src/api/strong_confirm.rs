@@ -407,6 +407,7 @@ async fn window_proves(
     let allowed = match covered_target(target) {
         Some(Covered::Show) => true,
         Some(Covered::Confirm) => presented.confirmed,
+        Some(Covered::Approve) => presented.confirmed && strong_window::approves(token),
         None => false,
     };
     if !allowed || binding.channel != Channel::Ui {
@@ -423,6 +424,7 @@ async fn required_with_worth(state: &AppState, target: &str) -> Response {
     let covered = covered_target(target).map(|covered| match covered {
         Covered::Show => StrongCodeCovered::Show,
         Covered::Confirm => StrongCodeCovered::Confirm,
+        Covered::Approve => StrongCodeCovered::Approve,
     });
     let mut refused = ApiResponse::<StrongCodeWorth>::err_coded(
         ApiErrorCode::StrongConfirmationRequired,
@@ -708,11 +710,13 @@ pub async fn mint_grant(
     // KT-2152 — typed on the screen, for a call a window covers.
     let from_screen = parts.1 == Channel::Ui && !parts.3;
     let valid_secs = state.config.read().await.server.strong_code_valid_secs;
+    let approves = strong_window::covered(&method, &path) == Some(Covered::Approve);
     let code_window = (from_screen && strong_window::covered(&method, &path).is_some())
-        .then(|| strong_window::open(valid_secs, now_secs(), epoch))
+        .then(|| strong_window::open(valid_secs, now_secs(), epoch, approves))
         .flatten()
         .map(|token| StrongCodeWindow {
             valid_for_secs: strong_window::remaining(&token, valid_secs, now_secs()),
+            approves,
             token,
         });
     (

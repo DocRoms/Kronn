@@ -6597,7 +6597,7 @@ async fn a_code_still_valid_covers_the_listed_calls_only() {
     assert!(!harness.asked(confirmed()).await);
 
     for (method, path, body) in families() {
-        if path.ends_with("/reveal") || path == PLUGIN_EXPORT {
+        if kronn::core::strong_window::covered(method, path).is_some() {
             continue;
         }
         let request = req(method, path, body)
@@ -6627,6 +6627,68 @@ async fn a_code_still_valid_covers_the_listed_calls_only() {
         .count();
     assert_eq!(used, 3, "each use is journalled: {journal:?}");
     assert!(!format!("{journal:?}").contains(token));
+}
+
+/// KT-2713: approving commands takes one code while it stays valid, and still a
+/// confirmation for each save.
+#[tokio::test]
+async fn a_code_still_valid_confirms_the_approval_of_a_command() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "a_code_still_valid_confirms_the_approval_of_a_command",
+    ) {
+        return;
+    }
+    let harness = Harness::new(true).await;
+    harness.valid_for(120).await;
+    let workflow = |name: &str| {
+        let step = json!({
+            "name": "list", "step_type": {"type": "Exec"}, "exec_command": "aws",
+            "exec_args": ["s3", "ls", "{{x}}"], "exec_unmodelled_args_approved": true,
+        });
+        let body = json!({
+            "name": name, "project_id": null, "trigger": {"type": "Manual"},
+            "steps": [step], "exec_allowlist": ["aws"],
+        });
+        req("POST", "/api/workflows", Some(body))
+    };
+    let minted = harness.typed(0, "/api/workflows", true).await;
+    let token = minted["code_window"]["token"].as_str().unwrap();
+    let confirmed = |request: Req| {
+        request
+            .window(token)
+            .header("x-kronn-code-window-confirmed", "1")
+    };
+    assert!(harness.asked(workflow("a").screen().window(token)).await);
+    let reading = harness.window(1).await;
+    let borrowed = workflow("r").screen().window(&reading);
+    let borrowed = borrowed.header("x-kronn-code-window-confirmed", "1");
+    assert!(
+        harness.asked(borrowed).await,
+        "a code typed to read a value"
+    );
+    assert!(!harness.asked(reveal().screen().window(token)).await);
+    assert!(harness.asked(confirmed(workflow("b"))).await, "a script");
+    let marked = confirmed(workflow("c").screen()).header("x-kronn-agent", "1");
+    let (_, answer) = harness.send(marked).await;
+    let approved = &answer["data"]["steps"][0]["exec_unmodelled_args_approved"];
+    assert_ne!(approved, &json!(true), "an agent: {answer}");
+    let mut stale = json!({"steps": [{
+        "name": "list", "step_type": {"type": "Exec"}, "exec_command": "aws",
+        "exec_args": ["s3", "ls", "{{x}}"], "exec_unmodelled_args_approved": true,
+    }]});
+    stale["expected_updated_at"] = json!("2020-01-01T00:00:00Z");
+    let path = format!("/api/workflows/{}", answer["data"]["id"].as_str().unwrap());
+    let (_, refused) = harness
+        .send(confirmed(req("PUT", &path, Some(stale)).screen()))
+        .await;
+    assert_eq!(refused["error_code"], "changed_meanwhile", "{refused}");
+    for name in ["d", "e"] {
+        let (status, saved) = harness.send(confirmed(workflow(name).screen())).await;
+        assert_eq!(status, 200, "{saved}");
+        let approved = &saved["data"]["steps"][0]["exec_unmodelled_args_approved"];
+        assert_eq!(approved, &json!(true), "{saved}");
+    }
 }
 
 /// KT-2152: only the screen that typed the code benefits.
@@ -6738,7 +6800,7 @@ async fn a_code_stops_being_valid_when_something_changes() {
     assert!(answer["data"]["issued_auth_token"].is_string(), "{answer}");
     assert_eq!(remaining(&token, 300, clock()), 0);
 
-    let token = open(300, 0, epoch()).unwrap();
+    let token = open(300, 0, epoch(), false).unwrap();
     kronn::core::trust_proof::disable(harness.data.path()).unwrap();
     assert_eq!(remaining(&token, 300, 0), 0);
 }
