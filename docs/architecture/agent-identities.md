@@ -24,7 +24,7 @@ room: `@claude` is the discussion agent in a ClaudeCode-configured room
 and a punctual spawn everywhere else. This is intentional and the
 autocomplete must always show which one is being picked (KT-211).
 [src: file: frontend/src/lib/messageTargets.ts:59-73#isPrincipal]
-[src: file: backend/scripts/disc-introspection-mcp.py:5612-5620#principal]
+[src: file: backend/scripts/disc-introspection-mcp.py:5614-5622#principal]
 
 ## 2. Alias resolution, exactly
 
@@ -112,7 +112,7 @@ the CLI alias.
 [src: file: backend/src/db/discussions.rs:2412-2415#reply_author]
 [src: file: backend/src/api/disc_invite.rs#addressed_to_session]
 [src: file: backend/src/api/disc_invite.rs:1865-1875#addressed_to_caller]
-[src: file: backend/scripts/disc-introspection-mcp.py:12705-12715#attention_required]
+[src: file: backend/scripts/disc-introspection-mcp.py:12707-12717#attention_required]
 [src: file: backend/src/api/discussions/streaming.rs#punctual_identity_notice]
 [src: file: backend/src/api/disc_prompts.rs#transcript_agent_label]
 [src: file: backend/src/api/disc_invite.rs:1900-1908#reply_target]
