@@ -199,6 +199,9 @@ Release notes for 0.9.3 and earlier are available in the
 
 ### Fixed
 
+- Disk: the periodic clean-up of unused worktrees works on Windows, and in a
+  project opened through a symbolic link. Kronn compared two spellings of the
+  same folder and kept every worktree (KT-2706).
 - Dictation: spoken text is transcribed correctly again in Chromium browsers,
   where the speech engine returned repeated or meaningless words (KT-1143).
 - Discussions: an agent waiting for a reply keeps listening while it uses other

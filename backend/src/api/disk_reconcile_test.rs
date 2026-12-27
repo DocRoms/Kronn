@@ -22,15 +22,20 @@ async fn fixture() -> Fixture {
     }
 }
 
+/// `path` resolved, spelled as git records it.
+fn plain(path: &Path) -> PathBuf {
+    lane_git::without_verbatim_prefix(std::fs::canonicalize(path).unwrap())
+}
+
 impl Fixture {
     fn checkout(&self, name: &str, branch: &str) -> PathBuf {
-        let path = self.repo.path().join(".kronn/worktrees").join(name);
+        let path = plain(self.repo.path()).join(".kronn/worktrees").join(name);
         let shown = path.to_string_lossy().into_owned();
         git(
             self.repo.path(),
             &["worktree", "add", "-q", "-b", branch, &shown],
         );
-        std::fs::canonicalize(path).unwrap()
+        plain(&path)
     }
 
     async fn pass(&self, grace: Duration) -> Reconciled {
@@ -89,6 +94,20 @@ async fn only_an_empty_ownerless_checkout_is_removed() {
         assert!(kept.exists(), "{}", kept.display());
     }
     assert_eq!(done.branches, ["kronn/task/kt-1-aaaaaaaa"]);
+}
+
+/// Git records the resolved path of a checkout, whatever path the project has.
+#[cfg(unix)] // creates a symlink through std::os::unix
+#[tokio::test]
+async fn a_project_opened_through_a_link_is_cleaned_too() {
+    let fx = fixture().await;
+    let empty = fx.checkout("empty", "kronn/task/kt-1-aaaaaaaa");
+    let elsewhere = tempfile::tempdir().unwrap();
+    let link = elsewhere.path().join("project");
+    std::os::unix::fs::symlink(fx.repo.path(), &link).unwrap();
+    let done = reconcile(&fx.db, &link, Duration::ZERO).await;
+    assert_eq!(done.checkouts, std::slice::from_ref(&empty));
+    assert!(!empty.exists());
 }
 
 /// A folder is recorded by its name anywhere in a path: another prefix, a
