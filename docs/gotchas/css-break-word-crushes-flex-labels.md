@@ -1,7 +1,7 @@
 # `word-break: break-word` crushes labels in a one-line flex row
 
 `.disc-msg-bubble` sets `overflow-wrap: break-word; word-break: break-word`
-[src: file: frontend/src/pages/DiscussionsPage.css:2147] so a long URL in a
+[src: file: frontend/src/pages/DiscussionsPage.css:2160] so a long URL in a
 message body wraps. The deprecated `word-break: break-word` behaves like
 `overflow-wrap: anywhere`, which also shrinks an element's **min-content width
 to a single letter**. A flex item's default `min-width: auto` is that
@@ -16,7 +16,7 @@ What holds:
 - The header row resets `word-break: normal` and keeps
   `overflow-wrap: break-word`: that one breaks a word only when the word alone
   is wider than the line, and does not change min-content
-  [src: file: frontend/src/pages/DiscussionsPage.css:2373].
+  [src: file: frontend/src/pages/DiscussionsPage.css:2386].
 - An item that may still shrink (`min-width: 0`) is only squeezed when it sits
   alone on its line, never next to another piece.
 

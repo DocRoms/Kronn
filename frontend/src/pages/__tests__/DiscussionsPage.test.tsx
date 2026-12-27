@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { render, screen, act, cleanup, fireEvent, waitFor, within } from '@testing-library/react';
 import { useMemo, useRef, useState } from 'react';
+import { triggerDownload } from '../../lib/downloadBlob';
 import { foldOrchestrationRuns } from '../../lib/orchestrationFold';
 import { I18nProvider } from '../../lib/I18nContext';
 import { expectOnePrimary } from '../../test/onePrimary';
@@ -11,6 +12,7 @@ import type * as ApiModule from '../../lib/api';
 import type * as AssetsPanelModule from '../../components/DiscussionAssetsPanel';
 
 vi.mock('../../lib/orchestrationFold', { spy: true });
+vi.mock('../../lib/downloadBlob', () => ({ triggerDownload: vi.fn() }));
 
 // Mock SpeechSynthesis API
 const mockCancel = vi.fn();
@@ -62,6 +64,7 @@ vi.mock('../../lib/api', () => ({
     rotateAdmin: vi.fn(),
   },
   discussions: {
+    exportDiscussion: vi.fn(),
     list: vi.fn().mockResolvedValue([]),
     get: vi.fn().mockResolvedValue(null),
     poll: vi.fn(),
@@ -470,6 +473,12 @@ const makeListDiscussion = (id: string, msgCount: number): Discussion => ({
   updated_at: '2026-01-01T00:00:00Z',
   awaiting_agent: false,
 });
+
+const transcriptRows = (length: number): DiscussionMessage[] => Array.from({ length }, (_, i) => ({
+  id: 'history-' + i, role: 'User', channel: 'main', content: 'History row ' + i,
+  agent_type: null, timestamp: new Date(Date.UTC(2026, 0, 1, 0, 0, i + 1)).toISOString(),
+  tokens_used: 0, auth_mode: null,
+}));
 
 // KT-581 — the panel buttons left the header for a switcher that sits above
 // the open panel. Reaching one now means opening the column first, from the
@@ -4113,8 +4122,8 @@ describe('DiscussionsPage', () => {
     }
   });
 
-  const longThread = (id: string, contentFor: (i: number) => string | null = () => null) => {
-    const messages = Array.from({ length: 30 }, (_, i) => ({
+  const longThread = (id: string, contentFor: (i: number) => string | null = () => null, length = 30) => {
+    const messages = Array.from({ length }, (_, i) => ({
       id: `m${i}`,
       role: (i % 2 === 0 ? 'User' : 'Agent') as 'User' | 'Agent',
       channel: 'main' as const,
@@ -4210,11 +4219,33 @@ describe('DiscussionsPage', () => {
     });
   });
 
+  it('mounts the page of a highlighted message from the important messages bar', async () => {
+    const disc = longThread('d-important-history', () => null, 130);
+    vi.mocked(discussionsApi.get).mockResolvedValue(disc);
+    vi.mocked(discussionsApi.importantMessages).mockResolvedValue({
+      total: 1, total_all: 1, items: [{
+        id: 'notice', discussion_id: disc.id, message_id: 'm3', category: 'decision',
+        schema_version: 1, dedup_key: 'unique', title: 'Decision', highlight: 'Choice',
+        context: null, impact: 'Next', action_required: { required: false },
+        references: {}, author_kind: 'human', author_label: 'User', source_kind: null,
+        source_id: null, created_at: disc.created_at, sort_order: 3,
+      }],
+    });
+    try {
+      await renderThread(disc);
+      expect(document.querySelector('[data-message-id="m3"]')).toBeNull();
+      fireEvent.click(await screen.findByLabelText('Aller au message important courant'));
+      expect(document.querySelector('[data-message-id="m3"]')).toHaveAttribute('data-search-current', 'true');
+    } finally {
+      vi.mocked(discussionsApi.importantMessages).mockResolvedValue({ items: [], total: 0, total_all: 0 });
+    }
+  });
+
   it('opens the pending decision card in one click while rows above are still laying out', async () => {
     // Reported bug: "je suis obligé de cliquer au moins 10 fois" on the
     // arbitration banner.
     resetDiscussionQuestions();
-    const disc = longThread('d-arb', i => (i === 3 ? '```kronn-question\n{"version":1,"key":"k"}\n```' : null));
+    const disc = longThread('d-arb', i => (i === 3 ? '```kronn-question\n{"version":1,"key":"k"}\n```' : null), 120);
     vi.mocked(discussionsApi.get).mockResolvedValue(disc);
     vi.mocked(discussionsApi.questions).mockResolvedValue({
       questions: [{
@@ -4230,8 +4261,9 @@ describe('DiscussionsPage', () => {
     const layout = installGrowingLayout('[data-message-id="m3"], [data-testid="disc-question-q-arb"]');
     try {
       await renderThread(disc);
-      await screen.findByTestId('disc-question-q-arb');
+      expect(screen.queryByTestId('disc-question-q-arb')).toBeNull();
       await layout.clickWhileGrowing(await screen.findByTestId('disc-question-banner-go'));
+      expect(await screen.findByTestId('disc-question-q-arb')).toBeInTheDocument();
       layout.expectTargetCentred();
     } finally {
       layout.restore();
@@ -4982,6 +5014,51 @@ describe('DiscussionsPage', () => {
     expect(textarea.value).toContain('Message pendant la récupération');
   });
 
+  it('paginates a long room in both directions and jumps to either end', async () => {
+    const discussion = makeListDiscussion('long', 240);
+    const discussionRows = transcriptRows(240);
+    vi.mocked(discussionsApi.get).mockResolvedValue({ ...discussion, messages: discussionRows });
+    await wrap(
+      <DiscussionsPage
+        projects={[]} agents={[]} allDiscussions={[discussion]} configLanguage="fr"
+        agentAccess={null} refetchDiscussions={noop} refetchProjects={noop}
+        onNavigate={noop} toast={toastFn} initialActiveDiscussionId={discussion.id} {...liftedProps()}
+      />,
+    );
+    const mounted = () => [...document.querySelectorAll('.disc-messages [data-message-id]')]
+      .map(row => row.getAttribute('data-message-id'));
+    await waitFor(() => expect(mounted().at(-1)).toBe('history-239'));
+    expect(mounted()).toHaveLength(80);
+    expect(mounted()[0]).toBe('history-160');
+    const list = document.querySelector<HTMLElement>('.disc-messages');
+    if (!list) throw Error('Missing transcript');
+    Object.defineProperty(list, 'scrollHeight', { configurable: true, value: 8000 });
+    fireEvent.click(screen.getByText('Messages précédents'));
+    expect(list.scrollTop).toBe(8000);
+    expect(mounted()[0]).toBe('history-80');
+    expect(mounted().at(-1)).toBe('history-159');
+    fireEvent.click(screen.getByText('Messages suivants'));
+    expect(list.scrollTop).toBe(0);
+    expect(mounted()[0]).toBe('history-160');
+    fireEvent.click(screen.getByTitle('Aller au début'));
+    expect(mounted()[0]).toBe('history-0');
+    fireEvent.click(screen.getByTestId('disc-scroll-to-bottom'));
+    expect(mounted().at(-1)).toBe('history-239');
+    expect(screen.queryByText('Messages suivants')).toBeNull();
+
+    // The export always requests the complete room, even while paged.
+    const bundle = { filename: 'room.json', blob: new Blob([JSON.stringify(discussionRows)]) };
+    vi.mocked(discussionsApi.exportDiscussion).mockResolvedValueOnce(bundle);
+    fireEvent.click(screen.getByTestId('disc-header-menu-btn'));
+    fireEvent.click(screen.getByText('Exporter la discussion'));
+    await waitFor(() => expect(triggerDownload).toHaveBeenCalledWith(bundle.filename, bundle.blob));
+    expect(discussionsApi.exportDiscussion).toHaveBeenCalledWith(discussion.id);
+    fireEvent.click(screen.getByText(/Afficher tous les messages pour rechercher/));
+    expect(mounted()).toEqual(discussionRows.map(message => message.id));
+    fireEvent.click(screen.getByText('Revenir à la vue par pages'));
+    expect(mounted()).toHaveLength(80);
+  });
+
   it('navigates from a reply header to the original message', async () => {
     const sourceId = 'aaaaaaaa-1234-4234-8234-123456789abc';
     const replyId = 'bbbbbbbb-1234-4234-8234-123456789abc';
@@ -4998,6 +5075,7 @@ describe('DiscussionsPage', () => {
           tokens_used: 0,
           auth_mode: null,
         },
+        ...transcriptRows(90),
         {
           id: replyId,
           role: 'User',
@@ -5030,6 +5108,7 @@ describe('DiscussionsPage', () => {
     );
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
 
+    expect(document.querySelector('[data-message-id="' + sourceId + '"]')).toBeNull();
     fireEvent.click(screen.getByTitle(/Show original message|Afficher le message d’origine/));
 
     expect(
@@ -5603,6 +5682,7 @@ describe('DiscussionsPage', () => {
       ...target,
       messages: [
         { id: sourceId, role: 'Agent', channel: 'main', content: 'Artifact source', agent_type: 'Codex', timestamp: '2026-01-01T00:00:00Z', tokens_used: 0, auth_mode: null },
+        ...transcriptRows(90),
         { id: 'newest', role: 'User', channel: 'main', content: 'Later message', agent_type: null, timestamp: '2026-01-02T00:00:00Z', tokens_used: 0, auth_mode: null },
       ],
     });
@@ -5649,7 +5729,7 @@ describe('DiscussionsPage', () => {
         timestamp: '2026-01-02T00:00:00Z',
         tokens_used: 10,
         auth_mode: null,
-      }],
+      }, ...transcriptRows(90)],
     };
     vi.mocked(discussionsApi.get).mockImplementation(async id => (
       id === targetList.id ? targetFull : sourceFull

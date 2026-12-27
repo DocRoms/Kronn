@@ -841,7 +841,7 @@ trims, it never re-validates.
 `[src: file: frontend/src/components/AgentSwitchPicker.tsx#OTHER_MODELS_RENDER_LIMIT]`
 `[src: file: frontend/src/components/AgentSwitchPicker.tsx#selectModel]`
 `[src: file: frontend/src/components/ChatHeader.tsx:363]`
-`[src: file: frontend/src/pages/DiscussionsPage.tsx:2482]`
+`[src: file: frontend/src/pages/DiscussionsPage.tsx:2468]`
 
 « Récents » sits on top of those lists: the last three distinct choices
 (agent, connection, mode or exact model), most recent first, hidden while

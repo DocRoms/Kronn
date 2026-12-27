@@ -137,8 +137,8 @@ entry is an arrival like any other.
   `[src: file: frontend/src/main.tsx:53-58#useTransitions]`
   `[src: file: frontend/src/routes/DiscussionsRoute.tsx#addressed]`
   `[src: file: frontend/src/routes/DiscussionsRoute.tsx:101#addressToken]`
-  `[src: file: frontend/src/pages/DiscussionsPage.tsx:237-241#addressToken]`
-  `[src: file: frontend/src/pages/DiscussionsPage.tsx:2426-2435#addressToken]`
+  `[src: file: frontend/src/pages/DiscussionsPage.tsx:238-242#addressToken]`
+  `[src: file: frontend/src/pages/DiscussionsPage.tsx:2412-2421#addressToken]`
 - **Open in a new tab** — anything that opens a view with an address opens it
   in a new tab on Ctrl/Cmd/Shift-click or a middle click, and in this tab on a
   plain click. The dashboard tabs, the run-card links and an Artifact's

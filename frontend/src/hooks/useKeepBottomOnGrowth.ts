@@ -46,6 +46,7 @@ export function keepBottomOnGrowth(container: HTMLElement, tolerance: number): (
   for (const child of Array.from(container.children)) sizes.observe(child);
   const rows = new MutationObserver(records => {
     for (const record of records) {
+      record.removedNodes.forEach(node => { if (node instanceof Element) sizes.unobserve(node); });
       record.addedNodes.forEach(node => { if (node instanceof Element) sizes.observe(node); });
     }
   });
