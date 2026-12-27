@@ -702,9 +702,8 @@ fn build_tool_catalogue() -> Vec<Value> {
             "type": "function",
             "function": {
                 "name": "mcp_list",
-                "description": "List the API plugins available in this Kronn instance \
-                                (slug + what each is for). Call this first to find a slug, \
-                                then api_endpoints(slug) to see its paths.",
+                "description": "List this Kronn's API plugins (slug, purpose). Then \
+                                api_endpoints(slug) shows one's paths.",
                 "parameters": { "type": "object", "properties": {}, "required": [] },
             },
         }),
@@ -2688,6 +2687,10 @@ impl ToolExecutor for KronnToolExecutor {
                             return fail(call, format!("invalid task_list fields: {error}"))
                         }
                     };
+                // As short as a CLI agent's page; the REST default serves the UI.
+                if call.arguments["limit"].is_null() {
+                    query.limit = 20;
+                }
                 // HTTP agents read their discussion, or its own project when they
                 // ask for it: no argument reaches another room or project.
                 let covered = match (scope, &self.disc_id) {
@@ -3044,11 +3047,7 @@ impl KronnToolExecutor {
                 {
                     Ok(catalogue) => ok(
                         call,
-                        crate::api::orchestration::with_model_count(
-                            &self.state,
-                            crate::api::orchestration::compact_worker_catalogue(&catalogue),
-                        )
-                        .await,
+                        crate::api::orchestration::compact_worker_catalogue(&catalogue),
                     ),
                     Err(error) => fail(call, error.to_string()),
                 }
@@ -6673,83 +6672,6 @@ mod tests {
                 .expect("required array")
                 .iter()
                 .any(|field| field == "worker_scope_intent"));
-        }
-    }
-
-    /// KT-1679. Both readers get the same cache count, even before discovery.
-    #[tokio::test]
-    async fn agent_list_counts_cached_entries_for_the_bridge_and_http_agent() {
-        use crate::api::orchestration::{task_worker_catalogue, TaskWorkerCatalogueRequest};
-        let db = std::sync::Arc::new(crate::db::Database::open_in_memory().unwrap());
-        db.with_conn(|conn| {
-            conn.execute(
-                "INSERT INTO discussions (id, title, created_at, updated_at)
-                 VALUES ('disc-count', 'Models', datetime('now'), datetime('now'))",
-                [],
-            )?;
-            Ok(())
-        })
-        .await
-        .unwrap();
-        let state = crate::AppState::new_defaults(
-            std::sync::Arc::new(tokio::sync::RwLock::new(
-                crate::core::config::default_config(),
-            )),
-            db,
-            crate::DEFAULT_MAX_CONCURRENT_AGENTS,
-        );
-        let executor = KronnToolExecutor::arc(
-            state.clone(),
-            Some("disc-count".into()),
-            crate::models::AgentType::Ollama,
-            None,
-            None,
-        );
-        for count in [0, 2] {
-            if count > 0 {
-                state
-                    .db
-                    .with_conn(|conn| {
-                        for model in ["first", "second"] {
-                            crate::db::model_catalog::create_manual(
-                                conn,
-                                &serde_json::from_value(json!({
-                                    "runtime_target_id": "agent:vibe", "agent_type": "Vibe",
-                                    "model_id": model, "display_name": model,
-                                    "capabilities": [], "reasoning_modes": [],
-                                }))?,
-                            )?;
-                        }
-                        Ok(())
-                    })
-                    .await
-                    .unwrap();
-            }
-            let bridge = task_worker_catalogue(
-                axum::extract::State(state.clone()),
-                axum::Json(TaskWorkerCatalogueRequest {
-                    parent_discussion_id: "disc-count".into(),
-                    project_id: None,
-                    compact: true,
-                }),
-            )
-            .await
-            .0
-            .data
-            .unwrap();
-            let agent = executor
-                .execute(&ToolCall {
-                    id: "count".into(),
-                    name: "agent_list".into(),
-                    arguments: json!({}),
-                })
-                .await;
-            assert!(agent.ok, "{}", agent.content);
-            assert_eq!(agent.content["models"], bridge["models"]);
-            assert_eq!(
-                bridge["models"],
-                format!("{count} cached model entries. Read `model_list` for the inventory.")
-            );
         }
     }
 

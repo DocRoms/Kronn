@@ -25222,7 +25222,7 @@ async fn bounded_provider_holds(
 }
 
 /// Keep the reason code on every worker. For identical explanations across
-/// workers, detail_from points to the first worker's zero-based index.
+/// workers, same_detail_as names the first worker that gives it.
 pub fn compact_worker_catalogue(
     catalogue: &crate::models::TaskWorkerCatalogue,
 ) -> serde_json::Value {
@@ -25249,12 +25249,20 @@ pub fn compact_worker_catalogue(
             };
             for (note, reason) in notes.iter_mut().zip(reasons) {
                 let first = *seen.entry((&reason.code, &reason.detail)).or_insert(index);
-                if first == index {
+                let label = &catalogue.workers[first].label;
+                // Two connections can share a name: it would point at both.
+                let shared = catalogue
+                    .workers
+                    .iter()
+                    .filter(|w| w.label == *label)
+                    .count()
+                    > 1;
+                if first == index || shared {
                     continue;
                 }
                 if let Some(fields) = note.as_object_mut() {
                     fields.remove("detail");
-                    fields.insert("detail_from".into(), first.into());
+                    fields.insert("same_detail_as".into(), label.clone().into());
                 }
             }
         }
@@ -25284,30 +25292,10 @@ pub fn compact_worker_catalogue(
         drop_empty(&mut row);
         row
     });
-    serde_json::json!({ "workers": rows.collect::<Vec<_>>() })
-}
-
-/// A cached row count only. The live inventory can also include ComfyUI.
-pub async fn with_model_count(
-    state: &AppState,
-    mut catalogue: serde_json::Value,
-) -> serde_json::Value {
-    let count = state
-        .db
-        .with_read_conn(|conn| {
-            Ok(
-                conn.query_row("SELECT COUNT(*) FROM model_catalog_entries", [], |row| {
-                    row.get::<_, i64>(0)
-                })?,
-            )
-        })
-        .await;
-    catalogue["models"] = match count {
-        Ok(count) => format!("{count} cached model entries. Read `model_list` for the inventory."),
-        Err(_) => "Cache count unavailable. Read `model_list` for the inventory.".into(),
-    }
-    .into();
-    catalogue
+    serde_json::json!({
+        "models": "Read `model_list` for every model.",
+        "workers": rows.collect::<Vec<_>>(),
+    })
 }
 
 /// One connection's advertised envelope for one modality.
@@ -25579,7 +25567,7 @@ pub async fn task_worker_catalogue(
     .await
     {
         Ok(catalogue) => Json(ApiResponse::ok(if request.compact {
-            with_model_count(&state, compact_worker_catalogue(&catalogue)).await
+            compact_worker_catalogue(&catalogue)
         } else {
             serde_json::json!(catalogue)
         })),
@@ -30013,9 +30001,19 @@ pub mod tests {
             compact["workers"][1]["reasons"][0]["code"],
             "model_unavailable"
         );
-        assert_eq!(compact["workers"][1]["reasons"][0]["detail_from"], 0);
+        assert_eq!(
+            compact["workers"][1]["reasons"][0]["same_detail_as"],
+            catalogue.workers[0].label.as_str()
+        );
         assert_eq!(compact["workers"][1]["warnings"][0]["detail"], other.detail);
         assert_eq!(catalogue.workers[1].reasons[0].detail, reason.detail);
+        // A name two rows share points at neither: the explanation stays.
+        catalogue.workers[2].label = catalogue.workers[0].label.clone();
+        let compact = compact_worker_catalogue(&catalogue);
+        assert_eq!(
+            compact["workers"][1]["reasons"][0]["detail"],
+            reason.detail.as_str()
+        );
     }
 
     #[test]

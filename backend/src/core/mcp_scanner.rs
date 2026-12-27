@@ -4774,7 +4774,7 @@ pub fn build_api_context_block_with_policies(
     }
 
     let mut out = String::from("## REST APIs available through Kronn\n\n");
-    out.push_str("The following are configured REST APIs, NOT vendor MCP servers. Do not search for, install, or invent an Adobe/SpeedCurve/etc. MCP. Use Kronn's `api_call` tool directly — it is exposed as a native tool to HTTP agents and through `kronn-internal` to CLI agents. Kronn injects auth server-side and already knows each API's endpoints. The legacy-named `mcp_list` tool lists these API plugins; then `api_endpoints` lists one plugin's paths. Prefer `qa_list`/`qa_run` when a saved Quick API already matches. Never reconstruct authenticated `curl` commands or ask for credentials: secret values are intentionally absent from this prompt.\n\n");
+    out.push_str("The following are configured REST APIs, NOT vendor MCP servers. Do not search for, install, or invent an Adobe/SpeedCurve/etc. MCP. Use Kronn's `api_call` tool directly — it is exposed as a native tool to HTTP agents and through `kronn-internal` to CLI agents. Kronn injects auth server-side and already knows each API's endpoints. The legacy-named `mcp_list` tool lists these API plugins. One plugin's paths come from `api_endpoints` for an HTTP agent, from `mcp_list({server_id})` for a CLI agent. Prefer `qa_list`/`qa_run` when a saved Quick API already matches. Never reconstruct authenticated `curl` commands or ask for credentials: secret values are intentionally absent from this prompt.\n\n");
 
     for (server, env, spec) in api_plugins {
         out.push_str(&format!("### {}\n", server.name));
@@ -4950,7 +4950,7 @@ pub fn build_api_context_block_with_policies(
         let n = spec.endpoints.len();
         out.push_str(&format!(
             "{} endpoint{} listed — invoke via Kronn's `api_call` tool (Kronn injects auth), \
-             or list the exact paths on demand with `api_endpoints` after `mcp_list`.\n",
+             or list the exact paths on demand as said above.\n",
             n,
             if n == 1 { "" } else { "s" },
         ));

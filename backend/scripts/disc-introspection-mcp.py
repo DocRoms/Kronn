@@ -366,7 +366,7 @@ TOOLS = [
                 "tag": {"type": "string"},
                 "with_discussion": {"type": "boolean"},
                 "cursor": {"type": "integer", "minimum": 0},
-                "limit": {"type": "integer", "minimum": 1, "maximum": 100, "default": 50},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 100, "default": 20},
             },
         },
     },
@@ -1461,11 +1461,14 @@ TOOLS = [
     {
         "name": "workflow_list",
         "description": (
-            "List every workflow, compact: id, name, enabled, project, "
-            "trigger_type, step_count, blocker counts, last run. Use it to "
-            "avoid a duplicate and to find an existing workflow's id."
+            "List workflows, 30 at a time. `query` (name, project, id) "
+            "avoids a duplicate."
         ),
-        "inputSchema": {"type": "object", "properties": {}},
+        "inputSchema": {"type": "object", "properties": {
+            "query": {"type": "string"},
+            "limit": {"type": "integer"},
+            "offset": {"type": "integer"},
+        }},
     },
     {
         "name": "workflow_active_runs",
@@ -5120,7 +5123,7 @@ def call_task_list(args):
         "search", "status", "priority", "project_id", "discussion_id", "tag",
         "with_discussion", "cursor", "limit",
     )
-    query = {}
+    query = {"limit": 20}
     for key in allowed:
         if key in args and args[key] is not None:
             value = args[key]
@@ -8484,7 +8487,13 @@ def call_disc_load_other(args):
     return _unwrap(_http("GET", f"/api/disc/load_other?{qs}"))
 
 
-def call_workflow_list(_args):
+def call_workflow_list(args):
+    _reject_unknown_args("workflow_list", args)
+    query = str(args.get("query") or "").strip().lower()
+    limit = 30 if args.get("limit") is None else args["limit"]
+    offset = 0 if args.get("offset") is None else args["offset"]
+    if (type(limit), type(offset)) != (int, int) or not 1 <= limit <= 100 or offset < 0:
+        raise RuntimeError("workflow_list: `limit` is 1 to 100, `offset` is 0 or more")
     # 0.8.5 — compact list of existing workflows. `GET /api/workflows`
     # already returns the summary shape (`WorkflowSummary` — no
     # `steps` body, only flat `trigger_type` + `step_count`), so we
@@ -8511,7 +8520,14 @@ def call_workflow_list(_args):
         for key in _WORKFLOW_DIAGNOSTIC_COUNTS:
             if key in w:
                 out[-1][key] = w[key]
-    return out
+    if query:
+        out = [w for w in out if query == str(w["id"]).lower()
+               or query in f"{w['name']}\n{w['project_name'] or ''}".lower()]
+    page = out[offset:offset + limit]
+    listed = {"total": len(out), "shown": len(page), "workflows": page}
+    if offset + len(page) < len(out):
+        listed["next_offset"] = offset + len(page)
+    return listed
 
 
 _WORKFLOW_DIAGNOSTIC_COUNTS = (
@@ -8995,6 +9011,8 @@ def call_mcp_list(args):
         tools = (config.get("security") or {}).get("tools") or {}
         if report and not report.get("findings") and not tools.get("drifted"):
             short["security"] = {"report": {"state": report.get("state")}}
+        if len(short.get("project_ids", [])) > 3:
+            short["project_count"] = len(short.pop("project_ids"))
         configs.append(short)
     listed["configs"] = configs
     return listed
@@ -11657,7 +11675,7 @@ TOOL_MANUALS = {
     ),
     "mcp_list": (
         "The result is a timestamped discovery snapshot: `configs` carries instance "
-        "ids and project scope; `servers_with_api` carries descriptions, docs URLs, "
+        "ids and project scope (`project_count` beyond three projects); `servers_with_api` carries descriptions, docs URLs, "
         "`endpoint_count` and readiness `hint`s. Pass `server_id` to read one plugin "
         "whole: endpoints, side-effect flags and `config_keys`. Re-list in "
         "the current session before creating or updating a workflow, QA or direct API "

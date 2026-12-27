@@ -110,6 +110,31 @@ async fn workflow_scope_limits_reads_and_writes_and_cron_defaults_to_one() {
     let list = call(&general, "workflow_list", json!({})).await;
     assert!(list.ok);
     assert_eq!(list.content["workflows"].as_array().unwrap().len(), 0);
+    let page = call(&local, "workflow_list", json!({"limit":1})).await;
+    assert_eq!(page.content["total"], 2, "{}", page.content);
+    assert_eq!(page.content["shown"], 1);
+    assert_eq!(page.content["next_offset"], 1);
+    let rest = call(&local, "workflow_list", json!({"limit":1,"offset":1})).await;
+    assert!(
+        rest.content.get("next_offset").is_none(),
+        "{}",
+        rest.content
+    );
+    let named = page.content["workflows"][0]["project_name"]
+        .as_str()
+        .unwrap()
+        .to_uppercase();
+    for (query, total) in [(named.as_str(), 2), ("no such name", 0), ("none", 0)] {
+        let found = call(&local, "workflow_list", json!({"query":query})).await;
+        assert_eq!(found.content["total"], total, "{query}: {}", found.content);
+    }
+    for bad in [
+        json!({"limit":0}),
+        json!({"limit":1.9}),
+        json!({"offset":-1}),
+    ] {
+        assert!(!call(&local, "workflow_list", bad).await.ok);
+    }
     for name in ["workflow_get", "workflow_update"] {
         let denied = call(
             &general,

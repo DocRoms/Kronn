@@ -205,7 +205,7 @@ class WorkflowReadinessTests(unittest.TestCase):
             "blocker_count": 30, "human_approval_count": 30, "last_run": None,
         }
         self.mod._http = mock.Mock(return_value=self._envelope([summary]))
-        out = self.mod.call_workflow_list({})[0]
+        out = self.mod.call_workflow_list({})["workflows"][0]
         self.assertEqual(out["misconfigured_step_count"], 0)
         self.assertEqual(out["unsafe_step_count"], 4)
         self.assertEqual(out["blocker_count"], 30)
@@ -215,10 +215,29 @@ class WorkflowReadinessTests(unittest.TestCase):
         legacy = {"id": "wf1", "name": "WF1", "enabled": True, "step_count": 3,
                   "misconfigured_step_count": 1}
         self.mod._http = mock.Mock(return_value=self._envelope([legacy]))
-        out = self.mod.call_workflow_list({})[0]
+        out = self.mod.call_workflow_list({})["workflows"][0]
         self.assertEqual(out["misconfigured_step_count"], 1)
         for absent in ("unsafe_step_count", "blocker_count", "human_approval_count"):
             self.assertNotIn(absent, out)
+
+    def test_workflow_list_is_paged_and_searched_without_hiding_what_is_left(self):
+        rows = [{"id": f"wf{i}", "name": f"Report {i}", "project_name": "Site"} for i in range(40)]
+        rows.append({"id": "zz", "name": "Deploy", "project_name": None})
+        self.mod._http = mock.Mock(return_value=self._envelope(rows))
+        first = self.mod.call_workflow_list({})
+        self.assertEqual((first["total"], first["shown"], first["next_offset"]), (41, 30, 30))
+        last = self.mod.call_workflow_list({"offset": 30})
+        self.assertEqual(last["shown"], 11)
+        self.assertNotIn("next_offset", last)
+        for query in ("deploy", "ZZ"):
+            found = self.mod.call_workflow_list({"query": query})
+            self.assertEqual([w["id"] for w in found["workflows"]], ["zz"])
+        self.assertEqual(self.mod.call_workflow_list({"query": "site"})["total"], 40)
+        # A workflow without a project is not one of a project named "None".
+        self.assertEqual(self.mod.call_workflow_list({"query": "none"})["total"], 0)
+        for bad in ({"limit": "many"}, {"limit": 0}, {"limit": 1.9}, {"limit": 101}, {"offset": -1}):
+            with self.assertRaisesRegex(RuntimeError, "1 to 100"):
+                self.mod.call_workflow_list(bad)
 
     def test_no_tool_offers_an_approval(self):
         names = {tool["name"] for tool in self.mod.TOOLS}
@@ -1432,7 +1451,7 @@ class TaskExecPrincipalSurfaceTests(unittest.TestCase):
         # An agent Kronn launched in a plain discussion has no room session. It
         # still has to reach the catalogue: it is the only place a media
         # connection id can be learned.
-        catalogue = {"workers": [], "models": "2 cached model entries. Read `model_list` for the inventory."}
+        catalogue = {"workers": [], "models": "Read `model_list` for every model."}
         http = mock.MagicMock(return_value={"success": True, "data": catalogue})
         with mock.patch.object(
             self.mod, "_session_id_for_caller", return_value="",
@@ -3433,7 +3452,8 @@ class McpListShortFormTests(unittest.TestCase):
         }
         data = {
             "configs": [
-                {"id": "c1", "server_id": "api-weather", "label": "W"},
+                {"id": "c1", "server_id": "api-weather", "label": "W",
+                 "project_ids": ["p1", "p2", "p3", "p4"]},
                 {"id": "c2", "server_id": "mcp-other", "label": "O"},
                 {"id": "c3", "server_id": "mcp-other", "label": "F"},
             ],
@@ -3452,6 +3472,8 @@ class McpListShortFormTests(unittest.TestCase):
         out = self.mod.call_mcp_list({})
         weather = out["servers_with_api"][0]
         self.assertEqual(weather["endpoint_count"], 30)
+        self.assertEqual(out["configs"][0]["project_count"], 4)
+        self.assertNotIn("project_ids", out["configs"][0])
         self.assertNotIn("endpoints", weather)
         self.assertLessEqual(len(weather["description"]), 160)
         self.assertIn("server_id", weather["hint"])
@@ -3463,6 +3485,7 @@ class McpListShortFormTests(unittest.TestCase):
         self.assertEqual([s["id"] for s in out["servers_with_api"]], ["api-weather"])
         self.assertEqual(len(out["servers_with_api"][0]["endpoints"]), 30)
         self.assertEqual([c["config_id"] for c in out["configs"]], ["c1"])
+        self.assertEqual(len(out["configs"][0]["project_ids"]), 4)
         with self.assertRaisesRegex(RuntimeError, "no plugin `nope`"):
             self.mod.call_mcp_list({"server_id": "nope"})
 
@@ -12526,6 +12549,13 @@ class PlanningToolTests(unittest.TestCase):
             "task header", "`task_get`",
         ):
             self.assertIn(field, manual)
+
+    def test_task_list_asks_for_a_short_page_unless_told_otherwise(self):
+        for args, limit in (({}, "limit=20"), ({"limit": 70}, "limit=70")):
+            http = mock.MagicMock(return_value={"success": True, "data": {"items": []}})
+            with mock.patch.object(self.mod, "_http", http):
+                self.mod.call_task_list(args)
+            self.assertIn(limit, http.call_args.args[1])
 
     def test_task_list_encodes_filters_and_boolean_lowercase(self):
         with mock.patch.object(self.mod, "_http", self.fake_http):

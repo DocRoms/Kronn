@@ -74,7 +74,7 @@ Awareness batches are bounded (20/wake), explicitly flagged
 never end a quiet wait. The bridge itself does not return merely because one
 server poll was quiet.
 [src: file: backend/src/api/disc_invite.rs#AWARENESS_MAX_MESSAGES] [src: file: backend/src/api/disc_invite.rs:1297-1304#awareness]
-[src: file: backend/src/api/disc_invite.rs#load_awareness_batch] [src: file: backend/scripts/disc-introspection-mcp.py:7994-8005#_WAIT_MIN_QUIET_POLL_SECS]
+[src: file: backend/src/api/disc_invite.rs#load_awareness_batch] [src: file: backend/scripts/disc-introspection-mcp.py:7997-8008#_WAIT_MIN_QUIET_POLL_SECS]
 [src: file: docs/architecture/discussion-agent-routing.md:88-100#awareness_offered_upto]
 
 ## 3 bis — Bridge guarantee vs host capability

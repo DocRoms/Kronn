@@ -27,12 +27,50 @@ pub(super) fn declarations() -> Vec<Value> {
     create["project_id"] = json!({"type":["string","null"],"description":"Omitted inherits this room's project; null creates a general draft."});
     editable["workflow_id"] = json!({"type":"string"});
     [
-        ("workflow_list", "List accessible workflows with ids, trigger, enabled state and step counts.", json!({}), json!([])),
-        ("workflow_get", "Read the complete accessible workflow before editing it; omitted fields are preserved by update.", json!({"workflow_id":{"type":"string"}}), json!(["workflow_id"])),
+        ("workflow_list", "List accessible workflows, 30 at a time. `query` (name, project, id) avoids a duplicate.", json!({"query":{"type":"string"},"limit":{"type":"integer"},"offset":{"type":"integer"}}), json!([])),
+        ("workflow_get", "Read a whole workflow before editing it; an update keeps omitted fields.", json!({"workflow_id":{"type":"string"}}), json!(["workflow_id"])),
         ("workflow_step_schema", "Read the authoring contract before authoring: required fields per step type and `authoring_doctrine` (which step type to prefer). Then step_type returns that type's whole contract and example; section returns a shared contract.", json!({"step_type":{"type":"string"},"section":{"type":"string","enum":["template_vars","data_pipeline_contract","authoring_doctrine"]}}), json!([])),
         ("workflow_create_draft", "Save a disabled workflow for human review. Never runs or enables it. Read `authoring_doctrine` (workflow_step_schema) before composing, then tool_manual. Its kronn_readiness says if it can start.", create, json!(["name","trigger","steps"])),
-        ("workflow_update", "Patch a disabled workflow, preserving omitted fields and project. Enabled workflows must first be disabled in the Workflows UI. Read workflow_get before replacing steps, and `authoring_doctrine` (workflow_step_schema) before changing them.", editable, json!(["workflow_id"])),
+        ("workflow_update", "Patch a disabled workflow; omitted fields and project stay. An enabled one must first be disabled in the Workflows UI. Read workflow_get before replacing steps, and `authoring_doctrine` (workflow_step_schema) before changing them.", editable, json!(["workflow_id"])),
     ].into_iter().map(|(name,description,properties,required)| json!({"type":"function","function":{"name":name,"description":description,"parameters":{"type":"object","properties":properties,"required":required}}})).collect()
+}
+
+/// One page of the list, with what was left out: a cut list read as complete
+/// would make an agent create a duplicate.
+fn workflow_page(
+    items: Vec<crate::models::WorkflowSummary>,
+    arguments: &Value,
+) -> Result<Value, String> {
+    let query = arguments["query"]
+        .as_str()
+        .unwrap_or("")
+        .trim()
+        .to_lowercase();
+    let whole = |field: &str, default: u64| match &arguments[field] {
+        Value::Null => Some(default),
+        value => value.as_u64(),
+    };
+    let (Some(limit @ 1..=100), Some(offset)) = (whole("limit", 30), whole("offset", 0)) else {
+        return Err("workflow_list: `limit` is 1 to 100, `offset` is 0 or more".into());
+    };
+    let (limit, offset) = (limit as usize, offset as usize);
+    let matching: Vec<_> = items
+        .into_iter()
+        .filter(|w| {
+            let project = w.project_name.as_deref().unwrap_or("");
+            w.name.to_lowercase().contains(&query)
+                || project.to_lowercase().contains(&query)
+                || w.id.to_lowercase() == query
+        })
+        .collect();
+    let total = matching.len();
+    let page: Vec<_> = matching.into_iter().skip(offset).take(limit).collect();
+    let end = offset.saturating_add(page.len());
+    let mut out = json!({"total": total, "shown": page.len(), "workflows": page});
+    if end < total {
+        out["next_offset"] = json!(end);
+    }
+    Ok(out)
 }
 
 fn schema_section(arguments: &Value) -> Result<Value, String> {
@@ -147,10 +185,22 @@ impl KronnToolExecutor {
                     crate::api::workflows::list_with_visibility(&self.state, Some(visibility))
                         .await;
                 match (response.success, response.data) {
-                    (true, Some(items)) => ok(
-                        call,
-                        json!({"workflows":items.into_iter().filter(|w|project_is_in_scope(w.project_id.as_deref(),project_id.as_deref(),full)).collect::<Vec<_>>()}),
-                    ),
+                    (true, Some(items)) => {
+                        let items = items
+                            .into_iter()
+                            .filter(|w| {
+                                project_is_in_scope(
+                                    w.project_id.as_deref(),
+                                    project_id.as_deref(),
+                                    full,
+                                )
+                            })
+                            .collect();
+                        match workflow_page(items, &call.arguments) {
+                            Ok(page) => ok(call, page),
+                            Err(error) => fail(call, error),
+                        }
+                    }
                     _ => fail(
                         call,
                         response
