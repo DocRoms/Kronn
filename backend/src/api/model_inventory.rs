@@ -22,6 +22,9 @@ use crate::models::{
 };
 use crate::AppState;
 
+#[path = "model_inventory_media.rs"]
+mod media_facts;
+
 const UNKNOWN: &str = "unknown";
 const DEFAULT_LIMIT: usize = 30;
 const MAX_LIMIT: usize = 200;
@@ -87,6 +90,9 @@ pub struct ModelRow {
     pub workflow: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub privacy_note: Option<String>,
+    /// Only with `type: image` or `type: video`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub media: Option<media_facts::MediaFacts>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -275,6 +281,7 @@ fn row(source: &Source<'_>, entry: &CatalogModelEntry) -> ModelRow {
         reasoning_modes: entry.reasoning_modes.clone(),
         workflow: None,
         privacy_note: entry.privacy_note.clone(),
+        media: None,
     }
 }
 
@@ -315,6 +322,7 @@ fn comfy_row(
         reasoning_modes: Vec::new(),
         workflow: model.family.map(word),
         privacy_note: None,
+        media: None,
     }
 }
 
@@ -615,7 +623,7 @@ pub async fn read(
         .filter(|detection| detection.auth_ready == Some(false))
         .map(|detection| detection.agent_type)
         .collect();
-    let (entries, connections, answered, logs, cooldowns) = state
+    let (entries, connections, answered, logs, cooldowns, made) = state
         .db
         .with_read_conn(|conn| {
             Ok((
@@ -624,6 +632,7 @@ pub async fn read(
                 store::last_discussion_answers(conn)?,
                 store::list_refresh_logs(conn)?,
                 crate::core::agent_fallback::list_cooldowns(conn, Utc::now())?,
+                crate::db::media_jobs::history(conn)?,
             ))
         })
         .await?;
@@ -770,8 +779,22 @@ pub async fn read(
         .map(|(_, source)| source.label.clone())
         .collect();
     old_model_lists.sort();
+    media_facts::apply_history(&mut rows, &made);
     let connection_problems = apply_connectivity(&mut rows, &observations, Utc::now());
-    Ok(select(rows, query).map(|inventory| ModelInventory {
+    let mut inventory = match select(rows, query) {
+        Ok(inventory) => inventory,
+        Err(refusal) => return Ok(Err(refusal)),
+    };
+    media_facts::describe(
+        state,
+        &config,
+        &mut inventory.models,
+        query.kind.as_deref(),
+        &connections,
+        &made,
+    )
+    .await;
+    Ok(Ok(ModelInventory {
         old_model_lists_note: (!old_model_lists.is_empty()).then_some(
             "The list of models of these sources is over a day old or could not be refreshed. It says nothing about the connection: `agent_list` does.",
         ),

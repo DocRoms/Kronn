@@ -488,3 +488,254 @@ async fn a_refresh_that_runs_out_of_time_says_so() {
     let budget = std::time::Duration::from_millis(50);
     assert!(!refresh_lists(&state, budget).await.unwrap());
 }
+
+/// KT-2710 — the limits are those `media_generate` checks, a silent source stays
+/// unknown, and a question about something else reads no media catalogue.
+#[tokio::test]
+async fn an_image_question_says_what_each_model_accepts_and_what_it_cost() {
+    use wiremock::{matchers::path, Mock, MockServer, ResponseTemplate};
+    let full = MockServer::builder().start().await;
+    let silent = MockServer::builder().start().await;
+    crate::api::media::clear_capability_cache();
+    Mock::given(path("/v1/images/models"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(serde_json::json!({"data": [
+                {"id": "painter", "supported_parameters": {
+                    "aspect_ratio": {"type": "enum", "values": ["1:1", "16:9"]},
+                    "resolution": {"type": "enum", "values": ["1K", "2K"]},
+                    "input_references": {"type": "range", "max": 3}}},
+                {"id": "sketcher"}
+            ]})),
+        )
+        .expect(1)
+        .mount(&full)
+        .await;
+    let endpoints = [("full", full.uri()), ("silent", silent.uri())];
+    let db = std::sync::Arc::new(crate::db::Database::open_in_memory().unwrap());
+    db.with_conn(move |conn| {
+        for (id, endpoint) in endpoints {
+            let mut connection = connection(id);
+            connection.endpoint = Some(endpoint);
+            connection.origin_preset = crate::models::ExternalApiConnectionPreset::OpenRouter;
+            external_api_connections::insert(conn, &connection)?;
+            let models: Vec<_> = ["painter", "sketcher", "stranger", "writer"]
+                .map(|name| store::DiscoveredModel {
+                    model_id: name.into(),
+                    display_name: name.into(),
+                    resolved_model: None,
+                    description: None,
+                    capabilities: vec![if name == "writer" { "chat" } else { "image" }.into()],
+                    reasoning_modes: vec![],
+                    default_reasoning_mode: None,
+                })
+                .into();
+            let target = store::http_runtime_target_id(id);
+            store::reconcile_live(conn, &target, &AgentType::Custom, &models)?;
+        }
+        conn.execute(
+            "INSERT INTO media_jobs (id, modality, status, connection_id, model, prompt, cost_usd,
+                scheduled_at, deadline_at, completed_at, created_at, updated_at)
+             VALUES ('j', 'image', 'completed', 'full', 'painter', 'a cat', 0.25, ?1, ?1, ?1, ?1, ?1)",
+            [Utc::now().to_rfc3339()],
+        )?;
+        store::record_refresh_failure(
+            conn,
+            "http:full",
+            &AgentType::Custom,
+            crate::models::ModelUnavailableReason::AccessDenied,
+            "a list was read once, so none is read again",
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let mut config = crate::core::config::default_config();
+    config.comfyui.endpoint = Some("http://127.0.0.1:1".into());
+    let state = AppState::new_defaults(
+        std::sync::Arc::new(tokio::sync::RwLock::new(config)),
+        db,
+        crate::DEFAULT_MAX_CONCURRENT_AGENTS,
+    );
+    let ask = |query: serde_json::Value| {
+        let state = state.clone();
+        async move {
+            let query = serde_json::from_value(query).unwrap();
+            read(&state, &query).await.unwrap().unwrap()
+        }
+    };
+
+    // No type asked: no catalogue read (`expect(1)` counts the one below).
+    let all = ask(serde_json::json!({"query": "er"})).await;
+    assert!(all.models.iter().all(|row| row.media.is_none()));
+    assert!(full
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .all(|request| request.url.path() != "/v1/images/models"));
+
+    let found = ask(serde_json::json!({"type": "image", "query": "er"})).await;
+    let row = |source: &str, model: &str| {
+        found
+            .models
+            .iter()
+            .find(|row| row.source == source && row.model == model)
+            .unwrap()
+    };
+    assert_eq!(found.total, 6);
+    // Not in the catalogue: unknown, and not one more read (`expect(1)`).
+    let stranger = row("FULL", "stranger").media.as_ref().unwrap();
+    assert!(!stranger.limits_known);
+    let painter = row("FULL", "painter");
+    assert_eq!(painter.state, ModelState::Answered);
+    assert!(painter.last_answered_at.is_some());
+    assert_eq!(
+        serde_json::to_value(&painter.media).unwrap(),
+        serde_json::json!({
+            "limits_known": true,
+            "resolutions": ["1K", "2K"],
+            "aspect_ratios": ["1:1", "16:9"],
+            "source_images": ["reference"],
+            "max_input_references": 3,
+            "observed_cost": {"usd": 0.25, "per": "image", "samples": 1}
+        })
+    );
+    // Listed without a word about pictures: unknown, as `media_generate` says.
+    let sketcher = row("FULL", "sketcher");
+    assert_eq!(sketcher.state, ModelState::Untried);
+    assert_eq!(
+        serde_json::to_value(&sketcher.media).unwrap(),
+        serde_json::json!({"limits_known": true})
+    );
+    // The same name elsewhere, with no catalogue: unknown, and no borrowed cost.
+    let elsewhere = row("SILENT", "painter");
+    assert_eq!(elsewhere.state, ModelState::Untried);
+    assert_eq!(
+        serde_json::to_value(&elsewhere.media).unwrap(),
+        serde_json::json!({"limits_known": false})
+    );
+}
+
+/// KT-2710 — "none" only when `media_generate` would refuse, never when nobody says.
+#[test]
+fn a_source_image_is_refused_only_when_a_generation_would_refuse_it() {
+    use crate::models::{ExternalApiConnectionPreset as Preset, MediaReferenceLimit};
+    let told =
+        |preset: Preset, modality, catalogue: Option<serde_json::Value>, limit: Option<u32>| {
+            let mut connection = connection("one");
+            connection.origin_preset = preset;
+            let advertised = catalogue.map(|entry| {
+                let body = serde_json::json!({"data": [entry]});
+                crate::agents::media_capabilities::catalogue_capabilities(&body, modality)
+                    .unwrap()
+                    .remove(0)
+            });
+            let known = advertised.is_some();
+            let limits: Vec<_> = limit
+                .map(|max_input_references| MediaReferenceLimit {
+                    connection_id: "one".into(),
+                    endpoint: crate::api::media_reference_settings::endpoint(&connection),
+                    workflow: None,
+                    model: "m".into(),
+                    modality,
+                    max_input_references,
+                })
+                .into_iter()
+                .collect();
+            let resolved = crate::api::media_reference_settings::resolve(
+                &connection,
+                "m",
+                modality,
+                advertised,
+                &limits,
+            );
+            let facts = media_facts::facts(&connection, resolved, known, None);
+            (facts.source_images, facts.source_images_blocker.is_some())
+        };
+    let (image, video) = (MediaModality::Image, MediaModality::Video);
+    let bare = || Some(serde_json::json!({"id": "m"}));
+    let frames = Some(serde_json::json!({"id": "m", "supported_frame_images": ["first_frame"]}));
+    let none = Some(serde_json::json!({"id": "m", "supported_parameters": {
+        "input_references": {"type": "range", "max": 0}}}));
+    let router = Preset::OpenRouter;
+    assert_eq!(told(router, video, None, None), (None, false));
+    assert_eq!(
+        told(router, video, frames, None),
+        (Some(vec!["first_frame"]), false)
+    );
+    assert_eq!(told(router, video, bare(), None), (Some(vec![]), false));
+    assert_eq!(told(router, image, None, None), (None, false));
+    assert_eq!(told(router, image, bare(), None), (None, false));
+    assert_eq!(told(router, image, none, None), (Some(vec![]), false));
+    assert_eq!(told(router, image, None, Some(0)), (Some(vec![]), false));
+    assert_eq!(
+        told(router, image, None, Some(2)),
+        (Some(vec!["reference"]), false)
+    );
+    for modality in [image, video] {
+        assert_eq!(
+            told(Preset::Nvidia, modality, None, None),
+            (Some(vec![]), true)
+        );
+    }
+}
+
+/// KT-2710 — an installed file is described before any model is chosen.
+#[tokio::test]
+async fn a_comfyui_file_is_described_before_the_first_choice() {
+    let mut config = crate::core::config::default_config();
+    config.comfyui.endpoint = Some("http://127.0.0.1:1".into());
+    assert!(crate::api::comfyui::local_connection(&config.comfyui).is_none());
+    let state = AppState::new_defaults(
+        std::sync::Arc::new(tokio::sync::RwLock::new(config.clone())),
+        std::sync::Arc::new(crate::db::Database::open_in_memory().unwrap()),
+        crate::DEFAULT_MAX_CONCURRENT_AGENTS,
+    );
+    let file = crate::models::ComfyUiModel {
+        folder: "diffusion_models".into(),
+        file: "klein.safetensors".into(),
+        family: Some(crate::core::comfyui::ComfyFamily::Flux2Klein4b),
+        modality: Some(MediaModality::Image),
+        chosen: false,
+    };
+    let mut rows = vec![comfy_row(&file, ModelLocation::Local, &[])];
+    media_facts::describe(&state, &config, &mut rows, Some("image"), &[], &[]).await;
+    let media = rows[0].media.as_ref().expect("the file is described");
+    assert!(!media.aspect_ratios.is_empty(), "{media:?}");
+}
+
+/// KT-2710 — SDXL told only by its header takes a source image, as a generation says.
+#[tokio::test]
+async fn a_comfyui_file_known_by_its_header_keeps_its_workflow() {
+    use wiremock::{matchers::path, Mock, MockServer, ResponseTemplate};
+    let server = MockServer::builder().start().await;
+    for node in ["LoadImage", "VAEEncode"] {
+        Mock::given(path(format!("/object_info/{node}")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({node: {}})))
+            .mount(&server)
+            .await;
+    }
+    Mock::given(path("/models/checkpoints"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(["my-own-name.safetensors"]))
+        .mount(&server)
+        .await;
+    let mut config = crate::core::config::default_config();
+    config.comfyui.endpoint = Some(server.uri());
+    let state = AppState::new_defaults(
+        std::sync::Arc::new(tokio::sync::RwLock::new(config.clone())),
+        std::sync::Arc::new(crate::db::Database::open_in_memory().unwrap()),
+        crate::DEFAULT_MAX_CONCURRENT_AGENTS,
+    );
+    let file = crate::models::ComfyUiModel {
+        folder: "checkpoints".into(),
+        file: "my-own-name.safetensors".into(),
+        family: Some(crate::core::comfyui::ComfyFamily::Sdxl),
+        modality: Some(MediaModality::Image),
+        chosen: false,
+    };
+    let mut rows = vec![comfy_row(&file, ModelLocation::Local, &[])];
+    media_facts::describe(&state, &config, &mut rows, Some("image"), &[], &[]).await;
+    let media = rows[0].media.as_ref().unwrap();
+    assert_eq!(media.source_images, Some(vec!["reference"]), "{media:?}");
+    assert_eq!(media.max_input_references, Some(1));
+}

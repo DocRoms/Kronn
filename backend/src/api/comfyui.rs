@@ -1292,13 +1292,16 @@ pub async fn set_model_family(
 /// The in-memory connection media generation uses for ComfyUI, when at least
 /// one slot is set. Never stored, never listed as an agent.
 pub fn local_connection(config: &ComfyUiConfig) -> Option<ExternalApiConnection> {
+    Some(local_source(config))
+        .filter(|local| local.image_model.is_some() || local.video_model.is_some())
+}
+
+/// The same, before any model is chosen: to describe the installed files.
+pub fn local_source(config: &ComfyUiConfig) -> ExternalApiConnection {
     let image_model = slot(&config.image_model);
     let video_model = slot(&config.video_model);
-    if image_model.is_none() && video_model.is_none() {
-        return None;
-    }
     let epoch = chrono::DateTime::<Utc>::UNIX_EPOCH;
-    Some(ExternalApiConnection {
+    ExternalApiConnection {
         id: CONNECTION_ID.to_string(),
         display_name: DISPLAY_NAME.to_string(),
         mention_alias: MENTION_ALIAS.to_string(),
@@ -1315,7 +1318,7 @@ pub fn local_connection(config: &ComfyUiConfig) -> Option<ExternalApiConnection>
         media_endpoint: None,
         decision_model: None,
         tools_enabled: None,
-    })
+    }
 }
 
 /// What the local workflows accept, stated by Kronn rather than read from a
