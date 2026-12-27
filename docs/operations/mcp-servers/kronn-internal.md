@@ -465,6 +465,9 @@ thread again: ask before renaming a room you did not open.
    also assigns the calling joined CLI as `owner` when nobody is on the task.
    The worker of a live task execution is shown from the execution itself and
    is not removable here.
+   `task_assign` with `start: true` takes a free task and starts it in one
+   step, and `task_create` with `external: true` also creates its ticket in the
+   tracker of the project's profile (KT-2695).
    `[src: file: backend/scripts/disc-introspection-mcp.py:5386-5423#_assignee_arg@use]`
    `[src: file: backend/src/db/planning.rs:1300-1338#actor_assignee]`
    `proposal_list` and `proposal_get` expose the human validation inbox as

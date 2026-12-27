@@ -1726,6 +1726,14 @@ pub fn build_router_with_auth(state: AppState, enable_auth: bool) -> Router {
             post(api::planning::assign_task).delete(api::planning::unassign_task),
         )
         .route(
+            "/api/planning/tasks/{id}/ticket",
+            post(api::planning_tickets::create_ticket),
+        )
+        .route(
+            "/api/planning/tasks/{id}/take",
+            post(api::planning_tickets::take_task),
+        )
+        .route(
             "/api/planning/tasks/{id}/blockers",
             post(api::planning::add_blocker),
         )

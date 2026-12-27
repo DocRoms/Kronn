@@ -133,6 +133,10 @@ Release notes for 0.9.3 and earlier are available in the
 
 ### Changed
 
+- Tasks: an agent can take a free task and start it in one step, and create a
+  task's ticket in the tracker its project declares (GitHub, GitLab or Jira). If
+  the tracker's answer is lost, Kronn looks for the ticket and never creates a
+  second one (KT-2695).
 - Agents: a model reached over HTTP reads who wrote each message, with which
   model, when, and which message it answers. It can also list the tasks of its
   discussion's project, not only those linked to the discussion (KT-2697).

@@ -706,6 +706,14 @@ pub fn declared_lane_seeds(repo: &Path) -> Result<Option<Vec<String>>, String> {
     }
 }
 
+/// The tracker the project's profile declares; `None` when it declares none.
+pub fn declared_tracker(repo: &Path) -> Result<Option<Tracker>, String> {
+    Ok(match load_from_default_branch(repo)? {
+        ProfileSource::Loaded { profile, .. } => profile.tracker,
+        ProfileSource::Absent { .. } => None,
+    })
+}
+
 /// `text` with its `[lane_seeds]` table replaced by `paths` (the table removed
 /// when `paths` is empty), every other line kept as it was.
 fn with_lane_seeds_table(text: &str, paths: &[String]) -> String {

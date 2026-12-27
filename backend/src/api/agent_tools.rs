@@ -1157,11 +1157,12 @@ fn build_tool_catalogue() -> Vec<Value> {
             "type": "function",
             "function": {
                 "name": "task_create",
-                "description": "Create one task and atomically add it to this discussion's plan. Call plan_get first. Use one distinct idempotency_key per logical task when creating several.",
+                "description": "Create one task and atomically add it to this discussion's plan. Call plan_get first. Use one distinct idempotency_key per logical task when creating several. `external: true` also creates its ticket in the project's tracker; `ticket.state` says how that went.",
                 "parameters": {
                     "type": "object",
                     "properties": {
                         "title": { "type": "string" },
+                        "external": { "type": "boolean" },
                         "idempotency_key": { "type": "string" },
                         "description": { "type": "string" },
                         "status": { "type": "string", "enum": ["idea", "todo", "in_progress", "blocked", "done", "archived"] },
@@ -2768,7 +2769,19 @@ impl ToolExecutor for KronnToolExecutor {
                 };
                 fields.insert("discussion_id".into(), json!(discussion_id));
                 fields.insert("actor".into(), self.actor_json());
-                if let Some(key) = fields.get("idempotency_key").and_then(Value::as_str) {
+                let external = fields.remove("external") == Some(json!(true));
+                let key = fields
+                    .get("idempotency_key")
+                    .and_then(Value::as_str)
+                    .map(|key| key.trim().to_string());
+                if key.as_deref() == Some("") {
+                    return fail(call, "idempotency_key cannot be empty");
+                }
+                // Without it, a repeated call is another task and another ticket.
+                if external && key.is_none() {
+                    return fail(call, "`external` needs an `idempotency_key`: repeat it to retry");
+                }
+                if let Some(key) = key {
                     let digest =
                         Sha256::digest(format!("{discussion_id}\0explicit\0{key}").as_bytes());
                     fields.insert(
@@ -2785,6 +2798,9 @@ impl ToolExecutor for KronnToolExecutor {
                 let Json(res) =
                     crate::api::planning::create_task(State(self.state.clone()), Json(request))
                         .await;
+                if let (true, Some(task)) = (external, res.data.as_ref()) {
+                    return self.with_ticket(call, task.clone()).await;
+                }
                 unwrap_api_compact_task(call, res.success, res.data, res.error)
             }
             "task_update" => {
@@ -4991,6 +5007,40 @@ format!("已拒绝：`{title}` 属于另一个项目（或不属于任何项目�
             .map(str::trim)
             .filter(|value| !value.is_empty())?;
         Some(format!("native:{discussion_id}:{source_message_id}"))
+    }
+
+    /// KT-2695 — the created task, with its ticket in the project's tracker. The
+    /// task stays whatever the tracker answers.
+    async fn with_ticket(
+        &self,
+        call: &ToolCall,
+        task: crate::models::PlanningTaskDetail,
+    ) -> ToolOutcome {
+        let writer = crate::api::planning_tickets::Writer {
+            launch: Some(crate::api::planning_tickets::Launch {
+                caller: self.api_caller().await,
+                project: self.effective_project_id().await,
+                full: self.full_access().await,
+            }),
+        };
+        let request = crate::api::planning_tickets::TicketRequest {
+            assignee: None,
+            actor: self.actor(),
+        };
+        let answer = crate::api::planning_tickets::ticket_for(
+            &self.state,
+            task.summary.id.clone(),
+            request,
+            writer,
+        )
+        .await;
+        let ticket = match &answer.data {
+            Some(linked) => json!(linked.ticket),
+            None => json!({"state": "failed", "error": answer.error}),
+        };
+        let mut outcome = unwrap_api_compact_task(call, true, Some(task), None);
+        outcome.content["ticket"] = ticket;
+        outcome
     }
 
     fn actor_json(&self) -> Value {

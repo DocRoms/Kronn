@@ -618,6 +618,13 @@ pub const BRIDGE_ROUTES: &[BridgeRoute] = &[
     ),
     r(
         "POST",
+        "/api/planning/tasks/{id}/ticket",
+        Write,
+        &[("id", T)],
+    ),
+    r("POST", "/api/planning/tasks/{id}/take", Write, &[("id", T)]),
+    r(
+        "POST",
         "/api/planning/tasks/{id}/blockers",
         Write,
         &[("id", T)],

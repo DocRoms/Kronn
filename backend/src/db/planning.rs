@@ -1,3 +1,6 @@
+mod tickets;
+pub use tickets::*;
+
 use std::str::FromStr;
 
 use crate::core::uplink::{ExecutionOf, TaskExecutionLookup};
@@ -16,7 +19,7 @@ use crate::models::{
     PlanningDodVerification, PlanningLiveCheck, PlanningPlacement, PlanningPlanStats,
     PlanningTaskChange, PlanningTaskDetail, PlanningTaskEvent, PlanningTaskLink,
     PlanningTaskListQuery, PlanningTaskListResponse, PlanningTaskPriority, PlanningTaskStatus,
-    PlanningTaskSummary, PlanningWorkspaceSummary, TaskExecutionStatus,
+    PlanningTaskSummary, PlanningTicket, PlanningWorkspaceSummary, TaskExecutionStatus,
     UnassignPlanningTaskRequest, UnlinkPlanningDiscussionRequest, UpdatePlanningDodItemRequest,
     UpdatePlanningTaskRequest,
 };
@@ -1989,6 +1992,7 @@ pub fn get_task(conn: &Connection, task_id: &str) -> Result<Option<PlanningTaskD
         rows
     };
 
+    let summary_id = summary.id.clone();
     Ok(Some(PlanningTaskDetail {
         summary,
         subtasks,
@@ -1996,6 +2000,7 @@ pub fn get_task(conn: &Connection, task_id: &str) -> Result<Option<PlanningTaskD
         blocked_reason,
         definition_of_done,
         links,
+        ticket: ticket_of(conn, &summary_id)?,
         blockers,
         blocking,
         workspaces,

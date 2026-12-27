@@ -1284,6 +1284,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
     ),
     ("345_cli_tools", include_str!("sql/345_cli_tools.sql")),
     ("346_cli_launches", include_str!("sql/346_cli_launches.sql")),
+    (
+        "347_planning_tickets",
+        include_str!("sql/347_planning_tickets.sql"),
+    ),
 ];
 
 /// Copy `config.toml` to `config.toml.backup.enc` (owner-only), encrypted whole

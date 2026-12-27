@@ -2448,6 +2448,27 @@ pub fn host_cli_command(
     command
 }
 
+/// `glab` with the sign-in it stored for the repository's own host, and nothing
+/// from Kronn's environment: a token or a host set there belongs to another one.
+pub fn glab_command(repo_path: &Path) -> std::process::Command {
+    let mut command = host_cli_command("glab", repo_path, &[]);
+    for key in [
+        "GITLAB_TOKEN",
+        "GITLAB_ACCESS_TOKEN",
+        "GITLAB_PERSONAL_ACCESS_TOKEN",
+        "OAUTH_TOKEN",
+        "CI_JOB_TOKEN",
+        "GITLAB_HOST",
+        "GL_HOST",
+        "GITLAB_API_HOST",
+        "GITLAB_API_URL",
+        "GITLAB_API_PROTOCOL",
+    ] {
+        command.env_remove(key);
+    }
+    command
+}
+
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static PUSH_TIMEOUT_FOR_TESTS: std::cell::Cell<Option<std::time::Duration>> =

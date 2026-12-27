@@ -441,6 +441,22 @@ pub struct PlanningTaskChange {
     pub event: PlanningTaskEvent,
 }
 
+/// KT-2695 — the ticket a task has in its project's own tracker.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct PlanningTicket {
+    /// The tracker's kind, as the project profile declares it.
+    pub kind: String,
+    /// `pending`, `linked`, `uncertain` (created or not: the answer was lost) or `failed`.
+    pub state: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct PlanningTaskDetail {
@@ -451,6 +467,8 @@ pub struct PlanningTaskDetail {
     pub blocked_reason: Option<String>,
     pub definition_of_done: Vec<PlanningDodItem>,
     pub links: Vec<PlanningTaskLink>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ticket: Option<PlanningTicket>,
     pub blockers: Vec<PlanningTaskSummary>,
     pub blocking: Vec<PlanningTaskSummary>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

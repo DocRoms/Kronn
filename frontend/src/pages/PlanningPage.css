@@ -539,6 +539,7 @@
 
 .planning-detail-form label > span,
 .planning-detail-dod h3,
+.planning-task-ticket h3,
 .planning-detail-links h3 {
   margin: 0;
   color: var(--kr-text-muted);
@@ -551,6 +552,7 @@
 .planning-detail-dod,
 .planning-detail-links,
 .planning-task-workspaces,
+.planning-task-ticket,
 .planning-detail-subtasks,
 .planning-detail-projects,
 .planning-detail-blockers,
@@ -561,6 +563,21 @@
   border: 1px solid var(--kr-border-light);
   border-radius: var(--kr-r-lg);
   background: var(--kr-bg-hover);
+}
+
+.planning-task-ticket {
+  font-size: var(--kr-fs-sm);
+}
+
+.planning-task-ticket p,
+.planning-task-ticket code {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.planning-task-ticket a {
+  color: var(--kr-accent-ink);
+  font-weight: 600;
 }
 
 .planning-task-workspaces h3 {

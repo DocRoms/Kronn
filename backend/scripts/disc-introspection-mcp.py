@@ -438,17 +438,17 @@ TOOLS = [
         "description": (
             "Create a planning task (idea, normal) here or in discussion_id, which works "
             "even with no bound discussion or rejoin_required. Call plan_get again "
-            "immediately before writing. Only write on clear intent. "
-            "DoD: up to 200 nonblank items of 1-500 characters."
+            "immediately before writing. Only write on clear intent."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
                 "title": {"type": "string"},
+                "external": {"type": "boolean", "description": "Also in its tracker."},
                 "discussion_id": {"type": "string"},
                 "idempotency_key": {
                     "type": "string",
-                    "description": "Stable key of this create, per discussion; see tool_manual.",
+                    "description": "See tool_manual.",
                 },
                 "description": {"type": "string"},
                 "status": {
@@ -496,8 +496,7 @@ TOOLS = [
             "Patch a planning task by KT reference or UUID. Only supplied "
             "fields change; null clears parent_id, blocked_reason. "
             "Projects, tags, DoD and links replace theirs; "
-            "add_tags/remove_tags keep the others. "
-            "DoD: up to 200 nonblank items of 1-500 characters."
+            "add_tags/remove_tags keep the others."
         ),
         "inputSchema": {
             "type": "object",
@@ -640,6 +639,7 @@ TOOLS = [
             "properties": {
                 "task_id": {"type": "string"},
                 "role": {"type": "string", "enum": ["owner", "reviewer"]},
+                "start": {"type": "boolean", "description": "Take if free, and start."},
                 "unassign": {"type": "boolean"},
                 "assignee": {
                     "type": "object",
@@ -5261,7 +5261,27 @@ def call_task_create(args):
         body["idempotency_key"] = (
             "mcp-task-create:" + hashlib.sha256(scoped).hexdigest()
         )
-    return _task_ack(_unwrap(_http("POST", "/api/planning/tasks", body)))
+    elif args.get("external") is True:
+        # Without it, a repeated call is another task and another ticket.
+        raise RuntimeError("task_create: `external` needs an `idempotency_key`: repeat it to retry")
+    task = _unwrap(_http("POST", "/api/planning/tasks", body))
+    ack = _task_ack(task)
+    if args.get("external") is True:
+        # The Kronn task stays whatever the tracker answers; calling again with
+        # the same key finds the task, then its ticket.
+        # No answer at all is not a refusal: the ticket may exist.
+        state = "uncertain"
+        try:
+            answer = _http(
+                "POST",
+                f"/api/planning/tasks/{urllib.parse.quote(task['id'], safe='')}/ticket",
+                {"actor": body["actor"]},
+            )
+            state = "failed"
+            ack["ticket"] = _unwrap(answer).get("ticket")
+        except Exception as error:  # a cut connection raises many types
+            ack["ticket"] = {"state": state, "error": str(error)}
+    return ack
 
 
 def call_task_update(args):
@@ -5417,6 +5437,15 @@ def call_task_assign(args):
     if args.get("role") is not None and not unassign:
         body["role"] = args["role"]
     encoded = urllib.parse.quote(task_id, safe="")
+    if args.get("start") is True:
+        if unassign or args.get("role") == "reviewer":
+            raise RuntimeError("task_assign: `start` takes the task as its owner; drop `unassign` and `role`")
+        body.pop("role", None)
+        task = _unwrap(_http("POST", f"/api/planning/tasks/{encoded}/take", body))
+        ack = _task_ack(task)
+        if task.get("ticket"):
+            ack["ticket"] = task["ticket"]
+        return ack
     return _task_ack(_unwrap(_http(
         "DELETE" if unassign else "POST",
         f"/api/planning/tasks/{encoded}/assignees",
@@ -11955,6 +11984,11 @@ _DOD_LIMITS = (
     "invalid item (one-based), length and limit. Correct the list and retry. "
 )
 TOOL_MANUALS["task_create"] = _DOD_LIMITS + (
+    "`external:true` also creates the ticket in the tracker the project's profile declares "
+    "(GitHub, GitLab or Jira). It needs an `idempotency_key`. `ticket.state`: `linked`; `failed` (nothing was created, fix "
+    "`error` and call again with the same key); `pending` (another call is on it); `uncertain` "
+    "(the answer was lost: call again with the same key, Kronn looks for the ticket and never "
+    "creates a second one). A project without a tracker answers `failed`. "
     "Pass `idempotency_key` for a stable retry identity; omitted, `source_message_id` "
     "derives one, so several tasks from one message need distinct explicit keys. "
     "Titles are never identities. A task lands in the room's project unless "
@@ -12057,6 +12091,10 @@ TOOL_MANUALS["disk_usage"] = (
 )
 TOOL_MANUALS["task_exec_launch"] = TOOL_MANUALS["task_exec_prepare"]
 TOOL_MANUALS["task_assign"] = (
+    "`start: true` takes a free task: it checks that nobody has it, assigns you and starts "
+    "it, in one step, then does the same on its ticket when it has one. It refuses with the "
+    "name of whoever has it. A `ticket.error` means that the tracker did not confirm: the "
+    "task is yours in Kronn only. `task_id` also takes the address of the ticket.\n\n"
     "Without `assignee` it assigns YOU: your exact joined CLI session, resolved "
     "by Kronn from your durable session id. `role` is optional: `owner` = doing "
     "it, `reviewer` = reviewing it. To assign another agent, pass `assignee` "

@@ -1256,6 +1256,21 @@ function PlanningDetailForm({
         )}
       <TaskDescription value={description} onChange={setDescription} />
       <LiveExecutionLink taskId={task.id} onOpen={discussionId => onNavigateDiscussion(discussionId, { planTaskId: task.id })} />
+      {task.ticket && (
+        <section className="planning-task-ticket" data-state={task.ticket.state}>
+          <h3>{t('planning.ticket')}</h3>
+          {task.ticket.url && task.ticket.key
+            ? <a href={task.ticket.url} target="_blank" rel="noreferrer">{task.ticket.key}</a>
+            : <p>{t(`planning.ticket.${task.ticket.state === 'uncertain' || task.ticket.state === 'pending' ? task.ticket.state : 'failed'}`)}</p>}
+          {task.ticket.url && task.ticket.error && <p>{t('planning.ticket.unconfirmed')}</p>}
+          {task.ticket.error && (
+            <details>
+              <summary>{t('planning.ticket.details')}</summary>
+              <code>{task.ticket.error}</code>
+            </details>
+          )}
+        </section>
+      )}
       {(task.workspaces?.length ?? 0) > 0 && (
         <section className="planning-task-workspaces">
           <h3>{t('planning.workspaces')}</h3>
