@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { render, screen, act, cleanup, fireEvent, waitFor, within } from '@testing-library/react';
 import { useMemo, useRef, useState } from 'react';
+import { foldOrchestrationRuns } from '../../lib/orchestrationFold';
 import { I18nProvider } from '../../lib/I18nContext';
 import { expectOnePrimary } from '../../test/onePrimary';
 import { loadDraft } from '../../lib/chat-drafts';
@@ -8,6 +9,8 @@ import { clearReplyDraft, loadReplyDraft } from '../../lib/chat-reply-drafts';
 import type { DiscussionMessage, ExecutionDiscussionLink } from '../../types/generated';
 import type * as ApiModule from '../../lib/api';
 import type * as AssetsPanelModule from '../../components/DiscussionAssetsPanel';
+
+vi.mock('../../lib/orchestrationFold', { spy: true });
 
 // Mock SpeechSynthesis API
 const mockCancel = vi.fn();
@@ -2016,6 +2019,35 @@ describe('DiscussionsPage', () => {
     expect(response).toHaveTextContent('Claude Code attend un créneau libre');
     // The generic wording would hide the distinction the phase exists to make.
     expect(response).not.toHaveTextContent('Claude Code travaille');
+  });
+
+  it('updates the live reply without rebuilding the stored transcript for each chunk', async () => {
+    const discussion = {
+      ...makeListDiscussion('d-live', 1),
+      messages: [{
+        id: 'question', role: 'User' as const, channel: 'main' as const, content: 'Une question',
+        agent_type: null, timestamp: '2026-09-01T10:00:00Z', tokens_used: 0, auth_mode: null,
+      }],
+    };
+    vi.mocked(discussionsApi.get).mockResolvedValue(discussion);
+    const props = {
+      ...liftedProps(), projects: [], agents: [], allDiscussions: [discussion], configLanguage: 'fr',
+      agentAccess: null, refetchDiscussions: noop, refetchProjects: noop, onNavigate: noop, toast: toastFn,
+      initialActiveDiscussionId: discussion.id, sendingMap: { [discussion.id]: true },
+    };
+    const transcript = (text: string) => (
+      <DiscussionsPage {...props} streamingMap={{ [discussion.id]: text }} />
+    );
+    const view = await wrap(transcript('Premier fragment'));
+    const reply = await screen.findByTestId('streaming-agent-ClaudeCode');
+    await waitFor(() => expect(reply).toHaveTextContent('Premier fragment'));
+    const builds = vi.mocked(foldOrchestrationRuns).mock.calls.length;
+    expect(builds).toBeGreaterThan(0);
+    for (const text of ['Premier fragment puis', 'Premier fragment puis fin']) {
+      await act(async () => { view.rerender(<I18nProvider>{transcript(text)}</I18nProvider>); });
+      await waitFor(() => expect(reply).toHaveTextContent(text));
+    }
+    expect(foldOrchestrationRuns).toHaveBeenCalledTimes(builds);
   });
 
   it('keeps the latest local chunks visible when an accepted stream disconnects', async () => {
