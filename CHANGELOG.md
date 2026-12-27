@@ -140,6 +140,7 @@ Release notes for 0.9.3 and earlier are available in the
 
 ### Changed
 
+- The code viewer renders a window of lines in large files. Loading Git annotations during a search preserves the reading position (KT-1071).
 - Long discussions open on the latest 80 grouped rows. Earlier and later messages stay accessible through paging, search and reply links (KT-733).
 - Discussions keep the saved messages in place as a live reply grows, reducing the work done on every text update (KT-1051).
 - Tasks: an agent can take a free task and start it in one step, and create a

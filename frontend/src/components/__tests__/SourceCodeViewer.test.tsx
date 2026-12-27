@@ -643,6 +643,58 @@ describe('SourceCodeViewer', () => {
       .toEqual(['project-1', 'src/main.rs']);
   });
 
+  it('keeps the scroll position and current mark when annotations arrive during a search', async () => {
+    const original = Element.prototype.scrollIntoView;
+    const scrolled = vi.fn();
+    Element.prototype.scrollIntoView = scrolled;
+    try {
+      const { container } = render(<SourceCodeViewer projectId="project-1" />);
+      const input = await screen.findByRole('textbox', { name: 'projects.source.search' });
+      fireEvent.change(input, { target: { value: 'println' } });
+      await waitFor(() => expect(container.querySelector('mark[data-active="true"]')).toBeTruthy());
+      const mark = container.querySelector('mark[data-active="true"]');
+      scrolled.mockClear();
+      fireEvent.click(screen.getByRole('button', { name: 'projects.source.annotate' }));
+      await screen.findByTestId('source-blame-button');
+      expect(scrolled).not.toHaveBeenCalled();
+      expect(container.querySelector('mark[data-active="true"]')).toBe(mark);
+    } finally {
+      Element.prototype.scrollIntoView = original;
+    }
+  });
+
+  it('bounds a 50,000-line file and finds matches outside the current window', async () => {
+    const content = Array.from({ length: 50_000 }, (_, i) =>
+      i === 3 || i === 49_997 ? 'fn needle() {}' : 'let value = 42;').join('\n');
+    vi.mocked(projects.readSourceFile).mockResolvedValue({ path: 'src/main.rs', content });
+    vi.mocked(projects.searchSourceFiles).mockResolvedValue([{ path: 'src/main.rs', match_count: 2 }]);
+    const { container } = render(
+      <SourceCodeViewer projectId="project-1" initialPath="src/main.rs" initialLine={40_000} />,
+    );
+    await waitFor(() => expect(container.querySelector('.source-line--target')).toHaveAttribute('data-line', '40000'));
+    const scroll = container.querySelector('.source-code-scroll');
+    if (!(scroll instanceof HTMLElement)) throw Error('Missing source pane');
+    const checkSize = () => {
+      expect(scroll.querySelectorAll('.source-line')).toHaveLength(240);
+      const walker = document.createTreeWalker(scroll, NodeFilter.SHOW_ALL);
+      let nodes = 0;
+      while (walker.nextNode()) nodes++;
+      expect(nodes).toBeLessThan(3500);
+    };
+    checkSize();
+    fireEvent.scroll(scroll, { target: { scrollTop: 20 * 999 } });
+    expect(scroll.querySelector('[data-line="1000"]')).toHaveTextContent('let value = 42;');
+    expect(scroll.querySelector('[data-line="40000"]')).toBeNull();
+    const input = screen.getByRole('textbox', { name: 'projects.source.search' });
+    fireEvent.change(input, { target: { value: 'fn needle' } });
+    const next = await screen.findByTitle('ui.key.enter');
+    expect(scroll.querySelector('[data-line="4"] mark[data-active="true"]')).toBeTruthy();
+    fireEvent.click(next);
+    await waitFor(() => expect(scroll.querySelector('[data-line="49998"] mark[data-source-hl="1"]'))
+      .toHaveAttribute('data-active', 'true'));
+    checkSize();
+  });
+
   it('navigates to the next highlighted occurrence', async () => {
     vi.mocked(projects.readSourceFile).mockResolvedValue({
       path: 'src/main.rs',

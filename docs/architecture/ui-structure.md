@@ -118,7 +118,7 @@ entry is an arrival like any other.
   nothing (the default file of a project's code view) is written into the
   address in place, so the entry names what it shows; content that arrives
   late follows the address of the moment, not the one it was asked for.
-  `[src: file: frontend/src/components/SourceCodeViewer.tsx:254-260#defaultPath]`
+  `[src: file: frontend/src/components/SourceCodeViewer.tsx:255-261#defaultPath]`
   The bare address of a page that remembers its last visit
   is resolved by the route, never by the page. Nothing crosses pages through
   `sessionStorage`: a deep link is an address, plus an arrival intent for
@@ -300,6 +300,27 @@ name and wrap together. The documentation badge opens the existing review
 or audit view. The primary audit action sits directly beside Details.
 `[src: file: frontend/src/components/ProjectCard.tsx#headerStatuses]`
 `[src: file: frontend/src/components/DocStateSummary.tsx:41-51#StatusBadge]`
+
+## Project source viewer (KT-1071)
+
+Large files keep up to 240 unwrapped rows mounted. Empty space before and
+after them represents the rest of the file at 20 pixels per line. Deep links
+and search navigation mount their destination before scrolling. Search counts
+span the file, including matches split across syntax colours. Loading Git
+annotations leaves the reader's scroll position alone.
+[src: file: frontend/src/hooks/useSourceWindow.ts#useSourceWindow]
+[src: file: frontend/src/components/SourceCodeViewer.tsx#applySourceHighlights]
+
+Run `node e2e/perf/source-window.mjs` from `frontend/` with Playwright's
+Chromium installed. The fixture contains 50,000 Rust lines. It checks a
+direct link to line 40,000, a scroll to line 1,000, and a search with matches
+at lines 4 and 49,998. Chromium 159 showed each target with at most 240 rows
+and 3,127 nodes. The same fixture in happy-dom measured 3,121 nodes
+inside the scrolling pane at the direct link and 3,127 at the final match.
+The test caps this fixture at 3,500 nodes. Token density and annotations
+affect the node count per row.
+[src: file: frontend/src/components/__tests__/SourceCodeViewer.test.tsx:646-697]
+[src: file: frontend/e2e/perf/source-window.mjs#measure]
 
 ## Project access in discussions
 
