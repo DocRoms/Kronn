@@ -101,6 +101,26 @@ const mkStep = (over: Partial<WorkflowStep>): WorkflowStep => ({
   ...over,
 });
 
+const attempt = (over: Partial<WorkflowAgentAttempt>): WorkflowAgentAttempt => ({
+  id: 1,
+  role: 'Initial',
+  retry: 1,
+  agent: 'Ollama',
+  tier: 'default',
+  connection_id: null,
+  requested_model: null,
+  resolved_model: 'qwen3.8:27b-mlx',
+  model_applied: null,
+  observed_models: [],
+  format_fallback: false,
+  started_at: '2026-09-23T15:40:21Z',
+  duration_ms: 7_800,
+  succeeded: true,
+  session_id: null,
+  cost_usd: null,
+  ...over,
+});
+
 describe('RunDetail — step_kind snapshot badges (run history honesty)', () => {
   beforeEach(() => {
     // Some tests render a Running run; freeze Date.now so the elapsed
@@ -153,32 +173,12 @@ describe('RunDetail — step_kind snapshot badges (run history honesty)', () => 
     const run = mkRun({
       step_results: [mkResult({ step_kind: 'Agent', step_agent: 'Ollama' })],
     });
-    const steps = [mkStep({ name: 'main', agent_settings: { tier: 'reasoning' } as WorkflowStep['agent_settings'] })];
+    const steps = [mkStep({ name: 'main', agent_settings: { tier: 'reasoning' } })];
     render(<RunDetail run={run} workflowSteps={steps} onDelete={() => {}} />);
     expect(screen.getByText('wf.modelUnknown')).toBeInTheDocument();
     expect(screen.queryByText('reasoning')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /main/ }));
     expect(screen.queryByTestId('wf-agent-provenance')).not.toBeInTheDocument();
-  });
-
-  const attempt = (over: Partial<WorkflowAgentAttempt>): WorkflowAgentAttempt => ({
-    id: 1,
-    role: 'Initial',
-    retry: 1,
-    agent: 'Ollama',
-    tier: 'default',
-    connection_id: null,
-    requested_model: null,
-    resolved_model: 'qwen3.8:27b-mlx',
-    model_applied: null,
-    observed_models: [],
-    format_fallback: false,
-    started_at: '2026-09-23T15:40:21Z',
-    duration_ms: 7_800,
-    succeeded: true,
-    session_id: null,
-    cost_usd: null,
-    ...over,
   });
 
   it('lists every attempt and marks the one whose output was kept', () => {
@@ -282,7 +282,7 @@ describe('RunDetail — step_kind snapshot badges (run history honesty)', () => 
         },
       })],
     });
-    const steps = [mkStep({ agent_settings: { connection_id: currentConnection } as WorkflowStep['agent_settings'] })];
+    const steps = [mkStep({ agent_settings: { connection_id: currentConnection } })];
     render(<RunDetail run={run} workflowSteps={steps} onDelete={() => {}} />);
     fireEvent.click(screen.getByRole('button', { name: /main/ }));
     const list = screen.getByTestId('wf-agent-provenance');
@@ -683,12 +683,10 @@ describe('RunDetail — status chips and interrupted resume trail', () => {
   // KT-2088 — a Failed run resumes from its failed step only while it can.
   it('offers to resume a failed run from its failed step only while it is resumable', () => {
     const onResume = vi.fn();
-    const failed = mkRun({
-      status: 'Failed',
-      state: {
-        '__kronn.resumable_failure': JSON.stringify({ version: 1, step_name: 'second', step_type: 'JsonData' }),
-      },
-    });
+    const state = {
+      '__kronn.resumable_failure': JSON.stringify({ version: 1, step_name: 'second', step_type: 'JsonData' }),
+    };
+    const failed = mkRun({ status: 'Failed', state });
     const { unmount } = render(<RunDetail run={failed} onDelete={() => {}} onResume={onResume} />);
     const button = screen.getByTestId('resume-failed-run');
     expect(button).toHaveAttribute('title', 'wf.resumeFailedHint:second');
@@ -698,9 +696,9 @@ describe('RunDetail — status chips and interrupted resume trail', () => {
 
     for (const run of [
       mkRun({ status: 'Failed', state: {} }),
-      mkRun({ status: 'Failed', run_type: 'batch', state: failed.state }),
-      mkRun({ status: 'Failed', parent_run_id: 'parent', state: failed.state }),
-      mkRun({ status: 'Success', state: failed.state }),
+      mkRun({ status: 'Failed', run_type: 'batch', state }),
+      mkRun({ status: 'Failed', parent_run_id: 'parent', state }),
+      mkRun({ status: 'Success', state }),
     ]) {
       const { unmount: drop } = render(<RunDetail run={run} onDelete={() => {}} onResume={onResume} />);
       expect(screen.queryByTestId('resume-failed-run')).toBeNull();
@@ -1778,7 +1776,7 @@ describe('RunDetail — sub-workflow provenance', () => {
 describe('RunDetail — the run total counts every execution', () => {
   const reason = mkResult({
     step_name: 'reason', tokens_used: 17635,
-    agent_provenance: { attempts: [{ cost_usd: 1.4 }], selected_attempt: 1 } as unknown as StepResult['agent_provenance'],
+    agent_provenance: { attempts: [attempt({ cost_usd: 1.4 })], selected_attempt: 1 },
   });
   const run = mkRun({ tokens_used: 17635, step_results: [reason] });
 

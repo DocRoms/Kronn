@@ -426,7 +426,7 @@ describe('UnsafeStepsPanel', () => {
       ...fixable,
       step_name: 'touch',
       phase,
-      source_alias,
+      ...(source_alias !== undefined && { source_alias }),
       args: ['touch', placeholder],
       command: 'kronn-test-tool',
       placeholder,
@@ -443,7 +443,8 @@ describe('UnsafeStepsPanel', () => {
     ]);
     const staleOf = (phase: string, source_alias?: string): WorkflowBlocker => ({
       workflow_id: 'wf-1', workflow_name: 'PR review', step: 'touch', on_failure: false,
-      kind: 'validation_error', phase, source_alias, reason: 'stale_command',
+      kind: 'validation_error', phase, reason: 'stale_command',
+      ...(source_alias !== undefined && { source_alias }),
       message: `stale ${phase} ${source_alias ?? ''}`, action: 'Edit the step', human_only: false,
     });
     readiness.mockResolvedValue({ workflow_id: 'wf-1', workflow_name: 'PR review', enabled: true, ready: false, blockers: [staleOf('setup'), staleOf('source', 'a')], human_approval_count: 0, checked_workflow_ids: ['wf-1'], summary: '' } as WorkflowReadiness);
@@ -604,10 +605,9 @@ describe('UnsafeStepsPanel', () => {
 
     it('gives a readable reason, the code only in its tooltip', async () => {
       unsafeSteps.mockResolvedValue([]);
-      readiness.mockResolvedValue(waiting([
-        qeBlocker(),
-        qeBlocker({ step: 'later', reason: 'a_reason_this_build_does_not_know', kind: 'validation_error', quick_exec: undefined }),
-      ]));
+      const unknownBlocker = qeBlocker({ step: 'later', reason: 'a_reason_this_build_does_not_know', kind: 'validation_error' });
+      delete unknownBlocker.quick_exec;
+      readiness.mockResolvedValue(waiting([qeBlocker(), unknownBlocker]));
       listQuickExecs.mockResolvedValue([exec('qe-count', 'Compter')]);
       const { container } = render(<UnsafeStepsPanel workflow={workflow} onApply={vi.fn()} />);
       const [known, unknown] = await screen.findAllByTestId('blocker-reason');

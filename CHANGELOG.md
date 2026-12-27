@@ -716,6 +716,7 @@ Release notes for 0.9.3 and earlier are available in the
 - Startup skips two redundant reads of each key vault when the keychain and sidecar agree. Kronn still checks before writing and verifies that the key can be read back (KT-708).
 - Navigation and requests omit absent options. Retried messages keep their recipients, and clearing a shadow setting removes the override. TypeScript 6 and 7 report 309 fewer optional property errors (KT-2609).
 - The workflow wizard omits cleared step overrides and empty creation options. Updates keep explicit resets for concurrency settings, guards and retention (KT-2609).
+- Workflow and run details omit unavailable actions and project filters. A child run without a link to its root has no direct resume action (KT-2609).
 
 ### Internal
 

@@ -519,7 +519,7 @@ function RunGatePanel({
       {...panel}
       allowRequestChanges={allowRequestChanges}
       requestChangesTargets={current?.targets ?? []}
-      choicesFailure={current?.failure}
+      {...(current?.failure && { choicesFailure: current.failure })}
     />
   );
 }
