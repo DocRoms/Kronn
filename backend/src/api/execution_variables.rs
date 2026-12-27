@@ -38,17 +38,28 @@ pub async fn preview(
         .filter(|variable| !variable.requires_user_input())
         .collect();
     if variables.is_empty() {
-        return Json(ApiResponse::err("No project-provided variable to preview"));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::PreviewEmpty,
+            "No project-provided variable to preview",
+        ));
     }
     if let Some(error) = variables
         .iter()
         .find_map(|variable| variable.validate_source().err())
     {
-        return Json(ApiResponse::err(error));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::QuickVariablesInvalid,
+            error,
+        ));
     }
     let secret = match state.config.read().await.encryption_secret.clone() {
         Some(secret) => secret,
-        None => return Json(ApiResponse::err("Snapshot key unavailable")),
+        None => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::SnapshotKeyUnavailable,
+                "Snapshot key unavailable",
+            ))
+        }
     };
     let run_id = uuid::Uuid::new_v4().to_string();
     let project_id = request.project_id;
@@ -95,11 +106,17 @@ pub async fn preview(
             run_id,
             metadata,
         })),
-        Ok(Err(failures)) => Json(ApiResponse::err(format!(
-            "preflight_failed:{}",
-            serde_json::to_string(&failures).unwrap_or_default()
-        ))),
-        Err(error) => Json(ApiResponse::err(format!("Preview failed: {error}"))),
+        Ok(Err(failures)) => Json(ApiResponse::err_coded(
+            ApiErrorCode::PreviewVariables,
+            format!(
+                "preflight_failed:{}",
+                serde_json::to_string(&failures).unwrap_or_default()
+            ),
+        )),
+        Err(error) => Json(ApiResponse::err_coded(
+            ApiErrorCode::PreviewFailed,
+            format!("Preview failed: {error}"),
+        )),
     }
 }
 
@@ -118,8 +135,14 @@ pub async fn metadata(
         .await
     {
         Ok(Some(value)) => Json(ApiResponse::ok(value)),
-        Ok(None) => Json(ApiResponse::err("Execution variable snapshot not found")),
-        Err(error) => Json(ApiResponse::err(format!("DB error: {error}"))),
+        Ok(None) => Json(ApiResponse::err_coded(
+            ApiErrorCode::PreviewMissing,
+            "Execution variable snapshot not found",
+        )),
+        Err(error) => Json(ApiResponse::err_coded(
+            ApiErrorCode::PreviewRead,
+            format!("DB error: {error}"),
+        )),
     }
 }
 

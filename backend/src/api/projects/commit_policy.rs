@@ -91,14 +91,22 @@ pub async fn get(
                 "Project not found",
             ))
         }
-        Err(error) => return Json(ApiResponse::err(format!("DB error: {error}"))),
+        Err(error) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::ProjectReadFailed,
+                format!("DB error: {error}"),
+            ))
+        }
     };
     let repo = crate::core::scanner::resolve_host_path(&project.path);
     if !repo.exists() {
-        return Json(ApiResponse::err(format!(
-            "Project path not found: {}",
-            repo.display()
-        )));
+        return Json(
+            ApiResponse::err_coded(
+                ApiErrorCode::ProjectPathMissing,
+                format!("Project path not found: {}", repo.display()),
+            )
+            .with_error_params([("folder".into(), repo.display().to_string())].into()),
+        );
     }
     let settings = project
         .workspace
@@ -107,6 +115,9 @@ pub async fn get(
     // Several `git` runs: off the async workers.
     match tokio::task::spawn_blocking(move || view_of(&repo, &settings)).await {
         Ok(view) => Json(ApiResponse::ok(view)),
-        Err(error) => Json(ApiResponse::err(format!("commit policy failed: {error}"))),
+        Err(error) => Json(ApiResponse::err_coded(
+            ApiErrorCode::CommitPolicyRead,
+            format!("commit policy failed: {error}"),
+        )),
     }
 }

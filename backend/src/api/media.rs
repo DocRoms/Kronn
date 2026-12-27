@@ -20,7 +20,9 @@ use sha2::{Digest, Sha256};
 
 use crate::agents::media_worker::DEFAULT_DEADLINE;
 use crate::db::media_jobs::{self, NewMediaJob};
-use crate::models::{ApiResponse, MediaJobStatus, MediaModality, MediaParams, MediaReferenceMode};
+use crate::models::{
+    ApiErrorCode, ApiResponse, MediaJobStatus, MediaModality, MediaParams, MediaReferenceMode,
+};
 use crate::AppState;
 
 /// Hard ceilings for any caller. The human UI shows an estimate before sending;
@@ -171,22 +173,35 @@ pub async fn generate(
 ) -> Json<ApiResponse<GenerateMediaResponse>> {
     let prompt = req.prompt.trim().to_string();
     if prompt.is_empty() {
-        return Json(ApiResponse::err("prompt is required".to_string()));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::MediaPrompt,
+            "prompt is required".to_string(),
+        ));
     }
 
     if let Some(duration) = req.duration_secs {
         if duration == 0 || duration > MAX_DURATION_SECS {
-            return Json(ApiResponse::err(format!(
-                "duration must be between 1 and {MAX_DURATION_SECS} seconds"
-            )));
+            return Json(
+                ApiResponse::err_coded(
+                    ApiErrorCode::MediaDuration,
+                    format!("duration must be between 1 and {MAX_DURATION_SECS} seconds"),
+                )
+                .with_error_params([("max".into(), MAX_DURATION_SECS.to_string())].into()),
+            );
         }
     }
     if let Some(resolution) = req.resolution.as_deref() {
         if !ALLOWED_RESOLUTIONS.contains(&resolution) {
-            return Json(ApiResponse::err(format!(
-                "resolution must be one of {}",
-                ALLOWED_RESOLUTIONS.join(", ")
-            )));
+            return Json(
+                ApiResponse::err_coded(
+                    ApiErrorCode::MediaResolution,
+                    format!(
+                        "resolution must be one of {}",
+                        ALLOWED_RESOLUTIONS.join(", ")
+                    ),
+                )
+                .with_error_params([("choices".into(), ALLOWED_RESOLUTIONS.join(", "))].into()),
+            );
         }
     }
 
@@ -225,11 +240,14 @@ pub async fn generate(
     let (connection, all_connections) = match resolved {
         Ok((Some(ConnectionReference::Found(connection)), all)) => (*connection, all),
         Ok((Some(ConnectionReference::Missing), all)) => {
-            return Json(ApiResponse::err(format!(
-                "unknown connection `{}`. {}",
-                named.unwrap_or_default(),
-                usable_connections(&all, req.modality)
-            )))
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::MediaConnection,
+                format!(
+                    "unknown connection `{}`. {}",
+                    named.unwrap_or_default(),
+                    usable_connections(&all, req.modality)
+                ),
+            ))
         }
         Ok((Some(ConnectionReference::Ambiguous(candidates)), _)) => {
             let ids = candidates
@@ -237,10 +255,13 @@ pub async fn generate(
                 .map(|candidate| format!("`{}` ({})", candidate.id, candidate.display_name))
                 .collect::<Vec<_>>()
                 .join(", ");
-            return Json(ApiResponse::err(format!(
-                "`{}` names several connections; pass one of their ids: {ids}",
-                named.unwrap_or_default()
-            )));
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::MediaConnection,
+                format!(
+                    "`{}` names several connections; pass one of their ids: {ids}",
+                    named.unwrap_or_default()
+                ),
+            ));
         }
         // Select only an unambiguous provider, as for name-based resolution.
         Ok((None, all)) => {
@@ -250,26 +271,42 @@ pub async fn generate(
             match (candidates.next().cloned(), candidates.next()) {
                 (Some(only), None) => (only, all),
                 (Some(_), Some(_)) => {
-                    return Json(ApiResponse::err(format!(
-                        "several connections can generate a {}; name the one to use. {}",
-                        req.modality.as_str(),
-                        usable_connections(&all, req.modality)
-                    )))
+                    return Json(ApiResponse::err_coded(
+                        ApiErrorCode::MediaConnection,
+                        format!(
+                            "several connections can generate a {}; name the one to use. {}",
+                            req.modality.as_str(),
+                            usable_connections(&all, req.modality)
+                        ),
+                    ))
                 }
-                _ => return Json(ApiResponse::err(usable_connections(&all, req.modality))),
+                _ => {
+                    return Json(ApiResponse::err_coded(
+                        ApiErrorCode::MediaConnection,
+                        usable_connections(&all, req.modality),
+                    ))
+                }
             }
         }
-        Err(e) => return Json(ApiResponse::err(format!("failed to read connection: {e}"))),
+        Err(e) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::MediaConnectionRead,
+                format!("failed to read connection: {e}"),
+            ))
+        }
     };
 
     // The slot, not the request, decides the model.
     let Some(model) = media_slot(&connection, req.modality) else {
-        return Json(ApiResponse::err(format!(
-            "connection '{}' has no {} model configured. {}",
-            connection.display_name,
-            req.modality.as_str(),
-            usable_connections(&all_connections, req.modality)
-        )));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::MediaConnection,
+            format!(
+                "connection '{}' has no {} model configured. {}",
+                connection.display_name,
+                req.modality.as_str(),
+                usable_connections(&all_connections, req.modality)
+            ),
+        ));
     };
 
     if req
@@ -277,7 +314,8 @@ pub async fn generate(
         .as_deref()
         .is_some_and(|expected| expected != model)
     {
-        return Json(ApiResponse::err(
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::MediaModelChanged,
             "the configured model changed; reload its capabilities before generating",
         ));
     }
@@ -292,7 +330,12 @@ pub async fn generate(
     let resolved = tokio::sync::OnceCell::new();
     let references = match resolve_references(&state, &req, &connection, &model, &resolved).await {
         Ok(references) => references,
-        Err(message) => return Json(ApiResponse::err(message)),
+        Err(message) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::MediaReferences,
+                message,
+            ))
+        }
     };
 
     // Same rule, applied to the numbers: a value the model's own catalogue
@@ -302,7 +345,7 @@ pub async fn generate(
     if let Err(message) =
         refuse_unadvertised_params(&state, &connection, &model, &req, &resolved).await
     {
-        return Json(ApiResponse::err(message));
+        return Json(ApiResponse::err_coded(ApiErrorCode::MediaOptions, message));
     }
 
     // Every non-DB validation has passed. From here on, the discussion (when
@@ -315,8 +358,9 @@ pub async fn generate(
         .map(|key| !(8..=200).contains(&key.len()))
         .unwrap_or(false)
     {
-        return Json(ApiResponse::err(
-            "idempotency_key must contain between 8 and 200 characters".to_string(),
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::MediaRequestKey,
+            "idempotency_key must contain between 8 and 200 bytes".to_string(),
         ));
     }
 
@@ -369,9 +413,10 @@ pub async fn generate(
             }
             Ok(None) => {}
             Err(e) => {
-                return Json(ApiResponse::err(format!(
-                    "failed to check idempotency key: {e}"
-                )))
+                return Json(ApiResponse::err_coded(
+                    ApiErrorCode::MediaQueueFailed,
+                    format!("failed to check idempotency key: {e}"),
+                ))
             }
         }
     }
@@ -420,7 +465,12 @@ pub async fn generate(
                         requested_discussion_id.as_deref(),
                     ));
                 }
-                _ => return Json(ApiResponse::err(format!("failed to queue job: {e}"))),
+                _ => {
+                    return Json(ApiResponse::err_coded(
+                        ApiErrorCode::MediaQueueFailed,
+                        format!("failed to queue job: {e}"),
+                    ))
+                }
             }
         }
     };
@@ -530,14 +580,18 @@ fn idempotent_response(
             .map(|id| existing.discussion_id.as_deref() == Some(id))
             .unwrap_or(true);
     if !same_intention {
-        return ApiResponse::err(
+        return ApiResponse::err_coded(
+            ApiErrorCode::MediaRequestKey,
             "idempotency_key was already used for a different media request".to_string(),
         );
     }
     let (Some(discussion_id), Some(message_id)) =
         (existing.discussion_id.clone(), existing.message_id.clone())
     else {
-        return ApiResponse::err("idempotent media job has no discussion anchor".to_string());
+        return ApiResponse::err_coded(
+            ApiErrorCode::MediaQueueFailed,
+            "idempotent media job has no discussion anchor".to_string(),
+        );
     };
     ApiResponse::ok(GenerateMediaResponse {
         job_id: existing.id.clone(),
@@ -847,8 +901,14 @@ pub async fn get_job(
             last_error: job.last_error,
             attempts: job.attempts,
         })),
-        Ok(None) => Json(ApiResponse::err(format!("unknown media job: {id}"))),
-        Err(e) => Json(ApiResponse::err(format!("failed to read job: {e}"))),
+        Ok(None) => Json(ApiResponse::err_coded(
+            ApiErrorCode::MediaJobMissing,
+            format!("unknown media job: {id}"),
+        )),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::MediaJobRead,
+            format!("failed to read job: {e}"),
+        )),
     }
 }
 
@@ -977,12 +1037,17 @@ pub async fn estimate(
     let connection = match connection_by_id(&state, &query.connection_id).await {
         Ok(Some(connection)) => connection,
         Ok(None) => {
-            return Json(ApiResponse::err(format!(
-                "unknown connection: {}",
-                query.connection_id
-            )))
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::MediaConnection,
+                format!("unknown connection: {}", query.connection_id),
+            ))
         }
-        Err(e) => return Json(ApiResponse::err(format!("failed to read connection: {e}"))),
+        Err(e) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::MediaConnectionRead,
+                format!("failed to read connection: {e}"),
+            ))
+        }
     };
 
     let model = match query.modality {
@@ -990,11 +1055,14 @@ pub async fn estimate(
         MediaModality::Video => connection.video_model.clone(),
     };
     let Some(model) = model.filter(|m| !m.trim().is_empty()) else {
-        return Json(ApiResponse::err(format!(
-            "connection '{}' has no {} model configured",
-            connection.display_name,
-            query.modality.as_str()
-        )));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::MediaConnection,
+            format!(
+                "connection '{}' has no {} model configured",
+                connection.display_name,
+                query.modality.as_str()
+            ),
+        ));
     };
 
     let probe_model = model.clone();
@@ -1005,7 +1073,12 @@ pub async fn estimate(
         .await
     {
         Ok(observed) => observed,
-        Err(e) => return Json(ApiResponse::err(format!("failed to read past cost: {e}"))),
+        Err(e) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::MediaEstimate,
+                format!("failed to read past cost: {e}"),
+            ))
+        }
     };
 
     let (estimated_usd, samples) = match observed {
@@ -1139,6 +1212,25 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn media_refusals_report_the_request_limits_before_selecting_a_provider() {
+        let state = media_state(vec![]).await;
+        let mut req = ask_without_a_connection("video");
+        req.duration_secs = Some(MAX_DURATION_SECS + 1);
+        let Json(duration) = generate(State(state.clone()), None, Json(req)).await;
+        assert_eq!(duration.error_code.as_deref(), Some("media_duration"));
+        assert_eq!(duration.error_params["max"], MAX_DURATION_SECS.to_string());
+
+        let mut req = ask_without_a_connection("video");
+        req.resolution = Some("unknown".into());
+        let Json(resolution) = generate(State(state), None, Json(req)).await;
+        assert_eq!(resolution.error_code.as_deref(), Some("media_resolution"));
+        assert_eq!(
+            resolution.error_params["choices"],
+            ALLOWED_RESOLUTIONS.join(", ")
+        );
+    }
+
+    #[tokio::test]
     async fn no_connection_named_uses_the_only_one_that_can_serve_the_modality() {
         let state = media_state(vec![
             openrouter(),
@@ -1243,6 +1335,7 @@ mod tests {
             Json(ask("google/veo-3.1-lite", "video")),
         )
         .await;
+        assert_eq!(refused.error_code.as_deref(), Some("media_connection"));
         let error = refused.error.unwrap();
         assert!(
             error.starts_with("unknown connection `google/veo-3.1-lite`"),
@@ -1795,20 +1888,28 @@ pub async fn model_capabilities(
     let connection = match connection_by_id(&state, &query.connection_id).await {
         Ok(Some(connection)) => connection,
         Ok(None) => {
-            return Json(ApiResponse::err(format!(
-                "unknown connection: {}",
-                query.connection_id
-            )))
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::MediaConnection,
+                format!("unknown connection: {}", query.connection_id),
+            ))
         }
-        Err(e) => return Json(ApiResponse::err(format!("failed to read connection: {e}"))),
+        Err(e) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::MediaConnectionRead,
+                format!("failed to read connection: {e}"),
+            ))
+        }
     };
 
     let Some(model) = configured_media_model(&connection, query.modality) else {
-        return Json(ApiResponse::err(format!(
-            "connection '{}' has no {} model configured",
-            connection.display_name,
-            query.modality.as_str()
-        )));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::MediaConnection,
+            format!(
+                "connection '{}' has no {} model configured",
+                connection.display_name,
+                query.modality.as_str()
+            ),
+        ));
     };
 
     let capabilities = advertised_capabilities(&state, &connection, &model, query.modality).await;

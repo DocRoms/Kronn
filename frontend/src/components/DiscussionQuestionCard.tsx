@@ -21,7 +21,7 @@ import { canAnswerTogether, draftsOf, holdDraft, useDraftCount } from '../lib/qu
 import { QuestionRevealContext } from '../lib/questionReveal';
 import { settingsSectionPath } from '../lib/routes';
 import { isStrongDeclined } from '../lib/strongConfirm';
-import { localizedRefusal, userError } from '../lib/userError';
+import { refusalWithFallback, localizedRefusal, userError } from '../lib/userError';
 import type {
   AnswerDiscussionQuestionRequest, DiscussionQuestion, DiscussionQuestionAnswer, DiscussionQuestionEvent,
 } from '../types/generated';
@@ -251,7 +251,7 @@ function QuestionBody({
       renewKey();
       setCommented(true);
     } catch (cause) {
-      setError(userError(cause));
+      setError(refusalWithFallback(cause, undefined, userError(cause)));
       refreshDiscussionQuestions(discussionId);
     } finally {
       inFlight.current = false;
@@ -276,7 +276,7 @@ function QuestionBody({
       });
       applyAnsweredQuestion(discussionId, updated);
     } catch (cause) {
-      setError(userError(cause));
+      setError(refusalWithFallback(cause, undefined, userError(cause)));
       setRefocusDecline(true);
       refreshDiscussionQuestions(discussionId);
     } finally {
@@ -296,7 +296,7 @@ function QuestionBody({
       });
       applyAnsweredQuestion(discussionId, updated);
     } catch (cause) {
-      setError(userError(cause));
+      setError(refusalWithFallback(cause, undefined, userError(cause)));
       refreshDiscussionQuestions(discussionId);
     } finally {
       inFlight.current = false;

@@ -1,3 +1,4 @@
+import { settingsRefusal } from '../../lib/userError';
 import { useState, useEffect, useMemo, useRef } from 'react';
 import { Leaf, ExternalLink, Loader2, Info, X, Square, ChevronDown, ChevronUp } from 'lucide-react';
 import { rtk as rtkApi, agents as agentsApi } from '../../lib/api';
@@ -203,7 +204,7 @@ export function CompressionSection({ agents, onActivated, toast, ignoredAgents, 
         }
       }
     } catch (e) {
-      toast?.(t('config.rtk.activateError'), 'error', {
+      toast?.(settingsRefusal(e, t, t('config.rtk.activateError')), 'error', {
         copyable: String(e),
       });
       console.warn('RTK activate failed:', e);
@@ -240,7 +241,7 @@ export function CompressionSection({ agents, onActivated, toast, ignoredAgents, 
         toast?.(t('config.rtk.deactivateSuccess'), 'success');
       }
     } catch (e) {
-      toast?.(t('config.rtk.deactivateError'), 'error', {
+      toast?.(settingsRefusal(e, t, t('config.rtk.deactivateError')), 'error', {
         copyable: String(e),
       });
       console.warn('RTK deactivate failed:', e);

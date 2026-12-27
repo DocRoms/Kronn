@@ -1,3 +1,4 @@
+import { refusalWithFallback } from '../lib/userError';
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { newTabClickProps } from '../lib/newTabNavigation';
 import { discussionPath, workflowPath } from '../lib/routes';
@@ -263,7 +264,7 @@ export function KronnActionCard<T extends KronnAction>({
     } catch (cause) {
       setLaunchUnknown(isLaunchOutcomeUnknown(cause));
       setError(isLaunchOutcomeUnknown(cause) ? t('disc.action.outcomeUnknown', current.target_name)
-        : cause instanceof Error ? cause.message : String(cause));
+        : refusalWithFallback(cause, t));
     } finally {
       setBusy(false);
     }

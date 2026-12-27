@@ -12,8 +12,8 @@ use axum::{
 use crate::core::briefing_docs as detect;
 use crate::core::docs_location::DocsRoot;
 use crate::models::{
-    ApiResponse, BriefingDetectedDoc, BriefingDocKind, BriefingDocLocation, BriefingDocState,
-    BriefingDocsAnswers, CheckBriefingDocRequest,
+    ApiErrorCode, ApiResponse, BriefingDetectedDoc, BriefingDocKind, BriefingDocLocation,
+    BriefingDocState, BriefingDocsAnswers, CheckBriefingDocRequest,
 };
 use crate::AppState;
 
@@ -373,7 +373,10 @@ the date is the last git commit that touched the location.\n",
 fn bad_request(message: String) -> Response {
     (
         StatusCode::BAD_REQUEST,
-        Json(ApiResponse::<BriefingDetectedDoc>::err(message)),
+        Json(ApiResponse::<BriefingDetectedDoc>::err_coded(
+            ApiErrorCode::BriefingDocument,
+            message,
+        )),
     )
         .into_response()
 }
@@ -395,7 +398,10 @@ pub async fn detect_briefing_docs(
     Path(id): Path<String>,
 ) -> Json<ApiResponse<Vec<BriefingDetectedDoc>>> {
     let Some(root) = project_root(&state, id).await else {
-        return Json(ApiResponse::err("Project not found"));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::ProjectMissing,
+            "Project not found",
+        ));
     };
     if !root.is_dir() {
         return Json(ApiResponse::ok(Vec::new()));
@@ -411,7 +417,11 @@ pub async fn check_briefing_doc(
     Json(req): Json<CheckBriefingDocRequest>,
 ) -> Response {
     let Some(root) = project_root(&state, id).await else {
-        return Json(ApiResponse::<BriefingDetectedDoc>::err("Project not found")).into_response();
+        return Json(ApiResponse::<BriefingDetectedDoc>::err_coded(
+            ApiErrorCode::ProjectMissing,
+            "Project not found",
+        ))
+        .into_response();
     };
     let (path, is_dir) = match detect::normalize_path(&root, &req.path) {
         Ok(found) => found,

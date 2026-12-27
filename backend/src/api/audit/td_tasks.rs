@@ -165,7 +165,12 @@ pub async fn convert_td_tasks(
                 "Project not found",
             ))
         }
-        Err(e) => return Json(ApiResponse::err(format!("DB error: {e}"))),
+        Err(e) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::DebtRead,
+                format!("DB error: {e}"),
+            ))
+        }
     };
     let project_path = crate::core::scanner::resolve_host_path(&project.path);
     if !project_path.is_dir() {
@@ -183,7 +188,10 @@ pub async fn convert_td_tasks(
     .await
     {
         Ok(outcome) => Json(ApiResponse::ok(outcome)),
-        Err(e) => Json(ApiResponse::err(format!("Could not create the tasks: {e}"))),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::DebtTasks,
+            format!("Could not create the tasks: {e}"),
+        )),
     }
 }
 

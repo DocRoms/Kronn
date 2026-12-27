@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
+import { settingsRefusal } from '../../lib/userError';
 import { media } from '../../lib/api';
 import type { MediaModality, MediaModelCapabilities } from '../../types/generated';
 import { Button } from '../ui/Button';
@@ -37,7 +38,7 @@ export function MediaReferenceSettings({ connectionId, model, modality, t }: Pro
       const configured = result.capabilities?.reference_support?.configured_max;
       setValue(configured == null ? '' : String(configured));
     }).catch(cause => {
-      if (!cancelled) setLoaded({ key: requestKey, caps: null, error: String(cause instanceof Error ? cause.message : cause) });
+      if (!cancelled) setLoaded({ key: requestKey, caps: null, error: settingsRefusal(cause, t) });
     });
     return () => { cancelled = true; };
   }, [open, connectionId, modality, model, requestKey, t]);
@@ -53,7 +54,7 @@ export function MediaReferenceSettings({ connectionId, model, modality, t }: Pro
       const result = await media.setReferenceLimit({ connection_id: connectionId, model, modality, max_input_references: maximum });
       setLoaded({ key: requestKey, caps: result.capabilities, error: null });
     } catch (cause) {
-      setError(String(cause instanceof Error ? cause.message : cause));
+      setError(settingsRefusal(cause, t));
     } finally {
       inFlight.current = false;
       setSaving(false);

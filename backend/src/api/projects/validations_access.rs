@@ -87,7 +87,10 @@ pub async fn get(
             ApiErrorCode::NotFound,
             "Project not found",
         )),
-        Err(error) => Json(ApiResponse::err(error.to_string())),
+        Err(error) => Json(ApiResponse::err_coded(
+            ApiErrorCode::ProjectReadFailed,
+            error.to_string(),
+        )),
     }
 }
 
@@ -196,7 +199,11 @@ async fn answer(saved: anyhow::Result<Option<(ValidationsAccess, bool)>>) -> Res
             "Project not found",
         ))
         .into_response(),
-        Err(error) => Json(ApiResponse::<()>::err(error.to_string())).into_response(),
+        Err(error) => Json(ApiResponse::<()>::err_coded(
+            ApiErrorCode::ValidationAccessSave,
+            error.to_string(),
+        ))
+        .into_response(),
     }
 }
 

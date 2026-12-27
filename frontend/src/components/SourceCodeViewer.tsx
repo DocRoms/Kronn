@@ -6,7 +6,7 @@ import {
   Loader2, Search, X,
 } from 'lucide-react';
 import { projects as projectsApi } from '../lib/api';
-import { isLocalizedRefusal, storedLocaleRefusal } from '../lib/userError';
+import { isLocalizedRefusal, refusalWithFallback, storedLocaleRefusal } from '../lib/userError';
 import type {
   GitBlameLine, GitCommitDetail, SourceDirectoryListing, SourceFileNode,
 } from '../types/generated';
@@ -48,11 +48,13 @@ export function SourceCodeViewer({ projectId, initialPath, initialLine, onOpenCo
   );
 }
 
+type DirectoryStatus = 'loading' | 'truncated' | { cause: unknown };
+
 interface ContentResult {
   projectId: string;
   path: string;
   content: string | null;
-  error: boolean;
+  failure?: { cause: unknown };
 }
 
 interface BlameResult {
@@ -74,6 +76,7 @@ interface SearchResult {
   query: string;
   exclusionsKey: string;
   matches: Map<string, number>;
+  failure?: { cause: unknown };
 }
 
 const EMPTY_SEARCH_RESULTS = new Map<string, number>();
@@ -89,9 +92,9 @@ function SourceCodeViewerProject({ projectId, initialPath, initialLine, onOpenCo
   /// that finished simply has its children; only the ones still travelling or
   /// refused need to say anything.
   const [dirStatus, setDirStatus] = useState<
-    Record<string, 'loading' | 'failed' | 'truncated'>
+    Record<string, DirectoryStatus>
   >({});
-  const [treeError, setTreeError] = useState(false);
+  const [treeError, setTreeError] = useState<{ cause: unknown } | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResult, setSearchResult] = useState<SearchResult | null>(null);
   const [currentMatchIdx, setCurrentMatchIdx] = useState(0);
@@ -104,7 +107,7 @@ function SourceCodeViewerProject({ projectId, initialPath, initialLine, onOpenCo
   const [commitResult, setCommitResult] = useState<CommitResult | null>(null);
   const [exclusions, setExclusions] = useState<string[]>([]);
   const [exclusionSaving, setExclusionSaving] = useState<string | null>(null);
-  const [exclusionError, setExclusionError] = useState(false);
+  const [exclusionError, setExclusionError] = useState<{ cause: unknown } | null>(null);
   const [expandedDirs, setExpandedDirs] = useState<Set<string>>(
     () => new Set(DEFAULT_OPEN_DIRS),
   );
@@ -157,9 +160,9 @@ function SourceCodeViewerProject({ projectId, initialPath, initialLine, onOpenCo
   /// answer's bound too, and must say so rather than look complete.
   const ROOT_KEY = '';
 
-  const rejectTreeRoot = useCallback((generation: number) => {
+  const rejectTreeRoot = useCallback((generation: number, cause: unknown) => {
     if (treeLoadRef.current !== generation) return;
-    setTreeError(true);
+    setTreeError({ cause });
     setTreeLoading(false);
   }, []);
 
@@ -196,12 +199,12 @@ function SourceCodeViewerProject({ projectId, initialPath, initialLine, onOpenCo
           return next;
         });
       })
-      .catch(() => {
+      .catch(cause => {
         if (treeLoadRef.current !== generation) return;
         // Forgotten on purpose: a folder that failed must be retryable by
         // closing and reopening it, which is the gesture a reader will try.
         loadedDirs.current.delete(path);
-        setDirStatus(current => ({ ...current, [path]: 'failed' }));
+        setDirStatus(current => ({ ...current, [path]: { cause } }));
       });
     loadedDirs.current.set(path, request);
     return request;
@@ -274,7 +277,7 @@ function SourceCodeViewerProject({ projectId, initialPath, initialLine, onOpenCo
       .then(([rootFiles, savedExclusions]) => (
         applyTreeRoot(rootFiles, savedExclusions, generation)
       ))
-      .catch(() => rejectTreeRoot(generation));
+      .catch(error => rejectTreeRoot(generation, error));
   }, [applyTreeRoot, readTreeRoot, rejectTreeRoot]);
 
   useEffect(() => {
@@ -285,7 +288,7 @@ function SourceCodeViewerProject({ projectId, initialPath, initialLine, onOpenCo
       .then(([rootFiles, savedExclusions]) => (
         applyTreeRoot(rootFiles, savedExclusions, generation)
       ))
-      .catch(() => rejectTreeRoot(generation));
+      .catch(error => rejectTreeRoot(generation, error));
     return () => {
       treeLoadRef.current += 1;
     };
@@ -293,7 +296,7 @@ function SourceCodeViewerProject({ projectId, initialPath, initialLine, onOpenCo
 
   const retryTree = useCallback(() => {
     setTreeLoading(true);
-    setTreeError(false);
+    setTreeError(null);
     loadedDirs.current.clear();
     setDirStatus({});
     void fetchTree();
@@ -301,19 +304,22 @@ function SourceCodeViewerProject({ projectId, initialPath, initialLine, onOpenCo
 
   const saveExclusions = useCallback(async (nextPaths: string[], changedPath: string) => {
     setExclusionSaving(changedPath);
-    setExclusionError(false);
+    setExclusionError(null);
     setTreeLoading(true);
-    setTreeError(false);
-    // Excluding a folder changes what every other one contains, so the
-    // bookkeeping of "already fetched" starts again with the tree.
-    loadedDirs.current.clear();
-    setDirStatus({});
+    setTreeError(null);
+    const generation = treeLoadRef.current;
     try {
       const saved = await projectsApi.setSourceExclusions(projectId, nextPaths);
+      if (treeLoadRef.current !== generation) return;
+      // The tree and its loaded folders are still valid until the save succeeds.
+      loadedDirs.current.clear();
+      setDirStatus({});
       setExclusions(saved);
       await fetchTree();
-    } catch {
-      setExclusionError(true);
+    } catch (cause) {
+      if (treeLoadRef.current !== generation) return;
+      setTreeLoading(false);
+      setExclusionError({ cause });
     } finally {
       setExclusionSaving(null);
     }
@@ -333,10 +339,10 @@ function SourceCodeViewerProject({ projectId, initialPath, initialLine, onOpenCo
     const path = selectedPath;
     projectsApi.readSourceFile(projectId, selectedPath)
       .then(file => {
-        if (alive) setContentResult({ projectId, path, content: file.content, error: false });
+        if (alive) setContentResult({ projectId, path, content: file.content });
       })
-      .catch(() => {
-        if (alive) setContentResult({ projectId, path, content: null, error: true });
+      .catch(cause => {
+        if (alive) setContentResult({ projectId, path, content: null, failure: { cause } });
       });
     return () => { alive = false; };
   }, [projectId, selectedPath]);
@@ -394,9 +400,9 @@ function SourceCodeViewerProject({ projectId, initialPath, initialLine, onOpenCo
           );
           setCurrentMatchIdx(0);
         })
-        .catch(() => {
+        .catch(cause => {
           if (active) {
-            setSearchResult({ projectId, query, exclusionsKey, matches: new Map() });
+            setSearchResult({ projectId, query, exclusionsKey, matches: new Map(), failure: { cause } });
           }
         });
     }, 250);
@@ -409,7 +415,7 @@ function SourceCodeViewerProject({ projectId, initialPath, initialLine, onOpenCo
   const contentIsCurrent = contentResult?.projectId === projectId
     && contentResult.path === selectedPath;
   const content = contentIsCurrent ? contentResult.content : null;
-  const contentError = contentIsCurrent && contentResult.error;
+  const contentError = contentIsCurrent && contentResult.failure;
   const contentLoading = selectedPath !== null && !contentIsCurrent;
   // A deep link lands on its line once that file is the one displayed.
   const targetLine = initialLine && selectedPath === initialPath ? initialLine : null;
@@ -439,6 +445,7 @@ function SourceCodeViewerProject({ projectId, initialPath, initialLine, onOpenCo
     ? searchResult.matches
     : EMPTY_SEARCH_RESULTS;
   const searchLoading = Boolean(trimmedSearchQuery) && !searchIsCurrent;
+  const searchFailure = searchIsCurrent && searchResult.failure;
 
   const effectiveExpandedDirs = useMemo(() => {
     if (searchResults.size === 0) return expandedDirs;
@@ -535,7 +542,7 @@ function SourceCodeViewerProject({ projectId, initialPath, initialLine, onOpenCo
   if (treeError) {
     return (
       <div className="source-state source-state-error">
-        <span>{t('projects.source.error')}</span>
+        <span role="alert">{refusalWithFallback(treeError.cause, t, t('projects.source.error'))}</span>
         <button type="button" onClick={retryTree}>{t('projects.docAi.retry')}</button>
       </div>
     );
@@ -577,7 +584,9 @@ function SourceCodeViewerProject({ projectId, initialPath, initialLine, onOpenCo
         </div>
         {searchQuery.trim() && !searchLoading && (
           <div className="source-search-summary">
-            {totalMatches > 0 ? (
+            {searchFailure ? (
+              <span role="alert">{refusalWithFallback(searchFailure.cause, t, t('projects.source.error'))}</span>
+            ) : totalMatches > 0 ? (
               <>
                 <span>{globalMatchPosition} / {totalMatches}</span>
                 <span>{tp('projects.source.filesCount', searchResults.size)}</span>
@@ -617,7 +626,9 @@ function SourceCodeViewerProject({ projectId, initialPath, initialLine, onOpenCo
               </button>
             ))}
             {exclusionError && (
-              <span className="source-exclusions-error">{t('projects.source.exclusionError')}</span>
+              <span className="source-exclusions-error" role="alert">
+                {refusalWithFallback(exclusionError.cause, t, t('projects.source.exclusionError'))}
+              </span>
             )}
           </div>
         )}
@@ -631,7 +642,7 @@ function SourceCodeViewerProject({ projectId, initialPath, initialLine, onOpenCo
               selectedPath={selectedPath}
               expandedDirs={effectiveExpandedDirs}
               searchResults={searchResults}
-              isSearching={searchQuery.trim().length > 0}
+              isSearching={trimmedSearchQuery.length > 0 && !searchFailure}
               onSelect={path => {
                 if (path !== selectedPath) onPathChange?.(path);
                 setSelectedPath(path);
@@ -690,7 +701,9 @@ function SourceCodeViewerProject({ projectId, initialPath, initialLine, onOpenCo
               <Loader2 size={15} className="spin" /> {t('projects.source.loadingFile')}
             </div>
           ) : contentError ? (
-            <div className="source-state source-state-error">{t('projects.source.fileError')}</div>
+            <div className="source-state source-state-error" role="alert">
+              {refusalWithFallback(contentError.cause, t, t('projects.source.fileError'))}
+            </div>
           ) : contentView === 'preview' && content !== null ? (
             <div className="source-html-preview">
               <iframe
@@ -881,7 +894,7 @@ function SourceTreeNode({
   node: SourceFileNode;
   depth: number;
   /** What each opened folder is doing, by path. Absent means it is done. */
-  dirStatus: Record<string, 'loading' | 'failed' | 'truncated'>;
+  dirStatus: Record<string, DirectoryStatus>;
   selectedPath: string | null;
   expandedDirs: Set<string>;
   searchResults: Map<string, number>;
@@ -932,17 +945,17 @@ function SourceTreeNode({
         {expanded && status && (node.children ?? []).length === 0 && (
           <div
             className="source-tree-row source-tree-pending"
-            data-failed={status === 'failed' || undefined}
+            data-failed={typeof status === 'object' || undefined}
             data-testid={`source-tree-pending-${node.path}`}
             style={{ paddingLeft: 21 + (depth + 1) * 14 }}
           >
-            {status === 'failed'
+            {typeof status === 'object'
               ? <AlertTriangle size={11} />
               : <Loader2 size={11} className="spin" />}
             <span>
-              {t(status === 'failed'
-                ? 'projects.source.folderUnavailable'
-                : 'projects.source.loadingFolder')}
+              {typeof status === 'object'
+                ? refusalWithFallback(status.cause, t, t('projects.source.folderUnavailable'))
+                : t('projects.source.loadingFolder')}
             </span>
           </div>
         )}

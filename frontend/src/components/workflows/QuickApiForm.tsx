@@ -10,6 +10,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AssistantDraftStore } from '../assistantConversation';
 import { Save, X, Plus } from 'lucide-react';
 import { useT } from '../../lib/I18nContext';
+import { localizedRefusal } from '../../lib/userError';
 import { SearchableSelect } from '../SearchableSelect';
 import type {
   AgentType,
@@ -255,7 +256,7 @@ export function QuickApiForm({
       // the user clicked Save and the form stayed open without feedback.
       // Surface them inline so the user knows what to fix.
       console.error('[QuickApiForm] save failed:', e);
-      setSaveError(e instanceof Error ? e.message : String(e));
+      setSaveError(localizedRefusal(e, t));
     } finally {
       savingRef.current = false;
       setSaving(false);

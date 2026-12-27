@@ -823,6 +823,9 @@ pub async fn cross_audit_estimate(
         .await;
     match result {
         Ok(estimate) => Json(ApiResponse::ok(estimate)),
-        Err(e) => Json(ApiResponse::err(format!("db: {e}"))),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::AuditEstimateRead,
+            format!("db: {e}"),
+        )),
     }
 }

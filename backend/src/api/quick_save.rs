@@ -1,4 +1,4 @@
-//! Validation shared by the Quick Prompt and Quick Exec editors and imports.
+//! Validation shared by the Quick Prompt, Quick Exec and API quick action editors and imports.
 use crate::models::{ApiErrorCode, ApiResponse};
 
 pub(super) struct Refusal {

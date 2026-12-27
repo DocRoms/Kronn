@@ -262,8 +262,18 @@ pub async fn validate_current_docs(
         .await
     {
         Ok(Some(project)) => project,
-        Ok(None) => return Json(ApiResponse::err("Project not found")),
-        Err(e) => return Json(ApiResponse::err(format!("DB error: {e}"))),
+        Ok(None) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::ProjectMissing,
+                "Project not found",
+            ))
+        }
+        Err(e) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::ProjectReadFailed,
+                format!("DB error: {e}"),
+            ))
+        }
     };
     let path = scanner::resolve_host_path(&project.path);
     let lease = match super::docs_write::DocsWriteLease::acquire(&state, &project.id).await {
@@ -298,7 +308,7 @@ pub async fn validate_current_docs(
         .unwrap_or_else(|e| Err(format!("Task failed: {e}")));
     let (outcome, changed, current) = match done {
         Ok(done) => done,
-        Err(e) => return Json(ApiResponse::err(e)),
+        Err(e) => return Json(ApiResponse::err_coded(ApiErrorCode::AuditValidateDocs, e)),
     };
     if outcome.validated && !changed.is_empty() {
         let pid = project.id.clone();
@@ -309,9 +319,10 @@ pub async fn validate_current_docs(
             })
             .await
         {
-            return Json(ApiResponse::err(format!(
-                "Validated, but the audit documents were not recorded: {e}"
-            )));
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::AuditProofSave,
+                format!("Validated, but the audit documents were not recorded: {e}"),
+            ));
         }
     }
     Json(ApiResponse::ok(outcome))

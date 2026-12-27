@@ -9,6 +9,7 @@ import {
   ShieldCheck, Sparkles, StopCircle, X, AlertTriangle,
 } from 'lucide-react';
 import { useT } from '../lib/I18nContext';
+import { refusalWithFallback } from '../lib/userError';
 import { projects as projectsApi, externalApi, type ExternalApiConnectionView } from '../lib/api';
 import { connectionAgent } from '../lib/auditLaunchChoice';
 import { AGENT_LABELS, MODEL_TIER_ICONS, isUsable } from '../lib/constants';
@@ -415,7 +416,7 @@ export function AuditTimeline(props: AuditTimelineProps) {
         setReloadTick(n => n + 1);
       }
     } catch (e) {
-      props.toast(String(e instanceof Error ? e.message : e), 'error');
+      props.toast(refusalWithFallback(e, t), 'error');
     } finally {
       setVersionBusy(false);
     }
@@ -584,7 +585,7 @@ export function AuditTimeline(props: AuditTimelineProps) {
       if (message.includes(OVERRIDE_REQUIRED_PREFIX)) {
         setOverrideDiff(message.slice(message.indexOf(OVERRIDE_REQUIRED_PREFIX) + OVERRIDE_REQUIRED_PREFIX.length).trim());
       } else {
-        setAcceptError(message);
+        setAcceptError(refusalWithFallback(error, t, message));
       }
     } finally {
       setAcceptBusy(false);
@@ -1022,6 +1023,7 @@ export function AuditTimeline(props: AuditTimelineProps) {
                                     <span>
                                       <strong>{t('auditTimeline.step.overrideTitle')}</strong>
                                       <pre className="audit-tl-accept-diff">{overrideDiff}</pre>
+                                      {t('refusal.auditOverride')}
                                     </span>
                                   </span>
                                 )}

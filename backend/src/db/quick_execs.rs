@@ -413,9 +413,7 @@ pub fn refuse_blocked_level_line(conn: &Connection, item: &QuickExec) -> anyhow:
     }
     if let Some(block) = binary_block(conn, item.project_id.as_deref(), &item.command)? {
         anyhow::bail!(
-            "Action rapide CLI « {} » refusée : un humain a bloqué `{}` venant des agents dans ce projet \
-             (refus de « {} »). Le niveau de confiance ne l'approuve plus ; un humain doit \
-             l'activer ou lever le blocage.",
+            "CLI quick action “{}” was refused. A human blocked `{}` for agents in this project when refusing “{}”. A trust level cannot override this block. A human must activate the action or lift the block.",
             item.name,
             block.binary,
             block.quick_exec_name

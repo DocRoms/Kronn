@@ -2,7 +2,7 @@ import '../pages/Dashboard.css';
 import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import { planning, projects as projectsApi, externalApi, type ExternalApiConnectionView } from '../lib/api';
 import { useT } from '../lib/I18nContext';
-import { isLocalizedRefusal, localizedRefusal, projectLocationRefusal, userError } from '../lib/userError';
+import { isLocalizedRefusal, localizedRefusal, projectLocationRefusal, refusalWithFallback, userError } from '../lib/userError';
 import { isUnverifiedAgentsRefusal } from '../lib/auditRefusal';
 import { useIsMobile } from '../hooks/useMediaQuery';
 import { isValidationDisc, isBriefingDisc, isBootstrapDisc, isTrackerMcp } from '../lib/constants';
@@ -267,7 +267,7 @@ export function ProjectCard({
   const [auditEvidence, setAuditEvidence] = useState<AuditEvidenceResponse | null>(null);
   const [contextAudit, setContextAudit] = useState<ContextAuditResponse | null>(null);
   const [contextAuditLoading, setContextAuditLoading] = useState(false);
-  const [contextAuditError, setContextAuditError] = useState(false);
+  const [contextAuditError, setContextAuditError] = useState<{ cause: unknown } | null>(null);
   const [contextAuditDetailsOpen, setContextAuditDetailsOpen] = useState(false);
   const [contextAuditWhyOpen, setContextAuditWhyOpen] = useState(false);
   const [attestingDocumentation, setAttestingDocumentation] = useState(false);
@@ -296,7 +296,7 @@ export function ProjectCard({
   const refreshContextAudit = useCallback(async () => {
     if (contextAuditLoading || proj.path_exists === false) return;
     setContextAuditLoading(true);
-    setContextAuditError(false);
+    setContextAuditError(null);
     try {
       const [evidence, audit] = await Promise.all([
         projectsApi.auditEvidence(proj.id),
@@ -304,8 +304,8 @@ export function ProjectCard({
       ]);
       setAuditEvidence(evidence);
       setContextAudit(audit);
-    } catch {
-      setContextAuditError(true);
+    } catch (cause) {
+      setContextAuditError({ cause });
     } finally {
       setContextAuditLoading(false);
     }
@@ -321,9 +321,9 @@ export function ProjectCard({
       if (!alive) return;
       setAuditEvidence(evidence);
       setContextAudit(audit);
-      setContextAuditError(false);
-    }).catch(() => {
-      if (alive) setContextAuditError(true);
+      setContextAuditError(null);
+    }).catch(cause => {
+      if (alive) setContextAuditError({ cause });
     });
     return () => { alive = false; };
   }, [detailMode, detailView, isOpen, proj.id, proj.path_exists]);
@@ -337,8 +337,8 @@ export function ProjectCard({
       setAuditEvidence(await projectsApi.attestDocumentation(proj.id));
       onRefetch();
       toast(t('projects.contextAudit.attested'), 'success');
-    } catch {
-      toast(t('projects.contextAudit.attestFailed'), 'error');
+    } catch (error) {
+      toast(refusalWithFallback(error, t, t('projects.contextAudit.attestFailed')), 'error');
     } finally {
       attestationGuardRef.current = false;
       setAttestingDocumentation(false);
@@ -357,8 +357,8 @@ export function ProjectCard({
       setAuditEvidence(await projectsApi.restoreAuditState(proj.id, found.commit));
       onRefetch();
       toast(t('projects.contextAudit.history.restored'), 'success');
-    } catch {
-      toast(t('projects.contextAudit.history.restoreFailed'), 'error');
+    } catch (error) {
+      toast(refusalWithFallback(error, t, t('projects.contextAudit.history.restoreFailed')), 'error');
     } finally {
       restoreGuardRef.current = false;
       setRestoringAuditState(false);
@@ -371,8 +371,8 @@ export function ProjectCard({
     try {
       setContextAudit(await projectsApi.acceptContextBaseline(proj.id));
       toast(t('projects.contextAudit.baselineAccepted'), 'success');
-    } catch {
-      toast(t('projects.contextAudit.baselineFailed'), 'error');
+    } catch (error) {
+      toast(refusalWithFallback(error, t, t('projects.contextAudit.baselineFailed')), 'error');
     } finally {
       setAcceptingContextBaseline(false);
     }
@@ -439,10 +439,12 @@ export function ProjectCard({
       // Refetch status to reflect the new state.
       const s = await projectsApi.antiHalluStatus(proj.id);
       setAntiHalluStatus(s);
+    } catch (error) {
+      toast(refusalWithFallback(error, t, userError(error)), 'error');
     } finally {
       setAntiHalluBusy(false);
     }
-  }, [proj.id, antiHalluBusy]);
+  }, [proj.id, antiHalluBusy, t, toast]);
 
   // ── Audit state ──
   const [auditActive, setAuditActive] = useState(false);
@@ -830,8 +832,7 @@ export function ProjectCard({
         onRefetch();
       }
     } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
-      setMigrationError(msg);
+      setMigrationError(refusalWithFallback(e, t));
       toast(t('migration.failedToast', proj.name), 'error');
     } finally {
       setMigrating(false);
@@ -903,7 +904,7 @@ export function ProjectCard({
       console.warn('Cancel audit failed:', e);
       setCancelPending(true);
       setAuditAbortController(null);
-      toast(t('audit.cancelPending'), 'warning');
+      toast(refusalWithFallback(e, t, t('audit.cancelPending')), 'warning');
       resumeSettledRef.current = false;
       if (auditPollRef.current) {
         clearInterval(auditPollRef.current);
@@ -1287,7 +1288,7 @@ export function ProjectCard({
       toast(tp('audit.driftAckDone', sections.length), 'success');
       onRefetchDrift(proj.id);
     } catch (e) {
-      toast(t('audit.driftAckFailed', userError(e)), 'error');
+      toast(t('audit.driftAckFailed', refusalWithFallback(e, t, userError(e))), 'error');
     } finally {
       driftAckRef.current = false;
       setDriftAcking(false);
@@ -2183,7 +2184,7 @@ export function ProjectCard({
                 </header>
                 {contextAuditError ? (
                   <p className="project-context-audit-error">
-                    <AlertTriangle size={13} /> {t('projects.contextAudit.unavailable')}
+                    <AlertTriangle size={13} /> {refusalWithFallback(contextAuditError.cause, t, t('projects.contextAudit.unavailable'))}
                   </p>
                 ) : auditEvidence && contextAudit ? (
                   <>
@@ -2951,7 +2952,7 @@ export function ProjectCard({
                         // The override ask carries a diff the timeline shows
                         // itself: no toast for it (KT-1211).
                         if (!userError(error).includes(OVERRIDE_REQUIRED_PREFIX)) {
-                          toast(userError(error), 'error');
+                          toast(refusalWithFallback(error, t, userError(error)), 'error');
                         }
                         // The form stays open on its error, with its reason.
                         throw error;
@@ -2963,7 +2964,7 @@ export function ProjectCard({
                         toast(t('auditTimeline.lease.released'), 'success');
                         setAuditCompletedTick(n => n + 1);
                       } catch (error) {
-                        toast(userError(error), 'error');
+                        toast(refusalWithFallback(error, t, userError(error)), 'error');
                       }
                     }}
                     validationInProgress={validationInProgress}
@@ -2978,7 +2979,7 @@ export function ProjectCard({
                         toast(t('audit.done'), 'success');
                         if (detailMode) selectDetailView('audit');
                       } catch (error) {
-                        toast(userError(error), 'error');
+                        toast(refusalWithFallback(error, t, userError(error)), 'error');
                       }
                     }}
                     onOpenValidation={onOpenDiscussion}

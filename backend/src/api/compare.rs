@@ -426,7 +426,10 @@ pub(crate) async fn create_ad_hoc(
         .await
     {
         Ok(run_id) => Json(ApiResponse::ok(CreateAdHocCompareResponse { run_id })),
-        Err(error) => Json(ApiResponse::err(error.to_string())),
+        Err(error) => Json(ApiResponse::err_coded(
+            ApiErrorCode::CompareCreate,
+            error.to_string(),
+        )),
     }
 }
 
@@ -445,7 +448,10 @@ pub async fn details(
         .await
     {
         Ok(details) => Json(ApiResponse::ok(details)),
-        Err(error) => Json(ApiResponse::err(error.to_string())),
+        Err(error) => Json(ApiResponse::err_coded(
+            ApiErrorCode::CompareRead,
+            error.to_string(),
+        )),
     }
 }
 
@@ -464,7 +470,10 @@ pub(crate) async fn update_manual_score(
         })
         .await
     {
-        return Json(ApiResponse::err(error.to_string()));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::CompareScore,
+            error.to_string(),
+        ));
     }
     let lookup = run_id.clone();
     match state
@@ -473,7 +482,10 @@ pub(crate) async fn update_manual_score(
         .await
     {
         Ok(details) => Json(ApiResponse::ok(details)),
-        Err(error) => Json(ApiResponse::err(error.to_string())),
+        Err(error) => Json(ApiResponse::err_coded(
+            ApiErrorCode::CompareRead,
+            error.to_string(),
+        )),
     }
 }
 
@@ -484,7 +496,10 @@ pub(crate) async fn start_judge(
     Json(request): Json<StartBatchCompareJudgeRequest>,
 ) -> Json<ApiResponse<StartBatchCompareJudgeResponse>> {
     if let Err(error) = refresh_running_judge(&state, &run_id).await {
-        return Json(ApiResponse::err(error.to_string()));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::CompareRead,
+            error.to_string(),
+        ));
     }
     let lookup = run_id.clone();
     let discussions = match state
@@ -493,18 +508,25 @@ pub(crate) async fn start_judge(
         .await
     {
         Ok(discussions) => discussions,
-        Err(error) => return Json(ApiResponse::err(error.to_string())),
+        Err(error) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::CompareRead,
+                error.to_string(),
+            ))
+        }
     };
     match crate::db::compare::prompt_compatibility(&discussions) {
         ComparePromptCompatibility::Identical => {}
         ComparePromptCompatibility::Different => {
-            return Json(ApiResponse::err(
-                "Les prompts sélectionnés sont différents ; le juge IA est désactivé pour éviter une évaluation trompeuse",
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::ComparePrompts,
+                "The AI judge requires identical prompts",
             ));
         }
         ComparePromptCompatibility::Missing => {
-            return Json(ApiResponse::err(
-                "Au moins une discussion n'a pas de prompt utilisateur exploitable ; le juge IA est désactivé",
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::CompareUserPrompt,
+                "At least one discussion has no usable user prompt. The AI judge is disabled.",
             ));
         }
     }
@@ -534,14 +556,22 @@ pub(crate) async fn start_judge(
         answers.push((label, answer.content.clone()));
     }
     if answers.is_empty() {
-        return Json(ApiResponse::err("Aucune réponse exploitable à évaluer"));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::CompareAnswers,
+            "No usable answers to evaluate",
+        ));
     }
     let connection_id =
         match validate_connection_target(&state, &request.agent, request.connection_id.as_deref())
             .await
         {
             Ok(connection_id) => connection_id,
-            Err(error) => return Json(ApiResponse::err(error)),
+            Err(error) => {
+                return Json(ApiResponse::err_coded(
+                    ApiErrorCode::CompareConnection,
+                    error,
+                ))
+            }
         };
 
     let now = Utc::now();
@@ -636,7 +666,10 @@ pub(crate) async fn start_judge(
         })
         .await;
     if let Err(error) = insert_result {
-        return Json(ApiResponse::err(error.to_string()));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::CompareJudge,
+            error.to_string(),
+        ));
     }
     state.agent_dispatch_notify.notify_one();
     Json(ApiResponse::ok(StartBatchCompareJudgeResponse {
@@ -661,22 +694,16 @@ pub(crate) async fn start_improvement(
                 ComparePromptCompatibility::Identical => {}
                 ComparePromptCompatibility::Different => {
                     anyhow::bail!(
-                        "Les prompts sélectionnés sont différents ; aucun prompt commun ne peut être amélioré"
+                        "The selected prompts differ. There is no common prompt to improve."
                     );
                 }
                 ComparePromptCompatibility::Missing => {
-                    anyhow::bail!(
-                        "Au moins une discussion n'a pas de prompt utilisateur exploitable"
-                    );
+                    anyhow::bail!("At least one discussion has no usable user prompt");
                 }
             }
             let (qp_id, evaluated_version_index) =
-                crate::db::compare::comparison_quick_prompt_origin(
-                    conn,
-                    &lookup,
-                    &discussions,
-                )?
-                    .context("Les discussions ne proviennent pas toutes du même Quick Prompt")?;
+                crate::db::compare::comparison_quick_prompt_origin(conn, &lookup, &discussions)?
+                    .context("The discussions must come from the same Quick Prompt")?;
             let current_qp = crate::db::quick_prompts::get_quick_prompt(conn, &qp_id)?
                 .context("Quick Prompt not found")?;
             crate::core::repository_resources::ensure_quick_prompt_execution_approved(
@@ -709,14 +736,24 @@ pub(crate) async fn start_improvement(
     let (qp_id, current_qp, current_version, evaluated_version, discussions, details) = match loaded
     {
         Ok(loaded) => loaded,
-        Err(error) => return Json(ApiResponse::err(error.to_string())),
+        Err(error) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::CompareRead,
+                error.to_string(),
+            ))
+        }
     };
     let connection_id =
         match validate_connection_target(&state, &request.agent, request.connection_id.as_deref())
             .await
         {
             Ok(connection_id) => connection_id,
-            Err(error) => return Json(ApiResponse::err(error)),
+            Err(error) => {
+                return Json(ApiResponse::err_coded(
+                    ApiErrorCode::CompareConnection,
+                    error,
+                ))
+            }
         };
 
     let prompt = build_improvement_prompt(
@@ -827,7 +864,10 @@ pub(crate) async fn start_improvement(
         })
         .await
     {
-        return Json(ApiResponse::err(error.to_string()));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::CompareImprove,
+            error.to_string(),
+        ));
     }
     state.agent_dispatch_notify.notify_one();
     Json(ApiResponse::ok(StartBatchCompareImprovementResponse {

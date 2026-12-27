@@ -114,7 +114,8 @@ pub async fn models(State(state): State<AppState>) -> Json<ApiResponse<OllamaMod
             Json(ApiResponse::ok(OllamaModelsResponse { models }))
         }
         Ok((_, Err(_))) => Json(ApiResponse::ok(OllamaModelsResponse { models: vec![] })),
-        Err(_) => Json(ApiResponse::err(
+        Err(_) => Json(ApiResponse::err_coded(
+            ApiErrorCode::OllamaCatalog,
             "Failed to update the saved Ollama catalogue",
         )),
     }
@@ -462,29 +463,62 @@ pub async fn set_context_override(
 ) -> Json<ApiResponse<SetOllamaContextOverrideResponse>> {
     let model = request.model.trim().to_string();
     if model.is_empty() {
-        return Json(ApiResponse::err("`model` must not be empty.".to_string()));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::OllamaModel,
+            "`model` must not be empty.".to_string(),
+        ));
     }
     if model.chars().count() > MAX_MODEL_NAME_LEN {
-        return Json(ApiResponse::err(format!(
-            "`model` is longer than {MAX_MODEL_NAME_LEN} characters; that is not a real \
+        return Json(
+            ApiResponse::err_coded(
+                ApiErrorCode::OllamaNameLimit,
+                format!(
+                    "`model` is longer than {MAX_MODEL_NAME_LEN} characters; that is not a real \
              Ollama tag."
-        )));
+                ),
+            )
+            .with_error_params([("max".into(), MAX_MODEL_NAME_LEN.to_string())].into()),
+        );
     }
     if let Some(value) = request.num_ctx {
         if value < crate::agents::runner::OLLAMA_NUM_CTX_FLOOR {
-            return Json(ApiResponse::err(format!(
-                "num_ctx must be at least {} tokens; {value} is below what Ollama can \
+            return Json(
+                ApiResponse::err_coded(
+                    ApiErrorCode::OllamaContextMin,
+                    format!(
+                        "num_ctx must be at least {} tokens; {value} is below what Ollama can \
                  usefully run.",
-                crate::agents::runner::OLLAMA_NUM_CTX_FLOOR
-            )));
+                        crate::agents::runner::OLLAMA_NUM_CTX_FLOOR
+                    ),
+                )
+                .with_error_params(
+                    [(
+                        "min".into(),
+                        crate::agents::runner::OLLAMA_NUM_CTX_FLOOR.to_string(),
+                    )]
+                    .into(),
+                ),
+            );
         }
         if value > crate::agents::runner::OLLAMA_NUM_CTX_OVERRIDE_MAX {
-            return Json(ApiResponse::err(format!(
-                "num_ctx must be at most {} tokens; {value} is \
+            return Json(
+                ApiResponse::err_coded(
+                    ApiErrorCode::OllamaContextMax,
+                    format!(
+                        "num_ctx must be at most {} tokens; {value} is \
                  almost certainly a mistake. KRONN_OLLAMA_NUM_CTX_CAP has no such ceiling \
                  if you genuinely need more.",
-                crate::agents::runner::OLLAMA_NUM_CTX_OVERRIDE_MAX
-            )));
+                        crate::agents::runner::OLLAMA_NUM_CTX_OVERRIDE_MAX
+                    ),
+                )
+                .with_error_params(
+                    [(
+                        "max".into(),
+                        crate::agents::runner::OLLAMA_NUM_CTX_OVERRIDE_MAX.to_string(),
+                    )]
+                    .into(),
+                ),
+            );
         }
     }
 
@@ -523,9 +557,10 @@ pub async fn set_context_override(
     };
     let _ = previous_value; // Not needed by the caller; named for the reader.
     if let Err(error) = crate::core::config::save(&next).await {
-        return Json(ApiResponse::err(format!(
-            "Failed to save — the previous value is still in effect: {error}"
-        )));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::OllamaContextSave,
+            format!("Failed to save — the previous value is still in effect: {error}"),
+        ));
     }
     *config = next;
     Json(ApiResponse::ok(SetOllamaContextOverrideResponse {

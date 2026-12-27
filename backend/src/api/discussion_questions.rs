@@ -47,7 +47,10 @@ async fn dispute_lease(
         .map_err(|error| {
             Box::new((
                 StatusCode::INTERNAL_SERVER_ERROR,
-                Json(ApiResponse::err(error.to_string())),
+                Json(ApiResponse::err_coded(
+                    ApiErrorCode::QuestionRead,
+                    error.to_string(),
+                )),
             ))
         })?;
     let Some(project_id) = project else {
@@ -198,7 +201,10 @@ pub async fn list(
         ),
         Err(error) => (
             StatusCode::INTERNAL_SERVER_ERROR,
-            Json(ApiResponse::err(error.to_string())),
+            Json(ApiResponse::err_coded(
+                ApiErrorCode::QuestionRead,
+                error.to_string(),
+            )),
         ),
     }
 }
@@ -502,7 +508,10 @@ async fn answer_confirmed(
         ),
         Ok(Err(AnswerError::Failed(error))) | Err(error) => (
             StatusCode::INTERNAL_SERVER_ERROR,
-            Json(ApiResponse::err(error.to_string())),
+            Json(ApiResponse::err_coded(
+                ApiErrorCode::QuestionAnswer,
+                error.to_string(),
+            )),
         ),
     };
     answered.into_response()
@@ -591,7 +600,10 @@ pub async fn decline(
         ),
         Ok(Err(AnswerError::Failed(error))) | Err(error) => (
             StatusCode::INTERNAL_SERVER_ERROR,
-            Json(ApiResponse::err(error.to_string())),
+            Json(ApiResponse::err_coded(
+                ApiErrorCode::QuestionDecline,
+                error.to_string(),
+            )),
         ),
     }
 }
@@ -706,7 +718,10 @@ pub async fn comment(
         ),
         Ok(Err(AnswerError::Failed(error))) | Err(error) => (
             StatusCode::INTERNAL_SERVER_ERROR,
-            Json(ApiResponse::err(error.to_string())),
+            Json(ApiResponse::err_coded(
+                ApiErrorCode::QuestionComment,
+                error.to_string(),
+            )),
         ),
     }
 }

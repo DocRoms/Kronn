@@ -35,6 +35,7 @@ class MockIntersectionObserver {
 }
 
 const { InlineMediaJob } = await import('../InlineMediaJob');
+import { ApiRequestError } from '../../lib/apiRequestError';
 import type { SharedRun } from '../../types/generated';
 
 function mediaRun(overrides: Partial<SharedRun> = {}): SharedRun {
@@ -110,6 +111,17 @@ describe('InlineMediaJob', () => {
   });
 
   // KT-1214 — a failure says which model failed and offers the way out.
+  it('identifies a missing request and never opens a retry with a different prompt', async () => {
+    const onRetry = vi.fn();
+    jobGet.mockRejectedValueOnce(new ApiRequestError('unknown media job', 'media_job_missing', { error: 'unknown media job' }));
+    render(<InlineMediaJob discussionId="disc-1" messageId="message-1" prompt="A lighthouse"
+      run={mediaRun({ status: 'failed', result: { schema_version: 1, modality: 'image', phase: 'persisting' } })}
+      onOpenAsset={vi.fn()} onRetry={onRetry} />);
+    fireEvent.click(screen.getByTestId('media-bubble-retry'));
+    expect(await screen.findByText('refusal.mediaJobMissing')).toBeInTheDocument();
+    expect(onRetry).not.toHaveBeenCalled();
+  });
+
   it('reopens a failed job with the original slot, parameters and references', async () => {
     jobGet.mockResolvedValueOnce({
       discussion_id: 'disc-1', modality: 'image', model: 'vertex_ai/gemini-3-pro-image',

@@ -55,8 +55,18 @@ pub async fn status(
         .await
     {
         Ok(Some(p)) => p,
-        Ok(None) => return Json(ApiResponse::err("Project not found")),
-        Err(e) => return Json(ApiResponse::err(format!("DB error: {}", e))),
+        Ok(None) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::ProjectMissing,
+                "Project not found",
+            ))
+        }
+        Err(e) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::ProjectReadFailed,
+                format!("DB error: {}", e),
+            ))
+        }
     };
 
     let project_path = scanner::resolve_host_path(&project.path);
@@ -127,13 +137,23 @@ pub async fn inject(
         .await
     {
         Ok(Some(p)) => p,
-        Ok(None) => return Json(ApiResponse::err("Project not found")),
-        Err(e) => return Json(ApiResponse::err(format!("DB error: {}", e))),
+        Ok(None) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::ProjectMissing,
+                "Project not found",
+            ))
+        }
+        Err(e) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::ProjectReadFailed,
+                format!("DB error: {}", e),
+            ))
+        }
     };
 
     let _lease = match crate::core::docs_write::DocsWriteLease::acquire(&state, &project.id).await {
         Ok(lease) => lease,
-        Err(error) => return Json(ApiResponse::err(error)),
+        Err(error) => return Json(ApiResponse::err_coded(ApiErrorCode::AuditBusy, error)),
     };
     let project_path = scanner::resolve_host_path(&project.path);
     match crate::core::anti_hallu_step::apply(&project_path) {

@@ -9,6 +9,7 @@
 // after the fact). If the volume justifies it, we can swap for SSE
 // later.
 
+import { refusalWithFallback } from '../lib/userError';
 import { useState, useEffect, useCallback } from 'react';
 import { useT } from '../lib/I18nContext';
 import { apiCallLogs, type ApiCallLogRow, type ApiCallLogsFilter } from '../lib/api';
@@ -45,7 +46,7 @@ export function ApiCallLogsPage() {
       const data = await apiCallLogs.list(filter);
       setRows(data);
     } catch (e) {
-      setError(String(e));
+      setError(refusalWithFallback(e, undefined, String(e)));
     } finally {
       setLoading(false);
     }
@@ -160,7 +161,7 @@ export function ApiCallLogsPage() {
                 alert(tp('apiCallLogs.purgeDone', removed, String(days)));
                 refresh();
               } catch (e) {
-                alert(t('apiCallLogs.purgeFailed', String(e)));
+                alert(t('apiCallLogs.purgeFailed', refusalWithFallback(e, t, String(e))));
               }
             }}
             data-testid="api-call-logs-purge"

@@ -141,7 +141,10 @@ pub async fn revoke(
         Ok(None) => refused(),
         Err(error) => (
             StatusCode::INTERNAL_SERVER_ERROR,
-            Json(ApiResponse::err(error.to_string())),
+            Json(ApiResponse::err_coded(
+                ApiErrorCode::CredentialRevoke,
+                error.to_string(),
+            )),
         ),
     }
 }
@@ -279,7 +282,10 @@ pub(crate) async fn rotate_admin(
         Ok(None) => refused(),
         Err(error) => (
             StatusCode::INTERNAL_SERVER_ERROR,
-            Json(ApiResponse::err(error.to_string())),
+            Json(ApiResponse::err_coded(
+                ApiErrorCode::CredentialRotate,
+                error.to_string(),
+            )),
         ),
     }
 }
@@ -322,7 +328,10 @@ pub async fn list(
         Ok(None) => refused(),
         Err(error) => (
             StatusCode::INTERNAL_SERVER_ERROR,
-            Json(ApiResponse::err(error.to_string())),
+            Json(ApiResponse::err_coded(
+                ApiErrorCode::CredentialRead,
+                error.to_string(),
+            )),
         ),
     }
 }
@@ -369,7 +378,10 @@ pub async fn issue_proof(
         Ok(None) => refused(),
         Err(error) => (
             StatusCode::INTERNAL_SERVER_ERROR,
-            Json(ApiResponse::err(error.to_string())),
+            Json(ApiResponse::err_coded(
+                ApiErrorCode::CredentialProof,
+                error.to_string(),
+            )),
         ),
     }
 }

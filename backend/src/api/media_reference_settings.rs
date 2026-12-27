@@ -3,7 +3,7 @@ use serde::Deserialize;
 
 use crate::agents::media_capabilities::MediaModelCapabilities;
 use crate::models::{
-    ApiResponse, ExternalApiConnection, MediaModality, MediaReferenceLimit,
+    ApiErrorCode, ApiResponse, ExternalApiConnection, MediaModality, MediaReferenceLimit,
     MediaReferenceLimitSource, MediaReferenceSupport,
 };
 use crate::AppState;
@@ -97,17 +97,31 @@ pub async fn set_limit(
     Json(req): Json<SetMediaReferenceLimitRequest>,
 ) -> Json<ApiResponse<super::media::MediaModelCapabilitiesResponse>> {
     if req.max_input_references.is_some_and(|maximum| maximum > 64) {
-        return Json(ApiResponse::err("reference limit must be between 0 and 64"));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::MediaReferenceRange,
+            "reference limit must be between 0 and 64",
+        ));
     }
     let connection = match super::media::connection_by_id(&state, &req.connection_id).await {
         Ok(Some(connection)) => connection,
-        Ok(None) => return Json(ApiResponse::err("unknown media connection")),
-        Err(error) => return Json(ApiResponse::err(error.to_string())),
+        Ok(None) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::MediaConnection,
+                "unknown media connection",
+            ))
+        }
+        Err(error) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::MediaConnectionRead,
+                error.to_string(),
+            ))
+        }
     };
     if super::media::configured_media_model(&connection, req.modality).as_deref()
         != Some(req.model.as_str())
     {
-        return Json(ApiResponse::err(
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::MediaReferenceChanged,
             "the configured model changed; reload its reference settings",
         ));
     }
@@ -119,15 +133,22 @@ pub async fn set_limit(
         .and_then(|support| support.advertised_max);
     if let (Some(configured), Some(known)) = (req.max_input_references, known_max) {
         if configured > known {
-            return Json(ApiResponse::err(format!(
-                "this provider or workflow advertises at most {known} reference image(s)"
-            )));
+            return Json(
+                ApiResponse::err_coded(
+                    ApiErrorCode::MediaReferenceMaximum,
+                    format!(
+                        "this provider or workflow advertises at most {known} reference image(s)"
+                    ),
+                )
+                .with_error_params([("max".into(), known.to_string())].into()),
+            );
         }
     }
     let latest = match super::media::connection_by_id(&state, &req.connection_id).await {
         Ok(Some(latest)) => latest,
         _ => {
-            return Json(ApiResponse::err(
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::MediaReferenceChanged,
                 "the media connection changed; reload its reference settings",
             ))
         }
@@ -136,7 +157,8 @@ pub async fn set_limit(
         || super::media::configured_media_model(&latest, req.modality).as_deref()
             != Some(req.model.as_str())
     {
-        return Json(ApiResponse::err(
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::MediaReferenceChanged,
             "the configured model or endpoint changed; reload its reference settings",
         ));
     }
@@ -149,7 +171,8 @@ pub async fn set_limit(
         let family =
             crate::api::comfyui::reference_family(&config.comfyui, &req.model, req.modality);
         if crate::core::comfyui_references::workflow_id(family) != workflow.as_deref() {
-            return Json(ApiResponse::err(
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::MediaReferenceChanged,
                 "the configured workflow changed; reload its reference settings",
             ));
         }
@@ -174,9 +197,10 @@ pub async fn set_limit(
         });
     }
     if let Err(error) = crate::core::config::save(&next).await {
-        return Json(ApiResponse::err(format!(
-            "reference settings were not saved: {error}"
-        )));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::MediaReferenceSave,
+            format!("reference settings were not saved: {error}"),
+        ));
     }
     *config = next;
     drop(config);

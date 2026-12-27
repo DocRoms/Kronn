@@ -18,7 +18,7 @@ use ts_rs::TS;
 use crate::core::docs_location::DocsRoot;
 use crate::core::docs_merge::{self, Correspondence, MergePlan, WriteOutcome};
 use crate::core::scanner;
-use crate::models::ApiResponse;
+use crate::models::{ApiErrorCode, ApiResponse};
 use crate::AppState;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -731,7 +731,7 @@ async fn blocking<T: Send + 'static>(
 fn respond<T: Serialize>(result: Result<T, String>) -> Json<ApiResponse<T>> {
     match result {
         Ok(value) => Json(ApiResponse::ok(value)),
-        Err(e) => Json(ApiResponse::err(e)),
+        Err(e) => Json(ApiResponse::err_coded(ApiErrorCode::TemplateMerge, e)),
     }
 }
 

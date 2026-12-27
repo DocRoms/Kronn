@@ -1,3 +1,4 @@
+import { refusalWithFallback } from '../lib/userError';
 import { useEffect, useState } from 'react';
 import { telemetry, measuredRatio } from '../lib/api';
 import { AGENT_LABELS } from '../lib/constants';
@@ -26,7 +27,7 @@ export function TelemetryCoveragePanel() {
     const fail = (err: unknown) => {
       // A failed query is not "no coverage": saying 0% here would invent a
       // measurement out of a network error.
-      if (alive) setError(err instanceof Error ? err.message : String(err));
+      if (alive) setError(refusalWithFallback(err));
     };
     try {
       // try/catch as well as .catch(): a synchronous throw (the API surface

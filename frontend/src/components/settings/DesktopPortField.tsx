@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { config as configApi, type DesktopPortInfo } from '../../lib/api';
 import { useT } from '../../lib/I18nContext';
-import { userError } from '../../lib/userError';
+import { settingsRefusal, userError } from '../../lib/userError';
 import type { ToastFn } from '../../hooks/useToast';
 import { Button } from '../ui/Button';
 
@@ -36,7 +36,7 @@ export function DesktopPortField({ toast, onRestart }: Props) {
       setInfo(next);
       setPending(next.saved !== null && next.saved !== next.current);
     } catch (error) {
-      toast(t('common.actionFailed', userError(error)), 'error');
+      toast(t('common.actionFailed', settingsRefusal(error, t, userError(error))), 'error');
     }
   };
 

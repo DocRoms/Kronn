@@ -1,3 +1,4 @@
+import { settingsRefusal } from '../../lib/userError';
 import { useMemo, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, Plus, RefreshCw, Search, Trash2, X } from 'lucide-react';
 import { modelCatalogApi } from '../../lib/api';
@@ -207,7 +208,7 @@ export function ModelCatalogSection({ onCatalogChanged, sharedCatalog }: {
       setForm(null);
       setEditing(null);
     } catch (err) {
-      setError(String(err));
+      setError(settingsRefusal(err, t, String(err)));
     } finally {
       mutationPending.current = false;
       setBusy(false);
@@ -228,7 +229,7 @@ export function ModelCatalogSection({ onCatalogChanged, sharedCatalog }: {
       });
       await load();
     } catch (err) {
-      setError(String(err));
+      setError(settingsRefusal(err, t, String(err)));
     } finally {
       mutationPending.current = false;
       setBusy(false);
@@ -380,7 +381,7 @@ export function ModelCatalogSection({ onCatalogChanged, sharedCatalog }: {
                 try {
                   await modelCatalogApi.refresh({ runtime_target_id: target.runtime_target_id, agent_type: target.agent_type, force: true });
                   await load();
-                } catch (err) { invalidateSnapshot(target.runtime_target_id); setError(String(err)); } finally { mutationPending.current = false; setBusy(false); }
+                } catch (err) { invalidateSnapshot(target.runtime_target_id); setError(settingsRefusal(err, t, String(err))); } finally { mutationPending.current = false; setBusy(false); }
               }} />
             )}
           </span>

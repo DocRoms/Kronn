@@ -18,6 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import { projects } from '../lib/api';
+import { refusalWithFallback } from '../lib/userError';
 import { useT } from '../lib/I18nContext';
 import type {
   ProjectDockerAction,
@@ -46,12 +47,12 @@ export function ProjectDockerPanel({
   const { t, locale, tp } = useT();
   const [status, setStatus] = useState<ProjectDockerStatus | null>(null);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
+  const [error, setError] = useState<{ cause: unknown } | null>(null);
   const [busyAction, setBusyAction] = useState<BusyAction | null>(null);
   const [logs, setLogs] = useState<ProjectDockerLogs | null>(null);
   const [logsService, setLogsService] = useState<string | null>(null);
   const [logsLoading, setLogsLoading] = useState(false);
-  const [logsError, setLogsError] = useState('');
+  const [logsError, setLogsError] = useState<{ cause: unknown } | null>(null);
   const actionInFlight = useRef(false);
 
   const applyStatus = useCallback((next: ProjectDockerStatus) => {
@@ -61,11 +62,11 @@ export function ProjectDockerPanel({
 
   const load = useCallback(async () => {
     setLoading(true);
-    setError('');
+    setError(null);
     try {
       applyStatus(await projects.dockerStatus(projectId));
     } catch (loadError) {
-      setError(loadError instanceof Error ? loadError.message : String(loadError));
+      setError({ cause: loadError });
     } finally {
       setLoading(false);
     }
@@ -143,13 +144,13 @@ export function ProjectDockerPanel({
   const loadLogs = useCallback(async (service: string) => {
     setLogsService(service);
     setLogsLoading(true);
-    setLogsError('');
+    setLogsError(null);
     setLogs(null);
     try {
       setLogs(await projects.dockerLogs(projectId, service));
     } catch (loadError) {
       setLogs(null);
-      setLogsError(loadError instanceof Error ? loadError.message : String(loadError));
+      setLogsError({ cause: loadError });
     } finally {
       setLogsLoading(false);
     }
@@ -170,14 +171,14 @@ export function ProjectDockerPanel({
     actionInFlight.current = true;
     const target = service ?? 'all';
     setBusyAction(`${action}:${target}`);
-    setError('');
+    setError(null);
     try {
       const next = await projects.dockerAction(projectId, action, service);
       applyStatus(next);
       toast(t('projects.docker.actionSuccess', t(`projects.docker.${action}`), service ?? t('projects.docker.allServices')), 'success');
     } catch (actionError) {
-      const message = actionError instanceof Error ? actionError.message : String(actionError);
-      setError(message);
+      const message = refusalWithFallback(actionError, t);
+      setError({ cause: actionError });
       toast(t('projects.docker.actionFailed', message), 'error');
     } finally {
       actionInFlight.current = false;
@@ -262,7 +263,7 @@ export function ProjectDockerPanel({
       {error && (
         <div className="project-docker-error" role="alert">
           <AlertTriangle size={15} />
-          <span>{error}</span>
+          <span>{refusalWithFallback(error.cause, t)}</span>
         </div>
       )}
 
@@ -428,7 +429,7 @@ export function ProjectDockerPanel({
               {logsLoading && !logs ? (
                 <div className="project-docker-logs-state"><Loader2 size={18} className="is-spinning" /> {t('projects.docker.loadingLogs')}</div>
               ) : logsError ? (
-                <div className="project-docker-error" role="alert"><AlertTriangle size={15} /> {logsError}</div>
+                <div className="project-docker-error" role="alert"><AlertTriangle size={15} /> {refusalWithFallback(logsError.cause, t)}</div>
               ) : logs?.output ? (
                 <pre>{logs.output}</pre>
               ) : (

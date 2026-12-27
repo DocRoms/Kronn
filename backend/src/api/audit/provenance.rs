@@ -39,14 +39,14 @@ pub async fn doc_provenance_report(
 ) -> Json<ApiResponse<DocProvenanceReport>> {
     let path = match project_of(&state, id).await {
         Ok((_, path)) => path,
-        Err(e) => return Json(ApiResponse::err(e)),
+        Err(e) => return Json(ApiResponse::err_coded(ApiErrorCode::ProjectReadFailed, e)),
     };
     let result = tokio::task::spawn_blocking(move || doc_provenance::report(&path, query.detail))
         .await
         .unwrap_or_else(|e| Err(format!("Task failed: {e}")));
     match result {
         Ok(report) => Json(ApiResponse::ok(report)),
-        Err(e) => Json(ApiResponse::err(e)),
+        Err(e) => Json(ApiResponse::err_coded(ApiErrorCode::ProvenanceRead, e)),
     }
 }
 
@@ -68,7 +68,7 @@ pub async fn confirm_doc_provenance(
     }
     let (project_id, path) = match project_of(&state, id).await {
         Ok(found) => found,
-        Err(e) => return Json(ApiResponse::err(e)),
+        Err(e) => return Json(ApiResponse::err_coded(ApiErrorCode::ProjectReadFailed, e)),
     };
     let lease =
         match crate::api::audit::docs_write::DocsWriteLease::acquire(&state, &project_id).await {
@@ -99,6 +99,6 @@ pub async fn confirm_doc_provenance(
     };
     match result {
         Ok(report) => Json(ApiResponse::ok(report)),
-        Err(e) => Json(ApiResponse::err(e)),
+        Err(e) => Json(ApiResponse::err_coded(ApiErrorCode::ProvenanceConfirm, e)),
     }
 }

@@ -1,3 +1,4 @@
+import { settingsRefusal } from '../../lib/userError';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useT } from '../../lib/I18nContext';
 import { AlertTriangle, Download, ExternalLink, Loader2, RefreshCw, Save, X } from 'lucide-react';
@@ -102,7 +103,7 @@ export function ComfyUiCard({ t, modelsBlock }: ComfyUiCardProps) {
     try {
       setStatus(await comfyui.status());
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(settingsRefusal(e));
     } finally {
       setLoading(false);
     }
@@ -112,7 +113,7 @@ export function ComfyUiCard({ t, modelsBlock }: ComfyUiCardProps) {
     let active = true;
     comfyui.status()
       .then(next => { if (active) setStatus(next); })
-      .catch(e => { if (active) setError(e instanceof Error ? e.message : String(e)); })
+      .catch(e => { if (active) setError(settingsRefusal(e)); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, []);
@@ -152,7 +153,7 @@ export function ComfyUiCard({ t, modelsBlock }: ComfyUiCardProps) {
       // The video row says what the newly chosen model still lacks.
       if (modality === 'video') void refresh();
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(settingsRefusal(e));
     } finally {
       savingRef.current = false;
       setSaving(null);
@@ -209,7 +210,7 @@ export function ComfyUiCard({ t, modelsBlock }: ComfyUiCardProps) {
       announceChange();
       await refresh();
     } catch (e) {
-      setSettingsError(e instanceof Error ? e.message : String(e));
+      setSettingsError(settingsRefusal(e));
     } finally {
       setSavingSettings(false);
     }
@@ -225,7 +226,7 @@ export function ComfyUiCard({ t, modelsBlock }: ComfyUiCardProps) {
       announceChange();
       await refresh();
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(settingsRefusal(e));
     } finally {
       setSavingFamily(null);
     }

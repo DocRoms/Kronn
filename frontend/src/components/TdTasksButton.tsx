@@ -1,3 +1,4 @@
+import { refusalWithFallback } from '../lib/userError';
 import { useState } from 'react';
 import { ListChecks, Loader2 } from 'lucide-react';
 import { useT } from '../lib/I18nContext';
@@ -29,7 +30,7 @@ export function TdTasksButton({ project, auditActive, toast }: TdTasksButtonProp
         outcome.created > 0 ? 'success' : 'info',
       );
     } catch (e) {
-      toast(t('audit.tdTasks.error', String(e instanceof Error ? e.message : e)), 'error');
+      toast(t('audit.tdTasks.error', refusalWithFallback(e, t)), 'error');
     } finally {
       setBusy(false);
     }

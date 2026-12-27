@@ -6,7 +6,7 @@ use axum::{
     Json,
 };
 
-use crate::models::{ApiResponse, SavedBriefing};
+use crate::models::{ApiErrorCode, ApiResponse, SavedBriefing};
 use crate::AppState;
 
 /// The six questions in their order in `docs/briefing.md`.
@@ -159,7 +159,10 @@ pub async fn get_saved_briefing(
         .ok()
         .flatten();
     let Some(project) = project else {
-        return Json(ApiResponse::err("Project not found"));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::ProjectMissing,
+            "Project not found",
+        ));
     };
     let project_path = crate::core::scanner::resolve_host_path(&project.path);
     let notes = tokio::task::spawn_blocking(move || {

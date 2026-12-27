@@ -79,7 +79,7 @@ import { usePollWhileVisible } from '../hooks/usePollWhileVisible';
 import { useLivePageRuns } from '../hooks/useLivePageRuns';
 import type { LivePageGateRequest } from '../lib/live-page-runs';
 import { createRequestSequence, refreshLivePageDetail, replacesShown } from '../lib/live-page-refresh';
-import { userError } from '../lib/userError';
+import { refusalWithFallback, userError } from '../lib/userError';
 import { ApiRequestError } from '../lib/apiRequestError';
 import { useCollectionView } from '../hooks/useCollectionView';
 import {
@@ -332,7 +332,7 @@ export function PagesPage({
         },
       });
       setError(null);
-    } catch (cause) { setError(userError(cause)); }
+    } catch (cause) { setError(refusalWithFallback(cause, t, userError(cause))); }
     finally { artifactExportInFlight.current = false; setExportBusy(null); }
   };
   const exportMenuRef = useDismissibleDetails<HTMLDetailsElement>();
@@ -792,7 +792,7 @@ export function PagesPage({
       setExportResult({ url: result.download_url, filename: result.path.split('/').pop() ?? filename });
       setError(null);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      setError(refusalWithFallback(cause, t));
     } finally {
       setExportBusy(null);
     }

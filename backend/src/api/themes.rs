@@ -41,7 +41,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::core::config;
-use crate::models::ApiResponse;
+use crate::models::{ApiErrorCode, ApiResponse};
 use crate::AppState;
 
 /// Built-in unlock entries. Format: `(kind, name, sha256_hex)`.
@@ -144,7 +144,7 @@ fn match_built_in(code: &str) -> Vec<UnlockedItem> {
 ///
 /// Success: `ApiResponse::ok({ unlocks: [{kind, name}, ...] })` — always
 /// at least one entry, and bundles return several.
-/// Miss or empty: `ApiResponse::err("invalid code")` with HTTP 200.
+/// Empty and unknown codes both return `unlock_invalid` with HTTP 200.
 ///
 /// Side effect: when an unlock's `kind` is `"profile"`, the name is
 /// persisted to `config.unlocked_profiles` and the config file is
@@ -156,7 +156,10 @@ pub async fn unlock(
 ) -> Json<ApiResponse<UnlockResponse>> {
     let code = req.code.trim();
     if code.is_empty() {
-        return Json(ApiResponse::err("invalid code".to_string()));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::UnlockInvalid,
+            "invalid code".to_string(),
+        ));
     }
 
     // 1. Built-in hashes (shared by every Kronn release).
@@ -183,7 +186,10 @@ pub async fn unlock(
     }
 
     if matches.is_empty() {
-        return Json(ApiResponse::err("invalid code".to_string()));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::UnlockInvalid,
+            "invalid code".to_string(),
+        ));
     }
 
     // Persist profile unlocks so subsequent /api/profiles requests

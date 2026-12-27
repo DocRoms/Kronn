@@ -19,7 +19,7 @@ use tokio::sync::RwLock;
 use tower::ServiceExt;
 
 /// The words of the refusal a waiting line gets at run time.
-const WAITING: &str = "en attente d'activation";
+const WAITING: &str = "needs activation";
 
 struct Fixture {
     app: Router,
@@ -748,7 +748,7 @@ async fn activation_cards(db: &kronn::db::Database) -> i64 {
 /// B2 — an activation binds the whole execution, not the argv alone. Argon's
 /// race: an agent saves `echo {{label}}` fed by the launcher; the human opens
 /// its card; before the click, the agent keeps the argv and switches `label`
-/// to a project secret. The click is refused (« a changé »), the room gets a
+/// to a project secret. The click is refused (« changed »), the room gets a
 /// new card for the new execution, and nothing runs.
 #[tokio::test]
 async fn an_activation_is_refused_once_a_variable_switched_to_a_project_secret() {
@@ -792,7 +792,7 @@ async fn an_activation_is_refused_once_a_variable_switched_to_a_project_secret()
         clicked["error"]
             .as_str()
             .unwrap_or_default()
-            .contains("a changé"),
+            .contains("changed"),
         "{clicked}"
     );
     assert_ne!(

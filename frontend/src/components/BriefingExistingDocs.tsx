@@ -4,6 +4,7 @@
  * location gets a closed state, a short note and, at most one per kind, the
  * source-of-truth mark. The server re-validates everything on save.
  */
+import { refusalWithFallback } from '../lib/userError';
 import { useEffect, useLayoutEffect, useState } from 'react';
 import { Plus } from 'lucide-react';
 import { useT } from '../lib/I18nContext';
@@ -84,7 +85,7 @@ export function BriefingExistingDocs({ projectId, onChange, saved = null }: Prop
         : [...rs, toRow(doc)]));
       setManual('');
     } catch (e) {
-      setManualError((e as Error).message || String(e));
+      setManualError(refusalWithFallback(e, undefined, (e as Error).message || String(e)));
     } finally {
       setChecking(false);
     }

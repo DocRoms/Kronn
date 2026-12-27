@@ -163,6 +163,7 @@ vi.mock('../../lib/api', () => ({
     giveBack: vi.fn().mockResolvedValue([]),
   },
   workflows: {
+    createBundle: vi.fn(),
     listBatchRunSummaries: vi.fn().mockResolvedValue([]),
     getBatchCompareDetails: vi.fn(),
     deleteBatchRun: vi.fn(),
@@ -544,6 +545,33 @@ describe('DiscussionsPage', () => {
       await waitFor(() => expect(document.querySelector('.disc-composer-textarea')).not.toBeNull());
       expectOnePrimary('Envoyer');
     });
+  });
+
+  it('shows the reason a proposed bundle was refused and stays in the room', async () => {
+    const content = ['KRONN:BUNDLE_READY', '```json', '{"workflow":{"name":"Demo"}}', '```'].join('\n');
+    const discussion: Discussion = {
+      ...makeListDiscussion('d-bundle', 2),
+      messages: [
+        { id: 'm1', role: 'User', channel: 'main', content: 'Demo', agent_type: null, timestamp: '2026-01-01T00:00:00Z', tokens_used: 0, auth_mode: null },
+        { id: 'm2', role: 'Agent', channel: 'main', content, agent_type: 'ClaudeCode', timestamp: '2026-01-01T00:00:01Z', tokens_used: 10, auth_mode: null },
+      ],
+    };
+    vi.mocked(discussionsApi.get).mockResolvedValue(discussion);
+    vi.mocked(workflowsApi.createBundle).mockRejectedValueOnce(new ApiRequestError('Duplicate ID demo', 'bundle_duplicate', { error: 'Duplicate ID demo' }));
+    const navigate = vi.fn();
+    await wrap(
+      <DiscussionsPage
+        projects={[]} agents={[]} allDiscussions={[discussion]}
+        configLanguage="fr" agentAccess={null}
+        refetchDiscussions={noop} refetchProjects={noop} onNavigate={navigate}
+        toast={toastFn} initialActiveDiscussionId={discussion.id} {...liftedProps()}
+      />,
+    );
+    fireEvent.click(await screen.findByRole('button', { name: /Créer tout/ }));
+    await waitFor(() => expect(toastFn).toHaveBeenCalledWith(
+      expect.stringMatching(/identifiant unique.*\nDuplicate ID demo/), 'error',
+    ));
+    expect(navigate).not.toHaveBeenCalledWith('workflows');
   });
 
   it('opens the address again under a new token, even when its id did not change', async () => {
@@ -3209,6 +3237,24 @@ describe('DiscussionsPage', () => {
       vi.mocked(contactsApi.list).mockResolvedValue([]);
       vi.mocked(contactsApi.formerRooms).mockReset().mockResolvedValue([]);
     };
+
+    it('keeps a contact visible when the confirmed deletion fails', async () => {
+      try {
+        vi.mocked(contactsApi.formerRooms).mockResolvedValue([]);
+        vi.mocked(contactsApi.delete).mockRejectedValueOnce(new ApiRequestError('DB error', 'contact_delete'));
+        await mount();
+        const repair = await screen.findByTestId('contact-repair-c1');
+        const row = repair.closest<HTMLElement>('.disc-contact-row')!;
+        fireEvent.click(within(row).getByTitle('Supprimer'));
+        fireEvent.click(await screen.findByRole('button', { name: 'Supprimer le contact' }));
+        await waitFor(() => expect(toastFn).toHaveBeenCalledWith(
+          expect.stringContaining('Impossible de supprimer ce contact. Actualisez'), 'error',
+        ));
+        expect(screen.getByTestId('contact-repair-c1')).toBeInTheDocument();
+      } finally {
+        await reset();
+      }
+    });
 
     // A guard: the server's new « online » frame is the fix (backend tests);
     // this shows the screen reads the offer on any such frame.

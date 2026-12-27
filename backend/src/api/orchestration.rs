@@ -25526,7 +25526,10 @@ pub async fn rearm_provider_quota(
         .await
     {
         Ok(changed) => Json(ApiResponse::ok(changed)),
-        Err(error) => Json(ApiResponse::err(error.to_string())),
+        Err(error) => Json(ApiResponse::err_coded(
+            ApiErrorCode::ProviderQuota,
+            error.to_string(),
+        )),
     }
 }
 
@@ -25580,7 +25583,10 @@ pub async fn task_worker_catalogue(
         } else {
             serde_json::json!(catalogue)
         })),
-        Err(error) => Json(ApiResponse::err(error.to_string())),
+        Err(error) => Json(ApiResponse::err_coded(
+            ApiErrorCode::WorkerCatalog,
+            error.to_string(),
+        )),
     }
 }
 
@@ -27286,7 +27292,10 @@ pub async fn task_exec_reassign_as(
         {
             Ok(replacement) => match serde_json::to_value(replacement) {
                 Ok(value) => Json(ApiResponse::ok(value)),
-                Err(error) => Json(ApiResponse::err(error.to_string())),
+                Err(error) => Json(ApiResponse::err_coded(
+                    ApiErrorCode::WorkerReassign,
+                    error.to_string(),
+                )),
             },
             Err((code, message)) => Json(ApiResponse::err_coded(code, message)),
         },

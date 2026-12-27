@@ -530,12 +530,12 @@ export function MediaGenerateForm({
       pendingLaunchRef.current = null;
       onLaunched?.(job.job_id, job.message_id);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(localizedRefusal(e, t));
     } finally {
       submissionInFlightRef.current = false;
       setBusy(false);
     }
-  }, [aspectRatio, busy, discussionId, durationSecs, generateAudio, onCreateDiscussion, onDiscussionCreated, onLaunched, prompt, reference, referenceIntentUnresolved, referenceOverLimit, referenceTooNarrow, resolution, retryPending, selected]);
+  }, [aspectRatio, busy, discussionId, durationSecs, generateAudio, onCreateDiscussion, onDiscussionCreated, onLaunched, prompt, reference, referenceIntentUnresolved, referenceOverLimit, referenceTooNarrow, resolution, retryPending, selected, t]);
 
   if (slots.length === 0) {
     return (

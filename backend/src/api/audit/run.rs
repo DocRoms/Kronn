@@ -30,7 +30,12 @@ pub async fn audit_status(
 ) -> Json<ApiResponse<Option<AuditProgress>>> {
     let mut snapshot = match state.audit_tracker.lock() {
         Ok(t) => t.get_progress(&id),
-        Err(_) => return Json(ApiResponse::err("audit tracker lock poisoned")),
+        Err(_) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::AuditRead,
+                "audit tracker lock poisoned",
+            ))
+        }
     };
     // An agent keeps the counts-only view: the audit agent's recent actions
     // are for the user's panel.
@@ -54,7 +59,12 @@ pub async fn audit_status_all(
 ) -> Json<ApiResponse<Vec<AuditProgress>>> {
     let snapshot = match state.audit_tracker.lock() {
         Ok(t) => t.progress.values().cloned().collect::<Vec<_>>(),
-        Err(_) => return Json(ApiResponse::err("audit tracker lock poisoned")),
+        Err(_) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::AuditRead,
+                "audit tracker lock poisoned",
+            ))
+        }
     };
     Json(ApiResponse::ok(snapshot))
 }
@@ -84,15 +94,27 @@ pub async fn audit_steps(
                 .await;
             let project = match project {
                 Ok(Some(project)) => project,
-                Ok(None) => return Json(ApiResponse::err("Project not found")),
-                Err(e) => return Json(ApiResponse::err(format!("db: {e}"))),
+                Ok(None) => {
+                    return Json(ApiResponse::err_coded(
+                        ApiErrorCode::ProjectMissing,
+                        "Project not found",
+                    ))
+                }
+                Err(e) => {
+                    return Json(ApiResponse::err_coded(
+                        ApiErrorCode::AuditRead,
+                        format!("db: {e}"),
+                    ))
+                }
             };
             // A broken override refuses, as the run itself would.
             match crate::core::docs_location::DocsRoot::for_project(
                 &crate::core::scanner::resolve_host_path(&project.path),
             ) {
                 Ok(docs_root) => docs_root,
-                Err(reason) => return Json(ApiResponse::err(reason)),
+                Err(reason) => {
+                    return Json(ApiResponse::err_coded(ApiErrorCode::AuditDocsRoot, reason))
+                }
             }
         }
     };
@@ -210,7 +232,12 @@ pub async fn audit_runs_cleanup(State(state): State<AppState>) -> Json<ApiRespon
                 .collect(),
             t.orphaned_leases.iter().cloned().collect(),
         ),
-        Err(_) => return Json(ApiResponse::err("audit tracker lock poisoned")),
+        Err(_) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::AuditCleanup,
+                "audit tracker lock poisoned",
+            ))
+        }
     };
     let result = state
         .db
@@ -231,7 +258,10 @@ pub async fn audit_runs_cleanup(State(state): State<AppState>) -> Json<ApiRespon
             }
             Json(ApiResponse::ok(settled.len() as u64))
         }
-        Err(e) => Json(ApiResponse::err(format!("db: {e}"))),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::AuditCleanup,
+            format!("db: {e}"),
+        )),
     }
 }
 
@@ -250,7 +280,10 @@ pub async fn audit_history(
         .await;
     match result {
         Ok(runs) => Json(ApiResponse::ok(runs)),
-        Err(e) => Json(ApiResponse::err(format!("db: {e}"))),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::AuditRead,
+            format!("db: {e}"),
+        )),
     }
 }
 
@@ -277,7 +310,10 @@ pub async fn audit_run_steps(
         .await;
     match result {
         Ok(steps) => Json(ApiResponse::ok(steps)),
-        Err(e) => Json(ApiResponse::err(format!("db: {e}"))),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::AuditRead,
+            format!("db: {e}"),
+        )),
     }
 }
 
@@ -293,8 +329,14 @@ pub async fn audit_run_cost(
         .await;
     match result {
         Ok(Some(cost)) => Json(ApiResponse::ok(cost)),
-        Ok(None) => Json(ApiResponse::err("Audit run not found")),
-        Err(e) => Json(ApiResponse::err(format!("db: {e}"))),
+        Ok(None) => Json(ApiResponse::err_coded(
+            ApiErrorCode::AuditNoRun,
+            "Audit run not found",
+        )),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::AuditRead,
+            format!("db: {e}"),
+        )),
     }
 }
 
@@ -413,8 +455,18 @@ pub async fn audit_timeline(
         .await;
     let (project, runs, steps, (latest_validation, local)) = match result {
         Ok((Some(project), runs, steps, latest)) => (project, runs, steps, latest),
-        Ok((None, _, _, _)) => return Json(ApiResponse::err("Project not found")),
-        Err(e) => return Json(ApiResponse::err(format!("db: {e}"))),
+        Ok((None, _, _, _)) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::ProjectMissing,
+                "Project not found",
+            ))
+        }
+        Err(e) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::AuditRead,
+                format!("db: {e}"),
+            ))
+        }
     };
     let latest_run = runs.first().cloned();
     let project_id = project.id.clone();

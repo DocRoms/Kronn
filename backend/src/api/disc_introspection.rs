@@ -344,8 +344,18 @@ pub async fn disc_meta(
         .await
     {
         Ok(Some(d)) => d,
-        Ok(None) => return Json(ApiResponse::err("Discussion not found")),
-        Err(e) => return Json(ApiResponse::err(format!("DB error: {}", e))),
+        Ok(None) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::DiscussionMissing,
+                "Discussion not found",
+            ))
+        }
+        Err(e) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::DiscussionInfo,
+                format!("DB error: {}", e),
+            ))
+        }
     };
 
     // Bump the per-disc tool counter (UI pill in ChatHeader). Best-effort —
@@ -704,7 +714,10 @@ pub async fn disc_note_list(
                 .collect(),
             next_cursor,
         })),
-        Err(error) => Json(ApiResponse::err(format!("DB error: {error}"))),
+        Err(error) => Json(ApiResponse::err_coded(
+            ApiErrorCode::DiscussionInfo,
+            format!("DB error: {error}"),
+        )),
     }
 }
 

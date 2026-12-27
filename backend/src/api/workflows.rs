@@ -1945,7 +1945,7 @@ fn validate_exec_steps_under(
                     );
                     if !kept {
                         if let Some(error) = crate::core::inline_code::quick_exec_validation_error(
-                            &format!("{} » / source « {}", s.name, source.alias),
+                            &format!("{}”, source “{}", s.name, source.alias),
                             cmd,
                             &exec.args,
                             crate::core::inline_code::line_trust(
@@ -4584,10 +4584,10 @@ async fn create_written(
     }
 
     if let Err(e) = validate_required_fields_per_type(&req.steps) {
-        return Json(ApiResponse::err(e));
+        return Json(ApiResponse::err_coded(ApiErrorCode::WorkflowStepFields, e));
     }
     if let Err(e) = validate_required_fields_per_type(&req.on_failure) {
-        return Json(ApiResponse::err(e));
+        return Json(ApiResponse::err_coded(ApiErrorCode::WorkflowStepFields, e));
     }
     if let Err(e) = known_step_directives(&req.steps, &[])
         .and_then(|()| known_step_directives(&req.on_failure, &[]))
@@ -5672,7 +5672,7 @@ async fn prepare_update(
             return Err(json_data_refusal(e));
         }
         if let Err(e) = validate_required_fields_per_type(new_steps) {
-            return Err(ApiResponse::err(e));
+            return Err(ApiResponse::err_coded(ApiErrorCode::WorkflowStepFields, e));
         }
         if let Err(e) = known_step_directives(new_steps, &existing.steps) {
             return Err(ApiResponse::err_coded(ApiErrorCode::Validation, e));
@@ -5696,7 +5696,7 @@ async fn prepare_update(
             return Err(json_data_refusal(e));
         }
         if let Err(e) = validate_required_fields_per_type(new_on_failure) {
-            return Err(ApiResponse::err(e));
+            return Err(ApiResponse::err_coded(ApiErrorCode::WorkflowStepFields, e));
         }
         if let Err(e) = known_step_directives(new_on_failure, &existing.on_failure) {
             return Err(ApiResponse::err_coded(ApiErrorCode::Validation, e));
@@ -13264,7 +13264,7 @@ mod tests {
             let err = validate_exec_steps(&chain, &[cmd.to_string()])
                 .err()
                 .unwrap_or_else(|| panic!("{cmd} {args:?} was accepted"));
-            assert!(err.contains("script inline"), "{cmd} {args:?}: {err}");
+            assert!(err.contains("inline script"), "{cmd} {args:?}: {err}");
         }
     }
 
@@ -13344,7 +13344,7 @@ mod tests {
         );
         let err =
             validate_exec_steps(std::slice::from_ref(&step), &["terraform".into()]).unwrap_err();
-        assert!(err.contains("terraform") && err.contains("humain"), "{err}");
+        assert!(err.contains("terraform") && err.contains("human"), "{err}");
         step.exec_unmodelled_args_approved = Some(true);
         assert!(validate_exec_steps(&[step], &["terraform".into()]).is_ok());
     }

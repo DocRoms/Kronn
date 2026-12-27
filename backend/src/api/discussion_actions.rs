@@ -7,7 +7,7 @@ use crate::db::discussion_actions::{
     ActionCompletion, ClaimLaunchOutcome, DiscussionAction, DiscussionActionKind,
     DiscussionActionState, LaunchDiscussionActionRequest,
 };
-use crate::models::{ApiResponse, RunQuickApiRequest, RunQuickExecRequest};
+use crate::models::{ApiErrorCode, ApiResponse, RunQuickApiRequest, RunQuickExecRequest};
 use crate::AppState;
 
 pub async fn list_for_discussion(
@@ -26,7 +26,10 @@ pub async fn list_for_discussion(
         .await;
     match result {
         Ok(actions) => Json(ApiResponse::ok(actions)),
-        Err(error) => Json(ApiResponse::err(format!("DB error: {error}"))),
+        Err(error) => Json(ApiResponse::err_coded(
+            ApiErrorCode::DiscussionActionRead,
+            format!("DB error: {error}"),
+        )),
     }
 }
 
@@ -46,8 +49,14 @@ pub async fn get(
         .await;
     match result {
         Ok(Some(action)) => Json(ApiResponse::ok(action)),
-        Ok(None) => Json(ApiResponse::err("Action not found")),
-        Err(error) => Json(ApiResponse::err(format!("DB error: {error}"))),
+        Ok(None) => Json(ApiResponse::err_coded(
+            ApiErrorCode::DiscussionActionMissing,
+            "Action not found",
+        )),
+        Err(error) => Json(ApiResponse::err_coded(
+            ApiErrorCode::DiscussionActionRead,
+            format!("DB error: {error}"),
+        )),
     }
 }
 
@@ -61,8 +70,14 @@ pub async fn cancel(
         .await;
     match result {
         Ok(Some(action)) => Json(ApiResponse::ok(action)),
-        Ok(None) => Json(ApiResponse::err("Action not found")),
-        Err(error) => Json(ApiResponse::err(format!("DB error: {error}"))),
+        Ok(None) => Json(ApiResponse::err_coded(
+            ApiErrorCode::DiscussionActionMissing,
+            "Action not found",
+        )),
+        Err(error) => Json(ApiResponse::err_coded(
+            ApiErrorCode::DiscussionActionCancel,
+            format!("DB error: {error}"),
+        )),
     }
 }
 
@@ -74,7 +89,10 @@ pub async fn launch(
     let step_agents = request.step_agents.unwrap_or_default();
     if !step_agents.is_empty() {
         if let Err(error) = precheck_step_agents(&state, &action_id, &step_agents).await {
-            return Json(ApiResponse::err(error));
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::DiscussionActionAgents,
+                error,
+            ));
         }
     }
     let claim_id = action_id.clone();
@@ -90,8 +108,18 @@ pub async fn launch(
             return Json(ApiResponse::ok(action));
         }
         Ok(Some(ClaimLaunchOutcome::Claimed { action, variables })) => (action, variables),
-        Ok(None) => return Json(ApiResponse::err("Action not found")),
-        Err(error) => return Json(ApiResponse::err(format!("Preflight failed: {error}"))),
+        Ok(None) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::DiscussionActionMissing,
+                "Action not found",
+            ))
+        }
+        Err(error) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::DiscussionActionLaunch,
+                format!("Preflight failed: {error}"),
+            ))
+        }
     };
 
     let action_for_run = action.clone();

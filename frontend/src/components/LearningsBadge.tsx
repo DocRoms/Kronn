@@ -6,6 +6,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { BookOpen } from 'lucide-react';
+import { refusalWithFallback } from '../lib/userError';
 import { learnings as learningsApi } from '../lib/api';
 import type { Learning } from '../types/generated';
 import { LearningsModal } from './LearningsModal';
@@ -46,7 +47,7 @@ export function LearningsBadge({ t, toast, pollMs = 60000 }: LearningsBadgeProps
         setItems(rows);
         setOpen(true);
       })
-      .catch(() => toast(t('disc.learningsLoadError'), 'error'));
+      .catch(error => toast(refusalWithFallback(error, t, t('disc.learningsLoadError')), 'error'));
   }, [t, toast]);
 
   const resolve = useCallback(
@@ -63,8 +64,8 @@ export function LearningsBadge({ t, toast, pollMs = 60000 }: LearningsBadgeProps
           t(action === 'validate' ? 'disc.learningValidated' : 'disc.learningRejected'),
           'success',
         );
-      } catch {
-        toast(t('disc.learningActionError'), 'error');
+      } catch (error) {
+        toast(refusalWithFallback(error, t, t('disc.learningActionError')), 'error');
       } finally {
         busyRef.current = false;
         setBusyId(null);

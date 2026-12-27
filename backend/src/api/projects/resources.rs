@@ -2517,9 +2517,10 @@ pub async fn publish_repository_resource(
         .await
     {
         Ok(result) => Json(ApiResponse::ok(result)),
-        Err(error) => Json(ApiResponse::err(format!(
-            "Unable to publish resource: {error}"
-        ))),
+        Err(error) => Json(ApiResponse::err_coded(
+            ApiErrorCode::ResourcePublish,
+            format!("Unable to publish resource: {error}"),
+        )),
     }
 }
 
@@ -2539,7 +2540,10 @@ pub async fn import_repository_resource(
     // KT-2212: bringing a repository's resource in keeps the approvals this
     // instance gave its very execution; it is a human's act, as approving it is.
     if crate::core::bridge_token::agent_authored(&bridge, &marker) {
-        return Json(ApiResponse::err(AGENT_CANNOT_ALIGN));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::ResourceAlignHuman,
+            AGENT_CANNOT_ALIGN,
+        ));
     }
     let result = state
         .db
@@ -2610,9 +2614,10 @@ pub async fn import_repository_resource(
         .await;
     match result {
         Ok(result) => Json(ApiResponse::ok(result)),
-        Err(error) => Json(ApiResponse::err(format!(
-            "Unable to import resource: {error}"
-        ))),
+        Err(error) => Json(ApiResponse::err_coded(
+            ApiErrorCode::ResourceImport,
+            format!("Unable to import resource: {error}"),
+        )),
     }
 }
 
@@ -2628,7 +2633,10 @@ pub async fn approve_repository_resource(
     // (a Quick Exec's line included): a human's, never an agent's, exactly
     // like a Quick Exec's `/activate`.
     if crate::core::bridge_token::agent_authored(&bridge, &marker) {
-        return Json(ApiResponse::err(AGENT_CANNOT_ALIGN));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::ResourceAlignHuman,
+            AGENT_CANNOT_ALIGN,
+        ));
     }
     let result = state
         .db
@@ -2669,9 +2677,10 @@ pub async fn approve_repository_resource(
         .await;
     match result {
         Ok(result) => Json(ApiResponse::ok(result)),
-        Err(error) => Json(ApiResponse::err(format!(
-            "Unable to approve resource: {error}"
-        ))),
+        Err(error) => Json(ApiResponse::err_coded(
+            ApiErrorCode::ResourceApprove,
+            format!("Unable to approve resource: {error}"),
+        )),
     }
 }
 
@@ -2781,9 +2790,10 @@ pub async fn use_native_skill(
         .await;
     match result {
         Ok(result) => Json(ApiResponse::ok(result)),
-        Err(error) => Json(ApiResponse::err(format!(
-            "Unable to use native skill: {error}"
-        ))),
+        Err(error) => Json(ApiResponse::err_coded(
+            ApiErrorCode::ResourceSkillUse,
+            format!("Unable to use native skill: {error}"),
+        )),
     }
 }
 
@@ -2882,9 +2892,10 @@ pub async fn copy_native_skill(
         .await;
     match result {
         Ok(result) => Json(ApiResponse::ok(result)),
-        Err(error) => Json(ApiResponse::err(format!(
-            "Unable to copy native skill into Kronn: {error}"
-        ))),
+        Err(error) => Json(ApiResponse::err_coded(
+            ApiErrorCode::ResourceSkillCopy,
+            format!("Unable to copy native skill into Kronn: {error}"),
+        )),
     }
 }
 
@@ -4079,10 +4090,10 @@ mod tests {
             .await
             .unwrap();
         let (workflow, exec, same, changed) = outcome;
-        assert!(workflow.unwrap_err().contains("script inline"));
+        assert!(workflow.unwrap_err().contains("inline script"));
         assert!(exec.unwrap_err().contains("{{ticket}}"));
         same.expect("an unchanged stored line stays importable");
-        assert!(changed.unwrap_err().contains("script inline"));
+        assert!(changed.unwrap_err().contains("inline script"));
     }
 
     /// KT-1100 — a `kronn/` file is agent-writable: it sets the retention of a

@@ -180,8 +180,9 @@ pub async fn migrate_skills(
             ApiErrorCode::NotFound,
             "Project not found",
         )),
-        Err(error) => Json(ApiResponse::err(format!(
-            "Unable to migrate the skills: {error}"
-        ))),
+        Err(error) => Json(ApiResponse::err_coded(
+            ApiErrorCode::SkillMigration,
+            format!("Unable to migrate the skills: {error}"),
+        )),
     }
 }

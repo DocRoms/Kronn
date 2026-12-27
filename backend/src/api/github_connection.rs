@@ -11,8 +11,8 @@ use zeroize::Zeroizing;
 use crate::core::github_connection as gh;
 use crate::db::github_connections::{self, GithubConnectionRow};
 use crate::models::{
-    ApiResponse, GithubConnectionMode, GithubConnectionState, GithubScope, GithubTokenKind,
-    ProjectGithubConnection, SetProjectGithubConnectionRequest,
+    ApiErrorCode, ApiResponse, GithubConnectionMode, GithubConnectionState, GithubScope,
+    GithubTokenKind, ProjectGithubConnection, SetProjectGithubConnectionRequest,
 };
 use crate::AppState;
 
@@ -70,7 +70,10 @@ fn respond(
 ) -> Json<ApiResponse<ProjectGithubConnection>> {
     match result {
         Ok(view) => Json(ApiResponse::ok(view)),
-        Err(error) => Json(ApiResponse::err(error)),
+        Err(error) => Json(ApiResponse::err_coded(
+            ApiErrorCode::GithubConnection,
+            error,
+        )),
     }
 }
 

@@ -595,12 +595,12 @@ fn a_saved_quick_exec_source_awaiting_approval_is_a_named_blocker() {
     assert!(
         blocker
             .message
-            .contains("Action rapide CLI « CloudWatch — top 5xx »"),
+            .contains("CLI quick action “CloudWatch — top 5xx”"),
         "{}",
         blocker.message
     );
     assert!(
-        blocker.message.contains("Actions rapides CLI"),
+        blocker.message.contains("CLI quick actions"),
         "{}",
         blocker.message
     );

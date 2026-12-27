@@ -1,3 +1,4 @@
+import { refusalWithFallback } from '../lib/userError';
 import {
   ArrowDown, ArrowUp, Bot, CheckCircle2, ChevronDown, Clock3, Hash, Loader2,
   Lightbulb, MinusCircle, Sparkles, Star, ThumbsDown, ThumbsUp, X,
@@ -161,7 +162,7 @@ export function BatchCompareDetailsPanel({
       setDetails(next);
       setError(null);
     } catch (loadError) {
-      setError(loadError instanceof Error ? loadError.message : String(loadError));
+      setError(refusalWithFallback(loadError));
     } finally {
       setLoading(false);
     }
@@ -215,7 +216,7 @@ export function BatchCompareDetailsPanel({
       setDetails(next);
       setError(null);
     } catch (saveError) {
-      setError(saveError instanceof Error ? saveError.message : String(saveError));
+      setError(refusalWithFallback(saveError));
     } finally {
       setSavingDiscussionId(null);
     }
@@ -231,7 +232,7 @@ export function BatchCompareDetailsPanel({
       await load();
       setError(null);
     } catch (judgeError) {
-      setError(judgeError instanceof Error ? judgeError.message : String(judgeError));
+      setError(refusalWithFallback(judgeError));
     } finally {
       setStartingJudge(false);
     }
@@ -248,7 +249,7 @@ export function BatchCompareDetailsPanel({
       setError(null);
       onOpenDiscussion(response.discussion_id);
     } catch (improvementError) {
-      setError(improvementError instanceof Error ? improvementError.message : String(improvementError));
+      setError(refusalWithFallback(improvementError));
     } finally {
       setStartingImprovement(false);
     }

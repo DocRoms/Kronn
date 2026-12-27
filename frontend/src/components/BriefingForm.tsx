@@ -12,6 +12,7 @@
  * still pick the conversational variant if they prefer guidance —
  * both are surfaced side-by-side in ProjectCard.
  */
+import { refusalWithFallback } from '../lib/userError';
 import { useEffect, useRef, useState } from 'react';
 import { useT } from '../lib/I18nContext';
 import { projects as projectsApi } from '../lib/api';
@@ -304,7 +305,7 @@ export function BriefingForm({
       onSaved(null);
       onClose();
     } catch (err) {
-      toast(String(err), 'error');
+      toast(refusalWithFallback(err, t, String(err)), 'error');
     } finally {
       setSubmitting(false);
     }
@@ -378,7 +379,7 @@ export function BriefingForm({
       onSaved(discId);
       onClose();
     } catch (err) {
-      toast(String(err), 'error');
+      toast(refusalWithFallback(err, t, String(err)), 'error');
     } finally {
       setSubmitting(false);
     }

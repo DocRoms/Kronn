@@ -104,17 +104,17 @@ pub async fn probe_catalogue(base: &str, api_key: Option<&str>) -> Result<Vec<St
     let response = request
         .send()
         .await
-        .map_err(|error| format!("Endpoint NVIDIA injoignable : {error}"))?;
+        .map_err(|error| format!("NVIDIA endpoint unreachable: {error}"))?;
     if !response.status().is_success() {
         return Err(format!(
-            "L'endpoint a répondu {} sur /v1/models.",
+            "The NVIDIA endpoint returned {} for /v1/models.",
             response.status()
         ));
     }
     let body: serde_json::Value = response
         .json()
         .await
-        .map_err(|error| format!("Réponse /v1/models illisible : {error}"))?;
+        .map_err(|error| format!("Could not read the /v1/models response: {error}"))?;
     let mut ids: Vec<String> = body["data"]
         .as_array()
         .map(|entries| {
@@ -178,7 +178,7 @@ async fn stored_endpoint_and_key(state: &AppState) -> (String, Option<String>) {
 pub async fn models(State(state): State<AppState>) -> Json<ApiResponse<NvidiaModelsResponse>> {
     let (endpoint, key) = stored_endpoint_and_key(&state).await;
     match probe_catalogue(&endpoint, key.as_deref()).await {
-        Err(error) => Json(ApiResponse::err(error)),
+        Err(error) => Json(ApiResponse::err_coded(ApiErrorCode::NvidiaModels, error)),
         Ok(ids) => {
             let models = ids
                 .into_iter()
@@ -209,12 +209,16 @@ pub async fn probe(
 ) -> Json<ApiResponse<NvidiaProbeResponse>> {
     let model = req.model.trim().to_string();
     if model.is_empty() {
-        return Json(ApiResponse::err("model is required"));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::NvidiaModel,
+            "model is required",
+        ));
     }
     let (endpoint, key) = stored_endpoint_and_key(&state).await;
     if key.is_none() {
-        return Json(ApiResponse::err(
-            "Aucune clé NVIDIA enregistrée : ajoutez-la avant de vérifier un modèle.",
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::NvidiaKey,
+            "Save an NVIDIA key before checking a model.",
         ));
     }
     let outcome = probe_model(&endpoint, key.as_deref(), &model).await;

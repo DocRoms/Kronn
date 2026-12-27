@@ -16,6 +16,7 @@ vi.mock('../../lib/api', () => ({
   },
 }));
 
+import { ApiRequestError } from '../../lib/apiRequestError';
 import { MediaGenerateForm } from '../MediaGenerateForm';
 
 const t = (key: string, ...args: (string | number)[]) =>
@@ -212,6 +213,20 @@ describe('MediaGenerateForm', () => {
       job_id: 'job-1', status: 'pending', model: 'image-model', discussion_id: 'd-1', message_id: 'msg-1',
     });
     await waitFor(() => expect(screen.getByText('disc.media.launched:image-model')).toBeInTheDocument());
+  });
+
+  it('keeps the prompt and the provider limit on a coded refusal without resubmitting', async () => {
+    const raw = 'The model accepts at most one reference image.';
+    mediaApi.generate.mockRejectedValueOnce(new ApiRequestError(raw, 'media_references', { error: raw }));
+    render(<MediaGenerateForm connections={[connection({ video_model: null })]} t={t} discussionId="d-1" />);
+    const prompt = screen.getByRole('textbox');
+    fireEvent.change(prompt, { target: { value: 'A lighthouse' } });
+    fireEvent.click(screen.getByRole('button', { name: /disc\.media\.generate/ }));
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('refusal.mediaReferences');
+    expect(alert).toHaveTextContent(raw);
+    expect(prompt).toHaveValue('A lighthouse');
+    expect(mediaApi.generate).toHaveBeenCalledTimes(1);
   });
 
   it('creates at most one room for synchronous Generate clicks', async () => {

@@ -6,7 +6,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { AlertTriangle, GitCommitHorizontal, Loader2 } from 'lucide-react';
 import { projects as projectsApi } from '../lib/api';
-import { localizedRefusal } from '../lib/userError';
+import { refusalWithFallback, localizedRefusal } from '../lib/userError';
 import { Button } from './ui/Button';
 import {
   commitFields,
@@ -30,7 +30,7 @@ export function ProjectCommitPolicySetting({ projectId, t }: Props) {
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [signoff, setSignoff] = useState<SignoffSetting>('auto');
-  const [loadFailed, setLoadFailed] = useState(false);
+  const [loadFailed, setLoadFailed] = useState<{ cause: unknown } | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -44,7 +44,7 @@ export function ProjectCommitPolicySetting({ projectId, t }: Props) {
 
   const show = useCallback((value: ProjectCommitPolicy) => {
     setPolicy(value);
-    setLoadFailed(false);
+    setLoadFailed(null);
     showFields(value.settings);
   }, [showFields]);
 
@@ -53,10 +53,10 @@ export function ProjectCommitPolicySetting({ projectId, t }: Props) {
     Promise.resolve()
       .then(() => projectsApi.commitPolicy(projectId))
       .then(value => { if (live) show(value); })
-      .catch(() => {
+      .catch(cause => {
         if (!live) return;
         // The detected values cannot be read; the settings stay editable.
-        setLoadFailed(true);
+        setLoadFailed({ cause });
         Promise.resolve()
           .then(() => projectsApi.workspace(projectId))
           .then(workspace => { if (live) showFields(workspace?.commit); })
@@ -91,9 +91,9 @@ export function ProjectCommitPolicySetting({ projectId, t }: Props) {
       });
       try {
         show(await projectsApi.commitPolicy(projectId));
-      } catch {
+      } catch (cause) {
         // Saved, but the policy cannot be read back: show what was saved.
-        setLoadFailed(true);
+        setLoadFailed({ cause });
         showFields(commitSettingsOf(next));
       }
     } catch (e) {
@@ -122,7 +122,7 @@ export function ProjectCommitPolicySetting({ projectId, t }: Props) {
       )}
       {loadFailed && (
         <p role="alert" className="project-agent-files-error" data-testid="project-commit-policy-load-error">
-          {t('projects.commitPolicy.loadError')}
+          {refusalWithFallback(loadFailed.cause, t, t('projects.commitPolicy.loadError'))}
         </p>
       )}
 
@@ -206,7 +206,7 @@ export function ProjectCommitPolicySetting({ projectId, t }: Props) {
         <button
           type="button"
           className="btn btn-secondary"
-          disabled={formDisabled || loadFailed || nothingSet}
+          disabled={formDisabled || !!loadFailed || nothingSet}
           title={loadFailed ? t('projects.commitPolicy.useDetectedUnavailable') : undefined}
           onClick={() => void save({ name: '', email: '', signoff: 'auto' })}
           data-testid="project-commit-policy-reset"

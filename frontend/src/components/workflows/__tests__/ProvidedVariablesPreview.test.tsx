@@ -16,6 +16,7 @@ vi.mock('../../../lib/api', () => buildApiMock({
   },
 }));
 
+import { ApiRequestError } from '../../../lib/apiRequestError';
 import { ProvidedVariablesPreview } from '../ProvidedVariablesPreview';
 
 const variable: PromptVariable = {
@@ -107,6 +108,15 @@ describe('ProvidedVariablesPreview', () => {
     fireEvent.click(overrideButton);
     expect(onValueChange).toHaveBeenLastCalledWith('api_key', undefined);
     expect(screen.getByDisplayValue('••••••')).toBeInTheDocument();
+  });
+
+  it('explains a variable check without exposing the preflight payload', async () => {
+    const raw = 'preflight_failed:secret-value';
+    mocks.preview.mockRejectedValue(new ApiRequestError(raw, 'preview_variables', { error: raw }));
+    renderPreview();
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(/refusal\.previewVariables|Vérifiez les variables|Check the project variables/);
+    expect(alert).not.toHaveTextContent('secret-value');
   });
 
   it('shows a generic error without leaking the backend failure text', async () => {

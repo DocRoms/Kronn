@@ -23,9 +23,9 @@ use std::{
 use crate::{
     core::{cmd::async_cmd, scanner},
     models::{
-        ApiResponse, ProjectDockerAction, ProjectDockerActionRequest, ProjectDockerEndpoint,
-        ProjectDockerHostStatus, ProjectDockerLogs, ProjectDockerRunningSummary,
-        ProjectDockerService, ProjectDockerStatus,
+        ApiErrorCode, ApiResponse, ProjectDockerAction, ProjectDockerActionRequest,
+        ProjectDockerEndpoint, ProjectDockerHostStatus, ProjectDockerLogs,
+        ProjectDockerRunningSummary, ProjectDockerService, ProjectDockerStatus,
     },
     AppState,
 };
@@ -830,10 +830,13 @@ pub async fn docker_running_projects(
         .kill_on_drop(true);
     let output = match capture_command(command, STATUS_TIMEOUT).await {
         Ok(output) => output,
-        Err(error) => return Json(ApiResponse::err(error)),
+        Err(error) => return Json(ApiResponse::err_coded(ApiErrorCode::DockerList, error)),
     };
     if !output.status.success() {
-        return Json(ApiResponse::err(bounded_command_error(&output)));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::DockerList,
+            bounded_command_error(&output),
+        ));
     }
 
     let projects = match state
@@ -853,7 +856,12 @@ pub async fn docker_running_projects(
                 (project.id, path)
             })
             .collect::<Vec<_>>(),
-        Err(error) => return Json(ApiResponse::err(format!("DB error: {error}"))),
+        Err(error) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::DockerList,
+                format!("DB error: {error}"),
+            ))
+        }
     };
     Json(ApiResponse::ok(ProjectDockerRunningSummary {
         project_ids: match_running_project_ids(&projects, &String::from_utf8_lossy(&output.stdout)),
@@ -868,7 +876,7 @@ pub async fn docker_status(
 ) -> Json<ApiResponse<ProjectDockerStatus>> {
     let root = match resolve_project_root(&state, &id).await {
         Ok(root) => root,
-        Err(error) => return Json(ApiResponse::err(error)),
+        Err(error) => return Json(ApiResponse::err_coded(ApiErrorCode::DockerRoot, error)),
     };
     let Some(compose_file) = find_compose_file(&root) else {
         return Json(ApiResponse::ok(empty_status()));
@@ -884,16 +892,17 @@ pub async fn docker_logs(
 ) -> Json<ApiResponse<ProjectDockerLogs>> {
     let root = match resolve_project_root(&state, &id).await {
         Ok(root) => root,
-        Err(error) => return Json(ApiResponse::err(error)),
+        Err(error) => return Json(ApiResponse::err_coded(ApiErrorCode::DockerRoot, error)),
     };
     let Some(compose_file) = find_compose_file(&root) else {
-        return Json(ApiResponse::err(
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::DockerCompose,
             "No Docker Compose file found at project root",
         ));
     };
     let configured = match configured_services(&root, &compose_file).await {
         Ok(services) => services,
-        Err(error) => return Json(ApiResponse::err(error)),
+        Err(error) => return Json(ApiResponse::err_coded(ApiErrorCode::DockerServices, error)),
     };
     let service = query.service.trim();
     if service.is_empty()
@@ -901,9 +910,13 @@ pub async fn docker_logs(
             .iter()
             .any(|configured| configured.name == service)
     {
-        return Json(ApiResponse::err(format!(
-            "Unknown Docker Compose service: {service}"
-        )));
+        return Json(
+            ApiResponse::err_coded(
+                ApiErrorCode::DockerService,
+                format!("Unknown Docker Compose service: {service}"),
+            )
+            .with_error_params([("service".into(), service.to_string())].into()),
+        );
     }
 
     let args = logs_args(service, query.tail.unwrap_or(200).clamp(20, 1_000));
@@ -915,10 +928,13 @@ pub async fn docker_logs(
     .await
     {
         Ok(output) => output,
-        Err(error) => return Json(ApiResponse::err(error)),
+        Err(error) => return Json(ApiResponse::err_coded(ApiErrorCode::DockerLogs, error)),
     };
     if !output.status.success() {
-        return Json(ApiResponse::err(bounded_command_error(&output)));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::DockerLogs,
+            bounded_command_error(&output),
+        ));
     }
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
@@ -954,19 +970,20 @@ pub async fn docker_action(
 ) -> Json<ApiResponse<ProjectDockerStatus>> {
     let root = match resolve_project_root(&state, &id).await {
         Ok(root) => root,
-        Err(error) => return Json(ApiResponse::err(error)),
+        Err(error) => return Json(ApiResponse::err_coded(ApiErrorCode::DockerRoot, error)),
     };
     let Some(compose_file) = find_compose_file(&root) else {
-        return Json(ApiResponse::err(
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::DockerCompose,
             "No Docker Compose file found at project root",
         ));
     };
     if let Some(refusal) = docker_socket_refusal() {
-        return Json(ApiResponse::err(refusal));
+        return Json(ApiResponse::err_coded(ApiErrorCode::DockerSocket, refusal));
     }
     let configured = match configured_services(&root, &compose_file).await {
         Ok(services) => services,
-        Err(error) => return Json(ApiResponse::err(error)),
+        Err(error) => return Json(ApiResponse::err_coded(ApiErrorCode::DockerServices, error)),
     };
     let requested_service = request
         .service
@@ -978,9 +995,13 @@ pub async fn docker_action(
             .iter()
             .any(|configured| configured.name == service)
         {
-            return Json(ApiResponse::err(format!(
-                "Unknown Docker Compose service: {service}"
-            )));
+            return Json(
+                ApiResponse::err_coded(
+                    ApiErrorCode::DockerService,
+                    format!("Unknown Docker Compose service: {service}"),
+                )
+                .with_error_params([("service".into(), service.to_string())].into()),
+            );
         }
     }
 
@@ -993,10 +1014,13 @@ pub async fn docker_action(
     .await
     {
         Ok(output) => output,
-        Err(error) => return Json(ApiResponse::err(error)),
+        Err(error) => return Json(ApiResponse::err_coded(ApiErrorCode::DockerAction, error)),
     };
     if !output.status.success() {
-        return Json(ApiResponse::err(bounded_command_error(&output)));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::DockerAction,
+            bounded_command_error(&output),
+        ));
     }
     Json(ApiResponse::ok(inspect_compose(&root, &compose_file).await))
 }

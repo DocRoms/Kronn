@@ -237,7 +237,10 @@ pub async fn toggle(
             }
             Json(ApiResponse::ok(enabled))
         }
-        Err(e) => Json(ApiResponse::err(format!("Failed to save: {}", e))),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::AgentToggle,
+            format!("Failed to save: {}", e),
+        )),
     }
 }
 
@@ -258,8 +261,18 @@ pub async fn readiness(
                 .await;
             match project {
                 Ok(Some(project)) => project.path,
-                Ok(None) => return Json(ApiResponse::err("Project not found")),
-                Err(error) => return Json(ApiResponse::err(format!("{error}"))),
+                Ok(None) => {
+                    return Json(ApiResponse::err_coded(
+                        ApiErrorCode::ProjectMissing,
+                        "Project not found",
+                    ))
+                }
+                Err(error) => {
+                    return Json(ApiResponse::err_coded(
+                        ApiErrorCode::ProjectReadFailed,
+                        format!("{error}"),
+                    ))
+                }
             }
         }
     };

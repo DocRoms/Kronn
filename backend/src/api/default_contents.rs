@@ -13,7 +13,10 @@ pub(crate) async fn todo_status(
 ) -> Json<ApiResponse<DefaultTodoStatus>> {
     match state.db.with_read_conn(default_todo::status).await {
         Ok(status) => Json(ApiResponse::ok(status)),
-        Err(error) => Json(ApiResponse::err(error.to_string())),
+        Err(error) => Json(ApiResponse::err_coded(
+            ApiErrorCode::DefaultTodoRead,
+            error.to_string(),
+        )),
     }
 }
 
@@ -39,6 +42,9 @@ pub(crate) async fn install_todo(
         Err(error) if error.to_string().contains("already installed") => Json(
             ApiResponse::err_coded(ApiErrorCode::Conflict, error.to_string()),
         ),
-        Err(error) => Json(ApiResponse::err(error.to_string())),
+        Err(error) => Json(ApiResponse::err_coded(
+            ApiErrorCode::DefaultTodoInstall,
+            error.to_string(),
+        )),
     }
 }

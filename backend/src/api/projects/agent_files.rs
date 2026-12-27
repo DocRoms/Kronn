@@ -59,7 +59,10 @@ pub async fn get(
             ApiErrorCode::NotFound,
             "Project not found",
         )),
-        Err(error) => Json(ApiResponse::err(error.to_string())),
+        Err(error) => Json(ApiResponse::err_coded(
+            ApiErrorCode::ProjectReadFailed,
+            error.to_string(),
+        )),
     }
 }
 
@@ -91,14 +94,24 @@ pub async fn set(
                 "Project not found",
             ))
         }
-        Err(error) => return Json(ApiResponse::err(error.to_string())),
+        Err(error) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::AgentFilesSave,
+                error.to_string(),
+            ))
+        }
     };
 
     let cleaned = match policy {
         AgentFilesPolicy::Outside => {
             match crate::core::mcp_scanner::remove_kronn_agent_files(&path) {
                 Ok(cleaned) => cleaned,
-                Err(error) => return Json(ApiResponse::err(error)),
+                Err(error) => {
+                    return Json(ApiResponse::err_coded(
+                        ApiErrorCode::AgentFilesCleanup,
+                        error,
+                    ))
+                }
             }
         }
         AgentFilesPolicy::Repo => {

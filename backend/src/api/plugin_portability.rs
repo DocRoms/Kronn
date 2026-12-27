@@ -1611,7 +1611,10 @@ pub async fn preview_plugin_bundle_import(
         .await
     {
         Ok(preview) => Json(ApiResponse::ok(preview)),
-        Err(error) => Json(ApiResponse::err(error.to_string())),
+        Err(error) => Json(ApiResponse::err_coded(
+            ApiErrorCode::PluginPreview,
+            error.to_string(),
+        )),
     }
 }
 
@@ -1632,7 +1635,12 @@ pub async fn import_plugin_bundle(
         };
     let instance_secret = match state.config.read().await.encryption_secret.clone() {
         Some(secret) => secret,
-        None => return Ok(Json(ApiResponse::err("No encryption secret configured"))),
+        None => {
+            return Ok(Json(ApiResponse::err_coded(
+                ApiErrorCode::PluginImportSecret,
+                "No encryption secret configured",
+            )))
+        }
     };
     let consent: HashSet<String> = request.accept_args_for.into_iter().collect();
     let fills = request.placeholder_values;

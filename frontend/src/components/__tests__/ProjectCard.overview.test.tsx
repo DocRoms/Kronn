@@ -1,3 +1,4 @@
+import { ApiRequestError } from '../../lib/apiRequestError';
 import type { ComponentProps } from 'react';
 import { beforeEach, describe, it, expect, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -553,14 +554,16 @@ describe('ProjectCard — repository overview', () => {
       resumable_after_step: 4,
       state_in_history: null,
     });
-    vi.mocked(projectsApi.acceptContextBaseline).mockResolvedValueOnce({
-      project_id: PROJECT.id,
-      audit: { files: [], per_agent: [], proposal: [], findings: [], no_convention_found: false },
-      rendered: '',
-      drift: {
-        grown: [], new_files: [], newly_broken_routes: [], unused_files: [], paid_agent_growth: [],
-      },
-    });
+    vi.mocked(projectsApi.acceptContextBaseline)
+      .mockRejectedValueOnce(new ApiRequestError('write failure', 'audit_baseline'))
+      .mockResolvedValueOnce({
+        project_id: PROJECT.id,
+        audit: { files: [], per_agent: [], proposal: [], findings: [], no_convention_found: false },
+        rendered: '',
+        drift: {
+          grown: [], new_files: [], newly_broken_routes: [], unused_files: [], paid_agent_growth: [],
+        },
+      });
     const confirm = vi.fn().mockReturnValue(true);
     vi.stubGlobal('confirm', confirm);
     const toast = vi.fn();
@@ -618,6 +621,9 @@ describe('ProjectCard — repository overview', () => {
     const acceptBaseline = screen.getByRole('button', { name: 'projects.contextAudit.acceptBaseline' });
     expect(acceptBaseline).toHaveClass('project-context-audit-accept');
     expect(acceptBaseline).toHaveAttribute('title', 'projects.contextAudit.acceptBaselineHelp');
+    fireEvent.click(acceptBaseline);
+    await waitFor(() => expect(toast).toHaveBeenCalledWith('refusal.auditBaseline', 'error'));
+    expect(screen.getByText('projects.contextAudit.growthSummary')).toBeInTheDocument();
     fireEvent.click(acceptBaseline);
     await waitFor(() => expect(projectsApi.acceptContextBaseline).toHaveBeenCalledWith(PROJECT.id));
     expect(await screen.findByText('projects.contextAudit.stable')).toBeInTheDocument();

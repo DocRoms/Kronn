@@ -306,7 +306,12 @@ pub async fn get_validation_state(
     };
     let (local, latest) = match local {
         Ok(found) => found,
-        Err(e) => return Json(ApiResponse::err(format!("db: {e}"))),
+        Err(e) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::AuditRead,
+                format!("db: {e}"),
+            ))
+        }
     };
     // The repository may describe a newer (or the only) run of the project.
     let project = state
@@ -346,8 +351,18 @@ pub async fn validate_audit(
         .await
     {
         Ok(Some(p)) => p,
-        Ok(None) => return Json(ApiResponse::err("Project not found")),
-        Err(e) => return Json(ApiResponse::err(format!("DB error: {}", e))),
+        Ok(None) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::ProjectMissing,
+                "Project not found",
+            ))
+        }
+        Err(e) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::ProjectReadFailed,
+                format!("DB error: {}", e),
+            ))
+        }
     };
 
     let project_path_str = project.path.clone();
@@ -366,7 +381,7 @@ pub async fn validate_audit(
     let lease =
         match crate::api::audit::docs_write::DocsWriteLease::try_acquire(&state, &project.id) {
             Ok(lease) => lease,
-            Err(error) => return Json(ApiResponse::err(error)),
+            Err(error) => return Json(ApiResponse::err_coded(ApiErrorCode::AuditBusy, error)),
         };
 
     // KT-982 — settling every Critical and High sheet stands in for the
@@ -389,10 +404,15 @@ pub async fn validate_audit(
         .await;
     let pending = match pending {
         Ok(pending) => pending,
-        Err(e) => return Json(ApiResponse::err(format!("DB error: {}", e))),
+        Err(e) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::AuditRead,
+                format!("DB error: {}", e),
+            ))
+        }
     };
     if let Some(refusal) = open_disputes_refusal(&td_items, &pending) {
-        return Json(ApiResponse::err(refusal));
+        return Json(ApiResponse::err_coded(ApiErrorCode::AuditDisputes, refusal));
     }
 
     // KT-1199 — the committed run state of the repository stands in for the
@@ -431,8 +451,18 @@ pub async fn validate_audit(
                         .await;
                 match verdict {
                     Ok(Ok(validation)) => Some(validation.state),
-                    Ok(Err(refusal)) => return Json(ApiResponse::err(refusal.message())),
-                    Err(e) => return Json(ApiResponse::err(format!("Task failed: {e}"))),
+                    Ok(Err(refusal)) => {
+                        return Json(ApiResponse::err_coded(
+                            ApiErrorCode::AuditRepository,
+                            refusal.message(),
+                        ))
+                    }
+                    Err(e) => {
+                        return Json(ApiResponse::err_coded(
+                            ApiErrorCode::AuditRead,
+                            format!("Task failed: {e}"),
+                        ))
+                    }
                 }
             }
         }
@@ -531,21 +561,29 @@ pub async fn validate_audit(
             let run = repo_run.as_ref().expect("repo run when from_repo");
             (run.kind == "Full", None, run.run_id.clone())
         }
-        Err(e) => return Json(ApiResponse::err(format!("DB error: {}", e))),
+        Err(e) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::AuditRead,
+                format!("DB error: {}", e),
+            ))
+        }
         Ok((latest, linked_disc, validation_agent_active, documents, finished)) => {
             // No local run and no usable repository state (`from_repo` is
             // handled above): read-only, there is nothing to validate.
             let Some(run) = latest else {
-                return Json(ApiResponse::err(ValidationBlock::NoLocalRun.message(None)));
+                return Json(ApiResponse::err_coded(
+                    ApiErrorCode::AuditNoRun,
+                    ValidationBlock::NoLocalRun.message(None),
+                ));
             };
             if run.status != "Completed" {
-                return Json(ApiResponse::err(format!(
+                return Json(ApiResponse::err_coded(ApiErrorCode::AuditIncomplete, format!(
                     "The latest audit run is {} — only a Completed run can be validated (resume or re-run it first).",
                     run.status
                 )));
             }
             if validation_agent_active {
-                return Json(ApiResponse::err(
+                return Json(ApiResponse::err_coded(ApiErrorCode::AuditAgentBusy,
                     "The validation agent is still active or queued — wait for it to finish before validating.",
                 ));
             }
@@ -553,23 +591,25 @@ pub async fn validate_audit(
                 .as_ref()
                 .is_some_and(|disc| disc.project_id.as_deref() != Some(project.id.as_str()))
             {
-                return Json(ApiResponse::err(
+                return Json(ApiResponse::err_coded(
+                    ApiErrorCode::AuditWrongProject,
                     "The linked validation discussion belongs to another project — refusing.",
                 ));
             }
             if !td_gate_met {
                 let Some(disc) = linked_disc else {
-                    return Json(ApiResponse::err(
+                    return Json(ApiResponse::err_coded(ApiErrorCode::AuditNoDiscussion,
                         "The latest completed run carries no linked validation discussion — only the discussion the audit itself created (and linked in the same transaction) can validate it, unless every Critical and High tech-debt sheet is settled.",
                     ));
                 };
                 if disc.project_id.as_deref() != Some(project.id.as_str()) {
-                    return Json(ApiResponse::err(
+                    return Json(ApiResponse::err_coded(
+                        ApiErrorCode::AuditWrongProject,
                         "The linked validation discussion belongs to another project — refusing.",
                     ));
                 }
                 if finished.is_none() {
-                    return Json(ApiResponse::err(
+                    return Json(ApiResponse::err_coded(ApiErrorCode::AuditDiscussionPending,
                         "The validation discussion has not finished — the agent must end on KRONN:VALIDATION_COMPLETE, or every Critical and High tech-debt sheet must be settled, before the project can be marked validated.",
                     ));
                 }
@@ -699,7 +739,7 @@ pub async fn validate_audit(
     .unwrap_or_else(|e| Err(format!("Task failed: {}", e)));
 
     if let Err(e) = validate_result {
-        return Json(ApiResponse::err(e));
+        return Json(ApiResponse::err_coded(ApiErrorCode::AuditValidation, e));
     }
     let at = chrono::Utc::now().to_rfc3339();
     if let Err(e) = state
@@ -776,14 +816,24 @@ pub async fn mark_bootstrapped(
         .await
     {
         Ok(Some(p)) => p,
-        Ok(None) => return Json(ApiResponse::err("Project not found")),
-        Err(e) => return Json(ApiResponse::err(format!("DB error: {}", e))),
+        Ok(None) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::ProjectMissing,
+                "Project not found",
+            ))
+        }
+        Err(e) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::ProjectReadFailed,
+                format!("DB error: {}", e),
+            ))
+        }
     };
 
     let lease =
         match crate::api::audit::docs_write::DocsWriteLease::acquire(&state, &project.id).await {
             Ok(lease) => lease,
-            Err(error) => return Json(ApiResponse::err(error)),
+            Err(error) => return Json(ApiResponse::err_coded(ApiErrorCode::AuditBusy, error)),
         };
     let project_path_str = project.path.clone();
 
@@ -805,7 +855,7 @@ pub async fn mark_bootstrapped(
         .unwrap_or_else(|e| Err(format!("Task failed: {}", e)));
 
     if let Err(e) = result {
-        return Json(ApiResponse::err(e));
+        return Json(ApiResponse::err_coded(ApiErrorCode::AuditBootstrap, e));
     }
 
     let status = scanner::detect_audit_status(&project.path);
@@ -1077,6 +1127,7 @@ mod validate_gate_tests {
             !response.success,
             "a specialized run cannot validate a template"
         );
+        assert_eq!(response.error_code.as_deref(), Some("audit_validation"));
         assert!(response.error.unwrap().contains("Unresolved unknowns"));
         std::fs::write(
             tmp.path().join("docs/AGENTS.md"),

@@ -79,24 +79,37 @@ pub async fn migrate_docs(
         .await
     {
         Ok(Some(p)) => p,
-        Ok(None) => return Json(ApiResponse::err("Project not found")),
-        Err(e) => return Json(ApiResponse::err(format!("DB error: {}", e))),
+        Ok(None) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::ProjectMissing,
+                "Project not found",
+            ))
+        }
+        Err(e) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::ProjectReadFailed,
+                format!("DB error: {}", e),
+            ))
+        }
     };
 
     let lease = match crate::core::docs_write::DocsWriteLease::acquire(&state, &project.id).await {
         Ok(lease) => lease,
-        Err(error) => return Json(ApiResponse::err(error)),
+        Err(error) => return Json(ApiResponse::err_coded(ApiErrorCode::AuditBusy, error)),
     };
     let project_path = scanner::resolve_host_path(&project.path);
     // The legacy `ai/` → `docs/` move belongs to the historical layout; a
     // configured folder is the operator's choice and is not moved (KT-1192).
     match crate::core::docs_location::DocsRoot::for_project(&project_path) {
-        Err(reason) => return Json(ApiResponse::err(reason)),
+        Err(reason) => return Json(ApiResponse::err_coded(ApiErrorCode::AuditDocsRoot, reason)),
         Ok(docs_root) if !docs_root.is_default() => {
-            return Json(ApiResponse::err(format!(
-                "this project keeps its AI doc in `{docs_root}/`: the legacy ai/ → docs/ \
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::AuditDocsRoot,
+                format!(
+                    "this project keeps its AI doc in `{docs_root}/`: the legacy ai/ → docs/ \
                  migration does not apply to a configured folder."
-            )))
+                ),
+            ))
         }
         Ok(_) => {}
     }
@@ -107,7 +120,12 @@ pub async fn migrate_docs(
     .await
     {
         Ok(outcome) => outcome,
-        Err(error) => return Json(ApiResponse::err(format!("Migration failed: {error}"))),
+        Err(error) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::DocsMigrate,
+                format!("Migration failed: {error}"),
+            ))
+        }
     };
 
     use crate::core::docs_migration::MigrationOutcome;
@@ -142,7 +160,7 @@ pub async fn migrate_docs(
             reason: Some("Project has no `ai/` directory to migrate.".into()),
         },
         MigrationOutcome::Failed { reason } => {
-            return Json(ApiResponse::err(reason));
+            return Json(ApiResponse::err_coded(ApiErrorCode::DocsMigrate, reason));
         }
     };
     Json(ApiResponse::ok(response))

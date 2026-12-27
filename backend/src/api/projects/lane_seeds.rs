@@ -261,11 +261,16 @@ pub async fn get(
     let project = match project_of(&state, id).await {
         Ok(Some(project)) => project,
         Ok(None) => return not_found(),
-        Err(error) => return Json(ApiResponse::err(error)),
+        Err(error) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::ProjectReadFailed,
+                error,
+            ))
+        }
     };
     match view(&state, &project, Vec::new(), Ok(false)).await {
         Ok(seeds) => Json(ApiResponse::ok(seeds)),
-        Err(error) => Json(ApiResponse::err(error)),
+        Err(error) => Json(ApiResponse::err_coded(ApiErrorCode::SeedRead, error)),
     }
 }
 
@@ -328,17 +333,22 @@ pub async fn set(
 ) -> Json<ApiResponse<ProjectLaneSeeds>> {
     let seeds = match task_worker_lane_seeds::normalize_seed_list(&request.seeds) {
         Ok(seeds) => seeds,
-        Err(reason) => return Json(ApiResponse::err(reason)),
+        Err(reason) => return Json(ApiResponse::err_coded(ApiErrorCode::SeedPaths, reason)),
     };
     let confirm_now =
         match task_worker_lane_seeds::normalize_seed_list(&request.confirm_secret_paths) {
             Ok(confirm_now) => confirm_now,
-            Err(reason) => return Json(ApiResponse::err(reason)),
+            Err(reason) => return Json(ApiResponse::err_coded(ApiErrorCode::SeedPaths, reason)),
         };
     let project = match project_of(&state, id).await {
         Ok(Some(project)) => project,
         Ok(None) => return not_found(),
-        Err(error) => return Json(ApiResponse::err(error)),
+        Err(error) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::ProjectReadFailed,
+                error,
+            ))
+        }
     };
     let repo = crate::core::scanner::resolve_host_path(&project.path);
 
@@ -354,7 +364,12 @@ pub async fn set(
         .await
     {
         Ok((previous, stored)) => (previous.unwrap_or_default(), stored),
-        Err(error) => return Json(ApiResponse::err(error.to_string())),
+        Err(error) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::SeedRead,
+                error.to_string(),
+            ))
+        }
     };
     let judged = {
         let (repo, seeds) = (repo.clone(), seeds.clone());
@@ -366,20 +381,22 @@ pub async fn set(
     let judged = match judged {
         Ok(Ok(judged)) => judged,
         Ok(Err(reason)) => {
-            return Json(ApiResponse::err(format!(
-                "the seeds could not be checked for secrets, nothing was saved: {reason}"
-            )))
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::SeedCheck,
+                format!("the seeds could not be checked for secrets, nothing was saved: {reason}"),
+            ))
         }
         Err(error) => {
-            return Json(ApiResponse::err(format!(
-                "the secret check did not complete, nothing was saved: {error}"
-            )))
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::SeedCheck,
+                format!("the secret check did not complete, nothing was saved: {error}"),
+            ))
         }
     };
     if !judged.blocked.is_empty() {
         return match view(&state, &project, judged.blocked, Ok(false)).await {
             Ok(seeds) => Json(ApiResponse::ok(seeds)),
-            Err(error) => Json(ApiResponse::err(error)),
+            Err(error) => Json(ApiResponse::err_coded(ApiErrorCode::SeedRead, error)),
         };
     }
 
@@ -393,7 +410,12 @@ pub async fn set(
     match changed {
         Ok(true) => {}
         Ok(false) => return not_found(),
-        Err(error) => return Json(ApiResponse::err(error.to_string())),
+        Err(error) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::SeedSave,
+                error.to_string(),
+            ))
+        }
     }
     let file_write = tokio::task::spawn_blocking(move || {
         crate::core::project_profile::write_lane_seeds(&repo, &seeds)
@@ -402,7 +424,7 @@ pub async fn set(
     .unwrap_or_else(|error| Err(format!("the file edit did not complete: {error}")));
     match view(&state, &project, Vec::new(), file_write).await {
         Ok(seeds) => Json(ApiResponse::ok(seeds)),
-        Err(error) => Json(ApiResponse::err(error)),
+        Err(error) => Json(ApiResponse::err_coded(ApiErrorCode::SeedReload, error)),
     }
 }
 
@@ -415,15 +437,21 @@ pub async fn candidates(
     let project = match project_of(&state, id).await {
         Ok(Some(project)) => project,
         Ok(None) => return not_found(),
-        Err(error) => return Json(ApiResponse::err(error)),
+        Err(error) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::ProjectReadFailed,
+                error,
+            ))
+        }
     };
     let repo = crate::core::scanner::resolve_host_path(&project.path);
     match tokio::task::spawn_blocking(move || task_worker_lane_seeds::suggest_seeds(&repo)).await {
         Ok(Ok(found)) => Json(ApiResponse::ok(found)),
-        Ok(Err(reason)) => Json(ApiResponse::err(reason)),
-        Err(error) => Json(ApiResponse::err(format!(
-            "the candidate scan did not complete: {error}"
-        ))),
+        Ok(Err(reason)) => Json(ApiResponse::err_coded(ApiErrorCode::SeedCandidates, reason)),
+        Err(error) => Json(ApiResponse::err_coded(
+            ApiErrorCode::SeedCandidates,
+            format!("the candidate scan did not complete: {error}"),
+        )),
     }
 }
 

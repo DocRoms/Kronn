@@ -430,9 +430,7 @@ pub async fn store_quick_exec(
 }
 
 /// Why an update was refused: the row changed between its read and its write.
-pub const CHANGED_MEANWHILE: &str = "L'action rapide CLI a changé pendant l'enregistrement (une \
-     activation, un retrait ou une autre modification) : rien n'a été enregistré. Relisez-la et \
-     enregistrez de nouveau.";
+pub const CHANGED_MEANWHILE: &str = "The CLI quick action changed while you were saving it. It may have been activated, withdrawn or edited. Nothing was saved. Reload the action and save it again.";
 
 /// Whether the stored row is still the one an update was computed from: what
 /// it runs, its approvals and writer, and its last save (KT-2212). A human's
@@ -867,9 +865,7 @@ pub const NO_PROOF_CHANNEL: &str = "Approving a Quick Exec is a human's act: thi
 /// Why a human's approving save of a line an agent wrote, or a level approved,
 /// was refused: it did not say which version of the row it read (KT-2212).
 pub const READ_UNKNOWN: &str =
-    "Cette action rapide CLI a été écrite par un agent ou approuvée par un \
-     niveau de confiance : l'enregistrement doit dire quelle version vous avez lue. Rechargez-la \
-     et enregistrez de nouveau.";
+    "An agent wrote this CLI quick action or a trust level approved it. To save it, you must identify the version you reviewed. Reload the action and save it again.";
 
 /// [`update_as_in`] with the agent's name (`editor`, `None` for a human): an
 /// agent's change to what the Quick Exec runs makes the line the agent's, so
@@ -2042,15 +2038,15 @@ fn line_refusal(issue: WaitingLineIssue) -> Refusal {
         WaitingLineIssue::Stale(detail) => Refusal::new(ApiErrorCode::QuickExecStale, detail),
         WaitingLineIssue::Changed => Refusal::new(
             ApiErrorCode::QuickExecChanged,
-            "La ligne de cette action rapide CLI a changé depuis que vous l'avez lue : relisez-la avant de décider.",
+            "This CLI quick action changed since you read it. Review it again before deciding.",
         ),
         WaitingLineIssue::NotWaiting => Refusal::new(
             ApiErrorCode::QuickExecNotWaiting,
-            "Cette action rapide CLI n'attend aucune activation de ce type",
+            "This CLI quick action is not waiting for this type of activation.",
         ),
         WaitingLineIssue::NotRead => Refusal::new(
             ApiErrorCode::QuickExecChanged,
-            "Cette action rapide CLI ne fait pas partie des lignes lues.",
+            "This CLI quick action was outside the set you reviewed.",
         ),
     }
 }
@@ -2188,8 +2184,7 @@ pub async fn activate_batch(
     if request.lines.len() > MAX_BATCH_ACTIVATION {
         let requested = request.lines.len();
         let detail = format!(
-            "Rien n'a été activé : une activation groupée porte sur {MAX_BATCH_ACTIVATION} Quick \
-             Execs au plus ({requested} demandées). Activez-les en plusieurs fois."
+            "Nothing was activated. You requested {requested} CLI quick actions. Activate at most {MAX_BATCH_ACTIVATION} at a time."
         );
         return Json(
             ApiResponse::err_coded(ApiErrorCode::QuickExecBatchSize, detail).with_error_params(
@@ -2228,7 +2223,7 @@ pub async fn activate_batch(
                 WaitingLineOutcome::Refused(issue) => line_refusal(issue),
                 WaitingLineOutcome::Gone => Refusal::new(
                     ApiErrorCode::QuickMissing,
-                    "Cette action rapide CLI n'existe plus.",
+                    "This CLI quick action no longer exists.",
                 ),
                 WaitingLineOutcome::Settled(_) => {
                     return Json(ApiResponse::err_coded(
@@ -2237,12 +2232,7 @@ pub async fn activate_batch(
                     ))
                 }
             };
-            let notice = if refusal.code == ApiErrorCode::QuickExecStale {
-                "Nothing was activated: "
-            } else {
-                "Rien n'a été activé : "
-            };
-            refusal.detail.insert_str(0, notice);
+            refusal.detail.insert_str(0, "Nothing was activated. ");
             // The line is named by the client, with the name the human read
             // (round 8): its stored name may be an agent's since. Its id goes
             // in `error_subject`, never in the message.
@@ -2410,15 +2400,12 @@ mod tests {
         let mut unsafe_request = request("python3");
         unsafe_request.args = vec!["-c".into(), "print('{{ticket}}')".into()];
         let error = inline_code_error(&unsafe_request, None).unwrap();
-        assert!(
-            error.contains("Action rapide CLI « Collect AWS »"),
-            "{error}"
-        );
+        assert!(error.contains("CLI quick action “Collect AWS”"), "{error}");
         assert!(
             error.contains("{{ticket}}") && error.contains("sys.argv"),
             "{error}"
         );
-        assert!(error.contains("Arguments proposés"), "{error}");
+        assert!(error.contains("Suggested arguments"), "{error}");
         for args in [
             vec!["-cprint('{{ticket}}')"],
             vec!["--command=print('{{ticket}}')"],
@@ -2961,7 +2948,7 @@ mod tests {
         )
         .expect("waits");
         assert!(
-            hint.contains("en attente d'activation") && hint.contains("Activer"),
+            hint.contains("needs activation") && hint.contains("Activate"),
             "{hint}"
         );
 
@@ -3145,9 +3132,11 @@ mod tests {
         )
         .await;
         assert!(!activated.success && !refused.success);
+        assert_eq!(activated.error_code.as_deref(), Some("quick_exec_changed"));
+        assert_eq!(refused.error_code.as_deref(), Some("quick_exec_changed"));
         for error in [activated.error, refused.error] {
             assert!(
-                error.unwrap_or_default().contains("a changé"),
+                error.unwrap_or_default().contains("changed"),
                 "the read line is no longer the stored one"
             );
         }
@@ -3198,7 +3187,7 @@ mod tests {
         assert!(activated
             .error
             .unwrap_or_default()
-            .contains("n'attend aucune activation"));
+            .contains("is not waiting for this type of activation"));
         let Json(refused) = refuse_activation(
             State(state.clone()),
             Path(item.id.clone()),
@@ -3242,7 +3231,7 @@ mod tests {
         )
         .expect("an agent's static line waits");
         assert_eq!(program, "python3");
-        assert!(message.contains("en attente d'activation"), "{message}");
+        assert!(message.contains("needs activation"), "{message}");
         let Json(pending) = pending_approvals(State(state.clone())).await;
         assert_eq!(pending.data.unwrap().len(), 1);
 

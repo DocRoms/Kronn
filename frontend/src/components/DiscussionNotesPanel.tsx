@@ -8,7 +8,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Loader2, NotebookPen, Pencil, Plus, Trash2, X, Check } from 'lucide-react';
 import { config as configApi, discussions as discussionsApi } from '../lib/api';
-import { isLocalizedRefusal, localizedRefusal } from '../lib/userError';
+import { refusalWithFallback, isLocalizedRefusal, localizedRefusal } from '../lib/userError';
 import type { DiscussionNote } from '../types/generated';
 import type { ToastFn } from '../hooks/useToast';
 import { SidePanelHeaderSlot } from './SidePanelHeaderSlot';
@@ -93,7 +93,7 @@ export function DiscussionNotesPanel({
       });
       setError(null);
     } catch (loadError) {
-      setError(String(loadError));
+      setError(refusalWithFallback(loadError, undefined, String(loadError)));
     }
   }, [discussionId]);
 
@@ -112,7 +112,7 @@ export function DiscussionNotesPanel({
           setError(null);
         }
       } catch (loadError) {
-        if (!cancelled) setError(String(loadError));
+        if (!cancelled) setError(refusalWithFallback(loadError, undefined, String(loadError)));
       }
     })();
     return () => { cancelled = true; };
@@ -132,7 +132,7 @@ export function DiscussionNotesPanel({
           }
         : current));
     } catch (moreError) {
-      toast(String(moreError), 'error');
+      toast(refusalWithFallback(moreError, undefined, String(moreError)), 'error');
     } finally {
       setLoadingMore(false);
     }

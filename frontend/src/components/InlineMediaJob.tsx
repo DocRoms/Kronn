@@ -12,6 +12,7 @@ import { useT } from '../lib/I18nContext';
 import { useAsyncGuard } from '../hooks/useAsyncGuard';
 import { mediaRunDetails, type MediaRetry } from '../lib/mediaRunResult';
 import { sharedRunStatusCardModel } from '../lib/runStatusCardModel';
+import { isLocalizedRefusal, localizedRefusal } from '../lib/userError';
 import { discussions as discussionsApi, media } from '../lib/api';
 import type { SharedRun } from '../types/generated';
 
@@ -42,25 +43,27 @@ export function InlineMediaJob({
     : null;
   const model = sharedRunStatusCardModel(run, 'live');
   const [loadingRetry, setLoadingRetry] = useState(false);
-  const [retryError, setRetryError] = useState(false);
+  const [retryError, setRetryError] = useState<string | null>(null);
   const prepareRetry = useAsyncGuard(async (button: HTMLButtonElement) => {
     if (!onRetry || !modality) return;
+    const isCurrentJob = () => button.isConnected && button.dataset['job'] === run.id;
     setLoadingRetry(true);
-    setRetryError(false);
+    setRetryError(null);
     try {
       // Read the original request, including for failures saved before this UI.
       const job = await media.job(run.id);
-      if (!button.isConnected || button.dataset.job !== run.id) return;
+      if (!isCurrentJob()) return;
       if (job.discussion_id !== discussionId || job.modality !== modality) {
-        setRetryError(true);
+        setRetryError(t('common.error'));
         return;
       }
       onRetry({
         prompt, modality, slotKey: `${run.source_id}:${modality}`, model: job.model,
         requested: job.requested, reference: source ?? undefined,
       });
-    } catch {
-      setRetryError(true);
+    } catch (error) {
+      if (!isCurrentJob()) return;
+      setRetryError(isLocalizedRefusal(error) ? localizedRefusal(error, t) : t('common.error'));
     } finally {
       setLoadingRetry(false);
     }
@@ -144,7 +147,7 @@ export function InlineMediaJob({
                 <span>{t('disc.media.failedModel')}</span> <code>{details.model}</code>
               </p>
             )}
-            {retryError && <p role="alert">{t('common.error')}</p>}
+            {retryError && <p role="alert">{retryError}</p>}
             {onRetry && modality && (
               <button
                 type="button"

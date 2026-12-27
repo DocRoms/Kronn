@@ -13,6 +13,7 @@
 // never waits on it, and anything it could not confirm reads as "not checked",
 // never as "up to date".
 
+import { settingsRefusal } from '../../lib/userError';
 import { OLLAMA_CONTEXT_FLOOR, OLLAMA_CONTEXT_OVERRIDE_MAX } from '../../lib/constants';
 import { useT } from '../../lib/I18nContext';
 import { useState, useEffect, useCallback, useRef, type ReactNode } from 'react';
@@ -335,7 +336,7 @@ export function OllamaCard({ t, modelCostSuffix, headerAccessory, modelsBlock, t
         ...prev,
         [model.name]: {
           warnings: [],
-          error: error instanceof Error ? error.message : t('ollama.contextSaveFailed'),
+          error: settingsRefusal(error, t, error instanceof Error ? error.message : t('ollama.contextSaveFailed')),
         },
       }));
     } finally {

@@ -22,7 +22,7 @@ import { assistantConversations as assistantConversationsApi, projects as projec
 import { getProjectGroup, isBootstrapDisc, isBriefingDisc, isHiddenPath, isValidationDisc, SMART_SECTIONS_MIN_ITEMS } from '../lib/constants';
 import { GravatarAvatar } from './GravatarAvatar';
 import type { ListedContact } from '../lib/contactTransport';
-import { isLocalizedRefusal, localizedRefusal, refusalMessage } from '../lib/userError';
+import { refusalWithFallback, isLocalizedRefusal, localizedRefusal, refusalMessage } from '../lib/userError';
 import { discussionMosaicUrl, MAX_MOSAIC_DISCUSSIONS } from '../lib/discussion-mosaic-navigation';
 import { formatRelativeTime } from '../lib/relativeTime';
 import { discussionAgentModel } from '../lib/agentModelResolution';
@@ -458,6 +458,10 @@ export function DiscussionSidebar({
       setRepairCodes(prev => ({ ...prev, [contactId]: code }));
     } catch (error) {
       if (isStrongDeclined(error)) return;
+      if (isLocalizedRefusal(error)) {
+        toast(localizedRefusal(error, t, tp, lang), 'error');
+        return;
+      }
       const reason = error instanceof Error && error.message ? `: ${error.message}` : '';
       toast(`${t('contacts.repairError')}${reason}`, 'error');
     }
@@ -1287,7 +1291,7 @@ export function DiscussionSidebar({
             try {
               await onImportDiscussion(file);
             } catch (error) {
-              toast(t('disc.portability.importError', String(error)), 'error');
+              toast(t('disc.portability.importError', refusalWithFallback(error, t, String(error))), 'error');
             } finally {
               importInFlightRef.current = false;
               setImporting(false);
@@ -1372,9 +1376,9 @@ export function DiscussionSidebar({
             onSelect: async items => {
               try {
                 await onCompareSelected?.(items.map(disc => disc.id));
-              } catch {
-                toast(t('disc.compare.selectionError'), 'error');
-                throw new Error('compare failed');
+              } catch (error) {
+                toast(isLocalizedRefusal(error) ? localizedRefusal(error, t) : t('disc.compare.selectionError'), 'error');
+                throw new Error('compare failed', { cause: error });
               }
             },
           },

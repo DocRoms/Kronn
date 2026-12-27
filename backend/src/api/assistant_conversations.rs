@@ -12,7 +12,7 @@ use crate::db::assistant_conversations::{
     self as store, AssistantContext, AssistantConversation, AssistantKind, LinkPatch, ListFilter,
     NewLink, TransientSecrets,
 };
-use crate::models::ApiResponse;
+use crate::models::{ApiErrorCode, ApiResponse};
 use crate::AppState;
 
 const MAX_ID_CHARS: usize = 256;
@@ -146,9 +146,10 @@ pub async fn list(
         .await
     {
         Ok(rows) => Json(ApiResponse::ok(rows)),
-        Err(error) => Json(ApiResponse::err(format!(
-            "Failed to list assistant conversations: {error}"
-        ))),
+        Err(error) => Json(ApiResponse::err_coded(
+            ApiErrorCode::AssistantRead,
+            format!("Failed to list assistant conversations: {error}"),
+        )),
     }
 }
 
@@ -159,7 +160,10 @@ pub async fn update(
     Json(request): Json<UpdateAssistantConversationRequest>,
 ) -> Json<ApiResponse<AssistantConversation>> {
     if let Err(message) = validate_update(&request) {
-        return Json(ApiResponse::err(message));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::AssistantUpdate,
+            message,
+        ));
     }
     let patch = LinkPatch {
         target_id: blank_to_none(request.target_id),
@@ -179,10 +183,14 @@ pub async fn update(
         .await;
     match result {
         Ok(Some(row)) => Json(ApiResponse::ok(row)),
-        Ok(None) => Json(ApiResponse::err("Assistant conversation not found")),
-        Err(error) => Json(ApiResponse::err(format!(
-            "Failed to update the assistant conversation: {error}"
-        ))),
+        Ok(None) => Json(ApiResponse::err_coded(
+            ApiErrorCode::DiscussionMissing,
+            "Assistant conversation not found",
+        )),
+        Err(error) => Json(ApiResponse::err_coded(
+            ApiErrorCode::AssistantUpdate,
+            format!("Failed to update the assistant conversation: {error}"),
+        )),
     }
 }
 
