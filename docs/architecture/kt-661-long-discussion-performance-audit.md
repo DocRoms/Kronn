@@ -49,16 +49,16 @@ alone does not establish a user-visible duration.
 1. The active transcript is rendered as the complete `activeDiscussion.messages`
    collection inside one scrolling container; this code does not window or
    paginate visible message rows.
-   [src: file: frontend/src/pages/DiscussionsPage.tsx:4061-4081#transcriptElements]
+   [src: file: frontend/src/pages/DiscussionsPage.tsx:4068-4088#transcriptElements]
    Each normal item creates a
    `MessageBubble`; tool groups create `ToolCallsGroup`.
-   [src: file: frontend/src/pages/DiscussionsPage.tsx:4234-4293#MessageBubble]
+   [src: file: frontend/src/pages/DiscussionsPage.tsx:4241-4300#MessageBubble]
 2. Before mapping rows, the page filters notes, projects messages into
    conversation order and builds lookup maps, memoized per transcript change;
    the memoized element list then makes several more passes to calculate
    metadata and reply/turn anchors.
    [src: file: frontend/src/pages/DiscussionsPage.tsx:3378-3395#transcriptIndex]
-   [src: file: frontend/src/pages/DiscussionsPage.tsx:4061-4134#transcriptElements]
+   [src: file: frontend/src/pages/DiscussionsPage.tsx:4068-4141#transcriptElements]
 3. The conversation-order projection maps every message and sorts the resulting
    array; resolving a reply chain can walk up to 16 links for an eligible row.
    [src: file: frontend/src/lib/messageTargets.ts:333-381#messagesInConversationOrder]

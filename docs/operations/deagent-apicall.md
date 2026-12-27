@@ -281,7 +281,7 @@ error naming each workflow and step to edit. This covers direct `quick_api_id`
 fields, `CollectApiData` sources and `on_failure` steps; several source aliases
 in one step count once in the deletion impact preview. No workflow is rewritten
 automatically. [src: file: backend/src/db/quick_apis.rs:236-304#delete_quick_api]
-[src: file: backend/src/api/quick_apis.rs:265-282#QuickApiInUse]
+[src: file: backend/src/api/quick_apis.rs:331-348#QuickApiInUse]
 
 The workflow wizard flags references already missing from the saved catalogue,
 including old deletions or imported workflows. It waits for a successful

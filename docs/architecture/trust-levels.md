@@ -265,7 +265,7 @@ does not approve it, and it waits for a human activation as under Standard
 [src: file: backend/src/api/quick_execs.rs:155]. A line a level approved while
 the sandbox was active is refused at run time once it is gone, on every path that
 runs a saved Quick Exec (`/run`, CollectApiData, readiness, background jobs)
-[src: file: backend/src/core/inline_code.rs:405#saved_quick_exec_waiting]; a
+[src: file: backend/src/core/inline_code.rs:381#saved_quick_exec_waiting]; a
 human activation makes it usable again. See
 [agent-secret-boundary.md §4.6b](../design/agent-secret-boundary.md). What changes
 otherwise is what the human is told. `GET /api/trust`

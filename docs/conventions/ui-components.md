@@ -695,8 +695,8 @@ native one) or a joined CLI session.
 `[src: file: frontend/src/components/workflows/WorkflowDetail.tsx:2041-2047#WorkflowAccessChip]`
 `[src: file: frontend/src/lib/stripOverflow.ts:5#measureStripOverflow]`
 `[src: file: frontend/src/lib/stripOverflow.ts:15#measureChipsOutOfView]`
-`[src: file: frontend/src/components/DiscParticipantsHeader.tsx:126-129#participantRole]`
-`[src: file: frontend/src/components/DiscParticipantsHeader.tsx:194-205#ParticipantDetailsLayer]`
+`[src: file: frontend/src/components/DiscParticipantsHeader.tsx:128-131#participantRole]`
+`[src: file: frontend/src/components/DiscParticipantsHeader.tsx:196-207#ParticipantDetailsLayer]`
 
 ## The one agent picker
 

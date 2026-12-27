@@ -39,6 +39,32 @@ const participantStatus = () =>
   document.querySelector('.disc-participant-details dd')?.textContent;
 
 describe('DiscParticipantsHeader — 0.8.6 phase 2', () => {
+  it('marks only the stale CLI and clears its open details on refresh', async () => {
+    const peer = {
+      id: 8, agent_type: 'Codex', session_id: 'codex-b', role: 'agent', status: 'active',
+      presence_state: 'listening', wake_mode: 'external_poll',
+    };
+    const first = { ...peer, id: 7, session_id: 'codex-a' };
+    const fetch = discussionsApi.participants as ReturnType<typeof vi.fn>;
+    fetch.mockResolvedValue([first, { ...peer, cli_ordinal: 2, stale_tools: ['agent_handover', 'review_request'] }]);
+    const view = render(<DiscParticipantsHeader discId="d" t={t} />);
+    const badge = await screen.findByText('disc.staleTools');
+    const chips = document.querySelectorAll('.disc-participant-chip');
+    expect(badge.closest('button')).toBe(chips[1]);
+    expect(chips[0]?.getAttribute('aria-label')).not.toContain('disc.staleTools');
+    expect(chips[1]?.getAttribute('aria-label')).toContain('disc.staleTools');
+    expect(chips[1]?.getAttribute('aria-label')).toContain('@codex-cli-2');
+    expect(chips[1]?.getAttribute('data-presence')).toBe('listening');
+    await openParticipant(1);
+    expect(screen.getByText('agent_handover, review_request')).toBeTruthy();
+    expect(screen.getByText('disc.refreshToolsHint')).toBeTruthy();
+    fetch.mockResolvedValue([first, peer]);
+    await act(async () => { view.rerender(<DiscParticipantsHeader discId="d" t={t} refreshKey={1} />); });
+    expect(screen.queryByText('disc.staleTools')).toBeNull();
+    expect(screen.queryByText('disc.refreshToolsHint')).toBeNull();
+    expect(screen.queryByText('agent_handover, review_request')).toBeNull();
+  });
+
   /// KT-581 / KT-1898 — the chip strip shares the agent line, which scrolls on a
   it('shows a pending reply on the exact CLI until it resumes listening', async () => {
     const peer = {

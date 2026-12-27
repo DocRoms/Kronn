@@ -150,6 +150,10 @@ pub struct ParticipantView {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub pending_without_wait: Option<bool>,
+    /// Visible catalogue differences reported by this CLI's bridge.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub stale_tools: Option<Vec<String>>,
     pub write_state: WriteState,
     pub wake_mode: WakeMode,
     pub next_poll_at: Option<String>,
@@ -695,7 +699,7 @@ pub fn list_participant_views(conn: &Connection, disc_id: &str) -> Result<Vec<Pa
                 (SELECT COUNT(*) FROM discussion_sessions e
                   WHERE e.disc_id = s.disc_id AND e.agent_type = s.agent_type
                     AND e.id <= s.id) AS cli_ordinal,
-                a.run_id, a.workflow_id, a.workflow_name, a.step_key, a.step_name
+                a.run_id, a.workflow_id, a.workflow_name, a.step_key, a.step_name, s.stale_tools
            FROM discussion_sessions s
            LEFT JOIN workflow_step_room_sessions link ON link.session_pk = s.id
            LEFT JOIN workflow_step_room_activities a
@@ -769,6 +773,9 @@ pub fn list_participant_views(conn: &Connection, disc_id: &str) -> Result<Vec<Pa
                 presence_state,
                 read_live,
                 pending_without_wait: None,
+                stale_tools: r
+                    .get::<_, Option<String>>(22)?
+                    .and_then(|raw| serde_json::from_str(&raw).ok()),
                 write_state,
                 wake_mode: if workflow_step.is_some() {
                     WakeMode::NativeDispatch
@@ -1033,6 +1040,7 @@ pub fn list_participant_views(conn: &Connection, disc_id: &str) -> Result<Vec<Pa
             presence_state,
             read_live: false,
             pending_without_wait: None,
+            stale_tools: None,
             write_state: WriteState::Unknown,
             wake_mode: WakeMode::NativeDispatch,
             next_poll_at: scheduled_at,
@@ -1138,6 +1146,7 @@ pub fn list_participant_views(conn: &Connection, disc_id: &str) -> Result<Vec<Pa
             presence_state: PresenceState::Dormant,
             read_live: false,
             pending_without_wait: None,
+            stale_tools: None,
             write_state: WriteState::Unknown,
             // Kronn owns this runner and re-drains when a runtime returns.
             wake_mode: WakeMode::NativeDispatch,
@@ -1838,7 +1847,7 @@ pub fn join_via_token_as(
     let session_pk = if let Some(pk) = existing_pk {
         tx.execute(
             "UPDATE discussion_sessions
-                SET resume_token_hash = ?2, resume_rotated_at = ?3
+                SET resume_token_hash = ?2, resume_rotated_at = ?3, stale_tools = NULL
               WHERE id = ?1",
             params![pk, &resume_token_hash, &now],
         )?;
@@ -1965,6 +1974,7 @@ pub fn resume_disc_session_in_disc(
         tx.execute(
             "UPDATE discussion_sessions
                 SET session_id = ?2,
+                    stale_tools = NULL,
                     last_seen = ?3,
                     activity = NULL,
                     activity_expires_at = NULL,
@@ -1988,6 +1998,7 @@ pub fn resume_disc_session_in_disc(
         tx.execute(
             "UPDATE discussion_sessions
                 SET session_id = ?2,
+                    stale_tools = NULL,
                     last_seen = ?3,
                     activity = NULL,
                     activity_expires_at = NULL,
@@ -2034,7 +2045,7 @@ pub fn join_disc_session_resumable_as(
     let session_pk = join_disc_session(&tx, disc_id, agent_type, session_id)?;
     tx.execute(
         "UPDATE discussion_sessions
-            SET resume_token_hash = ?2, resume_rotated_at = ?3
+            SET resume_token_hash = ?2, resume_rotated_at = ?3, stale_tools = NULL
           WHERE id = ?1",
         params![session_pk, resume_token_hash, now],
     )?;

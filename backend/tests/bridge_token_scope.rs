@@ -2337,6 +2337,16 @@ async fn a_token_s_media_discussion_lands_in_its_project() {
 #[tokio::test]
 async fn session_keyed_routes_refuse_another_project_s_session() {
     let (app, _repos, db) = fixture_with_db().await;
+    // A real credential of the other room: only its room makes it refused.
+    db.with_conn(|conn| {
+        conn.execute(
+            "UPDATE discussion_sessions SET resume_token_hash = ?1 WHERE id = 901",
+            [sha256_hex("resume-b")],
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
     let guard = bridge_for("room-a");
     let token = guard.value().to_owned();
     let joined = json!({"source_agent": "Codex", "source_session_id": "sess-b"});
@@ -2364,6 +2374,11 @@ async fn session_keyed_routes_refuse_another_project_s_session() {
             "POST",
             "/api/discussions/peer-resume",
             Some(json!({"agent_type": "Codex", "session_id": "sess-b", "resume_token": "x"})),
+        ),
+        (
+            "POST",
+            "/api/discussions/room-a/cli-tools",
+            Some(json!({"resume_token": "resume-b", "stale_tools": ["disc_meta"]})),
         ),
         (
             "POST",
@@ -2450,7 +2465,8 @@ async fn session_keyed_routes_refuse_another_project_s_session() {
             !response.to_string().contains("room-b"),
             "{path} names the other room: {response}"
         );
-        covered.insert((*method, path.split('?').next().unwrap()));
+        let route = path.split('?').next().unwrap();
+        covered.insert((*method, route.replace("/room-a/", "/{id}/")));
     }
     // The handlers drop whitespace around a named session: a padded
     // name reaches the same session, so the gate resolves it the same way.
@@ -2502,7 +2518,7 @@ async fn session_keyed_routes_refuse_another_project_s_session() {
     }
     for (method, pattern) in kronn::core::bridge_token::SESSION_KEYED_ROUTES {
         assert!(
-            covered.contains(&(*method, *pattern)),
+            covered.contains(&(*method, pattern.to_string())),
             "{method} {pattern} has no p2-session case"
         );
     }
@@ -2534,6 +2550,17 @@ async fn session_keyed_routes_refuse_another_project_s_session() {
     )
     .await;
     assert_eq!(binding.as_deref(), Some("room-b"), "binding unchanged");
+    let marked = query_one(
+        &db,
+        "SELECT COALESCE(stale_tools, 'none') FROM discussion_sessions WHERE id = CAST(?1 AS INTEGER)",
+        "901".into(),
+    )
+    .await;
+    assert_eq!(
+        marked.as_deref(),
+        Some("none"),
+        "the other session is unmarked"
+    );
 }
 
 /// B3-04 — a task the workspace is set for must be the token's.

@@ -49,8 +49,8 @@ temporary files. It removes inherited worker context from ordinary turns and
 the permissive container marker from workers.
 [src: file: backend/src/agents/runner.rs:6375-6403#adapter_task_worker_args]
 [src: file: backend/src/agents/runner.rs:4569-4587#task_worker_route_policy]
-[src: file: backend/src/agents/runner.rs:5718#acp_resume_id]
-[src: file: backend/src/agents/runner.rs:17459-17469#CLAUDE_CODE_BUBBLEWRAP]
+[src: file: backend/src/agents/runner.rs:5720#acp_resume_id]
+[src: file: backend/src/agents/runner.rs:17466-17476#CLAUDE_CODE_BUBBLEWRAP]
 [src: file: backend/tests/adapter_worker_policy.rs:349-488#worker]
 
 Each adapter permits one active prompt at a time; sequential turns still resume
@@ -63,7 +63,7 @@ redacted runner diagnostic as prompt failures, never as a clean success.
 [src: file: backend/src/acp/adapter_process.rs:307-326#install]
 [src: file: backend/src/acp/adapter_process.rs:364-374#cancel]
 [src: file: backend/src/agents/runner.rs:7459-7490#acp_failure_diagnostic@use]
-[src: file: backend/src/agents/runner.rs:7464-7489#acp_failure_diagnostic@use]
+[src: file: backend/src/agents/runner.rs:7466-7491#acp_failure_diagnostic@use]
 
 Claude Code deletes a conversation's transcript after 30 days by default, and
 `--resume` of a deleted one fails the turn ("No conversation found with session
@@ -74,7 +74,7 @@ a fresh session (`--session-id`) and sends it the full discussion history, not
 the delta. A Claude result that fails with no text reports its `errors` array,
 else the end of stderr.
 [src: file: backend/src/acp/claude_adapter.rs:314]
-[src: file: backend/src/agents/runner.rs:15039-15042#claude_session_is_stored]
+[src: file: backend/src/agents/runner.rs:15046-15049#claude_session_is_stored]
 [src: file: backend/src/agents/runner.rs:6109]
 [src: file: backend/src/agents/runner.rs:6214]
 [src: file: backend/src/api/discussions/streaming.rs:4942]
@@ -92,7 +92,7 @@ The desktop resolves it through Tauri's resource directory and sets
 configured but missing executable fails closed instead of using a developer's
 source checkout. Docker and source development keep the existing script route.
 [src: file: desktop/src-tauri/src/main.rs:1300-1306#KRONN_INTERNAL_MCP_EXECUTABLE]
-[src: file: backend/src/agents/runner.rs:7907-7926#resolve_internal_mcp_command]
+[src: file: backend/src/agents/runner.rs:7909-7928#resolve_internal_mcp_command]
 
 The embedded backend exports its actual loopback port as `KRONN_BACKEND_URL`
 before starting agent dispatch and MCP configuration sync. Generated desktop
@@ -106,13 +106,13 @@ with a specific diagnostic; this does not disable ordinary Claude discussions
 or relax worker isolation. Workers run through WSL instead; the boundary
 (`WSLENV`, translated paths, backend URL in NAT mode, native ACP refusal) is in
 [`windows-wsl-agents.md`](windows-wsl-agents.md).
-[src: file: backend/src/agents/runner.rs:15668-15719#claude_task_worker_platform_check]
+[src: file: backend/src/agents/runner.rs:15675-15726#claude_task_worker_platform_check]
 [Claude sandbox platform support](https://code.claude.com/docs/en/sandboxing)
 
 After replacing a frozen bridge, reconnect the MCP session. Frozen and Windows
 runtimes report that a restart is required instead of attempting the Unix
 file-descriptor script reload used during source development.
-[src: file: backend/scripts/disc-introspection-mcp.py:12656-12666#_schedule_bridge_reload]
+[src: file: backend/scripts/disc-introspection-mcp.py:12848-12858#_schedule_bridge_reload]
 
 The desktop sidecar build runs an MCP smoke test from a relocated directory
 with spaces and non-ASCII characters, an empty PATH and an ephemeral HTTP
@@ -210,7 +210,7 @@ When the adapter route is taken, the backend logs an `info`-level line
 (`"Starting shared ACP adapter session…"`) naming the agent and worker mode;
 the direct compatibility override is also logged. The actual route is visible
 in the logs without inspecting code.
-[src: file: backend/src/agents/runner.rs:5696-5700#acp_route]
+[src: file: backend/src/agents/runner.rs:5698-5702#acp_route]
 [src: file: backend/src/agents/runner.rs:5782-5789#AdaptedAcp]
 
 Every permission decision — live, for a native ACP agent's
@@ -306,7 +306,7 @@ project path never reuses that identifier.
   stays unchanged. The compatibility CLI route has no discussion cards.
   [src: file: backend/src/acp/codex_adapter.rs:240-272#overrides]
   [src: file: backend/src/acp/codex_adapter.rs:286-303#approval_denied]
-  [src: file: backend/src/api/discussion_questions.rs:216-294#access_answer]
+  [src: file: backend/src/api/discussion_questions.rs:222-300#access_answer]
   [src: file: backend/src/db/discussion_questions.rs:2153-2189]
 - **Filesystem / terminal:** Kronn has not bound a scoped executor for
   `fs/*`/`terminal/*` yet. Every such request — from any agent — gets a
@@ -386,7 +386,7 @@ project path never reuses that identifier.
   injection without putting values in adapter argv/payloads yet, so they omit
   such an entry. A credential in any entry's arguments omits that entry. The
   omission is per entry: every other authorized entry of the project stays.
-  [src: file: backend/src/agents/runner.rs:7631-7704#acp_project_mcp_servers]
+  [src: file: backend/src/agents/runner.rs:7633-7706#acp_project_mcp_servers]
   [src: file: backend/src/acp/claude_adapter.rs:174-299#initialize]
   [src: file: backend/src/acp/codex_adapter.rs:305-446#codex_project_mcp_override]
 - **Kronn's normalized ACP usage event retains token counts, not cost.** This
@@ -420,12 +420,12 @@ workflow Agent step is launched with. Undeclared, the argv is unchanged.
   [src: file: backend/src/acp/codex_adapter.rs:305-335#codex_project_mcp_override]
   [src: file: backend/src/models/workflows.rs:2146-2167#validate]
 - Native ACP agents: `session/new` offers only the narrowed bridge, or no
-  server. [src: file: backend/src/agents/runner.rs:7608-7629#declared_mcp_servers]
+  server. [src: file: backend/src/agents/runner.rs:7610-7631#declared_mcp_servers]
 - The bridge, given `--step-tools=`, lists and dispatches only those tools
   and sends no catalogue instructions on `initialize` (only the decision-card bullet when `disc_append` is declared).
-  [src: file: backend/scripts/disc-introspection-mcp.py:6320-6335#_declared_step_tools@use]
-  [src: file: backend/scripts/disc-introspection-mcp.py:6320-6335#_declared_step_tools@use]
-  [src: file: backend/scripts/disc-introspection-mcp.py:6320-6329#_declared_step_tools]
+  [src: file: backend/scripts/disc-introspection-mcp.py:6357-6493#_declared_step_tools@use]
+  [src: file: backend/scripts/disc-introspection-mcp.py:6357-6493#_declared_step_tools@use]
+  [src: file: backend/scripts/disc-introspection-mcp.py:6356-6365#_declared_step_tools]
 - The direct CLI fallback (`KRONN_ACP_ADAPTER_*=0`) refuses a declared step
   rather than launch it with every tool.
 

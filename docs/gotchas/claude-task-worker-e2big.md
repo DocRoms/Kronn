@@ -22,24 +22,24 @@ path does not exist is skipped with a warning: it has no worktree catalogue for
 the sandbox to enumerate. Any other unreadable Git root still fails closed with
 `claude_sandbox_catalogue_unreadable`, naming the project or linked repository
 (never its path).
-[src: file: backend/src/agents/runner.rs:15448-15478#ClaudeSandboxCatalogueReceipt]
+[src: file: backend/src/agents/runner.rs:15455-15485#ClaudeSandboxCatalogueReceipt]
 [src: file: backend/src/agents/runner.rs:15607-15656#claude_sandbox_catalogue_receipt@use]
-[src: file: backend/src/agents/runner.rs:15563-15592#claude_sandbox_catalogue_roots]
+[src: file: backend/src/agents/runner.rs:15570-15599#claude_sandbox_catalogue_roots]
 [src: file: backend/src/api/orchestration.rs:19882-19902#worker_project_refusal]
 
 The worker remains fail-closed: sandbox availability is mandatory,
 unsandboxed commands are disabled, and the explicit write roots are the
 canonical managed task worktree and its lane's private Cargo target (see
-"Build and test policy" below). [src: file: backend/src/agents/runner.rs:15308-15344#claude_task_worker_settings]
+"Build and test policy" below). [src: file: backend/src/agents/runner.rs:15315-15351#claude_task_worker_settings]
 
 Regression coverage uses real synthetic Git common directories to exercise
 accepted and refused catalogue sizes, common-directory deduplication and
 path-free diagnostics, and separately preserves the write boundary: an
 unmanaged worktree is the only write root, a managed one adds only its lane
 target.
-[src: file: backend/src/agents/runner_test_tests_up.rs:12378-12577#synthetic_git_worktree_catalogue]
-[src: file: backend/src/agents/runner_test_tests_up.rs:11574-11624#claude_task_worker_uses_fail_closed_workspace_sandbox]
-[src: file: backend/src/agents/runner_test_tests_up.rs:11639-11683#claude_task_worker_sandbox_allows_loopback_and_its_lane_without_a_network_domain]
+[src: file: backend/src/agents/runner_test_tests_up.rs:12441-12640#synthetic_git_worktree_catalogue]
+[src: file: backend/src/agents/runner_test_tests_up.rs:11637-11687#claude_task_worker_uses_fail_closed_workspace_sandbox]
+[src: file: backend/src/agents/runner_test_tests_up.rs:11702-11746#claude_task_worker_sandbox_allows_loopback_and_its_lane_without_a_network_domain]
 
 ## Build and test policy (KT-1246)
 

@@ -346,7 +346,7 @@ provisioning and builds; see [worktree-build-artifacts.md](worktree-build-artifa
   those entries, and only with `confirm: true`; each is re-judged at deletion time, so a report never
   authorises a delete. **Human / UI only**: the route is deliberately not on `BRIDGE_ROUTES`, so a bridge
   token is refused (403). It deletes host files; even an own-project orphan purge was not worth giving to
-  an agent, which can tell the user instead. [src: file: backend/src/api/disk.rs:1576-1588#run_purge]
+  an agent, which can tell the user instead. [src: file: backend/src/api/disk.rs:1580-1592#run_purge]
 - KT-2142 / KT-2141 — the operator's report also carries `database` (the base's size, the workflows
   storing the most, what run retention cannot reach and why, the retention policy and the progress of a
   pass) and `backups` (every database copy and the leftovers of interrupted ones). A bridge token's view
@@ -355,7 +355,7 @@ provisioning and builds; see [worktree-build-artifacts.md](worktree-build-artifa
   [src: file: backend/src/api/disk.rs:208-209#database_report]
 - MCP tool **`disk_usage`** (`project_id`) — the scoped report above, read-only, bounded to the 25 largest
   entries. It never calls the purge; a leftover `purge_orphans: true` argument returns a note that purging
-  is a human action in Settings > Disk. [src: file: backend/scripts/disc-introspection-mcp.py:8323-8355#call_disk_usage]
+  is a human action in Settings > Disk. [src: file: backend/scripts/disc-introspection-mcp.py:8504-8536#call_disk_usage]
 - **Settings → Disk** — measure on demand (never on page open), totals by kind, the table, **Purge
   orphans**, a per-entry delete behind a confirmation, and the two thresholds.
 

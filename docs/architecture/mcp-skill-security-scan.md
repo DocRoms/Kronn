@@ -125,7 +125,7 @@ A custom skill is hashed and scanned per stored version: the subject is
 file of its folder (symlinks are not followed and make the report incomplete).
 `GET /api/skills/security` lists every status, `GET /api/skills/{id}/security`
 (optionally `?version=N`) returns one, and `skill_get` carries it in `security`.
-[src: file: backend/src/api/security_scan.rs:1021-1029#skill_status]
+[src: file: backend/src/api/security_scan.rs:1029-1037#skill_status]
 
 ## Threat model
 

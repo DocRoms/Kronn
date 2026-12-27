@@ -3025,6 +3025,8 @@ const zh: TranslationDict = {
   "disc.presenceIdle": "待机",
   "disc.presenceAway": "离开",
   "disc.presenceRunning": "回复中",
+  "disc.staleTools": "工具需刷新",
+  "disc.refreshToolsHint": "请刷新工具列表或重启此 CLI。",
   "disc.pendingWithoutWait": "等待回复",
   "disc.resumeWaitHint": "未检测到正在监听的请求。此 CLI 会话可能仍在工作。请在同一终端运行 disc_wait_for_peer({}) 恢复监听。",
   "disc.presenceListening": "监听",

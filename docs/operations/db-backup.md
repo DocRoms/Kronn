@@ -186,7 +186,7 @@ and the progress. `[src: file: backend/src/db/run_retention.rs:471-473#retention
 Migration 221 (and every other) runs once: `_migrations` keeps one receipt.
 The "Running migration" lines repeated at each boot came from the schema check,
 which builds an in-memory reference base; that build no longer logs them.
-`[src: file: backend/src/db/migrations.rs:1531-1534#build_reference_schema]`
+`[src: file: backend/src/db/migrations.rs:1532-1535#build_reference_schema]`
 
 ### Runs without changes (KT-1100)
 
@@ -244,7 +244,7 @@ previews cannot be expanded. The MCP tool `workflow_run_get` also applies
 its own 1,500-character display budget and uses the same preview fields.
 [src: file: backend/src/state/recent_run_outputs.rs:8-9#MAX_BYTES]
 [src: file: backend/src/workflows/run_effect.rs:282-310#record]
-[src: file: backend/scripts/disc-introspection-mcp.py:9231-9250#output_truncated]
+[src: file: backend/scripts/disc-introspection-mcp.py:9413-9432#output_truncated]
 
 ### Measured on a generated base
 
