@@ -195,7 +195,7 @@ Writes are separate tools with narrow schemas. Lists are compact by default and
 full content is returned only for an explicitly requested task.
 `task_update_dod(task_id, dod_id, completed)` is the preferred narrow write for
 checkbox progress. Delta timestamps are compared numerically as RFC3339
-instants, independent of `Z`/offset spelling and fractional precision. `[src: file: backend/src/db/planning.rs:3346-3394#task_changes]` Agents are
+instants, independent of `Z`/offset spelling and fractional precision. `[src: file: backend/src/db/planning.rs:3351-3399#task_changes]` Agents are
 taught this contract in the same prompt/instruction layer that advertises the
 discussion-history tools `disc_meta`, `disc_get_message` and `disc_summarize`:
 the delayed history notice also lists the Planning reads and says how to write (a direct `task_create`, or a `kronn-plan-action` proposal). `[src: file: backend/src/api/disc_prompts.rs:584-614#introspection_notice]`
@@ -211,7 +211,7 @@ tag out and an update built from a row would otherwise take the task off its
 board. The answer names what it kept in `kept_board_tags`, and both
 `task_update` receipts (MCP and native) add a note saying the task leaves the
 board when it is done, or when a human removes the tag. The 50-tag cap counts
-the kept tags. `[src: file: backend/src/db/planning.rs:543-549#keep_board_tags]`
+the kept tags. `[src: file: backend/src/db/planning.rs:546-552#keep_board_tags]`
 
 Runtime parity is capability-based:
 
@@ -225,8 +225,8 @@ Runtime parity is capability-based:
 - Vibe runs without MCP to avoid its stdio hang. It therefore emits a durable
   `kronn-plan-action` proposal for human validation instead of pretending that
   a direct task write succeeded.
-  `[src: file: backend/src/api/agent_tools.rs:2411-2665#plan_get]` `[src: file: backend/src/api/agent_tools.rs:2691-2748#task_create]` `[src: file: backend/src/api/agent_tools.rs:4938-4945#actor]`
-  `[src: file: backend/src/api/agent_tools.rs:6047-6074#unwrap_api_compact_task]`
+  `[src: file: backend/src/api/agent_tools.rs:2411-2665#plan_get]` `[src: file: backend/src/api/agent_tools.rs:2722-2788#task_create]` `[src: file: backend/src/api/agent_tools.rs:4988-4995#actor]`
+  `[src: file: backend/src/api/agent_tools.rs:6170-6197#unwrap_api_compact_task]`
   `[src: file: backend/src/api/disc_prompts.rs:278-284#agent_has_native_planning]`
 
 The first release is local-only. Actor/audit metadata must still distinguish

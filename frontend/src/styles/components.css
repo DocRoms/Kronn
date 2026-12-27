@@ -575,6 +575,7 @@ select.input option {
 
 /* KT-2026 — the principal badge's run state: the chip's frame, no identity of
  * its own (the picker badge names the agent). */
+.disc-follows,
 .disc-participant-chip,
 .disc-main-run-state {
   display: inline-flex;
@@ -591,6 +592,8 @@ select.input option {
   font-family: inherit;
 }
 
+.disc-follows:hover,
+.disc-follows[aria-expanded="true"],
 .disc-participant-chip:hover,
 .disc-participant-chip[aria-expanded="true"],
 .disc-main-run-state:hover,
@@ -722,6 +725,47 @@ select.input option {
 
 /* KT-1936 — a floating layer in document.body: ParticipantDetailsLayer sets
    its fixed place under the chip, inside the window (useAnchoredStyle). */
+.disc-follow-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-y: auto;
+  max-height: min(45vh, 360px);
+}
+
+.disc-follow-list li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 0;
+  border-top: 1px solid var(--kr-border);
+  overflow-wrap: anywhere;
+  color: var(--kr-text-secondary);
+  font-size: var(--kr-fs-xs);
+  line-height: 1.5;
+}
+
+.disc-follow-list a {
+  font-weight: 600;
+  color: var(--kr-text-primary);
+}
+
+.disc-follow-list button {
+  flex-shrink: 0;
+  font: inherit;
+  color: var(--kr-text-primary);
+  padding: 3px 8px;
+  background: var(--kr-bg-subtle);
+  border: 1px solid var(--kr-border);
+  border-radius: var(--kr-r-md);
+  cursor: pointer;
+}
+
+.disc-follow-list button:hover {
+  border-color: var(--kr-accent-border);
+}
+
 .disc-participant-details {
   z-index: var(--kr-z-popover);
   box-sizing: border-box;

@@ -32,11 +32,11 @@ references for the lifecycle actions they steer. A worker is still offered
 `task_exec_status`, but it accepts a task reference as well as an execution id,
 so a local model never has to reconstruct an opaque UUID, and it answers only
 the execution's principal or its own native worker.
-`[src: file: backend/src/api/agent_tools.rs:1821-1972#worker_room_catalogue]`
-`[src: file: backend/src/api/agent_tools.rs:5053-5077#native_worker_execution_for_trusted_dispatch]`
-`[src: file: backend/src/api/agent_tools.rs:5053-5075#native_worker_execution_for_trusted_dispatch]`
-`[src: file: backend/src/api/agent_tools.rs:3374-3407#task_exec_status]`
-`[src: file: backend/src/api/agent_tools.rs:5010-5051#native_execution_for_caller]`
+`[src: file: backend/src/api/agent_tools.rs:1824-1975#worker_room_catalogue]`
+`[src: file: backend/src/api/agent_tools.rs:5137-5161#native_worker_execution_for_trusted_dispatch]`
+`[src: file: backend/src/api/agent_tools.rs:5137-5159#native_worker_execution_for_trusted_dispatch]`
+`[src: file: backend/src/api/agent_tools.rs:3417-3450#task_exec_status]`
+`[src: file: backend/src/api/agent_tools.rs:5094-5135#native_execution_for_caller]`
 
 The discussion SSE path resolves this scope from the durable
 `task_executions.sub_discussion_id` lineage before it constructs the HTTP tool
@@ -636,7 +636,7 @@ can select: a 198 KB answer, the full catalogue and a 32,768-token window ended 
    validation are unchanged.
    Missing required line fields are reported separately from present-but-invalid
    values so the model can correct the shape instead of guessing a new number.
-   [src: file: backend/src/api/agent_tools.rs:5098-5126#count_arg] [src: file: backend/src/api/agent_tools.rs:4525-4568#edit_lines]
+   [src: file: backend/src/api/agent_tools.rs:5182-5210#count_arg] [src: file: backend/src/api/agent_tools.rs:4575-4618#edit_lines]
 5. **Rust edits are structurally atomic** — `write_file`, `edit_file` and
    `edit_lines` parse a proposed `.rs` file in memory before the first durable
    byte. A refusal reports the exact parser position and leaves the prior bytes

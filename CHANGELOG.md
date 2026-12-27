@@ -130,6 +130,7 @@ Release notes for 0.9.3 and earlier are available in the
 - Agents can follow a worker with `task_exec_status` using `view: "run"`. The response shows the state, outcome and reason, with a call the reader can make when one is available. HTTP and Ollama principals can now wait, use compact status and resume workers. A refused CLI delivery is shown as blocked (KT-2686).
 - A task leader can pass control to another member of the parent discussion with `agent_handover`. A member can recover the lead after departure or lease expiry. A version check prevents competing takeovers, and the worker keeps its checkout and dispatch (KT-2687).
 - Settings → Workers now limits simultaneous builds across checkouts. Lane warm-ups, integration checks, direct build commands and local qualification share a FIFO. Execution status shows why a validation is waiting (KT-1772, KT-1635).
+- In a project discussion, a CLI can follow a pull request or CI run across waits and restarts. The requesting sessions hear about new commits, reviews, CI results and closure. People can see and stop watches beside the participants (KT-2696).
 
 ### Changed
 

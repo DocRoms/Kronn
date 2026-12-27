@@ -10,7 +10,7 @@ import {
   AWAY_MARGIN_MS,
 } from '../lib/discPresence';
 import type { HonestPresenceState } from '../lib/discPresence';
-import { Loader2, X } from 'lucide-react';
+import { Bell, Loader2, X } from 'lucide-react';
 import { CopyIdPill } from './CopyIdPill';
 import { AGENT_MENTIONS, agentTextColor } from '../lib/constants';
 import { useT } from '../lib/I18nContext';
@@ -229,6 +229,124 @@ function ParticipantDetailsLayer({ anchorRef, onClose, children, ...props }: {
   );
 }
 
+type Follow = Awaited<ReturnType<typeof discussionsApi.follows>>[number];
+
+function followStatus(row: Follow, t: DiscParticipantsHeaderProps['t']) {
+  if (row.unavailable) return t('disc.followUnavailable');
+  if (!row.checked_at) return t('disc.followWaiting');
+  switch (row.verdict) {
+    case 'green': return t('disc.followPassed');
+    case 'red': return t('disc.followFailed');
+    case 'cancelled': return t('disc.followCancelled');
+    case 'approval': return t('disc.followApproval');
+    case 'skipped': return t('disc.followSkipped');
+    default: return t('disc.followActive');
+  }
+}
+
+function DiscussionFollows({ discId, t }: Pick<DiscParticipantsHeaderProps, 'discId' | 't'>) {
+  const [rows, setRows] = useState<Follow[]>([]);
+  const [open, setOpen] = useState(false);
+  const [loadError, setLoadError] = useState(false);
+  const [stopError, setStopError] = useState(false);
+  const [stopping, setStopping] = useState<string | null>(null);
+  const anchor = useRef<HTMLButtonElement>(null);
+  const request = useRef(0);
+
+  const refresh = useCallback(async () => {
+    const current = ++request.current;
+    try {
+      const next = await discussionsApi.follows(discId);
+      if (request.current !== current) return;
+      setRows(next);
+      setLoadError(false);
+      if (!next.length) setOpen(false);
+    } catch {
+      if (request.current === current) setLoadError(true);
+    }
+  }, [discId]);
+
+  useEffect(() => {
+    const initial = window.setTimeout(() => void refresh(), 0);
+    const timer = window.setInterval(() => { if (!document.hidden) void refresh(); }, 30_000);
+    return () => {
+      window.clearTimeout(initial);
+      window.clearInterval(timer);
+    };
+  }, [refresh]);
+
+  async function stop(id: string) {
+    setStopping(id);
+    setStopError(false);
+    try {
+      await discussionsApi.stopFollow(discId, id);
+      // A list requested before the DELETE must never put the row back.
+      request.current++;
+      setRows(current => current.filter(row => row.id !== id));
+      if (rows.length === 1) setOpen(false);
+    } catch {
+      setStopError(true);
+    } finally {
+      setStopping(null);
+    }
+  }
+
+  if (!rows.length && !loadError) return null;
+  const title = t('disc.follows');
+  return (
+    <>
+      <button
+        type="button" ref={anchor} className="disc-follows"
+        aria-haspopup="dialog" aria-expanded={open}
+        onClick={() => {
+          if (!open) {
+            setStopError(false);
+            void refresh();
+          }
+          setOpen(!open);
+        }}
+      >
+        <Bell size={12} aria-hidden /> {title} ({loadError ? '?' : rows.length})
+      </button>
+      {open && (
+        <ParticipantDetailsLayer
+          anchorRef={anchor} onClose={() => setOpen(false)}
+          id={`disc-follows-${discId}`} aria-label={title}
+        >
+          <header>
+            <strong>{title}</strong>
+            <button type="button" onClick={() => setOpen(false)} aria-label={t('common.close')}>
+              <X size={14} aria-hidden />
+            </button>
+          </header>
+          {loadError && <p role="alert">{t('disc.followLoadError')}</p>}
+          {stopError && <p role="alert">{t('disc.followStopError')}</p>}
+          <ul className="disc-follow-list">
+            {rows.map(row => {
+              const label = row.kind === 'pr' ? t('disc.followPr', row.number) : t('disc.followRun', row.number);
+              return (
+                <li key={row.id}>
+                  <div>
+                    <a href={row.url} target="_blank" rel="noreferrer">{label}</a> · {row.alias}
+                    <div>{followStatus(row, t)}</div>
+                  </div>
+                  <button
+                    type="button" disabled={stopping !== null}
+                    aria-label={t('disc.stopFollowFor', label, row.alias)} onClick={() => void stop(row.id)}
+                  >
+                    {stopping === row.id && <Loader2 className="spin" size={12} aria-hidden />}
+                    {t('disc.stopFollow')}
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </ParticipantDetailsLayer>
+      )}
+    </>
+  );
+}
+
 export function DiscParticipantsHeader({ discId, t, refreshKey = 0, hasMainAgent = false, emptyHint = true }: DiscParticipantsHeaderProps) {
   // AgentIdentity's own words (roles, unknown models) come from the locale.
   const { t: tUi, tp, locale } = useT();
@@ -390,6 +508,7 @@ export function DiscParticipantsHeader({ discId, t, refreshKey = 0, hasMainAgent
 
   return (
     <div className="disc-participants-row" data-testid="disc-participants-row">
+      <DiscussionFollows key={discId} discId={discId} t={t} />
       <ParticipantsStrip
         moreLabel={total => tp('disc.participantsMore', total)}
         allLabel={t('disc.participantsAll')}

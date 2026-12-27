@@ -18,6 +18,7 @@ use crate::core::room_lang::RoomLang;
 use crate::models::{PullRequestCiState as CiState, WsMessage};
 use crate::AppState;
 
+pub mod follow;
 mod review_rules;
 mod reviews;
 
@@ -113,7 +114,12 @@ struct Reported {
 }
 
 /// The verdict of a commit's checks.
+#[cfg(all(test, feature = "full-tests"))]
 fn read_checks(reported: &Reported, now: DateTime<Utc>) -> Verdict {
+    checks_and_jobs(reported, now).0
+}
+
+fn checks_and_jobs(reported: &Reported, now: DateTime<Utc>) -> (Verdict, Vec<Failure>) {
     // The newest run of each workflow and event, and what each suite belongs to.
     let mut newest: HashMap<(u64, &str), &Value> = HashMap::new();
     let mut suites: HashMap<u64, (u64, &str)> = HashMap::new();
@@ -258,6 +264,7 @@ fn read_checks(reported: &Reported, now: DateTime<Utc>) -> Verdict {
     pending |= !reported.statuses.is_empty() && reported.combined.as_deref() != Some("success");
 
     let others = failed.len().saturating_sub(1);
+    let jobs = failed.iter().map(|(_, f)| f.clone()).collect();
     let first = failed
         .into_iter()
         .min_by_key(|(end, failure)| {
@@ -278,11 +285,14 @@ fn read_checks(reported: &Reported, now: DateTime<Utc>) -> Verdict {
     } else {
         None
     };
-    Verdict {
-        state,
-        checks: passed,
-        failure: first,
-    }
+    (
+        Verdict {
+            state,
+            checks: passed,
+            failure: first,
+        },
+        jobs,
+    )
 }
 
 // ─── GitHub ─────────────────────────────────────────────────────────────────
@@ -353,7 +363,11 @@ impl Client<'_> {
         bail!("{key} is incomplete")
     }
 
-    async fn observe(&self, slug: &str, number: u32) -> anyhow::Result<Observation> {
+    async fn observe(
+        &self,
+        slug: &str,
+        number: u32,
+    ) -> anyhow::Result<(Observation, follow::Snapshot)> {
         let pull = self
             .get(&format!("repos/{slug}/pulls/{number}"))
             .await?
@@ -363,7 +377,14 @@ impl Client<'_> {
             .filter(|sha| !sha.is_empty())
             .context("the pull request has no head")?
             .to_string();
-        let open = pull["state"] == "open";
+        if !head.bytes().all(|c| c.is_ascii_hexdigit()) || head.len() > 64 {
+            bail!("invalid head");
+        }
+        let open = match pull["state"].as_str() {
+            Some("open") => true,
+            Some("closed") => false,
+            _ => bail!("unknown pull state"),
+        };
         let mut observation = Observation {
             base: pull["base"]["sha"].as_str().unwrap_or_default().into(),
             open,
@@ -372,7 +393,11 @@ impl Client<'_> {
             head,
         };
         if !open {
-            return Ok(observation);
+            let snapshot = follow::Snapshot::closed(
+                &observation,
+                pull["merged"] == true || pull["merged_at"].is_string(),
+            );
+            return Ok((observation, snapshot));
         }
         let head = &observation.head;
         let commit = format!("repos/{slug}/commits/{head}");
@@ -389,8 +414,10 @@ impl Client<'_> {
             statuses,
             combined: body["state"].as_str().map(str::to_string),
         };
-        observation.verdict = read_checks(&reported, Utc::now());
-        Ok(observation)
+        let (verdict, jobs) = checks_and_jobs(&reported, Utc::now());
+        observation.verdict = verdict;
+        let snapshot = follow::Snapshot::github(&observation, jobs, slug);
+        Ok((observation, snapshot))
     }
 
     /// The step a job failed at and the first failure it reported, when GitHub
@@ -903,10 +930,15 @@ fn tell_rooms(
     seen: &Observation,
     detail: &Detail,
     revision: &review_rules::Revision,
+    reading: Option<&follow::Reading>,
 ) -> anyhow::Result<Vec<(String, Option<String>)>> {
     let transaction = conn.unchecked_transaction()?;
     let now = Utc::now().to_rfc3339();
     let mut told = Vec::new();
+    let mut deliveries = match reading {
+        Some(reading) => reading.record(&transaction)?,
+        None => follow::Notices::new(),
+    };
     for room in &linked.rooms {
         let Some((lang, summary)) =
             record_with_reviews(&transaction, room, &linked.pull, seen, &now, revision)?
@@ -919,17 +951,36 @@ fn tell_rooms(
             content.push_str("\n\n");
             content.push_str(text);
         }
+        // One turn when a linked task and explicit subscribers see the same event.
+        let delivery = deliveries.remove(room);
+        if let (Some(extra), Some(reading)) = (&delivery, reading) {
+            let suffix = reading.message(lang, extra, Some(seen));
+            if !suffix.is_empty() {
+                content.push_str("\n\n");
+                content.push_str(suffix.trim_start());
+            }
+        }
         let message = crate::api::orchestration::orchestrator_message(
             format!("pr-ci:{}", uuid::Uuid::new_v4()),
             content,
         );
         crate::db::discussions::insert_message(&transaction, room, &message)?;
+        if let Some(extra) = delivery {
+            crate::db::discussions::replace_message_targets(
+                &transaction,
+                &message.id,
+                &extra.targets,
+            )?;
+        }
         // It informs: no agent owes an answer.
         transaction.execute(
             "INSERT OR IGNORE INTO message_no_reply (message_id) VALUES (?1)",
             [&message.id],
         )?;
         told.push((room.clone(), reviews));
+    }
+    if let Some(reading) = reading {
+        reading.post(&transaction, deliveries)?;
     }
     transaction.commit()?;
     Ok(told)
@@ -965,12 +1016,24 @@ async fn check_once(
         .with_conn(move |conn| Ok((due(conn, now, &mut asked)?, asked)))
         .await?;
     *attempts = asked;
+    let mut follows = state.db.with_conn(follow::due).await?;
     for linked in due {
+        let subscribed = follows
+            .keys()
+            .find(|t| t.linked(&linked.pull))
+            .cloned()
+            .and_then(|target| follows.remove(&target).map(|ids| (target, ids)));
         let Some((_, token)) = github::env_for_launch(Some(&linked.pull.project_id))
             .await
             .into_iter()
             .next()
         else {
+            if let Some((_, ids)) = subscribed {
+                state
+                    .db
+                    .with_conn(move |conn| follow::unavailable(conn, &ids))
+                    .await?;
+            }
             continue; // The project is not connected to GitHub.
         };
         let client = Client {
@@ -981,12 +1044,30 @@ async fn check_once(
         let Pull {
             repository, number, ..
         } = linked.pull.clone();
-        let seen = match client.observe(&repository, number).await {
+        let (seen, mut snapshot) = match client.observe(&repository, number).await {
             Ok(seen) => seen,
             Err(error) => {
+                if let Some((_, ids)) = subscribed {
+                    state
+                        .db
+                        .with_conn(move |conn| follow::unavailable(conn, &ids))
+                        .await?;
+                }
                 tracing::debug!(%repository, number, "CI state not read: {error:#}");
                 continue;
             }
+        };
+        let reading = if let Some((target, ids)) = subscribed {
+            if seen.open {
+                snapshot.reviews(&client, &repository, number).await;
+            }
+            Some(follow::Reading {
+                target,
+                ids,
+                snapshot,
+            })
+        } else {
+            None
         };
         let verdict = seen.verdict.state;
         let revision = if verdict.is_some() {
@@ -1014,7 +1095,9 @@ async fn check_once(
         };
         let told = state
             .db
-            .with_conn(move |conn| tell_rooms(conn, &linked, &seen, &detail, &revision))
+            .with_conn(move |conn| {
+                tell_rooms(conn, &linked, &seen, &detail, &revision, reading.as_ref())
+            })
             .await?;
         for (discussion_id, reviews) in told {
             if let Some(ci) = verdict {
@@ -1028,7 +1111,7 @@ async fn check_once(
             }
         }
     }
-    Ok(())
+    follow::check(state, api_base, follows).await
 }
 
 /// The backend's loop, at the period set in Settings > Workers. `0` turns it

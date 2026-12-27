@@ -243,7 +243,7 @@ checkout, and only a human publishes it
 [src: file: backend/src/workflows/run_pins.rs:37#PROJECT_PROFILE]
 [src: file: backend/src/workflows/run_pins.rs:384-404#record_project_profile]
 [src: file: backend/src/workflows/run_pins.rs:612-624#revision_fingerprint_with_profiles]
-[src: file: backend/src/core/project_profile.rs:793-812#draft_if_missing]
+[src: file: backend/src/core/project_profile.rs:801-820#draft_if_missing]
 [src: file: docs/guides/project-profile.md:166-177].
 
 ### Other resources

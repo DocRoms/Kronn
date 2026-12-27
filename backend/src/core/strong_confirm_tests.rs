@@ -339,6 +339,8 @@ const OPEN_ON_PURPOSE: &[(&str, &str)] = &[
     ("DELETE", "/api/directives/{id}"),
     ("DELETE", "/api/discussions/{id}"),
     ("DELETE", "/api/discussions/{id}/context-files/{file_id}"),
+    // Stops waking an agent for a pull request or a run; asked again in one call.
+    ("DELETE", "/api/discussions/{id}/follows/{follow_id}"),
     ("DELETE", "/api/discussions/{id}/messages/{message_id}"),
     ("DELETE", "/api/lite-llm/model-failures"),
     ("DELETE", "/api/live-page-actions/{id}/trust"),

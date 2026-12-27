@@ -10,7 +10,7 @@ plan, when `<owner>/<repo>` is the repository of the room's project. A room of n
 project, an archived room, and a link to another repository are left out. The
 project must be connected to GitHub: its own token is used, never the machine's
 for a project that is not connected.
-[src: file: backend/src/core/pull_request_ci.rs:488-488#linked_pulls]
+[src: file: backend/src/core/pull_request_ci.rs:515#linked_pulls]
 
 ## What the room reads
 
@@ -25,7 +25,7 @@ for a project that is not connected.
   job and suggests rerunning the workflow. It says that no runner was assigned
   only when GitHub reports runner ID zero, an empty runner name and no steps.
   A start timestamp alone does not establish that a runner started the job.
-  [src: file: backend/src/core/pull_request_ci.rs:711-711#no_runner]
+  [src: file: backend/src/core/pull_request_ci.rs:738#no_runner]
 - **Obsolete revision**: a required gate blocks the previous SHA when the PR
   has moved on. The message directs the reader to the latest commit.
 - **Waiting**: GitHub asks a human to approve the workflows (a first-time
@@ -36,12 +36,12 @@ cancellation. If the room already knows about the cancellation, the first
 test failure on the same commit is announced once. A rerun that ends
 differently or a new commit is also news. The
 message starts no agent and nobody owes it an answer. The same event reaches the
-bell. [src: file: backend/src/core/pull_request_ci.rs:626-626#record]
+bell. [src: file: backend/src/core/pull_request_ci.rs:653#record]
 
 An unreachable GitHub or a list cut short gives no verdict, and neither does a token
 that may not read all three of the checks, the workflow runs and the commit statuses. A check replaces an earlier one only when it ran again under the same name
 in the same workflow; a skipped one replaces nothing.
-[src: file: backend/src/core/pull_request_ci.rs:116-116#read_checks]
+[src: file: backend/src/core/pull_request_ci.rs:118#read_checks]
 
 ## Reviews alongside CI (KT-2595)
 
@@ -58,7 +58,7 @@ can update the list on the same commit. A duplicate observation stays quiet
 across a restart. Kronn withholds the merge suggestion while a required
 review, an unaddressed suggestion or an open finding remains. Only a human
 decides whether to merge. The CI loop never requests a review.
-[src: file: backend/src/core/pull_request_ci.rs:900#tell_rooms]
+[src: file: backend/src/core/pull_request_ci.rs:927#tell_rooms]
 
 ### Recording a review
 
@@ -102,7 +102,7 @@ never substitute for the PR base.
 A temporary read failure reuses the last successful comparison only for
 the same project, room, PR, base and head. New task tags, findings and
 review results still take effect. An unchanged summary stays quiet.
-[src: file: backend/src/core/pull_request_ci.rs:848#record_with_reviews]
+[src: file: backend/src/core/pull_request_ci.rs:875#record_with_reviews]
 [src: file: backend/src/core/pull_request_ci/review_rules.rs:50#matches]
 
 Record an exception to a suggestion with a tag such as
@@ -113,10 +113,49 @@ is separate from a successful review. It cannot waive a planned review
 or close a finding.
 [src: file: backend/src/core/pull_request_ci/reviews.rs:192#summary]
 
+## Explicit watches from a CLI (KT-2696)
+
+A joined CLI can [follow a PR or a run](mcp-servers/kronn-internal.md#following-a-pull-request-or-a-ci-run-kt-2696)
+without a task link. Kronn checks the project repository on GitHub.com with
+the project's GitHub connection or on GitLab.com and self-managed GitLab
+with `glab`. Kronn checks the login for the exact project host before
+registering a GitLab watch. If that check fails, run
+`glab auth status --hostname <host>` in the backend environment. Process-wide
+token overrides are ignored. Use the merge request number within the project
+or the pipeline ID on GitLab. For a merge request Kronn checks a head pipeline only when both
+the project and the commit match.
+[src: file: backend/src/core/pull_request_ci/follow/forge.rs#gitlab]
+[src: file: backend/src/core/pull_request_ci/follow/forge.rs#observe]
+
+The first observation establishes the commit and review baseline and
+reports an available CI result. Subsequent observations combine a new
+commit, new submitted GitHub review or non-system GitLab note, and a
+changed CI result in one turn per room. Several changes between polls
+can appear together. The turn addresses the requesting CLI sessions and
+requires no reply. A pending rerun after a label change does not reset a
+reported failure on the same commit. A failure includes up to twelve
+job names and links when available. Kronn stores the cursor and the turn
+in the same transaction. An unavailable read leaves the last result intact.
+[src: file: backend/src/core/pull_request_ci/follow.rs#record]
+[src: file: backend/src/core/pull_request_ci.rs#tell_rooms]
+
+The worker uses the period below. A zero period pauses existing watches and
+refuses new ones. Restarting Kronn preserves active watches. Each room can
+have 64 watches. Each pass checks at most 30 distinct explicit targets,
+oldest checks first, in addition to the linked PR budget. Subscribers share
+one read per target and reuse a linked PR check in the same pass. Paginated
+job and review reads are bounded to ten pages of 100 items. For GitLab notes
+Kronn reads only the latest 100. A closed or merged PR, completed run,
+departed CLI or archived discussion ends the watch. **Stop** in the
+participants header removes a watch even during a read.
+[src: file: backend/src/core/pull_request_ci/follow.rs#due]
+[src: file: backend/src/core/pull_request_ci/follow.rs#stop]
+[src: file: backend/src/core/pull_request_ci.rs#check_once]
+
 ## The period
 
 `WorkersConfig.pull_request_ci_poll_min` (Settings > Workers, 3 minutes by
 default, 60 at most). `0` turns it off and forgets what was seen. An initial observation stays quiet
 unless CI is already green and the pull request has a review summary. A pass asks about 30 pull requests at most, the least
 recently asked first, answered or not; a closed one is looked at again every six hours.
-[src: file: backend/src/core/pull_request_ci.rs:584-584#due]
+[src: file: backend/src/core/pull_request_ci.rs:611#due]

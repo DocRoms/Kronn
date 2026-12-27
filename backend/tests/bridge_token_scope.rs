@@ -2377,6 +2377,11 @@ async fn session_keyed_routes_refuse_another_project_s_session() {
         ),
         (
             "POST",
+            "/api/discussions/room-a/follows",
+            Some(json!({"resume_token":"resume-b","follow":"pr:12"})),
+        ),
+        (
+            "POST",
             "/api/discussions/room-a/cli-tools",
             Some(json!({"resume_token": "resume-b", "stale_tools": ["disc_meta"]})),
         ),

@@ -1250,6 +1250,7 @@ fn every_session_keyed_request_is_reviewed() {
         ("PeerJoinRequest", "/api/discussions/peer-join"),
         ("PeerResumeRequest", "/api/discussions/peer-resume"),
         ("CliToolsRequest", "/api/discussions/{id}/cli-tools"),
+        ("FollowRequest", "/api/discussions/{id}/follows"),
         (
             "OrchestratorReturnResumeRequest",
             "/api/discussions/orchestrator-return-resume",

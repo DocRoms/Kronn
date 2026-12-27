@@ -3178,6 +3178,14 @@ pub fn build_router_with_auth(state: AppState, enable_auth: bool) -> Router {
             "/api/discussions/{id}/cli-tools",
             post(api::disc_invite::cli_tools),
         )
+        .route(
+            "/api/discussions/{id}/follows",
+            get(api::disc_invite::list_follows).post(api::disc_invite::follow_work),
+        )
+        .route(
+            "/api/discussions/{id}/follows/{follow_id}",
+            delete(api::disc_invite::stop_follow),
+        )
         // List the active participants of a disc — header rendering.
         .route(
             "/api/discussions/{id}/participants",
