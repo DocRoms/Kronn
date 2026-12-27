@@ -34,14 +34,14 @@ export function ConfirmDeleteButton({
    * What the deletion takes with it — past runs, steps that will break —
    * said while armed, before the second click. Resolved once per arming.
    */
-  impact?: () => string | null | Promise<string | null>;
+  impact?: (() => string | null | Promise<string | null>) | undefined;
   /** Shown when `impact` fails: an unreadable count must not read as "nothing". */
-  impactUnknown?: string;
+  impactUnknown?: string | undefined;
   className?: string;
   size?: number;
   testId?: string;
   /** Also reported outside, when the surface has a toast of its own. */
-  onError?: (message: string) => void;
+  onError?: ((message: string) => void) | undefined;
 }) {
   const { t, tp, locale } = useT();
   const [armed, setArmed] = useState(false);

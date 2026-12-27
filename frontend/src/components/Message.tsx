@@ -48,7 +48,8 @@ export function MessageActions({
     const items: MenuItem[] = [];
     let destructive: MenuItem | undefined;
     for (const [kind, action] of present) {
-      const item = { id: kind, label: action.label, icon: action.icon, onSelect: action.onSelect, disabled: action.disabled };
+      const item: MenuItem = { id: kind, label: action.label, icon: action.icon, onSelect: action.onSelect };
+      if (action.disabled !== undefined) item.disabled = action.disabled;
       if (kind === 'delete') destructive = item;
       else items.push(item);
     }
@@ -110,7 +111,7 @@ interface FoldOptions {
   disabled?: boolean;
 }
 
-function MessageBody({ fold, children }: { fold?: FoldOptions; children: ReactNode }) {
+function MessageBody({ fold, children }: { fold: FoldOptions | undefined; children: ReactNode }) {
   const { t } = useT();
   const bodyId = useId();
   const store = useContext(MessageFoldContext);
@@ -172,12 +173,12 @@ type DataAttributes = { [key: `data-${string}`]: string | boolean | undefined };
 export interface MessageProps {
   variant: MessageVariant;
   /** A finer kind for the stylesheet (`data-variant`): summary, kronn-tool… */
-  tone?: string;
+  tone?: string | undefined;
   /** Attributes of the row: `data-message-id`, `data-testid`, `aria-live`… */
   rowProps?: DataAttributes & { 'aria-live'?: 'polite' | 'assertive'; 'aria-label'?: string; role?: string };
-  bubbleClassName?: string;
+  bubbleClassName?: string | undefined;
   /** Dynamic only: an agent's colour. */
-  bubbleStyle?: CSSProperties;
+  bubbleStyle?: CSSProperties | undefined;
   editing?: boolean;
   /** Author, agent and model, written once. */
   header?: ReactNode;

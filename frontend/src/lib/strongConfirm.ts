@@ -125,9 +125,9 @@ function askStrong(
       path: callPath(path),
       action: details.action ?? describeStrongAction(method, path),
       message,
-      messageCode: details.messageCode,
+      ...(details.messageCode !== undefined && { messageCode: details.messageCode }),
       refusal: details.refusal,
-      worth: details.worth,
+      ...(details.worth && { worth: details.worth }),
       answer: code => {
         resolve(code);
         advance();
@@ -149,7 +149,9 @@ export const isStrongRequired = (code: string | undefined | null): boolean =>
 export const CONFIRMATION_LOCKED = 'confirmation_locked';
 
 /** A refusal another code may answer: a missing or wrong code, or a lock a backup code lifts. */
-export const isCodeRefusal = (code: string | undefined | null): boolean =>
+export const isCodeRefusal = (
+  code: string | undefined | null,
+): code is typeof STRONG_CONFIRMATION_REQUIRED | typeof CONFIRMATION_LOCKED =>
   isStrongRequired(code) || code === CONFIRMATION_LOCKED;
 
 interface Refusal { message: string | null; code?: string; error?: unknown }
@@ -164,7 +166,8 @@ function refusalOf(sent: Record<string, string>, code: string | undefined, messa
   if (sent[WINDOW_HEADER]) dropCodeWindow(sent[WINDOW_HEADER]);
   if (code === CONFIRMATION_LOCKED) closeCodeWindow();
   const typed = Object.keys(sent).length > 0 && !sent[WINDOW_HEADER];
-  return typed || code === CONFIRMATION_LOCKED ? { message, code } : { message: null };
+  if (!typed && code !== CONFIRMATION_LOCKED) return { message: null };
+  return code === undefined ? { message } : { message, code };
 }
 
 /** Ask for the code until it yields a grant (or, with no minter, a code header).
@@ -181,7 +184,12 @@ async function proofHeaders(
   const live = liveCodeWindow();
   if (live && worth?.covered === 'show') return { [WINDOW_HEADER]: live.token };
   for (let asked = 0; asked < MAX_ASKS; asked += 1) {
-    const code = await askStrong(method, path, shown.message, { action, messageCode: shown.code, refusal: shown.error, worth });
+    const code = await askStrong(method, path, shown.message, {
+      action,
+      ...(shown.code !== undefined && { messageCode: shown.code }),
+      refusal: shown.error,
+      ...(worth && { worth }),
+    });
     if (code === null) return 'declined';
     if (code === true) {
       const confirmed = liveCodeWindow();
@@ -205,7 +213,7 @@ async function proofHeaders(
       if (error instanceof ApiRequestError && error.code === CONFIRMATION_LOCKED) closeCodeWindow();
       shown = {
         message: error instanceof Error ? error.message : String(error),
-        code: error instanceof ApiRequestError ? error.code : undefined,
+        ...(error instanceof ApiRequestError && error.code !== undefined && { code: error.code }),
         error,
       };
     }

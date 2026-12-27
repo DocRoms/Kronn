@@ -103,10 +103,23 @@ export function serverReasonText(t: Translate, source: ServerReason | null | und
   return reason && REASONS.includes(reason) ? quoted(t, t(`serverReason.lead.${reason}`), detail) : detail;
 }
 
+/** Keep explicit nulls from the catalogue and omit fields the server left out. */
+export function catalogReason(
+  detail: ServerReason['detail'],
+  code?: ServerReason['code'],
+  reason?: ServerReason['reason'],
+): ServerReason {
+  const result: ServerReason = {};
+  if (detail !== undefined) result.detail = detail;
+  if (code !== undefined) result.code = code;
+  if (reason !== undefined) result.reason = reason;
+  return result;
+}
+
 /** Why a catalogue entry is unavailable, in the interface's language. */
 export const entryReasonText = (
   t: Translate,
   entry: { unavailable_detail?: string | null; unavailable_code?: CatalogReasonCode | null; unavailable_reason?: ModelUnavailableReason | null } | null | undefined,
-) => serverReasonText(t, entry && {
-  detail: entry.unavailable_detail, code: entry.unavailable_code, reason: entry.unavailable_reason,
-});
+) => serverReasonText(t, entry && catalogReason(
+  entry.unavailable_detail, entry.unavailable_code, entry.unavailable_reason,
+));

@@ -184,7 +184,7 @@ export function AccessRaiseDialog({
       confirmLabel={level ? t('trust.panel.confirm', levelName(t, level)) : t('access.raise.resetConfirm')}
       onConfirm={onConfirm}
       onCancel={onCancel}
-      initialFocus={enrolled ? proofRef : undefined}
+      {...(enrolled && { initialFocus: proofRef })}
     >
       <div className="access-raise" data-testid="access-raise" data-level={level ?? 'reset'}>
         {level && (
@@ -298,7 +298,7 @@ export function AccessLevelControl({ target, toast, showAgents = true }: {
         level,
         acknowledged_risks: gates?.acknowledged_risks ?? false,
         acknowledged_vault_unprotected: gates?.acknowledged_vault_unprotected ?? false,
-        proof: gates?.proof,
+        ...(gates?.proof !== undefined && { proof: gates.proof }),
       };
       if (agent) return trustAgents.set(agentScope(target), agent, request);
       return target.scope === 'instance'
@@ -425,7 +425,7 @@ export function NewRoomAccessGate({ id, level, onReady, onStop }: {
         level,
         acknowledged_risks: gates?.acknowledged_risks ?? false,
         acknowledged_vault_unprotected: gates?.acknowledged_vault_unprotected ?? false,
-        proof: gates?.proof,
+        ...(gates?.proof !== undefined && { proof: gates.proof }),
       }),
     });
   }, [id, level, submit]);

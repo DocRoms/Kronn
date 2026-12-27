@@ -35,9 +35,9 @@ export interface ThreadCardProps {
   icon?: ReactNode;
   /** The card's name: its heading, and the card's accessible name. */
   title: ReactNode;
-  state?: ThreadCardState;
+  state?: ThreadCardState | undefined;
   /** The badge's words; the state's own name by default. */
-  stateLabel?: string;
+  stateLabel?: string | undefined;
   /** Instead of the badge's dot: a spinner while running, a cross when failed. */
   stateIcon?: ReactNode;
   /** After the badge: the lot it blocks, the project it targets. */
@@ -49,12 +49,12 @@ export interface ThreadCardProps {
   /** A folded card opens unfolded. */
   defaultExpanded?: boolean;
   /** Controlled fold, for a body that must not work while folded (polling). */
-  expanded?: boolean;
+  expanded?: boolean | undefined;
   onExpandedChange?: (expanded: boolean) => void;
   /** The secondary actions, in order, left of the primary. */
   actions?: readonly ThreadCardAction[];
   /** The one main action, last on the right; Ctrl/Cmd+Enter in a field of the body runs it. */
-  primary?: ThreadCardAction;
+  primary?: ThreadCardAction | undefined;
   /** Before the actions in the footer: an error, what was sent. */
   footerNote?: ReactNode;
   children?: ReactNode;

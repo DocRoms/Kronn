@@ -118,6 +118,19 @@ describe('AgentSwitchPicker — availability reads the same in every mode (KT-18
 });
 
 describe('AgentSwitchPicker — the modes (KT-1885)', () => {
+  it('allows the agent default tier but stays static without tier selection', () => {
+    const props = {
+      currentAgent: 'ClaudeCode' as const, availableAgents: [], title: 'Agent', ariaLabel: 'Agent',
+      onTargetSelectionChange: vi.fn(),
+    };
+    const { rerender } = render(<AgentSwitchPicker {...props} />);
+    expect(screen.queryByRole('button')).toBeNull();
+    rerender(<AgentSwitchPicker {...props} currentTier={undefined} />);
+    expect(screen.queryByRole('button')).toBeNull();
+    rerender(<AgentSwitchPicker {...props} currentTier={null} />);
+    expect(screen.getByRole('button', { name: /^Agent( — |$)/ })).toBeEnabled();
+  });
+
   it('field: a full-width trigger', () => {
     const { container } = render(MODES.tiers());
     expect(container.querySelector('.kr-agent-switch')).toHaveAttribute('data-variant', 'field');

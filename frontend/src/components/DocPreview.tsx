@@ -15,7 +15,7 @@ interface DocPreviewProps {
   /** Discussion id — the backend uses it to decide the output directory
    *  (`~/.kronn/generated/<discussion_id>/`) so files group per-disc. */
   discussionId: string;
-  sourceMessageId?: string;
+  sourceMessageId?: string | undefined;
 }
 
 /** Live HTML preview + export buttons for an agent-authored document.

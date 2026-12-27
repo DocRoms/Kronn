@@ -47,7 +47,8 @@ describe('skillGroups (KT-1140)', () => {
 
   const used = (projectId: string, skillId: string, sync_status: ProjectUsedSkill['sync_status']): ProjectUsedSkill => ({
     project_id: projectId, skill_id: skillId, slug: skillId, name: skillId, root: '.agents/skills',
-    relative_path: `.agents/skills/${skillId}/SKILL.md`, referenced: false, published: true, sync_status,
+    relative_path: `.agents/skills/${skillId}/SKILL.md`, referenced: false, published: true,
+    ...(sync_status !== undefined && { sync_status }),
   });
   const automationTraits = (catalog: Skill[], projects: Array<{ id: string; name: string; default_skill_ids: string[] }>, usedSkills: ProjectUsedSkill[]) =>
     Object.fromEntries(automationSkillEntries(catalog, projects, usedSkills)

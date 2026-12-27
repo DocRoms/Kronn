@@ -79,9 +79,9 @@ export interface CollectionRowModel<TItem> {
 /** The model plus the shell-level getters every row reads. */
 export interface CollectionRowBinding<TItem> extends CollectionRowModel<TItem> {
   getLabel: (item: TItem) => string;
-  getItemPath?: (item: TItem) => string | null;
-  isFavorite?: (item: TItem) => boolean;
-  onToggleFavorite?: (item: TItem) => void;
+  getItemPath: ((item: TItem) => string | null) | undefined;
+  isFavorite: ((item: TItem) => boolean) | undefined;
+  onToggleFavorite: ((item: TItem) => void) | undefined;
 }
 
 export interface CollectionRowViewProps<TItem> {

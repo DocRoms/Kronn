@@ -21,8 +21,8 @@ function formatDate(value: string, locale: string): string {
 }
 
 export interface ImportantMessageCardProps {
-  discussionId?: string;
-  sourceMessageId?: string;
+  discussionId?: string | undefined;
+  sourceMessageId?: string | undefined;
   /** Server events have no transport fence; absence is ordinary, not refusal. */
   serverEventOnly?: boolean;
 }
@@ -134,7 +134,7 @@ export interface ImportantMessagesBarProps {
   /** Id of the newest durable message. Changing it means the transcript grew,
    *  which is the only moment a new card can have appeared. Same idiom as
    *  the pending questions of `ThreadNotices`, and one fetch per arrival — not per bubble. */
-  messageRevision?: string;
+  messageRevision?: string | undefined;
   /** The transcript's own navigation. Reused rather than reimplemented so a
    *  jump releases stick-to-bottom and highlights the target the way every
    *  other jump in this page does. */
@@ -162,7 +162,7 @@ export function ImportantMessagesBar({
   const room = discussionId ?? '';
   const selection = selections[room];
   const category = selection?.category ?? '';
-  const previousRefresh = useRef<{ discussionId?: string; messageRevision?: string }>({});
+  const previousRefresh = useRef({ discussionId, messageRevision });
 
   const visible = useMemo(
     () => (category ? items.filter((item) => item.category === category) : items),

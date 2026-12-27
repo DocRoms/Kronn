@@ -231,7 +231,7 @@ export function shadowNote(execution: ShadowExecution, t?: Translate): string {
   const id = execution.shadow_id ?? '';
   const label = execution.label?.trim();
   if (!label) return id;
-  const ran = { agent: execution.identity.agent, model: execution.model || execution.identity.model };
+  const ran = { agent: execution.identity.agent, model: execution.model || execution.identity.model || '' };
   if (!labelNamesAnotherModel(label, ran)) return label;
   return t ? `${id}, ${t('wf.shadow.labelOtherModel', label)}` : id;
 }

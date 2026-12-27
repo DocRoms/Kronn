@@ -43,7 +43,7 @@ export function ProjectsRoute() {
   // Picking a view is a step Back can undo; naming what the view opened on
   // its own is not.
   const followLocation = useCallback((next: ProjectLocation, options?: { replace?: boolean }) => {
-    if (addressed.current) nav.toProject(addressed.current, { ...next, replace: options?.replace });
+    if (addressed.current) nav.toProject(addressed.current, { ...next, ...options });
   }, [nav]);
   return (
     <ProjectList

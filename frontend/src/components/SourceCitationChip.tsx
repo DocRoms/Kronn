@@ -22,7 +22,7 @@ export function SourceCitationChip({
   sources,
 }: {
   citation: SourceCitation;
-  sources?: SourceCheck[];
+  sources?: SourceCheck[] | undefined;
 }) {
   const { t } = useT();
   const verdict = verdictFor(citation, sources);

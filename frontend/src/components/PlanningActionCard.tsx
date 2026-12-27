@@ -11,8 +11,8 @@ import { ThreadCard } from './ui/ThreadCard';
 interface Props {
   proposal: ParsedPlanningProposal;
   discussionId: string;
-  sourceMessageId?: string;
-  fenceIndex?: number;
+  sourceMessageId?: string | undefined;
+  fenceIndex?: number | undefined;
 }
 
 export function PlanningActionCard({

@@ -19,7 +19,11 @@ function mount(initialEntries: string[]) {
   return router;
 }
 
-const latest = () => seen[seen.length - 1];
+function latest(): KronnNavigate {
+  const navigation = seen.at(-1);
+  if (!navigation) throw new Error('The navigation probe has not rendered');
+  return navigation;
+}
 
 afterEach(() => {
   cleanup();
@@ -33,6 +37,15 @@ describe('useKronnNavigate', () => {
     await act(async () => latest().toPage(page));
 
     expect(router.state.location.pathname).toBe(path);
+  });
+
+  it('keeps an explicit push separate from the discussion intent', async () => {
+    const router = mount(['/planning']);
+    await act(async () => latest().toDiscussion('d', { replace: false, planTaskId: 't' }));
+    expect(router.state.historyAction).toBe('PUSH');
+    expect(router.state.location.state).toStrictEqual({ planTaskId: 't' });
+    await act(async () => latest().toDiscussion('d2'));
+    expect(router.state.location.state).toBeNull();
   });
 
   it('opens a project at its own address', async () => {

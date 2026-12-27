@@ -8,6 +8,7 @@
  * the list is not empty; with no shadow merged it is switched off and keeps its
  * other settings (condense agent, timeout).
  */
+import { withOptionalField } from './withOptionalField';
 import { mergedShadowIds } from './shadowRuns';
 import type { ShadowMerge, StepShadow, StepShadowComparison, WorkflowStep } from '../types/generated';
 
@@ -101,7 +102,7 @@ export function withShadowMerged(
 export function withMergeAgent(
   shadows: readonly StepShadow[], merge: ShadowMerge | undefined, agent: ShadowMerge['agent'],
 ): ShadowEdit {
-  return { shadows: [...shadows], merge: merge ? { ...merge, agent } : undefined };
+  return { shadows: [...shadows], merge: merge ? withOptionalField(merge, 'agent', agent) : undefined };
 }
 
 /** A shadow id nobody uses yet in the step: `shadow-1`, `shadow-2`… */

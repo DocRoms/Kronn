@@ -21,11 +21,11 @@ export interface AgentWorkingProps {
   /** The run's live report: its phase in the line, its panel as the details. */
   run?: LiveRun | null;
   /** Elapsed seconds known by the caller, when there is no run report. */
-  elapsedSeconds?: number;
+  elapsedSeconds?: number | undefined;
   /** Start time, when neither a run nor elapsed seconds are known. */
   startedAt?: string;
   /** Replaces the state's sentence (a workflow step still preparing). */
-  label?: string;
+  label?: string | undefined;
   /** A short muted note after the time (the agent's last log line). */
   hint?: ReactNode;
   /** Logs for this reply share the same disclosure as the run phases. */

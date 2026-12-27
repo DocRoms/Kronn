@@ -76,7 +76,7 @@ describe('step shadow helpers', () => {
 });
 
 const exec = (shadowId: string | null, extra: Partial<ShadowExecution> = {}): ShadowExecution => ({
-  shadow_id: shadowId ?? undefined,
+  ...(shadowId !== null && { shadow_id: shadowId }),
   label: shadowId ?? '',
   status: 'success',
   identity: { agent: 'ClaudeCode', model: 'opus', prompt: 'qp-review@13', skills: ['rust'] },
@@ -88,10 +88,16 @@ const exec = (shadowId: string | null, extra: Partial<ShadowExecution> = {}): Sh
   html: 'none',
   ...extra,
 });
-const ollama = (shadowId: string, extra: Partial<ShadowExecution> = {}) => exec(shadowId, {
+const unpriced = (id: string, extra: Partial<ShadowExecution> = {}) => {
+  const execution = exec(id, extra);
+  delete execution.cost_usd;
+  return execution;
+};
+const ollama = (shadowId: string, extra: Partial<ShadowExecution> = {}): ShadowExecution => ({
+  ...unpriced(shadowId),
   label: 'Qwen (Ollama)',
   identity: { agent: 'Ollama', model: 'qwen3:30b', connection_id: 'conn-1', prompt: 'qp-review@13', skills: ['rust'] },
-  model: 'qwen3:30b', output: 'qwen verdict', tokens_used: 400, duration_ms: 9000, cost_usd: undefined,
+  model: 'qwen3:30b', output: 'qwen verdict', tokens_used: 400, duration_ms: 9000,
   ...extra,
 });
 const comparison = (main: ShadowExecution, ...shadows: ShadowExecution[]): StepShadowComparison => (
@@ -110,10 +116,11 @@ describe('what differs between the executions of a step (KT-1459)', () => {
 
   it('says nothing differs between identical executions, skills compared whatever their order', () => {
     const a = exec(null, { identity: { agent: 'ClaudeCode', prompt: 'p', skills: ['b', 'a'] } });
-    const b = exec('s', { identity: { agent: 'ClaudeCode', prompt: 'p', skills: ['a', 'b'] }, model: undefined });
-    const a2 = { ...a, model: undefined };
-    expect(compareIdentities([a2, b]).differing).toEqual([]);
-    expect(sameIdentity(a2, b)).toBe(true);
+    const b = exec('s', { identity: { agent: 'ClaudeCode', prompt: 'p', skills: ['a', 'b'] } });
+    delete a.model;
+    delete b.model;
+    expect(compareIdentities([a, b]).differing).toEqual([]);
+    expect(sameIdentity(a, b)).toBe(true);
   });
 
   it('counts the distinct outputs of the identical shadows out of N+1', () => {
@@ -250,6 +257,21 @@ describe('StepShadowsEditor (KT-1459)', () => {
     expect(screen.getByTestId('wf-shadow-fine-label')).toHaveAttribute('aria-invalid', 'false');
   });
 
+  it('removes cleared overrides and leaves the original shadow untouched', () => {
+    const original = shadow('alt', {
+      sample_every: 4, budget: { max_tokens: 500 }, prompt: { type: 'quick_prompt', id: 'qp-alt', version: 3 },
+    });
+    const onChange = renderEditor(step({ shadows: [original] }));
+    const clear = (field: string) => {
+      fireEvent.change(screen.getByTestId('wf-shadow-alt-' + field), { target: { value: '' } });
+      return onChange.mock.lastCall?.[0][0];
+    };
+    expect(clear('sample')).not.toHaveProperty('sample_every');
+    expect(clear('budget-tokens')).not.toHaveProperty('budget');
+    expect(clear('prompt-version')?.prompt).toStrictEqual({ type: 'quick_prompt', id: 'qp-alt' });
+    expect(original).toMatchObject({ sample_every: 4, budget: { max_tokens: 500 }, prompt: { version: 3 } });
+  });
+
   it('edits the label, agent, model, prompt, sampling and budget of a shadow', () => {
     const onChange = renderEditor(step({ shadows: [shadow('qwen-local')] }));
     const set = (testId: string, value: string) => fireEvent.change(screen.getByTestId(testId), { target: { value } });
@@ -327,7 +349,7 @@ describe('StepShadowsEditor (KT-1459)', () => {
       const menu = await open('wf-shadow-alt');
       expect(within(menu).getByRole('group', { name: 'gone' })).toBeInTheDocument();
       fireEvent.click(within(menu).getByTestId('wf-shadow-alt-agent-same'));
-      expect(onChange).toHaveBeenLastCalledWith([shadow('alt', { agent: undefined })]);
+      expect(onChange.mock.lastCall?.[0]).toStrictEqual([shadow('alt')]);
     });
   });
 
@@ -466,12 +488,14 @@ describe('StepShadowCompare (KT-1459)', () => {
 
   it('explains unavailable prices and keeps the proxy bill when supplied', async () => {
     const proxy = { agent: 'LiteLlm', model: 'routed', prompt: 'qp-review@13', skills: [] };
+    const unpricedMain = { ...main, cost_unknown_reason: 'no confirmed rate for the serving model' };
+    delete unpricedMain.cost_usd;
     vi.mocked(workflowsApi.stepShadows).mockResolvedValue([comparison(
-      { ...main, cost_usd: undefined, cost_unknown_reason: 'no confirmed rate for the serving model' },
-      exec('missing', { identity: proxy, cost_usd: undefined, cost_unknown_reason: 'the provider returned no cost for this model' }),
-      exec('other', { identity: { ...proxy, agent: 'Nvidia' }, cost_usd: undefined, cost_unknown_reason: 'the provider returned no cost for this model' }),
+      unpricedMain,
+      unpriced('missing', { identity: proxy, cost_unknown_reason: 'the provider returned no cost for this model' }),
+      unpriced('other', { identity: { ...proxy, agent: 'Nvidia' }, cost_unknown_reason: 'the provider returned no cost for this model' }),
       exec('paid', { identity: proxy, cost_usd: 0.02 }),
-      exec('old', { cost_usd: undefined }),
+      unpriced('old'),
       ollama('skipped', { status: 'skipped' }),
     )]);
     renderCompare();
@@ -572,7 +596,8 @@ describe('StepShadowCompare (KT-1459)', () => {
   });
 
   it('reports a shadow that was stopped and keeps the rest of the comparison', async () => {
-    const stopped = ollama('slow', { status: 'timed_out', output: '', stopped: 'Stopped by the shadow\'s time budget: 3600 s elapsed', tokens_used: undefined, duration_ms: 3_600_000 });
+    const stopped = ollama('slow', { status: 'timed_out', output: '', stopped: 'Stopped by the shadow\'s time budget: 3600 s elapsed', duration_ms: 3_600_000 });
+    delete stopped.tokens_used;
     vi.mocked(workflowsApi.stepShadows).mockResolvedValue([comparison(main, stopped)]);
     renderCompare();
     const card = await screen.findByTestId('wf-shadow-exec-review-slow');
@@ -587,7 +612,9 @@ describe('StepShadowCompare (KT-1459)', () => {
 
   it('keeps refreshing while a shadow still runs', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    const running = ollama('local', { status: 'running', output: '', tokens_used: undefined, duration_ms: undefined });
+    const running = ollama('local', { status: 'running', output: '' });
+    delete running.tokens_used;
+    delete running.duration_ms;
     vi.mocked(workflowsApi.stepShadows)
       .mockResolvedValueOnce([comparison(main, running)])
       .mockResolvedValue([comparison(main, ollama('local'))]);

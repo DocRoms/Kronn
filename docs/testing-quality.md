@@ -173,6 +173,16 @@ reach zero for an option, enable it in `tsconfig.json`, remove its separate
 measurement and file limits, then rerun the remaining checks.
 `[src: file: frontend/scripts/strict-types.mjs:79-101]`
 
+For `exactOptionalPropertyTypes`, test the object before serialization.
+Use `not.toHaveProperty` for omitted request fields and `toStrictEqual` when
+a missing value differs from `null`, `false`, zero or an empty string.
+For a React prop that callers forward directly, allow explicit `undefined`
+only when the component handles it like an omitted prop. For example, a
+picker that only changes tiers stays static without a tier. Passing `null`
+enables the picker with the agent default selected.
+[src: file: frontend/src/lib/__tests__/api.test.ts:51-62]
+[src: file: frontend/src/components/__tests__/AgentSwitchPicker.modes.test.tsx:120-134]
+
 ### Doc citations in CI
 
 The citation check (`cargo test docs_citations`) is scoped on a pull request:

@@ -71,6 +71,11 @@ describe('useMessageQueue — durable outbox', () => {
     });
 
     expect(calls).toEqual([stableId, stableId]);
+    const retry = onPersist.mock.calls.at(-1)?.[1];
+    expect(retry).not.toHaveProperty('retryAt');
+    expect(retry).not.toHaveProperty('error');
+    expect(retry).not.toHaveProperty('targets');
+    expect(retry).not.toHaveProperty('replyToMessageId');
     expect(result.current.queue).toEqual([]);
     expect(localStorage.getItem(key('d1'))).toBeNull();
   });
@@ -80,6 +85,9 @@ describe('useMessageQueue — durable outbox', () => {
     localStorage.setItem(key('d1'), JSON.stringify([{
       id: stableId,
       content: 'receipt was lost',
+      targets: [],
+      targetAll: false,
+      replyToMessageId: 'original',
       status: 'sending',
       attempts: 1,
       createdAt: '2026-08-27T12:00:00.000Z',
@@ -90,7 +98,10 @@ describe('useMessageQueue — durable outbox', () => {
 
     await waitFor(() => expect(onPersist).toHaveBeenCalledWith(
       'd1',
-      expect.objectContaining({ id: stableId, status: 'sending', attempts: 2 }),
+      expect.objectContaining({
+        id: stableId, status: 'sending', attempts: 2,
+        targets: [], targetAll: false, replyToMessageId: 'original',
+      }),
       expect.objectContaining({ signal: expect.any(AbortSignal), beginPersist: expect.any(Function) }),
     ));
     await waitFor(() => expect(result.current.queue).toEqual([]));

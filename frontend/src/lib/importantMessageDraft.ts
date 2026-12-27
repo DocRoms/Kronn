@@ -9,7 +9,8 @@ export interface Draft {
   taskRef: string;
   factId: string;
   clientMessageId: string;
-  submitted?: string;
+  /** A partial update omitting this field preserves a pending send. Explicit undefined clears it. */
+  submitted: string | undefined;
   state: FormState;
 }
 

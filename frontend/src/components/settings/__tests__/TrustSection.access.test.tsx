@@ -231,8 +231,9 @@ describe('TrustSection — the one-time migration card', () => {
     expect(screen.getByTestId('access-migration-row-Codex-room-r9')).toBeTruthy();
     fireEvent.click(within(dialog).getByRole('button', { name: 'access.raise.resetConfirm' }));
     await waitFor(() => expect(agentsMock.clear).toHaveBeenLastCalledWith({ scope: 'room', id: 'r9' }, 'Codex', {
-      acknowledged_risks: true, acknowledged_vault_unprotected: false, proof: undefined,
+      acknowledged_risks: true, acknowledged_vault_unprotected: false,
     }));
+    expect(agentsMock.clear.mock.calls.at(-1)?.[2]).not.toHaveProperty('proof');
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
     expect(toast).not.toHaveBeenCalled();
   });

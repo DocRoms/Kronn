@@ -137,7 +137,7 @@ describe('automation filters', () => {
 
 describe('grouping the automation list (KT-916)', () => {
   const entry = (name: string, kind: FilterableAutomation['kind'], projectId: string | null, projectIds?: string[]) => ({
-    name, kind, projectId, projectIds,
+    name, kind, projectId, ...(projectIds !== undefined && { projectIds }),
   });
   const list = [
     entry('Nightly', 'workflows', 'alpha'),

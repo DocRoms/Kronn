@@ -15,7 +15,7 @@ import './ToolCallsGroup.css';
 
 interface ToolCallsGroupProps {
   messages: DiscussionMessage[];
-  targetMessageId?: string;
+  targetMessageId?: string | undefined;
   t: (key: string, ...args: (string | number)[]) => string;
 }
 

@@ -77,6 +77,8 @@ describe('DiscussionMosaicComposer', () => {
     const [id, request] = mocks.send.mock.calls[0];
     expect(id).toBe('a');
     expect(request).toMatchObject({ content: 'hello a', channel: 'main', defer_dispatch: true, targets: [] });
+    expect(request).not.toHaveProperty('target_agent');
+    expect(request).not.toHaveProperty('reply_to_message_id');
     await waitFor(() => expect(toast).toHaveBeenCalledWith('disc.mosaic.sent:Alpha', 'success'));
     await waitFor(() => expect(localStorage.getItem('kronn:message-outbox:a')).toBeNull());
   });

@@ -49,6 +49,17 @@ describe('api module', () => {
     return mod;
   }
 
+  it('omits the body and cancellation signal on an ordinary monitor request', async () => {
+    const { discussions, setApiBase } = await getApi();
+    setApiBase('');
+    mockFetchResponse([]);
+    await discussions.monitor(['a']);
+    const init = vi.mocked(fetch).mock.calls[0]?.[1];
+    expect(init).toMatchObject({ method: 'GET' });
+    expect(init).not.toHaveProperty('body');
+    expect(init).not.toHaveProperty('signal');
+  });
+
   it('reads a bounded discussion monitor batch with GET and forwards cancellation', async () => {
     const { discussions, setApiBase } = await getApi();
     setApiBase(''); mockFetchResponse([]);
@@ -56,7 +67,7 @@ describe('api module', () => {
     await discussions.monitor(['a/b', 'c'], request.signal);
     expect(fetch).toHaveBeenCalledTimes(1);
     expect(fetch).toHaveBeenCalledWith('/api/discussions/monitor?ids=a%2Fb%2Cc', expect.objectContaining({ method: 'GET', signal: request.signal }));
-    expect(vi.mocked(fetch).mock.calls[0][1]?.body).toBeUndefined();
+    expect(vi.mocked(fetch).mock.calls[0]?.[1]).not.toHaveProperty('body');
   });
 
   // ─── setApiBase / getApiBase ─────────────────────────────────────────

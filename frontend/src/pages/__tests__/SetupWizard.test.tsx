@@ -926,9 +926,9 @@ describe('SetupWizard — access step (KT-2103)', () => {
     expect(trustApi.setInstance).toHaveBeenCalledTimes(1);
     expect(trustApi.setInstance).toHaveBeenCalledWith(expect.objectContaining({ level: 'full', acknowledged_risks: false }));
     await clickButton('Activer Accès complet');
-    expect(trustApi.setInstance).toHaveBeenCalledWith(expect.objectContaining({
-      level: 'full', acknowledged_risks: true, proof: undefined,
-    }));
+    const confirmed = vi.mocked(trustApi.setInstance).mock.calls.at(-1)?.[0];
+    expect(confirmed).toMatchObject({ level: 'full', acknowledged_risks: true });
+    expect(confirmed).not.toHaveProperty('proof');
   });
 
   it('asks for the code when an authenticator is enrolled', async () => {

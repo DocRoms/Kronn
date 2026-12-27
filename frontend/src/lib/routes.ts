@@ -580,7 +580,7 @@ export function reviewTargetFromHash(hash: string): string | null {
 
 /** The address of one workflow, optionally with one of its runs revealed. */
 export function workflowPath(workflowId: string, runId?: string | null): string {
-  return automationPath({ tab: 'workflows', resourceId: workflowId, runId });
+  return automationPath({ tab: 'workflows', resourceId: workflowId, runId: runId ?? null });
 }
 
 /** The Automation tab a pathname under `/workflows` names. */

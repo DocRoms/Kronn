@@ -7,6 +7,7 @@
  * KT-1710 — only the settings of the shadows a step has: they are added from
  * the rows by the agent picker (StepShadowRows).
  */
+import { withOptionalField } from '../../lib/withOptionalField';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, ChevronDown, ChevronRight, FlaskConical, Info, Trash2 } from 'lucide-react';
 import { skills as skillsApi, quickPrompts as quickPromptsApi } from '../../lib/api';
@@ -37,9 +38,9 @@ interface Props {
   skills: readonly Skill[];
   quickPrompts: readonly QuickPrompt[];
   /** The agents and connections a shadow may run on (KT-1885); every agent Kronn knows when absent. */
-  agentChoices?: readonly AgentSwitchTarget[];
+  agentChoices?: readonly AgentSwitchTarget[] | undefined;
   /** The agent families' configured models, to name a default model. */
-  modelTiers?: ModelTiersConfig | null;
+  modelTiers?: ModelTiersConfig | null | undefined;
   /** KT-2327 — agents not enabled yet, badged in the pickers as in the step's own. */
   needsFullAccess?: (agent: AgentType) => boolean;
   t: Translate;
@@ -168,9 +169,9 @@ function QuickPromptRow({ id, name, normalRef, shadow, update, t }: { id: string
 /** What the agent picker of a shadow needs from the page. */
 interface AgentContext {
   main: MainAgent;
-  choices?: readonly AgentSwitchTarget[];
-  modelTiers?: ModelTiersConfig | null;
-  needsFullAccess?: (agent: AgentType) => boolean;
+  choices: Props['agentChoices'];
+  modelTiers: Props['modelTiers'];
+  needsFullAccess: Props['needsFullAccess'];
 }
 
 /**
@@ -218,7 +219,11 @@ function ShadowEditor({ shadow, shadows, onChange, onRemove, step, projects, ski
   const idTaken = shadows.some(other => other !== shadow && other.id === shadow.id);
   const idInvalid = !SHADOW_ID.test(shadow.id);
   const budget: ShadowBudget = shadow.budget ?? {};
-  const setBudget = (next: ShadowBudget) => onChange({ ...shadow, budget: next.max_tokens || next.max_duration_secs || next.max_cost_usd ? next : undefined });
+  const setBudget = (field: keyof ShadowBudget, amount: number | undefined) => {
+    const next = withOptionalField(budget, field, amount);
+    const limited = next.max_tokens || next.max_duration_secs || next.max_cost_usd;
+    onChange(withOptionalField(shadow, 'budget', limited ? next : undefined));
+  };
   const prompt = shadow.prompt;
   const promptKind = prompt?.type ?? 'none';
   const testId = `wf-shadow-${shadow.id}`;
@@ -226,7 +231,7 @@ function ShadowEditor({ shadow, shadows, onChange, onRemove, step, projects, ski
   const choices = agentContext.choices ?? [];
   const shadowName = agentModelLabel(shadow.agent, agentContext.main, choices, t, agentContext.modelTiers);
   const misleads = shadowLabelMisleads(shadow, agentContext.main, choices, agentContext.modelTiers);
-  const setPrompt = (next: ShadowPrompt | undefined) => onChange({ ...shadow, prompt: next });
+  const setPrompt = (next: ShadowPrompt | undefined) => onChange(withOptionalField(shadow, 'prompt', next));
   const stepQp = step.quick_prompt_id ? quickPrompts.find(qp => qp.id === step.quick_prompt_id) : undefined;
   // KT-1946 — the skills this shadow loads: another Quick Prompt brings its own.
   const stepSkills = shadowSkillIds(step, shadow, { quickPrompts });
@@ -311,7 +316,7 @@ function ShadowEditor({ shadow, shadows, onChange, onRemove, step, projects, ski
               data-testid={`${testId}-prompt-qp`}
               aria-label={t('pages.resources.quickPrompt')}
               value={prompt.id}
-              onChange={e => setPrompt({ type: 'quick_prompt', id: e.target.value, version: undefined })}
+              onChange={e => setPrompt({ type: 'quick_prompt', id: e.target.value })}
             >
               {!quickPrompts.some(qp => qp.id === prompt.id) && <option value={prompt.id}>{prompt.id}</option>}
               {quickPrompts.map(qp => <option key={qp.id} value={qp.id}>{qp.name}</option>)}
@@ -324,7 +329,7 @@ function ShadowEditor({ shadow, shadows, onChange, onRemove, step, projects, ski
               aria-label={t('wf.shadow.promptVersion')}
               placeholder={t('wf.shadow.promptVersion')}
               value={prompt.version ?? ''}
-              onChange={e => setPrompt({ type: 'quick_prompt', id: prompt.id, version: positive(e.target.value) })}
+              onChange={e => setPrompt(withOptionalField(prompt, 'version', positive(e.target.value)))}
             />
           </>
         )}
@@ -393,7 +398,7 @@ function ShadowEditor({ shadow, shadows, onChange, onRemove, step, projects, ski
             data-testid={`${testId}-sample`}
             placeholder="1"
             value={shadow.sample_every ?? ''}
-            onChange={e => onChange({ ...shadow, sample_every: positive(e.target.value) })}
+            onChange={e => onChange(withOptionalField(shadow, 'sample_every', positive(e.target.value)))}
           />
         </label>
         <label className="wf-shadow-item-field">
@@ -404,7 +409,7 @@ function ShadowEditor({ shadow, shadows, onChange, onRemove, step, projects, ski
             min={1}
             data-testid={`${testId}-budget-tokens`}
             value={budget.max_tokens ?? ''}
-            onChange={e => setBudget({ ...budget, max_tokens: positive(e.target.value) })}
+            onChange={e => setBudget('max_tokens', positive(e.target.value))}
           />
         </label>
         <label className="wf-shadow-item-field">
@@ -415,7 +420,10 @@ function ShadowEditor({ shadow, shadows, onChange, onRemove, step, projects, ski
             min={1}
             data-testid={`${testId}-budget-minutes`}
             value={budget.max_duration_secs ? Math.ceil(budget.max_duration_secs / 60) : ''}
-            onChange={e => { const minutes = positive(e.target.value); setBudget({ ...budget, max_duration_secs: minutes ? Math.round(minutes * 60) : undefined }); }}
+            onChange={e => {
+              const minutes = positive(e.target.value);
+              setBudget('max_duration_secs', minutes ? Math.round(minutes * 60) : undefined);
+            }}
           />
         </label>
         <label className="wf-shadow-item-field">
@@ -427,7 +435,7 @@ function ShadowEditor({ shadow, shadows, onChange, onRemove, step, projects, ski
             step="0.01"
             data-testid={`${testId}-budget-cost`}
             value={budget.max_cost_usd ?? ''}
-            onChange={e => setBudget({ ...budget, max_cost_usd: positive(e.target.value) })}
+            onChange={e => setBudget('max_cost_usd', positive(e.target.value))}
           />
         </label>
       </div>

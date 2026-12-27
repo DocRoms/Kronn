@@ -51,6 +51,22 @@ function storageKey(discId: string): string {
   return `${OUTBOX_KEY_PREFIX}${discId}`;
 }
 
+function addressing(targets?: MessageTarget[], targetAll?: boolean, replyToMessageId?: string) {
+  return {
+    ...(targets !== undefined && { targets }),
+    ...(targetAll !== undefined && { targetAll }),
+    ...(replyToMessageId !== undefined && { replyToMessageId }),
+  };
+}
+
+/** A fresh attempt or a manual pause must not inherit the previous retry timer. */
+function withoutRetry(message: QueuedMessage, status: QueuedMessageStatus): QueuedMessage {
+  const next = { ...message, status };
+  delete next.retryAt;
+  delete next.error;
+  return next;
+}
+
 function loadQueue(discId: string | null): QueuedMessage[] {
   if (!discId || typeof localStorage === 'undefined') return [];
   try {
@@ -68,14 +84,12 @@ function loadQueue(discId: string | null): QueuedMessage[] {
       return [{
         id: candidate.id,
         content: candidate.content,
-        targets: candidate.targets,
-        targetAll: candidate.targetAll,
-        replyToMessageId: candidate.replyToMessageId,
+        ...addressing(candidate.targets, candidate.targetAll, candidate.replyToMessageId),
         status: restoredStatus,
         attempts: Number.isFinite(candidate.attempts) ? Math.max(0, candidate.attempts ?? 0) : 0,
         createdAt: candidate.createdAt ?? new Date().toISOString(),
-        retryAt: restoredStatus === 'failed' ? candidate.retryAt : undefined,
-        error: restoredStatus === 'failed' ? candidate.error : undefined,
+        ...(restoredStatus === 'failed' && candidate.retryAt !== undefined && { retryAt: candidate.retryAt }),
+        ...(restoredStatus === 'failed' && candidate.error !== undefined && { error: candidate.error }),
       }];
     });
   } catch {
@@ -155,7 +169,7 @@ export function useMessageQueue({
     if (!pending?.preparing) return;
     pending.controller.abort();
     saveQueue(discId, loadQueue(discId).map(message => message.id === pending.id
-      ? { ...message, status: 'queued', retryAt: undefined, error: undefined }
+      ? withoutRetry(message, 'queued')
       : message));
   }, [discId]);
 
@@ -194,11 +208,8 @@ export function useMessageQueue({
     };
     processingDiscsRef.current.set(discId, pending);
     const sending = queue.map(message => message.id === candidate.id ? {
-      ...message,
-      status: prepareBeforePersist ? 'preparing' as const : 'sending' as const,
+      ...withoutRetry(message, prepareBeforePersist ? 'preparing' : 'sending'),
       attempts: message.attempts + 1,
-      retryAt: undefined,
-      error: undefined,
     } : message);
     if (!publishActiveQueue(discId, sending)) {
       processingDiscsRef.current.delete(discId);
@@ -268,9 +279,7 @@ export function useMessageQueue({
     const message: QueuedMessage = {
       id: nextId(),
       content: trimmed,
-      targets,
-      targetAll,
-      replyToMessageId,
+      ...addressing(targets, targetAll, replyToMessageId),
       status: 'queued',
       attempts: 0,
       createdAt: new Date().toISOString(),
@@ -291,12 +300,8 @@ export function useMessageQueue({
 
   const retryQueued = useCallback((id: string) => {
     if (!discId) return;
-    publishActiveQueue(discId, queueRef.current.map(message => message.id === id ? {
-      ...message,
-      status: 'queued' as const,
-      retryAt: undefined,
-      error: undefined,
-    } : message));
+    publishActiveQueue(discId, queueRef.current.map(message =>
+      message.id === id ? withoutRetry(message, 'queued') : message));
   }, [discId, publishActiveQueue]);
 
   const clearQueue = useCallback(() => {
@@ -317,7 +322,7 @@ export function useMessageQueue({
     // requires a manual retry instead of silently publishing on a timer.
     publishActiveQueue(discId, queueRef.current.map(message => message.status === 'sending'
       ? message
-      : { ...message, status: 'failed', retryAt: undefined, error: undefined }));
+      : withoutRetry(message, 'failed')));
   }, [discId, publishActiveQueue]);
 
   return { queue, enqueue, removeQueued, retryQueued, clearQueue, cancelPreparing };

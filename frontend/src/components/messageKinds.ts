@@ -29,10 +29,10 @@ export interface MessageAction {
   className?: string;
   testId?: string;
   /** Extra state for the stylesheet (`data-state`), e.g. a copy done. */
-  state?: string;
+  state?: string | undefined;
 }
 
-export type MessageActionSet = Partial<Record<MessageActionKind, MessageAction>>;
+export type MessageActionSet = Partial<Record<MessageActionKind, MessageAction | undefined>>;
 
 /** The actions that apply, in the footer order. */
 export function orderedActions(actions: MessageActionSet): Array<[MessageActionKind, MessageAction]> {

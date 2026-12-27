@@ -42,7 +42,7 @@ async function liftBlock(block: QuickExecBinaryBlock): Promise<boolean> {
         project_id: block.project_id,
         binary: block.binary,
         confirmed: true,
-        proof,
+        ...(proof !== undefined && { proof }),
       });
       return true;
     } catch (error) {

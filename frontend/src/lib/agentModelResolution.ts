@@ -149,11 +149,11 @@ export function discussionAgentModel(
     }
     : { agent: discussion.agent };
   return resolveIdentityModel({
-    exact: discussion.model,
+    exact: discussion.model ?? null,
     mode: modeModelIdFor(target, tier, options.familyTiers),
     lastReply: lastReplyModel(discussion.messages, discussion.agent, tier, {
       connectionId: connection?.id ?? null,
-      messageTargets: discussion.message_targets,
+      messageTargets: discussion.message_targets ?? null,
     }),
   });
 }

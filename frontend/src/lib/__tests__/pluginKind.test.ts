@@ -38,6 +38,7 @@ describe('pluginKind', () => {
   });
 
   it('tolerates a missing/undefined tags array', () => {
+    expect(pluginKind({ transport: stdio })).toBe('mcp');
     expect(pluginKind({ transport: stdio, tags: undefined })).toBe('mcp');
   });
 });

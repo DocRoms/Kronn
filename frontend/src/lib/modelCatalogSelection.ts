@@ -2,7 +2,7 @@ import type { SearchableSelectOption } from '../components/SearchableSelect';
 import type { ExternalApiTierCheck } from './api';
 import type { AgentType, CatalogModelEntry, ModelCatalogSnapshot, ModelCatalogView, ModelTier, ModelTierConfig, ModelTiersConfig } from '../types/generated';
 import { modelForAgentTier } from './constants';
-import { entryReasonText, type ServerReason } from './serverReason';
+import { catalogReason, entryReasonText, type ServerReason } from './serverReason';
 
 export interface CatalogAgentTarget {
   agent: AgentType;
@@ -34,9 +34,9 @@ export function resolveCatalogTier(
   const replacement = replacementId
     ? view?.models.find(model => model.model_id === replacementId) : undefined;
   const refusalSource: ServerReason | null = verdict && !verdict.launchable
-    ? { detail: verdict.detail, code: verdict.detail_code, reason: verdict.reason } : null;
+    ? catalogReason(verdict.detail, verdict.detail_code, verdict.reason) : null;
   const noticeSource: ServerReason | null = verdict?.launchable && verdict.notice
-    ? { detail: verdict.notice, code: verdict.notice_code } : null;
+    ? catalogReason(verdict.notice, verdict.notice_code) : null;
   return {
     configured, entry, view,
     model: replacementId
@@ -213,14 +213,17 @@ export function modelCallVerdict(
   model: string,
   checks: Array<Pick<ExternalApiTierCheck, 'model' | 'ok' | 'status' | 'hint'>> | undefined,
   saved: CatalogModelEntry[] | undefined,
-): { state: 'answered' | 'refused'; detail?: string | null } & ServerReason | null {
+): { state: 'answered' | 'refused' } & ServerReason | null {
   const check = checks?.find(entry => entry.model === model
     && (entry.status === 'ok' || entry.status === 'not_found' || entry.status === 'access_denied'));
-  if (check) return check.ok ? { state: 'answered' } : { state: 'refused', detail: check.hint };
+  if (check) return check.ok ? { state: 'answered' } : { state: 'refused', ...catalogReason(check.hint) };
   const entry = saved?.find(candidate => candidate.model_id === model);
   if (entry?.availability === 'unavailable'
     && (entry.unavailable_reason === 'not_found' || entry.unavailable_reason === 'access_denied')) {
-    return { state: 'refused', detail: entry.unavailable_detail, code: entry.unavailable_code, reason: entry.unavailable_reason };
+    return {
+      state: 'refused',
+      ...catalogReason(entry.unavailable_detail, entry.unavailable_code, entry.unavailable_reason),
+    };
   }
   return entry?.last_answered_at ? { state: 'answered' } : null;
 }

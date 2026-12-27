@@ -272,8 +272,11 @@ export function describeStrongAction(method: string, path: string, body?: unknow
     const digest = rule.launch ? field(body, 'digest') : undefined;
     const launch = typeof digest === 'string' ? launchReviews.get(digest) : undefined;
     const credentialKeys = key === 'strongConfirm.do.pluginCredential' ? credentialSave(body, values[0]) : null;
-    if (credentialKeys) return { key, reason, subject, credentialKeys };
-    return launch ? { key, reason, subject, launch } : { key, reason, subject };
+    const action: StrongAction = { key, reason };
+    if (subject) action.subject = subject;
+    if (credentialKeys) action.credentialKeys = credentialKeys;
+    else if (launch) action.launch = launch;
+    return action;
   }
   return GENERIC;
 }

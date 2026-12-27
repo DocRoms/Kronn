@@ -23,6 +23,14 @@ describe('chat reply drafts', () => {
     });
   });
 
+  it('keeps an absent send id absent when restoring a draft', () => {
+    saveReplyDraft('disc-1', 'source-1');
+    expect(loadReplyDraft('disc-1')).toStrictEqual({
+      messageId: 'source-1',
+      savedAt: expect.any(String),
+    });
+  });
+
   it('does not let an older receipt clear a newer reply selection', () => {
     saveReplyDraft('disc-1', 'source-1', 'client-1');
     saveReplyDraft('disc-1', 'source-2');

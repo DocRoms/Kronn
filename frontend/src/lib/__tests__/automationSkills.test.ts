@@ -23,12 +23,13 @@ describe('automation skills', () => {
     expect(offeredToProject({ project_id: 'alpha' }, 'beta')).toBe(false);
     expect(offeredToProject({ project_id: 'alpha' }, null)).toBe(false);
     expect(offeredToProject({}, 'beta')).toBe(true);
-    expect(offeredToProject({ project_id: undefined }, undefined)).toBe(true);
+    expect(offeredToProject({}, undefined)).toBe(true);
   });
 
   it('keeps every picked id the picker no longer offers, so it can be removed', () => {
     const mk = (id: string, name: string, project_id?: string): Skill => ({
-      id, name, description: '', icon: '🔧', category: 'Domain', content: '', is_builtin: false, token_estimate: 0, project_id,
+      id, name, description: '', icon: '🔧', category: 'Domain', content: '', is_builtin: false, token_estimate: 0,
+      ...(project_id !== undefined && { project_id }),
     });
     const offered = [mk('rust', 'Rust')];
     const catalog = [mk('rust', 'Rust'), mk('custom-theirs', 'Theirs', 'beta')];

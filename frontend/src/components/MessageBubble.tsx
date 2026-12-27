@@ -18,7 +18,7 @@ import {
   Fragment,
   type ReactNode,
 } from 'react';
-import ReactMarkdown from 'react-markdown';
+import ReactMarkdown, { type ExtraProps } from 'react-markdown';
 import { useTheme } from '../lib/ThemeContext';
 import { useT } from '../lib/I18nContext';
 import { usePlural } from './settings/usePlural';
@@ -276,11 +276,11 @@ const KronnSeedToggle = memo(({ seed, t }: { seed: string; t: (key: string) => s
 // ─── MessageBubble component (memo'd to avoid re-rendering all messages) ─────
 
 export interface MessageBubbleProps {
-  toolMessages?: DiscussionMessage[];
-  toolSearchTarget?: string;
+  toolMessages?: DiscussionMessage[] | undefined;
+  toolSearchTarget?: string | undefined;
   msg: DiscussionMessage;
   /** Kronn-owned workflow step that authored this message. */
-  workflowStep?: WorkflowStepIdentity;
+  workflowStep?: WorkflowStepIdentity | undefined;
   /** Durable addressees recorded when this user message was accepted. */
   targets?: MessageTarget[];
   /** Who an ordinary turn reaches, resolved server-side. A discussion keeps
@@ -298,7 +298,7 @@ export interface MessageBubbleProps {
   defaultAgent: AgentType;
   /** Provider alias for a Custom discussion agent (for example
    * `@openrouter`). The message row otherwise only knows AgentType::Custom. */
-  defaultAgentAlias?: string;
+  defaultAgentAlias?: string | undefined;
   /** Dynamic aliases keyed by MessageTarget.connection_id. */
   targetConnectionAliases?: Record<string, string>;
   summaryCache: string | null;
@@ -310,7 +310,7 @@ export interface MessageBubbleProps {
   hasFullAccess: boolean;
   /** That level comes from a migrated row of the old switch: it reads
    *  « sans confinement (ancien réglage) », never « Accès complet ». */
-  fullAccessMigrated?: boolean;
+  fullAccessMigrated?: boolean | undefined;
   onCopy: (msgId: string, content: string) => void;
   onTts: (msgId: string, content: string, lang: string) => void;
   onEditStart: (msgId: string, content: string) => void;
@@ -373,7 +373,7 @@ export interface MessageBubbleProps {
   onDelete?: (message: DiscussionMessage) => void;
   isDeleting?: boolean;
   /** Agents this reply names in prose without launching them, with why. */
-  inertMentions?: InertMention[];
+  inertMentions?: InertMention[] | undefined;
   /** KT-2369 — the contact this message came from, in a shared discussion (its
    *  author edits it, never this side), and the host that relayed it, if any. */
   fromPeer?: string | null;
@@ -922,8 +922,8 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
                     name: agentTrigger,
                     model: agentModel(msg.model?.trim() || workflowStep?.model, 'notRecorded'),
                     role: agentIdentityRole,
-                    roleLabel: isTourDemo ? t('disc.tourDemoKind') : undefined,
-                    tierLabel: messageTier ? t(`disc.tier.${messageTier}`) : undefined,
+                    roleLabel: isTourDemo ? t('disc.tourDemoKind') : null,
+                    tierLabel: messageTier ? t(`disc.tier.${messageTier}`) : null,
                   }, t)}
                 >
                   {/* "<agent>[ · <model>][ · <owner>]" — answers WHO + WHAT at a
@@ -1956,8 +1956,8 @@ function fencedCode(children: ReactNode): { language: string | null; code: strin
 // avoids 16 `any`s.
 type MdProps = {
   children?: ReactNode;
-  className?: string;
-  href?: string;
+  className?: string | undefined;
+  href?: string | undefined;
 };
 
 function UserMentionChip() {
@@ -2055,10 +2055,10 @@ function MarkdownLink({ href, children }: MdProps) {
 function FileLink({ href, kind, attachment, onOpenProjectFile, projectFilePath, onOpenAttachment, children }: {
   href: string;
   kind: 'local' | 'project';
-  attachment?: ContextFile;
+  attachment: ContextFile | undefined;
   onOpenProjectFile?: MessageFileLinkContextValue['onOpenProjectFile'];
   projectFilePath?: MessageFileLinkContextValue['projectFilePath'];
-  onOpenAttachment?: (file: ContextFile) => void;
+  onOpenAttachment: MessageFileLinkContextValue['onOpenAttachment'];
   children?: MdProps['children'];
 }) {
   const { t } = useT();
@@ -2138,7 +2138,7 @@ function FileLink({ href, kind, attachment, onOpenProjectFile, projectFilePath, 
   );
 }
 
-function MarkdownFileImage({ src, alt }: { src?: string; alt?: string }) {
+function MarkdownFileImage({ src, alt }: { src?: string | undefined; alt?: string | undefined }) {
   const links = useContext(MessageFileLinkContext);
   const { t } = useT();
   const file = src ? attachmentForLink(src, links.attachments) : undefined;
@@ -2241,16 +2241,25 @@ const LargeMessageFallback = memo(({ content }: { content: string }) => {
   );
 });
 
-interface MarkdownRenderContextValue {
-  discussionId?: string;
-  sourceMessageId?: string;
-  /** Only Kronn's own (`orchestration`) messages render its action cards. */
-  sourceMessageKind?: MessageKind;
-  sources?: SourceCheck[];
+interface MessageSourceProps {
+  discussionId?: string | undefined;
+  sourceMessageId?: string | undefined;
+  /** Only Kronn's own (orchestration) messages render its action cards. */
+  sourceMessageKind?: MessageKind | undefined;
+  /** The backend's citation verdicts. Refreshes must not remount forms. */
+  sources?: SourceCheck[] | undefined;
+  /** Opens Settings in this tab. The link keeps its address without a callback. */
+  onOpenSettingsSection?: ((sectionId: string) => void) | undefined;
+}
+
+interface MessageContentProps extends MessageSourceProps {
+  content: string;
+  agentMentions?: boolean;
+}
+
+interface MarkdownRenderContextValue extends MessageSourceProps {
   proposalFenceLines: number[];
   questionFenceLines: number[];
-  /** Opens a Settings section in this tab; a card's link keeps its address without it. */
-  onOpenSettingsSection?: (sectionId: string) => void;
 }
 
 // KT-622 — renderer functions are component TYPES, not ordinary callbacks.
@@ -2279,10 +2288,7 @@ function parseFenceJson(source: string): unknown {
   }
 }
 
-function MarkdownPre({ children, node }: {
-  children?: ReactNode;
-  node?: { position?: { start?: { line?: number } } };
-}) {
+function MarkdownPre({ children, node }: ExtraProps & { children?: ReactNode }) {
   const { discussionId, sourceMessageId, sourceMessageKind, proposalFenceLines, questionFenceLines, onOpenSettingsSection } = useContext(MarkdownRenderContext);
   if (discussionId) {
     // ReactMarkdown supplies <pre><code>…</code></pre>; inspect the child's
@@ -2382,16 +2388,7 @@ export const MarkdownContent = memo(({
   agentMentions = false,
   sources,
   onOpenSettingsSection,
-}: {
-  content: string;
-  discussionId?: string;
-  sourceMessageId?: string;
-  sourceMessageKind?: MessageKind;
-  agentMentions?: boolean;
-  /** The backend's citation verdicts; refreshes must not remount forms. */
-  sources?: SourceCheck[];
-  onOpenSettingsSection?: (sectionId: string) => void;
-}) => {
+}: MessageContentProps) => {
   const proposalFenceLines = useMemo(() => {
     const lines: number[] = [];
     content.split('\n').forEach((line, index) => {
@@ -2487,7 +2484,7 @@ export const MarkdownContent = memo(({
 /** Collapsible card for a block of injected context (a ticket, a file, …).
  *  Collapsed by default so the agent's instructions stay the visible signal;
  *  click to expand the (markdown-rendered) payload. */
-const InjectedContextCard = memo(({ title, body, discussionId }: { title: string; body: string; discussionId?: string }) => {
+const InjectedContextCard = memo(({ title, body, discussionId }: { title: string; body: string; discussionId?: string | undefined }) => {
   const { t, tp } = useT();
   const [open, setOpen] = useState(false);
   const lineCount = useMemo(() => body.trim().split('\n').length, [body]);
@@ -2519,15 +2516,7 @@ export const MessageBody = memo(({
   agentMentions = false,
   sources,
   onOpenSettingsSection,
-}: {
-  content: string;
-  discussionId?: string;
-  sourceMessageId?: string;
-  sourceMessageKind?: MessageKind;
-  agentMentions?: boolean;
-  sources?: SourceCheck[];
-  onOpenSettingsSection?: (sectionId: string) => void;
-}) => {
+}: MessageContentProps) => {
   const segs = useMemo(() => splitInjectedContext(content), [content]);
   if (segs.length === 1 && segs[0].kind === 'text') {
     return (
@@ -2573,14 +2562,7 @@ const MentionAwareMessageBody = memo(({
   sourceMessageKind,
   sources,
   onOpenSettingsSection,
-}: {
-  content: string;
-  discussionId?: string;
-  sourceMessageId?: string;
-  sourceMessageKind?: MessageKind;
-  sources?: SourceCheck[];
-  onOpenSettingsSection?: (sectionId: string) => void;
-}) => {
+}: Omit<MessageContentProps, 'agentMentions'>) => {
   return (
     <MessageBody
       content={content}

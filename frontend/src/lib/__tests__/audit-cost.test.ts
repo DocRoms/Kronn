@@ -1,9 +1,18 @@
 import { describe, it, expect } from 'vitest';
 import { costReasonKey, formatUsd, summarizeAuditCost } from '../audit-cost';
 
-const done = (cost?: number | null) => ({ ended_at: '2026-10-04T10:00:00Z', cost_usd_micros: cost });
+const done = (cost?: number | null) => ({
+  ended_at: '2026-10-04T10:00:00Z',
+  ...(cost !== undefined && { cost_usd_micros: cost }),
+});
 
 describe('summarizeAuditCost (KT-997)', () => {
+  it('distinguishes a missing cost from null and a reported zero', () => {
+    expect(done()).not.toHaveProperty('cost_usd_micros');
+    expect(done(null)).toHaveProperty('cost_usd_micros', null);
+    expect(done(0)).toHaveProperty('cost_usd_micros', 0);
+  });
+
   it('is exact only when every finished step reported a cost, a real 0 included', () => {
     expect(summarizeAuditCost([done(400_000), done(0), done(20_000)])).toEqual({ kind: 'exact', usdMicros: 420_000, estimated: false });
   });

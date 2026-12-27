@@ -51,7 +51,7 @@ stable, and supplies fresh values through a per-message React context. Polling
 is unchanged and citation verdicts still update. Question/planning-card keys
 include the discussion, message and fence identity, so changing the question
 does not transfer the previous draft.
-`[src: file: frontend/src/components/MessageBubble.tsx:2267-2283#MarkdownRenderContext@use]`
+`[src: file: frontend/src/components/MessageBubble.tsx:2291-2295#MarkdownRenderContext@use]`
 `[src: file: frontend/src/components/MessageBubble.tsx#MarkdownPre]`
 `[src: file: frontend/src/components/MessageBubble.tsx#discussionMdComponents]`
 `[src: file: frontend/src/components/MessageBubble.tsx#renderContext]`

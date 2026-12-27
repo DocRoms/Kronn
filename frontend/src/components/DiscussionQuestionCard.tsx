@@ -37,11 +37,11 @@ export interface DiscussionQuestionCardProps {
   source?: string;
   /** The message the fence sits in, and which fence within it — together they
    *  identify the durable row the backend wrote when the message landed. */
-  sourceMessageId?: string;
-  fenceIndex?: number;
+  sourceMessageId?: string | undefined;
+  fenceIndex?: number | undefined;
   /** Opens a Settings section in this tab. Without it the link is a plain
    *  address (a new tab, a copied link), which loads the app again. */
-  onOpenSettingsSection?: (sectionId: string) => void;
+  onOpenSettingsSection?: ((sectionId: string) => void) | undefined;
 }
 
 export function DiscussionQuestionCard({
@@ -79,7 +79,7 @@ export function DiscussionQuestionCard({
   return <QuestionPlaceholder loading={loading} source={source} />;
 }
 
-function QuestionPlaceholder({ loading, source }: { loading: boolean; source?: string }) {
+function QuestionPlaceholder({ loading, source }: { loading: boolean; source: string | undefined }) {
   const { t } = useT();
   if (loading) {
     return (
@@ -121,7 +121,7 @@ function QuestionPlaceholder({ loading, source }: { loading: boolean; source?: s
  *  it closed, or says that it closed none. */
 function WithdrawalNote({ questions, messageId, cardKey }: {
   questions: readonly DiscussionQuestion[];
-  messageId?: string;
+  messageId?: string | undefined;
   cardKey: string;
 }) {
   const { t } = useT();
@@ -160,7 +160,7 @@ function QuestionBody({
   questions: readonly DiscussionQuestion[];
   /** The room's open cards, oldest first: where previous and next lead. */
   pending: readonly DiscussionQuestion[];
-  onOpenSettingsSection?: (sectionId: string) => void;
+  onOpenSettingsSection?: ((sectionId: string) => void) | undefined;
 }) {
   const { t, tp } = useT();
   const [selected, setSelected] = useState<string[]>([]);
