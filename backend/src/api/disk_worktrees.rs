@@ -335,7 +335,8 @@ mod tests {
     #[test]
     fn disk_worktrees_says_which_kronn_folder_holds_unsaved_work() {
         let tmp = tempfile::tempdir().unwrap();
-        let repo = std::fs::canonicalize(tmp.path()).unwrap().join("repo");
+        let root = std::fs::canonicalize(tmp.path()).unwrap();
+        let repo = crate::core::lane_git::without_verbatim_prefix(root).join("repo");
         std::fs::create_dir(&repo).unwrap();
         let git = |args: &[&str]| {
             let done = crate::core::cmd::git_cmd()

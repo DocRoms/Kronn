@@ -508,6 +508,7 @@ fn a_runtime_channel_inside_a_folder_bound_back_keeps_its_mask() {
     }
 }
 
+#[cfg(unix)] // bubblewrap and its `/run` paths: Windows has neither
 #[test]
 fn a_read_only_worktree_in_an_emptied_folder_is_shown_under_the_masks() {
     let tree = PathBuf::from("/run/kt-1771/tree");

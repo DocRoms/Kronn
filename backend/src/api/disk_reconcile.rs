@@ -245,6 +245,8 @@ pub(crate) struct Reconciled {
 /// One pass over `repo`: the empty checkouts no record names, then the merged
 /// `kronn/…` branches no checkout and no live record uses. Backups stay.
 pub(crate) async fn reconcile(db: &Database, repo: &Path, grace: Duration) -> Reconciled {
+    // Spelled as the registrations are: a removal compares the two.
+    let repo = &lane_git::without_verbatim_prefix(crate::core::fs_guard::real_path(repo));
     let mut done = Reconciled::default();
     let root = repo.to_path_buf();
     let unused = tokio::task::spawn_blocking(move || unused_checkouts(&root, grace))
