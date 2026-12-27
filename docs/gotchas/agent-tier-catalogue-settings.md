@@ -262,7 +262,7 @@ supplies availability, provenance and reasoning modes for the exact runtime.
 Operators can enter an unknown ID explicitly. Unavailable entries stay
 disabled and a saved reasoning mode absent from the catalogue stays visible.
 [src: file: frontend/src/components/ModelCatalogPicker.tsx#ModelCatalogPicker]
-[src: file: frontend/src/components/workflows/WorkflowWizard.tsx:4829-4844#ModelCatalogPicker]
+[src: file: frontend/src/components/workflows/WorkflowWizard.tsx:4841-4855#ModelCatalogPicker]
 
 The regressions exercise the actual form payload, explicit unknown Unicode IDs,
 reload failures, namespace switching, disabled entries and per-model reasoning.

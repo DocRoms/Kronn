@@ -206,6 +206,8 @@ Release notes for 0.9.3 and earlier are available in the
   `stale_sources`, which agents read as a broken connection. A connection with
   no model chosen says so, and `AGENTS.md` no longer sends HTTP agents to tools
   they do not have (KT-2681).
+- Discussions: a message that arrives while `disc_append` waits for an answer is
+  no longer sent twice in the same result (KT-2692).
 - Dictation: spoken text is transcribed correctly again in Chromium browsers,
   where the speech engine returned repeated or meaningless words (KT-1143).
 - Discussions: an agent waiting for a reply keeps listening while it uses other
