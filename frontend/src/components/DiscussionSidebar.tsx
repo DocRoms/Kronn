@@ -257,7 +257,7 @@ export function DiscussionSidebar({
   const searching = discQuery !== '';
   const discView = useCollectionView('discussions');
   const favoritesOnly = discView.view.favoritesOnly;
-  const sourceFilter = discView.view.filters.source ?? null;
+  const sourceFilter = discView.view.filters['source'] ?? null;
   const changeSearch = useCallback((value: string) => {
     setDiscSearchFilter(value);
     // An emptied field closes the message matches.

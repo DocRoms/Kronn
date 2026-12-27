@@ -89,7 +89,7 @@ describe('LivePageTrustedActions', () => {
     render(<LivePageTrustedActions trusts={trusts} onChanged={vi.fn()} />);
     expand();
     const eligible = screen.getByTestId('page-trusted-actions-eligible');
-    expect(within(eligible).getAllByRole('listitem').map(item => item.dataset.testid)).toEqual(['page-trust-ok']);
+    expect(within(eligible).getAllByRole('listitem').map(item => item.dataset['testid'])).toEqual(['page-trust-ok']);
 
     const cross = screen.getByTestId('page-trust-group-cross_project');
     const agent = screen.getByTestId('page-trust-group-agent_step');

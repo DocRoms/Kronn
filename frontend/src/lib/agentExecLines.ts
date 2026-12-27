@@ -13,22 +13,22 @@ export function agentExecLines(steps: unknown): string[] {
   for (const raw of steps) {
     if (!raw || typeof raw !== 'object') continue;
     const step = raw as Json;
-    const name = String(step.name ?? '?');
-    if (typeof step.exec_command === 'string' && step.exec_command.trim()) {
-      lines.push(`${name}: ${describe(step.exec_command, step.exec_args)}`);
+    const name = String(step['name'] ?? '?');
+    if (typeof step['exec_command'] === 'string' && step['exec_command'].trim()) {
+      lines.push(`${name}: ${describe(step['exec_command'], step['exec_args'])}`);
     }
-    if (typeof step.exec_setup_command === 'string' && step.exec_setup_command.trim()) {
-      lines.push(`${name} (setup): ${describe(step.exec_setup_command, step.exec_setup_args)}`);
+    if (typeof step['exec_setup_command'] === 'string' && step['exec_setup_command'].trim()) {
+      lines.push(`${name} (setup): ${describe(step['exec_setup_command'], step['exec_setup_args'])}`);
     }
-    if (typeof step.exec_stdin === 'string') {
-      lines.push(`${name} (stdin): ${step.exec_stdin}`);
+    if (typeof step['exec_stdin'] === 'string') {
+      lines.push(`${name} (stdin): ${step['exec_stdin']}`);
     }
-    const collect = step.collect_api_data as Json | undefined;
-    const sources = Array.isArray(collect?.sources) ? collect.sources as Json[] : [];
+    const collect = step['collect_api_data'] as Json | undefined;
+    const sources = Array.isArray(collect?.['sources']) ? collect['sources'] as Json[] : [];
     for (const source of sources) {
-      const exec = source?.quick_exec as Json | undefined;
-      if (exec && typeof exec.command === 'string') {
-        lines.push(`${name} (${String(source.alias ?? '?')}): ${describe(exec.command, exec.args)}`);
+      const exec = source?.['quick_exec'] as Json | undefined;
+      if (exec && typeof exec['command'] === 'string') {
+        lines.push(`${name} (${String(source['alias'] ?? '?')}): ${describe(exec['command'], exec['args'])}`);
       }
     }
   }
@@ -39,5 +39,5 @@ export function agentExecLines(steps: unknown): string[] {
 export function workflowExecLines(workflow: unknown): string[] {
   if (!workflow || typeof workflow !== 'object') return [];
   const value = workflow as Json;
-  return [...agentExecLines(value.steps), ...agentExecLines(value.on_failure)];
+  return [...agentExecLines(value['steps']), ...agentExecLines(value['on_failure'])];
 }

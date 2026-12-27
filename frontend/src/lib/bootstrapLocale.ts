@@ -43,8 +43,8 @@ export function renderBootstrapFailure(
   const retry = document.createElement('button');
   retry.type = 'button';
   retry.className = 'ui-button';
-  retry.dataset.variant = 'primary';
-  retry.dataset.size = 'md';
+  retry.dataset['variant'] = 'primary';
+  retry.dataset['size'] = 'md';
   retry.textContent = 'Retry';
   retry.addEventListener('click', onRetry);
 

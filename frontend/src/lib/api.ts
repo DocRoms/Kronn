@@ -645,15 +645,15 @@ function parsePartialDone(
   p: Record<string, unknown>,
   requestedSteps: number[],
 ): PartialDoneInfo | string {
-  const status = p.status;
+  const status = p['status'];
   if (typeof status !== 'string'
       || !(PARTIAL_DONE_STATUSES as readonly string[]).includes(status)) {
     return `Malformed audit done event: status=${JSON.stringify(status ?? null)}`;
   }
   const lists = {
-    succeededSteps: p.succeeded_steps,
-    unchangedSteps: p.unchanged_steps,
-    failedSteps: p.failed_steps,
+    succeededSteps: p['succeeded_steps'],
+    unchangedSteps: p['unchanged_steps'],
+    failedSteps: p['failed_steps'],
   };
   for (const [name, v] of Object.entries(lists)) {
     if (!isStepList(v)) return `Malformed audit done event: ${name} is not a step list`;
@@ -671,10 +671,10 @@ function parsePartialDone(
     return 'Malformed audit done event: step lists do not partition the requested steps';
   }
 
-  const discussionId = typeof p.discussion_id === 'string' && p.discussion_id !== ''
-    ? p.discussion_id : null;
-  const auditRunId = typeof p.audit_run_id === 'string' && p.audit_run_id !== ''
-    ? p.audit_run_id : null;
+  const discussionId = typeof p['discussion_id'] === 'string' && p['discussion_id'] !== ''
+    ? p['discussion_id'] : null;
+  const auditRunId = typeof p['audit_run_id'] === 'string' && p['audit_run_id'] !== ''
+    ? p['audit_run_id'] : null;
   // Every done follows a mandatory audit_runs insert — a missing run id is
   // an incomplete payload whatever the status.
   if (auditRunId === null) {
@@ -925,7 +925,7 @@ async function api<T>(
   };
 
   if (method === 'GET' && !hasBody && !signal) {
-    const authorization = headers.Authorization ?? '';
+    const authorization = headers['Authorization'] ?? '';
     return sharedGet(
       `${_apiBase}/api${path}\n${authorization}`,
       execute,
@@ -1024,7 +1024,7 @@ export const health = {
   get: async (): Promise<HealthInfo> => {
     const headers = { ...authHeaders() };
     return sharedGet(
-      `${_apiBase}/api/health\n${headers.Authorization ?? ''}`,
+      `${_apiBase}/api/health\n${headers['Authorization'] ?? ''}`,
       async () => {
         const res = await fetch(`${_apiBase}/api/health`, { headers });
         return res.json() as Promise<HealthInfo>;
@@ -1820,7 +1820,7 @@ export const projects = {
           const p = payload as AuditSseEvent;
           switch (type) {
             case 'start': {
-              const rs = (payload as Record<string, unknown>).requested_steps;
+              const rs = (payload as Record<string, unknown>)['requested_steps'];
               if (isStepList(rs)) canonicalSteps = rs;
               break;
             }
@@ -1896,21 +1896,21 @@ export const projects = {
           const p = payload as Record<string, unknown>;
           switch (type) {
             case 'start':
-              if (isStepList(p.requested_steps)) canonicalSteps = p.requested_steps;
+              if (isStepList(p['requested_steps'])) canonicalSteps = p['requested_steps'];
               break;
             case 'reanchored':
-              handlers.onReanchored?.(String(p.doc ?? ''), Number(p.count ?? 0));
+              handlers.onReanchored?.(String(p['doc'] ?? ''), Number(p['count'] ?? 0));
               break;
             case 'step_start':
-              handlers.onStepStart?.(Number(p.progress ?? p.step), Number(p.total), String(p.file ?? ''));
+              handlers.onStepStart?.(Number(p['progress'] ?? p['step']), Number(p['total']), String(p['file'] ?? ''));
               break;
-            case 'step_done': handlers.onStepDone?.(Number(p.step), p.success === true); break;
-            case 'warning': handlers.onWarning?.(String(p.message ?? 'Revalidation warning')); break;
+            case 'step_done': handlers.onStepDone?.(Number(p['step']), p['success'] === true); break;
+            case 'warning': handlers.onWarning?.(String(p['message'] ?? 'Revalidation warning')); break;
             case 'cancelled': seal(handlers.onCancelled); break;
             case 'done': {
-              if (p.status === 'clean' || p.status === 'todo') {
-                const status = p.status;
-                seal(() => handlers.onDone({ kind: 'deterministic', status, reanchored: Number(p.reanchored ?? 0) }));
+              if (p['status'] === 'clean' || p['status'] === 'todo') {
+                const status = p['status'];
+                seal(() => handlers.onDone({ kind: 'deterministic', status, reanchored: Number(p['reanchored'] ?? 0) }));
                 break;
               }
               if (canonicalSteps === null) { seal(() => handlers.onError('Malformed revalidation stream: done before start')); break; }
@@ -1920,9 +1920,9 @@ export const projects = {
               break;
             }
             case 'error': {
-              const message = String(p.error ?? 'Unknown error');
+              const message = String(p['error'] ?? 'Unknown error');
               // The code is passed only when the backend sent one.
-              if (typeof p.error_code === 'string') seal(() => handlers.onError(message, p.error_code as string));
+              if (typeof p['error_code'] === 'string') seal(() => handlers.onError(message, p['error_code'] as string));
               else seal(() => handlers.onError(message));
               break;
             }

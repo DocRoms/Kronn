@@ -17,8 +17,8 @@ vi.mock('../../lib/api', async () => {
   const real = await vi.importActual<Record<string, object>>('../../lib/api');
   return {
     ...real,
-    discussions: { ...real.discussions, questions: vi.fn().mockResolvedValue([]) },
-    orchestration: { ...real.orchestration, execution: vi.fn().mockRejectedValue(new Error('offline')) },
+    discussions: { ...real['discussions'], questions: vi.fn().mockResolvedValue([]) },
+    orchestration: { ...real['orchestration'], execution: vi.fn().mockRejectedValue(new Error('offline')) },
     config: {
       getUiLanguage: vi.fn().mockResolvedValue('fr'),
       getServerConfig: vi.fn().mockResolvedValue({ pseudo: null, avatar_email: null }),
@@ -66,12 +66,12 @@ describe('a shared discussion (KT-2371)', () => {
       <I18nProvider><MessageBubble {...props('fr')} msg={message({ author_pseudo: 'Alice' })} /></I18nProvider>,
     );
     const row = () => container.querySelector('.disc-msg-row') as HTMLElement;
-    expect(row().dataset.origin).toBeUndefined();
+    expect(row().dataset['origin']).toBeUndefined();
     expect(row()).toHaveTextContent(fr['disc.authorKindHuman']);
     rerender(
       <I18nProvider><MessageBubble {...props('fr')} msg={message()} fromPeer="Bob" /></I18nProvider>,
     );
-    expect(row().dataset.origin).toBe('peer');
+    expect(row().dataset['origin']).toBe('peer');
     const kind = container.querySelector('.disc-msg-author-kind') as HTMLElement;
     expect(kind).toHaveTextContent(fr['disc.authorKindPeer']);
     expect(kind.title).toBe(interpolate(fr['disc.authorKindPeerTitle'], ['Bob']));

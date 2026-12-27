@@ -70,7 +70,7 @@ describe('Plugin detail buttons (KT-1925)', () => {
     for (const button of buttonsOf(detail)) {
       if (button.getAttribute('role') === 'tab' || STATE_CONTROLS.some(cls => button.classList.contains(cls))) continue;
       expect(button.matches('.ui-button, .ui-icon-button'), `"${nameOf(button)}" {${button.className}}`).toBe(true);
-      expect(button.dataset.variant, nameOf(button)).toMatch(/^(primary|neutral|ghost|danger)$/);
+      expect(button.dataset['variant'], nameOf(button)).toMatch(/^(primary|neutral|ghost|danger)$/);
     }
     expect(detail.querySelector(DELETED_CLASSES.map(cls => `.${cls}`).join(', '))).toBeNull();
     const solids = solidButtonsByScope(document.body).flat().filter(button => detail.contains(button));

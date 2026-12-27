@@ -100,25 +100,25 @@ export function configRefusalText(
   params: Readonly<Record<string, string>> | null | undefined,
 ): string | null {
   if (code === CONCURRENCY_LIMIT_REACHED) return concurrencyRefusalText(t, params);
-  const step = params?.step;
+  const step = params?.['step'];
   if (step === undefined) return null;
   if (code === 'sub_workflow_foreach_needs_worktree') return t('refusal.subWorkflowForeachNeedsWorktree', step);
   if (code === 'sub_workflow_foreach_needs_project') return t('refusal.subWorkflowForeachNeedsProject', step);
-  if (code === 'sub_workflow_child_disabled' && params?.child !== undefined) {
-    return t('refusal.subWorkflowChildDisabled', step, params.child);
+  if (code === 'sub_workflow_child_disabled' && params?.['child'] !== undefined) {
+    return t('refusal.subWorkflowChildDisabled', step, params['child']);
   }
   return null;
 }
 
 /** KT-1516 — a launch refused at its workflow's limit of simultaneous runs. */
 function concurrencyRefusalText(t: T, params: Readonly<Record<string, string>> | null | undefined): string | null {
-  const active = params?.active;
-  const max = params?.max;
+  const active = params?.['active'];
+  const max = params?.['max'];
   if (active === undefined || max === undefined) return null;
-  const refusal = params?.key === undefined
+  const refusal = params?.['key'] === undefined
     ? t('refusal.concurrencyLimitReached', active, max)
-    : t('refusal.concurrencyLimitReachedForKey', active, max, params.key);
-  return params?.run === undefined ? refusal : `${refusal} ${t('refusal.concurrencyLimitHeldBy', params.run)}`;
+    : t('refusal.concurrencyLimitReachedForKey', active, max, params['key']);
+  return params?.['run'] === undefined ? refusal : `${refusal} ${t('refusal.concurrencyLimitHeldBy', params['run'])}`;
 }
 
 /** The runner's prefix for a run stopped on an error (`settle_errored_run`). */
@@ -151,13 +151,13 @@ export function agentsRefusalText(
   detections?: readonly AgentLaunchState[],
 ): string | null {
   if (code !== 'agents_unavailable' || !params) return null;
-  const steps = params.steps ? parseAgentsUnavailable(AGENTS_UNAVAILABLE + params.steps) : null;
+  const steps = params['steps'] ? parseAgentsUnavailable(AGENTS_UNAVAILABLE + params['steps']) : null;
   if (steps && steps.length > 0) {
     return t('agentLaunch.workflowRefused', unavailableAgentLines(t, steps, detections).join(' · '));
   }
-  const agents = (params.agents ?? '').split(',').filter(Boolean);
+  const agents = (params['agents'] ?? '').split(',').filter(Boolean);
   if (agents.length === 0) return null;
-  const turnedOff = (params.turned_off ?? '').split(',');
+  const turnedOff = (params['turned_off'] ?? '').split(',');
   const reasons = agents.map(agent => {
     const issues: AgentLaunchBlock[] = [];
     if (turnedOff.includes(agent)) issues.push('not_enabled');
@@ -167,7 +167,7 @@ export function agentsRefusalText(
     if (issues.length === 0) return agentBlockText(t, agent, agentLaunchBlock(agent, detections));
     return issues.map(issue => agentBlockText(t, agent, issue)).join(' ');
   });
-  return t(params.launch === 'discussion' ? 'agentLaunch.discussionRefused' : 'agentLaunch.quickPromptRefused', reasons.join(' · '));
+  return t(params['launch'] === 'discussion' ? 'agentLaunch.discussionRefused' : 'agentLaunch.quickPromptRefused', reasons.join(' · '));
 }
 
 /** An API refusal for agents that cannot start (a Quick Prompt launch, a discussion), in the

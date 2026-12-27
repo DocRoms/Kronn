@@ -43,14 +43,14 @@ vi.mock('../../pages/SettingsPage', () => ({ SettingsPage: marker('settings') })
 vi.mock('../../pages/DesignSystemPage', () => ({ DesignSystemPage: marker('designSystem') }));
 
 const received = {
-  projects: () => page.props.projects as ComponentProps<typeof ProjectList>,
-  discussions: () => page.props.discussions as ComponentProps<typeof DiscussionsPage>,
-  planning: () => page.props.planning as ComponentProps<typeof PlanningPage>,
-  workflows: () => page.props.workflows as ComponentProps<typeof WorkflowsPage>,
-  pages: () => page.props.pages as ComponentProps<typeof PagesPage>,
-  mcps: () => page.props.mcps as ComponentProps<typeof McpPage>,
-  settings: () => page.props.settings as ComponentProps<typeof SettingsPage>,
-  designSystem: () => page.props.designSystem as ComponentProps<typeof DesignSystemPage>,
+  projects: () => page.props['projects'] as ComponentProps<typeof ProjectList>,
+  discussions: () => page.props['discussions'] as ComponentProps<typeof DiscussionsPage>,
+  planning: () => page.props['planning'] as ComponentProps<typeof PlanningPage>,
+  workflows: () => page.props['workflows'] as ComponentProps<typeof WorkflowsPage>,
+  pages: () => page.props['pages'] as ComponentProps<typeof PagesPage>,
+  mcps: () => page.props['mcps'] as ComponentProps<typeof McpPage>,
+  settings: () => page.props['settings'] as ComponentProps<typeof SettingsPage>,
+  designSystem: () => page.props['designSystem'] as ComponentProps<typeof DesignSystemPage>,
 };
 
 const emptyOverview: McpOverview = {
@@ -657,7 +657,7 @@ describe('Workflows route', () => {
     act(() => received.workflows().onSelectionChange?.({ tab: 'workflows', resourceId: 'wf-1', editor: 'edit' }, 'change'));
     expect(window.location.pathname).toBe('/workflows/wf-1/edit');
 
-    expect(page.mounts.workflows).toBe(1);
+    expect(page.mounts['workflows']).toBe(1);
   });
 
   it('moves the address when the reader changes tab or resource, a step Back undoes', async () => {

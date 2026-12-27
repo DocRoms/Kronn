@@ -107,27 +107,27 @@ export function findFenceProblem(source: string | undefined): FenceProblem | nul
 
   // The one that actually happened, and the one a reader would never spot:
   // JSON tells a number and a string apart, and the contract wants the number.
-  if (spec.version !== 1) {
-    return typeof spec.version === 'string'
+  if (spec['version'] !== 1) {
+    return typeof spec['version'] === 'string'
       ? { key: 'disc.question.invalidVersionString' }
       : { key: 'disc.question.invalidVersion' };
   }
-  if (!isStableKey(spec.key)) return { key: 'disc.question.invalidKey' };
-  if (!isFilled(spec.question, 1000)) return { key: 'disc.question.invalidQuestion' };
-  if (!isOptionalText(spec.context, 4000)) return { key: 'disc.question.invalidContext' };
-  if (spec.task_ref != null && !isFilled(spec.task_ref, 100)) {
+  if (!isStableKey(spec['key'])) return { key: 'disc.question.invalidKey' };
+  if (!isFilled(spec['question'], 1000)) return { key: 'disc.question.invalidQuestion' };
+  if (!isOptionalText(spec['context'], 4000)) return { key: 'disc.question.invalidContext' };
+  if (spec['task_ref'] != null && !isFilled(spec['task_ref'], 100)) {
     return { key: 'disc.question.invalidTaskRef' };
   }
-  if (spec.resume != null) {
-    if (typeof spec.resume !== 'object' || Array.isArray(spec.resume)) {
+  if (spec['resume'] != null) {
+    if (typeof spec['resume'] !== 'object' || Array.isArray(spec['resume'])) {
       return { key: 'disc.question.invalidResume' };
     }
-    const resume = spec.resume as Record<string, unknown>;
+    const resume = spec['resume'] as Record<string, unknown>;
     if (Object.keys(resume).some(field => !RESUME_FIELDS.has(field))
-      || !isFilled(resume.workflow_id, 128)) {
+      || !isFilled(resume['workflow_id'], 128)) {
       return { key: 'disc.question.invalidResume' };
     }
-    const variables = 'variables' in resume ? resume.variables : {};
+    const variables = 'variables' in resume ? resume['variables'] : {};
     if (typeof variables !== 'object' || variables === null || Array.isArray(variables)
       || Object.keys(variables).length > 16
       || Object.entries(variables).some(([key, value]) => (
@@ -142,7 +142,7 @@ export function findFenceProblem(source: string | undefined): FenceProblem | nul
 
   // `#[serde(default)]` supplies a value for a key that is ABSENT. A key that
   // is present and null is a value, and `Vec`/`bool` refuse it.
-  const options = 'options' in spec ? spec.options : [];
+  const options = 'options' in spec ? spec['options'] : [];
   if (!Array.isArray(options) || options.length > 8) {
     return { key: 'disc.question.invalidOptions' };
   }
@@ -153,16 +153,16 @@ export function findFenceProblem(source: string | undefined): FenceProblem | nul
     if (Object.keys(option).some(field => !OPTION_FIELDS.has(field))) {
       return { key: 'disc.question.invalidUnknownField' };
     }
-    if (!isStableKey(option.id)) return { key: 'disc.question.invalidOptionId' };
-    if (!isFilled(option.label, 250)) return { key: 'disc.question.invalidOptionLabel' };
-    if (!isOptionalText(option.description, 1000)) {
+    if (!isStableKey(option['id'])) return { key: 'disc.question.invalidOptionId' };
+    if (!isFilled(option['label'], 250)) return { key: 'disc.question.invalidOptionLabel' };
+    if (!isOptionalText(option['description'], 1000)) {
       return { key: 'disc.question.invalidOptionDescription' };
     }
-    ids.add(option.id);
+    ids.add(option['id']);
   }
   if (ids.size !== options.length) return { key: 'disc.question.invalidOptionId' };
 
-  const items = 'items' in spec ? spec.items : [];
+  const items = 'items' in spec ? spec['items'] : [];
   if (!Array.isArray(items) || items.length > 8) {
     return { key: 'disc.question.invalidOptions' };
   }
@@ -173,21 +173,21 @@ export function findFenceProblem(source: string | undefined): FenceProblem | nul
     if (Object.keys(item).some(field => !OPTION_FIELDS.has(field))) {
       return { key: 'disc.question.invalidUnknownField' };
     }
-    if (!isStableKey(item.id)) return { key: 'disc.question.invalidOptionId' };
-    if (!isFilled(item.label, 250)) return { key: 'disc.question.invalidOptionLabel' };
-    if (!isOptionalText(item.description, 1000)) {
+    if (!isStableKey(item['id'])) return { key: 'disc.question.invalidOptionId' };
+    if (!isFilled(item['label'], 250)) return { key: 'disc.question.invalidOptionLabel' };
+    if (!isOptionalText(item['description'], 1000)) {
       return { key: 'disc.question.invalidOptionDescription' };
     }
-    itemIds.add(item.id);
+    itemIds.add(item['id']);
   }
   if (itemIds.size !== items.length) return { key: 'disc.question.invalidOptionId' };
   if (items.length > 0 && options.length === 0) return { key: 'disc.question.invalidOptions' };
 
-  const recommended = 'recommended_option_ids' in spec ? spec.recommended_option_ids : [];
+  const recommended = 'recommended_option_ids' in spec ? spec['recommended_option_ids'] : [];
   if (!Array.isArray(recommended) || recommended.some(id => !ids.has(id as string))) {
     return { key: 'disc.question.invalidRecommended' };
   }
-  const multiple = 'multiple' in spec ? spec.multiple : false;
+  const multiple = 'multiple' in spec ? spec['multiple'] : false;
   if (typeof multiple !== 'boolean') return { key: 'disc.question.invalidMultiple' };
   // Recommending two answers to a question that accepts one is not a
   // recommendation, it is an ambiguity.

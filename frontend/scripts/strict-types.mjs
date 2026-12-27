@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// KT-2609. Run each option alone so overlapping diagnostics never hide a
+// KT-2609. Run each pending option alone so overlapping diagnostics never hide a
 // regression in another option, compiler or source file.
 import { spawnSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -15,7 +15,6 @@ const compilers = {
 export const flags = [
   'noUncheckedIndexedAccess',
   'exactOptionalPropertyTypes',
-  'noPropertyAccessFromIndexSignature',
 ];
 
 export function diagnostics(text, status) {

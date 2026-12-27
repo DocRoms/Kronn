@@ -109,7 +109,7 @@ describe('DiscussionAccessChip', () => {
     render(<DiscussionAccessChip discussionId="d1" />);
     const chip = await screen.findByTestId('access-chip');
     expect(chip.textContent).toBe('access.chip.prefixtrust.level.standard');
-    expect(chip.dataset.level).toBe('standard');
+    expect(chip.dataset['level']).toBe('standard');
     expect(screen.queryByTestId('access-chip-pending')).toBeNull();
     expect(trustApi.get).toHaveBeenCalledWith('room', 'd1');
   });
@@ -155,7 +155,7 @@ describe('DiscussionAccessChip', () => {
     trustApi.get.mockResolvedValue(roomLevel('standard'));
     render(<DiscussionAccessChip discussionId="d1" />);
     const chip = await screen.findByTestId('access-chip');
-    await waitFor(() => expect(chip.dataset.wide).toBe('true'));
+    await waitFor(() => expect(chip.dataset['wide']).toBe('true'));
     expect(within(chip).getByText('access.chip.labelWide:trust.level.standard')).toBeTruthy();
   });
 
@@ -409,7 +409,7 @@ describe('DiscussionScopeSection', () => {
     expect(within(screen.getByTestId('disc-scope-grant-g-read')).getByText('access.projects.read')).toBeTruthy();
     const all = screen.getByTestId('disc-scope-grant-g-all');
     expect(within(all).getByText('access.projects.all')).toBeTruthy();
-    expect(all.dataset.all).toBe('true');
+    expect(all.dataset['all']).toBe('true');
     // The date as the UI's language writes it, not the browser's.
     const date = new Date('2026-10-16T10:00:00Z').toLocaleString('fr', { dateStyle: 'medium', timeStyle: 'short' });
     expect(within(all).getByText(`disc.scopeGrantedBy:romu|${date}`)).toBeTruthy();
@@ -496,7 +496,7 @@ describe('DiscussionScopeSection', () => {
     expect(within(agents).getByText('access.projects.agents.some:1|4')).toBeTruthy();
     // Someone cannot edit it: the detail is open from the start.
     expect(agents.open).toBe(true);
-    expect(within(agents).getByTestId('disc-scope-agent-ClaudeCode').dataset.edit).toBe('opened');
+    expect(within(agents).getByTestId('disc-scope-agent-ClaudeCode').dataset['edit']).toBe('opened');
     const codex = within(agents).getByTestId('disc-scope-agent-Codex');
     expect(codex.textContent).toContain('access.projects.agents.codex_sandbox');
     // KT-2451 — Codex is raised by the room's level, not by a setting.

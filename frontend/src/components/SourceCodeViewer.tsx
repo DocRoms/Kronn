@@ -1097,7 +1097,7 @@ function applySourceHighlights(container: HTMLElement, query: string, activeInde
       const matchNode = node.splitText(start);
       const mark = document.createElement('mark');
       mark.setAttribute(SOURCE_HIGHLIGHT_ATTR, String(index));
-      mark.dataset.active = String(index === safeActive);
+      mark.dataset['active'] = String(index === safeActive);
       matchNode.parentNode?.replaceChild(mark, matchNode);
       mark.appendChild(matchNode);
     });

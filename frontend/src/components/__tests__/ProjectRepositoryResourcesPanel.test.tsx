@@ -174,7 +174,7 @@ describe('ProjectRepositoryResourcesPanel', () => {
       };
       for (const [name, action] of Object.entries(expected)) {
         const row = rowOf(name);
-        expect(within(row).getByText(`${R}status.${row.dataset.state}`)).toBeInTheDocument();
+        expect(within(row).getByText(`${R}status.${row.dataset['state']}`)).toBeInTheDocument();
         expect(actionIn(row, action)).toBeInTheDocument();
         expect(row.querySelectorAll('.rr-action')).toHaveLength(1);
       }
@@ -292,7 +292,7 @@ describe('ProjectRepositoryResourcesPanel', () => {
 
       const block = screen.getByTestId('repository-attention');
       const items = within(block).getAllByRole('listitem');
-      expect(items.map(item => item.dataset.reason)).toEqual(['conflict', 'approval', 'late', 'new']);
+      expect(items.map(item => item.dataset['reason'])).toEqual(['conflict', 'approval', 'late', 'new']);
       expect(items[0]).toHaveTextContent(`${R}attention.conflict:Clash`);
       expect(within(items[0]).getByRole('button', { name: `${R}action.compare` })).toBeInTheDocument();
       expect(within(items[1]).getByRole('button', { name: `${R}action.approve` })).toBeInTheDocument();
@@ -1067,7 +1067,7 @@ describe('ProjectRepositoryResourcesPanel', () => {
 
       openTab('automation');
       const automations = within(screen.getByTestId('repository-attention')).getAllByRole('listitem');
-      expect(automations.map(item => item.dataset.reason)).toEqual(['conflict', 'approval', 'late', 'late', 'new']);
+      expect(automations.map(item => item.dataset['reason'])).toEqual(['conflict', 'approval', 'late', 'late', 'new']);
     });
 
     it('shows the todo count as a warning badge next to a plainer count, only when above zero', async () => {
@@ -1689,7 +1689,7 @@ describe('ProjectRepositoryResourcesPanel', () => {
       openTab('automation');
 
       const chips = within(typeGroup()).getAllByRole('button');
-      expect(chips.map(chip => chip.dataset.typeFilter)).toEqual(['all', 'quick_prompt', 'quick_api', 'quick_exec', 'workflow']);
+      expect(chips.map(chip => chip.dataset['typeFilter'])).toEqual(['all', 'quick_prompt', 'quick_api', 'quick_exec', 'workflow']);
       expect(chips.map(count)).toEqual([7, 2, 1, 2, 2]);
       expect(chips[0]).toHaveAttribute('aria-pressed', 'true');
       // A short label with the full name on hover, in the same chip as the rest of the tab.

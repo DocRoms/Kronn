@@ -30,7 +30,7 @@ export function sanitizeQpImproverPayload(
 ): Record<string, unknown> {
   // The URL drives identity ; any `id` in the body is at best ignored,
   // at worst confusing if it points at a different QP.
-  delete payload.id;
+  delete payload['id'];
 
   // Coerce explicit nulls back to backend-friendly defaults. These
   // fields are NOT `Option<>` on the backend struct — they're
@@ -54,15 +54,15 @@ export function sanitizeQpImproverPayload(
 
   // Normalise `tier`. Agents hallucinate sometimes. Lowercase the
   // valid values for case-insensitive match.
-  if (payload.tier !== null && payload.tier !== undefined) {
-    const raw = String(payload.tier).toLowerCase();
+  if (payload['tier'] !== null && payload['tier'] !== undefined) {
+    const raw = String(payload['tier']).toLowerCase();
     if ((VALID_QP_TIERS as readonly string[]).includes(raw)) {
-      payload.tier = raw;
+      payload['tier'] = raw;
     } else {
       console.warn(
-        `QP deploy: agent emitted unknown tier "${payload.tier}", normalising to "default"`,
+        `QP deploy: agent emitted unknown tier "${payload['tier']}", normalising to "default"`,
       );
-      payload.tier = 'default';
+      payload['tier'] = 'default';
     }
   }
 

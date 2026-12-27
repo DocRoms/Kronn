@@ -282,7 +282,7 @@ describe('search: only the rows the text hits (KT-1994 review, point 1b)', () =>
     await open();
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'model-077' } });
     expect(blocks()).toEqual(['OpenRouter']);
-    expect(within(group('OpenRouter')).getAllByRole('menuitem').map(item => item.dataset.kind)).toEqual(['model']);
+    expect(within(group('OpenRouter')).getAllByRole('menuitem').map(item => item.dataset['kind'])).toEqual(['model']);
   });
 
   it('a mode name lists that mode on every agent; an agent name lists its modes', async () => {
@@ -292,11 +292,11 @@ describe('search: only the rows the text hits (KT-1994 review, point 1b)', () =>
     fireEvent.change(search, { target: { value: 'avance' } });
     expect(blocks()).toEqual(['Claude Code', 'Codex', 'Gemini CLI', 'OpenRouter']);
     for (const name of blocks()) {
-      expect(within(group(name!)).getAllByRole('menuitem').map(item => item.dataset.tier)).toEqual(['reasoning']);
+      expect(within(group(name!)).getAllByRole('menuitem').map(item => item.dataset['tier'])).toEqual(['reasoning']);
     }
     fireEvent.change(search, { target: { value: 'codex' } });
     expect(blocks()).toEqual(['Codex']);
-    expect(within(group('Codex')).getAllByRole('menuitem').map(item => item.dataset.tier))
+    expect(within(group('Codex')).getAllByRole('menuitem').map(item => item.dataset['tier']))
       .toEqual(['economy', 'default', 'reasoning']);
   });
 
@@ -309,7 +309,7 @@ describe('search: only the rows the text hits (KT-1994 review, point 1b)', () =>
     expect(within(group('Codex')).getByRole('menuitem', { name: 'Codex · gpt-6-sol-preview' })).toBeInTheDocument();
     fireEvent.change(search, { target: { value: 'haiku' } });
     expect(blocks()).toEqual(['Claude Code']);
-    expect(within(group('Claude Code')).getAllByRole('menuitem').map(item => item.dataset.tier)).toEqual(['economy']);
+    expect(within(group('Claude Code')).getAllByRole('menuitem').map(item => item.dataset['tier'])).toEqual(['economy']);
   });
 
   it('when nothing matches, one line says so', async () => {

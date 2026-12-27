@@ -386,14 +386,14 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
     setArrivalSeen({ addressToken, tab });
     if (next !== arrivalProjectFilter) setArrivalProjectFilter(next);
   }
-  const automationProjectFilter = arrivalProjectFilter ?? automationView.view.filters.project ?? 'all';
+  const automationProjectFilter = arrivalProjectFilter ?? automationView.view.filters['project'] ?? 'all';
   const [automationKindFilter, setAutomationKindFilter] = useState<AutomationTab | 'all'>(
     postImprovedQpId ? 'quickPrompts' : 'all',
   );
   const automationPinnedFilter = automationView.view.favoritesOnly;
-  const automationActiveFilter = automationView.view.filters.state === 'active';
-  const automationDisabledFilter = automationView.view.filters.state === 'disabled';
-  const automationRecentFilter = automationView.view.filters.recent === '1';
+  const automationActiveFilter = automationView.view.filters['state'] === 'active';
+  const automationDisabledFilter = automationView.view.filters['state'] === 'disabled';
+  const automationRecentFilter = automationView.view.filters['recent'] === '1';
   // "Group by" is remembered per user (this browser), the last openings feed
   // the Recent chip and the "last opened" sort.
   const [automationGroupBy, setAutomationGroupByState] = useState<AutomationGroupBy>(readAutomationGroupBy);
@@ -3016,9 +3016,9 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
     { id: 'recent', label: t('disc.recent') },
   ];
   const automationFilterValues: Record<string, string> = { ...automationView.view.filters };
-  if (automationKindFilter !== 'all') automationFilterValues.kind = automationKindFilter;
-  if (arrivalProjectFilter === 'all') delete automationFilterValues.project;
-  else if (arrivalProjectFilter) automationFilterValues.project = arrivalProjectFilter;
+  if (automationKindFilter !== 'all') automationFilterValues['kind'] = automationKindFilter;
+  if (arrivalProjectFilter === 'all') delete automationFilterValues['project'];
+  else if (arrivalProjectFilter) automationFilterValues['project'] = arrivalProjectFilter;
   const setAutomationFilterValue = (id: string, value: string) => {
     if (id === 'kind') selectAutomationKindFilter((value || 'all') as AutomationKindFilter);
     // While an arrival's project holds, a new project choice stays with it:

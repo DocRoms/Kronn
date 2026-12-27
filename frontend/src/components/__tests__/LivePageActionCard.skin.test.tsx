@@ -35,7 +35,7 @@ describe('LivePageActionCard skin', () => {
     const vars = resolveActionSkin(extractActionSkin(html), 'dark');
     const { container } = render(<LivePageActionCard action={proposed} skin={vars} onChanged={noop} onOpenDiscussion={noop} />);
     const wrapper = container.querySelector('.live-page-action-skin') as HTMLElement;
-    expect(wrapper.dataset.skinned).toBe('true');
+    expect(wrapper.dataset['skinned']).toBe('true');
     expect(wrapper.style.getPropertyValue('--kac-accent')).toBe('rgb(255, 204, 51)');
     expect(wrapper.style.getPropertyValue('--kac-radius')).toBe('0px');
     expect(wrapper.querySelector('.discussion-action-card')).not.toBeNull();

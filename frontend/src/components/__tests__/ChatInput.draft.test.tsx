@@ -450,7 +450,7 @@ describe('ChatInput draft persistence', () => {
     const items = popover!.querySelectorAll<HTMLButtonElement>('.disc-emoji-item');
     expect(items.length).toBeGreaterThanOrEqual(4);
     // Initial highlight is on index 0.
-    expect(items[0]!.dataset.highlighted).toBe('true');
+    expect(items[0]!.dataset['highlighted']).toBe('true');
 
     // Three ArrowDown presses — each is a keydown followed by a keyup.
     // fireEvent.keyDown / keyUp dispatches both phases.

@@ -308,7 +308,7 @@ describe('Dashboard navigation', () => {
     const button = await screen.findByRole('link', { name: 'Artifacts' });
     const navOrder = Array.from(
       document.querySelectorAll<HTMLAnchorElement>('.dash-nav-tabs [data-tour-id^="nav-"]'),
-      item => item.dataset.tourId,
+      item => item.dataset['tourId'],
     );
     expect(navOrder).toEqual([
       'nav-projects',

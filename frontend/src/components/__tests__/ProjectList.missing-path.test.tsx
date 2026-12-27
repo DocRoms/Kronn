@@ -572,7 +572,7 @@ describe('ProjectList — missing-path banner', () => {
     expect(screen.getByRole('group', { name: 'collection.activeFilters' }))
       .toHaveTextContent('collection.filterChip projects.master.filter.label projects.master.filter.attention');
 
-    const rowOrder = () => Array.from(section('all').querySelectorAll<HTMLElement>('.collection-row'), row => row.dataset.rowId);
+    const rowOrder = () => Array.from(section('all').querySelectorAll<HTMLElement>('.collection-row'), row => row.dataset['rowId']);
     showProjects('all');
     expect(rowOrder()).toEqual(['p1', 'p2']);
     fireEvent.click(screen.getByRole('button', { name: 'collection.moreActions' }));

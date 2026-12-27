@@ -982,7 +982,7 @@ describe('NewDiscussionForm — prefill profile auto-select', () => {
 
 describe('NewDiscussionForm — create shortcut hint (KT-1872)', () => {
   afterEach(() => {
-    delete (navigator as unknown as Record<string, unknown>).platform;
+    delete (navigator as unknown as Record<string, unknown>)['platform'];
   });
 
   const renderWithArgs = () => render(

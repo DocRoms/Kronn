@@ -78,12 +78,12 @@ describe('skillGroups (KT-1140)', () => {
       { id: 'p-2', name: 'Two', default_skill_ids: ['review'] },
     ];
     const review = [catalog({ id: 'review' })];
-    expect(automationTraits(review, projects, [used('p-1', 'review', 'up_to_date'), used('p-2', 'review', 'conflict')]).review.unsynced)
+    expect(automationTraits(review, projects, [used('p-1', 'review', 'up_to_date'), used('p-2', 'review', 'conflict')])['review'].unsynced)
       .toBe(true);
-    expect(automationTraits(review, projects, [used('p-1', 'review', 'up_to_date'), used('p-2', 'review', 'up_to_date')]).review.unsynced)
+    expect(automationTraits(review, projects, [used('p-1', 'review', 'up_to_date'), used('p-2', 'review', 'up_to_date')])['review'].unsynced)
       .toBe(false);
     // A project the page does not know reports nothing.
-    expect(automationTraits(review, projects.slice(0, 1), [used('p-1', 'review', 'up_to_date'), used('p-2', 'review', 'conflict')]).review.unsynced)
+    expect(automationTraits(review, projects.slice(0, 1), [used('p-1', 'review', 'up_to_date'), used('p-2', 'review', 'conflict')])['review'].unsynced)
       .toBe(false);
     expect(['repository_newer', 'kronn_newer', 'conflict'].every(state => isUnsyncedState(state as never))).toBe(true);
     expect(['up_to_date', 'kronn_only', 'native_skill', undefined].some(state => isUnsyncedState(state as never))).toBe(false);

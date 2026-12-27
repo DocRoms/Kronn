@@ -21,7 +21,7 @@ export function detectAutomationImport(
   parsed: Record<string, unknown>,
 ): AutomationImportDetection {
   const discriminatorShape = EXPORT_SHAPES.find(
-    shape => shape.discriminator === parsed.kind,
+    shape => shape.discriminator === parsed['kind'],
   );
   const payloadShapes = EXPORT_SHAPES.filter(
     shape => Object.prototype.hasOwnProperty.call(parsed, shape.payloadKey),

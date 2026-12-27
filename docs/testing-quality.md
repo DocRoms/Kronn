@@ -143,7 +143,7 @@ and a TERM-during-build test guard both.
 
 ### Incremental TypeScript checks (KT-2609)
 
-From `frontend/`, run `pnpm typecheck:strict` to measure each option separately
+From `frontend/`, run `pnpm typecheck:strict` to measure each pending option separately
 with both compilers. The initial counts below precede the first fixes in the
 discussion, planning and automation helpers. Options can overlap, so adding
 the rows would double-count some problems.
@@ -154,18 +154,24 @@ the rows would double-count some problems.
 | `exactOptionalPropertyTypes` | 665 | 665 |
 | `noPropertyAccessFromIndexSignature` | 615 | 615 |
 
-The current limits in `scripts/strict-types-baseline.json` are grouped by compiler,
+TypeScript 7 and 6 now enforce `noPropertyAccessFromIndexSignature` through the
+shared `tsconfig.json`. Both report zero violations. There are no exceptions.
+Use declared fields for known keys and brackets for dynamic entries such as
+`element.dataset['job']`. Validate values from external data before using them.
+`[src: file: frontend/tsconfig.json:17-18]`
+
+For the other two options, `scripts/strict-types-baseline.json` groups limits by compiler,
 option and source file. An unlisted file has a limit of zero. A reduction in one
 file cannot pay for an increase in another. The checks use a fresh program for
 each pass because a warm TypeScript 6 cache can change the location of a
-diagnostic. `[src: file: frontend/scripts/strict-types.mjs:39-78]`
+diagnostic. `[src: file: frontend/scripts/strict-types.mjs:38-77]`
 
 After fixing a group of modules, cover missing values with focused tests and
 run `pnpm typecheck:strict --update`. Review and commit the reduced limits with
-the fixes. The command refuses to write if any count grew. All three options
-remain off in `tsconfig.json`. Enable an option when both compilers reach zero
-for it, then rerun the other checks with that option enabled.
-`[src: file: frontend/scripts/strict-types.mjs:80-101]`
+the fixes. The command refuses to write if any count grew. When both compilers
+reach zero for an option, enable it in `tsconfig.json`, remove its separate
+measurement and file limits, then rerun the remaining checks.
+`[src: file: frontend/scripts/strict-types.mjs:79-101]`
 
 ### Doc citations in CI
 

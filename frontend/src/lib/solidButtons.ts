@@ -28,7 +28,7 @@ export function solidButtonsByScope(root: ParentNode = screenRoot()): HTMLElemen
   const groups = new Map<ParentNode, HTMLElement[]>();
   for (const button of visibleSolidButtons(root)) {
     let scope = button.closest<HTMLElement>('[data-solid-scope]');
-    if (scope?.dataset.solidScope === 'children') {
+    if (scope?.dataset['solidScope'] === 'children') {
       scope = [...scope.children].find(child => child.contains(button)) as HTMLElement;
     }
     const key = scope && root.contains(scope) ? scope : root;

@@ -35,7 +35,7 @@ afterEach(() => {
 describe('busy spinners', () => {
   it('turns the copy spinner while an asset is being copied', async () => {
     const style = document.createElement('style');
-    style.dataset.busySpinnerTest = '';
+    style.dataset['busySpinnerTest'] = '';
     style.textContent = UTILITIES_CSS;
     document.head.appendChild(style);
     const file = { id: 'f1', discussion_id: 'd1', mime_type: 'text/plain' } as ContextFile;

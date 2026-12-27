@@ -88,13 +88,13 @@ export function flatEntries(value: unknown): Array<[string, string]> | null {
 /** A Quick API result: `{status, summary, data}`, as the broker records it. */
 export function quickApiPreview(result: unknown): QuickApiPreview | null {
   if (!isRecord(result) || !('data' in result || 'summary' in result)) return null;
-  const status = typeof result.status === 'string' ? result.status : null;
-  const summary = typeof result.summary === 'string' ? result.summary : null;
-  const rows = rowsOf(result.data);
+  const status = typeof result['status'] === 'string' ? result['status'] : null;
+  const summary = typeof result['summary'] === 'string' ? result['summary'] : null;
+  const rows = rowsOf(result['data']);
   const table = rows ? tableOf(rows.label, rows.items) : null;
   const list = rows && !table && rows.items.every(isScalar)
     ? { label: rows.label, items: rows.items.slice(0, PREVIEW_ROWS).map(cell), total: rows.items.length }
     : null;
-  const entries = !rows ? flatEntries(result.data) : null;
+  const entries = !rows ? flatEntries(result['data']) : null;
   return { status, summary, table, list, entries };
 }

@@ -150,11 +150,11 @@ function PlanningPageView({
   const [search, setSearch] = useState('');
   // KT-1894 — the filters survive a reload; the server applies them.
   const planningView = useCollectionView('planning');
-  const status = (planningView.view.filters.status ?? '') as PlanningTaskStatus | '';
-  const priorityFilter = (planningView.view.filters.priority ?? '') as PlanningTaskPriority | '';
-  const projectId = planningView.view.filters.project ?? '';
-  const withDiscussion = (planningView.view.filters.link ?? '') as '' | 'yes' | 'no';
-  const tag = planningView.view.filters.tag ?? '';
+  const status = (planningView.view.filters['status'] ?? '') as PlanningTaskStatus | '';
+  const priorityFilter = (planningView.view.filters['priority'] ?? '') as PlanningTaskPriority | '';
+  const projectId = planningView.view.filters['project'] ?? '';
+  const withDiscussion = (planningView.view.filters['link'] ?? '') as '' | 'yes' | 'no';
+  const tag = planningView.view.filters['tag'] ?? '';
   const [quickTitle, setQuickTitle] = useState('');
   const [quickPriority, setQuickPriority] = useState<PlanningTaskPriority>('normal');
   const [createModalOpen, setCreateModalOpen] = useState(false);
@@ -963,7 +963,7 @@ function statusBeforeArchive(task: PlanningTaskDetail): PlanningTaskStatus {
   // Events come newest first.
   const archiving = task.events.find(event => event.action === 'updated'
     && typeof event.changes === 'object' && event.changes !== null && !Array.isArray(event.changes)
-    && event.changes.status === 'archived');
+    && event.changes['status'] === 'archived');
   const changes = archiving?.changes as { previous_status?: unknown } | undefined;
   const previous = TASK_STATUSES.find(status => status === changes?.previous_status);
   return previous && previous !== 'archived' ? previous : 'todo';

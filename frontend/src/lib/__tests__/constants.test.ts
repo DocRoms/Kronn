@@ -647,7 +647,7 @@ describe('constants', () => {
       for (const slug of ['mcp-jira', 'mcp-atlassian']) {
         const r = buildOldestIssueRequest(slug, repo);
         expect(r?.endpoint).toBe('/rest/api/3/search/jql');
-        expect(r?.query.jql).toContain('ORDER BY created ASC');
+        expect(r?.query['jql']).toContain('ORDER BY created ASC');
         expect(r?.path_params).toBeUndefined();
         expect(r?.extract_path).toBe('$.issues[0]');
       }

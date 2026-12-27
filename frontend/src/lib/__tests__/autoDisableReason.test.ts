@@ -36,7 +36,7 @@ describe('a stored summary naming a quick action', () => {
 
   it('keeps the Quick Prompt and Skill names', () => {
     const t = (key: string, ...args: (string | number)[]) =>
-      ((dictionaries as Dicts).fr[key] ?? key).replace(/\{(\d+)\}/g, (_, index) => String(args[Number(index)]));
+      ((dictionaries as Dicts)['fr'][key] ?? key).replace(/\{(\d+)\}/g, (_, index) => String(args[Number(index)]));
     expect(localizeAutoDisableSummary('Quick Prompt « Revue » edited by Codex', '', t)).toBe('Quick Prompt « Revue » modifié par Codex');
     expect(localizeAutoDisableSummary('Skill « Style » edited by an agent', '', t)).toBe('Skill « Style » modifié par un agent');
   });

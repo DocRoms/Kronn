@@ -120,9 +120,9 @@ describe('the skills the sidebar lists (KT-921)', () => {
     const entries = byId(automationSkillEntries(CATALOG, PROJECTS, [
       used({ project_id: 'beta', skill_id: 'rust', slug: 'rust', referenced: false, published: true }),
     ]));
-    expect(entries.review).toMatchObject({ projectIds: ['alpha'], used: true });
-    expect(entries.rust).toMatchObject({ projectIds: ['beta'], used: true });
-    expect(entries.orphan).toMatchObject({ projectIds: [], used: false });
+    expect(entries['review']).toMatchObject({ projectIds: ['alpha'], used: true });
+    expect(entries['rust']).toMatchObject({ projectIds: ['beta'], used: true });
+    expect(entries['orphan']).toMatchObject({ projectIds: [], used: false });
   });
 
   it('lists a skill both attached and published once, under each project once, in the order of the projects', () => {
@@ -130,7 +130,7 @@ describe('the skills the sidebar lists (KT-921)', () => {
       used({ project_id: 'beta', skill_id: 'review', slug: 'review' }),
       used({ project_id: 'alpha', skill_id: 'review', slug: 'review' }),
     ]));
-    expect(entries.review.projectIds).toEqual(['alpha', 'beta']);
+    expect(entries['review'].projectIds).toEqual(['alpha', 'beta']);
   });
 
   it('lists a native skill the catalog does not hold under its project alone, with where it lives', () => {
@@ -161,7 +161,7 @@ describe('the skills the sidebar lists (KT-921)', () => {
       used({ project_id: 'ghost', skill_id: 'orphan', slug: 'orphan' }),
     ]);
     expect(entries.some(entry => entry.repository)).toBe(false);
-    expect(byId(entries).orphan.used).toBe(false);
+    expect(byId(entries)['orphan'].used).toBe(false);
   });
 
   it('names a repository skill after its folder when it has no name', () => {

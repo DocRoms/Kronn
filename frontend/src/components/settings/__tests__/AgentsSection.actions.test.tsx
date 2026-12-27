@@ -909,7 +909,7 @@ describe('AgentsSection — observed model costs', () => {
     for (const tier of ['economy', 'default', 'reasoning']) {
       const select = await screen.findByLabelText(`disc.modelTier ${tier}`);
       fireEvent.focus(select);
-      expect(within(screen.getByRole('listbox')).getAllByRole('option').map(option => option.dataset.value)).toEqual(expectedModels);
+      expect(within(screen.getByRole('listbox')).getAllByRole('option').map(option => option.dataset['value'])).toEqual(expectedModels);
       fireEvent.keyDown(select, { key: 'Escape' });
     }
   });

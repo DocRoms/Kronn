@@ -325,7 +325,7 @@ describe('MessageBubble — author pseudo / avatar (User)', () => {
     );
     const chip = container.querySelector<HTMLElement>('.disc-agent-mention-chip');
     expect(chip).not.toBeNull();
-    expect(chip?.dataset.agent).toBe('Codex');
+    expect(chip?.dataset['agent']).toBe('Codex');
     expect(chip?.textContent).toBe('@codex · agent ponctuel');
     expect(chip?.style.color).toBe('var(--kr-agent-codex-text)');
     expect(screen.getByText('vérifie ce patch')).toBeInTheDocument();
@@ -336,7 +336,7 @@ describe('MessageBubble — author pseudo / avatar (User)', () => {
       makeMessage({ role: 'User', content: '@codex-cli vérifie ce patch' }),
     );
     const chip = container.querySelector<HTMLElement>('.disc-agent-mention-chip');
-    expect(chip?.dataset.agent).toBe('Codex');
+    expect(chip?.dataset['agent']).toBe('Codex');
     expect(chip?.textContent).toBe('@codex · CLI');
   });
 
@@ -491,7 +491,7 @@ describe('MessageBubble — durable routing receipt', () => {
       defaultTargets: [{ kind: 'cli', agent_type: 'ClaudeCode', cli_session_id: 140 }],
     });
     const receipt = screen.getByTestId('message-routing-receipt');
-    expect(receipt.dataset.implicit).toBe('true');
+    expect(receipt.dataset['implicit']).toBe('true');
     // A joined session reads as a joined session, not as "the discussion
     // agent": that label is what announced a destination receiving nothing.
     expect(receipt).toHaveTextContent('disc.targetCli');
@@ -519,7 +519,7 @@ describe('MessageBubble — agent mentions', () => {
     );
     const chip = container.querySelector<HTMLElement>('.disc-agent-mention-chip');
     expect(chip).not.toBeNull();
-    expect(chip?.dataset.agent).toBe('Vibe');
+    expect(chip?.dataset['agent']).toBe('Vibe');
     expect(chip?.textContent).toBe('@vibe · agent ponctuel');
     expect(container).toHaveTextContent('Je demande à @vibe · agent ponctuel de vérifier.');
   });
@@ -530,7 +530,7 @@ describe('MessageBubble — agent mentions', () => {
     );
     const chips = container.querySelectorAll<HTMLElement>('.disc-agent-mention-chip');
     expect(chips).toHaveLength(1);
-    expect(chips[0]?.dataset.agent).toBe('Codex');
+    expect(chips[0]?.dataset['agent']).toBe('Codex');
     expect(container.querySelector('code')).toHaveTextContent('@vibe');
   });
 });
@@ -543,7 +543,7 @@ describe('MessageBubble — human mention (@user)', () => {
     const chip = container.querySelector<HTMLElement>('.disc-user-mention-chip');
     expect(chip).not.toBeNull();
     expect(chip?.textContent).toBe('@user');
-    expect(chip?.dataset.mention).toBe('user');
+    expect(chip?.dataset['mention']).toBe('user');
     expect(container.querySelector('.disc-agent-mention-chip')).toBeNull();
     expect(container).toHaveTextContent('@user peux-tu valider ?');
   });
@@ -1113,7 +1113,7 @@ describe('MessageBubble — edit mode', () => {
       renderBubble(makeMessage({ role: 'User' }), { isEditing: true, editingText: 'go' });
       expect(screen.getByText('disc.resend').closest('button')).toHaveTextContent(`${modifier}+keys.enter`);
     } finally {
-      delete (navigator as unknown as Record<string, unknown>).platform;
+      delete (navigator as unknown as Record<string, unknown>)['platform'];
     }
   });
 });

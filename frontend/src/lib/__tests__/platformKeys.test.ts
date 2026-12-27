@@ -8,7 +8,7 @@ const setPlatform = (platform: string) => {
 
 afterEach(() => {
   // Drop the own property: jsdom's prototype getter answers again.
-  delete (navigator as unknown as Record<string, unknown>).platform;
+  delete (navigator as unknown as Record<string, unknown>)['platform'];
 });
 
 describe('primaryModifierLabel', () => {

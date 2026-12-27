@@ -193,7 +193,7 @@ describe('AuditRecapPanel (0.8.4 #332, KT-1900 history in the side panel)', () =
     wrap(<AuditRunHistory projectId="p1" />);
 
     const cards = await screen.findAllByTestId(/^audit-recap-chip-/);
-    expect(cards.map(card => card.dataset.testid)).toEqual(['audit-recap-chip-run-77', 'audit-recap-chip-run-42']);
+    expect(cards.map(card => card.dataset['testid'])).toEqual(['audit-recap-chip-run-77', 'audit-recap-chip-run-42']);
     expect(cards[0]).toHaveAttribute('aria-expanded', 'false');
 
     // No step table rendered yet — cards are collapsed by default.

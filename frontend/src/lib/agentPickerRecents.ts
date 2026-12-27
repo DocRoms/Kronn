@@ -38,7 +38,7 @@ export function recentKey(entry: AgentPickerRecent): string {
 
 function normalize(value: unknown): AgentPickerRecent | null {
   if (!value || typeof value !== 'object') return null;
-  const raw = value as Record<string, unknown>;
+  const raw = value as Partial<Record<keyof AgentPickerRecent, unknown>>;
   if (typeof raw.agent !== 'string' || !AGENTS.includes(raw.agent)) return null;
   const model = typeof raw.model === 'string' && raw.model.trim() ? raw.model.trim() : null;
   const tier = typeof raw.tier === 'string' && TIERS.includes(raw.tier) ? raw.tier as ModelTier : null;

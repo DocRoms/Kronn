@@ -190,7 +190,7 @@ describe('TaskExecutionCard', () => {
 
   it('shows no position when the queue position is null or skipped from the payload', () => {
     const skipped = progress({ phase: 'queued', reason: 'task_worker_limit:2/2' }) as unknown as Record<string, unknown>;
-    delete skipped.queue_position;
+    delete skipped['queue_position'];
     for (const progressValue of [
       progress({ phase: 'queued', reason: 'task_worker_limit:2/2', queue_position: null }),
       skipped as unknown as TaskExecutionDetail['progress'],

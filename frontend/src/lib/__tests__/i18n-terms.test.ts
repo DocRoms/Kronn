@@ -48,8 +48,8 @@ describe('glossary file', () => {
     expect(glossary.register.zh.use).toBe('您');
     const byId = Object.fromEntries(glossary.concepts.map(c => [c.id, c]));
     expect(byId['main-agent'].terms).toEqual({ en: 'main agent', fr: 'agent principal', es: 'agente principal', zh: '主代理' });
-    expect(byId.task.terms.fr).toBe('tâche');
-    expect(byId.settings.terms.fr).toBe('réglages');
+    expect(byId['task'].terms.fr).toBe('tâche');
+    expect(byId['settings'].terms.fr).toBe('réglages');
     expect(byId['quick-action'].types).toEqual({ api: 'API', cli: 'CLI' });
   });
 
@@ -167,12 +167,12 @@ describe('checkTerms against a baseline', () => {
   const baseline = terms.buildBaseline({ dictionaries: before, glossary: glossaryMini, acceptNew: true });
 
   it('records each breaking label with the hash of its text, and the count per cluster', () => {
-    expect(baseline.labels.fr).toEqual({
+    expect(baseline.labels['fr']).toEqual({
       'a.old': [terms.hashLabel('Une conversation'), 'term:discussion:conversations?'],
       'a.old2': [terms.hashLabel('Deux conversations'), 'term:discussion:conversations?'],
     });
-    expect(baseline.counts.fr).toEqual({ discussion: { 'conversations?': 2 } });
-    expect(baseline.counts.en).toEqual({ discussion: { 'conversations?': 2 } });
+    expect(baseline.counts['fr']).toEqual({ discussion: { 'conversations?': 2 } });
+    expect(baseline.counts['en']).toEqual({ discussion: { 'conversations?': 2 } });
   });
 
   it('passes while the recorded labels are untouched', () => {
@@ -180,7 +180,7 @@ describe('checkTerms against a baseline', () => {
   });
 
   it('fails on a new label that uses a synonym or « tu »', () => {
-    const after = { ...before, fr: { ...before.fr, 'a.new': 'Nouvelle conversation', 'a.new2': 'Tu peux' } };
+    const after = { ...before, fr: { ...before['fr'], 'a.new': 'Nouvelle conversation', 'a.new2': 'Tu peux' } };
     const { failures } = terms.checkTerms({ dictionaries: after, glossary: glossaryMini, baseline });
     expect(failures).toEqual([
       { locale: 'fr', key: 'a.new', reason: 'new', violations: ['term:discussion:conversations?'] },
@@ -189,11 +189,11 @@ describe('checkTerms against a baseline', () => {
   });
 
   it('fails on a touched label that still breaks a rule, passes once it is fixed', () => {
-    const touched = { ...before, fr: { ...before.fr, 'a.old': 'Une longue conversation' } };
+    const touched = { ...before, fr: { ...before['fr'], 'a.old': 'Une longue conversation' } };
     expect(terms.checkTerms({ dictionaries: touched, glossary: glossaryMini, baseline }).failures).toEqual([
       { locale: 'fr', key: 'a.old', reason: 'touched', violations: ['term:discussion:conversations?'] },
     ]);
-    const fixed = { ...before, fr: { ...before.fr, 'a.old': 'Une discussion', 'a.old2': 'Deux discussions' } };
+    const fixed = { ...before, fr: { ...before['fr'], 'a.old': 'Une discussion', 'a.old2': 'Deux discussions' } };
     const report = terms.checkTerms({ dictionaries: fixed, glossary: glossaryMini, baseline });
     expect(report.failures).toEqual([]);
     expect(report.resolved).toEqual(['fr a.old', 'fr a.old2']);
@@ -212,7 +212,7 @@ describe('checkTerms against a baseline', () => {
   it('refreshing the baseline without acceptNew drops resolved labels but never records a new one', () => {
     const after = { ...before, fr: { 'a.old': 'Une discussion', 'a.ok': 'Une discussion', 'a.old2': 'Deux conversations', 'a.new': 'Trois conversations' } };
     const next = terms.buildBaseline({ dictionaries: after, glossary: glossaryMini, previous: baseline });
-    expect(Object.keys(next.labels.fr)).toEqual(['a.old2']);
+    expect(Object.keys(next.labels['fr'])).toEqual(['a.old2']);
     expect(terms.checkTerms({ dictionaries: after, glossary: glossaryMini, baseline: next }).failures.map(f => f.key)).toEqual(['a.new']);
   });
 
@@ -223,7 +223,7 @@ describe('checkTerms against a baseline', () => {
   });
 
   it('names the glossary, the baseline and the command in a failure report', () => {
-    const after = { ...before, fr: { ...before.fr, 'a.new': 'Nouvelle conversation' } };
+    const after = { ...before, fr: { ...before['fr'], 'a.new': 'Nouvelle conversation' } };
     const out = terms.formatReport(terms.checkTerms({ dictionaries: after, glossary: glossaryMini, baseline }));
     expect(out).toContain("fr 'a.new' (new): term:discussion:conversations?");
     expect(out).toContain('glossary.json');
@@ -252,7 +252,7 @@ describe('the French register has no baseline', () => {
       { locale: 'fr', key: 'a.tu', reason: 'register', violations: ['register:fr:ton', 'register:fr:Vérifie'] },
     ]);
     const accepted = terms.buildBaseline({ dictionaries: dicts({ 'a.tu': 'Vérifie ton besoin' }), glossary: glossaryReg, acceptNew: true });
-    expect(accepted.labels.fr).toEqual({});
+    expect(accepted.labels['fr']).toEqual({});
   });
 
   it('passes a key of the allow-list, and only that key', () => {

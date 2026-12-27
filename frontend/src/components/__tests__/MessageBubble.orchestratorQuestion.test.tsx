@@ -19,8 +19,8 @@ vi.mock('../../lib/api', async () => {
   return {
     ...real,
     config: { getUiLanguage: vi.fn().mockResolvedValue('fr') },
-    discussions: { ...real.discussions, questions: questionsMock, answerQuestion: answerMock },
-    orchestration: { ...real.orchestration, execution: executionMock },
+    discussions: { ...real['discussions'], questions: questionsMock, answerQuestion: answerMock },
+    orchestration: { ...real['orchestration'], execution: executionMock },
   };
 });
 vi.mock('../../lib/importantMessages', async () => {

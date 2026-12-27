@@ -82,7 +82,7 @@ describe('applyRunFrame', () => {
     runs = applyRunFrame(runs, frame({ seq: 3, progress: { stopped: 'idle' } }), 1_200);
     const after = applyRunFrame(runs, frame({ seq: 4, progress: { phase: 'responding' } }), 1_300);
     expect(after).toBe(runs);
-    expect(after.d1['run-1'].progress.stopped).toBe('idle');
+    expect(after['d1']['run-1'].progress.stopped).toBe('idle');
   });
 
   it('hides a stopped run once its announcement had time to be read', () => {
@@ -165,13 +165,13 @@ describe('attempts and turns', () => {
 describe('durations', () => {
   it('grow from the frame, restart only with a new frame, and freeze at the stop', () => {
     const runs = applyRunFrame({}, frame(), 10_000);
-    const run = runs.d1['run-1'];
+    const run = runs['d1']['run-1'];
     // 59 s left at receipt; 5 s of local ticking later, 54 s.
     expect(idleRemainingMs(run, 10_000)).toBe(59_000);
     expect(idleRemainingMs(run, 15_000)).toBe(54_000);
     expect(runElapsedMs(run, 15_000)).toBe(7_000);
     expect(idleRemainingMs(run, 200_000)).toBe(0);
-    const stopped = applyRunFrame(runs, frame({ seq: 2, progress: { stopped: 'idle', elapsed_ms: 61_000 } }), 70_000).d1['run-1'];
+    const stopped = applyRunFrame(runs, frame({ seq: 2, progress: { stopped: 'idle', elapsed_ms: 61_000 } }), 70_000)['d1']['run-1'];
     expect(runElapsedMs(stopped, 500_000)).toBe(61_000);
     expect(idleRemainingMs(stopped, 500_000)).toBeNull();
   });

@@ -148,7 +148,7 @@ const setFilter = (name: string, value: string) => {
 const pluginView = () => JSON.parse(localStorage.getItem('kronn:collection-view:plugins') ?? '{}');
 const listedConfigIds = (container: HTMLElement) => Array.from(
   container.querySelectorAll<HTMLElement>('.collection-row'),
-  row => row.dataset.rowId,
+  row => row.dataset['rowId'],
 );
 
 describe('McpPage', () => {
@@ -521,7 +521,7 @@ describe('McpPage', () => {
     const { container } = wrap(<McpPage projects={[]} mcpOverview={overview} mcpRegistry={[]} refetchMcps={noop} />);
     const bar = container.querySelector('.collection-shell-title-actions') as HTMLElement;
     const order = Array.from(bar.querySelectorAll('button')).map(button =>
-      button.dataset.tourId === 'add-plugin-btn' ? '+'
+      button.dataset['tourId'] === 'add-plugin-btn' ? '+'
         : button.classList.contains('kr-context-help-trigger') ? '?'
           : button.classList.contains('collection-shell-collapse-button') ? '‹'
             : button.getAttribute('aria-label') ?? button.textContent);
@@ -653,7 +653,7 @@ describe('McpPage', () => {
 
     const idsIn = (selector: string) => Array.from(
       container.querySelectorAll<HTMLElement>(`${selector} .collection-row`),
-      row => row.dataset.rowId,
+      row => row.dataset['rowId'],
     );
     expect(idsIn('[data-section-id="favorites"]')).toEqual(['fav-config']);
     expect(idsIn('[data-section-id="recent"]')).toEqual(['tested-config']);
@@ -676,7 +676,7 @@ describe('McpPage', () => {
     const { container } = wrap(<McpPage projects={[]} mcpOverview={overview} mcpRegistry={[]} refetchMcps={noop} />);
 
     expect(container.querySelector('[data-section-id="recent"]')).toBeNull();
-    const all = Array.from(container.querySelectorAll<HTMLElement>('[data-section-id="all"] .collection-row'), row => row.dataset.rowId);
+    const all = Array.from(container.querySelectorAll<HTMLElement>('[data-section-id="all"] .collection-row'), row => row.dataset['rowId']);
     expect(all.sort()).toEqual(['plain-config', 'tested-config']);
     expect(listedConfigIds(container)).toHaveLength(3);
   });
@@ -1371,7 +1371,7 @@ describe('McpPage', () => {
     );
     const cardOrder = () => Array.from(
       container.querySelectorAll<HTMLElement>('.collection-row'),
-      card => card.dataset.rowId,
+      card => card.dataset['rowId'],
     ).filter((id): id is string => id !== undefined);
 
     expect(cardOrder()).toEqual(['api-config', 'cli-config', 'mcp-config']);

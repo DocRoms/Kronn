@@ -113,7 +113,7 @@ describe('abortStaleStreams', () => {
     };
     abortStaleStreams(['d1'], controllers, forget);
     expect(order).toEqual(['abort', 'forget']);
-    expect(controllers.d1).toBeUndefined();
+    expect(controllers['d1']).toBeUndefined();
   });
 
   it('aborts every stale stream, not just the first', () => {

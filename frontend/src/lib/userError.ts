@@ -959,7 +959,7 @@ function refusalTime(iso: string, locale: string): string | undefined {
 /** Project creation and cloning retain their original validation code for a protected path. */
 export function projectLocationRefusal(error: unknown, t: Translate): string {
   if (error instanceof ApiRequestError && error.code === 'validation'
-    && refusalParams(error).reason === 'project_path_protected') {
+    && refusalParams(error)['reason'] === 'project_path_protected') {
     return t('refusal.projectPathProtected');
   }
   return localizedRefusal(error, t);
@@ -1043,8 +1043,8 @@ function extractMessage(e: unknown): string {
   if (e instanceof Error) return e.message.trim();
   if (typeof e === 'object' && e !== null) {
     const obj = e as Record<string, unknown>;
-    if (typeof obj.message === 'string') return obj.message.trim();
-    if (typeof obj.error === 'string') return obj.error.trim();
+    if (typeof obj['message'] === 'string') return obj['message'].trim();
+    if (typeof obj['error'] === 'string') return obj['error'].trim();
   }
   try { return String(e).trim(); } catch { return ''; }
 }

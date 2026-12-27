@@ -61,7 +61,7 @@ describe('Live Page sandbox', () => {
       ...detail,
       datasets: [{ ...detail.datasets[0], name: 'ticket_images', kind: 'snapshot', current: { '10001': thumbnail }, points: [] }],
     });
-    expect(data.datasets.ticket_images.current).toEqual({ '10001': thumbnail });
+    expect(data.datasets['ticket_images'].current).toEqual({ '10001': thumbnail });
   });
 
   it('adds view parameters to the runtime data only when the surface has some', () => {
@@ -349,8 +349,8 @@ describe('Live Page sandbox', () => {
     document.querySelector('button')!.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0 }));
     await vi.waitFor(() => expect(received.some(message => (message as { type?: string }).type === 'kronn:page-action')).toBe(true));
     const message = received.find(entry => (entry as { type?: string }).type === 'kronn:page-action') as Record<string, unknown>;
-    expect(message.bindings).toEqual({ task: 't-1', column: '__col_done__' });
-    expect(message.binding_labels).toEqual({ task: 'Ship it', column: 'Done' });
+    expect(message['bindings']).toEqual({ task: 't-1', column: '__col_done__' });
+    expect(message['binding_labels']).toEqual({ task: 'Ship it', column: 'Done' });
     channel.port1.close();
   });
 
@@ -371,12 +371,12 @@ describe('Live Page sandbox', () => {
     channel.port1.onmessage = event => { received.push(event.data); };
     await expect(page.KronnDecideGate!('run-1', 'merge')).resolves.toMatchObject({ ok: false });
     const pending = page.KronnDecideGate!('run-1', 'request_changes', 'Fix the title');
-    await vi.waitFor(() => expect(received.some(message => message.type === 'kronn:page-gate')).toBe(true));
-    const request = received.find(message => message.type === 'kronn:page-gate')!;
+    await vi.waitFor(() => expect(received.some(message => message['type'] === 'kronn:page-gate')).toBe(true));
+    const request = received.find(message => message['type'] === 'kronn:page-gate')!;
     expect(request).toMatchObject({ run_id: 'run-1', decision: 'request_changes', comment: 'Fix the title' });
     window.dispatchEvent(new MessageEvent('message', { data: {
       type: 'kronn:page-gate-result', version: 1, channel_id: 'chan-gate',
-      request_id: request.request_id, run_id: 'run-1', ok: true, status: 'Running',
+      request_id: request['request_id'], run_id: 'run-1', ok: true, status: 'Running',
     } }));
     await expect(pending).resolves.toEqual({ ok: true, run_id: 'run-1', status: 'Running', error: null });
     channel.port1.close();
@@ -870,7 +870,7 @@ describe('Live Page sandbox', () => {
 
   it('exposes time-series points without JSON stringification', () => {
     const data = runtimeData(detail);
-    expect(data.datasets.latency.points[0].value).toEqual({ ms: 87 });
+    expect(data.datasets['latency'].points[0].value).toEqual({ ms: 87 });
     expect(data.page.data_revision).toBe(4);
   });
 });
@@ -959,7 +959,7 @@ describe('Live Page storage in the sandbox', () => {
       expect(storage.key(5)).toBeNull();
       expect(String(storage)).toBe('[object Storage]');
       // Named access reads and writes the same items, as on a real Storage.
-      (storage as unknown as Record<string, unknown>).level = 4;
+      (storage as unknown as Record<string, unknown>)['level'] = 4;
       expect(storage.getItem('level')).toBe('4');
       expect(Object.keys(storage)).toEqual(['best', '7', 'level']);
       expect(JSON.stringify(storage)).toBe('{"best":"3","7":"x","level":"4"}');
@@ -980,7 +980,7 @@ describe('Live Page storage in the sandbox', () => {
     const page = await load('<!doctype html><html><head><title>Game</title></head><body><script>'
       + "localStorage.setItem('best','3'); document.body.dataset.ok = localStorage.getItem('best')"
       + '</script></body></html>');
-    expect(page.document.body.dataset.ok).toBe('3');
+    expect(page.document.body.dataset['ok']).toBe('3');
     await page.close();
   });
 

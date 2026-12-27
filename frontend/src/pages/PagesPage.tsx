@@ -805,7 +805,7 @@ export function PagesPage({
   );
   // A board's column markers (`sentinel: true`) are the page's bookkeeping, not its data.
   const selectedDatasetRecords = useMemo(
-    () => selectedDatasetAllRecords.filter(record => record.sentinel !== true),
+    () => selectedDatasetAllRecords.filter(record => record['sentinel'] !== true),
     [selectedDatasetAllRecords],
   );
 
@@ -1034,7 +1034,7 @@ export function PagesPage({
   // the search field. The sections around are read before the delete.
   const deleteFolderKeepingFocus = async (folder: StepArtifactFolder, runIds: string[]) => {
     const sectionNode = (id: string) => [...window.document.querySelectorAll<HTMLElement>('.live-pages-list .collection-section')]
-      .find(node => node.dataset.sectionId === id) ?? null;
+      .find(node => node.dataset['sectionId'] === id) ?? null;
     const toggleIn = (node: Element | null) => node?.querySelector<HTMLElement>(':scope > .collection-section-header > .collection-section-toggle') ?? null;
     const sibling = (node: Element | null, side: 'nextElementSibling' | 'previousElementSibling') => {
       for (let next = node?.[side] ?? null; next; next = next[side]) {

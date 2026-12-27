@@ -194,11 +194,11 @@ export function resolveActionSkin(skin: ActionSkin | null, theme: ActionSkinThem
     out['--kac-accent-ink'] = toCss(accent);
   }
 
-  const radius = readLength(merged.radius, RADIUS_MAX);
+  const radius = readLength(merged['radius'], RADIUS_MAX);
   if (radius !== null) out['--kac-radius'] = `${radius}px`;
   const width = readLength(merged['border-width'], BORDER_WIDTH_MAX);
   if (width !== null) out['--kac-border-width'] = `${width}px`;
-  const font = merged.font;
+  const font = merged['font'];
   if (typeof font === 'string' && (ACTION_SKIN_FONTS as readonly string[]).includes(font)) {
     out['--kac-font'] = ACTION_SKIN_FONT_STACKS[font as ActionSkinFont];
   }

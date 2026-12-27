@@ -490,14 +490,14 @@ describe('api() wrapper', () => {
     setAuthToken('my-secret-token');
     await config.getLanguage();
     const [, opts] = fetchMock.mock.calls[0];
-    expect((opts as { headers: Record<string, string> }).headers.Authorization).toBe('Bearer my-secret-token');
+    expect((opts as { headers: Record<string, string> }).headers['Authorization']).toBe('Bearer my-secret-token');
     setAuthToken(null);
   });
 
   it('omits Authorization header when no token', async () => {
     await config.getLanguage();
     const [, opts] = fetchMock.mock.calls[0];
-    expect((opts as { headers: Record<string, string> }).headers.Authorization).toBeUndefined();
+    expect((opts as { headers: Record<string, string> }).headers['Authorization']).toBeUndefined();
   });
 
   it('prefixes apiBase to the URL when set', async () => {

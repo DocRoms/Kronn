@@ -143,12 +143,12 @@ export type ActivityActionHandler = (args: Readonly<Record<string, string>>) => 
  * makes, so the panel adds no second way to stop or resume anything.
  */
 export const ACTIVITY_ACTION_HANDLERS: Readonly<Record<string, ActivityActionHandler>> = {
-  stop_dispatch: args => discussionsApi.stopDispatch(args.discussion_id, args.dispatch_id),
-  cancel_workflow_run: args => workflowsApi.cancelRun(args.workflow_id, args.run_id),
-  resume_workflow_run: args => workflowsApi.resumeRun(args.run_id),
-  cancel_audit: args => projectsApi.cancelAudit(args.project_id),
+  stop_dispatch: args => discussionsApi.stopDispatch(args['discussion_id'], args['dispatch_id']),
+  cancel_workflow_run: args => workflowsApi.cancelRun(args['workflow_id'], args['run_id']),
+  resume_workflow_run: args => workflowsApi.resumeRun(args['run_id']),
+  cancel_audit: args => projectsApi.cancelAudit(args['project_id']),
   cancel_task_execution: args =>
-    orchestrationApi.cancelExecution(args.execution_id, 'Cancelled from the activity panel'),
+    orchestrationApi.cancelExecution(args['execution_id'], 'Cancelled from the activity panel'),
 };
 
 /** The label key of an action: it follows what the action does, never the row's type. */

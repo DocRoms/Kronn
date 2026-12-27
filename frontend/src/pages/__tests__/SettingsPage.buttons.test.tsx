@@ -109,7 +109,7 @@ function menuActionsOf(section: Element): Action[] {
     fireEvent.click(trigger);
     const menu = document.getElementById(trigger.getAttribute('aria-controls') ?? '');
     for (const item of menu?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? []) {
-      actions.push({ name: nameOf(item), danger: item.dataset.destructive === 'true' });
+      actions.push({ name: nameOf(item), danger: item.dataset['destructive'] === 'true' });
     }
     fireEvent.click(trigger);
   }
@@ -118,7 +118,7 @@ function menuActionsOf(section: Element): Action[] {
 
 /** Every action of the section: its buttons, then its menu entries. */
 const actionsOf = (section: Element): Action[] => [
-  ...buttonsOf(section).map(button => ({ name: nameOf(button), danger: button.dataset.variant === 'danger' })),
+  ...buttonsOf(section).map(button => ({ name: nameOf(button), danger: button.dataset['variant'] === 'danger' })),
   ...menuActionsOf(section),
 ];
 
@@ -176,7 +176,7 @@ describe('Settings buttons (KT-1925)', () => {
         const isAction = button.matches('.ui-button, .ui-icon-button');
         const isState = STATE_CONTROLS.some(cls => button.classList.contains(cls));
         expect(isAction || isState, `${section.id}: "${nameOf(button)}" {${button.className}}`).toBe(true);
-        if (isAction) expect(button.dataset.variant, nameOf(button)).toMatch(/^(primary|neutral|ghost|danger)$/);
+        if (isAction) expect(button.dataset['variant'], nameOf(button)).toMatch(/^(primary|neutral|ghost|danger)$/);
       }
       expect(section.querySelector(DELETED_CLASSES.map(cls => `.${cls}`).join(', ')), section.id).toBeNull();
     }

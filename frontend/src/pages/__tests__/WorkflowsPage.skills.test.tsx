@@ -127,7 +127,7 @@ afterEach(() => {
   mockSkillsApi.delete.mockReset();
   mockProjectsApi.usedSkills.mockReset();
   mockProjectsApi.usedSkillFile.mockReset();
-  delete (window as unknown as Record<string, unknown>).leak;
+  delete (window as unknown as Record<string, unknown>)['leak'];
 });
 
 const wrap = async (ui: React.ReactElement) => {
@@ -301,7 +301,7 @@ describe('WorkflowsPage — skills (KT-914)', () => {
     const content = within(sheet).getByTestId('skill-content');
     expect(within(content).getByRole('heading', { level: 1, name: 'Review carefully' })).toBeInTheDocument();
     expect(sheet.querySelector('script, img, [onerror]')).toBeNull();
-    expect((window as unknown as Record<string, unknown>).leak).toBeUndefined();
+    expect((window as unknown as Record<string, unknown>)['leak']).toBeUndefined();
 
     // The row that was opened is the active one.
     expect(within(group('kind:skills')).getByRole('button', { name: 'Ouvrir Review' })).toHaveAttribute('aria-current', 'true');
@@ -603,7 +603,7 @@ describe('WorkflowsPage — skills used from a repository (KT-921)', () => {
     expect(within(content).getByRole('heading', { level: 1, name: 'Move the block' })).toBeInTheDocument();
     expect(within(content).getByText('codemod').tagName).toBe('STRONG');
     expect(sheet.querySelector('script, img, [onerror]')).toBeNull();
-    expect((window as unknown as Record<string, unknown>).leak).toBeUndefined();
+    expect((window as unknown as Record<string, unknown>)['leak']).toBeUndefined();
 
     fireEvent.click(within(content).getByRole('button', { name: 'Source' }));
     expect(within(content).getByTestId('content-source').textContent).toBe(BLOCK_MD);

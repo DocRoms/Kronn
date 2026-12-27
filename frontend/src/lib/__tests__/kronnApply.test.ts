@@ -42,10 +42,10 @@ describe('parseKronnApply — accepted variants', () => {
     expect(unreadable).toBeNull();
     expect(blocks).toHaveLength(1);
     const parsed = blocks[0].parsed;
-    expect(parsed.name).toBe('Insider Eureka Search');
-    expect(parsed.base_url).toBe('https://ineureka.api.useinsider.com');
-    expect(parsed.endpoints).toHaveLength(2);
-    expect(parsed.fields).toEqual([
+    expect(parsed['name']).toBe('Insider Eureka Search');
+    expect(parsed['base_url']).toBe('https://ineureka.api.useinsider.com');
+    expect(parsed['endpoints']).toHaveLength(2);
+    expect(parsed['fields']).toEqual([
       { label: 'X-AUTH-TOKEN', value: '' },
       { label: 'Partner ID (p)', value: '' },
       { label: 'Locale (l)', value: '' },

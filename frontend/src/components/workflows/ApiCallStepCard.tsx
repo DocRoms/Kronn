@@ -177,7 +177,7 @@ export function ApiCallStepCard({
       }
       const res = await workflowsApi.testApiCall({ step: stepToSend, project_id: effectiveProjectId });
       if (res.success && res.envelope && typeof res.envelope === 'object' && !Array.isArray(res.envelope) && 'data' in res.envelope) {
-        setResponse(res.envelope.data);
+        setResponse(res.envelope['data']);
       } else {
         setResponseError(res.error ?? t('wf.apicall.testFailed'));
       }

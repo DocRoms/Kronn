@@ -631,7 +631,7 @@ export function CollectionShell<TItem>({
     rangeAnchorRef.current = id;
     if (range && anchor != null && anchor !== id) {
       const boxes = sidebarRef.current?.querySelectorAll<HTMLElement>('.collection-row-check') ?? [];
-      const order = [...new Set(Array.from(boxes, box => box.closest<HTMLElement>('[data-row-id]')?.dataset.rowId ?? ''))];
+      const order = [...new Set(Array.from(boxes, box => box.closest<HTMLElement>('[data-row-id]')?.dataset['rowId'] ?? ''))];
       const from = order.indexOf(anchor);
       const to = order.indexOf(id);
       if (from >= 0 && to >= 0) {

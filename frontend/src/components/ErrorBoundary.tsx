@@ -13,7 +13,7 @@ interface State {
   error: Error | null;
 }
 
-const ERROR_MESSAGES: Record<string, string> = {
+const ERROR_MESSAGES: Record<string, string> & { fr: string } = {
   fr: 'Une erreur est survenue.',
   en: 'Something went wrong.',
   es: 'Algo salió mal.',

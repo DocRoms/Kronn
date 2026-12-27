@@ -84,15 +84,15 @@ export function stepDisplaySummary(kind: string | null | undefined, output: stri
   const envelope = parseEnvelope(output);
   if (!envelope || envelope.before.trim() || withoutSignals(envelope.after)) return null;
   const value = envelope.value;
-  if (!record(value) || value.status !== 'OK' || !record(value.data)) return null;
+  if (!record(value) || value['status'] !== 'OK' || !record(value['data'])) return null;
   if (kind === 'TaskBoard') {
-    const { tag, counts } = value.data;
+    const { tag, counts } = value['data'];
     if (typeof tag !== 'string' || !record(counts)) return null;
     const { todo, in_progress, done } = counts;
     if (!count(todo) || !count(in_progress) || !count(done)) return null;
     return t('run.boardSummary', tag, todo, in_progress, done);
   }
-  const { page_id, data_revision, changed_datasets, unchanged_datasets, points_added } = value.data;
+  const { page_id, data_revision, changed_datasets, unchanged_datasets, points_added } = value['data'];
   if (typeof page_id !== 'string' || !count(data_revision) || !count(points_added)
     || !Array.isArray(changed_datasets) || !Array.isArray(unchanged_datasets)) return null;
   return t('run.artifactSummary', page_id, data_revision, changed_datasets.length, unchanged_datasets.length, points_added);

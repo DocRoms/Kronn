@@ -313,7 +313,7 @@ function TriageManifestPanel({
   t: (key: string, ...args: (string | number)[]) => string;
 }) {
   const { tp } = useT();
-  const [openCat, setOpenCat] = useState<Record<string, boolean>>({
+  const [openCat, setOpenCat] = useState({
     clear: false,
     decided: true,
     mocked: true,
@@ -328,7 +328,7 @@ function TriageManifestPanel({
     blocked: manifest.blocked.length,
   };
 
-  const toggle = (cat: string) => setOpenCat(s => ({ ...s, [cat]: !s[cat] }));
+  const toggle = (cat: keyof typeof openCat) => setOpenCat(s => ({ ...s, [cat]: !s[cat] }));
 
   return (
     <div className="wf-triage-manifest">

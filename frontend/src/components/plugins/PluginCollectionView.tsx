@@ -150,10 +150,10 @@ export function PluginCollectionView({ state }: { state: McpPageState }) {
   ];
   // A saved project that no longer exists reads as "all" (`selectedProjectId`).
   const filterValues: Record<string, string> = {};
-  if (mcpKindFilter !== 'all') filterValues.kind = mcpKindFilter;
-  if (selectedProjectId !== '__all__') filterValues.project = selectedProjectId;
-  if (mcpHealthFilter !== 'all') filterValues.health = mcpHealthFilter;
-  if (mcpSyncFilter !== 'all') filterValues.sync = mcpSyncFilter;
+  if (mcpKindFilter !== 'all') filterValues['kind'] = mcpKindFilter;
+  if (selectedProjectId !== '__all__') filterValues['project'] = selectedProjectId;
+  if (mcpHealthFilter !== 'all') filterValues['health'] = mcpHealthFilter;
+  if (mcpSyncFilter !== 'all') filterValues['sync'] = mcpSyncFilter;
   const sorts: CollectionSortOption[] = (['name', 'kind', 'scope'] as const).map(value => ({ value, label: t(SORT_LABEL_KEYS[value]) }));
   const menuActions: CollectionMenuAction[] = [];
   if (totalConfigs > 0) menuActions.push({ id: 'export', label: t('mcp.portability.exportTitle'), icon: <Download size={14} />, onSelect: () => setPortabilityMode('export') });

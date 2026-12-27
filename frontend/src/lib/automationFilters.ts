@@ -165,7 +165,7 @@ export function countAutomationProjects(
   const counts: Record<string, number> = { all: 0 };
   for (const resource of resources) {
     if (!matchesAutomationFilters(resource, filters, ['projectId'])) continue;
-    counts.all += 1;
+    counts['all'] += 1;
     const ids = automationProjectIds(resource);
     for (const id of ids.length === 0 ? [AUTOMATION_NO_PROJECT] : ids) {
       counts[id] = (counts[id] ?? 0) + 1;

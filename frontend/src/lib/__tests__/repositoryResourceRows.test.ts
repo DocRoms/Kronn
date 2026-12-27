@@ -101,10 +101,10 @@ describe('repository resource rows', () => {
       skills_available: [skill({ id: 'rust', name: 'Rust', provenance: 'kronn', status: 'kronn_only' })],
     }));
     const byName = Object.fromEntries([...rows.skills, ...rows.catalog].map(row => [row.name, row]));
-    expect(byName.Lint).toMatchObject({ state: 'native_skill', primary: 'use_native', presence: 'repository', origins: ['.claude'] });
-    expect(byName.Ref).toMatchObject({ state: 'up_to_date', primary: 'view', scope: 'referenced', presence: 'both' });
-    expect(byName.Docs).toMatchObject({ state: 'repository_only', primary: 'attach', attachOnly: true, scope: 'catalog' });
-    expect(byName.Rust).toMatchObject({ state: 'catalog', primary: 'attach', presence: 'kronn', pathExists: false });
+    expect(byName['Lint']).toMatchObject({ state: 'native_skill', primary: 'use_native', presence: 'repository', origins: ['.claude'] });
+    expect(byName['Ref']).toMatchObject({ state: 'up_to_date', primary: 'view', scope: 'referenced', presence: 'both' });
+    expect(byName['Docs']).toMatchObject({ state: 'repository_only', primary: 'attach', attachOnly: true, scope: 'catalog' });
+    expect(byName['Rust']).toMatchObject({ state: 'catalog', primary: 'attach', presence: 'kronn', pathExists: false });
   });
 
   it('resends only the skills already attached when attaching another one', () => {

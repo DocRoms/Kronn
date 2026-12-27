@@ -104,7 +104,7 @@ describe('AccessLevelControl', () => {
     render(<AccessLevelControl target={ROOM} />);
     const origin = await screen.findByTestId('access-origin');
     expect(origin.textContent).toBe('access.origin.inherited.instance');
-    expect(origin.dataset.state).toBe('inherited');
+    expect(origin.dataset['state']).toBe('inherited');
     expect(select().value).toBe('inherit');
     expect(within(select()).getByRole('option', { name: 'access.inheritWith:trust.level.trusted|access.source.instance' }))
       .toBeTruthy();
@@ -117,7 +117,7 @@ describe('AccessLevelControl', () => {
     render(<AccessLevelControl target={ROOM} />);
     const origin = await screen.findByTestId('access-origin');
     expect(origin.textContent).toBe('access.origin.own.room');
-    expect(origin.dataset.state).toBe('own');
+    expect(origin.dataset['state']).toBe('own');
     expect(select().value).toBe('trusted');
     fireEvent.change(select(), { target: { value: 'inherit' } });
     await waitFor(() => expect(trustMock.clear).toHaveBeenCalledWith('room', 'r1', undefined));
@@ -742,7 +742,7 @@ describe('the words of the raise confirmation, in every locale', () => {
       expect(text['trust.panel.closed.runtimes'], locale).toMatch(/Docker.*Podman.*Kubernetes/);
       expect(text['trust.panel.closed.runtimes'], locale).toContain(text['projects.validationsAccess.trustDocker']);
     }
-    const fr = dictionaries.fr;
+    const fr = dictionaries['fr'];
     // The network and Kronn's own API stay open: the agents' MCP bridge goes through it.
     expect(fr['trust.panel.reachable.network']).toMatch(/réseau/);
     expect(fr['trust.panel.reachable.kronnApi']).toMatch(/API de Kronn/);
@@ -768,7 +768,7 @@ describe('the words of the raise confirmation, in every locale', () => {
       expect(NEVER.map(kind => text[`trust.never.${kind}`]).join(' '), locale)
         .not.toMatch(/jamais lisibles|never readable|nunca son legibles/i);
     }
-    const fr = dictionaries.fr;
+    const fr = dictionaries['fr'];
     expect(fr['trust.control.vaultUnavailable']).toMatch(/sandbox-exec ni bubblewrap/);
     expect(fr['trust.panel.vaultUnavailable']).toMatch(/indisponible sur cette machine/);
     expect(`${fr['trust.control.vaultUnavailable']} ${fr['trust.panel.vaultUnavailable']}`).not.toMatch(/coffre/);
