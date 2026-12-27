@@ -11,6 +11,7 @@ import type {
   GitBlameLine, GitCommitDetail, SourceDirectoryListing, SourceFileNode,
 } from '../types/generated';
 import { useT } from '../lib/I18nContext';
+import { SOURCE_ROW_PX, useSourceWindow } from '../hooks/useSourceWindow';
 import { useDialogFocus } from '../hooks/useDialogFocus';
 import { highlightLine as highlightSourceLine, languageForPath } from '../lib/diff-syntax';
 import { buildHtmlPreviewDocument } from '../lib/html-preview';
@@ -409,12 +410,6 @@ function SourceCodeViewerProject({ projectId, initialPath, initialLine, onOpenCo
   const contentLoading = selectedPath !== null && !contentIsCurrent;
   // A deep link lands on its line once that file is the one displayed.
   const targetLine = initialLine && selectedPath === initialPath ? initialLine : null;
-  useEffect(() => {
-    if (!targetLine || content === null) return;
-    contentRef.current
-      ?.querySelector(`[data-line="${targetLine}"]`)
-      ?.scrollIntoView({ block: 'center', inline: 'nearest' });
-  }, [content, targetLine]);
   const isHtmlFile = Boolean(selectedPath && HTML_FILE_PATH.test(selectedPath));
   const blameIsCurrent = annotate
     && blameResult?.projectId === projectId
@@ -509,18 +504,33 @@ function SourceCodeViewerProject({ projectId, initialPath, initialLine, onOpenCo
     setCurrentMatchIdx(0);
   }, [currentMatchIdx, filesWithMatches, onPathChange, searchResults, selectedPath, totalMatches]);
 
-  useEffect(() => {
+  const source = useSourceWindow(selectedPath, content, targetLine, trimmedSearchQuery, currentMatchIdx);
+  const { visible, start, before, active } = source;
+  const highlighted = useMemo(() => visible.map(line =>
+    highlightSourceLine(line, syntaxLanguage) || '&nbsp;'), [visible, syntaxLanguage]);
+
+  // A scroll paints marks for the newly mounted lines. Only new navigation
+  // (second effect) moves the viewport, never an annotation refresh.
+  useLayoutEffect(() => {
     const container = contentRef.current;
-    if (!container) return;
+    if (!container || contentView !== 'code') return;
     removeSourceHighlights(container);
-    const query = searchQuery.trim();
-    if (!query || content === null) return;
-    const count = applySourceHighlights(container, query, currentMatchIdx);
-    if (count > 0) {
-      const active = container.querySelector(`mark[data-source-hl="${currentMatchIdx % count}"]`);
-      active?.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' });
+    if (trimmedSearchQuery && content !== null) {
+      applySourceHighlights(container, trimmedSearchQuery, active, before);
     }
-  });
+  }, [trimmedSearchQuery, active, before, highlighted, content, selectedPath, contentView]);
+
+  useLayoutEffect(() => {
+    const container = contentRef.current;
+    if (!container || contentView !== 'code' || content === null) return;
+    if (trimmedSearchQuery && active >= 0) {
+      container.querySelector(`mark[data-source-hl="${active}"]`)
+        ?.scrollIntoView({ block: 'center', inline: 'nearest' });
+    } else if (targetLine) {
+      container.querySelector(`[data-line="${targetLine}"]`)
+        ?.scrollIntoView({ block: 'center', inline: 'nearest' });
+    }
+  }, [trimmedSearchQuery, currentMatchIdx, active, targetLine, content, selectedPath, contentView]);
 
   if (treeLoading) {
     return (
@@ -685,7 +695,13 @@ function SourceCodeViewerProject({ projectId, initialPath, initialLine, onOpenCo
             )}
           </header>
         )}
-        <div ref={contentRef} className="source-code-scroll">
+        <div
+          ref={contentRef}
+          className="source-code-scroll"
+          onScroll={event => {
+            if (source.windowed && contentView === 'code') source.onScroll(event.currentTarget.scrollTop);
+          }}
+        >
           {contentLoading ? (
             <div className="source-state">
               <Loader2 size={15} className="spin" /> {t('projects.source.loadingFile')}
@@ -706,8 +722,15 @@ function SourceCodeViewerProject({ projectId, initialPath, initialLine, onOpenCo
               <p>{t('projects.source.previewLimitations')}</p>
             </div>
           ) : content !== null ? (
-            <pre className="source-code">
-              {content.split('\n').map((line, index) => {
+            <pre
+              className="source-code"
+              style={source.windowed ? {
+                lineHeight: `${SOURCE_ROW_PX}px`, paddingTop: 10 + source.top, paddingBottom: 18 + source.bottom,
+                overflowAnchor: 'none',
+              } : undefined}
+            >
+              {highlighted.map((html, offset) => {
+                const index = start + offset;
                 const blame = blameByLine.get(index + 1);
                 const blameLabel = blame ? formatBlame(blame, locale) : blameLoading ? '…' : '—';
                 const isTarget = targetLine === index + 1;
@@ -715,7 +738,7 @@ function SourceCodeViewerProject({ projectId, initialPath, initialLine, onOpenCo
                   <span
                     className={isTarget ? 'source-line source-line--target' : 'source-line'}
                     data-line={index + 1}
-                    key={`${index}-${line.slice(0, 12)}`}
+                    key={index}
                   >
                     {annotate && (
                       // Keep the table cell as the layout owner and the button as
@@ -742,9 +765,7 @@ function SourceCodeViewerProject({ projectId, initialPath, initialLine, onOpenCo
                     <span className="source-line-number" aria-hidden="true">{index + 1}</span>
                     <code
                       className="hljs"
-                      dangerouslySetInnerHTML={{
-                        __html: highlightSourceLine(line, syntaxLanguage) || '&nbsp;',
-                      }}
+                      dangerouslySetInnerHTML={{ __html: html }}
                     />
                   </span>
                 );
@@ -1056,41 +1077,40 @@ function removeSourceHighlights(container: HTMLElement) {
   });
 }
 
-function applySourceHighlights(container: HTMLElement, query: string, activeIndex: number): number {
+function applySourceHighlights(container: HTMLElement, query: string, activeIndex: number, before: number) {
   const lowerQuery = query.toLowerCase();
-  const matches: Array<{ node: Text; start: number }> = [];
+  let index = before;
   container.querySelectorAll('.source-line code').forEach(code => {
+    // Syntax colours can split one occurrence across several text nodes.
+    // Count once per occurrence and mark each intersecting piece in place.
+    const text = (code.textContent ?? '').toLowerCase();
+    let match = text.indexOf(lowerQuery);
+    if (match < 0) return;
     const walker = document.createTreeWalker(code, NodeFilter.SHOW_TEXT);
-    while (walker.nextNode()) {
-      const node = walker.currentNode as Text;
-      const lower = (node.textContent ?? '').toLowerCase();
-      let offset = lower.indexOf(lowerQuery);
-      while (offset >= 0) {
-        matches.push({ node, start: offset });
-        offset = lower.indexOf(lowerQuery, offset + lowerQuery.length);
+    const pieces: Array<{ node: Text; start: number; end: number; index: number }> = [];
+    let base = 0;
+    while (match >= 0 && walker.nextNode()) {
+      const node = walker.currentNode;
+      if (!(node instanceof Text)) continue;
+      const end = base + node.length;
+      while (match >= 0 && match < end) {
+        pieces.push({
+          node, start: Math.max(0, match - base), end: Math.min(end, match + query.length) - base, index,
+        });
+        if (match + query.length > end) break;
+        index++;
+        match = text.indexOf(lowerQuery, match + lowerQuery.length);
       }
+      base = end;
     }
-  });
-  if (matches.length === 0) return 0;
-  const safeActive = activeIndex % matches.length;
-  const grouped = new Map<Text, Array<{ start: number; index: number }>>();
-  matches.forEach((match, index) => {
-    const entries = grouped.get(match.node) ?? [];
-    entries.push({ start: match.start, index });
-    grouped.set(match.node, entries);
-  });
-  for (const [node, entries] of grouped) {
-    entries.sort((a, b) => b.start - a.start).forEach(({ start, index }) => {
-      const text = node.textContent ?? '';
-      if (start + query.length > text.length) return;
-      node.splitText(start + query.length);
-      const matchNode = node.splitText(start);
+    for (const piece of pieces.reverse()) {
+      piece.node.splitText(piece.end);
+      const matchNode = piece.node.splitText(piece.start);
       const mark = document.createElement('mark');
-      mark.setAttribute(SOURCE_HIGHLIGHT_ATTR, String(index));
-      mark.dataset['active'] = String(index === safeActive);
+      mark.setAttribute(SOURCE_HIGHLIGHT_ATTR, String(piece.index));
+      mark.dataset['active'] = String(piece.index === activeIndex);
       matchNode.parentNode?.replaceChild(mark, matchNode);
       mark.appendChild(matchNode);
-    });
-  }
-  return matches.length;
+    }
+  });
 }
