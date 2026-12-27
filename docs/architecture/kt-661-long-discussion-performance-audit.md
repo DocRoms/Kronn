@@ -52,7 +52,7 @@ alone does not establish a user-visible duration.
    [src: file: frontend/src/pages/DiscussionsPage.tsx#transcriptElements]
    Each normal item creates a
    `MessageBubble`; tool groups create `ToolCallsGroup`.
-   [src: file: frontend/src/pages/DiscussionsPage.tsx:4244-4303#MessageBubble]
+   [src: file: frontend/src/pages/DiscussionsPage.tsx:4253-4312#MessageBubble]
 2. Before mapping rows, the page filters notes, projects messages into
    conversation order and builds lookup maps, memoized per transcript change;
    the memoized element list then makes several more passes to calculate
@@ -79,10 +79,10 @@ alone does not establish a user-visible duration.
    [src: file: frontend/src/components/MessageBubble.tsx#MAX_MARKDOWN_CHARS]
 5. The active-detail change also triggers an effect that filters the complete
    array to mark the discussion seen.
-   [src: file: frontend/src/pages/DiscussionsPage.tsx:2023-2037#markDiscussionSeen]
+   [src: file: frontend/src/pages/DiscussionsPage.tsx:2031-2045#markDiscussionSeen]
    The code-count refresh
    effect is similarly keyed to the message-array length.
-   [src: file: frontend/src/pages/DiscussionsPage.tsx:2178-2205#setPendingFilesCount]
+   [src: file: frontend/src/pages/DiscussionsPage.tsx:2186-2213#setPendingFilesCount]
 
 ### Scrolling and streaming
 
@@ -97,10 +97,11 @@ alone does not establish a user-visible duration.
 3. Incoming stream chunks are buffered and flush at most once per animation
    frame into the discussion streaming map.
    [src: file: frontend/src/hooks/useRafBatchedStream.ts#useRafBatchedStream]
-   The active streaming text is
-   deferred before being passed to the streaming reply renderer.
-   [src: file: frontend/src/pages/DiscussionsPage.tsx#deferredStreamingText]
-   [src: file: frontend/src/pages/DiscussionsPage.tsx#deferredStreamingText]
+   The live reply receives deferred text and elapsed time through a context
+   slot at its turn. Changes to these values leave the stored row projection
+   intact. Search selects one message ID directly (KT-1051).
+   [src: file: frontend/src/pages/DiscussionsPage.tsx#StreamingReplySlot]
+   [src: file: frontend/src/pages/DiscussionsPage.tsx#transcriptElements]
 
 ## Findings and priorities
 

@@ -1,4 +1,4 @@
-import { Fragment, useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo, useDeferredValue } from 'react';
+import { createContext, useContext, type ReactNode, Fragment, useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo, useDeferredValue } from 'react';
 import type { MediaRetry } from '../lib/mediaRunResult';
 import { workflowExecLines } from '../lib/agentExecLines';
 import { projectPath, type ProjectLocation, type SettingsIntent } from '../lib/routes';
@@ -192,6 +192,14 @@ function newClientMessageId(): string {
 /** KT-1936 — a one-off agent's reply: its mode is not known before the reply
  *  names its model. */
 const ONE_OFF_REPLY_MODEL: AgentIdentityModel = { kind: 'providerDefault' };
+
+// A live reply stays next to the turn that requested it, even when other
+// turns follow. Only that slot consumes the changing stream and timer.
+const StreamingReplyContext = createContext<ReactNode>(null);
+
+function StreamingReplySlot() {
+  return useContext(StreamingReplyContext);
+}
 
 interface GlobalSearchTarget {
   discussionId: string;
@@ -4073,6 +4081,33 @@ export function DiscussionsPage({
   // The transcript elements are reused while nothing they show changed, so an
   // unrelated page update does not rebuild and re-reconcile every bubble.
   const stableNavigate = useStableCallback(onNavigate);
+  const streamingReply = activeDiscussion && visibleStreamingReply ? (
+    <StreamingAgentReplyMessage
+      replyId={visibleStreamingReply.id}
+      discussionId={activeDiscussion.id}
+      replyIds={replyIds}
+      agent={visibleStreamingReply.agent}
+      triggerMessageId={visibleStreamingReply.triggerMessageId}
+      elapsed={sendingElapsed}
+      text={deferredStreamingText}
+      logs={agentLogs}
+      waitingUpstream={durablePartial?.dispatch?.progress_phase === 'upstream_wait'}
+      showLogs={showLogs}
+      onToggleLogs={toggleLogs}
+      recovering={streamLost || durablePartial?.dispatch?.last_error === 'backend_restarted'}
+      recoveryLabel={
+        durablePartial?.dispatch?.last_error === 'backend_restarted'
+          ? t('disc.streamRestartSaved', durablePartial.dispatch.attempts ?? 1)
+          : streamLost
+            ? t('disc.streamDisconnectedSaved')
+            : null
+      }
+      agentLabel={recoveryAgentLabel}
+      role={visibleStreamingReply.agent === activeDiscussion.agent ? 'main' : 'oneOff'}
+      model={visibleStreamingReply.agent === activeDiscussion.agent ? activeAgentModel : ONE_OFF_REPLY_MODEL}
+    />
+  ) : null;
+
   const transcriptElements = useMemo(() => {
     if (!activeDiscussion) return null;
         const { msgs, messagesById, repliesByTarget } = transcriptIndex;
@@ -4159,34 +4194,8 @@ export function DiscussionsPage({
           if (orchState[activeDiscussion.id]?.active) return null;
           const replies = messageIds.flatMap(messageId => pendingByAnchor.get(messageId) ?? []);
           return replies.map(reply => (
-            reply.id === visibleStreamingReply?.id && (sending || !!resilientStreamingText)
-              ? (
-                  <StreamingAgentReplyMessage
-                    key={reply.id}
-                    replyId={reply.id}
-                    discussionId={activeDiscussion.id}
-                    replyIds={replyIds}
-                    agent={reply.agent}
-                    triggerMessageId={reply.triggerMessageId}
-                    elapsed={sendingElapsed}
-                    text={deferredStreamingText}
-                    logs={agentLogs}
-                    waitingUpstream={durablePartial?.dispatch?.progress_phase === 'upstream_wait'}
-                    showLogs={showLogs}
-                    onToggleLogs={toggleLogs}
-                    recovering={streamLost || durablePartial?.dispatch?.last_error === 'backend_restarted'}
-                    recoveryLabel={
-                      durablePartial?.dispatch?.last_error === 'backend_restarted'
-                        ? t('disc.streamRestartSaved', durablePartial.dispatch.attempts ?? 1)
-                        : streamLost
-                          ? t('disc.streamDisconnectedSaved')
-                          : null
-                    }
-                    agentLabel={recoveryAgentLabel}
-                    role={reply.agent === activeDiscussion.agent ? 'main' : 'oneOff'}
-                    model={reply.agent === activeDiscussion.agent ? activeAgentModel : ONE_OFF_REPLY_MODEL}
-                    />
-                )
+            reply.id === visibleStreamingReplyId
+              ? <StreamingReplySlot key={reply.id} />
               : (
                   <PendingAgentReplyMessage
                     key={reply.id}
@@ -4374,16 +4383,15 @@ export function DiscussionsPage({
             </Fragment>
           );
         });
-  }, [activeAgentModel, activeContextFiles, activeDiscussion, activeExternalConnection, activeSharedTo, activeUndeliveredHint, agentLogs, attachmentsByMessageId, inertMentionsByMessage,
-    chainableQPs, copiedMsgId, customApiHelperIds, deferredStreamingText, deletingMessageIds, discussionActionsByMessageId,
-    durablePartial, editingMsgId, editingText, expandedSummaryMsgId, externalConnectionAliases,
+  }, [activeAgentModel, activeContextFiles, activeDiscussion, activeExternalConnection, activeSharedTo, activeUndeliveredHint, attachmentsByMessageId, inertMentionsByMessage,
+    chainableQPs, copiedMsgId, customApiHelperIds, deletingMessageIds, discussionActionsByMessageId,
+    editingMsgId, editingText, expandedSummaryMsgId, externalConnectionAliases,
     globalSearchTarget, handleDiscussionActionChanged, handleMsgCopy, handleMsgDelete, handleMsgEditCancel,
     handleMsgEditStart, handleMsgExpandSummary, handleMsgReply, handleMsgTts, handleReplyNavigate,
     handleRetryAgentDispatch, hasFullAccess, fullAccessMigrated, locale, mediaJobsByMessage,
     stableNavigate, openMediaAsset, retryMediaGeneration, orchState, pendingFileMsgIds,
-    pendingReplySlots, recoveryAgentLabel, replyIds, resilientStreamingText, sending, sendingElapsed, streamLost,
-    showLogs, toggleLogs, stableEditMessage, stableLaunchQp, stableOpenActionDiscussion, stableRetry,
-    t, transcriptIndex, ttsPlayingMsgId, ttsState, visibleStreamingReply,
+    pendingReplySlots, replyIds, sending, stableEditMessage, stableLaunchQp, stableOpenActionDiscussion, stableRetry,
+    t, transcriptIndex, ttsPlayingMsgId, ttsState, visibleStreamingReplyId,
     showOrchestrationMessages, expandedOrchestrationRuns, toggleOrchestrationRun, settledNotices]);
 
   return (
@@ -4833,7 +4841,9 @@ export function DiscussionsPage({
               <MessageCompactContext.Provider value={compactMessageActions}>
               <MessageFoldContext.Provider value={messageFoldStore}>
               <QuestionRevealContext.Provider value={revealQuestion}>
-              {transcriptElements}
+              <StreamingReplyContext.Provider value={streamingReply}>
+                {transcriptElements}
+              </StreamingReplyContext.Provider>
 
               {(activeDiscussion.active_workflow_steps ?? []).map(step => (
                 <WorkflowStepActivityBubble

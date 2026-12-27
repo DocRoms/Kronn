@@ -140,6 +140,7 @@ Release notes for 0.9.3 and earlier are available in the
 
 ### Changed
 
+- Discussions keep the saved messages in place as a live reply grows, reducing the work done on every text update (KT-1051).
 - Tasks: an agent can take a free task and start it in one step, and create a
   task's ticket in the tracker its project declares (GitHub, GitLab or Jira). If
   the tracker's answer is lost, Kronn looks for the ticket and never creates a
