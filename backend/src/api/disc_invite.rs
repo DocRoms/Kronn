@@ -2644,8 +2644,12 @@ pub struct CliToolsRequest {
     stale_tools: Option<Vec<String>>,
 }
 
+mod recovery;
+
 #[derive(Serialize)]
 pub struct CliToolsResponse {
+    #[serde(flatten)]
+    work: Option<recovery::Snapshot>,
     session_pk: i64,
     self_alias: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -2713,8 +2717,13 @@ pub async fn cli_tools(
                 })?;
                 Some(rows.collect::<rusqlite::Result<Vec<_>>>()?)
             };
+            let work = active_tasks
+                .as_ref()
+                .map(|_| recovery::snapshot(&tx, session_pk, &room))
+                .transpose()?;
             tx.commit()?;
             Ok(Some(CliToolsResponse {
+                work,
                 session_pk,
                 self_alias,
                 active_tasks,
@@ -4216,6 +4225,115 @@ mod tests {
         .await
         .0;
         assert!(again.success, "{:?}", again.error);
+    }
+
+    #[tokio::test]
+    async fn recovery_scopes_running_work_and_local_pull_observations_to_the_proven_seat() {
+        let state = make_state_with_disc("home").await;
+        let (me, peer) = state.db.with_conn(|conn| {
+            let join = |id| db::discussion_sessions::join_disc_session_resumable(conn, "home", "Codex", id);
+            let seats = (join("self")?, join("peer")?);
+            let (me, peer) = (seats.0.session_pk, seats.1.session_pk);
+            conn.execute_batch(
+                "INSERT INTO workflows (id,name,trigger_json,steps_json,created_at,updated_at)
+                    VALUES ('wf','wf','{}','[]','now','now');
+                 INSERT INTO discussions (id, project_id, title, created_at, updated_at)
+                    VALUES ('other','p-test','Other','now','now');
+                 INSERT INTO orchestration_runs (id, discussion_id, created_at, updated_at)
+                    VALUES ('o','home','now','now');
+                 INSERT INTO planning_tasks (id, task_number, title, status, created_at, updated_at)
+                    VALUES ('a',1,'mine','in_progress','now','now'),
+                           ('b',2,'peer','in_progress','now','now'),
+                           ('c',3,'ended','done','now','now');
+                 INSERT INTO planning_task_links (id,task_id,label,url)
+                    VALUES ('a','a','PR','https://github.com/org/repo/pull/42?x=private'),
+                           ('b','b','peer','https://github.com/org/repo/pull/43'),
+                           ('c','a','closed','https://github.com/org/repo/pull/44'),
+                           ('d','a','other','https://gitlab.example/org/repo/-/merge_requests/42'),
+                           ('e','a','issue','https://github.com/org/repo/issues/42'),
+                           ('f','a','unsafe','https://private@github.com/org/repo/pull/42');
+                 INSERT INTO pull_request_ci (discussion_id,repository,number,head_sha,state,closed,changed_at,checked_at)
+                    VALUES ('home','org/repo',42,'sha','green',0,'before','now'),
+                           ('other','org/repo',42,'sha','red',0,'before','later'),
+                           ('home','org/repo',43,'sha','red',0,'before','later'),
+                           ('home','org/repo',44,'sha','red',1,'before','later');"
+            )?;
+            conn.execute("INSERT INTO task_executions
+                (id,orchestration_run_id,task_id,parent_discussion_id,status,principal_cli_session_id,created_at,updated_at)
+                VALUES ('mine','o','a','home','Working',?1,'now','now'),
+                       ('theirs','o','b','home','Working',?2,'now','now'),
+                       ('done','o','c','home','Done',?1,'now','now')", rusqlite::params![me,peer])?;
+            conn.execute("INSERT INTO workflow_runs (id,workflow_id,status,started_at,launch_cli_session_id)
+                VALUES ('waiting','wf','WaitingApproval','now',?1), ('peer','wf','Running','now',?2),
+                       ('finished','wf','Success','now',?1), ('old','wf','Running','now',NULL)",
+                rusqlite::params![me,peer])?;
+            conn.execute("INSERT INTO media_jobs
+                (id,modality,status,connection_id,model,prompt,scheduled_at,deadline_at,created_at,updated_at,launch_cli_session_id)
+                VALUES ('media','image','pending','c','m','private','now','later','now','now',?1),
+                       ('other','image','running','c','m','private','now','later','now','now',?2)",
+                rusqlite::params![me,peer])?;
+            conn.execute_batch("INSERT INTO agent_resume_jobs
+                (id,discussion_id,target_agent_json,task_execution_id,kind,dedupe_key,reason,scheduled_at,created_at,updated_at)
+                VALUES ('wake','home','{}','mine','Wake','k','private','now','now','now'),
+                       ('peer-wake','home','{}','theirs','Wake','l','private','now','now','now');")?;
+            Ok(seats)
+        }).await.expect("seed active and unrelated work");
+        let read = |resume_token| {
+            cli_tools(
+                State(state.clone()),
+                Path("home".into()),
+                Json(CliToolsRequest {
+                    resume_token,
+                    stale_tools: None,
+                }),
+            )
+        };
+        let get = |response: Json<ApiResponse<CliToolsResponse>>| {
+            serde_json::to_value(response.0.data.expect("seat")).unwrap()
+        };
+        let own = get(read(me.resume_token.clone()).await);
+        assert_eq!(
+            own["active_executions"],
+            serde_json::json!([
+                {"execution_id":"mine","task":"KT-1","role":"lead","status":"Working"}
+            ])
+        );
+        assert_eq!(own["active_jobs"].as_array().unwrap().len(), 3);
+        for id in ["media", "waiting", "wake"] {
+            assert!(own["active_jobs"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|j| j["id"] == id));
+        }
+        assert!(!own.to_string().contains("private"));
+        assert_eq!(own["pull_requests"].as_array().unwrap().len(), 2);
+        assert_eq!(
+            own["pull_requests"][0],
+            serde_json::json!({
+                "task":"KT-1","url":"https://github.com/org/repo/pull/42","state":"open",
+                "ci_state":"green","changed_at":"before","checked_at":"now"
+            })
+        );
+        assert_eq!(own["pull_requests"][1]["state"], "unknown");
+        assert!(own["pull_requests"][1]["checked_at"].is_null());
+        let other = get(read(peer.resume_token).await);
+        assert_eq!(other["pull_requests"].as_array().unwrap().len(), 1);
+        assert_eq!(other["active_executions"][0]["execution_id"], "theirs");
+
+        state.db.with_conn(move |conn| {
+            conn.execute("UPDATE task_executions SET principal_cli_session_id = ?1 WHERE id = 'mine'",[peer.session_pk])?;
+            for i in 0..10 {
+                conn.execute("INSERT INTO workflow_runs (id,workflow_id,status,started_at,launch_cli_session_id)
+                    VALUES (?1,'wf','Running','later',?2)",rusqlite::params![format!("r{i}"),me.session_pk])?;
+            }
+            Ok(())
+        }).await.unwrap();
+        let capped = get(read(me.resume_token).await);
+        assert_eq!(capped["active_jobs"].as_array().unwrap().len(), 8);
+        assert_eq!(capped["more_work"], serde_json::json!(["active_jobs"]));
+        assert_eq!(capped["active_executions"], serde_json::json!([]));
+        assert_eq!(capped["pull_requests"], serde_json::json!([]));
     }
 
     #[tokio::test]

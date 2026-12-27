@@ -13,6 +13,8 @@ use std::collections::HashMap;
 
 #[derive(Debug, Clone, Default)]
 pub struct LaunchContext {
+    /// Verified CLI seat that started this run, never inherited by a child.
+    pub launch_cli_session_id: Option<i64>,
     pub discussion_id: Option<String>,
     pub project_id: Option<String>,
     pub context: HashMap<String, String>,
@@ -35,6 +37,7 @@ impl LaunchContext {
         Self {
             discussion_id: Some(discussion_id),
             project_id,
+            launch_cli_session_id: None,
             context: HashMap::new(),
             triggered_by_run_id: None,
             relaunched_from_run_id: None,
@@ -51,6 +54,7 @@ impl LaunchContext {
         Self {
             discussion_id: None,
             project_id,
+            launch_cli_session_id: None,
             context: HashMap::new(),
             triggered_by_run_id: None,
             relaunched_from_run_id: None,

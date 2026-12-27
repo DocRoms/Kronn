@@ -1697,6 +1697,46 @@ pub struct JoinViaTokenResult {
 }
 crate::debug_without_secrets!(JoinViaTokenResult { disc_id, session_pk; masked: resume_token });
 
+/// A bridge-held secret, carried without ever being printed.
+///
+/// KT-619 — `DiscAppendRequest` derives `Debug`, and a tracing line or a test
+/// failure that dumps the request would put the credential in a log. The
+/// redacting `Debug` makes that impossible rather than unlikely; there is no
+/// `Serialize`, so it cannot travel back out either.
+#[derive(Clone, Deserialize, TS)]
+#[ts(export)]
+pub struct SessionCredential(String);
+
+impl std::fmt::Debug for SessionCredential {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("SessionCredential(<redacted>)")
+    }
+}
+
+impl SessionCredential {
+    /// Deliberately crate-visible and named: every read is greppable.
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+}
+
+/// Attribute only a new launch. A public session id, model or room name
+/// cannot prove who started a job. Older clients supply no credential.
+pub fn launch_owner(
+    conn: &Connection,
+    credential: Option<&SessionCredential>,
+    expected_room: Option<&str>,
+) -> Result<Option<i64>> {
+    let Some(credential) = credential else {
+        return Ok(None);
+    };
+    Ok(
+        authenticate_by_resume_credential(conn, credential.expose())?
+            .filter(|(_, room)| expected_room.is_none_or(|expected| expected == room))
+            .map(|(pk, _)| pk),
+    )
+}
+
 /// Authenticate a caller by the resume credential it holds, and nothing else.
 ///
 /// KT-619 — possession IS the identity here. The caller declares no session id,

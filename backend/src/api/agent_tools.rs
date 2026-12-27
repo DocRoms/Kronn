@@ -2266,6 +2266,7 @@ impl ToolExecutor for KronnToolExecutor {
                     unwrap_api(call, res.success, res.data, res.error)
                 } else {
                     let request = crate::api::mcp_remote::McpQpRunRequest {
+                        session_credential: None,
                         qp_id: saved.id,
                         vars: call.arguments["vars"]
                             .as_object()

@@ -1260,14 +1260,10 @@ TOOLS = [
     {
         "name": "disc_find_by_session",
         "description": (
-            "Look up the Kronn disc_id bound to a CLI session, or `null` if "
-            "none. BOTH ARGUMENTS ARE OPTIONAL: called bare after an MCP "
-            "reload, `disc_find_by_session({})` finds MY session's room and "
-            "restores this bridge's binding and read cursor, with "
-            "`active_tasks` and an `unread_messages` preview (not a read). "
-            "Without a local credential it returns `rejoin_required: true`: "
-            "rejoin with a fresh kr-join. Decides between `disc_create` (no prior "
-            "thread) and `disc_append` (resume)."
+            "Both arguments optional. Called bare after an MCP reload, restores MY "
+            "room binding and read cursor. Returns disc_id, active_tasks, active_executions, "
+            "active_jobs, pull_requests and an unread_messages preview. No link: null. "
+            "If rejoin_required, use a fresh kr-join. Explicit lookup only reads the link."
         ),
         "inputSchema": {
             "type": "object",
@@ -6473,8 +6469,11 @@ def _recovered_place(found):
     identity = _cli_tools(disc_id)
     if not identity:
         return found
-    place = {**found, **{k: identity[k] for k in ("self_alias", "session_pk", "active_tasks")
-                          if k in identity}}
+    keys = (
+        "self_alias", "session_pk", "active_tasks", "active_executions",
+        "active_jobs", "pull_requests", "more_work",
+    )
+    place = {**found, **{k: identity[k] for k in keys if k in identity}}
     try:
         # Same non-consuming peek as the room context attached to other calls.
         peek = _wait_once({"_disc_id": disc_id, "timeout_secs": 0, "_ride_along": True})
@@ -6728,6 +6727,18 @@ def call_review_request(args):
     return _unwrap(_http("POST", path, body))
 
 
+def _attribute_launch(body):
+    """Attach the joined CLI proof only to launches, outside model arguments
+    and idempotency keys. A caller cannot name a sibling as the opener."""
+    body.pop("session_credential", None)
+    if _spawned_task_worker_mode() or _declared_step_tools() is not None:
+        return
+    binding = _read_binding()
+    if (binding and binding.get("resume_token")
+            and binding.get("disc_id") == _CURRENT_DISC_ID and _CURRENT_DISC_ID):
+        body["session_credential"] = binding["resume_token"]
+
+
 def call_agent_run(args):
     _reject_unknown_args("agent_run", args)
     body = {name: value for name, value in args.items() if value is not None}
@@ -6740,6 +6751,8 @@ def call_agent_run(args):
         if session_id:
             body["session_id"] = session_id
     path = f"/api/discussions/{urllib.parse.quote(_disc_id(), safe='')}/agent-runs"
+    if body.get("mode") != "code" and body.get("prompt"):
+        _attribute_launch(body)
     return _unwrap(_http("POST", path, body))
 
 
@@ -10028,6 +10041,7 @@ def call_media_generate(args):
     # key. `args` is still honoured for a caller that passes one anyway.
     body["idempotency_key"] = args.get("idempotency_key") or _derived_media_key(body)
 
+    _attribute_launch(body)
     queued = _unwrap(_http("POST", "/api/media/generate", body))
     if not args.get("wait"):
         return queued
@@ -10086,6 +10100,7 @@ def call_workflow_trigger(args):
     if isinstance(step_agents, dict) and step_agents:
         # Forwarded as-is: the backend names any malformed entry.
         body["step_agents"] = step_agents
+    _attribute_launch(body)
     return _unwrap(_http("POST", "/api/mcp/workflow-trigger", body))
 
 
@@ -10185,6 +10200,7 @@ def call_qp_run(args):
         if v is not None:
             body[k] = v
     _add_project_fallback(body)
+    _attribute_launch(body)
     return _unwrap(_http("POST", "/api/mcp/qp-run", body))
 
 
@@ -10222,6 +10238,7 @@ def call_qp_batch_run(args):
         if v is not None:
             body[k] = v
     _add_project_fallback(body)
+    _attribute_launch(body)
     return _unwrap(_http("POST", "/api/mcp/qp-batch-run", body))
 
 

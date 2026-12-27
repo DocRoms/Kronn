@@ -127,6 +127,52 @@ async fn a_launch_whose_agent_is_not_enabled_records_no_run_and_says_why() {
 }
 
 #[tokio::test]
+async fn a_cli_workflow_launch_records_the_session_outside_the_trigger_context() {
+    let state = state();
+    let project = tempfile::TempDir::new().unwrap();
+    let workflow = saved_workflow(&state, project.path(), "LiteLlm").await;
+    let seat = state
+        .db
+        .with_conn(|conn| {
+            conn.execute(
+                "INSERT INTO discussions (id,title,created_at,updated_at)
+                      VALUES ('d','Fixture','now','now')",
+                [],
+            )?;
+            crate::db::discussion_sessions::join_disc_session_resumable(
+                conn, "d", "Codex", "session",
+            )
+        })
+        .await
+        .unwrap();
+    create_manual_run(
+        &state,
+        &workflow.id,
+        Default::default(),
+        Default::default(),
+        crate::core::launch_context::LaunchContext {
+            launch_cli_session_id: Some(seat.session_pk),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("admitted");
+    let (owner, trigger) = state
+        .db
+        .with_conn(|conn| {
+            Ok(conn.query_row(
+                "SELECT launch_cli_session_id, trigger_context FROM workflow_runs",
+                [],
+                |row| Ok((row.get::<_, i64>(0)?, row.get::<_, Option<String>>(1)?)),
+            )?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(owner, seat.session_pk);
+    assert!(!trigger.unwrap_or_default().contains("kr-resume-"));
+}
+
+#[tokio::test]
 async fn a_launch_whose_agents_can_start_records_its_run() {
     let state = state();
     let project = tempfile::TempDir::new().unwrap();

@@ -5645,6 +5645,7 @@ async fn a_quick_prompt_run_by_a_held_agent_keeps_its_quick_exec_lines_waiting()
         let state = state.clone();
         async move {
             let request = crate::api::mcp_remote::McpQpRunRequest {
+                session_credential: None,
                 qp_id: "qp-held".into(),
                 vars: Default::default(),
                 agent: None,

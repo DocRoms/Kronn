@@ -10228,6 +10228,35 @@ class ToolRefreshTests(unittest.TestCase):
             self.assertIsNone(m._cli_tools("room", ["offer"]))
             binding.assert_not_called()
 
+    def test_launch_proof_is_local_and_never_changes_a_media_idempotency_key(self):
+        m = self.bridge
+        m._CURRENT_DISC_ID = "room"
+        m._read_binding = lambda: {"disc_id": "room", "resume_token": "held"}
+        sent = []
+        def http(method, path, body=None, timeout=None):
+            sent.append((path, body))
+            return {"success": True, "data": {"job_id": "job"}}
+        m._http = http
+        media = {"modality": "image", "prompt": "fixture"}
+        m.call_workflow_trigger({"workflow_id": "w"})
+        m.call_agent_run({"target": "http:local", "prompt": "fixture"})
+        with mock.patch.object(m, "_add_project_fallback"):
+            m.call_qp_run({"qp_id": "qp"})
+            m.call_qp_batch_run({"qp_id": "qp", "items": [{"title":"first"}]})
+        m.call_media_generate(media)
+        self.assertEqual([body.get("session_credential") for _, body in sent], ["held"] * 5)
+        m._read_binding = lambda: {"disc_id": "peer", "resume_token": "other"}
+        m.call_media_generate(media)
+        self.assertEqual(sent[-2][1]["idempotency_key"], sent[-1][1]["idempotency_key"])
+        self.assertNotIn("session_credential", sent[-1][1])
+        m._read_binding = lambda: {"disc_id": "room", "resume_token": "held"}
+        m.call_agent_run({"run_id": "existing"})
+        self.assertNotIn("session_credential", sent[-1][1])
+        with mock.patch.object(m, "_spawned_task_worker_mode", return_value=True):
+            body = {"session_credential": "untrusted"}
+            m._attribute_launch(body)
+            self.assertEqual(body, {})
+
     def test_recovery_is_a_peek_and_never_uses_another_session(self):
         m = self.bridge
         m._CURRENT_DISC_ID = None
@@ -10247,6 +10276,10 @@ class ToolRefreshTests(unittest.TestCase):
             self.assertEqual(body, {"resume_token": "private"})
             return {"success": True, "data": {
                 "self_alias": "tester-cli-2", "session_pk": 42, "active_tasks": [{"reference": "KT-42"}],
+                "active_executions": [{"execution_id": "running"}],
+                "active_jobs": [{"kind": "workflow", "id": "run"}],
+                "pull_requests": [{"task": "KT-42", "checked_at": "yesterday"}],
+                "more_work": ["active_jobs"], "internal_only": "private",
             }}
 
         m._http = http
@@ -10254,6 +10287,10 @@ class ToolRefreshTests(unittest.TestCase):
             found = m.call_disc_find_by_session({})
             self.assertEqual(found["self_alias"], "tester-cli-2")
             self.assertEqual(found["active_tasks"][0]["reference"], "KT-42")
+            self.assertEqual(found["active_executions"][0]["execution_id"], "running")
+            self.assertEqual(found["active_jobs"][0]["id"], "run")
+            self.assertEqual(found["pull_requests"][0]["checked_at"], "yesterday")
+            self.assertEqual(found["more_work"], ["active_jobs"])
             self.assertEqual(found["unread_messages"], [{"sort_order": 10}])
             self.assertTrue(wait.call_args.args[0]["_ride_along"])
             self.assertEqual(m._read_cursor("room"), 9)

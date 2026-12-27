@@ -141,6 +141,7 @@ impl KronnToolExecutor {
             Err(error) => return fail(call, format!("could not check this generation: {error}")),
         };
         let request = crate::api::media::GenerateMediaRequest {
+            session_credential: None,
             // Derived from the request when the agent gives none.
             // Without this the server falls back to a random id, so two
             // identical asks are two jobs and two charges — which is

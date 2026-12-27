@@ -8556,6 +8556,22 @@ pub async fn create_manual_run_coded(
                         source,
                     );
                 }
+                if let Some(pk) = launch.launch_cli_session_id {
+                    let tx = conn.unchecked_transaction()?;
+                    if let Err(reason) = crate::workflows::concurrency::insert_run_within_limit(
+                        &tx,
+                        &admitted_workflow,
+                        &persisted,
+                    )? {
+                        return Ok(Err(reason));
+                    }
+                    tx.execute(
+                        "UPDATE workflow_runs SET launch_cli_session_id = ?1 WHERE id = ?2",
+                        rusqlite::params![pk, persisted.id],
+                    )?;
+                    tx.commit()?;
+                    return Ok(Ok(()));
+                }
                 return crate::workflows::concurrency::insert_run_within_limit(
                     conn,
                     &admitted_workflow,
