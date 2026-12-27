@@ -165,9 +165,12 @@ export function ProfileSheet({ profile, projects, pinned, onTogglePinned, onEdit
   // until the next one comes.
   const [overrides, setOverrides] = useState<Record<string, string | null>>({});
   const [busy, setBusy] = useState<string | null>(null);
-  const withOverrides = projects.map(project => (
-    Object.hasOwn(overrides, project.id) ? { ...project, default_profile_id: overrides[project.id] } : project
-  ));
+  const withOverrides = projects.map(project => {
+    const override = overrides[project.id];
+    return override === undefined || !Object.hasOwn(overrides, project.id)
+      ? project
+      : { ...project, default_profile_id: override };
+  });
   const defaults = new Set(projectsDefaultingToProfile(profile.id, withOverrides).map(project => project.id));
   const origin = profileOrigin(profile);
   const shown = profileText(profile, t);
@@ -545,7 +548,7 @@ export function DirectiveForm({ editDirective, onSave, onCancel }: DirectiveForm
         description: description.trim(),
         category,
         content,
-        conflicts: parsed.length > 0 ? parsed : undefined,
+        ...(parsed.length > 0 ? { conflicts: parsed } : {}),
       });
     } catch (failure) {
       setError({ cause: failure });

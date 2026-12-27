@@ -171,7 +171,7 @@ export function ChatHeader({
     () => lastReplyModelOf(discussion.messages, discussion.agent, currentTier, {
       // A reply to a mention of another connection is not this one's model.
       connectionId: externalConnectionId,
-      messageTargets,
+      ...(messageTargets === undefined ? {} : { messageTargets }),
       exclude: excludedReplyModels,
     }),
     [discussion.messages, discussion.agent, currentTier, externalConnectionId, messageTargets, excludedReplyModels],
@@ -365,7 +365,7 @@ export function ChatHeader({
                   // KT-1994 — the discussion's exact model (KT-1993): « Personnalisé ».
                   // A refusal is shown by the picker next to the entry; the choice stays.
                   customModel={{
-                    model: discussion.model,
+                    ...(discussion.model === undefined ? {} : { model: discussion.model }),
                     onSelect: async (target: AgentSwitchTarget, model: string) => {
                       await discussionsApi.update(discussion.id, {
                         agent: target.agent,
@@ -442,7 +442,7 @@ export function ChatHeader({
           onToggle: onOpenDetails,
           expanded: detailsOpen,
           controls: detailPanelDomId('discussion'),
-          buttonRef: detailsButtonRef,
+          ...(detailsButtonRef ? { buttonRef: detailsButtonRef } : {}),
           testId: 'disc-header-details-btn',
         }}
         menu={{

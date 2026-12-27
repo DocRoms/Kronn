@@ -52,7 +52,7 @@ is appended separately.
 [src: file: frontend/src/components/settings/OllamaCard.tsx#refresh]
 [src: file: frontend/src/components/settings/OllamaCard.tsx#pickTierModel]
 [src: file: frontend/src/components/settings/OllamaCard.tsx#saveContextOverride]
-[src: file: frontend/src/components/settings/OllamaCard.tsx:671-672#tiersLoadError]
+[src: file: frontend/src/components/settings/OllamaCard.tsx:672-673#tiersLoadError]
 [src: file: frontend/src/components/settings/OllamaCard.tsx#configuredDefault]
 [src: file: frontend/src/components/settings/__tests__/OllamaCard.catalog.test.tsx:105-141#merges]
 [src: file: frontend/src/components/settings/__tests__/OllamaCard.catalog.test.tsx:182-194#initial]
@@ -131,7 +131,7 @@ model (KT-1994).
 [src: file: frontend/src/lib/modelCatalogSelection.ts#catalogModelProvenance]
 [src: file: frontend/src/components/ChatHeader.tsx:367#customModel]
 [src: file: frontend/src/pages/WorkflowsPage.tsx#changeQuickPromptAgent]
-[src: file: frontend/src/pages/WorkflowsPage.tsx:4043-4044#currentModel]
+[src: file: frontend/src/pages/WorkflowsPage.tsx:4039-4040#currentModel]
 
 KT-627 separately removed the HTTP runner's embedded fallback and qualified
 production-library resolution/preflight. The final migration and cross-surface
@@ -262,7 +262,7 @@ supplies availability, provenance and reasoning modes for the exact runtime.
 Operators can enter an unknown ID explicitly. Unavailable entries stay
 disabled and a saved reasoning mode absent from the catalogue stays visible.
 [src: file: frontend/src/components/ModelCatalogPicker.tsx#ModelCatalogPicker]
-[src: file: frontend/src/components/workflows/WorkflowWizard.tsx:4841-4855#ModelCatalogPicker]
+[src: file: frontend/src/components/workflows/WorkflowWizard.tsx:4842-4856#ModelCatalogPicker]
 
 The regressions exercise the actual form payload, explicit unknown Unicode IDs,
 reload failures, namespace switching, disabled entries and per-model reasoning.
@@ -292,7 +292,7 @@ and pass the selected immutable connection instead of carrying an old one via
 an object spread. Component tests inspect the actual update payloads and exact
 connection callback; these are not live workflow/provider executions.
 [src: file: frontend/src/components/workflows/WorkflowDetail.tsx#StepAgentSwitcher]
-[src: file: frontend/src/components/workflows/__tests__/WorkflowWizard.test.tsx:1192-1242#explicit]
+[src: file: frontend/src/components/workflows/__tests__/WorkflowWizard.test.tsx:1194-1244#explicit]
 [src: file: frontend/src/components/workflows/__tests__/WorkflowDetail.steps.test.tsx:475-517#onChangeStepAgent]
 
 ## Workflow compensation targets
@@ -307,7 +307,7 @@ therefore share the existing picker behavior.
 [src: file: frontend/src/components/workflows/WorkflowWizard.tsx#renderAgentTierPicker]
 [src: file: frontend/src/components/workflows/WorkflowWizard.tsx#updateRb]
 [src: file: frontend/src/components/workflows/WorkflowWizard.tsx#renderAgentTierPicker]
-[src: file: frontend/src/components/workflows/__tests__/WorkflowWizard.coverage.test.tsx:1040-1104#recover]
+[src: file: frontend/src/components/workflows/__tests__/WorkflowWizard.coverage.test.tsx:1050-1114#recover]
 
 Five picker controls failed against the previous compensation form; the
 unchanged-target control passed. The corrected two wizard suites pass 108 tests.

@@ -179,9 +179,7 @@ export function CompressionSection({ agents, onActivated, toast, ignoredAgents, 
       // shotting. `persistent` defaults to true for errors.
       if (!res.success) {
         const stderr = (res.stderr || res.stdout || '').trim();
-        toast?.(t('config.rtk.activateError'), 'error', {
-          copyable: stderr || undefined,
-        });
+        toast?.(t('config.rtk.activateError'), 'error', stderr ? { copyable: stderr } : {});
         console.warn('RTK activate non-zero exit:', res);
       } else {
         // Per-agent breakdown — surface partial failures even when the
@@ -233,9 +231,7 @@ export function CompressionSection({ agents, onActivated, toast, ignoredAgents, 
       const res = await rtkApi.deactivate(configuredAgents);
       if (!res.success) {
         const stderr = (res.stderr || res.stdout || '').trim();
-        toast?.(t('config.rtk.deactivateError'), 'error', {
-          copyable: stderr || undefined,
-        });
+        toast?.(t('config.rtk.deactivateError'), 'error', stderr ? { copyable: stderr } : {});
         console.warn('RTK deactivate non-zero exit:', res);
       } else {
         toast?.(t('config.rtk.deactivateSuccess'), 'success');

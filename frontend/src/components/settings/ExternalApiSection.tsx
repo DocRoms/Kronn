@@ -375,7 +375,7 @@ function ConnectionForm({
               replacing={form.keyTouched}
               onReplace={() => onConnectionChange(prev => ({ ...prev, api_key: '', keyTouched: true }))}
               onCancelReplace={() => onConnectionChange(prev => ({ ...prev, api_key: '', keyTouched: false }))}
-              onRevealStored={onRevealStored}
+              {...(onRevealStored === undefined ? {} : { onRevealStored })}
             />
           </div>
           {storedCredential && !form.keyTouched ? (
@@ -1111,14 +1111,14 @@ export function ExternalApiSection({ t, toast, revealConnection, modelCostSuffix
         sweepProgress={sweepProgress}
         onTest={() => void testConnection()}
         onConnectionChange={changeConnection}
-        modelCostSuffix={modelCostSuffix}
+        {...(modelCostSuffix === undefined ? {} : { modelCostSuffix })}
         title={c.display_name}
         storedCredential={c.has_credential}
         onRevealStored={() => externalApi.reveal(c.id).catch(error => {
           if (isLocalizedRefusal(error)) toast(localizedRefusal(error, t), 'error');
           throw error;
         })}
-        savedModels={editedModels}
+        {...(editedModels === undefined ? {} : { savedModels: editedModels })}
       />
     ) : (
       <div
@@ -1285,7 +1285,7 @@ export function ExternalApiSection({ t, toast, revealConnection, modelCostSuffix
                       sweepProgress={sweepProgress}
                       onTest={() => void testConnection()}
                       onConnectionChange={changeConnection}
-                      modelCostSuffix={modelCostSuffix}
+                      {...(modelCostSuffix === undefined ? {} : { modelCostSuffix })}
                       title={t('config.extApi.addConnection')}
                     />
                   ),

@@ -78,7 +78,7 @@ function card(location: ComponentProps<typeof ProjectCard>['location']) {
       onRefetchDiscussions={noop}
       onRefetchSkills={noop}
       onRefetchDrift={noop}
-      location={location}
+      {...(location === undefined ? {} : { location })}
     />
   );
 }

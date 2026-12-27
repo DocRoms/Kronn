@@ -94,6 +94,10 @@ function renderPanel(props?: Partial<GitPanelProps>) {
   return render(<GitPanel {...merged} />);
 }
 
+function renderDiscussionPanel() {
+  return render(<GitPanel discussionId="d1" onClose={onClose} />);
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
   projectsApi.gitStatus.mockResolvedValue(baseStatus());
@@ -322,7 +326,7 @@ describe('GitPanel — commit', () => {
   });
 
   it('routes commit to discussions.gitCommit when discussionId is set', async () => {
-    renderPanel({ projectId: undefined, discussionId: 'd1' });
+    renderDiscussionPanel();
     await waitFor(() => expect(screen.getByText('src/main.rs')).toBeDefined());
     fireEvent.click(screen.getByText('git.commit'));
     await waitFor(() => expect(screen.getAllByRole('checkbox').length).toBeGreaterThan(0));
@@ -389,7 +393,7 @@ describe('GitPanel — push', () => {
   });
 
   it('routes to discussions.gitPush when discussionId is set', async () => {
-    renderPanel({ projectId: undefined, discussionId: 'd1' });
+    renderDiscussionPanel();
     await waitFor(() => expect(screen.getByText('git.push')).toBeDefined());
     fireEvent.click(screen.getByText('git.push'));
     await waitFor(() => expect(discussionsApi.gitPush).toHaveBeenCalledWith('d1'));
@@ -525,7 +529,7 @@ describe('GitPanel — create PR', () => {
   });
 
   it('routes PR creation to discussions api when discussionId set', async () => {
-    renderPanel({ projectId: undefined, discussionId: 'd1' });
+    renderDiscussionPanel();
     await waitFor(() => expect(screen.getByText('git.createPr')).toBeDefined());
     fireEvent.click(screen.getByText('git.createPr'));
     await waitFor(() => expect(screen.getByPlaceholderText('git.prTitle')).toBeDefined());
@@ -638,7 +642,7 @@ describe('GitPanel — diff', () => {
   });
 
   it('routes diff fetch to discussions.gitDiff when discussionId set', async () => {
-    renderPanel({ projectId: undefined, discussionId: 'd1' });
+    renderDiscussionPanel();
     await waitFor(() => expect(screen.getByText('src/main.rs')).toBeDefined());
     fireEvent.click(screen.getByText('src/main.rs'));
     await waitFor(() => expect(discussionsApi.gitDiff).toHaveBeenCalledWith('d1', 'src/main.rs', false));
@@ -819,7 +823,7 @@ describe('GitPanel — diff comment reference (KT-453)', () => {
     discussionsApi.gitStatus.mockResolvedValue(withWorkspace);
     discussionsApi.gitDiff.mockResolvedValue({ path: 'src/feature.rs', diff: REALISTIC_DIFF });
 
-    renderPanel({ projectId: undefined, discussionId: 'd1' });
+    renderDiscussionPanel();
     await waitFor(() => expect(screen.getByText('src/feature.rs')).toBeDefined());
     fireEvent.click(screen.getByText('src/feature.rs'));
     await waitFor(() => expect(screen.getAllByLabelText('git.diffCommentLine')).toHaveLength(2));
@@ -847,7 +851,7 @@ describe('GitPanel — diff comment reference (KT-453)', () => {
     const dispatchSpy = vi.spyOn(window, 'dispatchEvent');
     discussionsApi.gitDiff.mockResolvedValue({ path: 'src/main.rs', diff: rangeDiff });
 
-    renderPanel({ projectId: undefined, discussionId: 'd1' });
+    renderDiscussionPanel();
     await waitFor(() => expect(screen.getByText('src/main.rs')).toBeDefined());
     fireEvent.click(screen.getByText('src/main.rs'));
     await waitFor(() => expect(screen.getAllByLabelText('git.diffCommentLine')).toHaveLength(2));
@@ -872,7 +876,7 @@ describe('GitPanel — diff comment reference (KT-453)', () => {
     const dispatchSpy = vi.spyOn(window, 'dispatchEvent');
     discussionsApi.gitDiff.mockResolvedValue({ path: 'src/main.rs', diff: rangeDiff });
 
-    renderPanel({ projectId: undefined, discussionId: 'd1' });
+    renderDiscussionPanel();
     await waitFor(() => expect(screen.getByText('src/main.rs')).toBeDefined());
     fireEvent.click(screen.getByText('src/main.rs'));
     await waitFor(() => expect(screen.getAllByLabelText('git.diffCommentLine')).toHaveLength(2));
@@ -896,7 +900,7 @@ describe('GitPanel — diff comment reference (KT-453)', () => {
     const twoDeletions = ['@@ -10,2 +10,0 @@', '-old line one', '-old line two'].join('\n');
     discussionsApi.gitDiff.mockResolvedValue({ path: 'src/feature.rs', diff: twoDeletions });
 
-    renderPanel({ projectId: undefined, discussionId: 'd1' });
+    renderDiscussionPanel();
     await waitFor(() => expect(screen.getByText('src/feature.rs')).toBeDefined());
     fireEvent.click(screen.getByText('src/feature.rs'));
     await waitFor(() => expect(screen.getAllByLabelText('git.diffCommentLine')).toHaveLength(2));

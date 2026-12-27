@@ -37,7 +37,7 @@ const renderRow = (
         owner={props.owner ?? COMFYUI_OWNER}
         model={<span>sdxl.safetensors</span>}
         options={buildMediaOptions(connections, comfy)}
-        view={props.view}
+        {...(props.view === undefined ? {} : { view: props.view })}
         onChange={onChange}
       />
     </I18nProvider>,

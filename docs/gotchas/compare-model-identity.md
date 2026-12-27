@@ -97,7 +97,7 @@ suffix bypassed entirely. The judge/improver pickers in
 The fix removes the manual `suffix` override so the Compare selector reuses
 the same catalogue+identity resolution as every other `AgentSwitchPicker`
 caller.
-[src: file: frontend/src/pages/WorkflowsPage.tsx:4354-4368#AgentCompareSelector]
+[src: file: frontend/src/pages/WorkflowsPage.tsx:4350-4364#AgentCompareSelector]
 [src: file: frontend/src/components/AgentCompareSelector.tsx:85-111#AgentSwitchPicker]
 [src: file: frontend/src/components/AgentSwitchPicker.tsx#resolvedTier]
 [src: file: frontend/src/lib/modelCatalogSelection.ts#resolveCatalogTier]
@@ -123,7 +123,7 @@ target to a tier it never configured and asserting its own `default_model`
 surfaces instead of the generic label.
 [src: file: frontend/src/components/__tests__/BatchComparePanel.test.tsx:505-727]
 [src: file: frontend/src/components/__tests__/BatchCompareDetailsPanel.test.tsx:67-370]
-[src: file: frontend/src/pages/__tests__/WorkflowsPage.qp-launch.test.tsx:649-700]
+[src: file: frontend/src/pages/__tests__/WorkflowsPage.qp-launch.test.tsx:655-706]
 
 These are component-level regressions against mocked APIs; no backend, worker,
 or provider execution was exercised.

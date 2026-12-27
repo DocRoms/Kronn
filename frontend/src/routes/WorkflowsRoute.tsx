@@ -103,8 +103,8 @@ export function WorkflowsRoute() {
       projects={ctx.projects}
       installedAgentTypes={installedAgentTypes}
       agentStates={agentStates}
-      agentAccess={ctx.agentAccess ?? undefined}
-      configLanguage={ctx.configLanguage ?? undefined}
+      {...(ctx.agentAccess == null ? {} : { agentAccess: ctx.agentAccess })}
+      {...(ctx.configLanguage == null ? {} : { configLanguage: ctx.configLanguage })}
       toast={ctx.toast}
       selection={selection}
       onSelectionChange={handleSelectionChange}

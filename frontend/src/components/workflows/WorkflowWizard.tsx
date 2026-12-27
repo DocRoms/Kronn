@@ -2521,6 +2521,7 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
           )}
 
           {steps.map((step, i) => {
+            const nextStepType = steps[i + 1]?.step_type;
             if (focusedStepOnly && i !== initialStepIndex) return null;
             const isAdvOpen = expandedStepAdvanced === i;
             const targetModelTiers = isAdvOpen && agentChoices?.find(target => target.agent === step.agent
@@ -3059,7 +3060,7 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                     onChange={updates => updateStep(i, updates)}
                     availableApiPlugins={availableApiPlugins}
                     projectId={projectId || null}
-                    nextStepType={steps[i + 1]?.step_type}
+                    {...(nextStepType === undefined ? {} : { nextStepType })}
                     {...apiCardOptions}
                     availableQuickApis={availableQuickApis}
                     allowBinaryResponse

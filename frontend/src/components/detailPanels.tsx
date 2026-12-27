@@ -59,7 +59,13 @@ export function DetailSidePanel<K extends DetailKind>({
       testId={testId ?? `detail-panel-${kind}`}
       items={offered.map(panelId => {
         const panel = panels[panelId] as DetailPanel;
-        return { id: panelId, label: panel.label, description: panel.description, icon: panel.icon, badge: panel.badge };
+        return {
+          id: panelId,
+          label: panel.label,
+          icon: panel.icon,
+          ...(panel.description === undefined ? {} : { description: panel.description }),
+          ...(panel.badge === undefined ? {} : { badge: panel.badge }),
+        };
       })}
       activeId={activeId}
       onSelect={panelId => onSelect(panelId as DetailPanelId<K>)}

@@ -20,5 +20,5 @@ its ordinary loading and error state rather than rendering a stale preview.
 
 [src: file: frontend/src/lib/html-preview.ts:1-53]
 [src: file: frontend/src/components/SourceCodeViewer.tsx#HTML_FILE_PATH]
-[src: file: frontend/src/components/SourceCodeViewer.tsx:671-700#isHtmlFile@use]
-[src: file: frontend/src/components/SourceCodeViewer.tsx:515-519#HTML_FILE_PATH@use]
+[src: file: frontend/src/components/SourceCodeViewer.tsx:661-690#isHtmlFile@use]
+[src: file: frontend/src/components/SourceCodeViewer.tsx:505-509#HTML_FILE_PATH@use]

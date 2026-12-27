@@ -1616,7 +1616,7 @@ the full run even when the compact list already contains its id.
 [src: file: backend/src/workflows/collect_api_data_step.rs:683-704#source_id]
 [src: file: backend/src/workflows/collect_api_data_step.rs#missing_required_api_keeps_its_alias_id_and_cause]
 [src: file: frontend/src/components/workflows/LoadedRunDetail.tsx#needsDetail]
-[src: file: frontend/src/pages/WorkflowsPage.tsx:1328-1338#focusedRun]
+[src: file: frontend/src/pages/WorkflowsPage.tsx:1329-1339#focusedRun]
 
 Rolling windows use the common run-anchored time grammar in source variables,
 for example

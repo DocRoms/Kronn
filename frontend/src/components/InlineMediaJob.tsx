@@ -59,7 +59,8 @@ export function InlineMediaJob({
       }
       onRetry({
         prompt, modality, slotKey: `${run.source_id}:${modality}`, model: job.model,
-        requested: job.requested, reference: source ?? undefined,
+        ...(job.requested ? { requested: job.requested } : {}),
+        ...(source ? { reference: source } : {}),
       });
     } catch (error) {
       if (!isCurrentJob()) return;

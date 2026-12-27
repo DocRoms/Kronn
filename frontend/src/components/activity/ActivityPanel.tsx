@@ -201,7 +201,7 @@ export function ActivityPanel({
       stallAfterSecs={overview?.stall_after_secs ?? 0}
       busy={busy}
       stale={outage !== null}
-      error={errors[row.id]}
+      {...(errors[row.id] === undefined ? {} : { error: errors[row.id] })}
       handlers={handlers}
       onOpenLink={onOpenLink}
       onPerform={perform}
@@ -222,7 +222,7 @@ export function ActivityPanel({
       closeLabel={t('common.close')}
       closeTestId="activity-panel-close"
       panelRef={panelRef}
-      returnFocusRef={triggerRef}
+      {...(triggerRef === undefined ? {} : { returnFocusRef: triggerRef })}
       landmark={keptOpen}
     >
       <div className="activity-panel">
@@ -314,7 +314,7 @@ export function ActivityPanel({
             filter={filter}
             unread={unread}
             sectionRef={recentRef}
-            onLinkFollowed={keptOpen ? undefined : onClose}
+            {...(!keptOpen ? { onLinkFollowed: onClose } : {})}
           />
           {overview && visibleWaiting.length === 0 && visibleProgress.length === 0 && !recentShown && (
             <p className="activity-empty" data-testid="activity-empty">

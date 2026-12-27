@@ -119,7 +119,7 @@ export function TdTalkPanel({
         installedAgentTypes={installedAgentTypes}
         defaultTier="default"
         addAgent={choices[0]?.agent ?? 'ClaudeCode'}
-        modelTiers={modelTiers}
+        {...(modelTiers === undefined ? {} : { modelTiers })}
         label={t('techDebt.talk.agents')}
         testIdPrefix="td-talk"
         onChange={onTargetsChange}

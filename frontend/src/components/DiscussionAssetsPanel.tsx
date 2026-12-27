@@ -236,10 +236,10 @@ export function DiscussionAssetsPanel({
                rather than a separate picker of its own. */
             images={files.filter(isImage)}
             t={t}
-            onLaunched={onMediaLaunched}
-            onImageAttached={onAssetExtracted}
-            initialSlotKey={generationRequest?.slotKey}
-            retry={generationRequest ? undefined : pendingRetry ?? undefined}
+            {...(onMediaLaunched === undefined ? {} : { onLaunched: onMediaLaunched })}
+            {...(onAssetExtracted === undefined ? {} : { onImageAttached: onAssetExtracted })}
+            {...(generationRequest?.slotKey === undefined ? {} : { initialSlotKey: generationRequest?.slotKey })}
+            {...(!generationRequest && pendingRetry ? { retry: pendingRetry } : {})}
             initialReference={generationRequest
               ? { assetId: generationRequest.assetId, mode: generationRequest.referenceMode }
               : null}

@@ -22,7 +22,7 @@ function Harness({ options, onEscapeSpy }: { options?: DialogFocusOptions; onEsc
     <>
       <button type="button" onClick={() => setOpen(true)}>open</button>
       <button type="button">outside</button>
-      {open && <Dialog onClose={close} options={options} />}
+      {open && <Dialog onClose={close} {...(options === undefined ? {} : { options })} />}
     </>
   );
 }

@@ -285,7 +285,7 @@ project path never reuses that identifier.
   only to the new room. The first dispatch waits for the server to accept it,
   including confirmation of an increase. Cancellation or refusal leaves the
   saved message without launching an agent.
-  [src: file: frontend/src/components/NewDiscussionForm.tsx:1380-1408#new-disc-access]
+  [src: file: frontend/src/components/NewDiscussionForm.tsx:1383-1411#new-disc-access]
   [src: file: frontend/src/components/AccessLevel.tsx#NewRoomAccessGate]
   [src: file: frontend/src/pages/DiscussionsPage.tsx#launchNewDiscussion]
 - **Activity per response.** Live logs belong to the stream that started

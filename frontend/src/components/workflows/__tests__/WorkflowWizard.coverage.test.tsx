@@ -920,9 +920,19 @@ describe('WorkflowWizard — data pipeline forms', () => {
       migration_rows: [],
     });
     const onNavigateSettings = vi.fn();
+    const inactive = { path: null, installed: false, version: null, full_access: false };
+    const tiers = { economy: null, reasoning: null };
     renderWizard({
       onNavigateSettings,
-      agentAccess: { claude_code: { full_access: false } } as unknown as ComponentProps<typeof WorkflowWizard>['agentAccess'],
+      agentAccess: {
+        claude_code: { ...inactive, installed: true },
+        codex: inactive, open_code: inactive, gemini_cli: inactive, kiro: inactive, vibe: inactive,
+        copilot_cli: inactive, ollama: inactive, lite_llm: inactive, nvidia: inactive,
+        model_tiers: {
+          claude_code: tiers, codex: tiers, open_code: tiers, gemini_cli: tiers, kiro: tiers,
+          vibe: tiers, copilot_cli: tiers, ollama: tiers, lite_llm: tiers, nvidia: tiers,
+        },
+      },
       // Two steps: a single-step manual workflow opens in the simple mode.
       editWorkflow: mkWorkflow({ steps: [mkStep({ name: 'agent' }), mkStep({ name: 'later' })] }),
     });

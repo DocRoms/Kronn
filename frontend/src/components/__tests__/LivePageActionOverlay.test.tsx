@@ -189,7 +189,7 @@ describe('LivePageActionOverlay', () => {
     const previous = { id: 'launch-1', state: 'succeeded' } as unknown as LivePageAction;
     render(
       <LivePageActionOverlay
-        active={{ ...activeAt(8), card: previous, previous: undefined }}
+        active={{ ...activeAt(8), card: previous }}
         action={action}
         onChanged={() => {}}
         onClose={() => {}}

@@ -168,18 +168,20 @@ export function QuickExecForm({ editExec, projects, onSave, onCancel, onStale }:
         // Only the box the human saw and ticked: a line the level approved
         // shows none, and the server keeps the level's mark on it whatever
         // this says (KT-2212) — the form never echoes an approval it did not ask.
-        unmodelled_args_approved: (!levelKept && ticked) || undefined,
+        ...(!levelKept && ticked ? { unmodelled_args_approved: true } : {}),
         timeout_secs: savedTimeout,
         output_format: outputFormat,
         variables: savedVariables,
         // What this form read: the server refuses the save if the line changed
         // since (an agent's edit, an activation, a level's withdrawal).
-        read: editExec ? {
-          updated_at: editExec.updated_at,
-          unmodelled_args_approved: editExec.unmodelled_args_approved ?? undefined,
-          approved_by_trust: editExec.approved_by_trust ?? undefined,
-          agent_written: editExec.agent_written ?? undefined,
-        } : undefined,
+        ...(editExec ? {
+          read: {
+            updated_at: editExec.updated_at,
+            ...(editExec.unmodelled_args_approved == null ? {} : { unmodelled_args_approved: editExec.unmodelled_args_approved }),
+            ...(editExec.approved_by_trust == null ? {} : { approved_by_trust: editExec.approved_by_trust }),
+            ...(editExec.agent_written == null ? {} : { agent_written: editExec.agent_written }),
+          },
+        } : {}),
       });
     } catch (error) {
       if (isStrongDeclined(error)) return;
@@ -347,7 +349,7 @@ export function QuickExecForm({ editExec, projects, onSave, onCancel, onStale }:
         ))}
       </div>
 
-      <SaveError message={name && invalidName ? t('refusal.quickNameInvalid', MAX_NAME) : undefined} failure={failure}>
+      <SaveError {...(name && invalidName ? { message: t('refusal.quickNameInvalid', MAX_NAME) } : {})} failure={failure}>
         {reloaded && <p data-testid="qe-reloaded">{t('qe.reloaded')}</p>}
       </SaveError>
 

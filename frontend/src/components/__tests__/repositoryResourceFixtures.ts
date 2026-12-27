@@ -12,7 +12,7 @@ export const link = (
 ): RepositoryResourceLink => ({
   kind: target.kind,
   id: target.id,
-  slug: missing ? undefined : target.slug ?? target.name.toLowerCase().replace(/\s+/g, '-'),
+  ...(missing ? {} : { slug: target.slug ?? target.name.toLowerCase().replace(/\s+/g, '-') }),
   name: target.name,
   missing,
 });

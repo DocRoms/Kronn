@@ -73,7 +73,7 @@ export function UnmodelledApproval({
   const programs = [...new Set(covered.map(line => line.split(': ').slice(1).join(': ')))].join(', ');
   // KT-2212 — a saved Quick Exec line an agent wrote that hands no run value
   // to its program: what the human decides is whether to run this code at all.
-  const agentCode = !!quickExec && isAgentCode({ agent_written: agentWritten, args });
+  const agentCode = !!quickExec && isAgentCode({ ...(agentWritten === undefined ? {} : { agent_written: agentWritten }), args });
   // KT-1398 — say what is asked and why before the box: a bare checkbox under
   // the arguments was read as optional, and the run then failed.
   return (

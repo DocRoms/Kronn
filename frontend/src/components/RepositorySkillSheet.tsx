@@ -31,7 +31,7 @@ export function RepositorySkillSheet({ skill, repository, usedBy, pinned, onTogg
       projects={[]}
       usedBy={usedBy}
       repository={repository}
-      contentStatus={contentStatus}
+      {...(contentStatus === undefined ? {} : { contentStatus })}
       security={<SkillSecuritySection skillId={skill.id} repository={repository} />}
       pinned={pinned}
       onTogglePinned={onTogglePinned}

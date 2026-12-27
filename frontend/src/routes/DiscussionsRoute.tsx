@@ -122,7 +122,7 @@ export function DiscussionsRoute() {
       abortControllers={ctx.abortControllers}
       cleanupStream={ctx.cleanupStream}
       markDiscussionSeen={ctx.markDiscussionSeen}
-      markAllDiscussionsSeen={ctx.markAllDiscussionsSeen}
+      {...(ctx.markAllDiscussionsSeen === undefined ? {} : { markAllDiscussionsSeen: ctx.markAllDiscussionsSeen })}
       onActiveDiscussionChange={handleActiveDiscussionChange}
       initialActiveDiscussionId={discussionId ?? (isMobile ? null : ctx.restorableDiscussionId)}
       initialMessageId={messageId}

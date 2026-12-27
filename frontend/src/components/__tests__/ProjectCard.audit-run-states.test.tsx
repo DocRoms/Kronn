@@ -91,6 +91,8 @@ describe('ProjectCard — audit run states and their actions', () => {
     const req = vi.mocked(projectsApi.fullAuditStream).mock.calls[0][1];
     expect(req.resume_run_id).toBe('run-x');
     expect(req.retry_steps).toEqual([3]);
+    expect(req).not.toHaveProperty('fresh');
+    expect(req).not.toHaveProperty('redo_steps');
   });
 
   it('accepting a failed step records it on the resumable run and refreshes the resume', async () => {
@@ -123,7 +125,9 @@ describe('ProjectCard — audit run states and their actions', () => {
     const fresh = vi.mocked(projectsApi.fullAuditStream).mock.calls[0][1];
     expect(fresh.resume_run_id).toBeNull();
     expect(fresh.kind).toBe('Full');
-    expect(fresh.retry_steps).toBeUndefined();
+    expect(fresh).not.toHaveProperty('retry_steps');
+    expect(fresh).not.toHaveProperty('redo_steps');
+    expect(fresh).not.toHaveProperty('accept_unverified_agents');
   });
 
   it('a cancel the backend does not acknowledge leaves the audit shown, pending, never idle', async () => {

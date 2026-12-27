@@ -161,7 +161,7 @@ describe('ProjectCard — repository overview', () => {
         onRefetchDiscussions={noop}
         onRefetchSkills={noop}
         onRefetchDrift={noop}
-        location={location}
+        {...(location === undefined ? {} : { location })}
         onLocationChange={onLocationChange}
       />
     );

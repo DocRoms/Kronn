@@ -210,11 +210,14 @@ export function StandaloneLivePageMosaic({
       data-count={pageIds.length}
       data-testid="standalone-live-page-mosaic"
     >
-      {pageIds.map(pageId => (
-        <section className="standalone-live-page-mosaic-tile" key={pageId}>
-          <MosaicLivePageFrame pageId={pageId} link={links.get(pageId)} />
-        </section>
-      ))}
+      {pageIds.map(pageId => {
+        const link = links.get(pageId);
+        return (
+          <section className="standalone-live-page-mosaic-tile" key={pageId}>
+            <MosaicLivePageFrame pageId={pageId} {...(link === undefined ? {} : { link })} />
+          </section>
+        );
+      })}
     </main>
   );
 }

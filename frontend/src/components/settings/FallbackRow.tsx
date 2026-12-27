@@ -585,9 +585,9 @@ export function FallbackRow({
                 controls={{
                   onRemove: () => void apply(links.filter((_, at) => at !== index)),
                   // Only a row that stores several links can reorder them, and only toward a neighbour.
-                  onChange: full && links.length === 1 ? () => setMenu(menu?.index === index ? null : { index }) : undefined,
-                  up: index > 0 ? () => move(index, -1) : undefined,
-                  down: index < links.length - 1 ? () => move(index, 1) : undefined,
+                  ...(full && links.length === 1 ? { onChange: () => setMenu(menu?.index === index ? null : { index }) } : {}),
+                  ...(index > 0 ? { up: () => move(index, -1) } : {}),
+                  ...(index < links.length - 1 ? { down: () => move(index, 1) } : {}),
                 }}
               >
                 {menu?.index === index && (
@@ -616,7 +616,10 @@ export function FallbackRow({
                 transport={entry.link.transport}
                 gaps={entry.link.gaps}
                 title={t('fallback.inheritedHint')}
-                via={{ name: label(entry.source), onOpen: onOpenAgent ? () => onOpenAgent(entry.source) : undefined }}
+                via={{
+                  name: label(entry.source),
+                  ...(onOpenAgent ? { onOpen: () => onOpenAgent(entry.source) } : {}),
+                }}
               />
             ))}
           </ol>

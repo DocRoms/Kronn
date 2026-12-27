@@ -69,7 +69,7 @@ export function ConnectionFallbackRow({ testId, mode, owner, model, view, option
       options={offered}
       anchor={anchor}
       taken={taken}
-      selected={selected && { agent: 'Custom', connection: selected.connection, model: selected.model ?? null, mode }}
+      {...(selected ? { selected: { agent: 'Custom', connection: selected.connection, model: selected.model ?? null, mode } } : {})}
       replaced={mode}
       onPick={(option) => {
         setMenuOpen(false);
@@ -130,7 +130,7 @@ export function ConnectionFallbackRow({ testId, mode, owner, model, view, option
                 title={t('fallback.inheritedHint')}
                 via={{
                   name: nameOf(options, entry),
-                  onOpen: onOpenConnection ? () => onOpenConnection(entry.connection) : undefined,
+                  ...(onOpenConnection ? { onOpen: () => onOpenConnection(entry.connection) } : {}),
                 }}
               />
             ))}

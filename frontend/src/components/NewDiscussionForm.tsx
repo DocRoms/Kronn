@@ -260,9 +260,9 @@ export function NewDiscussionForm({
       .filter(target => target.available)
       .map(target => ({
         agent: target.agent,
-        connectionId: target.connectionId,
+        ...(target.connectionId === undefined ? {} : { connectionId: target.connectionId }),
         label: target.label,
-        modelTiers: target.modelTiers,
+        ...(target.modelTiers === undefined ? {} : { modelTiers: target.modelTiers }),
       })),
   [launchTargets]);
   const promptMentionedTargets = useMemo(
@@ -711,7 +711,7 @@ export function NewDiscussionForm({
         tier: agentLaunchMode === 'prompt' ? primaryTier : newDiscTier,
         ...(agentLaunchMode === 'selected' && newDiscModel ? { model: newDiscModel } : {}),
         baseBranch: newDiscBaseBranch,
-        pendingFiles: pendingFiles.length > 0 ? pendingFiles : undefined,
+        ...(pendingFiles.length > 0 ? { pendingFiles } : {}),
         targetAgents: agentLaunchMode === 'prompt'
           ? promptLaunchTargets.map(target => target.agent)
           : (selectedLaunchTarget?.connectionId ? [selectedLaunchTarget.agent] : []),
@@ -901,6 +901,9 @@ export function NewDiscussionForm({
                       ...available.map((target, index): AgentPickerPaletteRow => {
                         const currentTier = promptAgentTiers[launchTargetKey(target)] ?? newDiscTier;
                         const current = targetTierResolution(target, currentTier);
+                        const refusal = current.unavailable ? serverReasonText(t, current.refusalSource) : '';
+                        const keyboardTier = index === mentionIndex && mentionTierIndex !== null
+                          ? MENTION_TIER_CHOICES[mentionTierIndex] : undefined;
                         return {
                           key: launchTargetKey(target),
                           agent: target.agent,
@@ -908,7 +911,7 @@ export function NewDiscussionForm({
                           detail: target.label,
                           group: t('disc.routingAvailableAgents'),
                           availability: current.unavailable
-                            ? { state: 'unavailable', label: t('modelCatalog.unavailable'), title: serverReasonText(t, current.refusalSource) || undefined }
+                            ? { state: 'unavailable', label: t('modelCatalog.unavailable'), ...(refusal ? { title: refusal } : {}) }
                             : null,
                           highlighted: index === mentionIndex,
                           onHover: () => {
@@ -919,7 +922,7 @@ export function NewDiscussionForm({
                           tiers: {
                             targetLabel: target.trigger,
                             currentTier,
-                            keyboardTier: index === mentionIndex && mentionTierIndex !== null ? MENTION_TIER_CHOICES[mentionTierIndex] : undefined,
+                            ...(keyboardTier ? { keyboardTier } : {}),
                             ariaLabel: t('disc.modelTier'),
                             resolve: tier => targetTierResolution(target, tier),
                             tierLabel: tier => t(`disc.tier.${tier}`),

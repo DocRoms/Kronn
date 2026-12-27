@@ -66,9 +66,14 @@ export function useModelCatalogSnapshot(open: boolean, runtimeTargets?: string[]
           || (selected && !selected.includes(target.runtime_target_id))) continue;
         void refreshTarget(target).then(view => {
           if (!active()) return;
-          setCatalog(previous => previous ? { ...previous, targets: previous.targets.map(item =>
-            item.runtime_target_id === view.runtime_target_id
-              ? { ...view, target_label: view.target_label ?? item.target_label } : item) } : null);
+          setCatalog(previous => previous ? {
+            ...previous,
+            targets: previous.targets.map(item => {
+              if (item.runtime_target_id !== view.runtime_target_id) return item;
+              const label = view.target_label ?? item.target_label;
+              return label === undefined ? view : { ...view, target_label: label };
+            }),
+          } : null);
         }).catch(() => {
           if (!active()) return;
           setCatalogError(true);

@@ -750,9 +750,11 @@ describe('WorkflowWizard — navigation', () => {
       id: `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`,
       name: `long-step-${index + 1}`,
     }));
+    const initialStepId = steps[7]?.id;
+    if (!initialStepId) throw new Error('Missing eighth step in the fixture');
     renderWizard({
       editWorkflow: mkWorkflow({ steps }),
-      initialStepId: steps[7].id ?? undefined,
+      initialStepId,
       focusedStepOnly: true,
     });
 

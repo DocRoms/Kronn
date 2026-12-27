@@ -725,6 +725,9 @@ Release notes for 0.9.3 and earlier are available in the
 - Navigation and requests omit absent options. Retried messages keep their recipients, and clearing a shadow setting removes the override. TypeScript 6 and 7 report 309 fewer optional property errors (KT-2609).
 - The workflow wizard omits cleared step overrides and empty creation options. Updates keep explicit resets for concurrency settings, guards and retention (KT-2609).
 - Workflow and run details omit unavailable actions and project filters. A child run without a link to its root has no direct resume action (KT-2609).
+- Quick Prompt launches omit empty skill, profile and directive lists and the default tier. A workflow imported from a file omits repository tracking fields (KT-2609).
+- Review requests include only the fields for the chosen decision. Fresh audits omit retry options, and clearing a step model or reasoning effort removes its override (KT-2609).
+- Settings screens omit absent options, with no change in behaviour. TypeScript 6 and 7 report 27 fewer optional property errors (KT-2709).
 
 ### Internal
 
@@ -804,7 +807,7 @@ Release notes for 0.9.3 and earlier are available in the
 - Before pushing, `make qualify` runs the local PR checks and reports skipped checks and reused commits. `make qualify-status` shows which builds are waiting and who holds each slot (KT-2678, KT-1772).
 - Windows tests check that Cargo seed outputs stay intact and lane checks report `NotChecked`. Tests that require POSIX path relocation run on Unix (KT-2244).
 - Check three stricter TypeScript options per source file with both compilers in CI. The discussion helper now skips missing entries and the first planning request omits the cursor (KT-2609).
-- TypeScript 6 and 7 now enforce `noPropertyAccessFromIndexSignature` across the frontend. The two remaining strictness checks keep their separate per-file limits (KT-2609).
+- TypeScript 6 and 7 now enforce `noPropertyAccessFromIndexSignature` and `exactOptionalPropertyTypes` across the frontend. Requests distinguish omitted fields from explicit resets. Unchecked index access keeps its per-file limits (KT-2609).
 
 ## [0.15.4] - 2026-12-20
 

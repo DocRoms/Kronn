@@ -816,8 +816,10 @@ export function ChatInput({
     const connection = connectionId ? externalConnections.find(item => item.id === connectionId) : undefined;
     return resolveCatalogTier(catalog, {
       agent,
-      connectionId,
-      modelTiers: connection ? { economy: connection.economy_model, default: connection.default_model, reasoning: connection.reasoning_model } : undefined,
+      ...(connectionId === undefined ? {} : { connectionId }),
+      ...(connection ? {
+        modelTiers: { economy: connection.economy_model, default: connection.default_model, reasoning: connection.reasoning_model },
+      } : {}),
     }, tier, modelTiers, explicitModel);
   }, [catalog, discussion, externalConnections, modelTiers]);
   const mentionMatchesQuery = useCallback((mention: (typeof AGENT_MENTIONS)[number], query: string) => {
@@ -831,7 +833,7 @@ export function ChatInput({
     return matchesCatalogSearch(query, [mention.trigger, mention.label, agent ? AGENT_LABELS[agent] : null,
       connection?.display_name, connection?.mention_alias,
       principal ? discussion?.model : null,
-      ...(agent ? catalogTargetSearchTerms({ agent, connectionId }, tiers) : []),
+      ...(agent ? catalogTargetSearchTerms({ agent, connectionId: connectionId ?? null }, tiers) : []),
     ]);
   }, [discussion, externalConnections, mentionTierResolution]);
   const filteredMentionOptions = useMemo(
@@ -1701,6 +1703,9 @@ export function ChatInput({
                 ...filteredMentionOptions.map(({ mention: m, group }, i): AgentPickerPaletteRow => {
                   const mode = mentionRoutingMode(m);
                   const tierable = Boolean(m.type && m.target && m.target.kind !== 'cli');
+                  const refusal = mode?.unavailable ? serverReasonText(t, mode.resolved?.refusalSource) : '';
+                  const keyboardTier = i === mentionIndex && mentionTierIndex !== null
+                    ? MENTION_TIER_CHOICES[mentionTierIndex] : undefined;
                   return {
                     key: m.trigger,
                     agent: m.type ?? null,
@@ -1708,7 +1713,7 @@ export function ChatInput({
                     detail: m.label,
                     group: t(group === 'active' ? 'disc.routingActiveAgents' : 'disc.routingAvailableAgents'),
                     availability: mode?.unavailable
-                      ? { state: 'unavailable', label: t('modelCatalog.unavailable'), title: serverReasonText(t, mode.resolved?.refusalSource) || undefined }
+                      ? { state: 'unavailable', label: t('modelCatalog.unavailable'), ...(refusal ? { title: refusal } : {}) }
                       : null,
                     trailing: m.target?.kind === 'cli' ? (
                       <span
@@ -1722,19 +1727,20 @@ export function ChatInput({
                     highlighted: i === mentionIndex,
                     onHover: () => { setMentionIndex(i); setMentionTierIndex(null); },
                     onSelect: () => selectMention(m),
-                    tiers: tierable ? {
-                      targetLabel: m.displayTrigger,
-                      currentTier: mode?.tier,
-                      keyboardTier: i === mentionIndex && mentionTierIndex !== null ? MENTION_TIER_CHOICES[mentionTierIndex] : undefined,
-                      ariaLabel: mode?.title,
-                      resolve: tier => mentionTierResolution(m, tier),
-                      tierLabel: tier => t(`disc.tier.${tier}`),
-                      modelLabel: tier => mentionTierResolution(m, tier).model || t('disc.defaultAgentModel'),
-                      titleFor: tier => t('disc.routingInvokeTier', t(`disc.tier.${tier}`),
-                        mentionTierResolution(m, tier).model || t('disc.defaultAgentModel')),
-                      defaultLabel: t('disc.defaultAgentModel'),
-                      onSelect: tier => { if (tier) selectMention(m, tier); },
-                    } : undefined,
+                    ...(tierable ? {
+                      tiers: {
+                        targetLabel: m.displayTrigger,
+                        ...(mode ? { currentTier: mode.tier, ariaLabel: mode.title } : {}),
+                        ...(keyboardTier ? { keyboardTier } : {}),
+                        resolve: tier => mentionTierResolution(m, tier),
+                        tierLabel: tier => t(`disc.tier.${tier}`),
+                        modelLabel: tier => mentionTierResolution(m, tier).model || t('disc.defaultAgentModel'),
+                        titleFor: tier => t('disc.routingInvokeTier', t(`disc.tier.${tier}`),
+                          mentionTierResolution(m, tier).model || t('disc.defaultAgentModel')),
+                        defaultLabel: t('disc.defaultAgentModel'),
+                        onSelect: tier => { if (tier) selectMention(m, tier); },
+                      },
+                    } : {}),
                   };
                 }),
                 ...filteredDisabledMentionOptions.map((mention): AgentPickerPaletteRow => {

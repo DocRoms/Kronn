@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, afterEach } from 'vitest';
+import { assert, describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, act, cleanup, fireEvent, waitFor, within } from '@testing-library/react';
 import { I18nProvider } from '../../lib/I18nContext';
 import { WorkflowsPage } from '../WorkflowsPage';
@@ -235,9 +235,9 @@ describe('WorkflowsPage — QP launch double-click race', () => {
     await showQuickPrompts();
 
     // Click "Launch" on the QP card to open the variable form.
-    const launchButtons = await screen.findAllByText(/Lancer|Launch|Ejecutar/);
-    expect(launchButtons.length).toBeGreaterThan(0);
-    await act(async () => { fireEvent.click(launchButtons[0]); });
+    const [launchButton] = await screen.findAllByText(/Lancer|Launch|Ejecutar/);
+    assert.isDefined(launchButton);
+    await act(async () => { fireEvent.click(launchButton); });
 
     // The variable input is now mounted — fill it.
     const ticketInput = await screen.findByPlaceholderText('EW-1234');
@@ -271,12 +271,12 @@ describe('WorkflowsPage — QP launch double-click race', () => {
     await showQuickPrompts();
 
     // The Launch button on a no-variable QP fires handleLaunchQP synchronously.
-    const launchButtons = await screen.findAllByText(/Lancer|Launch|Ejecutar/);
-    expect(launchButtons.length).toBeGreaterThan(0);
+    const [launchButton] = await screen.findAllByText(/Lancer|Launch|Ejecutar/);
+    assert.isDefined(launchButton);
 
     await act(async () => {
-      fireEvent.click(launchButtons[0]);
-      fireEvent.click(launchButtons[0]);
+      fireEvent.click(launchButton);
+      fireEvent.click(launchButton);
     });
 
     expect(mockDiscussionsApi.create).toHaveBeenCalledTimes(1);
@@ -286,7 +286,7 @@ describe('WorkflowsPage — QP launch double-click race', () => {
     });
   });
 
-  it('compare-agents chip selector — deselecting an agent removes it from the API payload', async () => {
+  it('compare-agents chip selector — deselecting an agent removes it from the API payload', async ({ onTestFinished }) => {
     // Pin: 🤝 Compare must respect the chip selector. Pre-fix the CTA
     // always fanned out across `installedAgentTypes`, ignoring whatever
     // the user toggled. Two different bugs hide here — fan-out across
@@ -298,6 +298,8 @@ describe('WorkflowsPage — QP launch double-click race', () => {
       batch_total: 2,
       discussion_ids: ['d1', 'd2'],
     });
+    const launch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 204 }));
+    onTestFinished(() => { launch.mockRestore(); });
 
     await wrap(
       <WorkflowsPage
@@ -335,8 +337,11 @@ describe('WorkflowsPage — QP launch double-click race', () => {
     await act(async () => { fireEvent.click(launchCta); });
 
     expect(mockQuickPromptsApi.compareAgents).toHaveBeenCalledTimes(1);
-    const call = mockQuickPromptsApi.compareAgents.mock.calls[0];
+    expect(launch.mock.calls.map(([url]) => url)).toEqual(['/api/discussions/d1/run', '/api/discussions/d2/run']);
+    const [call] = mockQuickPromptsApi.compareAgents.mock.calls;
+    assert.isDefined(call);
     expect(call[0]).toBe(sampleQpNoVar.id);
+    expect(call[1]).not.toHaveProperty('project_id');
     expect(call[1].targets).toEqual([
       { agent: 'ClaudeCode', tier: 'default' },
       { agent: 'GeminiCli', tier: 'default' },
@@ -387,7 +392,7 @@ describe('WorkflowsPage — QP launch double-click race', () => {
     expect(unusable.querySelector('button')).toBeNull();
 
     await act(async () => { fireEvent.click(screen.getByTestId('qp-compare-agents-launch')); });
-    const targets = mockQuickPromptsApi.compareAgents.mock.calls[0][1].targets;
+    const targets = mockQuickPromptsApi.compareAgents.mock.calls[0]?.[1].targets;
     expect(targets).toEqual([
       { agent: 'ClaudeCode', tier: 'default' },
       { agent: 'Custom', tier: 'default', connection_id: 'router' },
@@ -540,9 +545,7 @@ describe('WorkflowsPage — QP launch double-click race', () => {
     // so DiscussionsPage auto-expands the batch group ("regrouped under
     // the project" — the user's UX complaint).
     expect(onBatchLaunched).toHaveBeenCalledTimes(1);
-    expect(onBatchLaunched.mock.calls[0][0]).toEqual(['d-c1', 'd-c2', 'd-c3']);
-    expect(onBatchLaunched.mock.calls[0][1]).toBe('run-fanout-1');
-    expect(onBatchLaunched.mock.calls[0][2]).toBe('compare');
+    expect(onBatchLaunched).toHaveBeenCalledWith(['d-c1', 'd-c2', 'd-c3'], 'run-fanout-1', 'compare');
 
     fetchSpy.mockRestore();
   });
@@ -609,13 +612,15 @@ describe('WorkflowsPage — QP launch double-click race', () => {
     vi.mocked(globalThis.fetch).mockRestore();
   });
 
-  it('compare targets can switch model tier before launch', async () => {
+  it('compare targets can switch model tier before launch', async ({ onTestFinished }) => {
     mockQuickPromptsApi.list.mockResolvedValue([sampleQpNoVar]);
     mockQuickPromptsApi.compareAgents.mockResolvedValue({
       run_id: 'run-tier',
       batch_total: 2,
       discussion_ids: ['d1', 'd2'],
     });
+    const launch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 204 }));
+    onTestFinished(() => { launch.mockRestore(); });
 
     await wrap(
       <WorkflowsPage
@@ -643,7 +648,8 @@ describe('WorkflowsPage — QP launch double-click race', () => {
     expect(screen.getByTestId('qp-compare-chip-ClaudeCode-2')).toBeInTheDocument();
 
     await act(async () => { fireEvent.click(screen.getByTestId('qp-compare-agents-launch')); });
-    const payload = mockQuickPromptsApi.compareAgents.mock.calls[0][1];
+    expect(launch.mock.calls.map(([url]) => url)).toEqual(['/api/discussions/d1/run', '/api/discussions/d2/run']);
+    const payload = mockQuickPromptsApi.compareAgents.mock.calls[0]?.[1];
     expect(payload.targets).toContainEqual({ agent: 'ClaudeCode', tier: 'reasoning' });
     expect(payload.targets).toContainEqual({ agent: 'ClaudeCode', tier: 'default' });
   });
@@ -824,7 +830,7 @@ describe('WorkflowsPage — QP launch on a named connection (KT-2025)', () => {
     await act(async () => { fireEvent.click(document.querySelector<HTMLButtonElement>('.qp-card .qp-launch-btn')!); });
 
     expect(mockDiscussionsApi.create).toHaveBeenCalledTimes(1);
-    const payload = mockDiscussionsApi.create.mock.calls[0][0];
+    const payload = mockDiscussionsApi.create.mock.calls[0]?.[0];
     expect(payload.agent).toBe('Custom');
     expect(payload.connection_id).toBe('conn-router');
     expect(payload.initial_targets).toEqual([{
@@ -839,7 +845,7 @@ describe('WorkflowsPage — QP launch on a named connection (KT-2025)', () => {
     expect(onNavigateDiscussion).toHaveBeenCalledWith('disc-conn');
   });
 
-  it('keeps today’s payload for a Quick Prompt without a connection', async () => {
+  it('omits default options and keeps the explicit null project when launching a plain Quick Prompt', async () => {
     mockQuickPromptsApi.list.mockResolvedValue([sampleQpNoVar]);
     mockDiscussionsApi.create.mockResolvedValue({ id: 'disc-plain', title: sampleQpNoVar.name });
 
@@ -850,10 +856,14 @@ describe('WorkflowsPage — QP launch on a named connection (KT-2025)', () => {
     await act(async () => { fireEvent.click(document.querySelector<HTMLButtonElement>('.qp-card .qp-launch-btn')!); });
 
     expect(mockDiscussionsApi.create).toHaveBeenCalledTimes(1);
-    const payload = mockDiscussionsApi.create.mock.calls[0][0];
+    const payload = mockDiscussionsApi.create.mock.calls[0]?.[0];
     expect(payload.agent).toBe('ClaudeCode');
     expect(payload).not.toHaveProperty('connection_id');
+    expect(payload.project_id).toBeNull();
     expect(payload.initial_targets).toEqual([]);
+    for (const key of ['tier', 'skill_ids', 'profile_ids', 'directive_ids']) {
+      expect(payload).not.toHaveProperty(key);
+    }
   });
 
   // KT-2323 — a Quick Prompt whose agent cannot start creates nothing, says why, and links to the agents.
@@ -878,16 +888,20 @@ describe('WorkflowsPage — QP launch on a named connection (KT-2025)', () => {
       />,
     );
     await showQuickPrompts();
-    const launches = document.querySelectorAll<HTMLButtonElement>('.qp-card .qp-launch-btn');
-    await act(async () => { fireEvent.click(launches[0]); });
-    await act(async () => { fireEvent.click(launches[1]); });
+    const [first, second] = document.querySelectorAll<HTMLButtonElement>('.qp-card .qp-launch-btn');
+    assert.isDefined(first);
+    assert.isDefined(second);
+    await act(async () => { fireEvent.click(first); });
+    await act(async () => { fireEvent.click(second); });
 
     expect(mockDiscussionsApi.create).not.toHaveBeenCalled();
     expect(toast.mock.calls.map(call => call[0])).toEqual([
       'Quick Prompt non lancé : Codex n’est pas installé sur cette machine.',
       'Quick Prompt non lancé : Gemini CLI est désactivé dans Réglages › Agents et modèles.',
     ]);
-    const [, type, options] = toast.mock.calls[0];
+    const [refusal] = toast.mock.calls;
+    assert.isDefined(refusal);
+    const [, type, options] = refusal;
     expect(type).toBe('error');
     expect(options.action.label).toBe('Gérer les agents');
     options.action.onSelect(() => {});
@@ -919,7 +933,9 @@ describe('WorkflowsPage — QP launch on a named connection (KT-2025)', () => {
     await act(async () => { fireEvent.click(document.querySelector<HTMLButtonElement>('.qp-card .qp-launch-btn')!); });
 
     await waitFor(() => expect(toast).toHaveBeenCalledTimes(1));
-    const [message, type, options] = toast.mock.calls[0];
+    const [refusal] = toast.mock.calls;
+    assert.isDefined(refusal);
+    const [message, type, options] = refusal;
     expect(message).toBe('Quick Prompt non lancé : Codex ne peut pas démarrer sur cette machine.');
     expect(type).toBe('error');
     options.action.onSelect(() => {});

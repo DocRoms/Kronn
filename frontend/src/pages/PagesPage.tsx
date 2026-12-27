@@ -708,7 +708,7 @@ export function PagesPage({
     try {
       let saved: LivePageRevision;
       try {
-        saved = await pagesApi.updateHtml(pageId, { html, created_by_agent: null, base_revision_id: base ?? undefined });
+        saved = await pagesApi.updateHtml(pageId, { html, created_by_agent: null, ...(base == null ? {} : { base_revision_id: base }) });
       } catch (cause) {
         if (!(cause instanceof ApiRequestError) || cause.code !== 'conflict') throw cause;
         if (selectedIdRef.current !== pageId) return;
@@ -1097,7 +1097,7 @@ export function PagesPage({
         actionsLabel: `${t('pages.runFolders.actions')} · ${label}`,
         actions: [{
           id: 'mosaic', label: t('pages.runFolders.openMosaic'), icon: <LayoutGrid />, disabled: ids.length < 2,
-          hint: ids.length < 2 ? t('pages.mosaic.minimum') : undefined,
+          ...(ids.length < 2 ? { hint: t('pages.mosaic.minimum') } : {}),
           onSelect: () => { window.open(standaloneLivePageMosaicUrl(ids), '_blank', 'noopener,noreferrer'); },
         }],
         destructiveAction: {
@@ -1566,7 +1566,7 @@ export function PagesPage({
                 onEnabled={() => refreshPageWorkflows(detail.id)}
               />
               <LivePageTrustedActions trusts={pageActionTrusts} onChanged={reloadPageActionTrusts} />
-              <LivePageResources pageId={detail.id} onNavigateWorkflow={onNavigateWorkflow ? workflowId => onNavigateWorkflow(workflowId) : undefined} />
+              <LivePageResources pageId={detail.id} {...(onNavigateWorkflow ? { onNavigateWorkflow } : {})} />
               {linkedDiscussions.length > 0 && (
                 <div className="live-pages-workflows">
                   <div><MessageSquare size={13} /><strong>{t('pages.linkedDiscussions')}</strong></div>
@@ -1871,7 +1871,7 @@ export function PagesPage({
                             </small>
                           ) : <small>{t('pages.workflowNoRecentChange')}</small>}
                         </div>
-                        {run && <RunStatusCard runId={run.card.id === workflow.id ? undefined : run.card.id} model={run.card} />}
+                        {run && <RunStatusCard {...(run.card.id === workflow.id ? {} : { runId: run.card.id })} model={run.card} />}
                       </li>
                     );
                   })}

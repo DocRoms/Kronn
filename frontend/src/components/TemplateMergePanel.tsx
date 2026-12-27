@@ -227,7 +227,7 @@ function MergeStateBox({ merge, onResume, onDiscard }: {
           </button>
           <DiscardControl
             onDiscard={onDiscard}
-            warning={ahead > 0 ? tp('templateMerge.progress.discardLosesCommits', ahead) : undefined}
+            {...(ahead > 0 ? { warning: tp('templateMerge.progress.discardLosesCommits', ahead) } : {})}
           />
         </div>
       </div>
@@ -496,7 +496,7 @@ export function TemplateMergeOfferSlot({ offer, projectId }: { offer: TemplateMe
       <TemplateMergePanel
         projectId={projectId}
         gate={offer.mode === 'gate'}
-        onLaunchAuditAnyway={offer.mode === 'gate' ? offer.launchAuditAnyway : undefined}
+        {...(offer.mode === 'gate' ? { onLaunchAuditAnyway: offer.launchAuditAnyway } : {})}
         onClose={offer.close}
       />
     );

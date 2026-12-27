@@ -136,8 +136,11 @@ export function StandaloneDiscussionMosaic({ discussionIds, layout, onLayoutChan
       <button type="button" onClick={refresh} aria-label={t('disc.mosaic.refresh')} title={t('disc.mosaic.refresh')}><RefreshCw size={16} /></button>
     </header>
     <div className="standalone-live-page-mosaic discussion-mosaic-grid" data-layout={layout} data-count={discussionIds.length}>
-      {discussionIds.map(id => <DiscussionTile key={id} id={id} item={items.find(item => item.id === id)} error={error}
-        selected={id === selectedId} onSelect={setSelectedId} />)}
+      {discussionIds.map(id => {
+        const item = items.find(row => row.id === id);
+        return <DiscussionTile key={id} id={id} {...(item ? { item } : {})} error={error}
+          selected={id === selectedId} onSelect={setSelectedId} />;
+      })}
     </div>
     <DiscussionMosaicComposer discussionId={selectedId} title={selectedTitle} toast={toast} />
     <ToastContainer />

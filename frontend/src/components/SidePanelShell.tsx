@@ -171,7 +171,7 @@ export function SidePanelShell({
     id: action.id,
     label: action.label,
     icon: action.icon,
-    disabled: action.disabled,
+    ...(action.disabled === undefined ? {} : { disabled: action.disabled }),
     onSelect: action.onSelect,
   });
   const destructive = menuActions.find(action => action.danger);
@@ -184,15 +184,15 @@ export function SidePanelShell({
     <Drawer
       open
       modal={modal}
-      id={id}
+      {...(id === undefined ? {} : { id })}
       panelRef={asideRef}
       className={['side-panel-shell', className].filter(Boolean).join(' ')}
-      data-testid={testId}
+      {...(testId === undefined ? {} : { 'data-testid': testId })}
       title={title}
       onClose={onClose}
       // The active tab, or without a rail the panel's first control.
-      initialFocus={railed ? activeTabRef : undefined}
-      returnFocus={returnFocusRef}
+      {...(railed ? { initialFocus: activeTabRef } : {})}
+      {...(returnFocusRef ? { returnFocus: returnFocusRef } : {})}
       landmark={landmark}
       header={{
         compact: true,
@@ -213,13 +213,13 @@ export function SidePanelShell({
                 size="sm"
                 triggerTestId="side-panel-menu-btn"
                 items={menuActions.filter(action => action !== destructive).map(toItem)}
-                destructiveItem={destructive ? toItem(destructive) : undefined}
+                {...(destructive ? { destructiveItem: toItem(destructive) } : {})}
               />
             )}
           </>
         ),
         closeLabel,
-        closeTestId,
+        ...(closeTestId === undefined ? {} : { closeTestId }),
       }}
     >
       <div className="side-panel-shell-main" data-rail={railed}>

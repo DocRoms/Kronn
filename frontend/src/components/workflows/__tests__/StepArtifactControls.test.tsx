@@ -18,7 +18,7 @@ import { workflows as workflowsApi } from '../../../lib/api';
 import { StepShadowCompare, StepShadowCompareView } from '../StepShadowCompare';
 
 const exec = (shadowId: string | null, extra: Partial<ShadowExecution> = {}): ShadowExecution => ({
-  shadow_id: shadowId ?? undefined,
+  ...(shadowId === null ? {} : { shadow_id: shadowId }),
   label: shadowId ?? '',
   status: 'success',
   identity: { agent: 'Ollama', model: 'qwen', prompt: 'inline:abc', skills: [] },

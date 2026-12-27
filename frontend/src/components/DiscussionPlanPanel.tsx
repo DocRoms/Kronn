@@ -392,15 +392,14 @@ export function DiscussionPlanPanel({
       version: '1',
       task_ref: selectedTask.reference,
       decision,
-      reviewed_head_sha: decision === 'approve' ? delivery?.head_sha : undefined,
-      dod_verifications: decision === 'approve'
-        ? executionDetail.definition_of_done.map(item => ({
+      ...(decision === 'approve' && delivery ? {
+        reviewed_head_sha: delivery.head_sha,
+        dod_verifications: executionDetail.definition_of_done.map(item => ({
           dod_id: item.id,
           met: approvalConfirmed[item.id] === true,
           evidence: approvalEvidence[item.id]?.trim() ?? '',
-        }))
-        : undefined,
-      comment: decision === 'request_changes' ? reviewComment.trim() : undefined,
+        })),
+      } : { comment: reviewComment.trim() }),
     }));
   };
 
@@ -688,7 +687,7 @@ export function DiscussionPlanPanel({
               taskId={relation.task.id}
               discussionId={discussionId}
               discussionAgent={discussion?.agent}
-              discussionConnectionId={discussion?.connection_id}
+              {...(discussion?.connection_id === undefined ? {} : { discussionConnectionId: discussion.connection_id })}
               assignees={relation.task.assignees}
               onChanged={afterAssigneeChange}
               toast={toast}
@@ -1096,7 +1095,7 @@ export function DiscussionPlanPanel({
             <PlanAllTasksView
               active={filteredAllRelations.active}
               later={filteredAllRelations.later}
-              label={viewMode === 'in_progress' ? t('planning.status.in_progress') : undefined}
+              {...(viewMode === 'in_progress' ? { label: t('planning.status.in_progress') } : {})}
               query={allQuery}
               onQueryChange={setAllQuery}
               selectedTaskId={selectedTask?.id ?? null}
@@ -1155,7 +1154,7 @@ export function DiscussionPlanPanel({
             )}
             <TaskExecutionCard
               detail={executionDetail}
-              onOpen={onNavigateDiscussion}
+              {...(onNavigateDiscussion === undefined ? {} : { onOpen: onNavigateDiscussion })}
               onStop={() => setConfirmStop(true)}
               onReassign={openReassign}
               onExtendRounds={() => setExtendOpen(true)}
@@ -1297,7 +1296,7 @@ export function DiscussionPlanPanel({
                 taskId={selectedTask.id}
                 discussionId={discussionId}
                 discussionAgent={discussion?.agent}
-                discussionConnectionId={discussion?.connection_id}
+                {...(discussion?.connection_id === undefined ? {} : { discussionConnectionId: discussion.connection_id })}
                 assignees={selectedTask.assignees}
                 onChanged={afterAssigneeChange}
                 toast={toast}

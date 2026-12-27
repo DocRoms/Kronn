@@ -128,10 +128,10 @@ export function LivePageActionOverlay({ active, action, offer, skin, onChanged, 
       <LivePageActionCard
         key={active.activation}
         action={action}
-        offer={offer}
+        {...(offer === undefined ? {} : { offer })}
         bindings={active.bindings}
-        bindingLabels={active.bindingLabels}
-        prefill={active.prefill}
+        {...(active.bindingLabels === undefined ? {} : { bindingLabels: active.bindingLabels })}
+        {...(active.prefill === undefined ? {} : { prefill: active.prefill })}
         skin={skinVars}
         onChanged={handleChanged}
         onOpenDiscussion={onOpenDiscussion}

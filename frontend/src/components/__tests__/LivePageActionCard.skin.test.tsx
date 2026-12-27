@@ -48,7 +48,7 @@ describe('LivePageActionCard skin', () => {
 
   it('adds no styling at all without a skin', () => {
     for (const skin of [undefined, null, {}]) {
-      const { container, unmount } = render(<LivePageActionCard action={proposed} skin={skin} onChanged={noop} onOpenDiscussion={noop} />);
+      const { container, unmount } = render(<LivePageActionCard action={proposed} {...(skin === undefined ? {} : { skin })} onChanged={noop} onOpenDiscussion={noop} />);
       const wrapper = container.querySelector('.live-page-action-skin') as HTMLElement;
       expect(wrapper.hasAttribute('data-skinned')).toBe(false);
       expect(wrapper.getAttribute('style')).toBeNull();

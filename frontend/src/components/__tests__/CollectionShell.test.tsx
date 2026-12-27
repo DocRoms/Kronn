@@ -622,7 +622,7 @@ describe('CollectionShell — empty states (KT-1897)', () => {
       loadState={loadState}
       empty={{
         firstUse: { title: 'No thing yet', description: 'A thing holds things.' },
-        noResult: { title: 'No thing matches', onClear },
+        noResult: { title: 'No thing matches', ...(onClear ? { onClear } : {}) },
         nothingSelected: { title: 'No thing open', description: 'Open one, or add one.' },
       }}
       slots={{ renderDetail: item => item ? <p>Detail: {item.name}</p> : <p>Overview</p> }}

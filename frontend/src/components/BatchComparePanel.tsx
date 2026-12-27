@@ -304,7 +304,7 @@ export function BatchComparePanel({
           discussions={discussions}
           availableAgents={availableAgents}
           externalConnections={externalConnections}
-          modelTiers={modelTiers}
+          {...(modelTiers === undefined ? {} : { modelTiers })}
           onOpenDiscussion={onOpenDiscussion}
           onClose={() => setShowDetails(false)}
           t={t}

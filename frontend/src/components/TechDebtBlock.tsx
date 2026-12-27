@@ -129,7 +129,7 @@ function TechDebtReviewButton({
             project={project}
             list={list}
             agents={agents}
-            modelTiers={modelTiers}
+            {...(modelTiers === undefined ? {} : { modelTiers })}
             toast={toast}
             onReload={onReload}
             onValidate={() => onValidate()}
@@ -167,7 +167,7 @@ export function TechDebtTimelineEntry({
           project={project}
           list={list}
           agents={agents}
-          modelTiers={modelTiers}
+          {...(modelTiers === undefined ? {} : { modelTiers })}
           toast={toast}
           onReload={reload}
           onValidate={validate}
@@ -259,7 +259,7 @@ export function TechDebtBlock({
           project={project}
           list={list}
           agents={agents}
-          modelTiers={modelTiers}
+          {...(modelTiers === undefined ? {} : { modelTiers })}
           toast={toast}
           onReload={reload}
           onValidate={validate}

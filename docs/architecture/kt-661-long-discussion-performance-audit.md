@@ -52,7 +52,7 @@ alone does not establish a user-visible duration.
    [src: file: frontend/src/pages/DiscussionsPage.tsx#transcriptElements]
    Each normal item creates a
    `MessageBubble`; tool groups create `ToolCallsGroup`.
-   [src: file: frontend/src/pages/DiscussionsPage.tsx:4241-4300#MessageBubble]
+   [src: file: frontend/src/pages/DiscussionsPage.tsx:4244-4303#MessageBubble]
 2. Before mapping rows, the page filters notes, projects messages into
    conversation order and builds lookup maps, memoized per transcript change;
    the memoized element list then makes several more passes to calculate
@@ -69,7 +69,7 @@ alone does not establish a user-visible duration.
    injected context and sends the content to `ReactMarkdown` with
    `remark-gfm` and `remark-emoji`.
    [src: file: frontend/src/components/MessageBubble.tsx#MessageBody]
-   [src: file: frontend/src/components/MessageBubble.tsx:2468-2474#ReactMarkdown]
+   [src: file: frontend/src/components/MessageBubble.tsx:2469-2475#ReactMarkdown]
    Each message first renders as plain text and upgrades to Markdown once it is
    near the viewport or the browser is idle, so every message is still parsed.
    [src: file: frontend/src/components/MessageBubble.tsx#canDefer]
@@ -79,10 +79,10 @@ alone does not establish a user-visible duration.
    [src: file: frontend/src/components/MessageBubble.tsx#MAX_MARKDOWN_CHARS]
 5. The active-detail change also triggers an effect that filters the complete
    array to mark the discussion seen.
-   [src: file: frontend/src/pages/DiscussionsPage.tsx:2019-2033#markDiscussionSeen]
+   [src: file: frontend/src/pages/DiscussionsPage.tsx:2023-2037#markDiscussionSeen]
    The code-count refresh
    effect is similarly keyed to the message-array length.
-   [src: file: frontend/src/pages/DiscussionsPage.tsx:2174-2201#setPendingFilesCount]
+   [src: file: frontend/src/pages/DiscussionsPage.tsx:2178-2205#setPendingFilesCount]
 
 ### Scrolling and streaming
 

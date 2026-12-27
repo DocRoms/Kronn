@@ -299,7 +299,9 @@ describe('DirectiveForm', () => {
     expect(within(form).getByRole('textbox', { name: 'directives.conflicts' })).toHaveValue('verbose');
     fireEvent.change(within(form).getByRole('textbox', { name: 'directives.conflicts' }), { target: { value: '' } });
     await act(async () => { fireEvent.click(within(form).getByRole('button', { name: /skills.saveChanges/ })); });
-    expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ name: 'Terse', icon: '✂️', conflicts: undefined }));
+    const saved = onSave.mock.lastCall?.[0];
+    expect(saved).toMatchObject({ name: 'Terse', icon: '✂️' });
+    expect(saved).not.toHaveProperty('conflicts');
   });
 });
 

@@ -496,8 +496,8 @@ describe('DiscussionsPage', () => {
         configLanguage="fr" agentAccess={null}
         refetchDiscussions={noop} refetchProjects={noop} onNavigate={noop}
         toast={toastFn} initialActiveDiscussionId={discussion.id} {...lifted}
-        openDiscussionId={openDiscussionId}
-        addressToken={addressToken}
+        {...(openDiscussionId === undefined ? {} : { openDiscussionId })}
+        {...(addressToken === undefined ? {} : { addressToken })}
       />
     );
     const view = await wrap(page());
@@ -715,7 +715,7 @@ describe('DiscussionsPage', () => {
         configLanguage="fr" agentAccess={null}
         refetchDiscussions={noop} refetchProjects={noop} onNavigate={noop}
         toast={toastFn} initialActiveDiscussionId={discussion.id} {...lifted}
-        openDiscussionId={openDiscussionId}
+        {...(openDiscussionId === undefined ? {} : { openDiscussionId })}
       />
     );
     const view = await wrap(page());
@@ -2819,7 +2819,7 @@ describe('DiscussionsPage', () => {
     const reads: Array<{ signal?: AbortSignal; answer: (runs: SharedRun[]) => void }> = [];
     vi.mocked(runsApi.list).mockImplementation((filters, signal) => {
       if (filters?.kind !== 'media') return Promise.resolve([]);
-      return new Promise<SharedRun[]>(resolve => { reads.push({ signal, answer: resolve }); });
+      return new Promise<SharedRun[]>(resolve => { reads.push({ ...(signal ? { signal } : {}), answer: resolve }); });
     });
     const { useWebSocket } = await import('../../hooks/useWebSocket');
     const wsHandlers = new Set<(msg: { type: string; run_id: string }) => void>();

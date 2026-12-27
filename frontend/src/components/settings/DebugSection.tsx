@@ -217,7 +217,7 @@ export function DebugSection({
         hostOs: health?.host_os ?? null,
         agentsSummary,
         logLines: lines,
-        userAgent: typeof navigator !== 'undefined' ? navigator.userAgent : undefined,
+        ...(typeof navigator === 'undefined' ? {} : { userAgent: navigator.userAgent }),
       });
       // `noopener,noreferrer` keeps GitHub out of our window.opener chain.
       window.open(url, '_blank', 'noopener,noreferrer');

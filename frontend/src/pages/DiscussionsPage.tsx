@@ -1396,7 +1396,10 @@ export function DiscussionsPage({
           ...plan.later.map(relation => relation.task),
         ].find(candidate => candidate?.reference === detail.taskReference) : undefined;
         if (!task) { toast(t('disc.important.taskUnavailable'), 'error'); return; }
-        setPlanTaskTarget(previous => ({ discussionId, taskId: task.id, sequence: (previous?.sequence ?? 0) + 1, executionAction: detail.executionAction }));
+        setPlanTaskTarget(previous => ({
+          discussionId, taskId: task.id, sequence: (previous?.sequence ?? 0) + 1,
+          ...(detail.executionAction ? { executionAction: detail.executionAction } : {}),
+        }));
         show();
       }).catch(() => {
         if (activeDiscussionIdRef.current === discussionId) toast(t('disc.important.taskOpenFailed'), 'error');
@@ -1474,6 +1477,7 @@ export function DiscussionsPage({
   }, [activeSharedWith, contactsList]);
 
   const activeDiscussionMessages = activeDiscussion?.messages;
+  const messageRevision = activeDiscussionMessages?.at(-1)?.id;
   const loadedActiveDiscussionId = activeDiscussion?.id;
   const activeDiscussionLanguage = activeDiscussion?.language;
   const activeDiscussionUnseenBasis = activeDiscussion ? unseenBasis(activeDiscussion) : 0;
@@ -2530,22 +2534,21 @@ export function DiscussionsPage({
           agent_type: agent,
           tier: config.targetTiers[agent] ?? config.tier,
         })),
-        skill_ids: config.skillIds.length > 0 ? config.skillIds : undefined,
-        profile_ids: config.profileIds.length > 0 ? config.profileIds : undefined,
+        ...(config.skillIds.length > 0 ? { skill_ids: config.skillIds } : {}),
+        ...(config.profileIds.length > 0 ? { profile_ids: config.profileIds } : {}),
         ...(config.directiveIds.length > 0 ? { directive_ids: config.directiveIds } : {}),
-        workspace_mode: config.workspaceMode === 'Isolated' ? 'Isolated' : undefined,
-        // KT-2209 — left empty, the backend starts from the project's default branch.
-        base_branch: config.workspaceMode === 'Isolated' && config.baseBranch.trim()
-          ? config.baseBranch.trim()
-          : undefined,
-        tier: config.tier !== 'default' ? config.tier : undefined,
+        ...(config.workspaceMode === 'Isolated' ? {
+          workspace_mode: 'Isolated',
+          ...(config.baseBranch.trim() ? { base_branch: config.baseBranch.trim() } : {}),
+        } : {}),
+        ...(config.tier !== 'default' ? { tier: config.tier } : {}),
         // KT-1994 — the picker's « Personnalisé »: an exact model that wins over the tier.
         ...(config.model ? { model: config.model } : {}),
         // A disc created as a waiting room for invited peers must not keep a
         // live discussion agent. The `agent` above is only a placeholder for a
         // NOT NULL column — left active, the first invited CLI produced a
         // DOUBLE answer (native + CLI). The header re-enables it in one click.
-        no_agent: config.launchAgentNow ? undefined : true,
+        ...(config.launchAgentNow ? {} : { no_agent: true }),
       });
     } catch (e) {
       // KT-2209 — a refused creation (an Isolated worktree that cannot be
@@ -2651,7 +2654,7 @@ export function DiscussionsPage({
       language: configLanguage ?? 'fr',
       initial_prompt: '',
       initial_targets: [],
-      tier: config.tier !== 'default' ? config.tier : undefined,
+      ...(config.tier !== 'default' ? { tier: config.tier } : {}),
       no_agent: true,
     });
     setActiveDiscussionId(disc.id);
@@ -2738,9 +2741,8 @@ export function DiscussionsPage({
             targets: [],
             target_all: false,
             target_agents: [],
-            target_agent: undefined,
             client_message_id: clientMessageId,
-            reply_to_message_id: replyTargetId,
+            ...(replyTargetId === undefined ? {} : { reply_to_message_id: replyTargetId }),
           },
           () => undefined,
           () => {
@@ -2939,8 +2941,8 @@ export function DiscussionsPage({
           message: msg,
           targets,
           targetAll,
-          replyTargetId,
-          blockingMessageId,
+          ...(replyTargetId === undefined ? {} : { replyTargetId }),
+          ...(blockingMessageId === undefined ? {} : { blockingMessageId }),
         });
       } else {
         toast(errStr, 'error');
@@ -2997,9 +2999,9 @@ export function DiscussionsPage({
           target_all: targetAll,
           // Compatibility projection for older peers during rolling upgrades.
           target_agents: targets.map(target => target.agent_type),
-          target_agent: primaryTarget,
+          ...(primaryTarget ? { target_agent: primaryTarget } : {}),
           client_message_id: clientMessageId,
-          reply_to_message_id: replyTargetId,
+          ...(replyTargetId === undefined ? {} : { reply_to_message_id: replyTargetId }),
           ...publication,
         },
         (text) => appendRememberedStreamChunk(discId, text),
@@ -3092,10 +3094,10 @@ export function DiscussionsPage({
           targets: queued.targets ?? [],
           target_all: queued.targetAll ?? false,
           target_agents: (queued.targets ?? []).map(target => target.agent_type),
-          target_agent: queued.targets?.[0]?.agent_type,
+          ...(queued.targets?.[0] ? { target_agent: queued.targets[0].agent_type } : {}),
           client_message_id: queued.id,
           defer_dispatch: true,
-          reply_to_message_id: queued.replyToMessageId,
+          ...(queued.replyToMessageId === undefined ? {} : { reply_to_message_id: queued.replyToMessageId }),
           ...publication,
         },
         () => undefined,
@@ -3188,8 +3190,9 @@ export function DiscussionsPage({
             [discId]: {
               ...discussion,
               awaiting_agent: result.still_awaiting,
-              active_agent_dispatches: discussion.active_agent_dispatches
-                ?.filter(dispatch => dispatch.id !== dispatchId),
+              ...(discussion.active_agent_dispatches ? {
+                active_agent_dispatches: discussion.active_agent_dispatches.filter(dispatch => dispatch.id !== dispatchId),
+              } : {}),
             },
           };
         });
@@ -3451,7 +3454,7 @@ export function DiscussionsPage({
           idempotency_key: idempotencyKey,
           targets,
           target_all: false,
-          target_agent: targetAgent,
+          ...(targetAgent === undefined ? {} : { target_agent: targetAgent }),
           target_agents: targets.map(target => target.agent_type),
           // The original recipient may have left the room: drop it rather
           // than dead-ending the user's Retry on a 400.
@@ -3565,7 +3568,7 @@ export function DiscussionsPage({
   }, [activeDiscussionId, editingMsgId, handleMsgEditCancel, refetchDiscussions, reloadDiscussion, t, toast]);
   const handleReplyNavigate = useCallback((messageId: string, anchorSelector?: string) => {
     if (!activeDiscussionId) return;
-    const target = { discussionId: activeDiscussionId, messageId, anchorSelector };
+    const target = { discussionId: activeDiscussionId, messageId, ...(anchorSelector === undefined ? {} : { anchorSelector }) };
     globalSearchTargetRef.current = target;
     setGlobalSearchTarget(target);
     setStickToBottom(false);
@@ -3576,7 +3579,7 @@ export function DiscussionsPage({
       discussionId: activeDiscussionId,
       messageId: question.source_message_id,
       anchorSelector: questionCardSelector(question.id),
-      focusSelectors,
+      ...(focusSelectors ? { focusSelectors } : {}),
     };
     globalSearchTargetRef.current = target;
     setGlobalSearchTarget(target);
@@ -3925,7 +3928,7 @@ export function DiscussionsPage({
           idempotency_key: idempotencyKey,
           targets,
           target_all: targetAll,
-          target_agent: targetAgent,
+          ...(targetAgent === undefined ? {} : { target_agent: targetAgent }),
           target_agents: targets.map(target => target.agent_type),
         },
         (text) => appendRememberedStreamChunk(discId, text),
@@ -4416,7 +4419,7 @@ export function DiscussionsPage({
           queuedMap={queuedMap}
           executionLinks={executionDiscussionLinks}
           lastSeenMsgCount={lastSeenMsgCount}
-          onMarkAllRead={markAllDiscussionsSeen}
+          {...(markAllDiscussionsSeen === undefined ? {} : { onMarkAllRead: markAllDiscussionsSeen })}
           globalSearchAuthors={globalSearchAuthors}
           onOpenGlobalSearchResult={(hit: MessageSearchHit) => {
             const target = { discussionId: hit.disc_id, messageId: hit.message_id };
@@ -4639,11 +4642,11 @@ export function DiscussionsPage({
             agentAccess={agentAccess}
             externalConnections={externalConnections}
             mediaConnections={mediaConnections}
-            prefill={prefill}
+            {...(prefill === undefined ? {} : { prefill })}
             onSubmit={handleCreateDiscussion}
             onCreateMediaDiscussion={handleCreateMediaDiscussion}
             onClose={() => setShowNewDiscussion(false)}
-            onPrefillConsumed={onPrefillConsumed}
+            {...(onPrefillConsumed === undefined ? {} : { onPrefillConsumed })}
             onNavigate={(page, opts) => {
               setShowNewDiscussion(false);
               onNavigate(page, opts);
@@ -4734,7 +4737,7 @@ export function DiscussionsPage({
             discussions={batchCompareDiscs}
             loading={batchCompareLoading}
             error={batchCompareError}
-            modelTiers={agentAccess?.model_tiers}
+            {...(agentAccess?.model_tiers === undefined ? {} : { modelTiers: agentAccess.model_tiers })}
             availableAgents={agents.filter(isUsable).map(agent => agent.agent_type)}
             externalConnections={externalConnections}
             runningIds={new Set([
@@ -4755,7 +4758,7 @@ export function DiscussionsPage({
             <ChatHeader
               discussion={activeDiscussion}
               agents={agents}
-              modelTiers={agentAccess?.model_tiers}
+              {...(agentAccess?.model_tiers === undefined ? {} : { modelTiers: agentAccess.model_tiers })}
               externalConnections={externalConnections}
               isMobile={isMobile}
               sending={sending}
@@ -4784,7 +4787,7 @@ export function DiscussionsPage({
             <ThreadNotices
               key={`notices-${activeDiscussion.id}`}
               discussionId={activeDiscussion.id}
-              messageRevision={activeDiscussion.messages.at(-1)?.id}
+              {...(messageRevision === undefined ? {} : { messageRevision })}
               onRevealMessage={handleReplyNavigate}
               agent={activeDiscussion.agent}
               testMode={testModeNotice}
@@ -4817,7 +4820,7 @@ export function DiscussionsPage({
                 "what do I need to know about this room", not "what was said". */}
             <ImportantMessagesBar
               discussionId={activeDiscussion.id}
-              messageRevision={activeDiscussion.messages.at(-1)?.id}
+              {...(messageRevision === undefined ? {} : { messageRevision })}
               onNavigate={handleReplyNavigate}
             />
 
@@ -5205,7 +5208,7 @@ export function DiscussionsPage({
                   it; the title is the source of truth. */}
               {(() => {
                 const titleMatch = activeDiscussion.title.match(/^\[Improve QP (qp-[^\]]+|[0-9a-f-]+)\]/i);
-                if (!titleMatch) return null;
+                if (!titleMatch?.[1]) return null;
                 const qpTargetId = titleMatch[1];
 
                 // Persisted "already deployed" marker (0.8.4 follow-up).
@@ -5539,11 +5542,8 @@ export function DiscussionsPage({
               ttsState={ttsState}
               worktreeError={worktreeError}
               partialPending={partialPending?.discId === activeDiscussion.id}
-              partialPendingMessageId={
-                partialPending?.discId === activeDiscussion.id
-                  ? partialPending.blockingMessageId
-                  : undefined
-              }
+              {...(partialPending?.discId === activeDiscussion.id && partialPending.blockingMessageId !== undefined
+                ? { partialPendingMessageId: partialPending.blockingMessageId } : {})}
               partialForcing={partialForcing}
               onPartialPendingForce={handlePartialPendingForce}
               onPartialPendingDismiss={() => setPartialPending(null)}
@@ -5580,7 +5580,7 @@ export function DiscussionsPage({
                 clearReplyDraft(activeDiscussion.id);
                 setReplyToMessageId(null);
               }}
-              modelTiers={agentAccess?.model_tiers}
+              {...(agentAccess?.model_tiers === undefined ? {} : { modelTiers: agentAccess.model_tiers })}
               externalConnections={externalConnections}
               toast={toast}
               t={t}
@@ -5695,16 +5695,18 @@ export function DiscussionsPage({
                       hostUnknown={activeDiscussion.host_unknown === true}
                       sharePending={activeDiscussion.share_pending ?? EMPTY_NAMES}
                       noAgent={activeNoAgent}
-                      onUnshare={activeDiscussion.received_from ? undefined : async (contactId, name) => {
-                        try {
-                          await discussionsApi.unshare(activeDiscussion.id, contactId);
-                          toast(t('disc.unshared', name), 'success');
-                          reloadDiscussion(activeDiscussion.id);
-                          refetchDiscussions();
-                        } catch (error) {
-                          if (!isStrongDeclined(error)) toast(t('disc.shareFailed', localizedRefusal(error, t, tp, locale)), 'error');
-                        }
-                      }}
+                      {...(activeDiscussion.received_from ? {} : {
+                        onUnshare: async (contactId, name) => {
+                          try {
+                            await discussionsApi.unshare(activeDiscussion.id, contactId);
+                            toast(t('disc.unshared', name), 'success');
+                            reloadDiscussion(activeDiscussion.id);
+                            refetchDiscussions();
+                          } catch (error) {
+                            if (!isStrongDeclined(error)) toast(t('disc.shareFailed', localizedRefusal(error, t, tp, locale)), 'error');
+                          }
+                        },
+                      })}
                       toast={toast}
                     />
                   ),
@@ -5734,8 +5736,10 @@ export function DiscussionsPage({
                     <DiscussionPlanPanel
                       key={`${activeDiscussion.id}:${planTaskTarget?.discussionId === activeDiscussion.id ? planTaskTarget.sequence : 0}`}
                       discussionId={activeDiscussion.id}
-                      initialTaskId={planTaskTarget?.discussionId === activeDiscussion.id ? planTaskTarget.taskId : undefined}
-                      initialExecutionAction={planTaskTarget?.discussionId === activeDiscussion.id ? planTaskTarget.executionAction : undefined}
+                      {...(planTaskTarget?.discussionId === activeDiscussion.id ? {
+                        initialTaskId: planTaskTarget.taskId,
+                        ...(planTaskTarget.executionAction ? { initialExecutionAction: planTaskTarget.executionAction } : {}),
+                      } : {})}
                       onChanged={setDiscussionPlan}
                       onNavigateDiscussion={(targetDiscussionId, options) => {
                         if (options?.gitWorkspaceId) {
@@ -5834,9 +5838,9 @@ export function DiscussionsPage({
                   badge: pendingFilesCount > 0 ? (pendingFilesCount > 9 ? '9+' : pendingFilesCount) : undefined,
                   render: () => (
                     <GitPanel
-                      projectId={activeDiscussion.project_id ?? undefined}
+                      {...(activeDiscussion.project_id == null ? {} : { projectId: activeDiscussion.project_id })}
                       discussionId={activeDiscussion.id}
-                      initialWorkspaceId={initialGitWorkspaceId}
+                      {...(initialGitWorkspaceId === undefined ? {} : { initialWorkspaceId: initialGitWorkspaceId })}
                     />
                   ),
                 },

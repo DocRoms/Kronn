@@ -56,10 +56,11 @@ const step = (index: number, extra: Record<string, unknown> = {}) => ({
   step_repaired_from_template: false, unchanged: false, ...extra,
 });
 
-const RESUMABLE = {
+const UNRANKED_RUN = {
   id: 'run-x', kind: 'Full' as const, last_completed_step: 2, steps_to_redo: [3],
-  started_at: '2026-10-02T10:00:00Z', agent_type: 'ClaudeCode', tier: 'economy',
+  started_at: '2026-10-02T10:00:00Z', agent_type: 'ClaudeCode',
 };
+const RESUMABLE = { ...UNRANKED_RUN, tier: 'economy' };
 
 // A named OpenAI-compatible connection: it runs as `Custom`, which no detection reports.
 const NAMED = {
@@ -186,7 +187,7 @@ describe('ProjectCard — KT-1320 a retry runs on the tier of the run it continu
   });
 
   it("a run that kept no tier leaves the picker's choice", async () => {
-    vi.mocked(projectsApi.auditResumable).mockResolvedValue({ ...RESUMABLE, tier: undefined });
+    vi.mocked(projectsApi.auditResumable).mockResolvedValue(UNRANKED_RUN);
     renderCard();
     const launch = await screen.findByTestId('audit-timeline-launch');
     await waitFor(() => expect(launch).toBeEnabled());

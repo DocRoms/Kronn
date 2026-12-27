@@ -17,7 +17,7 @@ export function useDetailPanel<K extends DetailKind>(kind: K, first: DetailPanel
     onToggle: toggle,
     expanded: active !== null,
     controls: detailPanelDomId(kind),
-    testId,
+    ...(testId === undefined ? {} : { testId }),
     buttonRef,
   };
   return { active, open: setActive, close, details, buttonRef };

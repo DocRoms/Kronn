@@ -205,6 +205,7 @@ export function WorkersSection({ t }: Props) {
     if (!saved || !valid) return;
     setError(null);
     try {
+      const commit = commitSettingsOf(commitFieldsNow);
       const next = await configApi.saveWorkers({
         default_max_review_rounds: validCount ? count : saved.default_max_review_rounds,
         review_rounds_unlimited: unlimited,
@@ -220,7 +221,7 @@ export function WorkersSection({ t }: Props) {
         pull_request_ci_poll_min: Number(ciPoll),
         os_junk_patterns: junkList,
         // Nothing set is no key at all, as the backend stores it.
-        ...(commitSettingsOf(commitFieldsNow) ? { commit: commitSettingsOf(commitFieldsNow) } : {}),
+        ...(commit === undefined ? {} : { commit }),
         managed_worktree_roots: rootList,
         // Validation executables are a project's own setting (KT-1751): the global
         // entry never carries them, so a stale one is dropped, not refused.

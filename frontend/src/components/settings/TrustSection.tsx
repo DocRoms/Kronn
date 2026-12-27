@@ -90,7 +90,7 @@ export function TrustSection({ toast }: { toast?: ToastFn }) {
         )}
         <AccessMigrationCard view={view} onError={onError} />
         <div className="access-default-control">
-          <AccessLevelControl target={{ scope: 'instance' }} toast={toast} />
+          <AccessLevelControl target={{ scope: 'instance' }} {...(toast === undefined ? {} : { toast })} />
         </div>
         <QuickExecBlocksList />
         <h4 className="access-journal-title">{t('trust.audit.title')}</h4>

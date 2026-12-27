@@ -100,7 +100,7 @@ is selected without moving the transcript. A page reload starts navigation
 fresh. Publication invalidations during a pending GET coalesce into a fresh
 follow-up read rather than accepting the old snapshot as the final state.
 [src: file: frontend/src/components/ImportantMessageCard.tsx#goTo]
-[src: file: frontend/src/pages/DiscussionsPage.tsx:4814-4818#ImportantMessagesBar]
+[src: file: frontend/src/pages/DiscussionsPage.tsx:4817-4821#ImportantMessagesBar]
 [src: file: frontend/src/components/ImportantMessageCard.tsx:151-180#selections]
 [src: file: frontend/src/lib/importantMessages.ts#load]
 [src: file: frontend/src/lib/importantMessages.ts#refreshImportantMessages]
@@ -114,9 +114,9 @@ card is rendered beside the folded report, visible without opening its details.
 Only a matching row with `source_kind: orchestration` enables that path; an
 orchestrator display label or ordinary notification alone renders no card and
 no false refusal notice.
-[src: file: frontend/src/components/MessageBubble.tsx:2346-2353#ImportantMessageCard]
+[src: file: frontend/src/components/MessageBubble.tsx:2347-2354#ImportantMessageCard]
 [src: file: frontend/src/components/ImportantMessageCard.tsx#ImportantMessageCard]
-[src: file: frontend/src/components/MessageBubble.tsx:1246-1256#serverEventOnly]
+[src: file: frontend/src/components/MessageBubble.tsx:1247-1257#serverEventOnly]
 
 The bar re-fetches when the transcript's newest durable message id changes
 (`messageRevision`, the same idiom the pending-question notice of
@@ -124,7 +124,7 @@ The bar re-fetches when the transcript's newest durable message id changes
 fetch per arrival, not one per render or per bubble, and never stuck on the
 first GET while a new card lands.
 [src: file: frontend/src/components/ImportantMessageCard.tsx:182-192#messageRevision]
-[src: file: frontend/src/pages/DiscussionsPage.tsx:4814-4818#ImportantMessagesBar]
+[src: file: frontend/src/pages/DiscussionsPage.tsx:4817-4821#ImportantMessagesBar]
 
 ## Human form (0.13.0, KT-643)
 

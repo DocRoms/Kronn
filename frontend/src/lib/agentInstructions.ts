@@ -107,6 +107,9 @@ export function appliedSkills(
   // `repositorySkillsOf` keeps the order of the project's repository-only entries.
   const repositoryOnly = own.filter(used => !used.skill_id);
   const fromRepository = repositorySkillsOf(usedSkills, project.id)
-    .map((skill, index) => ({ skill, origin: 'repository' as const, root: repositoryOnly[index]?.root }));
+    .map((skill, index) => {
+      const root = repositoryOnly[index]?.root;
+      return { skill, origin: 'repository' as const, ...(root === undefined ? {} : { root }) };
+    });
   return [...fromCatalog, ...fromRepository].sort((a, b) => a.skill.name.localeCompare(b.skill.name));
 }

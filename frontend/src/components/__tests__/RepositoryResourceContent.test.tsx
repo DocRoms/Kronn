@@ -18,7 +18,9 @@ const SKILL_PATH = '.agents/skills/review/SKILL.md';
 const SKILL_TEXT = '---\nname: review\ndescription: Review a diff.\n---\n\n# Review carefully\n\nRead **every** line.\n';
 
 const file = (path: string, repository?: string, kronn?: string, truncated = false): RepositoryResourceFileContent => ({
-  path, repository, kronn, truncated,
+  path, truncated,
+  ...(repository === undefined ? {} : { repository }),
+  ...(kronn === undefined ? {} : { kronn }),
 });
 const answer = (files: RepositoryResourceFileContent[], diffs: string[] = []): RepositoryResourceComparison => ({
   files,

@@ -52,13 +52,13 @@ export function LivePageActionCard({
       action={action}
       operations={operations}
       bindings={stableBindings}
-      bindingLabels={bindingLabels}
-      prefill={prefill}
+      {...(bindingLabels === undefined ? {} : { bindingLabels })}
+      {...(prefill === undefined ? {} : { prefill })}
       onChanged={onChanged}
       onOpenDiscussion={onOpenDiscussion}
       initiallyExpanded
       testIdPrefix="live-page-action"
-      outcomeUnknown={outcomeUnknown}
+      {...(outcomeUnknown === undefined ? {} : { outcomeUnknown })}
     />
     </div>
   );

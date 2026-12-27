@@ -33,19 +33,9 @@ interface SourceCodeViewerProps {
   onPathChange?: (path: string, options?: { replace?: boolean }) => void;
 }
 
-export function SourceCodeViewer({ projectId, initialPath, initialLine, onOpenCommit, onPathChange }: SourceCodeViewerProps) {
-  // One viewer per project, not per file: a new address in the same project
-  // keeps the loaded tree and its open folders.
-  return (
-    <SourceCodeViewerProject
-      key={projectId}
-      projectId={projectId}
-      initialPath={initialPath}
-      initialLine={initialLine}
-      onOpenCommit={onOpenCommit}
-      onPathChange={onPathChange}
-    />
-  );
+export function SourceCodeViewer(props: SourceCodeViewerProps) {
+  // A new address in the same project keeps the loaded tree and its open folders.
+  return <SourceCodeViewerProject key={props.projectId} {...props} />;
 }
 
 type DirectoryStatus = 'loading' | 'truncated' | { cause: unknown };

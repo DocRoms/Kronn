@@ -9,8 +9,8 @@ activity panel. Tour anchors stay on the navigation tabs. The bell sets
 `aria-controls` only while its panel exists. See
 [ui-structure.md](../architecture/ui-structure.md) § Attention center for what the
 panel lists.
-[src: file: frontend/src/pages/Dashboard.tsx:804-818#data-tour-id]
-[src: file: frontend/src/pages/Dashboard.tsx:880#ActivityBell]
+[src: file: frontend/src/pages/Dashboard.tsx:805-819#data-tour-id]
+[src: file: frontend/src/pages/Dashboard.tsx:881#ActivityBell]
 [src: file: frontend/src/components/activity/ActivityBell.tsx:158#aria-controls]
 
 ## One side panel, not a popover (KT-2247)
@@ -49,7 +49,7 @@ panel tests keep exact action arguments, synchronous duplicate prevention, visib
 errors with retry, the three sections and an inventory of everything the popover
 offered; the Dashboard tests keep the single-entry header and the always-navigating
 tabs.
-[src: file: frontend/src/components/activity/__tests__/ActivityBell.test.tsx:280-313#pinned]
+[src: file: frontend/src/components/activity/__tests__/ActivityBell.test.tsx:282-315#pinned]
 [src: file: frontend/src/components/__tests__/SidePanelShell.test.tsx:483-484#KT-2247]
 [src: file: frontend/src/components/activity/__tests__/ActivityPanel.test.tsx:198#double]
 [src: file: frontend/src/components/activity/__tests__/ActivityPanel.test.tsx:414-415#inventory]

@@ -91,7 +91,7 @@ export function PlanningProposalReview({
     try {
       const result = await planning.decideProposalItem(current.id, item.id, {
         decision,
-        reason: reason?.trim() || undefined,
+        ...(reason?.trim() ? { reason: reason.trim() } : {}),
         idempotency_key: idempotencyKey,
       });
       const next: PlanningProposal = {

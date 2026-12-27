@@ -107,7 +107,7 @@ const AGENT_SUMMARIZE: WorkflowStep = {
 
 /** Notify step — posts the synthesis to Slack. User must replace the
  *  placeholder URL. */
-const NOTIFY_SLACK: WorkflowStep = {
+const NOTIFY_SLACK = {
   name: 'notify_slack',
   step_type: { type: 'Notify' },
   description: '',
@@ -148,7 +148,7 @@ const NOTIFY_SLACK: WorkflowStep = {
   api_timeout_ms: null,
   api_max_retries: null,
   api_output_var: null,
-};
+} satisfies WorkflowStep;
 
 type Translator = (key: string, ...args: (string | number)[]) => string;
 
@@ -181,7 +181,7 @@ export function chartbeatTop5Template(t: Translator): StarterTemplate {
       {
         ...NOTIFY_SLACK,
         description: t('wiz.starter.chartbeatTop5.notifyDesc'),
-        notify_config: NOTIFY_SLACK.notify_config && {
+        notify_config: {
           ...NOTIFY_SLACK.notify_config,
           body_template: JSON.stringify({ text: `${t('wiz.starter.chartbeatTop5.notifyTitle')}\n\n{{steps.summarize.output}}` }),
         },

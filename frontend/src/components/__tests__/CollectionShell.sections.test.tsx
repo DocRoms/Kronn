@@ -37,7 +37,8 @@ function Fixture(props: Partial<CollectionShellProps<Item>> & { onToggleSection?
     getId={item => item.id} getLabel={item => item.name}
     persistence={{
       query, onQueryChange: setQuery, favoritesOnly, onFavoritesOnlyChange: setFavoritesOnly,
-      collapsedSections: collapsed ? new Set(collapsed) : undefined, onToggleSection,
+      ...(collapsed ? { collapsedSections: new Set(collapsed) } : {}),
+      ...(onToggleSection ? { onToggleSection } : {}),
       filterValues, onFilterValueChange: (id, value) => setFilterValues(current => ({ ...current, [id]: value })),
       sort, onSortChange: setSort, sortReversed, onSortReversedChange: setSortReversed,
     }}

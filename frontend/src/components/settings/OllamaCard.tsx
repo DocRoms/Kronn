@@ -493,6 +493,7 @@ export function OllamaCard({ t, modelCostSuffix, headerAccessory, modelsBlock, t
   const withSizes = (options: ReturnType<typeof catalogModelOptions>) => options
     .map(option => ({ ...option, description: [option.description, sizeOfInstalled(option.value)].filter(Boolean).join(' · ') }));
   const pickerLocked = !tiers || savingTier !== null || catalog.loading;
+  const reason = target?.last_error_reason;
   const catalogHint = (
     <CatalogHint
       t={t}
@@ -500,7 +501,7 @@ export function OllamaCard({ t, modelCostSuffix, headerAccessory, modelsBlock, t
       failed={Boolean(catalog.error)}
       empty={!catalog.loading && !catalog.error && !target?.models.length}
       stale={Boolean(target?.stale) && !catalog.error && !catalog.loading}
-      reason={target?.last_error_reason}
+      {...(reason === undefined ? {} : { reason })}
       reloading={catalog.loading}
       onReload={reloadCatalog}
     />

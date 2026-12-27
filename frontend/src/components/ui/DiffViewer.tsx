@@ -110,15 +110,24 @@ function splitRows(lines: readonly Indexed[]): SplitRow[] {
   let i = 0;
   while (i < lines.length) {
     const item = lines[i];
+    if (!item) break;
     const { kind } = item.line;
     if (kind === 'meta') { rows.push({ meta: item }); i++; continue; }
     if (kind === 'context' || kind === 'changed') { rows.push({ left: item, right: item, shared: true }); i++; continue; }
     const removed: Indexed[] = [];
-    while (i < lines.length && lines[i].line.kind === 'removed') removed.push(lines[i++]);
+    while (lines[i]?.line.kind === 'removed') {
+      removed.push(lines[i]);
+      i++;
+    }
     const added: Indexed[] = [];
-    while (i < lines.length && lines[i].line.kind === 'added') added.push(lines[i++]);
+    while (lines[i]?.line.kind === 'added') {
+      added.push(lines[i]);
+      i++;
+    }
     for (let k = 0; k < Math.max(removed.length, added.length); k++) {
-      rows.push({ left: removed[k], right: added[k], shared: false });
+      const left = removed[k];
+      const right = added[k];
+      rows.push({ ...(left && { left }), ...(right && { right }), shared: false });
     }
   }
   return rows;

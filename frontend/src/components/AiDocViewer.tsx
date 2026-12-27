@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState, useEffect, useCallback, useMemo, useRef, type ReactNode, type CSSProperties } from 'react';
+import { lazy, Suspense, useState, useEffect, useCallback, useMemo, useRef, type ReactNode, type CSSProperties, type ComponentPropsWithoutRef } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeRaw from 'rehype-raw';
@@ -42,18 +42,8 @@ interface AiDocViewerProps {
   onOpenDocState?: () => void;
 }
 
-export function AiDocViewer({ projectId, onDiscussFile, initialExpandFolder, banner, staleSections, onOpenDocState }: AiDocViewerProps) {
-  return (
-    <AiDocViewerProject
-      key={`${projectId}:${initialExpandFolder ?? ''}`}
-      projectId={projectId}
-      onDiscussFile={onDiscussFile}
-      initialExpandFolder={initialExpandFolder}
-      banner={banner}
-      staleSections={staleSections}
-      onOpenDocState={onOpenDocState}
-    />
-  );
+export function AiDocViewer(props: AiDocViewerProps) {
+  return <AiDocViewerProject key={`${props.projectId}:${props.initialExpandFolder ?? ''}`} {...props} />;
 }
 
 interface DocContentResult {
@@ -827,7 +817,7 @@ const DOC_MD_COMPONENTS = {
   ul: ({ children }: { children?: ReactNode }) => <ul>{children}</ul>,
   ol: ({ children }: { children?: ReactNode }) => <ol>{children}</ol>,
   li: ({ children }: { children?: ReactNode }) => <li>{children}</li>,
-  code: ({ className, children }: { className?: string; children?: ReactNode }) => {
+  code: ({ className, children }: ComponentPropsWithoutRef<'code'>) => {
     const isBlock = className?.includes('language-');
     return isBlock
       ? <code className="aidoc-md-pre-code">{children}</code>
@@ -852,7 +842,9 @@ const DOC_MD_COMPONENTS = {
   td: ({ children }: { children?: ReactNode }) => <td>{children}</td>,
   blockquote: ({ children }: { children?: ReactNode }) => <blockquote>{children}</blockquote>,
   hr: () => <hr />,
-  a: DocLink,
+  a: ({ href, children }: ComponentPropsWithoutRef<'a'>) => (
+    <DocLink {...(href === undefined ? {} : { href })}>{children}</DocLink>
+  ),
   strong: ({ children }: { children?: ReactNode }) => <strong>{children}</strong>,
 };
 

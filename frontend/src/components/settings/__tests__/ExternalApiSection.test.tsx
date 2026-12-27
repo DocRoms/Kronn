@@ -68,7 +68,7 @@ function renderSection(onModelTiersChanged?: () => void) {
     <ExternalApiSection
       t={t}
       toast={toast}
-      onModelTiersChanged={onModelTiersChanged}
+      {...(onModelTiersChanged === undefined ? {} : { onModelTiersChanged })}
     />,
   );
   return { toast };

@@ -76,7 +76,7 @@ const report = (invalid_cards?: LintReport['invalid_cards']): LintReport => ({
   sources: [],
   fabricated_count: 0,
   unverified_count: 0,
-  invalid_cards,
+  ...(invalid_cards === undefined ? {} : { invalid_cards }),
 });
 
 describe('MessageBubble — invalid arbitration card notice', () => {

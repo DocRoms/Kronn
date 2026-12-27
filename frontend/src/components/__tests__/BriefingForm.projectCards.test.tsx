@@ -156,6 +156,7 @@ describe('BriefingForm project cards (KT-1173)', () => {
     await waitFor(() => expect(projectsApi.saveBriefing).toHaveBeenCalledTimes(1));
     const payload = (projectsApi.saveBriefing as ReturnType<typeof vi.fn>).mock.calls[0][1];
     expect(payload.project.external_docs ?? []).toEqual([]);
+    expect(payload.project).not.toHaveProperty('notes');
   });
 
   it('drops a typed key once the tracker no longer takes one', async () => {

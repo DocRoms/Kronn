@@ -80,7 +80,13 @@ afterEach(() => {
 async function mountIdentity(toast = vi.fn(), onExposureChange?: (exposure: unknown) => void) {
   let result: ReturnType<typeof render>;
   await act(async () => {
-    result = render(<IdentitySection toast={toast as never} t={t} onExposureChange={onExposureChange} />);
+    result = render(
+      <IdentitySection
+        toast={toast}
+        t={t}
+        {...(onExposureChange === undefined ? {} : { onExposureChange })}
+      />,
+    );
   });
   // Let the mount effects settle (getServerConfig / getGlobalContext /
   // getGlobalContextMode / networkInfo all resolve in microtasks).

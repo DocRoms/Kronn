@@ -132,7 +132,7 @@ export function DiskSection({ toast, t }: DiskSectionProps) {
     const min = Number(launchMin);
     const hours = Number(idleHours);
     const days = Number(stalledDays);
-    const caps = [warnCount, warnGib].map(Number);
+    const caps = [Number(warnCount), Number(warnGib)] as const;
     if (!Number.isInteger(min) || min < 0 || !Number.isInteger(hours) || hours < 1 || !Number.isInteger(days) || days < 1
       || caps.some(cap => !Number.isInteger(cap) || cap < 0)) {
       toast(t('settings.disk.invalidPolicy'), 'error');

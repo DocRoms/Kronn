@@ -503,7 +503,8 @@ export function DiscussionSidebar({
       if (!weightEnabled) return undefined;
       let badge = badges.get(id);
       if (!badge) {
-        badge = <DiscussionWeightBadge weight={weights[id]} state={weightStateFor(id)} t={t} />;
+        const weight = weights[id];
+        badge = <DiscussionWeightBadge {...(weight === undefined ? {} : { weight })} state={weightStateFor(id)} t={t} />;
         badges.set(id, badge);
       }
       return badge;
@@ -568,16 +569,18 @@ export function DiscussionSidebar({
       getMeta: (disc, state) => {
         const link = state.sectionId?.startsWith(EXEC_CHILDREN_PREFIX) ? execLinkByChildId.get(disc.id) : undefined;
         if (link) return <span className="disc-row-meta-text" data-status={link.status}>{[link.task_reference, link.task_title, link.status].join(' · ')}</span>;
+        const contextLabel = state.sectionId && SHORTCUT_SECTIONS.has(state.sectionId)
+          ? (disc.project_id ? projectNameById.get(disc.project_id) : t('disc.noProject'))
+          : undefined;
+        const sourceAgents = sourceBindings.get(disc.id);
         return <DiscussionRowMeta
           disc={disc}
           agentName={agentNameOf(disc)}
           agentModel={agentModelOf(disc)}
           agentText={agentTextOf(disc)}
           noAgent={noAgentOf(disc)}
-          contextLabel={state.sectionId && SHORTCUT_SECTIONS.has(state.sectionId)
-            ? (disc.project_id ? projectNameById.get(disc.project_id) : t('disc.noProject'))
-            : undefined}
-          sourceAgents={sourceBindings.get(disc.id)}
+          {...(contextLabel === undefined ? {} : { contextLabel })}
+          {...(sourceAgents === undefined ? {} : { sourceAgents })}
           importedBy={importProvenance.get(disc.id) ?? null}
           t={t}
         />;
@@ -648,7 +651,7 @@ export function DiscussionSidebar({
     const collapsed = !searching && (fold && fold.reveal === reveal ? fold.collapsed : !reveal);
     return {
       collapsed,
-      onToggle: () => setExecutionFolds(prev => new Map(prev).set(id, { reveal, collapsed: !collapsed })),
+      onToggle: () => setExecutionFolds(prev => new Map(prev).set(id, { ...(reveal === undefined ? {} : { reveal }), collapsed: !collapsed })),
     };
   };
   const visibleChildren = (disc: Discussion) => (executionChildrenByParent.get(disc.id) ?? [])
@@ -662,7 +665,7 @@ export function DiscussionSidebar({
     const breakdown = delegated > 0
       ? `${tp('disc.batchCampaignStats.n1', rows.length)} · ${t('orch.sidebar.executions')} (${delegated})`
       : undefined;
-    return { count: rows.length + delegated, countLabel: breakdown, hint: breakdown };
+    return { count: rows.length + delegated, ...(breakdown ? { countLabel: breakdown, hint: breakdown } : {}) };
   };
   const execChildrenSection = (disc: Discussion): CollectionSection<Discussion> | null => {
     const children = visibleChildren(disc);
@@ -840,16 +843,18 @@ export function DiscussionSidebar({
           rowSections: withExecChildren(bg.discs),
           actionsLabel: t('disc.batchMoreActions'),
           actions,
-          destructiveAction: onDeleteBatch ? {
-            id: 'delete', label: t('disc.batchDeleteAction'), icon: <Trash2 />,
-            onSelect: () => {
-              void askConfirm({
-                title: tp('disc.batchDeleteTitle', bg.total),
-                message: t('disc.batchDeleteConfirm', bg.total, campaign.label),
-                confirmLabel: t('disc.batchDeleteConfirmLabel'),
-              }).then(ok => { if (ok) onDeleteBatch(bg.runId, bg.total); });
+          ...(onDeleteBatch ? {
+            destructiveAction: {
+              id: 'delete', label: t('disc.batchDeleteAction'), icon: <Trash2 />,
+              onSelect: () => {
+                void askConfirm({
+                  title: tp('disc.batchDeleteTitle', bg.total),
+                  message: t('disc.batchDeleteConfirm', bg.total, campaign.label),
+                  confirmLabel: t('disc.batchDeleteConfirmLabel'),
+                }).then(ok => { if (ok) onDeleteBatch(bg.runId, bg.total); });
+              },
             },
-          } : undefined,
+          } : {}),
         };
       });
       const reveal = campaign.runs.find(run => run.reveal)?.reveal
@@ -993,13 +998,13 @@ export function DiscussionSidebar({
       id: CONTACTS_GROUP,
       label: t('contacts.title'),
       icon: <Users2 size={12} />,
-      count: contacts.length > 0 ? `${onlineCount}/${contacts.length}` : undefined,
       // A form being filled keeps the section open.
       collapsed: collapsedGroups.has(CONTACTS_GROUP) && !showJoin && !showAddContact,
       onToggle: () => onToggleGroup(CONTACTS_GROUP),
-      status: contacts.length > 0
-        ? { tone: wsConnected ? 'success' : 'danger', label: wsConnected ? t('contacts.wsConnected') : t('contacts.wsDisconnected') }
-        : undefined,
+      ...(contacts.length > 0 ? {
+        count: `${onlineCount}/${contacts.length}`,
+        status: { tone: wsConnected ? 'success' : 'danger', label: wsConnected ? t('contacts.wsConnected') : t('contacts.wsDisconnected') },
+      } : {}),
       tools,
       body: contactsBody,
     };

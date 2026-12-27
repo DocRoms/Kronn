@@ -1,3 +1,4 @@
+import { withOptionalField } from '../lib/withOptionalField';
 import { useEffect, useMemo, useState } from 'react';
 import { RotateCcw } from 'lucide-react';
 import { agents as agentsApi, config as configApi, workflows as workflowsApi } from '../lib/api';
@@ -32,8 +33,8 @@ function stepKey(step: WorkflowStep): string {
 function planned(step: WorkflowStep): StepAgentOverride {
   return {
     agent: step.agent,
-    model: step.agent_settings?.model || undefined,
-    reasoning_effort: step.agent_settings?.reasoning_effort || undefined,
+    ...(step.agent_settings?.model ? { model: step.agent_settings.model } : {}),
+    ...(step.agent_settings?.reasoning_effort ? { reasoning_effort: step.agent_settings.reasoning_effort } : {}),
   };
 }
 
@@ -138,12 +139,12 @@ export function WorkflowStepAgents({ workflowId, value, onChange, disabled = fal
                 />
                 <ModelCatalogPicker
                   agent={current.agent}
-                  connectionId={connectionId}
+                  {...(connectionId === undefined ? {} : { connectionId })}
                   tier={step.agent_settings?.tier ?? 'default'}
                   value={current.model ?? ''}
-                  onChange={model => choose(step, { ...current, model: model || undefined })}
+                  onChange={model => choose(step, withOptionalField(current, 'model', model || undefined))}
                   reasoningEffort={current.reasoning_effort ?? ''}
-                  onReasoningChange={effort => choose(step, { ...current, reasoning_effort: effort || undefined })}
+                  onReasoningChange={effort => choose(step, withOptionalField(current, 'reasoning_effort', effort || undefined))}
                   disabled={disabled}
                 />
               </li>

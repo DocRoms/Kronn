@@ -513,7 +513,7 @@ export function SettingsPage({
       t={t}
       inDocker={inDocker}
       modelTierTarget={modelTierTarget}
-      onModelTierTargetConsumed={onModelTierTargetConsumed}
+      {...(onModelTierTargetConsumed === undefined ? {} : { onModelTierTargetConsumed })}
       revealAgent={agentReveal}
       sections={parts => (
     <>
@@ -669,7 +669,7 @@ export function SettingsPage({
         {parts.catalogue}
       </SettingsListedSection>
       <SettingsListedSection id="settings-usage" folded title={t('settings.sections.usage')}>
-        <UsageSection onNavigateDiscussion={onNavigateDiscussion} />
+        <UsageSection {...(onNavigateDiscussion === undefined ? {} : { onNavigateDiscussion })} />
       </SettingsListedSection>
     </>
       )}
@@ -1623,7 +1623,7 @@ export function SettingsPage({
           livePages={serverDebugMode ? ['system'] : []}
           onSubPage={selectSubPage}
           onHit={hit => goTo(hit.anchor)}
-          onOpenDesignSystem={onOpenDesignSystem}
+          {...(onOpenDesignSystem === undefined ? {} : { onOpenDesignSystem })}
           footer={(
             <>
               <div className="set-nav-version" data-testid="settings-nav-version">

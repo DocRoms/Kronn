@@ -72,7 +72,6 @@ import { ProvidedVariablesPreview } from '../components/workflows/ProvidedVariab
 import { PromptVariableInput } from '../components/workflows/PromptVariableInput';
 import { promptVariableEffectiveValue } from '../lib/promptVariableControl';
 import { RunStatusCard } from '../components/RunStatusCard';
-import type { RunStatusCardModel } from '../lib/runStatusCardModel';
 import { QPVersionHistory } from '../components/QPVersionHistory';
 import { DetailSidePanel } from '../components/detailPanels';
 import { useDetailPanel } from '../components/useDetailPanel';
@@ -93,6 +92,7 @@ import { useFormatBytes } from '../hooks/useFormatBytes';
 import { quickExecFormatLabel, runStatusLabel, triggerKindLabel } from '../lib/automationLabels';
 import { useHeavyOutputThreshold } from '../hooks/useHeavyOutputThreshold';
 import type { AgentSwitchTarget } from '../components/AgentSwitchPicker';
+import { withOptionalField } from '../lib/withOptionalField';
 import type { ShadowEdit } from '../lib/shadowMerge';
 import { AgentCompareSelector } from '../components/AgentCompareSelector';
 import { defaultCompareTargets, type CompareTarget } from '../lib/compareTargets';
@@ -259,13 +259,14 @@ function workflowImportPreview(parsed: unknown) {
   const text = (value: unknown) => (typeof value === 'string' ? value : undefined);
   const steps = Array.isArray(workflow.steps) ? workflow.steps as { step_type?: { type?: unknown } }[] : [];
   const trigger = (workflow.trigger && typeof workflow.trigger === 'object' ? workflow.trigger : {}) as { type?: unknown; schedule?: unknown };
-  const triggerType = text(trigger.type);
+  const triggerKind = text(trigger.type);
+  const triggerSchedule = text(trigger.schedule);
   return {
     name: text(workflow.name) ?? '?',
     stepCount: steps.length,
     qpVarsCount: Array.isArray(env.referenced_quick_prompts) ? env.referenced_quick_prompts.length : 0,
-    triggerKind: triggerType,
-    triggerSchedule: text(trigger.schedule),
+    ...(triggerKind === undefined ? {} : { triggerKind }),
+    ...(triggerSchedule === undefined ? {} : { triggerSchedule }),
     execSteps: steps.filter(step => step?.step_type?.type === 'Exec').length,
     execAllowlist: Array.isArray(workflow.exec_allowlist) ? workflow.exec_allowlist.filter((item): item is string => typeof item === 'string') : [],
   };
@@ -957,7 +958,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
           preview: workflowImportPreview(parsed),
           targetProjectId: origin.project_id,
           bundleOrigin: origin,
-          updateCopy,
+          ...(updateCopy === undefined ? {} : { updateCopy }),
         }));
       })
       .catch(cause => {
@@ -1188,7 +1189,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
         // A project that no longer exists (or is hidden from this page) cannot
         // use the skill: it then reads as used by none.
         id: `skills:${skill.id}`, resourceId: skill.id, kind: 'skills' as const, name: skill.name, projectId: null, projectIds,
-        available: !used, repository,
+        available: !used, ...(repository ? { repository } : {}),
         pinned: skillFavorites.has(skill.id),
         searchText: `${skill.name} ${skill.description} ${repository?.relativePath ?? ''}`,
         meta: repository
@@ -1267,7 +1268,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
       pinned={skillFavorites.has(entry.id)}
       onTogglePinned={() => toggleSkillFavorite(entry.id)}
       projectCount={entry.projectIds.length}
-      repository={entry.repository}
+      {...(entry.repository ? { repository: entry.repository } : {})}
       syncStates={entry.syncStates}
       onOpen={() => openSkill(entry.skill)}
     />
@@ -1396,8 +1397,8 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
           content: current.content, project_id: projectId, skill_choices: importSkillChoices,
           connection_choices: connectionChoices(importConnections, importConnectionPicks),
           // A bundle is tracked in its own project only: imported elsewhere it is a plain copy.
-          bundle_origin: tracked ? current.bundleOrigin : undefined,
-          update_copy: tracked ? current.updateCopy : undefined,
+          ...(tracked ? { bundle_origin: current.bundleOrigin } : {}),
+          ...(tracked && current.updateCopy ? { update_copy: current.updateCopy } : {}),
         });
         // An update in place keeps the workflow it updates, name included (KT-2202).
         const updated = tracked && !!current.updateCopy;
@@ -1639,11 +1640,8 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
     const workflow = detailWorkflow;
     const step = workflow?.steps[stepIndex];
     if (!workflow || !step || (step.step_type && step.step_type.type !== 'Agent')) return;
-    const edited: WorkflowStep = {
-      ...step,
-      shadows: edit.shadows,
-      shadow_merge: edit.merge === undefined ? step.shadow_merge : edit.merge ?? undefined,
-    };
+    const next = { ...step, shadows: edit.shadows };
+    const edited = edit.merge === undefined ? next : withOptionalField(next, 'shadow_merge', edit.merge ?? undefined);
     const withStep = (replacement: WorkflowStep) => (current: Workflow | null): Workflow | null =>
       (current?.id === workflow.id
         ? { ...current, steps: current.steps.map((existing, index) => (index === stepIndex ? replacement : existing)) }
@@ -2424,17 +2422,17 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
           connection_id: qp.connection_id,
           tier: qp.tier,
         }] : [],
-        skill_ids: qp.skill_ids?.length ? qp.skill_ids : undefined,
+        ...(qp.skill_ids?.length ? { skill_ids: qp.skill_ids } : {}),
         // 0.8.5 — propagate QP-level persona + directive bindings to the
         // freshly spawned discussion so the agent is configured the same
         // way every time this QP is launched.
-        profile_ids: qp.profile_ids?.length ? qp.profile_ids : undefined,
-        directive_ids: qp.directive_ids?.length ? qp.directive_ids : undefined,
+        ...(qp.profile_ids?.length ? { profile_ids: qp.profile_ids } : {}),
+        ...(qp.directive_ids?.length ? { directive_ids: qp.directive_ids } : {}),
         // 0.8.5 — lineage: the QP-metrics aggregator GROUPs BY this column
         // to compute avg tokens / duration / cost per version_index.
         // Backend resolves the version itself (server-side source of truth).
         originating_qp_id: qp.id,
-        tier: qp.tier !== 'default' ? qp.tier : undefined,
+        ...(qp.tier !== 'default' ? { tier: qp.tier } : {}),
       });
       setLaunchingQP(null);
       setQpLaunchMode('single');
@@ -2584,7 +2582,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
         variables: launchVars,
         batch_name: batchName,
         targets,
-        project_id: qp.project_id ?? undefined,
+        ...(qp.project_id == null ? {} : { project_id: qp.project_id }),
       });
       setLaunchingQP(null);
       setQpLaunchMode('single');
@@ -3259,6 +3257,18 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
         : { label: t(EMPTY_KIND_TEXT[emptyKind].create), icon: <Plus />, onClick: () => createAutomation(emptyKind) }}
     />
   );
+  const wizardProps = {
+    projects,
+    agentChoices: compareAgentChoices,
+    ...(installedAgentTypes === undefined ? {} : { installedAgentTypes }),
+    ...(agentAccess ? { agentAccess } : {}),
+    ...(configLanguage === undefined ? {} : { configLanguage }),
+    ...(onNavigatePage ? { onNavigatePage } : {}),
+    ...(onNavigateSettings ? { onNavigateSettings } : {}),
+    ...(agentStates ? { agentStates } : {}),
+    ...(onNavigateSettingsAnchor ? { onNavigateSettingsAnchor } : {}),
+  };
+  const modelTiers = agentAccess?.model_tiers;
   return (
     <div className="automation-page" data-has-selection={automationHasSelection}>
       <CollectionShell<AutomationResource>
@@ -3537,17 +3547,11 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
       {/* Create wizard */}
       {showCreate && (
         <WorkflowWizard
-          projects={projects}
-          installedAgentTypes={installedAgentTypes}
-          agentChoices={compareAgentChoices}
-          agentAccess={agentAccess}
-          configLanguage={configLanguage}
-          initialPresetId={pendingPresetLocal?.presetId}
-          initialProjectId={pendingPresetLocal?.projectId}
-          onNavigatePage={onNavigatePage}
-          onNavigateSettings={onNavigateSettings}
-          agentStates={agentStates}
-          onNavigateSettingsAnchor={onNavigateSettingsAnchor}
+          {...wizardProps}
+          {...(pendingPresetLocal ? {
+            initialPresetId: pendingPresetLocal.presetId,
+            initialProjectId: pendingPresetLocal.projectId,
+          } : {})}
           onDone={workflowId => { setShowCreate(false); setPendingPresetLocal(null); refetch(); void openDetail(workflowId); }}
           onCancel={() => { setShowCreate(false); setPendingPresetLocal(null); }}
         />
@@ -3558,17 +3562,9 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
       {editingWorkflow && (
         <WorkflowWizard
           key={editingWorkflow.id}
-          projects={projects}
-          installedAgentTypes={installedAgentTypes}
-          agentChoices={compareAgentChoices}
-          agentAccess={agentAccess}
-          configLanguage={configLanguage}
+          {...wizardProps}
           editWorkflow={editingWorkflow}
-          initialSection={editSection ?? undefined}
-          onNavigatePage={onNavigatePage}
-          onNavigateSettings={onNavigateSettings}
-          agentStates={agentStates}
-          onNavigateSettingsAnchor={onNavigateSettingsAnchor}
+          {...(editSection === null ? {} : { initialSection: editSection })}
           onDone={() => { setEditingWorkflow(null); refetch(); if (editingWorkflow) openDetail(editingWorkflow.id); }}
           onCancel={() => setEditingWorkflow(null)}
         />
@@ -3779,7 +3775,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
 
                     {(quotaPaused || lastStatus === 'WaitingQuota') && wf.last_run && (
                       <QuotaPauseNotice
-                        quota={quotaPaused?.quota}
+                        {...(quotaPaused?.quota === undefined ? {} : { quota: quotaPaused.quota })}
                         resumeRunId={quotaPaused ? quotaResumeTarget(quotaPaused) : wf.last_run.id}
                         onResumed={() => { refetch(); refetchQuotaRuns(); }}
                       />
@@ -3857,7 +3853,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
                 key={detailWorkflow.id}
                 workflow={detailWorkflow}
                 runs={detailRuns}
-                availableAgentTypes={installedAgentTypes}
+                {...(installedAgentTypes === undefined ? {} : { availableAgentTypes: installedAgentTypes })}
                 onChangeStepAgent={changeStepAgent}
                 onChangeStepDecisionModel={changeStepDecisionModel}
                 onChangeStepShadows={changeStepShadows}
@@ -3881,17 +3877,17 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
                 )}
                 onEdit={section => { setEditSection(section ?? null); setEditingWorkflow(detailWorkflow); }}
                 projects={projects}
-                configLanguage={configLanguage}
-                onNavigatePage={onNavigatePage}
+                {...(configLanguage === undefined ? {} : { configLanguage })}
+                {...(onNavigatePage === undefined ? {} : { onNavigatePage })}
                 onDeleteRun={runId => { void deleteRuns(runId); }}
                 onDeleteAllRuns={() => { void deleteRuns(null); }}
                 triggering={triggering === detailWorkflow.id}
-                agentAccess={agentAccess}
-                onNavigateToBatch={onNavigateToBatch}
+                {...(agentAccess === undefined ? {} : { agentAccess })}
+                {...(onNavigateToBatch === undefined ? {} : { onNavigateToBatch })}
                 onNavigateToWorkflow={(wfId) => openDetail(wfId)}
                 onNavigateToRun={(wfId, runId) => openDetail(wfId, runId)}
                 focusRunId={focusRunId}
-                toast={toastProp}
+                {...(toastProp === undefined ? {} : { toast: toastProp })}
                 onToggleEnabled={enabled => { void setDetailEnabled(detailWorkflow.id, enabled); }}
                 onGateDecided={() => { setLiveRun(null); refetchWorkflowList(); }}
                 onBack={() => setSelectedId(null)}
@@ -3924,13 +3920,13 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
           {/* Create/Edit form */}
           {(showCreateQP || editingQP) && (
             <QuickPromptForm
-              editPrompt={editingQP ?? undefined}
+              {...(editingQP ? { editPrompt: editingQP } : {})}
               projects={projects}
               skills={skillsCatalog ?? []}
               profiles={profilesCatalog ?? []}
               directives={directivesCatalog ?? []}
               agentChoices={compareAgentChoices}
-              modelTiers={agentAccess?.model_tiers}
+              {...(modelTiers ? { modelTiers } : {})}
               onSave={handleSaveQP}
               onCancel={() => { setShowCreateQP(false); setEditingQP(null); }}
             />
@@ -4047,7 +4043,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
                           default: t('disc.tier.default'),
                           reasoning: t('disc.tier.reasoning'),
                         }}
-                        modelTiers={agentAccess?.model_tiers}
+                        {...(modelTiers ? { modelTiers } : {})}
                         defaultModelLabel={t('config.defaultModel')}
                         title={t('disc.switchAgentAndTier')}
                         ariaLabel={t('qp.agentSwitchLabel', qp.name, AGENT_LABELS[qp.agent] ?? qp.agent)}
@@ -4334,10 +4330,10 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
                                 <label className="qp-launch-label">{v.label || v.name}</label>
                                 <PromptVariableInput
                                   variable={v}
-                                  value={launchVars[v.name]}
+                                  value={promptVariableEffectiveValue(v, launchVars[v.name])}
                                   onChange={value => setLaunchVars(prev => ({ ...prev, [v.name]: value }))}
                                   autoFocus={qp.variables.indexOf(v) === 0}
-                                  errorId={errorId}
+                                  {...(errorId === undefined ? {} : { errorId })}
                                   onEnter={() => {
                                     if (qpLaunchMode === 'compare') handleCompareAgents(qp);
                                     else handleLaunchQP(qp);
@@ -4371,7 +4367,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
                               installedAgentTypes={installedAgentTypes ?? []}
                               defaultTier={qp.tier ?? 'default'}
                               addAgent={qp.agent}
-                              modelTiers={agentAccess?.model_tiers}
+                              {...(modelTiers ? { modelTiers } : {})}
                               onChange={setCompareTargets}
                             />
                           )}
@@ -4448,11 +4444,11 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
         <div>
           {(showCreateQA || editingQA) && (
             <QuickApiForm
-              editApi={editingQA ?? undefined}
+              {...(editingQA ? { editApi: editingQA } : {})}
               projects={projects}
               availableApiPlugins={availableApiPlugins}
               installedAgents={installedAgentTypes ?? []}
-              configLanguage={configLanguage}
+              {...(configLanguage === undefined ? {} : { configLanguage })}
               onSave={handleSaveQA}
               onCancel={() => { setShowCreateQA(false); setEditingQA(null); }}
             />
@@ -4881,7 +4877,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
                               </label>
                               <PromptVariableInput
                                 variable={v}
-                                value={launchVarsQA[v.name]}
+                                value={promptVariableEffectiveValue(v, launchVarsQA[v.name])}
                                 onChange={value => setLaunchVarsQA(prev => ({ ...prev, [v.name]: value }))}
                                 autoFocus={qa.variables.indexOf(v) === 0}
                                 onEnter={() => handleLaunchQA(qa)}
@@ -4912,19 +4908,19 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
                           </Button>
                         </div>
                       )}
-                      {launchingQA?.id === qa.id && launchQAResult && 'error' in launchQAResult && (
-                        <div className="wf-apicall-error mt-2" role="alert">{launchQAResult.error}</div>
-                      )}
-                      {launchingQA?.id === qa.id && (launchingQARun || (launchQAResult && 'runId' in launchQAResult)) && (
-                        <RunStatusCard
-                          runId={launchQAResult && 'runId' in launchQAResult ? launchQAResult.runId : undefined}
-                          model={!launchQAResult ? {
-                            id: qa.id,
-                            kind: 'quick_api',
-                            status: 'queued',
-                            freshness: 'unavailable',
-                          } satisfies RunStatusCardModel : undefined}
-                        />
+                      {launchingQA?.id === qa.id && (
+                        launchQAResult
+                          ? 'error' in launchQAResult
+                            ? <div className="wf-apicall-error mt-2" role="alert">{launchQAResult.error}</div>
+                            : <RunStatusCard runId={launchQAResult.runId} />
+                          : launchingQARun && (
+                            <RunStatusCard model={{
+                              id: qa.id,
+                              kind: 'quick_api',
+                              status: 'queued',
+                              freshness: 'unavailable',
+                            }} />
+                          )
                       )}
                     </div>
                     {selectedQuickApiId === qa.id && (
@@ -4934,7 +4930,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
                           projects={projects}
                           availableApiPlugins={availableApiPlugins}
                           installedAgents={installedAgentTypes ?? []}
-                          configLanguage={configLanguage}
+                          {...(configLanguage === undefined ? {} : { configLanguage })}
                           onSave={handleSaveQA}
                           onCancel={() => setSelectedQuickApiId(null)}
                         />
@@ -4956,7 +4952,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
         <div>
           {(showCreateQE || editingQE) && (
             <QuickExecForm
-              editExec={editingQE ?? undefined}
+              {...(editingQE ? { editExec: editingQE } : {})}
               projects={projects}
               onSave={handleSaveQE}
               onStale={refetchQE}
@@ -5105,7 +5101,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
                               </label>
                               <PromptVariableInput
                                 variable={variable}
-                                value={runVarsQE[variable.name]}
+                                value={promptVariableEffectiveValue(variable, runVarsQE[variable.name])}
                                 onChange={value => setRunVarsQE(current => ({ ...current, [variable.name]: value }))}
                               />
                             </div>
@@ -5135,18 +5131,17 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
                             </Button>
                           )}
                           {(runQEState.busy || runQEState.error || runQEState.data !== null) && (
-                            <RunStatusCard
-                              runId={runQEState.runId ?? undefined}
-                              model={!runQEState.runId ? {
-                                id: runQEState.runId ?? quickExec.id,
+                            runQEState.runId ? <RunStatusCard runId={runQEState.runId} /> : (
+                              <RunStatusCard model={{
+                                id: quickExec.id,
                                 kind: 'quick_exec',
                                 status: runQEState.busy ? 'running' : runQEState.error ? 'failed' : 'success',
                                 durationMs: runQEState.durationMs,
                                 result: runQEState.data,
                                 diagnostic: runQEState.error,
                                 freshness: 'unavailable',
-                              } satisfies RunStatusCardModel : undefined}
-                            />
+                              }} />
+                            )
                           )}
                         </div>
                       )}
@@ -5178,7 +5173,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
           {showCreateSkill || editingSkill ? (
             <SkillForm
               key={editingSkill?.id ?? 'new'}
-              editSkill={editingSkill ?? undefined}
+              {...(editingSkill ? { editSkill: editingSkill } : {})}
               projects={projects}
               initialProjectId={projects.some(project => project.id === automationProjectFilter) ? automationProjectFilter : null}
               onSave={handleSaveSkill}
@@ -5208,14 +5203,16 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
                   enabled: !disabledAutoSkills.has(selectedSkill.id),
                   onToggle: () => { void toggleAutoActivation(selectedSkill.id); },
                 }}
-                onEdit={selectedSkill.is_builtin ? undefined : () => setEditingSkill(selectedSkill)}
                 onError={message => toastProp?.(message, 'error')}
                 onRestored={() => { refetchSkills(); }}
-                onDelete={selectedSkill.is_builtin ? undefined : async () => {
-                  await skillsApi.delete(selectedSkill.id);
-                  setSelectedSkillId(null);
-                  refetchSkills();
-                }}
+                {...(selectedSkill.is_builtin ? {} : {
+                  onEdit: () => setEditingSkill(selectedSkill),
+                  onDelete: async () => {
+                    await skillsApi.delete(selectedSkill.id);
+                    setSelectedSkillId(null);
+                    refetchSkills();
+                  },
+                })}
               />
             )
           ) : skillEntries.length === 0 ? null : (
@@ -5253,9 +5250,9 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
           {showCreateProfile || editingProfile ? (
             <ProfileForm
               key={editingProfile?.id ?? 'new'}
-              editProfile={editingProfile ?? undefined}
+              {...(editingProfile ? { editProfile: editingProfile } : {})}
               installedAgents={installedAgentTypes ?? []}
-              agentStates={agentStates}
+              {...(agentStates === undefined ? {} : { agentStates })}
               onSave={handleSaveProfile}
               onSavePersonaName={handleSaveProfilePersonaName}
               onCancel={() => { setShowCreateProfile(false); setEditingProfile(null); }}
@@ -5270,14 +5267,16 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
               onEdit={() => setEditingProfile(selectedProfile)}
               onSetDefault={setProjectDefaultProfile}
               onError={message => toastProp?.(message, 'error')}
-              installedAgents={installedAgentTypes}
-              agentStates={agentStates}
-              onDelete={selectedProfile.is_builtin ? undefined : async () => {
-                await profilesApi.delete(selectedProfile.id);
-                setSelectedProfileId(null);
-                refetchProfiles();
-                window.dispatchEvent(new CustomEvent('kronn:profiles-changed'));
-              }}
+              {...(installedAgentTypes === undefined ? {} : { installedAgents: installedAgentTypes })}
+              {...(agentStates === undefined ? {} : { agentStates })}
+              {...(selectedProfile.is_builtin ? {} : {
+                onDelete: async () => {
+                  await profilesApi.delete(selectedProfile.id);
+                  setSelectedProfileId(null);
+                  refetchProfiles();
+                  window.dispatchEvent(new CustomEvent('kronn:profiles-changed'));
+                },
+              })}
             />
           ) : null}
         </div>
@@ -5289,7 +5288,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
           {showCreateDirective || editingDirective ? (
             <DirectiveForm
               key={editingDirective?.id ?? 'new'}
-              editDirective={editingDirective ?? undefined}
+              {...(editingDirective ? { editDirective: editingDirective } : {})}
               onSave={handleSaveDirective}
               onCancel={() => { setShowCreateDirective(false); setEditingDirective(null); }}
             />
@@ -5300,13 +5299,15 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
               catalog={directivesCatalog ?? []}
               pinned={instructionFavorites.directives.has(selectedDirective.id)}
               onTogglePinned={() => toggleInstructionFavorite('directives', selectedDirective.id)}
-              onEdit={selectedDirective.is_builtin ? undefined : () => setEditingDirective(selectedDirective)}
               onError={message => toastProp?.(message, 'error')}
-              onDelete={selectedDirective.is_builtin ? undefined : async () => {
-                await directivesApi.delete(selectedDirective.id);
-                setSelectedDirectiveId(null);
-                refetchDirectives();
-              }}
+              {...(selectedDirective.is_builtin ? {} : {
+                onEdit: () => setEditingDirective(selectedDirective),
+                onDelete: async () => {
+                  await directivesApi.delete(selectedDirective.id);
+                  setSelectedDirectiveId(null);
+                  refetchDirectives();
+                },
+              })}
             />
           ) : null}
         </div>
@@ -5352,7 +5353,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
                   </label>
                   <PromptVariableInput
                     variable={v}
-                    value={launchingWorkflow.values[v.name]}
+                    value={promptVariableEffectiveValue(v, launchingWorkflow.values[v.name])}
                     onChange={value => setLaunchingWorkflow(prev => prev ? {
                       ...prev,
                       values: { ...prev.values, [v.name]: value },
@@ -5506,8 +5507,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
                     setImportSkillChoices([]);
                     setImportConnectionPicks({});
                     setImporting({
-                      ...importing,
-                      bundleOrigin: undefined,
+                      targetProjectId: importing.targetProjectId,
                       kind: detection.kind,
                       content,
                       preview: workflowImportPreview(parsed),
@@ -5515,8 +5515,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
                   } else if (detection.kind === 'qp') {
                     const env = parsed as { quick_prompt?: { name?: string; variables?: unknown[] } };
                     setImporting({
-                      ...importing,
-                      bundleOrigin: undefined,
+                      targetProjectId: importing.targetProjectId,
                       kind: detection.kind,
                       content,
                       preview: {
@@ -5527,8 +5526,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
                   } else if (detection.kind === 'qa') {
                     const env = parsed as { quick_api?: { name?: string; variables?: unknown[] } };
                     setImporting({
-                      ...importing,
-                      bundleOrigin: undefined,
+                      targetProjectId: importing.targetProjectId,
                       kind: detection.kind,
                       content,
                       preview: {
@@ -5539,8 +5537,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
                   } else {
                     const env = parsed as { quick_exec?: { name?: string; variables?: unknown[] } };
                     setImporting({
-                      ...importing,
-                      bundleOrigin: undefined,
+                      targetProjectId: importing.targetProjectId,
                       kind: detection.kind,
                       content,
                       preview: {
@@ -5682,7 +5679,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
                     <select
                       className="wf-select text-sm"
                       value={importing.targetProjectId}
-                      onChange={(e) => setImporting({ ...importing, failure: undefined, targetProjectId: e.target.value })}
+                      onChange={(e) => setImporting(withOptionalField({ ...importing, targetProjectId: e.target.value }, 'failure', undefined))}
                       disabled={importingSubmit}
                     >
                       <option value="">— {t('imp.noProject')} —</option>

@@ -19,8 +19,8 @@ import { Button } from '../components/ui/Button';
 import { onActivationKey } from '../lib/keyboardActivation';
 import './ApiCallLogsPage.css';
 
-type SourceFilter = ApiCallLogsFilter['source'] | 'all';
-type StatusFilter = ApiCallLogsFilter['status'] | 'all';
+type SourceFilter = NonNullable<ApiCallLogsFilter['source']> | 'all';
+type StatusFilter = NonNullable<ApiCallLogsFilter['status']> | 'all';
 
 const REFRESH_INTERVAL_MS = 10_000;
 

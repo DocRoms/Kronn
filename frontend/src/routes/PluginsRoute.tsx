@@ -39,7 +39,7 @@ export function PluginsRoute() {
       arrivalProjectId={arrivalProjectId}
       onArrivalProjectApplied={dropArrivalProject}
       installedAgentTypes={ctx.agents.filter(isUsable).map(a => a.agent_type)}
-      configLanguage={ctx.configLanguage ?? undefined}
+      {...(ctx.configLanguage == null ? {} : { configLanguage: ctx.configLanguage })}
     />
   );
 }

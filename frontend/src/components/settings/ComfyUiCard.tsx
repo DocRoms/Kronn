@@ -8,6 +8,7 @@ import { NotInCatalogField } from '../NotInCatalogField';
 import { SearchableSelect } from '../SearchableSelect';
 import { comfyUiSlotOptions } from '../../lib/comfyUi';
 import { notInCatalogLabel } from '../../lib/modelCatalogSelection';
+import { withOptionalField } from '../../lib/withOptionalField';
 import { MediaReferenceSettings } from './MediaReferenceSettings';
 import { Button } from '../ui/Button';
 import { IconButton } from '../ui/IconButton';
@@ -58,13 +59,13 @@ function settingsDraft(status: ComfyUiStatus): SettingsDraft {
 
 /** Empty fields fall back to the family defaults on the server. */
 function slotSettings(draft: SlotDraft): ComfyGenSettings {
-  return {
-    denoise: draft.denoise.trim() ? Number(draft.denoise) : undefined,
+  const settings: ComfyGenSettings = {
     steps: draft.steps.trim() ? Number(draft.steps) : null,
     cfg: draft.cfg.trim() ? Number(draft.cfg) : null,
     sampler: draft.sampler || null,
     scheduler: draft.scheduler || null,
   };
+  return withOptionalField(settings, 'denoise', draft.denoise.trim() ? Number(draft.denoise) : undefined);
 }
 
 /** The family the slot's model runs with, for the placeholders. */
