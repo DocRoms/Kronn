@@ -293,7 +293,7 @@ rest of the workflow. Measured on the pull-request review above, two different
 first passes merged find more than either alone; but a shadow on a small local
 model may invent a finding, so the merge **verifies every point before it keeps
 it**.
-[src: file: backend/src/workflows/shadow_merge.rs:1206-1211#merge_step]
+[src: file: backend/src/workflows/shadow_merge.rs:1235-1241#merge_step]
 
 - **Which shadows merge**: one, several or all of the step's shadows
   (`shadows`, empty means all). The others still run and are compared.
@@ -370,8 +370,8 @@ the runner used before sampling. The workflow may have changed since then.
 
 These events do not include the reviews or the prompt. A missing event
 alone cannot establish what an older binary ran.
-[src: file: backend/src/workflows/shadow_merge.rs:1159-1204#save]
-[src: file: backend/src/workflows/shadow_merge.rs:1211-1243#merge_step]
+[src: file: backend/src/workflows/shadow_merge.rs:1189-1234#save]
+[src: file: backend/src/workflows/shadow_merge.rs:1235-1267#merge_step]
 
 ## Show the shadows on an Artifact
 

@@ -22,6 +22,8 @@ interface AntiHallucSectionProps {
 
 export function AntiHallucSection({ toast, t }: AntiHallucSectionProps) {
   const [mode, setMode] = useState<AhMode>('warn');
+  const [lines, setLines] = useState<boolean | null>(null);
+  const [savingLines, setSavingLines] = useState(false);
   const [specOpen, setSpecOpen] = useState(false);
   const [specContent, setSpecContent] = useState<string | null>(null);
   const [specError, setSpecError] = useState(false);
@@ -29,11 +31,27 @@ export function AntiHallucSection({ toast, t }: AntiHallucSectionProps) {
 
   useEffect(() => {
     let alive = true;
+    configApi.getServerConfig()
+      .then(config => { if (alive) setLines(config.citation_line_numbers ?? false); })
+      .catch(() => { if (alive) setLines(null); });
     configApi.getAntiHallucinationMode()
       .then(m => { if (alive) setMode(isAhMode(m) ? m : 'warn'); })
       .catch(() => {});
     return () => { alive = false; };
   }, []);
+
+  const saveLines = async (enabled: boolean) => {
+    setSavingLines(true);
+    try {
+      await configApi.setServerConfig({ citation_line_numbers: enabled });
+      setLines(enabled);
+      toast(t('settings.antiHallucSaved'), 'success');
+    } catch {
+      toast(t('settings.antiHallucSaveError'), 'error');
+    } finally {
+      setSavingLines(false);
+    }
+  };
 
   const toggleSpec = async () => {
     if (specContent) {
@@ -129,6 +147,22 @@ export function AntiHallucSection({ toast, t }: AntiHallucSectionProps) {
                 </div>
               ))}
             </div>
+            <label className="set-citation-lines">
+              <input
+                type="checkbox"
+                checked={lines ?? false}
+                disabled={lines === null || savingLines}
+                onChange={event => void saveLines(event.target.checked)}
+                aria-describedby="settings-citation-lines-hint"
+                data-testid="settings-citation-lines"
+              />
+              <span>
+                {t('settings.citationLines')}
+                <small className="set-hint" id="settings-citation-lines-hint">
+                  {t('settings.citationLinesHint')}
+                </small>
+              </span>
+            </label>
           </section>
 
           <section className="set-beta-feature-panel" data-kind="reference">

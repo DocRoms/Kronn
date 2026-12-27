@@ -13,7 +13,7 @@ This is the FIRST step of the audit. Your job is to ensure `docs/AGENTS.md` carr
 <!-- kronn:section name="anti-hallu" curated="ai" owner="audit" audit="<TODAY YYYY-MM-DD>" -->
 ## 0. Anti-Hallucination Protocol
 
-Never state a non-trivial technical fact (paths, APIs, config, versions, behaviour) without proof — read the code, then `docs/`, then official docs, then ask; never guess. Cite every assertion as `[src: file: <path>:<line>]` or `[src: url: <url>]`; a citation that doesn't resolve is rejected as fabricated.
+Verify technical claims against code, then `docs/`, then official sources. Ask if unsure. Cite each claim with `[src: file: <path>#<symbol>]` for unique definitions, `[src: file: <path>:<line>]` for lines or `[src: url: <url>]`. Unresolved citations are rejected as fabricated.
 
 Full grammar and cascade: [`docs/conventions/agents-md-format-v1.md`](conventions/agents-md-format-v1.md).
 <!-- kronn:section:end -->

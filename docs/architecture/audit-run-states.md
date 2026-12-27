@@ -90,7 +90,7 @@ this degrades and continues.
   recovery snapshots the same way). The copy has every such marker replaced by
   the placeholder (`scrub_secret_markers`), so no secret text survives under
   the docs root or the audit state.
-  [src: file: backend/src/api/audit/document_repair.rs:791-795#preserve_original]
+  [src: file: backend/src/api/audit/document_repair.rs:793-797#preserve_original]
 - **The step is done with a warning**, not failed and without a partial banner:
   `cli_success` stays true and `step_warning` lists every demoted reference
   (document, path part of the marker). The step emits `documentary_demoted` and its
@@ -124,7 +124,7 @@ this degrades and continues.
   refuses any bridge caller. It is refused when the target is missing, empty
   or still holds template placeholders. It is also refused when the run is not
   the latest `Interrupted` run, or while the audit lease is held.
-  [src: file: backend/src/lib.rs:2060-2065#accept_audit_step] [src: file: backend/src/api/audit/accept.rs:137-145#BridgeCaller] [src: file: backend/src/api/audit/accept.rs:59-81#check_target] [src: file: backend/src/api/audit/accept.rs:188-201#latest] [src: file: backend/src/api/audit/accept.rs:307-309#DocsWriteLease]
+  [src: file: backend/src/lib.rs:2066-2071#accept_audit_step] [src: file: backend/src/api/audit/accept.rs:137-145#BridgeCaller] [src: file: backend/src/api/audit/accept.rs:59-81#check_target] [src: file: backend/src/api/audit/accept.rs:188-201#latest] [src: file: backend/src/api/audit/accept.rs:307-309#DocsWriteLease]
 - Once no failed step is left, the resume runs no agent step and only
   finalizes the run. It goes to `Completed`, writes its validation discussion,
   which lists the accepted steps apart, and makes the project validatable.
@@ -166,7 +166,7 @@ this degrades and continues.
   Kronn", both with their list), and prepended to the validation discussion's
   first prompt, which tells the agent to list them to the user and that editing
   such a document makes its problems blocking again.
-  [src: file: backend/src/api/audit/document_repair.rs:460-464#notes_json] [src: file: backend/src/api/audit/helpers.rs:465#documentary_notes_block] [src: file: backend/src/db/audit_runs.rs:225#set_documentary_notes] [src: file: frontend/src/components/AuditTimeline.tsx:59#parseDocumentaryNotes]
+  [src: file: backend/src/api/audit/document_repair.rs:462-466#notes_json] [src: file: backend/src/api/audit/helpers.rs:465#documentary_notes_block] [src: file: backend/src/db/audit_runs.rs:225#set_documentary_notes] [src: file: frontend/src/components/AuditTimeline.tsx:59#parseDocumentaryNotes]
 - **The blame ledger follows the blocker, not its wording** (KT-1353). A gate
   message restates the cited file's line count or a suggested path, so it
   changes when a later step rewrites that file. Two blockers are the same when
@@ -188,7 +188,7 @@ this degrades and continues.
   plan queues its owning step (or lists it as manual when no step owns it)
   and the badge stays raised, even when relevance sees nothing wrong with its
   citations. Accepting the step or a successful run clears the banner.
-  [src: file: backend/src/api/audit/revalidate.rs:199-230#partial_docs] [src: file: backend/src/core/citation_drift.rs:532-552#partial_docs]
+  [src: file: backend/src/api/audit/revalidate.rs:199-230#partial_docs] [src: file: backend/src/core/citation_drift.rs:549-569#partial_docs]
 
 ## Leases and agents that could block a project
 
@@ -365,7 +365,7 @@ sections.
   no agent and writes no doc. It is a human action only: the route is not on
   the bridge list, and the handler refuses any bridge caller. It takes the
   audit lease.
-  [src: file: backend/src/lib.rs:1962-1965#acknowledge_drift] [src: file: backend/src/api/audit/drift.rs:114-124#bridge] [src: file: backend/src/api/audit/drift.rs:126-130#DocsWriteLease] [src: file: backend/src/core/docs_write.rs:25-29#try_acquire_lease] [src: file: backend/src/core/checksums.rs:853-884#acknowledge_sections]
+  [src: file: backend/src/lib.rs:1966-1969#acknowledge_drift] [src: file: backend/src/api/audit/drift.rs:114-124#bridge] [src: file: backend/src/api/audit/drift.rs:126-130#DocsWriteLease] [src: file: backend/src/core/docs_write.rs:25-29#try_acquire_lease] [src: file: backend/src/core/checksums.rs:853-884#acknowledge_sections]
 
 ## The action offered in each state
 
@@ -591,7 +591,7 @@ sentence « The file does not exist » citing `src/auth.rs` leaves the first
 citation broken, in either order, whether or not the spans are identical, and
 whether the citation is recorded or new.
 [src: file: backend/src/core/doc_relevance.rs:680-700#says_cite_gone]
-[src: file: backend/src/core/citation_drift.rs:1080-1095#unrecorded_problems]
+[src: file: backend/src/core/citation_drift.rs:1221-1236#unrecorded_problems]
 
 A `#symbol` is not part of a citation's key (`file:lines`), so the anchors are
 checked on their own: every distinct `(citation, #symbol)` of a doc is probed,

@@ -494,7 +494,7 @@ fn unanchored_block(sections: &[&doc_relevance::SectionRelevance]) -> String {
     let mut out = String::from(
         "Kronn cannot verify these sections (no citation, no repository path): \
          unverifiable. Check each against the code and anchor it with a \
-         `[src: file: path:line]` citation, or remove what is no longer true:\n",
+         `[src: file: path#symbol]` or `[src: file: path:line]` citation, or remove what is no longer true:\n",
     );
     for s in sections.iter().take(UNANCHORED_LISTED) {
         let heading = if s.heading.is_empty() {

@@ -179,8 +179,11 @@ The citation check (`cargo test docs_citations`) is scoped on a pull request:
 CI lists the paths the pull request changes and the check blocks only on the
 docs among them; a pull request that changes no doc gets the result as a counted
 warning. A pull request that changes `VERSION`, a push and a manual run stay
-strict over every doc [src: file: backend/src/core/docs_citations.rs:31-33#CHANGED_ENV].
-`make docs-reanchor` repairs moved citations before a release.
+strict over every doc [src: file: backend/src/core/docs_citations.rs:32-34#CHANGED_ENV].
+`make docs-reanchor` repairs moved numeric ranges before a release. A
+`path#symbol` citation follows a unique definition without rewriting the document.
+For a missing or ambiguous definition, check the source and correct the name or
+give a verified range [src: file: backend/src/core/docs_citations.rs:80#check_reference].
 
 A merge no longer bounces on them (KT-1321). When Kronn merges the target into
 a task branch (the integration candidate, or the merge a worker finishes with

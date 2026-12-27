@@ -142,7 +142,7 @@ touches an execution that exists.
 `target_ref` used to be ignored by `task_exec_launch`, which silently launched from `main`. Both principal
 channels now refuse an argument the tool does not declare, naming it and listing the accepted ones:
 the Python bridge checks against its own `inputSchema` and the native tool layer against its catalogue.
-`[src: file: backend/scripts/disc-introspection-mcp.py:4707#_reject_unknown_args]`
+`[src: file: backend/scripts/disc-introspection-mcp.py:4703#_reject_unknown_args]`
 `[src: file: backend/src/api/agent_tools.rs:1587-1589#unknown_argument_refusal]`
 Note that `task_exec_prepare` does not declare `idempotency_key`: it belongs to the launch. It takes `base_rev`,
 to check the branch the launch will name.

@@ -228,8 +228,9 @@ pub fn dated_step_prompt(
     let today = now.format("%Y-%m-%d").to_string();
     let today_compact = now.format("%Y%m%d").to_string();
     format!(
-        "Today's date is {today} (YYYYMMDD: {today_compact}).\n\n{}\n\n{}\n\n{}{}",
+        "Today's date is {today} (YYYYMMDD: {today_compact}).\n\n{}\n\n{}\n\n{}\n\n{}{}",
         docs_root.relocate(PROMPT_PREAMBLE),
+        crate::core::anti_halluc::citation_guidance(),
         step_remit::remit_prompt_block(docs_root),
         gate,
         step_prompt

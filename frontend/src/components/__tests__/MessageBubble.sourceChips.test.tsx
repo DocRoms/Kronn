@@ -64,6 +64,19 @@ const renderMessage = (content: string, lint: LintReport | null = null) => rende
 );
 
 describe('MessageBubble — inline source citations', () => {
+  it('shows the checked declaration line and file revision for a symbol', () => {
+    const raw = 'file: src/main.rs#retry';
+    const detail = '#retry defined at line 42 (file SHA-256 0bcd123abcde)';
+    renderMessage('Proof [src: file: src/main.rs#retry]', {
+      unsourced_count: 0, flagged_spans: [], fabricated_count: 0,
+      sources: [{ raw, kind: 'file', status: 'verified', detail }],
+    } as unknown as LintReport);
+    const chip = screen.getByTestId('source-citation-chip');
+    expect(chip).toHaveTextContent('main.rs#retry');
+    expect(chip.getAttribute('title')).toContain(detail);
+    expect(chip).toHaveAttribute('aria-description', detail);
+  });
+
   it('reads a file citation as a chip and keeps the sentence around it', () => {
     renderMessage('La cause est là [src: file: frontend/src/lib/api.ts:1014] et nulle part ailleurs.');
 

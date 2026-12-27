@@ -1958,6 +1958,22 @@
   line-height: 1.45;
 }
 
+.set-citation-lines {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--kr-sp-3);
+  padding: 0 var(--kr-sp-6) var(--kr-sp-6);
+  font-size: var(--kr-fs-sm);
+  color: var(--kr-text-primary);
+}
+
+.set-citation-lines small {
+  display: block;
+  font-size: var(--kr-fs-xs);
+  color: var(--kr-text-muted);
+  margin-top: var(--kr-sp-2);
+}
+
 .set-beta-feature-panel[data-kind="reference"] {
   padding: var(--kr-sp-3);
 }

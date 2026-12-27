@@ -19,7 +19,7 @@ loss = **lost forever** without a copy.
 
 Kronn writes three kinds of copies. The scheduled one is built from the
 environment by `[src: file: backend/src/core/backup.rs:196-210#BackupScheduler]`;
-the manual one is `[src: file: backend/src/api/setup.rs:2388-2399#db_backup]`;
+the manual one is `[src: file: backend/src/api/setup.rs:2399-2410#db_backup]`;
 the pre-migration one is described below.
 
 | Copy | When | Where |
@@ -186,7 +186,7 @@ and the progress. `[src: file: backend/src/db/run_retention.rs:471-473#retention
 Migration 221 (and every other) runs once: `_migrations` keeps one receipt.
 The "Running migration" lines repeated at each boot came from the schema check,
 which builds an in-memory reference base; that build no longer logs them.
-`[src: file: backend/src/db/migrations.rs:1532-1535#build_reference_schema]`
+`[src: file: backend/src/db/migrations.rs:1533-1536#build_reference_schema]`
 
 ### Runs without changes (KT-1100)
 

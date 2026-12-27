@@ -188,6 +188,26 @@ demandez à l'agent de corriger ou retirer ces citations avant de vous en servir
 
 // ─── P1 — directive ──────────────────────────────────────────────────────
 
+// This process serves one configuration. The preference affects only
+// authoring instructions. Verification is identical in both modes.
+static CITATION_LINES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_citation_lines(enabled: bool) {
+    CITATION_LINES.store(enabled, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn citation_guidance() -> &'static str {
+    citation_guidance_for(CITATION_LINES.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+fn citation_guidance_for(lines: bool) -> &'static str {
+    if lines {
+        "Include current line numbers in new text citations, including definitions ([src: file: path:line#symbol]). Keep explicit ranges for uses (path:start-end#symbol@use)."
+    } else {
+        "For new citations of a unique definition prefer [src: file: path#symbol]. Keep explicit lines or ranges for ambiguous names, fields, prose and narrower evidence. Cite calls as path:start-end#symbol@use."
+    }
+}
+
 /// The sourcing-discipline directive injected into agent prompts.
 ///
 /// Plain-language in 0.8.7 on purpose: it must work before the formal
@@ -202,9 +222,9 @@ read docs/ → official external doc → ask the user. \"I don't know yet, let m
 check\" beats a guess.
 
 Anchor every such fact so it stays checkable. In normal replies a backticked \
-path or `path:line` (e.g. `backend/src/lib.rs:440`) or a URL counts as a valid \
+path or `path:line` (e.g. `src/lib.rs:440`) or a URL counts as a valid \
 source — Kronn auto-verifies these. In curated `docs/AGENTS.md` sections use \
-the formal grammar `[src: file: <path>:<line>]`, `[src: url: <url>]`, or \
+the grammar `[src: file: <path>#<symbol>]` or `:<line>`, `[src: url: <url>]`, or \
 `[src: user:<id>:<date>: …]`. A citation that escapes the project root or \
 points at a non-existent path is rejected as fabricated.
 
@@ -1720,7 +1740,7 @@ pub fn file_citation(raw: &str) -> Option<(String, Option<(usize, usize)>)> {
     file_citation_anchored(raw).map(|(path, lines, _)| (path, lines))
 }
 
-/// [`file_citation`] plus the `#symbol` anchor that may follow the line spec.
+/// [`file_citation`] plus the symbol after the path or its explicit range.
 pub fn file_citation_anchored(raw: &str) -> Option<FileCitation> {
     let (kind, reference) = classify_source(raw);
     if !matches!(kind, SourceKind::File | SourceKind::CodeComment) {
@@ -1929,8 +1949,7 @@ fn parse_line_spec(s: &str) -> Option<(usize, usize)> {
     parse_line_bounds(s).filter(|&(start, end)| start != 0 && end >= start)
 }
 
-/// Peel a `#symbol` anchor off `path:line#symbol` / `path:start-end#symbol`.
-/// Only after a line spec: a `#` elsewhere stays part of the path.
+/// Parse both definition and line anchors. Only a range can select a use.
 fn split_anchor(reference: &str) -> (&str, Option<&str>) {
     let Some((head, symbol)) = reference.rsplit_once('#') else {
         return (reference, None);
@@ -1938,7 +1957,7 @@ fn split_anchor(reference: &str) -> (&str, Option<&str>) {
     let head = head.trim_end();
     let symbol = symbol.trim();
     if is_anchor_symbol(symbol.strip_suffix("@use").unwrap_or(symbol))
-        && split_path_and_lines(head).1.is_some()
+        && (!symbol.ends_with("@use") || split_path_and_lines(head).1.is_some())
     {
         (head, Some(symbol))
     } else {
@@ -2020,6 +2039,11 @@ const DEFINITION_MODIFIERS: &[&str] = &[
 /// `async`-like modifier, then the symbol as the whole name. Comments and prose
 /// never match.
 fn defines_symbol(line: &str, symbol: &str) -> bool {
+    definition_name(line) == Some(symbol)
+}
+
+/// The same declaration grammar is used for audit fingerprints and direct checks.
+pub fn definition_name(line: &str) -> Option<&str> {
     let mut tokens = line.split_whitespace().peekable();
     while let Some(token) = tokens.next() {
         // `pub(in crate::api)`: the space after `in` splits the path.
@@ -2043,13 +2067,80 @@ fn defines_symbol(line: &str, symbol: &str) -> bool {
         }
         // `function* run` (generator): the star may hug the keyword or the name.
         if !DEFINITION_KEYWORDS.contains(&token.trim_end_matches('*')) {
-            return false;
+            return None;
         }
         let name = tokens.next().unwrap_or("").trim_start_matches('*');
         let end = name.find(|c: char| !is_word_char(c)).unwrap_or(name.len());
-        return !symbol.is_empty() && &name[..end] == symbol;
+        return (end > 0).then_some(&name[..end]);
     }
-    false
+    None
+}
+
+/// One snapshot per resolved path for the duration of a check. No cache
+/// survives a new lint run, a worktree switch or a document conversion.
+#[derive(Default)]
+pub struct DefinitionIndex {
+    files: std::collections::HashMap<PathBuf, Option<FileDefinitions>>,
+}
+
+struct FileDefinitions {
+    revision: String,
+    names: std::collections::HashMap<String, Vec<usize>>,
+}
+
+impl FileDefinitions {
+    fn from_text(text: &str) -> Option<Self> {
+        if text.len() as u64 > LINE_COUNT_SIZE_CAP_BYTES || is_binary_content(text.as_bytes()) {
+            return None;
+        }
+        let mut names = std::collections::HashMap::<String, Vec<usize>>::new();
+        for (i, line) in text.lines().enumerate() {
+            if let Some(name) = definition_name(line) {
+                let hits = names.entry(name.to_owned()).or_default();
+                if hits.len() < 8 {
+                    hits.push(i + 1);
+                }
+            }
+        }
+        let revision = crate::core::content_hash::sha256_of_bytes(text.as_bytes());
+        Some(Self { revision, names })
+    }
+}
+
+impl DefinitionIndex {
+    /// Caller has jailed the path and checked the written name for secrets.
+    pub fn resolve(&mut self, found: &Path, symbol: &str) -> Result<(usize, &str), String> {
+        self.resolve_with(found, symbol, || anchor_text(found))
+    }
+
+    /// Keep a reader's existing stricter file access rules (e.g. no links).
+    pub fn resolve_with(
+        &mut self,
+        found: &Path,
+        symbol: &str,
+        read: impl FnOnce() -> Option<String>,
+    ) -> Result<(usize, &str), String> {
+        let file = self.files.entry(found.to_owned()).or_insert_with(|| {
+            if !found.is_file() || crate::acp::secret_files::is_secret_path(found) {
+                return None;
+            }
+            FileDefinitions::from_text(&read()?)
+        });
+        let Some(file) = file else {
+            return Err(format!(
+                "cannot verify #{symbol} in a binary, oversized or unreadable file"
+            ));
+        };
+        match file.names.get(symbol).map(Vec::as_slice) {
+            Some([line]) => Ok((*line, &file.revision)),
+            Some(lines) => Err(format!(
+                "ambiguous #{symbol} at lines {lines:?} — cite an explicit range"
+            )),
+            None => Err(format!(
+                "no definition of #{symbol} — check the name or cite a line range"
+            )),
+        }
+    }
 }
 
 /// Every line of `lines` is a doc comment or an attribute, so a definition
@@ -2226,7 +2317,20 @@ pub(crate) fn anchored_bounds_status(
     candidate: &Path,
     line_spec: Option<(usize, usize)>,
     anchor: Option<&str>,
+    index: &mut DefinitionIndex,
 ) -> (SourceStatus, String) {
+    if let (None, Some(symbol)) = (line_spec, anchor) {
+        return match index.resolve(candidate, symbol) {
+            Ok((line, revision)) => (
+                SourceStatus::Verified,
+                format!(
+                    "#{symbol} defined at line {line} (file SHA-256 {})",
+                    &revision[..12]
+                ),
+            ),
+            Err(detail) => (SourceStatus::OutOfBounds, detail),
+        };
+    }
     let verdict = line_bounds_status(candidate, line_spec);
     let (Some(span), Some(symbol), SourceStatus::Verified) = (line_spec, anchor, verdict.0) else {
         return verdict;
@@ -2397,6 +2501,15 @@ pub(crate) fn verify_source_marker_lanes(
     roots: &[&Path],
     lanes: &[LaneRoot],
 ) -> SourceCheck {
+    verify_indexed_marker(raw, roots, lanes, &mut DefinitionIndex::default())
+}
+
+fn verify_indexed_marker(
+    raw: &str,
+    roots: &[&Path],
+    lanes: &[LaneRoot],
+    index: &mut DefinitionIndex,
+) -> SourceCheck {
     let (kind, reference) = classify_source(raw);
     let mut origin = None;
 
@@ -2435,7 +2548,7 @@ pub(crate) fn verify_source_marker_lanes(
         ),
         // A code comment still gets existence-verified, but is flagged LOW trust.
         SourceKind::CodeComment => {
-            let (st, detail, found_in) = verify_file_ref_located(&reference, roots, lanes);
+            let (st, detail, found_in) = verify_file_ref_located(&reference, roots, lanes, index);
             origin = found_in;
             (
                 st,
@@ -2443,7 +2556,7 @@ pub(crate) fn verify_source_marker_lanes(
             )
         }
         SourceKind::File => {
-            let (st, detail, found_in) = verify_file_ref_located(&reference, roots, lanes);
+            let (st, detail, found_in) = verify_file_ref_located(&reference, roots, lanes, index);
             let untracked = st == SourceStatus::Verified
                 && found_in.as_ref().is_some_and(SourceOrigin::is_checkout)
                 && untracked_claim(&reference, roots);
@@ -2509,6 +2622,15 @@ pub fn secret_line_refusal(
     line_spec: Option<(usize, usize)>,
 ) -> Option<(SourceStatus, String)> {
     line_spec?;
+    secret_content_refusal(root, rel, resolved)
+}
+
+/// All references that require reading content must check both paths.
+pub fn secret_content_refusal(
+    root: &Path,
+    rel: &Path,
+    resolved: &Path,
+) -> Option<(SourceStatus, String)> {
     let secret = crate::acp::secret_files::is_secret_file(rel)
         || crate::acp::secret_files::is_secret_path(&root.join(rel))
         || crate::acp::secret_files::is_secret_path(resolved);
@@ -2832,18 +2954,23 @@ fn absolute_under_root<'a>(path_str: &str, roots: &[&'a Path]) -> Option<(&'a Pa
 /// - Bare basename (no separator) unresolved at root level → unique-match walk
 ///   (`resolve_unique_basename`) before NotFound.
 pub fn verify_file_ref(reference: &str, roots: &[&Path]) -> (SourceStatus, String) {
-    verify_file_ref_walk(reference, roots, true)
+    verify_file_ref_walk(reference, roots, true, &mut DefinitionIndex::default())
 }
 
 /// `walk: false` skips the basename / suffix tree walks (direct paths only).
-fn verify_file_ref_walk(reference: &str, roots: &[&Path], walk: bool) -> (SourceStatus, String) {
-    let verdict = verify_file_ref_as_written(reference, roots, walk);
+fn verify_file_ref_walk(
+    reference: &str,
+    roots: &[&Path],
+    walk: bool,
+    index: &mut DefinitionIndex,
+) -> (SourceStatus, String) {
+    let verdict = verify_file_ref_as_written(reference, roots, walk, index);
     if verdict.0 != SourceStatus::NotFound {
         return verdict;
     }
     // `My%20File.docx` names `My File.docx`; the decoded form is relative only.
     match percent_decoded_relative(clean_reference(reference)) {
-        Some(decoded) => match verify_file_ref_as_written(&decoded, roots, walk) {
+        Some(decoded) => match verify_file_ref_as_written(&decoded, roots, walk, index) {
             decoded_verdict if decoded_verdict.0 != SourceStatus::NotFound => decoded_verdict,
             _ => verdict,
         },
@@ -2855,6 +2982,7 @@ fn verify_file_ref_as_written(
     reference: &str,
     roots: &[&Path],
     walk: bool,
+    index: &mut DefinitionIndex,
 ) -> (SourceStatus, String) {
     let reference = clean_reference(reference);
     if reference.is_empty() {
@@ -2882,6 +3010,44 @@ fn verify_file_ref_as_written(
     }
     let path = Path::new(path_str);
 
+    let definition = line_spec.is_none() && anchor.is_some();
+    let direct = |root: &Path, rel: &Path, index: &mut DefinitionIndex| {
+        let target = resolve_in_root(root, rel);
+        // A literal '#' in an existing filename stays valid, provided
+        // there is no second interpretation in the same checkout.
+        if let (None, Some(symbol)) = (line_spec, anchor) {
+            let mut literal = rel.as_os_str().to_owned();
+            literal.push(format!("#{symbol}"));
+            if let Jailed::Inside(file) = resolve_in_root(root, Path::new(&literal)) {
+                if file.is_file() {
+                    return Some(if matches!(target, Jailed::Missing) {
+                        line_bounds_status(&file, None)
+                    } else {
+                        (
+                            SourceStatus::OutOfBounds,
+                            "ambiguous filename and symbol — cite a line range".into(),
+                        )
+                    });
+                }
+            }
+        }
+        match target {
+            Jailed::Inside(found) => {
+                if definition || line_spec.is_some() {
+                    if let Some(verdict) = secret_content_refusal(root, rel, &found) {
+                        return Some(verdict);
+                    }
+                }
+                Some(anchored_bounds_status(&found, line_spec, anchor, index))
+            }
+            Jailed::Missing => None,
+            Jailed::Escapes => Some((
+                SourceStatus::OutsideProject,
+                "resolves (via symlink) outside the project root".into(),
+            )),
+        }
+    };
+
     // Absolute → accepted only under a root, then jailed like a relative path.
     // Matched lexically: nothing outside the roots is ever stat'ed.
     if path.has_root() || path.is_absolute() {
@@ -2891,18 +3057,12 @@ fn verify_file_ref_as_written(
                 "absolute path outside the project root".into(),
             );
         };
-        return match resolve_in_root(root, &rel) {
-            Jailed::Inside(found) => secret_line_refusal(root, &rel, &found, line_spec)
-                .unwrap_or_else(|| anchored_bounds_status(&found, line_spec, anchor)),
-            Jailed::Missing => (
+        return direct(root, &rel, index).unwrap_or_else(|| {
+            (
                 SourceStatus::NotFound,
-                format!("file not found: {}", path_str),
-            ),
-            Jailed::Escapes => (
-                SourceStatus::OutsideProject,
-                "resolves (via symlink) outside the project root".into(),
-            ),
-        };
+                format!("file not found: {path_str}"),
+            )
+        });
     }
 
     // Relative → try each root. Lexical jail, then a symlink-aware walk.
@@ -2916,18 +3076,8 @@ fn verify_file_ref_as_written(
             continue;
         }
         all_escaped = false;
-        match resolve_in_root(root, path) {
-            Jailed::Inside(found) => {
-                return secret_line_refusal(root, path, &found, line_spec)
-                    .unwrap_or_else(|| anchored_bounds_status(&found, line_spec, anchor))
-            }
-            Jailed::Missing => continue,
-            Jailed::Escapes => {
-                return (
-                    SourceStatus::OutsideProject,
-                    "resolves (via symlink) outside the project root".into(),
-                )
-            }
+        if let Some(verdict) = direct(root, path, index) {
+            return verdict;
         }
     }
 
@@ -2949,7 +3099,7 @@ fn verify_file_ref_as_written(
     } else if !path_str.is_empty() && !path_str.contains('/') && !path_str.contains('\\') {
         match resolve_unique_basename(path_str, roots) {
             BasenameResolution::Unique(found) => {
-                let (status, detail) = anchored_bounds_status(&found, line_spec, anchor);
+                let (status, detail) = anchored_bounds_status(&found, line_spec, anchor, index);
                 let shown = roots
                     .iter()
                     .find_map(|r| found.strip_prefix(r).ok())
@@ -2978,7 +3128,7 @@ fn verify_file_ref_as_written(
         // match across the roots (incl. linked_repos) before giving up.
         match resolve_unique_path_suffix(path_str, roots) {
             BasenameResolution::Unique(found) => {
-                let (status, detail) = anchored_bounds_status(&found, line_spec, anchor);
+                let (status, detail) = anchored_bounds_status(&found, line_spec, anchor, index);
                 let shown = roots
                     .iter()
                     .find_map(|r| found.strip_prefix(r).ok())
@@ -3019,10 +3169,11 @@ fn verify_file_ref_located(
     reference: &str,
     roots: &[&Path],
     lanes: &[LaneRoot],
+    index: &mut DefinitionIndex,
 ) -> (SourceStatus, String, Option<SourceOrigin>) {
     let cleaned = clean_reference(reference);
     if let Some((lane, rest)) = explicit_lane_ref(cleaned, lanes) {
-        let (status, detail) = verify_file_ref_walk(&rest, &[lane.path.as_path()], false);
+        let (status, detail) = verify_file_ref_walk(&rest, &[lane.path.as_path()], false, index);
         if located(status) {
             let detail = format!("{detail} — in worktree {}", lane.name);
             return (status, detail, Some(SourceOrigin::worktree(&lane.name)));
@@ -3037,15 +3188,24 @@ fn verify_file_ref_located(
         return (SourceStatus::OutsideProject, detail, None);
     }
 
-    let (status, detail) = verify_file_ref(reference, roots);
+    let (status, detail) = verify_file_ref_walk(reference, roots, true, index);
     let checkout_origin = located(status).then(SourceOrigin::checkout);
+    // A conflicting or absent definition in the selected file cannot be
+    // rescued by a different version of that file in another worktree.
+    let (head, anchor) = split_anchor(cleaned);
+    if status == SourceStatus::OutOfBounds
+        && anchor.is_some()
+        && split_path_and_lines(head).1.is_none()
+    {
+        return (status, detail, checkout_origin);
+    }
     if lanes.is_empty() || !matches!(status, SourceStatus::NotFound | SourceStatus::OutOfBounds) {
         return (status, detail, checkout_origin);
     }
     let mut lane_out_of_bounds: Option<(String, &LaneRoot)> = None;
     for lane in lanes.iter().take(MAX_LANE_ROOTS) {
         let (lane_status, lane_detail) =
-            verify_file_ref_walk(reference, &[lane.path.as_path()], false);
+            verify_file_ref_walk(reference, &[lane.path.as_path()], false, index);
         match lane_status {
             SourceStatus::Verified => {
                 let note = if status == SourceStatus::OutOfBounds {
@@ -3257,7 +3417,8 @@ pub fn looks_like_file_anchor(s: &str) -> bool {
     if s.is_empty() || s.contains(char::is_whitespace) {
         return false; // a path token carries no spaces
     }
-    let (path, line) = split_path_and_lines(s);
+    let (head, anchor) = split_anchor(s);
+    let (path, line) = split_path_and_lines(head);
     let lower = path.to_ascii_lowercase();
     if !SOURCE_EXTS.iter().any(|e| lower.ends_with(e)) {
         return false; // must end in a known source extension
@@ -3267,7 +3428,7 @@ pub fn looks_like_file_anchor(s: &str) -> bool {
     // cited with a line — `composer.json:1`, `Cargo.toml:5`, `README.md:3` —
     // which previously fell through (a real recall gap a live test surfaced).
     // Bare extensionful prose with neither (`node.js`) stays out → precision kept.
-    path.contains('/') || line.is_some()
+    path.contains('/') || line.is_some() || anchor.is_some()
 }
 
 /// Bare-path dedup key for a citation: strip the optional `<type>:` prefix,
@@ -3276,7 +3437,11 @@ pub fn looks_like_file_anchor(s: &str) -> bool {
 fn file_path_key(raw: &str) -> String {
     let (_, reference) = classify_source(raw);
     let cleaned = clean_reference(&reference);
-    let (path, _) = split_path_and_lines(cleaned);
+    let (head, anchor) = split_anchor(cleaned);
+    let (path, lines) = split_path_and_lines(head);
+    if lines.is_none() && anchor.is_some() {
+        return cleaned.to_string();
+    }
     path.to_string()
 }
 
@@ -3299,6 +3464,7 @@ pub fn analyze_roots(text: &str, roots: &[&Path]) -> LintReport {
 /// [`analyze_roots`] that also resolves file citations in the project's own
 /// worktrees (`lanes`), after the roots. A lane-found file is not fabricated.
 pub(crate) fn analyze_roots_lanes(text: &str, roots: &[&Path], lanes: &[LaneRoot]) -> LintReport {
+    let mut index = DefinitionIndex::default();
     let mut report = lint_assertions(text);
     let mut fabricated = 0u32;
     let mut unverified = 0u32;
@@ -3308,7 +3474,7 @@ pub(crate) fn analyze_roots_lanes(text: &str, roots: &[&Path], lanes: &[LaneRoot
         .into_iter()
         .take(MAX_SOURCES_VERIFIED)
     {
-        let check = verify_source_marker_lanes(&raw, roots, lanes);
+        let check = verify_indexed_marker(&raw, roots, lanes, &mut index);
         if check.status.is_fabricated() {
             fabricated += 1;
         }
@@ -3338,7 +3504,7 @@ pub(crate) fn analyze_roots_lanes(text: &str, roots: &[&Path], lanes: &[LaneRoot
         if is_file && !seen.insert(file_path_key(&raw)) {
             continue;
         }
-        let mut check = verify_source_marker_lanes(&raw, roots, lanes);
+        let mut check = verify_indexed_marker(&raw, roots, lanes, &mut index);
         if check.status.is_fabricated() {
             unverified += 1;
             check.status = SourceStatus::Unchecked;
@@ -3361,7 +3527,8 @@ pub(crate) fn analyze_roots_lanes(text: &str, roots: &[&Path], lanes: &[LaneRoot
                 continue;
             }
             seen.insert(key);
-            let (status, detail, origin) = verify_file_ref_located(&anchor, roots, lanes);
+            let (status, detail, origin) =
+                verify_file_ref_located(&anchor, roots, lanes, &mut index);
             if status == SourceStatus::Verified {
                 sources.push(SourceCheck {
                     raw: anchor,
@@ -4204,7 +4371,95 @@ mod anchor_citations {
     }
 
     #[test]
-    fn the_anchor_is_parsed_after_a_line_spec_only() {
+    fn stable_definitions_follow_edits_but_never_guess() {
+        let tmp = repo();
+        let root = tmp.path();
+        let path = root.join("src/a.rs");
+        let cite = "file: src/a.rs#retry_once";
+        let checked = check(cite, root);
+        assert_eq!(checked.status, SourceStatus::Verified);
+        assert!(checked.detail.contains("line 2 (file SHA-256"));
+        std::fs::write(&path, "\n\nfn retry_once() {}\n").unwrap();
+        assert!(check(cite, root).detail.contains("line 3"));
+        assert!(check("file: src/a.rs:2#retry_once", root)
+            .status
+            .is_fabricated());
+        std::fs::write(&path, "fn retry_once() {}\nfn retry_once() {}\n").unwrap();
+        let conflict = check(cite, root);
+        assert_eq!(conflict.status, SourceStatus::OutOfBounds);
+        assert!(conflict.detail.contains("[1, 2]"));
+        assert_eq!(
+            check("file: src/a.rs:2#retry_once", root).status,
+            SourceStatus::Verified
+        );
+        for text in [
+            "fn renamed() {}\n// fn retry_once() {}\nretry_once();",
+            "",
+            "fn retry_once_more() {}",
+            "fn retry_once() {}\n\0",
+        ] {
+            std::fs::write(&path, text).unwrap();
+            assert!(check(cite, root).status.is_fabricated(), "{text:?}");
+        }
+        let report = analyze_roots("See [src: file: src/a.rs#retry_once].", &[root]);
+        assert_eq!(report.fabricated_count, 1);
+        std::fs::File::create(path)
+            .unwrap()
+            .set_len(LINE_COUNT_SIZE_CAP_BYTES + 1)
+            .unwrap();
+        assert!(check(cite, root).status.is_fabricated());
+        assert!(citation_guidance_for(false).contains("path#symbol"));
+        assert!(citation_guidance_for(true).contains("path:line#symbol"));
+    }
+
+    #[test]
+    fn definitions_do_not_hide_literal_filenames_or_disclose_secrets() {
+        let tmp = repo();
+        let root = tmp.path();
+        std::fs::write(root.join(".env"), "fn token() {}").unwrap();
+        assert!(check("file: .env#token", root).status.is_fabricated());
+        std::fs::write(root.join("literal#name"), "data").unwrap();
+        assert_eq!(
+            check("file: literal#name", root).status,
+            SourceStatus::Verified
+        );
+        std::fs::write(root.join("literal"), "fn name() {}").unwrap();
+        assert!(check("file: literal#name", root)
+            .detail
+            .contains("ambiguous"));
+        assert_eq!(
+            check("file: literal#name:1", root).status,
+            SourceStatus::Verified
+        );
+        assert_eq!(
+            check("file: literal:1#name", root).status,
+            SourceStatus::Verified
+        );
+    }
+
+    #[cfg(unix)] // Uses std::os::unix::fs::symlink for secret and escaping paths.
+    #[test]
+    fn symbol_lookups_check_the_written_and_resolved_names() {
+        let tmp = repo();
+        let root = tmp.path();
+        let outside = tempfile::tempdir().unwrap();
+        let external = outside.path().join("outside.rs");
+        std::fs::write(&external, "fn retry_once() {}").unwrap();
+        std::os::unix::fs::symlink(external, root.join("escape.rs")).unwrap();
+        std::os::unix::fs::symlink("src/a.rs", root.join(".env")).unwrap();
+        std::os::unix::fs::symlink(".env", root.join("innocent.rs")).unwrap();
+        for path in ["escape.rs", ".env", "innocent.rs"] {
+            assert!(
+                check(&format!("file: {path}#retry_once"), root)
+                    .status
+                    .is_fabricated(),
+                "{path}"
+            );
+        }
+    }
+
+    #[test]
+    fn anchors_follow_a_path_or_an_explicit_line_spec() {
         assert_eq!(
             file_citation_anchored("file: src/a.rs:2-4#retry_once"),
             Some(("src/a.rs".into(), Some((2, 4)), Some("retry_once".into())))
@@ -4217,10 +4472,10 @@ mod anchor_citations {
             file_citation("file: src/a.rs:2#retry_once"),
             Some(("src/a.rs".into(), Some((2, 2))))
         );
-        // No line spec: the `#` stays in the path. Not an identifier: no anchor.
+        // An identifier can name a definition without a line.
         assert_eq!(
             file_citation_anchored("file: docs/a.md#intro"),
-            Some(("docs/a.md#intro".into(), None, None))
+            Some(("docs/a.md".into(), None, Some("intro".into())))
         );
         assert_eq!(
             file_citation_anchored("file: src/a.rs:2#9x").map(|c| c.2),

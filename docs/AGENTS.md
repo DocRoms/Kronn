@@ -56,15 +56,16 @@ You may NEVER state a non-trivial technical fact (file paths, function / API / c
 
 Attach a structured citation to every non-trivial assertion:
 
-- `[src: file: <path>:<line>]` — e.g. `[src: file: backend/src/lib.rs:444]`
-- `[src: file: <path>:<start-end>#<symbol>]` — range; anchor on the symbol it names; a definition in the range must open it
+- `[src: file: <path>#<symbol>]` — a unique definition
+- `[src: file: <path>:<line>]`
+- `[src: file: <path>:<start-end>#<symbol>]` — range, for fields, duplicate names and calls (`@use`); a definition in it must open it
 - `[src: url: <url>]` — external doc
 - `[src: user: <YYYY-MM-DD>: <ref>]` — human confirmation
 - `[src: commit: <sha>]` — git commit
 
 A citation to a missing file/line or outside the project root (even absolute) is **rejected as fabricated**; in backticks a failure is only unverified. A code comment is a hint, never the fact.
 
-`cargo test docs_citations` fails on a `file:` citation in `docs/` (not `releases/`) or `backend/docs/` lacking a line, whose root-relative path or line is missing, or whose anchor left the range; fenced code and `<placeholder>`s are skipped.
+`cargo test docs_citations` fails on a `file:` citation in `docs/` (not `releases/`) or `backend/docs/` whose path, line or unique definition is missing, or whose anchor left its range; not in fenced code or `<placeholder>`s.
 
 Spec: [`agents-md-format-v1.md`](conventions/agents-md-format-v1.md). **Honest by design**: `verified` means the citation *exists*, not that the claim is *true*.
 <!-- kronn:section:end -->

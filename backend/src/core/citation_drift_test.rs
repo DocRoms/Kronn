@@ -1,6 +1,32 @@
 use super::*;
 use std::fs;
 
+#[test]
+fn moving_a_symbol_keeps_its_fingerprint_and_removing_it_breaks_the_citation() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("code.rs");
+    fs::write(&path, "fn alpha() {}\nfn beta() {}\n").unwrap();
+    let cites = doc_anchors("[src: file: code.rs#alpha] [src: file: code.rs#beta]");
+    assert_eq!(cites.len(), 2);
+    assert_eq!(cites[0].cite, "code.rs#alpha");
+    let fp = fingerprint(dir.path(), &cites[0], &mut Definitions::default()).unwrap();
+    fs::write(&path, "\n\nfn alpha() {}\n").unwrap();
+    let moved = evaluate_citation(dir.path(), &fp, &mut Definitions::default());
+    assert_eq!(moved.state, CitationState::Unchanged);
+    assert_eq!(moved.current_line, Some(3));
+    fs::write(&path, "fn alpha(v: u8) {}\n").unwrap();
+    assert_eq!(
+        evaluate_citation(dir.path(), &fp, &mut Definitions::default()).state,
+        CitationState::Changed
+    );
+    fs::write(&path, "// alpha()\n").unwrap();
+    assert_eq!(
+        evaluate_citation(dir.path(), &fp, &mut Definitions::default()).state,
+        CitationState::Removed
+    );
+    assert!(probe_unrecorded(dir.path(), &cites[0], &mut Definitions::default()).is_broken());
+}
+
 fn git(dir: &Path, args: &[&str]) {
     let ok = crate::core::cmd::git_cmd()
         .arg("-C")

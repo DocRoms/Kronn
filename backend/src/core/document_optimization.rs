@@ -659,13 +659,14 @@ enum CitationCheck {
 }
 
 fn inspect_citations(project: &Path, rel: &str, content: &str, out: &mut Vec<Diagnostic>) {
+    let mut index = crate::core::anti_halluc::DefinitionIndex::default();
     let visible = visible_markdown(content);
     for (at, marker) in visible.match_indices("[src: file:") {
         let tail = &visible[at + marker.len()..];
         let Some(raw) = tail.split(']').next() else {
             continue;
         };
-        match check_citation(project, rel, raw.trim()) {
+        match check_indexed_citation(project, rel, raw.trim(), &mut index) {
             CitationCheck::Skip => {}
             CitationCheck::Defect(detail) => out.push(diag("broken_citation", rel, detail)),
             CitationCheck::Valid {
@@ -710,7 +711,7 @@ fn inspect_citations(project: &Path, rel: &str, content: &str, out: &mut Vec<Dia
         if raw.contains('<') || raw.contains('>') || raw.is_empty() {
             continue;
         }
-        let write = match check_citation(project, rel, raw) {
+        let write = match check_indexed_citation(project, rel, raw, &mut index) {
             CitationCheck::Defect(detail) => format!("and as written it is also refused: {detail}"),
             _ => format!("write [src: file: {raw}]"),
         };
@@ -729,6 +730,20 @@ fn inspect_citations(project: &Path, rel: &str, content: &str, out: &mut Vec<Dia
 /// message is one it accepts: the split suggestion is made only once the
 /// reference alone passes, and an empty or secret-looking file gets no range.
 fn check_citation(project: &Path, rel: &str, raw: &str) -> CitationCheck {
+    check_indexed_citation(
+        project,
+        rel,
+        raw,
+        &mut crate::core::anti_halluc::DefinitionIndex::default(),
+    )
+}
+
+fn check_indexed_citation(
+    project: &Path,
+    rel: &str,
+    raw: &str,
+    index: &mut crate::core::anti_halluc::DefinitionIndex,
+) -> CitationCheck {
     use CitationCheck::{Defect, Skip, Valid};
     if raw.contains('<') || raw.contains('>') {
         return Skip;
@@ -754,6 +769,24 @@ fn check_citation(project: &Path, rel: &str, raw: &str) -> CitationCheck {
         return Defect(format!(
             "malformed file citation `{raw}`: use one [src: file: path:line] marker per reference"
         ));
+    }
+    if let Some((name, None, Some(symbol))) =
+        crate::core::anti_halluc::file_citation_anchored(&format!("file: {raw}"))
+    {
+        if let Some(file) = cited_file(project, &name) {
+            if cited_file(project, raw).is_some() {
+                return Defect(format!("ambiguous file citation {raw} — use a line range"));
+            }
+            return match index.resolve_with(&file, &symbol, || {
+                read_capped(project, &file).ok().flatten()
+            }) {
+                Ok(_) => Skip,
+                Err(reason) => Defect(format!("invalid file citation {raw} — {reason}")),
+            };
+        }
+        if let Some(message) = linked_citation_message(project, &name) {
+            return Defect(message);
+        }
     }
     // A bare path is the citation form of a binary file, which has no lines.
     let Some((path_part, line_part)) = raw.rsplit_once(':') else {
@@ -922,8 +955,9 @@ fn reads_as_absence(claim: &str) -> bool {
 fn without_anchor(line_part: &str) -> &str {
     match line_part.rsplit_once('#') {
         Some((head, symbol))
-            if crate::core::anti_halluc::is_anchor_symbol(symbol.trim())
-                && crate::core::anti_halluc::parse_line_bounds(head).is_some() =>
+            if crate::core::anti_halluc::is_anchor_symbol(
+                symbol.trim().strip_suffix("@use").unwrap_or(symbol.trim()),
+            ) && crate::core::anti_halluc::parse_line_bounds(head).is_some() =>
         {
             head.trim_end()
         }
@@ -2088,6 +2122,31 @@ mod tests {
             "{}",
             messages[2]
         );
+    }
+
+    #[test]
+    fn stable_symbols_pass_optimization_only_for_unique_definitions() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        std::fs::write(root.join("a.rs"), "fn run() {}\nrun();\n").unwrap();
+        let mut out = vec![];
+        inspect_citations(
+            root,
+            "docs/m.md",
+            "[src: file: a.rs#run] [src: file: a.rs:2#run@use]",
+            &mut out,
+        );
+        assert!(out.is_empty(), "{out:?}");
+        std::fs::write(root.join("a.rs"), "fn run() {}\nfn run() {}\n").unwrap();
+        inspect_citations(
+            root,
+            "docs/m.md",
+            "[src: file: a.rs#run] [src: file: a.rs#gone]",
+            &mut out,
+        );
+        assert_eq!(out.len(), 2);
+        assert!(out[0].message.contains("ambiguous"));
+        assert!(out[1].message.contains("no definition"));
     }
 
     #[test]

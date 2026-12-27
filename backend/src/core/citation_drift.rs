@@ -299,6 +299,13 @@ struct DocCitation {
     anchor: Option<String>,
 }
 
+pub fn anchor_label(file: &str, lines: Option<(usize, usize)>, anchor: Option<&str>) -> String {
+    if let (None, Some(symbol)) = (lines, anchor) {
+        return format!("{file}#{symbol}");
+    }
+    cite_label(file, lines)
+}
+
 pub fn cite_label(file: &str, lines: Option<(usize, usize)>) -> String {
     match lines {
         None => file.to_string(),
@@ -332,7 +339,7 @@ fn citations_of(content: &str, per_anchor: bool) -> Vec<DocCitation> {
         if !is_plain_relative(Path::new(&file)) || crate::core::anti_halluc::is_placeholder(&file) {
             continue;
         }
-        let cite = cite_label(&file, lines);
+        let cite = anchor_label(&file, lines, anchor.as_deref());
         let key = match (per_anchor, &anchor) {
             (true, Some(symbol)) => format!("{cite}#{symbol}"),
             _ => cite.clone(),
@@ -352,7 +359,11 @@ fn citations_of(content: &str, per_anchor: bool) -> Vec<DocCitation> {
     out
 }
 
-fn fingerprint(project_path: &Path, citation: &DocCitation) -> Option<CitationFingerprint> {
+fn fingerprint(
+    project_path: &Path,
+    citation: &DocCitation,
+    definitions: &mut Definitions,
+) -> Option<CitationFingerprint> {
     let path = resolve_cited(project_path, &citation.file)?;
     let mut fp = CitationFingerprint {
         cite: citation.cite.clone(),
@@ -362,6 +373,13 @@ fn fingerprint(project_path: &Path, citation: &DocCitation) -> Option<CitationFi
         sha256: None,
     };
     let Some((start, end)) = citation.lines else {
+        if let Some(symbol) = citation.anchor.as_deref() {
+            if let Some(Declaration { hash, .. }) =
+                definitions.get(project_path, &citation.file, symbol)
+            {
+                fp.sha256 = Some(hash);
+            }
+        }
         return Some(fp);
     };
     // A line of a secret file is recorded as presence only, like a bare path.
@@ -420,6 +438,7 @@ fn fingerprint_doc(
     content: &str,
     reason: RecordReason,
     previous: Option<&DocFingerprints>,
+    definitions: &mut Definitions,
 ) -> DocFingerprints {
     DocFingerprints {
         doc_sha256: sha256_hex(content.as_bytes()),
@@ -427,7 +446,7 @@ fn fingerprint_doc(
         reason,
         citations: doc_citations(content)
             .iter()
-            .filter_map(|c| fingerprint(project_path, c))
+            .filter_map(|c| fingerprint(project_path, c, definitions))
             .collect(),
         sections: crate::core::doc_relevance::section_digests(content),
         known_missing: accepted_missing(project_path, doc, content, reason, previous),
@@ -566,6 +585,7 @@ pub fn record_all(project_path: &Path) -> Result<(), String> {
         reviews: previous.reviews.clone(),
         ..Default::default()
     };
+    let mut definitions = Definitions::default();
     for doc in doc_files(project_path) {
         if let Some(content) = read_doc(project_path, &doc) {
             let entry = fingerprint_doc(
@@ -574,6 +594,7 @@ pub fn record_all(project_path: &Path) -> Result<(), String> {
                 &content,
                 RecordReason::Validation,
                 previous.docs.get(&doc),
+                &mut definitions,
             );
             file.docs.insert(doc, entry);
         }
@@ -589,6 +610,7 @@ pub fn record_after_audit(project_path: &Path, rewritten: &[String]) -> Result<(
     let docs: BTreeSet<String> = doc_files(project_path).into_iter().collect();
     let mut file = previous.clone().unwrap_or_default();
     drop_secret_fingerprints(project_path, &mut file);
+    let mut definitions = Definitions::default();
     for doc in rewritten.iter().filter(|d| docs.contains(*d)) {
         if let Some(content) = read_doc(project_path, doc) {
             let entry = fingerprint_doc(
@@ -597,6 +619,7 @@ pub fn record_after_audit(project_path: &Path, rewritten: &[String]) -> Result<(
                 &content,
                 RecordReason::Audit,
                 previous.as_ref().and_then(|p| p.docs.get(doc)),
+                &mut definitions,
             );
             file.docs.insert(doc.clone(), entry);
         }
@@ -647,6 +670,7 @@ pub(crate) fn acknowledge_accepting(
         &content,
         RecordReason::Acknowledged,
         previous.as_ref(),
+        &mut Definitions::default(),
     );
     if let Some(shown) = shown {
         // What was accepted before stays accepted; of the rest, only what the
@@ -670,7 +694,12 @@ pub(crate) fn acknowledge_accepting(
     }
     file.docs.insert(doc.to_string(), entry.clone());
     write(project_path, &mut file)?;
-    Ok(evaluate_section(project_path, doc, &entry))
+    Ok(evaluate_section(
+        project_path,
+        doc,
+        &entry,
+        &mut Definitions::default(),
+    ))
 }
 
 /// « Vérifié, inchangé » on several sections at once, from the card. Every one
@@ -890,7 +919,14 @@ pub fn record_docs(
     let mut file = read_strict(project_path)?.unwrap_or_default();
     for doc in docs {
         if let Some(content) = read_doc(project_path, doc) {
-            let entry = fingerprint_doc(project_path, doc, &content, reason, file.docs.get(doc));
+            let entry = fingerprint_doc(
+                project_path,
+                doc,
+                &content,
+                reason,
+                file.docs.get(doc),
+                &mut Definitions::default(),
+            );
             file.docs.insert(doc.clone(), entry);
         }
     }
@@ -949,7 +985,78 @@ fn find_moved(lines: &[String], start: usize, len: usize, hash: &str) -> Option<
     })
 }
 
-fn evaluate_citation(project_path: &Path, fp: &CitationFingerprint) -> CitationStatus {
+// Keep symbol fingerprints independent of line numbers. Moving the
+// declaration requires no rewrite. Changing or losing it requires review.
+#[derive(Default)]
+struct Definitions {
+    files: BTreeMap<PathBuf, BTreeMap<String, Option<Declaration>>>,
+}
+
+#[derive(Clone)]
+struct Declaration {
+    line: usize,
+    hash: String,
+}
+
+impl Definitions {
+    // A check sees one revision per file. Keep only the redacted declaration
+    // digests, and record a second definition as ambiguous.
+    fn get(&mut self, root: &Path, file: &str, symbol: &str) -> Option<Declaration> {
+        use crate::core::anti_halluc::{resolve_in_root, secret_content_refusal, Jailed};
+        let rel = Path::new(file);
+        if !is_plain_relative(rel) {
+            return None;
+        }
+        let Jailed::Inside(path) = resolve_in_root(root, rel) else {
+            return None;
+        };
+        if secret_content_refusal(root, rel, &path).is_some()
+            || matches!(
+                resolve_in_root(root, Path::new(&format!("{file}#{symbol}"))),
+                Jailed::Inside(_)
+            )
+        {
+            return None;
+        }
+        let names = self
+            .files
+            .entry(path.clone())
+            .or_insert_with(|| Self::read(root, &path).unwrap_or_default());
+        names.get(symbol)?.clone()
+    }
+
+    fn read(root: &Path, path: &Path) -> Option<BTreeMap<String, Option<Declaration>>> {
+        use crate::core::anti_halluc::{definition_name, is_binary_content};
+        let root = root.canonicalize().ok()?;
+        let rel = path.strip_prefix(&root).ok()?;
+        let bytes = crate::core::rooted_io::read_capped(&root, rel, FILE_SIZE_CAP_BYTES).ok()?;
+        if is_binary_content(&bytes) {
+            return None;
+        }
+        let text = std::str::from_utf8(&bytes).ok()?;
+        let mut names = BTreeMap::new();
+        for (i, line) in text.lines().enumerate() {
+            if let Some(name) = definition_name(line) {
+                names
+                    .entry(name.to_string())
+                    .and_modify(|hit| *hit = None)
+                    .or_insert_with(|| {
+                        Some(Declaration {
+                            line: i + 1,
+                            hash: sha256_hex(normalize_line(line).as_bytes()),
+                        })
+                    });
+            }
+        }
+        Some(names)
+    }
+}
+
+fn evaluate_citation(
+    project_path: &Path,
+    fp: &CitationFingerprint,
+    definitions: &mut Definitions,
+) -> CitationStatus {
     let mut status = CitationStatus {
         cite: fp.cite.clone(),
         file: fp.file.clone(),
@@ -962,6 +1069,24 @@ fn evaluate_citation(project_path: &Path, fp: &CitationFingerprint) -> CitationS
         status.state = CitationState::FileMissing;
         return status;
     };
+    if fp.line.is_none() {
+        if let Some(symbol) = fp
+            .cite
+            .strip_prefix(&fp.file)
+            .and_then(|s| s.strip_prefix('#'))
+        {
+            match definitions.get(project_path, &fp.file, symbol) {
+                Some(Declaration { line, hash }) => {
+                    status.current_line = Some(line);
+                    if fp.sha256.as_ref() != Some(&hash) {
+                        status.state = CitationState::Changed;
+                    }
+                }
+                None => status.state = CitationState::Removed,
+            }
+            return status;
+        }
+    }
     let (lines, citable) = match read_lines(&path) {
         FileLines::Missing => {
             status.state = CitationState::FileMissing;
@@ -999,7 +1124,12 @@ fn evaluate_citation(project_path: &Path, fp: &CitationFingerprint) -> CitationS
     status
 }
 
-fn evaluate_section(project_path: &Path, doc: &str, entry: &DocFingerprints) -> SectionCitations {
+fn evaluate_section(
+    project_path: &Path,
+    doc: &str,
+    entry: &DocFingerprints,
+    definitions: &mut Definitions,
+) -> SectionCitations {
     let current = read_doc(project_path, doc);
     let mut section = SectionCitations {
         doc: doc.to_string(),
@@ -1025,7 +1155,7 @@ fn evaluate_section(project_path: &Path, doc: &str, entry: &DocFingerprints) -> 
         if section.doc_changed && !present_cites.contains(fp.cite.as_str()) {
             continue;
         }
-        let status = evaluate_citation(project_path, fp);
+        let status = evaluate_citation(project_path, fp, definitions);
         // A claim that says the file is not there is right when it is not
         // (KT-1489): the citation backs the absence, it is not broken by it.
         let backs_absence = status.state == CitationState::FileMissing
@@ -1049,10 +1179,24 @@ fn evaluate_section(project_path: &Path, doc: &str, entry: &DocFingerprints) -> 
 /// validation): the file, the line range, the `#symbol` its lines must hold.
 /// There is no recorded content to compare, so a range that is still in the
 /// file but moved away from what it described can only be caught by its anchor.
-fn probe_unrecorded(project_path: &Path, citation: &DocCitation) -> CitationState {
+fn probe_unrecorded(
+    project_path: &Path,
+    citation: &DocCitation,
+    definitions: &mut Definitions,
+) -> CitationState {
     let Some(path) = resolve_cited(project_path, &citation.file) else {
         return CitationState::FileMissing;
     };
+    if let (None, Some(symbol)) = (citation.lines, citation.anchor.as_deref()) {
+        return if definitions
+            .get(project_path, &citation.file, symbol)
+            .is_some()
+        {
+            CitationState::Unchanged
+        } else {
+            CitationState::Changed
+        };
+    }
     let (lines, citable) = match read_lines(&path) {
         FileLines::Missing => return CitationState::FileMissing,
         FileLines::Opaque => return CitationState::Unchanged,
@@ -1086,6 +1230,7 @@ fn probe_unrecorded(project_path: &Path, citation: &DocCitation) -> CitationStat
 pub fn unrecorded_problems(project_path: &Path) -> Vec<(String, CitationStatus)> {
     let recorded = read_strict(project_path).ok().flatten().unwrap_or_default();
     let mut out = Vec::new();
+    let mut definitions = Definitions::default();
     for doc in doc_files(project_path) {
         let Some(content) = read_doc(project_path, &doc) else {
             continue;
@@ -1103,12 +1248,12 @@ pub fn unrecorded_problems(project_path: &Path) -> Vec<(String, CitationStatus)>
             .unwrap_or_default();
         for citation in doc_anchors(&content) {
             let state = match fingerprints.get(citation.cite.as_str()) {
-                None => probe_unrecorded(project_path, &citation),
+                None => probe_unrecorded(project_path, &citation, &mut definitions),
                 Some(fp) if citation.anchor.is_some() => {
-                    let status = evaluate_citation(project_path, fp);
+                    let status = evaluate_citation(project_path, fp, &mut definitions);
                     match (status.state, status.current_line, citation.lines) {
                         (CitationState::Unchanged, _, _) => {
-                            probe_unrecorded(project_path, &citation)
+                            probe_unrecorded(project_path, &citation, &mut definitions)
                         }
                         // The block only moved: the validation re-anchors the
                         // citation to its new lines, where the anchor must hold.
@@ -1117,7 +1262,7 @@ pub fn unrecorded_problems(project_path: &Path) -> Vec<(String, CitationStatus)>
                                 lines: Some((found, found + (end - start))),
                                 ..citation.clone()
                             };
-                            probe_unrecorded(project_path, &moved)
+                            probe_unrecorded(project_path, &moved, &mut definitions)
                         }
                         _ => continue,
                     }
@@ -1154,9 +1299,10 @@ pub fn check(project_path: &Path) -> CitationDriftReport {
             return CitationDriftReport::default();
         }
     };
+    let mut definitions = Definitions::default();
     let mut report = CitationDriftReport::default();
     for (doc, entry) in &file.docs {
-        let section = evaluate_section(project_path, doc, entry);
+        let section = evaluate_section(project_path, doc, entry, &mut definitions);
         report.unchanged_count += section.unchanged_count;
         for c in &section.citations {
             if c.state.is_broken() {

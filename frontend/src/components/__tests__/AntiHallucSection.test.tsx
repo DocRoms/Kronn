@@ -26,6 +26,7 @@ const { getAntiHallucinationMode, saveAntiHallucinationMode } = vi.hoisted(() =>
 
 vi.mock('../../lib/api', () => ({
   config: {
+    getServerConfig: vi.fn().mockResolvedValue({ citation_line_numbers: false }),
     getAntiHallucinationMode,
     saveAntiHallucinationMode,
   },

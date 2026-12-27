@@ -12190,6 +12190,10 @@ global_context_mode: string,
  */
 anti_hallucination_mode: string,
 /**
+ * Ask for line numbers even for unique definitions. Readers always accept both forms.
+ */
+citation_line_numbers: boolean,
+/**
  * 0.10.0 — Continual Learning master toggle. **Default OFF (beta)**: the
  * feature writes agent-proposed learnings into injected truth files
  * (`docs/learnings.md` / user-context), so it ships opt-in to avoid a bug
@@ -12297,7 +12301,7 @@ default_model_tier: ModelTier,
  * `Off` by default in 0.8.6 onwards. UI surfaces an explanation of
  * when to re-enable (small-context agents without MCP access).
  */
-default_summary_strategy: SummaryStrategy, agent_handoffs_enabled: boolean, agent_handoff_paid_limit: number, agent_handoff_paid_unlimited: boolean, agent_handoff_blocked_agents: Array<AgentType>,
+default_summary_strategy: SummaryStrategy, citation_line_numbers: boolean, agent_handoffs_enabled: boolean, agent_handoff_paid_limit: number, agent_handoff_paid_unlimited: boolean, agent_handoff_blocked_agents: Array<AgentType>,
 /**
  * Sidebar storage-weight indicator: lets the frontend skip the batch
  * call entirely when disabled, and grade colours without a round-trip.

@@ -360,6 +360,7 @@ async fn load_startup_config_with(
     };
     crate::core::timezone::apply_with(config.server.timezone.as_deref(), detect());
     arm_mode(&config.server.anti_hallucination_mode);
+    crate::core::anti_halluc::set_citation_lines(config.server.citation_line_numbers);
     // KT-1596 — behind a declared proxy the owner recovers with a proof read from
     // the data directory: have it there before anything can need it.
     crate::core::net_expose::arm_local_proof(&config.server);

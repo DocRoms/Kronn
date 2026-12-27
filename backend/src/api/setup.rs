@@ -1315,6 +1315,7 @@ pub(crate) async fn get_server_config(
         discussion_notes_enabled: config.server.discussion_notes_enabled,
         default_model_tier: config.server.default_model_tier,
         default_summary_strategy: config.server.default_summary_strategy,
+        citation_line_numbers: config.server.citation_line_numbers,
         agent_handoffs_enabled: config.server.agent_handoffs_enabled,
         agent_handoff_paid_limit: config.server.agent_handoff_paid_limit.min(5),
         agent_handoff_paid_unlimited: config.server.agent_handoff_paid_unlimited,
@@ -1518,6 +1519,10 @@ pub(crate) async fn set_server_config(
     if let Some(strategy) = req.default_summary_strategy {
         config.server.default_summary_strategy = strategy;
     }
+    let previous_lines = config.server.citation_line_numbers;
+    if let Some(enabled) = req.citation_line_numbers {
+        config.server.citation_line_numbers = enabled;
+    }
     if let Some(enabled) = req.agent_handoffs_enabled {
         config.server.agent_handoffs_enabled = enabled;
     }
@@ -1539,11 +1544,17 @@ pub(crate) async fn set_server_config(
                 });
     }
     match config::save(&config).await {
-        Ok(_) => Json(ApiResponse::ok(())),
-        Err(e) => Json(ApiResponse::err_coded(
-            ApiErrorCode::SetupSave,
-            format!("Failed to save: {}", e),
-        )),
+        Ok(_) => {
+            crate::core::anti_halluc::set_citation_lines(config.server.citation_line_numbers);
+            Json(ApiResponse::ok(()))
+        }
+        Err(e) => {
+            config.server.citation_line_numbers = previous_lines;
+            Json(ApiResponse::err_coded(
+                ApiErrorCode::SetupSave,
+                format!("Failed to save: {}", e),
+            ))
+        }
     }
 }
 
@@ -7580,6 +7591,16 @@ mod tests {
     }
 
     // ── 0.8.7 — anti_hallucination_mode ─────────────────────
+
+    #[test]
+    fn citation_numbers_are_opt_in_and_round_trip() {
+        let mut cfg = crate::core::config::default_config_without_key();
+        assert!(!cfg.server.citation_line_numbers);
+        cfg.server.citation_line_numbers = true;
+        let saved = toml::to_string(&cfg).unwrap();
+        let parsed: crate::models::AppConfig = toml::from_str(&saved).unwrap();
+        assert!(parsed.server.citation_line_numbers);
+    }
 
     #[test]
     fn default_config_seeds_anti_hallucination_mode_to_warn() {

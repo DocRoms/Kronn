@@ -287,7 +287,11 @@ fn is_code_line_target(target: &str) -> bool {
     // The `#symbol` anchor of `path:line#symbol` names the code the line holds.
     let target = match target.rsplit_once('#') {
         Some((head, symbol)) if crate::core::anti_halluc::is_anchor_symbol(symbol.trim()) => {
-            head.trim_end()
+            let head = head.trim_end();
+            if !head.contains(':') {
+                return !head.is_empty() && !is_prose_path(head);
+            }
+            head
         }
         _ => target,
     };
@@ -338,6 +342,7 @@ const CODE_EXTENSIONS: &[&str] = &[
 pub(crate) fn names_code_line(text: &str) -> bool {
     text.split('`').skip(1).step_by(2).any(|span| {
         let span = span.trim();
+        let target = span;
         let span = span.rsplit_once('#').map_or(span, |(head, symbol)| {
             if crate::core::anti_halluc::is_anchor_symbol(symbol.trim()) {
                 head.trim_end()
@@ -345,13 +350,11 @@ pub(crate) fn names_code_line(text: &str) -> bool {
                 span
             }
         });
-        let Some((path, _)) = span.rsplit_once(':') else {
-            return false;
-        };
+        let path = span.rsplit_once(':').map_or(span, |(path, _)| path);
         let ext = path
             .rsplit_once('.')
             .map(|(_, ext)| ext.to_ascii_lowercase());
-        is_code_line_target(span)
+        is_code_line_target(target)
             && !path.contains(char::is_whitespace)
             && ext.is_some_and(|ext| CODE_EXTENSIONS.contains(&ext.as_str()))
     })
@@ -479,6 +482,7 @@ mod tests {
             "| **TD-x** | ✓ Fixed | Anchor links respond to `:focus-visible` `app.css:191` |",
             "| ✓ Fixed | `templates/menu/header.html.twig:60` |",
             "resolved `app.css:348-355`",
+            "resolved `src/a.rs#retry_once`",
             "resolved `src/a.rs:12#retry_once`",
         ] {
             assert!(locates_code(text), "{text}");
@@ -497,6 +501,7 @@ mod tests {
     #[test]
     fn an_anchored_or_dash_ranged_citation_is_proof() {
         for text in [
+            "[src: file: src/a.rs#retry_once]",
             "[src: file: src/a.rs:12#retry_once]",
             "[src: file: src/a.rs:12-20#Type.method]",
             "[src: file: assets/styles/app.css:299–304]",
@@ -506,5 +511,6 @@ mod tests {
         }
         // The anchor does not turn a page into code.
         assert!(!cites_code("[src: file: docs/a.md:3#section]"));
+        assert!(!cites_code("[src: file: docs/a.md#section]"));
     }
 }

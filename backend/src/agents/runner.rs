@@ -5392,6 +5392,7 @@ pub async fn start_agent_classified(
     // improver, batch, summarization, orchestration) — see core::anti_halluc.
     if let Some(preamble) = crate::core::anti_halluc::preamble_if_active() {
         parts.push(docs_root.relocate(preamble).into_owned());
+        parts.push(crate::core::anti_halluc::citation_guidance().to_owned());
     }
     if !restricted_http_worker && !user_context.is_empty() {
         parts.push(format!(

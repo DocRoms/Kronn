@@ -1248,6 +1248,9 @@ pub struct ServerConfig {
     /// See `core::anti_halluc`. Mirrored into the process-global flag at load + save.
     #[serde(default = "default_anti_hallucination_mode")]
     pub anti_hallucination_mode: String,
+    /// Ask for line numbers even for unique definitions. Readers always accept both forms.
+    #[serde(default)]
+    pub citation_line_numbers: bool,
     /// 0.10.0 — Continual Learning master toggle. **Default OFF (beta)**: the
     /// feature writes agent-proposed learnings into injected truth files
     /// (`docs/learnings.md` / user-context), so it ships opt-in to avoid a bug
@@ -2633,6 +2636,7 @@ pub struct ServerConfigPublic {
     /// `Off` by default in 0.8.6 onwards. UI surfaces an explanation of
     /// when to re-enable (small-context agents without MCP access).
     pub default_summary_strategy: crate::models::SummaryStrategy,
+    pub citation_line_numbers: bool,
     pub agent_handoffs_enabled: bool,
     pub agent_handoff_paid_limit: u32,
     pub agent_handoff_paid_unlimited: bool,
@@ -2702,6 +2706,8 @@ pub struct UpdateServerConfigRequest {
     /// `None` keeps the existing value.
     #[serde(default)]
     pub default_summary_strategy: Option<crate::models::SummaryStrategy>,
+    #[serde(default)]
+    pub citation_line_numbers: Option<bool>,
     #[serde(default)]
     pub agent_handoffs_enabled: Option<bool>,
     #[serde(default)]

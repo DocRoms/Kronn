@@ -20,10 +20,10 @@ use crate::models::*;
 /// the runner chokepoint PREAMBLE and the audit PROMPT_PREAMBLE.
 fn anti_halluc_doc_writer_block(language: &str) -> &'static str {
     RoomLang::from_code(language).pick(
-        "**Anti-hallucination** — Quand vous modifiez un fichier de `docs/`, suivez la section Anti-Hallucination Protocol de `docs/AGENTS.md`. Citez `[src: file: <chemin>:<ligne>]` pour chaque affirmation technique. Remplacez toute affirmation invérifiable par `<!-- TODO: ask user -->`. N’inventez jamais.\n\n",
-        "**Anti-hallucination** — When editing a file in `docs/`, follow the Anti-Hallucination Protocol in `docs/AGENTS.md`. Cite `[src: file: <path>:<line>]` for each non-trivial claim. Replace unverifiable claims with `<!-- TODO: ask user -->`. Never invent facts.\n\n",
-        "**Anti-alucinación** — Al editar un archivo de `docs/`, sigue la sección Anti-Hallucination Protocol de `docs/AGENTS.md`. Cita `[src: file: <ruta>:<línea>]` en cada afirmación técnica. Sustituye lo que no puedas verificar por `<!-- TODO: ask user -->`. No inventes datos.\n\n",
-        "**防止幻觉** — 编辑 `docs/` 中的文件时，请遵循 `docs/AGENTS.md` 中的 Anti-Hallucination Protocol。每项技术断言都要注明 `[src: file: <路径>:<行号>]`。请将无法核实的内容替换为 `<!-- TODO: ask user -->`。切勿编造事实。\n\n",
+        "**Anti-hallucination** — Quand vous modifiez un fichier de `docs/`, suivez la section Anti-Hallucination Protocol de `docs/AGENTS.md`. Citez `[src: file: <chemin>#<symbol>] / [src: file: <chemin>:<ligne>]` pour chaque affirmation technique. Remplacez toute affirmation invérifiable par `<!-- TODO: ask user -->`. N’inventez jamais.\n\n",
+        "**Anti-hallucination** — When editing a file in `docs/`, follow the Anti-Hallucination Protocol in `docs/AGENTS.md`. Cite `[src: file: <path>#<symbol>] / [src: file: <path>:<line>]` for each non-trivial claim. Replace unverifiable claims with `<!-- TODO: ask user -->`. Never invent facts.\n\n",
+        "**Anti-alucinación** — Al editar un archivo de `docs/`, sigue la sección Anti-Hallucination Protocol de `docs/AGENTS.md`. Cita `[src: file: <ruta>#<symbol>] / [src: file: <ruta>:<línea>]` en cada afirmación técnica. Sustituye lo que no puedas verificar por `<!-- TODO: ask user -->`. No inventes datos.\n\n",
+        "**防止幻觉** — 编辑 `docs/` 中的文件时，请遵循 `docs/AGENTS.md` 中的 Anti-Hallucination Protocol。每项技术断言都要注明 `[src: file: <路径>#<symbol>] / [src: file: <路径>:<行号>]`。请将无法核实的内容替换为 `<!-- TODO: ask user -->`。切勿编造事实。\n\n",
     )
 }
 
