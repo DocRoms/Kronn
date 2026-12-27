@@ -658,7 +658,7 @@ export function PluginPortabilityModal({
                                 supportsHostSync={!!definition && pluginKind(definition) !== 'api'}
                                 hostSync={scope.hostSync}
                                 onSetHostSync={(hostSync) => setScope({ ...scope, hostSync })}
-                                hostSyncNote={definition && pluginKind(definition) === 'hybrid' ? 'hybrid' : undefined}
+                                {...(definition && pluginKind(definition) === 'hybrid' ? { hostSyncNote: 'hybrid' } : {})}
                                 testIdPrefix={`mcp-import-scope-${item.config_id}`}
                               />
                             </span>

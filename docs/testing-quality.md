@@ -143,7 +143,7 @@ and a TERM-during-build test guard both.
 
 ### Incremental TypeScript checks (KT-2609)
 
-From `frontend/`, run `pnpm typecheck:strict` to measure each pending option separately
+From `frontend/`, run `pnpm typecheck:strict` to measure unchecked index access
 with both compilers. The initial counts below precede the first fixes in the
 discussion, planning and automation helpers. Options can overlap, so adding
 the rows would double-count some problems.
@@ -154,24 +154,25 @@ the rows would double-count some problems.
 | `exactOptionalPropertyTypes` | 665 | 665 |
 | `noPropertyAccessFromIndexSignature` | 615 | 615 |
 
-TypeScript 7 and 6 now enforce `noPropertyAccessFromIndexSignature` through the
-shared `tsconfig.json`. Both report zero violations. There are no exceptions.
+TypeScript 7 and 6 enforce `noPropertyAccessFromIndexSignature` and
+`exactOptionalPropertyTypes` through the shared `tsconfig.json`. Both checks
+apply to all frontend files without per-file allowances.
 Use declared fields for known keys and brackets for dynamic entries such as
 `element.dataset['job']`. Validate values from external data before using them.
-`[src: file: frontend/tsconfig.json:17-18]`
+`[src: file: frontend/tsconfig.json:17-19]`
 
-For the other two options, `scripts/strict-types-baseline.json` groups limits by compiler,
-option and source file. An unlisted file has a limit of zero. A reduction in one
+For `noUncheckedIndexedAccess`, `scripts/strict-types-baseline.json` groups
+limits by compiler and source file. An unlisted file has a limit of zero. A reduction in one
 file cannot pay for an increase in another. The checks use a fresh program for
 each pass because a warm TypeScript 6 cache can change the location of a
-diagnostic. `[src: file: frontend/scripts/strict-types.mjs:38-77]`
+diagnostic. `[src: file: frontend/scripts/strict-types.mjs:37-76]`
 
 After fixing a group of modules, cover missing values with focused tests and
 run `pnpm typecheck:strict --update`. Review and commit the reduced limits with
 the fixes. The command refuses to write if any count grew. When both compilers
-reach zero for an option, enable it in `tsconfig.json`, remove its separate
-measurement and file limits, then rerun the remaining checks.
-`[src: file: frontend/scripts/strict-types.mjs:79-101]`
+reach zero, enable `noUncheckedIndexedAccess` in `tsconfig.json`, remove its
+separate measurement and file limits, then rerun both compilers.
+`[src: file: frontend/scripts/strict-types.mjs:78-100]`
 
 For `exactOptionalPropertyTypes`, test the object before serialization.
 Use `not.toHaveProperty` for omitted request fields and `toStrictEqual` when

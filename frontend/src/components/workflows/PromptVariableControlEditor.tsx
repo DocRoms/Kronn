@@ -1,3 +1,4 @@
+import { withOptionalField } from '../../lib/withOptionalField';
 import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react';
 import { useT } from '../../lib/I18nContext';
 import type { PromptVariable, PromptVariableControl, PromptVariableOption, PromptVariableSource } from '../../types/generated';
@@ -44,7 +45,7 @@ export function PromptVariableControlEditor({ variable, onChange }: Props) {
   };
 
   const setType = (next: PromptVariableControl['type']) => {
-    if (next === 'text') onChange({ ...variable, control: undefined });
+    if (next === 'text') onChange(withOptionalField(variable, 'control', undefined));
     else if (next === 'textarea') onChange({ ...variable, control: { type: 'textarea' } });
     else onChange({
       ...variable,

@@ -167,6 +167,7 @@ function splitAgentMentionText(value: string): MentionMdNode[] {
   for (const match of value.matchAll(pattern)) {
     const leading = match[1] ?? '';
     const trigger = match[2];
+    if (!trigger) continue;
     const lower = trigger.toLowerCase();
     const cliMatch = /^(@[\w-]+?)-cli(?:-(\d+))?$/.exec(lower);
     const mention = AGENT_MENTION_BY_TRIGGER.get(cliMatch?.[1] ?? lower);

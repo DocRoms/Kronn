@@ -33,7 +33,7 @@ const wrap = (linkedRepos?: LinkedRepo[]) =>
         tier="reasoning"
         review={false}
         toast={() => {}}
-        linkedRepos={linkedRepos}
+        {...(linkedRepos === undefined ? {} : { linkedRepos })}
         onLinkedReposChange={() => {}}
       />
     </I18nProvider>,

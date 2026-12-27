@@ -107,14 +107,14 @@ describe('collectPlaceholders — finds user variables across the request shape'
         summary: '{{title}}',
         labels: ['{{type}}', 'auto-fix'],
         nested: { author: '{{owner}}' },
-      } as unknown as WorkflowStep['api_body'],
+      },
     });
     expect(collectPlaceholders(step)).toEqual(['owner', 'title', 'type']);
   });
 
   it('extracts from a string body too (legacy shape)', () => {
     const step = baseStep({
-      api_body: '{"summary":"{{title}}"}' as unknown as WorkflowStep['api_body'],
+      api_body: '{"summary":"{{title}}"}',
     });
     expect(collectPlaceholders(step)).toEqual(['title']);
   });
@@ -149,12 +149,21 @@ describe('collectPlaceholders — finds user variables across the request shape'
 });
 
 describe('substitutePlaceholders — replaces user vars, leaves runtime alone', () => {
+  it('keeps an omitted request body distinct from an explicit null or a JSON scalar', () => {
+    const step = baseStep();
+    delete step.api_body;
+    expect(substitutePlaceholders(step, {})).not.toHaveProperty('api_body');
+    for (const api_body of [null, false, 0, '']) {
+      expect(substitutePlaceholders({ ...step, api_body }, {})).toHaveProperty('api_body', api_body);
+    }
+  });
+
   it('substitutes user variables in path/query/headers/body', () => {
     const step = baseStep({
       api_endpoint_path: '/{{host}}/v1',
       api_query: { account: '{{account_id}}' },
       api_headers: { 'X-User': '{{username}}' },
-      api_body: { title: '{{title}}' } as unknown as WorkflowStep['api_body'],
+      api_body: { title: '{{title}}' },
     });
     const out = substitutePlaceholders(step, {
       host: 'fr.example.com',
@@ -193,7 +202,7 @@ describe('substitutePlaceholders — replaces user vars, leaves runtime alone', 
         title: '{{title}}',
         labels: ['{{type}}', 'static'],
         nested: { author: { login: '{{owner}}' } },
-      } as unknown as WorkflowStep['api_body'],
+      },
     });
     const out = substitutePlaceholders(step, { title: 'A', type: 'bug', owner: 'alice' });
     expect(out.api_body).toEqual({

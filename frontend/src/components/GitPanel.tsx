@@ -657,7 +657,7 @@ export function GitPanel({
               content={diffContent}
               loading={diffLoading}
               className="git-expanded-preview"
-              onCommentSelection={discussionId ? handleCommentSelection : undefined}
+              {...(discussionId ? { onCommentSelection: handleCommentSelection } : {})}
               t={t}
             />
             <aside className="git-expanded-files" aria-label={t('git.changedFilesList')}>
@@ -694,7 +694,7 @@ export function GitPanel({
             path={diffPath}
             content={diffContent}
             loading={diffLoading}
-            onCommentSelection={discussionId ? handleCommentSelection : undefined}
+            {...(discussionId ? { onCommentSelection: handleCommentSelection } : {})}
             t={t}
           />
         )}

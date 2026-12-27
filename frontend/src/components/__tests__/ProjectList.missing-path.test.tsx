@@ -84,7 +84,7 @@ function renderList(
       onRefetchDrift={noop}
       expandedId={null}
       onSetExpandedId={noop}
-      onAddProject={onAddProject}
+      {...(onAddProject === undefined ? {} : { onAddProject })}
     />
   );
 }

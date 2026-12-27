@@ -65,7 +65,7 @@ async function mount(
         onTtsToggle={vi.fn()} onWorktreeErrorDismiss={vi.fn()}
         onWorktreeRetry={vi.fn()} isAgentRestricted={() => false}
         contextFiles={[]} uploadingFiles={false}
-        modelTiers={modelTiers}
+        {...(modelTiers === undefined ? {} : { modelTiers })}
         toast={vi.fn() as never} t={t}
       />,
     );

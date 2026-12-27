@@ -113,12 +113,12 @@ export function GlobalSearchPanel({
     return discussionsApi.searchMessages({
       q: trimmed,
       scope,
-      projectId: projectId || undefined,
-      author: author || undefined,
+      ...(projectId ? { projectId } : {}),
+      ...(author ? { author } : {}),
       // A date input gives a bare day; the backend compares RFC3339 strings,
       // so widen to cover the whole day rather than dropping matches.
-      since: since ? `${since}T00:00:00Z` : undefined,
-      until: until ? `${until}T23:59:59Z` : undefined,
+      ...(since ? { since: `${since}T00:00:00Z` } : {}),
+      ...(until ? { until: `${until}T23:59:59Z` } : {}),
       limit: PAGE_SIZE,
       offset: nextOffset,
     }).then(

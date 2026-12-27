@@ -4,7 +4,7 @@
  * A message written here that names no agent goes to the contacts, never to
  * « nobody ».
  */
-import { afterEach, describe, it, expect, vi } from 'vitest';
+import { assert, afterEach, describe, it, expect, vi } from 'vitest';
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import { I18nProvider } from '../../lib/I18nContext';
 import type { DiscussionMessage } from '../../types/generated';
@@ -169,11 +169,13 @@ describe('a message from another Kronn (KT-2369)', () => {
       const { rerender } = render(
         <I18nProvider><MessageBubble {...props(language)} msg={message()} /></I18nProvider>,
       );
-      expect(screen.getByRole('button', { name: dict['disc.editResend'] })).toBeInTheDocument();
+      const buttonName = dict['disc.editResend'];
+      assert.isDefined(buttonName);
+      expect(screen.getByRole('button', { name: buttonName })).toBeInTheDocument();
       rerender(
         <I18nProvider><MessageBubble {...props(language)} msg={message()} originUnknown /></I18nProvider>,
       );
-      expect(screen.queryByRole('button', { name: dict['disc.editResend'] })).toBeNull();
+      expect(screen.queryByRole('button', { name: buttonName })).toBeNull();
     },
   );
 

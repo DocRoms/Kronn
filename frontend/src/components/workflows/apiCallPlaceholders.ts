@@ -78,8 +78,7 @@ export function substitutePlaceholders(
   s: WorkflowStep,
   vars: Record<string, string>,
 ): WorkflowStep {
-  const sub = (str: string | null | undefined): string | null | undefined => {
-    if (str == null) return str;
+  const sub = (str: string): string => {
     return str.replace(/\{\{([\w.]+)\}\}/g, (raw, name) => {
       if (isRuntimeToken(name)) return raw;
       return vars[name] ?? raw;
@@ -88,26 +87,25 @@ export function substitutePlaceholders(
   const subRecord = (r: Record<string, string> | null | undefined) => {
     if (!r) return r ?? null;
     const out: Record<string, string> = {};
-    for (const [k, v] of Object.entries(r)) out[k] = sub(v) as string;
+    for (const [k, v] of Object.entries(r)) out[k] = sub(v);
     return out;
   };
-  const subBody = (v: unknown): unknown => {
+  const subBody = (v: JsonValue): JsonValue => {
     if (typeof v === 'string') return sub(v);
     if (Array.isArray(v)) return v.map(subBody);
     if (v && typeof v === 'object') {
-      const out: Record<string, unknown> = {};
-      for (const [k, val] of Object.entries(v as Record<string, unknown>)) out[k] = subBody(val);
+      const out: Record<string, JsonValue> = {};
+      for (const [k, val] of Object.entries(v)) out[k] = subBody(val);
       return out;
     }
     return v;
   };
   return {
     ...s,
-    api_endpoint_path: sub(s.api_endpoint_path) ?? null,
+    api_endpoint_path: s.api_endpoint_path == null ? null : sub(s.api_endpoint_path),
     api_query: subRecord(s.api_query) ?? null,
     api_path_params: subRecord(s.api_path_params) ?? null,
     api_headers: subRecord(s.api_headers) ?? null,
-    // subBody maps a JSON tree to a JSON tree — the unknown is structural.
-    api_body: subBody(s.api_body) as JsonValue | undefined,
+    ...(s.api_body === undefined ? {} : { api_body: subBody(s.api_body) }),
   };
 }

@@ -54,16 +54,20 @@ export function mediaRunDetails(result: unknown): MediaRunDetails | null {
   if (raw['schema_version'] !== MEDIA_RUN_SCHEMA_VERSION) return null;
   const modality = raw['modality'];
   if (modality !== 'image' && modality !== 'video') return null;
+  const width = positive(raw['width']);
+  const height = positive(raw['height']);
+  const durationMs = positive(raw['media_duration_ms']);
+  const referenceMode = raw['reference_mode'];
   return {
     modality,
     // 0 USD is legitimate under BYOK, so only the type is checked here.
-    costUsd: typeof raw['cost_usd'] === 'number' && Number.isFinite(raw['cost_usd']) ? raw['cost_usd'] : undefined,
-    isByok: typeof raw['is_byok'] === 'boolean' ? raw['is_byok'] : undefined,
-    width: positive(raw['width']),
-    height: positive(raw['height']),
-    durationMs: positive(raw['media_duration_ms']),
-    assetId: typeof raw['asset_id'] === 'string' && raw['asset_id'] ? raw['asset_id'] : undefined,
-    model: typeof raw['model'] === 'string' && raw['model'] ? raw['model'] : undefined,
+    ...(typeof raw['cost_usd'] === 'number' && Number.isFinite(raw['cost_usd']) ? { costUsd: raw['cost_usd'] } : {}),
+    ...(typeof raw['is_byok'] === 'boolean' ? { isByok: raw['is_byok'] } : {}),
+    ...(width === undefined ? {} : { width }),
+    ...(height === undefined ? {} : { height }),
+    ...(durationMs === undefined ? {} : { durationMs }),
+    ...(typeof raw['asset_id'] === 'string' && raw['asset_id'] ? { assetId: raw['asset_id'] } : {}),
+    ...(typeof raw['model'] === 'string' && raw['model'] ? { model: raw['model'] } : {}),
     // Both forms are read: runs published before a generation could start
     // from several pictures still name their source.
     referenceAssetIds: Array.isArray(raw['reference_asset_ids'])
@@ -73,11 +77,7 @@ export function mediaRunDetails(result: unknown): MediaRunDetails | null {
         : [],
     // An unknown mode is dropped rather than shown: a label invented for a
     // value we cannot name would describe the generation wrongly.
-    referenceMode:
-      raw['reference_mode'] === 'first_frame'
-        || raw['reference_mode'] === 'last_frame'
-        || raw['reference_mode'] === 'reference'
-        ? raw['reference_mode']
-        : undefined,
+    ...(referenceMode === 'first_frame' || referenceMode === 'last_frame' || referenceMode === 'reference'
+      ? { referenceMode } : {}),
   };
 }

@@ -60,9 +60,9 @@ export function parseForeachEnvelope(output: string | null | undefined): Foreach
     id: typeof it.id === 'string' ? it.id : `item-${idx}`,
     status: typeof it.status === 'string' ? it.status : '?',
     child_run_id: typeof it.child_run_id === 'string' ? it.child_run_id : null,
-    files: typeof it.files === 'number' ? it.files : undefined,
-    tokens: typeof it.tokens === 'number' ? it.tokens : undefined,
-    duration_ms: typeof it.duration_ms === 'number' ? it.duration_ms : undefined,
+    ...(typeof it.files === 'number' ? { files: it.files } : {}),
+    ...(typeof it.tokens === 'number' ? { tokens: it.tokens } : {}),
+    ...(typeof it.duration_ms === 'number' ? { duration_ms: it.duration_ms } : {}),
   }));
   return {
     total: typeof data.total === 'number' ? data.total : items.length,

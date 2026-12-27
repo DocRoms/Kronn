@@ -247,9 +247,9 @@ export function ApiCallStepCard({
             installedAgents={installedAgents}
             lastTestResponse={response}
             lastTestError={responseError}
-            configLanguage={configLanguage}
+            {...(configLanguage === undefined ? {} : { configLanguage })}
             ownerId={assistantOwnerId}
-            onConversationStarted={onAssistantConversationStarted}
+            {...(onAssistantConversationStarted === undefined ? {} : { onConversationStarted: onAssistantConversationStarted })}
             t={t}
           />
         )}
@@ -554,7 +554,7 @@ export function ApiCallStepCard({
           onActiveFieldChange={setActiveField}
           onChange={onChange}
           sample={response}
-          nextStepType={nextStepType}
+          {...(nextStepType === undefined ? {} : { nextStepType })}
           t={t}
         />
       </div>
@@ -1398,7 +1398,7 @@ function ExtractPanel({
       )}
 
       <NextStepBanner
-        nextStepType={nextStepType}
+        {...(nextStepType === undefined ? {} : { nextStepType })}
         preview={preview}
         t={t}
       />

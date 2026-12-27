@@ -217,12 +217,12 @@ function PlanningPageView({
     const seq = ++fetchSeqRef.current;
     try {
       const result = await listAllPlanningTasks({
-        search: search.trim() || undefined,
-        status: status || undefined,
-        priority: priorityFilter || undefined,
-        projectId: projectId || undefined,
-        tag: tag || undefined,
-        withDiscussion: withDiscussion === '' ? undefined : withDiscussion === 'yes',
+        ...(search.trim() ? { search: search.trim() } : {}),
+        ...(status ? { status } : {}),
+        ...(priorityFilter ? { priority: priorityFilter } : {}),
+        ...(projectId ? { projectId } : {}),
+        ...(tag ? { tag } : {}),
+        ...(withDiscussion === '' ? {} : { withDiscussion: withDiscussion === 'yes' }),
       }, () => seq !== fetchSeqRef.current);
       if (!result) return;
       setTasks(result.items);
@@ -904,7 +904,7 @@ function PlanningPageView({
         projectName={launchElsewhere ? launch?.project?.project_name ?? null : null}
         taskReference={launch?.taskReference ?? ''}
         defaultAgent={launchDiscussion?.agent ?? 'Codex'}
-        room={launchDiscussion}
+        {...(launchDiscussion === undefined ? {} : { room: launchDiscussion })}
         defaultBranch={launchElsewhere ? null : launchWorkspaces[0]?.branch ?? 'main'}
         workspaces={launchWorkspaces}
         campaign={launch?.campaign ?? null}
@@ -1645,7 +1645,7 @@ function fieldChanges(events: PlanningTaskEvent[]): Map<string, FieldChange[]> {
       known.set(field, to);
       // A field no older event recorded was empty, as far as the log knows.
       const unchanged = from === undefined ? isEmptyValue(to) : JSON.stringify(from) === JSON.stringify(to);
-      if (!unchanged && DESCRIBED_ACTIONS.has(action)) listed.push({ field, from, to });
+      if (!unchanged && DESCRIBED_ACTIONS.has(action)) listed.push({ field, ...(from === undefined ? {} : { from }), to });
     }
     if (listed.length > 0) described.set(event.id, listed);
   }

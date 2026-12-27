@@ -380,7 +380,7 @@ export function QuickPromptForm({
         </div>
       )}
 
-      <SaveError message={name && invalidName ? t('refusal.quickNameInvalid', MAX_NAME) : undefined} failure={failure} />
+      <SaveError {...(name && invalidName ? { message: t('refusal.quickNameInvalid', MAX_NAME) } : {})} failure={failure} />
       {(!name || !template.trim()) && (
         <p className="text-xs text-ghost mb-2">
           {t('qp.saveBlockedHint')} :{' '}

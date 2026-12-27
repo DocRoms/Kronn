@@ -620,7 +620,8 @@ export function Dashboard({ onReset }: DashboardProps) {
     if (!folderPath.trim()) return;
     setFolderLoading(true);
     try {
-      const project = await projectsApi.addFolder({ path: folderPath.trim(), name: folderName.trim() || undefined });
+      const name = folderName.trim();
+      const project = await projectsApi.addFolder({ path: folderPath.trim(), ...(name ? { name } : {}) });
       toast(t('projects.folder.success'), 'success');
       if (project.mcp_sync_report?.status === 'MissingBridge') {
         toast(`${t('mcp.missingBridge.title')}. ${t('mcp.missingBridge.hint')}`, 'warning');

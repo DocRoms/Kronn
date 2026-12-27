@@ -1,6 +1,6 @@
 // KT-2370 — a refused contact add says, in the interface's language, what THIS
 // user does next; never a raw code, never the peer's English reason alone.
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { assert, describe, it, expect, vi, beforeEach } from 'vitest';
 
 vi.mock('../../lib/api', async () => {
   const { buildApiMock } = await import('../../test/apiMock');
@@ -38,7 +38,9 @@ async function addWith(lang: keyof typeof dictionaries, failure: unknown) {
     />,
   );
   const words = dictionaries[lang] as Record<string, string>;
-  act(() => { fireEvent.click(screen.getByRole('button', { name: words['contacts.add'] })); });
+  const buttonName = words['contacts.add'];
+  assert.isDefined(buttonName);
+  act(() => { fireEvent.click(screen.getByRole('button', { name: buttonName })); });
   const input = document.querySelector('.disc-contact-add-input') as HTMLInputElement;
   act(() => { fireEvent.change(input, { target: { value: 'kronn:Bob@127.0.0.1:3141#ab' } }); });
   await act(async () => { fireEvent.keyDown(input, { key: 'Enter' }); });

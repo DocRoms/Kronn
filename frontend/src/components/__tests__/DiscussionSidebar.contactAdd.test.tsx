@@ -1,6 +1,6 @@
 // KT-2372 (D22) — adding a contact asks the other Kronn: the button says it is
 // at work and takes no second click until the answer comes back.
-import { describe, it, expect, vi } from 'vitest';
+import { assert, describe, it, expect, vi } from 'vitest';
 
 vi.mock('../../lib/api', async () => {
   const { buildApiMock } = await import('../../test/apiMock');
@@ -30,7 +30,9 @@ describe('DiscussionSidebar — adding a contact', () => {
         collapsedGroups={new Set<string>()} onToggleGroup={noop}
       />,
     );
-    act(() => { fireEvent.click(screen.getByRole('button', { name: words['contacts.add'] })); });
+    const buttonName = words['contacts.add'];
+    assert.isDefined(buttonName);
+    act(() => { fireEvent.click(screen.getByRole('button', { name: buttonName })); });
     const input = document.querySelector('.disc-contact-add-input') as HTMLInputElement;
     expect(input.placeholder).toBe(words['contacts.addPlaceholder']);
     const submit = screen.getByTestId('contact-add-submit');

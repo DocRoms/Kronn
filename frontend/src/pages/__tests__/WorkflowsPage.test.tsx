@@ -269,7 +269,7 @@ const openWorkflowMenu = async (workflow: Workflow, summary: WorkflowSummary, to
   await wrap(
     <WorkflowsPage
       projects={[]} installedAgentTypes={['ClaudeCode']} agentAccess={fullConfig}
-      selection={{ tab: 'workflows', resourceId: workflow.id, runId: null }} toast={toast}
+      selection={{ tab: 'workflows', resourceId: workflow.id, runId: null }} {...(toast === undefined ? {} : { toast })}
     />,
   );
   const pane = await screen.findByTestId('workflow-detail-pane');
@@ -2175,7 +2175,7 @@ describe('deleting runs or a workflow counts the library Artifacts made from the
     await wrap(
       <WorkflowsPage
         projects={[]} installedAgentTypes={['ClaudeCode']} agentAccess={fullConfig}
-        selection={{ tab: 'workflows', resourceId: 'wf-games', runId }} toast={toast}
+        selection={{ tab: 'workflows', resourceId: 'wf-games', runId }} {...(toast === undefined ? {} : { toast })}
       />,
     );
     await waitFor(() => expect(mockWorkflowsApi.get).toHaveBeenCalledWith('wf-games'));
@@ -3916,7 +3916,9 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
     });
 
     await waitFor(() => expect(activated).toHaveBeenCalledOnce());
-    expect(mockWorkflowsApi.importWorkflow).toHaveBeenCalledWith({ content, project_id: null, skill_choices: [], connection_choices: [] });
+    expect(mockWorkflowsApi.importWorkflow.mock.lastCall?.[0]).toStrictEqual({
+      content, project_id: null, skill_choices: [], connection_choices: [],
+    });
     window.removeEventListener('kronn:pages-activated', activated);
   });
 

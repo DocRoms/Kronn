@@ -667,7 +667,7 @@ describe('DiscussionPlanPanel', () => {
     expect(submit).toBeEnabled();
     fireEvent.click(submit);
 
-    await waitFor(() => expect(mocks.reviewExecution).toHaveBeenCalledWith('exec-1', {
+    await waitFor(() => expect(mocks.reviewExecution.mock.lastCall).toStrictEqual(['exec-1', {
       version: '1',
       task_ref: 'KT-1',
       decision: 'approve',
@@ -677,8 +677,7 @@ describe('DiscussionPlanPanel', () => {
         met: true,
         evidence: 'cargo test: exit 0',
       }],
-      comment: undefined,
-    }));
+    }]));
   });
 
   describe('the execution card (KT-1683)', () => {
@@ -706,8 +705,15 @@ describe('DiscussionPlanPanel', () => {
     it('opens the decision asked from a review notice on arrival', async () => {
       withExecution('AwaitingReview');
       render(<DiscussionPlanPanel discussionId="disc-1" initialTaskId="task-1" initialExecutionAction="request_changes" toast={vi.fn()} />);
-      expect(await screen.findByRole('dialog', { name: 'orch.exec.requestChanges' })).toBeInTheDocument();
+      const dialog = await screen.findByRole('dialog', { name: 'orch.exec.requestChanges' });
       expect(screen.queryByRole('dialog', { name: 'orch.exec.approve' })).toBeNull();
+
+      mocks.reviewExecution.mockResolvedValueOnce({ verdict: 'request_changes', execution: {} });
+      fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: '  Add a test  ' } });
+      fireEvent.click(within(dialog).getByRole('button', { name: 'orch.exec.requestChanges' }));
+      await waitFor(() => expect(mocks.reviewExecution.mock.lastCall).toStrictEqual(['exec-1', {
+        version: '1', task_ref: 'KT-1', decision: 'request_changes', comment: 'Add a test',
+      }]));
     });
 
     it('does not open a decision the execution no longer allows', async () => {

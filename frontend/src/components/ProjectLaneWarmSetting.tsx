@@ -95,7 +95,7 @@ export function ProjectLaneWarmSetting({ projectId, t }: Props) {
         draft={draft}
         onChange={setDraft}
         scope="project"
-        rust={rust ?? undefined}
+        {...(rust == null ? {} : { rust })}
         disabled={!loaded || saving}
         idPrefix="project-lane-warm"
         t={t}

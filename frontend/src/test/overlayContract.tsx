@@ -40,7 +40,7 @@ export function describeOverlayContract(name: string, Overlay: ComponentType<Ove
           onClose={close}
           title="Rename the project"
           description="The name shows in the list and in the URL."
-          initialFocus={withInitial ? save : undefined}
+          {...(withInitial ? { initialFocus: save } : {})}
           footer={<button type="button" ref={save}>Save the name</button>}
         >
           <label>Name <input type="text" /></label>

@@ -12,6 +12,7 @@
  * still pick the conversational variant if they prefer guidance —
  * both are surfaced side-by-side in ProjectCard.
  */
+import { withOptionalField } from '../lib/withOptionalField';
 import { refusalWithFallback } from '../lib/userError';
 import { useEffect, useRef, useState } from 'react';
 import { useT } from '../lib/I18nContext';
@@ -336,13 +337,12 @@ export function BriefingForm({
     setSubmitting(true);
     try {
       // 1. Save the answers — writes `docs/briefing.md` + DB notes.
-      const projectAnswers: BriefingProjectAnswers = {
+      const projectAnswers = withOptionalField<BriefingProjectAnswers, 'notes'>({
         ...project,
         tracker_key: trackerTakesKey(project.tracker) ? project.tracker_key.trim() : '',
         forge_repo: project.forge === 'unknown' ? '' : project.forge_repo.trim(),
         people: project.people.filter(p => p.name.trim() || p.contact.trim()),
-        notes: cleanFactNotes(project),
-      };
+      }, 'notes', cleanFactNotes(project));
       await projectsApi.saveBriefing(projectId, {
         ...form,
         project: projectAnswers,

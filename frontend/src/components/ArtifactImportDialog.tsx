@@ -124,7 +124,7 @@ export function ArtifactImportDialog({ onClose, onImported, initialProjectId, in
     // The choices are checked when the import commits, not part of the digest.
     connection_choices: connectionChoices(preview?.connections ?? [], connectionPicks),
     // A bundle is tracked in its own project only: imported elsewhere it is a plain copy.
-    bundle_origin: bundleOrigin && bundleOrigin.project_id === projectId ? bundleOrigin : undefined,
+    ...(bundleOrigin && bundleOrigin.project_id === projectId ? { bundle_origin: bundleOrigin } : {}),
     // KT-2324 — a taken name is replaced by the one offered, or the one typed.
     names: (preview?.entries ?? []).flatMap(entry => entry.suggested_name
       ? [{ kind: entry.kind, source_id: entry.source_id, name: names[entryKey(entry)]?.trim() || entry.suggested_name }]

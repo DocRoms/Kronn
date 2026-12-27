@@ -13,7 +13,6 @@ function sampleProfile(overrides: Partial<AgentProfile> = {}): AgentProfile {
     color: '#4d9fff',
     category: 'Technical',
     persona_prompt: 'You are a senior software architect with 15+ years.',
-    default_engine: undefined,
     is_builtin: true,
     token_estimate: 50,
     ...overrides,

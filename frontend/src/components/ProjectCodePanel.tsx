@@ -271,10 +271,10 @@ export function ProjectCodePanel({ projectId, initialPath, initialLine, onPathCh
       ) : mode === 'source' ? (
         <SourceCodeViewer
           projectId={projectId}
-          initialPath={initialPath}
-          initialLine={initialLine}
+          {...(initialPath === undefined ? {} : { initialPath })}
+          {...(initialLine === undefined ? {} : { initialLine })}
           onOpenCommit={sha => void openCommit(sha)}
-          onPathChange={onPathChange}
+          {...(onPathChange === undefined ? {} : { onPathChange })}
         />
       ) : statusLoading && !status ? (
         <div className="project-code-state"><Loader2 size={18} className="spin" /></div>

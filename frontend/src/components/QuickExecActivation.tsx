@@ -465,8 +465,8 @@ export function PendingActivationNotice({ items, steps = [], onActivated, onRefr
       <ActivateAllQuickExecs
         items={items}
         disabled={busy !== null}
-        onActivated={onActivated}
-        onRefresh={onRefresh}
+        {...(onActivated === undefined ? {} : { onActivated })}
+        {...(onRefresh === undefined ? {} : { onRefresh })}
       />
       {items.map(item => {
         const code = isAgentCode(item.exec);
@@ -494,7 +494,7 @@ export function PendingActivationNotice({ items, steps = [], onActivated, onRefr
             )}
             <pre className="qe-command">{commandLine(item.exec.command, item.exec.args)}</pre>
             <ReadVariables variables={item.exec.variables} program={item.program} projectId={item.exec.project_id} />
-            {item.blocked && <QuickExecBlockNote block={item.blocked} onLifted={onRefresh} />}
+            {item.blocked && <QuickExecBlockNote block={item.blocked} {...(onRefresh === undefined ? {} : { onLifted: onRefresh })} />}
             <button
               type="button"
               className="qe-activation-btn"

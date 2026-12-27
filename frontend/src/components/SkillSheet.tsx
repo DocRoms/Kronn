@@ -101,7 +101,7 @@ export function SkillCard({ skill, pinned, onTogglePinned, projectCount, reposit
       </div>
       {skill.description && <p className="qp-card-desc">{skill.description}</p>}
       <div className="qp-card-meta">
-        <SkillBadges skill={skill} repository={repository} />
+        <SkillBadges skill={skill} {...(repository === undefined ? {} : { repository })} />
         <SkillGroupBadges traits={catalogSkillTraits(skill, repository, syncStates)} />
         <span className="skill-card-projects">{tp('automation.skill.projectCount', projectCount)}</span>
       </div>
@@ -184,7 +184,7 @@ export function SkillSheet({ skill, projects, usedBy, repository, contentStatus,
                 skillId={skill.id}
                 skillName={skill.name}
                 refreshKey={`${skill.name}\n${skill.description}\n${skill.content}`}
-                onRestored={onRestored}
+                {...(onRestored === undefined ? {} : { onRestored })}
               />
             )}
             <SkillFavorite skill={skill} pinned={pinned} onTogglePinned={onTogglePinned} />
@@ -194,7 +194,7 @@ export function SkillSheet({ skill, projects, usedBy, repository, contentStatus,
       </header>
       <div className="skill-sheet-body">
         <div className="skill-sheet-meta">
-          <SkillBadges skill={skill} repository={repository} />
+          <SkillBadges skill={skill} {...(repository === undefined ? {} : { repository })} />
           {skill.project_id && (
             <span className="skill-sheet-badge" data-origin="project" data-testid="skill-project">
               {t('skills.projectBadge', projects.find(project => project.id === skill.project_id)?.name ?? skill.project_id)}

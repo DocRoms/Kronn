@@ -537,7 +537,7 @@ export function ProjectList({
                   mcpConfigs={mcpConfigs}
                   workflows={workflows}
                   configLanguage={configLanguage}
-                  modelTiers={modelTiers}
+                  {...(modelTiers === undefined ? {} : { modelTiers })}
                   toast={toast}
                   onNavigate={onNavigate}
                   onSetDiscPrefill={onSetDiscPrefill}
@@ -547,8 +547,8 @@ export function ProjectList({
                   onRefetchDiscussions={onRefetchDiscussions}
                   onRefetchSkills={onRefetchSkills}
                   onRefetchDrift={onRefetchDrift}
-                  location={projectLocation}
-                  onLocationChange={onProjectLocationChange}
+                  {...(projectLocation === undefined ? {} : { location: projectLocation })}
+                  {...(onProjectLocationChange === undefined ? {} : { onLocationChange: onProjectLocationChange })}
                 />
               ) : null
             ),

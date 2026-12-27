@@ -142,9 +142,7 @@ function fromStarterTemplate(
     stepsCount: template.steps.length,
     badges: [template.primary_plugin_slug],
     applicable: pluginAvailable,
-    notApplicableReason: pluginAvailable
-      ? undefined
-      : `requires plugin: ${template.primary_plugin_slug}`,
+    ...(pluginAvailable ? {} : { notApplicableReason: `requires plugin: ${template.primary_plugin_slug}` }),
     payload: { kind: 'starter', template },
   };
 }

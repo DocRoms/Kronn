@@ -91,7 +91,7 @@ function renderPanel(
       onDiscussionUpdated={noop}
       onShare={options.onShare ?? noop}
       toast={options.toast ?? vi.fn()}
-      noAgent={options.noAgent}
+      {...(options.noAgent === undefined ? {} : { noAgent: options.noAgent })}
     />
   );
 }

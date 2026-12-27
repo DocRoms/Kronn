@@ -111,7 +111,7 @@ const rowLink = (link: RepositoryResourceLink): RowLink => ({
   key: resourceKey(link.kind, link.id),
   kind: link.kind,
   id: link.id,
-  slug: link.slug,
+  ...(link.slug === undefined ? {} : { slug: link.slug }),
   name: link.name,
   missing: link.missing,
 });
@@ -162,6 +162,17 @@ function primaryOf(state: SyncState, attachOnly: boolean): PrimaryAction {
   }
 }
 
+function rowHistory(resource: ProjectRepositoryResource | ProjectRepositorySkill) {
+  return {
+    ...(resource.repository_updated_at === undefined ? {} : { repositoryUpdatedAt: resource.repository_updated_at }),
+    ...(resource.repository_updated_by === undefined ? {} : { repositoryUpdatedBy: resource.repository_updated_by }),
+    ...(resource.kronn_updated_at === undefined ? {} : { kronnUpdatedAt: resource.kronn_updated_at }),
+    ...(resource.aligned_at === undefined ? {} : { alignedAt: resource.aligned_at }),
+    ...(resource.repository_fingerprint === undefined ? {} : { repositoryFingerprint: resource.repository_fingerprint }),
+    ...(resource.kronn_fingerprint === undefined ? {} : { kronnFingerprint: resource.kronn_fingerprint }),
+  };
+}
+
 function resourceRow(resource: ProjectRepositoryResource): ResourceRow {
   const state: SyncState = resource.status;
   const declared = resource.repository_paths;
@@ -195,12 +206,7 @@ function resourceRow(resource: ProjectRepositoryResource): ResourceRow {
     writePreview: resource.write_preview ?? [],
     skillsNotCarried: resource.skills_not_carried ?? [],
     skillsUnresolved: resource.skills_unresolved ?? [],
-    repositoryUpdatedAt: resource.repository_updated_at,
-    repositoryUpdatedBy: resource.repository_updated_by,
-    kronnUpdatedAt: resource.kronn_updated_at,
-    alignedAt: resource.aligned_at,
-    repositoryFingerprint: resource.repository_fingerprint,
-    kronnFingerprint: resource.kronn_fingerprint,
+    ...rowHistory(resource),
     level: resource.level,
     uses: (resource.uses ?? []).map(rowLink),
     usedBy: (resource.used_by ?? []).map(rowLink),
@@ -248,7 +254,7 @@ function skillRow(skill: ProjectRepositorySkill, available: boolean): ResourceRo
     builtin: Boolean(skill.is_builtin),
     attachOnly,
     suggested: skill.suggested,
-    suggestedReason: skill.suggested_reason,
+    ...(skill.suggested_reason === undefined ? {} : { suggestedReason: skill.suggested_reason }),
     primary: state === 'up_to_date' && skill.referenced ? 'view' : primaryOf(state, attachOnly),
     approvalRequired: skill.approval_required,
     approved: skill.approved,
@@ -256,12 +262,7 @@ function skillRow(skill: ProjectRepositorySkill, available: boolean): ResourceRo
     writePreview: skill.write_preview ?? [],
     skillsNotCarried: [],
     skillsUnresolved: [],
-    repositoryUpdatedAt: skill.repository_updated_at,
-    repositoryUpdatedBy: skill.repository_updated_by,
-    kronnUpdatedAt: skill.kronn_updated_at,
-    alignedAt: skill.aligned_at,
-    repositoryFingerprint: skill.repository_fingerprint,
-    kronnFingerprint: skill.kronn_fingerprint,
+    ...rowHistory(skill),
     level: 'usable_without_kronn',
     uses: [],
     usedBy: [],

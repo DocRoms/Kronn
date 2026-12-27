@@ -54,7 +54,10 @@ export function SettingsNav({
   const hitsRef = useRef<HTMLUListElement | null>(null);
   const resultsId = useId();
   const searching = query.trim() !== '';
-  const hits = searching ? searchSettings(query, t, { hasConfiguredApi, agents }) : [];
+  const hits = searching ? searchSettings(query, t, {
+    hasConfiguredApi,
+    ...(agents === undefined ? {} : { agents }),
+  }) : [];
 
   // Down from the field goes to the first hit; up and down move between hits.
   const focusHit = (index: number) => {

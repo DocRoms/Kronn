@@ -98,7 +98,7 @@ const makeConfig = (id: string, serverId: string, serverName: string, opts?: Par
   host_sync: opts?.host_sync ?? 'None',
   pinned: opts?.pinned ?? false,
   preferred_interface: opts?.preferred_interface ?? 'mcp',
-  registry_drift: opts?.registry_drift,
+  ...(opts?.registry_drift === undefined ? {} : { registry_drift: opts.registry_drift }),
   // KT-828 — these mirror what the backend computes once
   // (`registry::effective_plugin_kind` / `available_plugin_interfaces` /
   // `credential_source`); tests that exercise a specific classification
@@ -1243,7 +1243,7 @@ describe('McpPage', () => {
       token_help: null,
       publisher: 'Fastly',
       official: true,
-      api_spec: server.api_spec,
+      ...(server.api_spec === undefined ? {} : { api_spec: server.api_spec }),
     };
     const config = makeConfig('fastly-config', 'mcp-fastly', 'Fastly', {
       preferred_interface: 'api',
@@ -3888,13 +3888,14 @@ describe('Plugin launch approval (KT-2355)', () => {
   });
 
   it('badges a launch to approve and approves the launch the sheet shows', async () => {
-    const config = { ...makeConfig('acme-config', 'manual-acme', 'Acme'), launch_review: review };
+    const cleared = makeConfig('acme-config', 'manual-acme', 'Acme');
+    const config = { ...cleared, launch_review: review };
     const approved = makeConfig('other-config', 'manual-other', 'Other');
     const overview: McpOverview = {
       servers: [makeServer('manual-acme', 'Acme'), makeServer('manual-other', 'Other')],
       configs: [config, approved], customized_contexts: [], incompatibilities: [], incomplete_configs: [], access_policies: [], security: [],
     };
-    vi.mocked(mcpsApi.approveLaunch).mockResolvedValueOnce({ ...config, launch_review: undefined });
+    vi.mocked(mcpsApi.approveLaunch).mockResolvedValueOnce(cleared);
     const refetch = vi.fn();
     wrap(<McpPage projects={[]} mcpOverview={overview} mcpRegistry={[]} refetchMcps={refetch} />);
     await act(async () => {});

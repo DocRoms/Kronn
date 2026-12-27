@@ -92,15 +92,15 @@ function renderHeader(options: {
         makeAgent('Codex'),
         makeAgent('GeminiCli', false),
       ]}
-      modelTiers={options.modelTiers}
-      externalConnections={options.externalConnections}
+      {...(options.modelTiers === undefined ? {} : { modelTiers: options.modelTiers })}
+      {...(options.externalConnections === undefined ? {} : { externalConnections: options.externalConnections })}
       isMobile={options.isMobile ?? false}
       sending={sending}
       onOpenDetails={options.onOpenDetails ?? noop}
-      detailsOpen={options.detailsOpen}
+      {...(options.detailsOpen === undefined ? {} : { detailsOpen: options.detailsOpen })}
       onToggleSidebar={options.onToggleSidebar ?? noop}
-      onExport={options.onExport}
-      onArchive={options.onArchive}
+      {...(options.onExport === undefined ? {} : { onExport: options.onExport })}
+      {...(options.onArchive === undefined ? {} : { onArchive: options.onArchive })}
       onDelete={options.onDelete ?? noop}
       onDiscussionUpdated={onDiscussionUpdated}
       onAgentSwitch={onAgentSwitch}

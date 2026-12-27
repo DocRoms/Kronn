@@ -14,7 +14,6 @@ const compilers = {
 };
 export const flags = [
   'noUncheckedIndexedAccess',
-  'exactOptionalPropertyTypes',
 ];
 
 export function diagnostics(text, status) {

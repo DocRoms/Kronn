@@ -12,11 +12,11 @@ function SlotItem({ notice }: { notice: RankedNotice }) {
   return (
     <Notice
       tone={SEVERITY_TONE[notice.severity]}
-      title={notice.title}
-      action={notice.action}
-      onDismiss={notice.onDismiss}
-      testId={notice.testId}
-      className={notice.className}
+      {...(notice.title === undefined ? {} : { title: notice.title })}
+      {...(notice.action === undefined ? {} : { action: notice.action })}
+      {...(notice.onDismiss === undefined ? {} : { onDismiss: notice.onDismiss })}
+      {...(notice.testId === undefined ? {} : { testId: notice.testId })}
+      {...(notice.className === undefined ? {} : { className: notice.className })}
     >
       {notice.content}
     </Notice>

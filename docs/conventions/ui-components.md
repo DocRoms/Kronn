@@ -235,7 +235,7 @@ press) hides it, so a menu trigger's tooltip costs no press on the way out
   `[src: file: frontend/src/lib/noticeSlot.ts#rankNotices]`
   `[src: file: frontend/src/components/NoticeSlot.tsx#NoticeSlot]`
   `[src: file: frontend/src/components/ThreadNotices.tsx#ThreadNotices]`
-  `[src: file: frontend/src/components/ChatInput.tsx:1638#COMPOSER_NOTICES]`
+  `[src: file: frontend/src/components/ChatInput.tsx:1640#COMPOSER_NOTICES]`
 
 ## Header kinds (KT-1884)
 
@@ -377,7 +377,7 @@ press) hides it, so a menu trigger's tooltip costs no press on the way out
   `aria-busy`; no file shows "No change" or `empty`. A bounded `maxHeight`
   makes the files a focusable region named by `label`.
   `[src: file: frontend/src/components/ui/DiffViewer.tsx#DiffViewer]`
-  `[src: file: frontend/src/components/ui/DiffViewer.tsx:185]`
+  `[src: file: frontend/src/components/ui/DiffViewer.tsx:194]`
   `[src: file: frontend/src/lib/diffModel.ts#parseUnifiedDiff]`
   `[src: file: frontend/src/lib/diffModel.ts#diffFileFromRows]`
 - **Variants** live in `dataKinds.ts` (`TABLE_DENSITIES`,
@@ -841,7 +841,7 @@ trims, it never re-validates.
 `[src: file: frontend/src/components/AgentSwitchPicker.tsx#OTHER_MODELS_RENDER_LIMIT]`
 `[src: file: frontend/src/components/AgentSwitchPicker.tsx#selectModel]`
 `[src: file: frontend/src/components/ChatHeader.tsx:363]`
-`[src: file: frontend/src/pages/DiscussionsPage.tsx:2470]`
+`[src: file: frontend/src/pages/DiscussionsPage.tsx:2474]`
 
 « Récents » sits on top of those lists: the last three distinct choices
 (agent, connection, mode or exact model), most recent first, hidden while

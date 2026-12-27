@@ -607,7 +607,7 @@ export function MessageAttachments({
           <AttachmentThumb
             key={file.id}
             file={file}
-            url={urls[file.id]}
+            {...(urls[file.id] === undefined ? {} : { url: urls[file.id] })}
             failed={failedIds.has(file.id)}
             t={t}
             onOpen={() => setSelectedId(file.id)}

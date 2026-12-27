@@ -95,7 +95,9 @@ const settingsTab = () => screen.getByRole('tab', { name: /^Ollama/ });
 
 async function mountCard(modelCostSuffix?: (model: string) => string) {
   let result: ReturnType<typeof render>;
-  await act(async () => { result = render(<OllamaCard t={t} modelCostSuffix={modelCostSuffix} />); });
+  await act(async () => {
+    result = render(<OllamaCard t={t} {...(modelCostSuffix === undefined ? {} : { modelCostSuffix })} />);
+  });
   await waitFor(() => expect(screen.getByLabelText('ollama.refresh')).not.toBeDisabled());
   return result!;
 }

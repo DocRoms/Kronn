@@ -78,7 +78,10 @@ export function sharedRunStatusCardModel(
     finishedAt: run.finished_at,
     durationMs: run.duration_ms,
     progress: result?.progress
-      ? { ...result.progress, currentLabel: result.progress.current_label }
+      ? {
+        ...result.progress,
+        ...(result.progress.current_label === undefined ? {} : { currentLabel: result.progress.current_label }),
+      }
       : null,
     result: run.result,
     diagnostic: run.diagnostic,
@@ -121,7 +124,7 @@ export function workflowRunStatusCardModel(run: {
         ? {
             completed,
             total: run.step_results.length,
-            currentLabel: current?.step_name,
+            ...(current ? { currentLabel: current.step_name } : {}),
           }
         : null,
     freshness: 'rehydrated',

@@ -141,7 +141,7 @@ export function embedPlacementStyle(placement: LivePageEmbedPlacement, shown: bo
     top: rect.top,
     width: rect.width,
     height: rect.height,
-    borderRadius: placement.radius,
+    ...(placement.radius === undefined ? {} : { borderRadius: placement.radius }),
     visibility: shown ? 'visible' : 'hidden',
   };
   if (clip) {

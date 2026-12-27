@@ -166,8 +166,13 @@ export function parseUnifiedDiff(text: string): DiffFileModel[] {
     const rename = line.match(/^(rename|copy) (from|to) (.+)$/);
     if (rename) {
       file.status = rename[1] === 'rename' ? 'renamed' : 'copied';
-      if (rename[2] === 'from') file.previousPath = pathOf(rename[3]) ?? undefined;
-      else file.path = pathOf(rename[3]) ?? file.path;
+      const path = pathOf(rename[3]);
+      if (rename[2] === 'from') {
+        if (path == null) delete file.previousPath;
+        else file.previousPath = path;
+      } else if (path != null) {
+        file.path = path;
+      }
       continue;
     }
     if (line.startsWith('Binary files ') || line === 'GIT binary patch') {

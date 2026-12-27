@@ -164,7 +164,10 @@ export function TemplateReinstall({ projectId, onRunSteps, onChanged }: {
             {phase.report.to_reconfirm.length > 0 && (
               <p className="tm-small" data-testid="template-reinstall-reconfirm">{t('templateReinstall.done.reconfirm', phase.report.to_reconfirm.join(', '))}</p>
             )}
-            <NextStep report={phase.report} onRunSteps={onRunSteps ? (steps) => { close(); onRunSteps(steps); } : undefined} />
+            <NextStep
+              report={phase.report}
+              {...(onRunSteps ? { onRunSteps: steps => { close(); onRunSteps(steps); } } : {})}
+            />
             <button type="button" className="tm-btn" onClick={close} ref={closeRef}>{t('templateMerge.close')}</button>
           </div>
         </div>

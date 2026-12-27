@@ -18,7 +18,7 @@ const translator = (locale: Locale) => (key: string, ...args: (string | number)[
 };
 const LOCALES: Locale[] = ['fr', 'en', 'es', 'zh'];
 
-const EVERY_CODE: CatalogReasonCode[] = [
+const EVERY_CODE = [
   { code: 'native_full_access_required', agent: 'GitHub Copilot' },
   { code: 'catalog_not_refreshed' },
   { code: 'catalog_refresh_failed', detail: 'database is locked' },
@@ -40,7 +40,7 @@ const EVERY_CODE: CatalogReasonCode[] = [
   { code: 'discovery_failed', agent: 'Codex' },
   { code: 'cli_discovery_failed', agent: 'Claude Code' },
   { code: 'catalog_http_error', agent: 'Ollama', status: 503 },
-];
+] satisfies [CatalogReasonCode, ...CatalogReasonCode[]];
 
 describe('serverReasonText (KT-2003)', () => {
   it('keeps null and empty details distinct from fields missing from the catalogue', () => {

@@ -47,7 +47,7 @@ export function AgentCompareSelector({
   const missingChoices = choices.filter(choice =>
     !represented.has(compareTargetKey({
       agent: choice.agent,
-      connection_id: choice.connectionId ?? undefined,
+      ...(choice.connectionId == null ? {} : { connection_id: choice.connectionId }),
     }))
   );
   const hasOneOfEveryAgent = targets.length === choices.length && missingChoices.length === 0;

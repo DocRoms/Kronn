@@ -52,7 +52,11 @@ export default function QPHistoryDrawer({ qpId, qpName, refreshTrigger }: Props)
         size="md"
         data-testid="qp-history-drawer"
       >
-        <QPVersionHistory qpId={qpId} refreshTrigger={refreshTrigger} onCountChange={setVersionCount} />
+        <QPVersionHistory
+          qpId={qpId}
+          {...(refreshTrigger === undefined ? {} : { refreshTrigger })}
+          onCountChange={setVersionCount}
+        />
       </Drawer>
     </>
   );

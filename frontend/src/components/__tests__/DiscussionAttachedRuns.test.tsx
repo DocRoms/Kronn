@@ -84,7 +84,7 @@ describe('DiscussionAttachedRuns', () => {
 
   it('relists when an unknown run_id event arrives (a run started elsewhere just got attached)', async () => {
     vi.mocked(runsApi.list).mockResolvedValueOnce([]);
-    const { rerender } = render(<DiscussionAttachedRuns discussionId="disc-1" runEvent={undefined} />);
+    const { rerender } = render(<DiscussionAttachedRuns discussionId="disc-1" />);
     await waitFor(() => expect(runsApi.list).toHaveBeenCalledTimes(1));
     expect(screen.queryByTestId('disc-attached-runs')).not.toBeInTheDocument();
 
@@ -99,7 +99,7 @@ describe('DiscussionAttachedRuns', () => {
   it('does NOT relist for an event targeting an already-known run_id (its own card self-hydrates instead)', async () => {
     vi.mocked(runsApi.list).mockResolvedValueOnce([sharedRun({ id: 'run-known' })]);
     vi.mocked(runsApi.get).mockResolvedValue(sharedRun({ id: 'run-known' }));
-    const { rerender } = render(<DiscussionAttachedRuns discussionId="disc-1" runEvent={undefined} />);
+    const { rerender } = render(<DiscussionAttachedRuns discussionId="disc-1" />);
     await waitFor(() => expect(runsApi.list).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(screen.getByTestId('disc-attached-runs')).toBeInTheDocument());
 
@@ -111,7 +111,7 @@ describe('DiscussionAttachedRuns', () => {
 
   it('coalesces a burst of unknown-run_id events into a single debounced relist', async () => {
     vi.mocked(runsApi.list).mockResolvedValueOnce([]);
-    const { rerender } = render(<DiscussionAttachedRuns discussionId="disc-1" runEvent={undefined} />);
+    const { rerender } = render(<DiscussionAttachedRuns discussionId="disc-1" />);
     await waitFor(() => expect(runsApi.list).toHaveBeenCalledTimes(1));
 
     vi.mocked(runsApi.list).mockResolvedValue([sharedRun({ id: 'run-x' }), sharedRun({ id: 'run-y' })]);

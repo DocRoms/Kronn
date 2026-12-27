@@ -184,7 +184,9 @@ describe('ExportCitedDialog (KT-2206)', () => {
   });
 
   it('counts objects of several kinds as objects, and shows a global one as such', () => {
-    open([SUITE[0], object('qp-1', 'Daily', manySteps.slice(0, 2), { kind: 'quick_prompt', project: undefined })]);
+    const prompt = object('qp-1', 'Daily', manySteps.slice(0, 2), { kind: 'quick_prompt' });
+    delete prompt.project;
+    open([SUITE[0], prompt]);
     expect(screen.getByRole('dialog', { name: 'exp.cited.title:2' })).toBeInTheDocument();
     expect(screen.getAllByTestId('export-cited-row')[1]).toHaveTextContent('exp.notCarried.kind.quick_prompt · exp.cited.global');
   });
@@ -259,7 +261,9 @@ describe('ExportCitedDialog — masked values (KT-2580)', () => {
     fireEvent.click(within(section).getByRole('button', { name: 'exp.offered.addNamed:Relaunch' }));
     expect(onChange).toHaveBeenLastCalledWith([], ['wf-run']);
 
-    view.rerender(dialog([SUITE[0], { ...offered, included: true, reason: undefined }], ['wf-run']));
+    const included = { ...offered, included: true };
+    delete included.reason;
+    view.rerender(dialog([SUITE[0], included], ['wf-run']));
     fireEvent.click(within(screen.getByTestId('export-offered')).getByRole('button', { name: 'exp.cited.removeNamed:Relaunch' }));
     expect(onChange).toHaveBeenLastCalledWith([], []);
 

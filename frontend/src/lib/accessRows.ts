@@ -31,7 +31,7 @@ export function migrationRowAccess(row: AgentMigrationRow): AgentAccessView {
     agent: row.agent,
     level: row.effective,
     source: row.scope,
-    source_id: row.scope_id,
+    ...(row.scope_id === undefined ? {} : { source_id: row.scope_id }),
     exception: true,
     migrated: row.level === 'full' && row.effective === 'full',
     reach_level: row.effective,

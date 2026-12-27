@@ -110,7 +110,7 @@ function promptVariable(
     required: isEnvironmentOverride ? false : value.required,
     source: 'user_input',
     allow_manual_override: value.allow_manual_override,
-    control: value.control,
+    ...(value.control === undefined ? {} : { control: value.control }),
   };
 }
 
@@ -293,7 +293,7 @@ export function KronnActionCard<T extends KronnAction>({
     setExpanded(true);
     void runOnce(() => operations.launch(current.id, {
       variables: values,
-      bindings,
+      ...(bindings === undefined ? {} : { bindings }),
       // Without a change the request stays exactly what it was before KT-1025.
       ...(Object.keys(stepAgents).length > 0 ? { step_agents: stepAgents } : {}),
     }));

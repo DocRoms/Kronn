@@ -3,7 +3,7 @@
  * longer says a human must act: its worker resumed, and the notice reads so in
  * every language instead of "Intervention humaine requise".
  */
-import { afterEach, describe, it, expect } from 'vitest';
+import { assert, afterEach, describe, it, expect } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/react';
 import { I18nProvider } from '../../lib/I18nContext';
 import type { DiscussionMessage } from '../../types/generated';
@@ -45,7 +45,9 @@ describe('a quota escalation the worker resumed from (KT-1664)', () => {
   it('still asks for a human while the quota is exhausted: shown open, no details toggle', () => {
     render(<I18nProvider><MessageBubble {...props('en')} msg={escalation} /></I18nProvider>);
     expect(screen.getByText(/Intervention humaine requise/)).toBeVisible();
-    expect(screen.queryByRole('button', { name: en['disc.orchestratorShowDetails'] })).toBeNull();
+    const buttonName = en['disc.orchestratorShowDetails'];
+    assert.isDefined(buttonName);
+    expect(screen.queryByRole('button', { name: buttonName })).toBeNull();
   });
 
   it.each(Object.keys(LOCALES) as (keyof typeof LOCALES)[])(
@@ -56,7 +58,9 @@ describe('a quota escalation the worker resumed from (KT-1664)', () => {
       expect(dict['disc.orchestratorQuotaResumed']).toBeTruthy();
       expect(screen.getByText(dict['disc.orchestratorQuotaResumed'])).toBeVisible();
       expect(screen.queryByText(/Intervention humaine requise/)).toBeNull();
-      expect(screen.getByRole('button', { name: dict['disc.orchestratorShowDetails'] })).toBeVisible();
+      const buttonName = dict['disc.orchestratorShowDetails'];
+      assert.isDefined(buttonName);
+      expect(screen.getByRole('button', { name: buttonName })).toBeVisible();
     },
   );
 });

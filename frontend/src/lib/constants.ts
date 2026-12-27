@@ -434,7 +434,6 @@ export const buildOldestIssueRequest = (
       return {
         endpoint: '/rest/api/3/search/jql',
         query: { jql: 'statusCategory != Done ORDER BY created ASC', maxResults: '1' },
-        path_params: undefined,
         extract_path: '$.issues[0]',
       };
     default:

@@ -131,7 +131,7 @@ export function ProvidedVariablesPreview({
                   label: t('wf.launchOverrideAria', label),
                   placeholder: t('wf.launchOverridePlaceholder'),
                 }}
-                value={values[variable.name]}
+                {...(values[variable.name] === undefined ? {} : { value: values[variable.name] })}
                 onChange={value => onValueChange(variable.name, value)}
                 disabled={disabled}
               />

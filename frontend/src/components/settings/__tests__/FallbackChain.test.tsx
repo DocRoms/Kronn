@@ -313,7 +313,7 @@ describe('the media rows of ComfyUI and of an HTTP connection use the same chain
             owner="conn-x"
             model={<span>picker-image</span>}
             options={buildMediaOptions(connections, null)}
-            view={view}
+            {...(view === undefined ? {} : { view })}
             onChange={onChange}
           />
         </I18nProvider>,

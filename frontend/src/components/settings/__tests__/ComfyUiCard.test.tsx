@@ -223,12 +223,12 @@ describe('ComfyUiCard (KT-1381)', () => {
     fireEvent.focus(screen.getByTestId('comfyui-sampler-image'));
     fireEvent.click(screen.getByRole('option', { name: 'euler' }));
     await act(async () => { fireEvent.click(screen.getByTestId('comfyui-settings-save')); });
-    expect(setSettings).toHaveBeenCalledWith(expect.objectContaining({
+    expect(setSettings.mock.lastCall?.[0]).toStrictEqual({
       endpoint: null,
       install_dir: null,
-      image_settings: { steps: 12, cfg: null, sampler: 'euler', scheduler: null, denoise: undefined },
-      video_settings: { steps: 20, cfg: null, sampler: null, scheduler: null, denoise: undefined },
-    }));
+      image_settings: { steps: 12, cfg: null, sampler: 'euler', scheduler: null },
+      video_settings: { steps: 20, cfg: null, sampler: null, scheduler: null },
+    });
   });
 
   it('shows a refused setting instead of saving it silently', async () => {

@@ -469,7 +469,7 @@ Branch `archive/feat-0.13.0-portable-prototype-20260830`.
   [src: file: frontend/src/lib/projectRepositoryResourcesTab.ts#rememberProjectRepositoryResourcesTab].
 - The Overview shows the linked MCP count and companion repositories, and owns
   the project deletion controls [src: file: frontend/src/components/ProjectCard.tsx#projMcps]
-  [src: file: frontend/src/components/ProjectCard.tsx:2486-2501#ProjectLinkedRepos]
+  [src: file: frontend/src/components/ProjectCard.tsx:2488-2503#ProjectLinkedRepos]
   [src: file: frontend/src/components/ProjectCard.tsx#handleDeleteProject].
 - **Automations and Artifacts pages**: grouped by project; everything not
   linked to a project goes into « Général ».

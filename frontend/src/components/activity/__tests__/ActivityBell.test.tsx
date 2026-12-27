@@ -19,7 +19,9 @@ import { ACTIVITY_PUSH_COALESCE_MS } from '../../../hooks/useActivityOverview';
 const ws: { message?: (message: WsMessage) => void; connect?: () => void } = {};
 vi.mock('../../../hooks/useWebSocket', () => ({
   useWebSocket: (onMessage: (message: WsMessage) => void, onConnect?: () => void) => {
-    ws.message = onMessage; ws.connect = onConnect;
+    ws.message = onMessage;
+    if (onConnect) ws.connect = onConnect;
+    else delete ws.connect;
     return { connected: true, connectionState: 'connected' };
   },
 }));

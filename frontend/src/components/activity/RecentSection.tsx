@@ -56,7 +56,7 @@ export function RecentSection({ notifications, now, filter, unread, onLinkFollow
 
   const renderItem = (item: RecentItem) =>
     item.kind === 'notice'
-      ? <NoticeRow key={item.key} entry={item.entry} unread={isUnread(item)} onLinkFollowed={onLinkFollowed} />
+      ? <NoticeRow key={item.key} entry={item.entry} unread={isUnread(item)} {...(onLinkFollowed === undefined ? {} : { onLinkFollowed })} />
       : item.kind === 'error'
         ? <ServerErrorRow key={item.key} entry={item.entry} unread={isUnread(item)} />
         : <HistoryRow key={item.key} entry={item.entry} />;

@@ -671,8 +671,8 @@ export function AuditTimeline(props: AuditTimelineProps) {
                 onClose={() => setBriefingOpen(false)}
                 onSaved={() => { setBriefingOpen(false); props.onBriefingSaved(); }}
                 toast={props.toast}
-                linkedRepos={props.linkedRepos}
-                onLinkedReposChange={props.onLinkedReposChange}
+                {...(props.linkedRepos === undefined ? {} : { linkedRepos: props.linkedRepos })}
+                {...(props.onLinkedReposChange === undefined ? {} : { onLinkedReposChange: props.onLinkedReposChange })}
               />
             ) : (
               <div className="audit-tl-row">

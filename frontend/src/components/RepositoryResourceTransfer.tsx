@@ -99,9 +99,11 @@ export function RepositoryResourceTransfer({ plan, links, kronnExists, busy, onC
   const side = transferSide(plan.kind);
   const linked = links && includeLinked ? links.pending : [];
   const needsChoice = nativeChoice && paths.length > 1 && row.pathsDiverge;
+  const nativePath = nativeChoice ? chosen || paths[0] : undefined;
+  const destination = nativePath === undefined ? {} : { nativePath };
   const effects = describeTransfer({ ...plan, linked }, {
     kronnExists,
-    nativePath: nativeChoice ? chosen || paths[0] : undefined,
+    ...destination,
     formatDate: iso => formatResourceDate(iso, locale),
   });
   const label = plan.kind === 'publish_selected'
@@ -122,7 +124,7 @@ export function RepositoryResourceTransfer({ plan, links, kronnExists, busy, onC
           className="rr-button"
           data-tone="primary"
           disabled={busy || (needsChoice && !chosen)}
-          onClick={() => onConfirm({ nativePath: nativeChoice ? chosen || paths[0] : undefined, includeLinked })}
+          onClick={() => onConfirm({ ...destination, includeLinked })}
         >
           {busy && <Loader2 size={14} className="animate-spin" aria-hidden="true" />}
           {label}

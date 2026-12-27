@@ -779,13 +779,10 @@ export function AgentsSection({
       <AgentFallbackControl
         agentType={agentType}
         modes={modes}
-        pickers={slots.pickers}
-        extras={slots.extras}
-        tools={slots.tools}
-        hint={slots.hint}
+        {...slots}
         options={options}
         chains={overview?.chains ?? []}
-        cooldowns={overview?.cooldowns.filter((cooldown) => cooldown.agent === agentType)}
+        {...(overview ? { cooldowns: overview.cooldowns.filter(cooldown => cooldown.agent === agentType) } : {})}
         onClearCooldown={clearCooldown}
         onOpenAgent={(source) => {
           setExpandedAgents((current) => new Set(current).add(source));
@@ -810,22 +807,25 @@ export function AgentsSection({
   };
 
   /** KT-1706 — one image or video row of ComfyUI or of a connection, with its fallback. */
-  const renderMediaRow = (owner: string, mode: FallbackMode, model: ReactNode) => (
-    <ConnectionFallbackRow
-      key={`${owner}-${mode}`}
-      testId={`connection-fallback-${owner}-${mode}`}
-      mode={mode}
-      owner={owner}
-      model={model}
-      view={fallbackData.overview?.media?.find(view => view.owner === owner && view.mode === mode)}
-      options={buildMediaOptions(mediaConnections, comfyMedia, 'ComfyUI')}
-      onOpenConnection={openConnection}
-      onChange={async next => {
-        await configApi.setConnectionFallback({ owner, mode, fallback: next });
-        fallbackData.refetch();
-      }}
-    />
-  );
+  const renderMediaRow = (owner: string, mode: FallbackMode, model: ReactNode) => {
+    const view = fallbackData.overview?.media?.find(row => row.owner === owner && row.mode === mode);
+    return (
+      <ConnectionFallbackRow
+        key={`${owner}-${mode}`}
+        testId={`connection-fallback-${owner}-${mode}`}
+        mode={mode}
+        owner={owner}
+        model={model}
+        {...(view === undefined ? {} : { view })}
+        options={buildMediaOptions(mediaConnections, comfyMedia, 'ComfyUI')}
+        onOpenConnection={openConnection}
+        onChange={async next => {
+          await configApi.setConnectionFallback({ owner, mode, fallback: next });
+          fallbackData.refetch();
+        }}
+      />
+    );
+  };
 
   /** The « Models and fallbacks » block of ComfyUI: its image and video rows. */
   const renderComfyBlock = (pickers: Record<'image' | 'video', ReactNode>) => (
@@ -918,7 +918,7 @@ export function AgentsSection({
   const localAgents = fleetAgents.filter(agent => agent.agent_type === 'Ollama');
   // Remember a direct link while discovery runs. The install list is itself
   // a tab, so selecting it also survives the first successful install.
-  const selectedCli = cliAgents.some(agent => agent.agent_type === cliTab) ? cliTab
+  const selectedCli = cliTab !== undefined && cliAgents.some(agent => agent.agent_type === cliTab) ? cliTab
     : missingCliAgents.length && (cliTab === 'install' || missingCliAgents.some(agent => agent.agent_type === cliTab))
       ? 'install' : cliAgents[0]?.agent_type ?? 'install';
   if (!cliTab && allCliAgents.length) setCliTab(selectedCli);
@@ -1029,6 +1029,7 @@ export function AgentsSection({
   /** What the catalogue says about the pickers of a card: one muted line inside its block, under the title. */
   const renderCatalogHint = (agentType: AgentType) => {
     const target = catalog.catalog?.targets.find(view => view.runtime_target_id === modelRuntimeTargetId(agentType));
+    const reason = target?.last_error_reason;
     return (
       <CatalogHint
         t={t}
@@ -1036,7 +1037,7 @@ export function AgentsSection({
         failed={Boolean(catalog.error)}
         empty={!catalog.loading && !catalog.error && !target?.models.length}
         stale={Boolean(target?.stale)}
-        reason={target?.last_error_reason}
+        {...(reason === undefined ? {} : { reason })}
         onReload={catalog.refetch}
       />
     );
@@ -1046,13 +1047,14 @@ export function AgentsSection({
    *  one row per mode, « Mode · [model ▾] [effort ▾] → fallback ». */
   const renderModelsBlock = (agent: AgentDetection) => {
     const pickers = renderTierPickers(agent);
+    const extras = pickers && renderTierEfforts(agent);
     return (
       <div className="set-agent-models-block" data-testid={`agent-models-${agent.agent_type}`}>
-        {renderFallbackControl(agent.agent_type, {
+        {renderFallbackControl(agent.agent_type, pickers && {
           pickers,
-          extras: pickers && renderTierEfforts(agent),
-          tools: pickers && renderModelTools(agent),
-          hint: pickers && renderCatalogHint(agent.agent_type),
+          ...(extras === undefined ? {} : { extras }),
+          tools: renderModelTools(agent),
+          hint: renderCatalogHint(agent.agent_type),
         })}
       </div>
     );
@@ -1677,7 +1679,15 @@ export function AgentsSection({
   // catalogue are sections of Settings of their own; with `sections` the page
   // places them, without it they stay inside this one, as before.
   const split = sections !== undefined;
-  const compressionPart = <CompressionSection agents={agents} onActivated={refetchAgents} toast={toast} ignoredAgents={readsUserConfig ? undefined : RTK_HOOK_IGNORED_AGENTS} t={t} />;
+  const compressionPart = (
+    <CompressionSection
+      agents={agents}
+      onActivated={refetchAgents}
+      toast={toast}
+      {...(readsUserConfig ? {} : { ignoredAgents: RTK_HOOK_IGNORED_AGENTS })}
+      t={t}
+    />
+  );
   const localRows = localAgents.map(agent => (
               <div
                 key={agent.agent_type}

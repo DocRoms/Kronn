@@ -30,7 +30,7 @@ export function reportNativeBuild(phase: string) {
   const known = active || phase === 'failed' || phase === 'blocked' || phase === 'ready';
   setNotices('native', known ? [{
     id: phase, kind: 'native_build', category: 'kronn', args: [phase],
-    dismiss: active ? undefined : () => {},
+    ...(active ? {} : { dismiss: () => {} }),
   }] : []);
 }
 
@@ -103,7 +103,7 @@ export function useSystemNotices(resetError: string | null, dismissResetError: (
           id: latest,
           kind: 'update_available',
           args: [info.current, latest],
-          link: info.release_url ?? undefined,
+          ...(info.release_url == null ? {} : { link: info.release_url }),
           external: true,
           category: 'kronn',
           dismiss: () => safeSetItem(UPDATE_DISMISS_KEY, latest),

@@ -164,7 +164,7 @@ export function RevalidateAudit({
     setPhase({ kind: 'running', step: 0, total: plan?.agent_steps.length ?? 0, file: '' });
     try {
       await projectsApi.revalidateAuditStream(project.id, {
-        agent, tier, connection_id: connectionId ?? undefined,
+        agent, tier, ...(connectionId == null ? {} : { connection_id: connectionId }),
         ...(deterministicOnly ? { deterministic_only: true } : {}),
         // KT-1324 — the human's word that no agent of a previous run is alive.
         ...(acceptUnverifiedAgents ? { accept_unverified_agents: true } : {}),
@@ -176,7 +176,7 @@ export function RevalidateAudit({
           if (!info) { runningRef.current = false; return; }
           settled({ kind: 'done', info });
         },
-        onError: (message, errorCode) => settled({ kind: 'error', message, retry: 'run', errorCode }),
+        onError: (message, errorCode) => settled({ kind: 'error', message, retry: 'run', ...(errorCode === undefined ? {} : { errorCode }) }),
       }, controller.signal);
     } catch (e) {
       settled({ kind: 'error', message: String(e instanceof Error ? e.message : e), retry: 'run' });

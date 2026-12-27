@@ -87,11 +87,11 @@ export function AgentFallbackControl({ agentType, modes, pickers, extras, tools,
             model={pickers?.[mode]}
             extra={extras?.[mode]}
             links={links}
-            view={view}
+            {...(view === undefined ? {} : { view })}
             inherited={view?.inherited ?? inheritedAfter(chains, agentType, mode, links)}
             options={options}
             maxLinks={1}
-            onOpenAgent={onOpenAgent}
+            {...(onOpenAgent === undefined ? {} : { onOpenAgent })}
             onChange={async (next) => onChange(mode, next[0] ?? null)}
           />
         );

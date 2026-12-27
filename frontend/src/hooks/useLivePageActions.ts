@@ -206,9 +206,9 @@ export function useLivePageActions(onUnavailable: () => void): UseLivePageAction
     setActiveAction({
       ...intent,
       activation,
-      card: running,
-      previous: running ? undefined : latest,
-      trustNotice: !running && trust?.trust?.invalidated_reason ? trust.trust.invalidated_reason : undefined,
+      ...(running ? { card: running } : {}),
+      ...(!running && latest ? { previous: latest } : {}),
+      ...(!running && trust?.trust?.invalidated_reason ? { trustNotice: trust.trust.invalidated_reason } : {}),
     });
     if (running || !offer || !prefillsFromPage(offer)) return;
     // The card opens at once; its fields fill when the row's values arrive.
@@ -255,7 +255,9 @@ export function useLivePageActions(onUnavailable: () => void): UseLivePageAction
         if (activationRef.current !== activationAtLaunch) return;
         activationRef.current += 1;
         setActiveAction({
-          ...intent, activation: activationRef.current, card, trustNotice,
+          ...intent, activation: activationRef.current,
+          ...(card ? { card } : {}),
+          ...(trustNotice ? { trustNotice } : {}),
           ...(outcomeUnknown ? { outcomeUnknown } : {}),
         });
       };

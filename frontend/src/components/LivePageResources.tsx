@@ -188,7 +188,7 @@ export function LivePageResources({ pageId, onNavigateWorkflow }: Props) {
                   busy={promoting === `${use.workflowId}:${use.step}:${resource.kind}:${resource.id}`}
                   onPromote={(label, shadowId) => { void promote(resource, use, label, shadowId); }}
                   onEditShadows={(change, saved) => { void editShadows(use, change, saved); }}
-                  onNavigateWorkflow={onNavigateWorkflow}
+                  {...(onNavigateWorkflow === undefined ? {} : { onNavigateWorkflow })}
                   t={t}
                 />
               ))}

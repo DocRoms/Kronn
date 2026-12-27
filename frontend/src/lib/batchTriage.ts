@@ -66,7 +66,7 @@ export function parseBatchTriageResult(content: string): { result: BatchTriageRe
   const heading = lines.find(l => /^\s*#{1,3}\s+\S/.test(l));
   if (heading) {
     const m = heading.replace(/^\s*#{1,3}\s+/, '').match(/\b([A-Z]+-\d+)\b/);
-    if (m) res.ticket_id = m[1];
+    if (m?.[1]) res.ticket_id = m[1];
   }
 
   // verdict: explicit "**Verdict :** X" OR a known verdict phrase anywhere near the top.

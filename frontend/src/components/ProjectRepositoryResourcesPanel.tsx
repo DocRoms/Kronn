@@ -826,7 +826,7 @@ export function ProjectRepositoryResourcesPanel({ projectId, onAttentionChange, 
       {transfer && (
         <RepositoryResourceTransfer
           plan={transfer}
-          links={transferKindSide ? transferLinks(graph, transfer.rows[0], transferKindSide) : undefined}
+          {...(transferKindSide ? { links: transferLinks(graph, transfer.rows[0], transferKindSide) } : {})}
           kronnExists={kronnExists}
           busy={busyKey !== null}
           onConfirm={choice => { void confirmTransfer(transfer, choice); }}
@@ -854,7 +854,7 @@ export function ProjectRepositoryResourcesPanel({ projectId, onAttentionChange, 
           busy={busyKey !== null}
           onApprove={() => { void approve(sheetRow); }}
           onReject={() => { void reject(sheetRow); }}
-          onAddKey={onAddKey}
+          {...(onAddKey === undefined ? {} : { onAddKey })}
           onClose={() => setSheet(null)}
         />
       )}
@@ -862,7 +862,7 @@ export function ProjectRepositoryResourcesPanel({ projectId, onAttentionChange, 
         <RepositorySkillMigration
           projectId={projectId}
           canWrite={canWrite}
-          onOpenGit={onOpenGit}
+          {...(onOpenGit === undefined ? {} : { onOpenGit })}
           onClose={migrated => {
             setMigrationOpen(false);
             if (migrated) void refresh(projectId);

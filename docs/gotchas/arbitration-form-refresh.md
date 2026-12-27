@@ -20,7 +20,7 @@ The form's draft, selection and in-flight guard are local state/refs.
 [src: commit: 6503ecd14af145a5f668e1afd845b6f839abc7ef]
 `[src: file: frontend/src/pages/DiscussionsPage.tsx#reloadDiscussion]`
 `[src: file: frontend/src/pages/DiscussionsPage.tsx#reconcileLoadedDiscussion]`
-`[src: file: frontend/src/components/MessageBubble.tsx:1329-1339#sources]`
+`[src: file: frontend/src/components/MessageBubble.tsx:1330-1340#sources]`
 `[src: file: frontend/src/components/DiscussionQuestionCard.tsx:100-114]`
 
 ## Deterministic local evidence
@@ -51,7 +51,7 @@ stable, and supplies fresh values through a per-message React context. Polling
 is unchanged and citation verdicts still update. Question/planning-card keys
 include the discussion, message and fence identity, so changing the question
 does not transfer the previous draft.
-`[src: file: frontend/src/components/MessageBubble.tsx:2291-2295#MarkdownRenderContext@use]`
+`[src: file: frontend/src/components/MessageBubble.tsx:2292-2296#MarkdownRenderContext@use]`
 `[src: file: frontend/src/components/MessageBubble.tsx#MarkdownPre]`
 `[src: file: frontend/src/components/MessageBubble.tsx#discussionMdComponents]`
 `[src: file: frontend/src/components/MessageBubble.tsx#renderContext]`

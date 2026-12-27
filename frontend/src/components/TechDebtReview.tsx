@@ -514,7 +514,7 @@ export function TechDebtReview({
                   installedAgentTypes={installedAgentTypes}
                   targets={talkTargets ?? defaultCompareTargets(talkChoices.slice(0, 1), 'default')}
                   onTargetsChange={targets => setTalkTargets(targets ?? defaultCompareTargets(talkChoices, 'default'))}
-                  modelTiers={modelTiers}
+                  {...(modelTiers === undefined ? {} : { modelTiers })}
                   onTalkChanged={onReload}
                   onOpenDiscussion={(id) => { onOpenDiscussion(id); onClose(); }}
                 />

@@ -993,18 +993,19 @@ export function ProjectCard({
         kind: resumeRunId ? null : 'Full',
         resume_run_id: resumeRunId,
         // KT-1131 — retry only these failed steps of the resumed run.
-        retry_steps: resumeRunId && options.retrySteps ? options.retrySteps : undefined,
+        ...(resumeRunId && options.retrySteps ? { retry_steps: options.retrySteps } : {}),
         // KT-1211 — also redo inherited steps the sources moved under.
-        redo_steps: resumeRunId && options.redoSteps ? options.redoSteps : undefined,
+        ...(resumeRunId && options.redoSteps ? { redo_steps: options.redoSteps } : {}),
         // KT-1169 — the confirmed choice to replay the whole audit.
-        fresh: options.fresh ? true : undefined,
+        ...(options.fresh ? { fresh: true } : {}),
         // KT-1324 — the human's word that no agent runs, after a refusal for a
         // process table Kronn could not read.
-        accept_unverified_agents: options.acceptUnverifiedAgents ? true : undefined,
+        ...(options.acceptUnverifiedAgents ? { accept_unverified_agents: true } : {}),
         // The run's own connection is the server's to inherit when it resumes
         // that run (it falls back to the agent's default if that connection was
         // deleted since); any other launch sends the connection the panel shows.
-        connection_id: (onRun && launchFromRun ? null : selectedAuditConnectionId) ?? undefined,
+        ...(!(onRun && launchFromRun) && selectedAuditConnectionId != null
+          ? { connection_id: selectedAuditConnectionId } : {}),
       }, {
         onTemplateInstalled: () => {},
         // 0.8.3 TD #274 — backend-authoritative wallclock for the
@@ -1134,9 +1135,9 @@ export function ProjectCard({
           setAuditLaunchError({
             message: t('audit.streamError', error || 'unknown error'),
             retry,
-            confirmUnverified: isUnverifiedAgentsRefusal(errorCode)
-              ? () => { void handleFullAuditRef.current({ ...retryOptions, acceptUnverifiedAgents: true }); }
-              : undefined,
+            ...(isUnverifiedAgentsRefusal(errorCode) ? {
+              confirmUnverified: () => { void handleFullAuditRef.current({ ...retryOptions, acceptUnverifiedAgents: true }); },
+            } : {}),
           });
           setAuditCompletedTick((t) => t + 1);
           onRefetch();
@@ -1173,8 +1174,9 @@ export function ProjectCard({
     });
     try {
       await projectsApi.partialAuditStream(proj.id, {
-        agent: selectedAuditAgent, tier: selectedAuditTier, steps, connection_id: selectedAuditConnectionId ?? undefined,
-        accept_unverified_agents: acceptUnverifiedAgents ? true : undefined,
+        agent: selectedAuditAgent, tier: selectedAuditTier, steps,
+        ...(selectedAuditConnectionId != null ? { connection_id: selectedAuditConnectionId } : {}),
+        ...(acceptUnverifiedAgents ? { accept_unverified_agents: true } : {}),
       }, {
         onStepStart: (step, total, file) => {
           setAuditStep(step);
@@ -1249,9 +1251,9 @@ export function ProjectCard({
           setAuditLaunchError({
             message: t('audit.partialStreamError', error || 'unknown error'),
             retry,
-            confirmUnverified: isUnverifiedAgentsRefusal(errorCode)
-              ? () => { void startPartialAuditRef.current(steps, true); }
-              : undefined,
+            ...(isUnverifiedAgentsRefusal(errorCode) ? {
+              confirmUnverified: () => { void startPartialAuditRef.current(steps, true); },
+            } : {}),
           });
           setAuditCompletedTick((t) => t + 1);
           onRefetch();
@@ -1632,7 +1634,7 @@ export function ProjectCard({
       <TdTasksButton project={proj} auditActive={auditActive} toast={toast} />
       {!auditActive && !resumableAudit && driftStatus && (
         <>
-          <TemplateUpdateBadge update={driftStatus.template_update} />
+          <TemplateUpdateBadge {...(driftStatus.template_update === undefined ? {} : { update: driftStatus.template_update })} />
           <PlaceholderDocsBadge docs={driftStatus.placeholder_docs ?? []} onRun={steps => { void startPartialAudit(steps); }} />
         </>
       )}
@@ -2011,7 +2013,7 @@ export function ProjectCard({
         open={verifyDocsOpen}
         onOpenChange={setVerifyDocsOpen}
         hideTrigger
-        drift={driftStatus}
+        {...(driftStatus === undefined ? {} : { drift: driftStatus })}
         reconfirmCount={docProvenanceCount}
         docStateUnknown={docStateUnknown}
         onUpdateStale={(steps) => { setVerifyDocsOpen(false); void startPartialAudit(steps); }}
@@ -2480,7 +2482,7 @@ export function ProjectCard({
                 project={proj}
                 auditActive={auditActive}
                 agents={agents}
-                modelTiers={modelTiers}
+                {...(modelTiers === undefined ? {} : { modelTiers })}
                 toast={toast}
                 onOpenDiscussion={onOpenDiscussion}
                 onNavigate={onNavigate}
@@ -2785,7 +2787,7 @@ export function ProjectCard({
                   <>
                   <AiDocViewer
                     projectId={proj.id}
-                    initialExpandFolder={docDeepLink}
+                    {...(docDeepLink === undefined ? {} : { initialExpandFolder: docDeepLink })}
                     banner={banner}
                     staleSections={driftStatus?.stale_sections ?? []}
                     onOpenDocState={() => setVerifyDocsOpen(true)}
@@ -2878,7 +2880,7 @@ export function ProjectCard({
                   <TemplateUpdateNotice
                     key={proj.id}
                     projectId={proj.id}
-                    update={driftStatus?.template_update}
+                    {...(driftStatus?.template_update === undefined ? {} : { update: driftStatus?.template_update })}
                     onRunSteps={steps => { void startPartialAudit(steps); }}
                     onChanged={() => { onRefetch(); onRefetchDrift(proj.id); }}
                   />
@@ -2988,7 +2990,7 @@ export function ProjectCard({
                         project={proj}
                         auditActive={auditActive}
                         agents={agents}
-                        modelTiers={modelTiers}
+                        {...(modelTiers === undefined ? {} : { modelTiers })}
                         toast={toast}
                         onOpenDiscussion={onOpenDiscussion}
                         onNavigate={onNavigate}
@@ -3017,7 +3019,7 @@ export function ProjectCard({
                   projectId={proj.id}
                   refreshTrigger={auditCompletedTick}
                   selectedRunId={selectedAuditRunId}
-                  onOpenHistory={detailMode ? () => sidePanel.open('audits') : undefined}
+                  {...(detailMode ? { onOpenHistory: () => sidePanel.open('audits') } : {})}
                 />
               </>
             )}

@@ -96,9 +96,21 @@ export function CollectionSectionView<TItem>(props: CollectionSectionViewProps<T
     {collapsible && <ChevronRight size={12} className="collection-section-chevron" data-expanded={!collapsed} aria-hidden="true" />}
     {section.icon && <span className="collection-section-icon" aria-hidden="true">{section.icon}</span>}
     <span className="collection-section-label">{section.label}</span>
-    {count != null && count !== '' && <Spoken className="collection-section-count" text={count} spoken={section.countLabel} />}
+    {count != null && count !== '' && (
+      <Spoken
+        className="collection-section-count"
+        text={count}
+        {...(section.countLabel ? { spoken: section.countLabel } : {})}
+      />
+    )}
     {section.meta && <span className="collection-section-meta" data-tone={section.metaTone ?? 'neutral'}>{section.meta}</span>}
-    {(section.badge ?? 0) > 0 && <Spoken className="collection-section-badge" text={section.badge ?? 0} spoken={section.badgeLabel} />}
+    {(section.badge ?? 0) > 0 && (
+      <Spoken
+        className="collection-section-badge"
+        text={section.badge ?? 0}
+        {...(section.badgeLabel ? { spoken: section.badgeLabel } : {})}
+      />
+    )}
   </>;
 
   return (
