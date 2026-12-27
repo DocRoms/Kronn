@@ -267,7 +267,7 @@ human turn. Removing that allowance explicitly does not remove structural
 guards: only attached, not-already-scheduled targets can run, delegation depth
 remains bounded and local handoffs retain a fixed ceiling. A typed wake to a
 joined CLI never silently substitutes a native responder.
-[src: file: backend/src/models/setup.rs:1302-1313#agent_handoff_paid_limit]
+[src: file: backend/src/models/setup.rs:1305-1316#agent_handoff_paid_limit]
 [src: file: backend/src/db/discussions.rs:2020-2021#MAX_AGENT_HANDOFF_DEPTH]
 [src: file: backend/src/db/discussions.rs:2025-2060#agent_handoff_root]
 [src: file: backend/src/db/discussions.rs:2268-2308#cli_mention_targets]

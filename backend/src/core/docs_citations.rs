@@ -2,8 +2,8 @@
 //!
 //! Stricter than the runtime verifier it reuses: a doc citation must name a
 //! regular file by its path from the repo root (no basename or suffix walk, no
-//! absolute path) and carry a line or range that exists. Only a binary file
-//! may be cited without a line. Fenced code and placeholder examples are skipped.
+//! absolute path) and identify a unique definition or a valid range. Only a
+//! binary file may be cited by path alone. Fenced code and placeholder examples are skipped.
 //! A `#symbol` anchor (KT-1074) must appear as a word inside the cited lines,
 //! and open them when they contain its definition.
 //!
@@ -18,7 +18,8 @@ mod merge_tests;
 use crate::core::anti_halluc::{
     anchor_miss_detail, doc_anchor_miss, file_citation_anchored, is_binary_file,
     line_bounds_status, markers_at, partition_inline_code, resolve_in_root, scan_fences,
-    secret_line_refusal, strip_inline_code, AnchorMiss, Jailed, SourceStatus,
+    secret_content_refusal, secret_line_refusal, strip_inline_code, AnchorMiss, DefinitionIndex,
+    Jailed, SourceStatus,
 };
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -81,6 +82,7 @@ fn check_reference(
     lines: Option<(usize, usize)>,
     anchor: Option<&str>,
     root: &Path,
+    index: &mut DefinitionIndex,
 ) -> Option<(String, Option<MovedAnchor>)> {
     let rel = Path::new(path);
     if rel.has_root() {
@@ -89,6 +91,31 @@ fn check_reference(
             None,
         ));
     }
+    if let (None, Some(symbol)) = (lines, anchor) {
+        if let Jailed::Inside(literal) =
+            resolve_in_root(root, Path::new(&format!("{path}#{symbol}")))
+        {
+            if literal.is_file() {
+                if !matches!(resolve_in_root(root, rel), Jailed::Missing) {
+                    return Some((
+                        "ambiguous filename and symbol — cite a line range".into(),
+                        None,
+                    ));
+                }
+                if let Some((_, detail)) =
+                    secret_content_refusal(root, Path::new(&format!("{path}#{symbol}")), &literal)
+                {
+                    return Some((detail, None));
+                }
+                return (!is_binary_file(&literal)).then(|| {
+                    (
+                        "no line: cite the literal file with a line range".into(),
+                        None,
+                    )
+                });
+            }
+        }
+    }
     let found = match resolve_in_root(root, rel) {
         Jailed::Inside(found) => found,
         Jailed::Missing => return Some((format!("file not found: {path}"), None)),
@@ -96,6 +123,15 @@ fn check_reference(
     };
     if !found.is_file() {
         return Some((format!("not a file: {path}"), None));
+    }
+    if let (None, Some(symbol)) = (lines, anchor) {
+        if let Some((_, detail)) = secret_content_refusal(root, rel, &found) {
+            return Some((detail, None));
+        }
+        return index
+            .resolve(&found, symbol)
+            .err()
+            .map(|detail| (detail, None));
     }
     match lines {
         None if is_binary_file(&found) => None,
@@ -209,6 +245,14 @@ fn span_label(start: usize, end: usize) -> String {
 
 /// Every failing `file:` citation of one doc, prose and backticked alike.
 pub fn check_doc(text: &str, root: &Path) -> Vec<DocCitationFailure> {
+    check_indexed_doc(text, root, &mut DefinitionIndex::default())
+}
+
+fn check_indexed_doc(
+    text: &str,
+    root: &Path,
+    index: &mut DefinitionIndex,
+) -> Vec<DocCitationFailure> {
     let fences = scan_fences(text, &['`'], false);
     let visible: Vec<&str> = text
         .lines()
@@ -246,7 +290,7 @@ pub fn check_doc(text: &str, root: &Path) -> Vec<DocCitationFailure> {
                 return None;
             }
             let (path, lines, anchor) = file_citation_anchored(&citation)?;
-            let (reason, moved) = check_reference(&path, lines, anchor.as_deref(), root)?;
+            let (reason, moved) = check_reference(&path, lines, anchor.as_deref(), root, index)?;
             Some(DocCitationFailure {
                 line,
                 citation,
@@ -301,12 +345,13 @@ fn corpus(root: &Path) -> Vec<PathBuf> {
 
 /// Every failing citation of the checked doc trees, as `(doc, failure)`.
 pub fn check_corpus(root: &Path) -> Vec<(PathBuf, DocCitationFailure)> {
+    let mut index = DefinitionIndex::default();
     let mut failures = Vec::new();
     for doc in corpus(root) {
         let Ok(text) = std::fs::read_to_string(root.join(&doc)) else {
             continue;
         };
-        for failure in check_doc(&text, root) {
+        for failure in check_indexed_doc(&text, root, &mut index) {
             failures.push((doc.clone(), failure));
         }
     }
@@ -1820,6 +1865,25 @@ mod tests {
         assert_eq!(run.verdict.warnings.len(), 1);
         assert_eq!(ReanchorTarget::parse("  "), None);
         assert_eq!(ReanchorTarget::parse("1"), Some(ReanchorTarget::All));
+    }
+
+    #[test]
+    fn a_unique_definition_and_a_legacy_use_survive_the_same_gate() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let file = root.join("a.rs");
+        std::fs::write(&file, "fn run() {}\nrun();\n").unwrap();
+        let stable = "[src: file: a.rs#run]";
+        assert!(check_doc(&format!("{stable} [src: file: a.rs:2#run@use]"), root).is_empty());
+        std::fs::write(&file, "\nfn run() {}\nrun();\n").unwrap();
+        assert!(check_doc(stable, root).is_empty());
+        std::fs::write(&file, "fn run() {}\nfn run() {}\n").unwrap();
+        let failures = check_doc(stable, root);
+        assert_eq!(failures.len(), 1);
+        assert!(failures[0].reason.contains("[1, 2]"));
+        assert!(failures[0].moved.is_none());
+        assert!(!check_doc("[src: file: a.rs#missing]", root).is_empty());
+        assert!(!check_doc("[src: file: a.rs#run@use]", root).is_empty());
     }
 
     /// The gate itself: every citation in the repo's docs resolves. CI sets

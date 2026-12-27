@@ -107,7 +107,7 @@ an unavailable or deliberately replaced model is not forced back into a retry.
 [src: file: frontend/src/lib/externalAgentIdentity.ts:66-82#externalAgentTargets]
 [src: file: backend/src/models/quick.rs:509-513#connection_id]
 [src: file: frontend/src/lib/compareTargets.ts:5-9#CompareTarget]
-[src: file: backend/src/db/batch_launch.rs:469-518#connection_tier_model]
+[src: file: backend/src/db/batch_launch.rs:477-526#connection_tier_model]
 
 ## Credential handling
 
@@ -129,7 +129,7 @@ encrypted with the instance key in the `stored_credentials` table since 0.14.3
 `config.toml` without them. `#[ts(skip)]` only keeps the value out of the
 generated TypeScript model. See [key-management.md](key-management.md).
 [src: file: backend/src/core/credential_store.rs:347-350#sync_for_save]
-[src: file: backend/src/models/setup.rs:1497-1502#ApiKey]
+[src: file: backend/src/models/setup.rs:1502-1507#ApiKey]
 
 Deletion is not transactional across SQLite and the local configuration. Kronn
 deletes the connection row first, then removes the matching token entry from a
@@ -170,7 +170,7 @@ identity source once the detailed discussion is loaded. OpenAI-compatible
 usage markers are also counted for `Custom`, so OpenRouter token totals follow
 the same per-turn aggregation as LiteLLM and NVIDIA.
 [src: file: frontend/src/lib/externalAgentIdentity.ts:81-107#discussionConnectionId]
-[src: file: backend/src/agents/runner.rs:18104-18132#ollama_tokens]
+[src: file: backend/src/agents/runner.rs:18105-18133#ollama_tokens]
 
 Aliases are unique without regard to case. If an alias is already owned by
 another connection, create or update fails instead of silently routing to the
@@ -331,7 +331,7 @@ those tokens ahead of the call.
   generation accepts the connection's id, alias or display name; a refusal
   lists the connections that can generate the requested modality.
   [src: file: backend/src/api/orchestration.rs:25536-25545#task_worker_catalogue]
-  [src: file: backend/scripts/disc-introspection-mcp.py:6692-6707#call_agent_list]
+  [src: file: backend/scripts/disc-introspection-mcp.py:6691-6706#call_agent_list]
   [src: file: backend/src/db/external_api_connections.rs:201-219#resolve]
   [src: file: backend/src/api/media.rs:152-221#ConnectionReference]
   [src: file: backend/src/api/media.rs:513-542#usable_connections]

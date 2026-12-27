@@ -363,6 +363,17 @@ mod tests {
     }
 
     #[test]
+    fn a_definition_without_a_line_must_still_resolve_during_an_audit() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("code.py");
+        let claim = "Claim [src: file: code.py#run].";
+        fs::write(&path, "def run(): pass\n").unwrap();
+        assert!(lint_step_file(claim, &[dir.path()]).is_clean());
+        fs::write(&path, "run()\n").unwrap();
+        assert!(!lint_step_file(claim, &[dir.path()]).is_clean());
+    }
+
+    #[test]
     fn a_dash_range_passes_the_enforce_gate_like_a_hyphen_range() {
         let dir = tempdir().unwrap();
         fs::write(dir.path().join("long.md"), "x\n".repeat(30)).unwrap();

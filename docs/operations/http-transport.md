@@ -71,9 +71,9 @@ spent 1 500 000 cumulative input tokens (`KRONN_HTTP_AUDIT_STEP_INPUT_BUDGET`;
 the estimated prompt counts when the provider reports no usage). Tool results
 are not clamped on this wire, and discussion round caps still follow the
 advertised window (KT-998).
-[src: file: backend/src/agents/runner.rs:9974-9976#HOSTED_STEP_CTX_BUDGET]
-[src: file: backend/src/agents/runner.rs:9978-9980#HOSTED_AUDIT_STEP_INPUT_BUDGET]
-[src: file: backend/src/agents/runner.rs:14821-14836#audit_budget_spent]
+[src: file: backend/src/agents/runner.rs:9975-9977#HOSTED_STEP_CTX_BUDGET]
+[src: file: backend/src/agents/runner.rs:9979-9981#HOSTED_AUDIT_STEP_INPUT_BUDGET]
+[src: file: backend/src/agents/runner.rs:14822-14837#audit_budget_spent]
 
 Full audits check changed documents against the final documentary gate during
 each step. Comma-bundled file references (including a repeated `file:` prefix)
@@ -114,7 +114,7 @@ Partial files remain in place. This failure does not automatically retry the
 request after tool execution or replay that effect (KT-955).
 [src: file: backend/src/agents/http_diagnostics.rs:36-50#failure_summary]
 [src: file: backend/src/api/audit/validation.rs:240-280#with_http_diagnostics]
-[src: file: backend/src/agents/runner.rs:10888#HTTP_PROVIDER_MAX_ATTEMPTS]
+[src: file: backend/src/agents/runner.rs:10887-10889#HTTP_PROVIDER_MAX_ATTEMPTS]
 
 A request that fails before any HTTP status names, for each attempt, what
 ended it, after how long, and the transport error chain without the URL. A
@@ -329,7 +329,7 @@ is the value for `media_generate`'s `reference_asset_ids`. `media_generate` also
 accepts the exact filename of exactly one image of the same discussion, and an
 unknown reference is refused with the list of this discussion's usable images.
 A refused generation is reported to the runner as a failed tool call.
-[src: file: backend/src/api/media.rs:2454-2470#unknown_reference_error]
+[src: file: backend/src/api/media.rs:2506-2522#unknown_reference_error]
 
 `read_file` accepts only file paths registered to the current discussion, even
 without a project. This exception grants no directory listing or writing rights;

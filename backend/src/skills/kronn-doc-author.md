@@ -60,7 +60,7 @@ EXCEPT `user`, which carries an identity:
 
 | kind | trust | when to use |
 |---|---|---|
-| `file` | **HIGH** | A path under the project root. Optional `:line` or `:start-end`. **Mechanically verified by Kronn.** |
+| `file` | **HIGH** | A path under the project root. For a unique definition use `path#symbol` unless line numbers are requested. Use `:line` or `:start-end` for other text and `:start-end#symbol@use` for calls. **Mechanically verified by Kronn.** |
 | `url` | HIGH if recent | External docs / spec. Not network-checked (SSRF-safe). |
 | `user` | **HIGH** | A traceable human declaration (`user:<id>:<date>: <ref>`). |
 | `commit` | HIGH if recent | A commit hash. `unchecked`. |

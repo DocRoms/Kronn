@@ -878,6 +878,16 @@ fn check_file_line(
     line: usize,
     end: Option<usize>,
 ) -> Result<(), EvidenceFault> {
+    check_file_target(roots, path, line, end, None)
+}
+
+fn check_file_target(
+    roots: &[PathBuf],
+    path: &str,
+    line: usize,
+    end: Option<usize>,
+    symbol: Option<&str>,
+) -> Result<(), EvidenceFault> {
     // Refused before any lookup: whether a file outside exists is not told.
     let escapes = Path::new(path).components().any(|part| {
         !matches!(
@@ -892,9 +902,10 @@ fn check_file_line(
     }
     let mut refusal = None;
     for root in roots {
-        match check_file_line_in(root, path, line, end) {
+        match check_file_line_in(root, path, line, end, symbol) {
             Ok(()) => return Ok(()),
             // The first tree that holds the file says why its line is refused.
+            Err(Some(reason)) if symbol.is_some() => return Err(reason),
             Err(Some(reason)) => refusal = refusal.or(Some(reason)),
             Err(None) => {}
         }
@@ -910,6 +921,7 @@ fn check_file_line_in(
     path: &str,
     line: usize,
     end: Option<usize>,
+    symbol: Option<&str>,
 ) -> Result<(), Option<EvidenceFault>> {
     use crate::core::anti_halluc::{resolve_in_root, secret_line_refusal, Jailed};
     let rel = Path::new(path);
@@ -942,6 +954,17 @@ fn check_file_line_in(
     let inside = file.strip_prefix(&real_root).map_err(|_| unreadable())?;
     let bytes = crate::core::rooted_io::read_capped(&real_root, inside, EVIDENCE_FILE_CAP_BYTES)
         .map_err(|_| unreadable())?;
+    if let Some(symbol) = symbol {
+        let target = format!("{path}#{symbol}");
+        if matches!(resolve_in_root(root, Path::new(&target)), Jailed::Inside(_)) {
+            return Err(Some(EvidenceFault::Unreadable { path: target }));
+        }
+        let mut index = crate::core::anti_halluc::DefinitionIndex::default();
+        return index
+            .resolve_with(&file, symbol, || String::from_utf8(bytes).ok())
+            .map(|_| ())
+            .map_err(|_| Some(EvidenceFault::Unreadable { path: target }));
+    }
     let newlines = bytes.iter().filter(|byte| **byte == b'\n').count();
     let lines = newlines + usize::from(bytes.last().is_some_and(|byte| *byte != b'\n'));
     if line == 0 || last < line || last > lines {
@@ -974,6 +997,13 @@ fn resolve_evidence(evidence: &str, scope: &EvidenceScope) -> Result<Citations, 
             found.grounded += 1;
         } else if let Some((path, line, end)) = file_citation(word) {
             check_file_line(scope.roots, path, line, end)?;
+            found.grounded += 1;
+        } else if let Some((path, symbol)) = word.rsplit_once('#').filter(|(path, symbol)| {
+            !path.contains(':')
+                && crate::core::anti_halluc::is_anchor_symbol(symbol)
+                && crate::core::anti_halluc::looks_like_file_anchor(word)
+        }) {
+            check_file_target(scope.roots, path, 1, None, Some(symbol))?;
             found.grounded += 1;
         }
     }
@@ -1873,6 +1903,22 @@ mod tests {
             assert_eq!(read.len(), 1, "{evidence}");
             assert!(reason.contains(why), "{evidence}: {reason}");
         }
+    }
+
+    #[test]
+    fn stable_shadow_evidence_requires_a_definition() {
+        let env = env();
+        let file = env.dir.path().join("src/a.rs");
+        let roots = [env.dir.path().to_owned()];
+        let scope = EvidenceScope {
+            roots: &roots,
+            ctx: &env.ctx,
+            tokens: &env.tokens,
+        };
+        std::fs::write(&file, "fn run() {}\n").unwrap();
+        assert!(resolve_evidence("[src: file: src/a.rs#run]", &scope).is_ok());
+        std::fs::write(&file, "run();\n").unwrap();
+        assert!(resolve_evidence("[src: file: src/a.rs#run]", &scope).is_err());
     }
 
     #[test]

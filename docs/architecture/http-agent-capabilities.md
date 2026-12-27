@@ -49,7 +49,7 @@ Kronn sends the same model request again when the provider is temporarily
 unavailable. The request already contains the results of the tools. The
 sender cannot call a tool or restart the step. The same rule applies when
 Kronn asks for the final answer without tools.
-[src: file: backend/src/agents/runner.rs:11329-11483#send_http_agent_request]
+[src: file: backend/src/agents/runner.rs:11335-11489#send_http_agent_request]
 [src: file: backend/src/agents/runner_test_tests_up.rs:7529-7574#retry_after_tool_keeps_the_request_bytes_and_does_not_repeat_the_write]
 
 There are at most three attempts. Without a valid `Retry-After` the waits
@@ -58,7 +58,7 @@ would use up the 180-second retry budget ends the request. The room shows
 the countdown and the user can stop the run during the wait. An HTTP 402
 qualifies only for `in_flight_budget_exhausted`. Permanent quota failures
 and context overflow stop immediately.
-[src: file: backend/src/agents/runner.rs:11104-11150#is_transient_provider_failure]
+[src: file: backend/src/agents/runner.rs:11110-11156#is_transient_provider_failure]
 [src: file: backend/src/agents/runner.rs:11489-11493#retry_fits]
 
 ## When a discussion cannot finish
@@ -75,7 +75,7 @@ can withdraw the tools and shorten large results while keeping the brief
 and the call identifiers. A hosted endpoint's advertised window takes
 precedence over the model family estimate. Unknown windows skip this
 check. Workers and audits keep their own delivery rules.
-[src: file: backend/src/agents/runner.rs:10032-10052#finish_at_context_limit]
+[src: file: backend/src/agents/runner.rs:10038-10058#finish_at_context_limit]
 [src: file: backend/src/agents/runner_test_tests_up.rs:7686-7743#discussion_context_pressure_moves_a_small_window_to_a_real_answer]
 
 ## Why a boundary exists at all
@@ -86,7 +86,7 @@ capability they appear to have is a **tool Kronn executes server-side on their b
 
 The MCP bridge is deliberately not one of those capabilities. The HTTP path returns before
 any MCP environment is built [src: file: backend/src/agents/runner.rs:11583-11620#start_ollama_http_with_idle], and
-`--mcp-config` is a CLI-only argument [src: file: backend/src/agents/runner.rs:16056-16073#insert_claude_mcp_config].
+`--mcp-config` is a CLI-only argument [src: file: backend/src/agents/runner.rs:16062-16079#insert_claude_mcp_config].
 So "add a tool to the MCP server" never reaches an HTTP agent. Anything they must be able to
 do has to exist as a **native tool in Kronn's own catalogue**.
 
@@ -283,7 +283,7 @@ So the boundary today is **not** "HTTP agents cannot write". It is:
 > cannot verify their own work.
 
 The one mutating git tool, `git_commit`, has two callers
-`[src: file: backend/src/api/agent_tools.rs:4318-4422#git_commit]`:
+`[src: file: backend/src/api/agent_tools.rs:4319-4423#git_commit]`:
 
 - the active native worker in its managed task worktree;
 - since KT-2400, a room's agent when the room is at Accès complet. The run is offered the tool
@@ -378,7 +378,7 @@ launches use the same capture helper. HTTP snapshots bind the discussion,
 agent, connection, tier and resolved model; changing the target does not apply
 the old target's controls. Existing discussions are not backfilled from a
 mutable Quick Prompt. CLI effort keeps its existing snapshot format.
-[src: file: backend/src/api/mcp_remote.rs:718-756#create_batch_run_with_launch_settings]
+[src: file: backend/src/api/mcp_remote.rs:743-781#create_batch_run_with_launch_settings]
 [src: file: backend/src/db/discussion_launch_settings.rs:18-117#capture]
 [src: file: backend/src/db/sql/186_discussion_http_settings.sql:1-10#discussion_http_settings]
 [src: file: backend/src/api/discussions/crud.rs:868-879#capture]
@@ -390,7 +390,7 @@ context fitting; an explicit thinking request removes Kronn's older Qwen
 round trips, rather than defining a total run budget. The provider may refuse
 a setting its selected model does not support. Kronn does not retry by dropping
 the saved control. [src: file: backend/src/agents/generation_settings.rs:39-71#apply_http]
-[src: file: backend/src/agents/runner.rs:12033#apply_http]
+[src: file: backend/src/agents/runner.rs:12034#apply_http]
 [src: url: https://docs.ollama.com/api/chat]
 [src: url: https://docs.ollama.com/capabilities/thinking]
 [src: url: https://docs.litellm.ai/docs/completion/input]
@@ -559,8 +559,8 @@ shipping it. Three things changed:
   on a later turn keeps it. A result that was already an extract gets no paths,
   which would not apply to the response the next `extract` runs on, and is told to
   select less. Other tools are shortened exactly as before
-  [src: file: backend/src/agents/runner.rs:8995-9023#shape_of]
-  [src: file: backend/src/agents/runner.rs:9025-9065#working_extract_examples].
+  [src: file: backend/src/agents/runner.rs:9001-9029#shape_of]
+  [src: file: backend/src/agents/runner.rs:9031-9071#working_extract_examples].
 - **A call that differs only by its `extract` or its query is not a repeat.** The
   duplicate guard compares the tool name and every argument, sorted by key, so an
   identical call is still replayed once and then refused, and a call with another
@@ -605,7 +605,7 @@ response>, "excerpt": "<start of the original>", "note": "…"}`, with the large
 excerpt that keeps the envelope inside the budget once embedded in `messages`. An
 envelope shortened again keeps the original size it reports. Content that is not
 JSON keeps the plain cut and its note
-[src: file: backend/src/agents/runner.rs:9461-9468#truncated_json_envelope]
+[src: file: backend/src/agents/runner.rs:9462-9469#truncated_json_envelope]
 [src: file: backend/src/agents/runner_test_tests_up.rs:3848-3851#the_plain_text_cut_of_a_json_result_is_still_a_valid_truncation_envelope].
 
 What this does not show: how often a model writes the extract it is shown, or
@@ -641,7 +641,7 @@ contract and can request one step type or shared section. This avoids paying
 the full schema on every turn while keeping both interfaces on the same source.
 The examples are deserialized as real `WorkflowStep` values in regression tests.
 [src: file: backend/src/api/workflow_step_schema.json:1-457#fields_by_type]
-[src: file: backend/scripts/disc-introspection-mcp.py:10561-10563#call_workflow_step_schema]
+[src: file: backend/scripts/disc-introspection-mcp.py:10578-10580#call_workflow_step_schema]
 [src: file: backend/src/api/agent_workflow_tests.rs:146-170#workflow_schema_sections_preserve_the_canonical_contract]
 
 Ollama tool-result clamping preserves this authoring contract as complete JSON
@@ -652,7 +652,7 @@ undergo the existing clamping. This protects a protocol contract;
 it does not establish model authoring quality. The measured attempts and their
 execution checks are recorded in
 [`native-workflow-2026-09-22.md`](../research/native-workflow-2026-09-22.md).
-[src: file: backend/src/agents/runner.rs:9430-9447#workflow_step_schema]
+[src: file: backend/src/agents/runner.rs:9448-9465#workflow_step_schema]
 [src: file: backend/src/agents/runner_test_tests_up.rs:2900-2967#authoring_schemas_survive_clamping_when_tool_history_fills_the_window]
 
 ### Further capabilities

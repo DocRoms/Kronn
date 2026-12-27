@@ -441,7 +441,9 @@ pub(super) fn feedback(diagnostics: &[Diagnostic]) -> String {
     for d in diagnostics {
         text.push_str(&format!("- `{}`: {}\n", d.path, d.message));
     }
-    text.push_str("\nRead and correct EACH named document, including auxiliary findings. Use ONE `[src: file: path:line]` or `[src: file: path:start-end]` marker per reference; never bundle paths with commas. A binary file (.docx, .pdf, image) has no lines: cite it by bare path, `[src: file: path]`. Read the actual source before correcting a missing path or invalid line. If the evidence cannot be established, remove the unsupported claim entirely; do not invent a path or merely hide the citation. In a human-owned section, correct only what is wrong; Kronn asks its owner to reconfirm. A resolvable citation proves existence, not the truth of its claim.\n");
+    text.push_str("\nRead and correct EACH named document, including auxiliary findings. Use ONE `[src: file: path#symbol]`, `[src: file: path:line]` or `[src: file: path:start-end]` marker per reference; never bundle paths with commas. A binary file (.docx, .pdf, image) has no lines: cite it by bare path, `[src: file: path]`. Read the actual source before correcting a missing path or invalid line. If the evidence cannot be established, remove the unsupported claim entirely; do not invent a path or merely hide the citation. In a human-owned section, correct only what is wrong; Kronn asks its owner to reconfirm. A resolvable citation proves existence, not the truth of its claim.\n");
+    text.push_str(crate::core::anti_halluc::citation_guidance());
+    text.push('\n');
     if diagnostics.iter().any(|d| d.code == UNBACKED_PROVENANCE) {
         text.push_str("A `[src: deps: …]` row must be one the dependency watch holds, and a `[src: url: …]` page one you fetched in this run. For each one flagged above, fetch the page or keep the watch row; otherwise replace the value AND its citation with `not verified: no source`. Never write a version, date or support end from memory, and never attach a citation to it.\n");
     }
@@ -452,7 +454,7 @@ pub(super) fn feedback(diagnostics: &[Diagnostic]) -> String {
         text.push_str("A `Stack version conflict` names both places that disagree: read the manifest or lock file it cites (composer.json/lock, package.json, Dockerfile FROM, .node-version, CI setup-* versions), then correct the document that is wrong so every document gives the version in place. Do not touch the manifest and do not average the two: the source decides.\n");
     }
     if diagnostics.iter().any(|d| d.code == UNPROVEN_RESOLUTION) {
-        text.push_str("A debt declared resolved, mitigated, a false alarm or not applicable must cite the code that proves it: `[src: file: path:line]` on code (not a documentation page) in the same row or sheet. Re-read that code, branch and fallback included; if it does not settle the finding, or you cannot establish it, keep the item open and say what remains.\n");
+        text.push_str("A debt declared resolved, mitigated, a false alarm or not applicable must cite the code that proves it with `[src: file: path#symbol]` or `[src: file: path:line]` on code (not a documentation page) in the same row or sheet. Re-read that code, branch and fallback included; if it does not settle the finding, or you cannot establish it, keep the item open and say what remains.\n");
     }
     text
 }

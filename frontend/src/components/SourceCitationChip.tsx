@@ -62,6 +62,7 @@ export function SourceCitationChip({
       data-state={state}
       data-testid="source-citation-chip"
       title={title}
+      aria-description={verdict?.detail}
       aria-label={where ? `${kindLabel} ${citation.label} — ${where}`.trim() : undefined}
     >
       {kindLabel && <span className="disc-src-chip-kind">{kindLabel}</span>}

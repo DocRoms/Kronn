@@ -354,6 +354,7 @@ fn non_secret_shape(path: &[&str]) -> Option<Shape> {
             | "continual_learning_enabled"
             | "discussion_notes_enabled"
             | "debug_mode"
+            | "citation_line_numbers"
             | "agent_handoffs_enabled"
             | "agent_handoff_paid_unlimited" => Flag,
             "port"

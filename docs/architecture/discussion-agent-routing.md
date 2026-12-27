@@ -44,7 +44,7 @@ This is the supported escape hatch when a human or agent needs to discuss the
 syntax itself (write `` `@codex` `` rather than a live mention). The UI composer
 and MCP bridge apply the same exemption before resolving targets.
 [src: file: frontend/src/lib/messageTargets.ts:137-153#proseOnly]
-[src: file: backend/scripts/disc-introspection-mcp.py:5513-5524#_structured_message_targets]
+[src: file: backend/scripts/disc-introspection-mcp.py:5509-5520#_structured_message_targets]
 
 | Room mode | Target state | Result |
 |---|---|---|
@@ -88,7 +88,7 @@ host needs an out-of-band push capability.
 [src: file: backend/src/api/disc_invite.rs:1807-1876#addressed_to_caller]
 [src: file: backend/src/api/disc_invite.rs:1301-1305#AWARENESS_MAX_MESSAGES]
 [src: file: backend/scripts/disc-introspection-mcp.py:8077-8108#_WAIT_PREEMPTED_NOTICE]
-[src: file: backend/scripts/disc-introspection-mcp.py:13726-13734#_with_wait_preempted]
+[src: file: backend/scripts/disc-introspection-mcp.py:13743-13751#_with_wait_preempted]
 
 Awareness delivery follows a scan / offer / ack contract with two durable
 per-session cursors. When a wake response attaches a batch, the server
@@ -104,8 +104,8 @@ New and migrated sessions start both cursors at the room's current tip.
 [src: file: backend/src/db/sql/106_awareness_offered_cursor.sql:1-11#awareness_offered_upto]
 [src: file: backend/src/api/disc_invite.rs:1588-1616#ack_awareness_upto]
 [src: file: backend/scripts/disc-introspection-mcp.py:3548-3647#_PENDING_AWARENESS_ACK_BY_DISC]
-[src: file: backend/scripts/disc-introspection-mcp.py:4159-4178#_ack_pending_read_cursors]
-[src: file: backend/scripts/disc-introspection-mcp.py:4205-4217#_stage_awareness_ack]
+[src: file: backend/scripts/disc-introspection-mcp.py:4155-4174#_ack_pending_read_cursors]
+[src: file: backend/scripts/disc-introspection-mcp.py:4201-4213#_stage_awareness_ack]
 [src: file: backend/src/db/discussion_sessions.rs:459-493#create_session]
 
 ## Queue, restart, and edit/resend
@@ -182,8 +182,8 @@ from exact joined aliases (`@codex-cli`, `@codex-cli-2`, …) using the
 discussion's participant order. Several mentions fan out once per durable
 identity. The legacy single `target_agent` field remains accepted during
 rolling upgrades, with its historical provider-level semantics.
-[src: file: backend/scripts/disc-introspection-mcp.py:5513-5599#_structured_message_targets]
-[src: file: backend/src/api/disc_source.rs:558-583#legacy_requested_target]
+[src: file: backend/scripts/disc-introspection-mcp.py:5509-5595#_structured_message_targets]
+[src: file: backend/src/api/disc_source.rs:537-562#legacy_requested_target]
 
 For each native identity, the message and its dispatch obligation commit in one
 transaction. Exact CLI identities create no local runner: the addressed session
@@ -210,7 +210,7 @@ historical CLI wrote them. `disc_wait_for_peer` and `disc_get_message` expose
 the identity as `reply_target` so agents can inspect the decision without
 loading session tables.
 [src: file: backend/src/db/sql/100_message_cli_authors.sql:1-14#message_cli_authors]
-[src: file: backend/src/api/disc_source.rs:551-589#author_cli_session_id] [src: file: backend/src/api/disc_source.rs:678-705#message_cli_author_target]
+[src: file: backend/src/api/disc_source.rs:551-589#author_cli_session_id] [src: file: backend/src/api/disc_source.rs:657-684#message_cli_author_target]
 [src: file: backend/src/api/disc_invite.rs:1852-1910#reply_target]
 [src: file: backend/src/api/disc_invite.rs:2329-2349#addressed_to_session]
 [src: file: backend/src/api/disc_introspection.rs:85-88#reply_target] [src: file: backend/src/api/disc_introspection.rs:565-578#reply_target]

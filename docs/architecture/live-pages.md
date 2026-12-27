@@ -169,7 +169,7 @@ keep calling the originals.
 [src: file: backend/src/api/artifact_portability/import.rs:1052-1055#identical]
 [src: file: frontend/src/components/ExportCitedDialog.tsx:41-50#ExportCitedDialog]
 [src: file: frontend/src/hooks/useExportFile.tsx:100-101#rebuild]
-[src: file: backend/scripts/disc-introspection-mcp.py:9537-9552#call_workflow_clone]
+[src: file: backend/scripts/disc-introspection-mcp.py:9550-9565#call_workflow_clone]
 [src: file: backend/src/api/artifact_portability/import.rs:802-804#approved_quick_exec_ids]
 [src: file: backend/src/api/artifact_portability/import.rs:1220-1222#digest]
 [src: file: frontend/src/components/ArtifactImportDialog.tsx:104#setApprovedExecIds]
@@ -381,7 +381,7 @@ transaction as the runs; the confirmations count them apart from the run's
 working files. `DELETE /api/workflows/{id}/runs/{run_id}` deletes only a run of
 workflow `id`: a run of another workflow, or an unknown one, answers `Run not
 found` and nothing is deleted.
-[src: file: backend/src/api/workflows.rs:11072-11101#delete_run]
+[src: file: backend/src/api/workflows.rs:11088-11117#delete_run]
 A link names its run in `run_retention::REFERENCING_COLUMNS`, so retention
 never trims nor deletes such a run.
 [src: file: backend/src/db/step_artifacts.rs:198-207#delete]
@@ -507,7 +507,7 @@ block and the workflow definition), so approvals stay valid; deleting a dataset
 a button binds needs `force`, after which that button fails at launch.
 `[src: file: backend/src/api/live_pages.rs:779-811#delete_dataset]`
 `[src: file: backend/src/api/live_pages.rs:815-848#update_dataset]`
-`[src: file: backend/scripts/disc-introspection-mcp.py:8813-8820#call_page_delete_dataset]`
+`[src: file: backend/scripts/disc-introspection-mcp.py:8826-8833#call_page_delete_dataset]`
 
 CSV export normalizes that retained JSON into tabular rows: top-level arrays
 become rows, a single array inside an object envelope is expanded while scalar
@@ -1254,7 +1254,7 @@ Agents learn this contract where they write Artifact HTML: the MCP manuals of
 block's reference must stay stable across revisions since it ties a button to
 its past launches, and the `workflow-architect` skill carries the same rules.
 `[src: file: backend/scripts/disc-introspection-mcp.py:11036-11079#_PAGE_HTML_CONTRACT]`
-`[src: file: backend/scripts/disc-introspection-mcp.py:11626#page_update_html]`
+`[src: file: backend/scripts/disc-introspection-mcp.py:11643#page_update_html]`
 `[src: file: backend/src/skills/workflow-architect.md:406-413#data-kronn-action-state]`
 Active and terminal execution rendering delegates to the common
 `RunStatusCard` contract used by Discussions. A Quick Prompt result records
@@ -1307,7 +1307,7 @@ without its card. The approval lives in `live_page_action_trusts`, never in the
 HTML, and is human only: its routes (`GET /api/pages/{id}/action-trusts`,
 `POST|DELETE /api/live-page-actions/{id}/trust`) are absent from the
 bridge-token list and the handlers refuse a bridge caller.
-[src: file: backend/src/api/live_page_actions.rs:652-664#trust]
+[src: file: backend/src/api/live_page_actions.rs:653-665#trust]
 
 - **Scope.** One declaration (`page + action_ref`), bound to a SHA-256 over the
   block (kind, target, project, values), the Artifact's project and the workflow's
@@ -1700,7 +1700,7 @@ object or array is stored as that value, by `page_create` and `page_add_dataset`
 in the native tools and the bridge alike; any other string stays a string. Stored
 as text, a model's double-encoded rows would reach the Artifact as one string.
 [src: file: backend/src/api/agent_page_tools.rs:54-66#unwrap_dataset_json_text]
-[src: file: backend/scripts/disc-introspection-mcp.py:8672-8688#_unwrap_dataset_json_text]
+[src: file: backend/scripts/disc-introspection-mcp.py:8685-8701#_unwrap_dataset_json_text]
 
 ## Scope sequence
 

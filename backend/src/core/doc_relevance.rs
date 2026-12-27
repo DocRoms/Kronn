@@ -681,11 +681,12 @@ pub fn says_cite_gone(content: &str, cite: &str) -> bool {
     let mut found = false;
     for clause in content.lines().flat_map(clauses) {
         for raw in crate::core::anti_halluc::extract_source_markers(clause) {
-            let Some((path, lines, _)) = crate::core::anti_halluc::file_citation_anchored(&raw)
+            let Some((path, lines, anchor)) =
+                crate::core::anti_halluc::file_citation_anchored(&raw)
             else {
                 continue;
             };
-            if citation_drift::cite_label(&path, lines) != cite {
+            if citation_drift::anchor_label(&path, lines, anchor.as_deref()) != cite {
                 continue;
             }
             found = true;

@@ -140,6 +140,13 @@ names, versions, behaviour). The grammar:
 - `[src: file: backend/src/api/mod.rs:14]` — file + single line.
 - `[src: file: backend/src/api/mod.rs:14-22]` — file + line range.
 - `[src: <path>:<line>]` — the `file:` type is the default.
+- `[src: file: <path>#<symbol>]` identifies one definition. The checker looks it up
+  in the selected checkout. A missing name, a call alone or several definitions fail.
+  Use an explicit range for ambiguous names, fields, prose or narrower evidence.
+  The citation tooltip gives the declaration line and file digest at verification time.
+  In Settings, **Include line numbers in new citations** asks agents to include
+  lines even for definitions. The default is off. Both forms remain valid in either mode.
+  Existing messages retain their original citations and verdicts.
 - `[src: file: backend/src/api/mod.rs:14-22#context_audit]` — line or range + **symbol anchor**.
   The anchor (an identifier; `.` and `-` allowed inside, e.g. `Type.method`, `check-version`)
   must appear as a whole word inside the cited lines. When the range *contains* a definition
@@ -152,7 +159,7 @@ names, versions, behaviour). The grammar:
   can still cite a call with a plain symbol.
 - `[src: file: <path>.docx]` — file only. Required for a binary file (.docx,
   .pdf, images), which has no lines; detected by content, not extension. In audited `docs/`
-  a text file always takes a line, and a binary file never does.
+  a text file needs a line, a range or a unique definition. A binary file takes none of these.
 - To cite an **absence** ("no audit step in `ci.yaml`"), cite the whole file as
   `[src: file: <path>:1-N]` with `N` its line count and state the absence outside the brackets. En and
   em dashes are accepted in ranges, and a `#symbol` anchor may follow a range (`path:1-2#name`). A
@@ -239,7 +246,7 @@ mode (`Settings → Anti-hallucination`, or `config.toml anti_hallucination_mode
 **P2 lint, concretely** — what is mechanically checked on each agent reply:
 1. A prose heuristic flags confident technical claims left **unsourced** (one confidence tier).
 2. Every `[src: …]` marker present is **mechanically verified**: file exists, path is jailed to
-   the project root, line/range is in bounds, a `#symbol` anchor appears in the range (and opens it when the range contains its definition). A citation pointing at a non-existent or
+   the project root, a standalone symbol has one definition, any supplied range is in bounds and its `#symbol` appears in the range (and opens it when the range contains its definition). A citation pointing at a non-existent or
    out-of-project path is flagged **fabricated**; a `training-data` source is **rejected**.
 
 **What `enforce` adds** — a *fabricated* citation (`NotFound`, `OutOfBounds`, `EmptyRef`,

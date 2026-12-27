@@ -66,7 +66,7 @@ const FOLD_BUTTONS: Record<string, number> = {
  * KT-2142: the scheduled runs' last runs and age, and the stored size of a step output;
  * PR #680: the agents' personal-settings switch; KT-2569: the period of a linked PR's CI).
  */
-const ADDED_FIELDS: Record<string, number> = { 'settings-workers': 4, 'settings-database': 3 };
+const ADDED_FIELDS: Record<string, number> = { 'settings-workers': 4, 'settings-database': 3, 'settings-sourcing': 1 };
 
 /**
  * KT-2103: the per-agent access switch became a read-only level line with a link to the

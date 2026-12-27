@@ -22,7 +22,7 @@ const serverConfig = vi.hoisted((): ServerConfigPublic => ({
   host: 'localhost', port: 3140, domain: null, timezone: null, timezone_effective: 'UTC', timezone_detected: 'UTC', max_concurrent_agents: 5, agent_stall_timeout_min: 10,
   agent_global_timeout_min: 60, local_agent_global_timeout_min: 120, auth_enabled: false, pseudo: null,
   avatar_email: null, bio: null, debug_mode: false, discussion_notes_enabled: false, default_model_tier: 'default',
-  default_summary_strategy: 'Off', agent_handoffs_enabled: false, agent_handoff_paid_limit: 1,
+  default_summary_strategy: 'Off', citation_line_numbers: false, agent_handoffs_enabled: false, agent_handoff_paid_limit: 1,
   agent_handoff_paid_unlimited: false, agent_handoff_blocked_agents: [],
   discussion_weight: { enabled: true, amber_bytes: 512 * 1024, red_bytes: 2 * 1024 * 1024 },
   execution_variable_retention_days: 30, run_payload_retention_days: 0, run_payload_keep_last_runs: 50, run_payload_scheduled_days: 30, run_step_output_max_kib: 256, p2p_enabled: false, frontend_origins: [],

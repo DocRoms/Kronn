@@ -263,7 +263,7 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionDef[] = [
   },
   {
     id: 'settings-sourcing', page: 'work', title: 'config.sourcing',
-    fields: ['settings.sourcingTitle', 'settings.antiHalluc'], anchors: ['settings-sourcing-spec'],
+    fields: ['settings.sourcingTitle', 'settings.antiHalluc', 'settings.citationLines'], anchors: ['settings-sourcing-spec'],
   },
   {
     id: 'settings-continual-learning', page: 'work', title: 'config.learning',

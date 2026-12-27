@@ -1104,6 +1104,7 @@ pub fn default_config() -> AppConfig {
             // ServerConfig field docs for rationale (modern agents
             // have large context + MCP access, no auto-summary needed).
             default_summary_strategy: crate::models::SummaryStrategy::Off,
+            citation_line_numbers: false,
             agent_handoffs_enabled: false,
             agent_handoff_paid_limit: 1,
             agent_handoff_paid_unlimited: false,
