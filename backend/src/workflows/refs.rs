@@ -138,9 +138,14 @@ pub fn validate_in_db(
     conn: &Connection,
     refs: &WorkflowRefs,
     project_id: Option<&str>,
+    own_id: Option<&str>,
 ) -> anyhow::Result<Result<(), String>> {
     for (name, reference) in refs {
         let id = reference.id.as_str();
+        // A workflow that names itself moves with its own project (KT-2714).
+        if reference.kind == ResourceRefKind::Workflow && own_id == Some(id) {
+            continue;
+        }
         let owner: Option<Option<String>> = match reference.kind {
             ResourceRefKind::Page => conn
                 .query_row(

@@ -36826,6 +36826,20 @@ async fn workflow_refs_are_validated_rendered_exported_and_remapped() {
     .await;
     assert_eq!(refused["success"], false, "{refused}");
 
+    // KT-2714: a workflow that names itself follows its own project.
+    let own = refs_workflow(serde_json::json!({"board": {"kind": "page", "id": "page-refs"}}));
+    let (_, own) = post_json(app.clone(), "/api/workflows", own).await;
+    let own = format!("/api/workflows/{}", own["data"]["id"].as_str().unwrap());
+    let itself = own.rsplit('/').next().unwrap();
+    let itself = serde_json::json!({"board": {"kind": "workflow", "id": itself}});
+    for body in [
+        serde_json::json!({"refs": itself}),
+        serde_json::json!({"project_id": "other-project"}),
+    ] {
+        let (_, saved) = put_json_root(app.clone(), &own, body).await;
+        assert_eq!(saved["success"], true, "{saved}");
+    }
+
     let (_, exported) = get_json(app.clone(), &format!("/api/workflows/{id}/export")).await;
     assert_eq!(exported["workflow"]["refs"]["board"]["id"], "page-refs");
     assert_eq!(exported["referenced_pages"][0]["id"], "page-refs");

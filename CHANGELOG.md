@@ -205,6 +205,8 @@ Release notes for 0.9.3 and earlier are available in the
 
 ### Fixed
 
+- Workflows: a workflow that names itself in its references can be moved to
+  another project (KT-2714).
 - Workflows: a code typed to activate a command and still valid lets the next
   activations be confirmed without typing it again, and one button activates
   every step a workflow is waiting for, in a single save. Exactly the commands
