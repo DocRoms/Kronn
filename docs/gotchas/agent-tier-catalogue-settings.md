@@ -131,7 +131,7 @@ model (KT-1994).
 [src: file: frontend/src/lib/modelCatalogSelection.ts#catalogModelProvenance]
 [src: file: frontend/src/components/ChatHeader.tsx:367#customModel]
 [src: file: frontend/src/pages/WorkflowsPage.tsx#changeQuickPromptAgent]
-[src: file: frontend/src/pages/WorkflowsPage.tsx:4064-4065#currentModel]
+[src: file: frontend/src/pages/WorkflowsPage.tsx:4088-4089#currentModel]
 
 KT-627 separately removed the HTTP runner's embedded fallback and qualified
 production-library resolution/preflight. The final migration and cross-surface
@@ -255,14 +255,14 @@ the current header selection and its saved settings, including any token
 limit. Configure tier mappings in agent settings.
 [src: file: frontend/src/pages/WorkflowsPage.tsx#changeQuickPromptAgent]
 [src: file: frontend/src/components/workflows/QuickPromptForm.tsx#handleSave]
-[src: file: frontend/src/components/workflows/QuickPromptForm.tsx:203-216#onTargetSelectionChange]
+[src: file: frontend/src/components/workflows/QuickPromptForm.tsx:213-226#onTargetSelectionChange]
 
 Workflow editors use the searchable model catalogue. The saved snapshot
 supplies availability, provenance and reasoning modes for the exact runtime.
 Operators can enter an unknown ID explicitly. Unavailable entries stay
 disabled and a saved reasoning mode absent from the catalogue stays visible.
 [src: file: frontend/src/components/ModelCatalogPicker.tsx#ModelCatalogPicker]
-[src: file: frontend/src/components/workflows/WorkflowWizard.tsx:4842-4856#ModelCatalogPicker]
+[src: file: frontend/src/components/workflows/WorkflowWizard.tsx:4856-4870#ModelCatalogPicker]
 
 The regressions exercise the actual form payload, explicit unknown Unicode IDs,
 reload failures, namespace switching, disabled entries and per-model reasoning.
@@ -292,7 +292,7 @@ and pass the selected immutable connection instead of carrying an old one via
 an object spread. Component tests inspect the actual update payloads and exact
 connection callback; these are not live workflow/provider executions.
 [src: file: frontend/src/components/workflows/WorkflowDetail.tsx#StepAgentSwitcher]
-[src: file: frontend/src/components/workflows/__tests__/WorkflowWizard.test.tsx:1194-1244#explicit]
+[src: file: frontend/src/components/workflows/__tests__/WorkflowWizard.test.tsx:1197-1247#explicit]
 [src: file: frontend/src/components/workflows/__tests__/WorkflowDetail.steps.test.tsx:475-517#onChangeStepAgent]
 
 ## Workflow compensation targets

@@ -713,6 +713,7 @@ export function DiscussionPlanPanel({
           type="button"
           className="plan-task-action"
           data-active={relation.is_primary}
+          aria-label={relation.is_primary ? t('planning.removePrimary') : t('planning.makePrimary')}
           title={relation.is_primary ? t('planning.removePrimary') : t('planning.makePrimary')}
           onClick={() => void updateRelation(relation, { isPrimary: !relation.is_primary })}
         >
@@ -721,6 +722,7 @@ export function DiscussionPlanPanel({
         <button
           type="button"
           className="plan-task-action"
+          aria-label={relation.placement === 'active' ? t('planning.moveLater') : t('planning.moveActive')}
           title={relation.placement === 'active' ? t('planning.moveLater') : t('planning.moveActive')}
           onClick={() => void updateRelation(relation, {
             placement: relation.placement === 'active' ? 'later' : 'active',
@@ -865,6 +867,7 @@ export function DiscussionPlanPanel({
       <div className="plan-quick-create">
         <Plus size={14} />
         <input
+          aria-label={t('planning.quickCreate')}
           value={quickTitle}
           onChange={event => setQuickTitle(event.target.value)}
           onKeyDown={event => {

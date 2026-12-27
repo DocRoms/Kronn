@@ -1207,6 +1207,7 @@ export function DiscussionSidebar({
             <button
               onClick={() => onContactDelete(c.id)}
               className="disc-contact-del-btn"
+              aria-label={t('contacts.delete')}
               title={t('contacts.delete')}
             >
               <X size={10} />

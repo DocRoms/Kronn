@@ -130,6 +130,8 @@ async function expectFlushRight(header: Locator, details: Locator, menu: Locator
 async function expectIdNextToTitle(header: Locator, pill: Locator, title: string) {
   const heading = header.getByRole('heading', { level: 1 });
   await expect(heading).toHaveText(title);
+  // KT-1891 — opening an object replaces the accessible list heading.
+  await expect(header.page().getByRole('heading', { level: 1 })).toHaveCount(1);
   await expect(pill, 'the id is visible with no panel open').toBeVisible();
   const row = header.locator('.ui-header-title-row');
   await expect(row.locator('[data-tour-id="discussion-id-pill"], .copy-id-pill'), 'the id is on the title row').toHaveCount(1);

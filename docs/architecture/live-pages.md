@@ -8,7 +8,7 @@ workflow steps, stored IDs and sandbox event names keep their established
 contracts. An Artifact is the same persisted resource; renaming its product
 label does not migrate or duplicate it. Code identifiers keep
 “page” for that domain model (`live_page_*`, `page_*`, `/api/pages`).
-[src: file: frontend/src/lib/i18n/locales/en.ts:403-404#nav.pages]
+[src: file: frontend/src/lib/i18n/locales/en.ts:404-405#nav.pages]
 [src: file: frontend/src/lib/live-page-navigation.ts#standaloneLivePageUrl]
 
 ## Portable JSON bundles
@@ -1616,7 +1616,7 @@ the full run even when the compact list already contains its id.
 [src: file: backend/src/workflows/collect_api_data_step.rs:683-704#source_id]
 [src: file: backend/src/workflows/collect_api_data_step.rs#missing_required_api_keeps_its_alias_id_and_cause]
 [src: file: frontend/src/components/workflows/LoadedRunDetail.tsx#needsDetail]
-[src: file: frontend/src/pages/WorkflowsPage.tsx:1329-1339#focusedRun]
+[src: file: frontend/src/pages/WorkflowsPage.tsx:1349-1359#focusedRun]
 
 Rolling windows use the common run-anchored time grammar in source variables,
 for example

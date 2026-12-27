@@ -4314,6 +4314,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
                             )}
                           </label>
                           <textarea
+                            aria-label={t('qp.batch.inputLabel')}
                             className="wf-textarea"
                             rows={6}
                             value={batchInputLines}
@@ -4355,6 +4356,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
                             <button
                               className="wf-icon-btn"
                               onClick={() => { setBatchingQP(null); setBatchInputLines(''); }}
+                              aria-label={t('qp.batch.cancel')}
                               title={t('qp.batch.cancel')}
                             >
                               <X size={14} />
@@ -4753,6 +4755,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
                             </label>
                           )}
                           <textarea
+                            aria-label={t('qa.batch.inputLabel')}
                             className="wf-textarea"
                             rows={qa.variables.length > 1 ? 8 : 6}
                             value={batchQAInput}
@@ -4778,6 +4781,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
                           <div className="flex-row gap-4 mb-2" style={{ alignItems: 'center' }}>
                             <label className="text-xs text-muted">{t('wiz.batchApiConcurrentLimit')}</label>
                             <input
+                              aria-label={t('wiz.batchApiConcurrentLimit')}
                               type="number" min={1} max={20}
                               className="wf-input text-sm"
                               style={{ width: 70 }}
@@ -4799,6 +4803,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
                             <button
                               className="wf-icon-btn"
                               onClick={() => { setBatchingQA(null); setBatchQAInput(''); setBatchQAResult(null); }}
+                              aria-label={t('qa.batch.cancel')}
                               title={t('qa.batch.cancel')}
                             >
                               <X size={14} />
@@ -5125,11 +5130,12 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
                       {/* KT-1898 — the open Quick Exec's actions are in its header; a list card keeps its tools, without Delete. */}
                       {!isDetail && <div className="qp-card-footer">
                         <div className="qp-card-tools">
-                          <button className="wf-icon-btn qp-card-tool-btn" onClick={() => setEditingQE(quickExec)} title={t('qe.edit')}>
+                          <button className="wf-icon-btn qp-card-tool-btn" onClick={() => setEditingQE(quickExec)} aria-label={t('qe.edit')} title={t('qe.edit')}>
                             <Eye size={12} />
                           </button>
                           <button
                             className="wf-icon-btn qp-card-tool-btn"
+                            aria-label={t('qe.export')}
                             title={t('qe.export')}
                             onClick={() => { void exportQe(); }}
                           >
@@ -5380,6 +5386,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
                 {t('wf.launchModalTitle').replace('{name}', launchingWorkflow.workflow.name)}
               </h3>
               <button
+                aria-label={t('common.close')}
                 className="wf-icon-btn"
                 onClick={() => setLaunchingWorkflow(null)}
                 disabled={launchingWorkflow.submitting}
@@ -5726,6 +5733,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
                   <>
                     <label className="wf-label mt-4">{t('imp.targetProject')}</label>
                     <select
+                      aria-label={t('imp.targetProject')}
                       className="wf-select text-sm"
                       value={importing.targetProjectId}
                       onChange={(e) => setImporting(withOptionalField({ ...importing, targetProjectId: e.target.value }, 'failure', undefined))}

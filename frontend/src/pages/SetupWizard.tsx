@@ -508,7 +508,7 @@ export function SetupWizard({ initialStatus, onComplete, inDocker = false }: Pro
             <div>
               <div className="flex-between">
                 <h2 className="setup-h2">{t('setup.detectedRepos')}</h2>
-                <button className="btn btn-icon btn-secondary" onClick={handleRescan} disabled={pathsDisabled} title={t('setup.rescan')}>
+                <button className="btn btn-icon btn-secondary" onClick={handleRescan} disabled={pathsDisabled} aria-label={t('setup.rescan')} title={t('setup.rescan')}>
                   <RefreshCw size={14} style={scanning ? { animation: 'spin 1s linear infinite' } : undefined} />
                 </button>
               </div>
@@ -586,6 +586,7 @@ export function SetupWizard({ initialStatus, onComplete, inDocker = false }: Pro
                   <div className="flex-row gap-4 mb-4">
                     <input
                       className="input mono flex-1"
+                      aria-label={t('setup.addPath')}
                       placeholder="~/work, ~/projects, ..."
                       value={newPath}
                       onChange={(e) => setNewPath(e.target.value)}

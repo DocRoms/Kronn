@@ -76,7 +76,7 @@ ID in either view. Each measurement describes this fixture only.
    [src: file: frontend/src/pages/DiscussionsPage.tsx#transcriptElements]
    Each normal item creates a
    `MessageBubble`; tool groups create `ToolCallsGroup`.
-   [src: file: frontend/src/pages/DiscussionsPage.tsx:4290-4349#MessageBubble]
+   [src: file: frontend/src/pages/DiscussionsPage.tsx:4293-4352#MessageBubble]
 2. Before mapping rows, the page filters notes, projects messages into
    conversation order and builds lookup maps, memoized per transcript change;
    the memoized element list then makes several more passes to calculate
@@ -104,10 +104,10 @@ ID in either view. Each measurement describes this fixture only.
    [src: file: frontend/src/components/MessageBubble.tsx#MAX_MARKDOWN_CHARS]
 5. The active-detail change also triggers an effect that filters the complete
    array to mark the discussion seen.
-   [src: file: frontend/src/pages/DiscussionsPage.tsx:2033-2047#markDiscussionSeen]
+   [src: file: frontend/src/pages/DiscussionsPage.tsx:2036-2050#markDiscussionSeen]
    The code-count refresh
    effect is similarly keyed to the message-array length.
-   [src: file: frontend/src/pages/DiscussionsPage.tsx:2172-2199#setPendingFilesCount]
+   [src: file: frontend/src/pages/DiscussionsPage.tsx:2175-2202#setPendingFilesCount]
 
 ### Scrolling and streaming
 

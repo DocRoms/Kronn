@@ -541,6 +541,7 @@ export function CustomApiAiHelper({
 
           <div className="wf-apicall-ai-bubble-input">
             <textarea
+              aria-label={t('mcp.custom.helper.inputPlaceholder')}
               ref={inputRef}
               value={input}
               onChange={e => setInput(e.target.value)}

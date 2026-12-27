@@ -566,6 +566,7 @@ export function PluginDetailPanel({ cfg, state }: { cfg: McpConfigDisplay; state
                     <label className="mcp-detail-field-label">{shownEnvKey(k)}</label>
                     <div className="flex-row gap-3">
                       <input
+                        aria-label={shownEnvKey(k)}
                         className="input mcp-input-mono flex-1"
                         value={editingEnvId === cfg.id ? (editingEnv[k] ?? '') : '••••••••'}
                         type={editingEnvId === cfg.id && visibleFields.has(k) ? 'text' : 'password'}
@@ -631,7 +632,7 @@ export function PluginDetailPanel({ cfg, state }: { cfg: McpConfigDisplay; state
                     {shownEnvKey(k)}
                   </label>
                   <div className="flex-row gap-3">
-                    <input className="input mcp-input-mono flex-1" value={editingEnvId === cfg.id ? (editingEnv[k] ?? '') : stored ? '••••••••' : ''} onChange={e => setEditingEnv(prev => ({ ...prev, [k]: e.target.value }))} type={editingEnvId === cfg.id && visibleFields.has(k) ? 'text' : 'password'} placeholder={stored ? t('mcp.value') : t('mcp.credentials.notStored')} readOnly={editingEnvId !== cfg.id} onClick={() => { if (editingEnvId !== cfg.id) handleStartEditSecrets(cfg.id); }} />
+                    <input aria-label={shownEnvKey(k)} className="input mcp-input-mono flex-1" value={editingEnvId === cfg.id ? (editingEnv[k] ?? '') : stored ? '••••••••' : ''} onChange={e => setEditingEnv(prev => ({ ...prev, [k]: e.target.value }))} type={editingEnvId === cfg.id && visibleFields.has(k) ? 'text' : 'password'} placeholder={stored ? t('mcp.value') : t('mcp.credentials.notStored')} readOnly={editingEnvId !== cfg.id} onClick={() => { if (editingEnvId !== cfg.id) handleStartEditSecrets(cfg.id); }} />
                     <IconButton size="sm" label={visibleFields.has(k) ? t('mcp.hide') : t('mcp.show')} icon={<Eye size={12} style={{ color: visibleFields.has(k) ? 'var(--kr-accent-ink)' : 'var(--kr-text-ghost)' }} />} onClick={async () => { if (editingEnvId !== cfg.id) { const ok = await handleStartEditSecrets(cfg.id); if (!ok) return; setVisibleFields(prev => new Set(prev).add(k)); } else { toggleFieldVisibility(k); } }} />
                     {(invalid || unexpected) && editingEnvId === cfg.id && <IconButton size="sm" label={t('mcp.envInvalid.remove')} icon={<Trash2 size={12} />} onClick={() => removeEnvKey(k)} data-testid="mcp-env-invalid-remove" />}
                   </div>

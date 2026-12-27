@@ -101,6 +101,7 @@ export function RecoveryRestorePanel({ toast, t, onRestored, mode = 'auto', init
         </p>
       )}
       <input
+        aria-label={t('settings.recovery.passphrasePlaceholder')}
         type="password"
         className="set-input"
         value={passphrase}
@@ -110,6 +111,7 @@ export function RecoveryRestorePanel({ toast, t, onRestored, mode = 'auto', init
         data-testid="recovery-restore-passphrase"
       />
       <input
+        aria-label={t('mcp.recovery.codePlaceholder')}
         type="text"
         className="set-input"
         value={code}

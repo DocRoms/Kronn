@@ -265,6 +265,7 @@ export function AddPluginModal({ state }: { state: McpPageState }) {
             })}
           </div>
           <input
+            aria-label={t('mcp.searchRegistry')}
             className="input mb-5"
             placeholder={t('mcp.searchRegistry')}
             value={addMcpSearch}
@@ -459,6 +460,7 @@ export function AddPluginModal({ state }: { state: McpPageState }) {
             {/* KT-2006 review — the first field of the step that replaces the
                 grid takes the focus, so it never falls back to the page. */}
             <input
+              aria-label={t('mcp.label')}
               className="input"
               autoFocus
               value={addMcpLabel}
@@ -525,6 +527,7 @@ export function AddPluginModal({ state }: { state: McpPageState }) {
                       </span>
                       <div className="mcp-env-input-wrap">
                         <input
+                          aria-label={configKey?.label ?? k}
                           className="input mcp-input-mono mcp-input-with-eye"
                           value={addMcpEnv[k] ?? ''}
                           onChange={(e) => setAddMcpEnv(prev => ({ ...prev, [k]: e.target.value }))}
@@ -533,6 +536,7 @@ export function AddPluginModal({ state }: { state: McpPageState }) {
                         />
                         {!isPlainTextConfig && (
                           <button
+                            aria-label={isVisible ? t('mcp.hide') : t('mcp.show')}
                             type="button"
                             className="mcp-eye-btn"
                             onClick={() => setAddVisibleFields(prev => {
@@ -540,7 +544,6 @@ export function AddPluginModal({ state }: { state: McpPageState }) {
                               if (next.has(k)) next.delete(k); else next.add(k);
                               return next;
                             })}
-                            tabIndex={-1}
                           >
                             <Eye size={12} style={{ color: isVisible ? 'var(--kr-accent-ink)' : 'var(--kr-text-ghost)' }} />
                           </button>

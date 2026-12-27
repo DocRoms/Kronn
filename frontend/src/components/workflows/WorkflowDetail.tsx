@@ -1215,6 +1215,7 @@ function StepCard({ step, index, agentAccess, projectId, t, quickPromptsById, wo
                 )}
               </div>
               <textarea
+                aria-label={t('wiz.testMockInput')}
                 className="wf-test-textarea"
                 rows={4}
                 value={testMockInput}

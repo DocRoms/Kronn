@@ -4340,7 +4340,7 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                               <option value="replace">{t('wiz.pageWrite.op.replace')}</option><option value="append">{t('wiz.pageWrite.op.append')}</option><option value="upsert">{t('wiz.pageWrite.op.upsert')}</option><option value="clear">{t('wiz.pageWrite.op.clear')}</option>
                             </select>
                             <input className="wf-input text-sm" disabled={write.operation === 'clear'} value={write.value_from} onChange={e => updateWrite({ value_from: e.target.value })} placeholder={i > 0 ? `steps.${steps[i - 1].name}.data` : t('wiz.pageWrite.triggerSource')} aria-label="value_from" />
-                            <button type="button" className="wf-icon-btn" onClick={() => setConfig({ ...config, writes: config.writes.filter((_, index) => index !== writeIndex) })}><X size={13} /></button>
+                            <button aria-label={t('common.delete')} type="button" className="wf-icon-btn" onClick={() => setConfig({ ...config, writes: config.writes.filter((_, index) => index !== writeIndex) })}><X size={13} /></button>
                           </div>
                         );
                       })}

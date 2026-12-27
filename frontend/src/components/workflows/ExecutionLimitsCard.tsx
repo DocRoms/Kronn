@@ -102,6 +102,7 @@ export function ExecutionLimitsCard({ value, onChange, t }: ExecutionLimitsCardP
               </span>
             </label>
             <input
+              aria-label={t('wf.guards.timeoutLabel')}
               type="number"
               min="1"
               className="wf-input"
@@ -120,6 +121,7 @@ export function ExecutionLimitsCard({ value, onChange, t }: ExecutionLimitsCardP
               {t('wf.guards.maxLlmCallsLabel')}
             </label>
             <input
+              aria-label={t('wf.guards.maxLlmCallsLabel')}
               type="number"
               min="1"
               className="wf-input"
@@ -138,6 +140,7 @@ export function ExecutionLimitsCard({ value, onChange, t }: ExecutionLimitsCardP
               {t('wf.guards.loopDetectionLabel')}
             </label>
             <input
+              aria-label={t('wf.guards.loopDetectionLabel')}
               type="number"
               min="1"
               className="wf-input"

@@ -170,6 +170,7 @@ export function PlanningProposalReview({
               {isRejecting && (
                 <div className="planning-review-reject">
                   <input
+                    aria-label={t('planning.proposalRejectReason')}
                     autoFocus
                     value={rejectReason}
                     onChange={event => setRejectReason(event.target.value)}

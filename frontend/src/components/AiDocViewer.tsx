@@ -411,6 +411,7 @@ function AiDocViewerProject({ projectId, onDiscussFile, initialExpandFolder, ban
           <div className="aidoc-search-box">
             <Search size={11} className="aidoc-search-icon" />
             <input
+              aria-label={t('projects.docAi.search')}
               type="text"
               value={searchQuery}
               onChange={e => {
@@ -423,6 +424,7 @@ function AiDocViewerProject({ projectId, onDiscussFile, initialExpandFolder, ban
             />
             {searchQuery && (
               <button
+                aria-label={t('ui.searchField.clear')}
                 onClick={() => {
                   setSearchQuery('');
                   setCurrentMatchIdx(0);
@@ -454,10 +456,10 @@ function AiDocViewerProject({ projectId, onDiscussFile, initialExpandFolder, ban
               )}
               {globalPosition.total > 1 && (
                 <div className="aidoc-search-nav">
-                  <button onClick={goPrev} className="aidoc-nav-btn" title={t('ui.key.shiftEnter')}>
+                  <button aria-label={t('ui.searchField.previous')} onClick={goPrev} className="aidoc-nav-btn" title={t('ui.key.shiftEnter')}>
                     <ChevronUp size={10} />
                   </button>
-                  <button onClick={goNext} className="aidoc-nav-btn" title={t('ui.key.enter')}>
+                  <button aria-label={t('ui.searchField.next')} onClick={goNext} className="aidoc-nav-btn" title={t('ui.key.enter')}>
                     <ChevronDown size={10} />
                   </button>
                 </div>

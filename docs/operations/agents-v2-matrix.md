@@ -192,8 +192,8 @@ read; opening a selector additionally refreshes stale CLI targets in the
 background, preserving visible options and configuration. Claude's
 initialization-only SDK catalogue is independent of the ACP execution toggle.
 See [Claude discovery and freshness](../gotchas/claude-catalogue-discovery.md).
-[src: file: frontend/src/components/settings/AgentsSection.tsx:288#useModelCatalogSnapshot]
-[src: file: frontend/src/components/settings/AgentsSection.tsx:1004#SearchableSelect]
+[src: file: frontend/src/components/settings/AgentsSection.tsx:289#useModelCatalogSnapshot]
+[src: file: frontend/src/components/settings/AgentsSection.tsx:1005#SearchableSelect]
 [src: file: frontend/src/lib/modelCatalogSelection.ts#catalogModelOptions]
 [src: file: frontend/src/hooks/useModelCatalogSnapshot.ts#useModelCatalogSnapshot]
 [src: file: backend/src/core/model_catalog/mod.rs#discover_inner]
@@ -230,6 +230,6 @@ only on an actual target/tier change, distinguishes an absent connection from
 explicit null, and preserves historical message models. Isolated API tests
 cover this path, not provider inference or a new browser qualification.
 [src: file: frontend/src/lib/agentSelection.ts#agentSettingsForSelection]
-[src: file: frontend/src/components/workflows/WorkflowDetail.tsx:1469#currentConnectionId]
-[src: file: frontend/src/pages/WorkflowsPage.tsx:1624#agentSettingsForSelection]
+[src: file: frontend/src/components/workflows/WorkflowDetail.tsx:1471#currentConnectionId]
+[src: file: frontend/src/pages/WorkflowsPage.tsx:1637#agentSettingsForSelection]
 [src: file: backend/tests/discussion_target_model.rs#changing_agent_clears_the_previous_explicit_model]

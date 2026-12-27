@@ -8,7 +8,7 @@ human-gated proposal cards and delta-only prompt notifications are implemented.
 `[src: file: backend/src/api/planning.rs#get_discussion_plan]` `[src: file: backend/src/api/planning.rs#decide_proposal_item]`
 `[src: file: backend/scripts/disc-introspection-mcp.py:327-651#plan_get]`
 `[src: file: frontend/src/pages/PlanningPage.tsx#withDiscussion]`
-`[src: file: frontend/src/components/DiscussionPlanPanel.tsx:785-997#plan-panel-list]` `[src: file: backend/src/api/discussions/streaming.rs:4563-4594#planning_change_count]`
+`[src: file: frontend/src/components/DiscussionPlanPanel.tsx:787-1000#plan-panel-list]` `[src: file: backend/src/api/discussions/streaming.rs:4563-4594#planning_change_count]`
 
 This document is the implementation brief for a future Planning workspace and
 the smaller discussion-plan panel that exposes the same task data inside a
@@ -126,7 +126,7 @@ The selected view is saved per discussion in session storage. A small spinner
 on in-progress rows reflects Planning status only, not a worker heartbeat; it
 stops animating when reduced motion is requested. Background plan refreshes
 update membership and indicators without resetting the selected view.
-`[src: file: frontend/src/components/DiscussionPlanPanel.tsx:948-978#plan-view-switch]` `[src: file: frontend/src/components/DiscussionPlanPanel.tsx#current]` `[src: file: frontend/src/components/DiscussionPlanPanel.tsx#filteredAllRelations]`
+`[src: file: frontend/src/components/DiscussionPlanPanel.tsx:951-981#plan-view-switch]` `[src: file: frontend/src/components/DiscussionPlanPanel.tsx#current]` `[src: file: frontend/src/components/DiscussionPlanPanel.tsx#filteredAllRelations]`
 `[src: file: frontend/src/lib/orch-panel-state.ts#readPlanOrchestrationState]` `[src: file: frontend/src/components/DiscussionPlanPanel.tsx:148-154#writePlanOrchestrationState]`
 `[src: file: frontend/src/components/DiscussionPlanPanel.tsx#renderProgress]` `[src: file: frontend/src/components/DiscussionPlanPanel.css:161-178#plan-task-progress]` `[src: file: frontend/src/components/DiscussionPlanPanel.tsx#applyPlan]`
 

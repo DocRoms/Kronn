@@ -214,6 +214,7 @@ export function TerminalPanel({ discussionId, onClose }: TerminalPanelProps) {
         >
           <span className="terminal-prompt">$</span>
           <input
+            aria-label={t('git.terminal')}
             ref={inputRef}
             className="terminal-input"
             value={input}

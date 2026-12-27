@@ -147,6 +147,7 @@ export function McpPage(props: McpPageProps) {
             </div>
 
             <textarea
+              aria-label={t('mcp.contextForAgent')}
               className="input mcp-modal-textarea"
               value={contextEditor.content}
               onChange={e => setContextEditor(prev => prev ? { ...prev, content: e.target.value } : null)}

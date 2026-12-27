@@ -294,6 +294,7 @@ export function ApiCallStepCard({
                     background: 'transparent', border: 'none',
                     color: 'var(--kr-text-muted)', cursor: 'pointer', padding: 2,
                   }}
+                  aria-label={t('wf.apicall.qaDetach')}
                   title={t('wf.apicall.qaDetach')}
                 >
                   <XIcon size={11} />
@@ -489,6 +490,7 @@ export function ApiCallStepCard({
               <div key={name} className="flex-row gap-3 mb-2" style={{ alignItems: 'center' }}>
                 <code className="qp-var-name" style={{ minWidth: 140 }}>{`{{${name}}}`}</code>
                 <input
+                  aria-label={name}
                   className="wf-input flex-1"
                   value={testVarsPrompt.values[name] ?? ''}
                   onChange={e => setTestVarsPrompt(prev => prev ? {
@@ -793,6 +795,7 @@ function PathParamsEditor({
         <div key={name} className="wf-apicall-param-row">
           <span className="wf-apicall-param-key">{`{${name}}`}</span>
           <input
+            aria-label={name}
             type="text"
             value={params[name] ?? ''}
             onChange={e => setParam(name, e.target.value)}
@@ -904,12 +907,13 @@ function KeyValueEditor({
       {entries.map(([k, v]) => (
         <div key={k} className="wf-apicall-param-row">
           <span className="wf-apicall-param-key">{k}</span>
-          <input type="text" value={v} onChange={e => update(k, e.target.value)} />
+          <input aria-label={k} type="text" value={v} onChange={e => update(k, e.target.value)} />
           <button type="button" onClick={() => remove(k)} aria-label={t('wf.apicall.removeKey', k)}>×</button>
         </div>
       ))}
       <div className="wf-apicall-param-row" onBlur={commitOnBlur}>
         <input
+          aria-label={t('wf.apicall.keyPlaceholder')}
           type="text"
           placeholder={t('wf.apicall.keyPlaceholder')}
           value={draftKey}
@@ -917,13 +921,14 @@ function KeyValueEditor({
           onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); addRow(); } }}
         />
         <input
+          aria-label={t('wf.apicall.valuePlaceholder')}
           type="text"
           placeholder={valuePlaceholder}
           value={draftValue}
           onChange={e => setDraftValue(e.target.value)}
           onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); addRow(); } }}
         />
-        <button type="button" onClick={addRow}>+</button>
+        <button type="button" onClick={addRow} aria-label={t('common.add')}>+</button>
       </div>
     </fieldset>
   );
@@ -981,6 +986,7 @@ function BodyEditor({
     <fieldset className="wf-apicall-params wf-apicall-body-editor">
       <legend>{label}</legend>
       <textarea
+        aria-label={t('wf.apicall.body')}
         rows={6}
         value={draft}
         onChange={e => setDraft(e.target.value)}
@@ -1048,6 +1054,7 @@ function QueryParamsEditor({
         <div key={k} className="wf-apicall-param-row">
           <span className="wf-apicall-param-key">{k}</span>
           <input
+            aria-label={k}
             type="text"
             value={v}
             onChange={e => update(k, e.target.value)}
@@ -1057,6 +1064,7 @@ function QueryParamsEditor({
       ))}
       <div className="wf-apicall-param-row" onBlur={commitOnBlur}>
         <input
+          aria-label={t('wf.apicall.keyPlaceholder')}
           type="text"
           placeholder={t('wf.apicall.keyPlaceholder')}
           value={draftKey}
@@ -1064,13 +1072,14 @@ function QueryParamsEditor({
           onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); addRow(); } }}
         />
         <input
+          aria-label={t('wf.apicall.valuePlaceholder')}
           type="text"
           placeholder={t('wf.apicall.valuePlaceholder')}
           value={draftValue}
           onChange={e => setDraftValue(e.target.value)}
           onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); addRow(); } }}
         />
-        <button type="button" onClick={addRow}>+</button>
+        <button type="button" onClick={addRow} aria-label={t('common.add')}>+</button>
       </div>
     </fieldset>
   );

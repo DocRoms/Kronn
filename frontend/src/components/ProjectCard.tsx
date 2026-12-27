@@ -2861,6 +2861,7 @@ export function ProjectCard({
                       <button
                         className="dash-icon-btn dash-tracker-hint-dismiss"
                         onClick={dismissTrackerHint}
+                        aria-label={t('audit.trackerHintDismiss')}
                         title={t('audit.trackerHintDismiss')}
                       >
                         <X size={12} />
