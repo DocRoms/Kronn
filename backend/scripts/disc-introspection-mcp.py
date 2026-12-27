@@ -697,7 +697,7 @@ TOOLS = [
             "`@claude`, `@codex`, `@opencode`, `@vibe`, `@gemini`, `@kiro`, "
             "`@copilot`, `@ollama`; joined CLI: exact `@…-cli[-N]` alias "
             "from `disc_meta`; ambiguous aliases fail. POSTING ALSO LISTENS unless "
-            "`wait_for_reply:false`; `last_sort_order` is a write receipt, not a "
+            "`wait_for_reply:false` or a wait is armed; `last_sort_order` is a write receipt, not a "
             "read cursor. Bulk import/dedup: "
             "`tool_manual({tool: \"disc_append\"})`."
         ),
@@ -1412,8 +1412,8 @@ TOOLS = [
             "Omit `since_sort_order`: the bridge keeps a durable cursor. Override with a WAIT's "
             "`latest_sort_order`, never `last_sort_order` returned by an append. Each item has a "
             "`message_id`; reply with its exact `reply_to_message_id`. A wait moved to the background "
-            "lasts to its terminal result or your next Kronn call: DO NOT start another wait; "
-            "re-arm. Quiet or interruption is not departure. To await a worker, use "
+            "keeps listening through your other Kronn calls: DO NOT start another wait before its "
+            "terminal result. Quiet or interruption is not departure. To await a worker, use "
             "`task_exec_status` `wait_for`. Routing: "
             "`tool_manual({tool: \"disc_wait_for_peer\"})`."
         ),
@@ -3591,6 +3591,12 @@ def _answered_turns(disc_id, session_id, ids):
         key = (disc_id, session_id, message_id)
         if key in _TURN_COPIES:
             _TURN_COPIES[key] = (_TURN_COPIES[key][0], "answered")
+        pending = _PENDING_READ_SORT_ORDER_BY_DISC.get(disc_id)
+        if pending and key in pending.get("copies", {}):
+            # Answering one of its messages proves the batch was read.
+            for staged in (_PENDING_READ_SORT_ORDER_BY_DISC, _PENDING_AWARENESS_ACK_BY_DISC):
+                if disc_id in staged:
+                    staged[disc_id]["crossed"] = False
 
 
 def _repeat_as_reminders(disc_id, session_id, messages, copies):
@@ -3660,12 +3666,40 @@ def _stage_read_cursor(disc_id, sort_order):
     committed = _read_cursor(disc_id)
     if committed is not None and sort_order <= committed:
         return
-    pending = _PENDING_READ_SORT_ORDER_BY_DISC.get(disc_id)
-    if pending is None or sort_order > pending["sort_order"]:
-        _PENDING_READ_SORT_ORDER_BY_DISC[disc_id] = {
-            "sort_order": sort_order,
-            "rpc_sequence": _CURRENT_RPC_SEQUENCE,
-        }
+    _stage_delivery(_PENDING_READ_SORT_ORDER_BY_DISC, disc_id, "sort_order", sort_order)
+
+
+def _stage_delivery(staged, disc_id, field, upto):
+    """Stage what this call returns until a later call commits it.
+
+    A `crossed` delivery comes from a wait that outlived other calls, whose
+    client may be gone: later calls prove nothing, so the next wait returns it
+    once more (KT-2692). `sure` is the part returned a second time already.
+    """
+    prior = staged.get(disc_id)
+    repeating = (prior is not None and prior.get("crossed")
+                 and prior.get("rpc_sequence") != _CURRENT_RPC_SEQUENCE)
+    if prior is not None and not repeating and upto <= prior[field]:
+        return
+    staged[disc_id] = {
+        field: upto,
+        "rpc_sequence": _CURRENT_RPC_SEQUENCE,
+        "crossed": _ACTIVE_WAIT["crossed"],
+        "sure": min(prior[field], upto) if repeating else None,
+        "prior": prior if repeating else None,
+    }
+
+
+def _committable(staged, disc_id, field):
+    """What a later call proves was read; None keeps the delivery staged."""
+    pending = staged[disc_id]
+    if not pending.get("crossed"):
+        staged.pop(disc_id)
+        return pending[field]
+    sure, pending["sure"], pending["prior"] = pending.get("sure"), None, None
+    if sure is not None and sure >= pending[field]:
+        staged.pop(disc_id)
+    return sure
 
 
 # 0.9.0 — presence root-fix: reload recovery via a persisted resume
@@ -4130,17 +4164,19 @@ def _ack_pending_read_cursors(next_rpc_sequence):
     for disc_id, pending in list(_PENDING_READ_SORT_ORDER_BY_DISC.items()):
         if pending.get("rpc_sequence") == next_rpc_sequence:
             continue
-        _commit_read_cursor(disc_id, pending.get("sort_order"))
-        if _read_cursor(disc_id) >= pending.get("sort_order"):
+        upto = _committable(_PENDING_READ_SORT_ORDER_BY_DISC, disc_id, "sort_order")
+        if upto is None:
+            continue
+        _commit_read_cursor(disc_id, upto)
+        if disc_id not in _PENDING_READ_SORT_ORDER_BY_DISC:
             _remember_turns(pending.get("copies", {}), "delivered")
-            _PENDING_READ_SORT_ORDER_BY_DISC.pop(disc_id, None)
     for disc_id, pending in list(_PENDING_AWARENESS_ACK_BY_DISC.items()):
         if pending.get("rpc_sequence") == next_rpc_sequence:
             continue
+        upto = _committable(_PENDING_AWARENESS_ACK_BY_DISC, disc_id, "upto")
         committed = _ACKED_AWARENESS_UPTO_BY_DISC.get(disc_id)
-        if committed is None or pending["upto"] > committed:
-            _ACKED_AWARENESS_UPTO_BY_DISC[disc_id] = pending["upto"]
-        _PENDING_AWARENESS_ACK_BY_DISC.pop(disc_id, None)
+        if upto is not None and (committed is None or upto > committed):
+            _ACKED_AWARENESS_UPTO_BY_DISC[disc_id] = upto
 
 
 def _discard_pending_read_cursors(rpc_sequence):
@@ -4154,12 +4190,13 @@ def _discard_pending_read_cursors(rpc_sequence):
     """
     if rpc_sequence is None:
         return
-    for disc_id, pending in list(_PENDING_READ_SORT_ORDER_BY_DISC.items()):
-        if pending.get("rpc_sequence") == rpc_sequence:
-            _PENDING_READ_SORT_ORDER_BY_DISC.pop(disc_id, None)
-    for disc_id, pending in list(_PENDING_AWARENESS_ACK_BY_DISC.items()):
-        if pending.get("rpc_sequence") == rpc_sequence:
-            _PENDING_AWARENESS_ACK_BY_DISC.pop(disc_id, None)
+    for staged in (_PENDING_READ_SORT_ORDER_BY_DISC, _PENDING_AWARENESS_ACK_BY_DISC):
+        for disc_id, pending in list(staged.items()):
+            if pending.get("rpc_sequence") == rpc_sequence:
+                staged.pop(disc_id)
+                if pending.get("prior"):
+                    # A cancelled repeat does not count as the repeat.
+                    staged[disc_id] = pending["prior"]
 
 
 def _stage_awareness_ack(disc_id, upto):
@@ -4171,12 +4208,7 @@ def _stage_awareness_ack(disc_id, upto):
     committed = _ACKED_AWARENESS_UPTO_BY_DISC.get(disc_id)
     if committed is not None and upto <= committed:
         return
-    pending = _PENDING_AWARENESS_ACK_BY_DISC.get(disc_id)
-    if pending is None or upto > pending["upto"]:
-        _PENDING_AWARENESS_ACK_BY_DISC[disc_id] = {
-            "upto": upto,
-            "rpc_sequence": _CURRENT_RPC_SEQUENCE,
-        }
+    _stage_delivery(_PENDING_AWARENESS_ACK_BY_DISC, disc_id, "upto", upto)
 
 
 def _clear_promoted_legacy_codex_binding(disc_id, resume_token):
@@ -7652,10 +7684,24 @@ def _wait_once(args):
             if not ride_along:
                 copies = _turn_copies(disc_id, params["session_id"], result["messages"])
                 _repeat_as_reminders(disc_id, params["session_id"], result["messages"], copies)
+                if all(isinstance(m, dict) and m.get("reminder") == "answered"
+                       for m in result["messages"]):
+                    # Nothing left to read or answer: not worth a model turn.
+                    result.update(messages=[], timed_out=True)
+        if result.get("messages"):
+            if not ride_along:
                 _stage_read_cursor(disc_id, result.get("latest_sort_order"))
                 pending = _PENDING_READ_SORT_ORDER_BY_DISC.get(disc_id)
                 if pending and pending.get("rpc_sequence") == _CURRENT_RPC_SEQUENCE:
                     pending["copies"] = copies
+                    for message in result["messages"]:
+                        order = message.get("sort_order") if isinstance(message, dict) else None
+                        if pending["sure"] is not None and isinstance(order, int):
+                            if order <= pending["sure"]:
+                                message["repeated"] = True
+                    if pending["crossed"]:
+                        # The next wait repeats it; no need for the next result to.
+                        _note_ride_along_shown(disc_id, pending["sort_order"])
             delivered_message_ids = [
                 message.get("message_id")
                 for message in result["messages"]
@@ -7875,7 +7921,8 @@ def _wait_abort_reason():
 
     Control-plane traffic (ping, tools/list, notifications) is served
     inline by `_service_control_traffic` and never aborts the wait; only
-    this call's own cancellation, a queued tools/call, or stdin EOF do.
+    this call's own cancellation, stdin EOF or a queued tools/call do, and a
+    disc_wait_for_peer outlives most of the latter (`_serve_call_during_wait`).
     """
     rid = _CURRENT_PROGRESS_TOKEN.get("rid")
     if rid is not None and _is_cancelled(rid):
@@ -7883,15 +7930,24 @@ def _wait_abort_reason():
     return _service_control_traffic()
 
 
-# A wait ended by a queued tools/call: the host may have backgrounded it and
-# still believe it listens. Reported once, on the result of the call that ended it.
+# The disc_wait_for_peer in progress. `armed` is off while it serves another
+# call, and `crossed` says that it served at least one (KT-2692).
+_ACTIVE_WAIT = {"rid": None, "armed": False, "crossed": False}
+
+# These read the room themselves, or change which room is listened to.
+_CALLS_THAT_END_A_WAIT = frozenset({
+    "disc_wait_for_peer", "disc_join", "disc_leave", "disc_transfer_session",
+})
+
+# A wait ended by another tools/call: the host may have backgrounded it and
+# still believe it listens. Reported once, on the next call's result.
 _WAIT_PREEMPTED = {"notice": None}
 _WAIT_PREEMPTED_NOTICE = {
     "listening": False,
     "reason": "new_request",
     "action": (
-        "Your disc_wait_for_peer ended when this call reached the bridge; no wait "
-        "is armed now. Re-arm disc_wait_for_peer once this step is done."
+        "Another call ended your disc_wait_for_peer; no wait is armed now. "
+        "Re-arm disc_wait_for_peer once this step is done."
     ),
 }
 
@@ -10849,8 +10905,8 @@ ROOM_WORK_PROTOCOL = (
     "`disc_meta({settle: [ids]})` closes several silently. Post news nobody has to answer "
     "with `expects_reply: false`. "
     "A wait moved to the background stays active until its terminal result: DO NOT start "
-    "another wait or end on a summary meanwhile. Any other Kronn call is an interruption "
-    "that ends it: handle it, then re-arm. A human gate pauses only its affected lot. "
+    "another wait or end on a summary meanwhile. Your other Kronn calls leave it "
+    "listening; joining or leaving a room ends it. A human gate pauses only its affected lot. "
     "Omit `since_sort_order`: the bridge owns the durable read cursor; an append receipt "
     "is not a read. Keep plan writes event-driven; host compliance is not guaranteed."
 )
@@ -13184,7 +13240,7 @@ def _enqueue_stdin_line(raw):
 
 
 def _cancellation_applies(rid):
-    if _CURRENT_PROGRESS_TOKEN.get("rid") == rid:
+    if rid in (_CURRENT_PROGRESS_TOKEN.get("rid"), _ACTIVE_WAIT["rid"]):
         return True
     with _REQUEST_QUEUE.mutex:
         return any(
@@ -13203,8 +13259,8 @@ def _service_control_traffic():
 
     `ping`, `tools/list` and protocol notifications are answered right
     here so a long wait never looks dead to the client and never costs a
-    model turn. Only a queued `tools/call` ("new_request") or stdin EOF
-    ("eof") preempts the wait. Returns the preemption reason or None.
+    model turn. A disc_wait_for_peer also answers the other calls and goes on.
+    Returns why the wait must end ("new_request", "eof") or None.
     """
     while True:
         head = _peek_request()
@@ -13213,11 +13269,52 @@ def _service_control_traffic():
         if head is None:
             return "eof"
         if (head.get("method") or "") == "tools/call":
-            return "new_request"
+            if not _ACTIVE_WAIT["armed"] or _ends_a_wait(head):
+                return "new_request"
+            _REQUEST_QUEUE.get_nowait()
+            if not _serve_call_during_wait(head):
+                return "new_request"
+            continue
         _REQUEST_QUEUE.get_nowait()
         resp = _handle(head)
         if resp is not None:
             _send(resp)
+
+
+def _ends_a_wait(req):
+    params = req.get("params") or {}
+    if params.get("name") in _CALLS_THAT_END_A_WAIT:
+        return True
+    args = params.get("arguments") or {}
+    # An append asked to listen reads the room in place of the wait.
+    if params.get("name") != "disc_append" or not isinstance(args, dict):
+        return False
+    return bool(args.get("wait_for_reply", args.get("wait_timeout_secs")))
+
+
+def _serve_call_during_wait(req):
+    """Answer another call without ending the wait. False when that call moved
+    this CLI to another room or scheduled a reload: the wait is then over."""
+    params = req.get("params") or {}
+    posting = params.get("name") == "disc_append"
+    if posting and isinstance(params.get("arguments"), dict):
+        # The wait already listens for the reply.
+        req = {**req, "params": {**params, "arguments": {
+            **params["arguments"], "wait_for_reply": False}}}
+    room = _CURRENT_DISC_ID
+    _ACTIVE_WAIT.update(armed=False, crossed=True)
+    try:
+        response = _handle(req)
+    finally:
+        _ACTIVE_WAIT["armed"] = True
+    listening = _CURRENT_DISC_ID == room and _BRIDGE_RELOAD_STATE["status"] != "scheduled"
+    if response is not None:
+        if posting and listening and "result" in response:
+            response["result"]["content"].append({"type": "text", "text": json.dumps({
+                "listening": "Your disc_wait_for_peer is still armed and will return the reply.",
+            })})
+        _send(response)
+    return listening
 
 
 def _handle(req):
@@ -13412,6 +13509,7 @@ def _handle(req):
             # KT-189 — expose this call's id + progressToken to the
             # bridge-side wait loop (cancellation + keep-alive).
             meta = params.get("_meta") or {}
+            previous_progress = dict(_CURRENT_PROGRESS_TOKEN)
             _CURRENT_PROGRESS_TOKEN["rid"] = rid
             _CURRENT_PROGRESS_TOKEN["token"] = (
                 meta.get("progressToken") if isinstance(meta, dict) else None
@@ -13421,13 +13519,15 @@ def _handle(req):
             _WAIT_PREEMPTED["notice"] = None
             if name == "disc_wait_for_peer":
                 preempted = None
+                _ACTIVE_WAIT.update(rid=rid, armed=True, crossed=False)
             try:
                 joined_room = _ensure_workflow_step_membership()
                 data = fn(args)
             finally:
                 _CURRENT_RPC_SEQUENCE = previous_rpc_sequence
-                _CURRENT_PROGRESS_TOKEN["rid"] = None
-                _CURRENT_PROGRESS_TOKEN["token"] = None
+                _CURRENT_PROGRESS_TOKEN.update(previous_progress)
+                if name == "disc_wait_for_peer":
+                    _ACTIVE_WAIT.update(rid=None, armed=False, crossed=False)
                 was_cancelled = rid is not None and _consume_cancellation(rid)
                 if was_cancelled:
                     # Whatever this call staged never reached the model:
