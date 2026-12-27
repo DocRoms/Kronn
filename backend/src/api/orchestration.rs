@@ -25018,43 +25018,100 @@ fn apply_project_worker_refusals(
     }
 }
 
+/// Whether an HTTP provider answers its own check, with its credential.
+async fn provider_answers(state: &AppState, agent: &AgentType) -> bool {
+    let check = async {
+        match agent {
+            AgentType::Ollama => crate::api::ollama_health::health(State(state.clone()))
+                .await
+                .0
+                .data
+                .is_some_and(|health| health.status == "online"),
+            AgentType::LiteLlm => crate::api::lite_llm::health(State(state.clone()))
+                .await
+                .0
+                .data
+                .is_some_and(|health| health.status == "online"),
+            AgentType::Nvidia => {
+                let config = state.config.read().await.clone();
+                let endpoint = crate::api::nvidia::resolve_base_url_pub(
+                    config.agents.nvidia.base_url.as_deref(),
+                );
+                let key = config.tokens.active_key_for(crate::api::nvidia::PROVIDER);
+                crate::api::nvidia::probe_catalogue(&endpoint, key)
+                    .await
+                    .is_ok()
+            }
+            _ => false,
+        }
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(4), check)
+        .await
+        .unwrap_or(false)
+}
+
 async fn bounded_http_worker_reachability(state: &AppState) -> Vec<(AgentType, bool)> {
-    let config = state.config.read().await.clone();
-    let nvidia_endpoint =
-        crate::api::nvidia::resolve_base_url_pub(config.agents.nvidia.base_url.as_deref());
-    let nvidia_key = config
-        .tokens
-        .active_key_for(crate::api::nvidia::PROVIDER)
-        .map(str::to_string);
-    let timeout = std::time::Duration::from_secs(4);
-    let (ollama, lite_llm, nvidia) = tokio::join!(
-        tokio::time::timeout(
-            timeout,
-            crate::api::ollama_health::health(State(state.clone()))
-        ),
-        tokio::time::timeout(timeout, crate::api::lite_llm::health(State(state.clone()))),
-        tokio::time::timeout(
-            timeout,
-            crate::api::nvidia::probe_catalogue(&nvidia_endpoint, nvidia_key.as_deref())
-        ),
-    );
-    vec![
-        (
-            AgentType::Ollama,
-            ollama
-                .ok()
-                .and_then(|response| response.0.data)
-                .is_some_and(|health| health.status == "online"),
-        ),
-        (
-            AgentType::LiteLlm,
-            lite_llm
-                .ok()
-                .and_then(|response| response.0.data)
-                .is_some_and(|health| health.status == "online"),
-        ),
-        (AgentType::Nvidia, nvidia.is_ok_and(|probe| probe.is_ok())),
-    ]
+    futures::future::join_all(
+        [AgentType::Ollama, AgentType::LiteLlm, AgentType::Nvidia].map(|agent| async move {
+            let answers = provider_answers(state, &agent).await;
+            (agent, answers)
+        }),
+    )
+    .await
+}
+
+type ConnectionObservations = Vec<(
+    String,
+    crate::core::endpoint_reachability::EndpointObservation,
+)>;
+
+/// The connections whose probe is late and that a provider check can settle.
+fn late_providers(
+    connections: &[crate::models::ExternalApiConnection],
+    observations: &ConnectionObservations,
+) -> Vec<(usize, AgentType, String)> {
+    observations
+        .iter()
+        .enumerate()
+        .filter(|(_, (_, seen))| crate::core::endpoint_reachability::is_late(seen.outcome))
+        .filter_map(|(index, (id, _))| {
+            let connection = connections.iter().find(|c| &c.id == id)?;
+            let agent = [AgentType::LiteLlm, AgentType::Nvidia]
+                .into_iter()
+                .find(|agent| {
+                    crate::db::external_api_connections::is_legacy_row_of(connection, agent)
+                })?;
+            Some((index, agent, connection.endpoint.clone()?))
+        })
+        .collect()
+}
+
+/// The one verdict per connection that `agent_list` and `model_list` read. A late
+/// probe yields to the provider's own check, asked here unless `answers` has it.
+pub async fn connection_verdicts(
+    state: &AppState,
+    connections: &[crate::models::ExternalApiConnection],
+    mut observations: ConnectionObservations,
+    answers: Option<&[(AgentType, bool)]>,
+) -> ConnectionObservations {
+    let settled =
+        futures::future::join_all(late_providers(connections, &observations).into_iter().map(
+            |(index, agent, endpoint)| async move {
+                let answered = match answers {
+                    Some(known) => known.contains(&(agent, true)),
+                    None => provider_answers(state, &agent).await,
+                };
+                answered
+                    .then(|| crate::core::endpoint_reachability::SHARED.vouch(&endpoint))
+                    .flatten()
+                    .map(|verdict| (index, verdict))
+            },
+        ))
+        .await;
+    for (index, verdict) in settled.into_iter().flatten() {
+        observations[index].1 = verdict;
+    }
+    observations
 }
 
 /// One transport probe per named connection, all at once, each bounded and
@@ -25421,6 +25478,13 @@ pub(crate) async fn task_worker_catalogue_for_discussion(
         bounded_connection_reachability(&connections),
         bounded_media_capabilities(state, &connections),
     );
+    let connection_reachability = connection_verdicts(
+        state,
+        &connections,
+        connection_reachability,
+        Some(&reachability),
+    )
+    .await;
     let cli_preflight = bounded_cli_worker_preflight(&detections).await;
     let quota_state = bounded_provider_quota_state(state).await;
     let tier_verdicts = bounded_tier_verdicts(&state.db, &config.agents.model_tiers).await;

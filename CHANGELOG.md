@@ -216,7 +216,8 @@ Release notes for 0.9.3 and earlier are available in the
   they do not have (KT-2681).
 - Agents: `agent_list` and `model_list` give the same verdict on a connection. One
   answer that comes too late no longer blocks all its models: it reads `unverified`
-  with its date, and a success of the last minute stays (KT-2681).
+  with its date, and a success of the last minute stays. An answer from the
+  provider's own check counts for both lists (KT-2681).
 - Discussions: a message that arrives while `disc_append` waits for an answer is
   no longer sent twice in the same result (KT-2692).
 - Dictation: spoken text is transcribed correctly again in Chromium browsers,

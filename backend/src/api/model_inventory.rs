@@ -738,6 +738,9 @@ pub async fn read(
         crate::api::orchestration::bounded_connection_reachability(&connections),
         crate::api::comfyui::probe_version(&base),
     );
+    let observations =
+        crate::api::orchestration::connection_verdicts(state, &connections, observations, None)
+            .await;
     if version.is_none() {
         if crate::api::comfyui::install_dir(&config.comfyui).is_dir()
             || crate::api::comfyui::local_connection(&config.comfyui).is_some()
