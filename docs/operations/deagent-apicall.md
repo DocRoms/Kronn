@@ -23,8 +23,8 @@ A JSON body containing `null` remains an ordinary JSON response; whitespace or
 other nonempty invalid JSON still produces a parsing failure.
 [src: file: backend/src/workflows/api_call_executor.rs:736-748#summary]
 [src: file: backend/src/workflows/api_call_executor.rs:836-840#empty_http_signal]
-[src: file: backend/src/workflows/api_call_executor.rs:5624-5679#empty_success_is_null_with_visible_http_status_and_one_request]
-[src: file: backend/src/workflows/api_call_executor.rs:5779-5810#nonempty_json_payloads_keep_their_original_meaning]
+[src: file: backend/src/workflows/api_call_executor.rs#empty_success_is_null_with_visible_http_status_and_one_request]
+[src: file: backend/src/workflows/api_call_executor.rs#nonempty_json_payloads_keep_their_original_meaning]
 
 An empty response ends pagination. If it is the first page, the result is null;
 if earlier pages returned data, those values are retained. Links on the empty
@@ -33,8 +33,8 @@ are not automatically resent. Tests assert the request count for writes,
 nonempty parse failures and pagination ending with an empty response.
 [src: file: backend/src/workflows/api_call_executor.rs:2557-2565#empty_status]
 [src: file: backend/src/workflows/api_call_executor.rs:2805-2809#max_retries]
-[src: file: backend/src/workflows/api_call_executor.rs:5681-5743#empty_page_ends_pagination_without_discarding_prior_data]
-[src: file: backend/src/workflows/api_call_executor.rs:5745-5777#nonempty_invalid_json_still_fails_without_resending_a_write]
+[src: file: backend/src/workflows/api_call_executor.rs#empty_page_ends_pagination_without_discarding_prior_data]
+[src: file: backend/src/workflows/api_call_executor.rs#nonempty_invalid_json_still_fails_without_resending_a_write]
 
 ## Default headers declared on a plugin
 
@@ -53,7 +53,7 @@ itself (`api_headers`) wins, and a header the auth already sends is never
 replaced. Values are attached as sensitive headers.
 [src: file: backend/src/models/mcp.rs:82-86#default_headers]
 [src: file: backend/src/workflows/api_call_executor.rs:638-640#apply_default_headers@use]
-[src: file: backend/src/workflows/api_call_executor.rs:1738-1759#apply_default_headers]
+[src: file: backend/src/workflows/api_call_executor.rs#apply_default_headers]
 
 Custom API plugins edit them in **Headers sent on every call**, and the 🪄
 helper proposes them from the docs or a curl example. Create, update, file
@@ -63,8 +63,8 @@ unique name, never a header Kronn owns (`Authorization`, `Host`,
 `${ENV.KEY}` declared as a field, and no literal value for a name that looks
 like a credential, so a plugin export never carries a secret. Agents only see
 the header names in their API context, never the values.
-[src: file: backend/src/api/mcps.rs:2798-2803#validate_custom_payload]
-[src: file: backend/src/api/mcps.rs:2928-2992#validate_default_headers]
+[src: file: backend/src/api/mcps.rs#validate_custom_payload]
+[src: file: backend/src/api/mcps.rs#validate_default_headers]
 [src: file: backend/src/core/mcp_scanner.rs:4893-4904#default_headers]
 
 ## Test endpoint of a plugin
@@ -117,10 +117,10 @@ Omitting the field (or `{"type": "Json"}`) keeps the JSON behaviour unchanged.
 - Multi-page pagination is refused with a binary response (one call, one file).
   An empty 2xx body still yields `data: null` with its `http_<code>` signal.
 - The summary names the type and size only; it never embeds the payload.
-[src: file: backend/src/workflows/api_call_binary.rs:16-18#DEFAULT_BINARY_MAX_BYTES]
-[src: file: backend/src/workflows/api_call_binary.rs:51-97#resolve_binary_policy]
-[src: file: backend/src/workflows/api_call_binary.rs:101-150#read_binary_body]
-[src: file: backend/src/workflows/api_call_binary.rs:152-157#binary_summary]
+[src: file: backend/src/workflows/api_call_binary.rs#DEFAULT_BINARY_MAX_BYTES]
+[src: file: backend/src/workflows/api_call_binary.rs#resolve_binary_policy]
+[src: file: backend/src/workflows/api_call_binary.rs#read_binary_body]
+[src: file: backend/src/workflows/api_call_binary.rs#binary_summary]
 [src: file: backend/src/api/workflows.rs:1700-1701#resolve_binary_policy]
 
 `base64` and `data_uri` carry the same bytes. Use `api_extract` to keep the one
@@ -140,8 +140,8 @@ used directly. Fetch the thumbnails through the broker and publish data URIs:
 
 The whole path, with a mock server that requires the credential, is covered by
 `batch_thumbnails_reach_a_page_dataset_as_data_uris_indexed_by_attachment`.
-[src: file: backend/src/workflows/api_call_binary_broker_tests_up.rs:361-459#batch_thumbnails_reach_a_page_dataset_as_data_uris_indexed_by_attachment]
-[src: file: frontend/src/lib/live-page-sandbox.ts:7-18#LIVE_PAGE_CSP]
+[src: file: backend/src/workflows/api_call_binary_broker_tests_up.rs#batch_thumbnails_reach_a_page_dataset_as_data_uris_indexed_by_attachment]
+[src: file: frontend/src/lib/live-page-sandbox.ts#LIVE_PAGE_CSP]
 
 ## Status (2026-04-26)
 
@@ -280,15 +280,15 @@ in one database transaction. A referenced API is retained, with a `conflict`
 error naming each workflow and step to edit. This covers direct `quick_api_id`
 fields, `CollectApiData` sources and `on_failure` steps; several source aliases
 in one step count once in the deletion impact preview. No workflow is rewritten
-automatically. [src: file: backend/src/db/quick_apis.rs:236-304#delete_quick_api]
+automatically. [src: file: backend/src/db/quick_apis.rs#delete_quick_api]
 [src: file: backend/src/api/quick_apis.rs:331-348#QuickApiInUse]
 
 The workflow wizard flags references already missing from the saved catalogue,
 including old deletions or imported workflows. It waits for a successful
 catalogue read and clears the warning when the reference is replaced or removed.
 The warning identifies the step and missing id and remains visible across wizard
-stages. [src: file: frontend/src/components/workflows/WorkflowWizard.tsx:1679-1692#missingQuickApis]
-[src: file: frontend/src/components/workflows/WorkflowWizard.tsx:1679-1690#missingQuickApis]
+stages. [src: file: frontend/src/components/workflows/WorkflowWizard.tsx#missingQuickApis]
+[src: file: frontend/src/components/workflows/WorkflowWizard.tsx#missingQuickApis]
 
 ## Run-anchored time templates
 

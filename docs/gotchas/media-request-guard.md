@@ -28,7 +28,7 @@ Stop or the cap is to say so in the discussion. Nothing else resets a root.
 Resending a prompt created by a media job keeps the original request root.
 Kronn checks the job, message and discussion IDs. A new human message with
 identical text starts a new request.
-`[src: file: backend/src/api/media_request_guard.rs:72-118#media_prompt_root]`
+`[src: file: backend/src/api/media_request_guard.rs#media_prompt_root]`
 
 Use `wake_when_ready` for one notification per generation. An explicit
 `agent_schedule_wake` timer keeps its original deadline and reason when the
@@ -36,8 +36,8 @@ same agent requests another timer in that turn, even with a new key. The tool
 returns `reused: true`. End the turn so the timer can fire. When several timers
 from an older version are pending for that turn, only the first one claimed
 fires. Media notifications stay independent.
-`[src: file: backend/src/db/agent_jobs.rs:158-184#create_turn_wake]`
-`[src: file: backend/src/db/agent_jobs.rs:408-447#claim_unless_batch_stopped]`
+`[src: file: backend/src/db/agent_jobs.rs#create_turn_wake]`
+`[src: file: backend/src/db/agent_jobs.rs#claim_unless_batch_stopped]`
 
 Repeated `media_job_status` and `agent_resume_status` calls read the current
 state and still count toward the tool and turn limits.

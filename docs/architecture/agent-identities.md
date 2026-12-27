@@ -34,14 +34,14 @@ autocomplete must always show which one is being picked (KT-211).
   `-cli[-N]` ordinals. `targetsFromComposerText` matches triggers in
   prose only (code, quotations and blockquotes are documentation), keeps
   textual order, deduplicates identical targets.
-  [src: file: frontend/src/lib/messageTargets.ts:26-125#composerMentions] [src: file: frontend/src/lib/messageTargets.ts:137-151#proseOnly] [src: file: frontend/src/lib/messageTargets.ts:177-208#positionedTargetsFromComposerText]
+  [src: file: frontend/src/lib/messageTargets.ts#composerMentions] [src: file: frontend/src/lib/messageTargets.ts#proseOnly] [src: file: frontend/src/lib/messageTargets.ts#positionedTargetsFromComposerText]
 - **MCP append (agent)**: `_structured_message_targets` parses the same
   grammar from prose (code stripped first). `@x-cli-N` resolves against
   the live participants list and RAISES when the ordinal does not
   identify a joined CLI — an agent cannot invent a session. A short
   alias resolves to `discussion_agent` when principal, else `agent`.
   Multiple mentions fan out once per identity, in textual order.
-  [src: file: backend/scripts/disc-introspection-mcp.py:5533-5619#_structured_message_targets]
+  [src: file: backend/scripts/disc-introspection-mcp.py#_structured_message_targets]
 - **No presence-based substitution.** A short alias never silently
   reroutes to a joined CLI (and never refuses to spawn) just because a
   same-provider CLI is present: the punctual agent and the CLI are
@@ -54,7 +54,7 @@ autocomplete must always show which one is being picked (KT-211).
   Claude CLI unless Claude is the room's own agent. That CLI gets the
   wake and no punctual agent is spawned; with two candidate CLIs and no
   reply context nothing is guessed.
-  [src: file: backend/src/db/discussions.rs:4856-4882#agent_alias_cli_target]
+  [src: file: backend/src/db/discussions.rs#agent_alias_cli_target]
   [src: file: backend/src/db/discussions.rs:2335-2378#providers_resolved_to_cli]
   [src: file: backend/src/api/disc_source.rs:799-852#agent_alias_cli_target]
 
@@ -73,8 +73,8 @@ Awareness batches are bounded (20/wake), explicitly flagged
 `awareness: true`, delivered with a durable scan/offer/ack contract and
 never end a quiet wait. The bridge itself does not return merely because one
 server poll was quiet.
-[src: file: backend/src/api/disc_invite.rs:1301-1305#AWARENESS_MAX_MESSAGES] [src: file: backend/src/api/disc_invite.rs:1297-1304#awareness]
-[src: file: backend/src/api/disc_invite.rs:2348-2367#load_awareness_batch] [src: file: backend/scripts/disc-introspection-mcp.py:7994-8005#_WAIT_MIN_QUIET_POLL_SECS]
+[src: file: backend/src/api/disc_invite.rs#AWARENESS_MAX_MESSAGES] [src: file: backend/src/api/disc_invite.rs:1297-1304#awareness]
+[src: file: backend/src/api/disc_invite.rs#load_awareness_batch] [src: file: backend/scripts/disc-introspection-mcp.py:7994-8005#_WAIT_MIN_QUIET_POLL_SECS]
 [src: file: docs/architecture/discussion-agent-routing.md:88-100#awareness_offered_upto]
 
 ## 3 bis — Bridge guarantee vs host capability
@@ -110,11 +110,11 @@ do not poll. A punctual agent is also told it is a one-off, not the
 joined CLI of its provider, whose turns its transcript labels with
 the CLI alias.
 [src: file: backend/src/db/discussions.rs:2412-2415#reply_author]
-[src: file: backend/src/api/disc_invite.rs:2326-2346#addressed_to_session]
+[src: file: backend/src/api/disc_invite.rs#addressed_to_session]
 [src: file: backend/src/api/disc_invite.rs:1865-1875#addressed_to_caller]
 [src: file: backend/scripts/disc-introspection-mcp.py:12705-12715#attention_required]
-[src: file: backend/src/api/discussions/streaming.rs:3158-3206#punctual_identity_notice]
-[src: file: backend/src/api/disc_prompts.rs:334-352#transcript_agent_label]
+[src: file: backend/src/api/discussions/streaming.rs#punctual_identity_notice]
+[src: file: backend/src/api/disc_prompts.rs#transcript_agent_label]
 [src: file: backend/src/api/disc_invite.rs:1900-1908#reply_target]
 
 ## 5. Reply-coherence guard (KT-211)
@@ -132,7 +132,7 @@ the author or alias cannot be verified, with a refusal that never
 fabricates an ordinal. A deliberate fan-out that lists the exact replied
 CLI alongside its native identity passes untouched, and outside a reply
 context the short alias stays free (both identities may be wanted).
-[src: file: backend/scripts/disc-introspection-mcp.py:5709-5792#_reject_short_alias_reply_to_cli_author]
+[src: file: backend/scripts/disc-introspection-mcp.py#_reject_short_alias_reply_to_cli_author]
 
 ## 6. Presence, fallback, reload
 
@@ -141,12 +141,12 @@ context the short alias stays free (both identities may be wanted).
   `next_poll_at`. Eligibility = unexpired lease or next_poll grace. A
   session identified only by its session id (provider unknown) keeps
   full presence via the agent type stored on its row.
-  [src: file: backend/src/api/disc_invite.rs:1497-1510#ACTIVITY_LISTENING_MARGIN_SECS] [src: file: backend/src/api/disc_invite.rs:1568-1575#presence_agent] [src: file: backend/src/db/discussion_sessions.rs:1452-1477#RESPONDER_ELIGIBLE_PREDICATE]
+  [src: file: backend/src/api/disc_invite.rs#ACTIVITY_LISTENING_MARGIN_SECS] [src: file: backend/src/api/disc_invite.rs:1568-1575#presence_agent] [src: file: backend/src/db/discussion_sessions.rs#RESPONDER_ELIGIBLE_PREDICATE]
 - **Untargeted human turn**: in a room with a native agent it always
   belongs to the configured discussion agent, whatever the CLI presence
   (target identity, not presence, decides ownership); the turn reaches the
   joined CLIs as awareness and is marked for their one-shot catch-up.
-  [src: file: backend/src/api/discussions/routing.rs:20-40#route_human_turn] [src: file: backend/src/db/discussions.rs:2509-2520#native_fallback_candidate]
+  [src: file: backend/src/api/discussions/routing.rs#route_human_turn] [src: file: backend/src/db/discussions.rs:2509-2520#native_fallback_candidate]
 - **Reload**: a bridge reload re-attaches the durable session through
   the 0600 resume credential (`/peer-resume`, no token). A CLI whose
   native identity rotated (fresh session id) needs one `disc_join` with
@@ -163,4 +163,4 @@ identities first (discussion agent, then joined CLIs, then punctual agents
 already in the room), and never present two identities under one
 undifferentiated label. The menu is a disambiguation device, not a shortcut:
 picking an entry always yields exactly the identity it names.
-[src: file: frontend/src/components/ChatInput.tsx:771-802#MENTION_OPTIONS] [src: file: frontend/src/lib/messageTargets.ts:107-121#displayTrigger]
+[src: file: frontend/src/components/ChatInput.tsx#MENTION_OPTIONS] [src: file: frontend/src/lib/messageTargets.ts:107-121#displayTrigger]

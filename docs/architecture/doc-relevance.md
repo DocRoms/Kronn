@@ -9,10 +9,10 @@ verdict, deterministically and without a model.
 ## What the revalidation already did (reused, not rewritten)
 
 - Per-citation fingerprints, `changed` / `removed` / `file missing` / `moved`,
-  recorded at validation. [src: file: backend/src/core/citation_drift.rs:1292-1293#check]
+  recorded at validation. [src: file: backend/src/core/citation_drift.rs#check]
 - The plan that re-anchors moved lines for free and sends the owning audit
   steps only the sections that need a model.
-  [src: file: backend/src/api/audit/revalidate.rs:92#plan]
+  [src: file: backend/src/api/audit/revalidate.rs#plan]
 - The `audit-revalidation` skill the bounded agent pass receives.
 
 ## What relevance adds
@@ -21,7 +21,7 @@ Every section (heading to next heading, fenced code excluded, a heading with
 nothing under it skipped) is judged from its anchors: its `[src: file: …]`
 citations, read through the fingerprint report, and the repository paths its
 prose names in backticks.
-[src: file: backend/src/core/doc_relevance.rs:1343-1344#judge]
+[src: file: backend/src/core/doc_relevance.rs#judge]
 
 | Verdict | Meaning |
 |---|---|
@@ -30,7 +30,7 @@ prose names in backticks.
 | `no_longer_relevant` | every anchor points at a file that is gone |
 | `unanchored` | no citation and no path: Kronn cannot measure it |
 
-[src: file: backend/src/core/doc_relevance.rs:54#SectionVerdict]
+[src: file: backend/src/core/doc_relevance.rs#SectionVerdict]
 
 `anchors_intact` means Kronn found no contradiction, **not** that the prose
 was proven true: the agent pass settles substance. For that reason every
@@ -61,9 +61,9 @@ back depends on that step (`AnalysisStep.sources`):
 - step 2 (`glossary`) has no sources, so its digest never changes: only an edit
   of the doc queues it again.
 
-[src: file: backend/src/core/citation_drift.rs:86#DocReview]
-[src: file: backend/src/core/citation_drift.rs:960-963#current_review]
-[src: file: backend/src/api/audit/revalidate.rs:60#stamp_rereads]
+[src: file: backend/src/core/citation_drift.rs#DocReview]
+[src: file: backend/src/core/citation_drift.rs#current_review]
+[src: file: backend/src/api/audit/revalidate.rs#stamp_rereads]
 
 ### When a prose path counts as gone
 
@@ -120,7 +120,7 @@ and only then. `citations.json` stores, per section key, the gone paths the
 human was shown (`known_missing`). A validation or a revalidation **carries
 over** what was accepted and never adds to it; a path accepted under one
 section is still flagged when another section names it.
-[src: file: backend/src/core/citation_drift.rs:399-402#accepted_missing]
+[src: file: backend/src/core/citation_drift.rs#accepted_missing]
 
 From the project card, the stale block lists each stale doc's gone prose paths
 with their section (`DriftSection.missing_paths`), and the acknowledgement
@@ -128,7 +128,7 @@ sends exactly those (`shown_paths`): a path that is not in the request is not
 accepted, whatever is gone at the click, and an older client that sends none
 accepts none. The per-doc panel, which lists every gone path of its doc, still
 accepts them all.
-[src: file: backend/src/core/citation_drift.rs:648-650#acknowledge_accepting]
+[src: file: backend/src/core/citation_drift.rs#acknowledge_accepting]
 
 ## The measure
 
@@ -136,7 +136,7 @@ accepts them all.
   (`anchored_intact_pct`), and `untouched_stale`: outdated or no-longer-relevant
   sections whose own digest equals the one recorded at validation, i.e.
   nobody revised them although the code they describe changed.
-  [src: file: backend/src/core/doc_relevance.rs:123#RelevanceCounts]
+  [src: file: backend/src/core/doc_relevance.rs#RelevanceCounts]
 - The same input gives the same output; the check never calls a model.
 
 ## Where it surfaces
@@ -152,8 +152,8 @@ accepts them all.
   when a section is outdated or gone. The paths no fingerprint covers are
   counted apart in `missing_paths`, so `broken_citations` stays a count of
   citations.
-  [src: file: backend/src/core/checksums.rs:925-926#check_drift]
-  [src: file: backend/src/core/doc_relevance.rs:173#escalate]
+  [src: file: backend/src/core/checksums.rs#check_drift]
+  [src: file: backend/src/core/doc_relevance.rs#escalate]
 - **Validation state**: a human-validated doc whose prose names a vanished path
   stops counting as human-validated for learning sources, like one with a
   broken citation, whether or not the caller passes a citation report.
@@ -161,8 +161,8 @@ accepts them all.
   proposals the human launches through « Revalider l'audit », then reviews
   and validates; « Vérifié, inchangé » acknowledges a doc, recorded or not,
   that was judged stale but is fine.
-  [src: file: backend/src/core/checksums.rs:889-895#acknowledge_stale]
+  [src: file: backend/src/core/checksums.rs#acknowledge_stale]
 
 A citation the git diff maps to a new line past the fingerprint window is
 treated as moved, exactly as the plan re-anchors it.
-[src: file: backend/src/core/doc_relevance.rs:1478-1480#analyze_with_moves]
+[src: file: backend/src/core/doc_relevance.rs#analyze_with_moves]

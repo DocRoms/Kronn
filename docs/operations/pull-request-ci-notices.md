@@ -10,7 +10,7 @@ plan, when `<owner>/<repo>` is the repository of the room's project. A room of n
 project, an archived room, and a link to another repository are left out. The
 project must be connected to GitHub: its own token is used, never the machine's
 for a project that is not connected.
-[src: file: backend/src/core/pull_request_ci.rs:515#linked_pulls]
+[src: file: backend/src/core/pull_request_ci.rs#linked_pulls]
 
 ## What the room reads
 
@@ -25,7 +25,7 @@ for a project that is not connected.
   job and suggests rerunning the workflow. It says that no runner was assigned
   only when GitHub reports runner ID zero, an empty runner name and no steps.
   A start timestamp alone does not establish that a runner started the job.
-  [src: file: backend/src/core/pull_request_ci.rs:738#no_runner]
+  [src: file: backend/src/core/pull_request_ci.rs#no_runner]
 - **Obsolete revision**: a required gate blocks the previous SHA when the PR
   has moved on. The message directs the reader to the latest commit.
 - **Waiting**: GitHub asks a human to approve the workflows (a first-time
@@ -36,12 +36,12 @@ cancellation. If the room already knows about the cancellation, the first
 test failure on the same commit is announced once. A rerun that ends
 differently or a new commit is also news. The
 message starts no agent and nobody owes it an answer. The same event reaches the
-bell. [src: file: backend/src/core/pull_request_ci.rs:653#record]
+bell. [src: file: backend/src/core/pull_request_ci.rs#record]
 
 An unreachable GitHub or a list cut short gives no verdict, and neither does a token
 that may not read all three of the checks, the workflow runs and the commit statuses. A check replaces an earlier one only when it ran again under the same name
 in the same workflow; a skipped one replaces nothing.
-[src: file: backend/src/core/pull_request_ci.rs:118#read_checks]
+[src: file: backend/src/core/pull_request_ci.rs#read_checks]
 
 ## Reviews alongside CI (KT-2595)
 
@@ -50,7 +50,7 @@ For example, add `pr-review:masking` and `pr-review:sandboxing` to ask for
 both. Use a short public scope name of up to 48 lowercase ASCII letters,
 digits and hyphens, starting with a letter. Tags apply to every pull request
 that task links. Use separate tasks for different plans.
-[src: file: backend/src/core/pull_request_ci/reviews.rs:75#plan]
+[src: file: backend/src/core/pull_request_ci/reviews.rs#plan]
 
 A green result still arrives while reviews are pending. The room and the
 owner's bell get the same list. Each new review result or change of scope
@@ -58,7 +58,7 @@ can update the list on the same commit. A duplicate observation stays quiet
 across a restart. Kronn withholds the merge suggestion while a required
 review, an unaddressed suggestion or an open finding remains. Only a human
 decides whether to merge. The CI loop never requests a review.
-[src: file: backend/src/core/pull_request_ci.rs:927#tell_rooms]
+[src: file: backend/src/core/pull_request_ci.rs#tell_rooms]
 
 ### Recording a review
 
@@ -77,7 +77,7 @@ and the fork point still matches. A new complete independent check for
 the same scope supersedes the earlier one. Failed calls leave earlier
 findings open. The PR ledger's open and unproven findings also remain
 visible until they are resolved there.
-[src: file: backend/src/core/pull_request_ci/reviews.rs:125#evidence]
+[src: file: backend/src/core/pull_request_ci/reviews.rs#evidence]
 
 ### Project rules and exceptions
 
@@ -102,8 +102,8 @@ never substitute for the PR base.
 A temporary read failure reuses the last successful comparison only for
 the same project, room, PR, base and head. New task tags, findings and
 review results still take effect. An unchanged summary stays quiet.
-[src: file: backend/src/core/pull_request_ci.rs:875#record_with_reviews]
-[src: file: backend/src/core/pull_request_ci/review_rules.rs:50#matches]
+[src: file: backend/src/core/pull_request_ci.rs#record_with_reviews]
+[src: file: backend/src/core/pull_request_ci/review_rules.rs#matches]
 
 Record an exception to a suggestion with a tag such as
 `pr-except:masking:generated`. The available reasons are `generated`,
@@ -111,7 +111,7 @@ Record an exception to a suggestion with a tag such as
 who added the tag. Removing the tag withdraws the exception. An exception
 is separate from a successful review. It cannot waive a planned review
 or close a finding.
-[src: file: backend/src/core/pull_request_ci/reviews.rs:192#summary]
+[src: file: backend/src/core/pull_request_ci/reviews.rs#summary]
 
 ## Explicit watches from a CLI (KT-2696)
 
@@ -158,4 +158,4 @@ participants header removes a watch even during a read.
 default, 60 at most). `0` turns it off and forgets what was seen. An initial observation stays quiet
 unless CI is already green and the pull request has a review summary. A pass asks about 30 pull requests at most, the least
 recently asked first, answered or not; a closed one is looked at again every six hours.
-[src: file: backend/src/core/pull_request_ci.rs:611#due]
+[src: file: backend/src/core/pull_request_ci.rs#due]

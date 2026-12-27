@@ -32,8 +32,8 @@ history, so the 10-minute SLO statistics stay honest.
 [src: file: .github/workflows/ci-test.yml:268-287#mark-backend-cache]
 [src: file: .github/workflows/ci-test.yml:297-309#cache-backend-hot]
 [src: file: .github/workflows/ci-test.yml:489-522#cache-clippy]
-[src: file: scripts/ci/backend_ci_slo.mjs:96-104#effectiveMeasurementMode]
-[src: file: scripts/ci/backend_ci_slo.mjs:179-185#comparableRuns]
+[src: file: scripts/ci/backend_ci_slo.mjs#effectiveMeasurementMode]
+[src: file: scripts/ci/backend_ci_slo.mjs#comparableRuns]
 
 **Check.** `gh cache list --json key,ref,sizeInBytes` must show the Rust
 caches under `refs/heads/main` and the total under the 10 GB budget. A pull

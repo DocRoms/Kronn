@@ -5,7 +5,7 @@ KT-1884 (design-system lot 1). Six kinds of header, one component each in
 (`leading`, `title`, `meta`, `status`, `description`), `actions` on the
 right, a `compact` form. Pairs with [ui-components.md](ui-components.md) and
 [design-tokens.md](design-tokens.md).
-`[src: file: frontend/src/components/ui/headerFrame.tsx:41#HeaderFrame]`
+`[src: file: frontend/src/components/ui/headerFrame.tsx#HeaderFrame]`
 
 ## The rule
 
@@ -18,7 +18,7 @@ right, a `compact` form. Pairs with [ui-components.md](ui-components.md) and
 | tab | `TabHeader` | `h3` | under the tab bar of a detail: what the tab holds, its count, the actions on the whole tab | `-lg` / `-md` |
 | section | `SectionHeader` | `h3` | a group inside a detail, a tab or a drawer: its name, a hint, one or two actions | `-lg` / `-md` |
 
-`[src: file: frontend/src/components/ui/headerKinds.ts:14#HEADER_LEVELS]`
+`[src: file: frontend/src/components/ui/headerKinds.ts#HEADER_LEVELS]`
 
 - **One heading, one level.** Each kind renders exactly one heading, at the
   level of the table; only the card has a prop to change it. The levels follow where
@@ -47,7 +47,7 @@ right, a `compact` form. Pairs with [ui-components.md](ui-components.md) and
 - **An empty slot is no slot.** `null`, `undefined`, `false` and `''` (and
   `true`) draw no wrapper and no gap, so `status={shared && <StatusBadge … />}`
   is fine; one helper decides it for every slot
-  `[src: file: frontend/src/components/ui/headerKinds.ts:37#hasSlot]`.
+  `[src: file: frontend/src/components/ui/headerKinds.ts#hasSlot]`.
 - **Plain content.** A header is never fixed, sticky or above the page; where
   it sits is its container's layout. The stylesheets hold no `position` and no
   `z-index`, which the shared test reads. A gallery demo is plain content.
@@ -74,7 +74,7 @@ right, a `compact` form. Pairs with [ui-components.md](ui-components.md) and
 ## The side panel (KT-1884, KT-1900)
 
 « Details » always opens the same side panel, `SidePanelShell`, built on
-`Drawer` `[src: file: frontend/src/components/SidePanelShell.tsx:74#SidePanelShell]`.
+`Drawer` `[src: file: frontend/src/components/SidePanelShell.tsx#SidePanelShell]`.
 
 - **What goes in it.** The panel holds what describes the object: its
   properties, its history, its links. What the user works on stays in the
@@ -89,7 +89,7 @@ right, a `compact` form. Pairs with [ui-components.md](ui-components.md) and
   details; Quick Prompt: versions) and renders them with `DetailSidePanel`;
   `useDetailPanel` gives the « Details » button its state. No detail mounts a
   drawer of its own
-  `[src: file: frontend/src/components/detailPanels.tsx:9-11#DETAIL_PANELS]`.
+  `[src: file: frontend/src/components/detailPanels.tsx#DETAIL_PANELS]`.
 - **Beside the page, full screen on a phone.** From 640 px the panel sits
   beside the page: no scrim, not `aria-modal`, Tab not trapped, at least the
   small drawer width and wider when a view needs it (the Git diff). It takes
@@ -116,7 +116,7 @@ refresh), the « ⋯ » `Menu` and the close button, last
 A view gives its `leading`, `meta` and `actions` through
 `SidePanelHeaderSlot`; outside a shell (its own tests) it draws its own header
 instead
-`[src: file: frontend/src/components/SidePanelHeaderSlot.tsx:21#SidePanelHeaderSlot]`.
+`[src: file: frontend/src/components/SidePanelHeaderSlot.tsx#SidePanelHeaderSlot]`.
 
 - **Every view's meta is inline text on the view name's line, in its size**:
   the shell resets what a view hands over (no box, no margin, no size of its
@@ -141,7 +141,7 @@ instead
 
 The eight details (discussion, workflow, plugin, project, task, Artifact,
 Quick Prompt, quick action) draw one `DetailHeader`
-`[src: file: frontend/src/components/ui/DetailHeader.tsx:81#DetailHeader]`:
+`[src: file: frontend/src/components/ui/DetailHeader.tsx#DetailHeader]`:
 
 - **Slots, left to right:** `onBack` (an arrow drawn under 640 px only),
   `icon`, `title` (the `h1`), `favorite`, `idChip`, `status`; then

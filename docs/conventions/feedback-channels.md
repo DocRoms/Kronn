@@ -40,7 +40,7 @@ below.
   `[src: file: frontend/src/hooks/useToast.tsx:66]`.
 - **Banner — a state of this page.** While run payload retention is off,
   Settings and Workflows show a banner in the page, with a link to the
-  setting `[src: file: frontend/src/components/settings/RunRetentionBanner.tsx:30#RunRetentionBanner]`.
+  setting `[src: file: frontend/src/components/settings/RunRetentionBanner.tsx#RunRetentionBanner]`.
   New banners are a `Notice` (`tone` info / warning / danger / success).
 
 ## The toast stack
@@ -75,11 +75,11 @@ right of the list column: no corner on the right is free.
   stack is capped to the window less its margins (and less the app bar below
   768 px) and scrolls; each new toast is scrolled into view, and only the
   toasts take clicks, not the gaps between them
-  `[src: file: frontend/src/hooks/ToastStack.tsx:10#ToastStack]`.
+  `[src: file: frontend/src/hooks/ToastStack.tsx#ToastStack]`.
 - **A persistent toast is never evicted.** At most three transient toasts
   are on screen, the oldest goes first; a persistent one (an error, by
   default) stays until the user dismisses it, whatever comes after it
-  `[src: file: frontend/src/hooks/useToast.tsx:42#withToast]`.
+  `[src: file: frontend/src/hooks/useToast.tsx#withToast]`.
 
 ## Notice: one slot per page
 

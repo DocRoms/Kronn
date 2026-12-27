@@ -3,7 +3,7 @@
 Every message the discussion page shows renders through `Message`
 (`frontend/src/components/Message.tsx`), in one of its variants: `user`,
 `agent`, `system`, `error`, `orchestrator`, `streaming`, `queued`, `note`,
-`deleted`, `media`. `[src: file: frontend/src/components/messageKinds.ts:4-14#MessageVariant]`
+`deleted`, `media`. `[src: file: frontend/src/components/messageKinds.ts#MessageVariant]`
 Do not write `disc-msg-row` / `disc-msg-bubble` markup by hand: add a variant
 (or a `tone`, the finer `data-variant` the stylesheet reads) instead. A test
 fails on hand-written bubble markup in the page and its message components.
@@ -12,7 +12,7 @@ fails on hand-written bubble markup in the page and its message components.
 ## Anatomy
 
 - **Header**: author, agent and model once, then the header controls and the
-  time (`time` prop). `[src: file: frontend/src/components/Message.tsx:206-246#Message]`
+  time (`time` prop). `[src: file: frontend/src/components/Message.tsx#Message]`
 - **Body** (`children`): the only part that folds. `lead` comes before it
   (in-reply-to, expanded summary), `trail` after it (attachments, action cards,
   calls to act). These two never fold, so a decision is never hidden.

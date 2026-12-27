@@ -18,8 +18,8 @@ The canonical key is `(runtime_target_id, model_id)`:
 Consequently two HTTP connections may expose the same provider `model_id`
 while keeping independent freshness, capabilities and tier assignments.
 [src: file: backend/src/db/sql/162_model_catalog.sql:1-25#model_catalog_entries]
-[src: file: backend/src/db/model_catalog.rs:27-30#canonical_id]
-[src: file: backend/src/db/model_catalog.rs:48-50#http_runtime_target_id]
+[src: file: backend/src/db/model_catalog.rs#canonical_id]
+[src: file: backend/src/db/model_catalog.rs#http_runtime_target_id]
 
 ## Resolution and reconciliation
 
@@ -32,36 +32,36 @@ Failed refreshes keep every last-known row intact, downgrade `live` provenance
 to visibly stale `cached`, and record a normalized target-level error. A
 provider failure does not claim that an individual model disappeared.
 [src: file: backend/src/models/model_catalog.rs:1-8#Resolution]
-[src: file: backend/src/db/model_catalog.rs:569-743#reconcile_live]
-[src: file: backend/src/db/model_catalog.rs:759-792#record_refresh_failure]
+[src: file: backend/src/db/model_catalog.rs#reconcile_live]
+[src: file: backend/src/db/model_catalog.rs#record_refresh_failure]
 
 The former runtime literals are inserted once during startup and the runner's
 hot-path tier lookup is then projected from catalog rows. Editing the manual
 catalog refreshes that projection; removing a migrated/manual row therefore
 does not make a hidden hard-coded fallback reappear.
-[src: file: backend/src/core/model_catalog/mod.rs:156-198#refresh_runtime_cache]
-[src: file: backend/src/core/model_catalog/mod.rs:200-320#migrate_hardcoded_catalog_once]
-[src: file: backend/src/api/model_catalog.rs:250-282#update_manual]
-[src: file: backend/src/api/model_catalog.rs:284-311#delete_manual]
-[src: file: backend/src/agents/runner.rs:4043-4062#resolve_model_flag]
+[src: file: backend/src/core/model_catalog/mod.rs#refresh_runtime_cache]
+[src: file: backend/src/core/model_catalog/mod.rs#migrate_hardcoded_catalog_once]
+[src: file: backend/src/api/model_catalog.rs#update_manual]
+[src: file: backend/src/api/model_catalog.rs#delete_manual]
+[src: file: backend/src/agents/runner.rs#resolve_model_flag]
 
 A named HTTP connection that was read once is read again before a launch when
 its listing is older than the CLI catalogues' TTL (KT-2058). This read calls no
 model. A listing that fails or is empty changes no row and refuses no launch:
 the next attempt waits for the TTL.
-[src: file: backend/src/api/external_api_connections.rs:1707-1777#refresh_stale_listing]
+[src: file: backend/src/api/external_api_connections.rs#refresh_stale_listing]
 
 A 404, a 410 or a proxy's own denial from an HTTP chat agent marks the model
 unavailable on the connection it ran on, whatever launched it: a discussion, a
 debate, a workflow step, a shadow or a merge. An answer clears the mark, and so
 does a passing « Test » of the connection. Ollama is left out, because its list
 is what is installed.
-[src: file: backend/src/api/lite_llm.rs:123-138#note_refused_launch]
+[src: file: backend/src/api/lite_llm.rs#note_refused_launch]
 
 Workflow readiness reports `model_unavailable` for an Agent step on such a
 model, and the run refuses it before any request. A shadow on one gives the
 `shadow_model_unavailable` warning and is skipped with that reason.
-[src: file: backend/src/workflows/readiness.rs:774-829#model_findings]
+[src: file: backend/src/workflows/readiness.rs#model_findings]
 
 ## Discovery boundaries
 
@@ -75,15 +75,15 @@ model, and the run refuses it before any request. A shadow on one gives the
   `/v1/videos/models`); they are merged by exact model id and persisted under
   `http:<connection-id>`. NVIDIA capability metadata is read from its model
   records. A saved media slot never invents a capability.
-[src: file: backend/src/core/model_catalog/acp_discovery.rs:129-158#discover_with_transport]
-[src: file: backend/src/core/model_catalog/codex_discovery.rs:117-143#discover]
-[src: file: backend/src/core/model_catalog/codex_discovery.rs:145-230#run_handshake_and_list]
-[src: file: backend/src/api/external_api_connections.rs:383-559#probe_models]
-[src: file: backend/src/api/external_api_connections.rs:1491-1521#fetch_capability_catalogue]
-[src: file: backend/src/api/external_api_connections.rs:1523-1535#catalog_declares_modality]
-[src: file: backend/src/api/external_api_connections.rs:1537-1598#catalog_models_from_body]
-[src: file: backend/src/api/external_api_connections.rs:1635-1651#merge_catalog]
-[src: file: backend/src/db/model_catalog.rs:572-586#reconcile_live]
+[src: file: backend/src/core/model_catalog/acp_discovery.rs#discover_with_transport]
+[src: file: backend/src/core/model_catalog/codex_discovery.rs#discover]
+[src: file: backend/src/core/model_catalog/codex_discovery.rs#run_handshake_and_list]
+[src: file: backend/src/api/external_api_connections.rs#probe_models]
+[src: file: backend/src/api/external_api_connections.rs#fetch_capability_catalogue]
+[src: file: backend/src/api/external_api_connections.rs#catalog_declares_modality]
+[src: file: backend/src/api/external_api_connections.rs#catalog_models_from_body]
+[src: file: backend/src/api/external_api_connections.rs#merge_catalog]
+[src: file: backend/src/db/model_catalog.rs#reconcile_live]
 
 ## Where OpenCode's models come from (KT-928)
 
@@ -99,9 +99,9 @@ costs no inference. The reader keeps only each value's id and display name;
 nothing else of the response, and no OpenCode config or credential file, is
 read into the catalogue. A select option may also group its values (ACP allows
 both shapes): groups are flattened, a value offered twice is kept once.
-[src: file: backend/src/core/model_catalog/acp_discovery.rs:171-207#models_from_config_options]
-[src: file: backend/src/acp.rs:554-559#is_model_option_id]
-[src: file: backend/src/acp.rs:519-550#collect_config_values]
+[src: file: backend/src/core/model_catalog/acp_discovery.rs#models_from_config_options]
+[src: file: backend/src/acp.rs#is_model_option_id]
+[src: file: backend/src/acp.rs#collect_config_values]
 
 **The list depends on the directory.** OpenCode loads its providers per working
 directory: the user-level config (`opencode.json[c]` in its config directory),
@@ -113,7 +113,7 @@ a project's own config — typically a local Ollama — was offered to every run
 that project and appeared in no selector. This, not a filter or a cache, is why
 models were missing: the Config UI applies no filter to what the catalogue
 holds (`catalogModelOptions`).
-[src: file: frontend/src/lib/modelCatalogSelection.ts:140-203#catalogModelOptions]
+[src: file: frontend/src/lib/modelCatalogSelection.ts#catalogModelOptions]
 
 OpenCode opens an ACP session and starts the configured MCP servers. Discovery
 uses the 90 s ACP session setup limit for OpenCode. Other agents keep their
@@ -130,7 +130,7 @@ If a project check fails, the project list cannot be read or more than 16
 projects qualify, Kronn keeps the results from successful sessions and treats
 the listing as partial. An absent model can be marked as disappeared only
 after a complete refresh.
-[src: file: backend/src/core/model_catalog/mod.rs:571-715#OPENCODE_PROJECT_CONFIGS]
+[src: file: backend/src/core/model_catalog/mod.rs#OPENCODE_PROJECT_CONFIGS]
 
 Known gaps: a model seen only through `OPENCODE_CONFIG` set in a user's shell,
 or through an `opencode.json` above the project directory, is not found, since
@@ -149,8 +149,8 @@ session that lists models without the chosen one used to be left on OpenCode's
 own default while every screen showed the chosen model; the launch is now
 refused, naming the model, before any prompt is sent.
 [src: file: backend/src/agents/runner.rs:7113-7167#offers_model_catalogue]
-[src: file: backend/src/acp.rs:2173-2182#offers_model_catalogue]
-[src: file: backend/src/acp.rs:2183-2214#select_model]
+[src: file: backend/src/acp.rs#offers_model_catalogue]
+[src: file: backend/src/acp.rs#select_model]
 
 ## Launch safety and UI
 
@@ -170,7 +170,7 @@ that exception, and other runtimes keep their existing failure policy.
 [src: file: backend/src/core/model_catalog/mod.rs:1357-1367#retained_claude_model]
 [src: file: backend/src/api/discussions/streaming.rs:5278-5325#preflight_resolve]
 [src: file: backend/src/workflows/runner.rs:2108-2222#preflight_resolve]
-[src: file: backend/src/workflows/steps.rs:1857-1914#preflight_workflow_launch]
+[src: file: backend/src/workflows/steps.rs#preflight_workflow_launch]
 
 A comparison's TARGET decides which connection its run uses (KT-672). A row
 that names a connection uses it; a row on another agent uses none, even when
@@ -182,8 +182,8 @@ classic batch, which runs the Quick Prompt's own agent, still inherits it.
 A connection Kronn cannot route to yet — no endpoint, or no model on any tier —
 is shown in the target list with that reason instead of being dropped from it
 in silence.
-[src: file: backend/src/db/batch_launch.rs:16-29#connection_for_batch_item]
-[src: file: frontend/src/lib/externalAgentIdentity.ts:44-58#unusableExternalAgentTargets]
+[src: file: backend/src/db/batch_launch.rs#connection_for_batch_item]
+[src: file: frontend/src/lib/externalAgentIdentity.ts#unusableExternalAgentTargets]
 
 `AgentSwitchPicker` remains the common selector on discussion, QP/compare and
 workflow surfaces, the API assistants, the shadows' exact model and (through its
@@ -192,7 +192,7 @@ provenance, and leaves known unavailable choices visible but disabled. Settings
 exposes refresh plus manual create/update/delete, including chat/image/video
 capabilities and reasoning modes.
 [src: file: frontend/src/components/AgentSwitchPicker.tsx:1317#useModelCatalogSnapshot]
-[src: file: frontend/src/lib/agentAvailability.ts:49-59#tierAvailability]
+[src: file: frontend/src/lib/agentAvailability.ts#tierAvailability]
 [src: file: frontend/src/components/settings/ModelCatalogSection.tsx:182-211#createManual]
 [src: file: frontend/src/components/settings/ModelCatalogSection.tsx:212-229#deleteManual]
 [src: file: frontend/src/components/settings/ModelCatalogSection.tsx:327-337#capability]
@@ -207,7 +207,7 @@ alongside each tier's model (`economy_effort`/`default_effort`/
 deserializes every new field to `None`. Without an execution override or a
 preset, no effort flag is sent: the runtime's own default applies, never a
 silently assigned `high`/`max`.
-[src: file: backend/src/models/setup.rs:2276-2306#ModelTierConfig]
+[src: file: backend/src/models/setup.rs#ModelTierConfig]
 
 Resolution is a single precedence, mirrored on `effective_model_flag`:
 `runner::resolve_reasoning_effort` — explicit per-step/per-QP
@@ -232,7 +232,7 @@ candidate differs from an advertised mode only by case or whitespace, the
 refusal names that mode instead of the generic "catalogue does not list
 that combination" message, which otherwise reads as if the mode is entirely
 absent (KT-656).
-[src: file: backend/src/agents/runner.rs:4167-4342#agent_supports_reasoning_effort]
+[src: file: backend/src/agents/runner.rs#agent_supports_reasoning_effort]
 The direct Codex runner still starts a fresh execution on each turn; its ACP
 adapter supports thread resume. Claude supports resume on both routes. Effort
 is transmitted on every supported fresh/resumed invocation; this feature does
@@ -242,7 +242,7 @@ same route as ordinary turns, with their isolated worker arguments.
 [src: file: backend/src/agents/runner.rs:16331-16362#model_reasoning_effort]
 [src: file: backend/src/acp/claude_adapter.rs:399-412#reasoning_effort]
 [src: file: backend/src/acp/codex_adapter.rs:688-717#model_reasoning_effort]
-[src: file: backend/src/agents/runner.rs:6381-6409#adapter_task_worker_args]
+[src: file: backend/src/agents/runner.rs#adapter_task_worker_args]
 
 Both standalone and embedded-desktop startup await catalog bootstrap before
 starting workflows or serving requests. Even after the one-time migration is
@@ -253,7 +253,7 @@ catalog afterward, but the first scheduled workflow does not depend on opening
 Settings first.
 [src: file: backend/src/main.rs:348-352#migrate_hardcoded_catalog_once]
 [src: file: desktop/src-tauri/src/main.rs:818-821#migrate_hardcoded_catalog_once]
-[src: file: backend/src/core/model_catalog/mod.rs:156-276#refresh_runtime_cache]
+[src: file: backend/src/core/model_catalog/mod.rs#refresh_runtime_cache]
 
 A Quick Prompt's explicit `agent_settings.reasoning_effort` is copied onto a
 hydrated workflow step the same way its `agent_settings.model` already is
@@ -277,19 +277,19 @@ with an actionable `validation` error (choose a model or clear the effort),
 not a database error. This also applies to previously saved QPs whose effort
 was formerly inert; ignoring it silently would claim a setting was applied
 when it was not. QPs with no effort or only whitespace keep the old behavior.
-[src: file: backend/src/db/discussion_effort.rs:9-54#UnresolvedQuickPromptEffort]
+[src: file: backend/src/db/discussion_effort.rs#UnresolvedQuickPromptEffort]
 [src: file: backend/src/db/sql/176_discussion_effort_snapshots.sql:1-8#discussion_effort_snapshots]
 [src: file: backend/src/api/discussions/crud.rs:873-906#capture]
 [src: file: backend/src/api/discussions/crud.rs:983-991#UnresolvedQuickPromptEffort]
 [src: file: backend/src/api/discussions/streaming.rs:5194-5231#for_run]
-[src: file: backend/src/db/discussion_effort.rs:56-76#for_run]
+[src: file: backend/src/db/discussion_effort.rs#for_run]
 
 These snapshots are local execution state, not a portable QP setting. Exporting
 or importing a QP preserves its editable `agent_settings`, while it does not
 reconstruct historic discussion launch overrides.
 [src: file: backend/src/db/discussion_effort.rs:1#Immutable]
-[src: file: backend/src/models/quick.rs:956-966#QuickPromptExportEnvelope]
-[src: file: backend/src/api/quick_prompts.rs:457-537#export_qp]
+[src: file: backend/src/models/quick.rs#QuickPromptExportEnvelope]
+[src: file: backend/src/api/quick_prompts.rs#export_qp]
 
 Settings → Agents exposes an effort selector per tier for Claude and Codex.
 It derives choices from the selected model's catalog entry, retains an invalid saved value only as an
@@ -297,9 +297,9 @@ explained disabled option, and clears an incompatible effort in the same save
 that changes the model. Even without available modes, the control remains
 usable to clear an invalid saved effort. The selector sits beside each mode's
 model picker; the cards of other runtimes carry none (KT-1807).
-[src: file: frontend/src/components/settings/AgentsSection.tsx:328-373#saveTierPreference]
+[src: file: frontend/src/components/settings/AgentsSection.tsx#saveTierPreference]
 [src: file: frontend/src/components/settings/AgentsSection.tsx:1081-1107#renderEffortSelect@use]
-[src: file: frontend/src/components/settings/AgentsSection.tsx:1057-1063#renderTierEfforts]
+[src: file: frontend/src/components/settings/AgentsSection.tsx#renderTierEfforts]
 
 ## One list for agents (KT-1679)
 
@@ -332,9 +332,9 @@ keeps the others; `model: null` goes back to the built-in one. Agents cannot
 call it: settings belong to the owner. An agent that needs an exact model
 passes `model` to `disc_create`. Both refuse a model the agent's catalogue does
 not offer and name the closest ones.
-[src: file: backend/src/api/model_inventory.rs:56#ModelRow]
-[src: file: backend/src/db/model_catalog.rs:827#model_not_offered]
-[src: file: backend/src/api/setup.rs:1243#change_model_tier]
+[src: file: backend/src/api/model_inventory.rs#ModelRow]
+[src: file: backend/src/db/model_catalog.rs#model_not_offered]
+[src: file: backend/src/api/setup.rs#change_model_tier]
 
 ## Migration and test invariants
 
@@ -344,12 +344,12 @@ preceding registered migration (161, the ACP session migration). Tests pin manua
 disappearance/reappearance, refresh errors, cache staleness, provider media
 capability isolation and same-model isolation across HTTP connections.
 Generated TypeScript remains owned by `make typegen`.
-[src: file: backend/src/db/migrations.rs:2301-2334#model_catalog_upgrades_from_its_immediate_predecessor]
+[src: file: backend/src/db/migrations.rs#model_catalog_upgrades_from_its_immediate_predecessor]
 [src: file: backend/src/db/sql/162_model_catalog.sql:32-42#model_catalog_refresh_log]
-[src: file: backend/src/db/model_catalog.rs:1269-1315#reconcile_live_promotes_manual_entry_preserving_overrides]
-[src: file: backend/src/db/model_catalog.rs:1317-1339#reconcile_live_is_idempotent]
-[src: file: backend/src/db/model_catalog.rs:1491-1579#disappearance_downgrades_to_cached_never_deletes]
-[src: file: backend/src/db/model_catalog.rs:1747-1766#identical_http_model_ids_are_isolated_by_connection]
+[src: file: backend/src/db/model_catalog.rs#reconcile_live_promotes_manual_entry_preserving_overrides]
+[src: file: backend/src/db/model_catalog.rs#reconcile_live_is_idempotent]
+[src: file: backend/src/db/model_catalog.rs#disappearance_downgrades_to_cached_never_deletes]
+[src: file: backend/src/db/model_catalog.rs#identical_http_model_ids_are_isolated_by_connection]
 [src: file: docs/testing-quality.md:15-16#typegen]
 
 ## OpenCode Zen: cost hint and privacy note (KT-543)
@@ -369,9 +369,9 @@ operator-overridable through the same manual-entry path as
 `UpsertManualModelRequest` preserves the existing value (COALESCE) instead
 of clearing it, so an unrelated edit (e.g. a rename) cannot silently wipe an
 auto-detected or previously-confirmed assessment.
-[src: file: backend/src/db/model_catalog.rs:525-556#derive_opencode_zen_overlay]
-[src: file: backend/src/db/model_catalog.rs:374-441#update_manual]
+[src: file: backend/src/db/model_catalog.rs#derive_opencode_zen_overlay]
+[src: file: backend/src/db/model_catalog.rs#update_manual]
 [src: file: backend/src/db/sql/164_model_catalog_cost_privacy.sql:1-7#cost_hint]
-[src: file: backend/src/models/model_catalog.rs:271-302#UpsertManualModelRequest]
+[src: file: backend/src/models/model_catalog.rs#UpsertManualModelRequest]
 [src: url: https://opencode.ai/docs/zen/]
 [src: url: https://opencode.ai/zen/v1/models]

@@ -29,16 +29,16 @@ by script.
 What the code does today:
 
 - Workflows, QP, QA, QE and pages are SQLite rows with instance UUIDs and one
-  optional `project_id` [src: file: backend/src/models/workflows.rs:155-160#Workflow].
+  optional `project_id` [src: file: backend/src/models/workflows.rs#Workflow].
 - Skills, directives and profiles are Markdown files under the config
   directory, with an id derived from the name when they are created
   (`custom-<slug>`). Updating one rewrites the same file in place and
   atomically, so renaming keeps its id and a run that resolves it later still
   finds it
-  [src: file: backend/src/api/skills.rs:151-219#update]
-  [src: file: backend/src/core/skills.rs:908-969#update_custom_skill]
-  [src: file: backend/src/core/directives.rs:345-380#update_custom_directive]
-  [src: file: backend/src/core/profiles.rs:521-547#update_custom_profile].
+  [src: file: backend/src/api/skills.rs#update]
+  [src: file: backend/src/core/skills.rs#update_custom_skill]
+  [src: file: backend/src/core/directives.rs#update_custom_directive]
+  [src: file: backend/src/core/profiles.rs#update_custom_profile].
 - Exports exist per type (workflow bundle v3, `kronn.artifact`,
   `kronn.plugins`). Imports create new UUIDs on every run. Only the artifact
   import remembers `(kind, source_id) -> target_id`
@@ -47,7 +47,7 @@ What the code does today:
   ledgers, temporary files), kept out of `git status` through the repository's
   local `info/exclude`, never through its `.gitignore`
   [src: file: backend/src/core/mcp_scanner.rs:4558-4567#ensure_local_exclude]
-  [src: file: backend/src/core/native_files.rs:17-20#LEDGER_PATH].
+  [src: file: backend/src/core/native_files.rs#LEDGER_PATH].
 - Secrets are masked on export by `core/export_secrets.rs`.
 
 ## Principles
@@ -150,16 +150,16 @@ isolates the run in that project's worktree (KT-851):
 - `project_scope` declares it: `{"type":"All"}` or
   `{"type":"Projects","project_ids":[…]}`; the home project (`project_id`)
   is always served. Without it, nothing changes
-  [src: file: backend/src/models/workflows.rs:538-559#WorkflowProjectScope].
+  [src: file: backend/src/models/workflows.rs#WorkflowProjectScope].
 - Manual launch: the request's `project_id`, refused when not served; else
   the launching discussion's or page's project when served; else the home
   project. Cron: one run per served project. Tracker: the served project
   whose `repo_url` is the tracked GitHub repository (home project first when
   several are linked); none linked skips the poll with a warning
-  [src: file: backend/src/workflows/project_scope.rs:15-60#resolve_run_project]
-  [src: file: backend/src/workflows/project_scope.rs:62-81#scheduled_projects]
-  [src: file: backend/src/workflows/project_scope.rs:83-128#tracker_project]
-  [src: file: backend/src/workflows/mod.rs:301-341#handle_tracker_trigger].
+  [src: file: backend/src/workflows/project_scope.rs#resolve_run_project]
+  [src: file: backend/src/workflows/project_scope.rs#scheduled_projects]
+  [src: file: backend/src/workflows/project_scope.rs#tracker_project]
+  [src: file: backend/src/workflows/mod.rs#handle_tracker_trigger].
 - The run records its project (`workflow_runs.project_id`, KT-1015) and runs
   in that project's checkout or worktree, with its environment. A
   multi-project sub-workflow follows its parent run's project when it serves
@@ -205,14 +205,14 @@ Paths built from the cwd resolve in the copy; absolute imports, paths built
 from `KRONN_WORKTREE` and interpreter search paths outside the copy (Node's
 parent `node_modules`, Python's site-packages) are not covered
 [src: file: backend/src/core/approved_scripts.rs:1-16]
-[src: file: backend/src/core/approved_scripts.rs:22-32#MAX_FILES]
-[src: file: backend/src/core/approved_scripts.rs:146-157#validate_and_pin]
-[src: file: backend/src/core/approved_scripts.rs:159-166#validate_files]
-[src: file: backend/src/core/approved_scripts.rs:205-211#copy_dir]
-[src: file: backend/src/core/approved_scripts.rs:213-263#prepare_copy]
-[src: file: backend/src/api/workflows.rs:2239-2318#pin_exec_script_files]
+[src: file: backend/src/core/approved_scripts.rs#MAX_FILES]
+[src: file: backend/src/core/approved_scripts.rs#validate_and_pin]
+[src: file: backend/src/core/approved_scripts.rs#validate_files]
+[src: file: backend/src/core/approved_scripts.rs#copy_dir]
+[src: file: backend/src/core/approved_scripts.rs#prepare_copy]
+[src: file: backend/src/api/workflows.rs#pin_exec_script_files]
 [src: file: backend/src/workflows/runner.rs:1949-1968#carrying_repository]
-[src: file: backend/src/workflows/exec_step.rs:254-300#approved_script_child].
+[src: file: backend/src/workflows/exec_step.rs#approved_script_child].
 
 **Implementation note (KT-920, 0.15.0).** Templated step fields read the
 target project's profile as `{{project.<path>}}` (`project.*` is reserved).
@@ -238,12 +238,12 @@ lacks the key; a workflow that reads none is unaffected. A completed Full
 audit drafts a starter profile and stores it with the audit run, shown
 read-only with a Copy button in the audit view; it never writes into the
 checkout, and only a human publishes it
-[src: file: backend/src/core/lane_git.rs:106-110#default_branch_ref]
-[src: file: backend/src/core/project_profile.rs:203-254#schema_error]
-[src: file: backend/src/workflows/run_pins.rs:37#PROJECT_PROFILE]
-[src: file: backend/src/workflows/run_pins.rs:384-404#record_project_profile]
-[src: file: backend/src/workflows/run_pins.rs:612-624#revision_fingerprint_with_profiles]
-[src: file: backend/src/core/project_profile.rs:801-820#draft_if_missing]
+[src: file: backend/src/core/lane_git.rs#default_branch_ref]
+[src: file: backend/src/core/project_profile.rs#schema_error]
+[src: file: backend/src/workflows/run_pins.rs#PROJECT_PROFILE]
+[src: file: backend/src/workflows/run_pins.rs#record_project_profile]
+[src: file: backend/src/workflows/run_pins.rs#revision_fingerprint_with_profiles]
+[src: file: backend/src/core/project_profile.rs#draft_if_missing]
 [src: file: docs/guides/project-profile.md:166-177].
 
 ### Other resources
@@ -306,15 +306,15 @@ so run pins (KT-1096) and references treat it like any custom skill. It is
 offered only in its project, listed on its AI & automation tab as a project
 skill without being a default of its discussions, and refused by name when an
 agent launch of another project names it.
-`[src: file: backend/src/core/skills.rs:203#KRONN_PROJECT_KEY]`
-`[src: file: backend/src/core/skills.rs:660-683#refuse_foreign_project_skills]`
+`[src: file: backend/src/core/skills.rs#KRONN_PROJECT_KEY]`
+`[src: file: backend/src/core/skills.rs#refuse_foreign_project_skills]`
 A workflow Agent step also loads the project's repository skills: the run pin
 reads each one as committed on the default branch and pins it, so neither the
 checkout's branch nor the run's worktree changes it; one the pin lacks stops
 the step by name. A discussion still reads the checkout as it is.
-`[src: file: backend/src/workflows/run_pins.rs:777-798#gather]`
-`[src: file: backend/src/core/repository_skills.rs:481-514#default_branch_commit]`
-`[src: file: backend/src/core/repository_skills.rs:535-546#resolve_repository_skills]`
+`[src: file: backend/src/workflows/run_pins.rs#gather]`
+`[src: file: backend/src/core/repository_skills.rs#default_branch_commit]`
+`[src: file: backend/src/core/repository_skills.rs#resolve_repository_skills]`
 
 ## Identity
 
@@ -331,32 +331,32 @@ the step by name. A discussion still reads the checkout as it is.
   `workflow:triage`, `skill:block-migration`, `plugin:github`.
 - Instance-bound references (API config, MCP config, connection, agent or
   model) are requirements resolved locally on import, as `rebind_api_configs`
-  already does for API configs [src: file: backend/src/api/workflows.rs:6814-6841#rebind_api_configs].
+  already does for API configs [src: file: backend/src/api/workflows.rs#rebind_api_configs].
 - Ids embedded in artifact HTML are rewritten on import, as `remap_html`
-  already does [src: file: backend/src/api/artifact_portability/import.rs:430-469#remap_html].
+  already does [src: file: backend/src/api/artifact_portability/import.rs#remap_html].
 - Workflows (KT-917). One resolver serves every kind (`workflow`, `qe`, `qa`,
   `prompt`, `skill`, `plugin`, `artifact`): the run's project first, then the
   global scope; in each scope the identity table, then the slug publication
   would give the resource's name (a page's own slug). `skill:` also finds a
   `SKILL.md` in the project repository (`repository:<project>:<slug>`). Two
   matches in one scope are refused as ambiguous
-  [src: file: backend/src/db/resource_identities.rs:279-333#resolve_symbolic_reference]
-  [src: file: backend/src/db/resource_identities.rs:361-456#match_by_slug].
+  [src: file: backend/src/db/resource_identities.rs#resolve_symbolic_reference]
+  [src: file: backend/src/db/resource_identities.rs#match_by_slug].
   - Templated step fields write `{{ref:<kind>:<slug>}}`. The run resolves
     every reference its steps, Quick Prompts and Quick APIs read before the
     first step; an unknown one fails its step before launch, naming it
-    [src: file: backend/src/core/resource_refs.rs:80-134#resolve_template_references].
+    [src: file: backend/src/core/resource_refs.rs#resolve_template_references].
   - Structured id fields (`sub_workflow_id`, `quick_prompt_id`,
     `quick_api_id`, batch and CollectApiData ids) are published as
     `ref:<kind>:<slug>` and stored as local ids at save and import, because
     graph validation needs literal ids. Importing a workflow whose target is
     not imported yet is refused with the reference; import the target first
-    [src: file: backend/src/core/resource_refs.rs:188-236#resolve_structured_references].
+    [src: file: backend/src/core/resource_refs.rs#resolve_structured_references].
     A literal Artifact id is published as `{{ref:artifact:<slug>}}`.
   - Scripts resolve one reference with
     `GET /api/resources/resolve?ref=<kind>:<slug>&project=<id>`
     [src: file: backend/src/api/resource_refs.rs:1-2]
-    [src: file: backend/src/api/resource_refs.rs:32-35#resolve].
+    [src: file: backend/src/api/resource_refs.rs#resolve].
 
 ## Secrets
 
@@ -464,13 +464,13 @@ Branch `archive/feat-0.13.0-portable-prototype-20260830`.
   repository/Kronn provenance. Automation groups workflows, Quick Prompts, QE
   and QA by type; Artifacts lists the project's pages. Existing portability
   levels, repository alignment states, selection and `kronn/` preview remain
-  visible [src: file: frontend/src/components/ProjectRepositoryResourcesPanel.tsx:419-459#tabs]
-  [src: file: frontend/src/lib/projectRepositoryResourcesTab.ts:6-15#readProjectRepositoryResourcesTab]
-  [src: file: frontend/src/lib/projectRepositoryResourcesTab.ts:17-23#rememberProjectRepositoryResourcesTab].
+  visible [src: file: frontend/src/components/ProjectRepositoryResourcesPanel.tsx#tabs]
+  [src: file: frontend/src/lib/projectRepositoryResourcesTab.ts#readProjectRepositoryResourcesTab]
+  [src: file: frontend/src/lib/projectRepositoryResourcesTab.ts#rememberProjectRepositoryResourcesTab].
 - The Overview shows the linked MCP count and companion repositories, and owns
-  the project deletion controls [src: file: frontend/src/components/ProjectCard.tsx:737-741#projMcps]
+  the project deletion controls [src: file: frontend/src/components/ProjectCard.tsx#projMcps]
   [src: file: frontend/src/components/ProjectCard.tsx:2486-2501#ProjectLinkedRepos]
-  [src: file: frontend/src/components/ProjectCard.tsx:793-841#handleDeleteProject].
+  [src: file: frontend/src/components/ProjectCard.tsx#handleDeleteProject].
 - **Automations and Artifacts pages**: grouped by project; everything not
   linked to a project goes into « Général ».
 - Simple and fast first: the listing reads existing rows and a cheap hash

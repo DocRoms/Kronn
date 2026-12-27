@@ -130,8 +130,8 @@ runs elsewhere (a worktree, a project-less discussion's folder) it receives a
 git-excluded copy under its own `.kronn/context-files/`, made at save time and
 again when its prompt is built; a failed copy is logged and the original path
 given instead. Assets stored before keep working.
-[src: file: backend/src/core/context_files.rs:181-205#attachment_dirs_for]
-[src: file: backend/src/core/context_files.rs:267-293#agent_readable_path]
+[src: file: backend/src/core/context_files.rs#attachment_dirs_for]
+[src: file: backend/src/core/context_files.rs#agent_readable_path]
 
 The anchor is rendered as one media bubble whose state changes in place from
 pending/running to success or failure. On success it shows the media itself,
@@ -215,9 +215,9 @@ a normal `no_agent` discussion at an explicit Generate click, then passes that
 room to the existing generation endpoint. A successfully created room is kept
 across a generation error, and the same idempotency key is retained for an
 explicit identical retry; the UI never automatically repeats an ambiguous
-billable request. `[src: file: frontend/src/components/NewDiscussionForm.tsx:439-458#createMediaDiscussion]`
-`[src: file: frontend/src/components/MediaGenerateForm.tsx:479-536#submit]`
-`[src: file: frontend/src/pages/DiscussionsPage.tsx:2636-2655#handleCreateMediaDiscussion]`
+billable request. `[src: file: frontend/src/components/NewDiscussionForm.tsx#createMediaDiscussion]`
+`[src: file: frontend/src/components/MediaGenerateForm.tsx#submit]`
+`[src: file: frontend/src/pages/DiscussionsPage.tsx#handleCreateMediaDiscussion]`
 
 ## What a model accepts, read rather than assumed
 
@@ -246,7 +246,7 @@ trimmed and case-insensitively, so a caller is never refused over `720P`.
 
 The same read serves both surfaces. `agent_list` sweeps every configured media
 slot concurrently, each under its own 8 s window, and attaches what came back
-[src: file: backend/src/api/orchestration.rs:25323-25376#bounded_media_capabilities]; the catalogue builder
+[src: file: backend/src/api/orchestration.rs#bounded_media_capabilities]; the catalogue builder
 itself stays pure and is handed the result, like the reachability and quota
 preflights beside it. An envelope is attached only when the model it was read
 for is still the configured one — a connection whose model changed between the
@@ -307,7 +307,7 @@ in Config before source images can be queued; an explicit zero refuses them.
 An unreadable catalogue is "unknown", never "no": it is not cached, a frame
 request goes to the provider as before, and a visual-reference request is
 refused naming the unreadable catalogue.
-[src: file: backend/src/api/media.rs:2205-2495#resolve_references]
+[src: file: backend/src/api/media.rs#resolve_references]
 
 Only the id is persisted, in `media_jobs.params_json`. The worker re-reads the
 file on each attempt, so a job resumed after a restart uses the same picture
@@ -327,7 +327,7 @@ as a range and it runs from 1 to 16 across the models, so the form offers what
 each one advertises and the request is refused above a stated maximum. An unknown count is shown as unknown. A configured count can supply that
 missing declaration, but cannot exceed a known provider/workflow ceiling or
 enable a transport the adapter does not implement.
-[src: file: backend/src/api/media_reference_settings.rs:21-84#resolve]
+[src: file: backend/src/api/media_reference_settings.rs#resolve]
 
 The finished result states what it was built on: the run projection echoes the
 source ids and the mode, and the bubble shows a line — "starts on an image of
@@ -356,7 +356,7 @@ The HTTP video adapters currently refuse visual references: their implemented
 contract carries input frames. ComfyUI Wan VACE has a separate workflow that
 accepts multiple visual references. A count declaration alone does not add
 that transport to an HTTP adapter.
-[src: file: backend/src/api/media_reference_settings.rs:21-84#resolve]
+[src: file: backend/src/api/media_reference_settings.rs#resolve]
 
 A frame on
 the image route is refused symmetrically: an illustration has no first or last
@@ -395,20 +395,20 @@ make the film, in what order, and plays them through.
   it names a file of another discussion, or the same clip twice, in either
   list. A deleted clip drops out when the order is read, not when it is
   deleted, so a deletion never needs to know about the sequence.
-  [src: file: backend/src/db/discussion_video_sequences.rs:26-47#get] [src: file: backend/src/db/discussion_video_sequences.rs:49-70#set]
+  [src: file: backend/src/db/discussion_video_sequences.rs#get] [src: file: backend/src/db/discussion_video_sequences.rs#set]
 * **A new clip joins the film, at the end.** Clips nobody has placed yet
   follow the arranged ones, oldest first: clips are generated one after the
   other, so the order they were made in is the film's default. A clip that
   has nothing to do with the film is dragged to "Hors version finale", or
   taken out with its button: it stays in the discussion and is not played,
   until it is put back.
-  [src: file: frontend/src/lib/videoSequence.ts:14-37#orderVideos]
+  [src: file: frontend/src/lib/videoSequence.ts#orderVideos]
 * **Every move is saved at once.** Drag-and-drop or the buttons send both
   lists; a refusal is shown in place, and the list keeps the order on screen.
   While a clip is dragged, a line between two rows shows where it will land
   (the upper half of a row points above it, the lower half below), and none
   is drawn where the clip would not move.
-  [src: file: frontend/src/components/VideoSequenceEditor.tsx:170-181#move] [src: file: frontend/src/lib/videoSequence.ts:80-94#slotForGap]
+  [src: file: frontend/src/components/VideoSequenceEditor.tsx#move] [src: file: frontend/src/lib/videoSequence.ts#slotForGap]
 * **Each clip shows its first frame.** The thumbnail is the clip itself,
   paused near its start, fetched once its row is on screen. The bytes are
   fetched once per clip and shared with the player.
@@ -420,14 +420,14 @@ make the film, in what order, and plays them through.
   only the clips of the film. A clip with no declared price, an upload, or one
   billed on the user's own key is not added: the total says how many were left
   out rather than counting them as free.
-  [src: file: frontend/src/lib/videoSequence.ts:96-131#clipDurationMs]
+  [src: file: frontend/src/lib/videoSequence.ts#clipDurationMs]
 * **"Lire la version finale" plays, it does not render.** A full-screen player
   shows each clip of the film in order and starts the next one when the
   current one ends,
   fetching the following clip while the current one plays. A clip that cannot
   be loaded is announced with a button to skip it. No file is produced:
   cutting and exporting a single video are separate work.
-  [src: file: frontend/src/components/VideoSequenceEditor.tsx:460-541#SequencePlayer] [src: file: frontend/src/components/VideoSequenceEditor.tsx:522-526#clipUnavailable]
+  [src: file: frontend/src/components/VideoSequenceEditor.tsx#SequencePlayer] [src: file: frontend/src/components/VideoSequenceEditor.tsx:522-526#clipUnavailable]
 
 ## Local ComfyUI (KT-1381)
 
@@ -440,8 +440,8 @@ connection with the reserved id `local:comfyui` (alias `comfyui`, no
 credential, no text tier), and every media path resolves it: generation and
 its preflights, `/api/media/models`, the estimate, the worker, the bridge
 guard and the `agent_list` catalogue.
-[src: file: backend/src/api/comfyui.rs:1294-1318#local_connection]
-[src: file: backend/src/api/orchestration.rs:25378-25384#with_local_media_source]
+[src: file: backend/src/api/comfyui.rs#local_connection]
+[src: file: backend/src/api/orchestration.rs#with_local_media_source]
 
 ComfyUI runs a node graph, so a model is usable only when Kronn has a
 compatible integrated workflow for its family (FLUX.1 schnell, SDXL such as
@@ -454,7 +454,7 @@ The family validated when the image slot is chosen is saved with it
 (`image_family`), so a job never depends on reading the header again.
 A Wan job also needs its text encoder and VAE; one missing is refused before
 submission.
-[src: file: backend/src/core/comfyui.rs:198-223#family_of]
+[src: file: backend/src/core/comfyui.rs#family_of]
 
 Nothing on the card assumes one machine. The server address (default
 `http://127.0.0.1:8188`, `host.docker.internal` from Docker) and the install
@@ -462,9 +462,9 @@ folder checked when the server is down (default `~/ComfyUI-Installs`, Comfy
 Desktop's) are settings. Each slot keeps optional steps, guidance, sampler and
 scheduler overrides; an empty field uses the family's measured default, and
 the sampler lists come from the running ComfyUI's `/object_info/KSampler`.
-[src: file: backend/src/api/comfyui.rs:475-489#install_dir]
-[src: file: backend/src/api/comfyui.rs:1183-1237#set_settings]
-[src: file: backend/src/core/comfyui.rs:277-299#settings]
+[src: file: backend/src/api/comfyui.rs#install_dir]
+[src: file: backend/src/api/comfyui.rs#set_settings]
+[src: file: backend/src/core/comfyui.rs#settings]
 
 Images are queued like videos: `POST /prompt` records ComfyUI's prompt id as
 the provider handle, `/history/<id>` is polled, and the file is fetched from
@@ -502,8 +502,8 @@ size, and is installed only once its size and SHA-256 match; one pull holds a
 file at a time, and disk space is checked first. From Docker those folders
 are the host's, and Windows has no such handle here, so there the card only
 links to Hugging Face.
-[src: file: backend/src/agents/media_codec.rs:703-716#ComfyUiMediaCodec]
-[src: file: backend/src/agents/media_runner.rs:933-1100#advance_local_comfyui]
+[src: file: backend/src/agents/media_codec.rs#ComfyUiMediaCodec]
+[src: file: backend/src/agents/media_runner.rs#advance_local_comfyui]
 
 
 ## Configurable source-image limits (KT-1403)
@@ -516,8 +516,8 @@ model, modality and integrated workflow. Changing any of those identities does
 not transfer the declaration. The effective capability includes its provenance,
 advertised/configured maxima and a dependency or transport blocker when needed.
 The Creator, `agent_list` and generation preflight use that same envelope.
-[src: file: backend/src/api/media_reference_settings.rs:21-84#resolve]
-[src: file: backend/src/api/media_reference_settings.rs:95-195#set_limit]
+[src: file: backend/src/api/media_reference_settings.rs#resolve]
+[src: file: backend/src/api/media_reference_settings.rs#set_limit]
 
 `PUT /api/media/models` takes `connection_id`, the current `model`, `modality`
 and `max_input_references` (null for automatic, integer 0–64 otherwise). It
@@ -525,7 +525,7 @@ rejects a stale model and a limit above the provider/workflow ceiling. The
 Creator retains references when switching to a narrower model and requires
 explicit removal of excess sources; it supports ordering and removal for both
 output modalities. First/last-frame modes retain their single-image meaning.
-[src: file: backend/src/api/media_reference_settings.rs:95-195#set_limit]
+[src: file: backend/src/api/media_reference_settings.rs#set_limit]
 [src: file: frontend/src/components/MediaGenerateForm.tsx:660]
 
 ComfyUI reference paths:
@@ -541,7 +541,7 @@ These are limits of Kronn's integrated graphs, not universal limits of the model
 families. The preflight probes the required nodes and model files. A missing
 dependency makes the effective count zero with an actionable reason; increasing
 the configured count cannot remove that blocker.
-[src: file: backend/src/api/comfyui.rs:327-451#reference_capabilities]
+[src: file: backend/src/api/comfyui.rs#reference_capabilities]
 
 Klein uses separate diffusion weights rather than an all-in-one checkpoint;
 model selection follows the family/modality, not the folder's historical image
@@ -554,9 +554,9 @@ positions do not supply API field names. Check `/object_info/<node>` when
 constructing a graph. Successful local discussion generation and visual
 assessment remain pending; the initial user attempt uploaded all three sources
 but was rejected because this input was misnamed, before the correction.
-[src: file: backend/src/core/comfyui_klein.rs:32-81#workflow]
+[src: file: backend/src/core/comfyui_klein.rs#workflow]
 [src: file: backend/tests/fixtures/comfyui-klein-nodes-0.42.1.json:65]
-[src: file: backend/tests/support/api_media_references.rs:159-373#comfyui_three_sources_survive_a_slot_change_between_the_api_and_worker]
+[src: file: backend/tests/support/api_media_references.rs#comfyui_three_sources_survive_a_slot_change_between_the_api_and_worker]
 [src: url: https://docs.comfy.org/tutorials/flux/flux-2-klein]
 [src: user: 2026-10-26: install-and-configure-only-before-user-discussion-test]
 
@@ -565,9 +565,9 @@ then builds the graph itself. Adding a node to a different workflow open in the
 ComfyUI browser does not alter Kronn's submitted graph. New reference jobs keep
 the accepted endpoint, family and generation settings across queueing and
 retries. The original source ids and mode remain the result provenance.
-[src: file: backend/src/models/media.rs:54-58#ComfyReferenceContext]
-[src: file: backend/src/agents/media_runner.rs:933-1100#advance_local_comfyui]
-[src: file: backend/src/agents/media_runner.rs:1105-1145#upload_comfyui_references]
+[src: file: backend/src/models/media.rs#ComfyReferenceContext]
+[src: file: backend/src/agents/media_runner.rs#advance_local_comfyui]
+[src: file: backend/src/agents/media_runner.rs#upload_comfyui_references]
 
 The official [Redux examples](https://comfyanonymous.github.io/ComfyUI_examples/flux/#redux)
 show the model files and conditioning nodes; the [Wan VACE examples](https://comfyanonymous.github.io/ComfyUI_examples/wan/#vace-reference-image-to-video)
@@ -592,4 +592,4 @@ cargo test --manifest-path backend/Cargo.toml --test it live_comfyui_three_refer
 The recipe uses a separate test database and does not change the live Kronn
 configuration. Its image and video results must be assessed separately; passing
 a graph/transport unit test is not evidence of a successful model generation.
-[src: file: backend/tests/support/api_media_references.rs:17-133#live_comfyui_three_reference_recipe]
+[src: file: backend/tests/support/api_media_references.rs#live_comfyui_three_reference_recipe]

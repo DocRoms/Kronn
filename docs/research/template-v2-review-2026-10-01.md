@@ -11,16 +11,16 @@ agent files. [src: commit: 1b67e8d3]
   language. It now refers to `docs/AGENTS.md` for project parameters and rules.
   The existing replacement regression covers an old English-only block above
   French user instructions, preserving those user bytes.
-  [src: file: backend/src/core/root_agent_files.rs:324-330#KRONN_BLOCK_BODY]
-  [src: file: backend/src/core/root_agent_files.rs:592-617#rerenders_block_in_place_when_markers_already_present]
+  [src: file: backend/src/core/root_agent_files.rs#KRONN_BLOCK_BODY]
+  [src: file: backend/src/core/root_agent_files.rs#rerenders_block_in_place_when_markers_already_present]
 - **A second working-language value in adapter files.** New adapters copied
   `PROJECT_LANGUAGE`, whose bootstrap replacement is English. A later audit
   can choose another language in `docs/AGENTS.md`, leaving the adapter stale.
   The ten adapter templates now point to the canonical parameter instead.
   [src: file: backend/src/core/docs_migration.rs:660-662]
   [src: file: templates/AGENTS.md:3]
-  [src: file: backend/src/core/template_homogeneity_test.rs:15-27#INSTRUCTION_FILES]
-  [src: file: backend/src/core/template_homogeneity_test.rs:71-138#all_instruction_files_contain_required_sections]
+  [src: file: backend/src/core/template_homogeneity_test.rs#INSTRUCTION_FILES]
+  [src: file: backend/src/core/template_homogeneity_test.rs#all_instruction_files_contain_required_sections]
 - **A checklist overriding the configured test policy.** The test selection
   examples and completion checklist now apply only where required by the
   project policy and CI; they no longer introduce a universal full-suite gate.

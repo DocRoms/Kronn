@@ -28,17 +28,17 @@ closes it, and Escape returns the focus to what opened it. Pinned (from 640 px,
 where the shell sits beside the page), it is a labelled complementary region that
 stays open through clicks and navigation. The pin is kept in a UI preference.
 Below 640 px the panel is full screen and has no pin.
-[src: file: frontend/src/components/activity/ActivityPanel.tsx:114#keptOpen]
-[src: file: frontend/src/components/activity/ActivityPanel.tsx:162-169#onPointerDown]
+[src: file: frontend/src/components/activity/ActivityPanel.tsx#keptOpen]
+[src: file: frontend/src/components/activity/ActivityPanel.tsx#onPointerDown]
 [src: file: frontend/src/components/SidePanelShell.tsx:69#landmark]
-[src: file: frontend/src/components/activity/ActivityBell.tsx:25#ACTIVITY_PINNED_KEY]
+[src: file: frontend/src/components/activity/ActivityBell.tsx#ACTIVITY_PINNED_KEY]
 [src: file: frontend/src/lib/uiPreferences.ts:56-57#activityPanelPinned]
 
 Actions use a synchronous per-action ref guard as well as the disabled UI.
 Failures show a localized alert on the row, permit an explicit retry and refresh
 the parent's snapshot after settlement; they never navigate from the action button.
 Coarse-pointer controls keep a 44px minimum target.
-[src: file: frontend/src/components/activity/ActivityPanel.tsx:124#perform]
+[src: file: frontend/src/components/activity/ActivityPanel.tsx#perform]
 [src: file: frontend/src/components/activity/ActivityPanel.css:332#coarse]
 
 ## Regression evidence
@@ -53,7 +53,7 @@ tabs.
 [src: file: frontend/src/components/__tests__/SidePanelShell.test.tsx:483-484#KT-2247]
 [src: file: frontend/src/components/activity/__tests__/ActivityPanel.test.tsx:198#double]
 [src: file: frontend/src/components/activity/__tests__/ActivityPanel.test.tsx:414-415#inventory]
-[src: file: frontend/src/pages/__tests__/Dashboard.navigation.test.tsx:188-240#bell]
+[src: file: frontend/src/pages/__tests__/Dashboard.navigation.test.tsx#bell]
 [src: file: frontend/src/pages/__tests__/Dashboard.navigation.test.tsx:216-241#navigates]
 
 The 0.13.0 Chromium qualification (390px touch and 1100px: containment, pointer

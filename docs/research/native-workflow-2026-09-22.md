@@ -7,7 +7,7 @@ steps: emit `{"items":[1,2,3]}`, count those items, then copy the count into
 execute and produce `{"total":3}`. A successful create call alone does not pass.
 The harness calls the real JsonData and TransformData executors, while refusing
 to execute any other generated step type. It does not launch the full workflow
-scheduler or a child model. [src: file: backend/src/api/agent_quick_prompt_bench.rs:4-115#bench_native_three_step_workflow]
+scheduler or a child model. [src: file: backend/src/api/agent_quick_prompt_bench.rs#bench_native_three_step_workflow]
 
 Each observation uses full native declarations, tiering disabled, and
 `KRONN_OLLAMA_NUM_CTX_CAP=32768`. These are development observations across
@@ -34,7 +34,7 @@ constitute functional success. The canonical contract now documents that
 fallback precedes the operation, preserves the requested payload shape, and
 requires listing existing workflows before choosing an example id.
 [src: file: docs/research/native-workflow-2026-09-22-attempt-3.json:2-95]
-[src: file: backend/src/workflows/transform_data_step.rs:71-114#evaluate_field]
+[src: file: backend/src/workflows/transform_data_step.rs#evaluate_field]
 [src: file: backend/src/api/workflow_step_schema.json:113]
 [src: file: backend/src/api/workflow_step_schema.json:273]
 [src: file: backend/src/api/workflow_step_schema.json:414]
@@ -47,7 +47,7 @@ full window plus accumulated tool history, then the clamp-before-resize order.
 It verifies that the schema stays complete while ordinary output is trimmed.
 The model failures do not establish whether or when their schema was truncated,
 or whether clamping caused a particular mistaken argument.
-[src: file: backend/src/agents/runner_test_tests_up.rs:2903-2971#authoring_schemas_survive_clamping_when_tool_history_fills_the_window]
+[src: file: backend/src/agents/runner_test_tests_up.rs#authoring_schemas_survive_clamping_when_tool_history_fills_the_window]
 
 Attempt 4 read the JsonData and TransformData contracts separately, created the
 correct disabled draft and produced the requested result through all three
@@ -84,7 +84,7 @@ grown since: 48141 bytes and 64 tools for the full surface, a 3062-byte
 workflow increment). The existing six-model report records
 the earlier Quick Prompt increment; this measurement does not reconstruct or
 replace that historical experiment.
-[src: file: backend/src/api/agent_quick_prompt_bench.rs:217-267#measure_workflow_catalogue_surface]
+[src: file: backend/src/api/agent_quick_prompt_bench.rs#measure_workflow_catalogue_surface]
 [src: file: docs/research/native-tool-catalogue-2026-09-22.md:134-141]
 
 When this report was written, the MCP declaration surface stayed at 111 tools
@@ -95,11 +95,11 @@ passed then (both test files hold more tests today). Backend checks included 113
 workflow-filtered regressions, 6 clamping regressions, and all-target Clippy
 with warnings denied.
 [src: file: backend/scripts/ci/mcp_surface_budget.py:224#CATALOGUE_MAX_BYTES]
-[src: file: backend/scripts/ci/test_mcp_surface_budget.py:40-212#McpSurfaceBudgetTests]
-[src: file: backend/scripts/disc-introspection-mcp.py:10628-10630#call_workflow_step_schema]
-[src: file: backend/scripts/test_disc_introspection_mcp.py:8276-8278#test_step_schema_reads_the_shared_backend_contract]
-[src: file: backend/src/api/agent_workflow_tests.rs:23-248#workflow_authoring_creates_a_disabled_draft_and_preserves_omitted_fields]
-[src: file: backend/src/agents/runner_test_tests_up.rs:2852-3032#clamp_trims_the_biggest_tool_result_to_fit_the_cap]
+[src: file: backend/scripts/ci/test_mcp_surface_budget.py#McpSurfaceBudgetTests]
+[src: file: backend/scripts/disc-introspection-mcp.py#call_workflow_step_schema]
+[src: file: backend/scripts/test_disc_introspection_mcp.py#test_step_schema_reads_the_shared_backend_contract]
+[src: file: backend/src/api/agent_workflow_tests.rs#workflow_authoring_creates_a_disabled_draft_and_preserves_omitted_fields]
+[src: file: backend/src/agents/runner_test_tests_up.rs#clamp_trims_the_biggest_tool_result_to_fit_the_cap]
 
 The [two-small-model growth check](native-catalogue-growth-2026-09-22.md)
 replays the seven existing non-workflow scenarios with the enlarged catalogue.

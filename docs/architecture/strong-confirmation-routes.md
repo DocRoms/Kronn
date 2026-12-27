@@ -15,7 +15,7 @@ only suggests enrolling (Settings › Security). Agents keep everything else.
 ## What is protected
 
 `core::strong_confirm::protection` decides, from the method and the matched route
-pattern. [src: file: backend/src/core/strong_confirm.rs:200-233#protection]
+pattern. [src: file: backend/src/core/strong_confirm.rs#protection]
 
 | Class | Routes |
 | --- | --- |
@@ -45,7 +45,7 @@ Worktrees (`server.lane_seeds_*` in `config.toml`) govern it:
 Changing any of the three is a `POST /api/config/server`, which is `ALWAYS`: it
 asks for the code whatever the setting says, so releasing the lane-seeds route
 needs the code once. A reset keeps the owner's three values.
-[src: file: backend/src/core/strong_confirm.rs:95-104#LANE_SEEDS_ROUTE]
+[src: file: backend/src/core/strong_confirm.rs#LANE_SEEDS_ROUTE]
 
 The handler's own secret check stays on top of the code. `PUT /api/projects/{id}/lane-seeds` saves nothing for a newly declared path that is, or holds (bounded walk of its tree), a secret-looking file (`.env`, a key) until the request names that seed in `confirm_secret_paths`, and refuses the save when the tree cannot be checked. The confirmation is stored per file (`lane_seeds_confirmed_json`): provisioning scans the seed again (cached by the source fingerprint) and does not copy a seed holding a secret-looking file nobody confirmed, naming it in the seeding record, until the human confirms it in the settings. The `[lane_seeds]` table of `kronn/project.toml` is only proposed (`profile_seeds`): it never seeds on its own, and adopting it is this same save.
 
@@ -416,7 +416,7 @@ move and the one judge in `backend/tests/plugin_launch_round4.rs`.
 or a token. The handler rejects a different browser package or an installation
 already in progress before asking an enrolled operator for proof. Only the
 server supplies the command and its arguments.
-[src: file: backend/src/api/playwright_install.rs:37#install]
+[src: file: backend/src/api/playwright_install.rs#install]
 
 **Agent install (KT-2332).** `POST /api/agents/install` goes through one gate
 (`api::agents::install_gate`): the agent's prerequisite (Node.js for an
@@ -584,7 +584,7 @@ operations, not for everyday maintenance. `ALWAYS` is an explicit list: being in
 `is_destructive` (the local-or-token gate of `auth_allows`, unchanged) does not
 make a route ask. A test scans the route table of `lib.rs` and fails for any
 `is_destructive` route that is neither protected nor listed as open on purpose, so
-a new route has to be classified. [src: file: backend/src/core/strong_confirm_tests.rs:368-395#every_destructive_route_is_classified_on_purpose]
+a new route has to be classified. [src: file: backend/src/core/strong_confirm_tests.rs#every_destructive_route_is_classified_on_purpose]
 
 **Which deletions ask.** Only an irreversible loss of
 value, by an explicit list (`SENSITIVE_DELETES`), not "every `DELETE`":
@@ -596,7 +596,7 @@ code: a message, a discussion, a task link, a workflow and its runs, a page, a
 Quick Prompt, a Quick API, a Quick Exec, a skill, a profile, a directive, a
 contact. They stay behind the destructive gate of `auth_allows` (local or token),
 which is unchanged. A new `DELETE` route is open until it is added to the list on
-purpose. [src: file: backend/src/core/strong_confirm.rs:108-115#SENSITIVE_DELETES]
+purpose. [src: file: backend/src/core/strong_confirm.rs#SENSITIVE_DELETES]
 
 **Contact grants (KT-2369, owner decision 11/12).** Each grant of access to
 another Kronn asks for the code once: generating a pairing code, adding a
@@ -634,7 +634,7 @@ Checked safe and left alone: `GET /api/config/tokens` (masked),
 `POST /api/projects/{id}/remap-path` refuse a path inside the Kronn data
 directory, equal to it, or containing it (symlinks resolved), because a project's
 commands (`projects/git.rs`, `disc_git.rs`) would otherwise read the vault from
-there. [src: file: backend/src/core/strong_confirm.rs:387-390#overlaps_data_dir]
+there. [src: file: backend/src/core/strong_confirm.rs#overlaps_data_dir]
 
 Out of scope on purpose: plugin sync writes decrypted MCP env into
 `<project>/.mcp.json`. Agents need those values to run their MCP servers; a
@@ -653,13 +653,13 @@ A protected request carries one of:
    typed, and what a download that cannot carry a code header needs. A grant
    expires after two minutes, lives in memory only (a restart ends it) and is
    burnt by the first attempt that names it, even on another call.
-   [src: file: backend/src/core/strong_confirm.rs:284-324#mint]
+   [src: file: backend/src/core/strong_confirm.rs#mint]
 3. A **bridge token** carrying either: accepted for that one action. This is the
    only exception to "refused to agents" on these routes
    (`lib.rs`, `strong_code_gate`), and only when a strong confirmation is
    enrolled. A bridge request on a route of its own list (`BRIDGE_ROUTES`) keeps
    that list's scoping, as before. The plugin reach routes and bootstrap
-   (`PERSON_ONLY_ROUTES`) refuse it, code or not (**Plugin reach** above). [src: file: backend/src/lib.rs:871-920#strong_code_gate]
+   (`PERSON_ONLY_ROUTES`) refuse it, code or not (**Plugin reach** above). [src: file: backend/src/lib.rs#strong_code_gate]
 
 A passkey stays UI-only by nature; the TOTP code works everywhere.
 
@@ -723,7 +723,7 @@ before the handler runs. For a *Conditional* route it stores what the request
 carried and the handler asks with `Strong::require` once it knows the call is
 sensitive. The refusal is `403` with `error_code: "strong_confirmation_required"`
 (`429` and `confirmation_locked` on a lockout, the grant route included).
-[src: file: backend/src/api/strong_confirm.rs:452-513#strong_gate]
+[src: file: backend/src/api/strong_confirm.rs#strong_gate]
 
 The production-router tests are in `backend/tests/strong_confirm_gate.rs`: one
 request per route family with no proof, a wrong code and a wrong grant; the same

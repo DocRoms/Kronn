@@ -24,7 +24,7 @@ only from `answer.model` (normalized, the response that actually produced the
 compared answer) or, failing that, the last message in history that recorded
 a concrete `model` — never from `discussion.model`.
 [src: file: frontend/src/types/generated.ts:5032-5037#model]
-[src: file: frontend/src/components/BatchComparePanel.tsx:198-205#attestedModel]
+[src: file: frontend/src/components/BatchComparePanel.tsx#attestedModel]
 [src: file: frontend/src/components/BatchCompareDetailsPanel.tsx:455-457]
 
 Both ranking card and main column now badge the model to disclose its
@@ -76,9 +76,9 @@ connection's durable `connection_id` from `message_targets`, never by
 still keep their own recorded model and label. Only a comparison child created
 before that identity was persisted falls back to the connection name inside its
 generated title (`QP · connection · tier`), and only for the label.
-[src: file: frontend/src/lib/externalAgentIdentity.ts:81-117#discussionConnectionId]
-[src: file: frontend/src/components/BatchComparePanel.tsx:69-82#compareAgentLabel]
-[src: file: frontend/src/components/BatchCompareDetailsPanel.tsx:68-77#compareAgentLabel]
+[src: file: frontend/src/lib/externalAgentIdentity.ts#discussionConnectionId]
+[src: file: frontend/src/components/BatchComparePanel.tsx#compareAgentLabel]
+[src: file: frontend/src/components/BatchCompareDetailsPanel.tsx#compareAgentLabel]
 
 ## Launch-target suffix must reuse the shared picker resolution
 
@@ -99,8 +99,8 @@ the same catalogue+identity resolution as every other `AgentSwitchPicker`
 caller.
 [src: file: frontend/src/pages/WorkflowsPage.tsx:4354-4368#AgentCompareSelector]
 [src: file: frontend/src/components/AgentCompareSelector.tsx:85-111#AgentSwitchPicker]
-[src: file: frontend/src/components/AgentSwitchPicker.tsx:1328-1340#resolvedTier]
-[src: file: frontend/src/lib/modelCatalogSelection.ts:13-26#resolveCatalogTier]
+[src: file: frontend/src/components/AgentSwitchPicker.tsx#resolvedTier]
+[src: file: frontend/src/lib/modelCatalogSelection.ts#resolveCatalogTier]
 [src: file: frontend/src/components/BatchCompareDetailsPanel.tsx:343-359#AgentSwitchPicker]
 [src: file: frontend/src/components/BatchCompareDetailsPanel.tsx:412-428#AgentSwitchPicker]
 

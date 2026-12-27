@@ -50,8 +50,8 @@ carrying the marker is swept. A lane **without** a marker is swept only when dur
 to a managed workspace (see *Lane attribution* below). Everything else — an unmarked `wt-*` no workspace
 row names, the interactive `target/debug`, any directory Kronn did not create — is **reported as `foreign`
 and never touched**.
-[src: file: backend/src/core/worktree.rs:644-691#mark_lane_target]
-[src: file: backend/src/core/worktree.rs:696-714#mark_lane_target_for_worktree]
+[src: file: backend/src/core/worktree.rs#mark_lane_target]
+[src: file: backend/src/core/worktree.rs#mark_lane_target_for_worktree]
 
 ## The seed build dir (KT-1691)
 
@@ -59,7 +59,7 @@ A lane starts as a copy-on-write clone of the main checkout's `target/debug` (th
 cloning it, Kronn prunes the seed to its latest build, so a lane never inherits months of stale artifacts and
 never pays to rewrite them. The prune runs in `seed_lane`, on every lane start, and costs a walk of the
 fingerprint directory: with nothing stale it removes nothing.
-[src: file: backend/src/core/seed_prune.rs:524-538#prune_and_lock_shared]
+[src: file: backend/src/core/seed_prune.rs#prune_and_lock_shared]
 
 **What is stale is decided from Cargo's bookkeeping, never from a file's age alone** (an unchanged dependency
 keeps its months-old mtime and is exactly what a lane wants):
@@ -84,8 +84,8 @@ keeps its months-old mtime and is exactly what a lane wants):
 - a unit of a package the main checkout's `Cargo.lock` files (root and each first-level directory) no longer
   list — a removed dependency — is stale whatever its age. No lock read means no such rule, never "everything
   is stale".
-[src: file: backend/src/core/seed_prune.rs:282-357#stale_units]
-[src: file: backend/src/core/task_worker_lane_warm.rs:957-975#main_checkout_locked_packages]
+[src: file: backend/src/core/seed_prune.rs#stale_units]
+[src: file: backend/src/core/task_worker_lane_warm.rs#main_checkout_locked_packages]
 
 `incremental/` is left alone: its directories are keyed by crate name, and a library and its tests share one
 and are both current. Pruning a seed at worst makes a lane rebuild one crate it would have found warm: it
@@ -96,7 +96,7 @@ a held lock, shared or exclusive, makes the prune a no-op and the seed is not cl
 empty, as before). The lock is then handed back *shared* for the clone, so a build that starts waits instead of
 changing what is being cloned. The result (units, entries and bytes removed) is recorded on the lane's
 `lane_warm_start` event (`seed.pruned`) and logged.
-[src: file: backend/src/core/task_worker_lane_warm.rs:1001-1078#seed_lane]
+[src: file: backend/src/core/task_worker_lane_warm.rs#seed_lane]
 
 Only the main checkout's `target/` is ever a seed, and so the only one ever pruned: a lane's own target is
 never a seed source (a worker may write it, KT-1250).
@@ -134,7 +134,7 @@ both. A purge reports `freed_bytes` (apparent) and `freed_unique_bytes` (real) a
 before and after it: the difference is the truth. The **pressure guard** reads the volume's free space (what
 the file system says is free, never a sum of sizes) and reports what its sweep gave back in *real* bytes
 (`swept_bytes`), so "swept 190 GB and still refused" cannot happen on cloned lanes.
-[src: file: backend/src/api/disk.rs:753-785#sum_unique]
+[src: file: backend/src/api/disk.rs#sum_unique]
 
 ## When something is removed
 
@@ -214,8 +214,8 @@ If the records cannot be read at boot, the sweep changes no lock and reports the
 Where the git Kronn runs predates 2.48, the sweep first turns a relative `gitdir` an earlier Kronn wrote back
 into git's absolute path: such a git finds no worktree at a relative one to unlock or remove (KT-2449, see
 `docs/gotchas/worktree-gitdir-depth.md`).
-[src: file: backend/src/core/worktree.rs:3134-3142#sweep_kronn_registrations]
-[src: file: backend/src/workflows/workspace.rs:1220-1221#recorded_checkouts]
+[src: file: backend/src/core/worktree.rs#sweep_kronn_registrations]
+[src: file: backend/src/workflows/workspace.rs#recorded_checkouts]
 
 ### Closed tasks (KT-1676)
 
@@ -246,8 +246,8 @@ and the next sweep judges the checkout again. A finished execution cannot be rea
 (`reassign_execution_worker_keeping_origin` and `extend_review_rounds` refuse a terminal one), so there is no
 released checkout to provision again; the claim guards the gap between the check and the removal.
 
-[src: file: backend/src/api/orchestration.rs:7778-7816#cleanup_integrated_execution]
-[src: file: backend/src/api/orchestration.rs:22689-22700#settle_cancelled_workspace]
+[src: file: backend/src/api/orchestration.rs#cleanup_integrated_execution]
+[src: file: backend/src/api/orchestration.rs#settle_cancelled_workspace]
 
 ### The sweeper's rules
 
@@ -270,12 +270,12 @@ managed workspaces that still name their worktree give the lane name Kronn would
 execution that owned it. It is then judged by the rules above (worktree gone, execution terminal, idle). A
 dir no managed workspace names, one that belongs to an unmanaged workspace, or a lane name two executions
 derive in common is attributed to nobody and stays `foreign`.
-[src: file: backend/src/core/worktree.rs:994-1049#process_lane_target_idle]
-[src: file: backend/src/core/worktree.rs:952-988#lane_target_last_write]
-[src: file: backend/src/api/disk.rs:246-257#lane_entry_state]
+[src: file: backend/src/core/worktree.rs#process_lane_target_idle]
+[src: file: backend/src/core/worktree.rs#lane_target_last_write]
+[src: file: backend/src/api/disk.rs#lane_entry_state]
 
 The periodic sweep is started at boot, after the boot reconciliation:
-[src: file: backend/src/api/disk.rs:1423-1445#spawn_periodic_sweep]
+[src: file: backend/src/api/disk.rs#spawn_periodic_sweep]
 
 ## Foreign, ownerless and stalled (KT-1691)
 
@@ -293,11 +293,11 @@ a live execution is ever offered.
 A checkout a row names stays the business of the flow that owns it (integration, cancel, terminal release):
 asking for its purge is refused. A `Working`, `AwaitingReview`... execution's lane is `active` whatever its age.
 The removal of a stalled lane is recorded on its execution (`lane_target_reclaimed`).
-[src: file: backend/src/api/disk.rs:246-303#lane_entry_state]
-[src: file: backend/src/api/disk.rs:333-361#ownerless_entry_state]
-[src: file: backend/src/db/orchestration.rs:554-597#stalled_execution_blocker]
-[src: file: backend/src/db/orchestration.rs:629-646#workspace_row_names_path]
-[src: file: backend/src/core/worktree.rs:514-561#remove_ownerless_worktree]
+[src: file: backend/src/api/disk.rs#lane_entry_state]
+[src: file: backend/src/api/disk.rs#ownerless_entry_state]
+[src: file: backend/src/db/orchestration.rs#stalled_execution_blocker]
+[src: file: backend/src/db/orchestration.rs#workspace_row_names_path]
+[src: file: backend/src/core/worktree.rs#remove_ownerless_worktree]
 
 ## The launch guard
 
@@ -310,12 +310,12 @@ Kronn reads the free space of the volume holding the worktrees and `target/` (O(
    gave back, **before creating anything**. A worker launch parks its execution `Blocked` (resumable once
    space is free) and posts a system message in the **principal room**.
 
-[src: file: backend/src/api/disk.rs:1356-1424#ensure_launch_headroom]
-[src: file: backend/src/api/orchestration.rs:16596-16619#post_disk_pressure_alert]
+[src: file: backend/src/api/disk.rs#ensure_launch_headroom]
+[src: file: backend/src/api/orchestration.rs#post_disk_pressure_alert]
 
 Until a config is published at boot the guard is off (`0`), so a process that never loaded one — a unit
 test — is never refused by a threshold nobody chose.
-[src: file: backend/src/core/disk_usage.rs:145-154#set_disk_policy]
+[src: file: backend/src/core/disk_usage.rs#set_disk_policy]
 
 The older hard floor still applies underneath: `server.disk_critical_gib` (default 5) refuses worktree
 provisioning and builds; see [worktree-build-artifacts.md](worktree-build-artifacts.md#thresholds).
@@ -326,12 +326,12 @@ provisioning and builds; see [worktree-build-artifacts.md](worktree-build-artifa
   policy, `totals` by kind, and every `entries[]` largest first: `kind`, `path`, `bytes`
   (`bytes_are_partial` = a floor: the walk is bounded in entries and time), `idle_seconds`, `owner`
   (`task_ref`, `execution_id`, `status`), `state` and `purgeable`.
-  [src: file: backend/src/api/disk.rs:788-803#build_disk_report]
+  [src: file: backend/src/api/disk.rs#build_disk_report]
   An agent's bridge token gets a **scoped view** (KT-1347): free space, `policy`, `totals` and `orphan_*`
   stay whole-instance aggregates, but `volumes` and `entries` (paths, lane names, task refs) are those of
   the token's own project only — none for a project-less launch — and the report carries `scoped: true`.
   Naming another project in `?project_id=` is refused (403). The operator and the UI keep the full report.
-  [src: file: backend/src/api/disk.rs:846-855#scoped_for_bridge]
+  [src: file: backend/src/api/disk.rs#scoped_for_bridge]
 - `GET /api/maintenance/disk/worktrees?project_id=…` (KT-1197) gives the operator a read-only inventory.
   In **Settings → Disk**, measure usage, select a project and choose **Show folders**. Each row shows
   the branch, path and recorded origin (discussion, task execution or workflow run) where known.
@@ -341,21 +341,21 @@ provisioning and builds; see [worktree-build-artifacts.md](worktree-build-artifa
   It also lists the `kronn/…` branches no folder is on and the `refs/kronn-backup/` refs, with their
   task, last commit and whether the default branch holds them.
   Viewing it triggers no cleanup and adds no purge targets. Bridge tokens cannot access this route.
-  [src: file: backend/src/api/disk_worktrees.rs:246#list]
+  [src: file: backend/src/api/disk_worktrees.rs#list]
 - `POST /api/maintenance/disk/purge` — no `paths`: purge **orphans only**. With `paths`: delete exactly
   those entries, and only with `confirm: true`; each is re-judged at deletion time, so a report never
   authorises a delete. **Human / UI only**: the route is deliberately not on `BRIDGE_ROUTES`, so a bridge
   token is refused (403). It deletes host files; even an own-project orphan purge was not worth giving to
-  an agent, which can tell the user instead. [src: file: backend/src/api/disk.rs:1580-1592#run_purge]
+  an agent, which can tell the user instead. [src: file: backend/src/api/disk.rs#run_purge]
 - KT-2142 / KT-2141 — the operator's report also carries `database` (the base's size, the workflows
   storing the most, what run retention cannot reach and why, the retention policy and the progress of a
   pass) and `backups` (every database copy and the leftovers of interrupted ones). A bridge token's view
   has neither. *Compact now* and the copy purge are human only; see
   [db-backup.md](db-backup.md#run-retention-and-compaction).
-  [src: file: backend/src/api/disk.rs:208-209#database_report]
+  [src: file: backend/src/api/disk.rs#database_report]
 - MCP tool **`disk_usage`** (`project_id`) — the scoped report above, read-only, bounded to the 25 largest
   entries. It never calls the purge; a leftover `purge_orphans: true` argument returns a note that purging
-  is a human action in Settings > Disk. [src: file: backend/scripts/disc-introspection-mcp.py:8567-8599#call_disk_usage]
+  is a human action in Settings > Disk. [src: file: backend/scripts/disc-introspection-mcp.py#call_disk_usage]
 - **Settings → Disk** — measure on demand (never on page open), totals by kind, the table, **Purge
   orphans**, a per-entry delete behind a confirmation, and the two thresholds.
 
@@ -366,12 +366,12 @@ once quiet), `foreign` (not Kronn's: no sweep ever touches it, a quiet one is `p
 per-entry delete) and `stalled` (an execution Blocked or Interrupted whose build dir has been idle for
 `server.disk_stalled_build_days`: confirmed per-entry delete only). `purgeable` is what the per-entry
 Purge button reads.
-[src: file: backend/src/core/disk_usage.rs:253-268#DiskState]
+[src: file: backend/src/core/disk_usage.rs#DiskState]
 
 ## What no record names any more
 
 The periodic sweep also takes what Kronn created and nothing uses (KT-1197)
-[src: file: backend/src/api/disk_reconcile.rs:245-247#reconcile]:
+[src: file: backend/src/api/disk_reconcile.rs#reconcile]:
 
 - a folder directly under `.kronn/worktrees`, on a branch it named, unused for 7 days, that no discussion,
   workspace, run or project records. It has no change, no commit its base lacks, no ignored file that nothing

@@ -24,18 +24,18 @@ See also [design-tokens.md](design-tokens.md) for the scales and
 | `ui-guards/no-adhoc-agent-identity` (KT-1936) | ESLint | An element written in an agent's colour (`style.color` from `agentTextColor()` / `agentColor()`) whose content, or whose siblings (the other children of its nearest JSX parent, through a `cond &&` or a `? :`), also write a model (a `.model`, `model_tier`, `*Model` expression) or a role (`t('disc.target…')`, `t('ui.agentIdentity.role.…')`): render `AgentIdentity` | none: no violation when it came in; off in `components/ui` |
 | Agent colours as text (KT-1936) | `pnpm lint:theme` | A `--kr-agent-<agent>-text` token under 4.5:1 on a surface, in any theme | none: no cell is allowed under its floor |
 
-`[src: file: frontend/scripts/eslint-ui-guards.mjs:179#noLiteralUiString]`
-`[src: file: frontend/scripts/eslint-ui-guards.mjs:72#UI_TEXT_ATTRS]`
-`[src: file: frontend/scripts/eslint-ui-guards.mjs:109#COMPONENT_TEXT_PROPS]`
-`[src: file: frontend/scripts/eslint-ui-guards.mjs:589#noAdhocAgentIdentity]`
-`[src: file: frontend/scripts/eslint-ui-guards.mjs:579#jsxContainerOf]`
+`[src: file: frontend/scripts/eslint-ui-guards.mjs#noLiteralUiString]`
+`[src: file: frontend/scripts/eslint-ui-guards.mjs#UI_TEXT_ATTRS]`
+`[src: file: frontend/scripts/eslint-ui-guards.mjs#COMPONENT_TEXT_PROPS]`
+`[src: file: frontend/scripts/eslint-ui-guards.mjs#noAdhocAgentIdentity]`
+`[src: file: frontend/scripts/eslint-ui-guards.mjs#jsxContainerOf]`
 `[src: file: frontend/src/lib/__tests__/uiGuardsLint.test.ts:217]`
-`[src: file: frontend/scripts/eslint-ui-guards.mjs:291#controlHasName]`
-`[src: file: frontend/scripts/eslint-ui-guards.mjs:358#noAdhocDialog]`
-`[src: file: frontend/scripts/eslint-ui-guards.mjs:392#noForeignPageStylesheet]`
-`[src: file: frontend/scripts/eslint-ui-guards.mjs:457#noOffScaleStyle]`
-`[src: file: frontend/src/styles/themeAudit.ts:434#RADIUS_PROP]`
-`[src: file: frontend/src/styles/themeAudit.ts:574#checkBaseline]`
+`[src: file: frontend/scripts/eslint-ui-guards.mjs#controlHasName]`
+`[src: file: frontend/scripts/eslint-ui-guards.mjs#noAdhocDialog]`
+`[src: file: frontend/scripts/eslint-ui-guards.mjs#noForeignPageStylesheet]`
+`[src: file: frontend/scripts/eslint-ui-guards.mjs#noOffScaleStyle]`
+`[src: file: frontend/src/styles/themeAudit.ts#RADIUS_PROP]`
+`[src: file: frontend/src/styles/themeAudit.ts#checkBaseline]`
 `[src: file: frontend/eslint.config.js:22]`
 
 ## How a baseline moves
@@ -62,7 +62,7 @@ See also [design-tokens.md](design-tokens.md) for the scales and
   letter (GET, PDF, MCP), a unit (`ms`, `px`, `tok`), or a product name
   (`PRODUCT_NAMES`). Text inside `<code>`, `<kbd>`, `<pre>`, `<samp>`, `<var>` is
   code.
-  `[src: file: frontend/scripts/eslint-ui-guards.mjs:97#isUntranslatable]`
+  `[src: file: frontend/scripts/eslint-ui-guards.mjs#isUntranslatable]`
   KT-2016: the same test applies to every piece of literal text an expression
   renders, in a JSX child or in one of the attributes and props above: a string
   in braces, each branch of `? :`, the right of `&&`, both sides of `||` and `??`
@@ -71,7 +71,7 @@ See also [design-tokens.md](design-tokens.md) for the scales and
   is units only). The component props (`description`, `help`, `error`,
   `message`, `confirmLabel`, `content`) are read on a component, a name with a
   capital, not on a native element (`<meta content>`).
-  `[src: file: frontend/scripts/eslint-ui-guards.mjs:132#literalPieces]`
+  `[src: file: frontend/scripts/eslint-ui-guards.mjs#literalPieces]`
 - **Name of a control:** `aria-label`, `aria-labelledby` or `title` that is not
   empty; for a button, or a native element with `role="button"` (KT-2016), text
   among its children. An icon imported from `lucide-react`, or a component
@@ -82,7 +82,7 @@ See also [design-tokens.md](design-tokens.md) for the scales and
   property named `icon` or `…Icon` holds an icon; any other expression (a
   variable, a call) still counts as text. A component with `role="button"` is
   left alone: its props may name it.
-  `[src: file: frontend/scripts/eslint-ui-guards.mjs:235#expressionCarriesText]`
+  `[src: file: frontend/scripts/eslint-ui-guards.mjs#expressionCarriesText]`
   For a field: a wrapping `<label>`, being the direct child of `Field`, a
   `<label htmlFor>` with the same id in the file. A `placeholder` does not
   count, although HTML-AAM computes a name from it and axe's `label` rule
@@ -105,8 +105,8 @@ See also [design-tokens.md](design-tokens.md) for the scales and
   640/768/900, or a `min-width` that is not one of them (design-tokens.md:
   `<bp - 1>px`). A literal equal to a token's value (`font-size: 12px`) is still
   off scale: the token is not read.
-  `[src: file: frontend/src/styles/themeAudit.ts:367#OffScaleKind]`
-  `[src: file: frontend/src/styles/themeAudit.ts:413-415#withoutTokens]`
+  `[src: file: frontend/src/styles/themeAudit.ts#OffScaleKind]`
+  `[src: file: frontend/src/styles/themeAudit.ts#withoutTokens]`
   KT-2016: the size inside a `font:` shorthand is a font size (the part before
   `/line-height`, or the first length, size keyword or type token; `font:
   inherit` and system fonts have none). A rule that holds nested rules is read
@@ -115,9 +115,9 @@ See also [design-tokens.md](design-tokens.md) for the scales and
   `width <= N` as `max-width: N` (N + 1), `width < N` and `width >= N` as N,
   `width > N` as N + 1, `N < width` turned around; an `@container` width is held
   to the same breakpoints as an `@media` one plus the compact container token (260 px).
-  `[src: file: frontend/src/styles/themeAudit.ts:478-481#fontShorthandSize]`
-  `[src: file: frontend/src/styles/themeAudit.ts:83#cssRules]`
-  `[src: file: frontend/src/styles/themeAudit.ts:458-460#queryWidths]`
+  `[src: file: frontend/src/styles/themeAudit.ts#fontShorthandSize]`
+  `[src: file: frontend/src/styles/themeAudit.ts#cssRules]`
+  `[src: file: frontend/src/styles/themeAudit.ts#queryWidths]`
   An inline style value behind a condition is read branch by branch (each
   branch of `? :`, the right of `&&`, both sides of `||`/`??`), a style object
   cast `as CSSProperties` too.
@@ -146,7 +146,7 @@ See also [design-tokens.md](design-tokens.md) for the scales and
     `disc.target…` / `ui.agentIdentity.role.…`;
   - a string built for a `title` or an `aria-label` (« name · model »): the
     guard reads JSX children, not attributes.
-  `[src: file: frontend/scripts/eslint-ui-guards.mjs:534#MODEL_NAME]`
+  `[src: file: frontend/scripts/eslint-ui-guards.mjs#MODEL_NAME]`
 
 ## What the guards cannot see (written limits)
 

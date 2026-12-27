@@ -169,7 +169,7 @@ User guide: [contacts and shared discussions](../guides/contacts-and-shared-disc
   (KT-2363). The socket passes its own TLS configuration to the connector.
   The peer's certificate must be trusted by the system running Kronn and
   valid for the dialled host. Failure to load the verifier fails the connection.
-  [src: file: backend/src/core/ws_client.rs:156-173#peer_connector]
+  [src: file: backend/src/core/ws_client.rs#peer_connector]
 
 ### The link: a handshake bound to fresh nonces (KT-2369)
 

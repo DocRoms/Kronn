@@ -56,8 +56,8 @@ How the choice is made, in one place: every native agent process goes through
 own OS sandbox. A Claude launch whose `--settings` enable it keeps it (and tells
 it the data directory); a Codex launch that did not turn its sandbox off has it
 replaced; everything else is wrapped as it is.
-[src: file: backend/src/core/vault_guard.rs:647-657#launch_sandbox]
-[src: file: backend/src/core/vault_guard.rs:1171-1190#wrap_launch]
+[src: file: backend/src/core/vault_guard.rs#launch_sandbox]
+[src: file: backend/src/core/vault_guard.rs#wrap_launch]
 
 - macOS wraps with `sandbox-exec` (allow by default, one deny on the data
   directory). Linux wraps with `bwrap`: the data directory is replaced by an empty
@@ -70,7 +70,7 @@ replaced; everything else is wrapped as it is.
 - Claude's rules name the directory as `Read(//abs/path/**)` (two slashes: a path
   from the filesystem root), for `Read`, `Edit` and `Write`. A deny rule is checked
   before the permission mode, so the bypass flag does not lift it.
-  [src: file: backend/src/core/vault_guard.rs:1300-1309#claude_vault_permission_deny]
+  [src: file: backend/src/core/vault_guard.rs#claude_vault_permission_deny]
   `sandbox.filesystem.denyRead` is a documented field of Claude Code's sandbox
   settings ("paths to deny reading within the sandbox, merged with paths from
   `Read(...)` deny permission rules", read from the installed 2.1.285 binary's
@@ -398,7 +398,7 @@ closed name and `bwrap` refuses a link across its mounts
 is the same file under two names, and the writable name writes it: a pnpm store on ext4
 hard-links its packages into `node_modules` (residual risk: Kronn does not look for them).
 
-[src: file: backend/src/core/vault_guard.rs:885-987#codex_seatbelt_profile]
+[src: file: backend/src/core/vault_guard.rs#codex_seatbelt_profile]
 
 A discussion turn at Standard or Confiance (KT-2103) runs the `workspace-write` row
 with a typed room policy (never read back from the arguments, so a resumed turn
@@ -569,10 +569,10 @@ longer hidden because of the link:
   exception itself, succeeds.
 
 `target/` and `node_modules` were never followed either.
-[src: file: backend/src/agents/read_only_repos.rs:1027-1047#skipped_whole]
-[src: file: backend/src/agents/read_only_repos.rs:1121-1139#walk_cut_refusal]
-[src: file: backend/src/agents/read_only_repos.rs:1879-1885#codex_room_launch_on]
-[src: file: backend/src/core/vault_guard.rs:1171-1226#wrap_launch]
+[src: file: backend/src/agents/read_only_repos.rs#skipped_whole]
+[src: file: backend/src/agents/read_only_repos.rs#walk_cut_refusal]
+[src: file: backend/src/agents/read_only_repos.rs#codex_room_launch_on]
+[src: file: backend/src/core/vault_guard.rs#wrap_launch]
 Reading the rest of the disk is confined to the opened projects in a later version. On Linux `bwrap` closes only names that exist: the scope block lists the closed
 names of the own repository that do not exist yet (`.claude`, `.envrc`, `.vscode`...), which the
 agent could still create, and tells it not to (residual risk; a mount point would be created in
@@ -749,7 +749,7 @@ exist on the host, as given and with their links resolved, in two tiers:
 | Other agents' | `~/.gemini`, `~/.codex`, `~/.claude.json`, `~/.claude/.credentials.json`, `~/.claude/settings.json`, `~/.claude/settings.local.json` (their `env` block, `apiKeyHelper` and `mcpServers.*.env` have the shape that leaked from `~/.gemini/settings.json`), `~/.copilot`, `~/.config/github-copilot`, `~/.kiro`, `~/.local/share/kiro-cli`, `~/.vibe`, `~/.local/share/opencode`, `~/.config/opencode` | every confined launch, except the store of the agent that is running |
 | Shared | `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.azure`, `~/.config/gcloud`, `~/.config/gh`, `~/.config/glab-cli`, `~/.config/hub`, `~/.git-credentials`, `~/.netrc`, `~/.npmrc`, `~/.yarnrc.yml`, `~/.pypirc`, `~/.cargo/credentials*`, `~/.docker/config.json`, `~/.kube/config`, `~/.m2/settings.xml`, `~/.gradle/gradle.properties`, `~/.vault-token`, … | a **sandboxed** launch only |
 
-[src: file: backend/src/core/home_credentials.rs:178-194#hidden_in]
+[src: file: backend/src/core/home_credentials.rs#hidden_in]
 
 | Launch | Tiers hidden | Mechanism |
 |---|---|---|
@@ -771,7 +771,7 @@ exist on the host, as given and with their links resolved, in two tiers:
   `runner::reach_is_full_access(launch_full_access, has_read_only_grants)`. No
   native agent can hold such grants today (`read_only_repos` is refused for any
   agent but Claude Code and Codex), so on that route it is defense in depth.
-  [src: file: backend/src/core/vault_guard.rs:1564-1571#launch_reach]
+  [src: file: backend/src/core/vault_guard.rs#launch_reach]
 - Owner decision (2026-11-10): the owner's rule above holds for an agent in full
   access: `~/.ssh`, `~/.aws`, `gh` stay reachable, as in the owner's terminal.
   Only the restricted launches lose them. The validations keep the shared files
@@ -780,7 +780,7 @@ exist on the host, as given and with their links resolved, in two tiers:
   `trust_sandbox::credential_confinement` still builds a confinement, which hides
   the stores and no Kronn data; it is `None` only when the host has no sandbox, or
   when the setting is off and there is no store to hide.
-  [src: file: backend/src/core/vault_guard.rs:1580-1595#launch_confinement_for]
+  [src: file: backend/src/core/vault_guard.rs#launch_confinement_for]
 - A path that does not exist is not listed (bubblewrap cannot mount over it);
   a store created after the launch is not covered until the next one. A `HOME`
   other than the user's is not followed.
@@ -804,7 +804,7 @@ exist on the host, as given and with their links resolved, in two tiers:
   documented contract, so re-check it when the CLI is upgraded.
   `CLAUDE_CONFIG_DIR` moves Claude's `.credentials.json`, `.claude.json`,
   `settings.json` and `settings.local.json` alike.
-  [src: file: backend/src/core/home_credentials.rs:214-252#locations]
+  [src: file: backend/src/core/home_credentials.rs#locations]
 - Linux masks a directory with an empty tmpfs and a file with `/dev/null`
   bound over it.
 - On a host with no sandbox the wrapped launches (full access, Codex, the other
@@ -871,7 +871,7 @@ exist on the host, as given and with their links resolved, in two tiers:
   text: they are the fingerprints of the documents on disk, captured after the
   validation child stopped.
   The regression samples are `AS_WRITTEN` in `db::insert_redaction_measure`.
-  [src: file: backend/src/core/redact.rs:4560-4575#redact_agent_output]
+  [src: file: backend/src/core/redact.rs#redact_agent_output]
 - **Measured on a corpus, not yet on a database.** `db::insert_redaction_measure`
   (ignored) runs the insert path over every Agent message of a copy of a database
   and/or over text files cut into message-sized chunks. On this repository (prose,
@@ -915,7 +915,7 @@ transcript or tool output, and two passes read it:
   borrowed from SQLite. Potential matches, Unicode or slash escapes, and
   deeply nested JSON still go through the full check. An unsupported pattern
   or a failed filter build also falls back to the full check (KT-2477).
-  [src: file: backend/src/core/redact.rs:4679-4687#redact_known_shapes]
+  [src: file: backend/src/core/redact.rs#redact_known_shapes]
 - **The owner-run audit of one discussion**, `POST /api/maintenance/redact-discussion`
   with `{"discussion_id": "<id or its first 8+ characters>"}` (the full audit
   redaction, whatever the role, over every table below that belongs to the
@@ -1025,7 +1025,7 @@ every channel, loopback included (see `strong-confirmation-routes.md`):
 
 `POST` on `/api/setup/reset`, `/api/config/import`,
 `/api/config/auth-token/regenerate`, `/api/config/recovery/{set,reencrypt}`.
-[src: file: backend/src/core/strong_confirm.rs:41-83#ALWAYS]
+[src: file: backend/src/core/strong_confirm.rs#ALWAYS]
 
 - The code goes in the `X-Kronn-Confirm` header, a `kronn_confirm` body field or a
   single-use grant; the UI asks for it in `StrongConfirmDialog`.
@@ -1038,10 +1038,10 @@ every channel, loopback included (see `strong-confirmation-routes.md`):
   (`OWN_PROOF`, owner decision 03/11): a restore needs the recovery passphrase, and
   `start-new-key` only acts while the key is absent (it refuses while the key is in
   use), when the seed that would check a code is unreadable too.
-  [src: file: backend/src/core/strong_confirm.rs:190-201#OWN_PROOF]
+  [src: file: backend/src/core/strong_confirm.rs#OWN_PROOF]
 - `POST /api/config/auth-token/regenerate` is also in `DESTRUCTIVE_POSTS`
   (`lib.rs`): a remote peer is refused even while auth is off, like a reset.
-  [src: file: backend/src/lib.rs:1123-1151#DESTRUCTIVE_POSTS]
+  [src: file: backend/src/lib.rs#DESTRUCTIVE_POSTS]
 
 ## Files
 

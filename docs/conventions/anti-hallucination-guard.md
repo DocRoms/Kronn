@@ -35,8 +35,8 @@ One global mode, chosen in **Settings → Anti-hallucination** or with
   citation stays visible but gets a refusal note telling you not to rely on it.
   On a project with a `docs/AGENTS.md`, the `kronn-doc-author` skill is attached
   to the agent.
-  [src: file: backend/src/api/audit/anti_hallu_enforce.rs:28#MAX_ATTEMPTS]
-  [src: file: backend/src/core/anti_halluc.rs:174-176#enforce_refusal_needed]
+  [src: file: backend/src/api/audit/anti_hallu_enforce.rs#MAX_ATTEMPTS]
+  [src: file: backend/src/core/anti_halluc.rs#enforce_refusal_needed]
 
 ## Honest by design
 

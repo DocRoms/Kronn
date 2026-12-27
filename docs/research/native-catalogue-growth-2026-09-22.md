@@ -6,7 +6,7 @@ models, all fourteen scenario outcomes matched their earlier full-catalogue
 observations: qwen3.5:2b passed 6/7 and gemma4:e2b passed 5/7. This bounded check
 found no lost action success; it does not establish general non-regression.
 [src: file: docs/research/native-catalogue-growth-2026-09-22.json:26-456#reports]
-[src: file: backend/src/api/agent_quick_prompt_bench.rs:217-267#measure_workflow_catalogue_surface]
+[src: file: backend/src/api/agent_quick_prompt_bench.rs#measure_workflow_catalogue_surface]
 [src: file: docs/research/native-tool-catalogue-2026-09-22.json:45-441#catalogue_bytes]
 [src: file: docs/research/native-tool-catalogue-2026-09-22.json:902-1273#catalogue_bytes]
 
@@ -23,7 +23,7 @@ and finished at 2026-09-22T11:54:26.689256+00:00. The initial sandbox attempt
 failed to connect to Ollama before producing any inference observation. Both
 host benchmark processes exit 101 because their final assertion requires every
 scenario to pass; all fourteen measurements were nevertheless completed.
-[src: file: backend/src/api/agent_quick_prompt_bench.rs:269-335#bench_quick_prompt_native_catalogue]
+[src: file: backend/src/api/agent_quick_prompt_bench.rs#bench_quick_prompt_native_catalogue]
 [src: commit: 70763655]
 [src: file: docs/research/native-catalogue-growth-2026-09-22.json:2-24#metadata]
 
@@ -36,7 +36,7 @@ and image generation workers remain unstarted: those cells verify job creation,
 not completed inference or generated media. The prior campaign's other scoring
 limits still apply.
 [src: file: backend/src/api/agent_quick_prompt_bench.rs:309-329#modes]
-[src: file: backend/src/api/agent_quick_prompt_bench.rs:139-163#campaign_state]
+[src: file: backend/src/api/agent_quick_prompt_bench.rs#campaign_state]
 [src: file: docs/research/native-tool-catalogue-2026-09-22.md:114-122#Limits]
 
 ## Observations

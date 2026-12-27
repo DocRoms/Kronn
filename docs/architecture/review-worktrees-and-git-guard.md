@@ -50,9 +50,9 @@ A review worktree is disposable only when removing it loses nothing:
 It is never force-removed, and only a `<slug>--review-<id>` directory directly under
 `.kronn/worktrees/` qualifies. A kept worktree is retried by the sweep.
 
-[src: file: backend/src/core/worktree.rs:2422-2490#create_review_worktree]
-[src: file: backend/src/core/worktree.rs:2512-2536#release_review_worktree]
-[src: file: backend/src/api/discussions/crud.rs:1040-1071#provision_review_workspace]
+[src: file: backend/src/core/worktree.rs#create_review_worktree]
+[src: file: backend/src/core/worktree.rs#release_review_worktree]
+[src: file: backend/src/api/discussions/crud.rs#provision_review_workspace]
 
 ## Agents cannot move a main checkout
 

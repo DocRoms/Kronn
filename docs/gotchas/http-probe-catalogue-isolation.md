@@ -5,7 +5,7 @@ submitted endpoint and key without owning a durable runtime target. An unchanged
 saved connection can refresh its own `http:<connection-id>` catalogue. Passing
 `connection_id` alone does not authorize a draft to replace that catalogue.
 [src: file: backend/src/api/external_api_connections.rs:1800-1832#saved_connection]
-[src: file: backend/src/db/model_catalog.rs:49-51#http_runtime_target_id]
+[src: file: backend/src/db/model_catalog.rs#http_runtime_target_id]
 
 An explicit `api_key`, including an empty value, is a draft credential. The probe
 does not reconcile a saved catalogue in that case. Without an explicit key, the
@@ -28,11 +28,11 @@ Successful empty discovery marks previously live models as disappeared without
 deleting them. A failed saved probe preserves availability and last-seen values,
 but marks live provenance cached and records its normalized failure. Operator
 aliases, tier assignments, cost and privacy overlays survive reconciliation.
-[src: file: backend/src/db/model_catalog.rs:569-596#reconcile_live]
+[src: file: backend/src/db/model_catalog.rs#reconcile_live]
 [src: file: backend/src/db/model_catalog.rs:670-694#LiveSnapshot]
-[src: file: backend/src/db/model_catalog.rs:756-789#record_refresh_failure]
-[src: file: backend/tests/http_probe_catalog.rs:253-289#saved_failure_preserves_availability_and_last_seen_with_a_normalized_diagnostic]
-[src: file: backend/tests/http_probe_catalog.rs:291-343#empty_then_reappearing_catalogue_preserves_operator_overlays]
+[src: file: backend/src/db/model_catalog.rs#record_refresh_failure]
+[src: file: backend/tests/http_probe_catalog.rs#saved_failure_preserves_availability_and_last_seen_with_a_normalized_diagnostic]
+[src: file: backend/tests/http_probe_catalog.rs#empty_then_reappearing_catalogue_preserves_operator_overlays]
 
 Text-tier selectors use the catalogue of the current connection test. Missing
 saved IDs remain visible and are disabled as choices, with an unavailable

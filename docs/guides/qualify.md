@@ -84,14 +84,14 @@ The maintainer accepted capitalization variants of the sign-off label.
 Use `git commit -s` to generate the standard trailer. The local
 `signoffs` check and the pull request workflow both require the commit
 author’s name and email with their original capitalization.
-[src: file: scripts/ci/qualification/helpers.py:13-28#signoffs]
+[src: file: scripts/ci/qualification/helpers.py#signoffs]
 [src: file: .github/workflows/dco.yml:12-15#dco-check]
 
 We compared the [0.5.0](https://github.com/christophebedard/dco-check/blob/0.5.0/dco_check/dco_check.py)
 and [0.6.0](https://github.com/christophebedard/dco-check/blob/0.6.0/dco_check/dco_check.py)
 commit checks on the same eight synthetic Git commits. The local regression
 test repeats the 0.6.0 expectations without a network connection.
-[src: file: backend/scripts/ci/test_qualification.py:91-114#test_only_the_signoff_key_is_case_insensitive]
+[src: file: backend/scripts/ci/test_qualification.py#test_only_the_signoff_key_is_case_insensitive]
 
 | Commit trailer | 0.5.0 | 0.6.0 |
 | --- | --- | --- |

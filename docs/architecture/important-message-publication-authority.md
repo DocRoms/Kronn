@@ -180,8 +180,8 @@ or a retryable error: cancellation cannot undo a server commit.
 Reload restores text and the same UUID, not publication authority. Without a
 newly entered grant the restored message is ordinary text. The refusal notice
 does not claim the message was delivered before an acceptance receipt arrives.
-[src: file: frontend/src/hooks/useMessageQueue.ts:54-84#loadQueue]
-[src: file: frontend/src/lib/importantPublication.ts:55-74#preparePublication]
+[src: file: frontend/src/hooks/useMessageQueue.ts#loadQueue]
+[src: file: frontend/src/lib/importantPublication.ts#preparePublication]
 [src: file: frontend/src/pages/DiscussionsPage.tsx:443-445#publicationGrant]
 [src: file: backend/src/api/discussions/messaging.rs:5261-5285#fresh_proof]
 
@@ -192,7 +192,7 @@ Its key is requested contextually, not above every ordinary reply. Publication
 success requires the persisted card, not merely issuance of a proof or receipt
 of an ordinary message. See [the form lifecycle](important-messages.md#human-form-0130-kt-643)
 for draft isolation, cancellation and uncertain-write reconciliation.
-[src: file: frontend/src/lib/submitImportantMessage.ts:23-77#submitImportantMessage]
+[src: file: frontend/src/lib/submitImportantMessage.ts#submitImportantMessage]
 
 | | |
 |---|---|

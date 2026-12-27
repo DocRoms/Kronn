@@ -4,10 +4,10 @@
 `agent:ollama` target but must not contact Ollama. An explicit catalogue
 refresh or `GET /api/ollama/models` performs catalogue discovery; the separate
 health probe does not reconcile the catalogue.
-[src: file: backend/src/api/model_catalog.rs:103-167#list]
-[src: file: backend/src/api/model_catalog.rs:169-208#refresh]
+[src: file: backend/src/api/model_catalog.rs#list]
+[src: file: backend/src/api/model_catalog.rs#refresh]
 [src: file: backend/src/api/ollama.rs:24-102#health]
-[src: file: backend/src/api/ollama.rs:26-115#models]
+[src: file: backend/src/api/ollama.rs#models]
 
 Both active paths use the same bounded `/api/tags` decoder. A syntactically
 valid empty `models` array is authoritative; transport failures, non-success
@@ -26,9 +26,9 @@ Successful empty discovery marks missing models unavailable without deleting
 their identity or operator settings. Reappearance restores the same identity.
 Manual display names become aliases on promotion; existing aliases, tier,
 cost and privacy overlays are preserved.
-[src: file: backend/src/core/model_catalog/mod.rs:781-833#refresh_ollama_catalog_at]
-[src: file: backend/src/db/model_catalog.rs:569-743#reconcile_live]
-[src: file: backend/src/db/model_catalog.rs:756-789#record_refresh_failure]
+[src: file: backend/src/core/model_catalog/mod.rs#refresh_ollama_catalog_at]
+[src: file: backend/src/db/model_catalog.rs#reconcile_live]
+[src: file: backend/src/db/model_catalog.rs#record_refresh_failure]
 
 A seeded tier model that a successful Ollama listing does not show is refuted
 too, keeping its `migrated` provenance. Ollama lists what is installed, so a
@@ -39,7 +39,7 @@ since a listing there is no proof of absence (KT-2318).
 A launch that still names a model Ollama lacks is refused as not pulled,
 with `ollama pull <model>` and the installed models. Before KT-2318, a failed
 `/api/show` left the portable window, and the run was refused as a prompt too long.
-[src: file: backend/src/agents/runner.rs:8593-8613#ollama_missing_model_error]
+[src: file: backend/src/agents/runner.rs#ollama_missing_model_error]
 
 An Ollama Kronn does not run itself (on another machine, in a container, or an
 app whose CLI is not on Kronn's PATH) has no binary to detect. Detection then
@@ -49,8 +49,8 @@ shown as disabled or uninstalled, with the composer locked, although it served.
 Only an answer naming a version counts. The setup wizard reads such an agent as
 « server reachable », with nothing to install. A test reaches an Ollama only at
 an endpoint it set in `OLLAMA_HOST`, never the machine's own (KT-1189).
-[src: file: backend/src/agents/mod.rs:1255-1287#probe_ollama_server]
-[src: file: backend/src/core/ollama_endpoint.rs:12-26#ollama_base_url]
+[src: file: backend/src/agents/mod.rs#probe_ollama_server]
+[src: file: backend/src/core/ollama_endpoint.rs#ollama_base_url]
 
 The installed-inventory endpoint intentionally retains its compatibility
 response of an empty list after discovery failure. That response is not a
@@ -60,7 +60,7 @@ rows become cached). If saving that failure fails, the endpoint returns an API
 error instead of falsely reporting an empty inventory. Settings displays the
 failure even when the last successful refresh is still inside its freshness
 window.
-[src: file: backend/src/api/ollama.rs:26-115#models]
+[src: file: backend/src/api/ollama.rs#models]
 [src: file: frontend/src/components/settings/__tests__/OllamaCard.catalog.test.tsx:160-169]
 
 ## Regression boundary

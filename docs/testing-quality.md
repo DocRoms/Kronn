@@ -87,10 +87,10 @@ simulates Docker with `KRONN_IN_DOCKER=1` can still rewrite the developer's
 `KRONN_HOST_MCP_SYNC=0` for tests that reach plugin sync incidentally. When
 testing the writes themselves, point `KRONN_HOST_HOME` at a fresh temporary
 directory and restore the previous environment after the test.
-`[src: file: backend/src/core/env.rs:15-22#is_docker]`
-`[src: file: backend/src/core/mcp_scanner.rs:3238-3264#host_sync_gate]`
-`[src: file: backend/src/core/mcp_scanner.rs:3189-3214#sync_global_cli_configs]`
-`[src: file: backend/src/core/mcp_scanner.rs:6622-6652#host_mcp_sync_switch_leaves_every_host_cli_config_untouched]`
+`[src: file: backend/src/core/env.rs#is_docker]`
+`[src: file: backend/src/core/mcp_scanner.rs#host_sync_gate]`
+`[src: file: backend/src/core/mcp_scanner.rs#sync_global_cli_configs]`
+`[src: file: backend/src/core/mcp_scanner.rs#host_mcp_sync_switch_leaves_every_host_cli_config_untouched]`
 
 A local green does not prove a CI green for tests that read the machine
 (installed CLIs such as LiteLLM, RTK or `npx`, the agent preflight): reproduce
@@ -101,7 +101,7 @@ shell with `withDashboardRoutes(shell, initialPath)` from
 `src/test/routerWrapper.tsx`. It mounts the real route table on a browser
 router, preloads the route chunks and resets the address after each test;
 assert navigation on `window.location.pathname`.
-`[src: file: frontend/src/test/routerWrapper.tsx:8-31#PRELOADED_ROUTES]` `[src: file: frontend/src/test/routerWrapper.tsx:33-43#withDashboardRoutes]`
+`[src: file: frontend/src/test/routerWrapper.tsx:8-31#PRELOADED_ROUTES]` `[src: file: frontend/src/test/routerWrapper.tsx#withDashboardRoutes]`
 
 `frontend/e2e/specs/routing-addresses.spec.ts` drives the addresses in a real
 browser against a sandbox backend: the dashboard pages (Artifacts aside, as it
@@ -122,7 +122,7 @@ zero-warning Oxlint gate passes. The `with_conn` safety scanner also reads
 standalone Rust test files; a `#[cfg(test)]` on their parent module does not
 exclude their contents. Propagate fallible fixture setup inside the closure
 and assert its result after awaiting it.
-`[src: file: backend/scripts/ci/lint_with_conn_unwrap.py:162-202#find_violations]`
+`[src: file: backend/scripts/ci/lint_with_conn_unwrap.py#find_violations]`
 `[src: file: .github/workflows/ci-test.yml:551-555#with_conn]`
 
 Supervisor cleanup must also reap live shell jobs whose PID was not yet recorded:
@@ -179,11 +179,11 @@ The citation check (`cargo test docs_citations`) is scoped on a pull request:
 CI lists the paths the pull request changes and the check blocks only on the
 docs among them; a pull request that changes no doc gets the result as a counted
 warning. A pull request that changes `VERSION`, a push and a manual run stay
-strict over every doc [src: file: backend/src/core/docs_citations.rs:32-34#CHANGED_ENV].
+strict over every doc [src: file: backend/src/core/docs_citations.rs#CHANGED_ENV].
 `make docs-reanchor` repairs moved numeric ranges before a release. A
 `path#symbol` citation follows a unique definition without rewriting the document.
 For a missing or ambiguous definition, check the source and correct the name or
-give a verified range [src: file: backend/src/core/docs_citations.rs:80#check_reference].
+give a verified range [src: file: backend/src/core/docs_citations.rs#check_reference].
 
 A merge no longer bounces on them (KT-1321). When Kronn merges the target into
 a task branch (the integration candidate, or the merge a worker finishes with
@@ -267,7 +267,7 @@ The archive build compiles the crates of this repository one at a time
 of them never share a hosted runner's 16 GB, and records the peak memory of
 each compilation.
 [src: file: .github/workflows/ci-test.yml:107-121#cache-backend-hot] [src: file: .github/workflows/ci-test.yml:248-289#mark-backend-cache]
-[src: file: .github/workflows/ci-test.yml:213-248#archive] [src: file: .github/workflows/ci-test.yml:283-334#test-backend-shard] [src: file: .github/workflows/ci-test.yml:375-453#test-backend] [src: file: scripts/ci/backend_ci_slo.mjs:46-62#collapseBackendJobs] [src: file: scripts/ci/rustc_one_at_a_time.sh:19-30#flock]
+[src: file: .github/workflows/ci-test.yml:213-248#archive] [src: file: .github/workflows/ci-test.yml:283-334#test-backend-shard] [src: file: .github/workflows/ci-test.yml:375-453#test-backend] [src: file: scripts/ci/backend_ci_slo.mjs#collapseBackendJobs] [src: file: scripts/ci/rustc_one_at_a_time.sh:19-30#flock]
 
 The clippy, e2e dev-profile, release and portability caches follow the same
 restore-on-pull-request, save-on-main model: Actions scopes a cache created by
@@ -303,7 +303,7 @@ artifacts, and are reported only for their current run. Historical hot
 statistics use only successful same-branch pull-request runs whose job records
 a verified restored compiled cache. The v3 key cannot restore the former
 debug layout, so the first run is an explicit warmup.
-[src: file: .cargo/config.toml:1-6] [src: file: scripts/ci/backend_ci_slo.mjs:166-191#main] [src: file: scripts/ci/backend_ci_slo.mjs:100-104#effectiveMeasurementMode] [src: file: scripts/ci/backend_ci_slo.mjs:83-94#comparableSuccessfulHotRuns]
+[src: file: .cargo/config.toml:1-6] [src: file: scripts/ci/backend_ci_slo.mjs#main] [src: file: scripts/ci/backend_ci_slo.mjs#effectiveMeasurementMode] [src: file: scripts/ci/backend_ci_slo.mjs#comparableSuccessfulHotRuns]
 [src: file: .github/workflows/ci-test.yml:136-165#verify-backend-cache] [src: file: .github/workflows/ci-test.yml:200-211#cold] [src: file: .github/workflows/ci-test.yml:1112-1158#backend-ci-performance]
 The observer's Node unit test runs in the blocking `test-python` gate.
 [src: file: .github/workflows/ci-test.yml:677-684#SLO]
@@ -395,7 +395,7 @@ does not retry, sleep, or mask it. An SLO breach is a warning, while missing,
 duplicate, incomplete, or contradictory measurement evidence fails the
 observer instead of publishing a misleading timing.
 [src: file: .github/workflows/ci-test.yml:100#timeout-minutes] [src: file: .github/workflows/ci-test.yml:417#timeout-minutes] [src: file: .github/workflows/ci-test.yml:807#timeout-minutes] [src: file: .github/workflows/ci-build.yml:254-258#timeout-minutes] [src: file: .github/workflows/ci-build.yml:357#timeout-minutes]
-[src: file: .github/workflows/ci-test.yml:1059-1101#ci-quality-gates] [src: file: scripts/ci/backend_ci_slo.mjs:111-135#requireCurrentBackendJob]
+[src: file: .github/workflows/ci-test.yml:1059-1101#ci-quality-gates] [src: file: scripts/ci/backend_ci_slo.mjs#requireCurrentBackendJob]
 
 ## Crate size
 
@@ -465,9 +465,9 @@ inline `style={{ }}` objects alike.
 `dark`, `arcade`, `gotham` and `matrix`, re-measures the text axe leaves undecided behind
 gradients or pseudo-elements, and walks keyboard focus. It answers every non-GET
 with 503 and stubs the WebSocket, so it may run read-only against a live backend.
-`[src: file: frontend/src/styles/themeAudit.ts:54-59#textFloor]` `[src: file: frontend/src/styles/themeAudit.ts:235-250#measureTextContrast]` `[src: file: frontend/src/styles/themeAudit.ts:263-276#undefinedTokenUsages]`
-`[src: file: frontend/src/styles/themeAudit.ts:281-297#forcedTextOnTokenBackground]` `[src: file: frontend/src/styles/themeAudit.ts:299-325#forcedTextInInlineStyles]` `[src: file: frontend/src/styles/themeAudit.ts:342-359#undeclaredCustomProperties]`
-`[src: file: frontend/e2e/specs/a11y-dark-themes.spec.ts:43-78#readOnly]` `[src: file: frontend/e2e/specs/a11y-dark-themes.spec.ts:80-83#REMEASURED]` `[src: file: frontend/e2e/specs/a11y-dark-themes.spec.ts:212-225#proposedAction]` `[src: file: frontend/e2e/specs/a11y-dark-themes.spec.ts:254-282#focusStops]`
+`[src: file: frontend/src/styles/themeAudit.ts#textFloor]` `[src: file: frontend/src/styles/themeAudit.ts#measureTextContrast]` `[src: file: frontend/src/styles/themeAudit.ts#undefinedTokenUsages]`
+`[src: file: frontend/src/styles/themeAudit.ts#forcedTextOnTokenBackground]` `[src: file: frontend/src/styles/themeAudit.ts#forcedTextInInlineStyles]` `[src: file: frontend/src/styles/themeAudit.ts#undeclaredCustomProperties]`
+`[src: file: frontend/e2e/specs/a11y-dark-themes.spec.ts#readOnly]` `[src: file: frontend/e2e/specs/a11y-dark-themes.spec.ts#REMEASURED]` `[src: file: frontend/e2e/specs/a11y-dark-themes.spec.ts#proposedAction]` `[src: file: frontend/e2e/specs/a11y-dark-themes.spec.ts#focusStops]`
 
 When a disposable backend runs in a container, run browser specs with local
 provider stubs in the same network namespace. Their loopback callbacks then

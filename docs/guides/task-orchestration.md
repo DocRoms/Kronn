@@ -258,8 +258,8 @@ An unreviewed delivery never appears as an accepted report. After approval,
 Kronn derives one fixed-layout report; replay does not produce another.
 [src: file: backend/src/api/orchestration.rs:18345-18346#has_room_publication]
 [src: file: backend/src/api/orchestration.rs:18360-18442#parent_milestones]
-[src: file: backend/src/api/orchestration.rs:15013-15037#publish_accepted_delivery_or_warn]
-[src: file: backend/src/api/orchestration_tests_up.rs:27186-27296#approving_a_delivery_publishes_one_derived_report_in_the_parent]
+[src: file: backend/src/api/orchestration.rs#publish_accepted_delivery_or_warn]
+[src: file: backend/src/api/orchestration_tests_up.rs#approving_a_delivery_publishes_one_derived_report_in_the_parent]
 
 Native conversational handoffs are a separate opt-in from launching a planning
 task. Their paid/unknown allowance is configurable and shared by the originating
@@ -268,8 +268,8 @@ guards: only attached, not-already-scheduled targets can run, delegation depth
 remains bounded and local handoffs retain a fixed ceiling. A typed wake to a
 joined CLI never silently substitutes a native responder.
 [src: file: backend/src/models/setup.rs:1305-1316#agent_handoff_paid_limit]
-[src: file: backend/src/db/discussions.rs:2020-2021#MAX_AGENT_HANDOFF_DEPTH]
-[src: file: backend/src/db/discussions.rs:2025-2060#agent_handoff_root]
+[src: file: backend/src/db/discussions.rs#MAX_AGENT_HANDOFF_DEPTH]
+[src: file: backend/src/db/discussions.rs#agent_handoff_root]
 [src: file: backend/src/db/discussions.rs:2268-2308#cli_mention_targets]
 [src: file: backend/src/db/discussions.rs:2348-2391#already_scheduled]
 
@@ -312,8 +312,8 @@ deadline is 6 hours by default and is set host-wide with
 `KRONN_TASK_QUEUE_TIMEOUT_SECS` (a positive number of seconds; an unusable value
 falls back to the default). It counts from the creation of the queued dispatch.
 A resumed execution queues a new dispatch and gets its own deadline.
-[src: file: backend/src/db/orchestration.rs:10462-10465#DEFAULT_QUEUE_TIMEOUT_SECS]
-[src: file: backend/src/db/orchestration.rs:10473-10475#queue_wait_reported]
+[src: file: backend/src/db/orchestration.rs#DEFAULT_QUEUE_TIMEOUT_SECS]
+[src: file: backend/src/db/orchestration.rs#queue_wait_reported]
 
 ### Highlight a message without changing the task
 
@@ -330,8 +330,8 @@ attempt before another write. See [important messages](../architecture/important
 for the lifecycle and [publication authority](../architecture/important-message-publication-authority.md)
 for enrollment, recovery and security limits.
 [src: file: frontend/src/components/ImportantMessageForm.tsx:87-110#onGrantChange]
-[src: file: frontend/src/lib/importantMessageDraft.ts:16-20#drafts]
-[src: file: frontend/src/lib/submitImportantMessage.ts:23-35#submitImportantMessage]
+[src: file: frontend/src/lib/importantMessageDraft.ts#drafts]
+[src: file: frontend/src/lib/submitImportantMessage.ts#submitImportantMessage]
 
 ## Review and integrate
 
@@ -346,9 +346,9 @@ delivery manifest and diff, then choose one of:
   worktree, these checks followed by `git merge --ff-only` are not an atomic
   compare-and-swap transaction; a target no worktree has checked out advances
   by a `git update-ref` compare-and-swap instead.
-  [src: file: backend/src/core/worktree.rs:6122-6150#write_backup_ref]
-  [src: file: backend/src/core/worktree.rs:6929-6949#fast_forward_target_to]
-  [src: file: backend/src/core/worktree.rs:6874-6927#update_ref_target_to]
+  [src: file: backend/src/core/worktree.rs#write_backup_ref]
+  [src: file: backend/src/core/worktree.rs#fast_forward_target_to]
+  [src: file: backend/src/core/worktree.rs#update_ref_target_to]
 - **Request changes** — enter concrete feedback. The same worker, discussion,
   branch and worktree resume for the next bounded review round.
 
@@ -362,7 +362,7 @@ files in the one checkout stop the operation without switching or overwriting
 another checkout. Unrelated changes in the registered project's
 main checkout do not block a clean target in another worktree. See
 [`pinned-target-worktree.md`](../testing/pinned-target-worktree.md).
-[src: file: backend/src/core/worktree.rs:6543-6550#integration_target]
+[src: file: backend/src/core/worktree.rs#integration_target]
 
 Worker-written DoD claims, a checked box in the live Planning task and a
 principal approval without attempt-scoped evidence are all insufficient. This
@@ -411,11 +411,11 @@ integration branch stays green on the strict `docs_citations_resolve_in_the_repo
 test without a release-time sweep. A citation the lane breaks for good (symbol
 removed or renamed) is the lane's to fix; the worker brief says so. The merge a
 worker finishes with `task_exec_commit` runs the same settlement.
-[src: file: backend/src/core/worktree.rs:6165-6269#build_candidate_detailed]
-[src: file: backend/src/core/worktree.rs:6389-6452#settle_branch_docs]
-[src: file: backend/src/core/docs_citations/merge.rs:333-349#resolve_anchor_only_conflicts]
-[src: file: backend/src/core/docs_citations/merge.rs:781-841#newly_unresolved]
-[src: file: backend/src/api/delivery_publication.rs:91-123#citations_settled_point]
+[src: file: backend/src/core/worktree.rs#build_candidate_detailed]
+[src: file: backend/src/core/worktree.rs#settle_branch_docs]
+[src: file: backend/src/core/docs_citations/merge.rs#resolve_anchor_only_conflicts]
+[src: file: backend/src/core/docs_citations/merge.rs#newly_unresolved]
+[src: file: backend/src/api/delivery_publication.rs#citations_settled_point]
 
 ### The worker's own commit settles the citations its code shifted
 
@@ -442,8 +442,8 @@ A doc or a cited file with unstaged changes defers the re-anchoring
 (`doc_citations.reanchor_deferred`) rather than sweeping work in progress; the
 next commit re-anchors. A commit that finishes a merge keeps the merge's own
 settlement above.
-[src: file: backend/src/api/agent_workspace_tools.rs:1157-1184#git_commit_payload_reanchoring_docs]
-[src: file: backend/src/core/docs_citations/merge.rs:691-703#reanchor_branch_leaving_unplaced]
+[src: file: backend/src/api/agent_workspace_tools.rs#git_commit_payload_reanchoring_docs]
+[src: file: backend/src/core/docs_citations/merge.rs#reanchor_branch_leaving_unplaced]
 
 ### Who a bridge token can be
 

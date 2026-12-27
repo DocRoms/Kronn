@@ -15,14 +15,14 @@ responders may all be Codex without being interchangeable:
 `message_targets` preserves those identities in textual order.
 `messages.target_agent` and `target_agents` remain compatibility projections
 for older clients and peers.
-[src: file: backend/src/models/discussions.rs:839-865#MessageTargetKind]
+[src: file: backend/src/models/discussions.rs#MessageTargetKind]
 [src: file: backend/src/db/sql/099_typed_message_targets.sql:1-37#message_targets]
 
 The composer parses prose once and submits the typed target list. The backend
 validates that every CLI session belongs to the discussion before accepting
 the message; it never reparses Markdown to guess an owner.
-[src: file: frontend/src/lib/messageTargets.ts:182-215#positionedTargetsFromComposerText]
-[src: file: backend/src/api/discussions/messaging.rs:197-331#canonical_targets]
+[src: file: frontend/src/lib/messageTargets.ts#positionedTargetsFromComposerText]
+[src: file: backend/src/api/discussions/messaging.rs#canonical_targets]
 
 ## Human turn (UI): complete target matrix
 
@@ -36,15 +36,15 @@ the message; it never reparses Markdown to guess an owner.
 | `@all` | `target_all=true` | Expands to the active configured agent, previously addressed punctual agents, and every non-left joined CLI already visible in the discussion. A configured agent disabled by `no_agent` is excluded. It never means every installed agent. |
 | Same mention repeated | One target at its first text position | One reply obligation, never one per textual occurrence. |
 | Disabled/unavailable agent mentioned in the UI | Not offered by autocomplete | It remains prose and follows the zero-target route. A direct API client may still submit an explicit typed target. |
-[src: file: frontend/src/lib/messageTargets.ts:26-125#composerMentions]
-[src: file: backend/src/api/discussions/messaging.rs:197-331#canonical_targets]
+[src: file: frontend/src/lib/messageTargets.ts#composerMentions]
+[src: file: backend/src/api/discussions/messaging.rs#canonical_targets]
 
 Mentions inside inline code or fenced code are examples, not dispatch requests.
 This is the supported escape hatch when a human or agent needs to discuss the
 syntax itself (write `` `@codex` `` rather than a live mention). The UI composer
 and MCP bridge apply the same exemption before resolving targets.
-[src: file: frontend/src/lib/messageTargets.ts:137-153#proseOnly]
-[src: file: backend/scripts/disc-introspection-mcp.py:5533-5544#_structured_message_targets]
+[src: file: frontend/src/lib/messageTargets.ts#proseOnly]
+[src: file: backend/scripts/disc-introspection-mcp.py#_structured_message_targets]
 
 | Room mode | Target state | Result |
 |---|---|---|
@@ -54,17 +54,17 @@ and MCP bridge apply the same exemption before resolving targets.
 | Native enabled | Mixed identities | Native identities become durable jobs; CLI identities receive their own copy. |
 | Native disabled (`no_agent`) | Untargeted | No native process; joined CLIs retain the autonomous-room broadcast behaviour. |
 | Native disabled (`no_agent`) | Native identity | No local process starts. |
-[src: file: backend/src/api/discussions/routing.rs:20-40#route_human_turn]
-[src: file: backend/src/api/discussions/messaging.rs:79-127#NativeDispatchTarget]
+[src: file: backend/src/api/discussions/routing.rs#route_human_turn]
+[src: file: backend/src/api/discussions/messaging.rs#NativeDispatchTarget]
 
 The room mode is an explicit persisted operator choice. Disabling the native
 discussion agent sets `discussions.no_agent` without pausing, removing, or
 hiding joined peers. The mode switch retires pending native dispatches in the
 same transaction, and the dispatcher's final claim also checks that native
 mode is still enabled.
-[src: file: backend/src/db/discussions.rs:1218-1237#set_disc_no_agent_within_tx]
-[src: file: backend/src/db/agent_dispatch.rs:1126-1214#claim_with_limits]
-[src: file: backend/src/db/agent_dispatch.rs:1418-1436#mark_agent_started]
+[src: file: backend/src/db/discussions.rs#set_disc_no_agent_within_tx]
+[src: file: backend/src/db/agent_dispatch.rs#claim_with_limits]
+[src: file: backend/src/db/agent_dispatch.rs#mark_agent_started]
 
 Current bridges send their durable session id on every wait (resolved by
 session id alone when the provider is unknown). Waking and seeing are separate
@@ -86,9 +86,9 @@ without ending that wait; one that changes the room ends it, and the next
 result carries `wait_preempted`. True zero-turn silence on such a
 host needs an out-of-band push capability.
 [src: file: backend/src/api/disc_invite.rs:1807-1876#addressed_to_caller]
-[src: file: backend/src/api/disc_invite.rs:1301-1305#AWARENESS_MAX_MESSAGES]
+[src: file: backend/src/api/disc_invite.rs#AWARENESS_MAX_MESSAGES]
 [src: file: backend/scripts/disc-introspection-mcp.py:8118-8149#_WAIT_PREEMPTED_NOTICE]
-[src: file: backend/scripts/disc-introspection-mcp.py:13808-13816#_with_wait_preempted]
+[src: file: backend/scripts/disc-introspection-mcp.py#_with_wait_preempted]
 
 Awareness delivery follows a scan / offer / ack contract with two durable
 per-session cursors. When a wake response attaches a batch, the server
@@ -104,9 +104,9 @@ New and migrated sessions start both cursors at the room's current tip.
 [src: file: backend/src/db/sql/106_awareness_offered_cursor.sql:1-11#awareness_offered_upto]
 [src: file: backend/src/api/disc_invite.rs:1588-1616#ack_awareness_upto]
 [src: file: backend/scripts/disc-introspection-mcp.py:3548-3647#_PENDING_AWARENESS_ACK_BY_DISC]
-[src: file: backend/scripts/disc-introspection-mcp.py:4150-4169#_ack_pending_read_cursors]
-[src: file: backend/scripts/disc-introspection-mcp.py:4196-4208#_stage_awareness_ack]
-[src: file: backend/src/db/discussion_sessions.rs:459-493#create_session]
+[src: file: backend/scripts/disc-introspection-mcp.py#_ack_pending_read_cursors]
+[src: file: backend/scripts/disc-introspection-mcp.py#_stage_awareness_ack]
+[src: file: backend/src/db/discussion_sessions.rs#create_session]
 
 ## Queue, restart, and edit/resend
 
@@ -120,16 +120,16 @@ New and migrated sessions start both cursors at the room's current tip.
 | Edit/resend while a response is active | Rejected with `DispatchInProgress`; the current obligation is not mutated underneath a runner. |
 | Successful edit/resend | Replaces the message's target list atomically with the content revision and creates at most one new durable job per absent listed target. |
 | Federation/catch-up | The ordered target list travels with live messages and revision events. A frame from an older peer that carries only `target_agents` is read as plain `agent` targets, and the stored `target_agent` is the first target. |
-[src: file: frontend/src/hooks/useMessageQueue.ts:13-26#QueuedMessage]
+[src: file: frontend/src/hooks/useMessageQueue.ts#QueuedMessage]
 [src: file: frontend/src/hooks/useMessageQueue.ts:162-258#processingDiscsRef@use]
-[src: file: frontend/src/hooks/useMessageQueue.ts:260-280#enqueue]
-[src: file: backend/src/db/discussions.rs:1637-1657#insert_user_message_with_dispatches]
-[src: file: backend/src/db/agent_dispatch.rs:1231-1405#recover_after_restart]
+[src: file: frontend/src/hooks/useMessageQueue.ts#enqueue]
+[src: file: backend/src/db/discussions.rs#insert_user_message_with_dispatches]
+[src: file: backend/src/db/agent_dispatch.rs#recover_after_restart]
 [src: file: backend/src/db/discussions.rs:4050-4052#DispatchInProgress]
 [src: file: backend/src/api/discussions/messaging.rs:1389-1397#DispatchInProgress]
-[src: file: backend/src/db/discussions.rs:4302-4557#revise_message_with_dispatch]
-[src: file: backend/src/api/federation.rs:16-73#federate_message]
-[src: file: backend/src/api/federation.rs:332-377#federate_message_revision]
+[src: file: backend/src/db/discussions.rs#revise_message_with_dispatch]
+[src: file: backend/src/api/federation.rs#federate_message]
+[src: file: backend/src/api/federation.rs#federate_message_revision]
 [src: file: backend/src/api/ws.rs:1980-1988#resolved_targets]
 [src: file: backend/src/api/ws.rs:1581#target_agent]
 
@@ -164,14 +164,14 @@ dispatch) and then addresses the first agent alone, so its handoff markers can
 reach the others; "parallel" keeps the fan-out above. A native reply's prose
 mention that launched nobody is annotated with its reason (already scheduled
 on the root turn, or no marker), computed from `message_targets`.
-[src: file: frontend/src/lib/agentDelegation.ts:62-149#detectDelegation]
-[src: file: backend/src/db/discussions.rs:2091-2135#native_agents_scheduled_for_root_turn]
+[src: file: frontend/src/lib/agentDelegation.ts#detectDelegation]
+[src: file: backend/src/db/discussions.rs#native_agents_scheduled_for_root_turn]
 [src: file: backend/src/api/discussions/crud.rs:808-820#initial_participants]
-[src: file: backend/src/api/discussions/messaging.rs:121-164#enqueue_dispatches_for_trigger]
+[src: file: backend/src/api/discussions/messaging.rs#enqueue_dispatches_for_trigger]
 [src: file: backend/src/api/discussions/crud.rs:1341-1345#attach_discussion_participants]
-[src: file: backend/src/api/discussions/streaming.rs:3011-3123#independent_sibling_notice]
-[src: file: backend/src/api/discussions/streaming.rs:2906-2961#discussion_at_dispatch_trigger]
-[src: file: backend/src/api/discussions/streaming.rs:2964-2999#thread_under_trigger]
+[src: file: backend/src/api/discussions/streaming.rs#independent_sibling_notice]
+[src: file: backend/src/api/discussions/streaming.rs#discussion_at_dispatch_trigger]
+[src: file: backend/src/api/discussions/streaming.rs#thread_under_trigger]
 [src: file: backend/src/db/discussions.rs:2353-2377#already_scheduled]
 
 ## Joined agent turn (MCP)
@@ -182,7 +182,7 @@ from exact joined aliases (`@codex-cli`, `@codex-cli-2`, …) using the
 discussion's participant order. Several mentions fan out once per durable
 identity. The legacy single `target_agent` field remains accepted during
 rolling upgrades, with its historical provider-level semantics.
-[src: file: backend/scripts/disc-introspection-mcp.py:5533-5619#_structured_message_targets]
+[src: file: backend/scripts/disc-introspection-mcp.py#_structured_message_targets]
 [src: file: backend/src/api/disc_source.rs:537-562#legacy_requested_target]
 
 For each native identity, the message and its dispatch obligation commit in one
@@ -190,7 +190,7 @@ transaction. Exact CLI identities create no local runner: the addressed session
 receives the Agent turn through its next poll, while every unrelated CLI skips
 it and advances its cursor. Bulk imports, historical appends, duplicates and
 appends without a live JOIN session never start a runner.
-[src: file: backend/src/db/discussions.rs:1876-1939#insert_message_with_targets_and_dispatches_within_tx]
+[src: file: backend/src/db/discussions.rs#insert_message_with_targets_and_dispatches_within_tx]
 [src: file: backend/src/api/disc_invite.rs:1859-1878#addressed_to_caller]
 
 Every verified live MCP append also records its exact author session in
@@ -212,7 +212,7 @@ loading session tables.
 [src: file: backend/src/db/sql/100_message_cli_authors.sql:1-14#message_cli_authors]
 [src: file: backend/src/api/disc_source.rs:551-589#author_cli_session_id] [src: file: backend/src/api/disc_source.rs:657-684#message_cli_author_target]
 [src: file: backend/src/api/disc_invite.rs:1852-1910#reply_target]
-[src: file: backend/src/api/disc_invite.rs:2329-2349#addressed_to_session]
+[src: file: backend/src/api/disc_invite.rs#addressed_to_session]
 [src: file: backend/src/api/disc_introspection.rs:85-88#reply_target] [src: file: backend/src/api/disc_introspection.rs:565-578#reply_target]
 
 A joined CLI or a workflow Agent step posting a report without a recipient
@@ -221,9 +221,9 @@ Use an explicit mention to hand work back. The bridge distinguishes a native
 `@opencode` from the exact joined `@opencode-cli` session. A reply to a CLI
 author keeps its exact address. Legacy `target_agent` still checks presence.
 A failed lookup cannot start the native runner.
-[src: file: backend/src/api/discussions/routing.rs:41-54#route_joined_peer_turn]
+[src: file: backend/src/api/discussions/routing.rs#route_joined_peer_turn]
 [src: file: backend/src/api/disc_source.rs:884-921#route_joined_peer_turn]
-[src: file: backend/src/db/discussion_sessions.rs:201-214#cli_trigger_stem]
+[src: file: backend/src/db/discussion_sessions.rs#cli_trigger_stem]
 
 ### A burst of wake-ups is one turn (KT-1539)
 
@@ -246,8 +246,8 @@ and one waiting turn per room, which reads every request posted before it
 starts. A delivery after that turn has started queues the next one. A pinned
 CLI principal is woken through its session, a delegation step reviews on its
 own resume, and a review held by a decision card waits for the card.
-[src: file: backend/src/db/agent_dispatch.rs:396-463#enqueue_coalescing_peer_wake]
-[src: file: backend/src/db/discussions.rs:1876-1939#insert_message_with_targets_and_dispatches_within_tx]
+[src: file: backend/src/db/agent_dispatch.rs#enqueue_coalescing_peer_wake]
+[src: file: backend/src/db/discussions.rs#insert_message_with_targets_and_dispatches_within_tx]
 
 ## When a start is refused
 
@@ -271,7 +271,7 @@ Two distinctions the reason must not blur, and does not:
   the untracked path alone changes nothing a room user sees — which is exactly how the
   second producer of the generic string survived the first fix. `strings` on the built
   binary, not a source grep, is what proved a second one existed.
-[src: file: backend/src/api/discussions/streaming.rs:1763-1808#AgentExecutionOutcome@use] [src: file: backend/src/api/discussions/streaming.rs:2136-2152#finish_tracked_preflight]
+[src: file: backend/src/api/discussions/streaming.rs:1763-1808#AgentExecutionOutcome@use] [src: file: backend/src/api/discussions/streaming.rs#finish_tracked_preflight]
 
 ## Exact model of a discussion (KT-1993)
 
@@ -327,9 +327,9 @@ the model its tier maps to.
   providers. Automatic replacements, including resolved aliases and tier
   defaults, must keep the same provider prefix in `provider/model`. If no
   eligible model is available, choose a replacement before retrying.
-  [src: file: backend/src/core/model_catalog/mod.rs:933-946#same_provider]
-  [src: file: backend/src/core/model_catalog/mod.rs:948-966#live_replacement_for_entry]
-  [src: file: backend/src/core/model_catalog/mod.rs:987-1020#tier_replacement_for_entry]
+  [src: file: backend/src/core/model_catalog/mod.rs#same_provider]
+  [src: file: backend/src/core/model_catalog/mod.rs#live_replacement_for_entry]
+  [src: file: backend/src/core/model_catalog/mod.rs#tier_replacement_for_entry]
   [src: file: backend/src/core/model_catalog/mod.rs:1420-1496#ModelDisappearedNoReplacement]
 
 ## Persistence and interruption
@@ -340,7 +340,7 @@ the model its tier maps to.
   before its independent dispatches start, so every responder resolves its own tier;
   targets without an override inherit the discussion tier.
   [src: file: backend/src/api/discussions/crud.rs:926-973#replace_message_targets]
-  [src: file: backend/src/api/discussions/runtime.rs:1272-1291#dispatch_target_tier]
+  [src: file: backend/src/api/discussions/runtime.rs#dispatch_target_tier]
 - `message_cli_authors` records the exact local CLI author for verified live MCP
   appends, enabling deterministic `reply_to` routing across same-provider peers.
 - `messages.target_agent` remains the first-target compatibility projection.
@@ -349,10 +349,10 @@ the model its tier maps to.
 - A backend restart resets a claimed durable job to pending for the boot drain.
 - A watchdog timeout is a completed failed attempt, not a restart. Its message
   names the elapsed deadline and offers an explicit retry.
-[src: file: backend/src/db/discussions.rs:1820-1863#insert_message_with_targeted_dispatch]
-  [src: file: backend/src/api/discussions/messaging.rs:121-164#enqueue_dispatches_for_trigger]
-[src: file: backend/src/db/agent_dispatch.rs:1231-1405#recover_after_restart]
-[src: file: backend/src/api/discussions/streaming.rs:792-808#timeout_notice]
+[src: file: backend/src/db/discussions.rs#insert_message_with_targeted_dispatch]
+  [src: file: backend/src/api/discussions/messaging.rs#enqueue_dispatches_for_trigger]
+[src: file: backend/src/db/agent_dispatch.rs#recover_after_restart]
+[src: file: backend/src/api/discussions/streaming.rs#timeout_notice]
 
 The pure zero/single-target decision table remains in
 `backend/src/api/discussions/routing.rs`. The HTTP adapter applies it once per

@@ -5,7 +5,7 @@ agent CLI that exists only inside WSL. `find_binary` finds it through
 `wsl.exe` (`via_wsl`) and the launch becomes
 `wsl.exe --cd <linux dir> -e <agent> <args…>`.
 [src: file: backend/src/agents/mod.rs:1418#via_wsl]
-[src: file: backend/src/agents/wsl.rs:34-52#wrap_invocation]
+[src: file: backend/src/agents/wsl.rs#wrap_invocation]
 
 Kronn running *inside* WSL (Linux build) is not affected: nothing crosses the
 boundary.
@@ -66,8 +66,8 @@ spawns as a Windows program, and their ACP messages carry Windows paths
 (`cwd`, MCP servers). They are not routed through WSL. When one is found only
 inside WSL, the launch is refused with a message naming the binary: install it
 on Windows, or run Kronn inside WSL.
-[src: file: backend/src/acp.rs:903-913#native_acp_wsl_only_refusal]
-[src: file: backend/src/agents/wsl.rs:338-344#native_acp_wsl_refusal]
+[src: file: backend/src/acp.rs#native_acp_wsl_only_refusal]
+[src: file: backend/src/agents/wsl.rs#native_acp_wsl_refusal]
 
 ## Limits
 
