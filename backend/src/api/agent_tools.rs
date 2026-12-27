@@ -1120,10 +1120,11 @@ fn build_tool_catalogue() -> Vec<Value> {
             "type": "function",
             "function": {
                 "name": "task_list",
-                "description": "Find compact Planning task summaries linked to this discussion. `total` counts every match, not just this page (subtasks included; archived only with `status=archived`); `project_totals` and `unassigned_total` come with the first page only. Use task_get after choosing one.",
+                "description": "Find compact Planning task summaries: this discussion's by default, the whole project's with `scope: \"project\"`. The answer's `scope` says which. `total` counts every match, not just this page (subtasks included; archived only with `status=archived`); `project_totals` and `unassigned_total` come with the first page only. Use task_get after choosing one.",
                 "parameters": {
                     "type": "object",
                     "properties": {
+                        "scope": { "type": "string", "enum": ["discussion", "project"] },
                         "search": { "type": "string" },
                         "status": { "type": "string", "enum": ["idea", "todo", "in_progress", "blocked", "done", "archived"] },
                         "priority": { "type": "string", "enum": ["critical", "high", "normal", "low"] },
@@ -1698,7 +1699,8 @@ fn workspace_tool_catalogue() -> Vec<Value> {
                             `discussion_id` to re-read THIS one: that is how you recover what \
                             a long run shortened out of your own context. Returns the tail \
                             (most recent first requested `limit`, default 40, max 200) with \
-                            `truncated` set when the room is longer. A room from another \
+                            `truncated` set when the room is longer. Each message has its id, date, \
+                            author, model and the message it answers, when known. A room from another \
                             project is refused. Read-only.",
             "parameters": {
                 "type": "object",
@@ -2672,6 +2674,11 @@ impl ToolExecutor for KronnToolExecutor {
                 )
             }
             "task_list" => {
+                let scope = match call.arguments["scope"].as_str() {
+                    None | Some("") => None,
+                    Some(scope @ ("discussion" | "project")) => Some(scope),
+                    Some(_) => return fail(call, "`scope` is `discussion` or `project`"),
+                };
                 let mut query =
                     match serde_json::from_value::<PlanningTaskListQuery>(call.arguments.clone()) {
                         Ok(query) => query,
@@ -2679,20 +2686,46 @@ impl ToolExecutor for KronnToolExecutor {
                             return fail(call, format!("invalid task_list fields: {error}"))
                         }
                     };
-                // HTTP agents are discussion-scoped. Do not let a model-supplied
-                // filter silently widen native Planning reads to another room.
-                if let Some(discussion_id) = &self.disc_id {
-                    query.discussion_id = Some(discussion_id.clone());
-                } else if let Some(project_id) = &self.project_id {
-                    query.project_id = Some(project_id.clone());
-                }
+                // HTTP agents read their discussion, or its own project when they
+                // ask for it: no argument reaches another room or project.
+                let covered = match (scope, &self.disc_id) {
+                    (Some("project"), _) => {
+                        let Some(own) = self.effective_project_id().await else {
+                            return fail(call, "this discussion has no project: leave `scope` out");
+                        };
+                        if query.project_id.as_ref().is_some_and(|asked| *asked != own) {
+                            return fail(call, "`scope: \"project\"` reads this discussion's own project: leave `project_id` out");
+                        }
+                        query.project_id = Some(own);
+                        query.discussion_id = None;
+                        "project"
+                    }
+                    (_, Some(discussion_id)) => {
+                        query.discussion_id = Some(discussion_id.clone());
+                        "discussion"
+                    }
+                    (Some(_), None) => {
+                        return fail(call, "this run has no discussion: leave `scope` out")
+                    }
+                    (None, None) => match &self.project_id {
+                        Some(project_id) => {
+                            query.project_id = Some(project_id.clone());
+                            "project"
+                        }
+                        None => "all",
+                    },
+                };
                 let Json(res) = crate::api::planning::list_tasks(
                     State(self.state.clone()),
                     None,
                     axum::extract::Query(query),
                 )
                 .await;
-                unwrap_api(call, res.success, res.data, res.error)
+                let mut outcome = unwrap_api(call, res.success, res.data, res.error);
+                if let (true, Some(listed)) = (outcome.ok, outcome.content.as_object_mut()) {
+                    listed.insert("scope".into(), json!(covered));
+                }
+                outcome
             }
             "task_get" => {
                 let Some(task_id) = required_string(call, "task_id") else {
@@ -5960,29 +5993,68 @@ pub(super) fn unwrap_api_noticed<T: serde::Serialize>(
 }
 
 /// The last `limit` messages of a room, each cut to what a model can use, and
-/// how many the room holds.
+/// how many there are. Tool traces are Kronn's own log: they are left out.
 fn message_tail(
     messages: Vec<crate::models::DiscussionMessage>,
     limit: usize,
 ) -> (usize, Vec<Value>) {
+    let messages: Vec<_> = messages
+        .into_iter()
+        .filter(|message| !is_tool_trace(message))
+        .collect();
     let total = messages.len();
     let tail = messages
         .into_iter()
-        .rev()
-        .take(limit)
-        .collect::<Vec<_>>()
-        .into_iter()
-        .rev()
-        .map(|message| {
-            let body = message.content.chars().take(4_000).collect::<String>();
-            serde_json::json!({
-                "role": format!("{:?}", message.role),
-                "agent_type": message.agent_type.map(|a| format!("{a:?}")),
-                "content": body,
-            })
-        })
+        .skip(total.saturating_sub(limit))
+        .map(message_view)
         .collect();
     (total, tail)
+}
+
+fn is_tool_trace(message: &crate::models::DiscussionMessage) -> bool {
+    let mut lines = message
+        .content
+        .lines()
+        .filter(|line| !line.trim().is_empty());
+    matches!(message.role, crate::models::MessageRole::System)
+        && lines.clone().next().is_some()
+        && lines.all(|line| {
+            line.starts_with("[kronn-internal: ") || line.starts_with("[agent-native: ")
+        })
+}
+
+/// Who wrote a message, when, and what it answers. A field Kronn did not record
+/// is absent, never guessed.
+fn message_view(message: crate::models::DiscussionMessage) -> Value {
+    let mut view = json!({
+        "message_id": message.id,
+        "role": format!("{:?}", message.role),
+        "agent_type": message.agent_type.map(|agent| format!("{agent:?}")),
+        "timestamp": message.timestamp,
+        "content": message.content.chars().take(4_000).collect::<String>(),
+    });
+    let known = [
+        ("author", message.author_pseudo.map(Value::from)),
+        // Two CLIs of the same kind differ only by this number.
+        ("cli", message.author_cli_ordinal.map(Value::from)),
+        ("model", message.model.map(Value::from)),
+        (
+            "to",
+            message
+                .target_agent
+                .map(|agent| json!(format!("{agent:?}"))),
+        ),
+        (
+            "reply_to_message_id",
+            message.reply_to_message_id.map(Value::from),
+        ),
+    ];
+    for (field, value) in known {
+        if let Some(value) = value {
+            view[field] = value;
+        }
+    }
+    view
 }
 
 /// Most bytes of an `api_call` result a model is handed (KT-1600). A provider
