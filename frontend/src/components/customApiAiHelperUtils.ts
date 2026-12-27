@@ -158,12 +158,17 @@ export function maskedProposalFields(parsed: Record<string, unknown>, descriptio
   ));
 }
 
+// Field names follow the API contract. Values still need validation before use.
+type ProposalFields<T> = Partial<Record<keyof T, unknown>>;
+
 export function applyToCustomForm(
   proposal: Record<string, unknown>,
   descriptionMasked = false,
 ): Partial<CustomApiPayload> {
   const masked = maskedProposalFields(proposal, descriptionMasked);
-  const parsed = Object.fromEntries(Object.entries(proposal).filter(([key]) => !masked.includes(key)));
+  const parsed: ProposalFields<CustomApiPayload> = Object.fromEntries(
+    Object.entries(proposal).filter(([key]) => !masked.includes(key)),
+  );
   const updates: Partial<CustomApiPayload> = {};
   if (typeof parsed.name === 'string') updates.name = parsed.name;
   if (typeof parsed.base_url === 'string') updates.base_url = parsed.base_url;
@@ -173,7 +178,7 @@ export function applyToCustomForm(
     const fields: CustomApiField[] = [];
     for (const raw of parsed.fields) {
       if (raw && typeof raw === 'object' && 'label' in raw) {
-        const field = raw as Record<string, unknown>;
+        const field: ProposalFields<CustomApiField> = raw;
         if (typeof field.label === 'string' && field.label.trim()) {
           fields.push({
             label: field.label,
@@ -188,7 +193,7 @@ export function applyToCustomForm(
     const endpoints: ApiEndpoint[] = [];
     for (const raw of parsed.endpoints) {
       if (raw && typeof raw === 'object' && 'path' in raw) {
-        const endpoint = raw as Record<string, unknown>;
+        const endpoint: ProposalFields<ApiEndpoint> = raw;
         if (typeof endpoint.path === 'string' && endpoint.path.trim()) {
           endpoints.push({
             path: endpoint.path.trim(),
@@ -206,7 +211,7 @@ export function applyToCustomForm(
     const headers: ApiDefaultHeader[] = [];
     for (const raw of parsed.default_headers) {
       if (!raw || typeof raw !== 'object') continue;
-      const header = raw as Record<string, unknown>;
+      const header: ProposalFields<ApiDefaultHeader> = raw;
       if (typeof header.name !== 'string' || !header.name.trim()) continue;
       // Credentials belong to the auth section; the backend refuses them too.
       if (header.name.trim().toLowerCase() === 'authorization') continue;

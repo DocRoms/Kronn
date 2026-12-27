@@ -51,33 +51,33 @@ export function mediaRunDetails(result: unknown): MediaRunDetails | null {
   // The version is checked, not merely advertised: an absent or unknown one
   // means this reader cannot vouch for the field meanings, so it declines
   // rather than displaying values it may be misinterpreting.
-  if (raw.schema_version !== MEDIA_RUN_SCHEMA_VERSION) return null;
-  const modality = raw.modality;
+  if (raw['schema_version'] !== MEDIA_RUN_SCHEMA_VERSION) return null;
+  const modality = raw['modality'];
   if (modality !== 'image' && modality !== 'video') return null;
   return {
     modality,
     // 0 USD is legitimate under BYOK, so only the type is checked here.
-    costUsd: typeof raw.cost_usd === 'number' && Number.isFinite(raw.cost_usd) ? raw.cost_usd : undefined,
-    isByok: typeof raw.is_byok === 'boolean' ? raw.is_byok : undefined,
-    width: positive(raw.width),
-    height: positive(raw.height),
-    durationMs: positive(raw.media_duration_ms),
-    assetId: typeof raw.asset_id === 'string' && raw.asset_id ? raw.asset_id : undefined,
-    model: typeof raw.model === 'string' && raw.model ? raw.model : undefined,
+    costUsd: typeof raw['cost_usd'] === 'number' && Number.isFinite(raw['cost_usd']) ? raw['cost_usd'] : undefined,
+    isByok: typeof raw['is_byok'] === 'boolean' ? raw['is_byok'] : undefined,
+    width: positive(raw['width']),
+    height: positive(raw['height']),
+    durationMs: positive(raw['media_duration_ms']),
+    assetId: typeof raw['asset_id'] === 'string' && raw['asset_id'] ? raw['asset_id'] : undefined,
+    model: typeof raw['model'] === 'string' && raw['model'] ? raw['model'] : undefined,
     // Both forms are read: runs published before a generation could start
     // from several pictures still name their source.
-    referenceAssetIds: Array.isArray(raw.reference_asset_ids)
-      ? raw.reference_asset_ids.filter((id): id is string => typeof id === 'string' && !!id)
-      : typeof raw.reference_asset_id === 'string' && raw.reference_asset_id
-        ? [raw.reference_asset_id]
+    referenceAssetIds: Array.isArray(raw['reference_asset_ids'])
+      ? raw['reference_asset_ids'].filter((id): id is string => typeof id === 'string' && !!id)
+      : typeof raw['reference_asset_id'] === 'string' && raw['reference_asset_id']
+        ? [raw['reference_asset_id']]
         : [],
     // An unknown mode is dropped rather than shown: a label invented for a
     // value we cannot name would describe the generation wrongly.
     referenceMode:
-      raw.reference_mode === 'first_frame'
-        || raw.reference_mode === 'last_frame'
-        || raw.reference_mode === 'reference'
-        ? raw.reference_mode
+      raw['reference_mode'] === 'first_frame'
+        || raw['reference_mode'] === 'last_frame'
+        || raw['reference_mode'] === 'reference'
+        ? raw['reference_mode']
         : undefined,
   };
 }

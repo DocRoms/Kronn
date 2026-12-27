@@ -14,7 +14,7 @@ const toast = vi.fn();
 const field = () => screen.getByLabelText('settings.embeds.originLabel') as HTMLInputElement;
 const addButton = () => screen.getByRole('button', { name: /common\.add/ });
 const listed = () => Array.from(document.querySelectorAll<HTMLElement>('[data-testid="settings-embed-origins"] [data-origin]'))
-  .map(row => row.dataset.origin);
+  .map(row => row.dataset['origin']);
 
 /** A backend that keeps its list, so a remount reads what was saved. */
 let stored: string[] = [];

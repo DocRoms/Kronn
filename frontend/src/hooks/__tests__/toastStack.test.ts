@@ -61,11 +61,11 @@ describe('toast stack placement', () => {
 
   it('from 768 px up: fixed at the bottom left, 16 px in, growing upwards, newest at the bottom', () => {
     const stack = decls(wide, '.kr-toast-stack');
-    expect(stack.position).toBe('fixed');
-    expect(stack.left).toBe('var(--kr-space-4)');
-    expect(stack.bottom).toBe('var(--kr-space-4)');
-    expect(stack.top).toBeUndefined();
-    expect(stack.right).toBeUndefined();
+    expect(stack['position']).toBe('fixed');
+    expect(stack['left']).toBe('var(--kr-space-4)');
+    expect(stack['bottom']).toBe('var(--kr-space-4)');
+    expect(stack['top']).toBeUndefined();
+    expect(stack['right']).toBeUndefined();
     expect(stack['flex-direction']).toBe('column');
     expect(stack['z-index']).toBe('var(--kr-z-toast)');
   });
@@ -91,10 +91,10 @@ describe('toast stack placement', () => {
 
   it('below 768 px: at the top, just under the app bar, full width less the 16 px margins', () => {
     const stack = decls(narrow, '.kr-toast-stack');
-    expect(stack.top).toBe('calc(var(--app-bar-h, 0px) + var(--kr-space-2))');
-    expect(stack.bottom).toBe('auto');
-    expect(stack.left).toBe('var(--kr-space-4)');
-    expect(stack.right).toBe('var(--kr-space-4)');
+    expect(stack['top']).toBe('calc(var(--app-bar-h, 0px) + var(--kr-space-2))');
+    expect(stack['bottom']).toBe('auto');
+    expect(stack['left']).toBe('var(--kr-space-4)');
+    expect(stack['right']).toBe('var(--kr-space-4)');
     expect(stack['align-items']).toBe('stretch');
     const toast = decls(narrow, '.kr-toast-stack .kr-toast');
     expect(toast['max-width']).toBe('none');

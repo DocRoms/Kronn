@@ -36,7 +36,7 @@ export function batchDeleteRefusal(
   locale?: string,
 ): { message: string; details: BatchKeptDetails | null } {
   const lines = [t('disc.batchDeleteError', batchRefusalText(e, t, tp, locale))];
-  const released = Number(refusalParams(e).released ?? 0);
+  const released = Number(refusalParams(e)['released'] ?? 0);
   if (released > 0) lines.push(tp('disc.batchDeleteReleased', released));
   if (e instanceof ApiRequestError && e.code === BATCH_CHILD_RUNNING) {
     lines.push(t('disc.batchDeleteStopHint', t('disc.batchStopAction')));

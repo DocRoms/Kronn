@@ -107,8 +107,8 @@ describe('theme contrast', () => {
         .filter(r => r.theme === theme && r.text === '--kr-agent-claude-text')
         .reduce((min, r) => Math.min(min, r.ratio), 99);
     };
-    expect(brand('light', AGENT_COLORS.Codex)).toBeLessThan(4.5);
-    expect(brand('dark', AGENT_COLORS.OpenCode)).toBeLessThan(4.5);
+    expect(brand('light', AGENT_COLORS['Codex'])).toBeLessThan(4.5);
+    expect(brand('dark', AGENT_COLORS['OpenCode'])).toBeLessThan(4.5);
   });
 
   it('holds the focus ring colour to 3:1 on every surface of every theme', () => {

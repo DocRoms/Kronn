@@ -13,8 +13,8 @@ describe('sanitizeQpImproverPayload', () => {
   it('leaves the payload intact when `id` was absent', () => {
     const p: Record<string, unknown> = { name: 'X', prompt_template: 'Y' };
     sanitizeQpImproverPayload(p);
-    expect(p.name).toBe('X');
-    expect(p.prompt_template).toBe('Y');
+    expect(p['name']).toBe('X');
+    expect(p['prompt_template']).toBe('Y');
   });
 
   // ── null → default coercion (non-Option backend fields) ─────────────
@@ -44,7 +44,7 @@ describe('sanitizeQpImproverPayload', () => {
     sanitizeQpImproverPayload(p);
     // After sanitize, the key is added with the default — defends
     // against axum future-proofing if `#[serde(default)]` is dropped.
-    expect(p.variables).toEqual([]);
+    expect(p['variables']).toEqual([]);
   });
 
   it('preserves non-null `description` verbatim', () => {
@@ -85,21 +85,21 @@ describe('sanitizeQpImproverPayload', () => {
     for (const valid of VALID_QP_TIERS) {
       const p: Record<string, unknown> = { tier: valid };
       sanitizeQpImproverPayload(p);
-      expect(p.tier).toBe(valid);
+      expect(p['tier']).toBe(valid);
     }
   });
 
   it('lowercases case-insensitive valid tiers', () => {
     const p: Record<string, unknown> = { tier: 'REASONING' };
     sanitizeQpImproverPayload(p);
-    expect(p.tier).toBe('reasoning');
+    expect(p['tier']).toBe('reasoning');
   });
 
   it('normalises unknown tier "standard" to "default" (the regression that landed live 2026-05-21)', () => {
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const p: Record<string, unknown> = { tier: 'standard' };
     sanitizeQpImproverPayload(p);
-    expect(p.tier).toBe('default');
+    expect(p['tier']).toBe('default');
     // Warning was emitted so power users can trace what happened.
     expect(warnSpy).toHaveBeenCalled();
     warnSpy.mockRestore();
@@ -110,7 +110,7 @@ describe('sanitizeQpImproverPayload', () => {
     for (const bogus of ['medium', 'balanced', 'premium', 'high', 'low', 'pro']) {
       const p: Record<string, unknown> = { tier: bogus };
       sanitizeQpImproverPayload(p);
-      expect(p.tier).toBe('default');
+      expect(p['tier']).toBe('default');
     }
     warnSpy.mockRestore();
   });
@@ -118,7 +118,7 @@ describe('sanitizeQpImproverPayload', () => {
   it('leaves null `tier` alone (Option<ModelTier> backend, server default kicks in)', () => {
     const p: Record<string, unknown> = { tier: null };
     sanitizeQpImproverPayload(p);
-    expect(p.tier).toBeNull();
+    expect(p['tier']).toBeNull();
   });
 
   // ── Idempotence (running twice == once) ─────────────────────────────
@@ -167,12 +167,12 @@ describe('sanitizeQpImproverPayload', () => {
     };
     sanitizeQpImproverPayload(realWorld);
     expect('id' in realWorld).toBe(false);
-    expect(realWorld.description).toBe('');
-    expect(realWorld.directive_ids).toEqual([]);
-    expect(realWorld.tier).toBe('default');
+    expect(realWorld['description']).toBe('');
+    expect(realWorld['directive_ids']).toEqual([]);
+    expect(realWorld['tier']).toBe('default');
     // Untouched fields stayed intact.
-    expect(realWorld.agent).toBe('ClaudeCode');
-    expect(realWorld.skill_ids).toEqual(['s1', 's2']);
+    expect(realWorld['agent']).toBe('ClaudeCode');
+    expect(realWorld['skill_ids']).toEqual(['s1', 's2']);
     warnSpy.mockRestore();
   });
 });

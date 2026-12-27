@@ -18,31 +18,31 @@ export function applyToStep(
   const managedQuery = managedQueryNames(server);
   const managedHeaders = managedHeaderNames(server);
 
-  if (typeof parsed.endpoint === 'string') updates.api_endpoint_path = parsed.endpoint;
-  if (typeof parsed.method === 'string') updates.api_method = parsed.method.toUpperCase();
-  if (parsed.query && typeof parsed.query === 'object' && !Array.isArray(parsed.query)) {
+  if (typeof parsed['endpoint'] === 'string') updates.api_endpoint_path = parsed['endpoint'];
+  if (typeof parsed['method'] === 'string') updates.api_method = parsed['method'].toUpperCase();
+  if (parsed['query'] && typeof parsed['query'] === 'object' && !Array.isArray(parsed['query'])) {
     const raw: Record<string, string> = {};
-    for (const [key, value] of Object.entries(parsed.query as Record<string, unknown>)) {
+    for (const [key, value] of Object.entries(parsed['query'] as Record<string, unknown>)) {
       raw[key] = typeof value === 'string' ? value : JSON.stringify(value);
     }
     updates.api_query = stripManagedQuery(raw, managedQuery);
   }
-  if (parsed.headers && typeof parsed.headers === 'object' && !Array.isArray(parsed.headers)) {
+  if (parsed['headers'] && typeof parsed['headers'] === 'object' && !Array.isArray(parsed['headers'])) {
     const raw: Record<string, string> = {};
-    for (const [key, value] of Object.entries(parsed.headers as Record<string, unknown>)) {
+    for (const [key, value] of Object.entries(parsed['headers'] as Record<string, unknown>)) {
       raw[key] = typeof value === 'string' ? value : JSON.stringify(value);
     }
     updates.api_headers = stripManagedHeaders(raw, managedHeaders);
   }
-  if (parsed.body !== undefined && parsed.body !== null) {
+  if (parsed['body'] !== undefined && parsed['body'] !== null) {
     // Keep the typed JSON tree. Stringifying here made Quick APIs persist an
     // object as a top-level string; reqwest then encoded it again and vendors
     // rejected the request with `cannot deserialize from String value`.
-    updates.api_body = parsed.body as JsonValue;
+    updates.api_body = parsed['body'] as JsonValue;
   }
-  if (typeof parsed.extract === 'string') {
+  if (typeof parsed['extract'] === 'string') {
     updates.api_extract = {
-      path: parsed.extract,
+      path: parsed['extract'],
       fallback: step.api_extract?.fallback ?? null,
       fail_on_empty: step.api_extract?.fail_on_empty ?? false,
     };

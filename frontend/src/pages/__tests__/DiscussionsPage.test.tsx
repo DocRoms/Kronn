@@ -27,7 +27,7 @@ class MockUtterance {
   voice: any = null;
   constructor(text: string) { this.text = text; }
 }
-(globalThis as unknown as Record<string, unknown>).SpeechSynthesisUtterance = MockUtterance;
+(globalThis as unknown as Record<string, unknown>)['SpeechSynthesisUtterance'] = MockUtterance;
 
 // Mock API — DiscussionsPage uses discussions, projects, and skills APIs
 vi.mock('../../lib/api', () => ({
@@ -3130,7 +3130,7 @@ describe('DiscussionsPage', () => {
     );
     await act(async () => { await new Promise(r => setTimeout(r, 100)); });
 
-    expect(lifted.abortControllers.current.d1).toBeUndefined();
+    expect(lifted.abortControllers.current['d1']).toBeUndefined();
     vi.mocked(useWebSocket).mockImplementation(() => ({ connected: false, connectionState: 'connecting' }));
   });
 
@@ -3377,7 +3377,7 @@ describe('DiscussionsPage', () => {
     expect(sendingUpdater({ d1: true })).toEqual({ d1: false });
     const queuedUpdater = lifted.setQueuedMap.mock.calls.at(-1)![0];
     expect(queuedUpdater({ d1: true })).toEqual({ d1: false });
-    expect(lifted.abortControllers.current.d1).toBeUndefined();
+    expect(lifted.abortControllers.current['d1']).toBeUndefined();
     // The component runs the real fr i18n — assert on the translated copy.
     expect(toastFn).toHaveBeenCalledWith(expect.stringContaining("en attente d'agent interrompue"), 'info');
     vi.mocked(useWebSocket).mockImplementation(() => ({ connected: false, connectionState: 'connecting' }));
@@ -4064,18 +4064,18 @@ describe('DiscussionsPage', () => {
 
       container.scrollTop = 2000;
       await act(async () => { fireEvent.scroll(container); });
-      expect(stack().dataset.resting).toBe('false');
+      expect(stack().dataset['resting']).toBe('false');
       await act(async () => { vi.advanceTimersByTime(JUMP_ARROWS_REST_MS); });
-      expect(stack().dataset.resting).toBe('true');
+      expect(stack().dataset['resting']).toBe('true');
 
       container.scrollTop = 1900;
       await act(async () => { fireEvent.scroll(container); });
-      expect(stack().dataset.resting).toBe('false');
+      expect(stack().dataset['resting']).toBe('false');
 
       container.scrollTop = 4200;
       await act(async () => { fireEvent.scroll(container); });
       await act(async () => { vi.advanceTimersByTime(JUMP_ARROWS_REST_MS * 2); });
-      expect(stack().dataset.resting).toBe('false');
+      expect(stack().dataset['resting']).toBe('false');
     } finally {
       vi.useRealTimers();
     }
@@ -7067,7 +7067,7 @@ describe('DiscussionsPage — what a batch delete kept', () => {
     const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView');
     const visited: string[] = [];
     Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
-      configurable: true, value(this: HTMLElement) { if (this.dataset.sectionId) visited.push(this.dataset.sectionId); },
+      configurable: true, value(this: HTMLElement) { if (this.dataset['sectionId']) visited.push(this.dataset['sectionId']); },
     });
     const key = 'kronn:discCollapsedGroups';
     const saved = localStorage.getItem(key);

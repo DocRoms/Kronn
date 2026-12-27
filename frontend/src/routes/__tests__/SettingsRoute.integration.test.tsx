@@ -33,12 +33,12 @@ const serverConfig = vi.hoisted((): ServerConfigPublic => ({
 vi.mock('../../lib/api', async () => {
   const { buildApiMock } = await import('../../test/apiMock');
   const api = buildApiMock();
-  api.config.getServerConfig = vi.fn<typeof RealApi.config.getServerConfig>().mockResolvedValue(serverConfig);
+  api.config['getServerConfig'] = vi.fn<typeof RealApi.config.getServerConfig>().mockResolvedValue(serverConfig);
   // `dbUsage` takes an options object, which `AnyFn` cannot express.
-  api.config.dbUsage = vi.fn().mockResolvedValue({
+  api.config['dbUsage'] = vi.fn().mockResolvedValue({
     file_bytes: 534 * 1024 * 1024, wal_bytes: 0, free_bytes: 0, tables: [],
   });
-  api.config.dbInfo = vi.fn<typeof RealApi.config.dbInfo>().mockResolvedValue({
+  api.config['dbInfo'] = vi.fn<typeof RealApi.config.dbInfo>().mockResolvedValue({
     size_bytes: 534 * 1024 * 1024, project_count: 0, discussion_count: 0, message_count: 0, mcp_count: 0,
     workflow_count: 0, workflow_run_count: 0, custom_skill_count: 0, custom_profile_count: 0, custom_directive_count: 0, config_path: '',
   });

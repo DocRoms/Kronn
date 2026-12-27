@@ -124,7 +124,7 @@ describe('AgentSwitchPicker — measured placement (KT-1885 review)', () => {
     expect(popover.style.top).toBe('');
     // 900 - 840 + 4: four pixels above the trigger, however short the list is.
     expect(popover.style.bottom).toBe('64px');
-    expect(popover.dataset.placement).toBe('above');
+    expect(popover.dataset['placement']).toBe('above');
   });
 
   // KT-2327 — the workflow wizard's step picker, low in a 1000 px window under a 51 px app bar.
@@ -136,7 +136,7 @@ describe('AgentSwitchPicker — measured placement (KT-1885 review)', () => {
     try {
       render(MODES.field());
       const popover = await openPicker();
-      expect(popover.dataset.placement).toBe('above');
+      expect(popover.dataset['placement']).toBe('above');
       expect(placedBox(popover).top).toBeGreaterThanOrEqual(51 + 8);
     } finally {
       document.documentElement.style.removeProperty('--app-bar-h');
@@ -155,11 +155,11 @@ describe('AgentSwitchPicker — measured placement (KT-1885 review)', () => {
     setScene({ viewport: { width: 1440, height: 900 }, trigger: { left: 600, top: 600, width: 160, height: 24 }, popover: { width: 342, height: 400 } });
     render(MODES.field());
     const popover = await openPicker();
-    expect(popover.dataset.placement).toBe('above');
+    expect(popover.dataset['placement']).toBe('above');
     // Two rows left: the shorter list now fits under the trigger.
     popoverSize = { width: 342, height: 120 };
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'codex' } });
-    expect(popover.dataset.placement).toBe('below');
+    expect(popover.dataset['placement']).toBe('below');
     expect(popover.style.top).toBe('628px');
   });
 

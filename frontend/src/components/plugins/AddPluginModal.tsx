@@ -161,7 +161,7 @@ export function AddPluginModal({ state }: { state: McpPageState }) {
     if (!grid) return;
     grid.scrollTop = gridScrollTopRef.current;
     const card = [...grid.querySelectorAll<HTMLElement>('[data-registry-card]')]
-      .find(el => el.dataset.registryCard === key);
+      .find(el => el.dataset['registryCard'] === key);
     // The card is gone (filtered out): the search field keeps its autofocus.
     if (!card) return;
     card.focus({ preventScroll: true });

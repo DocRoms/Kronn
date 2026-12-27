@@ -87,10 +87,10 @@ export function usePluginListState({ projects, mcpOverview, mcpRegistry, refetch
   const { view: pluginViewState, setFilter: setPluginFilter } = pluginView;
   const mcpSort = pluginViewState.sort as PluginSort;
   const mcpSortReversed = pluginViewState.sortReversed;
-  const mcpKindFilter = (pluginViewState.filters.kind ?? 'all') as 'all' | 'mcp' | 'api' | 'cli';
-  const mcpHealthFilter = (pluginViewState.filters.health ?? 'all') as 'all' | PluginHealthState;
-  const mcpSyncFilter = (pluginViewState.filters.sync ?? 'all') as 'all' | 'local' | 'none';
-  const storedProjectId = pluginViewState.filters.project ?? '__all__';
+  const mcpKindFilter = (pluginViewState.filters['kind'] ?? 'all') as 'all' | 'mcp' | 'api' | 'cli';
+  const mcpHealthFilter = (pluginViewState.filters['health'] ?? 'all') as 'all' | PluginHealthState;
+  const mcpSyncFilter = (pluginViewState.filters['sync'] ?? 'all') as 'all' | 'local' | 'none';
+  const storedProjectId = pluginViewState.filters['project'] ?? '__all__';
   const setMcpKindFilter = useCallback((value: 'all' | 'mcp' | 'api' | 'cli') => setPluginFilter('kind', value === 'all' ? '' : value), [setPluginFilter]);
   const setMcpHealthFilter = useCallback((value: 'all' | PluginHealthState) => setPluginFilter('health', value === 'all' ? '' : value), [setPluginFilter]);
   const setMcpSyncFilter = useCallback((value: 'all' | 'local' | 'none') => setPluginFilter('sync', value === 'all' ? '' : value), [setPluginFilter]);

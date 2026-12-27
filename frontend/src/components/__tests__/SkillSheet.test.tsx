@@ -30,7 +30,7 @@ const renderSheet = (over: Partial<Parameters<typeof SkillSheet>[0]> = {}) => re
 
 afterEach(() => {
   cleanup();
-  delete (window as unknown as Record<string, unknown>).leak;
+  delete (window as unknown as Record<string, unknown>)['leak'];
 });
 
 describe('SkillSheet', () => {
@@ -58,7 +58,7 @@ describe('SkillSheet', () => {
     // The front matter stays visible, apart from the body.
     expect(within(content).getByText(/description: Checks pull requests/)).toBeInTheDocument();
     expect(container.querySelector('script, img, b, [onerror]')).toBeNull();
-    expect((window as unknown as Record<string, unknown>).leak).toBeUndefined();
+    expect((window as unknown as Record<string, unknown>)['leak']).toBeUndefined();
   });
 
   it('switches between Rendered and Source, Rendered being the one shown first', () => {

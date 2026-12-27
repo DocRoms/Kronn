@@ -52,9 +52,10 @@ export function parseForeachEnvelope(output: string | null | undefined): Foreach
     try { parsed = JSON.parse((firstEnd >= 0 ? raw.slice(0, firstEnd) : raw).trim()); }
     catch { return null; }
   }
-  const data = (parsed as { data?: unknown })?.data as Record<string, unknown> | undefined;
+  type RawSummary = Partial<Record<keyof ForeachSummary | 'mode', unknown>>;
+  const data = (parsed as { data?: RawSummary })?.data;
   if (!data || data.mode !== 'foreach' || !Array.isArray(data.items)) return null;
-  const items: ForeachItem[] = (data.items as Record<string, unknown>[]).map((it, idx) => ({
+  const items: ForeachItem[] = (data.items as Partial<Record<keyof ForeachItem, unknown>>[]).map((it, idx) => ({
     item: typeof it.item === 'number' ? it.item : idx,
     id: typeof it.id === 'string' ? it.id : `item-${idx}`,
     status: typeof it.status === 'string' ? it.status : '?',

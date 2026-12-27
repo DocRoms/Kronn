@@ -243,7 +243,7 @@ describe('LivePageActionOverlay — the Page skin', () => {
     light: { surface: '#fff7e0', text: '#1a1330' },
     dark: {},
   };
-  const cardSkin = () => JSON.parse(screen.getByTestId('card').dataset.skin ?? '{}') as Record<string, string>;
+  const cardSkin = () => JSON.parse(screen.getByTestId('card').dataset['skin'] ?? '{}') as Record<string, string>;
 
   afterEach(() => document.documentElement.removeAttribute('data-theme'));
 

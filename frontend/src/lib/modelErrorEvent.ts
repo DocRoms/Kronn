@@ -32,7 +32,7 @@ const CONTEXT_ORIGINS = ['machine_ceiling', 'model_estimate', 'model_override'] 
 
 function parseAgentErrorContext(value: unknown): AgentErrorContext | null {
   if (typeof value !== 'object' || value === null) return null;
-  const candidate = value as Record<string, unknown>;
+  const candidate = value as Partial<Record<keyof AgentErrorContext, unknown>>;
   if (typeof candidate.model !== 'string' || candidate.model.trim() === '') return null;
   if (typeof candidate.window_tokens !== 'number'
     || !Number.isSafeInteger(candidate.window_tokens)

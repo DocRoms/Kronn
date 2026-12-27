@@ -72,7 +72,7 @@ describe('a run waiting for a provider quota', () => {
     // The engine asks the provider on its own: the notice says so.
     expect(notice.textContent).toContain('wf.quota.recheckHint');
     expect(notice.textContent).toContain(`wf.quota.reset:${new Date(RESET).toLocaleString()}`);
-    expect(notice.dataset.parked).toBeUndefined();
+    expect(notice.dataset['parked']).toBeUndefined();
     expect(screen.getAllByText(/run\.status\.quota/).length).toBeGreaterThan(0);
     expect(screen.queryByText(/run\.status\.failed/)).toBeNull();
   });
@@ -90,7 +90,7 @@ describe('a run waiting for a provider quota', () => {
       />,
     );
     const notice = screen.getByTestId('wf-quota-notice');
-    expect(notice.dataset.parked).toBe('true');
+    expect(notice.dataset['parked']).toBe('true');
     expect(notice.textContent).toContain('wf.quota.parked.noResetTime');
     expect(screen.getByTestId('wf-quota-paused-label').textContent).toBe('wf.quota.pausedParked');
     const resume = screen.getByTitle('wf.quota.resumeHint');

@@ -51,21 +51,21 @@ function optionalString(value: unknown): string | undefined | null {
 function parseCreateTask(value: unknown) {
   if (!value || typeof value !== 'object') return null;
   const candidate = value as Record<string, unknown>;
-  if (typeof candidate.title !== 'string' || !candidate.title.trim()) return null;
-  const description = optionalString(candidate.description);
+  if (typeof candidate['title'] !== 'string' || !candidate['title'].trim()) return null;
+  const description = optionalString(candidate['description']);
   if (description === null) return null;
-  const priority = candidate.priority === undefined
+  const priority = candidate['priority'] === undefined
     ? undefined
-    : PRIORITIES.find(item => item === candidate.priority);
-  const placement = candidate.placement === undefined
+    : PRIORITIES.find(item => item === candidate['priority']);
+  const placement = candidate['placement'] === undefined
     ? undefined
-    : PLACEMENTS.find(item => item === candidate.placement);
-  if (candidate.priority !== undefined && !priority) return null;
-  if (candidate.placement !== undefined && !placement) return null;
-  const parent = parentId(candidate.parent_id);
+    : PLACEMENTS.find(item => item === candidate['placement']);
+  if (candidate['priority'] !== undefined && !priority) return null;
+  if (candidate['placement'] !== undefined && !placement) return null;
+  const parent = parentId(candidate['parent_id']);
   if (parent === null) return null;
   return {
-    title: candidate.title,
+    title: candidate['title'],
     ...(description === undefined ? {} : { description }),
     ...(priority ? { priority } : {}),
     ...(placement ? { placement } : {}),
@@ -82,21 +82,21 @@ function parentId(value: unknown): string | undefined | null {
 export function parsePlanningProposal(value: unknown): PlanningProposal | null {
   if (!value || typeof value !== 'object') return null;
   const candidate = value as Record<string, unknown>;
-  if (candidate.action === 'open') return { action: 'open' };
-  if (candidate.action === 'create') {
+  if (candidate['action'] === 'open') return { action: 'open' };
+  if (candidate['action'] === 'create') {
     const task = parseCreateTask(candidate);
     if (!task) return null;
-    if (candidate.is_primary !== undefined && typeof candidate.is_primary !== 'boolean') return null;
+    if (candidate['is_primary'] !== undefined && typeof candidate['is_primary'] !== 'boolean') return null;
     return {
       action: 'create',
       ...task,
-      ...(typeof candidate.is_primary === 'boolean' ? { is_primary: candidate.is_primary } : {}),
+      ...(typeof candidate['is_primary'] === 'boolean' ? { is_primary: candidate['is_primary'] } : {}),
     };
   }
-  if (candidate.action === 'create_many' && Array.isArray(candidate.tasks) && candidate.tasks.length > 0) {
-    const tasks = candidate.tasks.map(parseCreateTask);
+  if (candidate['action'] === 'create_many' && Array.isArray(candidate['tasks']) && candidate['tasks'].length > 0) {
+    const tasks = candidate['tasks'].map(parseCreateTask);
     if (tasks.some(task => task === null)) return null;
-    const parent = parentId(candidate.parent_id);
+    const parent = parentId(candidate['parent_id']);
     if (parent === null) return null;
     return {
       action: 'create_many',
@@ -104,16 +104,16 @@ export function parsePlanningProposal(value: unknown): PlanningProposal | null {
       tasks: tasks.filter(task => task !== null),
     };
   }
-  if (typeof candidate.task_id !== 'string' || !candidate.task_id.trim()) return null;
-  if (candidate.action === 'complete') {
-    return { action: 'complete', task_id: candidate.task_id };
+  if (typeof candidate['task_id'] !== 'string' || !candidate['task_id'].trim()) return null;
+  if (candidate['action'] === 'complete') {
+    return { action: 'complete', task_id: candidate['task_id'] };
   }
-  if (candidate.action === 'unblock') {
-    return { action: 'unblock', task_id: candidate.task_id };
+  if (candidate['action'] === 'unblock') {
+    return { action: 'unblock', task_id: candidate['task_id'] };
   }
-  if (candidate.action === 'status') {
-    const status = STATUSES.find(item => item === candidate.status);
-    return status ? { action: 'status', task_id: candidate.task_id, status } : null;
+  if (candidate['action'] === 'status') {
+    const status = STATUSES.find(item => item === candidate['status']);
+    return status ? { action: 'status', task_id: candidate['task_id'], status } : null;
   }
   return null;
 }

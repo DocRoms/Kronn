@@ -117,8 +117,8 @@ describe('DiffViewer', () => {
       expect(container.querySelector('.ui-diff')).toHaveAttribute('data-layout', 'unified');
       const app = file('src/app.ts');
       expect(within(app).getByText('@@ -10,3 +10,4 @@ export function main() {')).toHaveClass('ui-diff-hunk-header');
-      const lines = rows(app).filter(r => r.dataset.kind !== 'meta');
-      expect(lines.map(r => r.dataset.kind)).toEqual(['context', 'removed', 'added', 'added', 'context']);
+      const lines = rows(app).filter(r => r.dataset['kind'] !== 'meta');
+      expect(lines.map(r => r.dataset['kind'])).toEqual(['context', 'removed', 'added', 'added', 'context']);
       expect(markers(app)).toEqual([' ', '−', '+', '+', ' ']);
       const removed = lines[1];
       expect([...removed.querySelectorAll('.ui-diff-number')].map(n => n.textContent)).toEqual(['11', '']);
@@ -135,7 +135,7 @@ describe('DiffViewer', () => {
     it('writes a changed line as its old then its new text, marked − and +', () => {
       const model = diffFileFromRows(diffLines('alpha\nbeta', 'alpha\nBETA'), { path: 'prompt.md' });
       render(<DiffViewer files={[model]} />);
-      const changed = rows(file('prompt.md')).filter(r => r.dataset.kind === 'changed');
+      const changed = rows(file('prompt.md')).filter(r => r.dataset['kind'] === 'changed');
       expect(changed.map(r => r.querySelector('.ui-diff-text')?.textContent)).toEqual(['beta', 'BETA']);
       expect(changed.map(r => r.querySelector('.ui-diff-marker')?.textContent)).toEqual(['−', '+']);
     });

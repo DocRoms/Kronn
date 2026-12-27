@@ -80,8 +80,8 @@ describe('DiscussionAttachedRuns — media', () => {
     // Still no server-side kind filter — the exclusion happens client-side so
     // the same list endpoint keeps serving every other consumer unfiltered.
     const params = runsList.mock.calls[0][0] as Record<string, unknown>;
-    expect(params.kind).toBeUndefined();
-    expect(params.discussionId).toBe('disc-1');
+    expect(params['kind']).toBeUndefined();
+    expect(params['discussionId']).toBe('disc-1');
 
     // Nothing to show: a media-only result renders no card and no panel.
     expect(screen.queryByTestId('run-status-card')).toBeNull();

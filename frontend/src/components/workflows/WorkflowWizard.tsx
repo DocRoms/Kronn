@@ -115,9 +115,9 @@ function readCollectEnvelope(result: TestApiCallResponse | undefined): CollectEn
   const envelope = result.envelope as Record<string, JsonValue>;
   if (!('data' in envelope)) return null;
   return {
-    data: envelope.data,
-    status: typeof envelope.status === 'string' ? envelope.status : (result.success ? 'OK' : 'ERROR'),
-    summary: typeof envelope.summary === 'string' ? envelope.summary : '',
+    data: envelope['data'],
+    status: typeof envelope['status'] === 'string' ? envelope['status'] : (result.success ? 'OK' : 'ERROR'),
+    summary: typeof envelope['summary'] === 'string' ? envelope['summary'] : '',
   };
 }
 
@@ -3511,11 +3511,11 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                   const previewObject = previewData && typeof previewData === 'object' && !Array.isArray(previewData)
                     ? previewData as Record<string, JsonValue>
                     : null;
-                  const previewMeta = previewObject?.meta && typeof previewObject.meta === 'object' && !Array.isArray(previewObject.meta)
-                    ? previewObject.meta as Record<string, JsonValue>
+                  const previewMeta = previewObject?.['meta'] && typeof previewObject['meta'] === 'object' && !Array.isArray(previewObject['meta'])
+                    ? previewObject['meta'] as Record<string, JsonValue>
                     : null;
-                  const sourceStatuses = Array.isArray(previewMeta?.sources)
-                    ? previewMeta.sources.filter((item): item is { [key: string]: JsonValue } => !!item && typeof item === 'object' && !Array.isArray(item))
+                  const sourceStatuses = Array.isArray(previewMeta?.['sources'])
+                    ? previewMeta['sources'].filter((item): item is { [key: string]: JsonValue } => !!item && typeof item === 'object' && !Array.isArray(item))
                     : [];
                   return (
                     <div className="wf-data-pipeline-form" data-testid="collect-api-data-form">
@@ -3550,7 +3550,7 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                         const quickExecDraft = source.quick_exec ?? {
                           command: '', args: [], timeout_secs: 60, output_format: 'json' as const,
                         };
-                        const sourceStatus = sourceStatuses.find(item => item.alias === source.alias);
+                        const sourceStatus = sourceStatuses.find(item => item['alias'] === source.alias);
                         const updateSource = (patch: Partial<typeof source>) => setConfig({
                           ...config,
                           sources: config.sources.map((item, index) => index === sourceIndex ? { ...item, ...patch } : item),
@@ -3558,10 +3558,10 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                         return (
                           <div className="wf-data-source-card" key={`${sourceIndex}-${source.quick_api_id}-${source.quick_exec_id}`}>
                             {sourceStatus && (
-                              <div className="wf-data-source-status" data-status={String(sourceStatus.status ?? 'ERROR').toLowerCase()}>
-                                <span>{String(sourceStatus.status ?? 'ERROR')}</span>
-                                <span>{Number(sourceStatus.duration_ms ?? 0)} ms</span>
-                                {sourceStatus.error ? <span title={String(sourceStatus.error)}>{String(sourceStatus.summary ?? sourceStatus.error)}</span> : null}
+                              <div className="wf-data-source-status" data-status={String(sourceStatus['status'] ?? 'ERROR').toLowerCase()}>
+                                <span>{String(sourceStatus['status'] ?? 'ERROR')}</span>
+                                <span>{Number(sourceStatus['duration_ms'] ?? 0)} ms</span>
+                                {sourceStatus['error'] ? <span title={String(sourceStatus['error'])}>{String(sourceStatus['summary'] ?? sourceStatus['error'])}</span> : null}
                               </div>
                             )}
                             <div className="wf-data-source-row">
@@ -3876,7 +3876,7 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                     sampleData = undefined;
                   }
                   const businessSources = sampleData && typeof sampleData === 'object' && !Array.isArray(sampleData)
-                    ? (sampleData as Record<string, JsonValue>).sources
+                    ? (sampleData as Record<string, JsonValue>)['sources']
                     : undefined;
                   const hasBusinessSources = !!businessSources && typeof businessSources === 'object' && !Array.isArray(businessSources);
                   const sourceTreePath = (path: string) => path === '$' ? '$.sources' : `$.sources${path.slice(1)}`;
@@ -3897,7 +3897,7 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                   };
                   const useAllSources = () => {
                     if (!sampleData || typeof sampleData !== 'object' || Array.isArray(sampleData)) return;
-                    const sources = (sampleData as Record<string, JsonValue>).sources;
+                    const sources = (sampleData as Record<string, JsonValue>)['sources'];
                     if (!sources || typeof sources !== 'object' || Array.isArray(sources)) return;
                     const sourceFields = Object.keys(sources)
                       .map(jsonPathForSource)

@@ -36,17 +36,17 @@ function CodedReason({ reason, t }: { reason: ScanIncompleteReason; t: Translate
   const { locale } = useT();
   const params = reason.params ?? {};
   const key = SCAN_REASON_KEY[reason.code];
-  const sentence = key ? t(key, scanReasonLimit(reason.code, params.max, locale)) : escapeInvisible(reason.code);
+  const sentence = key ? t(key, scanReasonLimit(reason.code, params['max'], locale)) : escapeInvisible(reason.code);
   return (
     <li data-testid="scan-incomplete-reason" data-code={reason.code}>
-      {params.location !== undefined && (
-        <><code className="scan-location">{escapeInvisible(params.location)}</code>{' — '}</>
+      {params['location'] !== undefined && (
+        <><code className="scan-location">{escapeInvisible(params['location'])}</code>{' — '}</>
       )}
       {sentence}
-      {params.detail !== undefined && (
+      {params['detail'] !== undefined && (
         <details>
           <summary>{t('scan.technicalDetails')}</summary>
-          <code className="scan-reason-detail">{escapeInvisible(params.detail)}</code>
+          <code className="scan-reason-detail">{escapeInvisible(params['detail'])}</code>
         </details>
       )}
     </li>

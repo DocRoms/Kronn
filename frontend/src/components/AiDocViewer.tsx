@@ -869,8 +869,8 @@ const DOC_MD_SANITIZE_SCHEMA = {
   attributes: {
     ...defaultSchema.attributes,
     '*': [...(defaultSchema.attributes?.['*'] ?? []), 'align'],
-    img: [...(defaultSchema.attributes?.img ?? []), 'width', 'height', 'align'],
-    details: [...(defaultSchema.attributes?.details ?? []), 'open'],
+    img: [...(defaultSchema.attributes?.['img'] ?? []), 'width', 'height', 'align'],
+    details: [...(defaultSchema.attributes?.['details'] ?? []), 'open'],
   },
 };
 

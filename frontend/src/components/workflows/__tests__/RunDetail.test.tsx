@@ -1416,7 +1416,7 @@ describe('tryParseTriageManifest — JSON extraction from Gate message (0.8.3)',
 
   it('returns null when ONE of the 4 categories is missing entirely', () => {
     const m: Record<string, unknown> = { ...validManifest };
-    delete m.blocked;
+    delete m['blocked'];
     expect(tryParseTriageManifest(`x ${JSON.stringify(m)}`)).toBeNull();
   });
 

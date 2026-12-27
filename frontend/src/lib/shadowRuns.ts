@@ -16,7 +16,7 @@ export const NORMAL_VARIANT = 'normal';
 /** A run recorded by the retired workflow-level shadow (KT-1449): listed, never started again. */
 export function isShadowRun(run: WorkflowRun): boolean {
   const value: unknown = run.trigger_context;
-  const variant = value && typeof value === 'object' ? (value as Record<string, unknown>).__variant__ : undefined;
+  const variant = value && typeof value === 'object' ? (value as Record<string, unknown>)['__variant__'] : undefined;
   return typeof variant === 'string' && variant !== NORMAL_VARIANT;
 }
 

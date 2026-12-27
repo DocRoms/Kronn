@@ -2767,7 +2767,7 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
     await waitFor(() => expect(mockWorkflowsApi.triggerStream).toHaveBeenCalled());
     const call = mockWorkflowsApi.triggerStream.mock.calls[0];
     expect(call[0]).toBe('wf-lab');
-    expect(call.some((a: unknown) => !!a && typeof a === 'object' && (a as Record<string, string>).pr_number === '1800')).toBe(true);
+    expect(call.some((a: unknown) => !!a && typeof a === 'object' && (a as Record<string, string>)['pr_number'] === '1800')).toBe(true);
     expect(screen.queryByText('N° de la PR à reviewer')).toBeNull();
   });
 
@@ -2831,7 +2831,7 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
     await waitFor(() => expect(mockWorkflowsApi.triggerStream).toHaveBeenCalledTimes(1));
     expect(mockWorkflowsApi.triggerStream.mock.calls[0].some((argument: unknown) =>
       !!argument && typeof argument === 'object'
-      && (argument as Record<string, string>).token === 'manual-value')).toBe(true);
+      && (argument as Record<string, string>)['token'] === 'manual-value')).toBe(true);
   });
 
   it('la popup valide le pattern déclaré AVANT de fermer (le rejet backend était invisible)', async () => {

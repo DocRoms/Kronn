@@ -287,7 +287,7 @@ describe('a free model carries the « Free » badge on every row that shows it (
     expect(badgeOf(within(group('My proxy')).getByRole('menuitem', { name: 'My proxy · meta/llama:free · agentPicker.freeBadge' })))
       .not.toBeNull();
     // The proxy's paid model is its modes' model: none of them is badged.
-    for (const row of within(group('My proxy')).getAllByRole('menuitem').filter(item => item.dataset.kind === 'mode')) {
+    for (const row of within(group('My proxy')).getAllByRole('menuitem').filter(item => item.dataset['kind'] === 'mode')) {
       expect(badgeOf(row)).toBeNull();
     }
   });
@@ -395,7 +395,7 @@ describe('the other spellings of free: `-free` ids and a display name (KT-2010 r
     const search = screen.getByRole('searchbox');
     fireEvent.change(search, { target: { value: 'gratuit' } });
     const ids = () => within(oc()).getAllByRole('menuitem')
-      .map(item => `${item.dataset.kind}:${item.querySelector('.kr-agent-switch-mode-model')?.textContent ?? ''}`);
+      .map(item => `${item.dataset['kind']}:${item.querySelector('.kr-agent-switch-mode-model')?.textContent ?? ''}`);
     expect(ids()).toEqual(['mode:opencode-go/beam-free', 'mode:opencode/union-alpha', 'model:opencode-go/cat-jam-free']);
     expect(within(oc()).getByRole('menuitem', { name: 'OpenCode · Éco · Gratuit' })).toBeInTheDocument();
     expect(screen.queryByRole('group', { name: 'Claude Code' })).toBeNull();
@@ -410,7 +410,7 @@ describe('the other spellings of free: `-free` ids and a display name (KT-2010 r
 
 describe('the search finds free models by the badge word (KT-2010)', () => {
   const kinds = (name: string) => within(group(name)).getAllByRole('menuitem')
-    .map(item => `${item.dataset.kind}:${item.querySelector('.kr-agent-switch-mode-model')?.textContent ?? ''}`);
+    .map(item => `${item.dataset['kind']}:${item.querySelector('.kr-agent-switch-mode-model')?.textContent ?? ''}`);
 
   it('in the interface language and as `free`: every free model, folded or not, and nothing else', async () => {
     await loadLocale('fr');

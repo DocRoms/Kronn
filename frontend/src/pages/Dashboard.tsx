@@ -1041,11 +1041,11 @@ export function Dashboard({ onReset }: DashboardProps) {
                   <span className="dash-field-label">{t('projects.bootstrap.docs')}</span>
                   <div
                     className="dash-drop-zone"
-                    onDragOver={e => { e.preventDefault(); e.currentTarget.dataset.dragover = 'true'; }}
-                    onDragLeave={e => { e.currentTarget.dataset.dragover = 'false'; }}
+                    onDragOver={e => { e.preventDefault(); e.currentTarget.dataset['dragover'] = 'true'; }}
+                    onDragLeave={e => { e.currentTarget.dataset['dragover'] = 'false'; }}
                     onDrop={e => {
                       e.preventDefault();
-                      e.currentTarget.dataset.dragover = 'false';
+                      e.currentTarget.dataset['dragover'] = 'false';
                       const files = Array.from(e.dataTransfer.files);
                       setBootstrapFiles(prev => [...prev, ...files]);
                     }}

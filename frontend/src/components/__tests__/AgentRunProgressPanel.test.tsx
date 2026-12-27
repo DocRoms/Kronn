@@ -33,7 +33,7 @@ const liveRun = (progress: Partial<AgentRunProgressFrame['progress']>, now = Dat
       stopped: null,
       ...progress,
     },
-  }, now).d1['run-1'];
+  }, now)['d1']['run-1'];
 
 const renderPanel = (run: LiveRun) =>
   render(<I18nProvider><AgentRunProgressPanel run={run} agentLabel="OpenCode" /></I18nProvider>);

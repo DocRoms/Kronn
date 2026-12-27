@@ -111,7 +111,7 @@ function SubPageBandLinks({ sections, current, active, onSection }: SubPageBandL
   const line = useContext(HeaderScrollLineContext)?.scroller ?? null;
   useEffect(() => {
     if (!active || !current || !line) return;
-    const link = [...line.querySelectorAll<HTMLElement>('a[data-section]')].find(a => a.dataset.section === current);
+    const link = [...line.querySelectorAll<HTMLElement>('a[data-section]')].find(a => a.dataset['section'] === current);
     if (link) revealLinkInLine(line, link);
   }, [active, current, line]);
   return (

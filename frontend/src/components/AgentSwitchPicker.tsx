@@ -637,7 +637,7 @@ function usePopover(layoutKey: unknown, busy = false) {
     popover.style.top = below ? `${Math.round(trigger.bottom + POPOVER_GAP)}px` : '';
     popover.style.bottom = below ? '' : `${Math.round(viewportHeight - trigger.top + POPOVER_GAP)}px`;
     popover.style.maxHeight = `${Math.max(0, Math.floor(Math.min(POPOVER_MAX_HEIGHT, below ? roomBelow : roomAbove)))}px`;
-    popover.dataset.placement = below ? 'below' : 'above';
+    popover.dataset['placement'] = below ? 'below' : 'above';
   }, []);
 
   // What `close` reads: kept in step with the state once it is committed
@@ -825,7 +825,7 @@ function AgentModelList({
     place?.();
     const list = resultsRef.current;
     const control = Array.from(list?.querySelectorAll<HTMLElement>('.kr-agent-switch-more-toggle') ?? [])
-      .find(node => node.dataset.fold === key);
+      .find(node => node.dataset['fold'] === key);
     if (!list || !control) return;
     // KT-2010 — right under its agent's band, which stays at the top.
     list.scrollTop += control.getBoundingClientRect().top - list.getBoundingClientRect().top - stickyHeaderHeight(control);

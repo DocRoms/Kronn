@@ -32,7 +32,7 @@ afterEach(() => {
   cleanup();
   security.mockReset();
   securityAll.mockReset();
-  delete (window as unknown as Record<string, unknown>).leak;
+  delete (window as unknown as Record<string, unknown>)['leak'];
 });
 
 describe('SecurityScanPanel', () => {
@@ -69,7 +69,7 @@ describe('SecurityScanPanel', () => {
     const payload = within(findings[1]).getByTestId('scan-payload');
     expect(payload.textContent).toBe(MARKUP);
     expect(payload.querySelector('img, b')).toBeNull();
-    expect((window as unknown as Record<string, unknown>).leak).toBeUndefined();
+    expect((window as unknown as Record<string, unknown>)['leak']).toBeUndefined();
   });
 
   it('says what was not scanned', () => {

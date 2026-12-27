@@ -67,9 +67,9 @@ interface HastNode {
 export function rehypeRewriteDocImages(opts: { projectId: string; baseDir: string; apiBase: string }) {
   return (tree: HastNode) => {
     const walk = (node: HastNode) => {
-      if (node.tagName === 'img' && node.properties && typeof node.properties.src === 'string') {
-        const rewritten = resolveDocAssetUrl(opts.projectId, opts.baseDir, node.properties.src, opts.apiBase);
-        if (rewritten) node.properties.src = rewritten;
+      if (node.tagName === 'img' && node.properties && typeof node.properties['src'] === 'string') {
+        const rewritten = resolveDocAssetUrl(opts.projectId, opts.baseDir, node.properties['src'], opts.apiBase);
+        if (rewritten) node.properties['src'] = rewritten;
       }
       node.children?.forEach(walk);
     };

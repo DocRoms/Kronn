@@ -1294,7 +1294,7 @@ export function DiscussionsPage({
     let found: HTMLElement | null = null;
     const stop = pinScrollTarget(container, () => {
       const row = Array.from(container.querySelectorAll<HTMLElement>('[data-message-id]'))
-        .find(message => message.dataset.messageId === globalSearchTarget.messageId);
+        .find(message => message.dataset['messageId'] === globalSearchTarget.messageId);
       if (!row) return null;
       const anchor = globalSearchTarget.anchorSelector
         ? row.querySelector<HTMLElement>(globalSearchTarget.anchorSelector)
@@ -2455,7 +2455,7 @@ export function DiscussionsPage({
     // Defer the scroll one tick so the just-uncollapsed nodes have time to render.
     requestAnimationFrame(() => {
       const el = Array.from(document.querySelectorAll<HTMLElement>('[data-section-id^="batch::"]'))
-        .find(section => section.dataset.sectionId === batchKey);
+        .find(section => section.dataset['sectionId'] === batchKey);
       el?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
     });
     onFocusBatchConsumed?.();
@@ -5107,18 +5107,18 @@ export function DiscussionsPage({
                 // NOT inject on each QP/QA — those default to
                 // global-scope when unspecified, which is what an
                 // agent-emitted bundle typically wants.
-                const inner = (payload.workflow ?? {}) as Record<string, unknown>;
-                if (!inner.project_id && activeDiscussion.project_id) {
-                  inner.project_id = activeDiscussion.project_id;
-                  payload.workflow = inner;
+                const inner = (payload['workflow'] ?? {}) as Record<string, unknown>;
+                if (!inner['project_id'] && activeDiscussion.project_id) {
+                  inner['project_id'] = activeDiscussion.project_id;
+                  payload['workflow'] = inner;
                 }
-                const qpCount = Array.isArray(payload.quick_prompts) ? payload.quick_prompts.length : 0;
-                const qaCount = Array.isArray(payload.quick_apis) ? payload.quick_apis.length : 0;
-                const caCount = Array.isArray(payload.custom_apis) ? payload.custom_apis.length : 0;
+                const qpCount = Array.isArray(payload['quick_prompts']) ? payload['quick_prompts'].length : 0;
+                const qaCount = Array.isArray(payload['quick_apis']) ? payload['quick_apis'].length : 0;
+                const caCount = Array.isArray(payload['custom_apis']) ? payload['custom_apis'].length : 0;
                 const extras = qpCount + qaCount + caCount;
                 const execLines = [
-                  ...workflowExecLines(payload.workflow),
-                  ...(Array.isArray(payload.child_workflows) ? payload.child_workflows : []).flatMap(workflowExecLines),
+                  ...workflowExecLines(payload['workflow']),
+                  ...(Array.isArray(payload['child_workflows']) ? payload['child_workflows'] : []).flatMap(workflowExecLines),
                 ];
                 return (
                   <Notice className="disc-cta-notice" tone="success" action={{
@@ -5165,8 +5165,8 @@ export function DiscussionsPage({
                 if (!parsedPayload || typeof parsedPayload !== 'object' || !('steps' in (parsedPayload as Record<string, unknown>))) return null;
                 // Inject project_id from discussion context if the agent left it null
                 const payload = parsedPayload as Record<string, unknown>;
-                if (!payload.project_id && activeDiscussion.project_id) {
-                  payload.project_id = activeDiscussion.project_id;
+                if (!payload['project_id'] && activeDiscussion.project_id) {
+                  payload['project_id'] = activeDiscussion.project_id;
                 }
                 const execLines = workflowExecLines(payload);
                 return (
@@ -5802,7 +5802,7 @@ export function DiscussionsPage({
                         requestAnimationFrame(() => {
                           const row = [...(messagesContainerRef.current?.querySelectorAll<HTMLElement>(
                             '[data-message-id]',
-                          ) ?? [])].find(item => item.dataset.messageId === messageId);
+                          ) ?? [])].find(item => item.dataset['messageId'] === messageId);
                           if (!row) return;
                           row.classList.add('disc-message-asset-target');
                           window.setTimeout(() => row.classList.remove('disc-message-asset-target'), 1800);

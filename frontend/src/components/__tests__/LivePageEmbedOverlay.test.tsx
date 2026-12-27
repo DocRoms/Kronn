@@ -141,7 +141,7 @@ describe('LivePageEmbedOverlay', () => {
     expect(players(container)).toHaveLength(0);
     expect(container.querySelector('iframe[src*="vimeo"]')).toBeNull();
     const [warning] = warnings(container);
-    expect(warning.dataset.embedOrigin).toBe('https://vimeo.com');
+    expect(warning.dataset['embedOrigin']).toBe('https://vimeo.com');
     expect(warning.textContent).toContain('https://vimeo.com');
     fireEvent.click(warning.querySelector('button')!);
     expect(onConfigureOrigin).toHaveBeenCalledWith('https://vimeo.com');
@@ -186,7 +186,7 @@ describe('LivePageEmbedOverlay', () => {
     await act(async () => { socket().receive({ type: 'embed_origins_changed' }); });
     await waitFor(() => expect(container.querySelectorAll('iframe.live-page-embed-overlay__player')).toHaveLength(0));
     const notice = container.querySelector<HTMLElement>('.live-page-embed-overlay__blocked--reload')!;
-    expect(notice.dataset.embedOrigin).toBe('https://suno.com');
+    expect(notice.dataset['embedOrigin']).toBe('https://suno.com');
     expect(notice.textContent).toMatch(/removed after this page was opened/);
   });
 
@@ -273,7 +273,7 @@ describe('LivePageEmbedOverlay', () => {
     expect(container.querySelector('iframe[src*="player.example.org"]')).toBeNull();
     expect(players(container)).toHaveLength(1);
     const notice = container.querySelector<HTMLElement>('.live-page-embed-overlay__blocked--reload')!;
-    expect(notice.dataset.embedOrigin).toBe('https://player.example.org');
+    expect(notice.dataset['embedOrigin']).toBe('https://player.example.org');
     expect(notice.querySelector('button')).not.toBeNull();
   });
 

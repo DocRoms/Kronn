@@ -51,8 +51,8 @@ describe('apiMock completeness', () => {
     const mock = buildApiMock({
       discussions: { list: (async () => [{ id: 'custom' }]) as never },
     });
-    expect(mock.discussions.list).toBeDefined();
-    expect(mock.discussions.dismissPartial).toBeDefined();
-    expect(mock.discussions.stop).toBeDefined();
+    expect(mock.discussions['list']).toBeDefined();
+    expect(mock.discussions['dismissPartial']).toBeDefined();
+    expect(mock.discussions['stop']).toBeDefined();
   });
 });

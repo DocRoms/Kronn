@@ -3,9 +3,9 @@ import { WHISPER_LANGS, audioBufferToFloat32, transcribeAudio } from '../stt-eng
 
 describe('WHISPER_LANGS', () => {
   it('maps fr, en, es to whisper language names', () => {
-    expect(WHISPER_LANGS.fr).toBe('french');
-    expect(WHISPER_LANGS.en).toBe('english');
-    expect(WHISPER_LANGS.es).toBe('spanish');
+    expect(WHISPER_LANGS['fr']).toBe('french');
+    expect(WHISPER_LANGS['en']).toBe('english');
+    expect(WHISPER_LANGS['es']).toBe('spanish');
   });
 
   it('has exactly 3 language entries', () => {

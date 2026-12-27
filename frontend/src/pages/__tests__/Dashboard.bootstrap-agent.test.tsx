@@ -194,14 +194,14 @@ describe('Dashboard — add a local folder (KT-2335)', () => {
 
   it('opens on the local folder when no agent can bootstrap', async () => {
     await openBootstrap([agent('Vibe'), agent('Codex', { auth_ready: false })]);
-    expect(folderTab().dataset.active).toBe('true');
+    expect(folderTab().dataset['active']).toBe('true');
     expect(screen.getByTestId('add-folder-form')).toBeTruthy();
     expect(screen.queryByTestId('bootstrap-no-agent')).toBeNull();
   });
 
   it('still opens on Bootstrap when an agent can run it', async () => {
     await openBootstrap([agent('ClaudeCode')]);
-    expect(document.querySelector<HTMLElement>('[data-tour-id="tab-bootstrap"]')!.dataset.active).toBe('true');
+    expect(document.querySelector<HTMLElement>('[data-tour-id="tab-bootstrap"]')!.dataset['active']).toBe('true');
   });
 
   it('keeps the typed folder after a refusal and names it in French', async () => {

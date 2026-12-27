@@ -501,7 +501,7 @@ export function NewDiscussionForm({
       const desired = Math.min(320, popover.scrollHeight || 250);
       const placement = below < desired && above > below ? 'above' : 'below';
       const available = placement === 'above' ? above : below;
-      popover.dataset.placement = placement;
+      popover.dataset['placement'] = placement;
       popover.style.maxHeight = `${Math.max(
         48,
         Math.min(desired, Math.floor(available)),

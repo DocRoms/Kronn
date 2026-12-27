@@ -37,8 +37,8 @@ export function collectSourceWeights(output: string | null | undefined): SourceW
     const meta = (JSON.parse(raw.trim()) as { data?: { meta?: { sources?: unknown } } })?.data?.meta;
     if (!Array.isArray(meta?.sources)) return [];
     return (meta.sources as Record<string, unknown>[])
-      .filter(source => typeof source.alias === 'string' && typeof source.output_bytes === 'number')
-      .map(source => ({ alias: source.alias as string, bytes: source.output_bytes as number }));
+      .filter(source => typeof source['alias'] === 'string' && typeof source['output_bytes'] === 'number')
+      .map(source => ({ alias: source['alias'] as string, bytes: source['output_bytes'] as number }));
   } catch {
     return [];
   }

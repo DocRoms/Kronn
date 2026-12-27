@@ -148,7 +148,7 @@ describe('ApiCallLogsPage', () => {
     fireEvent.click(screen.getByTestId('api-call-logs-source-workflow'));
     await flush();
     expect(apiCallLogs.list).toHaveBeenCalled();
-    expect(mockState.lastFilter?.source).toBe('workflow');
+    expect(mockState.lastFilter?.['source']).toBe('workflow');
   });
 
   it('filter by status combines with source filter on subsequent calls', async () => {
@@ -158,8 +158,8 @@ describe('ApiCallLogsPage', () => {
     await flush();
     fireEvent.click(screen.getByTestId('api-call-logs-status-ERROR'));
     await flush();
-    expect(mockState.lastFilter?.source).toBe('agent_broker');
-    expect(mockState.lastFilter?.status).toBe('ERROR');
+    expect(mockState.lastFilter?.['source']).toBe('agent_broker');
+    expect(mockState.lastFilter?.['status']).toBe('ERROR');
   });
 
   it('plugin filter input forwards the exact slug', async () => {
@@ -168,7 +168,7 @@ describe('ApiCallLogsPage', () => {
     const input = screen.getByTestId('api-call-logs-plugin-input') as HTMLInputElement;
     fireEvent.change(input, { target: { value: 'mcp-atlassian' } });
     await flush();
-    expect(mockState.lastFilter?.plugin_slug).toBe('mcp-atlassian');
+    expect(mockState.lastFilter?.['plugin_slug']).toBe('mcp-atlassian');
   });
 
   it('clicking a row opens the drawer with the redacted request excerpt', async () => {

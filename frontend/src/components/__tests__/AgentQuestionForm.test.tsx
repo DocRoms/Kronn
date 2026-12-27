@@ -142,7 +142,7 @@ describe('AgentQuestionForm', () => {
 
   // KT-1905 — the submit hint names Cmd on macOS and Ctrl elsewhere.
   describe('shortcut hint', () => {
-    afterEach(() => { delete (navigator as unknown as Record<string, unknown>).platform; });
+    afterEach(() => { delete (navigator as unknown as Record<string, unknown>)['platform']; });
     it.each([['MacIntel', 'Cmd'], ['Win32', 'Ctrl']])('on %s reads %s+Enter', (platform, modifier) => {
       Object.defineProperty(navigator, 'platform', { value: platform, configurable: true });
       render(<AgentQuestionForm questions={[{ var: 'a', question: 'A ?' }]} discussionId="d-1" onSubmit={() => {}} t={t} />);

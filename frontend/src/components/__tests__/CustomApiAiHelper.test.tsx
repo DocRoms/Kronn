@@ -163,8 +163,8 @@ describe('applyToCustomForm', () => {
     expect(maskedProposalFields(proposal, true)).toEqual(maskedDescription);
     const applied = applyToCustomForm(proposal, true);
     for (const key of maskedDescription) expect(applied).not.toHaveProperty(key);
-    if ('name' in proposal) expect(applied.name).toBe(proposal.name);
-    if ('base_url' in proposal) expect(applied.base_url).toBe(proposal.base_url);
+    if ('name' in proposal) expect(applied.name).toBe(proposal['name']);
+    if ('base_url' in proposal) expect(applied.base_url).toBe(proposal['base_url']);
   });
 
   it('applies the other fields when the description is left out (KT-2343)', () => {

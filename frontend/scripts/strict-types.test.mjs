@@ -1,7 +1,17 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { compare, diagnostics, flags, measure } from './strict-types.mjs';
 
 describe('stricter TypeScript options', () => {
+  it('checks index signature access in the shared project with no per-file allowances', () => {
+    const read = path => JSON.parse(readFileSync(new URL(path, import.meta.url), 'utf8'));
+    const config = read('../tsconfig.json');
+    const baseline = read('./strict-types-baseline.json');
+    expect(config.compilerOptions.noPropertyAccessFromIndexSignature).toBe(true);
+    expect(flags).toEqual(['noUncheckedIndexedAccess', 'exactOptionalPropertyTypes']);
+    expect(Object.keys(baseline).sort()).toEqual(Object.keys(measure(() => new Map()).counts).sort());
+  });
+
   it('counts each located diagnostic once and normalizes Windows separators', () => {
     const rows = diagnostics([
       'src\\lib\\name (legacy).ts(12,4): error TS2532: missing',
@@ -25,7 +35,7 @@ describe('stricter TypeScript options', () => {
     const next = measure((compiler, flag) => new Map([
       [compiler === 'tsc6' && flag === flags[1] ? 'src/b.ts' : 'src/a.ts', ['changed']],
     ]));
-    expect(Object.keys(next.counts)).toHaveLength(6);
+    expect(Object.keys(next.counts)).toHaveLength(4);
     const changes = compare(old.counts, next.counts);
     expect(changes).toContainEqual({
       key: 'tsc6 --exactOptionalPropertyTypes', file: 'src/b.ts', allowed: 0, actual: 1,

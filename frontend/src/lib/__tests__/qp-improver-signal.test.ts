@@ -56,8 +56,8 @@ describe('QP improver signal parsing (0.8.5)', () => {
     const content = 'Audit table here.\n\n```json\n{"name": "X", "prompt_template": "Y"}\n```\n\nKRONN:QP_IMPROVED';
     const parsed = extractRefactoredJson(content);
     expect(parsed).not.toBeNull();
-    expect(parsed!.name).toBe('X');
-    expect(parsed!.prompt_template).toBe('Y');
+    expect(parsed!['name']).toBe('X');
+    expect(parsed!['prompt_template']).toBe('Y');
   });
 
   it('returns null when the JSON block is malformed', () => {
@@ -84,6 +84,6 @@ describe('QP improver signal parsing (0.8.5)', () => {
 KRONN:QP_IMPROVED`;
     const parsed = extractRefactoredJson(content);
     expect(parsed).not.toBeNull();
-    expect(parsed!.prompt_template).toBe('Line 1\nLine 2\nLine 3');
+    expect(parsed!['prompt_template']).toBe('Line 1\nLine 2\nLine 3');
   });
 });

@@ -667,8 +667,8 @@ export function AgentsSection({
     let timer: ReturnType<typeof setTimeout> | null = null;
     const focusTarget = () => {
       const select = Array.from(document.querySelectorAll<HTMLElement>('[data-model-tier-agent]'))
-        .find(element => element.dataset.modelTierAgent === target?.agentType
-          && element.dataset.modelTier === target?.tier);
+        .find(element => element.dataset['modelTierAgent'] === target?.agentType
+          && element.dataset['modelTier'] === target?.tier);
       if (!select && attempts++ < 30) {
         timer = setTimeout(focusTarget, 200);
         return;

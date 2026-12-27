@@ -51,7 +51,7 @@ function fmtTokens(n: number): string {
 }
 
 /* ── Model name → agent rollup ── */
-const AGENT_COLORS: Record<string, string> = {
+const AGENT_COLORS: Record<string, string> & { other: string } = {
   claude: '#d4a574',
   codex: '#74b9a5',
   gemini: '#8fa9d4',

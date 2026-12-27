@@ -239,8 +239,8 @@ describe('embed bridge', () => {
     expect(first).toMatchObject({ url: SUNO, rect: { left: 16, top: 40, width: 320, height: 152 }, visible: true });
     // Below the frame's viewport: reported, but not visible.
     expect(second).toMatchObject({ url: SUNO, rect: { left: 16, top: 900, width: 320, height: 152 }, visible: false });
-    expect(first.key).toMatch(/^e[0-9a-z]+:0$/);
-    expect(second.key).toBe(String(first.key).replace(/:0$/, ':1'));
+    expect(first['key']).toMatch(/^e[0-9a-z]+:0$/);
+    expect(second['key']).toBe(String(first['key']).replace(/:0$/, ':1'));
     expect(parseLivePageEmbeds(report)).toHaveLength(2);
     expect(first).not.toHaveProperty('clip');
     await frame.happyDOM.close();
@@ -287,11 +287,11 @@ describe('embed bridge', () => {
     frame.dispatchEvent(new frame.Event('scroll'));
     await settle();
     expect(embeds()).toHaveLength(3);
-    expect((embeds()[2][0].rect as { top: number }).top).toBe(200);
+    expect((embeds()[2][0]['rect'] as { top: number }).top).toBe(200);
     // A URL changed by script is a new placeholder the host checks again.
     frame.document.querySelector('#a')!.setAttribute('data-kronn-embed', 'https://player.example.org/v/1');
     await settle();
-    expect(embeds().at(-1)![0].url).toBe('https://player.example.org/v/1');
+    expect(embeds().at(-1)![0]['url']).toBe('https://player.example.org/v/1');
     root.innerHTML = '';
     await settle();
     expect(embeds().at(-1)).toEqual([]);

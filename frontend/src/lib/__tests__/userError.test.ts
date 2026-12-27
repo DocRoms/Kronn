@@ -240,7 +240,7 @@ describe('localizedRefusal (KT-2270)', () => {
       // No path; a date may hold slashes in some locales (12/6/26).
       expect(shown).not.toMatch(/(^|[\s«("'])[/~]|[A-Za-z]:\\|\.kronn/);
       expect(shown).not.toMatch(/\{\d\}/);
-      if (params.child) expect(shown).toContain('Fiche mug');
+      if (params['child']) expect(shown).toContain('Fiche mug');
     }
   });
 
@@ -1042,8 +1042,8 @@ describe('contact and shared-room refusals (KT-2369)', () => {
       expect(shown).not.toBe(english);
       expect(shown).not.toMatch(/^refusal\./);
       expect(shown).not.toMatch(/\{\d\}/);
-      if (params.address) expect(shown).toContain(params.address);
-      if (params.contact) expect(shown).toContain(params.contact);
+      if (params['address']) expect(shown).toContain(params['address']);
+      if (params['contact']) expect(shown).toContain(params['contact']);
     }
   });
 

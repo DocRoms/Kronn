@@ -40,7 +40,7 @@ describe('useProjectDrift', () => {
       ({ list }) => useProjectDrift(true, list),
       { initialProps: { list: [project('a', 'Audited'), project('b', 'NoTemplate')] } },
     );
-    await waitFor(() => expect(result.current.driftByProject.a).toEqual(drift));
+    await waitFor(() => expect(result.current.driftByProject['a']).toEqual(drift));
 
     // A refresh returns new objects for the same projects.
     rerender({ list: [project('a', 'Audited'), project('b', 'NoTemplate')] });

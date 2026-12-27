@@ -660,7 +660,7 @@ describe('contacts.gravatar (raw image)', () => {
     expect(await contacts.gravatar(hash, 20)).toBe(blob);
     const [url, opts] = fetchMock.mock.calls[0];
     expect(url).toBe(`/api/gravatar/${hash}?s=20`);
-    expect((opts as { headers: Record<string, string> }).headers.Authorization).toBe('Bearer tok');
+    expect((opts as { headers: Record<string, string> }).headers['Authorization']).toBe('Bearer tok');
   });
   it('returns null on 204 (Gravatar unreachable)', async () => {
     fetchMock.mockResolvedValue({ ok: true, status: 204, blob: async () => new Blob([]) });

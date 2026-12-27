@@ -151,9 +151,9 @@ const directiveSheet = () => document.querySelector<HTMLElement>('[data-testid="
 const sidebarRow = (id: string) =>
   document.querySelector<HTMLElement>(`.automation-sidebar [data-row-id="${id}"] .collection-row-open`);
 const sidebarRowIds = () => [...document.querySelectorAll<HTMLElement>('.automation-sidebar [data-row-id]')]
-  .map(row => row.dataset.rowId);
+  .map(row => row.dataset['rowId']);
 const savedProjectFilter = () => (JSON.parse(localStorage.getItem(AUTOMATION_VIEW) ?? '{}') as { filters?: Record<string, string> })
-  .filters?.project;
+  .filters?.['project'];
 // Past the page's follow effect (a zero-delay timeout) and the catalog loads.
 const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
 

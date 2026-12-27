@@ -89,7 +89,7 @@ describe('AiDocViewer — docs/ root folder + project README', () => {
     // Markdown still renders alongside the HTML.
     expect(screen.getByText('Heading')).toBeInTheDocument();
     // The <script> is sanitized away — neither executed nor shown as text.
-    expect((window as unknown as Record<string, unknown>).__xss_doc).toBeUndefined();
+    expect((window as unknown as Record<string, unknown>)['__xss_doc']).toBeUndefined();
     expect(document.body.textContent).not.toContain('window.__xss_doc');
   });
 

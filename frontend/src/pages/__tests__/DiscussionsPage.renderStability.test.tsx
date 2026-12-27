@@ -22,7 +22,7 @@ class MockUtterance {
   voice: any = null;
   constructor(text: string) { this.text = text; }
 }
-(globalThis as unknown as Record<string, unknown>).SpeechSynthesisUtterance = MockUtterance;
+(globalThis as unknown as Record<string, unknown>)['SpeechSynthesisUtterance'] = MockUtterance;
 
 // Mock API — DiscussionsPage uses discussions, projects, and skills APIs
 

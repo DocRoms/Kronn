@@ -125,7 +125,7 @@ export function ProjectList({
   const [projectSearch, setProjectSearch] = useState('');
   // KT-1894 — the filters and the sort survive a reload.
   const projectView = useCollectionView('projects', { sort: 'name', sorts: PROJECT_SORTS });
-  const storedProjectFilter = projectView.view.filters.show ?? 'visible';
+  const storedProjectFilter = projectView.view.filters['show'] ?? 'visible';
   const setProjectFilter = (value: ProjectFilter) => projectView.setFilter('show', value);
   const projectSort = projectView.view.sort as ProjectSort;
   const projectSortReversed = projectView.view.sortReversed;

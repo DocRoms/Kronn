@@ -139,8 +139,8 @@ describe('useDiscussionWeights', () => {
     await waitFor(() => expect(result.current.state).toBe('ready'));
 
     expect(discussionWeights).toHaveBeenCalledTimes(1);
-    expect(result.current.weights.a).toBeTruthy();
-    expect(result.current.weights.b).toBeTruthy();
+    expect(result.current.weights['a']).toBeTruthy();
+    expect(result.current.weights['b']).toBeTruthy();
   });
 
   it('slices past the server cap instead of sending one oversized request', async () => {

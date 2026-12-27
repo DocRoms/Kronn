@@ -11,7 +11,9 @@ export interface TtsLangVoices {
   default: string;
 }
 
-export const TTS_VOICES: Record<string, TtsLangVoices> = {
+type VoiceCatalog = Record<'fr' | 'en' | 'es', TtsLangVoices> & Record<string, TtsLangVoices>;
+
+export const TTS_VOICES: VoiceCatalog = {
   fr: {
     label: 'Français',
     default: 'fr_FR-upmc-medium',
