@@ -14646,6 +14646,44 @@ class WaitOutsideLlmLoopTests(unittest.TestCase):
         self.assertEqual(result["bridge_polls"], 501)
         self.assertEqual(result["messages"][0]["message_id"], "m")
 
+    def test_follow_registers_once_with_only_the_joined_cli_proof(self):
+        m = self.mod
+        m._CURRENT_DISC_ID = "room"
+        binding = {"disc_id": "room", "resume_token": "local"}
+        with mock.patch.object(m, "_read_binding", return_value=binding), \
+                mock.patch.object(m, "_http", return_value={"success": True, "data": "id"}) as post, \
+                mock.patch.object(m, "_wait_for_messages", side_effect=[self._quiet(), self._quiet()]) as wait:
+            result = m.call_disc_wait_for_peer({"follow": "pr:12", "max_total_secs": 20})
+            self.assertEqual(result["follow_id"], "id")
+            self.assertNotIn("local", str(result))
+            wait.assert_called_once_with({"max_total_secs": 20})
+            m.call_disc_wait_for_peer({})
+            post.assert_called_once_with("POST", "/api/discussions/room/follows",
+                                         {"resume_token": "local", "follow": "pr:12"}, timeout=10)
+
+    def test_follow_refuses_spoofing_workers_and_invalid_or_failed_subscriptions(self):
+        m = self.mod
+        m._CURRENT_DISC_ID = "room"
+        binding = {"disc_id": "other", "resume_token": "local"}
+        with mock.patch.object(m, "_read_binding", return_value=binding), \
+                mock.patch.object(m, "_http", return_value={"success": False, "error": "disabled"}) as post, \
+                mock.patch.object(m, "_wait_for_messages") as wait:
+            for spec in (None, "/api", "pr:-1", "run:0", "pr:1 ", "run:1?token"):
+                with self.assertRaises(ValueError):
+                    m.call_disc_wait_for_peer({"follow": spec})
+            with self.assertRaises((ValueError, RuntimeError)):
+                m.call_disc_wait_for_peer({"follow": "run:1", "resume_token": "fake"})
+            with self.assertRaisesRegex(RuntimeError, "joined CLI"):
+                m.call_disc_wait_for_peer({"follow": "run:1"})
+            binding["disc_id"] = "room"
+            with mock.patch.object(m, "_spawned_task_worker_mode", return_value=True), \
+                    self.assertRaisesRegex(RuntimeError, "joined CLI"):
+                m.call_disc_wait_for_peer({"follow": "run:1"})
+            post.assert_not_called()
+            with self.assertRaisesRegex(RuntimeError, "disabled"):
+                m.call_disc_wait_for_peer({"follow": "run:1"})
+            wait.assert_not_called()
+
     def test_wait_description_prevents_stacked_host_background_tasks(self):
         description = next(
             tool["description"] for tool in self.mod.TOOLS

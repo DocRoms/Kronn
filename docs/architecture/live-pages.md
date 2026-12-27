@@ -158,8 +158,8 @@ keep calling the originals.
 [src: file: backend/src/core/export_report.rs:576-579#replace_pasted_ids_in_files]
 [src: file: backend/src/core/skill_bundle.rs:288-291#same_but_pasted]
 [src: file: backend/src/core/binding_bundle.rs:440-442#apply_decided]
-[src: file: backend/src/core/bridge_token.rs:1927-1931#ReadScope]
-[src: file: backend/src/core/bridge_token.rs:1958-1963#keeps_whole]
+[src: file: backend/src/core/bridge_token.rs:1935-1939#ReadScope]
+[src: file: backend/src/core/bridge_token.rs:1966-1971#keeps_whole]
 [src: file: backend/src/db/resource_identities.rs:85-85#CopyKind]
 [src: file: backend/src/db/resource_identities.rs:133-138#copy_is_live]
 [src: file: backend/src/db/resource_identities.rs:152-155#record_import_copy]
@@ -169,7 +169,7 @@ keep calling the originals.
 [src: file: backend/src/api/artifact_portability/import.rs:1052-1055#identical]
 [src: file: frontend/src/components/ExportCitedDialog.tsx:41-50#ExportCitedDialog]
 [src: file: frontend/src/hooks/useExportFile.tsx:100-101#rebuild]
-[src: file: backend/scripts/disc-introspection-mcp.py:9550-9565#call_workflow_clone]
+[src: file: backend/scripts/disc-introspection-mcp.py:9600-9615#call_workflow_clone]
 [src: file: backend/src/api/artifact_portability/import.rs:802-804#approved_quick_exec_ids]
 [src: file: backend/src/api/artifact_portability/import.rs:1220-1222#digest]
 [src: file: frontend/src/components/ArtifactImportDialog.tsx:104#setApprovedExecIds]
@@ -507,7 +507,7 @@ block and the workflow definition), so approvals stay valid; deleting a dataset
 a button binds needs `force`, after which that button fails at launch.
 `[src: file: backend/src/api/live_pages.rs:779-811#delete_dataset]`
 `[src: file: backend/src/api/live_pages.rs:815-848#update_dataset]`
-`[src: file: backend/scripts/disc-introspection-mcp.py:8826-8833#call_page_delete_dataset]`
+`[src: file: backend/scripts/disc-introspection-mcp.py:8876-8883#call_page_delete_dataset]`
 
 CSV export normalizes that retained JSON into tabular rows: top-level arrays
 become rows, a single array inside an object envelope is expanded while scalar
@@ -912,7 +912,7 @@ Where a board acts (KT-2210):
 `[src: file: backend/src/workflows/task_board_step.rs:229-231#board_task]`
 `[src: file: backend/src/workflows/task_board_step.rs:512-520#board_project]`
 `[src: file: backend/src/workflows/task_board_step.rs:541-545#board_projects]`
-`[src: file: backend/src/db/planning.rs:543-549#keep_board_tags]`
+`[src: file: backend/src/db/planning.rs:546-552#keep_board_tags]`
 `[src: file: backend/src/db/sql/313_task_board_tasks_join_their_project.sql:21#kt2210_board_tasks]`
 `[src: file: backend/src/db/sql/313_task_board_tasks_join_their_project.sql:65#kt2210_board_rooms]`
 `[src: file: backend/src/db/task_boards.rs:115#task_board_orders]`
@@ -1253,8 +1253,8 @@ Agents learn this contract where they write Artifact HTML: the MCP manuals of
 `data-kronn-action-state`, what the card shows), `page_update_html` adds that a
 block's reference must stay stable across revisions since it ties a button to
 its past launches, and the `workflow-architect` skill carries the same rules.
-`[src: file: backend/scripts/disc-introspection-mcp.py:11036-11079#_PAGE_HTML_CONTRACT]`
-`[src: file: backend/scripts/disc-introspection-mcp.py:11643#page_update_html]`
+`[src: file: backend/scripts/disc-introspection-mcp.py:11103-11146#_PAGE_HTML_CONTRACT]`
+`[src: file: backend/scripts/disc-introspection-mcp.py:11699#page_update_html]`
 `[src: file: backend/src/skills/workflow-architect.md:406-413#data-kronn-action-state]`
 Active and terminal execution rendering delegates to the common
 `RunStatusCard` contract used by Discussions. A Quick Prompt result records
@@ -1700,7 +1700,7 @@ object or array is stored as that value, by `page_create` and `page_add_dataset`
 in the native tools and the bridge alike; any other string stays a string. Stored
 as text, a model's double-encoded rows would reach the Artifact as one string.
 [src: file: backend/src/api/agent_page_tools.rs:54-66#unwrap_dataset_json_text]
-[src: file: backend/scripts/disc-introspection-mcp.py:8685-8701#_unwrap_dataset_json_text]
+[src: file: backend/scripts/disc-introspection-mcp.py:8735-8751#_unwrap_dataset_json_text]
 
 ## Scope sequence
 

@@ -2410,6 +2410,13 @@ export const discussions = {
   meta: (id: string) => api<DiscussionMeta>('GET', `/discussions/${id}/meta`),
   /** KT-1108 — the discussion's runs in progress, as their live frames. */
   runProgress: (id: string) => api<WsMessage[]>('GET', `/discussions/${encodeURIComponent(id)}/run-progress`),
+  follows: (id: string) =>
+    api<{
+      id: string; kind: 'pr' | 'run'; number: string; url: string; alias: string;
+      checked_at: string | null; unavailable: boolean; verdict: string | null;
+    }[]>('GET', `/discussions/${encodeURIComponent(id)}/follows`),
+  stopFollow: (id: string, follow: string) =>
+    api<boolean>('DELETE', `/discussions/${encodeURIComponent(id)}/follows/${encodeURIComponent(follow)}`),
   /** 0.8.6 phase 2 — list active+paused participants of a disc.
    *  Powers the header chips + `[+ Inviter]` button. `left` sessions
    *  are excluded server-side (audit history only). */

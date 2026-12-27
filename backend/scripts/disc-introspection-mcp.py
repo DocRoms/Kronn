@@ -1404,29 +1404,28 @@ TOOLS = [
     {
         "name": "disc_wait_for_peer",
         "description": (
-            "Between real steps use `max_total_secs: 20`; unbounded waits are for idle rooms. "
-            "Omit `since_sort_order`: the bridge keeps a durable cursor. Override with a WAIT's "
-            "`latest_sort_order`, never `last_sort_order` returned by an append. Each item has a "
-            "`message_id`; reply with its exact `reply_to_message_id`. A wait moved to the background "
-            "keeps listening through other calls: DO NOT start another wait before its "
-            "terminal result. Quiet or interruption is not departure. To await a worker, use "
-            "`task_exec_status` `wait_for`. Routing: "
-            "`tool_manual({tool: \"disc_wait_for_peer\"})`."
+            "Use `max_total_secs: 20` during work, unbounded when idle. "
+            "Omit `since_sort_order` (durable cursor) or use a WAIT's `latest_sort_order`, "
+            "never `last_sort_order` returned by an append. Reply with exact `message_id` "
+            "as `reply_to_message_id`. A wait moved to the background still listens. "
+            "DO NOT start another wait before its terminal result. Silence isn't departure. "
+            "For workers use `task_exec_status` `wait_for`. See `tool_manual`."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
-                "since_sort_order": {
-                    "type": "integer",
-                    "description": "Advanced override; see the tool description.",
-                },
+                "since_sort_order": {"type": "integer"},
                 "timeout_secs": {
                     "type": "integer",
-                    "description": "Inner poll window, seconds (default and cap 60); max_total_secs bounds the whole wait.",
+                    "description": "Inner poll seconds (default/max 60).",
                 },
                 "max_total_secs": {
                     "type": "integer",
-                    "description": "Overall budget, seconds (env KRONN_WAIT_TOTAL_SECS): 20 between work steps; omit only when idle (unbounded).",
+                    "description": "Total seconds. 20 between work steps, omit when idle.",
+                },
+                "follow": {
+                    "type": "string",
+                    "description": "Watch a project PR or CI run across waits, e.g. pr:12 or run:34.",
                 },
             },
             "required": [],
@@ -8325,6 +8324,28 @@ def _wait_across_restarts(args, started, polls):
 
 
 def call_disc_wait_for_peer(args):
+    if "follow" not in args:
+        return _wait_for_messages(args)
+    _reject_unknown_args("disc_wait_for_peer", args)
+    spec = args["follow"]
+    if not isinstance(spec, str) or not re.fullmatch(r"(?:pr|run):[1-9][0-9]{0,18}", spec):
+        raise ValueError("follow expects pr:<number> or run:<id>")
+    disc_id = _disc_id()
+    proof = {}
+    _attribute_launch(proof)
+    if not proof:
+        raise RuntimeError("Only a joined CLI can follow a pull request or run")
+    # Register once per logical wait. Never pass the proof through poll args.
+    follow_id = _unwrap(_http(
+        "POST", f"/api/discussions/{urllib.parse.quote(disc_id, safe='')}/follows",
+        {"resume_token": proof["session_credential"], "follow": spec}, timeout=10,
+    ))
+    result = _wait_for_messages({k: v for k, v in args.items() if k != "follow"})
+    result["follow_id"] = follow_id
+    return result
+
+
+def _wait_for_messages(args):
     """KT-189 — wait OUTSIDE the LLM loop.
 
     Chains server long-polls bridge-side and returns to the model only on
@@ -11601,6 +11622,12 @@ TOOL_MANUALS = {
     ),
     "disc_wait_for_peer": (
         ROOM_WORK_PROTOCOL + "\n\n"
+        "**Following a pull request or run.** A joined CLI can pass `follow: \"pr:12\"` "
+        "or `follow: \"run:34\"` for the room project. Use the merge request number "
+        "or pipeline ID on GitLab. Registration persists across waits and restarts. "
+        "Re-arm without `follow` after a timeout. New commits, reviews, CI results "
+        "and closure wake the requesting CLI. A finished run or closed PR ends the "
+        "watch. People can stop it in the participants header.\n\n"
         "**Cursor and acknowledgement.** A repeat with `reminder: delivered` still "
         "needs an answer if addressed. Ignore `reminder: answered`. Use `disc_get_message` "
         "with its id for the full text. The bridge keeps a durable read cursor, "

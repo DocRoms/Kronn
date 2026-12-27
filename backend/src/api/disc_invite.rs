@@ -2646,6 +2646,75 @@ pub struct CliToolsRequest {
 
 mod recovery;
 
+use crate::core::pull_request_ci::follow;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FollowRequest {
+    resume_token: String,
+    follow: String,
+}
+
+pub async fn follow_work(
+    State(state): State<AppState>,
+    Path(room): Path<String>,
+    Json(req): Json<FollowRequest>,
+) -> Json<ApiResponse<String>> {
+    if state
+        .config
+        .read()
+        .await
+        .workers
+        .effective_pull_request_ci_poll_min()
+        == 0
+    {
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::Validation,
+            "CI polling is disabled in Workers settings",
+        ));
+    }
+    let result = follow::subscribe(&state.db, room, req.resume_token, req.follow).await;
+    Json(match result {
+        Ok(Some(id)) => ApiResponse::ok(id),
+        Ok(None) => {
+            ApiResponse::err_coded(ApiErrorCode::PeerResumeToken, "invalid resume credential")
+        }
+        Err(error) => ApiResponse::err_coded(ApiErrorCode::Validation, error.to_string()),
+    })
+}
+
+pub async fn list_follows(
+    State(state): State<AppState>,
+    Path(room): Path<String>,
+) -> Json<ApiResponse<Vec<follow::Follow>>> {
+    Json(
+        match state
+            .db
+            .with_conn(move |conn| follow::list(conn, &room))
+            .await
+        {
+            Ok(rows) => ApiResponse::ok(rows),
+            Err(error) => ApiResponse::err_coded(ApiErrorCode::PeerParticipants, error.to_string()),
+        },
+    )
+}
+
+pub async fn stop_follow(
+    State(state): State<AppState>,
+    Path((room, id)): Path<(String, String)>,
+) -> Json<ApiResponse<bool>> {
+    Json(
+        match state
+            .db
+            .with_conn(move |conn| follow::stop(conn, &room, &id))
+            .await
+        {
+            Ok(stopped) => ApiResponse::ok(stopped),
+            Err(error) => ApiResponse::err_coded(ApiErrorCode::PeerParticipants, error.to_string()),
+        },
+    )
+}
+
 #[derive(Serialize)]
 pub struct CliToolsResponse {
     #[serde(flatten)]

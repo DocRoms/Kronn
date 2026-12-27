@@ -534,6 +534,7 @@ pub const BRIDGE_ROUTES: &[BridgeRoute] = &[
     ),
     r("POST", "/api/discussions/{id}/telemetry", Own, &[("id", D)]),
     r("POST", "/api/discussions/{id}/cli-tools", Own, &[("id", D)]),
+    r("POST", "/api/discussions/{id}/follows", Own, &[("id", D)]),
     r(
         "POST",
         "/api/discussions/{id}/invite-peer",
@@ -2833,6 +2834,7 @@ pub fn credential_targets(
             );
         }
         "/api/discussions/{id}/cli-tools"
+        | "/api/discussions/{id}/follows"
         | "/api/discussions/peer-resume"
         | "/api/discussions/orchestrator-return-resume" => {
             let found: Option<String> = match field("resume_token") {
@@ -2913,6 +2915,7 @@ pub const SESSION_KEYED_ROUTES: &[(&str, &str)] = &[
     ("POST", "/api/discussions/peer-leave"),
     ("POST", "/api/discussions/peer-resume"),
     ("POST", "/api/discussions/{id}/cli-tools"),
+    ("POST", "/api/discussions/{id}/follows"),
     ("POST", "/api/discussions/orchestrator-return-resume"),
     ("POST", "/api/disc/workspace"),
     ("GET", "/api/disc/workspace"),

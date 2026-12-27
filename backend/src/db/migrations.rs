@@ -1288,6 +1288,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "347_planning_tickets",
         include_str!("sql/347_planning_tickets.sql"),
     ),
+    (
+        "348_discussion_follows",
+        include_str!("sql/348_discussion_follows.sql"),
+    ),
 ];
 
 /// Copy `config.toml` to `config.toml.backup.enc` (owner-only), encrypted whole

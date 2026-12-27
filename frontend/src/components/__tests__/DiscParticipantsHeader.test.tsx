@@ -1,11 +1,13 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, act, fireEvent, cleanup, screen } from '@testing-library/react';
+import { render, act, fireEvent, cleanup, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { readFileSync } from 'node:fs';
 
 vi.mock('../../lib/api', () => ({
   discussions: {
     participants: vi.fn(),
+    follows: vi.fn(),
+    stopFollow: vi.fn(),
     meta: vi.fn(),
   },
 }));
@@ -20,6 +22,7 @@ const t = (key: string, ...args: (string | number)[]) =>
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.mocked(discussionsApi.follows).mockResolvedValue([]);
   (discussionsApi.meta as ReturnType<typeof vi.fn>).mockResolvedValue({
     poll_policy: { max_delay_seconds: 480 },
   });
@@ -39,6 +42,59 @@ const participantStatus = () =>
   document.querySelector('.disc-participant-details dd')?.textContent;
 
 describe('DiscParticipantsHeader — 0.8.6 phase 2', () => {
+  it('shows each watch with its CLI, tolerates a failed stop and ignores a late list', async () => {
+    vi.mocked(discussionsApi.participants).mockResolvedValue([]);
+    const row = {
+      id: 'a', alias: '@codex-cli-2', kind: 'pr' as const, number: '12',
+      url: 'https://github.com/acme/demo/pull/12', checked_at: '2026-01-02T00:00:00Z',
+      unavailable: false, verdict: 'red',
+    };
+    const list = vi.mocked(discussionsApi.follows);
+    list.mockResolvedValue([row]);
+    const remove = vi.mocked(discussionsApi.stopFollow);
+    remove.mockRejectedValueOnce(new Error()).mockResolvedValueOnce(true);
+    const user = userEvent.setup();
+    render(<DiscParticipantsHeader discId="room" t={t} />);
+    const button = await screen.findByText(/disc.follows/);
+    let resolve!: (rows: typeof row[]) => void;
+    list.mockImplementationOnce(() => new Promise(done => { resolve = done; }));
+    await user.click(button);
+    expect(screen.getByRole('link', { name: 'disc.followPr(12)' }).getAttribute('href')).toBe(row.url);
+    expect(screen.getByText('disc.followFailed')).toBeTruthy();
+    const stop = screen.getByRole('button', { name: /disc.stopFollowFor.*@codex-cli-2/ });
+    await user.click(stop);
+    expect(screen.getByRole('alert').textContent).toBe('disc.followStopError');
+    await user.click(stop);
+    expect(remove).toHaveBeenCalledWith('room', 'a');
+    await act(async () => resolve([row]));
+    expect(screen.queryByText(/disc.follows/)).toBeNull();
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('closes on Escape and never shows watches from the previous discussion', async () => {
+    vi.mocked(discussionsApi.participants).mockResolvedValue([]);
+    const list = vi.mocked(discussionsApi.follows);
+    list.mockResolvedValue([{
+      id: 'b', alias: '@codex-cli', kind: 'run', number: '21',
+      url: 'https://gitlab.com/group/demo/-/pipelines/21', checked_at: null,
+      unavailable: true, verdict: null,
+    }]);
+    const user = userEvent.setup();
+    const view = render(<DiscParticipantsHeader discId="old" t={t} />);
+    const button = await screen.findByText(/disc.follows/);
+    await user.click(button);
+    expect(screen.getByText('disc.followUnavailable')).toBeTruthy();
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.activeElement).toBe(button);
+    await user.click(button);
+    list.mockResolvedValue([]);
+    await act(async () => view.rerender(<DiscParticipantsHeader discId="new" t={t} />));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryByText(/disc.follows/)).toBeNull();
+    await waitFor(() => expect(list).toHaveBeenLastCalledWith('new'));
+  });
+
   it('marks only the stale CLI and clears its open details on refresh', async () => {
     const peer = {
       id: 8, agent_type: 'Codex', session_id: 'codex-b', role: 'agent', status: 'active',

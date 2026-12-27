@@ -11,7 +11,7 @@ const SLUG: &str = "docroms/kronn";
 
 /// What GitHub answered about two commits of this repository, cut to the fields
 /// that are read.
-fn recorded(name: &str) -> Value {
+pub(super) fn recorded(name: &str) -> Value {
     let text = match name {
         "green" => include_str!("pull_request_ci_test/green.json"),
         _ => include_str!("pull_request_ci_test/red.json"),
@@ -211,10 +211,10 @@ fn a_text_from_github_stays_one_quoted_line() {
 
 /// Two rooms of a project on GitHub whose plans link pull request 12, one in
 /// French and one in English, and a room of no project that links it too.
-async fn rooms(project: &str) -> AppState {
+pub(super) async fn rooms(project: &str) -> AppState {
     rooms_with_db(project, Database::open_in_memory().unwrap()).await
 }
-async fn rooms_with_db(project: &str, database: Database) -> AppState {
+pub(super) async fn rooms_with_db(project: &str, database: Database) -> AppState {
     let db = Arc::new(database);
     let project = project.to_string();
     set_grant(&project, GithubConnectionMode::StoredToken, Some("fixture"));
@@ -248,7 +248,7 @@ async fn rooms_with_db(project: &str, database: Database) -> AppState {
     .unwrap();
     test_app_arc(db)
 }
-fn test_app(database: Database) -> AppState {
+pub(super) fn test_app(database: Database) -> AppState {
     test_app_arc(Arc::new(database))
 }
 fn test_app_arc(db: Arc<Database>) -> AppState {
@@ -260,12 +260,12 @@ fn test_app_arc(db: Arc<Database>) -> AppState {
     )
 }
 
-async fn pass(state: &AppState, api_base: &str) -> anyhow::Result<()> {
+pub(super) async fn pass(state: &AppState, api_base: &str) -> anyhow::Result<()> {
     check_once(state, api_base, &mut Attempts::new()).await
 }
 
 /// GitHub as `payload` recorded it, for pull request 12.
-async fn github(server: &MockServer, payload: &Value, state: &str, mergeable: &str) {
+pub(super) async fn github(server: &MockServer, payload: &Value, state: &str, mergeable: &str) {
     server.reset().await;
     let head = payload["head"].as_str().unwrap();
     let commit = format!("/repos/{SLUG}/commits/{head}");
@@ -304,7 +304,7 @@ async fn github(server: &MockServer, payload: &Value, state: &str, mergeable: &s
     }
 }
 
-fn in_progress(payload: &Value) -> Value {
+pub(super) fn in_progress(payload: &Value) -> Value {
     let mut payload = payload.clone();
     payload["workflow_runs"]["workflow_runs"][0]["status"] = json!("in_progress");
     payload["workflow_runs"]["workflow_runs"][0]["conclusion"] = Value::Null;
@@ -313,7 +313,7 @@ fn in_progress(payload: &Value) -> Value {
     payload
 }
 
-async fn messages(state: &AppState, room: &'static str) -> Vec<String> {
+pub(super) async fn messages(state: &AppState, room: &'static str) -> Vec<String> {
     state
         .db
         .with_conn(move |conn| {
@@ -1031,7 +1031,7 @@ fn check_transient_git(conn: &Connection) -> anyhow::Result<()> {
         ..Revision::default()
     };
     let send = |obs: &Observation, revision: &Revision| {
-        tell_rooms(conn, &linked, obs, &Detail::default(), revision)
+        tell_rooms(conn, &linked, obs, &Detail::default(), revision, None)
     };
     send(&seen, &failed)?;
     seen.verdict = verdict_of(&recorded("green"));

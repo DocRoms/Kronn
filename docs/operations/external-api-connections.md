@@ -262,7 +262,7 @@ those tokens ahead of the call.
   tokens** in the plugin list header (`POST /api/mcps/check-tokens`). The desktop
   app starts the same scheduler.
   [src: file: backend/src/core/token_checks.rs:316-334#spawn_scheduler]
-  [src: file: backend/src/lib.rs:2492-2494#check_token]
+  [src: file: backend/src/lib.rs:2501-2503#check_token]
 - **What it sends.** One authenticated GET to the connection's own provider,
   through the same ApiCall path as any call (SSRF policy, secret injection and
   OAuth / token-exchange refresh included), with the 15 s timeout of the
@@ -331,7 +331,7 @@ those tokens ahead of the call.
   generation accepts the connection's id, alias or display name; a refusal
   lists the connections that can generate the requested modality.
   [src: file: backend/src/api/orchestration.rs:25536-25545#task_worker_catalogue]
-  [src: file: backend/scripts/disc-introspection-mcp.py:6691-6706#call_agent_list]
+  [src: file: backend/scripts/disc-introspection-mcp.py:6718-6733#call_agent_list]
   [src: file: backend/src/db/external_api_connections.rs:201-219#resolve]
   [src: file: backend/src/api/media.rs:152-221#ConnectionReference]
   [src: file: backend/src/api/media.rs:513-542#usable_connections]
