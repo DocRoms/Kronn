@@ -25,6 +25,8 @@ export interface ConfirmDialogProps<L extends string = string> {
   cancelLabel?: string | undefined;
   tone?: ConfirmTone | undefined;
   onConfirm: () => void;
+  /** A second way on, between Cancel and the action: "Discard" beside "Save". */
+  otherAction?: { label: string; onSelect: () => void } | undefined;
   /** Cancel, Escape, the cross and the scrim. */
   onCancel: () => void;
   size?: DialogSize;
@@ -38,7 +40,7 @@ export interface ConfirmDialogProps<L extends string = string> {
  *  dialog or a drawer it is opened from. For a promise, see useConfirm. */
 export function ConfirmDialog<L extends string>({
   open, title, message, children, confirmLabel, cancelLabel, tone = 'danger', onConfirm, onCancel, size = 'sm',
-  initialFocus,
+  initialFocus, otherAction,
 }: ConfirmDialogProps<L>) {
   const { t } = useT();
   const cancelRef = useRef<HTMLButtonElement>(null);
@@ -56,6 +58,7 @@ export function ConfirmDialog<L extends string>({
       footer={(
         <>
           <Button ref={cancelRef} variant="neutral" onClick={onCancel}>{cancelLabel ?? t('ui.confirm.cancel')}</Button>
+          {otherAction && <Button variant="danger" onClick={otherAction.onSelect}>{otherAction.label}</Button>}
           <Button variant={tone} onClick={onConfirm}>{confirmLabel}</Button>
         </>
       )}

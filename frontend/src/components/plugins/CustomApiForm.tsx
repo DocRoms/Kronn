@@ -37,7 +37,7 @@ export function CustomApiForm({ state }: { state: McpPageState }) {
     authKindOf, setAuthKindBy, slugEnvKey,
     addMcpGlobal, setAddMcpGlobal, addMcpProjectIds, setAddMcpProjectIds,
     addMcpIncludeGeneral, setAddMcpIncludeGeneral, addScopeChosen,
-    handleAddMcpFromRegistry, resetAddMcp, setAddMcpSelected,
+    handleAddMcpFromRegistry, resetAddMcp, backToCatalogue,
     installedAgentTypes, configLanguage, projects, trackAssistantConversation,
   } = state;
   const isEditing = !!editingCustomServerId;
@@ -443,7 +443,7 @@ export function CustomApiForm({ state }: { state: McpPageState }) {
           {editingCustomServerId ? t('mcp.custom.saveEdit') : t('mcp.custom.save')}
         </Button>
         {/* Adding: back to the catalogue, as from a registry plugin's step. Editing: leave the edit. */}
-        <Button onClick={() => { if (isEditing) resetAddMcp(); else setAddMcpSelected(null); }}>
+        <Button onClick={isEditing ? resetAddMcp : backToCatalogue}>
           {t('mcp.back')}
         </Button>
         {scopeMissing && (

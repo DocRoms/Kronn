@@ -907,13 +907,18 @@ describe('PlanningPage', () => {
 
     fireEvent.click(trigger);
     const input = screen.getByRole('textbox', { name: 'planning.taskTitle' });
-    fireEvent.change(input, { target: { value: 'Preserved draft' } });
+    fireEvent.change(input, { target: { value: 'A draft' } });
     fireEvent.keyDown(input, { key: 'Escape' });
+    // KT-1909 — a typed title is asked about; keeping it keeps the dialog.
+    fireEvent.click(screen.getByRole('button', { name: 'form.unsaved.keep' }));
+    expect(input).toHaveValue('A draft');
+    fireEvent.keyDown(input, { key: 'Escape' });
+    fireEvent.click(screen.getByRole('button', { name: 'form.unsaved.discard' }));
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(trigger).toHaveFocus();
 
     fireEvent.click(trigger);
-    expect(screen.getByRole('textbox', { name: 'planning.taskTitle' })).toHaveValue('Preserved draft');
+    expect(screen.getByRole('textbox', { name: 'planning.taskTitle' })).toHaveValue('');
     const backdrop = screen.getByRole('dialog').parentElement;
     expect(backdrop).toHaveClass('planning-create-modal-backdrop');
     fireEvent.mouseDown(backdrop!);

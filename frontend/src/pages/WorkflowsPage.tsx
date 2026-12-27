@@ -8,6 +8,7 @@ import { AGENT_SETTINGS_ANCHOR, agentBlockText, agentLaunchBlock, quickPromptLau
 import type { ToastOptions } from '../hooks/toastTypes';
 import { useIsMobile } from '../hooks/useMediaQuery';
 import { usePersistentSidebarOpen } from '../hooks/usePersistentSidebarOpen';
+import { guardOpenForms } from '../lib/unsavedForms';
 import { useT } from '../lib/I18nContext';
 import { isNoOpRun, isWorkflowRunning } from '../lib/runFilters';
 import { workflows as workflowsApi, discussions as discussionsApi, quickPrompts as quickPromptsApi, quickApis as quickApisApi, quickExecs as quickExecsApi, mcps as mcpsApi, skills as skillsApi, projects as projectsApi, profiles as profilesApi, directives as directivesApi, externalApi as externalApiConnections, autoTriggersApi } from '../lib/api';
@@ -2862,7 +2863,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
     setEditingDirective(null);
   };
 
-  const openAutomationCreation = (kind: AutomationTab) => {
+  const startAutomationCreation = (kind: AutomationTab) => {
     clearAutomationEditors();
     setShowAutomationActions(false);
     setSelectedId(null);
@@ -2884,7 +2885,8 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
   };
 
   // A Quick API needs an API plugin: without one, its section says where to set one up.
-  const createAutomation = (kind: AutomationTab) => {
+  const openAutomationCreation = (kind: AutomationTab) => guardOpenForms(() => startAutomationCreation(kind));
+  const createAutomation = (kind: AutomationTab) => guardOpenForms(() => {
     if (kind !== 'quickApis' || availableApiPlugins.length > 0) {
       openAutomationCreation(kind);
       return;
@@ -2893,7 +2895,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
     setShowAutomationActions(false);
     setTab('quickApis');
     setSelectedQuickApiId(null);
-  };
+  });
   // Loaded and holding nothing: a list still loading is not empty.
   const kindIsEmpty = (kind: EmptyableKind) => {
     const list = kind === 'workflows' ? workflowList
@@ -2903,7 +2905,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
   };
 
   // Choosing a type on the type chip also opens its list; "All" lifts it.
-  const selectAutomationKind = (kind: AutomationTab) => {
+  const selectAutomationKind = (kind: AutomationTab) => guardOpenForms(() => {
     clearAutomationEditors();
     setTab(kind);
     setAutomationKindFilter(kind);
@@ -2923,7 +2925,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
     } else {
       setSelectedQuickExecId(null);
     }
-  };
+  });
 
   const toggleAutomationSection = (section: string) => {
     setCollapsedAutomationSections(current => {
@@ -2965,7 +2967,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
     setTab('skills');
     setSelectedSkillId(skill.id);
   };
-  const openAutomationResource = (resource: AutomationResource) => {
+  const openAutomationResource = (resource: AutomationResource) => guardOpenForms(() => {
     // Feeds the Recent chip and the "last opened" sort.
     const opened = withAutomationOpened(automationLastOpened, resource.id);
     setAutomationLastOpened(opened);
@@ -2991,7 +2993,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
       setTab('directives');
       setSelectedDirectiveId(resource.directive.id);
     }
-  };
+  });
 
   // What the list shows on its own: the skills no project uses are counted
   // only once a search brings them in (see `automationSections`).
@@ -3133,9 +3135,11 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
       const copy = await workflowsApi.clone(workflow.id, copyName(workflow.name, workflows), workflow.project_id);
       toastProp?.(t('automation.duplicateDone', copy.name), 'success');
       refetch();
-      clearAutomationEditors();
-      setTab('workflows');
-      void openDetail(copy.id);
+      guardOpenForms(() => {
+        clearAutomationEditors();
+        setTab('workflows');
+        void openDetail(copy.id);
+      });
     } catch (e) {
       toastProp?.(userError(e), 'error');
     }
@@ -3159,7 +3163,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
       });
       toastProp?.(t('automation.duplicateDone', copy.name), 'success');
       refetchQP();
-      openQuickPrompt(copy);
+      guardOpenForms(() => openQuickPrompt(copy));
     } catch (e) {
       toastProp?.(userError(e), 'error');
     }
@@ -3920,7 +3924,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
                   undefined,
                   Math.max(RUN_FETCH_PAGE_SIZE, detailRunPageCount),
                 )}
-                onEdit={section => { setEditSection(section ?? null); setEditingWorkflow(detailWorkflow); }}
+                onEdit={section => guardOpenForms(() => { setEditSection(section ?? null); setEditingWorkflow(detailWorkflow); })}
                 projects={projects}
                 {...(configLanguage === undefined ? {} : { configLanguage })}
                 {...(onNavigatePage === undefined ? {} : { onNavigatePage })}
@@ -3929,14 +3933,14 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
                 triggering={triggering === detailWorkflow.id}
                 {...(agentAccess === undefined ? {} : { agentAccess })}
                 {...(onNavigateToBatch === undefined ? {} : { onNavigateToBatch })}
-                onNavigateToWorkflow={(wfId) => openDetail(wfId)}
-                onNavigateToRun={(wfId, runId) => openDetail(wfId, runId)}
+                onNavigateToWorkflow={(wfId) => guardOpenForms(() => { void openDetail(wfId); })}
+                onNavigateToRun={(wfId, runId) => guardOpenForms(() => { void openDetail(wfId, runId); })}
                 focusRunId={focusRunId}
                 {...(toastProp === undefined ? {} : { toast: toastProp })}
                 onToggleEnabled={enabled => { void setDetailEnabled(detailWorkflow.id, enabled); }}
                 onGateDecided={() => { setLiveRun(null); refetchWorkflowList(); }}
-                onBack={() => setSelectedId(null)}
-                onClose={() => setSelectedId(null)}
+                onBack={() => guardOpenForms(() => setSelectedId(null))}
+                onClose={() => guardOpenForms(() => setSelectedId(null))}
                 onDelete={() => {
                   const wf = detailWorkflow;
                   void confirmDelete(wf.name, async () => {
@@ -4174,7 +4178,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
                               },
                             },
                           }}
-                          onClose={() => setSelectedQuickPromptId(null)}
+                          onClose={() => guardOpenForms(() => setSelectedQuickPromptId(null))}
                         />
                       ) : (
                       <div className="qp-card-header">
@@ -4652,7 +4656,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
                               },
                             },
                           }}
-                          onClose={() => setSelectedQuickApiId(null)}
+                          onClose={() => guardOpenForms(() => setSelectedQuickApiId(null))}
                         />
                       ) : (
                       <div className="qp-card-header">
@@ -5076,7 +5080,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
                               },
                             },
                           }}
-                          onClose={() => setSelectedQuickExecId(null)}
+                          onClose={() => guardOpenForms(() => setSelectedQuickExecId(null))}
                         />
                       ) : (
                       <div className="qp-card-header">

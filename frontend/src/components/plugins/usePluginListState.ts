@@ -470,8 +470,8 @@ export function usePluginListState({ projects, mcpOverview, mcpRegistry, refetch
     }
   };
 
-  const handleSaveSecrets = async () => {
-    if (!editingEnvId) return;
+  const handleSaveSecrets = async (): Promise<boolean> => {
+    if (!editingEnvId) return false;
     setEditingEnvLoading(true);
     try {
       // 0.8.6 — For Custom plugins, filter the env on save to ONLY the
@@ -492,10 +492,12 @@ export function usePluginListState({ projects, mcpOverview, mcpRegistry, refetch
       await mcpsApi.updateConfig(editingEnvId, { env: envToSend });
       setEditingEnvId(null);
       refetchMcps();
+      return true;
     } catch (e) {
-      if (isStrongDeclined(e)) return;
+      if (isStrongDeclined(e)) return false;
       console.warn('Failed to save secrets:', e);
       toast(t('common.actionFailed', localizedRefusal(e, t)), 'error');
+      return false;
     } finally {
       setEditingEnvLoading(false);
     }
@@ -533,15 +535,17 @@ export function usePluginListState({ projects, mcpOverview, mcpRegistry, refetch
     }
   };
 
-  const handleSaveContext = async () => {
-    if (!contextEditor) return;
+  const handleSaveContext = async (): Promise<boolean> => {
+    if (!contextEditor) return false;
     setContextSaving(true);
     try {
       await mcpsApi.updateContext(contextEditor.projectId, contextEditor.slug, contextEditor.content);
       setContextEditor(null);
+      return true;
     } catch (e) {
       console.warn('Failed to save context:', e);
       toast(t('common.actionFailed', localizedRefusal(e, t)), 'error');
+      return false;
     } finally {
       setContextSaving(false);
     }

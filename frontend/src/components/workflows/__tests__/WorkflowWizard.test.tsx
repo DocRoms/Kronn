@@ -688,6 +688,9 @@ describe('WorkflowWizard — navigation', () => {
     fireEvent.click(screen.getByText('wiz.next'));
 
     fireEvent.click(screen.getByText('common.cancel'));
+    // A name was typed: it is not lost without a word (KT-1909).
+    expect(onCancel).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'form.unsaved.discard' }));
     expect(onCancel).toHaveBeenCalledTimes(1);
     expect(screen.getByText('wiz.previous')).toBeInTheDocument();
   });

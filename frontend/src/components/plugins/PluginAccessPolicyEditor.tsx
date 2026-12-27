@@ -4,6 +4,7 @@ import type {
   AgentType, ApiAccessPolicy, ApiAccessRule, ApiAccessSubject, ApiEndpoint, ApiEndpointAccess,
 } from '../../types/generated';
 import { AGENT_LABELS, ALL_AGENT_TYPES } from '../../lib/constants';
+import { useDirtyForm } from '../../hooks/useDirtyForm';
 import { useAsyncGuard } from '../../hooks/useAsyncGuard';
 import { Button } from '../ui/Button';
 import { IconButton } from '../ui/IconButton';
@@ -83,8 +84,13 @@ export function PluginAccessPolicyEditor({ t, serverId, endpoints, policy, onSav
   const [newMethod, setNewMethod] = useState('GET');
   const [newPath, setNewPath] = useState('');
 
-  const save = useAsyncGuard(async () => { await onSave(serverId, draft); });
+  const save = useAsyncGuard(async () => onSave(serverId, draft));
   const dirty = JSON.stringify(draft) !== JSON.stringify(policy);
+  const form = useDirtyForm({
+    current: { draft, newPath },
+    initial: { draft: policy, newPath: '' },
+    save: dirty && !newPath.trim() ? async () => (await save()) === true : undefined,
+  });
 
   const ruleOf = (endpoint: { method: string; path: string }): ApiEndpointAccess | undefined =>
     draft?.endpoints.find(e => sameEndpoint(e, endpoint));
@@ -104,7 +110,8 @@ export function PluginAccessPolicyEditor({ t, serverId, endpoints, policy, onSav
   };
 
   return (
-    <section className="mcp-detail-section mcp-access-policy" data-testid="mcp-access-policy">
+    <section {...form.track} className="mcp-detail-section mcp-access-policy" data-testid="mcp-access-policy">
+      {form.dialog}
       <h3 className="mcp-detail-section-title"><Lock size={12} />{t('mcp.access.title')}</h3>
       <label className="mcp-access-toggle">
         <input
@@ -163,7 +170,7 @@ export function PluginAccessPolicyEditor({ t, serverId, endpoints, policy, onSav
         </div>
       </>}
       <div className="mcp-advanced-actions">
-        <Button size="sm" icon={<Save size={12} />} data-testid="mcp-access-save" disabled={!dirty} onClick={() => void save()}>
+        <Button size="sm" icon={<Save size={12} />} data-testid="mcp-access-save" disabled={!dirty} onClick={() => void form.hold(save)}>
           {t('mcp.save')}
         </Button>
       </div>

@@ -26,6 +26,8 @@ import {
 import { discussions as discussionApi, orchestration, planning, type CampaignView, type RoomTaskProject } from '../lib/api';
 import { campaignForTask } from '../lib/roomCampaigns';
 import { listAllPlanningTasks } from '../lib/planningPages';
+import { guardOpenForms } from '../lib/unsavedForms';
+import { useDirtyForm } from '../hooks/useDirtyForm';
 import { useT } from '../lib/I18nContext';
 import { useIsMobile } from '../hooks/useMediaQuery';
 import { useCollectionSidebarOpen } from '../hooks/usePersistentSidebarOpen';
@@ -311,37 +313,49 @@ function PlanningPageView({
       .map(item => item.task);
   }, [quickTitle, tasks]);
 
-  const selectTask = (taskId: string) => {
-    setSelectedId(taskId);
-  };
+  const selectTask = (taskId: string | null) => guardOpenForms(() => setSelectedId(taskId));
 
-  const createQuickTask = async () => {
+  const createQuickTask = async (): Promise<boolean> => {
     const title = quickTitle.trim();
-    if (!title || creatingRef.current) return;
+    if (!title || creatingRef.current) return false;
     creatingRef.current = true;
     setCreating(true);
     try {
       const created = await planning.create({ title, priority: quickPriority, status: 'idea' });
       setTasks(previous => [...previous, created]);
       refreshTasks();
+      createForm.release();
       setQuickTitle('');
       setCreateModalOpen(false);
       // KT-2329 — the new task opens, as every collection opens what it just created.
       setSelectedId(created.id);
       toast(t('planning.created'), 'success');
+      return true;
     } catch (cause) {
       toast(userError(cause), 'error');
+      return false;
     } finally {
       creatingRef.current = false;
       setCreating(false);
     }
   };
 
+  const createForm = useDirtyForm({
+    current: { quickTitle, quickPriority },
+    save: quickTitle.trim() && !creating ? createQuickTask : undefined,
+    enabled: createModalOpen,
+  });
+  const leaveCreateModal = () => {
+    setQuickTitle('');
+    setCreateModalOpen(false);
+  };
   const closeCreateModal = () => {
-    if (!creatingRef.current) setCreateModalOpen(false);
+    if (!creatingRef.current) createForm.guard(leaveCreateModal);
   };
 
   const handleCreateModalKeyDown = (event: React.KeyboardEvent<HTMLElement>) => {
+    // A question asked above the dialog bubbles here through React: it is not this dialog's key.
+    if (!event.currentTarget.contains(event.target as Node)) return;
     if (event.key === 'Escape') {
       event.preventDefault();
       closeCreateModal();
@@ -384,13 +398,15 @@ function PlanningPageView({
   });
 
   // KT-1901 — the header's status step and the form's Save make the same call.
-  const saveDetail = async (taskId: string, patch: Parameters<typeof planning.update>[1]) => {
+  const saveDetail = async (taskId: string, patch: Parameters<typeof planning.update>[1]): Promise<boolean> => {
     setSaving(true);
     try {
       await updateTask(taskId, patch);
       toast(t('planning.saved'), 'success');
+      return true;
     } catch (cause) {
       toast(userError(cause), 'error');
+      return false;
     } finally {
       setSaving(false);
     }
@@ -460,7 +476,7 @@ function PlanningPageView({
   });
   const { confirm: askConfirm, dialog: confirmDialog } = useConfirm();
   // KT-2330 — starting a task that still waits on others asks first, naming them.
-  const saveTaskPatch = async (task: PlanningTaskDetail, patch: TaskPatch) => {
+  const saveTaskPatch = async (task: PlanningTaskDetail, patch: TaskPatch): Promise<boolean> => {
     const waitingOn = task.status === 'in_progress' || patch.status !== 'in_progress' ? [] : openBlockers(task);
     if (waitingOn.length > 0) {
       const names = waitingOn
@@ -472,9 +488,9 @@ function PlanningPageView({
         confirmLabel: t('planning.startBlocked.action', task.reference),
         tone: 'primary',
       });
-      if (!confirmed) return;
+      if (!confirmed) return false;
     }
-    await saveDetail(task.id, patch);
+    return saveDetail(task.id, patch);
   };
   // KT-2243 — a task that runs is never archived: the dialog says why instead.
   const [unarchivable, setUnarchivable] = useState<PlanningTaskSummary | null>(null);
@@ -685,7 +701,7 @@ function PlanningPageView({
                       launching={launchLoading}
                       linkControlId={linkControlId}
                       details={sidePanel.details}
-                      onClose={() => setSelectedId(null)}
+                      onClose={() => selectTask(null)}
                       onStep={patch => void saveTaskPatch(detail, patch)}
                       onHandToAgent={discussionId => void handToAgent(detail, discussionId)}
                       onArchive={() => { void archiveRef.current(detail).catch(error => toast(userError(error), 'error')); }}
@@ -835,7 +851,9 @@ function PlanningPageView({
             aria-labelledby="planning-create-modal-title"
             aria-describedby="planning-create-modal-hint"
             onKeyDown={handleCreateModalKeyDown}
+            {...createForm.track}
           >
+            {createForm.dialog}
             <header className="planning-create-modal-header">
               <div className="planning-create-modal-heading">
                 <span className="planning-create-modal-icon" aria-hidden="true"><Target size={16} /></span>
@@ -854,7 +872,7 @@ function PlanningPageView({
                 <X size={16} />
               </button>
             </header>
-            <form onSubmit={event => { event.preventDefault(); void createQuickTask(); }}>
+            <form onSubmit={event => { event.preventDefault(); void createForm.hold(createQuickTask); }}>
               <div className="planning-create-modal-body">
                 <label htmlFor="planning-create-title">{t('planning.taskTitle')}</label>
                 <input
@@ -877,8 +895,10 @@ function PlanningPageView({
                 {quickTitle.trim() && duplicateCandidates.length > 0 && <div className="planning-duplicates">
                   <span>{t('planning.possibleDuplicates')}</span>
                   {duplicateCandidates.map(task => <button type="button" key={task.id} onClick={() => {
-                    selectTask(task.id);
-                    setCreateModalOpen(false);
+                    createForm.guard(() => {
+                      setSelectedId(task.id);
+                      leaveCreateModal();
+                    });
                   }}>{task.reference} · {task.title}</button>)}
                 </div>}
               </div>
@@ -1085,7 +1105,7 @@ interface DetailProps {
   saving: boolean;
   /** Id for the "Link a discussion" control, which the header's shortcut focuses. */
   linkControlId: string;
-  onSave: (patch: Parameters<typeof planning.update>[1]) => Promise<void>;
+  onSave: (patch: Parameters<typeof planning.update>[1]) => Promise<boolean>;
   onToggleDod: (dodId: string, completed: boolean, evidence?: string) => Promise<void>;
   onCreateSubtask: (title: string) => Promise<void>;
   onAddBlocker: (blockerTaskId: string) => Promise<void>;
@@ -1200,8 +1220,17 @@ function PlanningDetailForm({
     })),
   });
 
+  // A subtask or a blocker being typed has its own button: Save does not send it.
+  const drafts = [subtaskTitle.trim(), blockerReference.trim()].filter(Boolean);
+  const form = useDirtyForm({
+    current: { edits, drafts },
+    initial: { edits: {}, drafts: [] },
+    save: !saving && title.trim() && Object.keys(edits).length > 0 && drafts.length === 0 ? () => onSave(edits) : undefined,
+  });
+
   return (
-    <div className="planning-detail-form">
+    <div {...form.track} className="planning-detail-form">
+      {form.dialog}
       {task.parent_id && (
         <button
           type="button"
@@ -1566,7 +1595,7 @@ function PlanningDetailForm({
         className="planning-save"
         icon={saving ? <Loader2 className="spin" /> : <Check />}
         disabled={saving || !title.trim() || Object.keys(edits).length === 0}
-        onClick={() => void onSave(edits)}
+        onClick={() => void form.hold(() => onSave(edits))}
       >
         {t('common.save')}
       </Button>

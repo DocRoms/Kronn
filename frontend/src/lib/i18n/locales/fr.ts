@@ -9158,6 +9158,11 @@ Terminez par [SIGNAL: OK].`,
 
   // ── Shared collection shell (sidebar de collection + vue détaillée) ──
   'collection.favorites': 'Favoris',
+  'form.unsaved.title': 'Modifications non enregistrées',
+  'form.unsaved.message': 'Votre saisie n’est pas encore enregistrée.',
+  'form.unsaved.save': 'Enregistrer',
+  'form.unsaved.discard': 'Abandonner',
+  'form.unsaved.keep': 'Continuer la saisie',
   'common.loadFailed.title': 'Chargement impossible',
   'common.loadFailed.titleOf': 'Chargement impossible : {0}',
   'common.loadFailed.hint': 'Kronn n’a pas pu lire ces informations. Rien n’a été supprimé : réessayez.',

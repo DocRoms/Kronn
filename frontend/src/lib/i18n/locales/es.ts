@@ -9145,6 +9145,11 @@ Termina con [SIGNAL: OK].`,
 
   // ── Shell de colección compartido (barra lateral + vista de detalle) ──
   'collection.favorites': 'Favoritos',
+  'form.unsaved.title': 'Cambios sin guardar',
+  'form.unsaved.message': 'Lo que ha escrito aún no está guardado.',
+  'form.unsaved.save': 'Guardar',
+  'form.unsaved.discard': 'Descartar',
+  'form.unsaved.keep': 'Seguir editando',
   'common.loadFailed.title': 'No se pudo cargar',
   'common.loadFailed.titleOf': 'No se pudo cargar: {0}',
   'common.loadFailed.hint': 'Kronn no pudo leer esta información. No se ha eliminado nada: inténtelo de nuevo.',

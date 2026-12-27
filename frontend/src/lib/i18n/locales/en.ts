@@ -9145,6 +9145,11 @@ End with [SIGNAL: OK].`,
 
   // ── Shared collection shell (collection sidebar + detail view) ──
   'collection.favorites': 'Favorites',
+  'form.unsaved.title': 'Unsaved changes',
+  'form.unsaved.message': 'What you entered here is not saved yet.',
+  'form.unsaved.save': 'Save',
+  'form.unsaved.discard': 'Discard changes',
+  'form.unsaved.keep': 'Keep editing',
   'common.loadFailed.title': 'Could not load',
   'common.loadFailed.titleOf': 'Could not load: {0}',
   'common.loadFailed.hint': 'Kronn could not read this information. Nothing was deleted: try again.',

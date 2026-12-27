@@ -1742,6 +1742,7 @@ describe('McpPage', () => {
     fireEvent.click(tile());
     expect(screen.getByPlaceholderText(/Salesforce Sales API/)).toHaveValue('MyAPI');
     fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+    fireEvent.click(screen.getByRole('button', { name: 'Abandonner' }));
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(trigger).toHaveFocus();
   });
@@ -2794,6 +2795,7 @@ describe('McpPage', () => {
     expect(screen.getByTestId('mcp-add-submit')).toBeEnabled();
 
     fireEvent.click(screen.getByRole('button', { name: 'Retour' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Abandonner' }));
     fireEvent.click(screen.getByText('Other tool'));
     const scope = screen.getByTestId('mcp-add-scope');
     expect(screen.getByTestId('mcp-add-scope-general')).toHaveAttribute('aria-pressed', 'false');

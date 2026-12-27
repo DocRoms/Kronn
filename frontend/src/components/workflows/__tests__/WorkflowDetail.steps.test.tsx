@@ -343,6 +343,7 @@ describe('WorkflowDetail — focused steps pipeline', () => {
     );
     fireEvent.change(nameInput!, { target: { value: 'discard_me' } });
     fireEvent.click(screen.getByText('common.cancel'));
+    fireEvent.click(screen.getByRole('button', { name: 'form.unsaved.discard' }));
 
     expect(workflowsApi.update).not.toHaveBeenCalled();
     expect(screen.getByRole('tab', { name: 'markdown.preview' }))

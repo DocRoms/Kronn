@@ -26,6 +26,7 @@ import { TokenCheckStatus } from './TokenCheckStatus';
 import { ScanUnavailablePanel, SecurityScanPanel } from '../security/SecurityScanPanel';
 import type { McpPageState } from './useMcpPageState';
 import { usePlural } from '../settings/usePlural';
+import { useDirtyForm } from '../../hooks/useDirtyForm';
 import { useT } from '../../lib/I18nContext';
 
 /**
@@ -47,7 +48,7 @@ export function PluginDetailPanel({ cfg, state }: { cfg: McpConfigDisplay; state
     setCustomName, setCustomBaseUrl, setCustomDescription, setCustomDocsUrl,
     setCustomFields, setReplacingFields, setCustomEndpoints, setCustomHeaders, setCustomTestEndpoint, setCustomAuth,
     setAddMcpGlobal, setAddMcpIncludeGeneral, setAddMcpProjectIds,
-    handleDeleteMcpConfig, setSelectedConfigId, resetAddMcp, setPortabilityMode,
+    handleDeleteMcpConfig, setSelectedConfigId, setPortabilityMode,
     editingEnvId, setEditingEnvId, editingEnv, setEditingEnv, editingEnvLoading, editingEnvError, visibleFields, setVisibleFields,
     handleStartEditSecrets, handleSaveSecrets, toggleFieldVisibility,
     handleToggleConfigGlobal, handleToggleConfigGeneral, handleToggleConfigProject, handleSetHostSync,
@@ -82,10 +83,12 @@ export function PluginDetailPanel({ cfg, state }: { cfg: McpConfigDisplay; state
   const isEditingThisCustom = editingCustomServerId === cfg.server_id;
   // Closing the modal (backdrop / X) always cancels an in-flight
   // edit so stale form state can't leak into the next open.
-  const closePluginModal = () => {
-    if (editingCustomServerId) resetAddMcp();
-    setSelectedConfigId(null);
-  };
+  const closePluginModal = () => setSelectedConfigId(null);
+  const secretsForm = useDirtyForm({
+    current: editingEnv,
+    enabled: editingEnvId === cfg.id,
+    save: editingEnvLoading ? undefined : handleSaveSecrets,
+  });
   const serverIncomp = mcpOverview.incompatibilities.filter(i => i.server_id === cfg.server_id);
   const security = securityByConfig[cfg.id];
   const isProbing = probingConfigId === cfg.id;
@@ -286,7 +289,9 @@ export function PluginDetailPanel({ cfg, state }: { cfg: McpConfigDisplay; state
           onClick={() => setActiveTab(tab)}
         >{t(`mcp.tab.${tab}`)}</button>)}
       </div>}
-      <div className="mcp-detail-body" data-active-tab={activeTab}>
+      {secretsForm.dialog}
+      {isEditingThisCustom && state.addForm.dialog}
+      <div className="mcp-detail-body" data-active-tab={activeTab} {...(isEditingThisCustom ? state.addForm.track : secretsForm.track)}>
         {/* Refonte 2b — EDIT mode renders the hoisted custom
             form IN PLACE of the view body. ISO with MCP env
             editing: everything happens here, no jump to the
@@ -639,8 +644,8 @@ export function PluginDetailPanel({ cfg, state }: { cfg: McpConfigDisplay; state
             {editingEnvId === cfg.id && (
               <div className="flex-row gap-3 mt-4">
                 {/* KT-1925 — the header's Tester is this panel's one solid action: saving keys and Cancel are neutral. */}
-                <Button size="sm" icon={<Save size={12} />} onClick={handleSaveSecrets} disabled={editingEnvLoading}>{editingEnvLoading ? t('mcp.saving') : t('mcp.save')}</Button>
-                <Button size="sm" onClick={() => setEditingEnvId(null)}>{t('mcp.cancel')}</Button>
+                <Button size="sm" icon={<Save size={12} />} onClick={() => void secretsForm.hold(handleSaveSecrets)} disabled={editingEnvLoading}>{editingEnvLoading ? t('mcp.saving') : t('mcp.save')}</Button>
+                <Button size="sm" onClick={() => secretsForm.guard(() => setEditingEnvId(null))}>{t('mcp.cancel')}</Button>
               </div>
             )}
           </div>
