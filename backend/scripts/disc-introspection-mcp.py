@@ -3590,14 +3590,16 @@ def _turn_copies(disc_id, session_id, messages):
 def _answered_turns(disc_id, session_id, ids):
     for message_id in ids:
         key = (disc_id, session_id, message_id)
-        if key in _TURN_COPIES:
-            _TURN_COPIES[key] = (_TURN_COPIES[key][0], "answered")
         pending = _PENDING_READ_SORT_ORDER_BY_DISC.get(disc_id)
         if pending and key in pending.get("copies", {}):
             # Answering one of its messages proves the batch was read.
             for staged in (_PENDING_READ_SORT_ORDER_BY_DISC, _PENDING_AWARENESS_ACK_BY_DISC):
                 if disc_id in staged:
                     staged[disc_id]["crossed"] = False
+            # Now, not at the next call: this one may listen right after posting.
+            _ack_pending_read_cursors(_CURRENT_RPC_SEQUENCE)
+        if key in _TURN_COPIES:
+            _TURN_COPIES[key] = (_TURN_COPIES[key][0], "answered")
 
 
 def _repeat_as_reminders(disc_id, session_id, messages, copies):

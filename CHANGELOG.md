@@ -202,8 +202,8 @@ Release notes for 0.9.3 and earlier are available in the
 - Dictation: spoken text is transcribed correctly again in Chromium browsers,
   where the speech engine returned repeated or meaningless words (KT-1143).
 - Discussions: an agent waiting for a reply keeps listening while it uses other
-  Kronn tools, instead of having to start the wait again after each one
-  (KT-2692).
+  Kronn tools, instead of having to start the wait again after each one. A
+  reply that then waits no longer gets back the message it answers (KT-2692).
 - Agents: a model reached through a named connection receives its identity
   once instead of twice, and is no longer told to load a family of tools when
   every tool is already declared (KT-2694).

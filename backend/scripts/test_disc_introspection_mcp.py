@@ -14938,9 +14938,12 @@ class WaitOutsideLlmLoopTests(unittest.TestCase):
 
     def test_answering_a_crossed_delivery_prevents_its_repeat(self):
         self._wait_with_calls([([self._request(2, "disc_meta")], [7])])
+        self.mod._CURRENT_RPC_SEQUENCE = 99
+        self.addCleanup(setattr, self.mod, "_CURRENT_RPC_SEQUENCE", None)
         self.mod._answered_turns("room", "s", ["m7"])
-        self._call_between()
+        # Before any other call: an append that answers then listens itself.
         self.assertEqual(self.mod._read_cursor("room"), 7)
+        self.assertEqual(self.mod._PENDING_READ_SORT_ORDER_BY_DISC, {})
 
     def test_a_wait_does_not_return_for_turns_already_answered(self):
         self.mod._TURN_COPIES[("room", "s", "m7")] = (
