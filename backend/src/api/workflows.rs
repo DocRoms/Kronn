@@ -2925,6 +2925,7 @@ async fn validate_refs(
     steps: &[WorkflowStep],
     on_failure: &[WorkflowStep],
     project_id: Option<String>,
+    own_id: Option<String>,
     check_objects: bool,
 ) -> Result<(), String> {
     crate::workflows::refs::validate_syntax(wf_refs)?;
@@ -2936,7 +2937,12 @@ async fn validate_refs(
     state
         .db
         .with_read_conn(move |conn| {
-            crate::workflows::refs::validate_in_db(conn, &wf_refs, project_id.as_deref())
+            crate::workflows::refs::validate_in_db(
+                conn,
+                &wf_refs,
+                project_id.as_deref(),
+                own_id.as_deref(),
+            )
         })
         .await
         .map_err(|error| format!("DB error: {error}"))?
@@ -4480,6 +4486,7 @@ async fn create_written(
         &req.steps,
         &req.on_failure,
         req.project_id.clone(),
+        None,
         true,
     )
     .await
@@ -5864,6 +5871,7 @@ async fn prepare_update(
         &updated.steps,
         &updated.on_failure,
         updated.project_id.clone(),
+        Some(updated.id.clone()),
         refs_changed,
     )
     .await
