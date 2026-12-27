@@ -13,6 +13,9 @@ Release notes for 0.9.3 and earlier are available in the
 
 ### Added
 
+- Agents: `model_list({type: "image"})` and `({type: "video"})` say what each model
+  accepts (durations, resolutions, ratios, source images) and what it really cost
+  here on average. A model that already generated is `answered` (KT-2710).
 - Agents: `model_list` (and `GET /api/models`) lists every model Kronn can
   reach, CLI agents, connections, Ollama and ComfyUI, with what it does, its
   cost, where it runs and whether it really answered. Filters keep the answer
@@ -199,6 +202,8 @@ Release notes for 0.9.3 and earlier are available in the
 
 ### Fixed
 
+- Media: the price shown before a generation is averaged on the connection that will
+  be billed, no longer on every connection that serves the same model (KT-2710).
 - Disk: the periodic clean-up of unused worktrees works on Windows, and in a
   project opened through a symbolic link. Kronn compared two spellings of the
   same folder and kept every worktree (KT-2706).

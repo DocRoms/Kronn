@@ -318,10 +318,11 @@ or was not within 24 hours. The connection may still work: `agent_list` says so.
 
 | Field | Where it comes from |
 |---|---|
+| `media` | Only with `type: image` or `video`, for the rows shown. The limits are those `media_generate` checks: the provider's media catalogue, then the owner's limits, or the local workflow for ComfyUI. `observed_cost` averages past generations by connection, without those paid with the owner's own provider key. `limits_known: false` is an unreadable catalogue or a model it does not name. |
 | `types` | What the source declares: chat, agentic, vision, decision, image, video, or `unknown`. A CLI agent always calls tools. Codex says what a model reads (`inputModalities`). `types_assumed` marks a source that lists names only. |
 | `cost` | The owner's `cost_hint`, then `listed_cost`: the price of the source's own list, kept in its own column. A zero in a LiteLLM proxy means nobody set a price, so it stays `unknown`. A model computed on this machine is free. |
 | `location` | Local for Ollama and ComfyUI on this machine, except Ollama's `cloud` models. A named connection to a local server is `unknown`: it may forward to a paid provider. |
-| `state` | `answered` (a check of the catalogue or a discussion message), `untried`, or `blocked` with a `reason`. An active refusal wins over a past answer. |
+| `state` | `answered` (a check of the catalogue, a discussion message or a finished image or video), `untried`, or `blocked` with a `reason`. An active refusal wins over a past answer. |
 | `roles` | What the owner chose the model for in Kronn. |
 
 A filter leaves out the rows whose source does not say, and

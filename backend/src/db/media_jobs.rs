@@ -455,45 +455,178 @@ pub fn expire_overdue(conn: &Connection, now: DateTime<Utc>) -> Result<Vec<Strin
 /// for one 5 s clip), and a hardcoded table would drift silently the day a
 /// provider changes its pricing. `None` when nothing comparable was ever
 /// billed — no estimate is better than a fabricated one.
+///
+/// Per second of video, per image otherwise, and for one connection: two
+/// providers may serve one name at two prices.
 pub fn observed_unit_cost(
     conn: &Connection,
+    connection_id: &str,
     model: &str,
     modality: MediaModality,
 ) -> Result<Option<(f64, u32)>> {
-    // Per-second for video, per-image otherwise, so a 5 s sample can inform a
-    // 10 s request. Rows with no measured duration are skipped rather than
-    // counted as one second.
-    let sql = match modality {
-        MediaModality::Video => {
-            "SELECT AVG(cost_usd * 1000.0 / rendered_duration_ms), COUNT(*)
-             FROM media_jobs
-             WHERE model = ?1 AND modality = 'video' AND cost_usd IS NOT NULL
-               AND rendered_duration_ms IS NOT NULL AND rendered_duration_ms > 0
-               AND is_byok = 0"
-        }
-        MediaModality::Image => {
-            "SELECT AVG(cost_usd), COUNT(*)
-             FROM media_jobs
-             WHERE model = ?1 AND modality = 'image' AND cost_usd IS NOT NULL
-               AND is_byok = 0"
-        }
-    };
-    let row: (Option<f64>, i64) =
-        conn.query_row(sql, params![model], |row| Ok((row.get(0)?, row.get(1)?)))?;
-    Ok(match row {
-        (Some(unit), samples) if samples > 0 && unit.is_finite() && unit > 0.0 => {
-            Some((unit, samples as u32))
-        }
-        // BYOK rows are excluded above: a zero-cost sample would drag an
-        // estimate to zero for everyone else.
-        _ => None,
-    })
+    Ok(history(conn)?
+        .into_iter()
+        .find(|made| {
+            made.connection_id == connection_id && made.model == model && made.modality == modality
+        })
+        .and_then(|made| made.unit_cost))
+}
+
+/// What one model of one connection already made here.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MediaHistory {
+    pub connection_id: String,
+    pub model: String,
+    pub modality: MediaModality,
+    pub last_success_at: Option<DateTime<Utc>>,
+    /// Average billed cost and its samples: per second of video, per image.
+    pub unit_cost: Option<(f64, u32)>,
+}
+
+/// Everything generated here, by connection and model. A generation paid with the
+/// owner's own provider key (BYOK) has no cost to average, nor has a clip whose
+/// duration was not measured.
+pub fn history(conn: &Connection) -> Result<Vec<MediaHistory>> {
+    let mut stmt = conn.prepare(
+        "SELECT connection_id, model, modality, MAX(completed_at), AVG(unit), COUNT(unit)
+         FROM (SELECT connection_id, model, modality,
+                      CASE WHEN status = 'completed' THEN completed_at END AS completed_at,
+                      CASE WHEN is_byok != 0 THEN NULL
+                           WHEN modality = 'image' THEN cost_usd
+                           WHEN rendered_duration_ms > 0
+                           THEN cost_usd * 1000.0 / rendered_duration_ms
+                      END AS unit
+               FROM media_jobs)
+         GROUP BY connection_id, model, modality",
+    )?;
+    let rows = stmt.query_map([], |row| {
+        let modality: String = row.get(2)?;
+        let last: Option<String> = row.get(3)?;
+        let unit: Option<f64> = row.get(4)?;
+        Ok(MediaHistory {
+            connection_id: row.get(0)?,
+            model: row.get(1)?,
+            modality: if modality == "video" {
+                MediaModality::Video
+            } else {
+                MediaModality::Image
+            },
+            last_success_at: last
+                .and_then(|at| DateTime::parse_from_rfc3339(&at).ok())
+                .map(|at| at.with_timezone(&Utc)),
+            unit_cost: unit
+                .filter(|unit| unit.is_finite() && *unit > 0.0)
+                .zip(row.get(5)?),
+        })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
 }
 
 #[cfg(all(test, feature = "full-tests"))]
 mod tests {
     use super::*;
     use chrono::Duration;
+
+    #[test]
+    fn history_groups_by_connection_and_never_turns_a_missing_price_into_free() {
+        let conn = db();
+        let at = now();
+        let make = |id: &str,
+                    connection_id: &str,
+                    model: &str,
+                    modality,
+                    clip_ms,
+                    cost: Option<(f64, bool)>| {
+            insert(
+                &conn,
+                NewMediaJob {
+                    id,
+                    modality,
+                    connection_id,
+                    model,
+                    prompt: "a cat",
+                    params: &MediaParams::default(),
+                    discussion_id: Some("d1"),
+                    message_id: None,
+                    project_id: Some("p1"),
+                    scheduled_at: at,
+                    deadline_at: at + Duration::minutes(20),
+                },
+                at,
+            )
+            .unwrap();
+            complete(
+                &conn,
+                id,
+                Completion {
+                    context_file_id: "file",
+                    rendered: &MediaRendered {
+                        width: None,
+                        height: None,
+                        duration_ms: clip_ms,
+                    },
+                    cost: cost.map(|(cost_usd, is_byok)| MediaCost { cost_usd, is_byok }),
+                    generation_id: None,
+                },
+                at,
+            )
+            .unwrap();
+        };
+        let (image, video) = (MediaModality::Image, MediaModality::Video);
+        make("v1", "one", "clip", video, Some(5_000), Some((0.10, false)));
+        make(
+            "v2",
+            "one",
+            "clip",
+            video,
+            Some(10_000),
+            Some((0.20, false)),
+        );
+        make("v3", "one", "clip", video, Some(4_000), Some((9.0, true)));
+        make("v4", "one", "clip", video, None, Some((9.0, false)));
+        make("i1", "one", "picture", image, None, Some((0.05, false)));
+        make("i2", "two", "picture", image, None, Some((0.50, false)));
+        make("i3", "local", "picture", image, None, None);
+        make("i4", "local", "refunded", image, None, Some((0.0, false)));
+        insert(
+            &conn,
+            NewMediaJob {
+                id: "never",
+                modality: image,
+                connection_id: "one",
+                model: "waiting",
+                prompt: "a cat",
+                params: &MediaParams::default(),
+                discussion_id: Some("d1"),
+                message_id: None,
+                project_id: Some("p1"),
+                scheduled_at: at,
+                deadline_at: at + Duration::minutes(20),
+            },
+            at,
+        )
+        .unwrap();
+        let rows = history(&conn).unwrap();
+        let of = |connection: &str, model: &str| {
+            rows.iter()
+                .find(|row| row.connection_id == connection && row.model == model)
+                .unwrap()
+        };
+        let (per_second, samples) = of("one", "clip").unit_cost.unwrap();
+        assert!((per_second - 0.02).abs() < 1e-9, "{per_second}");
+        assert_eq!(samples, 2);
+        assert_eq!(of("one", "picture").unit_cost, Some((0.05, 1)));
+        assert_eq!(of("two", "picture").unit_cost, Some((0.50, 1)));
+        assert_eq!(of("local", "picture").unit_cost, None);
+        let estimate =
+            |connection| observed_unit_cost(&conn, connection, "picture", image).unwrap();
+        assert_eq!(estimate("one"), Some((0.05, 1)));
+        assert_eq!(estimate("two"), Some((0.50, 1)));
+        assert_eq!(estimate("local"), None);
+        assert_eq!(of("local", "refunded").unit_cost, None);
+        assert_eq!(of("local", "picture").last_success_at, Some(at));
+        assert_eq!(of("one", "waiting").last_success_at, None);
+    }
 
     const MIGRATION_155: &str = include_str!("sql/155_shared_runs.sql");
     const MIGRATION_157: &str = include_str!("sql/157_media_jobs.sql");

@@ -1084,7 +1084,9 @@ pub async fn estimate(
     let modality = query.modality;
     let observed = match state
         .db
-        .with_read_conn(move |conn| media_jobs::observed_unit_cost(conn, &probe_model, modality))
+        .with_read_conn(move |conn| {
+            media_jobs::observed_unit_cost(conn, &connection.id, &probe_model, modality)
+        })
         .await
     {
         Ok(observed) => observed,
@@ -1726,6 +1728,40 @@ mod tests {
     }
 
     #[test]
+    fn overlapping_catalogue_reads_keep_the_best_answer() {
+        let at =
+            |secs: i64| chrono::DateTime::<Utc>::from_timestamp(1_800_000_000 + secs, 0).unwrap();
+        let list = |model: &str| {
+            let mut entry = advertised(&[], &[], &[]);
+            entry.model = model.into();
+            Some(std::sync::Arc::new(vec![entry]))
+        };
+        let key = || "overlap-test".to_string();
+        let cached = |model: &str, secs| cached_catalogue(&key(), Some(model), at(secs));
+        // Read 1 starts at 0, read 2 at 1 and succeeds; read 1 then times out.
+        assert_eq!(keep_catalogue(key(), at(1), list("new")), list("new"));
+        assert_eq!(keep_catalogue(key(), at(0), None), list("new"));
+        assert_eq!(keep_catalogue(key(), at(0), list("old")), list("new"));
+        assert_eq!(cached("new", 599), Some(list("new")));
+        // A model the list does not name is looked for again after a minute.
+        assert_eq!(cached("other", 59), Some(list("new")));
+        assert_eq!(cached("other", 61), None);
+        // That second look failed: it is not tried again on every call.
+        assert_eq!(keep_catalogue(key(), at(61), None), list("new"));
+        assert_eq!(cached("other", 120), Some(list("new")));
+        assert_eq!(cached("other", 122), None);
+        assert_eq!(
+            cached("new", 602),
+            None,
+            "a failure does not extend the list"
+        );
+        // A failure is kept once the list has expired, and a success replaces it.
+        assert_eq!(keep_catalogue(key(), at(700), None), None);
+        assert_eq!(cached("new", 701), Some(None));
+        assert_eq!(keep_catalogue(key(), at(690), list("back")), list("back"));
+    }
+
+    #[test]
     fn a_duration_the_catalogue_excludes_is_refused_with_the_list() {
         // The observed defect: 15 s passed Kronn's own ceiling, the provider
         // refused it, and the agent learned the list from that refusal.
@@ -1855,18 +1891,25 @@ pub struct MediaModelCapabilitiesResponse {
     pub capabilities: Option<crate::agents::media_capabilities::MediaModelCapabilities>,
 }
 
-/// What one catalogue read produced, and when. `None` is "unknown" (nothing
-/// advertised, unreachable or unreadable) and expires sooner than an answer.
-type CachedCapabilities = (
-    chrono::DateTime<Utc>,
-    Option<crate::agents::media_capabilities::MediaModelCapabilities>,
-);
+/// Every model of one catalogue.
+type MediaCatalogue =
+    std::sync::Arc<Vec<crate::agents::media_capabilities::MediaModelCapabilities>>;
+
+/// What one catalogue read produced, and when. `None` is "unknown" (no
+/// catalogue, unreachable or unreadable) and expires sooner than an answer.
+#[derive(Clone)]
+struct CachedCatalogue {
+    stored_at: chrono::DateTime<Utc>,
+    /// The last try, which may have failed without erasing the answer.
+    tried_at: chrono::DateTime<Utc>,
+    value: Option<MediaCatalogue>,
+}
 
 /// Catalogue answers change rarely and are read on every form open. A short
 /// memory cache keeps a discussion's UI responsive without ever serving a
 /// stale envelope for long — an expired entry is refetched, never extended.
 static CAPABILITY_CACHE: std::sync::OnceLock<
-    std::sync::Mutex<std::collections::HashMap<String, CachedCapabilities>>,
+    std::sync::Mutex<std::collections::HashMap<String, CachedCatalogue>>,
 > = std::sync::OnceLock::new();
 
 const CAPABILITY_CACHE_TTL_SECS: i64 = 600;
@@ -1884,30 +1927,76 @@ pub fn clear_capability_cache() {
     }
 }
 
-fn cached_capabilities(
-    key: &str,
-    now: chrono::DateTime<Utc>,
-) -> Option<Option<crate::agents::media_capabilities::MediaModelCapabilities>> {
-    let cache = CAPABILITY_CACHE.get_or_init(Default::default);
-    let guard = cache.lock().ok()?;
-    let (stored_at, value) = guard.get(key)?;
-    let ttl = if value.is_some() {
-        CAPABILITY_CACHE_TTL_SECS
-    } else {
-        CAPABILITY_UNKNOWN_TTL_SECS
-    };
-    ((now - *stored_at).num_seconds() < ttl).then(|| value.clone())
+fn names(catalogue: &MediaCatalogue, model: Option<&str>) -> bool {
+    model.is_none_or(|model| catalogue.iter().any(|entry| entry.model == model))
 }
 
-fn store_capabilities(
-    key: String,
+/// A catalogue that does not name `model` is trusted no longer than an unknown
+/// one: the provider may have just added it.
+fn cached_catalogue(
+    key: &str,
+    model: Option<&str>,
     now: chrono::DateTime<Utc>,
-    value: Option<crate::agents::media_capabilities::MediaModelCapabilities>,
-) {
+) -> Option<Option<MediaCatalogue>> {
     let cache = CAPABILITY_CACHE.get_or_init(Default::default);
-    if let Ok(mut guard) = cache.lock() {
-        guard.insert(key, (now, value));
+    let guard = cache.lock().ok()?;
+    let kept = guard.get(key)?;
+    let age = |since: chrono::DateTime<Utc>| (now - since).num_seconds();
+    let valid = match &kept.value {
+        Some(read) => {
+            age(kept.stored_at) < CAPABILITY_CACHE_TTL_SECS
+                && (names(read, model) || age(kept.tried_at) < CAPABILITY_UNKNOWN_TTL_SECS)
+        }
+        None => age(kept.stored_at) < CAPABILITY_UNKNOWN_TTL_SECS,
+    };
+    valid.then(|| kept.value.clone())
+}
+
+/// Keeps the better of two reads that overlapped, and returns it: a late failure
+/// never erases a catalogue still valid, nor an older list a newer one.
+fn keep_catalogue(
+    key: String,
+    started: chrono::DateTime<Utc>,
+    read: Option<MediaCatalogue>,
+) -> Option<MediaCatalogue> {
+    let cache = CAPABILITY_CACHE.get_or_init(Default::default);
+    let Ok(mut guard) = cache.lock() else {
+        return read;
+    };
+    if let Some(kept) = guard.get_mut(&key).filter(|kept| kept.value.is_some()) {
+        let valid = (started - kept.stored_at).num_seconds() < CAPABILITY_CACHE_TTL_SECS;
+        if valid && (read.is_none() || kept.stored_at > started) {
+            kept.tried_at = kept.tried_at.max(started);
+            return kept.value.clone();
+        }
     }
+    let entry = CachedCatalogue {
+        stored_at: started,
+        tried_at: started,
+        value: read.clone(),
+    };
+    guard.insert(key, entry);
+    read
+}
+
+/// The media catalogue of one connection, cache first. `None` is "unknown".
+/// Name the `model` looked for, if there is one.
+pub async fn media_catalogue(
+    state: &AppState,
+    connection: &crate::models::ExternalApiConnection,
+    modality: MediaModality,
+    model: Option<&str>,
+) -> Option<MediaCatalogue> {
+    let now = Utc::now();
+    let base = super::media_reference_settings::endpoint(connection);
+    let key = format!("{}::{base}::{}", connection.id, modality.as_str());
+    if let Some(known) = cached_catalogue(&key, model, now) {
+        return known;
+    }
+    let read = fetch_catalogue(state, &base, &connection.credential_slug, modality)
+        .await
+        .map(std::sync::Arc::new);
+    keep_catalogue(key, now, read)
 }
 
 /// Read what the provider advertises for the configured model.
@@ -2031,38 +2120,10 @@ async fn resolved_capabilities(
             true,
         );
     }
-    let now = Utc::now();
-    let cache_key = format!(
-        "{}::{}::{}::{}",
-        connection.id,
-        super::media_reference_settings::endpoint(connection),
-        modality.as_str(),
-        model
-    );
-    if let Some(capabilities) = cached_capabilities(&cache_key, now) {
-        let answered = capabilities.is_some();
-        return (
-            super::media_reference_settings::resolve(
-                connection,
-                model,
-                modality,
-                capabilities,
-                &state.config.read().await.media_reference_limits,
-            ),
-            answered,
-        );
-    }
-
-    let base = connection
-        .media_endpoint
-        .clone()
-        .filter(|value| !value.trim().is_empty())
-        .or_else(|| connection.endpoint.clone())
-        .unwrap_or_default();
-    let capabilities =
-        fetch_model_capabilities(state, &base, &connection.credential_slug, model, modality).await;
+    let capabilities = media_catalogue(state, connection, modality, Some(model))
+        .await
+        .and_then(|models| models.iter().find(|entry| entry.model == model).cloned());
     let answered = capabilities.is_some();
-    store_capabilities(cache_key, now, capabilities.clone());
     (
         super::media_reference_settings::resolve(
             connection,
@@ -2075,18 +2136,17 @@ async fn resolved_capabilities(
     )
 }
 
-/// Fetches one catalogue and reads the configured model out of it.
+/// Fetches one catalogue.
 ///
 /// Every failure degrades to "nothing advertised": a provider without a media
 /// catalogue (NVIDIA), an unreachable one, or a shape we cannot read must all
 /// leave the launcher on its configured defaults rather than emptying it.
-async fn fetch_model_capabilities(
+async fn fetch_catalogue(
     state: &AppState,
     base: &str,
     credential_slug: &str,
-    model: &str,
     modality: MediaModality,
-) -> Option<crate::agents::media_capabilities::MediaModelCapabilities> {
+) -> Option<Vec<crate::agents::media_capabilities::MediaModelCapabilities>> {
     let base = base.trim_end_matches('/').trim_end_matches("/v1");
     if base.is_empty() {
         return None;
@@ -2115,7 +2175,7 @@ async fn fetch_model_capabilities(
         return None;
     }
     let body: serde_json::Value = response.json().await.ok()?;
-    crate::agents::media_capabilities::capabilities_for(&body, model, modality)
+    crate::agents::media_capabilities::catalogue_capabilities(&body, modality)
 }
 
 /// A generation's catalogue read, shared by every check that needs it.
@@ -2151,6 +2211,13 @@ async fn refuse_unadvertised_params(
         Some(refusal) => Err(refusal),
         None => Ok(()),
     }
+}
+
+/// Whether Kronn can send a source image to this connection at all.
+pub fn carries_source_images(connection: &crate::models::ExternalApiConnection) -> bool {
+    crate::api::comfyui::is_local(connection)
+        || crate::agents::media_codec::codec_for(connection.origin_preset)
+            .accepts_reference_images()
 }
 
 /// The refusal sentence, or `None` when nothing the caller named is excluded.
@@ -2427,9 +2494,7 @@ async fn resolve_references(
     let answered = *answered;
     {
         let unknown_frame = !answered && mode != MediaReferenceMode::Reference;
-        let transport_missing = !crate::api::comfyui::is_local(connection)
-            && !crate::agents::media_codec::codec_for(connection.origin_preset)
-                .accepts_reference_images();
+        let transport_missing = !carries_source_images(connection);
         // A blocker about multiple visual references says nothing about a frame.
         let blocker = capabilities
             .reference_support

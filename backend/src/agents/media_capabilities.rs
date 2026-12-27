@@ -13,7 +13,7 @@
 //!   * `/v1/videos/models` is flat — `supported_durations`, `supported_resolutions`,
 //!     `supported_aspect_ratios`, `supported_frame_images`, `generate_audio`;
 //!   * `/v1/images/models` nests typed entries under `supported_parameters`
-//!     (`aspect_ratio` as an enum, `input_references` as a range).
+//!     (`aspect_ratio` and `resolution` as enums, `input_references` as a range).
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -129,11 +129,13 @@ pub(crate) fn video_capabilities(entry: &Value) -> MediaModelCapabilities {
 /// Reads the nested image-catalogue entry, whose parameters are typed.
 pub(crate) fn image_capabilities(entry: &Value) -> MediaModelCapabilities {
     let parameters = entry.get("supported_parameters");
-    let aspect_ratios = parameters
-        .and_then(|parameters| parameters.get("aspect_ratio"))
-        .filter(|ratio| ratio.get("type").and_then(Value::as_str) == Some("enum"))
-        .map(|ratio| strings(ratio.get("values")))
-        .unwrap_or_default();
+    let listed = |name: &str| {
+        parameters
+            .and_then(|parameters| parameters.get(name))
+            .filter(|parameter| parameter.get("type").and_then(Value::as_str) == Some("enum"))
+            .map(|parameter| strings(parameter.get("values")))
+            .unwrap_or_default()
+    };
     let max_input_references = parameters
         .and_then(|parameters| parameters.get("input_references"))
         .filter(|references| references.get("type").and_then(Value::as_str) == Some("range"))
@@ -148,8 +150,8 @@ pub(crate) fn image_capabilities(entry: &Value) -> MediaModelCapabilities {
             .to_string(),
         modality: MediaModality::Image,
         durations_secs: Vec::new(),
-        resolutions: Vec::new(),
-        aspect_ratios,
+        resolutions: listed("resolution"),
+        aspect_ratios: listed("aspect_ratio"),
         frame_positions: Vec::new(),
         max_input_references,
         reference_support: None,
@@ -157,26 +159,26 @@ pub(crate) fn image_capabilities(entry: &Value) -> MediaModelCapabilities {
     }
 }
 
-/// Finds one model in a catalogue payload and reads what it advertises.
+/// Reads every named entry of one catalogue payload, in the provider's order.
+/// `None` when the payload is not a catalogue: "this provider lists nothing we
+/// can read" is not "this provider has no model".
 ///
-/// A model absent from the catalogue yields `None` rather than an empty
-/// envelope: "this provider never mentioned that model" and "this model
-/// supports nothing" are different answers, and only the first one should
-/// make the caller fall back to what the operator configured by hand.
-pub fn capabilities_for(
+/// An entry with a value the parser does not know keeps what did parse.
+pub fn catalogue_capabilities(
     body: &Value,
-    model: &str,
     modality: MediaModality,
-) -> Option<MediaModelCapabilities> {
-    let entry = body
-        .get("data")?
-        .as_array()?
-        .iter()
-        .find(|entry| entry.get("id").and_then(Value::as_str) == Some(model))?;
-    Some(match modality {
-        MediaModality::Video => video_capabilities(entry),
-        MediaModality::Image => image_capabilities(entry),
-    })
+) -> Option<Vec<MediaModelCapabilities>> {
+    Some(
+        body.get("data")?
+            .as_array()?
+            .iter()
+            .map(|entry| match modality {
+                MediaModality::Video => video_capabilities(entry),
+                MediaModality::Image => image_capabilities(entry),
+            })
+            .filter(|entry| !entry.model.is_empty())
+            .collect(),
+    )
 }
 
 impl MediaModelCapabilities {
@@ -215,6 +217,45 @@ impl MediaModelCapabilities {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    fn capabilities_for(
+        body: &Value,
+        model: &str,
+        modality: MediaModality,
+    ) -> Option<MediaModelCapabilities> {
+        catalogue_capabilities(body, modality)?
+            .into_iter()
+            .find(|entry| entry.model == model)
+    }
+
+    #[test]
+    fn the_whole_catalogue_is_read_and_an_unknown_value_drops_only_itself() {
+        let videos = catalogue_capabilities(
+            &json!({"data": [
+                {"id": "one/clip", "supported_durations": [4, 5],
+                 "supported_frame_images": ["middle_frame", "first_frame"]},
+                {"id": "two/clip"},
+                {"supported_durations": [8]}
+            ]}),
+            MediaModality::Video,
+        )
+        .unwrap();
+        let names: Vec<_> = videos.iter().map(|video| video.model.as_str()).collect();
+        assert_eq!(names, ["one/clip", "two/clip"]);
+        assert_eq!(videos[0].durations_secs, [4, 5]);
+        assert_eq!(videos[0].frame_positions, [MediaFramePosition::FirstFrame]);
+        assert!(videos[1].frame_positions.is_empty());
+        for unreadable in [json!({}), json!([]), json!({"data": "soon"})] {
+            assert_eq!(
+                catalogue_capabilities(&unreadable, MediaModality::Image),
+                None
+            );
+        }
+        assert_eq!(
+            catalogue_capabilities(&json!({"data": []}), MediaModality::Image),
+            Some(vec![])
+        );
+    }
 
     /// Captured verbatim from `GET /api/v1/videos/models` on 2026-09-02.
     fn seedance() -> Value {
