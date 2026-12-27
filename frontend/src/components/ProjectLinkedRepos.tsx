@@ -349,6 +349,7 @@ export function ProjectLinkedRepos({ projectId, currentRepos, onUpdate, inlineSu
           )}
           <div className="flex-row gap-3" style={{ marginBottom: 6 }}>
             <input
+              aria-label={t('linkedRepos.namePlaceholder')}
               className="dash-input text-sm"
               style={{ flex: 1 }}
               placeholder={t('linkedRepos.namePlaceholder')}
@@ -370,6 +371,7 @@ export function ProjectLinkedRepos({ projectId, currentRepos, onUpdate, inlineSu
             </div>
           </div>
           <input
+            aria-label={t('linkedRepos.locationPlaceholder')}
             className="dash-input text-sm"
             style={{ width: '100%', marginBottom: 6 }}
             placeholder={t('linkedRepos.locationPlaceholder')}
@@ -378,6 +380,7 @@ export function ProjectLinkedRepos({ projectId, currentRepos, onUpdate, inlineSu
             disabled={saving}
           />
           <input
+            aria-label={t('linkedRepos.descriptionPlaceholder')}
             ref={descriptionRef}
             className="dash-input text-sm"
             style={{ width: '100%', marginBottom: 6 }}

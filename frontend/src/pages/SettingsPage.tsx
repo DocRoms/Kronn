@@ -523,7 +523,7 @@ export function SettingsPage({
         <div className="set-section">
           <div className="flex-row gap-4 set-section-header-lg" data-tour-id="settings-agents">
             <Cpu size={14} className="text-accent" />
-            <span className="font-semibold text-lg">{t('config.agents')}</span>
+            <h3 className="font-semibold text-lg">{t('config.agents')}</h3>
             <span className="set-accordion-count">{tp('config.agentReadyCount', agents.filter(isUsable).length)}</span>
           </div>
           <p className="set-hint">{t('config.agentsHint')}</p>

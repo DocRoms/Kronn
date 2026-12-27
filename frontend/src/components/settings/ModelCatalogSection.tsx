@@ -440,7 +440,7 @@ export function ModelCatalogSection({ onCatalogChanged, sharedCatalog }: {
                     </button>
                   </th>
                 ))}
-                <th aria-label={t('common.actions')} />
+                <th><span className="dash-sr-only">{t('common.actions')}</span></th>
               </tr>
             </thead>
             <tbody>

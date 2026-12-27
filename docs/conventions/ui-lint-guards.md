@@ -188,6 +188,16 @@ adds, never by regenerating the file.
   size), `breakpoint` +8 (`@container` widths); the nested rules of
   `styles/neon.css` add nothing.
 
+## KT-1891 — every control needs a name
+
+The last 76 exceptions across 26 files are gone. The lint test rejects any
+new baseline entry for `ui-guards/control-has-name`. On each dashboard page, the
+browser test checks the first Tab and Enter. A separate axe pass checks
+headings, control names and required children at every severity, including
+the five Settings sub-pages with their folds open.
+[src: file: frontend/e2e/specs/a11y-axe.spec.ts#checkPageStructure]
+[src: file: frontend/src/lib/__tests__/uiGuardsLint.test.ts:274-276#control-has-name]
+
 ## KT-1914 — the literal-string baseline is empty
 
 The last 232 reports of `ui-guards/no-literal-ui-string` (34 files, French and

@@ -1134,7 +1134,7 @@ export function NewDiscussionForm({
                     <span key={i} className="disc-context-file-badge">
                       {f.type.startsWith('image/') ? <Image size={10} /> : <FileText size={10} />}
                       <span className="disc-context-file-name">{f.name}</span>
-                      <button type="button" className="disc-context-file-remove" onClick={() => setPendingFiles(prev => prev.filter((_, j) => j !== i))}>
+                      <button aria-label={t('contextPicker.remove', f.name)} type="button" className="disc-context-file-remove" onClick={() => setPendingFiles(prev => prev.filter((_, j) => j !== i))}>
                         <X size={9} />
                       </button>
                     </span>

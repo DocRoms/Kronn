@@ -72,7 +72,7 @@ export function TrustSection({ toast }: { toast?: ToastFn }) {
       <div className="set-section">
         <div className="flex-row gap-4 set-section-header-lg">
           <ShieldAlert size={14} className="text-accent" />
-          <span className="font-semibold text-lg">{t('trust.section.title')}</span>
+          <h3 className="font-semibold text-lg">{t('trust.section.title')}</h3>
         </div>
         <p className="set-meta">{t('trust.section.hint')}</p>
         <VaultStatus overview={overview} />

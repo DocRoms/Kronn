@@ -9,8 +9,8 @@ activity panel. Tour anchors stay on the navigation tabs. The bell sets
 `aria-controls` only while its panel exists. See
 [ui-structure.md](../architecture/ui-structure.md) § Attention center for what the
 panel lists.
-[src: file: frontend/src/pages/Dashboard.tsx:805-819#data-tour-id]
-[src: file: frontend/src/pages/Dashboard.tsx:881#ActivityBell]
+[src: file: frontend/src/pages/Dashboard.tsx:832-844#data-tour-id]
+[src: file: frontend/src/pages/Dashboard.tsx:898#ActivityBell]
 [src: file: frontend/src/components/activity/ActivityBell.tsx:158#aria-controls]
 
 ## One side panel, not a popover (KT-2247)
@@ -54,7 +54,7 @@ tabs.
 [src: file: frontend/src/components/activity/__tests__/ActivityPanel.test.tsx:198#double]
 [src: file: frontend/src/components/activity/__tests__/ActivityPanel.test.tsx:414-415#inventory]
 [src: file: frontend/src/pages/__tests__/Dashboard.navigation.test.tsx#bell]
-[src: file: frontend/src/pages/__tests__/Dashboard.navigation.test.tsx:216-241#navigates]
+[src: file: frontend/src/pages/__tests__/Dashboard.navigation.test.tsx:216-254#navigates]
 
 The 0.13.0 Chromium qualification (390px touch and 1100px: containment, pointer
 actionability, 44px targets, Escape isolation, cancellation error/retry, axe on the

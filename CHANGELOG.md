@@ -140,6 +140,7 @@ Release notes for 0.9.3 and earlier are available in the
 
 ### Changed
 
+- Press Tab then Enter to skip navigation on any dashboard page. Screen readers can now identify the current page, form fields and icon buttons (KT-1891).
 - The code viewer renders a window of lines in large files. Loading Git annotations during a search preserves the reading position (KT-1071).
 - Long discussions open on the latest 80 grouped rows. Earlier and later messages stay accessible through paging, search and reply links (KT-733).
 - Discussions keep the saved messages in place as a live reply grows, reducing the work done on every text update (KT-1051).

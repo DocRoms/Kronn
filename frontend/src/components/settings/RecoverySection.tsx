@@ -415,6 +415,7 @@ export function RecoverySection({ toast, t }: RecoverySectionProps) {
             )}
             {needsCurrent && (
               <input
+                aria-label={t('settings.recovery.currentPlaceholder')}
                 type="password"
                 className="set-input"
                 value={current}
@@ -425,6 +426,7 @@ export function RecoverySection({ toast, t }: RecoverySectionProps) {
               />
             )}
             <input
+              aria-label={t('settings.recovery.passphrasePlaceholder')}
               type="password"
               className="set-input"
               value={passphrase}
@@ -434,6 +436,7 @@ export function RecoverySection({ toast, t }: RecoverySectionProps) {
               data-testid="recovery-passphrase"
             />
             <input
+              aria-label={t('settings.recovery.confirmPlaceholder')}
               type="password"
               className="set-input"
               value={confirm}

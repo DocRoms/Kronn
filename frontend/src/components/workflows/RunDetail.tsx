@@ -591,6 +591,7 @@ function GatePanel({
           : (message || t('wf.gate.defaultMessage'))}
       </div>
       <textarea
+        aria-label={t('wf.gate.commentPlaceholder')}
         className="wf-gate-comment"
         placeholder={t('wf.gate.commentPlaceholder')}
         value={comment}
@@ -1024,6 +1025,7 @@ export function RunDetail({ run, workflowSteps, shadowSteps, onDelete, onCancel,
         <button
           className="wf-run-delete-btn"
           onClick={(e) => { e.stopPropagation(); onDelete(); }}
+          aria-label={t('wf.deleteRun')}
           title={t('wf.deleteRun')}
         >
           <Trash2 size={10} />

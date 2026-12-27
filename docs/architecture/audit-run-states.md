@@ -256,7 +256,7 @@ this degrades and continues.
 | Verify-docs dialog | A stale-sections refresh failed. | The stale section stays in the single doc-state block. “Update affected steps” retries the partial run; “Verified, unchanged” settles it without an agent. Both remain unavailable while a resumable run takes priority. |
 | Toasts during a run | A step failed or warned. | Informational: the run ends with that step's "Retry this step" and "Accept as it stands". |
 
-- Launch error banner. [src: file: frontend/src/components/AuditTimeline.tsx:858-876#launchError] [src: file: frontend/src/components/ProjectCard.tsx:1113-1136#setAuditLaunchError] [src: file: frontend/src/components/ProjectCard.tsx:492#auditLaunchError]
+- Launch error banner. [src: file: frontend/src/components/AuditTimeline.tsx:858-876#launchError] [src: file: frontend/src/components/ProjectCard.tsx:1113-1136#setAuditLaunchError] [src: file: frontend/src/components/ProjectCard.tsx:491#auditLaunchError]
 - Unknown resumable state, unreadable timeline. [src: file: frontend/src/components/AuditTimeline.tsx:891-903#resumableUnknown] [src: file: frontend/src/components/AuditTimeline.tsx:904-914#loadFailed]
 - Refused acceptance. [src: file: frontend/src/components/AuditTimeline.tsx:554-576#setAcceptError] [src: file: frontend/src/components/AuditTimeline.tsx:1012-1015#acceptError]
 - Validation prerequisites and linked actions. [src: file: frontend/src/components/AuditTimeline.tsx:1107-1169#completedLocalRun@use]
@@ -269,7 +269,7 @@ this degrades and continues.
 timeline and a stale document's viewer. It has no lifecycle of its own.
 [src: file: frontend/src/components/ProjectCard.tsx:1835-1846#project-audit-primary]
 [src: file: frontend/src/components/AuditTimeline.tsx:623-628#onVerifyDocs]
-[src: file: frontend/src/components/AiDocViewer.tsx:525-534#onOpenDocState]
+[src: file: frontend/src/components/AiDocViewer.tsx:527-536#onOpenDocState]
 
 - **Fail-closed doc state.** One block reports four counts: broken citations,
   citations that can be re-anchored deterministically, stale sections, and
@@ -412,7 +412,7 @@ specialized run. Discussion-title guesses never authorize Validate.
 - Validation phase hands over to the run. [src: file: frontend/src/components/AuditTimeline.tsx:1136-1149#runPending@use]
 - Confirmation before a fresh full audit. [src: file: frontend/src/components/AuditTimeline.tsx:1448-1489#confirmRelaunch]
 - Orphaned lease banner. [src: file: frontend/src/components/AuditTimeline.tsx:782-859#leaseOrphaned]
-- Cancel pending. [src: file: frontend/src/components/AuditTimeline.tsx:749-750#cancelPending] [src: file: frontend/src/components/ProjectCard.tsx:490#cancelPending]
+- Cancel pending. [src: file: frontend/src/components/AuditTimeline.tsx:749-750#cancelPending] [src: file: frontend/src/components/ProjectCard.tsx:489#cancelPending]
 
 ## Validation and document trust (KT-1206)
 

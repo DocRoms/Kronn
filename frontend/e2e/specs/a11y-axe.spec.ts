@@ -38,7 +38,7 @@ import AxeBuilder from '@axe-core/playwright';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { UsageReport } from '../../src/types/generated';
+import type { AgentDetection, UsageReport } from '../../src/types/generated';
 import { DashboardPage, SETTINGS_SUB_PAGES, type SettingsSubPage } from '../pages/DashboardPage';
 
 const baselinePath = join(fileURLToPath(import.meta.url), '..', '..', 'fixtures', 'a11y-baseline.json');
@@ -362,8 +362,23 @@ async function openRoute(page: Page, route: PageRoute): Promise<void> {
     await page.route('**/api/agents', async request => {
       if (request.request().method() !== 'GET') return request.fallback();
       const response = await request.fetch();
-      const body = await response.json() as { data?: Array<{ rtk_available: boolean }> };
-      for (const agent of body.data ?? []) agent.rtk_available = true;
+      const body: { data: AgentDetection[] } = await response.json();
+      // CompressionSection also needs an installed, supported CLI. Keep
+      // the detected agents and supply one even on a bare sandbox host.
+      const claude: AgentDetection = {
+        name: 'Claude Code', agent_type: 'ClaudeCode', installed: true, enabled: true,
+        path: null, version: '1.0.0', latest_version: null, origin: 'host',
+        install_command: null, host_managed: false, host_label: null,
+        runtime_available: true, auth_ready: true, rtk_available: true,
+        rtk_hook_configured: false,
+      };
+      const detected = body.data.find(agent => agent.agent_type === 'ClaudeCode');
+      if (detected) {
+        detected.installed = true;
+        detected.rtk_available = true;
+      } else {
+        body.data.push(claude);
+      }
       await request.fulfill({ response, json: body });
     });
     await page.route('**/api/rtk/version', async request => {
@@ -380,6 +395,11 @@ async function openRoute(page: Page, route: PageRoute): Promise<void> {
   await page.goto('/');
   const nav = page.locator(`[data-tour-id="${route.navTourId}"]`);
   await nav.click();
+  await waitForRoute(page, route);
+}
+
+async function waitForRoute(page: Page, route: PageRoute) {
+  const nav = page.locator('[data-tour-id="' + route.navTourId + '"]');
   await expect(nav).toHaveAttribute('aria-current', 'page');
   const readySelector = route.readySelector;
   if (!readySelector) throw new Error(`Missing readiness selector for ${route.name}`);
@@ -450,6 +470,44 @@ async function checkAgainstBaseline(name: string, violations: Violations, label 
   ).toEqual([]);
 }
 
+// KT-1891 — include best-practice rules outside the WCAG tags and enforce
+// zero violations at every severity, independently of the page baseline.
+async function checkPageStructure(page: Page, route: PageRoute) {
+  await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
+  const builder = new AxeBuilder({ page }).withRules([
+    'page-has-heading-one', 'heading-order', 'empty-heading', 'empty-table-header',
+    'aria-required-children', 'button-name', 'input-button-name', 'link-name',
+    'label', 'select-name', 'aria-command-name', 'aria-input-field-name',
+    'aria-toggle-field-name', 'aria-tab-name', 'aria-treeitem-name',
+    'aria-meter-name', 'aria-progressbar-name', 'summary-name',
+  ]);
+  route.excludeSelectors?.forEach(selector => builder.exclude(selector));
+  const { violations } = await builder.analyze();
+  expect(violations.map(({ id, nodes }) => [id, nodes.map(node => node.target)]), route.name).toEqual([]);
+}
+
+test.describe('a11y — KT-1891 keyboard navigation', () => {
+  for (const route of ROUTES) {
+    test(route.name + ' skips navigation on the first Tab', async ({ page }) => {
+      await openRoute(page, route);
+      // Start a fresh document at the real route URL so the navigation
+      // click used to discover it cannot determine the initial focus.
+      const url = page.url();
+      await page.goto('about:blank');
+      await page.goto(url);
+      await waitForRoute(page, route);
+      await page.keyboard.press('Tab');
+      const skip = page.locator('.dash-skip');
+      await expect(skip).toBeFocused();
+      await expect(skip).toBeInViewport();
+      await page.keyboard.press('Enter');
+      await expect(page.getByRole('main')).toBeFocused();
+      // A collection may open its first item on its own: same page, and no anchor added.
+      await expect(page).toHaveURL(now => now.hash === '' && now.pathname.startsWith(new URL(url).pathname));
+    });
+  }
+});
+
 test.describe('a11y — axe-core scans main pages, fails on serious/critical', () => {
   for (const route of ROUTES) {
     if (route.subPages) {
@@ -460,6 +518,7 @@ test.describe('a11y — axe-core scans main pages, fails on serious/critical', (
           await openRoute(page, route);
           await showSettingsSubPage(page, subPage);
           if (subPage === 'agents') await expect(page.getByTestId('rtk-update-pill')).toBeVisible();
+          await checkPageStructure(page, route);
           const { violations } = await scanPage(page, route.excludeSelectors);
           await checkAgainstBaseline(route.name, violations, label);
         });
@@ -468,6 +527,7 @@ test.describe('a11y — axe-core scans main pages, fails on serious/critical', (
     }
     test(`${route.name} has no serious/critical a11y violations`, async ({ page }) => {
       await openRoute(page, route);
+      await checkPageStructure(page, route);
       const { violations } = await scanPage(page, route.excludeSelectors);
       await checkAgainstBaseline(route.name, violations);
     });

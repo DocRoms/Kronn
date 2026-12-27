@@ -288,7 +288,7 @@ export function DiskBackups({ backups, busy, setBusy, reload, toast, t }: Backup
                 <th align="left">{t('settings.disk.backups.col.kind')}</th>
                 <th className="set-db-usage-num">{t('settings.disk.col.size')}</th>
                 <th align="left">{t('settings.disk.backups.col.date')}</th>
-                <th />
+                <th><span className="dash-sr-only">{t('common.actions')}</span></th>
               </tr>
             </thead>
             <tbody>

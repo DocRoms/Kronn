@@ -592,10 +592,10 @@ function SourceCodeViewerProject({ projectId, initialPath, initialLine, onOpenCo
                 <span>{tp('projects.source.filesCount', searchResults.size)}</span>
                 {totalMatches > 1 && (
                   <span className="source-search-nav">
-                    <button type="button" onClick={goToPreviousMatch} title={t('ui.key.shiftEnter')}>
+                    <button aria-label={t('ui.searchField.previous')} type="button" onClick={goToPreviousMatch} title={t('ui.key.shiftEnter')}>
                       <ChevronUp size={10} />
                     </button>
-                    <button type="button" onClick={goToNextMatch} title={t('ui.key.enter')}>
+                    <button aria-label={t('ui.searchField.next')} type="button" onClick={goToNextMatch} title={t('ui.key.enter')}>
                       <ChevronDown size={10} />
                     </button>
                   </span>

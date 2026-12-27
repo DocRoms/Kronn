@@ -16,6 +16,23 @@
 }
 
 /* ── Nav bar ───────────────────────────────────────────── */
+.dash-skip {
+  position: fixed;
+  inset-block-start: var(--kr-sp-2);
+  inset-inline-start: var(--kr-sp-2);
+  z-index: calc(var(--kr-z-sticky) + 1);
+  padding: var(--kr-sp-3) var(--kr-sp-4);
+  border-radius: var(--kr-radius-md);
+  color: var(--kr-text-primary);
+  background: var(--kr-bg-surface);
+  transform: translateY(calc(-100% - var(--kr-sp-4)));
+}
+
+.dash-skip:focus {
+  transform: none;
+  outline: 2px solid var(--kr-accent);
+}
+
 .dash-nav {
   display: flex;
   align-items: center;
@@ -763,6 +780,12 @@ button.dash-badge-tech-debt {
 }
 
 /* ── Visually hidden (accessible label) ────────────────── */
+/* KT-1898 — the open object supplies the page heading. Expose the route
+   name only while the list stands alone, including its empty state. */
+.dash-main:has(h1.ui-header-title) > .dash-fallback-title {
+  display: none;
+}
+
 .dash-sr-only {
   position: absolute;
   width: 1px;

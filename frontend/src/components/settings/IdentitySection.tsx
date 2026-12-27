@@ -350,6 +350,7 @@ export function IdentitySection({ toast, t, onExposureChange }: IdentitySectionP
               </div>
             </div>
             <textarea
+              aria-label={t('settings.globalContext')}
               value={globalContext}
               placeholder={t('settings.globalContextPlaceholder')}
               onChange={event => {

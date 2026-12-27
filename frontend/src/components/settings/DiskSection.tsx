@@ -235,7 +235,7 @@ export function DiskSection({ toast, t }: DiskSectionProps) {
                     <th className="set-db-usage-num">{t('settings.disk.col.size')}</th>
                     <th className="set-db-usage-num">{t('settings.disk.col.idle')}</th>
                     <th align="left">{t('settings.disk.col.state')}</th>
-                    <th />
+                    <th><span className="dash-sr-only">{t('common.actions')}</span></th>
                   </tr>
                 </thead>
                 <tbody>

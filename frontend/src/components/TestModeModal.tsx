@@ -49,7 +49,7 @@ export function TestModeModal({ blocker, onRetry, onGoCommit, onCancel, busy, t 
             {blocker.kind === 'Detached' && t('testMode.modal.detachedTitle')}
             {blocker.kind !== 'WorktreeDirty' && blocker.kind !== 'MainDirty' && blocker.kind !== 'Detached' && t('testMode.modal.fallbackTitle')}
           </h3>
-          <button className="test-mode-modal-close" onClick={onCancel} title={t('testMode.modal.cancel')}>
+          <button className="test-mode-modal-close" onClick={onCancel} aria-label={t('testMode.modal.cancel')} title={t('testMode.modal.cancel')}>
             <X size={14} />
           </button>
         </header>

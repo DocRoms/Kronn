@@ -657,6 +657,7 @@ export function ApiCallAiHelper({
 
           <div className="wf-apicall-ai-bubble-input">
             <textarea
+              aria-label={t('wf.apicall.helper.inputPlaceholder')}
               ref={inputRef}
               value={input}
               onChange={e => setInput(e.target.value)}

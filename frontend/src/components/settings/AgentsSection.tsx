@@ -1609,6 +1609,7 @@ export function AgentsSection({
                 {isAdding ? (
                   <div className="flex-row gap-3" style={{ padding: '4px 0 2px 16px' }}>
                     <input
+                      aria-label={t('config.keyName')}
                       type="text"
                       className="set-input set-input-xs"
                       style={{ width: 100 }}
@@ -1617,6 +1618,7 @@ export function AgentsSection({
                       onChange={e => setNewKeyInputs(prev => ({ ...prev, [tf.key]: { ...newInput, name: e.target.value } }))}
                     />
                     <input
+                      aria-label={t('config.apiKey.label')}
                       type="password"
                       className="set-input set-input-xs flex-1"
                       style={{ maxWidth: 180 }}

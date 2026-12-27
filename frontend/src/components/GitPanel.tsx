@@ -825,6 +825,7 @@ export function GitPanel({
           {showBranch && (
             <div className="git-form-row">
               <input
+                aria-label={t('git.branchName')}
                 className="git-input"
                 placeholder={t('git.branchName')}
                 value={branchName}
@@ -884,6 +885,7 @@ export function GitPanel({
                 </div>
               </div>
               <input
+                aria-label={t('git.prTitle')}
                 className="git-input mb-3 w-full"
                 value={prTitle}
                 onChange={e => setPrTitle(e.target.value)}
@@ -913,6 +915,7 @@ export function GitPanel({
                 </div>
               ) : (
                 <textarea
+                  aria-label={t('git.prBodyPlaceholder')}
                   className="git-input git-pr-body-textarea"
                   value={prBody}
                   onChange={e => setPrBody(e.target.value)}
@@ -999,6 +1002,7 @@ export function GitPanel({
                     <button className="git-icon-btn" onClick={() => setShowCommit(false)} aria-label={t('git.cancelCommit')}><X size={10} /></button>
                   </div>
                   <input
+                    aria-label={t('git.commitMessage')}
                     className="git-input"
                     placeholder={t('git.commitMessage')}
                     value={commitMsg}
@@ -1036,6 +1040,7 @@ export function GitPanel({
                     <div key={file.path} className="git-file-row">
                       {showCommit && (
                         <input
+                          aria-label={file.path}
                           type="checkbox"
                           checked={selectedFiles.includes(file.path)}
                           onChange={() => toggleFile(file.path)}

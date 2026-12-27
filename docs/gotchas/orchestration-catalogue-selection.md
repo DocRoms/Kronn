@@ -10,7 +10,7 @@ replaced.
 [src: file: frontend/src/components/TaskLaunchDialog.tsx#selectAgent]
 [src: file: frontend/src/components/TaskLaunchDialog.tsx:340-349#AgentSwitchPicker]
 [src: file: frontend/src/components/DiscussionPlanPanel.tsx#selectReassignAgent]
-[src: file: frontend/src/components/DiscussionPlanPanel.tsx:1262-1271#AgentSwitchPicker]
+[src: file: frontend/src/components/DiscussionPlanPanel.tsx:1265-1274#AgentSwitchPicker]
 [src: file: frontend/src/lib/modelCatalogSelection.ts#configured]
 
 An empty model field shows, as its default, the model the worker will run. An

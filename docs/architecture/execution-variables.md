@@ -25,7 +25,7 @@ caret and returns focus to the editor. The picker receives names only.
 [src: file: backend/src/api/quick_prompts.rs:1324-1336#declarations_with_template_environment_variables]
 [src: file: backend/src/api/mcps.rs#project_environment_names]
 [src: file: frontend/src/components/workflows/QuickPromptForm.tsx#EnvironmentNames]
-[src: file: frontend/src/components/workflows/QuickPromptForm.tsx:273-275#EnvironmentNames@use]
+[src: file: frontend/src/components/workflows/QuickPromptForm.tsx:283-285#EnvironmentNames@use]
 
 ## Launch contract
 

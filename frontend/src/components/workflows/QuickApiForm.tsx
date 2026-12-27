@@ -288,6 +288,7 @@ export function QuickApiForm({
 
       <div className="flex-row gap-4 mb-4">
         <input
+          aria-label={t('qa.icon')}
           className="wf-input"
           style={{ width: 50, textAlign: 'center', fontSize: 20 }}
           value={icon}
@@ -296,6 +297,7 @@ export function QuickApiForm({
           maxLength={2}
         />
         <input
+          aria-label={t('qa.name')}
           className="wf-input flex-1"
           value={name}
           onChange={e => setName(e.target.value)}
@@ -324,6 +326,7 @@ export function QuickApiForm({
 
       <label className="wf-label">{t('qa.descriptionLabel')}</label>
       <textarea
+        aria-label={t('qa.descriptionLabel')}
         className="wf-textarea mb-4"
         rows={2}
         value={description}
@@ -356,12 +359,14 @@ export function QuickApiForm({
               <div className="flex-row gap-4" style={{ alignItems: 'center' }}>
                 <code className="qp-var-name">{`{{${v.name}}}`}</code>
                 <input
+                  aria-label={t('qa.varLabel')}
                   className="wf-input flex-1"
                   value={v.label}
                   onChange={e => setVariables(prev => prev.map((pv, j) => j === i ? { ...pv, label: e.target.value } : pv))}
                   placeholder={t('qa.varLabel')}
                 />
                 <input
+                  aria-label={t('qa.varPlaceholder')}
                   className="wf-input flex-1"
                   value={v.placeholder}
                   onChange={e => setVariables(prev => prev.map((pv, j) => j === i ? { ...pv, placeholder: e.target.value } : pv))}
@@ -377,6 +382,7 @@ export function QuickApiForm({
                 </label>
               </div>
               <input
+                aria-label={t('qa.varDescriptionPlaceholder')}
                 className="wf-input"
                 value={v.description ?? ''}
                 onChange={e => setVariables(prev => prev.map((pv, j) => j === i ? { ...pv, description: e.target.value || null } : pv))}

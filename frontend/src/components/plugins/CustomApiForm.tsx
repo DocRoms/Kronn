@@ -54,6 +54,7 @@ export function CustomApiForm({ state }: { state: McpPageState }) {
       <div className="mb-5">
         <label className="mcp-field-label">{t('mcp.custom.name')} *</label>
         <input
+          aria-label={t('mcp.custom.name')}
           className="input"
           value={customName}
           onChange={(e) => setCustomName(e.target.value)}
@@ -64,6 +65,7 @@ export function CustomApiForm({ state }: { state: McpPageState }) {
       <div className="mb-5">
         <label className="mcp-field-label">{t('mcp.custom.baseUrl')} *</label>
         <input
+          aria-label={t('mcp.custom.baseUrl')}
           className="input mcp-input-mono"
           value={customBaseUrl}
           onChange={(e) => setCustomBaseUrl(e.target.value)}
@@ -73,6 +75,7 @@ export function CustomApiForm({ state }: { state: McpPageState }) {
       <div className="mb-5">
         <label className="mcp-field-label">{t('mcp.custom.description')}</label>
         <textarea
+          aria-label={t('mcp.custom.description')}
           className="input"
           rows={3}
           value={customDescription}
@@ -83,6 +86,7 @@ export function CustomApiForm({ state }: { state: McpPageState }) {
       <div className="mb-5">
         <label className="mcp-field-label">{t('mcp.custom.docsUrl')}</label>
         <input
+          aria-label={t('mcp.custom.docsUrl')}
           className="input mcp-input-mono"
           value={customDocsUrl}
           onChange={(e) => setCustomDocsUrl(e.target.value)}
@@ -109,6 +113,7 @@ export function CustomApiForm({ state }: { state: McpPageState }) {
           return (
           <div key={idx} className="mcp-custom-field-row mb-2">
             <input
+              aria-label={t('mcp.custom.fieldLabel')}
               className="input mcp-custom-field-label"
               value={f.label}
               onChange={(e) => setCustomFields(prev => prev.map((row, i) => i === idx ? { ...row, label: e.target.value } : row))}
@@ -193,12 +198,14 @@ export function CustomApiForm({ state }: { state: McpPageState }) {
               <option value="DELETE">DELETE</option>
             </select>
             <input
+              aria-label={t('mcp.custom.endpoints.pathLabel')}
               className="input mcp-input-mono"
               value={e.path}
               onChange={(ev) => setCustomEndpoints(prev => prev.map((row, i) => i === idx ? { ...row, path: ev.target.value } : row))}
               placeholder="/v1/widgets"
             />
             <input
+              aria-label={t('mcp.custom.endpoints.descPlaceholder')}
               className="input"
               value={e.description}
               onChange={(ev) => setCustomEndpoints(prev => prev.map((row, i) => i === idx ? { ...row, description: ev.target.value } : row))}
@@ -226,6 +233,7 @@ export function CustomApiForm({ state }: { state: McpPageState }) {
         <label className="mcp-field-label">{t('mcp.custom.auth.header')}</label>
         <p className="mcp-env-key-desc mb-3">{t('mcp.custom.auth.hint')}</p>
         <select
+          aria-label={t('mcp.custom.auth.header')}
           className="input mcp-custom-field-label"
           value={authKindOf(customAuth)}
           onChange={(e) => setAuthKindBy(e.target.value as 'None' | 'Bearer' | 'TokenExchange')}
@@ -245,6 +253,7 @@ export function CustomApiForm({ state }: { state: McpPageState }) {
               {t('mcp.custom.auth.bearer.envKey')}
             </label>
             <select
+              aria-label={t('mcp.custom.auth.bearer.envKey')}
               className="input mcp-input-mono"
               value={customAuth.Bearer.env_key}
               onChange={(e) => setCustomAuth({ Bearer: { env_key: e.target.value } })}
@@ -265,6 +274,7 @@ export function CustomApiForm({ state }: { state: McpPageState }) {
             <div className="mb-3">
               <label className="mcp-field-label">{t('mcp.custom.auth.tokenExchange.endpoint')}</label>
               <input
+                aria-label={t('mcp.custom.auth.tokenExchange.endpoint')}
                 className="input mcp-input-mono"
                 value={customAuth.TokenExchange.endpoint}
                 onChange={(e) => setCustomAuth({
@@ -276,6 +286,7 @@ export function CustomApiForm({ state }: { state: McpPageState }) {
             <div className="mb-3">
               <label className="mcp-field-label">{t('mcp.custom.auth.tokenExchange.method')}</label>
               <select
+                aria-label={t('mcp.custom.auth.tokenExchange.method')}
                 className="input mcp-input-mono"
                 value={customAuth.TokenExchange.method}
                 onChange={(e) => setCustomAuth({
@@ -289,6 +300,7 @@ export function CustomApiForm({ state }: { state: McpPageState }) {
             <div className="mb-3">
               <label className="mcp-field-label">{t('mcp.custom.auth.tokenExchange.bodyFormat')}</label>
               <select
+                aria-label={t('mcp.custom.auth.tokenExchange.bodyFormat')}
                 className="input mcp-input-mono"
                 value={customAuth.TokenExchange.body_format}
                 onChange={(e) => setCustomAuth({
@@ -303,6 +315,7 @@ export function CustomApiForm({ state }: { state: McpPageState }) {
               <label className="mcp-field-label">{t('mcp.custom.auth.tokenExchange.bodyTemplate')}</label>
               <p className="mcp-env-key-desc mb-2" style={{ fontSize: '0.8em' }}>{t('mcp.custom.auth.tokenExchange.bodyTemplateHint')}</p>
               <textarea
+                aria-label={t('mcp.custom.auth.tokenExchange.bodyTemplate')}
                 className="input mcp-input-mono"
                 rows={5}
                 value={(() => {
@@ -326,6 +339,7 @@ export function CustomApiForm({ state }: { state: McpPageState }) {
             <div className="mb-3">
               <label className="mcp-field-label">{t('mcp.custom.auth.tokenExchange.tokenJsonpath')}</label>
               <input
+                aria-label={t('mcp.custom.auth.tokenExchange.tokenJsonpath')}
                 className="input mcp-input-mono"
                 value={customAuth.TokenExchange.token_jsonpath}
                 onChange={(e) => setCustomAuth({
@@ -337,6 +351,7 @@ export function CustomApiForm({ state }: { state: McpPageState }) {
             <div className="mb-3">
               <label className="mcp-field-label">{t('mcp.custom.auth.tokenExchange.ttl')}</label>
               <input
+                aria-label={t('mcp.custom.auth.tokenExchange.ttl')}
                 className="input mcp-input-mono"
                 type="number"
                 min={0}

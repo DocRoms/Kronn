@@ -91,6 +91,7 @@ export function DiscussionDetailsSection({
               <span className="opacity-50 text-2xs">{discussion.workspace_path ? t('disc.worktreeLabel') : t('disc.worktreeUnlocked')}</span>
               <button
                 className="disc-worktree-lock-btn"
+                aria-label={discussion.workspace_path ? t('disc.worktreeUnlock') : t('disc.worktreeLock')}
                 title={discussion.workspace_path ? t('disc.worktreeUnlock') : t('disc.worktreeLock')}
                 onClick={async (e) => {
                   e.stopPropagation();

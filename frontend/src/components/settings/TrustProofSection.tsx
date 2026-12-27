@@ -232,7 +232,7 @@ export function TrustProofSection() {
       <div className="set-section trust-proof-section">
         <div className="flex-row gap-4 set-section-header-lg">
           <KeyRound size={14} className="text-accent" aria-hidden="true" />
-          <span className="font-semibold text-lg">{t('trust.proof.title')}</span>
+          <h3 className="font-semibold text-lg">{t('trust.proof.title')}</h3>
           <span className="set-auth-badge" data-on={badge.on} data-testid="trust-proof-badge">{badge.label}</span>
         </div>
         <p className="set-meta">{t('trust.proof.hint')}</p>

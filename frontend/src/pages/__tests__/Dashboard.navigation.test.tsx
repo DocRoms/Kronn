@@ -233,6 +233,19 @@ describe('Dashboard — the permanent activity bell (KT-1658)', () => {
 });
 
 describe('Dashboard navigation', () => {
+  it('skips the navigation without changing the address and names the current page (KT-1891)', async () => {
+    await renderDashboard('/projects');
+    const skip = screen.getByRole('link', { name: 'Aller au contenu' });
+    expect(document.querySelector('.dash-app a')).toBe(skip);
+    const before = window.location.href;
+    fireEvent.click(skip);
+    expect(screen.getByRole('main')).toHaveFocus();
+    expect(window.location.href).toBe(before);
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Projets');
+    await act(async () => navTab('discussions').click());
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Discussions');
+  });
+
   it('always navigates Projects and Automation: their counts stay passive badges', async () => {
     vi.mocked(workflowsApi.list).mockResolvedValue([{
       id: 'wf-live', name: 'Live workflow', project_id: null, project_name: null,

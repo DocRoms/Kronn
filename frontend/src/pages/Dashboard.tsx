@@ -109,6 +109,17 @@ export function Dashboard({ onReset }: DashboardProps) {
     else nav.toPage(page);
   }, [nav]);
   const page: DashboardPage = pathToPage(pathname) ?? DEFAULT_PAGE;
+  const mainRef = useRef<HTMLElement>(null);
+  const navigation: [DashboardPage, typeof Folder, string][] = [
+    ['projects', Folder, t('nav.projects')],
+    ['discussions', MessageSquare, t('nav.discussions')],
+    ['planning', ListTodo, t('nav.planning')],
+    ['workflows', Workflow, t('nav.workflows')],
+    ['pages', FileText, t('nav.pages')],
+    ['mcps', Puzzle, t('nav.mcps')],
+    ['settings', Settings, t('nav.config')],
+  ];
+  const pageTitle = navigation.find(([id]) => id === page)?.[2];
   // Cross-page prefill for discussion creation (e.g. "validate audit" from Projects)
   const [discPrefill, setDiscPrefill] = useState<DiscussionPrefill | null>(null);
   // Unseen message tracking (persisted in localStorage, computed in Dashboard)
@@ -778,6 +789,16 @@ export function Dashboard({ onReset }: DashboardProps) {
 
   return (
     <div className="dash-app">
+      <a
+        className="dash-skip"
+        href="#dashboard-content"
+        onClick={event => {
+          event.preventDefault();
+          mainRef.current?.focus();
+        }}
+      >
+        {t('nav.skipToContent')}
+      </a>
       <UnsavedFormsBlocker />
       <BootHold active={!firstDataSettled} phase={backendHealth === 'down' ? 'slow' : 'opening'} />
       <ToastContainer />
@@ -800,21 +821,8 @@ export function Dashboard({ onReset }: DashboardProps) {
           )}
         </div>
         <div className="dash-nav-tabs" data-mobile={isMobile}>
-        {([
-          ['projects', Folder, t('nav.projects')],
-          ['discussions', MessageSquare, t('nav.discussions')],
-          ['planning', ListTodo, t('nav.planning')],
-          ['workflows', Workflow, t('nav.workflows')],
-          ...(pagesCapability?.activated ? [['pages', FileText, t('nav.pages')]] : []),
-          ['mcps', Puzzle, t('nav.mcps')],
-          // 0.8.6 (#61 follow-up 2026-05-21) — API call logs moved from a
-          // top-level tab to a Settings sub-section (`#settings-api-audit`).
-          // It's a debug/audit surface, not a daily-use tab — clutters the
-          // nav for users who don't use API plugins. Section is also
-          // conditional : only renders if at least one API plugin has a
-          // config in this Kronn instance.
-          ['settings', Settings, t('nav.config')],
-        ] as [DashboardPage, typeof Folder, string][]).map(([id, Icon, label]) => {
+        {navigation.map(([id, Icon, label]) => {
+          if (id === 'pages' && !pagesCapability?.activated) return null;
           // A link to the page's address: a plain click stays in the app,
           // Ctrl/Cmd/Shift-click, a middle click or the context menu open
           // the page in a new tab or window, as the browser does for links.
@@ -1080,7 +1088,7 @@ export function Dashboard({ onReset }: DashboardProps) {
                         <div key={i} className="dash-file-chip">
                           <FileText size={10} />
                           <span>{f.name}</span>
-                          <button type="button" onClick={() => setBootstrapFiles(prev => prev.filter((_, j) => j !== i))} className="dash-file-remove">&times;</button>
+                          <button type="button" onClick={() => setBootstrapFiles(prev => prev.filter((_, j) => j !== i))} className="dash-file-remove" aria-label={t('contextPicker.remove', f.name)}>&times;</button>
                         </div>
                       ))}
                     </div>
@@ -1102,6 +1110,7 @@ export function Dashboard({ onReset }: DashboardProps) {
                       {gitMcps.length > 0 && (
                         <div className="dash-bootstrap-option">
                           <select
+                            aria-label={t('projects.bootstrap.createRepoVia')}
                             className="dash-field-input"
                             value={bootstrapRepoMcp}
                             onChange={e => setBootstrapRepoMcp(e.target.value)}
@@ -1117,6 +1126,7 @@ export function Dashboard({ onReset }: DashboardProps) {
                       {trackerMcps.length > 0 && (
                         <div className="dash-bootstrap-option">
                           <select
+                            aria-label={t('projects.bootstrap.generatePlanVia')}
                             className="dash-field-input"
                             value={bootstrapTrackerMcp}
                             onChange={e => setBootstrapTrackerMcp(e.target.value)}
@@ -1243,6 +1253,7 @@ export function Dashboard({ onReset }: DashboardProps) {
                           type="text"
                           value={repoSearch}
                           onChange={e => setRepoSearch(e.target.value)}
+                          aria-label={t('projects.clone.searchRepos')}
                           placeholder={t('projects.clone.searchRepos')}
                           className="dash-repo-search"
                         />
@@ -1365,7 +1376,8 @@ export function Dashboard({ onReset }: DashboardProps) {
       )}
 
       {/* Content */}
-      <main className="dash-main">
+      <main id="dashboard-content" className="dash-main" tabIndex={-1} ref={mainRef}>
+        {page !== 'settings' && <h1 className="dash-sr-only dash-fallback-title">{pageTitle}</h1>}
         <Outlet context={outletContext} />
       </main>
       <TourOverlay />

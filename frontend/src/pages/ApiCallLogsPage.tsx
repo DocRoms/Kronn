@@ -67,10 +67,10 @@ export function ApiCallLogsPage() {
   return (
     <div className="api-call-logs-page" data-testid="api-call-logs-page">
       <header className="api-call-logs-header">
-        <h1 className="api-call-logs-title">
+        <h4 className="api-call-logs-title">
           <Activity size={18} style={{ marginRight: 8 }} />
           {t('apiCallLogs.title')}
-        </h1>
+        </h4>
         <p className="api-call-logs-subtitle">{t('apiCallLogs.subtitle')}</p>
       </header>
 
