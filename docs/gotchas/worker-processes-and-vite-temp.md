@@ -134,7 +134,7 @@ linked at the next launch. An entry the lane already holds as a real directory
 is left alone and does not stop the entries after it.
 [src: file: backend/src/core/task_worker_env.rs#link_frontend_deps]
 [src: file: backend/src/core/task_worker_env.rs:759-803#layer_frontend_deps@use]
-[src: file: backend/src/core/task_worker_env.rs:831-849#link_entries]
+[src: file: backend/src/core/task_worker_env.rs:834-852#link_entries]
 
 The smoke check also loads the config (`vitest run --passWithNoTests <no
 match>`), which `--version` never did. That executes the worker-authored
