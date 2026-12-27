@@ -4326,6 +4326,8 @@ fn the_tools_notice_states_rules_rather_than_reciting_the_catalogue() {
         "the notice is {} bytes of every turn; describe tools in their declarations",
         with.len()
     );
+    // KT-2694: families only exist when `tools_load` is declared, and it says so.
+    assert!(!with.contains("family"), "{with}");
     for mechanical in ["expected_sha256", "offset", "recursive", "truncated"] {
         assert!(
             !with.contains(mechanical),
@@ -6914,6 +6916,67 @@ async fn named_external_connection_uses_its_endpoint_key_and_model() {
     assert!(body["messages"][0]["content"]
         .as_str()
         .is_some_and(|context| context.contains("@openrouter")));
+}
+
+/// KT-2694: a model behind a named connection is told who it is once, by the
+/// connection, whatever kind of HTTP agent carries it.
+#[tokio::test]
+async fn a_named_connection_gives_one_identity_block() {
+    use wiremock::{matchers::any, Mock, MockServer, ResponseTemplate};
+    let tokens = crate::models::TokensConfig {
+        anthropic: None,
+        openai: None,
+        google: None,
+        keys: Vec::new(),
+        disabled_overrides: Vec::new(),
+    };
+    for agent in [
+        AgentType::Ollama,
+        AgentType::LiteLlm,
+        AgentType::Nvidia,
+        AgentType::Custom,
+    ] {
+        let server = MockServer::start().await;
+        Mock::given(any())
+            .respond_with(ResponseTemplate::new(500))
+            .mount(&server)
+            .await;
+        let runtime = ExternalHttpRuntime {
+            tools_enabled: None,
+            display_name: "Team gateway".into(),
+            mention_alias: "team-gateway".into(),
+            endpoint: server.uri(),
+            api_key: None,
+        };
+        if let Ok(mut process) = start_agent_with_config(AgentStartConfig {
+            external_http: Some(&runtime),
+            model_override: Some("model-b"),
+            ..AgentStartConfig::new(
+                &agent,
+                "",
+                "hello",
+                &tokens,
+                crate::agents::runner::RegisteredProjects::Known(Vec::new()),
+            )
+        })
+        .await
+        {
+            while process.next_line().await.is_some() {}
+        }
+        let requests = server.received_requests().await.expect("request capture");
+        let chat = requests
+            .iter()
+            .filter_map(|request| serde_json::from_slice::<serde_json::Value>(&request.body).ok())
+            .find(|body| body["messages"].is_array())
+            .unwrap_or_else(|| panic!("{agent:?} sent no chat request"));
+        let sent = chat["messages"].to_string();
+        assert_eq!(
+            sent.matches("=== RUNTIME IDENTITY ===").count(),
+            1,
+            "{agent:?}: {sent}"
+        );
+        assert!(sent.contains("@team-gateway"), "{agent:?}: {sent}");
+    }
 }
 
 /// KT-1026: the tools are told the model this launch really sends, not one

@@ -3792,15 +3792,14 @@ pub fn http_model_tools_verdict(
 pub fn http_agent_tools_notice(has_tools: bool) -> &'static str {
     if has_tools {
         // Keep only rules here; tool descriptions travel in the request catalogue.
+        // Loading a family is explained by `tools_load` itself, declared or not.
         "=== TOOLS ===\n\nYou have executable Kronn-native tools declared with \
-         this request; use ONLY the ones declared, and load a family from the \
-         index when the request calls for one. You have no shell and no MCP \
+         this request; use ONLY the ones declared. You have no shell and no MCP \
          server. You have a workspace: `find_files`, `list_files`, \
          `search_text` and `read_file` read it, `git_status`, `git_diff` and \
          `git_log` read its repository, and `web_fetch` retrieves an http(s) \
-         URL server-side. Changing a file (`write_file`, `edit_file`, \
-         `edit_lines`, `insert_after_line`) comes with the `edit` family, which \
-         you load when needed. Use `git_commit` only when declared (Full access \
+         URL server-side. `write_file`, `edit_file`, `edit_lines` and \
+         `insert_after_line` change a file. Use `git_commit` only when declared (Full access \
          room or task delivery). If a requested commit is unavailable, \
          report the uncommitted changes. Never create tasks or launch workers \
          to get around a missing tool. \
@@ -3954,6 +3953,9 @@ pub fn is_http_chat_agent(agent_type: &AgentType) -> bool {
         AgentType::Ollama | AgentType::LiteLlm | AgentType::Nvidia | AgentType::Custom
     )
 }
+
+/// Opens every identity block, so that a context carrying one gets no second.
+const RUNTIME_IDENTITY_HEADER: &str = "=== RUNTIME IDENTITY ===";
 
 pub fn http_agent_identity_context(agent_type: &AgentType, model: &str) -> String {
     match agent_type {
@@ -5598,7 +5600,7 @@ pub async fn start_agent_classified(
             || extra_context.clone(),
             |runtime| {
                 let identity = format!(
-                    "=== RUNTIME IDENTITY ===\nYou are the model `{model}`, served through the named external API connection `{}`. Messages addressed to `@{}` target you. The connection is the transport, not your model name. Never copy another participant's self-identification from the conversation history.",
+                    "{RUNTIME_IDENTITY_HEADER}\nYou are the model `{model}`, served through the named external API connection `{}`. Messages addressed to `@{}` target you. The connection is the transport, not your model name. Never copy another participant's self-identification from the conversation history.",
                     runtime.display_name, runtime.mention_alias
                 );
                 if extra_context.is_empty() {
@@ -11626,11 +11628,16 @@ pub async fn start_ollama_http_with_idle(
         delay: idle_timeout.unwrap_or(idle_watchdog::DEFAULT_IDLE_TIMEOUT),
         unstreamed_too: http_bounded_by_silence,
     };
-    let identity_context = http_agent_identity_context(agent_type, model);
-    let system_context = if system_context.trim().is_empty() {
-        identity_context
+    let system_context = if system_context.starts_with(RUNTIME_IDENTITY_HEADER) {
+        // A named connection already said who the model is.
+        system_context.to_string()
     } else {
-        format!("{identity_context}\n\n{system_context}")
+        let identity_context = http_agent_identity_context(agent_type, model);
+        if system_context.trim().is_empty() {
+            identity_context
+        } else {
+            format!("{identity_context}\n\n{system_context}")
+        }
     };
     // KT-946 — decide what the model gets of the attached images BEFORE the body
     // exists: the notice joins the system context, the parts join the user
