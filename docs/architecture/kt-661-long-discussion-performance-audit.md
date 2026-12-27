@@ -2,16 +2,39 @@
 
 ## Scope and evidence
 
-This is a source audit of the discussion detail opening, transcript rendering,
-scrolling, and streaming paths. (The in-conversation search it originally
-covered was removed by KT-1344; discussion search is the server-side search.) It contains no user-room
-transcript, production-code change, database/configuration change, or runtime
-benchmark.
+The original KT-661 audit covered opening, rendering, scrolling and
+streaming. KT-1344 moved discussion search to the server. KT-733 added a
+synthetic benchmark and paged rendering. No user messages or database are
+needed to reproduce the measurements.
 
-The source tree has no representative synthetic small/medium/2,000+-message
-performance fixture or benchmark identified in this audit. Consequently, there
-are no timing, memory, or rendering-FPS claims in this document; source cost
-alone does not establish a user-visible duration.
+## 2,000-message fixture (KT-733)
+
+Run `node e2e/perf/transcript.mjs` from `frontend/` with Playwright's Chromium
+installed. Set `CHROMIUM_PATH` to select an installed browser. The script builds
+the production discussion page, alternating user and agent Markdown messages.
+It intercepts every page request, serves the assets and fixture from memory
+and blocks writes. It waits for the last message, idles for 30 seconds, then
+requests garbage collection before reading Chromium DOM and JS heap counters.
+[src: file: frontend/e2e/perf/transcript.mjs#getData]
+
+One headless Chromium 159 run per build, at 1,440 × 900 on the same Mac.
+The first run included the KT-1051 stream changes. Both runs preceded the
+addition of the full-thread button. A concurrent Rust suite makes elapsed
+time unreliable for comparison.
+
+| Opening the same 2,000 messages | Before paging | With paging |
+| --- | ---: | ---: |
+| Mounted messages | 2,000 | 80 |
+| DOM nodes (CDP) | 396,396 | 16,233 |
+| Document elements | 203,300 | 8,419 |
+| JS heap after collection (decimal MB) | 191.9 | 20.4 |
+| Last message visible | Yes | Yes |
+
+The full conversation still loads in memory. The user can mount all rows
+for browser find or selection. The header exports the entire discussion by
+ID in either view. Each measurement describes this fixture only.
+[src: file: frontend/src/pages/DiscussionsPage.tsx#exportActiveDiscussion]
+[src: file: frontend/src/hooks/useTranscriptWindow.ts#useTranscriptWindow]
 
 ## Observed paths and count-dependent work
 
@@ -46,13 +69,14 @@ alone does not establish a user-visible duration.
 
 ### Transcript render and interaction
 
-1. The active transcript is rendered as the complete `activeDiscussion.messages`
-   collection inside one scrolling container; this code does not window or
-   paginate visible message rows.
+1. The transcript opens at the latest 80 grouped rows. Earlier and later
+   pages replace those rows. Reply links, search hits and direct links
+   select the page containing their target before scrolling to it.
+   [src: file: frontend/src/hooks/useTranscriptWindow.ts#useTranscriptWindow]
    [src: file: frontend/src/pages/DiscussionsPage.tsx#transcriptElements]
    Each normal item creates a
    `MessageBubble`; tool groups create `ToolCallsGroup`.
-   [src: file: frontend/src/pages/DiscussionsPage.tsx:4253-4312#MessageBubble]
+   [src: file: frontend/src/pages/DiscussionsPage.tsx:4290-4349#MessageBubble]
 2. Before mapping rows, the page filters notes, projects messages into
    conversation order and builds lookup maps, memoized per transcript change;
    the memoized element list then makes several more passes to calculate
@@ -70,8 +94,9 @@ alone does not establish a user-visible duration.
    `remark-gfm` and `remark-emoji`.
    [src: file: frontend/src/components/MessageBubble.tsx#MessageBody]
    [src: file: frontend/src/components/MessageBubble.tsx:2469-2475#ReactMarkdown]
-   Each message first renders as plain text and upgrades to Markdown once it is
-   near the viewport or the browser is idle, so every message is still parsed.
+   A mounted message can first render as plain text and upgrade to Markdown
+   near the viewport or when the browser is idle. Messages outside the
+   current page skip this work until mounted.
    [src: file: frontend/src/components/MessageBubble.tsx#canDefer]
    There is a per-message
    200,000-character fallback that avoids this Markdown path for very large
@@ -79,10 +104,10 @@ alone does not establish a user-visible duration.
    [src: file: frontend/src/components/MessageBubble.tsx#MAX_MARKDOWN_CHARS]
 5. The active-detail change also triggers an effect that filters the complete
    array to mark the discussion seen.
-   [src: file: frontend/src/pages/DiscussionsPage.tsx:2031-2045#markDiscussionSeen]
+   [src: file: frontend/src/pages/DiscussionsPage.tsx:2033-2047#markDiscussionSeen]
    The code-count refresh
    effect is similarly keyed to the message-array length.
-   [src: file: frontend/src/pages/DiscussionsPage.tsx:2186-2213#setPendingFilesCount]
+   [src: file: frontend/src/pages/DiscussionsPage.tsx:2172-2199#setPendingFilesCount]
 
 ### Scrolling and streaming
 
@@ -108,7 +133,7 @@ alone does not establish a user-visible duration.
 | Priority | Classification | Evidence-backed finding | Recommendation / risk |
 | --- | --- | --- | --- |
 | P0 | Observed | Every active-detail refresh loads the complete transcript server-side and returns all of it whenever anything changed, and active rooms refresh every 5 seconds. | I recommend testing an incremental or paged detail contract first. Risks: preserving bottom anchoring, global search result navigation, reply links, tool-group boundaries, and a stream that becomes durable between pages. |
-| P0 | Observed | The DOM contains a row projection for the full message list, with Markdown processing per ordinary message. | I recommend evaluating anchored windowing/virtualization only behind parity tests. Risks: variable Markdown/media heights, focus and screen-reader semantics, date separators, collapsed tool cards, and `scrollIntoView` targets. |
+| P0 | Mitigated in KT-733 | The DOM contains a bounded page of grouped rows. A single row can still hold a long message or many tool calls. | Retain tests for variable Markdown and media heights, keyboard focus, date separators, collapsed tool cards and navigation targets. |
 | P1 | Observed | Each transcript change recomputes collection projections and maps; the ordering projection sorts the message collection. | I recommend profiling the existing memoized derived transcript data after a baseline. Risk: stale maps or incorrect order when a late reply belongs to an older turn. |
 | P2 | Observed mitigation | Streaming updates are animation-frame batched, the Markdown input is deferred, and stream auto-scroll is throttled. | I recommend retaining these behaviours in every experiment. Risk: changing batching or anchoring can produce dropped-looking output, delayed text, or unwanted scroll jumps. |
 

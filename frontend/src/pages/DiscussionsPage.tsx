@@ -24,6 +24,7 @@ import { ImportantMessageForm } from '../components/ImportantMessageForm';
 import { submitImportantMessage } from '../lib/submitImportantMessage';
 import { refreshImportantMessages } from '../lib/importantMessages';
 import { supersededActivationCards } from '../lib/activationCard';
+import { useTranscriptWindow } from '../hooks/useTranscriptWindow';
 import { pinScrollTarget } from '../lib/pinScrollTarget';
 import { QuestionRevealContext, questionCardSelector, type RevealQuestion } from '../lib/questionReveal';
 import { preparePublication } from '../lib/importantPublication';
@@ -1294,6 +1295,7 @@ export function DiscussionsPage({
     if ((activeDiscussion.messages?.length ?? 0) === 0) return;
     const container = messagesContainerRef.current;
     if (!container) return;
+    bottomSettleStopRef.current?.();
     let clearTimer: number | null = null;
     const clearTarget = () => {
       globalSearchTargetRef.current = null;
@@ -2089,22 +2091,6 @@ export function DiscussionsPage({
   const lastScrollRef = useRef(0);
   const stickToBottomRef = useRef(stickToBottom);
   useEffect(() => { stickToBottomRef.current = stickToBottom; }, [stickToBottom]);
-  // Update stickToBottom whenever the user scrolls inside the messages
-  // container. Threshold = THREAD_AT_BOTTOM_PX from bottom counts as "still at bottom".
-  const handleMessagesScroll = useCallback(() => {
-    const el = messagesContainerRef.current;
-    if (!el) return;
-    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
-    const atBottom = distanceFromBottom < THREAD_AT_BOTTOM_PX;
-    setStickToBottom(atBottom);
-    if (atBottom) setHasNewWhileScrolledUp(false);
-    // Show the "jump to top" arrow once the user has scrolled past the
-    // first viewport. 80 px hysteresis at the top to avoid flicker.
-    setScrolledFromTop(el.scrollTop > 80);
-    noteJumpArrowsScroll(distanceFromBottom);
-  }, [noteJumpArrowsScroll]);
-  // KT-2504 — the last message growing (details unfolded, an image loaded)
-  // keeps a thread that sat at the bottom at its exact bottom.
   useKeepBottomOnGrowth(messagesContainerRef, loadedActiveDiscussionId, THREAD_AT_BOTTOM_PX);
   // Jump to the real last message in ONE click. A single `scrollIntoView`
   // aims at the height measured when it fires; on a long discussion the list
@@ -4108,6 +4094,87 @@ export function DiscussionsPage({
     />
   ) : null;
 
+  const transcriptItems = useMemo(() => {
+    if (!activeDiscussion) return [];
+    const { msgs } = transcriptIndex;
+    // Hide the initial system prompt for automated discussions (briefing, validation, bootstrap).
+    // Uses locale-aware detectors — `Briefing` is localized
+    // (EN `Project Briefing`, ES `Briefing del proyecto`,
+    // FR `Briefing projet`) so a `startsWith('Briefing')`
+    // here missed EN and leaked the system prompt as the
+    // first visible message for English users.
+    const isAutoPrompt = (idx: number) => idx === 0 && msgs[0]?.role === 'User' && (
+      isBriefingDisc(activeDiscussion.title) ||
+      isValidationDisc(activeDiscussion.title) ||
+      isBootstrapDisc(activeDiscussion.title)
+    );
+
+    // Keep calls with their answer. Unattributed records retain their own disclosure.
+    // KT-1330 — then fold runs of orchestration posts behind one marker
+    // each. A message the user must act on, or that a search / deep link
+    // points at, is never folded away.
+    const forceVisibleIds = new Set<string>();
+    if (globalSearchTarget?.messageId) forceVisibleIds.add(globalSearchTarget.messageId);
+    return foldOrchestrationRuns(
+      groupMessagesWithToolFold(msgs, { isAutoPrompt }),
+      {
+        hide: !showOrchestrationMessages,
+        expandedRunIds: expandedOrchestrationRuns,
+        resolvedIds: settledNotices,
+        hasActions: messageId => (discussionActionsByMessageId.get(messageId)?.length ?? 0) > 0,
+        forceVisibleIds,
+      },
+    );
+  }, [activeDiscussion, transcriptIndex, globalSearchTarget, showOrchestrationMessages,
+    expandedOrchestrationRuns, settledNotices, discussionActionsByMessageId]);
+  const transcript = useTranscriptWindow(transcriptItems, activeDiscussionId, globalSearchTarget);
+  const items = transcript.rows;
+
+  // Update stickToBottom whenever the user scrolls inside the messages
+  // container. Threshold = THREAD_AT_BOTTOM_PX from bottom counts as "still at bottom".
+  const handleMessagesScroll = () => {
+    const el = messagesContainerRef.current;
+    if (!el) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const atBottom = !transcript.hasLater && distanceFromBottom < THREAD_AT_BOTTOM_PX;
+    transcript.onScroll(atBottom);
+    setStickToBottom(atBottom);
+    if (atBottom) setHasNewWhileScrolledUp(false);
+    // Show the "jump to top" arrow once the user has scrolled past the
+    // first viewport. 80 px hysteresis at the top to avoid flicker.
+    setScrolledFromTop(el.scrollTop > 80 || transcript.hasEarlier);
+    noteJumpArrowsScroll(distanceFromBottom);
+  };
+  // KT-2504 — the last message growing (details unfolded, an image loaded)
+  // keeps a thread that sat at the bottom at its exact bottom.
+
+  // An older page opens at its end, a newer one at its beginning. Cancel an
+  // outstanding jump before it can move the newly mounted rows.
+  const pageEdge = useRef<'top' | 'bottom' | null>(null);
+  useLayoutEffect(() => {
+    const edge = pageEdge.current;
+    const container = messagesContainerRef.current;
+    if (!edge || !container) return;
+    pageEdge.current = null;
+    container.scrollTop = edge === 'top' ? 0 : container.scrollHeight;
+    container.focus({ preventScroll: true });
+  });
+  const moveTranscript = (where: 'first' | 'previous' | 'next' | 'latest') => {
+    bottomSettleStopRef.current?.();
+    globalSearchTargetRef.current = null;
+    setGlobalSearchTarget(null);
+    transcript[where]();
+    const latest = where === 'latest';
+    stickToBottomRef.current = latest;
+    setStickToBottom(latest);
+    if (latest) {
+      setHasNewWhileScrolledUp(false);
+      scrollToBottomSettled();
+    } else {
+      pageEdge.current = where === 'previous' ? 'bottom' : 'top';
+    }
+  };
+
   const transcriptElements = useMemo(() => {
     if (!activeDiscussion) return null;
         const { msgs, messagesById, repliesByTarget } = transcriptIndex;
@@ -4129,38 +4196,8 @@ export function DiscussionsPage({
             lastSeenUserTs = msgs[i].timestamp;
           }
         }
-        // Hide the initial system prompt for automated discussions (briefing, validation, bootstrap).
-        // Uses locale-aware detectors — `Briefing` is localized
-        // (EN `Project Briefing`, ES `Briefing del proyecto`,
-        // FR `Briefing projet`) so a `startsWith('Briefing')`
-        // here missed EN and leaked the system prompt as the
-        // first visible message for English users.
-        const isAutoPrompt = (idx: number) => idx === 0 && msgs[0]?.role === 'User' && (
-          isBriefingDisc(activeDiscussion.title) ||
-          isValidationDisc(activeDiscussion.title) ||
-          isBootstrapDisc(activeDiscussion.title)
-        );
-
-        // Keep calls with their answer. Unattributed records retain their own disclosure.
-        // KT-1330 — then fold runs of orchestration posts behind one marker
-        // each. A message the user must act on, or that a search / deep link
-        // points at, is never folded away.
-        const forceVisibleIds = new Set<string>();
-        if (globalSearchTarget?.messageId) forceVisibleIds.add(globalSearchTarget.messageId);
-        // KT-2115 item 24 — every settled notice folds; only a resumed quota
-        // escalation reads « Quota rétabli », a settled worker-end notice keeps
-        // its own first line.
+        // A resumed quota escalation and a settled worker notice show different labels.
         const resolvedEscalations = resolvedQuotaEscalations(msgs);
-        const items = foldOrchestrationRuns(
-          groupMessagesWithToolFold(msgs, { isAutoPrompt }),
-          {
-            hide: !showOrchestrationMessages,
-            expandedRunIds: expandedOrchestrationRuns,
-            resolvedIds: settledNotices,
-            hasActions: messageId => (discussionActionsByMessageId.get(messageId)?.length ?? 0) > 0,
-            forceVisibleIds,
-          },
-        );
         const supersededCards = supersededActivationCards(msgs);
         const mainUserIds = new Set(
           msgs
@@ -4392,7 +4429,7 @@ export function DiscussionsPage({
     stableNavigate, openMediaAsset, retryMediaGeneration, orchState, pendingFileMsgIds,
     pendingReplySlots, replyIds, sending, stableEditMessage, stableLaunchQp, stableOpenActionDiscussion, stableRetry,
     t, transcriptIndex, ttsPlayingMsgId, ttsState, visibleStreamingReplyId,
-    showOrchestrationMessages, expandedOrchestrationRuns, toggleOrchestrationRun, settledNotices]);
+    items, toggleOrchestrationRun, settledNotices]);
 
   return (
     <div className="disc-root">
@@ -4836,14 +4873,25 @@ export function DiscussionsPage({
             <div
               className="disc-messages"
               ref={messagesContainerRef}
+              tabIndex={-1}
               onScroll={handleMessagesScroll}
             >
               <MessageCompactContext.Provider value={compactMessageActions}>
               <MessageFoldContext.Provider value={messageFoldStore}>
               <QuestionRevealContext.Provider value={revealQuestion}>
+              {transcript.hasEarlier && (
+                <button type="button" className="disc-page-btn" onClick={() => moveTranscript('previous')}>
+                  {t('disc.earlierMessages')}
+                </button>
+              )}
               <StreamingReplyContext.Provider value={streamingReply}>
                 {transcriptElements}
               </StreamingReplyContext.Provider>
+              {transcript.hasLater ? (
+                <button type="button" className="disc-page-btn" onClick={() => moveTranscript('next')}>
+                  {t('disc.laterMessages')}
+                </button>
+              ) : <>
 
               {(activeDiscussion.active_workflow_steps ?? []).map(step => (
                 <WorkflowStepActivityBubble
@@ -5428,6 +5476,19 @@ export function DiscussionsPage({
                 onRemove={removeQueuedMessage}
                 onClearAll={clearMessageQueue}
               />
+              </>}
+              {transcript.canExpand && (
+                <button
+                  type="button"
+                  className="disc-page-btn"
+                  onClick={() => {
+                    transcript.toggleAll();
+                    moveTranscript('latest');
+                  }}
+                >
+                  {transcript.expanded ? t('disc.pagedThread') : t('disc.fullThread')}
+                </button>
+              )}
               </QuestionRevealContext.Provider>
               </MessageFoldContext.Provider>
               </MessageCompactContext.Provider>
@@ -5446,11 +5507,7 @@ export function DiscussionsPage({
                 {!stickToBottom && hasNewWhileScrolledUp && (
                   <button
                     className="disc-jump-to-bottom"
-                    onClick={() => {
-                      setStickToBottom(true);
-                      setHasNewWhileScrolledUp(false);
-                      scrollToBottomSettled();
-                    }}
+                    onClick={() => moveTranscript('latest')}
                     aria-label={t('disc.jumpToLatest')}
                   >
                     ↓ {t('disc.newContent')}
@@ -5466,18 +5523,18 @@ export function DiscussionsPage({
                  *  petite flèche pour y aller direct". */}
                 <div
                   className="disc-scroll-jump-stack"
-                  aria-hidden={!scrolledFromTop && stickToBottom}
+                  aria-hidden={!scrolledFromTop && !transcript.hasEarlier && stickToBottom}
                   data-resting={jumpArrowsResting}
                 >
-                  {scrolledFromTop && (
+                  {(scrolledFromTop || transcript.hasEarlier) && (
                     <button
                       type="button"
                       className="disc-scroll-jump-btn"
                       title={t('disc.scrollToTop')}
                       aria-label={t('disc.scrollToTop')}
                       onClick={() => {
-                        const el = messagesContainerRef.current;
-                        if (el) el.scrollTo({ top: 0, behavior: 'smooth' });
+                        if (transcript.hasEarlier) moveTranscript('first');
+                        else messagesContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
                       }}
                     >
                       ↑
@@ -5490,11 +5547,7 @@ export function DiscussionsPage({
                       data-has-new={hasNewWhileScrolledUp}
                       title={t('disc.scrollToBottom')}
                       aria-label={t('disc.scrollToBottom')}
-                      onClick={() => {
-                        setStickToBottom(true);
-                        setHasNewWhileScrolledUp(false);
-                        scrollToBottomSettled();
-                      }}
+                      onClick={() => moveTranscript('latest')}
                       data-testid="disc-scroll-to-bottom"
                     >
                       ↓

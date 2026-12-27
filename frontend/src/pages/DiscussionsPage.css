@@ -1573,6 +1573,19 @@ button.disc-contact-open {
   padding: 20px 20px 10px;
 }
 
+.disc-page-btn {
+  display: block;
+  margin: var(--kr-sp-3) auto;
+  padding: var(--kr-sp-2) var(--kr-sp-4);
+  border: 1px solid var(--kr-border);
+  border-radius: var(--kr-radius-md);
+  background: var(--kr-bg-raised);
+  color: var(--kr-text-primary);
+  cursor: pointer;
+}
+
+.disc-page-btn:hover { border-color: var(--kr-accent); }
+
 .disc-message-date-separator {
   display: flex;
   align-items: center;

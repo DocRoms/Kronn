@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { keepBottomOnGrowth } from '../useKeepBottomOnGrowth';
 
 const CLIENT = 800;
+const unobserve = vi.fn();
 let resize: (sizes: [Element, number][]) => void;
 let container: HTMLElement;
 let last: HTMLElement;
@@ -44,7 +45,7 @@ beforeEach(() => {
       );
     }
     observe() {}
-    unobserve() {}
+    unobserve = unobserve;
     disconnect() {}
   });
   height = 3000;
@@ -66,6 +67,11 @@ afterEach(() => {
 });
 
 describe('keepBottomOnGrowth', () => {
+  it('releases rows removed when changing transcript pages', async () => {
+    last.remove();
+    await vi.waitFor(() => expect(unobserve).toHaveBeenCalledWith(last));
+  });
+
   it('keeps a thread at its bottom at the exact bottom when the last message grows', () => {
     grow(61, 200);
     expect(gap()).toBe(0);
