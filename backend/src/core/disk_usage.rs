@@ -374,7 +374,7 @@ pub(crate) fn private_size(path: &Path) -> Option<u64> {
         fileattr: u32,
         forkattr: u32,
     }
-    extern "C" {
+    unsafe extern "C" {
         fn getattrlist(
             path: *const libc::c_char,
             attr_list: *mut AttrList,

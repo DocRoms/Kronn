@@ -699,6 +699,8 @@ Release notes for 0.9.3 and earlier are available in the
 
 ### Internal
 
+- The backend is built with the Rust 2024 edition. Shipped code changes an
+  environment variable only at start-up, before any thread (KT-2616).
 - CI runs the access-level E2E specs, and the desktop build fails on any
   warning of the backend crates, now fixed (KT-2550, KT-2551). Two flaky tests
   made deterministic (KT-2548, KT-2389). The docs say `generated.ts` is

@@ -480,12 +480,12 @@ fn rebalance_priority_band(
                       CASE WHEN id = ?2 THEN 1 ELSE 0 END,
                       task_number",
         )?;
-        let rows = statement
+
+        statement
             .query_map(params![priority.as_str(), moved_task_id], |row| {
                 row.get::<_, String>(0)
             })?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        rows
+            .collect::<rusqlite::Result<Vec<_>>>()?
     };
     for (index, id) in ids.iter().enumerate() {
         conn.execute(
@@ -978,7 +978,8 @@ fn load_assignees(
     );
     let manual_rows = {
         let mut statement = conn.prepare(&manual_sql)?;
-        let rows = statement
+
+        statement
             .query_map([scope.value()], |row| {
                 Ok((
                     row.get::<_, String>(0)?,
@@ -990,8 +991,7 @@ fn load_assignees(
                     row.get::<_, i64>(6)?,
                 ))
             })?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        rows
+            .collect::<rusqlite::Result<Vec<_>>>()?
     };
     for (task_id, kind, agent_type, connection_id, cli_session_id, role, ordinal) in manual_rows {
         grouped.entry(task_id).or_default().push(PlanningAssignee {
@@ -1027,7 +1027,8 @@ fn load_assignees(
     );
     let execution_rows = {
         let mut statement = conn.prepare(&execution_sql)?;
-        let rows = statement
+
+        statement
             .query_map([scope.value()], |row| {
                 Ok((
                     row.get::<_, String>(0)?,
@@ -1041,8 +1042,7 @@ fn load_assignees(
                     row.get::<_, i64>(8)?,
                 ))
             })?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        rows
+            .collect::<rusqlite::Result<Vec<_>>>()?
     };
     let mut seen_executions = std::collections::HashSet::new();
     for (
@@ -1876,7 +1876,8 @@ pub fn get_task(conn: &Connection, task_id: &str) -> Result<Option<PlanningTaskD
             "SELECT id, sentence, completed, position, verification, evidence
              FROM planning_task_dod_items WHERE task_id = ?1 ORDER BY position",
         )?;
-        let items = statement
+
+        statement
             .query_map([task_id], |row| {
                 Ok(PlanningDodItem {
                     id: row.get(0)?,
@@ -1887,15 +1888,15 @@ pub fn get_task(conn: &Connection, task_id: &str) -> Result<Option<PlanningTaskD
                     evidence: row.get(5)?,
                 })
             })?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        items
+            .collect::<rusqlite::Result<Vec<_>>>()?
     };
     let links = {
         let mut statement = conn.prepare(
             "SELECT id, label, url, position
              FROM planning_task_links WHERE task_id = ?1 ORDER BY position",
         )?;
-        let items = statement
+
+        statement
             .query_map([task_id], |row| {
                 Ok(PlanningTaskLink {
                     id: row.get(0)?,
@@ -1904,8 +1905,7 @@ pub fn get_task(conn: &Connection, task_id: &str) -> Result<Option<PlanningTaskD
                     position: row.get(3)?,
                 })
             })?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        items
+            .collect::<rusqlite::Result<Vec<_>>>()?
     };
     let blocker_ids = load_string_list(
         conn,
@@ -1950,7 +1950,8 @@ pub fn get_task(conn: &Connection, task_id: &str) -> Result<Option<PlanningTaskD
                     source_message_id, created_at
              FROM planning_task_events WHERE task_id = ?1 ORDER BY created_at DESC, rowid DESC",
         )?;
-        let items = statement
+
+        statement
             .query_map([task_id], |row| {
                 let actor_kind: String = row.get(2)?;
                 let changes: String = row.get(5)?;
@@ -1965,8 +1966,7 @@ pub fn get_task(conn: &Connection, task_id: &str) -> Result<Option<PlanningTaskD
                     created_at: parse_dt(row.get(7)?),
                 })
             })?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        items
+            .collect::<rusqlite::Result<Vec<_>>>()?
     };
     let workspaces = {
         let mut statement = conn.prepare(
@@ -1977,7 +1977,8 @@ pub fn get_task(conn: &Connection, task_id: &str) -> Result<Option<PlanningTaskD
               WHERE dw.task_id = ?1
               ORDER BY dw.updated_at DESC",
         )?;
-        let rows = statement
+
+        statement
             .query_map([task_id], |row| {
                 Ok(PlanningWorkspaceSummary {
                     id: row.get(0)?,
@@ -1988,8 +1989,7 @@ pub fn get_task(conn: &Connection, task_id: &str) -> Result<Option<PlanningTaskD
                     session_agent_type: row.get(5)?,
                 })
             })?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        rows
+            .collect::<rusqlite::Result<Vec<_>>>()?
     };
 
     let summary_id = summary.id.clone();

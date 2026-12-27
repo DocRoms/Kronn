@@ -6,6 +6,9 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
+[lints]
+workspace = true
+
 [lib]
 name = "kronn_discussions"
 path = "../../src/discussion_turns.rs"

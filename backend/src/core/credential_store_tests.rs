@@ -981,8 +981,8 @@ async fn reset_via_api(db: &Arc<Database>, cfg: AppConfig) -> AppConfig {
     )
     .await;
     assert_eq!(status, axum::http::StatusCode::OK);
-    let out = state.config.read().await.clone();
-    out
+
+    state.config.read().await.clone()
 }
 
 async fn rows_in(db: &Database, table: &'static str) -> i64 {

@@ -1026,7 +1026,7 @@ impl SecretSet {
             reach[start] = reach[start].max(end);
         })?;
         let mut spans: Vec<(usize, usize)> = Vec::new();
-        for (start, &end) in reach.iter().enumerate().filter(|(_, &end)| end > 0) {
+        for (start, &end) in reach.iter().enumerate().filter(|(_, end)| **end > 0) {
             match spans.last_mut() {
                 Some(last) if start <= last.1 => last.1 = last.1.max(end),
                 _ => spans.push((start, end)),
@@ -1213,7 +1213,7 @@ impl FormMatcher {
             }
         }
         let mut runs: Vec<(usize, usize)> = Vec::new();
-        for (start, &end) in reach.iter().enumerate().filter(|(_, &end)| end > 0) {
+        for (start, &end) in reach.iter().enumerate().filter(|(_, end)| **end > 0) {
             match runs.last_mut() {
                 Some(last) if start < last.1 => last.1 = last.1.max(end),
                 _ => runs.push((start, end)),

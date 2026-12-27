@@ -6930,17 +6930,15 @@ mod refused_tool_call_notice_tests {
             .unwrap();
         assert!(settled.changed);
 
-        let notice = db
-            .with_conn(move |conn| {
-                Ok(conn.query_row(
-                    "SELECT content FROM messages WHERE id = ?1 AND discussion_id = 'd-parent'",
-                    [format!("orch-worker-undelivered:{execution_id}:j-refused")],
-                    |row| row.get::<_, String>(0),
-                )?)
-            })
-            .await
-            .unwrap();
-        notice
+        db.with_conn(move |conn| {
+            Ok(conn.query_row(
+                "SELECT content FROM messages WHERE id = ?1 AND discussion_id = 'd-parent'",
+                [format!("orch-worker-undelivered:{execution_id}:j-refused")],
+                |row| row.get::<_, String>(0),
+            )?)
+        })
+        .await
+        .unwrap()
     }
 }
 

@@ -1,7 +1,7 @@
 [package]
 name = "kronn"
 version.workspace = true
-edition = "2021"
+edition = "2024"
 description = "Self-hosted agentic engineering platform"
 license = "AGPL-3.0-only"
 # Not a crates.io package: cargo-deny treats its path dependencies and
@@ -118,10 +118,18 @@ default-members = [
 ]
 resolver = "2"
 
+# Edition 2024 allows `if let … && …`, and Clippy then asks to merge every nested
+# `if`. That rewrite is style only: it does not belong with the migration.
+[workspace.lints.clippy]
+collapsible_if = "allow"
+
 [workspace.package]
 version = "0.15.4"
-edition = "2021"
+edition = "2024"
 license = "AGPL-3.0-only"
+
+[lints]
+workspace = true
 
 [dependencies]
 kronn-l1 = { path = "crates/l1", default-features = false }

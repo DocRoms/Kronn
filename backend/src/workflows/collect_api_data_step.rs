@@ -1342,7 +1342,7 @@ mod tests {
         let data = tempfile::tempdir().unwrap();
         let key = data.path().join("encryption_key");
         std::fs::write(&key, "TOPSECRET").unwrap();
-        std::env::set_var("KRONN_DATA_DIR", data.path());
+        crate::core::child_env::set_var("KRONN_DATA_DIR", data.path());
         let outside = tempfile::tempdir().unwrap();
         let readme = outside.path().join("README");
         std::fs::write(&readme, "kronn-control-read").unwrap();

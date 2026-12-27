@@ -4020,7 +4020,7 @@ pub fn configured_model_flag(
             // model into this slot.
             ModelTier::Default => &agent_cfg.default,
         };
-        if let Some(ref val) = override_val {
+        if let Some(val) = override_val {
             if !val.trim().is_empty() {
                 return Some(val.clone());
             }
