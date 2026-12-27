@@ -14369,6 +14369,19 @@ class SharedBridgeKeepsAddressedTurnsTests(unittest.TestCase):
         self.assertEqual(self.sinces, [10, 11])
         self.assertEqual(self.mod._read_cursor(self.DISC), 10)
 
+    def test_a_message_the_append_waited_for_does_not_ride_along_too(self):
+        """One result carries a message once, and the next wait still has it."""
+        with mock.patch.object(self.mod, "_post_room_message",
+                               return_value={"appended": 1, "last_sort_order": 10}):
+            response = self.mod._handle({
+                "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                "params": {"name": "disc_append", "arguments": {"content": "Ready?"}},
+            })
+        answer = json.loads(response["result"]["content"][0]["text"])
+        self.assertEqual([m["message_id"] for m in answer["waited"]["messages"]], ["m-review"])
+        self.assertNotIn("kronn_room", answer)
+        self.assertEqual(self.mod._read_cursor(self.DISC), 10)
+
     def test_one_reply_acknowledges_two_riders_and_the_following_wait_keeps_references(self):
         self.room[0]["content"] = "Discussion notes. " * 200
         self.room.append(dict(self.room[0], message_id="second", sort_order=12))

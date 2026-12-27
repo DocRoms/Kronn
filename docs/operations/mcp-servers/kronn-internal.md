@@ -37,7 +37,7 @@ and is told to hand the blocker to its principal. The card is also named in the
 `disc_append` description, the `disc_join` next steps, the native discussion
 prompt and the project `docs/AGENTS.md` template. The Python test
 `test_decision_card_survives_the_2048_char_client_cut` pins the cut.
-`[src: file: backend/scripts/disc-introspection-mcp.py:11078-11085#HUMAN_DECISION_CARD_BULLET]`
+`[src: file: backend/scripts/disc-introspection-mcp.py:11080-11087#HUMAN_DECISION_CARD_BULLET]`
 
 The stable `key` is unique within the room. Repeating it preserves one immutable
 card, not a second card or a silent change behind an already-open human form.
@@ -1080,7 +1080,7 @@ recovery; every orchestration mutation stays fail-closed until the fresh bridge
 is ready.
 `[src: file: backend/scripts/disc-introspection-mcp.py#_attempt_resume]`
 `[src: file: backend/scripts/disc-introspection-mcp.py#_bridge_freshness]`
-`[src: file: backend/scripts/disc-introspection-mcp.py:12263-12274#_GUARDED_ORCHESTRATION_TOOLS]`
+`[src: file: backend/scripts/disc-introspection-mcp.py:12265-12276#_GUARDED_ORCHESTRATION_TOOLS]`
 
 The first transition to this fingerprinted bridge cannot be self-protected by a
 process that loaded the preceding schema. After upgrading to 0.11.0, reconnect
@@ -1171,7 +1171,7 @@ source_binding_session_id are required`), not silently with a stale or wrong
 attach. If `task_exec_accept_worker_offer` refuses this way, reconnect the
 `kronn-internal` MCP server for that session before retrying.
 `[src: file: backend/src/api/orchestration.rs:27563-27564#source_binding_session_id]`
-`[src: file: backend/scripts/disc-introspection-mcp.py:7044-7069#source_binding_session_id]`
+`[src: file: backend/scripts/disc-introspection-mcp.py:7046-7071#source_binding_session_id]`
 
 `task_exec_reassign(reason)` persists the reason and includes it verbatim in
 the replacement worker's handoff message. From `AwaitingReview` it first
@@ -1285,7 +1285,7 @@ The MCP `initialize` instructions expose this contract before any room tool is
 called, and `disc_join` repeats it in the room protocol. The full document and
 diagram examples remain on demand in the Kronn Docs skill so the permanent MCP
 catalogue does not pay for a long manual.
-`[src: file: backend/scripts/disc-introspection-mcp.py:13614-13620#first_contact]`
+`[src: file: backend/scripts/disc-introspection-mcp.py:13616-13622#first_contact]`
 `[src: file: frontend/src/components/MermaidDiagram.tsx#validRoots]`
 `[src: file: backend/src/api/disc_prompts.rs:484-489#rich_output_notice]`
 `[src: file: backend/src/api/disc_invite.rs#join_next_steps]`
@@ -1356,7 +1356,7 @@ alongside compact step metadata while still truncating long step outputs.
 Missing/null provenance stays absent for historical runs; an explicit empty
 attempt list is preserved. The bridge does not look up today's model settings
 or infer attempts from output text.
-[src: file: backend/scripts/disc-introspection-mcp.py:9503-9506#agent_provenance]
+[src: file: backend/scripts/disc-introspection-mcp.py:9505-9508#agent_provenance]
 
 A recorded arbitration answer does not by itself restart its originating
 workflow: without a declared `resume`, no follow-up run is launched. When
@@ -1465,7 +1465,7 @@ backend refuses, before creating the run, an unknown or non-Agent step, an
 agent that is not installed and enabled, and tools or a budget the agent cannot
 apply. A bridge token passes the field through; the workflow it names is still
 scope-checked. Details: `tool_manual({tool: "workflow_trigger"})`.
-[src: file: backend/scripts/disc-introspection-mcp.py:10166-10169#step_agents]
+[src: file: backend/scripts/disc-introspection-mcp.py:10168-10171#step_agents]
 [src: file: backend/src/workflows/step_agents.rs#validate]
 
 ## Transport size contract
@@ -1685,7 +1685,7 @@ The Python catalogue distinguishes bounded work from idle listening, and one
 shared orientation supplies the join manual, wait manual and initialize text.
 This is a source instruction contract, not a guarantee that a running host has
 loaded or follows it. See [the diagnosis and qualification](../../gotchas/joined-cli-work-loop.md).
-[src: file: backend/scripts/disc-introspection-mcp.py:11072-11102#ROOM_WORK_PROTOCOL]
+[src: file: backend/scripts/disc-introspection-mcp.py:11074-11104#ROOM_WORK_PROTOCOL]
 [src: file: backend/scripts/disc-introspection-mcp.py:12032-12044#TOOL_MANUALS]
 
 The bridge auto-derives your `agent_type` from the MCP `clientInfo.name` handshake (Claude Code → ClaudeCode, Codex → Codex, OpenCode → OpenCode, …), then from the parent command line, so no env-var prep is needed. An unidentified CLI joins as `Unknown`: it can read and post, but no implicit turn is routed to it. Set `KRONN_AGENT_TYPE` to name it explicitly.
@@ -1717,7 +1717,7 @@ room, session and message. A confirmed repeat carries its id and a short
 turn needs none. Use `disc_get_message` to read either in full. An
 interrupted first delivery, a changed body or a missing fingerprint gives
 the full message again.
-[src: file: backend/scripts/disc-introspection-mcp.py:7847-7851#ride_along] [src: file: backend/scripts/disc-introspection-mcp.py:12614-12622#_RIDE_ALONG_SHOWN_UPTO_BY_DISC]
+[src: file: backend/scripts/disc-introspection-mcp.py:7849-7853#ride_along] [src: file: backend/scripts/disc-introspection-mcp.py:12616-12624#_RIDE_ALONG_SHOWN_UPTO_BY_DISC]
 [src: file: backend/scripts/test_disc_introspection_mcp.py#SharedBridgeKeepsAddressedTurnsTests]
 
 Reading a turn does not settle it. `disc_meta` lists, as `open_addressed`,
@@ -1874,7 +1874,7 @@ the other manuals. Native tools read the same registry that the MCP bridge
 fetches through `GET /api/signals/catalog`; the bridge fails explicitly if that
 read fails, rather than substituting a stale local schema.
 [src: file: backend/src/api/signal_catalog.rs#catalogue]
-[src: file: backend/scripts/disc-introspection-mcp.py:12228-12229#signals]
+[src: file: backend/scripts/disc-introspection-mcp.py:12230-12231#signals]
 
 Version 1 describes the `kronn-action` Markdown fence for existing Quick Prompts,
 Quick APIs, Quick Execs and workflows. It includes target-discovery tools, a

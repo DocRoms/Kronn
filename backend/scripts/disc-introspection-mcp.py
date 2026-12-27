@@ -6114,6 +6114,8 @@ def call_disc_append(args):
     appended["waited"] = waited
     if isinstance(waited, dict) and isinstance(waited.get("latest_sort_order"), int):
         appended["pending_read_cursor"] = waited["latest_sort_order"]
+        # This result already carries them: they do not ride along on it too.
+        _note_ride_along_shown(disc_id, waited["latest_sort_order"])
     if isinstance(waited, dict) and waited.get("hint"):
         # Lift it, don't copy it: the same ~400 B of unchanging protocol text was
         # shipping twice per response (here and inside `waited`). Over a long
