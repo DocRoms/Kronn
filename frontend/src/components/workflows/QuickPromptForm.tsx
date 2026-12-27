@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect, useId } from 'react';
+import { useDirtyForm } from '../../hooks/useDirtyForm';
 import { useT } from '../../lib/I18nContext';
 import { isStrongDeclined } from '../../lib/strongConfirm';
 import { invalidQuickName, MAX_NAME } from './quickName';
@@ -163,8 +164,8 @@ export function QuickPromptForm({
     });
   };
 
-  const handleSave = async () => {
-    if (busy || savingRef.current || invalidName || !template.trim()) return;
+  const handleSave = async (): Promise<boolean> => {
+    if (busy || savingRef.current || invalidName || !template.trim()) return false;
     savingRef.current = true;
     setSaving(true);
     setFailure(null);
@@ -184,8 +185,10 @@ export function QuickPromptForm({
         agent_settings: editPrompt?.agent_settings ?? null,
         description,
       });
+      return true;
     } catch (cause) {
       if (!isStrongDeclined(cause)) setFailure({ cause });
+      return false;
     } finally {
       savingRef.current = false;
       setSaving(false);
@@ -195,8 +198,15 @@ export function QuickPromptForm({
   const bindingCount = skillIds.length + profileIds.length + directiveIds.length;
   const effectiveAgentChoices = agentChoices.length > 0 ? agentChoices : [choice];
 
+  const form = useDirtyForm({
+    current: { name, icon, description, template, variables, choice, selectedTier, projectId, skillIds, profileIds, directiveIds },
+    save: busy || saving || invalidName || !template.trim() ? undefined : handleSave,
+  });
+  const cancel = () => form.guard(onCancel);
+
   return (
-    <div className="qp-form qp-editor">
+    <div {...form.track} className="qp-form qp-editor">
+      {form.dialog}
       {!editPrompt && (
         <div className="qp-editor-header">
           <h3 className="font-semibold">{t('qp.new')}</h3>
@@ -221,7 +231,7 @@ export function QuickPromptForm({
             title={t('disc.switchAgentAndTier')}
             ariaLabel={t('disc.switchAgentAndTier')}
           />
-          <IconButton label={t('common.close')} icon={<X />} onClick={onCancel} />
+          <IconButton label={t('common.close')} icon={<X />} onClick={cancel} />
         </div>
       )}
       <div className="qp-editor-fields">
@@ -391,13 +401,13 @@ export function QuickPromptForm({
         <Button
           variant={editPrompt ? 'neutral' : 'primary'}
           icon={<Save />}
-          onClick={handleSave}
+          onClick={() => void form.save()}
           disabled={busy || saving || invalidName || !template.trim()}
           title={(!name || !template.trim()) ? t('qp.saveBlockedHint') : undefined}
         >
           {saving ? t('common.loading') : t('qp.save')}
         </Button>
-        {editPrompt && <Button variant="ghost" onClick={onCancel}>{t('common.close')}</Button>}
+        {editPrompt && <Button variant="ghost" onClick={cancel}>{t('common.close')}</Button>}
       </div>
     </div>
   );

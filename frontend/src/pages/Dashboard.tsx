@@ -27,6 +27,7 @@ import { hydrateTtsVoicesFromBackend } from '../lib/tts-models';
 import { isLocalizedRefusal, localizedRefusal, projectLocationRefusal } from '../lib/userError';
 import { isStrongDeclined } from '../lib/strongConfirm';
 import { TourProvider } from '../components/tour/TourProvider';
+import { UnsavedFormsBlocker } from '../components/UnsavedFormsBlocker';
 import { KronnMark } from '../components/KronnMark';
 import { FolderPicker } from '../components/setup/FolderPicker';
 import { TourOverlay } from '../components/tour/TourOverlay';
@@ -777,6 +778,7 @@ export function Dashboard({ onReset }: DashboardProps) {
 
   return (
     <div className="dash-app">
+      <UnsavedFormsBlocker />
       <BootHold active={!firstDataSettled} phase={backendHealth === 'down' ? 'slow' : 'opening'} />
       <ToastContainer />
       <TourProvider setPage={openTourPage} landingReached={landingReached}>

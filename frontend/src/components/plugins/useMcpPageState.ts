@@ -2,6 +2,8 @@ import type { CollectionLoadState } from '../CollectionShell';
 import { useCallback, useEffect, useRef } from 'react';
 import { mcps as mcpsApi } from '../../lib/api';
 import { useT } from '../../lib/I18nContext';
+import { bothForms, useDirtyForm, type DirtyFormFrame } from '../../hooks/useDirtyForm';
+import { guardOpenForms } from '../../lib/unsavedForms';
 import { useIsMobile } from '../../hooks/useMediaQuery';
 import { useToast } from '../../hooks/useToast';
 import type { ToastFn } from '../../hooks/useToast';
@@ -75,7 +77,11 @@ export type McpPageState =
     refetchMcps: () => void;
     installedAgentTypes?: AgentType[];
     configLanguage?: string;
+    /** Closes the add or edit form, after asking when it was modified. */
     resetAddMcp: () => void;
+    /** Back to the catalogue, after asking about a registry plugin's form. */
+    backToCatalogue: () => void;
+    addForm: DirtyFormFrame;
     handleAddMcpModalKeyDown: (event: React.KeyboardEvent<HTMLDivElement>) => void;
     handleAddMcpFromRegistry: () => Promise<void>;
     showBuiltinFallback: boolean;
@@ -108,8 +114,12 @@ export function useMcpPageState({ projects, mcpOverview, mcpRegistry, refetchMcp
     assistantDrafts,
   } = customForm;
 
+  // Counts the closings: a save that closed the form did save it.
+  const closingsRef = useRef(0);
   const resetAddMcp = useCallback(() => {
+    closingsRef.current += 1;
     setShowAddMcp(false);
+    setAddMcpSearch('');
     setAddMcpSelected(null);
     setAddMcpLabel('');
     setAddMcpEnv({});
@@ -117,7 +127,6 @@ export function useMcpPageState({ projects, mcpOverview, mcpRegistry, refetchMcp
     setAddMcpProjectIds([]);
     setAddMcpIncludeGeneral(false);
     setAddMcpHostSync(false);
-    setAddMcpSearch('');
     setCustomName('');
     setCustomBaseUrl('');
     setCustomDescription('');
@@ -134,15 +143,49 @@ export function useMcpPageState({ projects, mcpOverview, mcpRegistry, refetchMcp
     // An abandoned draft's conversations stay listed as unattached.
     assistantDrafts.clear();
   }, [
-    assistantDrafts, setShowAddMcp, setAddMcpSelected, setAddMcpLabel, setAddMcpEnv, setAddMcpGlobal, setAddMcpProjectIds,
-    setAddMcpIncludeGeneral, setAddMcpHostSync, setAddMcpSearch, setCustomName, setCustomBaseUrl, setCustomDescription,
+    assistantDrafts, setShowAddMcp, setAddMcpSearch, setAddMcpSelected, setAddMcpLabel, setAddMcpEnv, setAddMcpGlobal, setAddMcpProjectIds,
+    setAddMcpIncludeGeneral, setAddMcpHostSync, setCustomName, setCustomBaseUrl, setCustomDescription,
     setCustomDocsUrl, setCustomFields, setCustomEndpoints, setCustomHeaders, setCustomTestEndpoint, setEditingCustomServerId,
     setEditingCustomConfigId, setEditingCustomOriginalScope, setCustomAuth, setReplacingFields,
   ]);
+  const editingCustom = customForm.editingCustomServerId;
+  const customReady = customForm.customName.trim() !== '' && customForm.customBaseUrl.trim() !== '';
+  const addReady = editingCustom !== null
+    ? customReady
+    : addRegistry.addScopeChosen && (addRegistry.addMcpSelected !== 'api-custom' || customReady);
+  const saveAddForm = async () => {
+    const closings = closingsRef.current;
+    await handleAddMcpFromRegistry();
+    return closingsRef.current !== closings;
+  };
+  const scope = [addRegistry.addMcpGlobal, addRegistry.addMcpIncludeGeneral, addRegistry.addMcpProjectIds, addRegistry.addMcpHostSync];
+  const onCustomForm = editingCustom !== null || addRegistry.addMcpSelected === 'api-custom';
+  const registryForm = useDirtyForm({
+    current: { label: addRegistry.addMcpLabel, env: addRegistry.addMcpEnv, scope },
+    enabled: addRegistry.showAddMcp && addRegistry.addMcpSelected !== null && !onCustomForm,
+    resetKey: addRegistry.addMcpSelected,
+    save: addReady ? saveAddForm : undefined,
+  });
+  // The catalogue keeps what the Custom API form holds: going back to it loses only the scope (KT-1876).
+  const customApiForm = useDirtyForm({
+    current: {
+      scope: onCustomForm ? scope : [false, false, [], false],
+      values: [
+        customForm.customName, customForm.customBaseUrl, customForm.customDescription, customForm.customDocsUrl, customForm.customFields,
+        customForm.customEndpoints, customForm.customHeaders, customForm.customTestEndpoint, customForm.customAuth,
+      ],
+    },
+    enabled: editingCustom !== null || addRegistry.showAddMcp,
+    resetKey: editingCustom,
+    save: onCustomForm && addReady ? saveAddForm : undefined,
+  });
+  const addForm = bothForms(registryForm, customApiForm);
   const handleAddMcpModalKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    // A question asked above the dialog bubbles here through React: it is not this dialog's key.
+    if (!event.currentTarget.contains(event.target as Node)) return;
     if (event.key === 'Escape') {
       event.preventDefault();
-      resetAddMcp();
+      addForm.guard(resetAddMcp);
       return;
     }
     if (event.key !== 'Tab') return;
@@ -454,19 +497,26 @@ export function useMcpPageState({ projects, mcpOverview, mcpRegistry, refetchMcp
   // while editing, first Esc cancels the edit (back to the view body);
   // a second Esc (or X) closes the panel.
   // resetAddMcp only invokes stable setters, so the captured closure is safe.
+  const guardAddForm = customApiForm.guard;
   useEffect(() => {
     if (!selectedConfigId) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
-      if (customForm.editingCustomServerId) { resetAddMcp(); return; }
-      setSelectedConfigId(null);
+      if (customForm.editingCustomServerId) { guardAddForm(resetAddMcp); return; }
+      guardOpenForms(() => setSelectedConfigId(null));
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
     // (0.8.11 — the old `eslint-disable react-hooks/exhaustive-deps` here was
     // dead: with the React-19 ruleset the rule no longer reports on this hook,
     // so the directive itself warned as unused. Removed rather than restored.)
-  }, [selectedConfigId, setSelectedConfigId, customForm.editingCustomServerId, resetAddMcp]);
+  }, [selectedConfigId, setSelectedConfigId, customForm.editingCustomServerId, resetAddMcp, guardAddForm]);
+
+  // Another plugin, or none: an edit in progress is asked about, then left.
+  const selectConfig = (configId: string | null, reason?: SelectionReason) => guardOpenForms(() => {
+    if (editingCustom !== null) resetAddMcp();
+    setSelectedConfigId(configId, reason);
+  });
 
   const showBuiltinFallback = !list.builtinConfig && !addRegistry.showAddMcp && list.builtinMatchesList;
 
@@ -478,7 +528,12 @@ export function useMcpPageState({ projects, mcpOverview, mcpRegistry, refetchMcp
     ...list,
     ...addRegistry,
     ...customForm,
-    resetAddMcp, handleAddMcpModalKeyDown, handleAddMcpFromRegistry,
+    setSelectedConfigId: selectConfig,
+    resetAddMcp: () => addForm.guard(resetAddMcp),
+    backToCatalogue: () => registryForm.guard(() => setAddMcpSelected(null)),
+    addForm,
+    handleAddMcpModalKeyDown,
+    handleAddMcpFromRegistry: () => addForm.hold(handleAddMcpFromRegistry),
     showBuiltinFallback,
   };
 }

@@ -7,6 +7,7 @@ import { AddPluginModal } from '../components/plugins/AddPluginModal';
 import { PluginCollectionView } from '../components/plugins/PluginCollectionView';
 import { useMcpPageState, type McpPageProps } from '../components/plugins/useMcpPageState';
 import './McpPage.css';
+import { useDirtyForm } from '../hooks/useDirtyForm';
 import { useT } from '../lib/I18nContext';
 
 export function McpPage(props: McpPageProps) {
@@ -19,8 +20,16 @@ export function McpPage(props: McpPageProps) {
     contextEditor, setContextEditor, contextSaving, handleSaveContext,
   } = state;
 
+  const contextForm = useDirtyForm({
+    current: contextEditor?.content ?? null,
+    enabled: contextEditor !== null,
+    save: contextSaving ? undefined : handleSaveContext,
+  });
+  const closeContext = () => contextForm.guard(() => setContextEditor(null));
+
   return (
     <div className="mcp-page">
+      {contextForm.dialog}
       <ToastContainer />
       {portabilityMode && (
         <PluginPortabilityModal
@@ -114,14 +123,15 @@ export function McpPage(props: McpPageProps) {
 
       {/* ── MCP Context Editor Modal ── */}
       {contextEditor && (
-        <div className="mcp-modal-overlay" onClick={() => setContextEditor(null)}>
+        <div className="mcp-modal-overlay" onClick={closeContext}>
           <div
             className="mcp-modal"
             onClick={e => e.stopPropagation()}
             role="dialog"
             aria-modal="true"
             aria-labelledby="context-editor-title"
-            onKeyDown={e => { if (e.key === 'Escape') setContextEditor(null); }}
+            onKeyDown={e => { if (e.key === 'Escape') closeContext(); }}
+            {...contextForm.track}
           >
             <div className="flex-between">
               <div>
@@ -133,7 +143,7 @@ export function McpPage(props: McpPageProps) {
                   {t('mcp.contextInfo', contextEditor.projectName, contextEditor.slug)}
                 </p>
               </div>
-              <IconButton size="sm" label={t('common.close')} icon={<X size={14} />} onClick={() => setContextEditor(null)} />
+              <IconButton size="sm" label={t('common.close')} icon={<X size={14} />} onClick={closeContext} />
             </div>
 
             <textarea
@@ -144,8 +154,8 @@ export function McpPage(props: McpPageProps) {
             />
 
             <div className="flex-row gap-4" style={{ justifyContent: 'flex-end' }}>
-              <Button onClick={() => setContextEditor(null)}>{t('mcp.cancel')}</Button>
-              <Button variant="primary" onClick={handleSaveContext} disabled={contextSaving}>
+              <Button onClick={closeContext}>{t('mcp.cancel')}</Button>
+              <Button variant="primary" onClick={() => void contextForm.hold(handleSaveContext)} disabled={contextSaving}>
                 {contextSaving ? t('mcp.saving') : t('mcp.save')}
               </Button>
             </div>

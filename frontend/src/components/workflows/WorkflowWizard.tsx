@@ -10,6 +10,7 @@ import { AGENT_SETTINGS_ANCHOR, agentBlockText, isDefaultStepName, stepAgentBloc
 import { ArtifactImportDialog } from '../ArtifactImportDialog';
 import { buildBlankStep, isDelegateSubtasksIncomplete, jsonPathToTarget, splitToolList, gateDefaultTarget, gateTargetsAfterStepChange, gateTargetsAfterToggle, withGateDefault, withStepTools } from '../../lib/workflowUiUtils';
 import { DelegateSubtasksSummary } from './DelegateSubtasksSummary';
+import { useDirtyForm } from '../../hooks/useDirtyForm';
 import { useT } from '../../lib/I18nContext';
 import { offeredToProject, repositorySkillsOf } from '../../lib/automationSkills';
 import { ContextPicker } from '../ContextPicker';
@@ -1544,8 +1545,8 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
     };
   };
 
-  const handleSave = async () => {
-    if (savingRef.current) return;
+  const handleSave = async (): Promise<boolean> => {
+    if (savingRef.current) return false;
     savingRef.current = true;
     setSaving(true);
     setSaveError(null);
@@ -1633,13 +1634,15 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
         }
       }
       onDone(savedId);
+      return true;
     } catch (e) {
       // A declined code saved nothing: the wizard stays as it is, with no error.
-      if (isStrongDeclined(e)) return;
+      if (isStrongDeclined(e)) return false;
       console.warn('Workflow action failed:', e);
       // A save refusal is worded for the person: shown whole (a wrapper refusal
       // names « the timeout field », which userError reads as a network timeout).
       setSaveError(e instanceof ApiRequestError && e.code ? e : refusalMessage(e, t('wiz.saveError')));
+      return false;
     } finally {
       savingRef.current = false;
       setSaving(false);
@@ -1651,6 +1654,16 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
   const WIZARD_STEPS = isSimple ? WIZARD_STEPS_SIMPLE : WIZARD_STEPS_ADVANCED;
   const lastStep = WIZARD_STEPS.length - 1;
   const saveDisabled = saving || !name || steps.some(isWorkflowStepIncomplete);
+  const form = useDirtyForm({
+    current: {
+      name, projectId, projectScope, triggerType, cronTimezone, watchDraft, cronEvery, cronUnit, cronAt, cronWeekdays, cronRaw,
+      trackerOwner, trackerRepo, trackerLabels, trackerInterval, safety,
+      hooks: [wsHookAfterCreate, wsHookBeforeRun, wsHookAfterRun, wsHookBeforeRemove],
+      concurrencyLimit, concurrencyKey, guards, retention, refs, steps, onFailureSteps, execAllowlist,
+      requireIsolation, mainTreeReadOnly, baseRef, wfVariables, pendingChildWorkflows,
+    },
+    save: !saveDisabled && (isEdit || wizardStep === lastStep) ? handleSave : undefined,
+  });
   // Simple mode's one step is an Agent step: without a prompt it has nothing to run.
   const simpleTaskStep = isSimple && wizardStep === 1 && steps[0] && (!steps[0].step_type || steps[0].step_type.type === 'Agent')
     ? steps[0] : undefined;
@@ -1721,7 +1734,8 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
   };
 
   return (
-    <div className="wf-wizard-card" data-focused-step={focusedStepOnly}>
+    <div {...form.track} className="wf-wizard-card" data-focused-step={focusedStepOnly}>
+      {form.dialog}
       {confirmDialog}
       {pageImportIndex !== null && <ArtifactImportDialog initialProjectId={projectId} onClose={closePageImport} onImported={page => {
         setAvailablePages(previous => [page, ...previous.filter(item => item.id !== page.id)]);
@@ -6113,7 +6127,7 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
         {/* KT-2325 — on a narrow phone only the main action keeps its words; the
             others show their icon and keep their name for assistive technology. */}
         <div className="wf-wizard-nav-left">
-          <button className="wf-cancel-btn" onClick={onCancel} aria-label={t('common.cancel')}>
+          <button className="wf-cancel-btn" onClick={() => form.guard(onCancel)} aria-label={t('common.cancel')}>
             <X size={14} className="wf-wizard-nav-icon" aria-hidden />
             <span className="wf-wizard-nav-label">{t('common.cancel')}</span>
           </button>
@@ -6164,7 +6178,7 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
         {(isEdit || wizardStep === lastStep) && (
           <button
             className="wf-next-btn"
-            onClick={handleSave}
+            onClick={() => void form.save()}
             disabled={saveDisabled}
           >
             {saving ? <Loader2 size={12} className="spin" /> : <Check size={12} />}

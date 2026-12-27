@@ -183,6 +183,14 @@ press) hides it, so a menu trigger's tooltip costs no press on the way out
   `kind`: a first use without `action`, a no-result without `onClear`, or a
   nothing-selected with an `onClear` do not compile (`@ts-expect-error` lines
   in its test) `[src: file: frontend/src/components/ui/EmptyState.tsx#EmptyStateProps]`.
+- **A form never loses input in silence.** A form that is saved by a button
+  calls `useDirtyForm({ current, save })`, spreads `track` on its root, renders
+  `dialog`, and closes through `guard`. What replaces it from outside (another
+  row, a type, a step) goes through `guardOpenForms`; `UnsavedFormsBlocker`
+  holds a navigation. A save goes through `save` or `hold`, which freeze the
+  form until the answer. No form writes its own question
+  `[src: file: frontend/src/hooks/useDirtyForm.tsx#useDirtyForm]`
+  `[src: file: frontend/src/lib/unsavedForms.ts#guardOpenForms]`.
 - **One LoadingState.** `components/LoadingState.tsx` re-exports
   `ui/LoadingState` (and `BootHold`) for its ten users; the sizes replace the
   14 sizes of `<Loader2>` as screens move (lots 2-5). Every animation stops

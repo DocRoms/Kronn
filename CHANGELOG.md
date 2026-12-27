@@ -208,6 +208,9 @@ Release notes for 0.9.3 and earlier are available in the
 
 ### Fixed
 
+- Leaving a form with unsaved input asks first: save it, discard it or keep
+  editing. This covers closing it, opening another item, changing page and closing the
+  browser tab, for automations, agent instructions, tasks and plugins (KT-1909).
 - A page that cannot load its list says so and offers to retry, instead of
   looking empty. In Settings, an identity that could not be read is no longer shown
   as blank fields. Copy buttons say when the clipboard refused (KT-1890).

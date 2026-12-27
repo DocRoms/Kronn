@@ -201,7 +201,9 @@ export function AddPluginModal({ state }: { state: McpPageState }) {
         aria-modal="true"
         aria-labelledby="mcp-add-modal-title"
         onKeyDown={handleAddMcpModalKeyDown}
+        {...state.addForm.track}
       >
+      {state.addForm.dialog}
       <div className="mcp-add-header">
         <h3 id="mcp-add-modal-title" className="mcp-add-title">
           {addMcpSelected ? t('mcp.configure', selectedDef?.name ?? addMcpLabel) : t('mcp.addTitle')}
@@ -604,7 +606,7 @@ export function AddPluginModal({ state }: { state: McpPageState }) {
             >
               {t('mcp.addBtn')}
             </Button>
-            <Button onClick={() => setAddMcpSelected(null)}>
+            <Button onClick={state.backToCatalogue}>
               {t('mcp.back')}
             </Button>
             {!addScopeChosen && (

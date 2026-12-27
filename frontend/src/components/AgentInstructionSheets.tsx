@@ -5,6 +5,7 @@
 import { useId, useState, type ReactNode } from 'react';
 import { ExternalLink, FileText as FileTextIcon, Pencil, Save, Sparkles, Star, UserCircle, X } from 'lucide-react';
 import { useAsyncGuard } from '../hooks/useAsyncGuard';
+import { useDirtyForm, type DirtyForm } from '../hooks/useDirtyForm';
 import { useT } from '../lib/I18nContext';
 import { userError } from '../lib/userError';
 import { SaveError } from './SaveError';
@@ -334,20 +335,23 @@ interface FormShellProps {
   error: { cause: unknown } | null;
   onSave: () => void;
   onCancel: () => void;
+  form: DirtyForm;
   testId: string;
   children: ReactNode;
 }
 
-function FormShell({ title, hint, saving, canSave, saveLabel, error, onSave, onCancel, testId, children }: FormShellProps) {
+function FormShell({ title, hint, saving, canSave, saveLabel, error, onSave, onCancel, form, testId, children }: FormShellProps) {
   const { t } = useT();
+  const cancel = () => form.guard(onCancel);
   return (
-    <section className="qp-form qe-form" aria-label={title} data-testid={testId}>
+    <section {...form.track} className="qp-form qe-form" aria-label={title} data-testid={testId}>
+      {form.dialog}
       <div className="qp-form-header">
         <div>
           <h2>{title}</h2>
           <p>{hint}</p>
         </div>
-        <button className="wf-icon-btn" type="button" onClick={onCancel} aria-label={t('common.close')}>
+        <button className="wf-icon-btn" type="button" onClick={cancel} aria-label={t('common.close')}>
           <X size={15} />
         </button>
       </div>
@@ -357,7 +361,7 @@ function FormShell({ title, hint, saving, canSave, saveLabel, error, onSave, onC
         <button className="wf-create-btn" type="button" onClick={onSave} disabled={!canSave || saving}>
           <Save size={13} /> {saveLabel}
         </button>
-        <button className="wf-create-btn wf-create-btn-secondary" type="button" onClick={onCancel}>{t('common.cancel')}</button>
+        <button className="wf-create-btn wf-create-btn-secondary" type="button" onClick={cancel}>{t('common.cancel')}</button>
       </div>
     </section>
   );
@@ -420,8 +424,8 @@ export function ProfileForm({ editProfile, installedAgents = [], agentStates, on
   const savedAgent = defaultEngine ? saved.agent : undefined;
   const engineId = useId();
 
-  const save = useAsyncGuard(async () => {
-    if (!canSave) return;
+  const save = useAsyncGuard(async (): Promise<boolean> => {
+    if (!canSave) return false;
     setSaving(true);
     setError(null);
     try {
@@ -439,11 +443,18 @@ export function ProfileForm({ editProfile, installedAgents = [], agentStates, on
           default_engine: defaultEngine.trim() || null,
         });
       }
+      return true;
     } catch (failure) {
       setError({ cause: failure });
+      return false;
     } finally {
       setSaving(false);
     }
+  });
+
+  const form = useDirtyForm({
+    current: { name, personaName, role, avatar, color, category, persona, defaultEngine },
+    save: canSave ? async () => (await save()) === true : undefined,
   });
 
   return (
@@ -454,8 +465,9 @@ export function ProfileForm({ editProfile, installedAgents = [], agentStates, on
       canSave={canSave}
       saveLabel={editProfile ? t('skills.saveChanges') : t('profiles.createCustom')}
       error={error}
-      onSave={() => void save()}
+      onSave={() => void form.save()}
       onCancel={onCancel}
+      form={form}
       testId="profile-form"
     >
       <label>
@@ -536,8 +548,8 @@ export function DirectiveForm({ editDirective, onSave, onCancel }: DirectiveForm
   const [error, setError] = useState<{ cause: unknown } | null>(null);
   const canSave = Boolean(name.trim() && content.trim());
 
-  const save = useAsyncGuard(async () => {
-    if (!canSave) return;
+  const save = useAsyncGuard(async (): Promise<boolean> => {
+    if (!canSave) return false;
     setSaving(true);
     setError(null);
     try {
@@ -550,11 +562,18 @@ export function DirectiveForm({ editDirective, onSave, onCancel }: DirectiveForm
         content,
         ...(parsed.length > 0 ? { conflicts: parsed } : {}),
       });
+      return true;
     } catch (failure) {
       setError({ cause: failure });
+      return false;
     } finally {
       setSaving(false);
     }
+  });
+
+  const form = useDirtyForm({
+    current: { name, icon, description, category, conflicts, content },
+    save: canSave ? async () => (await save()) === true : undefined,
   });
 
   return (
@@ -565,8 +584,9 @@ export function DirectiveForm({ editDirective, onSave, onCancel }: DirectiveForm
       canSave={canSave}
       saveLabel={editDirective ? t('skills.saveChanges') : t('directives.createCustom')}
       error={error}
-      onSave={() => void save()}
+      onSave={() => void form.save()}
       onCancel={onCancel}
+      form={form}
       testId="directive-form"
     >
       <label>

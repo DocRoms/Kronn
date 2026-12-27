@@ -7,6 +7,7 @@ import { runPossibleSecrets } from '../../lib/docsPossibleSecrets';
 import { isShadowRun, runTokens } from '../../lib/shadowRuns';
 import { newTabClickProps } from '../../lib/newTabNavigation';
 import { livePagePath, workflowPath } from '../../lib/routes';
+import { guardOpenForms } from '../../lib/unsavedForms';
 import { useT } from '../../lib/I18nContext';
 import { UnsafeStepsPanel } from './UnsafeStepsPanel';
 import { WorkflowAccessChip } from '../WorkflowScope';
@@ -2179,7 +2180,7 @@ export function WorkflowDetail({ workflow, runs, availableAgentTypes, agentChoic
               <StepBranchMap
                 steps={workflow.steps}
                 selectedStepIndex={selectedStepIndex}
-                onSelectStep={index => selectStep(index)}
+                onSelectStep={index => guardOpenForms(() => selectStep(index))}
                 {...(agentChoices && { choices: agentChoices })}
                 modelTiers={agentAccess?.model_tiers ?? null}
                 t={t}
@@ -2206,7 +2207,7 @@ export function WorkflowDetail({ workflow, runs, availableAgentTypes, agentChoic
                           className="wf-pipe-chip-open"
                           title={`${i + 1}. ${step.name}`}
                           aria-current={selectedStepIndex === i ? 'step' : undefined}
-                          onClick={() => selectStep(i)}
+                          onClick={() => guardOpenForms(() => selectStep(i))}
                         >
                           <span className="wf-pipe-chip-row">
                             <span className="wf-pipe-chip-num">{i + 1}</span>
@@ -2267,7 +2268,7 @@ export function WorkflowDetail({ workflow, runs, availableAgentTypes, agentChoic
                       aria-controls="wf-step-preview-panel"
                       aria-selected={stepInspectorMode === 'preview'}
                       data-active={stepInspectorMode === 'preview'}
-                      onClick={() => setStepInspectorMode('preview')}
+                      onClick={() => guardOpenForms(() => setStepInspectorMode('preview'))}
                     >
                       <Eye size={12} aria-hidden="true" />
                       {t('markdown.preview')}
@@ -2344,7 +2345,7 @@ export function WorkflowDetail({ workflow, runs, availableAgentTypes, agentChoic
                           type="button"
                           className="wf-step-origin-chip"
                           key={`${edge.fromIndex}:${edge.label}:${edgeIndex}`}
-                          onClick={() => selectStep(edge.fromIndex)}
+                          onClick={() => guardOpenForms(() => selectStep(edge.fromIndex))}
                           title={t('wf.provenanceSourceHint', edge.fromName)}
                           aria-label={t('wf.provenanceSourceHint', edge.fromName)}
                         >
@@ -2380,7 +2381,7 @@ export function WorkflowDetail({ workflow, runs, availableAgentTypes, agentChoic
                     agentChoices={agentChoices}
                     onChangeAgent={onChangeStepAgent}
                     onChangeDecision={onChangeStepDecisionModel}
-                    onSelectStep={index => selectStep(index)}
+                    onSelectStep={index => guardOpenForms(() => selectStep(index))}
                     {...(onNavigatePage !== undefined && { onNavigatePage })}
                   />
                 </div> : (

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Save, X } from 'lucide-react';
 import { useAsyncGuard } from '../../hooks/useAsyncGuard';
+import { useDirtyForm } from '../../hooks/useDirtyForm';
 import { useT } from '../../lib/I18nContext';
 import { SaveError } from '../SaveError';
 import { skillBody } from '../../lib/automationSkills';
@@ -30,8 +31,8 @@ export function SkillForm({ editSkill, projects, initialProjectId, onSave, onCan
   const [saveError, setSaveError] = useState<{ cause: unknown } | null>(null);
 
   // A ref-backed guard: two synchronous clicks must not send two creations.
-  const save = useAsyncGuard(async () => {
-    if (!name.trim() || !content.trim()) return;
+  const save = useAsyncGuard(async (): Promise<boolean> => {
+    if (!name.trim() || !content.trim()) return false;
     setSaving(true);
     setSaveError(null);
     try {
@@ -46,21 +47,30 @@ export function SkillForm({ editSkill, projects, initialProjectId, onSave, onCan
         allowed_tools: editSkill?.allowed_tools ?? null,
         project_id: projectId || null,
       });
+      return true;
     } catch (error) {
       setSaveError({ cause: error });
+      return false;
     } finally {
       setSaving(false);
     }
   });
 
+  const form = useDirtyForm({
+    current: { name, icon, description, category, projectId, content },
+    save: name.trim() && content.trim() ? async () => (await save()) === true : undefined,
+  });
+  const cancel = () => form.guard(onCancel);
+
   return (
-    <section className="qp-form qe-form" aria-label={editSkill ? t('skills.editTitle') : t('skills.newTitle')}>
+    <section {...form.track} className="qp-form qe-form" aria-label={editSkill ? t('skills.editTitle') : t('skills.newTitle')}>
+      {form.dialog}
       <div className="qp-form-header">
         <div>
           <h2>{editSkill ? t('skills.editTitle') : t('skills.newTitle')}</h2>
           <p>{t('skills.formHint')}</p>
         </div>
-        <button className="wf-icon-btn" onClick={onCancel} aria-label={t('common.close')}>
+        <button className="wf-icon-btn" onClick={cancel} aria-label={t('common.close')}>
           <X size={15} />
         </button>
       </div>
@@ -115,12 +125,12 @@ export function SkillForm({ editSkill, projects, initialProjectId, onSave, onCan
         <button
           className="wf-create-btn"
           type="button"
-          onClick={() => void save()}
+          onClick={() => void form.save()}
           disabled={!name.trim() || !content.trim() || saving}
         >
           <Save size={13} /> {editSkill ? t('skills.saveChanges') : t('skills.add')}
         </button>
-        <button className="wf-create-btn wf-create-btn-secondary" type="button" onClick={onCancel}>{t('common.cancel')}</button>
+        <button className="wf-create-btn wf-create-btn-secondary" type="button" onClick={cancel}>{t('common.cancel')}</button>
       </div>
     </section>
   );

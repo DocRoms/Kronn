@@ -9,6 +9,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AssistantDraftStore } from '../assistantConversation';
 import { Save, X, Plus } from 'lucide-react';
+import { useDirtyForm } from '../../hooks/useDirtyForm';
 import { useT } from '../../lib/I18nContext';
 import { localizedRefusal } from '../../lib/userError';
 import { SearchableSelect } from '../SearchableSelect';
@@ -220,8 +221,8 @@ export function QuickApiForm({
     });
   }, [apiEndpointPath, apiQuery, apiPathParams, apiHeaders, apiBody]);
 
-  const handleSave = async () => {
-    if (savingRef.current) return;
+  const handleSave = async (): Promise<boolean> => {
+    if (savingRef.current) return false;
     savingRef.current = true;
     setSaving(true);
     setSaveError(null);
@@ -252,6 +253,7 @@ export function QuickApiForm({
       if (!editApi && saved?.id) {
         await assistantDrafts.attach(saved.id).catch(e => console.warn('Assistant conversations not attached:', e));
       }
+      return true;
     } catch (e) {
       // Backend validation errors (400 Bad Request, "name must be 1-200
       // chars", "api_plugin_slug missing"…) used to swallow silently —
@@ -259,6 +261,7 @@ export function QuickApiForm({
       // Surface them inline so the user knows what to fix.
       console.error('[QuickApiForm] save failed:', e);
       setSaveError(localizedRefusal(e, t));
+      return false;
     } finally {
       savingRef.current = false;
       setSaving(false);
@@ -267,11 +270,20 @@ export function QuickApiForm({
 
   const canSave = !!name && !!apiPluginSlug && !!apiConfigId && !!apiEndpointPath;
 
+  const form = useDirtyForm({
+    current: {
+      name, icon, description, projectId, variables, apiPluginSlug, apiConfigId, apiEndpointPath, apiMethod, apiQuery,
+      apiPathParams, apiHeaders, apiBody, apiExtract, apiPagination, apiTimeoutMs, apiMaxRetries,
+    },
+    save: canSave && !saving ? handleSave : undefined,
+  });
+
   return (
-    <div className="qp-form">
+    <div {...form.track} className="qp-form">
+      {form.dialog}
       <div className="flex-between mb-4">
         <h3 className="font-semibold">{editApi ? name || t('qa.name') : t('qa.new')}</h3>
-        <button type="button" className="wf-icon-btn" onClick={onCancel} aria-label={t('common.close')}><X size={14} /></button>
+        <button type="button" className="wf-icon-btn" onClick={() => form.guard(onCancel)} aria-label={t('common.close')}><X size={14} /></button>
       </div>
 
       <div className="flex-row gap-4 mb-4">
@@ -410,7 +422,7 @@ export function QuickApiForm({
       <div className="flex-row gap-4">
         <button
           className="wf-create-btn"
-          onClick={handleSave}
+          onClick={() => void form.save()}
           disabled={saving || !canSave}
           title={!canSave ? t('qa.saveBlockedHint') : undefined}
         >

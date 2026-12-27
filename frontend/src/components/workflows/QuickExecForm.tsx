@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Plus, Save, ShieldCheck, Trash2, X } from 'lucide-react';
+import { useDirtyForm } from '../../hooks/useDirtyForm';
 import { useT } from '../../lib/I18nContext';
 import { invalidQuickName, MAX_NAME } from './quickName';
 import { SaveError } from '../SaveError';
@@ -153,8 +154,8 @@ export function QuickExecForm({ editExec, projects, onSave, onCancel, onStale }:
     setTickedFor(shownRun);
   };
 
-  const save = async () => {
-    if (invalidName || !command.trim() || saving) return;
+  const save = async (): Promise<boolean> => {
+    if (invalidName || !command.trim() || saving) return false;
     setSaving(true);
     setFailure(null);
     try {
@@ -183,24 +184,34 @@ export function QuickExecForm({ editExec, projects, onSave, onCancel, onStale }:
           },
         } : {}),
       });
+      return true;
     } catch (error) {
-      if (isStrongDeclined(error)) return;
+      if (isStrongDeclined(error)) return false;
       setFailure({ cause: error });
       // The server's code for a save computed from a stale read: reload.
       if (error instanceof ApiRequestError && error.code === QE_CHANGED_MEANWHILE_CODE) onStale?.();
+      return false;
     } finally {
       setSaving(false);
     }
   };
 
+  const form = useDirtyForm({
+    current: { name, icon, description, projectId, command, args, unmodelledApproved, timeout, outputFormat, variables },
+    save: invalidName || !command.trim() || saving ? undefined : save,
+    resetKey: loaded?.updated_at,
+  });
+  const cancel = () => form.guard(onCancel);
+
   return (
-    <section className="qp-form qe-form" aria-label={t('qe.formTitle')}>
+    <section {...form.track} className="qp-form qe-form" aria-label={t('qe.formTitle')}>
+      {form.dialog}
       <div className="qp-form-header">
         <div>
           <h2>{editExec ? t('qe.editTitle') : t('qe.newTitle')}</h2>
           <p>{t('qe.formHint')}</p>
         </div>
-        <button className="wf-icon-btn" onClick={onCancel} aria-label={t('common.close')}>
+        <button className="wf-icon-btn" onClick={cancel} aria-label={t('common.close')}>
           <X size={15} />
         </button>
       </div>
@@ -354,10 +365,10 @@ export function QuickExecForm({ editExec, projects, onSave, onCancel, onStale }:
       </SaveError>
 
       <div className="qp-form-actions">
-        <button className="wf-create-btn" type="button" disabled={invalidName || !command.trim() || saving} onClick={() => void save()}>
+        <button className="wf-create-btn" type="button" disabled={invalidName || !command.trim() || saving} onClick={() => void form.save()}>
           <Save size={13} /> {saving ? t('qe.saving') : t('qe.save')}
         </button>
-        <button className="wf-create-btn wf-create-btn-secondary" type="button" onClick={onCancel}>{t('common.cancel')}</button>
+        <button className="wf-create-btn wf-create-btn-secondary" type="button" onClick={cancel}>{t('common.cancel')}</button>
       </div>
     </section>
   );
