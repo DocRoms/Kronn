@@ -14,6 +14,7 @@ vi.mock('../../../lib/I18nContext', () => ({
   }),
 }));
 
+import { ApiRequestError } from '../../../lib/apiRequestError';
 import { DesktopPortField } from '../DesktopPortField';
 
 const info = (over: Record<string, unknown> = {}) => ({ saved: 47315, current: 47315, min: 1024, max: 65535, ...over });
@@ -64,6 +65,21 @@ describe('DesktopPortField', () => {
     await waitFor(() => expect(configApi.setDesktopPort).toHaveBeenCalledWith(50000));
     fireEvent.click(await screen.findByText('settings.desktopPortRestartBtn'));
     expect(restart).toHaveBeenCalledTimes(1);
+  });
+
+  it('uses the server range and keeps the proposed port without offering a restart', async () => {
+    configApi.setDesktopPort.mockRejectedValue(new ApiRequestError('invalid port', 'desktop_port_range', {
+      error_params: { min: '1024', max: '49151' },
+    }));
+    const { toast } = setup();
+    const input = await screen.findByLabelText('settings.desktopPort');
+    fireEvent.change(input, { target: { value: '50000' } });
+    fireEvent.click(screen.getByText('settings.desktopPortSave'));
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(
+      'common.actionFailed refusal.desktopPortRange 1024 | 49151', 'error',
+    ));
+    expect(input).toHaveValue('50000');
+    expect(screen.queryByText('settings.desktopPortRestartBtn')).toBeNull();
   });
 
   it('reports a failed save', async () => {

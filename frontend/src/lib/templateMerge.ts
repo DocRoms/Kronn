@@ -1,3 +1,4 @@
+import { isLocalizedRefusal, storedLocaleRefusal } from './userError';
 import type { AiAuditStatus, MappingAction, TemplateMergeState, TemplateMergeView } from '../types/generated';
 
 /** Statuses a full audit still treats as "no Kronn audit yet": only these get the merge offer. */
@@ -48,6 +49,7 @@ export function countByAction(plan: TemplateMergeView): Record<MappingAction, nu
 }
 
 export function errorText(error: unknown): string {
+  if (isLocalizedRefusal(error)) return storedLocaleRefusal(error);
   if (error instanceof Error && error.message) return error.message;
   return typeof error === 'string' && error ? error : String(error);
 }

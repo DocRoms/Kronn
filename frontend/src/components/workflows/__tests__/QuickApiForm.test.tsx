@@ -19,6 +19,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, act, cleanup } from '@testing-library/react';
 import { afterEach } from 'vitest';
+import { ApiRequestError } from '../../../lib/apiRequestError';
 import { I18nProvider } from '../../../lib/I18nContext';
 import type { ReactElement } from 'react';
 import type {
@@ -304,6 +305,15 @@ describe('QuickApiForm — save', () => {
     expect(payload.api_endpoint_path).toBe('/v1/things');
     // Empty project_id maps to null per the form contract.
     expect(payload.project_id).toBeNull();
+  });
+
+  it('translates a coded save failure and keeps the entered name', async () => {
+    const onSave = vi.fn().mockRejectedValue(new ApiRequestError('api_config_id is required', 'quick_api_connection', { error: 'api_config_id is required' }));
+    renderForm({ editApi, onSave });
+    fireEvent.change(nameInput(), { target: { value: 'Météo' } });
+    await act(async () => { fireEvent.click(saveBtn()); });
+    expect(await screen.findByRole('alert')).toHaveTextContent('Choisissez une connexion API accessible à ce projet.');
+    expect(nameInput()).toHaveValue('Météo');
   });
 
   it('surfaces a rejected onSave inline as an error alert', async () => {

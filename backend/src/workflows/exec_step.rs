@@ -3283,10 +3283,7 @@ mod tests {
                 output.contains("greet") && output.contains("{{issue.title}}"),
                 "{output}"
             );
-            assert!(
-                output.contains("appliquez la correction proposée"),
-                "{output}"
-            );
+            assert!(output.contains("apply the suggested fix"), "{output}");
             assert_eq!(
                 std::fs::read_dir(dir.path()).unwrap().count(),
                 0,
@@ -3349,7 +3346,7 @@ mod tests {
         let refused = execute_exec_step(&step, &["sort".to_string()], &workdir, &ctx).await;
         assert_eq!(refused.result.status, RunStatus::Failed);
         assert!(
-            refused.result.output.contains("refusé avant exécution"),
+            refused.result.output.contains("refused before execution"),
             "{}",
             refused.result.output
         );
@@ -3361,7 +3358,7 @@ mod tests {
         step.exec_unmodelled_args_approved = Some(true);
         let approved = execute_exec_step(&step, &["sort".to_string()], &workdir, &ctx).await;
         assert!(
-            !approved.result.output.contains("refusé avant exécution"),
+            !approved.result.output.contains("refused before execution"),
             "{}",
             approved.result.output
         );

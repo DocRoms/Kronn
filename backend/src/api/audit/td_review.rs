@@ -183,7 +183,10 @@ pub async fn list_tds(
     })
     .await;
     let Ok((items, validated)) = files else {
-        return Json(ApiResponse::err("Could not read the tech-debt sheets"));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::DebtRead,
+            "Could not read the tech-debt sheets",
+        ));
     };
     let pid = project.id.clone();
     match state
@@ -192,7 +195,10 @@ pub async fn list_tds(
         .await
     {
         Ok(context) => Json(ApiResponse::ok(assemble(items, context, validated))),
-        Err(e) => Json(ApiResponse::err(format!("DB error: {e}"))),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::DebtRead,
+            format!("DB error: {e}"),
+        )),
     }
 }
 
@@ -334,9 +340,10 @@ pub async fn decide_tds(
             let (items, pending) = match after {
                 Ok(result) => result,
                 Err(e) => {
-                    return Json(ApiResponse::err(format!(
-                        "Could not record the tech-debt review: {e}"
-                    )))
+                    return Json(ApiResponse::err_coded(
+                        ApiErrorCode::DebtDecision,
+                        format!("Could not record the tech-debt review: {e}"),
+                    ))
                 }
             };
             let open = td_review::open_disputes(&items, &pending).len();
@@ -344,7 +351,10 @@ pub async fn decide_tds(
             Json(ApiResponse::ok(outcome))
         }
         Ok(Err(message)) => Json(ApiResponse::err_coded(ApiErrorCode::Validation, message)),
-        Err(e) => Json(ApiResponse::err(format!("Task failed: {e}"))),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::DebtDecision,
+            format!("Task failed: {e}"),
+        )),
     }
 }
 
@@ -387,7 +397,10 @@ pub async fn create_td_task(
         .await
     {
         Ok(outcome) => Json(ApiResponse::ok(outcome)),
-        Err(e) => Json(ApiResponse::err(format!("Could not create the task: {e}"))),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::DebtTask,
+            format!("Could not create the task: {e}"),
+        )),
     }
 }
 
@@ -485,7 +498,10 @@ pub async fn td_talk(
         .await
     {
         Ok(talk) => Json(ApiResponse::ok(talk)),
-        Err(e) => Json(ApiResponse::err(format!("DB error: {e}"))),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::DebtChat,
+            format!("DB error: {e}"),
+        )),
     }
 }
 
@@ -569,7 +585,12 @@ pub async fn start_td_talk(
     };
     let items = match read_items_blocking(project_path).await {
         Ok(items) => items,
-        Err(e) => return Json(ApiResponse::err(format!("Task failed: {e}"))),
+        Err(e) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::DebtChat,
+                format!("Task failed: {e}"),
+            ))
+        }
     };
     let Some(item) = items.into_iter().find(|i| i.id == td_id) else {
         return Json(ApiResponse::err_coded(
@@ -590,13 +611,21 @@ pub async fn start_td_talk(
             }))
         }
         Ok(None) => {}
-        Err(e) => return Json(ApiResponse::err(format!("DB error: {e}"))),
+        Err(e) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::DebtChat,
+                format!("DB error: {e}"),
+            ))
+        }
     }
     let language = state.config.read().await.language.clone();
     let Some(request) =
         talk_discussion_request(&project.id, &item, &message, &req.targets, language)
     else {
-        return Json(ApiResponse::err("Choose at least one agent"));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::DebtAgents,
+            "Choose at least one agent",
+        ));
     };
     let created = crate::api::discussions::create(State(state.clone()), Json(request))
         .await
@@ -608,7 +637,8 @@ pub async fn start_td_talk(
         })),
         _ => {
             // A coded refusal keeps its code for the panel to word (KT-2323).
-            let mut refused = ApiResponse::err(
+            let mut refused = ApiResponse::err_coded(
+                ApiErrorCode::DebtChat,
                 created
                     .error
                     .unwrap_or_else(|| "Could not create the discussion".into()),

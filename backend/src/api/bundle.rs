@@ -84,19 +84,19 @@ async fn create_bundle_as(
         if let Err(error) =
             crate::models::check_agent_settings_model(qp.request.agent_settings.as_ref())
         {
-            return Json(ApiResponse::err(format!(
-                "Quick Prompt `{}`: {error}",
-                qp.bundle_id
-            )));
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::BundleModel,
+                format!("Quick Prompt `{}`: {error}", qp.bundle_id),
+            ));
         }
         if !validate_bundle_id(&qp.bundle_id) {
-            return Json(ApiResponse::err(format!(
+            return Json(ApiResponse::err_coded(ApiErrorCode::BundleId, format!(
                 "Invalid bundle_id `{}` on quick_prompts entry — must be kebab-case ([A-Za-z0-9_-]+) and non-empty",
                 qp.bundle_id
             )));
         }
         if !all_bundle_ids.insert(qp.bundle_id.clone()) {
-            return Json(ApiResponse::err(format!(
+            return Json(ApiResponse::err_coded(ApiErrorCode::BundleDuplicate, format!(
                 "Duplicate bundle_id `{}` (must be unique across quick_prompts/quick_apis/custom_apis)",
                 qp.bundle_id
             )));
@@ -105,16 +105,16 @@ async fn create_bundle_as(
     }
     for qa in &req.quick_apis {
         if !validate_bundle_id(&qa.bundle_id) {
-            return Json(ApiResponse::err(format!(
-                "Invalid bundle_id `{}` on quick_apis entry",
-                qa.bundle_id
-            )));
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::BundleId,
+                format!("Invalid bundle_id `{}` on quick_apis entry", qa.bundle_id),
+            ));
         }
         if !all_bundle_ids.insert(qa.bundle_id.clone()) {
-            return Json(ApiResponse::err(format!(
-                "Duplicate bundle_id `{}` across categories",
-                qa.bundle_id
-            )));
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::BundleDuplicate,
+                format!("Duplicate bundle_id `{}` across categories", qa.bundle_id),
+            ));
         }
         id_map.insert(qa.bundle_id.clone(), Uuid::new_v4().to_string());
     }
@@ -125,34 +125,37 @@ async fn create_bundle_as(
     let mut custom_servers: Vec<(String, crate::models::McpServer, CustomApiPayload)> = Vec::new();
     for ca in &req.custom_apis {
         if !validate_bundle_id(&ca.bundle_id) {
-            return Json(ApiResponse::err(format!(
-                "Invalid bundle_id `{}` on custom_apis entry",
-                ca.bundle_id
-            )));
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::BundleId,
+                format!("Invalid bundle_id `{}` on custom_apis entry", ca.bundle_id),
+            ));
         }
         if !all_bundle_ids.insert(ca.bundle_id.clone()) {
-            return Json(ApiResponse::err(format!(
-                "Duplicate bundle_id `{}` across categories",
-                ca.bundle_id
-            )));
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::BundleDuplicate,
+                format!("Duplicate bundle_id `{}` across categories", ca.bundle_id),
+            ));
         }
         if ca.payload.name.trim().is_empty() {
-            return Json(ApiResponse::err(format!(
-                "Custom API `{}` requires a non-empty name",
-                ca.bundle_id
-            )));
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::BundleApiName,
+                format!("Custom API `{}` requires a non-empty name", ca.bundle_id),
+            ));
         }
         if ca.payload.base_url.trim().is_empty() {
-            return Json(ApiResponse::err(format!(
-                "Custom API `{}` requires a non-empty base_url",
-                ca.bundle_id
-            )));
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::BundleBaseUrl,
+                format!(
+                    "Custom API `{}` requires a non-empty base_url",
+                    ca.bundle_id
+                ),
+            ));
         }
         if let Err(error) = crate::api::mcps::validate_custom_payload(&ca.payload) {
-            return Json(ApiResponse::err(format!(
-                "Custom API `{}`: {error}",
-                ca.bundle_id
-            )));
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::BundleApi,
+                format!("Custom API `{}`: {error}", ca.bundle_id),
+            ));
         }
         let server = crate::api::mcps::materialize_custom_server(&ca.payload);
         id_map.insert(ca.bundle_id.clone(), server.id.clone());
@@ -164,13 +167,13 @@ async fn create_bundle_as(
     // in the transaction (§5) so the FK-free `sub_workflow_id` is sound.
     for cw in &req.child_workflows {
         if !validate_bundle_id(&cw.bundle_id) {
-            return Json(ApiResponse::err(format!(
+            return Json(ApiResponse::err_coded(ApiErrorCode::BundleId, format!(
                 "Invalid bundle_id `{}` on child_workflows entry — must be kebab-case ([A-Za-z0-9_-]+) and non-empty",
                 cw.bundle_id
             )));
         }
         if !all_bundle_ids.insert(cw.bundle_id.clone()) {
-            return Json(ApiResponse::err(format!(
+            return Json(ApiResponse::err_coded(ApiErrorCode::BundleDuplicate, format!(
                 "Duplicate bundle_id `{}` (must be unique across quick_prompts/quick_apis/custom_apis/child_workflows)",
                 cw.bundle_id
             )));
@@ -184,10 +187,10 @@ async fn create_bundle_as(
     let workflow_value = match serde_json::to_value(&req.workflow) {
         Ok(v) => v,
         Err(e) => {
-            return Json(ApiResponse::err(format!(
-                "Workflow payload is not valid JSON: {}",
-                e
-            )))
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::BundleStructure,
+                format!("Workflow payload is not valid JSON: {}", e),
+            ))
         }
     };
     let mut missing_refs: Vec<String> = Vec::new();
@@ -209,7 +212,7 @@ async fn create_bundle_as(
     if !missing_refs.is_empty() {
         missing_refs.sort();
         missing_refs.dedup();
-        return Json(ApiResponse::err(format!(
+        return Json(ApiResponse::err_coded(ApiErrorCode::BundleReference, format!(
             "Workflow references unknown bundle_id(s): {}. Declare them in `quick_prompts`, `quick_apis`, or `custom_apis`.",
             missing_refs.join(", ")
         )));
@@ -221,10 +224,10 @@ async fn create_bundle_as(
     let workflow_req: CreateWorkflowRequest = match serde_json::from_value(substituted) {
         Ok(w) => w,
         Err(e) => {
-            return Json(ApiResponse::err(format!(
-                "Workflow shape broke after @bundle: substitution: {}",
-                e
-            )))
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::BundleStructure,
+                format!("Workflow shape broke after @bundle: substitution: {}", e),
+            ))
         }
     };
 
@@ -341,20 +344,23 @@ async fn create_bundle_as(
         let mut cv = match serde_json::to_value(&cw.request) {
             Ok(v) => v,
             Err(e) => {
-                return Json(ApiResponse::err(format!(
-                    "Child workflow `{}` is not valid JSON: {}",
-                    cw.bundle_id, e
-                )))
+                return Json(ApiResponse::err_coded(
+                    ApiErrorCode::BundleStructure,
+                    format!("Child workflow `{}` is not valid JSON: {}", cw.bundle_id, e),
+                ))
             }
         };
         substitute_bundle_refs(&mut cv, &id_map);
         let creq: CreateWorkflowRequest = match serde_json::from_value(cv) {
             Ok(w) => w,
             Err(e) => {
-                return Json(ApiResponse::err(format!(
-                    "Child workflow `{}` shape broke after @bundle: substitution: {}",
-                    cw.bundle_id, e
-                )))
+                return Json(ApiResponse::err_coded(
+                    ApiErrorCode::BundleStructure,
+                    format!(
+                        "Child workflow `{}` shape broke after @bundle: substitution: {}",
+                        cw.bundle_id, e
+                    ),
+                ))
             }
         };
         prepared_children.push(Workflow {
@@ -401,7 +407,8 @@ async fn create_bundle_as(
                     || crate::api::workflows::grants_owner_browser(&child.on_failure, &[])
             }))
     {
-        return Json(ApiResponse::err(
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::WorkflowBrowserHuman,
             crate::api::workflows::AGENT_OWNER_BROWSER_REFUSAL,
         ));
     }
@@ -424,7 +431,10 @@ async fn create_bundle_as(
                 )
             })
         {
-            return Json(ApiResponse::err(error));
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::BundleDefinition,
+                error,
+            ));
         }
     }
     // Every agent / named-connection pair the run would refuse (KT-2032),
@@ -443,7 +453,10 @@ async fn create_bundle_as(
         )
         .await
         {
-            return Json(ApiResponse::err(format!("Bundle {label}: {error}")));
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::WorkflowConnections,
+                format!("Bundle {label}: {error}"),
+            ));
         }
     }
 
@@ -469,9 +482,10 @@ async fn create_bundle_as(
         {
             Ok(all) => all,
             Err(e) => {
-                return Json(ApiResponse::err(format!(
-                    "DB error loading workflows for sub-workflow validation: {e}"
-                )))
+                return Json(ApiResponse::err_coded(
+                    ApiErrorCode::WorkflowReadFailed,
+                    format!("DB error loading workflows for sub-workflow validation: {e}"),
+                ))
             }
         };
         let mut graph: std::collections::HashMap<String, Vec<WorkflowStep>> =
@@ -482,7 +496,7 @@ async fn create_bundle_as(
         if let Err(e) =
             crate::api::workflows::validate_sub_workflow_graph(&wf_id, &wf_to_insert.steps, &graph)
         {
-            return Json(ApiResponse::err(e));
+            return Json(ApiResponse::err_coded(ApiErrorCode::WorkflowChildGraph, e));
         }
     }
 
@@ -602,10 +616,10 @@ async fn create_bundle_as(
         })
         .await;
     if let Err(e) = insert_result {
-        return Json(ApiResponse::err(format!(
-            "Bundle insert failed (rolled back): {}",
-            e
-        )));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::BundleSave,
+            format!("Bundle insert failed (rolled back): {}", e),
+        ));
     }
 
     // The chain was saved, which says nothing of whether it can start: the
@@ -747,6 +761,10 @@ mod owner_browser_tests {
         let Json(refused) =
             create_bundle_as(state, request, crate::api::workflows::WorkflowWriter::Agent).await;
         assert_eq!(
+            refused.error_code.as_deref(),
+            Some("workflow_browser_human")
+        );
+        assert_eq!(
             refused.error.as_deref(),
             Some(crate::api::workflows::AGENT_OWNER_BROWSER_REFUSAL)
         );
@@ -806,6 +824,10 @@ mod model_id_guard_tests {
                 ),
             ] {
                 let Json(refused) = create_bundle_as(state.clone(), request, writer).await;
+                assert!(matches!(
+                    refused.error_code.as_deref(),
+                    Some("bundle_model" | "bundle_definition")
+                ));
                 let error = refused.error.expect("refused");
                 assert!(
                     error.contains("must not start with '-'") || error.contains("one line"),

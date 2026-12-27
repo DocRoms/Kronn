@@ -30,7 +30,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
-use crate::models::ApiResponse;
+use crate::models::{ApiErrorCode, ApiResponse};
 use crate::AppState;
 
 /// Shared PDF request body coming from the frontend. The `output_path`
@@ -234,7 +234,7 @@ async fn proxy_to_sidecar(
     let sidecar = match state.docs_sidecar.handle().await {
         Some(h) => h,
         None => {
-            return Json(ApiResponse::err(
+            return Json(ApiResponse::err_coded(ApiErrorCode::DocExportUnavailable,
                 "Document export is unavailable in this Kronn installation. Update or reinstall Kronn, then restart the application.".to_string(),
             ));
         }
@@ -242,7 +242,7 @@ async fn proxy_to_sidecar(
 
     let (output_path, filename) = match build_output_path(discussion_id, filename_hint, extension) {
         Ok(p) => p,
-        Err(e) => return Json(ApiResponse::err(e)),
+        Err(e) => return Json(ApiResponse::err_coded(ApiErrorCode::DocExport, e)),
     };
 
     // Inject the server-chosen output_path into the caller's payload —
@@ -265,7 +265,7 @@ async fn proxy_to_sidecar(
     let resp = match client.post(&url).json(&payload).send().await {
         Ok(r) => r,
         Err(e) => {
-            return Json(ApiResponse::err(format!(
+            return Json(ApiResponse::err_coded(ApiErrorCode::DocExport, format!(
                 "Sidecar request failed: {e}. Is the kronn-docs sidecar running? See backend/sidecars/docs/README.md"
             )));
         }
@@ -274,17 +274,19 @@ async fn proxy_to_sidecar(
     if !resp.status().is_success() {
         let status = resp.status();
         let body = resp.text().await.unwrap_or_default();
-        return Json(ApiResponse::err(format!(
-            "Sidecar returned {status}: {body}"
-        )));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::DocExport,
+            format!("Sidecar returned {status}: {body}"),
+        ));
     }
 
     let size_bytes = match std::fs::metadata(&output_path) {
         Ok(m) => m.len(),
         Err(e) => {
-            return Json(ApiResponse::err(format!(
-                "Sidecar reported success but output file is missing: {e}"
-            )));
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::DocExport,
+                format!("Sidecar reported success but output file is missing: {e}"),
+            ));
         }
     };
 

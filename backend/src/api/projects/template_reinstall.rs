@@ -580,7 +580,7 @@ pub async fn plan_for(
 ) -> Json<ApiResponse<TemplateReinstallPlan>> {
     let (root, project_id) = match project_root(state, id).await {
         Ok(found) => found,
-        Err(e) => return Json(ApiResponse::err(e)),
+        Err(e) => return Json(ApiResponse::err_coded(ApiErrorCode::ProjectReadFailed, e)),
     };
     let running = state
         .audit_tracker
@@ -593,7 +593,7 @@ pub async fn plan_for(
             .unwrap_or_else(|e| Err(format!("Task failed: {e}")));
     match result {
         Ok(plan) => Json(ApiResponse::ok(plan)),
-        Err(e) => Json(ApiResponse::err(e)),
+        Err(e) => Json(ApiResponse::err_coded(ApiErrorCode::TemplatePlan, e)),
     }
 }
 
@@ -605,7 +605,7 @@ pub(crate) async fn reinstall_for(
 ) -> Json<ApiResponse<TemplateReinstallReport>> {
     let (root, project_id) = match project_root(state, id).await {
         Ok(found) => found,
-        Err(e) => return Json(ApiResponse::err(e)),
+        Err(e) => return Json(ApiResponse::err_coded(ApiErrorCode::ProjectReadFailed, e)),
     };
     let lease = match crate::core::docs_write::DocsWriteLease::acquire(state, &project_id).await {
         Ok(lease) => lease,
@@ -627,7 +627,7 @@ pub(crate) async fn reinstall_for(
         .unwrap_or_else(|e| Err(format!("Task failed: {e}")));
     match result {
         Ok(report) => Json(ApiResponse::ok(report)),
-        Err(e) => Json(ApiResponse::err(e)),
+        Err(e) => Json(ApiResponse::err_coded(ApiErrorCode::TemplateReinstall, e)),
     }
 }
 

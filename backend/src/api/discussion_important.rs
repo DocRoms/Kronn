@@ -74,7 +74,10 @@ pub async fn list(
         ),
         Err(error) => (
             StatusCode::INTERNAL_SERVER_ERROR,
-            Json(ApiResponse::err(error.to_string())),
+            Json(ApiResponse::err_coded(
+                ApiErrorCode::ImportantRead,
+                error.to_string(),
+            )),
         ),
     }
 }

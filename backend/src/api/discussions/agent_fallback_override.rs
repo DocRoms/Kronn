@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::core::agent_fallback as fallback;
-use crate::models::{AgentFallback, ApiResponse, FallbackMode};
+use crate::models::{AgentFallback, ApiErrorCode, ApiResponse, FallbackMode};
 use crate::AppState;
 
 #[derive(Debug, Clone, Serialize, TS)]
@@ -59,7 +59,10 @@ pub async fn get_discussion_fallback(
             &agents,
             overrides.unwrap_or_default(),
         ))),
-        Err(error) => Json(ApiResponse::err(format!("{error}"))),
+        Err(error) => Json(ApiResponse::err_coded(
+            ApiErrorCode::FallbackRead,
+            format!("{error}"),
+        )),
     }
 }
 
@@ -86,14 +89,18 @@ pub async fn set_discussion_fallback(
     {
         Ok(chain) => chain,
         Err(why) => {
-            return Json(ApiResponse::err(
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::FallbackChain,
                 fallback::ChainError::BadModel(why).to_string(),
             ))
         }
     };
     if let Some(chain) = &chain_override {
         if let Err(error) = fallback::validate_chain(&agents, None, Some(req.mode), chain) {
-            return Json(ApiResponse::err(error.to_string()));
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::FallbackChain,
+                error.to_string(),
+            ));
         }
     }
     let lookup = id.clone();
@@ -111,6 +118,9 @@ pub async fn set_discussion_fallback(
         .await;
     match saved {
         Ok(overrides) => Json(ApiResponse::ok(present(&agents, overrides))),
-        Err(error) => Json(ApiResponse::err(format!("{error}"))),
+        Err(error) => Json(ApiResponse::err_coded(
+            ApiErrorCode::FallbackSave,
+            format!("{error}"),
+        )),
     }
 }

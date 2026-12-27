@@ -7,7 +7,7 @@
 use axum::{extract::State, Json};
 
 use crate::db::ui_preferences::{self, UiPreferences};
-use crate::models::ApiResponse;
+use crate::models::{ApiErrorCode, ApiResponse};
 use crate::AppState;
 
 /// Serialized size cap of the whole map.
@@ -44,9 +44,10 @@ pub fn validate(values: &UiPreferences) -> Result<(), String> {
 pub async fn get(State(state): State<AppState>) -> Json<ApiResponse<UiPreferences>> {
     match state.db.with_conn(ui_preferences::get).await {
         Ok(values) => Json(ApiResponse::ok(values)),
-        Err(error) => Json(ApiResponse::err(format!(
-            "Failed to read interface preferences: {error}"
-        ))),
+        Err(error) => Json(ApiResponse::err_coded(
+            ApiErrorCode::PreferencesRead,
+            format!("Failed to read interface preferences: {error}"),
+        )),
     }
 }
 
@@ -56,7 +57,10 @@ pub async fn put(
     Json(values): Json<UiPreferences>,
 ) -> Json<ApiResponse<()>> {
     if let Err(message) = validate(&values) {
-        return Json(ApiResponse::err(message));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::PreferencesInvalid,
+            message,
+        ));
     }
     match state
         .db
@@ -64,9 +68,10 @@ pub async fn put(
         .await
     {
         Ok(()) => Json(ApiResponse::ok(())),
-        Err(error) => Json(ApiResponse::err(format!(
-            "Failed to save interface preferences: {error}"
-        ))),
+        Err(error) => Json(ApiResponse::err_coded(
+            ApiErrorCode::PreferencesSave,
+            format!("Failed to save interface preferences: {error}"),
+        )),
     }
 }
 

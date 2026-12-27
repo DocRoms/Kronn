@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertTriangle, Check, Globe, Loader2, Upload, X } from 'lucide-react';
 import { pages, projects as projectsApi } from '../lib/api';
 import { useT } from '../lib/I18nContext';
-import { userError } from '../lib/userError';
+import { refusalWithFallback, userError } from '../lib/userError';
 import { describeRedacted, redactedFieldsIn } from '../lib/redactedFields';
 import { KeptFieldsNote } from './KeptFieldsNote';
 import { invalidateEmbedAllowedOrigins } from '../hooks/useEmbedAllowedOrigins';
@@ -136,7 +136,7 @@ export function ArtifactImportDialog({ onClose, onImported, initialProjectId, in
     if (!content || inFlight.current) return;
     inFlight.current = true; setBusy(true); setError(null);
     try { setPreview(await pages.previewImport(request())); setDirty(false); }
-    catch (cause) { setError(userError(cause)); setDirty(true); }
+    catch (cause) { setError(refusalWithFallback(cause, undefined, userError(cause))); setDirty(true); }
     finally { inFlight.current = false; setBusy(false); }
   };
   // Back from configuring a plugin the file needs (a new tab): the preview
@@ -167,7 +167,7 @@ export function ArtifactImportDialog({ onClose, onImported, initialProjectId, in
         partialRef.current = result;
         setPartial(result);
       } else onImported(result.artifact);
-    } catch (cause) { if (!isStrongDeclined(cause)) { setError(userError(cause)); setDirty(true); } }
+    } catch (cause) { if (!isStrongDeclined(cause)) { setError(refusalWithFallback(cause, undefined, userError(cause))); setDirty(true); } }
     finally { inFlight.current = false; setBusy(false); }
   };
 

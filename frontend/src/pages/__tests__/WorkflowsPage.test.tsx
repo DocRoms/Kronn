@@ -123,6 +123,7 @@ vi.mock('../../lib/api', () => ({
     setPinned: vi.fn(),
     delete: vi.fn(),
     runQa: vi.fn(),
+    batchRunQa: vi.fn(),
     exportQa: vi.fn(),
     importQa: vi.fn(),
   },
@@ -4381,9 +4382,9 @@ describe('Quick item details share the detail header (KT-1898)', () => {
     created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
   };
 
-  const open = async (name: string) => {
+  const open = async (name: string, api = quickApi) => {
     vi.mocked(quickPromptsApi.list).mockResolvedValue([quickPrompt]);
-    vi.mocked(quickApisApi.list).mockResolvedValue([quickApi]);
+    vi.mocked(quickApisApi.list).mockResolvedValue([api]);
     vi.mocked(quickExecsApi.list).mockResolvedValue([quickExec]);
     mockWorkflowsApi.list.mockResolvedValue([]);
     await wrap(<WorkflowsPage projects={[]} installedAgentTypes={['Codex']} agentAccess={fullConfig} />);
@@ -4425,6 +4426,44 @@ describe('Quick item details share the detail header (KT-1898)', () => {
     expect(quickPromptsApi.delete).not.toHaveBeenCalled();
     await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'Supprimer' })); });
     expect(quickPromptsApi.delete).toHaveBeenCalledWith('qp-head');
+  });
+
+  it('offers to reload an API list that failed and clears the warning after a successful reload', async () => {
+    vi.mocked(quickApisApi.list).mockRejectedValueOnce(new ApiRequestError('DB error', 'quick_api_load_failed', { error: 'DB error' }))
+      .mockResolvedValueOnce([quickApi]);
+    await wrap(<WorkflowsPage projects={[]} installedAgentTypes={['Codex']} agentAccess={fullConfig} />);
+    const alert = await screen.findByText(/Impossible de charger les actions rapides API/);
+    await act(async () => { fireEvent.click(within(alert).getByRole('button', { name: 'Rafraîchir' })); });
+    expect(await screen.findByRole('button', { name: 'Ouvrir Head API' })).toBeInTheDocument();
+    expect(screen.queryByText(/Impossible de charger les actions rapides API/)).not.toBeInTheDocument();
+  });
+
+  it('shows the localized API launch refusal in place of a run card', async () => {
+    const card = await open('Head API');
+    vi.mocked(quickApisApi.runQa).mockRejectedValueOnce(new ApiRequestError('DB error', 'quick_api_run_failed', { error: 'DB error' }));
+    await act(async () => { fireEvent.click(within(card).getByRole('button', { name: 'Lancer (en direct)' })); });
+    const alert = await within(card).findByRole('alert');
+    expect(alert).toHaveTextContent('Consultez l’historique des runs');
+    expect(alert).not.toHaveTextContent('DB error');
+  });
+
+  it('shows a rejected API batch, retains its input and reports a preflight failure on retry', async () => {
+    const card = await open('Head API', { ...quickApi, variables: quickPrompt.variables });
+    const items = await menuOf(card);
+    const batch = items.find(item => item.textContent?.startsWith('Batch'));
+    expect(batch).toBeDefined();
+    await act(async () => { fireEvent.click(batch!); });
+    const input = card.querySelector('.qp-launch-form textarea') as HTMLTextAreaElement;
+    fireEvent.change(input, { target: { value: 'entrée 1\nentrée 2' } });
+    vi.mocked(quickApisApi.batchRunQa)
+      .mockRejectedValueOnce(new ApiRequestError('Preflight', 'quick_api_variables_failed', { error: 'Preflight' }))
+      .mockResolvedValueOnce({ status: 'ERROR', run_id: 'qa-run', envelope: null, error: 'Approval required', duration_ms: 0 });
+    const submit = within(card).getByRole('button', { name: 'Lancer le batch' });
+    await act(async () => { fireEvent.click(submit); });
+    expect(await within(card).findByRole('alert')).toHaveTextContent('Vérifiez les valeurs et les sources');
+    expect(input).toHaveValue('entrée 1\nentrée 2');
+    await act(async () => { fireEvent.click(submit); });
+    expect(await within(card).findByRole('alert')).toHaveTextContent('Approval required');
   });
 
   it('Quick API: Run in the header; export, then Delete in the menu', async () => {

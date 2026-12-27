@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { AlertTriangle, FileText, ListChecks, MessageSquare, ShieldCheck } from 'lucide-react';
 import { useT } from '../lib/I18nContext';
 import { projects as projectsApi } from '../lib/api';
+import { refusalWithFallback } from '../lib/userError';
 import { useAsyncGuard } from '../hooks/useAsyncGuard';
 import type { AgentDetection, ModelTiersConfig, Project, TdReviewList } from '../types/generated';
 import { TdProgressBar } from './TdProgressBar';
@@ -74,7 +75,7 @@ function useTechDebtList(
     try {
       await fetchAndPublish(project.id);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(refusalWithFallback(e));
     }
   }, [project.id]);
 
@@ -82,7 +83,7 @@ function useTechDebtList(
     if (!hasDebt || auditActive) return;
     let cancelled = false;
     fetchAndPublish(project.id)
-      .catch(e => { if (!cancelled) setError(e instanceof Error ? e.message : String(e)); });
+      .catch(e => { if (!cancelled) setError(refusalWithFallback(e)); });
     return () => { cancelled = true; };
   }, [project.id, hasDebt, auditActive]);
 
@@ -93,7 +94,7 @@ function useTechDebtList(
       onRefetch();
       await reload();
     } catch (e) {
-      toast(t('techDebt.validateError', e instanceof Error ? e.message : String(e)), 'error');
+      toast(t('techDebt.validateError', refusalWithFallback(e, t)), 'error');
     }
   });
 

@@ -7,7 +7,7 @@ use serde::Deserialize;
 
 use crate::{
     db::discussion_monitor,
-    models::{ApiResponse, DiscussionMonitorItem},
+    models::{ApiErrorCode, ApiResponse, DiscussionMonitorItem},
     AppState,
 };
 
@@ -27,7 +27,10 @@ pub async fn get(
     if query.ids.len() > 4096 {
         return (
             StatusCode::BAD_REQUEST,
-            Json(ApiResponse::err("Discussion selection is too large")),
+            Json(ApiResponse::err_coded(
+                ApiErrorCode::MonitorSelection,
+                "Discussion selection is too large",
+            )),
         );
     }
     for id in query
@@ -42,7 +45,8 @@ pub async fn get(
         if id.len() > 128 || ids.len() >= discussion_monitor::MAX_MONITOR_DISCUSSIONS {
             return (
                 StatusCode::BAD_REQUEST,
-                Json(ApiResponse::err(
+                Json(ApiResponse::err_coded(
+                    ApiErrorCode::MonitorSelection,
                     "Select at most 12 discussions with valid ids",
                 )),
             );
@@ -52,7 +56,10 @@ pub async fn get(
     if ids.is_empty() {
         return (
             StatusCode::BAD_REQUEST,
-            Json(ApiResponse::err("Select at least one discussion")),
+            Json(ApiResponse::err_coded(
+                ApiErrorCode::MonitorSelection,
+                "Select at least one discussion",
+            )),
         );
     }
     let result = state.db.with_read_conn(move |conn| {
@@ -71,7 +78,10 @@ pub async fn get(
         Ok(items) => (StatusCode::OK, Json(ApiResponse::ok(items))),
         Err(error) => (
             StatusCode::INTERNAL_SERVER_ERROR,
-            Json(ApiResponse::err(format!("DB error: {error}"))),
+            Json(ApiResponse::err_coded(
+                ApiErrorCode::MonitorRead,
+                format!("DB error: {error}"),
+            )),
         ),
     }
 }

@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use ts_rs::TS;
 
-use crate::models::{AgentType, ApiResponse};
+use crate::models::{AgentType, ApiErrorCode, ApiResponse};
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -1352,7 +1352,8 @@ pub async fn activate(
     Json(req): Json<RtkActivateRequest>,
 ) -> Json<ApiResponse<RtkActivateResponse>> {
     if !crate::core::rtk_detect::rtk_binary_available() {
-        return Json(ApiResponse::err(
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::RtkMissing,
             "rtk binary not found on PATH. Install RTK first.".to_string(),
         ));
     }
@@ -1506,7 +1507,8 @@ pub async fn deactivate(
     Json(req): Json<RtkActivateRequest>,
 ) -> Json<ApiResponse<RtkActivateResponse>> {
     if !crate::core::rtk_detect::rtk_binary_available() {
-        return Json(ApiResponse::err(
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::RtkMissing,
             "rtk binary not found on PATH.".to_string(),
         ));
     }

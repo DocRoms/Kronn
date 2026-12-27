@@ -3,6 +3,7 @@
 // the loose contents of docs/ with no context. These guard that the wrapped
 // tree renders with docs/ open and the README surfaced at the root.
 
+import { ApiRequestError } from '../../lib/apiRequestError';
 import { describe, it, expect, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -67,6 +68,12 @@ describe('AiDocViewer — docs/ root folder + project README', () => {
 
     // Nested subfolders stay collapsed — only the docs/ root is auto-opened.
     expect(screen.queryByText('overview.md')).toBeNull();
+  });
+
+  it('explains why the selected document cannot be read', async () => {
+    vi.mocked(projects.readAiFile).mockRejectedValueOnce(new ApiRequestError('read failed', 'doc_file_read'));
+    render(<AiDocViewer projectId="p1" />);
+    expect(await screen.findByRole('alert')).toHaveTextContent('refusal.docFileRead');
   });
 
   it('renders embedded HTML (centered badge image) and strips scripts', async () => {

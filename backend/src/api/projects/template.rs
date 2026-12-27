@@ -26,13 +26,23 @@ pub async fn install_template(
         .await
     {
         Ok(Some(p)) => p,
-        Ok(None) => return Json(ApiResponse::err("Project not found")),
-        Err(e) => return Json(ApiResponse::err(format!("DB error: {}", e))),
+        Ok(None) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::ProjectMissing,
+                "Project not found",
+            ))
+        }
+        Err(e) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::ProjectReadFailed,
+                format!("DB error: {}", e),
+            ))
+        }
     };
 
     let lease = match crate::core::docs_write::DocsWriteLease::acquire(&state, &project.id).await {
         Ok(lease) => lease,
-        Err(error) => return Json(ApiResponse::err(error)),
+        Err(error) => return Json(ApiResponse::err_coded(ApiErrorCode::AuditBusy, error)),
     };
     let project_path_str = project.path.clone();
     // A Full run this instance recorded stands for the record, as at launch.
@@ -206,7 +216,7 @@ pub async fn install_template(
         .unwrap_or_else(|e| Err(format!("Task failed: {}", e)));
 
     if let Err(e) = install_result {
-        return Json(ApiResponse::err(e));
+        return Json(ApiResponse::err_coded(ApiErrorCode::TemplateInstall, e));
     }
 
     // Ensure the docs/var/ scratch dir is gitignored (legacy ai/var/ path

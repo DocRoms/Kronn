@@ -9,6 +9,7 @@
 // the trash icon. Saves are explicit (operator clicks "Enregistrer") so
 // nothing changes mid-keystroke.
 
+import { refusalWithFallback } from '../lib/userError';
 import { useEffect, useState } from 'react';
 import { useT } from '../lib/I18nContext';
 import { userContext as api, type UserContextFile } from '../lib/api';
@@ -41,7 +42,7 @@ export function UserContextEditor() {
       setFiles(list);
       setListError(null);
     } catch (e) {
-      setListError(e instanceof Error ? e.message : String(e));
+      setListError(refusalWithFallback(e));
     }
   };
 
@@ -54,7 +55,7 @@ export function UserContextEditor() {
         setListError(null);
       })
       .catch(error => {
-        if (active) setListError(error instanceof Error ? error.message : String(error));
+        if (active) setListError(refusalWithFallback(error));
       });
     return () => { active = false; };
   }, []);
@@ -74,7 +75,7 @@ export function UserContextEditor() {
       const content = file.content ?? '';
       setRow(name, { kind: 'editing', original: content, current: content });
     } catch (e) {
-      setRow(name, { kind: 'error', current: '', msg: e instanceof Error ? e.message : String(e) });
+      setRow(name, { kind: 'error', current: '', msg: refusalWithFallback(e) });
     }
   };
 
@@ -98,7 +99,7 @@ export function UserContextEditor() {
       setRow(name, { kind: 'editing', original: content, current: content });
       await refresh();
     } catch (e) {
-      setRow(name, { kind: 'error', current: content, msg: e instanceof Error ? e.message : String(e) });
+      setRow(name, { kind: 'error', current: content, msg: refusalWithFallback(e) });
     }
   };
 
@@ -113,7 +114,7 @@ export function UserContextEditor() {
       });
       await refresh();
     } catch (e) {
-      setListError(e instanceof Error ? e.message : String(e));
+      setListError(refusalWithFallback(e));
     }
   };
 
@@ -129,7 +130,7 @@ export function UserContextEditor() {
       await refresh();
       setRow(n, { kind: 'editing', original: `# ${n.replace(/\.md$/, '')}\n\n`, current: `# ${n.replace(/\.md$/, '')}\n\n` });
     } catch (e) {
-      setCreateError(e instanceof Error ? e.message : String(e));
+      setCreateError(refusalWithFallback(e));
     } finally {
       setCreating(false);
     }

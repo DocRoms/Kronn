@@ -12,6 +12,7 @@ vi.mock('../../lib/api', async () => {
   return buildApiMock();
 });
 import { render, fireEvent, act } from '@testing-library/react';
+import { ApiRequestError } from '../../lib/apiRequestError';
 import { DiscussionSidebar } from '../DiscussionSidebar';
 import type { Contact } from '../../types/generated';
 
@@ -90,6 +91,16 @@ describe('DiscussionSidebar — re-pair a contact', () => {
 
     expect(onContactRepair).toHaveBeenCalledWith('c-ok');
     expect(getByTestId('contact-repair-code-c-ok')).toHaveTextContent(code);
+  });
+
+  it('uses the localized reason when a contact can no longer be paired', async () => {
+    const onContactRepair = vi.fn().mockRejectedValue(new ApiRequestError('cannot pair', 'contact_repair'));
+    const { getByTestId, queryByTestId } = render(
+      <DiscussionSidebar {...baseProps} onContactRepair={onContactRepair} />,
+    );
+    await act(async () => { fireEvent.click(getByTestId('contact-repair-c-old')); });
+    expect(queryByTestId('contact-repair-code-c-old')).toBeNull();
+    expect(baseProps.toast).toHaveBeenCalledWith('refusal.contactRepair', 'error');
   });
 
   it('reports a refusal and shows no code', async () => {

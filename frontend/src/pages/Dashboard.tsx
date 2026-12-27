@@ -650,7 +650,7 @@ export function Dashboard({ onReset }: DashboardProps) {
         setSelectedSourceIds(res.available_sources.map(s => s.id));
       }
     } catch (e) {
-      setDiscoverError(String(e));
+      setDiscoverError(isLocalizedRefusal(e) ? localizedRefusal(e, t) : String(e));
     } finally {
       setDiscoverLoading(false);
     }

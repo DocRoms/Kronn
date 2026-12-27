@@ -13,7 +13,7 @@ use serde::Deserialize;
 
 use crate::db::discussion_weight as store;
 use crate::models::{
-    ApiResponse, DiscussionWeightView, DiscussionWeightsResponse, WeightThresholds,
+    ApiErrorCode, ApiResponse, DiscussionWeightView, DiscussionWeightsResponse, WeightThresholds,
 };
 use crate::AppState;
 
@@ -51,16 +51,23 @@ pub async fn list(
         .collect();
 
     if ids.is_empty() {
-        return Json(ApiResponse::err(
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::WeightEmpty,
             "discussion_ids is required — this endpoint never scans every discussion".to_string(),
         ));
     }
     if ids.len() > store::MAX_BATCH_IDS {
-        return Json(ApiResponse::err(format!(
-            "too many discussion_ids: {} requested, {} max",
-            ids.len(),
-            store::MAX_BATCH_IDS
-        )));
+        return Json(
+            ApiResponse::err_coded(
+                ApiErrorCode::WeightLimit,
+                format!(
+                    "too many discussion_ids: {} requested, {} max",
+                    ids.len(),
+                    store::MAX_BATCH_IDS
+                ),
+            )
+            .with_error_params([("max".into(), store::MAX_BATCH_IDS.to_string())].into()),
+        );
     }
 
     let lookup = ids.clone();
@@ -70,7 +77,12 @@ pub async fn list(
         .await
     {
         Ok(weights) => weights,
-        Err(e) => return Json(ApiResponse::err(format!("Failed to compute weights: {e}"))),
+        Err(e) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::WeightRead,
+                format!("Failed to compute weights: {e}"),
+            ))
+        }
     };
 
     let (thresholds, from_defaults) = thresholds(&state).await;

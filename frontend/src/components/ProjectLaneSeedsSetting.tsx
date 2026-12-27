@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { FolderInput, Loader2, ShieldAlert, Sparkles, Trash2 } from 'lucide-react';
 import { projects as projectsApi } from '../lib/api';
-import { userError } from '../lib/userError';
+import { refusalWithFallback, userError } from '../lib/userError';
 import { useFormatBytes } from '../hooks/useFormatBytes';
 import type { LaneSeedCandidate, LaneSeedSecretFinding, ProjectLaneSeeds } from '../types/generated';
 import { isStrongDeclined } from '../lib/strongConfirm';
@@ -35,7 +35,7 @@ export function ProjectLaneSeedsSetting({ projectId, t }: Props) {
     Promise.resolve()
       .then(() => projectsApi.laneSeeds(projectId))
       .then(value => { if (live) setState(value); })
-      .catch(e => { if (live) setError(userError(e)); });
+      .catch(e => { if (live) setError(refusalWithFallback(e, undefined, userError(e))); });
     return () => { live = false; };
   }, [projectId]);
 
@@ -55,7 +55,7 @@ export function ProjectLaneSeedsSetting({ projectId, t }: Props) {
         setDraft('');
       }
     } catch (e) {
-      if (!isStrongDeclined(e)) setError(userError(e));
+      if (!isStrongDeclined(e)) setError(refusalWithFallback(e, undefined, userError(e)));
     } finally {
       setSaving(false);
     }
@@ -78,7 +78,7 @@ export function ProjectLaneSeedsSetting({ projectId, t }: Props) {
     try {
       setCandidates(await projectsApi.laneSeedCandidates(projectId));
     } catch (e) {
-      setError(userError(e));
+      setError(refusalWithFallback(e, undefined, userError(e)));
     } finally {
       setLooking(false);
     }

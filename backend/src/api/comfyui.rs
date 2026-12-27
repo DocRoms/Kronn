@@ -20,7 +20,7 @@ use crate::core::comfyui::{
     IMAGE_FOLDER, TEXT_ENCODER_FOLDER, VAE_FOLDER, VIDEO_FOLDER,
 };
 use crate::models::{
-    ApiResponse, ComfyUiConfig, ComfyUiFamilyDefaults, ComfyUiModel, ComfyUiStatus,
+    ApiErrorCode, ApiResponse, ComfyUiConfig, ComfyUiFamilyDefaults, ComfyUiModel, ComfyUiStatus,
     ComfyUiSuggestion, ExternalApiConnection, ExternalApiConnectionPreset, MediaModality,
     PullComfyUiModelRequest, SetComfyUiModelFamilyRequest, SetComfyUiSettingsRequest,
     SetComfyUiSlotsRequest,
@@ -584,9 +584,10 @@ pub async fn status(State(state): State<AppState>) -> Json<ApiResponse<ComfyUiSt
     status.models = match installed_models(&base, &config).await {
         Ok(models) => models,
         Err(error) => {
-            return Json(ApiResponse::err(format!(
-                "ComfyUI answers but its model list could not be read: {error}"
-            )))
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::ComfyList,
+                format!("ComfyUI answers but its model list could not be read: {error}"),
+            ))
         }
     };
     if status.video_model.is_some() {
@@ -1113,14 +1114,16 @@ pub async fn set_slots(
         if let Some(file) = image_model.as_deref() {
             match slot_family(&base, &current, file, MediaModality::Image).await {
                 Ok(family) => image_family = Some(family),
-                Err(message) => return Json(ApiResponse::err(message)),
+                Err(message) => {
+                    return Json(ApiResponse::err_coded(ApiErrorCode::ComfySlot, message))
+                }
             }
         }
     }
     if video_model != slot(&current.video_model) {
         if let Some(file) = video_model.as_deref() {
             if let Err(message) = slot_family(&base, &current, file, MediaModality::Video).await {
-                return Json(ApiResponse::err(message));
+                return Json(ApiResponse::err_coded(ApiErrorCode::ComfySlot, message));
             }
         }
     }
@@ -1166,9 +1169,10 @@ async fn save_comfyui(
     let mut next = config.clone();
     change(&mut next.comfyui);
     if let Err(error) = crate::core::config::save(&next).await {
-        return Json(ApiResponse::err(format!(
-            "Failed to save — the previous settings are still in effect: {error}"
-        )));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::ComfySave,
+            format!("Failed to save — the previous settings are still in effect: {error}"),
+        ));
     }
     *config = next;
     Json(ApiResponse::ok(config.comfyui.clone()))
@@ -1189,9 +1193,10 @@ pub async fn set_settings(
         match reqwest::Url::parse(endpoint) {
             Ok(url) if matches!(url.scheme(), "http" | "https") && url.host_str().is_some() => {}
             _ => {
-                return Json(ApiResponse::err(format!(
-                    "{endpoint} is not an http(s) address such as http://127.0.0.1:8188"
-                )))
+                return Json(ApiResponse::err_coded(
+                    ApiErrorCode::ComfyAddress,
+                    format!("{endpoint} is not an http(s) address such as http://127.0.0.1:8188"),
+                ))
             }
         }
     }
@@ -1204,25 +1209,28 @@ pub async fn set_settings(
             .denoise
             .is_some_and(|value| !value.is_finite() || !(0.0..1.0).contains(&value))
         {
-            return Json(ApiResponse::err(format!(
-                "{label} img2img denoise must be at least 0 and less than 1"
-            )));
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::ComfyDenoise,
+                format!("{label} img2img denoise must be at least 0 and less than 1"),
+            ));
         }
         if settings
             .steps
             .is_some_and(|steps| !(1..=200).contains(&steps))
         {
-            return Json(ApiResponse::err(format!(
-                "{label} steps must be between 1 and 200"
-            )));
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::ComfySteps,
+                format!("{label} steps must be between 1 and 200"),
+            ));
         }
         if settings
             .cfg
             .is_some_and(|cfg| !cfg.is_finite() || !(0.0..=30.0).contains(&cfg))
         {
-            return Json(ApiResponse::err(format!(
-                "{label} guidance must be between 0 and 30"
-            )));
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::ComfyGuidance,
+                format!("{label} guidance must be between 0 and 30"),
+            ));
         }
     }
     let image_settings = request.image_settings.clone();
@@ -1245,16 +1253,20 @@ pub async fn set_model_family(
     let folder = request.folder.trim().to_string();
     let file = request.file.trim().to_string();
     if ![IMAGE_FOLDER, VIDEO_FOLDER].contains(&folder.as_str()) || file.is_empty() {
-        return Json(ApiResponse::err(format!(
-            "a workflow is chosen for a file of {IMAGE_FOLDER} or {VIDEO_FOLDER}"
-        )));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::ComfyFamily,
+            format!("a workflow is chosen for a file of {IMAGE_FOLDER} or {VIDEO_FOLDER}"),
+        ));
     }
     if let Some(family) = request.family {
         if crate::core::comfyui::folder_of(family) != folder {
-            return Json(ApiResponse::err(format!(
-                "a {} workflow cannot run a file of {folder}",
-                family.modality().as_str()
-            )));
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::ComfyFamily,
+                format!(
+                    "a {} workflow cannot run a file of {folder}",
+                    family.modality().as_str()
+                ),
+            ));
         }
     }
     let key = format!("{folder}/{file}");

@@ -24,7 +24,10 @@ pub async fn list(
                 })
                 .collect(),
         )),
-        Err(e) => Json(ApiResponse::err(format!("DB error: {}", e))),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::ContactRead,
+            format!("DB error: {}", e),
+        )),
     }
 }
 
@@ -112,7 +115,12 @@ pub async fn pairing_offer_checked(
         let config = state.config.read().await;
         match try_build_invite_code(&config.server).await {
             Ok(code) => code,
-            Err(reason) => return Ok(Json(ApiResponse::err(reason))),
+            Err(reason) => {
+                return Ok(Json(ApiResponse::err_coded(
+                    ApiErrorCode::ContactInviteUnavailable,
+                    reason,
+                )))
+            }
         }
     };
     if let Some(id) = contact_id.clone() {
@@ -125,8 +133,18 @@ pub async fn pairing_offer_checked(
             .await;
         match repairable {
             Ok(true) => {}
-            Ok(false) => return Ok(Json(ApiResponse::err(NOT_REPAIRABLE))),
-            Err(e) => return Ok(Json(ApiResponse::err(format!("DB error: {}", e)))),
+            Ok(false) => {
+                return Ok(Json(ApiResponse::err_coded(
+                    ApiErrorCode::ContactRepair,
+                    NOT_REPAIRABLE,
+                )))
+            }
+            Err(e) => {
+                return Ok(Json(ApiResponse::err_coded(
+                    ApiErrorCode::ContactRead,
+                    format!("DB error: {}", e),
+                )))
+            }
         }
     }
     confirm.await?;
@@ -139,8 +157,14 @@ pub async fn pairing_offer_checked(
             .await
         {
             Ok(Some(secret)) => Json(ApiResponse::ok(format!("{code}#{secret}"))),
-            Ok(None) => Json(ApiResponse::err(NOT_REPAIRABLE)),
-            Err(e) => Json(ApiResponse::err(format!("DB error: {}", e))),
+            Ok(None) => Json(ApiResponse::err_coded(
+                ApiErrorCode::ContactRepair,
+                NOT_REPAIRABLE,
+            )),
+            Err(e) => Json(ApiResponse::err_coded(
+                ApiErrorCode::ContactOffer,
+                format!("DB error: {}", e),
+            )),
         },
     )
 }
@@ -212,7 +236,12 @@ pub async fn add_checked(
         }
         Ok(Some((c, held))) => (Some(c.id), held),
         Ok(None) => (None, None),
-        Err(e) => return Ok(Json(ApiResponse::err(format!("DB error: {}", e)))),
+        Err(e) => {
+            return Ok(Json(ApiResponse::err_coded(
+                ApiErrorCode::ContactRead,
+                format!("DB error: {}", e),
+            )))
+        }
     };
 
     if !state.p2p.enabled() {
@@ -251,7 +280,12 @@ pub async fn add_checked(
     }
     let client = match crate::core::safe_http::peer_client(std::time::Duration::from_secs(5)) {
         Ok(client) => client,
-        Err(e) => return Ok(Json(ApiResponse::err(e))),
+        Err(e) => {
+            return Ok(Json(ApiResponse::err_coded(
+                ApiErrorCode::ContactConnect,
+                e,
+            )))
+        }
     };
 
     // KT-2370 — the peer is reached first, with a request that grants nothing
@@ -369,7 +403,10 @@ pub async fn add_checked(
             "Pairing not stored: the contact changed while the peer was being asked (paired, \
              refused or deleted). Ask for a new code and paste it again.",
         ),
-        Err(e) => Json(ApiResponse::err(format!("Failed to add contact: {}", e))),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::ContactSave,
+            format!("Failed to add contact: {}", e),
+        )),
     })
 }
 
@@ -424,7 +461,10 @@ pub async fn former_rooms(State(state): State<AppState>) -> Json<ApiResponse<Vec
                 .map(|(_, offer)| offer)
                 .collect(),
         )),
-        Err(e) => Json(ApiResponse::err(format!("DB error: {e}"))),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::ContactRead,
+            format!("DB error: {e}"),
+        )),
     }
 }
 
@@ -475,7 +515,12 @@ pub async fn give_back_checked(
             )))
         }
         Ok(Err((code, reason))) => return Ok(Json(ApiResponse::err_coded(code, reason))),
-        Err(e) => return Ok(Json(ApiResponse::err(format!("DB error: {e}")))),
+        Err(e) => {
+            return Ok(Json(ApiResponse::err_coded(
+                ApiErrorCode::ContactRestore,
+                format!("DB error: {e}"),
+            )))
+        }
     }
     confirm.await?;
     let given = state
@@ -496,7 +541,10 @@ pub async fn give_back_checked(
                 rooms.into_iter().map(|room| room.discussion_id).collect(),
             )))
         }
-        Err(e) => Ok(Json(ApiResponse::err(format!("DB error: {e}")))),
+        Err(e) => Ok(Json(ApiResponse::err_coded(
+            ApiErrorCode::ContactRestore,
+            format!("DB error: {e}"),
+        ))),
     }
 }
 
@@ -534,7 +582,12 @@ pub async fn start_chat_checked(
                 "Contact not found",
             )))
         }
-        Err(e) => return Ok(Json(ApiResponse::err(format!("DB error: {e}")))),
+        Err(e) => {
+            return Ok(Json(ApiResponse::err_coded(
+                ApiErrorCode::ContactRead,
+                format!("DB error: {e}"),
+            )))
+        }
     };
     let (title, language) = {
         let config = state.config.read().await;
@@ -575,7 +628,10 @@ pub async fn start_chat_checked(
             ApiErrorCode::ContactNotFound,
             "Contact not found",
         ))),
-        Err(e) => Ok(Json(ApiResponse::err(e.to_string()))),
+        Err(e) => Ok(Json(ApiResponse::err_coded(
+            ApiErrorCode::ContactChat,
+            e.to_string(),
+        ))),
     }
 }
 
@@ -772,7 +828,10 @@ pub async fn delete(
             ApiErrorCode::ContactNotFound,
             "Contact not found",
         )),
-        Err(e) => Json(ApiResponse::err(format!("DB error: {}", e))),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::ContactDelete,
+            format!("DB error: {}", e),
+        )),
     }
 }
 
@@ -865,7 +924,10 @@ pub async fn invite_code(State(state): State<AppState>) -> Json<ApiResponse<Stri
     let config = state.config.read().await;
     match try_build_invite_code(&config.server).await {
         Ok(code) => Json(ApiResponse::ok(code)),
-        Err(reason) => Json(ApiResponse::err(reason)),
+        Err(reason) => Json(ApiResponse::err_coded(
+            ApiErrorCode::ContactInviteUnavailable,
+            reason,
+        )),
     }
 }
 
@@ -977,18 +1039,32 @@ pub async fn ping(
                 "Contact not found",
             ))
         }
-        Err(e) => return Json(ApiResponse::err(format!("DB error: {}", e))),
+        Err(e) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::ContactRead,
+                format!("DB error: {}", e),
+            ))
+        }
     };
     if !state.p2p.enabled() {
-        return Json(ApiResponse::err("P2P connections are off"));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::ContactP2pOff,
+            "P2P connections are off",
+        ));
     }
     // A request or a refused contact came from someone else's code: Kronn
     // never sends it a request.
     if !crate::db::contacts::dials_outbound(&contact.status) {
-        return Json(ApiResponse::err("Contact not accepted"));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::ContactPing,
+            "Contact not accepted",
+        ));
     }
     if crate::db::contacts::contact_base_url(&contact.kronn_url).is_none() {
-        return Json(ApiResponse::err("Contact address is invalid"));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::ContactAddress,
+            "Contact address is invalid",
+        ));
     }
     Json(ApiResponse::ok(state.peer_links.is_online(&contact.id)))
 }

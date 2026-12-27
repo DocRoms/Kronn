@@ -1,3 +1,4 @@
+import { refusalWithFallback } from '../../lib/userError';
 import { useState } from 'react';
 import { useT } from '../../lib/I18nContext';
 import { useFallbackData } from '../../hooks/useFallbackData';
@@ -39,7 +40,7 @@ export function FallbackOverride({ testId, origin, mode, value, onChange }: Prop
     try {
       await onChange(next);
     } catch (error) {
-      setFailure(error instanceof Error ? error.message : String(error));
+      setFailure(refusalWithFallback(error));
     }
   };
 

@@ -5,6 +5,7 @@
 // panel answers "where did the disk go" (free space, Kronn's usage by kind and
 // by task) and offers the purge: orphans by default, a named entry only after a
 // confirmation, never an active lane.
+import { refusalWithFallback } from '../../lib/userError';
 import { useCallback, useState } from 'react';
 import { AlertTriangle, Gauge, RefreshCw, Trash2 } from 'lucide-react';
 import { config as configApi, diskApi } from '../../lib/api';
@@ -75,7 +76,7 @@ export function DiskSection({ toast, t }: DiskSectionProps) {
       setWarnCount(String(next.policy.worktree_warn_count));
       setWarnGib(String(next.policy.worktree_warn_gib));
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      setError(refusalWithFallback(cause));
     } finally {
       setLoading(false);
     }
@@ -98,7 +99,7 @@ export function DiskSection({ toast, t }: DiskSectionProps) {
       toast(tp('settings.disk.purged', result.items.filter(i => i.purged).length, formatBytes(result.freed_unique_bytes)), 'success');
       await load();
     } catch (cause) {
-      toast(cause instanceof Error ? cause.message : String(cause), 'error');
+      toast(refusalWithFallback(cause), 'error');
     } finally {
       setBusy(false);
     }
@@ -121,7 +122,7 @@ export function DiskSection({ toast, t }: DiskSectionProps) {
       }
       await load();
     } catch (cause) {
-      toast(cause instanceof Error ? cause.message : String(cause), 'error');
+      toast(refusalWithFallback(cause), 'error');
     } finally {
       setBusy(false);
     }
@@ -144,7 +145,7 @@ export function DiskSection({ toast, t }: DiskSectionProps) {
       await load();
     } catch (cause) {
       if (isStrongDeclined(cause)) return;
-      toast(cause instanceof Error ? cause.message : String(cause), 'error');
+      toast(refusalWithFallback(cause), 'error');
     }
   };
 

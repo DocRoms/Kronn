@@ -1,3 +1,4 @@
+import { refusalWithFallback } from '../lib/userError';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { CheckCircle2, ChevronDown, Loader2, RefreshCw, RotateCcw, ShieldCheck, Square, X } from 'lucide-react';
@@ -128,7 +129,7 @@ export function RevalidateAudit({
       }
       setPhase(next);
     } catch (e) {
-      setPhase({ kind: 'error', message: String(e instanceof Error ? e.message : e), retry: 'plan' });
+      setPhase({ kind: 'error', message: refusalWithFallback(e), retry: 'plan' });
     }
   }, [drift?.stale_sections, project.id]);
 
@@ -191,7 +192,7 @@ export function RevalidateAudit({
     try {
       await projectsApi.cancelAudit(project.id);
     } catch (e) {
-      toast(t('audit.revalidate.error', String(e instanceof Error ? e.message : e)), 'error');
+      toast(t('audit.revalidate.error', refusalWithFallback(e, t)), 'error');
     }
   }, [project.id, t, toast]);
 
@@ -204,7 +205,7 @@ export function RevalidateAudit({
       onRefetchDrift(project.id);
       await loadPlan(phase.kind === 'loading' ? { kind: 'ready' } : phase);
     } catch (e) {
-      toast(t('audit.revalidate.ackFailed', String(e instanceof Error ? e.message : e)), 'error');
+      toast(t('audit.revalidate.ackFailed', refusalWithFallback(e, t)), 'error');
     } finally {
       setAcking(null);
     }

@@ -32,8 +32,18 @@ pub async fn check_drift(
         .await
     {
         Ok(Some(p)) => p,
-        Ok(None) => return Json(ApiResponse::err("Project not found")),
-        Err(e) => return Json(ApiResponse::err(format!("DB error: {}", e))),
+        Ok(None) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::ProjectMissing,
+                "Project not found",
+            ))
+        }
+        Err(e) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::ProjectReadFailed,
+                format!("DB error: {}", e),
+            ))
+        }
     };
 
     let project_path = scanner::resolve_host_path(&project.path);
@@ -61,7 +71,10 @@ pub async fn check_drift(
             placeholder_docs,
             template_update,
         ))),
-        Err(e) => Json(ApiResponse::err(format!("Drift check failed: {}", e))),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::AuditDrift,
+            format!("Drift check failed: {}", e),
+        )),
     }
 }
 
@@ -104,18 +117,19 @@ pub async fn acknowledge_drift(
 ) -> Json<ApiResponse<DriftCheckResponse>> {
     // Not on the bridge route list either: this guard holds if it ever is.
     if crate::core::bridge_token::agent_authored(&bridge, &marker) {
-        return Json(ApiResponse::err(
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::AuditAcknowledgeHuman,
             "Acknowledging stale sections is a human decision: refused to an agent's bridge token.",
         ));
     }
     let (project_id, project_path) = match project_path_of(&state, id).await {
         Ok(found) => found,
-        Err(e) => return Json(ApiResponse::err(e)),
+        Err(e) => return Json(ApiResponse::err_coded(ApiErrorCode::ProjectReadFailed, e)),
     };
     let lease =
         match crate::api::audit::docs_write::DocsWriteLease::acquire(&state, &project_id).await {
             Ok(lease) => lease,
-            Err(error) => return Json(ApiResponse::err(error)),
+            Err(error) => return Json(ApiResponse::err_coded(ApiErrorCode::AuditBusy, error)),
         };
     let result = lease
         .blocking(move || {
@@ -154,7 +168,7 @@ pub async fn acknowledge_drift(
         .unwrap_or_else(|e| Err(format!("Task failed: {e}")));
     match result {
         Ok(drift) => Json(ApiResponse::ok(drift)),
-        Err(e) => Json(ApiResponse::err(e)),
+        Err(e) => Json(ApiResponse::err_coded(ApiErrorCode::AuditAcknowledge, e)),
     }
 }
 
@@ -208,12 +222,12 @@ pub async fn acknowledge_citations(
 ) -> Json<ApiResponse<crate::core::citation_drift::SectionCitations>> {
     let (project_id, project_path) = match project_path_of(&state, id).await {
         Ok(found) => found,
-        Err(e) => return Json(ApiResponse::err(e)),
+        Err(e) => return Json(ApiResponse::err_coded(ApiErrorCode::ProjectReadFailed, e)),
     };
     let lease =
         match crate::api::audit::docs_write::DocsWriteLease::acquire(&state, &project_id).await {
             Ok(lease) => lease,
-            Err(error) => return Json(ApiResponse::err(error)),
+            Err(error) => return Json(ApiResponse::err_coded(ApiErrorCode::AuditBusy, error)),
         };
     let result = lease
         .blocking(move || {
@@ -246,7 +260,7 @@ pub async fn acknowledge_citations(
     };
     match result {
         Ok(section) => Json(ApiResponse::ok(section)),
-        Err(e) => Json(ApiResponse::err(e)),
+        Err(e) => Json(ApiResponse::err_coded(ApiErrorCode::AuditAcknowledge, e)),
     }
 }
 

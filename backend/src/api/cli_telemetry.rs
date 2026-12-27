@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::db::cli_telemetry::{CliSessionTelemetry, TelemetryCoverage};
-use crate::models::ApiResponse;
+use crate::models::{ApiErrorCode, ApiResponse};
 use crate::AppState;
 
 #[derive(Debug, Clone, Deserialize, TS)]
@@ -194,7 +194,10 @@ pub(crate) async fn telemetry_coverage(
 ) -> Json<ApiResponse<Vec<TelemetryCoverage>>> {
     match state.db.with_conn(crate::db::cli_telemetry::coverage).await {
         Ok(rows) => Json(ApiResponse::ok(rows)),
-        Err(error) => Json(ApiResponse::err(format!("coverage query failed: {error}"))),
+        Err(error) => Json(ApiResponse::err_coded(
+            ApiErrorCode::TelemetryCoverage,
+            format!("coverage query failed: {error}"),
+        )),
     }
 }
 
@@ -213,9 +216,10 @@ pub(crate) async fn discussion_token_cost(
         .await
     {
         Ok(cost) => Json(ApiResponse::ok(cost)),
-        Err(error) => Json(ApiResponse::err(format!(
-            "token cost query failed: {error}"
-        ))),
+        Err(error) => Json(ApiResponse::err_coded(
+            ApiErrorCode::TokenCost,
+            format!("token cost query failed: {error}"),
+        )),
     }
 }
 

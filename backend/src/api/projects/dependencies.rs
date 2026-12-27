@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use std::time::Instant;
 
 use crate::core::{dependency_updates, scanner};
-use crate::models::{ApiResponse, DependencyUpdateSummary};
+use crate::models::{ApiErrorCode, ApiResponse, DependencyUpdateSummary};
 use crate::AppState;
 
 #[derive(Debug, Default, Deserialize)]
@@ -65,15 +65,28 @@ pub async fn dependency_updates(
         .await
     {
         Ok(Some(values)) => values,
-        Ok(None) => return Json(ApiResponse::err("Project not found")),
-        Err(error) => return Json(ApiResponse::err(format!("DB error: {error}"))),
+        Ok(None) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::ProjectMissing,
+                "Project not found",
+            ))
+        }
+        Err(error) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::ProjectReadFailed,
+                format!("DB error: {error}"),
+            ))
+        }
     };
     let root = scanner::resolve_host_path(&project.path);
     if !root.is_dir() {
-        return Json(ApiResponse::err(format!(
-            "Project path not found: {}",
-            root.display()
-        )));
+        return Json(
+            ApiResponse::err_coded(
+                ApiErrorCode::ProjectPathMissing,
+                format!("Project path not found: {}", root.display()),
+            )
+            .with_error_params([("folder".into(), root.display().to_string())].into()),
+        );
     }
 
     let fingerprint_root = root.clone();
@@ -84,9 +97,10 @@ pub async fn dependency_updates(
     {
         Ok(fingerprint) => fingerprint,
         Err(error) => {
-            return Json(ApiResponse::err(format!(
-                "Dependency scan task failed: {error}"
-            )))
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::DependencyScan,
+                format!("Dependency scan task failed: {error}"),
+            ))
         }
     };
     let cache_key = dependency_updates::cache_key(&root);
@@ -169,7 +183,8 @@ pub async fn set_dependency_monitoring(
         .interval_days
         .is_some_and(|days| !(1..=365).contains(&days))
     {
-        return Json(ApiResponse::err(
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::DependencyInterval,
             "Dependency monitoring interval must be between 1 and 365 days",
         ));
     }
@@ -202,8 +217,14 @@ pub async fn set_dependency_monitoring(
                 interval_days,
             }))
         }
-        Ok(None) => Json(ApiResponse::err("Project not found")),
-        Err(error) => Json(ApiResponse::err(format!("DB error: {error}"))),
+        Ok(None) => Json(ApiResponse::err_coded(
+            ApiErrorCode::ProjectMissing,
+            "Project not found",
+        )),
+        Err(error) => Json(ApiResponse::err_coded(
+            ApiErrorCode::DependencySave,
+            format!("DB error: {error}"),
+        )),
     }
 }
 

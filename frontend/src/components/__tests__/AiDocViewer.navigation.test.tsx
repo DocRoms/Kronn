@@ -273,15 +273,15 @@ describe('AiDocViewer — error & empty states', () => {
     expect(screen.queryByText('projects.docAi.loadError')).toBeNull();
   });
 
-  it('falls back to the select-a-file pane when readAiFile rejects', async () => {
+  it('distinguishes a failed read from an empty selection', async () => {
     readAiFile.mockRejectedValue(new Error('cannot read'));
     render(<AiDocViewer projectId="p1" />);
     await waitFor(() => expect(readAiFile).toHaveBeenCalled());
-    // catch sets content=null → "select a file" placeholder, no crash.
-    expect(await screen.findByText('projects.docAi.selectFile')).toBeInTheDocument();
+    expect(await screen.findByRole('alert')).toHaveTextContent('projects.docAi.loadError');
+    expect(screen.queryByText('projects.docAi.selectFile')).toBeNull();
   });
 
-  it('keeps prior results when searchAiFiles rejects (no crash)', async () => {
+  it('distinguishes a failed search from a search with no results', async () => {
     searchAiFiles.mockRejectedValue(new Error('search failed'));
     render(<AiDocViewer projectId="p1" />);
     await screen.findByText('docs');
@@ -289,8 +289,8 @@ describe('AiDocViewer — error & empty states', () => {
     const input = screen.getByPlaceholderText('projects.docAi.search');
     fireEvent.change(input, { target: { value: 'boom' } });
 
-    // The rejection catch clears results + loading → no-results shows, no throw.
-    await waitFor(() => expect(screen.getByText('projects.docAi.noResults')).toBeInTheDocument());
+    expect(await screen.findByRole('alert')).toHaveTextContent('projects.docAi.loadError');
+    expect(screen.queryByText('projects.docAi.noResults')).toBeNull();
   });
 });
 

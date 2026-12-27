@@ -11,7 +11,7 @@ import {
   useDiscussionQuestions,
 } from '../lib/discussionQuestions';
 import { questionCardSelector } from '../lib/questionReveal';
-import { userError } from '../lib/userError';
+import { refusalWithFallback, userError } from '../lib/userError';
 import { THREAD_NOTICES, type SlotNotice } from '../lib/noticeSlot';
 import { dismissUnauditedNotice, isUnauditedNoticeDismissed } from '../lib/unauditedNotice';
 import { newTabClickProps } from '../lib/newTabNavigation';
@@ -239,7 +239,7 @@ function useDeclineAll(discussionId: string | null, pendingCount: number) {
           applyAnsweredQuestion(discussionId, updated);
         } catch (cause) {
           failed += 1;
-          firstError ||= userError(cause);
+          firstError ||= refusalWithFallback(cause, undefined, userError(cause));
         }
       }
       if (failed > 0) {

@@ -698,17 +698,21 @@ describe('UnsafeStepsPanel', () => {
 
     it('is the panel the activation messages send the human to', async () => {
       const fr = (await import('../../../lib/i18n/locales/fr')).default;
-      const name = fr['wf.approvalPanelName'];
-      // The title opens with the name, so the two can never differ.
-      expect(fr['wf.approvalTitle'].startsWith('{0}')).toBe(true);
-      expect(fr['wf.unsafeAndApprovalTitle'].startsWith('{0}')).toBe(true);
-      // The backend writes these messages in French and names the panel in them.
-      const named = ['src/core/inline_code.rs', 'src/api/quick_execs.rs', 'src/api/workflows.rs'].flatMap(file => {
-        const source = readFileSync(resolve(process.cwd(), '../backend', file), 'utf8').replace(/\\\n\s*/g, '');
-        return [...source.matchAll(/panneau « ([^»]+) »/g)].map(match => match[1]);
-      });
-      expect(named.length).toBeGreaterThanOrEqual(6);
-      expect(new Set(named)).toEqual(new Set([name]));
+      const en = (await import('../../../lib/i18n/locales/en')).default;
+      // Room notices use French, command diagnostics use English.
+      for (const { locale, files, pattern, minimum } of [
+        { locale: fr, files: ['src/api/quick_execs.rs', 'src/api/workflows.rs'], pattern: /panneau « ([^»]+) »/g, minimum: 1 },
+        { locale: en, files: ['src/core/inline_code.rs'], pattern: /the “([^”]+)” panel/g, minimum: 4 },
+      ]) {
+        expect(locale['wf.approvalTitle'].startsWith('{0}')).toBe(true);
+        expect(locale['wf.unsafeAndApprovalTitle'].startsWith('{0}')).toBe(true);
+        for (const file of files) {
+          const source = readFileSync(resolve(process.cwd(), '../backend', file), 'utf8').replace(/\\\n\s*/g, '');
+          const named = [...source.matchAll(pattern)].map(match => match[1]);
+          expect(named.length, file).toBeGreaterThanOrEqual(minimum);
+          expect(new Set(named), file).toEqual(new Set([locale['wf.approvalPanelName']]));
+        }
+      }
     });
   });
 

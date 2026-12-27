@@ -1298,7 +1298,10 @@ pub async fn preview(
         .await
     {
         Ok(preview) => Json(ApiResponse::ok(preview)),
-        Err(error) => Json(ApiResponse::err(error.to_string())),
+        Err(error) => Json(ApiResponse::err_coded(
+            ApiErrorCode::ArtifactPreview,
+            error.to_string(),
+        )),
     }
 }
 
@@ -1789,7 +1792,7 @@ pub async fn import(
         .await
         {
             Ok(oid) => Some(oid),
-            Err(error) => return Json(ApiResponse::err(error)),
+            Err(error) => return Json(ApiResponse::err_coded(ApiErrorCode::ArtifactOrigin, error)),
         },
     };
     let imported = state
@@ -1873,7 +1876,10 @@ pub async fn import(
             }
             Json(ApiResponse::ok(imported))
         }
-        Err(error) => Json(ApiResponse::err(error.to_string())),
+        Err(error) => Json(ApiResponse::err_coded(
+            ApiErrorCode::ArtifactImport,
+            error.to_string(),
+        )),
     }
 }
 

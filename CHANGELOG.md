@@ -680,6 +680,10 @@ Release notes for 0.9.3 and earlier are available in the
 - Setup, settings, message search and session links explain more failures in the selected language. Recovery and reset messages identify which changes took effect (KT-2377).
 - Project settings and Git actions explain refusals in the selected language. A blocked branch switch identifies the discussions using it, and the hook limit is shown in bytes (KT-2377).
 - Workflow validation and readiness checks now give technical details in English alongside localized guidance. Command refusals show the affected step, binary and allowed programs (KT-2377).
+- API quick actions and media requests explain refusals in the selected language. A refused batch keeps its input and shows why it failed. API action names now use the same 200-character limit as other quick actions (KT-2377).
+- A failed folder exclusion now leaves the source tree open and ready to retry. Searches distinguish a refusal from an empty result. Project documents, audit steps, Docker, contacts, learnings and workflow bundles explain refusals in the interface language (KT-2377).
+- Explain why a comparison, audit, project change or model setting failed in the interface language. A refused reference image limit shows the supported maximum and keeps the typed value editable (KT-2377).
+- Show localized instructions for failed setup, imports, workflow steps, discussion actions and audit cancellations. Project settings now show the saved agent file location even when removing old files fails (KT-2377).
 
 ### Internal
 

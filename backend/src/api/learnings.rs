@@ -16,7 +16,7 @@ use crate::core::learning_scope::{promotion_target, route_scope};
 use crate::core::{redact, user_context};
 use crate::db::{learnings as db_learnings, projects as db_projects};
 use crate::models::learnings::*;
-use crate::models::ApiResponse;
+use crate::models::{ApiErrorCode, ApiResponse};
 use crate::AppState;
 
 const NEGATIVE_LEARNING_THRESHOLD: i64 = 3;
@@ -67,21 +67,18 @@ pub(crate) async fn propose_learning(
     // rejecting EXISTING pending candidates stays allowed when off (drain, not
     // capture), so only `propose` is gated here.
     if !state.config.read().await.server.continual_learning_enabled {
-        return reject(
-            "apprentissage continu désactivé (feature beta, OFF par défaut)",
-            vec![],
-        );
+        return reject("Continuous learning is disabled by default (beta)", vec![]);
     }
 
     // 1. shape
     if req.claim.trim().is_empty() {
-        return reject("claim vide", vec![]);
+        return reject("The claim is empty", vec![]);
     }
     if req.evidence.is_empty() {
-        return reject("evidence[] obligatoire (au moins 1)", vec![]);
+        return reject("Provide at least one entry in evidence[]", vec![]);
     }
     if req.evidence.iter().any(|e| e.reference.trim().is_empty()) {
-        return reject("chaque evidence doit avoir une référence non vide", vec![]);
+        return reject("Each evidence entry needs a nonempty reference", vec![]);
     }
 
     // 2. secret guard
@@ -91,7 +88,7 @@ pub(crate) async fn propose_learning(
                 || e.quote.as_deref().is_some_and(redact::looks_like_secret)
         });
     if secret_hit {
-        return reject("contenu ressemblant à un secret — refusé", vec![]);
+        return reject("The content appears to contain a secret", vec![]);
     }
 
     // scope (for negative-learning hash + later routing)
@@ -118,11 +115,11 @@ pub(crate) async fn propose_learning(
     // A `project_id` that doesn't resolve is refused HERE (not silently kept to
     // fail later at validate with "scope=project sans chemin").
     if req.project_id.is_some() && project_root.is_none() {
-        return reject("project_id inconnu (projet introuvable)", vec![]);
+        return reject("Unknown project_id", vec![]);
     }
     if rejections >= NEGATIVE_LEARNING_THRESHOLD {
         return reject(
-            &format!("claim déjà rejeté {rejections}× — auto-refus (safeguard #6a)"),
+            &format!("Automatically rejected after {rejections} previous rejections of this claim (safeguard #6a)"),
             vec![],
         );
     }
@@ -136,7 +133,7 @@ pub(crate) async fn propose_learning(
     let report = learning_gate::verify_evidence(&req.evidence, &roots);
     if report.any_fabricated {
         return reject(
-            "Gate-1 : au moins une evidence ne résout pas (fichier/ligne inexistant)",
+            "Gate-1 failed. At least one reference points to a missing file or line.",
             report.checks,
         );
     }
@@ -145,13 +142,13 @@ pub(crate) async fn propose_learning(
     let mut warnings = Vec::new();
     if req.kind == LearningKind::Fact && report.verified_count == 0 {
         warnings.push(if report.ai_doc_count > 0 {
-            "kind=fact appuyé seulement sur une doc non validée par un humain (ou modifiée depuis) — à confirmer".into()
+            "Confirm this kind=fact claim. Its only source is a document awaiting human validation or edited since validation.".into()
         } else {
-            "kind=fact sans evidence mécaniquement vérifiée (url/user only) — à confirmer".into()
+            "Confirm this kind=fact claim. Only URL or user evidence is available and could not be checked automatically.".into()
         });
     }
     if req.kind == LearningKind::Inference {
-        warnings.push("kind=inference — double validation recommandée avant promotion".into());
+        warnings.push("For kind=inference, get a second review before promotion.".into());
     }
 
     // 6. Gate-2 faithfulness — OFF by default (posture B, informative). Reading
@@ -165,13 +162,13 @@ pub(crate) async fn propose_learning(
         .unwrap_or_default();
     let faithfulness = faithfulness::check(backend, &req.claim, &quote).map(|v| v.verdict);
     if matches!(faithfulness, Some(Faithfulness::Contradiction)) {
-        warnings.push("Gate-2 : la source semble CONTREDIRE le claim — à vérifier".into());
+        warnings.push("Gate-2 found a possible contradiction between the source and the claim. Check the source.".into());
     }
 
     // 7. anti-generalization
     if learning_gate::is_overgeneralized(&req.claim) {
         warnings.push(
-            "sur-généralisation (always/never/toujours sans scope) — reformuler avec un périmètre"
+            "Possible overgeneralization. Specify the scope of absolute terms such as always or never."
                 .into(),
         );
     }
@@ -214,7 +211,7 @@ pub(crate) async fn propose_learning(
             let msg = e.to_string();
             if msg.contains("UNIQUE") {
                 reject(
-                    "learning déjà proposé (dédup kind+scope+claim)",
+                    "A learning with this kind, scope and claim already exists",
                     report.checks,
                 )
             } else {
@@ -245,7 +242,10 @@ pub(crate) async fn list_learnings(
         .await
     {
         Ok(rows) => Json(ApiResponse::ok(rows)),
-        Err(e) => Json(ApiResponse::err(format!("{e}"))),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::LearningRead,
+            format!("{e}"),
+        )),
     }
 }
 
@@ -261,7 +261,10 @@ pub async fn pending_count(State(state): State<AppState>) -> Json<ApiResponse<Pe
         .await
     {
         Ok(count) => Json(ApiResponse::ok(PendingCount { count })),
-        Err(e) => Json(ApiResponse::err(format!("{e}"))),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::LearningRead,
+            format!("{e}"),
+        )),
     }
 }
 
@@ -303,17 +306,30 @@ pub(crate) async fn validate_learning(
         .await;
     let (learning, project_root) = match loaded {
         Ok((Some(l), root)) => (l, root),
-        Ok((None, _)) => return Json(ApiResponse::err("learning introuvable")),
-        Err(e) => return Json(ApiResponse::err(format!("db: {e}"))),
+        Ok((None, _)) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::LearningMissing,
+                "Learning not found",
+            ))
+        }
+        Err(e) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::LearningRead,
+                format!("db: {e}"),
+            ))
+        }
     };
 
     // P2 — only a PENDING candidate can be promoted (a rejected/stale/already-
     // promoted row must not be writable via a direct API call).
     if learning.status != LearningStatus::Pending {
-        return Json(ApiResponse::err(format!(
-            "learning non-validable (statut {:?}, attendu pending)",
-            learning.status
-        )));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::LearningNotPending,
+            format!(
+                "Cannot validate a learning with status {:?}. Expected pending.",
+                learning.status
+            ),
+        ));
     }
 
     // P0 — re-run Gate-1 against the CURRENT code at validation time (the code
@@ -327,16 +343,23 @@ pub(crate) async fn validate_learning(
         .collect();
     let report = learning_gate::verify_evidence(&learning.evidence, &roots);
     if report.any_fabricated {
-        return Json(ApiResponse::err(
-            "Gate-1 (revérif) : une evidence ne résout plus (le code a bougé) — promotion refusée",
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::LearningEvidence,
+            "Gate-1 recheck failed. The code changed and a reference no longer resolves. Promotion refused.",
         ));
     }
     if learning.kind == LearningKind::Fact && report.verified_count == 0 {
-        return Json(ApiResponse::err(if report.ai_doc_count > 0 {
-            "kind=fact appuyé seulement sur une doc générée par IA (ou modifiée depuis sa validation humaine) — reconfirmez la doc, citez le code, ou reclassez en preference/inference"
+        return Json(if report.ai_doc_count > 0 {
+            ApiResponse::err_coded(
+                ApiErrorCode::LearningDocument,
+                "This kind=fact claim relies only on AI-generated documentation or a document edited since human validation. Revalidate it, cite code or change the kind to preference or inference.",
+            )
         } else {
-            "kind=fact sans evidence mécaniquement vérifiée — corrigez l'evidence ou reclassez en preference/inference"
-        }));
+            ApiResponse::err_coded(
+                ApiErrorCode::LearningFact,
+                "No evidence could be verified automatically for this kind=fact claim. Correct the references or change the kind to preference or inference.",
+            )
+        });
     }
     // §5 binding — a `preference` (User scope, high blast-radius) must carry a
     // dated user evidence (kind=user + a YYYY-MM-DD date in the ref). Spec
@@ -344,8 +367,9 @@ pub(crate) async fn validate_learning(
     if learning.kind == LearningKind::Preference
         && !learning_gate::preference_has_dated_user_evidence(&learning.evidence)
     {
-        return Json(ApiResponse::err(
-            "kind=preference exige une evidence user contenant une date YYYY-MM-DD",
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::LearningPreference,
+            "For kind=preference, include user evidence dated YYYY-MM-DD",
         ));
     }
     // kind=inference: promoted on a single human validation in 0.10.0 (the
@@ -363,7 +387,12 @@ pub(crate) async fn validate_learning(
                     .relocate_static(promotion_target(scope));
                 std::path::PathBuf::from(root).join(rel)
             }
-            None => return Json(ApiResponse::err("scope=project mais projet sans chemin")),
+            None => {
+                return Json(ApiResponse::err_coded(
+                    ApiErrorCode::LearningProject,
+                    "Project scope requires a project path",
+                ))
+            }
         },
         LearningScope::User => user_context::user_context_dir().join(promotion_target(scope)),
     };
@@ -381,11 +410,17 @@ pub(crate) async fn validate_learning(
     match claimed {
         Ok(true) => {}
         Ok(false) => {
-            return Json(ApiResponse::err(
-                "learning non-validable (course validate/reject, ou plus pending)",
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::LearningNotPending,
+                "Cannot validate the learning because it is no longer pending",
             ))
         }
-        Err(e) => return Json(ApiResponse::err(format!("db: {e}"))),
+        Err(e) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::LearningUpdate,
+                format!("db: {e}"),
+            ))
+        }
     }
 
     if let Err(e) = promote_to_file(&target, &learning, &roots) {
@@ -395,7 +430,10 @@ pub(crate) async fn validate_learning(
             .db
             .with_conn(move |conn| db_learnings::revert_promotion(conn, &id_rev))
             .await;
-        return Json(ApiResponse::err(format!("promotion: {e}")));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::LearningPromote,
+            format!("promotion: {e}"),
+        ));
     }
     let target_str = target.to_string_lossy().to_string();
 
@@ -409,8 +447,14 @@ pub(crate) async fn validate_learning(
         .await;
     match res {
         Ok(Some(l)) => Json(ApiResponse::ok(l)),
-        Ok(None) => Json(ApiResponse::err("learning disparu après validation")),
-        Err(e) => Json(ApiResponse::err(format!("{e}"))),
+        Ok(None) => Json(ApiResponse::err_coded(
+            ApiErrorCode::LearningReload,
+            "Learning disappeared after validation",
+        )),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::LearningReload,
+            format!("{e}"),
+        )),
     }
 }
 
@@ -437,7 +481,7 @@ pub(crate) async fn sync_learnings_doc(
         .await;
     let project_path = match path {
         Ok(Some(p)) => p,
-        Ok(None) => return Json(ApiResponse::err("projet introuvable")),
+        Ok(None) => return Json(ApiResponse::err("Project not found")),
         Err(e) => return Json(ApiResponse::err(format!("db: {e}"))),
     };
     if crate::core::scanner::outside_rw_perimeter(&project_path) {
@@ -482,10 +526,17 @@ pub(crate) async fn reject_learning(
         .await;
     match res {
         Ok(Some(true)) => Json(ApiResponse::ok(())),
-        Ok(Some(false)) => Json(ApiResponse::err(
-            "learning non-rejetable (statut ≠ pending — déjà promu/rejeté)",
+        Ok(Some(false)) => Json(ApiResponse::err_coded(
+            ApiErrorCode::LearningNotPending,
+            "Cannot reject the learning because it is no longer pending",
         )),
-        Ok(None) => Json(ApiResponse::err("learning introuvable")),
-        Err(e) => Json(ApiResponse::err(format!("{e}"))),
+        Ok(None) => Json(ApiResponse::err_coded(
+            ApiErrorCode::LearningMissing,
+            "Learning not found",
+        )),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::LearningUpdate,
+            format!("{e}"),
+        )),
     }
 }

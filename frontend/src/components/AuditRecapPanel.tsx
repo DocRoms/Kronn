@@ -1,3 +1,4 @@
+import { refusalWithFallback } from '../lib/userError';
 import { useEffect, useMemo, useState } from 'react';
 import { projects as projectsApi } from '../lib/api';
 import { useT } from '../lib/I18nContext';
@@ -171,7 +172,7 @@ function useAuditHistory(projectId: string, refreshTrigger: number | undefined, 
         const rows = await projectsApi.auditHistory(projectId);
         if (!cancelled) setResult({ key, rows: rows ?? [], error: null });
       } catch (e) {
-        if (!cancelled) setResult({ key, rows: [], error: String((e as Error).message ?? e) });
+        if (!cancelled) setResult({ key, rows: [], error: refusalWithFallback(e, undefined, String((e as Error).message ?? e)) });
       }
     })();
     return () => { cancelled = true; };
@@ -297,7 +298,7 @@ export default function AuditRecapPanel({ projectId, refreshTrigger, selectedRun
         if (!cancelled) setLatestStepsResult({ runId, rows: rows ?? [], error: null });
       } catch (e) {
         if (!cancelled) {
-          setLatestStepsResult({ runId, rows: [], error: String((e as Error).message ?? e) });
+          setLatestStepsResult({ runId, rows: [], error: refusalWithFallback(e, undefined, String((e as Error).message ?? e)) });
         }
       }
     })();
@@ -450,7 +451,7 @@ export function AuditRunHistory({ projectId, refreshTrigger }: { projectId: stri
         if (!cancelled) setStepsResult({ runId, rows: rows ?? [], error: null });
       } catch (e) {
         if (!cancelled) {
-          setStepsResult({ runId, rows: [], error: String((e as Error).message ?? e) });
+          setStepsResult({ runId, rows: [], error: refusalWithFallback(e, undefined, String((e as Error).message ?? e)) });
         }
       }
     })();

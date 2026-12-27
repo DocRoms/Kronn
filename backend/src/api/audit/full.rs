@@ -4770,8 +4770,18 @@ pub async fn cancel_audit(
         .await
     {
         Ok(Some(p)) => p,
-        Ok(None) => return Json(ApiResponse::err("Project not found")),
-        Err(e) => return Json(ApiResponse::err(format!("DB error: {}", e))),
+        Ok(None) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::ProjectMissing,
+                "Project not found",
+            ))
+        }
+        Err(e) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::ProjectReadFailed,
+                format!("DB error: {}", e),
+            ))
+        }
     };
 
     let project_id = project.id.clone();
@@ -4796,7 +4806,8 @@ pub async fn cancel_audit(
     //    (Codex #10).
     {
         let Ok(mut tracker) = state.audit_tracker.lock() else {
-            return Json(ApiResponse::err(
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::AuditRead,
                 "Internal error: audit tracker lock poisoned",
             ));
         };
@@ -4854,7 +4865,8 @@ pub async fn cancel_audit(
     )
     .await;
     if !acked {
-        return Json(ApiResponse::err(
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::AuditCancelPending,
             "Cancel requested but not acknowledged by the audit worker yet \
              (a long install phase can delay it). The cancellation stays \
              pending — retry in a moment to complete the cleanup.",
@@ -4864,7 +4876,7 @@ pub async fn cancel_audit(
     let lease =
         match crate::api::audit::docs_write::DocsWriteLease::acquire(&state, &project_id).await {
             Ok(lease) => lease,
-            Err(error) => return Json(ApiResponse::err(error)),
+            Err(error) => return Json(ApiResponse::err_coded(ApiErrorCode::AuditBusy, error)),
         };
     // 2. Delete audit-created files — DATA-LOSS GUARDS via
     // `should_preserve_docs_folder()`.
@@ -4908,7 +4920,7 @@ pub async fn cancel_audit(
         if let Ok(mut tracker) = state.audit_tracker.lock() {
             tracker.cancelled.remove(&project_id);
         }
-        return Json(ApiResponse::err(e));
+        return Json(ApiResponse::err_coded(ApiErrorCode::AuditCancelFiles, e));
     }
 
     // 3. Delete the cancelled run's own validation discussion, if it has one.

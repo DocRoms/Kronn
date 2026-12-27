@@ -1,3 +1,4 @@
+import { refusalWithFallback } from '../lib/userError';
 import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { ExternalLink, FileCode2, ListChecks, MessageSquare, Search, ShieldCheck, X } from 'lucide-react';
 import { useT } from '../lib/I18nContext';
@@ -176,7 +177,7 @@ export function TechDebtReview({
       await onReload();
       return outcome;
     } catch (e) {
-      toast(t('techDebt.decideError', e instanceof Error ? e.message : String(e)), 'error');
+      toast(t('techDebt.decideError', refusalWithFallback(e, t)), 'error');
       return null;
     } finally {
       setBusy(false);
@@ -213,7 +214,7 @@ export function TechDebtReview({
       }
       await onReload();
     } catch (e) {
-      toast(t('techDebt.taskError', e instanceof Error ? e.message : String(e)), 'error');
+      toast(t('techDebt.taskError', refusalWithFallback(e, t)), 'error');
     }
   });
 

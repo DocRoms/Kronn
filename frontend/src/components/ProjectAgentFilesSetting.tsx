@@ -1,8 +1,9 @@
 // KT-971 — whether Kronn may write its agent files into a project's repository.
 import { useCallback, useEffect, useState } from 'react';
 import { FolderLock, Loader2 } from 'lucide-react';
+import { ApiRequestError } from '../lib/apiRequestError';
 import { projects as projectsApi } from '../lib/api';
-import { userError } from '../lib/userError';
+import { isLocalizedRefusal, localizedRefusalSummary, needsRefusalDetail, refusalDetail, userError } from '../lib/userError';
 import type { AgentFilesPolicy, ProjectAgentFiles } from '../types/generated';
 
 interface Props {
@@ -13,7 +14,8 @@ interface Props {
 export function ProjectAgentFilesSetting({ projectId, t }: Props) {
   const [state, setState] = useState<ProjectAgentFiles | null>(null);
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<{ cause: unknown } | null>(null);
+  const detail = needsRefusalDetail(error?.cause) ? refusalDetail(error?.cause) : null;
 
   useEffect(() => {
     let live = true;
@@ -21,7 +23,7 @@ export function ProjectAgentFilesSetting({ projectId, t }: Props) {
     Promise.resolve()
       .then(() => projectsApi.agentFiles(projectId))
       .then(value => { if (live) setState(value); })
-      .catch(e => { if (live) setError(userError(e)); });
+      .catch(e => { if (live) setError({ cause: e }); });
     return () => { live = false; };
   }, [projectId]);
 
@@ -32,7 +34,9 @@ export function ProjectAgentFilesSetting({ projectId, t }: Props) {
     try {
       setState(await projectsApi.setAgentFiles(projectId, policy));
     } catch (e) {
-      setError(userError(e));
+      // The server persists the location before it removes the old files.
+      if (e instanceof ApiRequestError && e.code === 'agent_files_cleanup') setState({ policy });
+      setError({ cause: e });
     } finally {
       setSaving(false);
     }
@@ -74,7 +78,12 @@ export function ProjectAgentFilesSetting({ projectId, t }: Props) {
           {t('projects.agentFiles.cleaned', state.cleaned.join(', '))}
         </p>
       ) : null}
-      {error && <p role="alert" className="project-agent-files-error">{error}</p>}
+      {error && (
+        <div role="alert" className="project-agent-files-error">
+          {isLocalizedRefusal(error.cause) ? localizedRefusalSummary(error.cause, t) : userError(error.cause)}
+          {detail && <details><summary>{t('common.details')}</summary>{detail}</details>}
+        </div>
+      )}
     </section>
   );
 }

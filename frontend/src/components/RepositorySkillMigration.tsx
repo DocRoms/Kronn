@@ -9,7 +9,7 @@ import {
   unresolvedConflicts,
   type MigrationChoices,
 } from '../lib/skillMigration';
-import { userError } from '../lib/userError';
+import { refusalWithFallback, userError } from '../lib/userError';
 import type { SkillMigrationPlan, SkillMigrationResult } from '../types/generated';
 import { RepositoryResourceModal } from './RepositoryResourceModal';
 
@@ -38,7 +38,7 @@ export function RepositorySkillMigration({ projectId, canWrite, onClose, onOpenG
     projectsApi.skillMigrationPlan(projectId).then(loaded => {
       if (active) setPlan(loaded);
     }).catch(reason => {
-      if (active) setError(userError(reason));
+      if (active) setError(refusalWithFallback(reason, undefined, userError(reason)));
     });
     return () => { active = false; };
   }, [projectId]);
@@ -50,7 +50,7 @@ export function RepositorySkillMigration({ projectId, canWrite, onClose, onOpenG
     try {
       setResult(await projectsApi.migrateSkills(projectId, { resolutions: resolutionsOf(plan, choices) }));
     } catch (reason) {
-      setError(userError(reason));
+      setError(refusalWithFallback(reason, undefined, userError(reason)));
     } finally {
       setBusy(false);
     }

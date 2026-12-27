@@ -835,7 +835,7 @@ mod tests {
         assert!(
             refusal
                 .as_deref()
-                .is_some_and(|refusal| refusal.contains("en attente d'activation")),
+                .is_some_and(|refusal| refusal.contains("needs activation")),
             "{refusal:?}"
         );
         static_line.unmodelled_args_approved = Some(true);

@@ -5,6 +5,7 @@ import rehypeRaw from 'rehype-raw';
 import rehypeSanitize, { defaultSchema } from 'rehype-sanitize';
 import { projects as projectsApi, getApiBase } from '../lib/api';
 import type { AiFileNode, DriftSection } from '../types/generated';
+import { refusalWithFallback } from '../lib/userError';
 import { useT } from '../lib/I18nContext';
 import { rehypeRewriteDocImages } from '../lib/docImageRewrite';
 import { MermaidDiagram } from './MermaidDiagram';
@@ -59,12 +60,14 @@ interface DocContentResult {
   projectId: string;
   path: string;
   content: string | null;
+  failure?: { cause: unknown };
 }
 
 interface DocSearchResult {
   projectId: string;
   query: string;
   matches: Map<string, number>;
+  failure?: { cause: unknown };
 }
 
 const EMPTY_DOC_SEARCH_RESULTS = new Map<string, number>();
@@ -75,7 +78,7 @@ function AiDocViewerProject({ projectId, onDiscussFile, initialExpandFolder, ban
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
   const [contentResult, setContentResult] = useState<DocContentResult | null>(null);
   const [treeLoading, setTreeLoading] = useState(true);
-  const [treeError, setTreeError] = useState(false);
+  const [treeError, setTreeError] = useState<{ cause: unknown } | null>(null);
   // Seed the expanded-dirs set so the legacy `ai/` root opens by default
   // (back-compat with pre-0.7.1 projects). When `initialExpandFolder` is
   // passed, we add every prefix path of that folder (`docs`, `docs/tech-debt`,
@@ -135,9 +138,9 @@ function AiDocViewerProject({ projectId, onDiscussFile, initialExpandFolder, ban
     if (entry) setSelectedPath(entry.path);
   }, [initialExpandFolder]);
 
-  const rejectTree = useCallback((generation: number) => {
+  const rejectTree = useCallback((generation: number, cause: unknown) => {
     if (treeLoadRef.current !== generation) return;
-    setTreeError(true);
+    setTreeError({ cause });
     setTreeLoading(false);
   }, []);
 
@@ -146,12 +149,12 @@ function AiDocViewerProject({ projectId, onDiscussFile, initialExpandFolder, ban
     treeLoadRef.current = generation;
     void readTree()
       .then(files => applyTree(files, generation))
-      .catch(() => rejectTree(generation));
+      .catch(error => rejectTree(generation, error));
   }, [applyTree, readTree, rejectTree]);
 
   const loadTree = useCallback(() => {
     setTreeLoading(true);
-    setTreeError(false);
+    setTreeError(null);
     void fetchTree();
   }, [fetchTree]);
 
@@ -160,7 +163,7 @@ function AiDocViewerProject({ projectId, onDiscussFile, initialExpandFolder, ban
     treeLoadRef.current = generation;
     void readTree()
       .then(files => applyTree(files, generation))
-      .catch(() => rejectTree(generation));
+      .catch(error => rejectTree(generation, error));
     return () => { treeLoadRef.current += 1; };
   }, [applyTree, readTree, rejectTree]);
 
@@ -173,8 +176,8 @@ function AiDocViewerProject({ projectId, onDiscussFile, initialExpandFolder, ban
       if (!alive) return;
       setContentResult({ projectId, path, content: res.content });
       setRenderKey(k => k + 1);
-    }).catch(() => {
-      if (alive) setContentResult({ projectId, path, content: null });
+    }).catch(cause => {
+      if (alive) setContentResult({ projectId, path, content: null, failure: { cause } });
     });
     return () => { alive = false; };
   }, [projectId, selectedPath]);
@@ -191,8 +194,8 @@ function AiDocViewerProject({ projectId, onDiscussFile, initialExpandFolder, ban
         const map = new Map<string, number>();
         results.forEach(r => map.set(r.path, r.match_count));
         setSearchResult({ projectId, query: q, matches: map });
-      }).catch(() => {
-        if (active) setSearchResult({ projectId, query: q, matches: new Map() });
+      }).catch(cause => {
+        if (active) setSearchResult({ projectId, query: q, matches: new Map(), failure: { cause } });
       });
     }, 250);
     return () => {
@@ -212,6 +215,7 @@ function AiDocViewerProject({ projectId, onDiscussFile, initialExpandFolder, ban
     ? searchResult.matches
     : EMPTY_DOC_SEARCH_RESULTS;
   const searchLoading = Boolean(trimmedSearchQuery) && !searchIsCurrent;
+  const searchFailure = searchIsCurrent && searchResult.failure;
 
   // Scroll once the target doc is rendered; a same-doc anchor applies immediately.
   useEffect(() => {
@@ -378,7 +382,7 @@ function AiDocViewerProject({ projectId, onDiscussFile, initialExpandFolder, ban
       <>
         {banner}
         <div className="aidoc-empty aidoc-error">
-          <span>{t('projects.docAi.loadError')}</span>
+          <span role="alert">{refusalWithFallback(treeError.cause, t, t('projects.docAi.loadError'))}</span>
           <button type="button" className="aidoc-retry" onClick={loadTree}>
             {t('projects.docAi.retry')}
           </button>
@@ -444,6 +448,8 @@ function AiDocViewerProject({ projectId, onDiscussFile, initialExpandFolder, ban
             <div className="aidoc-search-results">
               {searchLoading ? (
                 <Loader2 size={10} style={{ animation: 'spin 1s linear infinite' }} className="text-dim" />
+              ) : searchFailure ? (
+                <span role="alert">{refusalWithFallback(searchFailure.cause, t, t('projects.docAi.loadError'))}</span>
               ) : globalPosition.total > 0 ? (
                 <>
                   <span className="aidoc-search-position">
@@ -476,7 +482,7 @@ function AiDocViewerProject({ projectId, onDiscussFile, initialExpandFolder, ban
               key={node.path} node={node} selectedPath={selectedPath}
               expandedDirs={effectiveExpandedDirs}
               onSelect={selectPath} onToggleDir={toggleDir} depth={0}
-              searchResults={searchResults} isSearching={isSearching}
+              searchResults={searchResults} isSearching={isSearching && !searchFailure}
             />
           ))}
         </div>
@@ -555,6 +561,10 @@ function AiDocViewerProject({ projectId, onDiscussFile, initialExpandFolder, ban
           {loading ? (
             <div className="aidoc-loading">
               <Loader2 size={14} style={{ animation: 'spin 1s linear infinite' }} /> {t('projects.docAi.loading')}
+            </div>
+          ) : contentIsCurrent && contentResult.failure ? (
+            <div className="aidoc-empty aidoc-error" role="alert">
+              {refusalWithFallback(contentResult.failure.cause, t, t('projects.docAi.loadError'))}
             </div>
           ) : content !== null ? (
             <DocLinkContext.Provider value={docLinkContext}>

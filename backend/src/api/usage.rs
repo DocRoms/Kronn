@@ -23,7 +23,7 @@ pub(crate) async fn get_usage(Query(q): Query<UsageQuery>) -> Json<ApiResponse<U
     let period = q.period.as_deref().unwrap_or("daily");
     match usage::fetch_usage(period).await {
         Ok(report) => Json(ApiResponse::ok(report)),
-        Err(e) => Json(ApiResponse::err(e)),
+        Err(e) => Json(ApiResponse::err_coded(ApiErrorCode::UsageRead, e)),
     }
 }
 

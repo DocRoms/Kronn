@@ -3859,7 +3859,14 @@ export function DiscussionsPage({
       confirmLabel: t('contacts.deleteConfirmLabel'),
     });
     if (!confirmed) return;
-    await contactsApi.delete(id);
+    try {
+      await contactsApi.delete(id);
+    } catch (error) {
+      if (!isStrongDeclined(error)) {
+        toast(isLocalizedRefusal(error) ? localizedRefusal(error, t) : t('contacts.deleteError'), 'error');
+      }
+      return;
+    }
     setContactsList(prev => prev.filter(x => x.id !== id));
     void refetchFormerRooms();
     toast(t('contacts.deleted'), 'success');
@@ -5002,7 +5009,7 @@ export function DiscussionsPage({
                           toast(t('audit.done'), 'success');
                           onNavigate('projects', { projectId: proj.id, projectAt: { view: 'audit' } });
                         } catch (error) {
-                          toast(userError(error), 'error');
+                          toast(localizedRefusal(error, t), 'error');
                         }
                     },
                   }}>
@@ -5063,7 +5070,15 @@ export function DiscussionsPage({
                   <Notice className="disc-cta-notice" tone="success" action={{
                     label: t('audit.markBootstrapped'),
                     icon: <Check />,
-                    onClick: async () => { await projectsApi.markBootstrapped(proj.id); refetchProjects(); refetchDiscussions(); },
+                    onClick: async () => {
+                      try {
+                        await projectsApi.markBootstrapped(proj.id);
+                        refetchProjects();
+                        refetchDiscussions();
+                      } catch (error) {
+                        toast(localizedRefusal(error, t), 'error');
+                      }
+                    },
                   }}>
                     {t('audit.bootstrapComplete')}
                   </Notice>
@@ -5114,7 +5129,7 @@ export function DiscussionsPage({
                         await workflowsApi.createBundle(payload);
                         onNavigate('workflows');
                       } catch (e) {
-                        console.warn('Failed to create bundle:', e);
+                        if (!isStrongDeclined(e)) toast(localizedRefusal(e, t, tp, locale), 'error');
                       }
                     },
                   }}>

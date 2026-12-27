@@ -16,6 +16,7 @@ use axum::{
 use chrono::Utc;
 use uuid::Uuid;
 
+use super::quick_save::validate_name;
 use crate::models::*;
 use crate::AppState;
 
@@ -30,7 +31,10 @@ pub async fn list(State(state): State<AppState>) -> Json<ApiResponse<Vec<QuickAp
         .await
     {
         Ok(items) => Json(ApiResponse::ok(items)),
-        Err(e) => Json(ApiResponse::err(format!("DB error: {}", e))),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::QuickApiLoadFailed,
+            format!("DB error: {}", e),
+        )),
     }
 }
 
@@ -52,23 +56,38 @@ pub async fn create_as(
     req: CreateQuickApiRequest,
     creator_agent: Option<String>,
 ) -> Json<ApiResponse<QuickApi>> {
-    if req.name.is_empty() || req.name.len() > 200 {
-        return Json(ApiResponse::err("Name must be 1-200 characters"));
+    if let Err(refusal) = validate_name(&req.name) {
+        return Json(refusal.response());
     }
     if req.api_plugin_slug.is_empty() {
-        return Json(ApiResponse::err("api_plugin_slug is required"));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::QuickApiPlugin,
+            "api_plugin_slug is required",
+        ));
     }
     if req.api_config_id.is_empty() {
-        return Json(ApiResponse::err("api_config_id is required"));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::QuickApiConnection,
+            "api_config_id is required",
+        ));
     }
     if req.api_endpoint_path.is_empty() {
-        return Json(ApiResponse::err("api_endpoint_path is required"));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::QuickApiEndpoint,
+            "api_endpoint_path is required",
+        ));
     }
     if let Err(error) = validate_prompt_variables(&req.variables) {
-        return Json(ApiResponse::err(error));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::QuickVariablesInvalid,
+            error,
+        ));
     }
     if let Err(error) = crate::api::quick_prompts::known_directives(&req.directive_ids, &[]) {
-        return Json(ApiResponse::err_coded(ApiErrorCode::Validation, error));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::QuickDirectivesInvalid,
+            error,
+        ));
     }
 
     let now = Utc::now();
@@ -112,7 +131,10 @@ pub async fn create_as(
         .await
     {
         Ok(()) => Json(ApiResponse::ok(qa)),
-        Err(e) => Json(ApiResponse::err(format!("DB error: {}", e))),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::QuickSaveFailed,
+            format!("DB error: {}", e),
+        )),
     }
 }
 
@@ -164,16 +186,38 @@ pub async fn update_as(
         .await
     {
         Ok(Some(q)) => q,
-        Ok(None) => return Json(ApiResponse::err("Quick API not found")),
-        Err(e) => return Json(ApiResponse::err(format!("DB error: {}", e))),
+        Ok(None) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::QuickMissing,
+                "Quick API not found",
+            ))
+        }
+        Err(e) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::QuickApiLoadFailed,
+                format!("DB error: {}", e),
+            ))
+        }
     };
+    // An empty name on a partial update keeps the stored name.
+    if !req.name.is_empty() {
+        if let Err(refusal) = validate_name(&req.name) {
+            return Json(refusal.response());
+        }
+    }
     if let Err(error) = validate_prompt_variables(&req.variables) {
-        return Json(ApiResponse::err(error));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::QuickVariablesInvalid,
+            error,
+        ));
     }
     if let Err(error) =
         crate::api::quick_prompts::known_directives(&req.directive_ids, &existing.directive_ids)
     {
-        return Json(ApiResponse::err_coded(ApiErrorCode::Validation, error));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::QuickDirectivesInvalid,
+            error,
+        ));
     }
     let existing_snapshot = existing.clone();
 
@@ -237,7 +281,10 @@ pub async fn update_as(
         .await
     {
         Ok(()) => Json(ApiResponse::ok(updated)),
-        Err(e) => Json(ApiResponse::err(format!("DB error: {}", e))),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::QuickSaveFailed,
+            format!("DB error: {}", e),
+        )),
     }
 }
 
@@ -259,8 +306,14 @@ pub async fn update_pinned(
         .await
     {
         Ok(Some(item)) => Json(ApiResponse::ok(item)),
-        Ok(None) => Json(ApiResponse::err("Quick API not found")),
-        Err(error) => Json(ApiResponse::err(format!("DB error: {error}"))),
+        Ok(None) => Json(ApiResponse::err_coded(
+            ApiErrorCode::QuickMissing,
+            "Quick API not found",
+        )),
+        Err(error) => Json(ApiResponse::err_coded(
+            ApiErrorCode::QuickSaveFailed,
+            format!("DB error: {error}"),
+        )),
     }
 }
 
@@ -279,7 +332,10 @@ pub async fn delete(
             ApiErrorCode::Conflict,
             e.to_string(),
         )),
-        Err(e) => Json(ApiResponse::err(format!("DB error: {}", e))),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::QuickDeleteFailed,
+            format!("DB error: {}", e),
+        )),
     }
 }
 
@@ -296,7 +352,10 @@ pub async fn usage(
         .await
     {
         Ok(count) => Json(ApiResponse::ok(count)),
-        Err(e) => Json(ApiResponse::err(format!("DB error: {}", e))),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::QuickApiLoadFailed,
+            format!("DB error: {}", e),
+        )),
     }
 }
 
@@ -347,31 +406,41 @@ pub async fn import_qa(
 ) -> Json<ApiResponse<QuickApi>> {
     let envelope: QuickApiExportEnvelope = match serde_json::from_str(&req.content) {
         Ok(env) => env,
-        Err(e) => return Json(ApiResponse::err(format!("JSON invalide : {}", e))),
+        Err(e) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::QuickImportInvalid,
+                format!("Invalid JSON: {}", e),
+            ))
+        }
     };
 
     if envelope.kind != QA_EXPORT_KIND {
-        return Json(ApiResponse::err(format!(
-            "Type incorrect : attendu `{}`, reçu `{}`. Vérifiez que vous importez bien une action rapide API exportée depuis Kronn.",
-            QA_EXPORT_KIND, envelope.kind
-        )));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::QuickImportInvalid,
+            format!(
+                "Expected `{}` but received `{}`. Import an API quick action exported from Kronn.",
+                QA_EXPORT_KIND, envelope.kind
+            ),
+        ));
     }
     if envelope.version > QA_EXPORT_VERSION {
-        return Json(ApiResponse::err(format!(
-            "Version d'export non supportée ({} > {} max). Mettez à jour Kronn pour importer ce fichier.",
-            envelope.version, QA_EXPORT_VERSION
-        )));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::QuickImportInvalid,
+            format!(
+                "Unsupported export version ({} exceeds the maximum of {}). Update Kronn to import this file.",
+                envelope.version, QA_EXPORT_VERSION
+            ),
+        ));
     }
 
     let mut qa = envelope.quick_api;
-    if qa.name.trim().is_empty() {
-        return Json(ApiResponse::err(
-            "L'action rapide API importée n'a pas de nom — fichier corrompu ?",
-        ));
+    if let Err(refusal) = validate_name(&qa.name) {
+        return Json(refusal.response());
     }
     if qa.api_endpoint_path.trim().is_empty() {
-        return Json(ApiResponse::err(
-            "L'action rapide API importée n'a pas d'endpoint — fichier corrompu ?",
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::QuickApiEndpoint,
+            "The imported API quick action has no endpoint.",
         ));
     }
 
@@ -392,7 +461,10 @@ pub async fn import_qa(
         .await
     {
         Ok(()) => Json(ApiResponse::ok(qa)),
-        Err(e) => Json(ApiResponse::err(format!("DB error: {}", e))),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::QuickSaveFailed,
+            format!("DB error: {}", e),
+        )),
     }
 }
 
@@ -458,7 +530,10 @@ pub async fn run_qa(
         )
         .await
         {
-            return Json(ApiResponse::err(refusal));
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::QuickApiConnection,
+                refusal,
+            ));
         }
     }
     let run_id = Uuid::new_v4().to_string();
@@ -489,11 +564,19 @@ pub async fn run_qa(
             )
             .await
             {
-                return Json(ApiResponse::err(format!("DB error: {error}")));
+                return Json(ApiResponse::err_coded(
+                    ApiErrorCode::QuickApiRunFailed,
+                    format!("DB error: {error}"),
+                ));
             }
             return Json(ApiResponse::ok(response));
         }
-        Err(e) => return Json(ApiResponse::err(format!("DB error: {}", e))),
+        Err(e) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::QuickApiLoadFailed,
+                format!("DB error: {}", e),
+            ))
+        }
     };
     // A GLOBAL Quick API launched from a project-scoped discussion resolves
     // that project's environment/broker config exactly like one declared on
@@ -519,7 +602,10 @@ pub async fn run_qa(
         updated_at: created_at,
     };
     if let Err(error) = crate::api::shared_runs::persist_and_broadcast(&state, queued).await {
-        return Json(ApiResponse::err(format!("DB error: {error}")));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::QuickApiRunFailed,
+            format!("DB error: {error}"),
+        ));
     }
     let approval_api = qa.clone();
     if let Err(error) = state
@@ -551,7 +637,10 @@ pub async fn run_qa(
         )
         .await
         {
-            return Json(ApiResponse::err(format!("DB error: {persist_error}")));
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::QuickApiRunFailed,
+                format!("DB error: {persist_error}"),
+            ));
         }
         return Json(ApiResponse::ok(response));
     }
@@ -639,14 +728,18 @@ pub async fn run_qa(
             )
             .await
             {
-                return Json(ApiResponse::err(format!("DB error: {error}")));
+                return Json(ApiResponse::err_coded(
+                    ApiErrorCode::QuickApiRunFailed,
+                    format!("DB error: {error}"),
+                ));
             }
             return Json(ApiResponse::ok(response));
         }
         Err(error) => {
-            return Json(ApiResponse::err(format!(
-                "Variable preflight failed: {error}"
-            )))
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::QuickApiVariablesFailed,
+                format!("Variable preflight failed: {error}"),
+            ))
         }
     };
 
@@ -768,7 +861,10 @@ pub async fn run_qa(
         updated_at: running_at,
     };
     if let Err(error) = crate::api::shared_runs::persist_and_broadcast(&state, running).await {
-        return Json(ApiResponse::err(format!("DB error: {error}")));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::QuickApiRunFailed,
+            format!("DB error: {error}"),
+        ));
     }
     let policy = crate::workflows::api_call_executor::SecurityPolicy::production();
     #[cfg(feature = "test-support")]
@@ -859,7 +955,10 @@ pub async fn run_qa(
     )
     .await
     {
-        return Json(ApiResponse::err(format!("DB error: {error}")));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::QuickApiRunFailed,
+            format!("DB error: {error}"),
+        ));
     }
     Json(ApiResponse::ok(response))
 }
@@ -926,7 +1025,10 @@ pub async fn batch_run_qa(
         updated_at: created_at,
     };
     if let Err(error) = crate::api::shared_runs::persist_and_broadcast(&state, queued).await {
-        return Json(ApiResponse::err(format!("DB error: {error}")));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::QuickApiRunFailed,
+            format!("DB error: {error}"),
+        ));
     }
 
     let qa_id = id.clone();
@@ -954,11 +1056,19 @@ pub async fn batch_run_qa(
             )
             .await
             {
-                return Json(ApiResponse::err(format!("DB error: {error}")));
+                return Json(ApiResponse::err_coded(
+                    ApiErrorCode::QuickApiRunFailed,
+                    format!("DB error: {error}"),
+                ));
             }
             return Json(ApiResponse::ok(response));
         }
-        Err(e) => return Json(ApiResponse::err(format!("DB error: {}", e))),
+        Err(e) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::QuickApiLoadFailed,
+                format!("DB error: {}", e),
+            ))
+        }
     };
     let approval_api = qa.clone();
     if let Err(error) = state
@@ -989,7 +1099,10 @@ pub async fn batch_run_qa(
         )
         .await
         {
-            return Json(ApiResponse::err(format!("DB error: {persist_error}")));
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::QuickApiRunFailed,
+                format!("DB error: {persist_error}"),
+            ));
         }
         return Json(ApiResponse::ok(response));
     }
@@ -1017,7 +1130,10 @@ pub async fn batch_run_qa(
             )
             .await
             {
-                return Json(ApiResponse::err(format!("DB error: {error}")));
+                return Json(ApiResponse::err_coded(
+                    ApiErrorCode::QuickApiRunFailed,
+                    format!("DB error: {error}"),
+                ));
             }
             return Json(ApiResponse::ok(response));
         }
@@ -1040,7 +1156,10 @@ pub async fn batch_run_qa(
         )
         .await
         {
-            return Json(ApiResponse::err(format!("DB error: {error}")));
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::QuickApiRunFailed,
+                format!("DB error: {error}"),
+            ));
         }
         return Json(ApiResponse::ok(response));
     }
@@ -1072,7 +1191,8 @@ pub async fn batch_run_qa(
     let (secret, retention_days) = {
         let config = state.config.read().await;
         let Some(secret) = config.encryption_secret.clone() else {
-            return Json(ApiResponse::err(
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::QuickLaunchKey,
                 "Variable preflight unavailable: encryption key missing",
             ));
         };
@@ -1104,15 +1224,19 @@ pub async fn batch_run_qa(
     let resolved = match prepared {
         Ok(Ok(prepared)) => prepared.resolved,
         Ok(Err(failures)) => {
-            return Json(ApiResponse::err(format!(
-                "preflight_failed:{}",
-                serde_json::to_string(&failures).unwrap_or_default()
-            )))
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::QuickApiVariablesFailed,
+                format!(
+                    "preflight_failed:{}",
+                    serde_json::to_string(&failures).unwrap_or_default()
+                ),
+            ))
         }
         Err(error) => {
-            return Json(ApiResponse::err(format!(
-                "Variable preflight failed: {error}"
-            )))
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::QuickApiVariablesFailed,
+                format!("Variable preflight failed: {error}"),
+            ))
         }
     };
 
@@ -1139,7 +1263,10 @@ pub async fn batch_run_qa(
             )
             .await
             {
-                return Json(ApiResponse::err(format!("DB error: {error}")));
+                return Json(ApiResponse::err_coded(
+                    ApiErrorCode::QuickApiRunFailed,
+                    format!("DB error: {error}"),
+                ));
             }
             return Json(ApiResponse::ok(response));
         }
@@ -1251,7 +1378,10 @@ pub async fn batch_run_qa(
         updated_at: running_at,
     };
     if let Err(error) = crate::api::shared_runs::persist_and_broadcast(&state, running).await {
-        return Json(ApiResponse::err(format!("DB error: {error}")));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::QuickApiRunFailed,
+            format!("DB error: {error}"),
+        ));
     }
     // 0.8.6 (#59) — standalone batch-QA run is user-initiated, classify
     // as manual_test (same as the single Quick API run path).
@@ -1343,7 +1473,10 @@ pub async fn batch_run_qa(
     )
     .await
     {
-        return Json(ApiResponse::err(format!("DB error: {error}")));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::QuickApiRunFailed,
+            format!("DB error: {error}"),
+        ));
     }
     Json(ApiResponse::ok(response))
 }

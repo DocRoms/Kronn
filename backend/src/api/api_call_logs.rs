@@ -11,7 +11,7 @@ use axum::Json;
 use serde::Deserialize;
 
 use crate::db::api_call_logs::{self, ApiCallLog, ApiCallSource, ApiCallStatus, ListFilter};
-use crate::models::ApiResponse;
+use crate::models::{ApiErrorCode, ApiResponse};
 use crate::AppState;
 
 #[derive(Debug, Deserialize)]
@@ -65,7 +65,10 @@ pub(crate) async fn api_call_drift(
         .await
     {
         Ok(rows) => Json(ApiResponse::ok(rows)),
-        Err(error) => Json(ApiResponse::err(format!("{error}"))),
+        Err(error) => Json(ApiResponse::err_coded(
+            ApiErrorCode::ApiLogRead,
+            format!("{error}"),
+        )),
     }
 }
 
@@ -78,7 +81,10 @@ pub struct DriftQuery {
 /// A panicked mask serves an error, never the rows as stored.
 fn masking_failed<T: serde::Serialize>(error: tokio::task::JoinError) -> Json<ApiResponse<T>> {
     tracing::error!("masking API call log rows failed: {error}");
-    Json(ApiResponse::err("Failed to mask the API call log"))
+    Json(ApiResponse::err_coded(
+        ApiErrorCode::ApiLogMask,
+        "Failed to mask the API call log",
+    ))
 }
 
 pub(crate) async fn list_api_call_logs(
@@ -114,7 +120,10 @@ pub(crate) async fn list_api_call_logs(
                 Err(error) => masking_failed(error),
             }
         }
-        Err(e) => Json(ApiResponse::err(format!("{e}"))),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::ApiLogRead,
+            format!("{e}"),
+        )),
     }
 }
 
@@ -156,7 +165,10 @@ pub(crate) async fn purge_api_call_logs(
         .await
     {
         Ok(n) => Json(ApiResponse::ok(n)),
-        Err(e) => Json(ApiResponse::err(format!("{e}"))),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::ApiLogPurge,
+            format!("{e}"),
+        )),
     }
 }
 

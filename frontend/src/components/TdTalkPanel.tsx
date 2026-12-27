@@ -1,3 +1,4 @@
+import { refusalWithFallback } from '../lib/userError';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ExternalLink, Loader2, Send } from 'lucide-react';
 import { useT } from '../lib/I18nContext';
@@ -102,7 +103,7 @@ export function TdTalkPanel({
       }
     } catch (e) {
       setSending(false);
-      setTalkError(launchRefusal(t, e) ?? (e instanceof Error ? e.message : String(e)));
+      setTalkError(launchRefusal(t, e) ?? refusalWithFallback(e, t));
     }
   });
 

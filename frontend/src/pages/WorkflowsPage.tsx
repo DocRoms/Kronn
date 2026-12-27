@@ -464,7 +464,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
   const { data: quickPromptList, loading: quickPromptListLoading, refetch: refetchQP, pollRefetch: pollQP } = useApi(() => quickPromptsApi.list(), []);
   // A Quick Prompt created by an agent or the API appears without a reload.
   usePollWhileVisible(pollQP, 10_000);
-  const { data: quickApiList, loading: quickApiListLoading, refetch: refetchQA } = useApi(() => quickApisApi.list(), []);
+  const { data: quickApiList, loading: quickApiListLoading, error: quickApiListError, refetch: refetchQA } = useApi(() => quickApisApi.list(), []);
   const { data: quickExecList, loading: quickExecListLoading, refetch: refetchQE } = useApi(() => quickExecsApi.list(), []);
   // KT-1398 — which Quick Execs wait for a human's approval (refreshed with the list).
   const { data: pendingQE } = useApi(() => quickExecsApi.pendingApprovals(), [quickExecList]);
@@ -755,7 +755,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
   const [launchVarsQA, setLaunchVarsQA] = useState<Record<string, string>>({});
   const [launchingQARun, setLaunchingQARun] = useState(false);
   const launchingQARunRef = useRef(false); // Race-free guard, cf launchingRef.
-  const [launchQAResult, setLaunchQAResult] = useState<{ runId: string; ok: boolean; payload: unknown; error: string | null; durationMs: number | null } | null>(null);
+  const [launchQAResult, setLaunchQAResult] = useState<{ runId: string } | { error: string } | null>(null);
   // Batch state — same pattern as `batchingQP` but for QAs. Items is a
   // newline/comma/semicolon-separated string the user pastes; we parse
   // it into a JSON array (strings if one var on the QA, otherwise prompt
@@ -765,7 +765,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
   const [batchQAConcurrentLimit, setBatchQAConcurrentLimit] = useState(5);
   const [batchQARunning, setBatchQARunning] = useState(false);
   const batchQARunningRef = useRef(false); // Race-free guard, cf launchingRef.
-  const [batchQAResult, setBatchQAResult] = useState<{ status: string; items: Array<{ input: unknown; status: string; response?: unknown; error?: string; http_status?: number }>; total: number; succeeded: number; failed: number } | null>(null);
+  const [batchQAResult, setBatchQAResult] = useState<{ error: string } | { status: string; items: Array<{ input: unknown; status: string; response?: unknown; error?: string; http_status?: number }>; total: number; succeeded: number; failed: number } | null>(null);
   const [showCreateQE, setShowCreateQE] = useState(false);
   const [editingQE, setEditingQE] = useState<QuickExec | null>(null);
   // KT-2212 — the open form follows the line as reloaded: after a « changed
@@ -2302,16 +2302,10 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
     setLaunchQAResult(null);
     try {
       const res = await quickApisApi.runQa(qa.id, { variables: launchVarsQA });
-      const env = res.envelope as { data?: unknown } | null;
-        setLaunchQAResult({
-          runId: res.run_id,
-        ok: res.success,
-        payload: env?.data ?? res.envelope ?? null,
-        error: res.error ?? null,
-        durationMs: res.duration_ms,
-      });
+      setLaunchQAResult({ runId: res.run_id });
     } catch (e) {
-        setLaunchQAResult({ runId: qa.id, ok: false, payload: null, error: String(e), durationMs: null });
+      // A refused request has no run to look up. Never use the action ID as a run ID.
+      setLaunchQAResult({ error: localizedRefusal(e, t, tp, locale) });
     } finally {
       launchingQARunRef.current = false;
       setLaunchingQARun(false);
@@ -2325,7 +2319,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
       const errorMsg = parsed.errorArg
         ? t(parsed.errorKey).replace('{0}', parsed.errorArg)
         : t(parsed.errorKey);
-      setBatchQAResult({ status: 'ERROR', items: [{ input: '', status: 'ERROR', error: errorMsg }], total: 0, succeeded: 0, failed: 1 });
+      setBatchQAResult({ error: errorMsg });
       return;
     }
     batchQARunningRef.current = true;
@@ -2339,6 +2333,10 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
       });
       const env = res.envelope as { data?: { items?: Array<{ input: unknown; status: string; response?: unknown; error?: string; http_status?: number }>; total?: number; succeeded?: number; failed?: number } } | null;
       const data = env?.data;
+      if (res.error && !data?.items?.length) {
+        setBatchQAResult({ error: res.error });
+        return;
+      }
       setBatchQAResult({
         status: res.status,
         items: data?.items ?? [],
@@ -2347,8 +2345,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
         failed: data?.failed ?? 0,
       });
     } catch (e) {
-      setBatchQAResult({ status: 'ERROR', items: [], total: parsed.items.length, succeeded: 0, failed: parsed.items.length });
-      console.error('[QA batch] launch failed:', e);
+      setBatchQAResult({ error: localizedRefusal(e, t, tp, locale) });
     } finally {
       batchQARunningRef.current = false;
       setBatchQARunning(false);
@@ -3073,7 +3070,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
     } catch (e) {
       // Reported where the operator is looking; the row stays until the
       // server actually removed it.
-      toastProp?.(userError(e), 'error');
+      toastProp?.(localizedRefusal(e, t, tp, locale), 'error');
       return;
     }
     refetchAutomations();
@@ -3384,6 +3381,12 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
       />
 
       <section className="automation-viewer">
+        {quickApiListError && (tab === 'quickApis' || !automationHasSelection) && (
+          <div className="wf-apicall-error mb-2" role="alert">
+            {t('refusal.quickApiLoadFailed')}{' '}
+            <Button size="sm" onClick={() => void refetchQA()}>{t('wf.refresh')}</Button>
+          </div>
+        )}
       {instructionKind && (
         <InstructionTabs active={instructionKind} counts={instructionCounts} onSelect={selectAutomationKind} />
       )}
@@ -4759,7 +4762,9 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
                           {/* Per-item result table. Compact — shows input,
                               status pill, and either a 1-line response excerpt
                               or the error string. */}
-                          {batchQAResult && (
+                          {batchQAResult && ('error' in batchQAResult ? (
+                            <div className="wf-apicall-error mt-2" role="alert">{batchQAResult.error}</div>
+                          ) : (
                             <div style={{ marginTop: 12 }}>
                               <p className="text-xs text-muted mb-2">
                                 {tp('qa.batch.resultSummary', batchQAResult.failed, batchQAResult.succeeded, batchQAResult.total)}
@@ -4859,7 +4864,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
                                 </table>
                               </div>
                             </div>
-                          )}
+                          ))}
                         </div>
                       )}
                       {/* Inline launch form — variables + result panel. Mirror of
@@ -4907,9 +4912,12 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
                           </Button>
                         </div>
                       )}
-                      {launchingQA?.id === qa.id && (launchingQARun || launchQAResult) && (
+                      {launchingQA?.id === qa.id && launchQAResult && 'error' in launchQAResult && (
+                        <div className="wf-apicall-error mt-2" role="alert">{launchQAResult.error}</div>
+                      )}
+                      {launchingQA?.id === qa.id && (launchingQARun || (launchQAResult && 'runId' in launchQAResult)) && (
                         <RunStatusCard
-                          runId={launchQAResult?.runId}
+                          runId={launchQAResult && 'runId' in launchQAResult ? launchQAResult.runId : undefined}
                           model={!launchQAResult ? {
                             id: qa.id,
                             kind: 'quick_api',

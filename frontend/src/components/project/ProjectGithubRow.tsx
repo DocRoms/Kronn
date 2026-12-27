@@ -1,3 +1,4 @@
+import { refusalWithFallback } from '../../lib/userError';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { KeyRound, RefreshCw, ShieldAlert } from 'lucide-react';
 import { projects as projectsApi } from '../../lib/api';
@@ -214,7 +215,7 @@ export function ProjectGithubRow({ projectId, enabled }: { projectId: string; en
     let cancelled = false;
     projectsApi.githubConnection(projectId)
       .then(data => { if (!cancelled) { setConnection(data); setError(null); } })
-      .catch(err => { if (!cancelled) setError(String(err instanceof Error ? err.message : err)); });
+      .catch(err => { if (!cancelled) setError(refusalWithFallback(err)); });
     return () => { cancelled = true; };
   }, [projectId, enabled]);
 
@@ -227,7 +228,7 @@ export function ProjectGithubRow({ projectId, enabled }: { projectId: string; en
       return true;
     } catch (err) {
       // KT-2332: a closed code dialog changes nothing and reports nothing.
-      if (!isStrongDeclined(err)) setError(String(err instanceof Error ? err.message : err));
+      if (!isStrongDeclined(err)) setError(refusalWithFallback(err));
       return false;
     } finally {
       setBusy(false);

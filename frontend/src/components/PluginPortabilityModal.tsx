@@ -6,7 +6,7 @@ import { useT } from '../lib/I18nContext';
 import { useToast } from '../hooks/useToast';
 import { isStrongDeclined } from '../lib/strongConfirm';
 import { rememberSubjectNames } from '../lib/strongActions';
-import { localizedRefusal, userError } from '../lib/userError';
+import { refusalWithFallback, localizedRefusal, userError } from '../lib/userError';
 import { pluginKind } from '../lib/pluginKind';
 import { PluginScopeEditor } from './plugins/PluginScopeEditor';
 import { Button } from './ui/Button';
@@ -216,7 +216,7 @@ export function PluginPortabilityModal({
       }));
     } catch (caught) {
       setImportPreview(null);
-      setError(userError(caught));
+      setError(refusalWithFallback(caught, t, userError(caught)));
     } finally {
       setBusy(false);
     }

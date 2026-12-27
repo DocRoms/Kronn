@@ -39,9 +39,10 @@ fn answer(outcome: anyhow::Result<Outcome>) -> Json<ApiResponse<VideoSequence>> 
         Ok(Outcome::Refused(reason)) => {
             Json(ApiResponse::err_coded(ApiErrorCode::Validation, reason))
         }
-        Err(error) => Json(ApiResponse::err(format!(
-            "Unable to read the clip order: {error}"
-        ))),
+        Err(error) => Json(ApiResponse::err_coded(
+            ApiErrorCode::ClipOrderRead,
+            format!("Unable to read the clip order: {error}"),
+        )),
     }
 }
 

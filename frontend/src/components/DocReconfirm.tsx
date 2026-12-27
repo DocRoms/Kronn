@@ -1,3 +1,4 @@
+import { refusalWithFallback } from '../lib/userError';
 import { useCallback, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { CheckCircle2, FileWarning, Loader2, X } from 'lucide-react';
@@ -88,7 +89,7 @@ export function DocReconfirm({
       nextReport => { if (live) setReport(nextReport); },
       error => {
         if (!live) return;
-        toast(t('docReconfirm.error', String(error instanceof Error ? error.message : error)), 'error');
+        toast(t('docReconfirm.error', refusalWithFallback(error, t)), 'error');
         setOpen(false);
       },
     );
@@ -114,7 +115,7 @@ export function DocReconfirm({
         setReport(await projectsApi.docProvenance(project.id, true));
       }
     } catch (e) {
-      toast(t('docReconfirm.error', String(e instanceof Error ? e.message : e)), 'error');
+      toast(t('docReconfirm.error', refusalWithFallback(e, t)), 'error');
     } finally {
       setBusy(null);
     }

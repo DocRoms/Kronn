@@ -1,6 +1,7 @@
 // KT-1169 — acceptance: in every state an audit run can be left in, and under
 // every kind of error, the timeline offers an action, every error it shows
 // carries its own enabled button, and nothing reads "running" once stopped.
+import { ApiRequestError } from '../../lib/apiRequestError';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor, fireEvent, act } from '@testing-library/react';
 import type { ReactElement } from 'react';
@@ -197,6 +198,19 @@ describe('AuditTimeline — KT-1169 acceptance: never an error without an action
     if (props.resumableUnknown || state.timeline.orphaned) {
       if (error !== 'timeline') expect(screen.getByTestId('audit-timeline-launch')).toBeDisabled();
     }
+  });
+
+  it('identifies an unfilled audit file without offering an override', async () => {
+    mockTimeline({ status: 'Interrupted', steps: STEP_3_FAILED });
+    const onAcceptStep = vi.fn().mockRejectedValueOnce(
+      new ApiRequestError('raw message', 'audit_template', { error_params: { target: 'docs/step-3.md' } }),
+    );
+    wrap(<AuditTimeline {...baseProps({ auditStatus: 'Audited', resumable: RESUMABLE, onAcceptStep })} />);
+    fireEvent.click(await screen.findByTestId('audit-timeline-step-accept-3'));
+    fireEvent.click(screen.getByTestId('audit-timeline-accept-confirm-3'));
+    expect(await screen.findByTestId('audit-timeline-accept-error-3')).toHaveTextContent('docs/step-3.md');
+    expect(screen.queryByTestId('audit-timeline-accept-override-3')).toBeNull();
+    expect(onAcceptStep).toHaveBeenCalledTimes(1);
   });
 
   it('a refused acceptance keeps the form, its reason and a button to try again', async () => {

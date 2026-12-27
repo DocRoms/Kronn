@@ -151,7 +151,10 @@ pub async fn launch(
     }
     if !step_agents.is_empty() {
         if let Err(error) = precheck_step_agents(&state, &action_id, &step_agents).await {
-            return Json(ApiResponse::err(error));
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::DiscussionActionAgents,
+                error,
+            ));
         }
     }
     let claim_id = action_id.clone();

@@ -70,6 +70,12 @@
   font-size: var(--kr-fs-2xs);
 }
 
+.source-search-summary [role="alert"] {
+  color: var(--kr-error);
+  font-size: var(--kr-fs-xs);
+  overflow-wrap: anywhere;
+}
+
 .source-search-nav {
   display: inline-flex;
   gap: 2px;
@@ -725,6 +731,11 @@
 .source-tree-pending[data-failed] {
   color: var(--kr-warning);
   font-style: normal;
+}
+
+.source-tree-row.source-tree-pending[data-failed] > span {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .source-tree-pending[data-failed]:hover {

@@ -1,3 +1,4 @@
+import { refusalWithFallback } from '../../lib/userError';
 import { useState } from 'react';
 import { Package, RefreshCw } from 'lucide-react';
 import { projects as projectsApi } from '../../lib/api';
@@ -27,7 +28,7 @@ function reasonText(manager: DependencyManagerUpdate, t: (key: string, ...args: 
 export function ProjectDependenciesBlock({ projectId, enabled }: { projectId: string; enabled: boolean }) {
   const { t, locale, tp } = useT();
   const [savingMonitoring, setSavingMonitoring] = useState(false);
-  const [monitoringError, setMonitoringError] = useState(false);
+  const [monitoringError, setMonitoringError] = useState<{ cause: unknown } | null>(null);
   const { data, refreshing, error, refresh, set } = useCachedResource<DependencyUpdateSummary>({
     key: enabled ? `dependency-updates:${projectId}` : null,
     load: force => projectsApi.dependencyUpdates(projectId, force),
@@ -36,12 +37,12 @@ export function ProjectDependenciesBlock({ projectId, enabled }: { projectId: st
   const updateMonitoring = async (intervalDays: number | null) => {
     if (savingMonitoring) return;
     setSavingMonitoring(true);
-    setMonitoringError(false);
+    setMonitoringError(null);
     try {
       await projectsApi.setDependencyMonitoring(projectId, intervalDays);
       set(await projectsApi.dependencyUpdates(projectId));
-    } catch {
-      setMonitoringError(true);
+    } catch (cause) {
+      setMonitoringError({ cause });
     } finally {
       setSavingMonitoring(false);
     }
@@ -128,7 +129,7 @@ export function ProjectDependenciesBlock({ projectId, enabled }: { projectId: st
         )}
         {data && (error || monitoringError) && (
           <span className="project-overview-git-chip" data-tone="warning" role="status">
-            {t('projects.master.overview.refreshFailed')}
+            {refusalWithFallback(monitoringError?.cause, t, t('projects.master.overview.refreshFailed'))}
           </span>
         )}
         <label className="project-overview-dependencies-schedule">

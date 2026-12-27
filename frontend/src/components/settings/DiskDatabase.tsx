@@ -1,6 +1,7 @@
 // KT-2142 / KT-2141 — the database part of the disk report: what fills the
 // base, what retention cannot reach and why, "Compact now", and the database
 // copies with the leftovers of interrupted ones.
+import { refusalWithFallback } from '../../lib/userError';
 import { useEffect, useState } from 'react';
 import { Archive, Database, Minimize2, Trash2 } from 'lucide-react';
 import { diskApi } from '../../lib/api';
@@ -84,7 +85,7 @@ export function DiskDatabase({ database, busy, reload, toast, t }: DatabaseProps
       toast(t(result.started ? 'settings.disk.db.compactStarted' : 'settings.disk.db.compactBusy'), result.started ? 'success' : 'info');
       setPolled(result.progress);
     } catch (cause) {
-      toast(cause instanceof Error ? cause.message : String(cause), 'error');
+      toast(refusalWithFallback(cause), 'error');
     } finally {
       setStarting(false);
     }
@@ -234,7 +235,7 @@ export function DiskBackups({ backups, busy, setBusy, reload, toast, t }: Backup
       if (refused) toast(t('settings.disk.refused', refused.reason ?? ''), 'error');
       await reload();
     } catch (cause) {
-      toast(cause instanceof Error ? cause.message : String(cause), 'error');
+      toast(refusalWithFallback(cause), 'error');
     } finally {
       setBusy(false);
     }

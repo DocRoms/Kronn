@@ -23,6 +23,7 @@ const MAX_SOURCE_FILES: usize = 10_000;
 const MAX_SOURCE_SEARCH_RESULTS: usize = 500;
 const MAX_SOURCE_SEARCH_BYTES: u64 = 128 * 1024 * 1024;
 const MAX_SOURCE_EXCLUSIONS: usize = 100;
+const MAX_SOURCE_QUERY_BYTES: usize = 200;
 
 /// Image extensions we serve via `doc-asset`, with their Content-Type.
 /// Image-only is the security boundary: a doc can never pull a project's
@@ -79,8 +80,18 @@ pub async fn list_ai_files(
         .await
     {
         Ok(Some(p)) => p,
-        Ok(None) => return Json(ApiResponse::err("Project not found")),
-        Err(e) => return Json(ApiResponse::err(format!("DB error: {}", e))),
+        Ok(None) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::ProjectMissing,
+                "Project not found",
+            ))
+        }
+        Err(e) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::ProjectReadFailed,
+                format!("DB error: {}", e),
+            ))
+        }
     };
 
     let project_path_str = project.path.clone();
@@ -273,8 +284,18 @@ pub async fn search_ai_files(
         .await
     {
         Ok(Some(p)) => p,
-        Ok(None) => return Json(ApiResponse::err("Project not found")),
-        Err(e) => return Json(ApiResponse::err(format!("DB error: {}", e))),
+        Ok(None) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::ProjectMissing,
+                "Project not found",
+            ))
+        }
+        Err(e) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::ProjectReadFailed,
+                format!("DB error: {}", e),
+            ))
+        }
     };
 
     let project_path_str = project.path.clone();
@@ -353,8 +374,18 @@ pub async fn read_ai_file(
         .await
     {
         Ok(Some(p)) => p,
-        Ok(None) => return Json(ApiResponse::err("Project not found")),
-        Err(e) => return Json(ApiResponse::err(format!("DB error: {}", e))),
+        Ok(None) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::ProjectMissing,
+                "Project not found",
+            ))
+        }
+        Err(e) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::ProjectReadFailed,
+                format!("DB error: {}", e),
+            ))
+        }
     };
 
     let project_path_str = project.path.clone();
@@ -386,7 +417,7 @@ pub async fn read_ai_file(
 
     match result {
         Ok(content) => Json(ApiResponse::ok(content)),
-        Err(e) => Json(ApiResponse::err(e)),
+        Err(e) => Json(ApiResponse::err_coded(ApiErrorCode::DocFileRead, e)),
     }
 }
 
@@ -1171,8 +1202,18 @@ pub async fn list_source_files(
         .await
     {
         Ok((Some(project), exclusions)) => (project, exclusions),
-        Ok((None, _)) => return Json(ApiResponse::err("Project not found")),
-        Err(error) => return Json(ApiResponse::err(format!("DB error: {error}"))),
+        Ok((None, _)) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::ProjectMissing,
+                "Project not found",
+            ))
+        }
+        Err(error) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::ProjectReadFailed,
+                format!("DB error: {error}"),
+            ))
+        }
     };
     let (project, exclusions) = project_and_exclusions;
     let project_path = project.path;
@@ -1181,7 +1222,10 @@ pub async fn list_source_files(
     let requested = query.path.filter(|path| !path.is_empty());
     if let Some(path) = &requested {
         if !safe_source_directory_path(path) {
-            return Json(ApiResponse::err("Invalid or unsupported source path"));
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::SourcePath,
+                "Invalid or unsupported source path",
+            ));
         }
     }
     let depth = if query.shallow { Some(0) } else { None };
@@ -1232,7 +1276,7 @@ pub async fn list_source_files(
     .unwrap_or_else(|error| Err(format!("Source listing failed: {error}")));
     match result {
         Ok(tree) => Json(ApiResponse::ok(tree)),
-        Err(error) => Json(ApiResponse::err(error)),
+        Err(error) => Json(ApiResponse::err_coded(ApiErrorCode::SourceFolder, error)),
     }
 }
 
@@ -1252,8 +1296,14 @@ pub async fn get_source_exclusions(
         .await
     {
         Ok(Some(paths)) => Json(ApiResponse::ok(paths)),
-        Ok(None) => Json(ApiResponse::err("Project not found")),
-        Err(error) => Json(ApiResponse::err(format!("DB error: {error}"))),
+        Ok(None) => Json(ApiResponse::err_coded(
+            ApiErrorCode::ProjectMissing,
+            "Project not found",
+        )),
+        Err(error) => Json(ApiResponse::err_coded(
+            ApiErrorCode::ProjectReadFailed,
+            format!("DB error: {error}"),
+        )),
     }
 }
 
@@ -1264,14 +1314,21 @@ pub async fn set_source_exclusions(
     Json(paths): Json<Vec<String>>,
 ) -> Json<ApiResponse<Vec<String>>> {
     if paths.len() > MAX_SOURCE_EXCLUSIONS {
-        return Json(ApiResponse::err(format!(
-            "At most {MAX_SOURCE_EXCLUSIONS} source exclusions are allowed"
-        )));
+        return Json(
+            ApiResponse::err_coded(
+                ApiErrorCode::SourceExclusionLimit,
+                format!("At most {MAX_SOURCE_EXCLUSIONS} source exclusions are allowed"),
+            )
+            .with_error_params([("max".into(), MAX_SOURCE_EXCLUSIONS.to_string())].into()),
+        );
     }
     let mut normalized = std::collections::BTreeSet::new();
     for path in paths {
         let Some(path) = normalize_source_exclusion(&path) else {
-            return Json(ApiResponse::err("Invalid source exclusion path"));
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::SourceExclusionPath,
+                "Invalid source exclusion path",
+            ));
         };
         normalized.insert(path);
     }
@@ -1286,8 +1343,14 @@ pub async fn set_source_exclusions(
         .await
     {
         Ok(true) => Json(ApiResponse::ok(normalized)),
-        Ok(false) => Json(ApiResponse::err("Project not found")),
-        Err(error) => Json(ApiResponse::err(format!("DB error: {error}"))),
+        Ok(false) => Json(ApiResponse::err_coded(
+            ApiErrorCode::ProjectMissing,
+            "Project not found",
+        )),
+        Err(error) => Json(ApiResponse::err_coded(
+            ApiErrorCode::SourceExclusionSave,
+            format!("DB error: {error}"),
+        )),
     }
 }
 
@@ -1298,7 +1361,10 @@ pub async fn read_source_file(
     Query(query): Query<AiFileQuery>,
 ) -> Json<ApiResponse<AiFileContent>> {
     if !safe_source_relative_path(&query.path) {
-        return Json(ApiResponse::err("Invalid or unsupported source path"));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::SourcePath,
+            "Invalid or unsupported source path",
+        ));
     }
     let project = match state
         .db
@@ -1306,8 +1372,18 @@ pub async fn read_source_file(
         .await
     {
         Ok(Some(project)) => project,
-        Ok(None) => return Json(ApiResponse::err("Project not found")),
-        Err(error) => return Json(ApiResponse::err(format!("DB error: {error}"))),
+        Ok(None) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::ProjectMissing,
+                "Project not found",
+            ))
+        }
+        Err(error) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::ProjectReadFailed,
+                format!("DB error: {error}"),
+            ))
+        }
     };
     let project_path = project.path;
     let relative = query.path;
@@ -1347,7 +1423,7 @@ pub async fn read_source_file(
 
     match result {
         Ok(content) => Json(ApiResponse::ok(content)),
-        Err(error) => Json(ApiResponse::err(error)),
+        Err(error) => Json(ApiResponse::err_coded(ApiErrorCode::SourceFileRead, error)),
     }
 }
 
@@ -1361,8 +1437,11 @@ pub async fn search_source_files(
     if needle.is_empty() {
         return Json(ApiResponse::ok(Vec::new()));
     }
-    if needle.len() > 200 {
-        return Json(ApiResponse::err("Search query is too long"));
+    if needle.len() > MAX_SOURCE_QUERY_BYTES {
+        return Json(
+            ApiResponse::err_coded(ApiErrorCode::SourceSearchLimit, "Search query is too long")
+                .with_error_params([("max".into(), MAX_SOURCE_QUERY_BYTES.to_string())].into()),
+        );
     }
     let project_and_exclusions = match state
         .db
@@ -1374,8 +1453,18 @@ pub async fn search_source_files(
         .await
     {
         Ok((Some(project), exclusions)) => (project, exclusions),
-        Ok((None, _)) => return Json(ApiResponse::err("Project not found")),
-        Err(error) => return Json(ApiResponse::err(format!("DB error: {error}"))),
+        Ok((None, _)) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::ProjectMissing,
+                "Project not found",
+            ))
+        }
+        Err(error) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::ProjectReadFailed,
+                format!("DB error: {error}"),
+            ))
+        }
     };
     let (project, exclusions) = project_and_exclusions;
     let project_path = project.path;

@@ -21,8 +21,8 @@ use rusqlite::Connection;
 
 use crate::models::{
     ActivityAction, ActivityActionKind, ActivityCompartment, ActivityLink, ActivityLinkTarget,
-    ActivityOverview, ActivityRow, ActivityState, ApiResponse, AuditProgress, AutoDisableReason,
-    RunStatus,
+    ActivityOverview, ActivityRow, ActivityState, ApiErrorCode, ApiResponse, AuditProgress,
+    AutoDisableReason, RunStatus,
 };
 use crate::AppState;
 
@@ -528,7 +528,12 @@ impl ActivitySource for AuditSource {
 pub async fn overview(State(state): State<AppState>) -> Json<ApiResponse<ActivityOverview>> {
     let audits = match state.audit_tracker.lock() {
         Ok(tracker) => tracker.progress.values().cloned().collect::<Vec<_>>(),
-        Err(_) => return Json(ApiResponse::err("audit tracker lock poisoned")),
+        Err(_) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::ActivityRead,
+                "audit tracker lock poisoned",
+            ))
+        }
     };
     match state
         .db
@@ -543,7 +548,10 @@ pub async fn overview(State(state): State<AppState>) -> Json<ApiResponse<Activit
         .await
     {
         Ok(overview) => Json(ApiResponse::ok(overview)),
-        Err(e) => Json(ApiResponse::err(format!("DB error: {e}"))),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::ActivityRead,
+            format!("DB error: {e}"),
+        )),
     }
 }
 

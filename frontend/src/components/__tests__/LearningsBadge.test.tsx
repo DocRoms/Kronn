@@ -1,3 +1,4 @@
+import { ApiRequestError } from '../../lib/apiRequestError';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react';
 
@@ -49,6 +50,19 @@ describe('LearningsBadge', () => {
     fireEvent.click(screen.getByRole('button', { name: 'disc.learningsBadgeTitle' }));
     await waitFor(() => expect(screen.getByText('claim a')).toBeInTheDocument());
     expect(screen.getByText('claim b')).toBeInTheDocument();
+  });
+
+  it('keeps a refused learning pending and explains which evidence is missing', async () => {
+    const toast = vi.fn();
+    learningsApi.pending.mockResolvedValue({ count: 1 });
+    learningsApi.list.mockResolvedValue([learning('x')]);
+    learningsApi.validate.mockRejectedValueOnce(new ApiRequestError('date', 'learning_preference'));
+    render(<LearningsBadge t={t} toast={toast} pollMs={0} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'disc.learningsBadgeTitle' }));
+    fireEvent.click(await screen.findByText('disc.learningValidate'));
+    await waitFor(() => expect(toast).toHaveBeenCalledWith('refusal.learningPreference', 'error'));
+    expect(screen.getByText('claim x')).toBeInTheDocument();
+    expect(screen.getByText('disc.learningValidate')).toBeEnabled();
   });
 
   it('validate removes the row, decrements the count and toasts', async () => {

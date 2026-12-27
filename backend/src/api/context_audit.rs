@@ -10,7 +10,7 @@ use axum::{
 };
 
 use crate::core::context_audit::{audit_repo, drift, render, ContextAudit, Drift};
-use crate::models::{AiAuditStatus, ApiResponse};
+use crate::models::{AiAuditStatus, ApiErrorCode, ApiResponse};
 use crate::AppState;
 
 #[derive(Debug, Clone, serde::Serialize, ts_rs::TS)]
@@ -205,11 +205,16 @@ pub(crate) async fn project_audit_evidence(
 ) -> Json<ApiResponse<AuditEvidenceResponse>> {
     let project = match lookup_project(&state, &project_id).await {
         Ok(project) => project,
-        Err(error) => return Json(ApiResponse::err(error)),
+        Err(error) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::ProjectReadFailed,
+                error,
+            ))
+        }
     };
     match build_evidence(&state, &project).await {
         Ok(evidence) => Json(ApiResponse::ok(evidence)),
-        Err(error) => Json(ApiResponse::err(error)),
+        Err(error) => Json(ApiResponse::err_coded(ApiErrorCode::AuditEvidence, error)),
     }
 }
 
@@ -221,18 +226,24 @@ pub(crate) async fn attest_project_documentation(
     Json(request): Json<AttestDocumentationRequest>,
 ) -> Json<ApiResponse<AuditEvidenceResponse>> {
     if !request.confirmed {
-        return Json(ApiResponse::err(
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::AuditConfirmation,
             "explicit confirmation is required before recording an attestation",
         ));
     }
     let project = match lookup_project(&state, &project_id).await {
         Ok(project) => project,
-        Err(error) => return Json(ApiResponse::err(error)),
+        Err(error) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::ProjectReadFailed,
+                error,
+            ))
+        }
     };
     let lease =
         match crate::api::audit::docs_write::DocsWriteLease::acquire(&state, &project.id).await {
             Ok(lease) => lease,
-            Err(error) => return Json(ApiResponse::err(error)),
+            Err(error) => return Json(ApiResponse::err_coded(ApiErrorCode::AuditBusy, error)),
         };
     let project_path = project.path.clone();
     let result = lease
@@ -248,11 +259,11 @@ pub(crate) async fn attest_project_documentation(
         .await
         .unwrap_or_else(|error| Err(format!("attestation task failed: {error}")));
     if let Err(error) = result {
-        return Json(ApiResponse::err(error));
+        return Json(ApiResponse::err_coded(ApiErrorCode::AuditAttest, error));
     }
     match build_evidence(&state, &project).await {
         Ok(evidence) => Json(ApiResponse::ok(evidence)),
-        Err(error) => Json(ApiResponse::err(error)),
+        Err(error) => Json(ApiResponse::err_coded(ApiErrorCode::AuditEvidence, error)),
     }
 }
 
@@ -265,12 +276,17 @@ pub(crate) async fn restore_audit_state(
 ) -> Json<ApiResponse<AuditEvidenceResponse>> {
     let project = match lookup_project(&state, &project_id).await {
         Ok(project) => project,
-        Err(error) => return Json(ApiResponse::err(error)),
+        Err(error) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::ProjectReadFailed,
+                error,
+            ))
+        }
     };
     let lease =
         match crate::api::audit::docs_write::DocsWriteLease::acquire(&state, &project.id).await {
             Ok(lease) => lease,
-            Err(error) => return Json(ApiResponse::err(error)),
+            Err(error) => return Json(ApiResponse::err_coded(ApiErrorCode::AuditBusy, error)),
         };
     let project_path = project.path.clone();
     let result = lease
@@ -281,11 +297,11 @@ pub(crate) async fn restore_audit_state(
         .await
         .unwrap_or_else(|error| Err(format!("restore task failed: {error}")));
     if let Err(error) = result {
-        return Json(ApiResponse::err(error));
+        return Json(ApiResponse::err_coded(ApiErrorCode::AuditRestore, error));
     }
     match build_evidence(&state, &project).await {
         Ok(evidence) => Json(ApiResponse::ok(evidence)),
-        Err(error) => Json(ApiResponse::err(error)),
+        Err(error) => Json(ApiResponse::err_coded(ApiErrorCode::AuditEvidence, error)),
     }
 }
 
@@ -296,24 +312,37 @@ pub(crate) async fn project_context_audit(
 ) -> Json<ApiResponse<ContextAuditResponse>> {
     let path = match lookup_project(&state, &project_id).await {
         Ok(project) => project.path,
-        Err(error) => return Json(ApiResponse::err(error)),
+        Err(error) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::ProjectReadFailed,
+                error,
+            ))
+        }
     };
 
     let root = crate::core::scanner::resolve_host_path(&path);
     if !root.is_dir() {
         // Said rather than audited as empty: a missing checkout would otherwise
         // produce a clean report about a repository nobody looked at.
-        return Json(ApiResponse::err(format!(
-            "{path} is not a directory — the project checkout is missing, so its \
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::AuditCheckout,
+            format!(
+                "{path} is not a directory — the project checkout is missing, so its \
              context cannot be audited"
-        )));
+            ),
+        ));
     }
 
     // Blocking filesystem work off the async runtime: a large tree would otherwise
     // stall every other request on this thread.
     let audit = match tokio::task::spawn_blocking(move || audit_repo(&root)).await {
         Ok(audit) => audit,
-        Err(error) => return Json(ApiResponse::err(format!("audit failed: {error}"))),
+        Err(error) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::AuditContext,
+                format!("audit failed: {error}"),
+            ))
+        }
     };
     let rendered = render(&audit);
     let snapshot = audit.clone();
@@ -331,9 +360,10 @@ pub(crate) async fn project_context_audit(
     {
         Ok(previous) => previous,
         Err(error) => {
-            return Json(ApiResponse::err(format!(
-                "context audit snapshot failed: {error}"
-            )))
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::AuditBaseline,
+                format!("context audit snapshot failed: {error}"),
+            ))
         }
     };
     let audit_drift = previous.as_ref().map(|baseline| drift(baseline, &audit));
@@ -355,17 +385,28 @@ pub(crate) async fn accept_project_context_baseline(
 ) -> Json<ApiResponse<ContextAuditResponse>> {
     let path = match lookup_project(&state, &project_id).await {
         Ok(project) => project.path,
-        Err(error) => return Json(ApiResponse::err(error)),
+        Err(error) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::ProjectReadFailed,
+                error,
+            ))
+        }
     };
     let root = crate::core::scanner::resolve_host_path(&path);
     if !root.is_dir() {
-        return Json(ApiResponse::err(format!(
-            "{path} is not a directory — baseline unchanged"
-        )));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::AuditCheckout,
+            format!("{path} is not a directory — baseline unchanged"),
+        ));
     }
     let audit = match tokio::task::spawn_blocking(move || audit_repo(&root)).await {
         Ok(audit) => audit,
-        Err(error) => return Json(ApiResponse::err(format!("audit failed: {error}"))),
+        Err(error) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::AuditContext,
+                format!("audit failed: {error}"),
+            ))
+        }
     };
     let rendered = render(&audit);
     let snapshot = audit.clone();
@@ -377,9 +418,10 @@ pub(crate) async fn accept_project_context_baseline(
         })
         .await
     {
-        return Json(ApiResponse::err(format!(
-            "context baseline update failed: {error}"
-        )));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::AuditBaseline,
+            format!("context baseline update failed: {error}"),
+        ));
     }
     Json(ApiResponse::ok(ContextAuditResponse {
         project_id,
@@ -502,6 +544,7 @@ mod tests {
         .await
         .0;
         assert!(!refused.success);
+        assert_eq!(refused.error_code.as_deref(), Some("audit_confirmation"));
 
         let attested = attest_project_documentation(
             State(state.clone()),

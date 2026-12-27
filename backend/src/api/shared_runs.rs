@@ -1,5 +1,5 @@
 use crate::{
-    models::{ApiResponse, MediaJobStatus, SharedRun},
+    models::{ApiErrorCode, ApiResponse, MediaJobStatus, SharedRun},
     AppState,
 };
 use axum::{
@@ -200,8 +200,18 @@ pub async fn list(
             .await
         {
             Ok(Some(_)) => {}
-            Ok(None) => return Json(ApiResponse::err("Unknown project_id scope")),
-            Err(error) => return Json(ApiResponse::err(format!("DB error: {error}"))),
+            Ok(None) => {
+                return Json(ApiResponse::err_coded(
+                    ApiErrorCode::ProjectMissing,
+                    "Unknown project_id scope",
+                ))
+            }
+            Err(error) => {
+                return Json(ApiResponse::err_coded(
+                    ApiErrorCode::SharedRunRead,
+                    format!("DB error: {error}"),
+                ))
+            }
         }
     }
     if let Some(discussion_id) = query.discussion_id.clone() {
@@ -211,8 +221,18 @@ pub async fn list(
             .await
         {
             Ok(Some(_)) => {}
-            Ok(None) => return Json(ApiResponse::err("Unknown discussion_id scope")),
-            Err(error) => return Json(ApiResponse::err(format!("DB error: {error}"))),
+            Ok(None) => {
+                return Json(ApiResponse::err_coded(
+                    ApiErrorCode::DiscussionMissing,
+                    "Unknown discussion_id scope",
+                ))
+            }
+            Err(error) => {
+                return Json(ApiResponse::err_coded(
+                    ApiErrorCode::SharedRunRead,
+                    format!("DB error: {error}"),
+                ))
+            }
         }
     }
     let result = state
@@ -231,7 +251,10 @@ pub async fn list(
         .await;
     match result {
         Ok(runs) => Json(ApiResponse::ok(runs)),
-        Err(error) => Json(ApiResponse::err(format!("DB error: {error}"))),
+        Err(error) => Json(ApiResponse::err_coded(
+            ApiErrorCode::SharedRunRead,
+            format!("DB error: {error}"),
+        )),
     }
 }
 
@@ -245,8 +268,14 @@ pub async fn get(
         .await
     {
         Ok(Some(run)) => Json(ApiResponse::ok(run)),
-        Ok(None) => Json(ApiResponse::err("Run not found")),
-        Err(error) => Json(ApiResponse::err(format!("DB error: {error}"))),
+        Ok(None) => Json(ApiResponse::err_coded(
+            ApiErrorCode::SharedRunMissing,
+            "Run not found",
+        )),
+        Err(error) => Json(ApiResponse::err_coded(
+            ApiErrorCode::SharedRunRead,
+            format!("DB error: {error}"),
+        )),
     }
 }
 
@@ -263,9 +292,10 @@ pub async fn outcome(
         .await
     {
         Ok(outcome) => Json(ApiResponse::ok(outcome)),
-        Err(error) => Json(ApiResponse::err(format!(
-            "Unable to read run outcome: {error}"
-        ))),
+        Err(error) => Json(ApiResponse::err_coded(
+            ApiErrorCode::SharedOutcome,
+            format!("Unable to read run outcome: {error}"),
+        )),
     }
 }
 
@@ -281,9 +311,10 @@ pub async fn discussion_outcome(
         .await
     {
         Ok(outcome) => Json(ApiResponse::ok(outcome)),
-        Err(error) => Json(ApiResponse::err(format!(
-            "Unable to read discussion outcome: {error}"
-        ))),
+        Err(error) => Json(ApiResponse::err_coded(
+            ApiErrorCode::SharedOutcome,
+            format!("Unable to read discussion outcome: {error}"),
+        )),
     }
 }
 

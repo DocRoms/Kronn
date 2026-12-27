@@ -998,7 +998,12 @@ pub async fn skills_security(
     let for_agent = crate::core::bridge_token::agent_authored(&bridge, &marker);
     let sources = match state.db.with_read_conn(skill_sources).await {
         Ok(sources) => sources,
-        Err(error) => return Json(ApiResponse::err(format!("DB error: {error}"))),
+        Err(error) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::SkillScanRead,
+                format!("DB error: {error}"),
+            ))
+        }
     };
     match tokio::task::spawn_blocking(move || all_skill_statuses(sources)).await {
         Ok(mut statuses) => {
@@ -1009,7 +1014,10 @@ pub async fn skills_security(
             }
             Json(ApiResponse::ok(statuses))
         }
-        Err(_) => Json(ApiResponse::err("the scan did not finish")),
+        Err(_) => Json(ApiResponse::err_coded(
+            ApiErrorCode::SkillScanIncomplete,
+            "the scan did not finish",
+        )),
     }
 }
 
@@ -1048,8 +1056,11 @@ pub async fn skill_security(
             }
             Json(ApiResponse::ok(status))
         }
-        Ok(Err(error)) => Json(ApiResponse::err(error)),
-        Err(_) => Json(ApiResponse::err("the scan did not finish")),
+        Ok(Err(error)) => Json(ApiResponse::err_coded(ApiErrorCode::SkillScanRead, error)),
+        Err(_) => Json(ApiResponse::err_coded(
+            ApiErrorCode::SkillScanIncomplete,
+            "the scan did not finish",
+        )),
     }
 }
 

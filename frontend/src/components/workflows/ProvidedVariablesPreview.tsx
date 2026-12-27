@@ -1,3 +1,6 @@
+import { ApiRequestError } from '../../lib/apiRequestError';
+import { localizedRefusalSummary } from '../../lib/userError';
+
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, Eye, EyeOff, Loader2 } from 'lucide-react';
 import { executionVariables } from '../../lib/api';
@@ -5,6 +8,11 @@ import { useT } from '../../lib/I18nContext';
 import type { PromptVariable } from '../../types/generated';
 import { PromptVariableInput } from './PromptVariableInput';
 import { isStrongDeclined } from '../../lib/strongConfirm';
+
+// Preview and reveal failures can contain private values. Only show fixed messages.
+const PREVIEW_REFUSALS = new Set([
+  'preview_empty', 'preview_variables', 'preview_failed', 'quick_variables_invalid', 'snapshot_key_unavailable',
+]);
 
 interface Props {
   variables: PromptVariable[];
@@ -25,7 +33,7 @@ export function ProvidedVariablesPreview({
   const [previewRunId, setPreviewRunId] = useState<string | null>(null);
   const [resolvedAt, setResolvedAt] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<{ cause: unknown } | null>(null);
   const [revealed, setRevealed] = useState<Record<string, string>>({});
   const [revealing, setRevealing] = useState<string | null>(null);
   const [overrides, setOverrides] = useState<Record<string, boolean>>({});
@@ -61,7 +69,7 @@ export function ProvidedVariablesPreview({
       })
       .catch(cause => {
         if (active && !(cause instanceof DOMException && cause.name === 'AbortError')) {
-          setError(cause instanceof Error ? cause.message : String(cause));
+          setError({ cause });
         }
       })
       .finally(() => {
@@ -101,7 +109,7 @@ export function ProvidedVariablesPreview({
       setRevealed(current => ({ ...current, [name]: value }));
       revealTimers.current[name] = setTimeout(() => remask(name), 30_000);
     } catch (cause) {
-      if (!isStrongDeclined(cause)) setError(cause instanceof Error ? cause.message : String(cause));
+      if (!isStrongDeclined(cause)) setError({ cause });
     } finally {
       setRevealing(null);
     }
@@ -181,7 +189,9 @@ export function ProvidedVariablesPreview({
       {error && (
         <div className="wf-variable-preview-error" role="alert">
           <AlertTriangle size={12} />
-          <span>{t('wf.launchPreviewUnavailable')}</span>
+          <span>{error.cause instanceof ApiRequestError && PREVIEW_REFUSALS.has(error.cause.code ?? '')
+            ? localizedRefusalSummary(error.cause, t)
+            : t('wf.launchPreviewUnavailable')}</span>
         </div>
       )}
     </section>

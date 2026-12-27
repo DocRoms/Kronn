@@ -96,7 +96,7 @@ async fn propose_blocked_when_feature_off() {
         .as_str()
         .unwrap()
         .to_lowercase()
-        .contains("désactivé"));
+        .contains("disabled"));
     // nothing captured
     let (_st, jc) = get(app, "/api/learnings/pending").await;
     assert_eq!(jc["data"]["count"], 0);
@@ -184,7 +184,7 @@ async fn propose_warns_on_overgeneralization_but_still_accepts() {
     assert!(
         warnings
             .iter()
-            .any(|w| w.as_str().unwrap().contains("généralisation")),
+            .any(|w| w.as_str().unwrap().contains("overgeneralization")),
         "expected over-generalization warning, got {warnings:?}"
     );
 }
@@ -201,7 +201,10 @@ async fn dedup_blocks_second_identical_proposal() {
     assert_eq!(j1["data"]["accepted"], true);
     let (_s2, j2) = post(app, "/api/learnings/propose", body).await;
     assert_eq!(j2["data"]["accepted"], false);
-    assert!(j2["data"]["reason"].as_str().unwrap().contains("dédup"));
+    assert!(j2["data"]["reason"]
+        .as_str()
+        .unwrap()
+        .contains("already exists"));
 }
 
 #[tokio::test]
@@ -236,7 +239,7 @@ async fn negative_learning_auto_refuses_after_three_rejects() {
     );
     let reason = j4["data"]["reason"].as_str().unwrap().to_lowercase();
     assert!(
-        reason.contains("rejeté") || reason.contains("auto-refus"),
+        reason.contains("automatically rejected"),
         "expected negative-learning refusal, got: {reason}"
     );
 }
@@ -266,6 +269,7 @@ async fn validate_refuses_preference_without_dated_user_evidence() {
         jv["success"], false,
         "undated preference must be refused at validate: {jv}"
     );
+    assert_eq!(jv["error_code"], "learning_preference");
     assert!(jv["error"]
         .as_str()
         .unwrap()
@@ -326,6 +330,7 @@ async fn validate_refuses_fact_without_verified_evidence() {
         jv["success"], false,
         "fact w/o verified evidence must be refused: {jv}"
     );
+    assert_eq!(jv["error_code"], "learning_fact");
     assert!(jv["error"]
         .as_str()
         .unwrap()
@@ -400,6 +405,7 @@ async fn validate_refuses_non_pending() {
         jv["success"], false,
         "validating a rejected row must fail: {jv}"
     );
+    assert_eq!(jv["error_code"], "learning_not_pending");
     assert!(jv["error"]
         .as_str()
         .unwrap()

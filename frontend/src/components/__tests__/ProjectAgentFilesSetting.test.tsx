@@ -11,6 +11,7 @@ vi.mock('../../lib/api', () => buildApiMock({
   projects: { agentFiles: agentFilesMock as never, setAgentFiles: setAgentFilesMock as never },
 }));
 
+import { ApiRequestError } from '../../lib/apiRequestError';
 import { ProjectAgentFilesSetting } from '../ProjectAgentFilesSetting';
 
 const t = (key: string, ...args: (string | number)[]) =>
@@ -51,6 +52,23 @@ describe('ProjectAgentFilesSetting (KT-971)', () => {
     fireEvent.click(screen.getByTestId('project-agent-files-outside'));
     await waitFor(() => expect(screen.getByRole('alert')).toBeInTheDocument());
     expect(screen.getByTestId('project-agent-files-repo')).toBeChecked();
+  });
+
+  it('shows the saved location if only the subsequent cleanup failed', async () => {
+    agentFilesMock.mockResolvedValue({ policy: 'repo' });
+    setAgentFilesMock.mockRejectedValue(new ApiRequestError('locked file', 'agent_files_cleanup', {
+      error: 'locked file',
+    }));
+    render(<ProjectAgentFilesSetting projectId="p1" t={t} />);
+    await waitFor(() => expect(screen.getByTestId('project-agent-files-repo')).toBeChecked());
+    fireEvent.click(screen.getByTestId('project-agent-files-outside'));
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('refusal.agentFilesCleanup');
+    const details = screen.getByText('common.details').closest('details');
+    expect(details).not.toHaveAttribute('open');
+    expect(details).toHaveTextContent('locked file');
+    expect(screen.getByTestId('project-agent-files-outside')).toBeChecked();
+    expect(setAgentFilesMock).toHaveBeenCalledTimes(1);
   });
 
   it('fails alone, never taking the project card down with it', async () => {

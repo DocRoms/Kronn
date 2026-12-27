@@ -30,7 +30,7 @@ use crate::core::worktree::{self, ExecutionLiveness, LaneSweepScope, LaneTargetS
 use crate::core::{scanner, task_worker_env::LANE_TARGET_PREFIX};
 use crate::db::orchestration::DiskOwnerRow;
 use crate::db::Database;
-use crate::models::{ApiResponse, Project};
+use crate::models::{ApiErrorCode, ApiResponse, Project};
 use crate::AppState;
 
 /// One entry may spend this much walking its tree...
@@ -1488,7 +1488,7 @@ pub async fn get_disk_report(
             Some(axum::Extension(caller)) => scoped_for_bridge(report, caller.project.as_deref()),
             None => with_operator_sections(&state, report).await,
         })),
-        Err(error) => Json(ApiResponse::err(error)),
+        Err(error) => Json(ApiResponse::err_coded(ApiErrorCode::DiskRead, error)),
     }
 }
 
@@ -1552,12 +1552,16 @@ pub async fn post_backup_purge(
     Json(request): Json<BackupPurgeRequest>,
 ) -> Json<ApiResponse<Vec<crate::core::backup_files::BackupPurgeItem>>> {
     if !request.confirm {
-        return Json(ApiResponse::err(
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::BackupConfirm,
             "deleting database copies needs `confirm: true`".to_string(),
         ));
     }
     if state.db.path().to_string_lossy() == ":memory:" {
-        return Json(ApiResponse::err("the database is in memory".to_string()));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::BackupMemory,
+            "the database is in memory".to_string(),
+        ));
     }
     Json(ApiResponse::ok(
         crate::core::backup_files::purge(state.db.path(), request.paths).await,
@@ -1602,7 +1606,7 @@ pub async fn post_disk_purge(
 ) -> Json<ApiResponse<PurgeResult>> {
     match run_purge(&state.db, request).await {
         Ok(result) => Json(ApiResponse::ok(result)),
-        Err(error) => Json(ApiResponse::err(error)),
+        Err(error) => Json(ApiResponse::err_coded(ApiErrorCode::DiskPurge, error)),
     }
 }
 

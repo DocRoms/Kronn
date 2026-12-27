@@ -12,7 +12,7 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::models::ApiResponse;
+use crate::models::{ApiErrorCode, ApiResponse};
 use crate::AppState;
 
 #[derive(Debug, Serialize)]
@@ -38,7 +38,12 @@ pub async fn list(State(_state): State<AppState>) -> Json<ApiResponse<Vec<UserCo
     }
     let entries = match std::fs::read_dir(&dir) {
         Ok(e) => e,
-        Err(e) => return Json(ApiResponse::err(format!("read_dir: {}", e))),
+        Err(e) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::UserFileRead,
+                format!("read_dir: {}", e),
+            ))
+        }
     };
     let mut files: Vec<UserContextFile> = entries
         .flatten()
@@ -67,15 +72,26 @@ pub async fn get(
     Path(name): Path<String>,
 ) -> Json<ApiResponse<UserContextFile>> {
     if !is_safe_name(&name) {
-        return Json(ApiResponse::err("Invalid filename"));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::UserFileName,
+            "Invalid filename",
+        ));
     }
     let path = crate::core::user_context::user_context_dir().join(&name);
     if !path.is_file() {
-        return Json(ApiResponse::err("File not found"));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::UserFileMissing,
+            "File not found",
+        ));
     }
     let content = match std::fs::read_to_string(&path) {
         Ok(c) => c,
-        Err(e) => return Json(ApiResponse::err(format!("read: {}", e))),
+        Err(e) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::UserFileRead,
+                format!("read: {}", e),
+            ))
+        }
     };
     let size = content.len() as u64;
     Json(ApiResponse::ok(UserContextFile {
@@ -93,19 +109,31 @@ pub async fn put(
     Json(req): Json<WriteUserContextRequest>,
 ) -> Json<ApiResponse<UserContextFile>> {
     if !is_safe_name(&name) {
-        return Json(ApiResponse::err("Invalid filename"));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::UserFileName,
+            "Invalid filename",
+        ));
     }
     // Hard cap at 64 KB. User-context isn't supposed to be a novel.
     if req.content.len() > 64 * 1024 {
-        return Json(ApiResponse::err("Content exceeds 64 KB limit"));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::UserFileSize,
+            "Content exceeds 64 KB limit",
+        ));
     }
     let dir = crate::core::user_context::user_context_dir();
     if let Err(e) = std::fs::create_dir_all(&dir) {
-        return Json(ApiResponse::err(format!("mkdir: {}", e)));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::UserFileWrite,
+            format!("mkdir: {}", e),
+        ));
     }
     let path = dir.join(&name);
     if let Err(e) = std::fs::write(&path, &req.content) {
-        return Json(ApiResponse::err(format!("write: {}", e)));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::UserFileWrite,
+            format!("write: {}", e),
+        ));
     }
     let size = req.content.len() as u64;
     Json(ApiResponse::ok(UserContextFile {
@@ -121,7 +149,10 @@ pub async fn delete(
     Path(name): Path<String>,
 ) -> Json<ApiResponse<()>> {
     if !is_safe_name(&name) {
-        return Json(ApiResponse::err("Invalid filename"));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::UserFileName,
+            "Invalid filename",
+        ));
     }
     let path = crate::core::user_context::user_context_dir().join(&name);
     if !path.exists() {
@@ -130,7 +161,10 @@ pub async fn delete(
     }
     match std::fs::remove_file(&path) {
         Ok(()) => Json(ApiResponse::ok(())),
-        Err(e) => Json(ApiResponse::err(format!("delete: {}", e))),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::UserFileDelete,
+            format!("delete: {}", e),
+        )),
     }
 }
 

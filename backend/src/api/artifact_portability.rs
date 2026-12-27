@@ -493,7 +493,11 @@ pub async fn export(
     }
     match masked_bundle(&state, id, &query).await {
         Ok((bundle, _)) => Json(ApiResponse::ok(bundle)).into_response(),
-        Err(error) => Json(ApiResponse::<()>::err(error.to_string())).into_response(),
+        Err(error) => Json(ApiResponse::<()>::err_coded(
+            ApiErrorCode::ArtifactExport,
+            error.to_string(),
+        ))
+        .into_response(),
     }
 }
 

@@ -6,6 +6,7 @@ const { setContextOverride } = vi.hoisted(() => ({ setContextOverride: vi.fn() }
 
 vi.mock('../../lib/api', () => buildApiMock({ ollama: { setContextOverride } }));
 
+import { ApiRequestError } from '../../lib/apiRequestError';
 import { ContextRaiseControl } from '../ContextRaiseControl';
 import type { AgentErrorContext } from '../../lib/modelErrorEvent';
 
@@ -41,6 +42,17 @@ describe('ContextRaiseControl', () => {
     const value = screen.getByText('disc.contextTokens(12272)');
     expect(value.previousElementSibling).toHaveAccessibleName('disc.lowerContext');
     expect(value.nextElementSibling).toHaveAccessibleName('disc.raiseContext');
+  });
+
+  it('keeps the current window when Ollama reports a lower maximum', async () => {
+    setContextOverride.mockRejectedValueOnce(new ApiRequestError('too high', 'ollama_context_max', {
+      error_params: { max: '16384' },
+    }));
+    mount(context());
+    fireEvent.click(screen.getByRole('button', { name: 'disc.raiseContext' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('refusal.ollamaContextMax(16384)');
+    expect(screen.getByText('disc.contextTokens(12272)')).toBeInTheDocument();
+    expect(setContextOverride).toHaveBeenCalledTimes(1);
   });
 
   it('+ raises the override by ×2 for the card model', async () => {

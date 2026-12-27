@@ -1,3 +1,4 @@
+import { settingsRefusal } from '../../lib/userError';
 import { useState, useEffect, useRef } from 'react';
 import { ExternalLink, ChevronLeft, ChevronRight, RefreshCw } from 'lucide-react';
 import { rtk as rtkApi, usage as usageApi } from '../../lib/api';
@@ -178,7 +179,7 @@ export function UsageSection(_props: UsageSectionProps) {
       })
       .catch(error => {
         if (!active) return;
-        setError(String(error));
+        setError(settingsRefusal(error, undefined, String(error)));
         setReport(null);
       })
       .finally(() => {

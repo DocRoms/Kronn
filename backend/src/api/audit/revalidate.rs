@@ -680,19 +680,22 @@ pub async fn revalidation_plan(
 ) -> Json<ApiResponse<RevalidationPlan>> {
     let project = match project_of(&state, &id).await {
         Ok(project) => project,
-        Err(e) => return Json(ApiResponse::err(e)),
+        Err(e) => return Json(ApiResponse::err_coded(ApiErrorCode::ProjectReadFailed, e)),
     };
     let path = scanner::resolve_host_path(&project.path);
     let documents = match latest_documents(&state, &id).await {
         Ok(documents) => documents,
-        Err(e) => return Json(ApiResponse::err(e)),
+        Err(e) => return Json(ApiResponse::err_coded(ApiErrorCode::RevalidationPlan, e)),
     };
     match tokio::task::spawn_blocking(move || plan_with_documents(&path, documents.as_deref()))
         .await
     {
         Ok(Ok(plan)) => Json(ApiResponse::ok(plan)),
-        Ok(Err(e)) => Json(ApiResponse::err(e)),
-        Err(e) => Json(ApiResponse::err(format!("Revalidation plan failed: {e}"))),
+        Ok(Err(e)) => Json(ApiResponse::err_coded(ApiErrorCode::RevalidationPlan, e)),
+        Err(e) => Json(ApiResponse::err_coded(
+            ApiErrorCode::RevalidationPlan,
+            format!("Revalidation plan failed: {e}"),
+        )),
     }
 }
 

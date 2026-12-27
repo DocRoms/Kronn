@@ -73,7 +73,7 @@ pub async fn discover_repos(
         .collect();
 
     if all_sources.is_empty() {
-        return Json(ApiResponse::err(
+        return Json(ApiResponse::err_coded(ApiErrorCode::DiscoveryConnection,
             "No GitHub or GitLab connection found. Configure a provider plugin, authenticate its local CLI, or provide an API token."
         ));
     }

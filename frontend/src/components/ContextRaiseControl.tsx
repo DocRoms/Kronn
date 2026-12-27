@@ -1,3 +1,4 @@
+import { settingsRefusal } from '../lib/userError';
 import { OLLAMA_CONTEXT_FLOOR, OLLAMA_CONTEXT_OVERRIDE_MAX } from '../lib/constants';
 import { useState } from 'react';
 import { ollama } from '../lib/api';
@@ -33,7 +34,7 @@ export function ContextRaiseControl({ context, t }: Props) {
       setWarnings(result.warnings);
     } catch (e) {
       setWarnings([]);
-      setError(e instanceof Error ? e.message : t('disc.contextRaiseFailed'));
+      setError(settingsRefusal(e, t, e instanceof Error ? e.message : t('disc.contextRaiseFailed')));
     } finally {
       setBusy(false);
     }

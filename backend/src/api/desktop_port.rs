@@ -9,7 +9,7 @@ use crate::core::config::config_dir;
 use crate::core::desktop_port::{
     port_file_path, read_persisted, validate_port, write_persisted, MAX_PORT, MIN_PORT,
 };
-use crate::models::ApiResponse;
+use crate::models::{ApiErrorCode, ApiResponse};
 use crate::AppState;
 
 #[derive(Serialize)]
@@ -40,7 +40,7 @@ async fn info(state: &AppState) -> Result<DesktopPortInfo, String> {
 pub async fn get(State(state): State<AppState>) -> Json<ApiResponse<DesktopPortInfo>> {
     match info(&state).await {
         Ok(info) => Json(ApiResponse::ok(info)),
-        Err(error) => Json(ApiResponse::err(error)),
+        Err(error) => Json(ApiResponse::err_coded(ApiErrorCode::DesktopPortRead, error)),
     }
 }
 
@@ -50,11 +50,26 @@ pub async fn set(
 ) -> Json<ApiResponse<DesktopPortInfo>> {
     let port = match validate_port(req.port) {
         Ok(port) => port,
-        Err(message) => return Json(ApiResponse::err(message)),
+        Err(message) => {
+            return Json(
+                ApiResponse::err_coded(ApiErrorCode::DesktopPortRange, message).with_error_params(
+                    [
+                        ("min".into(), MIN_PORT.to_string()),
+                        ("max".into(), MAX_PORT.to_string()),
+                    ]
+                    .into(),
+                ),
+            )
+        }
     };
     let dir = match config_dir() {
         Ok(dir) => dir,
-        Err(error) => return Json(ApiResponse::err(error.to_string())),
+        Err(error) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::DesktopPortSave,
+                error.to_string(),
+            ))
+        }
     };
     let path = port_file_path(&dir);
     if let Err(error) = tokio::task::spawn_blocking(move || write_persisted(&path, port))
@@ -62,12 +77,16 @@ pub async fn set(
         .map_err(|e| e.to_string())
         .and_then(|result| result.map_err(|e| e.to_string()))
     {
-        return Json(ApiResponse::err(format!(
-            "Failed to save the desktop port: {error}"
-        )));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::DesktopPortSave,
+            format!("Failed to save the desktop port: {error}"),
+        ));
     }
     match info(&state).await {
         Ok(info) => Json(ApiResponse::ok(info)),
-        Err(error) => Json(ApiResponse::err(error)),
+        Err(error) => Json(ApiResponse::err_coded(
+            ApiErrorCode::DesktopPortReload,
+            error,
+        )),
     }
 }

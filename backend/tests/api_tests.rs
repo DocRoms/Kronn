@@ -13363,6 +13363,7 @@ async fn project_docker_routes_return_a_safe_empty_state_without_compose() {
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(action["success"], false, "{action}");
+    assert_eq!(action["error_code"], "docker_compose");
     assert!(action["error"]
         .as_str()
         .is_some_and(|error| error.contains("Compose")));
@@ -17666,6 +17667,30 @@ async fn source_browser_routes_return_envelopes_for_nonexistent_project() {
             "{uri} should report the missing project"
         );
     }
+}
+
+#[tokio::test]
+async fn source_browser_refusals_report_the_query_byte_limit_and_exclusion_count() {
+    // Percent-encoded é uses two bytes after decoding.
+    for (count, code) in [(100, "project_missing"), (101, "source_search_limit")] {
+        let uri = format!(
+            "/api/projects/nonexistent/source-search?q={}",
+            "%C3%A9".repeat(count)
+        );
+        let (_, reply) = get_json(test_app(), &uri).await;
+        assert_eq!(reply["error_code"], code, "{reply}");
+        if count == 101 {
+            assert_eq!(reply["error_params"]["max"], "200");
+        }
+    }
+    let (_, reply) = put_json_root(
+        test_app(),
+        "/api/projects/nonexistent/source-exclusions",
+        serde_json::json!(vec!["generated"; 101]),
+    )
+    .await;
+    assert_eq!(reply["error_code"], "source_exclusion_limit", "{reply}");
+    assert_eq!(reply["error_params"]["max"], "100");
 }
 
 #[tokio::test]
@@ -25324,6 +25349,47 @@ mod cold_api_handlers_tests {
 
     // ── Quick APIs CRUD lifecycle ────────────────────────────────────────
     #[tokio::test]
+    async fn quick_api_refusals_identify_the_field_and_keep_partial_updates() {
+        let state = test_state();
+        let app = || build_router_with_auth(state.clone(), false);
+        let path = "/api/quick-apis";
+        let name = "été🌍".repeat(50);
+        let mut valid = serde_json::json!({
+            "name": name, "api_plugin_slug": "demo", "api_config_id": "cfg",
+            "api_endpoint_path": "/items", "variables": []
+        });
+        for (field, code) in [
+            ("name", "quick_name_invalid"),
+            ("api_plugin_slug", "quick_api_plugin"),
+            ("api_config_id", "quick_api_connection"),
+            ("api_endpoint_path", "quick_api_endpoint"),
+        ] {
+            let mut invalid = valid.clone();
+            invalid[field] = Value::String(String::new());
+            let (_, response) = post_json(app(), path, invalid).await;
+            assert_eq!(response["error_code"], code, "{response}");
+        }
+        let (_, created) = post_json(app(), path, valid.clone()).await;
+        assert_eq!(created["data"]["name"], name, "{created}");
+        let url = format!("{path}/{}", created["data"]["id"].as_str().unwrap());
+        valid["name"] = Value::String(format!("{name}!"));
+        let (_, refused) = put_json(app(), &url, valid.clone()).await;
+        assert_eq!(refused["error_code"], "quick_name_invalid", "{refused}");
+        assert_eq!(refused["error_params"]["max"], "200");
+        valid["name"] = Value::String(String::new());
+        let (_, kept) = put_json(app(), &url, valid).await;
+        assert_eq!(kept["data"]["name"], name, "{kept}");
+
+        let (_, invalid) = post_json(
+            app(),
+            "/api/quick-apis/import",
+            serde_json::json!({"content":"{"}),
+        )
+        .await;
+        assert_eq!(invalid["error_code"], "quick_import_invalid", "{invalid}");
+    }
+
+    #[tokio::test]
     async fn quick_apis_crud_lifecycle() {
         let state = test_state();
         let app = || build_router_with_auth(state.clone(), false);
@@ -26827,6 +26893,7 @@ mod cold_api_handlers_tests {
         )
         .await;
         assert_eq!(ghost["success"], false, "{ghost}");
+        assert_eq!(ghost["error_code"], "contact_repair");
 
         // A code issued for Alice's row: nobody else can use it, not even for
         // Charlie's row or a brand-new contact ...

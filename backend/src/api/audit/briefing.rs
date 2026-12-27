@@ -261,7 +261,10 @@ pub async fn start_briefing(
         .flatten();
 
     let Some(project) = project else {
-        return Json(ApiResponse::err("Project not found"));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::ProjectMissing,
+            "Project not found",
+        ));
     };
 
     // 2. Get language
@@ -288,11 +291,17 @@ pub async fn start_briefing(
         .await
     {
         Ok(true) => {}
-        Ok(false) => return Json(ApiResponse::err("Project no longer exists")),
+        Ok(false) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::ProjectMissing,
+                "Project no longer exists",
+            ))
+        }
         Err(e) => {
-            return Json(ApiResponse::err(format!(
-                "Cannot preserve the briefing before review: {e}"
-            )))
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::BriefingSave,
+                format!("Cannot preserve the briefing before review: {e}"),
+            ))
         }
     }
     // The documentation section is put back by `reattach_facts` after the review.
@@ -390,10 +399,10 @@ pub async fn start_briefing(
         })
         .await
     {
-        return Json(ApiResponse::err(format!(
-            "Failed to create discussion: {}",
-            e
-        )));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::BriefingStart,
+            format!("Failed to create discussion: {}", e),
+        ));
     }
 
     Json(ApiResponse::ok(StartBriefingResponse { discussion_id }))
@@ -566,7 +575,12 @@ pub async fn get_briefing_defaults(
                 "Project not found",
             ))
         }
-        Err(e) => return Json(ApiResponse::err(format!("DB error: {e}"))),
+        Err(e) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::BriefingDefaults,
+                format!("DB error: {e}"),
+            ))
+        }
     };
     let global = state.config.read().await.scan.default_docs_dir.clone();
     let root = crate::core::scanner::resolve_host_path(&path);
@@ -832,9 +846,14 @@ pub async fn save_briefing_form(
     // refuses with the shared `DOCS_BUSY` while the audit holds the lease.
     match save_briefing_answers(&state, &id, form).await {
         Ok(()) => Json(ApiResponse::ok(true)).into_response(),
-        Err(BriefingSaveError::Busy(reason)) => {
-            (StatusCode::CONFLICT, Json(ApiResponse::<bool>::err(reason))).into_response()
-        }
+        Err(BriefingSaveError::Busy(reason)) => (
+            StatusCode::CONFLICT,
+            Json(ApiResponse::<bool>::err_coded(
+                ApiErrorCode::AuditBusy,
+                reason,
+            )),
+        )
+            .into_response(),
         Err(BriefingSaveError::DocsDir(reason)) => (
             StatusCode::BAD_REQUEST,
             Json(ApiResponse::<bool>::err_coded(
@@ -845,10 +864,17 @@ pub async fn save_briefing_form(
             .into_response(),
         Err(BriefingSaveError::ExistingDocs(reason) | BriefingSaveError::Rules(reason)) => (
             StatusCode::BAD_REQUEST,
-            Json(ApiResponse::<bool>::err(reason)),
+            Json(ApiResponse::<bool>::err_coded(
+                ApiErrorCode::BriefingRules,
+                reason,
+            )),
         )
             .into_response(),
-        Err(error) => Json(ApiResponse::<bool>::err(error.message())).into_response(),
+        Err(error) => Json(ApiResponse::<bool>::err_coded(
+            ApiErrorCode::BriefingSave,
+            error.message(),
+        ))
+        .into_response(),
     }
 }
 

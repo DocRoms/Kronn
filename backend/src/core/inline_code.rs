@@ -244,13 +244,7 @@ fn untrusted_in(text: &str) -> Option<Option<String>> {
 /// The recipe shown with every refusal.
 pub fn safe_recipe(path: &str) -> String {
     format!(
-        "passez la valeur en argument séparé après le script, que l'interpréteur ne lit jamais \
-         comme du code ni comme une option : `exec_args=[\"-c\", \"echo \\\"$1\\\"\", \"_\", \"{{{{{path}}}}}\"]` \
-         pour un shell, `[\"-c\", \"import sys; print(sys.argv[1])\", \"{{{{{path}}}}}\"]` pour Python, \
-         `[\"-e\", \"console.log(process.argv[1])\", \"--\", \"{{{{{path}}}}}\"]` pour Node (le `--` est \
-         obligatoire), sans autre option, ou via `exec_stdin` à un programme de données ou à \
-         l'une de ces formes (code inline ou script donné). Écrite par un agent, la ligne attend \
-         ensuite qu'un humain approuve l'étape dans l'éditeur"
+        "Pass the value as a separate argument after the script so the interpreter treats it as data. Use `exec_args=[\"-c\", \"echo \\\"$1\\\"\", \"_\", \"{{{{{path}}}}}\"]` for a shell, `[\"-c\", \"import sys; print(sys.argv[1])\", \"{{{{{path}}}}}\"]` for Python or `[\"-e\", \"console.log(process.argv[1])\", \"--\", \"{{{{{path}}}}}\"]` for Node (the `--` is required), without extra options. You can also use `exec_stdin` with a program or script that reads data from stdin. If an agent wrote the command, a human must approve the step in the editor"
     )
 }
 
@@ -262,7 +256,7 @@ pub fn validation_error(
     trust: impl Into<Trust>,
 ) -> Option<String> {
     refusal(
-        &format!("Étape {} « {step} »", StepType::Exec.interface_term()),
+        &format!("Step {} “{step}”", StepType::Exec.interface_term_en()),
         cmd,
         args,
         &trust.into(),
@@ -279,14 +273,14 @@ pub fn quick_exec_validation_error(
     trust: impl Into<Trust>,
 ) -> Option<String> {
     let message = refusal(
-        &format!("Action rapide CLI « {name} »"),
+        &format!("CLI quick action “{name}”"),
         cmd,
         args,
         &trust.into(),
     )?;
     Some(match suggest_args(cmd, args) {
         Ok(fixed) => format!(
-            "{message} Arguments proposés : {}",
+            "{message} Suggested arguments are {}",
             serde_json::to_string(&fixed).unwrap_or_default()
         ),
         Err(_) => message,
@@ -302,24 +296,18 @@ fn refusal(subject: &str, cmd: &str, args: &[String], trust: &Trust) -> Option<S
     }
     match finding {
         InlineFinding::Malformed => Some(format!(
-            "{subject} : le code inline de `{cmd}` contient un placeholder mal formé."
+            "{subject} — The inline code for `{cmd}` contains a malformed placeholder."
         )),
         InlineFinding::Untrusted(path) => Some(format!(
-            "{subject} : le script inline de `{cmd}` interpole `{{{{{path}}}}}` — \
-             dans du code, une valeur peut toujours être exécutée (heredoc, eval, guillemets), \
-             même filtrée par `|sh`. {}.",
+            "{subject} — The inline script for `{cmd}` interpolates `{{{{{path}}}}}`. Even with `|sh`, the value could execute as code inside a heredoc, eval or quotes. {}.",
             safe_recipe(&path)
         )),
         InlineFinding::OptionPosition(path) => Some(format!(
-            "{subject} : `{{{{{path}}}}}` est à une position où `{cmd}` lit encore ses options — \
-             une fois rendue, la valeur pourrait devenir une option ou du code (`-c`, `--eval=…`). \
-             {}.",
+            "{subject} — `{cmd}` still reads options at the position of `{{{{{path}}}}}`. The rendered value could become an option or code (`-c`, `--eval=…`). {}.",
             safe_recipe(&path)
         )),
         InlineFinding::TemplatedExecutable(path) => Some(format!(
-            "{subject} : `{{{{{path}}}}}` choisirait le programme exécuté — le programme d'une \
-             étape Exec (et celui qu'un `env`, `sudo`, `xargs`, `find -exec` ou `docker run` \
-             lance) doit être écrit en clair ; seules ses données peuvent venir d'une valeur."
+            "{subject} — `{{{{{path}}}}}` would select the program to run. Name the executable explicitly, including any program started by `env`, `sudo`, `xargs`, `find -exec` or `docker run`. Only data may come from a template."
         )),
         InlineFinding::UnmodelledProgram(program, path) => {
             Some(unmodelled_message(subject, &program, &path))
@@ -330,10 +318,7 @@ fn refusal(subject: &str, cmd: &str, args: &[String], trust: &Trust) -> Option<S
 /// The refusal for a value reaching an unmodelled program, with what to do.
 pub(crate) fn unmodelled_message(subject: &str, program: &str, path: &str) -> String {
     format!(
-        "{subject} : `{{{{{path}}}}}` est passé à `{program}` dans une ligne que Kronn ne vérifie \
-         pas seul. Un humain doit approuver cette étape dans l'éditeur (« {program} reçoit des \
-         valeurs du run ; je confirme qu'il traite ses arguments comme de simples données »). \
-         Une ligne écrite par un agent attend toujours cette approbation."
+        "{subject} — The command passes `{{{{{path}}}}}` to `{program}`. Kronn cannot verify how it uses the value. A human must confirm in the step editor that `{program}` treats the arguments as data and approve the step. Commands written by agents always require this approval."
     )
 }
 
@@ -365,25 +350,16 @@ pub fn quick_exec_approval_needed(
     if agent_written && !approved && finding.is_none() {
         let program = command.trim().to_string();
         let message = format!(
-            "Action rapide CLI « {name} » en attente d'activation : ligne écrite par un agent, elle lance \
-             `{program}` avec des arguments qu'aucun humain n'a relus. Rien ne tourne avant qu'un \
-             humain l'active : bouton « Activer » de la carte dans la room où elle a été créée, \
-             panneau « En attente d'activation » de la page du workflow, ou Automatisation → \
-             Actions rapides CLI → « {name} » (case d'activation). Un agent ne peut pas l'activer."
+            "CLI quick action “{name}” needs activation. An agent wrote this command for `{program}` and a human must review its arguments before it can run. Choose “Activate” on the card in the original room, in the “Waiting to be activated” panel in Workflows or under Automation → CLI quick actions → “{name}”. An agent cannot activate it."
         );
         return Some((program, message));
     }
     match finding? {
         InlineFinding::UnmodelledProgram(program, path) => {
             let message = format!(
-                "Action rapide CLI « {name} » en attente d'activation : `{{{{{path}}}}}` est passé à \
-                 `{program}`, que Kronn ne vérifie pas seul{}. Rien ne tourne avant qu'un humain \
-                 l'active : bouton « Activer » de la carte dans la room où elle a été créée, \
-                 panneau « En attente d'activation » de la page du workflow, ou \
-                 Automatisation → Actions rapides CLI → « {name} » (case « {program} reçoit des valeurs \
-                 du run ; je confirme qu'il traite ses arguments comme de simples données »).",
+                "CLI quick action “{name}” needs activation. The command passes `{{{{{path}}}}}` to `{program}`. Kronn cannot verify how it uses the value{}. A human must confirm that `{program}` treats its arguments as data. Choose “Activate” on the card in the original room, in the “Waiting to be activated” panel in Workflows or under Automation → CLI quick actions → “{name}”.",
                 if agent_written {
-                    " (ligne écrite par un agent)"
+                    " (an agent wrote this command)"
                 } else {
                     ""
                 }
@@ -428,22 +404,15 @@ pub fn saved_quick_exec_waiting(item: &crate::models::QuickExec) -> Option<(Stri
     // VM runtime client) waits for a human: the run withdraws the approval
     // (`api::quick_execs::refuse_saved_line_at_run`), and it is listed now.
     if crate::core::argv_roles::level_never_approves(&item.command, &item.args) {
-        // One language per message: the reason in French.
         let reason = if crate::core::argv_roles::is_runtime_client(&item.command) {
-            "elle pilote un runtime de conteneurs ou de VM, dont le démon tourne hors du sandbox \
-             du coffre"
+            "it controls a container or VM runtime whose daemon runs outside the vault sandbox"
         } else {
-            "un argument nomme un programme à lancer"
+            "an argument names a program to run"
         };
         return Some((
             program.clone(),
             format!(
-                "Action rapide CLI « {name} » en attente d'activation : un niveau de confiance l'a \
-                 approuvée avant la règle, mais un niveau ne l'approuve pas ({reason}). Ligne \
-                 écrite par un agent, elle lance `{program}` : rien ne tourne avant qu'un humain \
-                 l'active (bouton « Activer » de la carte dans la room où elle a été créée, \
-                 panneau « En attente d'activation » de la page du workflow, ou \
-                 Automatisation → Actions rapides CLI → « {name} »). Un agent ne peut pas l'activer."
+                "CLI quick action “{name}” needs activation. A trust level approved this command for `{program}` under an older rule. It now requires human approval because {reason}. Choose “Activate” on the card in the original room, in the “Waiting to be activated” panel in Workflows or under Automation → CLI quick actions → “{name}”. An agent cannot activate it."
             ),
         ));
     }
@@ -456,12 +425,7 @@ pub fn saved_quick_exec_waiting(item: &crate::models::QuickExec) -> Option<(Stri
     Some((
         program.clone(),
         format!(
-            "Action rapide CLI « {name} » en attente d'activation : un niveau de confiance l'a approuvée \
-             pour qu'elle tourne sous le sandbox du coffre, et aucun n'est actif ({missing}). \
-             Ligne écrite par un agent, elle lance `{program}` : rien ne tourne avant qu'un humain \
-             l'active (bouton « Activer » de la carte dans la room où elle a été créée, panneau \
-             « En attente d'activation » de la page du workflow, ou Automatisation → Actions rapides CLI \
-             → « {name} »). Un agent ne peut pas l'activer."
+            "CLI quick action “{name}” needs activation. The trust level approved the agent's command for `{program}` with the vault sandbox, which is currently unavailable ({missing}). A human must choose “Activate” on the card in the original room, in the “Waiting to be activated” panel in Workflows or under Automation → CLI quick actions → “{name}”. An agent cannot activate it."
         ),
     ))
 }
@@ -567,8 +531,7 @@ pub(crate) fn approval_message(
 ) -> String {
     if agent_written {
         format!(
-            "{subject} : écrite par un agent, cette ligne passe `{{{{{path}}}}}` à `{program}` ; \
-             elle est en attente d'activation et ne tourne pas avant que vous l'activiez dans l'éditeur."
+            "{subject} — The command written by an agent passes `{{{{{path}}}}}` to `{program}`. It needs activation in the editor before it can run."
         )
     } else {
         unmodelled_message(subject, program, path)
@@ -601,8 +564,8 @@ pub fn classify_step(step: &WorkflowStep, on_failure: bool) -> Vec<UnsafeExecSte
                 None,
                 Some(approval_message(
                     &format!(
-                        "Étape {} « {} »",
-                        StepType::Exec.interface_term(),
+                        "Step {} “{}”",
+                        StepType::Exec.interface_term_en(),
                         step.name
                     ),
                     program,
@@ -654,17 +617,15 @@ pub fn classify_step(step: &WorkflowStep, on_failure: bool) -> Vec<UnsafeExecSte
                     let manual_fix = match &unmodelled {
                         Some(program) => approval_message(
                             &format!(
-                                "Étape {} « {} » (stdin)",
-                                StepType::Exec.interface_term(),
+                                "Step {} “{}” (stdin)",
+                                StepType::Exec.interface_term_en(),
                                 step.name
                             ),
                             program,
                             placeholder.trim_start_matches("{{").trim_end_matches("}}"),
                             trust.agent_written,
                         ),
-                        None => "correction manuelle requise : le programme lit son code sur \
-                                 stdin ; donnez-lui un script ou du code inline sans valeur, et \
-                                 passez la valeur en argument séparé"
+                        None => "Manual fix required. The program reads code from stdin. Provide a script or inline code without template values, then pass the value as a separate argument."
                             .into(),
                     };
                     found.push(UnsafeExecStep {
@@ -725,19 +686,16 @@ pub fn stdin_validation_error(
         }
         return Some(unmodelled_message(
             &format!(
-                "Étape {} « {step} » (stdin)",
-                StepType::Exec.interface_term()
+                "Step {} “{step}” (stdin)",
+                StepType::Exec.interface_term_en()
             ),
             &program,
             path.trim_start_matches("{{").trim_end_matches("}}"),
         ));
     }
     Some(format!(
-        "Étape {} « {step} » : `{cmd}` lit son programme sur stdin, et `exec_stdin` y place \
-         `{path}` — la valeur serait exécutée. Donnez le code au programme (script ou code inline \
-         sans valeur) et passez la valeur en argument séparé, ou faites lire stdin par un code qui \
-         la traite comme des données (`[\"-c\", \"import sys; print(sys.stdin.read())\"]`).",
-        StepType::Exec.interface_term()
+        "Step {} “{step}” — `{cmd}` reads its program from stdin, so it would execute `{path}` from `exec_stdin`. Supply a script or inline code without template values. Pass the value as a separate argument or read stdin as data, for example `[\"-c\", \"import sys; print(sys.stdin.read())\"]`.",
+        StepType::Exec.interface_term_en()
     ))
 }
 
@@ -782,7 +740,7 @@ fn stdin_finding(cmd: &str, args: &[String], stdin: &str, trust: &Trust) -> Opti
     }
     Some(match finding {
         Some(path) => format!("{{{{{path}}}}}"),
-        None => "un placeholder mal formé".to_string(),
+        None => "a malformed placeholder".to_string(),
     })
 }
 
@@ -824,13 +782,13 @@ pub fn runtime_refusal(step: &WorkflowStep) -> Option<String> {
     let finding = classify_step(step, false).into_iter().next()?;
     if finding.reason == "unmodelled_program" {
         return Some(format!(
-            "Exec step `{}` refusé avant exécution — {}",
+            "Exec step `{}` was refused before execution — {}",
             step.name,
             finding.manual_fix.unwrap_or_default()
         ));
     }
     let what = if finding.placeholder.is_empty() {
-        "un placeholder mal formé".to_string()
+        "a malformed placeholder".to_string()
     } else {
         format!("`{}`", finding.placeholder)
     };
@@ -840,11 +798,7 @@ pub fn runtime_refusal(step: &WorkflowStep) -> Option<String> {
         _ => "",
     };
     Some(format!(
-        "Exec step `{}`{phase} refusé avant exécution : `{}` reçoit {what} dans son code (inline ou \
-         stdin) ou là où il lit encore ses options, qu'une valeur hostile (titre de ticket, sortie d'étape) \
-         pourrait faire exécuter. \
-         Ouvrez le workflow et appliquez la correction proposée (« Proposer une correction »), \
-         ou {}.",
+        "Exec step `{}`{phase} was refused before execution. `{}` receives {what} as inline code, on stdin or where it reads options. A ticket title or step output could run as code. Open the workflow and apply the suggested fix (“Suggest a fix”). {}.",
         step.name,
         finding.command,
         safe_recipe(
@@ -1498,10 +1452,7 @@ pub fn rendered_refusal(
         .or(option_like)
         .or(emptied)?;
     Some(format!(
-        "Exec step `{step}` refusé avant exécution : l'argument #{index} de `{cmd}` vient d'une \
-         valeur extérieure et tombe là où `{cmd}` lit encore des options ou du code. Ouvrez le \
-         workflow et appliquez la correction proposée, ou faites approuver l'étape par un humain \
-         dans l'éditeur."
+        "Exec step `{step}` was refused before execution. Argument #{index} of `{cmd}` comes from an external value where the program still reads options or code. Open the workflow and apply the suggested fix or ask a human to approve the step in the editor."
     ))
 }
 
@@ -1524,7 +1475,7 @@ fn placeholders(script: &str) -> Result<Vec<Placeholder>, String> {
     while let Some(open) = script[offset..].find("{{") {
         let start = offset + open;
         let Some(close) = script[start + 2..].find("}}") else {
-            return Err("un placeholder n'est pas fermé".into());
+            return Err("A placeholder is missing its closing braces.".into());
         };
         let end = start + 2 + close + 2;
         let inner = script[start + 2..end - 2].trim();
@@ -1567,9 +1518,9 @@ pub(crate) fn suggest_args(cmd: &str, args: &[String]) -> Result<Vec<String>, St
                 .unwrap_or(true)
         })
         .collect();
-    let manual = |why: &str| Err(format!("correction manuelle requise : {why}"));
+    let manual = |why: &str| Err(format!("Manual fix required. {why}"));
     let [code] = unsafe_codes.as_slice() else {
-        return manual("plusieurs arguments de code interpolent une valeur");
+        return manual("Several code arguments interpolate a value.");
     };
     if code.attached
         || code.index == 0
@@ -1578,15 +1529,14 @@ pub(crate) fn suggest_args(cmd: &str, args: &[String]) -> Result<Vec<String>, St
             attached: false,
         })
     {
-        return manual("le code est collé à son option (`-cCODE`, `--eval=CODE`)");
+        return manual("The code is attached to its option (`-cCODE`, `--eval=CODE`).");
     }
     let script = &args[code.index];
     let rest = &args[code.index + 1..];
     let rewritten = if is_shell(cmd) {
         // Only `-c SCRIPT` is trusted: shell flags move into the script.
         let flags = shell_set_flags(&args[..code.index]).ok_or_else(|| {
-            "correction manuelle requise : une option du shell n'a pas d'équivalent `set`"
-                .to_string()
+            "Manual fix required. A shell option has no `set` equivalent.".to_string()
         })?;
         let script = if flags.is_empty() {
             script.clone()
@@ -1599,11 +1549,11 @@ pub(crate) fn suggest_args(cmd: &str, args: &[String]) -> Result<Vec<String>, St
     } else if is_node(cmd) {
         rewrite_literals(&args[..code.index], script, rest, Language::Node)
     } else {
-        manual("aucune réécriture automatique pour cet interpréteur")
+        manual("Kronn cannot rewrite code for this interpreter automatically.")
     }?;
     // Never suggest a line the validator would still refuse.
     if first_unsafe_placeholder(cmd, &rewritten).is_some() {
-        return manual("la réécriture laisserait une valeur dans le code");
+        return manual("The rewrite would leave a value in the code.");
     }
     Ok(rewritten)
 }
@@ -1654,12 +1604,11 @@ fn shell_set_flags(head: &[String]) -> Option<String> {
 /// in single quotes, a heredoc, a command substitution or an `eval`, or when
 /// the script reads the whole argument list.
 fn rewrite_shell(head: &[String], script: &str, rest: &[String]) -> Result<Vec<String>, String> {
-    let manual = |why: &str| Err(format!("correction manuelle requise : {why}"));
+    let manual = |why: &str| Err(format!("Manual fix required. {why}"));
     if script.contains("<<") {
-        return manual("le script contient un heredoc");
+        return manual("The script contains a heredoc.");
     }
-    let found =
-        placeholders(script).map_err(|why| format!("correction manuelle requise : {why}"))?;
+    let found = placeholders(script).map_err(|why| format!("Manual fix required. {why}"))?;
     let mut bare = script.to_string();
     for placeholder in found.iter().rev() {
         bare.replace_range(placeholder.start..placeholder.end, " ");
@@ -1668,13 +1617,13 @@ fn rewrite_shell(head: &[String], script: &str, rest: &[String]) -> Result<Vec<S
         .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
         .collect();
     if words.contains(&"eval") || words.contains(&"shift") {
-        return manual("le script utilise `eval` ou `shift`");
+        return manual("The script uses `eval` or `shift`.");
     }
     if ["$@", "$*", "$#", "${@", "${*", "${#"]
         .iter()
         .any(|token| script.contains(token))
     {
-        return manual("le script lit la liste de ses arguments");
+        return manual("The script reads its argument list.");
     }
     // A program that reads its own code (Python, awk, jq…) may receive the
     // value inside that code; only a value that is plainly a shell word stays.
@@ -1705,25 +1654,27 @@ fn rewrite_shell(head: &[String], script: &str, rest: &[String]) -> Result<Vec<S
             ShellContext::Plain | ShellContext::Double { whole: true }
                 if nested && !value_word_is_data(script, placeholder.start) =>
             {
-                return manual("la valeur est passée à une option ou à un interpréteur imbriqué")
+                return manual("An option or a nested interpreter receives the value.")
             }
             ShellContext::Double { .. } if placeholder.shell_filter => {
-                return manual("`|sh` entre guillemets doubles")
+                return manual("The `|sh` filter is inside double quotes.")
             }
-            ShellContext::Double { whole: false } if nested => return manual(
-                "la valeur est dans une chaîne qu'un interpréteur imbriqué peut lire comme du code",
-            ),
+            ShellContext::Double { whole: false } if nested => {
+                return manual(
+                    "A nested interpreter could read the string containing the value as code.",
+                )
+            }
             // Unquoted, the original word-splits and globs the value (an
             // empty value vanishes, spaces collapse): `"$1"` would not be
             // equivalent. A `|sh` value was already one quoted word.
             ShellContext::Plain if placeholder.shell_filter => false,
             ShellContext::Plain => {
-                return manual("une valeur hors guillemets (le shell la découpe en mots)")
+                return manual("The shell splits the unquoted value into words.")
             }
             ShellContext::Double { .. } => true,
-            ShellContext::Single => return manual("une valeur entre guillemets simples"),
+            ShellContext::Single => return manual("The value is inside single quotes."),
             ShellContext::Substitution => {
-                return manual("une valeur dans une substitution de commande")
+                return manual("The value is inside a command substitution.")
             }
         };
         let n = match numbered
@@ -1901,9 +1852,7 @@ fn shell_contexts(script: &str, found: &[Placeholder]) -> Result<Vec<ShellContex
     }
     contexts.extend(next.map(|_| ShellContext::Substitution));
     if single || !stack.is_empty() {
-        return Err(
-            "correction manuelle requise : les guillemets du script ne sont pas équilibrés".into(),
-        );
+        return Err("Manual fix required. The script has unbalanced quotes.".into());
     }
     Ok(contexts)
 }
@@ -1924,9 +1873,8 @@ fn rewrite_literals(
     rest: &[String],
     language: Language,
 ) -> Result<Vec<String>, String> {
-    let manual = |why: &str| Err(format!("correction manuelle requise : {why}"));
-    let found =
-        placeholders(script).map_err(|why| format!("correction manuelle requise : {why}"))?;
+    let manual = |why: &str| Err(format!("Manual fix required. {why}"));
+    let found = placeholders(script).map_err(|why| format!("Manual fix required. {why}"))?;
     // Python: argv[0] is `-c` and everything after the code is data, so new
     // values follow the existing ones. Node keeps parsing options after `-e`
     // until `--` (which it drops from process.argv): the values go after a
@@ -1935,7 +1883,7 @@ fn rewrite_literals(
         Language::Python => (rest.len() + 1, rest.to_vec()),
         Language::Node if rest.is_empty() => (1, vec!["--".to_string()]),
         Language::Node if rest[0] == "--" => (rest.len(), rest.to_vec()),
-        Language::Node => return manual("des arguments existants suivent le code sans `--`"),
+        Language::Node => return manual("Existing arguments follow the code without `--`."),
     };
     let mut numbered: Vec<(String, usize)> = Vec::new();
     let mut rewritten = String::with_capacity(script.len());
@@ -1946,28 +1894,28 @@ fn rewrite_literals(
             continue;
         }
         if placeholder.shell_filter {
-            return manual("`|sh` dans du code non shell");
+            return manual("The `|sh` filter is only for shell code.");
         }
         let before = script[..placeholder.start].chars().next_back();
         let after = script[placeholder.end..].chars().next();
         let quote = match (before, after) {
             (Some(q @ ('\'' | '"')), Some(a)) if a == q => q,
-            _ => return manual("la valeur n'est pas une chaîne littérale entière"),
+            _ => return manual("The value must occupy an entire string literal."),
         };
         let literal_start = placeholder.start - 1;
         if openings[index] != Some(literal_start) {
-            return manual("la valeur n'est pas une chaîne littérale entière");
+            return manual("The value must occupy an entire string literal.");
         }
         let prefix = script[..literal_start].chars().next_back();
         if prefix.is_some_and(|p| p.is_ascii_alphanumeric() || p == '_' || p == quote || p == '\\')
         {
-            return manual("chaîne préfixée, triple ou échappée");
+            return manual("The string is prefixed, triple-quoted or escaped.");
         }
         if script[placeholder.end + 1..].starts_with(quote) {
-            return manual("chaîne triple");
+            return manual("The string is triple-quoted.");
         }
         if literal_start < cursor {
-            return manual("deux valeurs dans la même chaîne");
+            return manual("The string contains two values.");
         }
         let n = match numbered
             .iter()
@@ -1991,7 +1939,7 @@ fn rewrite_literals(
     rewritten.push_str(&script[cursor..]);
     if language == Language::Python && !rewritten.contains("import sys") {
         if rewritten.trim_start().starts_with("from __future__") {
-            return manual("le script commence par `from __future__`");
+            return manual("The script starts with `from __future__`.");
         }
         rewritten = format!("import sys\n{rewritten}");
     }
@@ -2114,9 +2062,7 @@ fn literal_openings(
     }
     openings.extend(next.map(|_| None));
     if !matches!(state, State::Code | State::Comment { block: false }) {
-        return Err(
-            "correction manuelle requise : les chaînes du script ne sont pas fermées".into(),
-        );
+        return Err("Manual fix required. The script has unclosed strings.".into());
     }
     Ok(openings)
 }
@@ -2176,7 +2122,7 @@ mod tests {
         let check = |cmd, line: &[&str], expected: &[&str]| {
             let suggestion = suggest_args(cmd, &args(line));
             if cfg!(windows) {
-                assert!(suggestion.unwrap_err().contains("correction manuelle"));
+                assert!(suggestion.unwrap_err().contains("Manual fix required"));
                 assert!(matches!(
                     first_unsafe_placeholder(cmd, &args(expected)),
                     Some(InlineFinding::UnmodelledProgram(..))
@@ -2193,14 +2139,14 @@ mod tests {
         // Unquoted, the original word-splits the value: not equivalent.
         assert!(suggest_args("bash", &args(&["-c", "echo {{x}}"]))
             .unwrap_err()
-            .contains("hors guillemets"));
+            .contains("unquoted value"));
         assert_eq!(
             suggest_args(
                 "bash",
                 &args(&["-ec", "printf '%s' \"a={{a}} b={{b|sh}}\" {{a}} {{run.id}}"])
             )
             .unwrap_err(),
-            "correction manuelle requise : `|sh` entre guillemets doubles"
+            "Manual fix required. The `|sh` filter is inside double quotes."
         );
         check(
             "bash",
@@ -2269,10 +2215,7 @@ mod tests {
                 "{cmd} {line:?}"
             );
             let reason = suggest_args(cmd, &line).unwrap_err();
-            assert!(
-                reason.starts_with("correction manuelle requise"),
-                "{cmd} {line:?}"
-            );
+            assert!(reason.starts_with("Manual fix required"), "{cmd} {line:?}");
         }
     }
 
@@ -3096,10 +3039,7 @@ mod tests {
             args(&["-e", "console.log(process.argv[2])", "--", "a", "{{x}}"])
         );
         let reason = suggest_args("node", &args(&["-e", "console.log('{{x}}')", "a"])).unwrap_err();
-        assert!(
-            reason.starts_with("correction manuelle requise"),
-            "{reason}"
-        );
+        assert!(reason.starts_with("Manual fix required"), "{reason}");
     }
 
     /// Runs `cmd line` with the template values set; `None` when the
@@ -3420,11 +3360,11 @@ mod tests {
             quick_exec_approval_needed("Compter", "wc", &args(&["-l", "/etc/hosts"]), false, true)
                 .expect("an agent's line waits for a human");
         assert!(
-            message.starts_with("Action rapide CLI « Compter » en attente d'activation"),
+            message.starts_with("CLI quick action “Compter” needs activation"),
             "{message}"
         );
         assert!(
-            message.contains("Automatisation → Actions rapides CLI → « Compter »"),
+            message.contains("Automation → CLI quick actions → “Compter”"),
             "{message}"
         );
         assert!(!message.contains("Quick Exec"), "{message}");

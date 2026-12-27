@@ -9,7 +9,7 @@ use axum::{
 };
 use chrono::Utc;
 
-use crate::models::ApiResponse;
+use crate::models::{ApiErrorCode, ApiResponse};
 use crate::AppState;
 
 /// Longest reason kept, in characters.
@@ -142,7 +142,8 @@ pub async fn accept_audit_step(
 ) -> Json<ApiResponse<AcceptAuditStepResponse>> {
     // A human decision: never an agent's, whatever route list lets it through.
     if crate::core::bridge_token::agent_authored(&bridge, &marker) {
-        return Json(ApiResponse::err(
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::AuditHuman,
             "Accepting an audit step is a human decision: refused to an agent's bridge token.",
         ));
     }
@@ -165,27 +166,45 @@ pub async fn accept_audit_step(
         .await;
     let (project, run, latest, steps) = match loaded {
         Ok(loaded) => loaded,
-        Err(e) => return Json(ApiResponse::err(format!("db: {e}"))),
+        Err(e) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::AuditRead,
+                format!("db: {e}"),
+            ))
+        }
     };
     let Some(project) = project else {
-        return Json(ApiResponse::err("Project not found"));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::ProjectMissing,
+            "Project not found",
+        ));
     };
     let Some(run) = run.filter(|run| run.project_id == project.id) else {
-        return Json(ApiResponse::err("Audit run not found for this project"));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::AuditNoRun,
+            "Audit run not found for this project",
+        ));
     };
     if latest.as_ref().map(|l| l.id.as_str()) != Some(run.id.as_str()) {
-        return Json(ApiResponse::err(
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::AuditLatest,
             "Only a step of the project's latest audit run can be accepted.",
         ));
     }
     if run.status != "Interrupted" {
-        return Json(ApiResponse::err(format!(
-            "The run is {}: only a step of an interrupted run can be accepted.",
-            run.status
-        )));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::AuditInterrupted,
+            format!(
+                "The run is {}: only a step of an interrupted run can be accepted.",
+                run.status
+            ),
+        ));
     }
     let Some(kind) = crate::models::AuditKind::from_label(&run.kind) else {
-        return Json(ApiResponse::err(format!("Unknown audit kind {}", run.kind)));
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::AuditKind,
+            format!("Unknown audit kind {}", run.kind),
+        ));
     };
     let chain = super::steps_for(
         kind,
@@ -195,15 +214,23 @@ pub async fn accept_audit_step(
     );
     let total = chain.len() as u32;
     if !(1..=total).contains(&step) {
-        return Json(ApiResponse::err(format!(
-            "Step {step} is not part of this {total}-step audit."
-        )));
+        return Json(
+            ApiResponse::err_coded(
+                ApiErrorCode::AuditStepMissing,
+                format!("Step {step} is not part of this {total}-step audit."),
+            )
+            .with_error_params([("step".into(), step.to_string())].into()),
+        );
     }
     let done = super::full::already_succeeded_step_indices(&steps);
     if done.contains(&step) {
-        return Json(ApiResponse::err(format!(
-            "Step {step} is already done: only a failed step can be accepted."
-        )));
+        return Json(
+            ApiResponse::err_coded(
+                ApiErrorCode::AuditStepDone,
+                format!("Step {step} is already done: only a failed step can be accepted."),
+            )
+            .with_error_params([("step".into(), step.to_string())].into()),
+        );
     }
     let analysis_step = &chain[step as usize - 1];
     let project_root = crate::core::scanner::resolve_host_path(&project.path);
@@ -216,16 +243,16 @@ pub async fn accept_audit_step(
     match checked {
         Ok(Ok(())) => {}
         Ok(Err(TargetRefusal::Missing)) => {
-            return Json(ApiResponse::err(format!(
+            return Json(ApiResponse::err_coded(ApiErrorCode::AuditTargetMissing, format!(
                 "`{target}` is missing or empty: there is nothing to accept. Retry the step instead."
-            )))
+            )).with_error_params([("target".into(), target.to_string())].into()))
         }
         Ok(Err(TargetRefusal::Template)) => {
-            return Json(ApiResponse::err(format!(
+            return Json(ApiResponse::err_coded(ApiErrorCode::AuditTemplate, format!(
                 "`{target}` still holds template placeholders: it was never filled. Retry the step instead."
-            )))
+            )).with_error_params([("target".into(), target.to_string())].into()))
         }
-        Err(e) => return Json(ApiResponse::err(format!("target check failed: {e}"))),
+        Err(e) => return Json(ApiResponse::err_coded(ApiErrorCode::AuditTargetRead, format!("target check failed: {e}"))),
     }
 
     // KT-1211 (M4) — a step that failed for a reason that leaves its document
@@ -268,7 +295,7 @@ pub async fn accept_audit_step(
         if !diff.is_empty() {
             message.push_str(&format!("\n\nWhat the step changed in `{target}`:\n{diff}"));
         }
-        return Json(ApiResponse::err(message));
+        return Json(ApiResponse::err_coded(ApiErrorCode::AuditOverride, message));
     }
     let reason = match (blocker, reason) {
         (Some(blocker), Some(reason)) => Some(format!("override ({}): {reason}", blocker.label())),
@@ -279,7 +306,7 @@ pub async fn accept_audit_step(
     let lease =
         match crate::api::audit::docs_write::DocsWriteLease::acquire(&state, &project.id).await {
             Ok(lease) => lease,
-            Err(error) => return Json(ApiResponse::err(error)),
+            Err(error) => return Json(ApiResponse::err_coded(ApiErrorCode::AuditBusy, error)),
         };
     // The step now counts as done: its document is the human's call, no
     // longer marked partial.
@@ -334,16 +361,26 @@ pub async fn accept_audit_step(
     let steps = match written {
         Ok(Some((true, steps))) => steps,
         Ok(Some((false, _))) => {
-            return Json(ApiResponse::err(format!(
-                "Step {step} is already done: only a failed step can be accepted."
-            )))
+            return Json(
+                ApiResponse::err_coded(
+                    ApiErrorCode::AuditStepDone,
+                    format!("Step {step} is already done: only a failed step can be accepted."),
+                )
+                .with_error_params([("step".into(), step.to_string())].into()),
+            )
         }
         Ok(None) => {
-            return Json(ApiResponse::err(
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::AuditLatest,
                 "A newer audit run started meanwhile: accept a step of that run instead.",
             ))
         }
-        Err(e) => return Json(ApiResponse::err(format!("db: {e}"))),
+        Err(e) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::AuditAccept,
+                format!("db: {e}"),
+            ))
+        }
     };
     tracing::info!(
         target: "kronn::audit",

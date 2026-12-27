@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildApiMock } from '../../../test/apiMock';
+import { ApiRequestError } from '../../../lib/apiRequestError';
 import { MediaReferenceSettings } from '../MediaReferenceSettings';
 
 const api = vi.hoisted(() => ({ capabilities: vi.fn(), setReferenceLimit: vi.fn() }));
@@ -27,6 +28,14 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe('model reference settings', () => {
+  it('translates a failed connection lookup without enabling save', async () => {
+    api.capabilities.mockRejectedValue(new ApiRequestError('DB error', 'media_connection_read', { error: 'DB error' }));
+    render(<MediaReferenceSettings connectionId="conn" model="model-a" modality="image" t={t} />);
+    open();
+    expect(await screen.findByText('refusal.mediaConnectionRead')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'media.references.save' })).toBeDisabled();
+  });
+
   it('distinguishes unknown from zero, saves a limit and restores automatic detection', async () => {
     render(<MediaReferenceSettings connectionId="conn" model="model-a" modality="image" t={t} />);
     expect(api.capabilities).not.toHaveBeenCalled();
@@ -45,6 +54,22 @@ describe('model reference settings', () => {
     fireEvent.click(screen.getByRole('button', { name: 'media.references.save' }));
     await screen.findByText('media.references.unknown');
     expect(api.setReferenceLimit).toHaveBeenLastCalledWith(expect.objectContaining({ max_input_references: null }));
+  });
+
+  it('shows the advertised maximum and keeps a refused value editable', async () => {
+    api.setReferenceLimit.mockRejectedValue(new ApiRequestError('too many', 'media_reference_maximum', {
+      error_params: { max: '2' },
+    }));
+    render(<MediaReferenceSettings connectionId="conn" model="model-a" modality="image" t={t} />);
+    open();
+    await screen.findByText('media.references.unknown');
+    const limit = screen.getByLabelText('media.references.limit');
+    fireEvent.change(limit, { target: { value: '3' } });
+    fireEvent.click(screen.getByRole('button', { name: 'media.references.save' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('refusal.mediaReferenceMaximum:2');
+    expect(limit).toHaveValue(3);
+    expect(limit).toBeEnabled();
+    expect(api.setReferenceLimit).toHaveBeenCalledTimes(1);
   });
 
   it('guards repeated submissions and surfaces a refused limit', async () => {

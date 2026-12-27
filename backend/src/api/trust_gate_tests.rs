@@ -698,14 +698,14 @@ fn a_level_approved_agent_line_is_refused_at_run_time_once_the_sandbox_is_gone()
             crate::core::trust_sandbox::set_test_unavailable(None);
 
             let (_, message) = waiting.expect("waits without a sandbox");
-            assert!(message.contains("sandbox du coffre"), "{message}");
+            assert!(message.contains("vault sandbox"), "{message}");
             assert!(message.contains("bwrap was uninstalled"), "{message}");
             assert!(!run.success);
             assert_eq!(run.exit_code, None, "the program never started");
             assert!(
                 run.error
                     .as_deref()
-                    .is_some_and(|error| error.contains("en attente d'activation")),
+                    .is_some_and(|error| error.contains("needs activation")),
                 "{:?}",
                 run.error
             );
@@ -7599,10 +7599,10 @@ async fn the_run_time_block_recheck_holds_on_run_and_on_collect_api_data() {
         .unwrap();
     let run = run_saved(&state, &raced.id).await;
     let error = run.error.unwrap_or_default();
-    assert!(error.contains("a bloqué `touch`"), "/run: {error}");
+    assert!(error.contains("blocked `touch`"), "/run: {error}");
     let collected = collect_in_pa(&state, &collect_step(saved_source(&raced.id)), &["touch"]).await;
     assert!(
-        collected.contains("a bloqué `touch`"),
+        collected.contains("blocked `touch`"),
         "CollectApiData: {collected}"
     );
     assert!(!touched.exists(), "nothing ran");
@@ -8345,7 +8345,7 @@ async fn a_level_approved_runtime_client_line_is_held_at_run() {
     assert!(
         waiting
             .as_ref()
-            .is_some_and(|(_, message)| message.contains("en attente d'activation")),
+            .is_some_and(|(_, message)| message.contains("needs activation")),
         "listed for a human: {waiting:?}"
     );
     let run = run_saved(&state, &line.id).await;

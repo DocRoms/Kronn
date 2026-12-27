@@ -1,3 +1,4 @@
+import { ApiRequestError } from '../../lib/apiRequestError';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { projects } from '../../lib/api';
@@ -85,6 +86,17 @@ describe('ProjectDockerPanel', () => {
       output: '2026-08-30T08:00:00Z web ready',
       fetched_at: '2026-08-30T08:00:01Z',
     });
+  });
+
+  it('identifies a service that disappeared without repeating the action', async () => {
+    vi.mocked(projects.dockerAction).mockRejectedValueOnce(
+      new ApiRequestError('Unknown service', 'docker_service', { error_params: { service: 'worker' } }),
+    );
+    render(<ProjectDockerPanel projectId="project-1" toast={vi.fn()} onOpenConfig={vi.fn()} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'projects.docker.start' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('refusal.dockerService worker');
+    expect(projects.dockerAction).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('button', { name: 'projects.docker.start' })).toBeEnabled();
   });
 
   it('makes Start all the one solid button, in the accent primary, and no button green (KT-1899)', async () => {

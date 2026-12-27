@@ -8,7 +8,7 @@ import { Loader2, ShieldAlert } from 'lucide-react';
 import { useAsyncGuard } from '../hooks/useAsyncGuard';
 import { projects as projectsApi, trust as trustApi } from '../lib/api';
 import { isStrongDeclined } from '../lib/strongConfirm';
-import { userError } from '../lib/userError';
+import { refusalWithFallback, userError } from '../lib/userError';
 import type { ProjectValidationsAccess, ValidationsAccess } from '../types/generated';
 import { ConfirmDialog } from './ui/ConfirmDialog';
 // The note the instance raise shows without an authenticator, with its style.
@@ -38,7 +38,7 @@ export function ProjectValidationsAccessSetting({ projectId, t }: Props) {
     Promise.resolve()
       .then(() => projectsApi.validationsAccess(projectId))
       .then(value => { if (live) setState(value); })
-      .catch(e => { if (live) setError(userError(e)); });
+      .catch(e => { if (live) setError(refusalWithFallback(e, undefined, userError(e))); });
     return () => { live = false; };
   }, [projectId]);
 
@@ -57,7 +57,7 @@ export function ProjectValidationsAccessSetting({ projectId, t }: Props) {
       setConfirmingFull(false);
     } catch (e) {
       // Closing the code dialog is a choice, not a failure: nothing to report.
-      if (!isStrongDeclined(e)) setError(userError(e));
+      if (!isStrongDeclined(e)) setError(refusalWithFallback(e, undefined, userError(e)));
     } finally {
       setSaving(false);
     }

@@ -1,3 +1,4 @@
+import { ApiRequestError } from '../../lib/apiRequestError';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { projects } from '../../lib/api';
@@ -567,6 +568,32 @@ describe('SourceCodeViewer', () => {
       expect(projects.gitBlame).toHaveBeenCalledWith('project-1', 'src/main.rs');
     });
     expect(await screen.findByText(/Ada Lovelace/)).toBeInTheDocument();
+  });
+
+  it('shows a refused query and clears the error after a shorter search', async () => {
+    vi.mocked(projects.searchSourceFiles).mockRejectedValueOnce(
+      new ApiRequestError('too long', 'source_search_limit', { error_params: { max: '200' } }),
+    );
+    render(<SourceCodeViewer projectId="project-1" />);
+    const input = await screen.findByRole('textbox', { name: 'projects.source.search' });
+    fireEvent.change(input, { target: { value: 'é'.repeat(101) } });
+    expect(await screen.findByRole('alert')).toHaveTextContent('refusal.sourceSearchLimit 200');
+    expect(screen.queryByText('projects.docAi.noResults')).toBeNull();
+    expect(input).toHaveValue('é'.repeat(101));
+    fireEvent.change(input, { target: { value: 'println' } });
+    expect(await screen.findByText('1 / 1')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('keeps the folder visible after a refused exclusion', async () => {
+    vi.mocked(projects.setSourceExclusions).mockRejectedValueOnce(
+      new ApiRequestError('limit', 'source_exclusion_limit', { error_params: { max: '100' } }),
+    );
+    render(<SourceCodeViewer projectId="project-1" />);
+    await screen.findByText('main.rs');
+    fireEvent.click(screen.getByRole('button', { name: 'projects.source.excludeFolder src' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('refusal.sourceExclusionLimit 100');
+    expect(screen.getByText('main.rs')).toBeInTheDocument();
   });
 
   it('searches across the project source through the Rust endpoint', async () => {

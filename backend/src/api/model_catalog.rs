@@ -109,9 +109,10 @@ pub async fn list(State(state): State<AppState>) -> Json<ApiResponse<ModelCatalo
     {
         Ok(value) => value,
         Err(error) => {
-            return Json(ApiResponse::err(format!(
-                "Failed to list model targets: {error}"
-            )))
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::CatalogRead,
+                format!("Failed to list model targets: {error}"),
+            ))
         }
     };
     let usable = crate::workflows::run_preflight::usable_agents(&state).await;
@@ -127,16 +128,18 @@ pub async fn list(State(state): State<AppState>) -> Json<ApiResponse<ModelCatalo
                 if let Err(error) =
                     model_catalog::populate_reference_alerts(&state.db, &config, &mut view).await
                 {
-                    return Json(ApiResponse::err(format!(
-                        "Failed to inspect model catalog references: {error}"
-                    )));
+                    return Json(ApiResponse::err_coded(
+                        ApiErrorCode::CatalogRead,
+                        format!("Failed to inspect model catalog references: {error}"),
+                    ));
                 }
                 targets.push(view);
             }
             Err(error) => {
-                return Json(ApiResponse::err(format!(
-                    "Failed to read model catalog: {error}"
-                )))
+                return Json(ApiResponse::err_coded(
+                    ApiErrorCode::CatalogRead,
+                    format!("Failed to read model catalog: {error}"),
+                ))
             }
         }
     }
@@ -150,16 +153,18 @@ pub async fn list(State(state): State<AppState>) -> Json<ApiResponse<ModelCatalo
                 if let Err(error) =
                     model_catalog::populate_reference_alerts(&state.db, &config, &mut view).await
                 {
-                    return Json(ApiResponse::err(format!(
-                        "Failed to inspect model catalog references: {error}"
-                    )));
+                    return Json(ApiResponse::err_coded(
+                        ApiErrorCode::CatalogRead,
+                        format!("Failed to inspect model catalog references: {error}"),
+                    ));
                 }
                 targets.push(view);
             }
             Err(error) => {
-                return Json(ApiResponse::err(format!(
-                    "Failed to read model catalog: {error}"
-                )))
+                return Json(ApiResponse::err_coded(
+                    ApiErrorCode::CatalogRead,
+                    format!("Failed to read model catalog: {error}"),
+                ))
             }
         }
     }
@@ -198,15 +203,17 @@ pub async fn refresh(
             if let Err(error) =
                 model_catalog::populate_reference_alerts(&state.db, &config, &mut view).await
             {
-                return Json(ApiResponse::err(format!(
-                    "Failed to inspect model catalog references: {error}"
-                )));
+                return Json(ApiResponse::err_coded(
+                    ApiErrorCode::CatalogRefresh,
+                    format!("Failed to inspect model catalog references: {error}"),
+                ));
             }
             Json(ApiResponse::ok(view))
         }
-        Err(error) => Json(ApiResponse::err(format!(
-            "Failed to refresh model catalog: {error}"
-        ))),
+        Err(error) => Json(ApiResponse::err_coded(
+            ApiErrorCode::CatalogRefresh,
+            format!("Failed to refresh model catalog: {error}"),
+        )),
     }
 }
 
@@ -225,9 +232,10 @@ pub async fn create_manual(
     {
         Ok(Some(entry)) => {
             if let Err(error) = model_catalog::refresh_runtime_cache(&state.db).await {
-                return Json(ApiResponse::err(format!(
-                    "Model saved, but runtime cache refresh failed: {error}"
-                )));
+                return Json(ApiResponse::err_coded(
+                    ApiErrorCode::CatalogSaved,
+                    format!("Model saved, but runtime cache refresh failed: {error}"),
+                ));
             }
             Json(ApiResponse::ok(entry))
         }
@@ -258,9 +266,10 @@ pub async fn update_manual(
     {
         Ok(Some(entry)) => {
             if let Err(error) = model_catalog::refresh_runtime_cache(&state.db).await {
-                return Json(ApiResponse::err(format!(
-                    "Model saved, but runtime cache refresh failed: {error}"
-                )));
+                return Json(ApiResponse::err_coded(
+                    ApiErrorCode::CatalogSaved,
+                    format!("Model saved, but runtime cache refresh failed: {error}"),
+                ));
             }
             Json(ApiResponse::ok(entry))
         }
@@ -286,9 +295,10 @@ pub async fn delete_manual(
     {
         Ok(true) => {
             if let Err(error) = model_catalog::refresh_runtime_cache(&state.db).await {
-                return Json(ApiResponse::err(format!(
-                    "Model deleted, but runtime cache refresh failed: {error}"
-                )));
+                return Json(ApiResponse::err_coded(
+                    ApiErrorCode::CatalogDeleted,
+                    format!("Model deleted, but runtime cache refresh failed: {error}"),
+                ));
             }
             Json(ApiResponse::ok(()))
         }

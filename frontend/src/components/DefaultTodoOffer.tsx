@@ -4,7 +4,7 @@ import type { DefaultTodoStatus } from '../types/generated';
 import { pages as pagesApi } from '../lib/api';
 import { useT } from '../lib/I18nContext';
 import { useAsyncGuard } from '../hooks/useAsyncGuard';
-import { userError } from '../lib/userError';
+import { refusalWithFallback, userError } from '../lib/userError';
 import { safeGetItem, safeSetItem } from '../lib/safeStorage';
 import { useConfirm } from './ui/useConfirm';
 import './DefaultTodoOffer.css';
@@ -49,7 +49,7 @@ export function DefaultTodoOffer({ refreshKey, onInstalled }: DefaultTodoOfferPr
       setError(null);
       if (next.page_id) onInstalled(next.page_id);
     } catch (cause) {
-      setError(userError(cause));
+      setError(refusalWithFallback(cause, undefined, userError(cause)));
     }
   });
 

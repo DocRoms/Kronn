@@ -1075,7 +1075,12 @@ pub(crate) async fn ensure_tour_demo_discussion(
     let seeded_language = envelope.discussion.language.clone();
     let fingerprint = match content_fingerprint(&envelope) {
         Ok(value) => value,
-        Err(error) => return Json(ApiResponse::err(format!("Fingerprint error: {error}"))),
+        Err(error) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::TourDiscussion,
+                format!("Fingerprint error: {error}"),
+            ))
+        }
     };
     match state
         .db
@@ -1155,9 +1160,10 @@ pub(crate) async fn ensure_tour_demo_discussion(
         .await
     {
         Ok(response) => Json(ApiResponse::ok(response)),
-        Err(error) => Json(ApiResponse::err(format!(
-            "Guided-tour discussion setup failed: {error}"
-        ))),
+        Err(error) => Json(ApiResponse::err_coded(
+            ApiErrorCode::TourDiscussion,
+            format!("Guided-tour discussion setup failed: {error}"),
+        )),
     }
 }
 
@@ -1205,7 +1211,10 @@ pub(crate) async fn list_discussion_imports(
 ) -> Json<ApiResponse<Vec<DiscussionImportProvenance>>> {
     match state.db.with_read_conn(list_import_provenance).await {
         Ok(rows) => Json(ApiResponse::ok(rows)),
-        Err(error) => Json(ApiResponse::err(format!("DB error: {error}"))),
+        Err(error) => Json(ApiResponse::err_coded(
+            ApiErrorCode::DiscussionImports,
+            format!("DB error: {error}"),
+        )),
     }
 }
 
@@ -1216,7 +1225,12 @@ pub(crate) async fn import_discussion(
 ) -> Json<ApiResponse<ImportDiscussionReport>> {
     let envelope: DiscussionExportEnvelope = match serde_json::from_str(&request.content) {
         Ok(value) => value,
-        Err(error) => return Json(ApiResponse::err(format!("Invalid JSON: {error}"))),
+        Err(error) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::DiscussionImportFile,
+                format!("Invalid JSON: {error}"),
+            ))
+        }
     };
     if envelope.kind != DISCUSSION_EXPORT_KIND {
         return Json(ApiResponse::err_coded(
@@ -1244,7 +1258,12 @@ pub(crate) async fn import_discussion(
     }
     let fingerprint = match content_fingerprint(&envelope) {
         Ok(value) => value,
-        Err(error) => return Json(ApiResponse::err(format!("Fingerprint error: {error}"))),
+        Err(error) => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::DiscussionImportFile,
+                format!("Fingerprint error: {error}"),
+            ))
+        }
     };
     match state
         .db
@@ -1258,9 +1277,10 @@ pub(crate) async fn import_discussion(
                 error.to_string().trim_start_matches("IMPORT_CONFLICT: "),
             ))
         }
-        Err(error) => Json(ApiResponse::err(format!(
-            "Discussion import failed: {error}"
-        ))),
+        Err(error) => Json(ApiResponse::err_coded(
+            ApiErrorCode::DiscussionImport,
+            format!("Discussion import failed: {error}"),
+        )),
     }
 }
 
