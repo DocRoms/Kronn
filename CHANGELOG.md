@@ -695,6 +695,7 @@ Release notes for 0.9.3 and earlier are available in the
 - A CLI that misses a tool update now gets one private warning naming the affected tools. The discussion marks that participant until refresh. After restart, one call recovers the same seat, active tasks and unread messages (KT-2693).
 - A returning CLI now finds its running tasks, workflows and background jobs alongside the latest pull request observations for its tasks. Recovery stays local and shows only work linked to that session (KT-2698).
 - Citations of a unique definition can now follow the code as it moves. New citations prefer `path#symbol` by default. Settings can request line numbers, and existing ranges and call sites still work (KT-1728).
+- Startup skips two redundant reads of each key vault when the keychain and sidecar agree. Kronn still checks before writing and verifies that the key can be read back (KT-708).
 
 ### Internal
 

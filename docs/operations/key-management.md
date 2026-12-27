@@ -541,6 +541,15 @@ a credential.
 
 ## Testing the Keychain path from a dev build
 
+On a routine startup with the same valid key in both vaults, Kronn reads
+each vault four times. It selects a candidate, checks again before
+writing, counts copies to decide whether to keep the key in `config.toml`,
+then verifies durability. The boot report uses that last count. These
+are vault reads in one reconciliation. The number of macOS prompts per
+launch is still unverified.
+[src: file: backend/src/core/keystore.rs#boot_reads_each_matching_vault_four_times]
+[src: file: backend/src/core/keystore.rs#reconcile_with]
+
 Debug builds skip the OS keychain (an unsigned binary changes identity at each
 rebuild, so macOS would prompt on every restart). To exercise the keychain
 path, including a denied prompt, start the dev backend with
