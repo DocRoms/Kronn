@@ -252,6 +252,26 @@ assignees. The role is optional (`owner` | `reviewer`).
 - **Writes.** `POST`/`DELETE /api/planning/tasks/{id}/assignees` (UI and MCP
   `task_assign`, with `unassign: true` to remove). An agent moving a task to `in_progress` is
   assigned as `owner` unless the task already has a non-reviewer assignee.
+- **Taking a task (KT-2695).** `POST /api/planning/tasks/{id}/take` checks that
+  nobody has the task, assigns the caller and starts it under one write lock: of
+  two callers, one is refused with the name of the other. When the task has a
+  ticket, Kronn then reads who has it in the tracker. Another person there gives
+  the task back, only if nothing changed since; a tracker that cannot be reached
+  leaves the task taken in Kronn and says that it is not confirmed. GitHub
+  and GitLab add an assignee instead of replacing one; a GitLab plan that allows
+  one assignee only decides alone which stays. Jira can only replace: if a person
+  took the ticket between Kronn's reading and its writing, Kronn gives it back when
+  Jira's history proves it, and otherwise says the assignment is to be checked.
+  Jira may already have notified that person.
+- **Its ticket in the project's tracker (KT-2695).**
+  `POST /api/planning/tasks/{id}/ticket` creates it where the project profile's
+  `[tracker]` says: GitHub and GitLab through the CLI the user signed in, Jira
+  through the project's API connection and its access rules. An agent that Kronn
+  launched needs Full access for the first two. Linear has no API connection
+  yet, and is refused with that reason. A marker in the ticket's text finds it
+  when the answer to its creation was lost: that state is `uncertain`, and Kronn
+  never creates a second ticket by itself. The address of a ticket also names
+  its task in every planning call.
 - **Reads.** `PlanningTaskSummary.assignees` is part of every task projection
   (plan, list, detail); the plan row shows the pastilles and a quick menu.
 

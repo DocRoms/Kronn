@@ -33,6 +33,7 @@ pub mod api {
     pub mod agent_tools;
     pub mod discussion_scope_request;
     pub mod model_inventory;
+    pub mod planning_tickets;
     pub mod review_request;
     pub mod skills;
 }

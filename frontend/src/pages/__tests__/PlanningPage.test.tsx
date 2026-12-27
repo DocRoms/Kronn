@@ -1073,6 +1073,27 @@ describe('PlanningPage', () => {
     open.mockRestore();
   });
 
+  it('shows the ticket of a task, and says when its creation or its owner is not confirmed', async () => {
+    const show = async (ticket: PlanningTaskDetail['ticket']) => {
+      mocks.get.mockResolvedValue({ ...detail(summary()), ticket });
+      const view = render(
+        <PlanningPage initialSelectedTaskId="task-1" projects={[]} discussions={[]} toast={vi.fn()} onNavigateDiscussion={vi.fn()} />,
+      );
+      const section = (await screen.findByText('planning.ticket')).closest('section') as HTMLElement;
+      const text = section.textContent;
+      const link = section.querySelector('a')?.getAttribute('href') ?? null;
+      view.unmount();
+      return { text, link };
+    };
+    const base = { kind: 'github', key: null, url: null, error: null };
+    const linked = { ...base, state: 'linked', key: '#7', url: 'https://forge.example/7' };
+    expect(await show(linked)).toEqual({ text: 'planning.ticket#7', link: 'https://forge.example/7' });
+    expect((await show({ ...linked, error: 'offline' })).text).toContain('planning.ticket.unconfirmed');
+    expect(await show({ ...base, state: 'uncertain', error: 'timeout' }))
+      .toEqual({ text: 'planning.ticketplanning.ticket.uncertainplanning.ticket.detailstimeout', link: null });
+    expect((await show({ ...base, state: 'failed' })).text).toContain('planning.ticket.failed');
+  });
+
   it('opens the parent, a subtask, a blocker and a workspace of a task in a new tab on a Ctrl-click, without moving in the app', async () => {
     const open = vi.spyOn(window, 'open').mockImplementation(() => null);
     const child = detail(summary({

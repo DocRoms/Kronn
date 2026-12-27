@@ -9304,7 +9304,7 @@ result_task_id?: string, decided_at?: string, };
 
 export type PlanningTaskChange = { task_id: string, task_reference: string, task_title: string, id: string, action: string, actor_kind: PlanningActorKind, actor_id: string | null, actor_session_id: string | null, changes: JsonValue, source_message_id: string | null, created_at: string, };
 
-export type PlanningTaskDetail = { subtasks: Array<PlanningTaskSummary>, description: string, blocked_reason: string | null, definition_of_done: Array<PlanningDodItem>, links: Array<PlanningTaskLink>, blockers: Array<PlanningTaskSummary>, blocking: Array<PlanningTaskSummary>, workspaces?: Array<PlanningWorkspaceSummary>, events: Array<PlanningTaskEvent>,
+export type PlanningTaskDetail = { subtasks: Array<PlanningTaskSummary>, description: string, blocked_reason: string | null, definition_of_done: Array<PlanningDodItem>, links: Array<PlanningTaskLink>, ticket?: PlanningTicket | null, blockers: Array<PlanningTaskSummary>, blocking: Array<PlanningTaskSummary>, workspaces?: Array<PlanningWorkspaceSummary>, events: Array<PlanningTaskEvent>,
 /**
  * KT-2210 — on an update's answer only: the board tags the update kept
  * although its `tags` left them out (a task board's card keeps its tag
@@ -9383,6 +9383,19 @@ awaiting_merge?: PlanningAwaitingMerge | null,
  * reader's choice, not a change of the task.
  */
 pinned: boolean, created_at: string, updated_at: string, };
+
+/**
+ * KT-2695 — the ticket a task has in its project's own tracker.
+ */
+export type PlanningTicket = {
+/**
+ * The tracker's kind, as the project profile declares it.
+ */
+kind: string,
+/**
+ * `pending`, `linked`, `uncertain` (created or not: the answer was lost) or `failed`.
+ */
+state: string, key?: string | null, url?: string | null, error?: string | null, };
 
 export type PlanningWorkspaceSummary = { id: string, disc_id: string, branch: string, state: string, ownership: string, session_agent_type: string | null, };
 

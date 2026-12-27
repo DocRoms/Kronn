@@ -163,6 +163,10 @@ workflow = "CD_Deploy-PRODUCTION.yaml"
 be confirmed against the repository's ruleset and workflow files when the
 profile is merged.
 
+`[tracker]` is also where Kronn creates the ticket of a task when an agent asks
+for one. `project_key` is the Jira project, or `owner/repository` for GitHub and
+GitLab; leave it out there to use the repository's own remote.
+
 ## Drafted by the audit
 
 A Full audit that completes drafts a starter profile when the default branch

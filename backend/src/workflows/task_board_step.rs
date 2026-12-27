@@ -1229,6 +1229,9 @@ mod tests {
         crate::db::migrations::run_through(&conn, "312_trust_audit_facts").unwrap();
         // Today's writers store `pinned` (KT-1896): add it as migration 315 does.
         crate::db::collection_favorites::migrate(&conn).unwrap();
+        // Today's readers look for a task's ticket (KT-2695).
+        conn.execute_batch(include_str!("../db/sql/347_planning_tickets.sql"))
+            .unwrap();
         for id in ["p1", "p2"] {
             crate::db::projects::insert_project(&conn, &project(id)).unwrap();
         }
@@ -1442,6 +1445,9 @@ mod tests {
         };
         let before = updated_at(&board_task_id);
 
+        // The upgrade creates it itself.
+        conn.execute_batch("DROP TABLE planning_task_tickets;")
+            .unwrap();
         crate::db::migrations::run(&conn).unwrap();
 
         let projects = |id: &str| {

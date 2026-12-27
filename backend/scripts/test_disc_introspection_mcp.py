@@ -12780,6 +12780,40 @@ class PlanningToolTests(unittest.TestCase):
         self.assertEqual(body["actor"]["id"], "Codex")
         self.assertEqual(body["actor"]["session_id"], "cli-session-a")
 
+    def test_start_takes_the_task_and_says_what_the_tracker_answered(self):
+        # KT-2695 — one call, one route: the bridge never assigns then updates.
+        ticket = {"kind": "github", "state": "linked", "key": "#7", "error": "offline"}
+        http = mock.Mock(return_value={"success": True, "data": {"reference": "KT-1", "ticket": ticket}})
+        with mock.patch.object(self.mod, "_http", http), \
+             mock.patch.object(self.mod, "_agent_type_for_session", return_value="Codex"):
+            ack = self.mod.call_task_assign({"task_id": "KT-1", "start": True})
+            self.assertEqual(http.call_args.args[:2], ("POST", "/api/planning/tasks/KT-1/take"))
+            self.assertEqual(http.call_count, 1)
+            self.assertEqual(ack["ticket"], ticket)
+            with self.assertRaisesRegex(RuntimeError, "start"):
+                self.mod.call_task_assign({"task_id": "KT-1", "start": True, "unassign": True})
+
+    def test_an_external_ticket_never_loses_the_task_it_is_for(self):
+        lost = []
+        def http(_method, path, _body):
+            if path.endswith("/ticket"):
+                if lost:
+                    raise urllib.error.URLError("timed out")
+                return {"success": False, "error": "declares no tracker"}
+            return {"success": True, "data": {"id": "t1", "reference": "KT-1"}}
+        with mock.patch.object(self.mod, "_http", side_effect=http), \
+             mock.patch.object(self.mod, "_agent_type_for_session", return_value="Codex"):
+            args = {"title": "One", "external": True, "discussion_id": "d"}
+            with self.assertRaisesRegex(RuntimeError, "idempotency_key"):
+                self.mod.call_task_create(args)
+            args["idempotency_key"] = "one"
+            ack = self.mod.call_task_create(args)
+            lost.append(True)
+            self.assertEqual(self.mod.call_task_create(args)["ticket"]["state"], "uncertain")
+        self.assertEqual(ack["reference"], "KT-1")
+        self.assertEqual(ack["ticket"]["state"], "failed")
+        self.assertIn("declares no tracker", ack["ticket"]["error"])
+
     def test_task_assign_forwards_only_the_typed_identity_fields(self):
         with mock.patch.object(self.mod, "_http", self.fake_http), \
              mock.patch.object(self.mod, "_agent_type_for_session", return_value="Codex"):
