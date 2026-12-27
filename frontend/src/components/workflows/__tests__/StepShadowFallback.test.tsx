@@ -17,7 +17,6 @@ const hop: WorkflowAgentFallback = {
   from_agent: 'ClaudeCode',
   from_model: 'claude-opus-4',
   to_agent: 'Codex',
-  to_model: undefined,
   reason: 'rate_limit',
   until: '2026-11-28T14:00:00Z',
   skipped: false,
@@ -38,9 +37,11 @@ const main = (extra: Partial<ShadowExecution> = {}): ShadowExecution => ({
 });
 
 const view = (execution: ShadowExecution) => {
+  const shadow = { ...execution };
+  delete shadow.fallbacks;
   const step: StepShadowComparison = {
     step_name: 'analyse', result_index: 0, main: execution,
-    shadows: [{ ...execution, shadow_id: 's1', label: 'Shadow', fallbacks: undefined, identity: { ...execution.identity, agent: 'ClaudeCode' } }],
+    shadows: [{ ...shadow, shadow_id: 's1', label: 'Shadow', identity: { ...execution.identity, agent: 'ClaudeCode' } }],
   };
   return render(<I18nProvider><StepShadowCompareView steps={[step]} /></I18nProvider>);
 };
@@ -59,14 +60,19 @@ describe('a main execution served by a fallback', () => {
   });
 
   it('shows no fallback line on an execution that ran as configured', () => {
-    view(main({ fallbacks: undefined }));
+    const configured = main();
+    delete configured.fallbacks;
+    view(configured);
     expect(screen.queryByTestId('fallback-hops')).toBeNull();
   });
 
   it('says that nothing could take over, and that a configured agent never launched', () => {
-    const stopped: WorkflowAgentFallback = { ...hop, to_agent: undefined, skipped: false };
+    const stopped = { ...hop };
+    delete stopped.to_agent;
     expect(noticeFromHop(stopped, k => k)).toBeNull();
-    const skipped = noticeFromHop({ ...hop, skipped: true, until: undefined }, k => k, 'gpt-6.1-sol');
+    const bypassed = { ...hop, skipped: true };
+    delete bypassed.until;
+    const skipped = noticeFromHop(bypassed, k => k, 'gpt-6.1-sol');
     expect(skipped).toMatchObject({ fromAgent: 'Claude Code', toAgent: 'Codex', toModel: 'gpt-6.1-sol', until: null, toTransport: 'cli' });
     view(main({ fallbacks: [stopped] }));
     expect(screen.getByTestId('fallback-stopped')).toBeTruthy();

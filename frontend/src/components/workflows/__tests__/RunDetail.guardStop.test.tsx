@@ -18,7 +18,8 @@ vi.mock('../../../lib/I18nContext', () => ({
 }));
 
 const step = (step_name: string, status: RunStatus, output: string, condition_result?: string): StepResult => ({
-  step_name, status, output, tokens_used: 0, duration_ms: 600, is_rollback: false, condition_result,
+  step_name, status, output, tokens_used: 0, duration_ms: 600, is_rollback: false,
+  ...(condition_result !== undefined && { condition_result }),
 });
 
 const mkRun = (status: RunStatus, step_results: StepResult[]): WorkflowRun => ({

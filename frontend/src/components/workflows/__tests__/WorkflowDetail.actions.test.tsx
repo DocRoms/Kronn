@@ -263,7 +263,12 @@ describe('WorkflowDetail — header actions', () => {
           { name: 'after', step_type: { type: 'Agent' }, agent: 'ClaudeCode', prompt_template: 'y' },
         ] as unknown as Workflow['steps'],
       }),
-      projects: [{ id: 'p1', name: 'Alpha' }] as unknown as Props['projects'],
+      projects: [{
+        id: 'p1', name: 'Alpha', path: '/repos/alpha', repo_url: null, token_override: null,
+        ai_config: { detected: false, configs: [] }, audit_status: 'NoTemplate',
+        ai_todo_count: 0, tech_debt_count: 0, needs_docs_migration: false, path_exists: true,
+        pinned: false, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
+      }],
     });
     const entry = screen.getByTestId('wf-shadow-entry');
     expect(entry).toHaveAttribute('data-active', 'true');
@@ -888,6 +893,19 @@ describe('WorkflowDetail — compact run rows', () => {
     expect(screen.queryByText('wf.resumeRun')).toBeNull();
     expect(screen.queryByText('wf.resumeUncertain')).toBeNull();
     vi.unstubAllGlobals();
+  });
+
+  it('does not offer to resume a child directly when root navigation is unavailable', async () => {
+    const child = mkRun({
+      id: 'child-run', status: 'Interrupted', run_type: 'subworkflow',
+      parent_run_id: 'parent-run', parent_workflow_id: 'parent-wf', parent_workflow_name: 'Parent',
+    });
+    getRun.mockResolvedValue(child);
+    renderDetail({ runs: [child], focusRunId: child.id });
+    expect(await screen.findByRole('button', { name: 'Parent' })).toBeDisabled();
+    expect(screen.queryByTestId('resume-from-root-run')).toBeNull();
+    expect(screen.queryByText('wf.resumeRun')).toBeNull();
+    expect(resumeRun).not.toHaveBeenCalled();
   });
 
   // KT-2088 — a root that cannot be read is said, not silently skipped.

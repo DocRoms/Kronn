@@ -476,8 +476,8 @@ function StepCard({ step, index, agentAccess, projectId, t, quickPromptsById, wo
   step: WorkflowStep; index: number; agentAccess?: AgentsConfig | null;
   projectId?: string | null; t: (key: string, ...args: (string | number)[]) => string;
   quickPromptsById?: Map<string, QuickPrompt>;
-  availableAgentTypes?: AgentType[];
-  agentChoices?: AgentSwitchTarget[];
+  availableAgentTypes?: WorkflowDetailProps['availableAgentTypes'];
+  agentChoices?: WorkflowDetailProps['agentChoices'];
   onChangeAgent?: WorkflowDetailProps['onChangeStepAgent'];
   onChangeDecision?: WorkflowDetailProps['onChangeStepDecisionModel'];
   onSelectStep?: (stepIndex: number) => void;
@@ -902,7 +902,7 @@ function StepCard({ step, index, agentAccess, projectId, t, quickPromptsById, wo
             availableAgentTypes={availableAgentTypes}
             agentChoices={agentChoices}
             onChange={onChangeAgent}
-            agentAccess={agentAccess}
+            agentAccess={agentAccess ?? null}
             t={t}
           />
         )}
@@ -911,7 +911,7 @@ function StepCard({ step, index, agentAccess, projectId, t, quickPromptsById, wo
             step={step}
             stepIndex={index}
             onChange={onChangeDecision}
-            agentAccess={agentAccess}
+            agentAccess={agentAccess ?? null}
             t={t}
           />
         )}
@@ -1089,8 +1089,8 @@ function StepCard({ step, index, agentAccess, projectId, t, quickPromptsById, wo
               ) : (
                 <SubWorkflowOverview
                   workflow={childWf}
-                  agentAccess={agentAccess}
-                  quickPromptsById={quickPromptsById}
+                  agentAccess={agentAccess ?? null}
+                  {...(quickPromptsById && { quickPromptsById })}
                   t={t}
                 />
               )}
@@ -1452,8 +1452,8 @@ function StepAgentSwitcher({
 }: {
   step: WorkflowStep;
   stepIndex: number;
-  availableAgentTypes?: AgentType[];
-  agentChoices?: AgentSwitchTarget[];
+  availableAgentTypes?: WorkflowDetailProps['availableAgentTypes'];
+  agentChoices?: WorkflowDetailProps['agentChoices'];
   onChange?: WorkflowDetailProps['onChangeStepAgent'];
   agentAccess?: AgentsConfig | null;
   t: (key: string, ...args: (string | number)[]) => string;
@@ -1506,8 +1506,8 @@ function StepDecisionPicker({
   return (
     <DecisionModelPicker
       choice={decideModelChoice(step.decide)}
-      defaultModel={agentAccess?.model_tiers?.ollama?.decision}
-      onChange={onChange ? choice => onChange(stepIndex, choice) : undefined}
+      defaultModel={agentAccess?.model_tiers?.ollama?.decision ?? null}
+      {...(onChange && { onChange: (choice: DecisionModelChoice) => onChange(stepIndex, choice) })}
       compact={compact}
       ariaLabel={t('decisionPicker.stepLabel', step.name)}
     />
@@ -1604,7 +1604,7 @@ function SubWorkflowOverview({
           steps={workflow.steps}
           selectedStepIndex={selectedIndex}
           onSelectStep={setSelectedIndex}
-          modelTiers={agentAccess?.model_tiers}
+          modelTiers={agentAccess?.model_tiers ?? null}
           t={t}
         />
         <div className="wf-steps-pipeline" data-layout="index" role="list">
@@ -1741,10 +1741,10 @@ function SubWorkflowOverview({
             step={selectedStep}
             index={selectedIndex}
             nested
-            agentAccess={agentAccess}
+            agentAccess={agentAccess ?? null}
             projectId={workflow.project_id}
             t={t}
-            quickPromptsById={quickPromptsById}
+            {...(quickPromptsById && { quickPromptsById })}
             workflowId={workflow.id}
             allSteps={workflow.steps}
             onSelectStep={setSelectedIndex}
@@ -1858,7 +1858,7 @@ export function WorkflowDetail({ workflow, runs, availableAgentTypes, agentChoic
         availableAgentTypes={availableAgentTypes}
         agentChoices={agentChoices}
         onChange={onChangeStepAgent}
-        agentAccess={agentAccess}
+        agentAccess={agentAccess ?? null}
         t={t}
         compact
         showModel
@@ -2100,7 +2100,7 @@ export function WorkflowDetail({ workflow, runs, availableAgentTypes, agentChoic
 
       <SafetyWarnings request={{
         workflow_id: workflow.id,
-        project_id: workflow.project_id ?? undefined,
+        ...(workflow.project_id != null && { project_id: workflow.project_id }),
         per_run_project: !!workflow.project_scope,
         safety: workflow.safety,
       }} />
@@ -2109,8 +2109,8 @@ export function WorkflowDetail({ workflow, runs, availableAgentTypes, agentChoic
         <UnsafeStepsPanel
           workflow={workflow}
           onApply={onApplyUnsafeFix}
-          onApprove={onApproveUnsafeStep}
-          onActivated={onQuickExecActivated}
+          {...(onApproveUnsafeStep && { onApprove: onApproveUnsafeStep })}
+          {...(onQuickExecActivated && { onActivated: onQuickExecActivated })}
           onAttachProject={() => onEdit('project')}
         />
       )}
@@ -2180,8 +2180,8 @@ export function WorkflowDetail({ workflow, runs, availableAgentTypes, agentChoic
                 steps={workflow.steps}
                 selectedStepIndex={selectedStepIndex}
                 onSelectStep={index => selectStep(index)}
-                choices={agentChoices}
-                modelTiers={agentAccess?.model_tiers}
+                {...(agentChoices && { choices: agentChoices })}
+                modelTiers={agentAccess?.model_tiers ?? null}
                 t={t}
               />
               {/* Compact pipeline — the map explains control flow, while these
@@ -2239,7 +2239,7 @@ export function WorkflowDetail({ workflow, runs, availableAgentTypes, agentChoic
                                 step={step}
                                 stepIndex={i}
                                 onChange={onChangeStepDecisionModel}
-                                agentAccess={agentAccess}
+                                agentAccess={agentAccess ?? null}
                                 t={t}
                                 compact
                               />
@@ -2370,10 +2370,10 @@ export function WorkflowDetail({ workflow, runs, availableAgentTypes, agentChoic
                     key={`${workflow.id}:${selectedStepIndex}`}
                     step={selectedStep}
                     index={selectedStepIndex}
-                    agentAccess={agentAccess}
+                    agentAccess={agentAccess ?? null}
                     projectId={workflow.project_id}
                     t={t}
-                    quickPromptsById={quickPromptsById}
+                    {...(quickPromptsById && { quickPromptsById })}
                     workflowId={workflow.id}
                     allSteps={workflow.steps}
                     availableAgentTypes={availableAgentTypes}
@@ -2381,7 +2381,7 @@ export function WorkflowDetail({ workflow, runs, availableAgentTypes, agentChoic
                     onChangeAgent={onChangeStepAgent}
                     onChangeDecision={onChangeStepDecisionModel}
                     onSelectStep={index => selectStep(index)}
-                    onNavigatePage={onNavigatePage}
+                    {...(onNavigatePage !== undefined && { onNavigatePage })}
                   />
                 </div> : (
                   <div
@@ -2394,13 +2394,13 @@ export function WorkflowDetail({ workflow, runs, availableAgentTypes, agentChoic
                       key={`${workflow.id}:${selectedStep.id}:inline`}
                       projects={projects}
                       editWorkflow={workflow}
-                      initialStepId={selectedStep.id ?? undefined}
+                      {...(selectedStep.id != null && { initialStepId: selectedStep.id })}
                       focusedStepOnly
-                      installedAgentTypes={availableAgentTypes}
-                      agentChoices={agentChoices}
-                      agentAccess={agentAccess}
-                      configLanguage={configLanguage}
-                      onNavigatePage={onNavigatePage}
+                      {...(availableAgentTypes && { installedAgentTypes: availableAgentTypes })}
+                      {...(agentChoices && { agentChoices })}
+                      {...(agentAccess && { agentAccess })}
+                      {...(configLanguage !== undefined && { configLanguage })}
+                      {...(onNavigatePage !== undefined && { onNavigatePage })}
                       onDone={() => {
                         setStepInspectorMode('preview');
                         onRefresh();
@@ -2678,6 +2678,18 @@ export function WorkflowDetail({ workflow, runs, availableAgentTypes, agentChoic
         // If this linear run spawned a batch (BatchQuickPrompt step), show a
         // "📋 N conversations" chip pointing to the discussions tab.
         const childBatch = batchByParentRunId.get(run.id);
+        const openRootRun = run.parent_run_id && onNavigateToRun ? async () => {
+          try {
+            const root = await rootRunOf(run);
+            if (root) {
+              onNavigateToRun(root.workflowId, root.runId);
+              return;
+            }
+          } catch (e) {
+            console.warn('root run not found:', e);
+          }
+          toast?.(t('wf.resumeRootRunMissing'), 'error');
+        } : undefined;
         return (<>
             <RunStatusCard
               runId={run.id}
@@ -2689,8 +2701,8 @@ export function WorkflowDetail({ workflow, runs, availableAgentTypes, agentChoic
               run={run}
               shadowSteps={shadowSteps}
               workflowSteps={workflow.steps}
-              onNavigateToWorkflow={onNavigateToWorkflow}
-              onNavigateToRun={onNavigateToRun}
+              {...(onNavigateToWorkflow !== undefined && { onNavigateToWorkflow })}
+              {...(onNavigateToRun !== undefined && { onNavigateToRun })}
               onDelete={() => onDeleteRun(run.id)}
               onCancel={async () => {
                 try {
@@ -2700,18 +2712,7 @@ export function WorkflowDetail({ workflow, runs, availableAgentTypes, agentChoic
                   if (isLocalizedRefusal(error)) toast?.(localizedRefusal(error, t, tp, locale), 'error');
                 }
               }}
-              onOpenRootRun={run.parent_run_id && onNavigateToRun ? async () => {
-                try {
-                  const root = await rootRunOf(run);
-                  if (root) {
-                    onNavigateToRun(root.workflowId, root.runId);
-                    return;
-                  }
-                } catch (e) {
-                  console.warn('root run not found:', e);
-                }
-                toast?.(t('wf.resumeRootRunMissing'), 'error');
-              } : undefined}
+              {...(openRootRun && { onOpenRootRun: openRootRun })}
               onRelaunched={(newRunId) => {
                 onRefresh();
                 onNavigateToRun?.(workflow.id, newRunId);

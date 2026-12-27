@@ -45,7 +45,7 @@ const waitingRun = (quota: StepResult['quota_wait']): WorkflowRun => ({
       step_name: 'opus',
       status: 'WaitingQuota',
       output: "Provider quota or session limit: You've hit your session limit",
-      quota_wait: quota,
+      ...(quota !== undefined && { quota_wait: quota }),
     }),
   ],
   tokens_used: 0,
