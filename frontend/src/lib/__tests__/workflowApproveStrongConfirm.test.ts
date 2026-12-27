@@ -15,6 +15,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import { waitFor } from '@testing-library/react';
 import { workflows } from '../api';
 import { currentStrongPrompt } from '../strongConfirm';
+import { closeCodeWindow, confirms } from '../strongCodeWindow';
 import type { UpdateWorkflowRequest, Workflow } from '../../types/generated';
 
 function json(body: unknown, status = 200) {
@@ -31,6 +32,7 @@ const approve = {
 const saved = { id: 'wf1', name: 'level wf', steps: [] } as unknown as Workflow;
 
 afterEach(() => {
+  closeCodeWindow();
   vi.unstubAllGlobals();
 });
 
@@ -123,5 +125,80 @@ describe('approving the lines the review shows takes the code itself', () => {
     expect(headers['X-Kronn-Confirm']).toBe('123456');
     expect(headers['X-Kronn-Grant']).toBeUndefined();
     expect(JSON.parse(retry[1].body as string)).toEqual(body);
+  });
+});
+
+// KT-2713 — with a code that stays valid, each approval opens the dialog but
+// only the first one takes the code.
+describe('approving several commands while a code stays valid', () => {
+  const asked = () => json({
+    success: false, error: 'this action needs the strong confirmation', error_code: 'strong_confirmation_required',
+    data: { valid_for_secs: 120, covered: 'approve' },
+  }, 403);
+  const minted = () => json({
+    success: true, data: { grant: 'g1', expires_in_secs: 120, code_window: { token: 'kcw_1', valid_for_secs: 120, approves: true } },
+  });
+  const headersOf = (call: unknown[]) => (call[1] as RequestInit).headers as Record<string, string>;
+  const lines = { lines: [{ workflow_id: 'wf1', step: 'plan', on_failure: false, approval_hash: 'h1' }], ids: ['wf1'] };
+
+  it('takes the code once, then a confirmation for the next step', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(asked()).mockResolvedValueOnce(minted()).mockResolvedValueOnce(json({ success: true, data: saved }))
+      .mockResolvedValueOnce(asked()).mockResolvedValueOnce(json({ success: true, data: saved }))
+      .mockResolvedValue(json({ success: true, data: true }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const first = workflows.update('wf1', approve);
+    await waitFor(() => expect(currentStrongPrompt()).not.toBeNull());
+    currentStrongPrompt()!.answer('123456');
+    await first;
+
+    const second = workflows.update('wf1', approve);
+    await waitFor(() => expect(currentStrongPrompt()).not.toBeNull());
+    currentStrongPrompt()!.answer(true);
+    await second;
+    const sent = headersOf(fetchMock.mock.calls[4]!);
+    expect(sent['X-Kronn-Code-Window']).toBe('kcw_1');
+    expect(sent['X-Kronn-Code-Window-Confirmed']).toBe('1');
+    expect(sent['X-Kronn-Confirm']).toBeUndefined();
+  });
+
+  it('opens the window from the review of the shown lines too', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(asked()).mockResolvedValueOnce(minted())
+      .mockResolvedValue(json({ success: true, data: [] }));
+    vi.stubGlobal('fetch', fetchMock);
+    const pending = workflows.approveLines(lines);
+    await waitFor(() => expect(currentStrongPrompt()).not.toBeNull());
+    currentStrongPrompt()!.answer('123456');
+    expect(await pending).toEqual([]);
+    const sent = headersOf(fetchMock.mock.calls[2]!);
+    expect(sent['X-Kronn-Code-Window']).toBe('kcw_1');
+    expect(sent['X-Kronn-Code-Window-Confirmed']).toBe('1');
+    expect(sent['X-Kronn-Grant']).toBeUndefined();
+  });
+
+  it('asks for another code when the duration was turned off meanwhile', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(asked())
+      .mockResolvedValueOnce(json({ success: true, data: { grant: 'g1', expires_in_secs: 120 } }))
+      .mockResolvedValue(json({ success: true, data: [] }));
+    vi.stubGlobal('fetch', fetchMock);
+    const pending = workflows.approveLines(lines);
+    await waitFor(() => expect(currentStrongPrompt()).not.toBeNull());
+    currentStrongPrompt()!.answer('123456');
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(currentStrongPrompt()).not.toBeNull());
+    currentStrongPrompt()!.answer('654321');
+    await pending;
+    expect(headersOf(fetchMock.mock.calls[2]!)['X-Kronn-Confirm']).toBe('654321');
+  });
+
+  it('does not take a code typed to read a value for an approval', () => {
+    const window = { token: 'kcw_1', until: Date.now() + 1000, approves: false };
+    expect(confirms(window, 'confirm')).toBe(true);
+    expect(confirms(window, 'approve')).toBe(false);
+    expect(confirms({ ...window, approves: true }, 'approve')).toBe(true);
+    expect(confirms(null, 'approve')).toBe(false);
   });
 });

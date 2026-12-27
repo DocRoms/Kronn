@@ -42,7 +42,7 @@ const server = async (url: string, init: RequestInit = {}) => {
     }
     minted += 1;
     valid = validSecs > 0 ? `kcw_${minted}` : null;
-    return ok({ grant: `kgr_${minted}`, expires_in_secs: 120, ...(valid && { code_window: { token: valid, valid_for_secs: validSecs } }) });
+    return ok({ grant: `kgr_${minted}`, expires_in_secs: 120, ...(valid && { code_window: { token: valid, valid_for_secs: validSecs, approves: false } }) });
   }
   if (path.endsWith('/api/trust/code-window')) { valid = null; return ok(true); }
   if (path.includes('/api/trust')) {

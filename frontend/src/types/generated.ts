@@ -13511,7 +13511,7 @@ export type StepType = { "type": "Agent" } | { "type": "ApiCall" } | { "type": "
  */
 export type StoredRun = { id: string, template_id: string | null, spec_fingerprint: string, head_sha: string | null, status: QuickExecStatus, exit_code: number | null, summary: string, failed_tests: Array<string>, artifact_path: string | null, findings_complete: boolean, duration_ms: number, created_at: string, };
 
-export type StrongCodeCovered = "show" | "confirm";
+export type StrongCodeCovered = "show" | "confirm" | "approve";
 
 /**
  * KT-2152 — a code that stays valid for the tab that typed it.
@@ -13520,7 +13520,11 @@ export type StrongCodeWindow = {
 /**
  * Sent as `X-Kronn-Code-Window` on a covered call. Kept in memory only.
  */
-token: string, valid_for_secs: number, };
+token: string, valid_for_secs: number,
+/**
+ * Its code was typed to approve a command, so it confirms the next ones.
+ */
+approves: boolean, };
 
 /**
  * KT-2152 — what a code is worth on one call, for the dialog that asks for it.
@@ -14896,7 +14900,11 @@ reason: string, suggested_args: Array<string> | null, manual_fix: string | null,
 /**
  * An agent wrote the line: it waits for a human's approval.
  */
-agent_written: boolean, };
+agent_written: boolean,
+/**
+ * Names a line `POST /api/workflows/approve-lines` can approve as shown.
+ */
+approval_hash?: string, };
 
 export type UpdateAssistantConversationRequest = { target_id?: string | null, target_step?: string | null, target_label?: string | null, last_proposal_signature?: string | null, last_applied_signature?: string | null, };
 
@@ -15125,7 +15133,12 @@ retention?: WorkflowRetention | null,
 /**
  * Replaces every named ref when present; omitted keeps them.
  */
-refs?: { [key in string]: ResourceRef }, };
+refs?: { [key in string]: ResourceRef },
+/**
+ * The `updated_at` the caller read: a save that approves a step is refused
+ * (`changed_meanwhile`) when the workflow was saved since.
+ */
+expected_updated_at?: string, };
 
 /**
  * Response after uploading a context file.

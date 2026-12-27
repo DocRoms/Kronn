@@ -2854,6 +2854,27 @@ pub fn unsafe_steps_of(wf: &crate::models::Workflow) -> Vec<UnsafeExecStep> {
                     && stale.source_alias.as_deref() == finding.source_alias.as_deref()
             })
     });
+    for finding in &mut findings {
+        if finding.reason != "unmodelled_program" || finding.phase == "source" {
+            continue;
+        }
+        let steps = if finding.on_failure {
+            &wf.on_failure
+        } else {
+            &wf.steps
+        };
+        finding.approval_hash = steps
+            .iter()
+            .find(|step| step.name == finding.step_name)
+            .map(|step| {
+                crate::workflows::readiness::approval_hash(
+                    &wf.id,
+                    step,
+                    finding.on_failure,
+                    &finding.phase,
+                )
+            });
+    }
     findings
 }
 
@@ -3866,8 +3887,9 @@ pub(crate) fn approval_selection(req: &ApproveWorkflowLinesRequest) -> String {
 }
 
 /// Whether `req` names exactly what the review shows now: each line still
-/// waits as shown (workflow, step, chain), and no workflow it names, by a line
-/// or in `ids`, waits on a line it leaves out, its sub-workflows' included.
+/// waits as shown (workflow, step, chain), no step it approves waits on a line
+/// it leaves out, and no workflow it enables (`ids`) does, its sub-workflows'
+/// included. A step of a workflow it does not enable may stay waiting.
 pub(crate) fn shown_lines_match(
     review: &[AutoDisabledWorkflow],
     req: &ApproveWorkflowLinesRequest,
@@ -3889,14 +3911,19 @@ pub(crate) fn shown_lines_match(
         .iter()
         .map(|line| line.approval_hash.as_str())
         .collect();
-    let named = |id: &str| {
-        req.ids.iter().any(|named| named == id) || req.lines.iter().any(|l| l.workflow_id == id)
+    let approved = |line: &PendingApprovalLine| {
+        req.lines.iter().any(|shown| {
+            shown.workflow_id == line.workflow_id
+                && shown.step == line.step
+                && shown.on_failure == line.on_failure
+        })
     };
     as_shown
-        && review.iter().filter(|item| named(&item.id)).all(|item| {
-            item.pending_lines
-                .iter()
-                .all(|line| hashes.contains(line.approval_hash.as_str()))
+        && review.iter().all(|item| {
+            let enabled = req.ids.contains(&item.id);
+            item.pending_lines.iter().all(|line| {
+                hashes.contains(line.approval_hash.as_str()) || !(enabled || approved(line))
+            })
         })
 }
 
@@ -4931,6 +4958,12 @@ pub async fn update(
                         approval_needs_proof(&existing.on_failure, &as_written(steps))
                     });
                 if approves {
+                    if req
+                        .expected_updated_at
+                        .is_some_and(|read| read != existing.updated_at)
+                    {
+                        return Json(approval_list_changed()).into_response();
+                    }
                     if let Err(refused) = strong.require(&state).await {
                         return refused;
                     }

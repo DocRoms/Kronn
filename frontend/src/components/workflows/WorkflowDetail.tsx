@@ -273,7 +273,7 @@ export interface WorkflowDetailProps {
   /** KT-1017 — apply the suggested rewrite of an unsafe Exec command line. */
   onApplyUnsafeFix?: (issue: UnsafeExecStep) => Promise<void>;
   /** KT-1017 — a human approves a step that waits for it. */
-  onApproveUnsafeStep?: (issue: Pick<UnsafeExecStep, 'step_name' | 'on_failure'>) => Promise<void>;
+  onApproveUnsafeStep?: (...issues: Pick<UnsafeExecStep, 'step_name' | 'on_failure' | 'approval_hash'>[]) => Promise<void>;
   /** KT-2212 — a Quick Exec was activated on this page: what waits is read again. */
   onQuickExecActivated?: () => void;
   totalRuns?: number;

@@ -75,6 +75,20 @@ describe('UnsafeStepsPanel', () => {
     expect(container).toBeEmptyDOMElement();
   });
 
+  it('approves nothing while the lines shown come from an older version', async () => {
+    const line = { ...fixable, suggested_args: null, agent_written: true, reason: 'unmodelled_program' } as UnsafeExecStep;
+    unsafeSteps.mockResolvedValueOnce([line]);
+    const { rerender } = render(<UnsafeStepsPanel workflow={workflow} onApply={vi.fn()} onApprove={vi.fn()} />);
+    const approve = await screen.findByRole('button', { name: 'wf.unsafeApprove' });
+    expect(approve).toBeEnabled();
+    let answer: (lines: UnsafeExecStep[]) => void = () => {};
+    unsafeSteps.mockReturnValueOnce(new Promise<UnsafeExecStep[]>(done => { answer = done; }));
+    rerender(<UnsafeStepsPanel workflow={{ ...workflow }} onApply={vi.fn()} onApprove={vi.fn()} />);
+    expect(approve).toBeDisabled();
+    answer([line]);
+    await waitFor(() => expect(approve).toBeEnabled());
+  });
+
   it('shows the diff on request and applies only on click', async () => {
     unsafeSteps.mockResolvedValue([fixable]);
     const onApply = vi.fn().mockResolvedValue(undefined);
@@ -127,6 +141,29 @@ describe('UnsafeStepsPanel', () => {
     expect(screen.getByRole('alert').getAttribute('data-tone')).toBe('neutral');
     fireEvent.click(screen.getByText('wf.unsafeApprove'));
     await waitFor(() => expect(onApprove).toHaveBeenCalledWith(pending));
+  });
+
+  // KT-2713 — one save, so one confirmation, for every waiting step.
+  it('activates every waiting step at once, only when there are several', async () => {
+    const waiting = (step_name: string, phase = 'main'): UnsafeExecStep => ({
+      ...fixable, step_name, phase, placeholder: '', reason: 'unmodelled_program', suggested_args: null, approval_hash: `${step_name}:${phase}`,
+    });
+    const onApprove = vi.fn().mockResolvedValue(undefined);
+    const both = [waiting('setup'), waiting('validate')];
+    unsafeSteps.mockResolvedValue(both);
+    const { unmount } = render(<UnsafeStepsPanel workflow={workflow} onApply={vi.fn()} onApprove={onApprove} />);
+    fireEvent.click(await screen.findByText('wf.unsafeApproveAll'));
+    await waitFor(() => expect(onApprove).toHaveBeenCalledExactlyOnceWith(...both));
+    unmount();
+
+    // Two lines of one step are one approval.
+    const lines = [waiting('setup'), waiting('setup', 'setup')];
+    unsafeSteps.mockResolvedValue(lines);
+    render(<UnsafeStepsPanel workflow={workflow} onApply={vi.fn()} onApprove={onApprove} />);
+    const [button] = await screen.findAllByText('wf.unsafeApprove');
+    expect(screen.queryByText('wf.unsafeApproveAll')).toBeNull();
+    fireEvent.click(button!);
+    await waitFor(() => expect(onApprove).toHaveBeenLastCalledWith(...lines));
   });
 
   it('offers no automatic rewrite when the fix is manual', async () => {

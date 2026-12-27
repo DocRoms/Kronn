@@ -40,8 +40,10 @@ pub struct StrongCodeWindow {
     /// Sent as `X-Kronn-Code-Window` on a covered call. Kept in memory only.
     pub token: String,
     pub valid_for_secs: u32,
+    /// Its code was typed to approve a command, so it confirms the next ones.
+    pub approves: bool,
 }
-crate::debug_without_secrets!(StrongCodeWindow { valid_for_secs; masked: token });
+crate::debug_without_secrets!(StrongCodeWindow { valid_for_secs, approves; masked: token });
 
 /// KT-2152 — what a code is worth on one call, for the dialog that asks for it.
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -61,4 +63,6 @@ pub enum StrongCodeCovered {
     Show,
     /// The user confirms it in the dialog, without typing the code.
     Confirm,
+    /// The same, when the valid code was typed to approve a command.
+    Approve,
 }
