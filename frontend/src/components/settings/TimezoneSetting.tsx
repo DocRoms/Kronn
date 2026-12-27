@@ -33,7 +33,7 @@ export function TimezoneSetting({ toast, t }: Props) {
         if (!editedRef.current) setValue(cfg.timezone ?? '');
         setEffective(cfg.timezone_effective);
       })
-      .catch(() => {});
+      .catch(() => { /* keeps the browser's zone */ });
     return () => { live = false; };
   }, []);
 

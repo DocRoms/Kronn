@@ -966,7 +966,7 @@ registerGrantMinter(async (method, path, code) => {
     headers: { ...authHeaders(), 'Content-Type': 'application/json' },
     body: JSON.stringify({ method, path, code }),
   });
-  const json = await res.json().catch(() => null) as ApiResponse<StrongGrant> | null;
+  const json = await res.json().catch(() => /* not JSON: the status is reported below */ null) as ApiResponse<StrongGrant> | null;
   // The code keeps the dialog's wording in the interface's language (KT-2332).
   if (!json?.success || !json.data) {
     throw new ApiRequestError(json?.error ?? `Grant refused (HTTP ${res.status})`, json?.error_code, json ?? undefined);
@@ -978,7 +978,7 @@ registerWindowCloser(token => {
   void fetch(`${_apiBase}/api/trust/code-window`, {
     method: 'DELETE',
     headers: { ...authHeaders(), [WINDOW_HEADER]: token },
-  }).catch(() => undefined);
+  }).catch(() => /* ends by itself at its term */ undefined);
 });
 
 // ─── Setup ──────────────────────────────────────────────────────────────────
@@ -2701,7 +2701,7 @@ export const discussions = {
     // as a generic toast. Surface the status so userError() maps it ("413" →
     // "fichier trop volumineux").
     if (!res.ok) {
-      const response = await res.json().catch(() => null);
+      const response = await res.json().catch(() => /* not JSON: the status is reported below */ null);
       if (response?.error_code) throw new ApiRequestError(response.error ?? 'Upload failed', response.error_code, response);
       throw new Error(response?.error || `Upload failed (HTTP ${res.status})`);
     }

@@ -59,6 +59,8 @@ export interface ProjectListProps {
   projects: Project[];
   /** Keeps the master/detail shell mounted while the initial fleet request is pending. */
   loading?: boolean;
+  /** The initial fleet request failed: the list offers to read it again. */
+  loadFailed?: boolean;
   /** Fleet-wide live audits (Dashboard poll) — lets each card adopt an
    *  audit launched outside the UI (MCP bridge, CLI). */
   activeAudits?: AuditProgress[];
@@ -94,6 +96,7 @@ export interface ProjectListProps {
 export function ProjectList({
   projects,
   loading = false,
+  loadFailed = false,
   activeAudits = [],
   discussionsByProject,
   driftByProject,
@@ -363,7 +366,7 @@ export function ProjectList({
     },
     getStatus: project => auditStatus(project),
     rowActions: project => [{ id: 'copy-id', label: t('disc.copyId'), icon: <Copy />, onSelect: () => copyId(project.id) }],
-    destructiveRowAction: project => ({ id: 'delete', label: t('disc.delete'), icon: <Trash2 />, onSelect: () => { void deleteSelectedProjects([project]).catch(() => {}); } }),
+    destructiveRowAction: project => ({ id: 'delete', label: t('disc.delete'), icon: <Trash2 />, onSelect: () => { void deleteSelectedProjects([project]).catch(() => { /* already reported by the deletion */ }); } }),
   };
 
   function auditStatus(project: Project): CollectionRowStatus {
@@ -482,7 +485,8 @@ export function ProjectList({
             noResult: { title: t('projects.emptySearch') },
             nothingSelected: { title: t('projects.master.title'), description: t('projects.master.select') },
           }}
-          loadState={loading ? 'loading' : undefined}
+          loadState={loading ? 'loading' : loadFailed ? 'failed' : undefined}
+          onRetryLoad={onRefetch}
           row={row}
           sections={sections}
           actions={[{

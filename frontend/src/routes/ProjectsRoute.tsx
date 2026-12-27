@@ -61,6 +61,7 @@ export function ProjectsRoute() {
       modelTiers={ctx.agentAccess?.model_tiers ?? null}
       toast={ctx.toast}
       onAddProject={ctx.openAddProject}
+      loadFailed={ctx.projectsLoadState === 'failed'}
       onNavigate={(target) => {
         if (target.startsWith('mcps:')) {
           nav.toPlugin(target.slice('mcps:'.length));

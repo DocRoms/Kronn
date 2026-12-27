@@ -42,7 +42,6 @@ import {
   Code2, GitBranch, Package, ListTodo,
   CircleHelp, History, RotateCcw, Info,
   Container,
-  Copy,
 } from 'lucide-react';
 import { CopyIdPill } from './CopyIdPill';
 import { Button } from './ui/Button';
@@ -425,7 +424,7 @@ export function ProjectCard({
       .then(s => {
         if (alive) setAntiHalluStatus(s);
       })
-      .catch(() => {});
+      .catch(() => { /* no badge until it is read */ });
     return () => {
       alive = false;
     };
@@ -2114,23 +2113,19 @@ export function ProjectCard({
             <div className="dash-remap-desc">{t('projects.writeAccess.readOnlyDesc', proj.path)}</div>
             <div className="dash-write-access-actions">
               {primaryWritableRoot && (
-                <button
-                  type="button"
-                  className="dash-remap-btn"
-                  onClick={() => navigator.clipboard.writeText(`mv "${proj.path}" "${primaryWritableRoot}/"`).catch(() => {})}
-                  title={t('projects.writeAccess.moveHint', primaryWritableRoot)}
-                >
-                  <FolderInput size={12} /> {t('projects.writeAccess.copyMove')}
-                </button>
+                <CopyButton
+                  form="text"
+                  size="sm"
+                  label={t('projects.writeAccess.copyMove')}
+                  text={`mv "${proj.path}" "${primaryWritableRoot}/"`}
+                />
               )}
-              <button
-                type="button"
-                className="dash-remap-clone-btn"
-                onClick={() => navigator.clipboard.writeText(`KRONN_EXTRA_REPOS=${projectParent}`).catch(() => {})}
-                title={t('projects.writeAccess.extraHint')}
-              >
-                <Copy size={12} /> {t('projects.writeAccess.copyExtra')}
-              </button>
+              <CopyButton
+                form="text"
+                size="sm"
+                label={t('projects.writeAccess.copyExtra')}
+                text={`KRONN_EXTRA_REPOS=${projectParent}`}
+              />
             </div>
             <div className="dash-write-access-restart">{t('projects.writeAccess.restart')}</div>
           </div>

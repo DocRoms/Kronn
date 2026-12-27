@@ -60,7 +60,7 @@ import { AccessPanel } from '../components/AccessPanel';
 import { DiscussionAccessPendingBadge } from '../components/DiscussionScope';
 import { ChatHeader } from '../components/ChatHeader';
 import { DiscussionSidebar } from '../components/DiscussionSidebar';
-import { CollectionSidebarRail } from '../components/CollectionShell';
+import { CollectionSidebarRail, type CollectionLoadState } from '../components/CollectionShell';
 import { NewRoomAccessGate } from '../components/AccessLevel';
 import { NewDiscussionForm } from '../components/NewDiscussionForm';
 import type { NewDiscConfig } from '../components/NewDiscussionForm';
@@ -217,6 +217,8 @@ export interface DiscussionsPageProps {
   allDiscussions: Discussion[];
   configLanguage: string | null;
   agentAccess: AgentsConfig | null;
+  /** The first read of the list: pending, failed, or absent once answered. */
+  loadState?: CollectionLoadState | undefined;
   refetchDiscussions: () => void;
   refetchProjects: () => void;
   onNavigate: (page: string, opts?: { projectId?: string; projectAt?: ProjectLocation; scrollTo?: string; workflowId?: string; quickPromptId?: string; modelTier?: SettingsIntent['modelTier'] }) => void;
@@ -355,6 +357,7 @@ export function DiscussionsPage({
   allDiscussions,
   configLanguage,
   agentAccess,
+  loadState,
   refetchDiscussions,
   refetchProjects,
   onNavigate,
@@ -1662,18 +1665,18 @@ export function DiscussionsPage({
   // Re-fetch profiles on secret-code unlock so Batman shows up in
   // ChatHeader without a page reload.
   useEffect(() => {
-    const refetchProfiles = () => profilesApi.list().then(setAvailableProfiles).catch(() => {});
-    skillsApi.list().then(setAvailableSkills).catch(() => {});
+    const refetchProfiles = () => profilesApi.list().then(setAvailableProfiles).catch(() => { /* the picker keeps what it had */ });
+    skillsApi.list().then(setAvailableSkills).catch(() => { /* the picker keeps what it had */ });
     refetchProfiles();
-    directivesApi.list().then(setAvailableDirectives).catch(() => {});
-    contactsApi.list().then(setContactsList).catch(() => {});
+    directivesApi.list().then(setAvailableDirectives).catch(() => { /* the picker keeps what it had */ });
+    contactsApi.list().then(setContactsList).catch(() => { /* keeps the contacts already shown */ });
     void refetchFormerRooms();
-    externalApiConnections.list().then(setExternalConnections).catch(() => {});
+    externalApiConnections.list().then(setExternalConnections).catch(() => { /* the picker keeps what it had */ });
     // Re-read when the ComfyUI card saves a change, and when the tab comes
     // back, so a model chosen elsewhere is offered without a reload.
     const refetchLocalMediaSource = () => comfyuiApi.source()
       .then(source => setLocalMediaSource(source ? { ...source, has_credential: false } : null))
-      .catch(() => {});
+      .catch(() => { /* no local source is offered then */ });
     refetchLocalMediaSource();
     refetchBatchSummaries();
     window.addEventListener('kronn:profiles-changed', refetchProfiles);
@@ -1743,7 +1746,7 @@ export function DiscussionsPage({
     // KT-2369 — a contact refused the link: the list shows it to re-pair, and says so.
     // KT-2370 — or someone used the pairing code this side handed out.
     if (msg.type === 'contact_changed') {
-      contactsApi.list().then(setContactsList).catch(() => {});
+      contactsApi.list().then(setContactsList).catch(() => { /* keeps the contacts already shown */ });
       if (msg.change === 'needs_repair') {
         void refetchFormerRooms();
         setContactsOnline(prev => ({ ...prev, [msg.contact_id]: false }));
@@ -1841,7 +1844,7 @@ export function DiscussionsPage({
         setBatchCompareDiscs(previous => previous.map(discussion =>
           discussion.id === updated.id ? updated : discussion
         ));
-      }).catch(() => {});
+      }).catch(() => { /* the comparison keeps its last version */ });
       const name = msg.batch_name ?? 'Batch';
       if (msg.batch_failed === 0) {
         toast(t('qp.batch.toast.ok', name, msg.batch_completed), 'success');
@@ -1884,7 +1887,7 @@ export function DiscussionsPage({
         setBatchCompareDiscs(previous => previous.map(discussion =>
           discussion.id === updated.id ? updated : discussion
         ));
-      }).catch(() => {});
+      }).catch(() => { /* the comparison keeps its last version */ });
       refetchDiscussions();
     }
     // Backend boot recovered in-flight agent partials — refresh the affected
@@ -4456,6 +4459,8 @@ export function DiscussionsPage({
       ) : (!isMobile || sidebarOpen) ? (
         <DiscussionSidebar
           discussions={allDiscussions}
+          loadState={loadState}
+          onRetryLoad={refetchDiscussions}
           agentLabels={sidebarAgentLabels}
           agentModels={sidebarAgentModels}
           projects={projects}
@@ -4602,7 +4607,7 @@ export function DiscussionsPage({
                   method: 'POST',
                   signal: controller.signal,
                   keepalive: true,
-                }).catch(() => {});
+                }).catch(() => { /* best effort while the page closes */ });
                 setTimeout(() => controller.abort(), 500);
               });
               setOpenBatchRuns(previous => new Set(previous).add(retried.run_id));

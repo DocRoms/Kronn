@@ -6,6 +6,7 @@ import type {
 } from '../types/generated';
 import type { ToastFn } from '../hooks/useToast';
 import type { DiscussionsPageProps } from '../pages/DiscussionsPage';
+import type { CollectionLoadState } from '../components/CollectionShell';
 
 export interface DiscussionPrefill {
   projectId: string;
@@ -35,6 +36,10 @@ export interface DashboardOutletContext extends LiftedDiscussionState {
   projects: Project[];
   projectsLoading: boolean;
   projectsLoaded: boolean;
+  /** Absent once a first load answered; a later failure keeps what is shown. */
+  projectsLoadState?: CollectionLoadState | undefined;
+  discussionsLoadState?: CollectionLoadState | undefined;
+  mcpOverviewLoadState?: CollectionLoadState | undefined;
   agents: AgentDetection[];
   allDiscussions: DiscussionListItem[];
   discussionsByProject: Record<string, DiscussionListItem[]>;

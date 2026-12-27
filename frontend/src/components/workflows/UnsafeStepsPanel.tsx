@@ -97,7 +97,7 @@ export function UnsafeStepsPanel({ workflow, onApply, onApprove, onActivated, on
       .then(() => workflowsApi.readiness(workflow.id))
       .then(async found => {
         const named = (found?.blockers ?? []).some(blocker => blocker.quick_exec);
-        const execs = named ? await Promise.resolve(quickExecsApi.list()).catch(() => []) : [];
+        const execs = named ? await Promise.resolve(quickExecsApi.list()).catch(() => /* the blockers show without their lines */ []) : [];
         if (cancelled) return;
         setReadiness(found ?? null);
         setBlockedExecs(execs ?? []);

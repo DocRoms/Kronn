@@ -9158,6 +9158,9 @@ Terminez par [SIGNAL: OK].`,
 
   // ── Shared collection shell (sidebar de collection + vue détaillée) ──
   'collection.favorites': 'Favoris',
+  'common.loadFailed.title': 'Chargement impossible',
+  'common.loadFailed.titleOf': 'Chargement impossible : {0}',
+  'common.loadFailed.hint': 'Kronn n’a pas pu lire ces informations. Rien n’a été supprimé : réessayez.',
   'collection.clearFilters': 'Effacer les filtres',
   'projects.empty.title': 'Aucun projet pour l’instant',
   'projects.empty.description': 'Un projet est un dossier ou un dépôt où travaillent les agents.',

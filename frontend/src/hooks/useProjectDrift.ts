@@ -28,7 +28,7 @@ export function useProjectDrift(active: boolean, projects: Project[]) {
   const refetchDrift = useCallback((projectId: string) => {
     projectsApi.checkDrift(projectId).then(drift => {
       if (drift) setDriftByProject(prev => ({ ...prev, [projectId]: drift }));
-    }).catch(() => {});
+    }).catch(() => { /* no drift badge then */ });
   }, []);
 
   return { driftByProject, refetchDrift };

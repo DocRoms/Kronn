@@ -71,6 +71,7 @@ import { ContextHelp } from '../components/ContextHelp';
 import { DebugSection } from '../components/settings/DebugSection';
 import { ExternalContentSection, EXTERNAL_CONTENT_SECTION_ID, type EmbedOriginPrefill } from '../components/settings/ExternalContentSection';
 import { UserContextEditor } from '../components/UserContextEditor';
+import { LoadFailedNotice } from '../components/LoadFailedNotice';
 import { MatrixText } from '../components/MatrixText';
 import { KronnMark } from '../components/KronnMark';
 import './SettingsPage.css';
@@ -457,7 +458,7 @@ export function SettingsPage({
   // health hasn't resolved or the fetch fails — never block install on doubt.
   const { data: healthInfo } = useApi(() => healthApi.get(), []);
   const inDocker = healthInfo?.in_docker ?? false;
-  const { error: serverConfigError } = useApi(() => configApi.getServerConfig().then(cfg => {
+  const { hasLoaded: serverConfigLoaded, error: serverConfigError, refetch: refetchServerConfig } = useApi(() => configApi.getServerConfig().then(cfg => {
     if (cfg) {
       setServerDomain(cfg.domain ?? '');
       setServerMaxAgents(cfg.max_concurrent_agents);
@@ -486,7 +487,7 @@ export function SettingsPage({
     const count = (kind: InstructionKind, read: () => Promise<readonly unknown[]>) => {
       Promise.resolve().then(read)
         .then(list => { if (live) setInstructionCounts(current => ({ ...current, [kind]: list.length })); })
-        .catch(() => {});
+        .catch(() => { /* no count then, the link still works */ });
     };
     count('skills', () => skillsApi.list());
     count('profiles', () => profilesApi.list());
@@ -1273,7 +1274,7 @@ export function SettingsPage({
                     const newToken = await configApi.regenerateAuthToken();
                     adoptToken(newToken);
                     setAuthVisible(true);
-                    void navigator.clipboard?.writeText(newToken).catch(() => undefined);
+                    void navigator.clipboard?.writeText(newToken).catch(() => /* the token is shown on screen */ undefined);
                     toast(t('config.authActivated'), 'success');
                   } catch (error) { if (!isStrongDeclined(error)) toast(settingsRefusal(error, t, t('config.authRegenError')), 'error'); }
                 }} data-testid="settings-auth-create">
@@ -1641,6 +1642,7 @@ export function SettingsPage({
         </div>
 
         <div className="set-content">
+          {serverConfigError !== null && !serverConfigLoaded && <LoadFailedNotice onRetry={refetchServerConfig} />}
           {SETTINGS_SUB_PAGES.filter(page => visited.has(page)).map(page => {
             const sections = visibleSettingsSections(page, hasConfiguredApi);
             return (

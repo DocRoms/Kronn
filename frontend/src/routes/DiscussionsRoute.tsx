@@ -110,6 +110,7 @@ export function DiscussionsRoute() {
       focusBatchMode={intent?.focusBatch?.mode ?? 'batch'}
       onFocusBatchConsumed={consumeIntent}
       toast={ctx.toast}
+      loadState={ctx.discussionsLoadState}
       sendingMap={ctx.sendingMap}
       setSendingMap={ctx.setSendingMap}
       queuedMap={ctx.queuedMap}

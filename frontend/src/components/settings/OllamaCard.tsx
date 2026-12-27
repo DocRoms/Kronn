@@ -208,7 +208,7 @@ export function OllamaCard({ t, modelCostSuffix, headerAccessory, modelsBlock, t
     try {
       const [h, t] = await Promise.all([
         ollamaApi.health(),
-        configApi.getModelTiers().catch(() => null),
+        configApi.getModelTiers().catch(() => /* the tiers are optional here, the health check reports */ null),
       ]);
       setHealth(h);
       setTiersLoadError(t === null);
@@ -234,7 +234,7 @@ export function OllamaCard({ t, modelCostSuffix, headerAccessory, modelsBlock, t
     let active = true;
     Promise.all([
       ollamaApi.health(),
-      configApi.getModelTiers().catch(() => null),
+      configApi.getModelTiers().catch(() => /* the tiers are optional here, the health check reports */ null),
     ])
       .then(async ([nextHealth, nextTiers]) => {
         if (!active) return;

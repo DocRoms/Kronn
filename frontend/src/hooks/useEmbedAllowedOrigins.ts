@@ -75,7 +75,7 @@ export function changeEmbedAllowedOrigins(change: EmbedOriginsChange): Promise<s
   generation += 1;
   changesInFlight += 1;
   const run = changes.then(() => configApi.changeEmbedOrigins(change));
-  changes = run.catch(() => {});
+  changes = run.catch(() => { /* only keeps the queue going, the caller gets the error */ });
   let failed = false;
   return run
     .then(next => {

@@ -9145,6 +9145,9 @@ End with [SIGNAL: OK].`,
 
   // ── Shared collection shell (collection sidebar + detail view) ──
   'collection.favorites': 'Favorites',
+  'common.loadFailed.title': 'Could not load',
+  'common.loadFailed.titleOf': 'Could not load: {0}',
+  'common.loadFailed.hint': 'Kronn could not read this information. Nothing was deleted: try again.',
   'collection.clearFilters': 'Clear filters',
   'projects.empty.title': 'No project yet',
   'projects.empty.description': 'A project is a folder or a repository the agents work in.',

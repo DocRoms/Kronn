@@ -14,7 +14,7 @@ export function P2pOffNotice({ contactCount, t }: P2pOffNoticeProps) {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    configApi.getServerConfig().then(config => setEnabled(config?.p2p_enabled ?? null)).catch(() => {});
+    configApi.getServerConfig().then(config => setEnabled(config?.p2p_enabled ?? null)).catch(() => { /* unknown state: no notice */ });
   }, []);
 
   if (contactCount === 0 || enabled !== false) return null;

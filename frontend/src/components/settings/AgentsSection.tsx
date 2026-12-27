@@ -74,6 +74,7 @@ import {
   Pencil, Terminal, HardDrive, Shuffle, Circle,
 } from 'lucide-react';
 import { Button } from '../ui/Button';
+import { CopyButton } from '../ui/CopyButton';
 import { IconButton } from '../ui/IconButton';
 import { CardHeader } from '../ui/CardHeader';
 import { Menu, type MenuItem } from '../ui/Menu';
@@ -650,7 +651,7 @@ export function AgentsSection({
     let cancelled = false;
     configApi.getModelTiers().then(tiers => {
       if (tiers && !cancelled) setTierEditing(editableTiers(tiers));
-    }).catch(() => {});
+    }).catch(() => { /* the model pickers stay hidden until they are read */ });
     return () => { cancelled = true; };
   }, []);
 
@@ -1484,8 +1485,9 @@ export function AgentsSection({
                             className="set-agent-auth-command"
                             icon={<Copy size={11} />}
                             onClick={() => {
-                              navigator.clipboard.writeText(agent.auth_setup_command ?? '').catch(() => {});
-                              toast(t('common.copied'), 'success');
+                              void Promise.resolve()
+                                .then(() => navigator.clipboard.writeText(agent.auth_setup_command ?? ''))
+                                .then(() => toast(t('common.copied'), 'success'), () => toast(t('disc.idCopyFailed'), 'error'));
                             }}
                           >
                             <code>{agent.auth_setup_command}</code>
@@ -2210,14 +2212,7 @@ export function AgentsSection({
               </p>
               <div className="set-compression-install-label">{t('config.rtk.installCommand')}</div>
               <pre className="set-compression-install-cmd">{updateModalFor.install_command ?? ''}</pre>
-              <Button
-                variant="ghost"
-                size="sm"
-                icon={<Copy size={12} />}
-                onClick={() => navigator.clipboard.writeText(updateModalFor.install_command ?? '').catch(() => {})}
-              >
-                {t('common.copy')}
-              </Button>
+              <CopyButton form="text" variant="ghost" size="sm" label={t('common.copy')} text={updateModalFor.install_command ?? ''} />
             </div>
           </div>
         </div>

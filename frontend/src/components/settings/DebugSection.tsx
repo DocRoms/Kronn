@@ -203,8 +203,8 @@ export function DebugSection({
       // when one endpoint hiccups. At worst the issue is missing a field,
       // which the user can fill on GitHub.
       const [health, agents] = await Promise.all([
-        fetchHealth().catch(() => null),
-        agentsApi.detect().catch(() => null),
+        fetchHealth().catch(() => /* the report leaves the field blank */ null),
+        agentsApi.detect().catch(() => /* the report leaves the field blank */ null),
       ]);
       const agentsSummary = (agents ?? []).map(a => {
         const status = a.installed ? 'installed' : (a.runtime_available ? 'runtime' : 'missing');

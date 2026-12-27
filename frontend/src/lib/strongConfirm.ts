@@ -272,7 +272,7 @@ export async function strongFetch(url: string, init: RequestInit & { method?: st
   let response = await callWith(headers);
   for (let asked = 0; ; asked += 1) {
     if (response.status !== 403 && response.status !== 429) return response;
-    const body = await response.clone().json().catch(() => null) as { error_code?: string; error?: string } | null;
+    const body = await response.clone().json().catch(() => /* a refusal without JSON is returned as it came */ null) as { error_code?: string; error?: string } | null;
     if (!isCodeRefusal(body?.error_code)) return response;
     const refused = new ApiRequestError(body?.error ?? '', body?.error_code, body);
     if (asked >= MAX_ASKS) throw new StrongConfirmExhausted(refused);

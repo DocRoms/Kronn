@@ -117,16 +117,19 @@ describe('IdentitySection — mount load', () => {
       .toBe('# My notes\n- foo');
   });
 
-  it('survives API errors on mount without crashing', async () => {
-    // Defensive : every fetch is `.catch(() => {})`. Test that a
-    // rejected getServerConfig leaves the card mounted with empty fields.
-    config.getServerConfig.mockRejectedValue(new Error('500'));
-    config.getGlobalContext.mockRejectedValue(new Error('500'));
-    config.getGlobalContextMode.mockRejectedValue(new Error('500'));
+  it('offers no empty field until the identity is read, on a failure and while it is read again (KT-1890)', async () => {
+    config.getServerConfig.mockRejectedValueOnce(new Error('500'));
     contacts.networkInfo.mockRejectedValue(new Error('500'));
     await mountIdentity();
-    // Card mounted ; pseudo input is empty.
-    expect((screen.getByPlaceholderText('settings.pseudoPlaceholder') as HTMLInputElement).value).toBe('');
+    expect(screen.getByRole('alert')).toHaveTextContent('common.loadFailed');
+    expect(screen.queryByPlaceholderText('settings.pseudoPlaceholder')).toBeNull();
+    let answer: (value: unknown) => void = () => {};
+    config.getServerConfig.mockReturnValueOnce(new Promise(resolve => { answer = resolve; }));
+    fireEvent.click(screen.getByRole('button', { name: 'disc.loadRetry' }));
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.queryByPlaceholderText('settings.pseudoPlaceholder')).toBeNull();
+    await act(async () => { answer({ pseudo: 'Ada' }); });
+    expect(screen.getByPlaceholderText('settings.pseudoPlaceholder')).toHaveValue('Ada');
   });
 
   it('separates profile, personal instructions and network sharing', async () => {

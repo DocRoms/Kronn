@@ -90,7 +90,7 @@ export function useModelCatalogSnapshot(open: boolean, runtimeTargets?: string[]
       throw error;
     }
   }, [targetKey, invalidateSnapshot]);
-  const refetch = useCallback(() => reload().catch(() => null), [reload]);
+  const refetch = useCallback(() => reload().catch(() => /* the snapshot carries its own error */ null), [reload]);
   const cancelPendingResults = useCallback(() => { generation.current++; }, []);
 
   useEffect(() => {

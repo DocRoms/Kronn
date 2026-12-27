@@ -681,7 +681,7 @@ export function ExternalApiSection({ t, toast, revealConnection, modelCostSuffix
     }
     const id = crypto.randomUUID();
     const timer = window.setInterval(() => {
-      externalApi.testProgress(id).then(setSweepProgress).catch(() => {});
+      externalApi.testProgress(id).then(setSweepProgress).catch(() => { /* the next tick reads it again */ });
     }, 1000);
     return {
       id,

@@ -36,6 +36,7 @@ import { fetchSttModelId } from '../lib/stt-models';
 import { readActiveDiscussionId, writeActiveDiscussionId } from '../lib/dashboard-navigation';
 import { pushNotice } from '../lib/notifications';
 import { DEFAULT_PAGE, PAGE_PATHS, discussionPath, isLandingPath, pathToPage, settingsSectionOf, type DashboardPage } from '../lib/routes';
+import type { CollectionLoadState } from '../components/CollectionShell';
 import type { DashboardOutletContext, DiscussionPrefill } from '../lib/dashboardContext';
 import { useKronnNavigate } from '../hooks/useKronnNavigate';
 import { PRELOADED_ROUTES } from '../routes/lazyRoutes';
@@ -78,6 +79,9 @@ function NewProjectFolder({ sentence, folder }: { sentence: (path: string) => st
 }
 
 // Sort score for project readiness
+const firstLoadState = (loaded: boolean, error: string | null): CollectionLoadState | undefined =>
+  loaded ? undefined : error === null ? 'loading' : 'failed';
+
 export function Dashboard({ onReset }: DashboardProps) {
   const { t, tp, locale } = useT();
   // The complete desktop nav is wider than a tablet viewport once every
@@ -155,7 +159,7 @@ export function Dashboard({ onReset }: DashboardProps) {
   const { data: projectList, initialLoading: projectsLoading, hasLoaded: projectsLoaded, error: projectsError, refetch, pollRefetch: pollProjects } = useApi(() => projectsApi.list(), []);
 
   const { data: registry } = useApi(() => mcpsApi.registry(), []);
-  const { data: mcpOverviewData, error: mcpOverviewError, refetch: refetchMcps } = useApi(() => mcpsApi.overview(), []);
+  const { data: mcpOverviewData, hasLoaded: mcpOverviewLoaded, error: mcpOverviewError, refetch: refetchMcps } = useApi(() => mcpsApi.overview(), []);
   const { data: agentList, refetch: refetchAgents } = useApi(() => agentsApi.detect(), []);
   const { data: discussionList, hasLoaded: discussionsLoaded, error: discussionsError, refetch: refetchDiscussions } = useApi(() => discussionsApi.list(), []);
   const { data: configLanguage, refetch: refetchLanguage } = useApi(() => configApi.getLanguage(), []);
@@ -723,6 +727,9 @@ export function Dashboard({ onReset }: DashboardProps) {
     projects,
     projectsLoading,
     projectsLoaded,
+    projectsLoadState: firstLoadState(projectsLoaded, projectsError),
+    discussionsLoadState: firstLoadState(discussionsLoaded, discussionsError),
+    mcpOverviewLoadState: firstLoadState(mcpOverviewLoaded, mcpOverviewError),
     agents,
     allDiscussions,
     discussionsByProject,

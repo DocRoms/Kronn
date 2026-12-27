@@ -607,8 +607,8 @@ describe('CollectionShell', () => {
 
 // KT-1897 — the shell draws the three empty cases with EmptyState, each with its action.
 describe('CollectionShell — empty states (KT-1897)', () => {
-  function EmptyFixture({ list = items, initialSelected = null, loadState, onCreate = () => {}, onClear }: {
-    list?: Item[]; initialSelected?: string | null; loadState?: 'loading' | 'failed'; onCreate?: () => void; onClear?: () => void;
+  function EmptyFixture({ list = items, initialSelected = null, loadState, onRetryLoad, onCreate = () => {}, onClear }: {
+    list?: Item[]; initialSelected?: string | null; loadState?: 'loading' | 'failed'; onRetryLoad?: () => void; onCreate?: () => void; onClear?: () => void;
   }) {
     const [query, setQuery] = useState('');
     const [favoritesOnly, setFavoritesOnly] = useState(false);
@@ -620,6 +620,7 @@ describe('CollectionShell — empty states (KT-1897)', () => {
       selectedId={selectedId} onSelect={setSelectedId} labels={labels}
       createAction={{ label: 'New thing', onSelect: onCreate }}
       loadState={loadState}
+      onRetryLoad={onRetryLoad}
       empty={{
         firstUse: { title: 'No thing yet', description: 'A thing holds things.' },
         noResult: { title: 'No thing matches', ...(onClear ? { onClear } : {}) },
@@ -686,9 +687,13 @@ describe('CollectionShell — empty states (KT-1897)', () => {
     expect(within(sidebar()).getByText('common.loading')).toBeInTheDocument();
     expect(document.querySelector('.ui-empty-state')).toBeNull();
     expect(within(detail()).getByText('Overview')).toBeInTheDocument();
-    rerender(<EmptyFixture list={[]} loadState="failed" />);
+    const onRetryLoad = vi.fn();
+    rerender(<EmptyFixture list={[]} loadState="failed" onRetryLoad={onRetryLoad} />);
     expect(screen.queryByText('common.loading')).toBeNull();
     expect(document.querySelector('.ui-empty-state')).toBeNull();
+    expect(within(sidebar()).getByRole('alert')).toHaveTextContent('common.loadFailed.title');
+    fireEvent.click(within(sidebar()).getByRole('button', { name: 'disc.loadRetry' }));
+    expect(onRetryLoad).toHaveBeenCalledTimes(1);
   });
 });
 

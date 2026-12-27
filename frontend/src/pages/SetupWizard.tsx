@@ -8,10 +8,11 @@ import { isLocalizedRefusal, localizedRefusal, projectLocationRefusal, settingsR
 import { AgentInstallRefusal } from '../components/AgentInstallRefusal';
 import {
   Cpu, FolderSearch, Scan, ChevronRight, Check, ClipboardList, Download, Loader2, RefreshCw,
-  GitBranch, FolderOpen, Eye, Copy, ShieldAlert,
+  GitBranch, FolderOpen, Eye, ShieldAlert,
 } from 'lucide-react';
 import { KronnMark } from '../components/KronnMark';
 import { Button } from '../components/ui/Button';
+import { CopyButton } from '../components/ui/CopyButton';
 import { FolderPicker } from '../components/setup/FolderPicker';
 import { AccessLevelControl } from '../components/AccessLevel';
 import { isNativeAgent, supportsAccessLevel } from '../lib/agentFullAccess';
@@ -414,16 +415,7 @@ export function SetupWizard({ initialStatus, onComplete, inDocker = false }: Pro
                               : t('config.agentAuthRequiredHint')}
                           </span>
                           {agent.auth_setup_command && (
-                            <button
-                              type="button"
-                              className="setup-auth-command"
-                              onClick={() => navigator.clipboard
-                                .writeText(agent.auth_setup_command ?? '')
-                                .catch(() => {})}
-                            >
-                              <Copy size={11} aria-hidden="true" />
-                              <code>{agent.auth_setup_command}</code>
-                            </button>
+                            <CopyButton form="text" size="sm" className="setup-auth-command" label={agent.auth_setup_command} text={agent.auth_setup_command} />
                           )}
                         </div>
                       )}

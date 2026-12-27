@@ -13,7 +13,7 @@ export function useHeavyOutputThreshold(): number {
       .then(value => {
         if (live && Number.isFinite(value?.heavy_output_kb) && value.heavy_output_kb > 0) setKb(value.heavy_output_kb);
       })
-      .catch(() => {});
+      .catch(() => { /* the default threshold applies */ });
     return () => { live = false; };
   }, []);
   return kb;

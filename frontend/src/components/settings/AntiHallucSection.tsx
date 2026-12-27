@@ -36,7 +36,7 @@ export function AntiHallucSection({ toast, t }: AntiHallucSectionProps) {
       .catch(() => { if (alive) setLines(null); });
     configApi.getAntiHallucinationMode()
       .then(m => { if (alive) setMode(isAhMode(m) ? m : 'warn'); })
-      .catch(() => {});
+      .catch(() => { /* keeps the default mode shown */ });
     return () => { alive = false; };
   }, []);
 

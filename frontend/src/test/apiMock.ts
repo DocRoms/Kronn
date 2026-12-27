@@ -230,6 +230,7 @@ export function buildApiMock(overrides: PartialDeep<DefaultMock> = {}): DefaultM
       delete: resolve(undefined),
       formerRooms: resolve([]),
       giveBack: resolve([]),
+      networkInfo: resolve({ tailscale_ip: null, advertised_host: null, port: 3140, detected_ips: [] }),
       gravatar: resolve(null),
     },
 
@@ -632,6 +633,7 @@ export function buildApiMock(overrides: PartialDeep<DefaultMock> = {}): DefaultM
     pages: {
       resources: resolve([]),
       runFolders: resolve([]),
+      defaultTodo: resolve(null),
       deleteRunFolder: resolve({ count: 0 }),
       capability: resolve({ activated: false, activated_at: null }),
       list: resolve([]),

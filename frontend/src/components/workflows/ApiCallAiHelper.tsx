@@ -446,7 +446,7 @@ export function ApiCallAiHelper({
   const stopStream = useCallback(() => {
     abortRef.current?.abort();
     if (discussionId) {
-      discussionsApi.stop(discussionId).catch(() => {});
+      discussionsApi.stop(discussionId).catch(() => { /* the helper is closing, nobody waits for the stop */ });
     }
     streamingRef.current = false;
     setStreaming(false);

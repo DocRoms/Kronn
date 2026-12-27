@@ -300,7 +300,7 @@ function TaskLaunchDialogContent({
       if (activeCampaign && !campaign) setCreated(activeCampaign);
       const message = refusalMessage(cause);
       if (activeCampaign && message.includes('not launchable under the campaign policy')) {
-        const view = await orchestration.campaign(activeCampaign.run.id).catch(() => null);
+        const view = await orchestration.campaign(activeCampaign.run.id).catch(() => /* the refusal itself is shown just below */ null);
         const task = view?.candidates.find(item => item.task.reference === taskReference);
         if (view && task?.reasons.some(reason => reason.code === 'cli_concurrency_limit')) {
           setCliLimit(view.run.max_cli_concurrent_executions);

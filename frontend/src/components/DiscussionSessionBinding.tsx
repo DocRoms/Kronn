@@ -70,7 +70,7 @@ function DiscussionSessionBindingContent({ discussionId, toast, t }: Props) {
     const nextStatus = binding
       ? await discussionsApi
           .sourceSessionStatus(binding.source_agent, binding.source_session_id)
-          .catch(() => null)
+          .catch(() => /* null reads as an unknown session */ null)
       : null;
     return { binding, history: detail.history, status: nextStatus };
   }, [discussionId]);

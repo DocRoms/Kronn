@@ -127,7 +127,7 @@ export function App() {
     fetchStatus();
     return () => { mounted.current = false; };
   }, [fetchStatus]);
-  useEffect(() => { healthApi.get().then(h => setInDocker(h.in_docker)).catch(() => {}); }, []);
+  useEffect(() => { healthApi.get().then(h => setInDocker(h.in_docker)).catch(() => { /* the host name in a hint only */ }); }, []);
 
   // Intercept external link clicks in Tauri desktop only.
   // Tauri webview doesn't handle target="_blank" — we call /api/open-url

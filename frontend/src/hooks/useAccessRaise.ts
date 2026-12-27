@@ -54,7 +54,7 @@ export function useAccessRaise({ report, onDone }: { report: (message: string) =
     Promise.resolve()
       .then(() => trustApi.overview())
       .then(loaded => { if (loaded) setOverview(loaded); })
-      .catch(() => undefined);
+      .catch(() => /* nothing to raise until it is read */ undefined);
   }, []);
 
   /** Runs one write at a time: two quick clicks never send two requests. */
