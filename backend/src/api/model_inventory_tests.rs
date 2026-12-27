@@ -357,8 +357,11 @@ async fn one_model_name_on_distinct_connections_keeps_independent_states() {
         ..Default::default()
     };
     let found = read(&state, &query).await.unwrap().unwrap();
-    assert!(found.stale_sources.iter().any(|label| label == "ONE"));
-    assert!(found.stale_sources_note.unwrap().contains("Model list"));
+    assert!(found.old_model_lists.iter().any(|label| label == "ONE"));
+    assert!(found
+        .old_model_lists_note
+        .unwrap()
+        .contains("nothing about the connection"));
     let facts: Vec<_> = found
         .models
         .iter()

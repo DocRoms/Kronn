@@ -311,8 +311,8 @@ used by `agent_list`. Two sources with the same model name stay two rows.
 Only a fresh failed check blocks a connection's models. `unreachable_connections`
 keeps the reason and `checked_at` once per target, even if `usable: true` hides
 every blocked row. The past answer date and any quota expiry stay on the model.
-`stale_sources` describes a failed model list refresh or no successful refresh
-within 24 hours. An Ollama model can keep answering while its list is stale.
+`old_model_lists` names the sources whose list of models could not be refreshed,
+or was not within 24 hours. The connection may still work: `agent_list` says so.
 
 | Field | Where it comes from |
 |---|---|

@@ -119,9 +119,9 @@ pub struct ModelInventory {
     pub left_out_unknown: BTreeMap<&'static str, usize>,
     /// Sources whose list is over a day old or whose last refresh failed.
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub stale_sources: Vec<String>,
+    pub old_model_lists: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub stale_sources_note: Option<&'static str>,
+    pub old_model_lists_note: Option<&'static str>,
     /// One dated failure per HTTP target, even when usable=true hides all its models.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub unreachable_connections: BTreeMap<String, WorkerConnectivity>,
@@ -416,8 +416,8 @@ fn select(mut rows: Vec<ModelRow>, query: &ModelQuery) -> Result<ModelInventory,
         shown: rows.len(),
         models: rows,
         left_out_unknown,
-        stale_sources: Vec::new(),
-        stale_sources_note: None,
+        old_model_lists: Vec::new(),
+        old_model_lists_note: None,
         unreachable_connections: BTreeMap::new(),
         unread_sources: BTreeMap::new(),
         refresh_incomplete: false,
@@ -756,20 +756,20 @@ pub async fn read(
                     .is_some_and(|at| Utc::now() - at <= OLD_LIST)
         })
     };
-    let mut stale_sources: Vec<String> = sources
+    let mut old_model_lists: Vec<String> = sources
         .iter()
         .filter(|(target, _)| {
             !fresh(target) && entries.iter().any(|e| &e.runtime_target_id == *target)
         })
         .map(|(_, source)| source.label.clone())
         .collect();
-    stale_sources.sort();
+    old_model_lists.sort();
     let unreachable_connections = apply_connectivity(&mut rows, &observations, Utc::now());
     Ok(select(rows, query).map(|inventory| ModelInventory {
-        stale_sources_note: (!stale_sources.is_empty()).then_some(
-            "Model list refresh failed or no successful refresh in 24h. A running model can still answer.",
+        old_model_lists_note: (!old_model_lists.is_empty()).then_some(
+            "The list of models of these sources is over a day old or could not be refreshed. It says nothing about the connection: `agent_list` does.",
         ),
-        stale_sources,
+        old_model_lists,
         unreachable_connections,
         unread_sources,
         refresh_incomplete,
