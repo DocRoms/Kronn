@@ -49,6 +49,9 @@ to the principal and leaves the delivery in `AwaitingReview` without spending a
 round. Fix the issue and submit the new SHA. A CLI worker, missing isolation,
 or a reported write denial triggers a full rework with a reason in
 `verify_only_fallback`.
+
+A tool that writes next to its configuration is denied too. Vitest does it to read
+`vite.config.ts`: add `--configLoader runner` to its command.
 [src: file: backend/src/api/orchestration/verify.rs#prepare]
 [src: file: backend/src/core/task_worker_sandbox.rs#for_verification]
 
