@@ -189,10 +189,10 @@ pub fn repair(conn: &Connection) -> Result<RepairReport> {
                AND validation_completed_at IS NULL
                AND status IN ('Completed', 'Interrupted')",
         )?;
-        let ids = statement
+
+        statement
             .query_map([], |row| row.get(0))?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        ids
+            .collect::<rusqlite::Result<Vec<_>>>()?
     };
     for disc_id in pending {
         if let Some((message_id, at)) = first_signal(conn, &disc_id)? {
@@ -212,10 +212,10 @@ pub fn repair(conn: &Connection) -> Result<RepairReport> {
                      AND l.validation_discussion_id IS NOT NULL
                    ORDER BY l.started_at DESC, l.rowid DESC LIMIT 1)",
         )?;
-        let rows = statement
+
+        statement
             .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        rows
+            .collect::<rusqlite::Result<Vec<_>>>()?
     };
     for (project_id, keep, started_at) in latest_linked {
         let candidates: Vec<(String, String)> = {
@@ -230,12 +230,12 @@ pub fn repair(conn: &Connection) -> Result<RepairReport> {
                        WHERE j.discussion_id = d.id
                          AND j.status IN ('Pending', 'Running'))",
             )?;
-            let rows = statement
+
+            statement
                 .query_map(params![project_id, keep, started_at], |row| {
                     Ok((row.get(0)?, row.get(1)?))
                 })?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            rows
+                .collect::<rusqlite::Result<Vec<_>>>()?
         };
         for (id, title) in candidates {
             if has_generated_provenance(conn, &id, &title)? {

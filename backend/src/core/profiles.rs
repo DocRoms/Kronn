@@ -413,12 +413,12 @@ fn render_profiles_prompt_compact(profiles: &[AgentProfile]) -> String {
             // Extract first 2 sentences of persona_prompt for better context
             {
                 let sentences: Vec<&str> = p.persona_prompt.splitn(3, '.').collect();
-                let s = if sentences.len() >= 2 {
+
+                if sentences.len() >= 2 {
                     format!("{}. {}.", sentences[0].trim(), sentences[1].trim())
                 } else {
                     sentences[0].trim().to_string()
-                };
-                s
+                }
             }
         ));
     }

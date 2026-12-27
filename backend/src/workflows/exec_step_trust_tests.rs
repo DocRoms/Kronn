@@ -219,7 +219,7 @@ async fn a_level_approved_step_cannot_read_the_encryption_key() {
     }
     let data = tempfile::tempdir().unwrap();
     std::fs::write(data.path().join("encryption_key"), "TOPSECRET").unwrap();
-    std::env::set_var("KRONN_DATA_DIR", data.path());
+    crate::core::child_env::set_var("KRONN_DATA_DIR", data.path());
     let key = data.path().join("encryption_key");
     let key = key.to_str().unwrap();
     let work = tempfile::tempdir().unwrap();

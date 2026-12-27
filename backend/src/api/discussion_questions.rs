@@ -894,10 +894,10 @@ mod tests {
                         "SELECT id, triggered_by_run_id FROM workflow_runs
                           WHERE workflow_id='resume-workflow'",
                     )?;
-                    let rows = statement
+
+                    statement
                         .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
-                        .collect::<rusqlite::Result<Vec<_>>>()?;
-                    rows
+                        .collect::<rusqlite::Result<Vec<_>>>()?
                 };
                 assert_eq!(runs.len(), 1, "an idempotent replay starts no second run");
                 assert_eq!(runs[0].1.as_deref(), Some("source-run"));

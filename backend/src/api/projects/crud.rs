@@ -572,7 +572,8 @@ pub async fn add_folder(
     // Uses sync_cmd to suppress console flash on Windows/Tauri.
     let (repo_url, _branch) = if resolved.join(".git").exists() {
         let path_for_git = req.path.clone();
-        let detected = tokio::task::spawn_blocking(move || {
+
+        tokio::task::spawn_blocking(move || {
             let remote = crate::core::cmd::git_cmd()
                 .args(["remote", "get-url", "origin"])
                 .current_dir(&path_for_git)
@@ -600,8 +601,7 @@ pub async fn add_folder(
             (remote, branch.unwrap_or_else(|| "main".to_string()))
         })
         .await
-        .unwrap_or((None, "main".to_string()));
-        detected
+        .unwrap_or((None, "main".to_string()))
     } else {
         (None, String::new())
     };

@@ -121,6 +121,7 @@ pub fn test_work_dir() -> (PathBuf, PathBuf) {
 /// test. The scratch file carries a commit identity, and a conditional include
 /// (see [`test_work_dir`]) that only the tests of a directory-specific identity
 /// make real.
+#[cfg(any(test, feature = "test-support"))]
 pub fn isolate_global_git_config_for_tests() -> PathBuf {
     let dir = std::env::temp_dir().join(format!("kronn-test-gitconfig-{}", std::process::id()));
     let _ = std::fs::create_dir_all(&dir);
@@ -135,6 +136,7 @@ pub fn isolate_global_git_config_for_tests() -> PathBuf {
 
 /// The scratch global config: a commit identity, and the include that
 /// [`test_work_dir`] makes conditional.
+#[cfg(any(test, feature = "test-support"))]
 fn scratch_global_config(work: &Path, include: &Path) -> String {
     format!(
         "[user]\n\tname = Kronn Test\n\temail = kronn-test@example.invalid\n\
@@ -147,6 +149,7 @@ fn scratch_global_config(work: &Path, include: &Path) -> String {
 /// A path as a git config file can hold it: a backslash is an escape there (a
 /// Windows path fails the whole file), and git matches `gitdir:` against a
 /// path without the `\\?\` prefix `canonicalize` adds on Windows.
+#[cfg(any(test, feature = "test-support"))]
 fn config_path(path: &Path) -> String {
     let text = path.display().to_string();
     text.strip_prefix(r"\\?\")
@@ -389,10 +392,10 @@ pub fn cleanup_interactive(
 #[used]
 #[cfg_attr(
     any(target_os = "linux", target_os = "android"),
-    link_section = ".init_array"
+    unsafe(link_section = ".init_array")
 )]
-#[cfg_attr(target_os = "macos", link_section = "__DATA,__mod_init_func")]
-#[cfg_attr(windows, link_section = ".CRT$XCU")]
+#[cfg_attr(target_os = "macos", unsafe(link_section = "__DATA,__mod_init_func"))]
+#[cfg_attr(windows, unsafe(link_section = ".CRT$XCU"))]
 static ISOLATE_THE_GIT_CONFIG: extern "C" fn() = {
     extern "C" fn isolate() {
         isolate_global_git_config_for_tests();

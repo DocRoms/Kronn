@@ -751,7 +751,9 @@ pub fn set_var<K: AsRef<OsStr>, V: AsRef<OsStr>>(name: K, value: V) {
         write
     });
     if write == LiveWrite::Set {
-        std::env::set_var(name, value);
+        // SAFETY: the contract above. Shipped code writes only at the start of the
+        // desktop `main`, before any thread; tests write under `serial`.
+        unsafe { std::env::set_var(name, value) };
     }
 }
 
@@ -773,7 +775,9 @@ pub fn remove_var<K: AsRef<OsStr>>(name: K) {
     let name = name.as_ref();
     with_state(|state| state.vars.retain(|(key, _)| !same_name(key, name)));
     if std::env::var_os(name).is_some() {
-        std::env::remove_var(name);
+        // SAFETY: the contract above. Shipped code calls it only at start, before
+        // any thread exists (`keyvault::take_env_kek`, `take_env_auth_token`).
+        unsafe { std::env::remove_var(name) };
     }
 }
 
@@ -847,7 +851,9 @@ pub fn take_process_environment_where(keep: impl Fn(&OsStr) -> bool) -> Vec<(OsS
         .filter(|(name, _)| !keep(name))
         .collect();
     for (name, _) in &held {
-        std::env::remove_var(name);
+        // SAFETY: the desktop calls it at start, before any thread exists
+        // (`withhold_process_environment`).
+        unsafe { std::env::remove_var(name) };
     }
     held
 }
@@ -1023,7 +1029,10 @@ pub mod probe {
     /// that skips the builder and inherits it fails the dump assertions.
     pub fn plant_real_sentinel() {
         static ONCE: std::sync::Once = std::sync::Once::new();
-        ONCE.call_once(|| std::env::set_var("KRONN_SPAWN_SENTINEL_API_KEY", "sentinel-real"));
+        // SAFETY: written once, and no other test reads or writes this name.
+        ONCE.call_once(|| unsafe {
+            std::env::set_var("KRONN_SPAWN_SENTINEL_API_KEY", "sentinel-real")
+        });
     }
 
     /// A backend environment: `path` plus every name of [`SECRET_NAMES`].

@@ -991,10 +991,10 @@ pub fn reconcile_running_except(
     let running: Vec<(String, String)> = {
         let mut statement =
             tx.prepare("SELECT id, project_id FROM audit_runs WHERE status = 'Running'")?;
-        let rows = statement
+
+        statement
             .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        rows
+            .collect::<rusqlite::Result<Vec<_>>>()?
     };
     let now = Utc::now().to_rfc3339();
     let mut settled = Vec::new();

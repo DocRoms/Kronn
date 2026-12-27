@@ -1765,10 +1765,10 @@ pub async fn reencrypt_rows(
                     c = col.column,
                     t = col.table
                 ))?;
-                let rows = stmt
+
+                stmt
                     .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
-                    .collect::<rusqlite::Result<Vec<_>>>()?;
-                rows
+                    .collect::<rusqlite::Result<Vec<_>>>()?
             };
             for (rowid, enc) in rows {
                 if crypto::decrypt(&enc, &to).is_ok() {

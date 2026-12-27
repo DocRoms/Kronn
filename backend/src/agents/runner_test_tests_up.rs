@@ -49,8 +49,8 @@ fn npx_fallback_preserves_output_records_provenance_and_reuses_probe() {
                 fn drop(&mut self) {
                     for (name, value) in &self.0 {
                         match value {
-                            Some(value) => std::env::set_var(name, value),
-                            None => std::env::remove_var(name),
+                            Some(value) => crate::core::child_env::set_var(name, value),
+                            None => crate::core::child_env::remove_var(name),
                         }
                     }
                 }
@@ -86,8 +86,8 @@ fi
             if let Some(value) = &saved.0[0].1 {
                 paths.extend(std::env::split_paths(value));
             }
-            std::env::set_var("PATH", std::env::join_paths(paths).unwrap());
-            std::env::set_var("KRONN_ACP_ADAPTER_CODEX", "0");
+            crate::core::child_env::set_var("PATH", std::env::join_paths(paths).unwrap());
+            crate::core::child_env::set_var("KRONN_ACP_ADAPTER_CODEX", "0");
             let tokens = crate::models::setup::TokensConfig {
                 anthropic: None,
                 openai: None,
@@ -155,8 +155,8 @@ fn a_cli_without_a_project_starts_in_the_directory_of_its_run() {
             if let Some(value) = std::env::var_os("PATH") {
                 paths.extend(std::env::split_paths(&value));
             }
-            std::env::set_var("PATH", std::env::join_paths(paths).unwrap());
-            std::env::set_var("KRONN_ACP_ADAPTER_CODEX", "0");
+            crate::core::child_env::set_var("PATH", std::env::join_paths(paths).unwrap());
+            crate::core::child_env::set_var("KRONN_ACP_ADAPTER_CODEX", "0");
             let scratch = crate::core::run_dirs::OwnScratch::new().unwrap();
             let tokens = crate::models::setup::TokensConfig {
                 anthropic: None,
@@ -14086,7 +14086,7 @@ fn an_oversized_claude_worker_argument_is_a_refusal_never_retried() {
             let npx = bin.path().join("npx");
             crate::core::test_mode::write_executable(&npx, "#!/bin/sh\nexit 1\n");
             let path = [bin.path(), Path::new("/usr/bin"), Path::new("/bin")];
-            std::env::set_var("PATH", std::env::join_paths(path).unwrap());
+            crate::core::child_env::set_var("PATH", std::env::join_paths(path).unwrap());
             let args = vec![
                 "--print".to_string(),
                 "--mcp-config".to_string(),
@@ -21687,7 +21687,7 @@ fn a_sandbox_refusal_at_the_spawn_is_settled_not_retried_through_npx() {
             // Alone in its process: PATH and the route are process-wide.
             let path = std::env::var_os("PATH").unwrap_or_default();
             let paths = std::iter::once(bin).chain(std::env::split_paths(&path));
-            std::env::set_var("PATH", std::env::join_paths(paths).unwrap());
+            crate::core::child_env::set_var("PATH", std::env::join_paths(paths).unwrap());
             set_test_wrap(true);
             let family =
                 crate::core::child_env::AgentFamily::from_launch("codex", None, "OPENAI_API_KEY");
@@ -21708,7 +21708,7 @@ fn a_sandbox_refusal_at_the_spawn_is_settled_not_retried_through_npx() {
                 ("1", RegisteredProjects::Known(Vec::new())),
                 ("1", RegisteredProjects::Unknown("database locked".into())),
             ] {
-                std::env::set_var("KRONN_ACP_ADAPTER_CODEX", route);
+                crate::core::child_env::set_var("KRONN_ACP_ADAPTER_CODEX", route);
                 let work = work.to_str().unwrap();
                 let failure = match start_agent_classified(AgentStartConfig {
                     mcp_context_override: Some(""),
@@ -21752,8 +21752,8 @@ fn a_missing_binary_stays_retryable_and_is_tried_through_npx() {
             // Alone in its process: no `codex` anywhere on PATH.
             let path =
                 std::env::join_paths([bin.as_path(), Path::new("/bin"), Path::new("/usr/bin")]);
-            std::env::set_var("PATH", path.unwrap());
-            std::env::set_var("KRONN_ACP_ADAPTER_CODEX", "0");
+            crate::core::child_env::set_var("PATH", path.unwrap());
+            crate::core::child_env::set_var("KRONN_ACP_ADAPTER_CODEX", "0");
             let args = vec!["exec".to_string(), "-".to_string()];
             let missing = crate::agents::runner::try_spawn_granted(
                 "codex",

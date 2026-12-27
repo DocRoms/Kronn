@@ -1357,7 +1357,7 @@ impl Enrolled {
 
 fn unenrolled() -> (AppState, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
-    std::env::set_var("KRONN_DATA_DIR", dir.path());
+    crate::core::child_env::set_var("KRONN_DATA_DIR", dir.path());
     let state = state();
     let secret = crate::core::crypto::generate_secret();
     state.config.try_write().unwrap().encryption_secret = Some(secret);

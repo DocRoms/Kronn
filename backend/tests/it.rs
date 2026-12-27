@@ -11,10 +11,10 @@
 #[used]
 #[cfg_attr(
     any(target_os = "linux", target_os = "android"),
-    link_section = ".init_array"
+    unsafe(link_section = ".init_array")
 )]
-#[cfg_attr(target_os = "macos", link_section = "__DATA,__mod_init_func")]
-#[cfg_attr(windows, link_section = ".CRT$XCU")]
+#[cfg_attr(target_os = "macos", unsafe(link_section = "__DATA,__mod_init_func"))]
+#[cfg_attr(windows, unsafe(link_section = ".CRT$XCU"))]
 static ARM_THE_REAL_AGENT_GUARD: extern "C" fn() = {
     extern "C" fn arm() {
         kronn::core::cmd::arm_real_agent_guard_for_tests();
@@ -28,10 +28,10 @@ static ARM_THE_REAL_AGENT_GUARD: extern "C" fn() = {
 #[used]
 #[cfg_attr(
     any(target_os = "linux", target_os = "android"),
-    link_section = ".init_array"
+    unsafe(link_section = ".init_array")
 )]
-#[cfg_attr(target_os = "macos", link_section = "__DATA,__mod_init_func")]
-#[cfg_attr(windows, link_section = ".CRT$XCU")]
+#[cfg_attr(target_os = "macos", unsafe(link_section = "__DATA,__mod_init_func"))]
+#[cfg_attr(windows, unsafe(link_section = ".CRT$XCU"))]
 static MARK_THE_TEST_BINARY: extern "C" fn() = {
     extern "C" fn mark() {
         kronn::core::config::mark_test_binary();
@@ -45,10 +45,10 @@ static MARK_THE_TEST_BINARY: extern "C" fn() = {
 #[used]
 #[cfg_attr(
     any(target_os = "linux", target_os = "android"),
-    link_section = ".init_array"
+    unsafe(link_section = ".init_array")
 )]
-#[cfg_attr(target_os = "macos", link_section = "__DATA,__mod_init_func")]
-#[cfg_attr(windows, link_section = ".CRT$XCU")]
+#[cfg_attr(target_os = "macos", unsafe(link_section = "__DATA,__mod_init_func"))]
+#[cfg_attr(windows, unsafe(link_section = ".CRT$XCU"))]
 static ISOLATE_THE_GIT_CONFIG: extern "C" fn() = {
     extern "C" fn isolate() {
         kronn::core::git_global_config::isolate_global_git_config_for_tests();

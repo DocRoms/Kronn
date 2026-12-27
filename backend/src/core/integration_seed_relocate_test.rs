@@ -619,13 +619,13 @@ fn a_path_after_a_comma_a_semicolon_or_a_bracket_keeps_the_text_before_it() {
              <{target}/debug/build/doc-1/out>\n"
         )
     };
-    let gen = generated(&seed.debug, "doc-1", &seed.gone, &doc(&gone));
+    let made = generated(&seed.debug, "doc-1", &seed.gone, &doc(&gone));
 
     let report = relocate(&seed.debug, &seed.kept, Durability::Throwaway).unwrap();
 
     assert_eq!(report.from, [text(&seed.gone)], "{report:?}");
     assert_eq!(read(&output), lines(&kept));
-    assert_eq!(read(&gen), doc(&kept));
+    assert_eq!(read(&made), doc(&kept));
     assert!(survey(&seed.debug, &seed.kept).unwrap().is_empty());
 }
 

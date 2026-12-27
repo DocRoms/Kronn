@@ -774,7 +774,7 @@ pub fn clone_tree(source: &Path, destination: &Path) -> io::Result<()> {
     use std::os::unix::ffi::OsStrExt;
     const CLONE_NOFOLLOW: u32 = 0x0001;
     source_is_not_a_link(source)?;
-    extern "C" {
+    unsafe extern "C" {
         fn clonefile(src: *const libc::c_char, dst: *const libc::c_char, flags: u32)
             -> libc::c_int;
     }

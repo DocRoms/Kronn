@@ -54,9 +54,9 @@ fn every_trust_write_of_the_router_is_a_trust_confirm_route() {
 #[serial_test::serial]
 fn every_secret_kronn_keeps_is_inside_what_the_sandbox_hides() {
     let backups = tempfile::tempdir().unwrap();
-    std::env::set_var("KRONN_BACKUP_DIR", backups.path());
+    crate::core::child_env::set_var("KRONN_BACKUP_DIR", backups.path());
     let hidden = crate::core::trust_sandbox::protected_dirs();
-    std::env::remove_var("KRONN_BACKUP_DIR");
+    crate::core::child_env::remove_var("KRONN_BACKUP_DIR");
     let data = crate::core::config::config_dir().unwrap();
     let covered = |path: &std::path::Path| hidden.iter().any(|dir| path.starts_with(dir));
     for name in [

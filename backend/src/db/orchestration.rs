@@ -8442,7 +8442,8 @@ fn held_reviews(conn: &Connection, discussion_id: &str) -> Result<Vec<(String, O
                                                         AND t.to_status IS NOT NULL), 0)) \
              ORDER BY e.created_at, e.id",
         )?;
-        let rows = statement
+
+        statement
             .query_map(
                 params![
                     discussion_id,
@@ -8451,8 +8452,7 @@ fn held_reviews(conn: &Connection, discussion_id: &str) -> Result<Vec<(String, O
                 ],
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        rows
+            .collect::<rusqlite::Result<Vec<_>>>()?
     };
     let mut out = Vec::new();
     for (exec_id, task_id) in held {
@@ -12025,13 +12025,12 @@ pub fn reconcile_stale_task_executions(conn: &Connection) -> Result<Vec<String>>
              WHERE status IN ({placeholders}) OR status IN ('Interrupted', 'Escalated')"
         ))?;
         // Bind to a local so the MappedRows temporary drops before `stmt`.
-        let rows = stmt
-            .query_map(
-                rusqlite::params_from_iter(NON_TERMINAL_STATUSES.iter()),
-                |row| row.get(0),
-            )?
-            .collect::<rusqlite::Result<Vec<String>>>()?;
-        rows
+
+        stmt.query_map(
+            rusqlite::params_from_iter(NON_TERMINAL_STATUSES.iter()),
+            |row| row.get(0),
+        )?
+        .collect::<rusqlite::Result<Vec<String>>>()?
     };
 
     // The canonical boot-reconcile identity: a `System` actor a chat message

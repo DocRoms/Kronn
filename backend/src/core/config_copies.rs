@@ -816,7 +816,7 @@ fn rename_noreplace(
     from: &std::ffi::CStr,
     to: &std::ffi::CStr,
 ) -> std::io::Result<()> {
-    extern "C" {
+    unsafe extern "C" {
         fn renameatx_np(
             fromfd: libc::c_int,
             from: *const libc::c_char,

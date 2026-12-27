@@ -941,7 +941,8 @@ fn overlay_values_are_read_but_never_live() {
 #[serial_test::serial]
 fn withholding_merges_and_activates() {
     with_withheld_state(false, &[], || {
-        std::env::set_var("KRONN_R9_SENTINEL_TOKEN", "first");
+        // SAFETY: a live write behind the policy, under `serial`.
+        unsafe { std::env::set_var("KRONN_R9_SENTINEL_TOKEN", "first") };
         withhold_where(|name| name != "KRONN_R9_SENTINEL_TOKEN");
         assert!(std::env::var_os("KRONN_R9_SENTINEL_TOKEN").is_none());
         assert_eq!(var("KRONN_R9_SENTINEL_TOKEN").as_deref(), Ok("first"));
@@ -955,7 +956,8 @@ fn withholding_merges_and_activates() {
             "an active policy keeps a later write off the live environment"
         );
 
-        std::env::set_var("KRONN_R9_SECOND_TOKEN", "second");
+        // SAFETY: a live write behind the policy, under `serial`.
+        unsafe { std::env::set_var("KRONN_R9_SECOND_TOKEN", "second") };
         withhold_where(|name| name != "KRONN_R9_SECOND_TOKEN");
         let held = withheld_variables();
         for name in [

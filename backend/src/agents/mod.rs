@@ -3346,8 +3346,8 @@ mod tests {
         impl Drop for RestorePath {
             fn drop(&mut self) {
                 match &self.0 {
-                    Some(value) => std::env::set_var("PATH", value),
-                    None => std::env::remove_var("PATH"),
+                    Some(value) => crate::core::child_env::set_var("PATH", value),
+                    None => crate::core::child_env::remove_var("PATH"),
                 }
             }
         }
@@ -3359,7 +3359,7 @@ mod tests {
         if let Some(value) = &original_path.0 {
             paths.extend(std::env::split_paths(value));
         }
-        std::env::set_var("PATH", std::env::join_paths(paths).unwrap());
+        crate::core::child_env::set_var("PATH", std::env::join_paths(paths).unwrap());
         let detection = detect_agent(&AgentDef {
             name: "Codex fixture",
             agent_type: AgentType::Codex,

@@ -951,12 +951,12 @@ fn replace_switch_rows(tx: &Connection, agent: &str, switch_on: bool, by: &str) 
              WHERE agent = ?1 AND origin = 'migration' AND grants = 1 \
                AND (?2 OR level != 'standard')",
         )?;
-        let rows = statement
+
+        statement
             .query_map(params![agent, switch_on], |row| {
                 Ok((row.get(0)?, row.get(1)?, row.get(2)?))
             })?
-            .collect::<rusqlite::Result<_>>()?;
-        rows
+            .collect::<rusqlite::Result<_>>()?
     };
     let scopes = scopes_with_levels(tx)?;
     for (scope, id, level) in stale {

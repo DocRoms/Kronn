@@ -688,7 +688,7 @@ pub async fn load() -> Result<Option<AppConfig>> {
             ("google", &config.tokens.google),
         ];
         for (provider, key_opt) in legacy_keys {
-            if let Some(ref val) = key_opt {
+            if let Some(val) = key_opt {
                 config.tokens.keys.push(ApiKey {
                     id: uuid::Uuid::new_v4().to_string(),
                     name: "Personal API Key".into(),

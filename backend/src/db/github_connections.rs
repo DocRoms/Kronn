@@ -186,10 +186,8 @@ pub fn encrypted_tokens(conn: &Connection) -> Result<Vec<String>> {
 pub(crate) fn seed_on_upgrade(conn: &Connection) -> Result<usize> {
     let projects: Vec<(String, String, Option<String>)> = {
         let mut stmt = conn.prepare("SELECT id, path, repo_url FROM projects")?;
-        let rows = stmt
-            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        rows
+        stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+            .collect::<rusqlite::Result<Vec<_>>>()?
     };
     let mut seeded = 0;
     for (id, path, repo_url) in projects {

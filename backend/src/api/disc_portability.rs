@@ -723,10 +723,10 @@ fn import_bundle(
 
     let known_projects: HashSet<String> = {
         let mut statement = transaction.prepare("SELECT id FROM projects")?;
-        let projects = statement
+
+        statement
             .query_map([], |row| row.get(0))?
-            .collect::<rusqlite::Result<HashSet<_>>>()?;
-        projects
+            .collect::<rusqlite::Result<HashSet<_>>>()?
     };
     let actor = PlanningActor {
         kind: PlanningActorKind::Agent,

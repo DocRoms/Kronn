@@ -43,7 +43,8 @@ pub fn list(conn: &Connection, endpoint: &str) -> Result<Vec<LiteLlmModelFailure
          WHERE endpoint = ?1
          ORDER BY last_failed_at DESC, model ASC",
     )?;
-    let rows = statement
+
+    statement
         .query_map([endpoint], |row| {
             Ok(LiteLlmModelFailure {
                 model: row.get(0)?,
@@ -54,8 +55,7 @@ pub fn list(conn: &Connection, endpoint: &str) -> Result<Vec<LiteLlmModelFailure
                 failure_count: row.get::<_, u32>(5)?,
             })
         })?
-        .collect();
-    rows
+        .collect()
 }
 
 pub fn clear(conn: &Connection, endpoint: &str, model: &str) -> Result<bool> {
