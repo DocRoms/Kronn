@@ -83,7 +83,14 @@ export function useMcpPageState({ projects, mcpOverview, mcpRegistry, refetchMcp
   const isMobile = useIsMobile();
   const { toast, ToastContainer } = useToast();
 
-  const list = usePluginListState({ projects, mcpOverview, mcpRegistry, refetchMcps, overviewLoaded, initialSelectedConfigId, selectedConfigId: ownedConfigId, onSelectedConfigChange, arrivalProjectId, onArrivalProjectApplied, t, toast, isMobile });
+  const list = usePluginListState({
+    projects, mcpOverview, mcpRegistry, refetchMcps, overviewLoaded, t, toast, isMobile,
+    ...(initialSelectedConfigId === undefined ? {} : { initialSelectedConfigId }),
+    ...(ownedConfigId === undefined ? {} : { selectedConfigId: ownedConfigId }),
+    ...(onSelectedConfigChange === undefined ? {} : { onSelectedConfigChange }),
+    ...(arrivalProjectId === undefined ? {} : { arrivalProjectId }),
+    ...(onArrivalProjectApplied === undefined ? {} : { onArrivalProjectApplied }),
+  });
   const addRegistry = useAddPluginRegistryState({ mcpOverview, mcpRegistry });
   const customForm = useCustomApiFormState();
 
@@ -206,6 +213,8 @@ export function useMcpPageState({ projects, mcpOverview, mcpRegistry, refetchMcp
         toast(t('mcp.custom.errorBaseUrl'), 'error');
         return;
       }
+      const testEndpoint = effectiveTestEndpoint(customEndpoints, customTestEndpoint);
+      const testEndpointField = testEndpoint === null ? {} : { test_endpoint: testEndpoint };
       // 0.8.6 — Edit-existing branch. The form is reused for both
       // create (POST /api/mcps/configs) and edit (PUT /api/mcps/custom/:id).
       // The Edit button on a custom plugin row sets `editingCustomServerId`
@@ -232,7 +241,7 @@ export function useMcpPageState({ projects, mcpOverview, mcpRegistry, refetchMcp
             endpoints: customEndpoints.filter(e => e.path.trim() !== ''),
             auth: customAuth,
             default_headers: customHeaders.filter(h => h.name.trim() !== '' || h.value.trim() !== ''),
-            test_endpoint: effectiveTestEndpoint(customEndpoints, customTestEndpoint) ?? undefined,
+            ...testEndpointField,
           });
           // 0.8.6 (#60) — detect orphan env keys left behind by a rename
           // / removal across all OTHER configs of this server (the
@@ -372,7 +381,7 @@ export function useMcpPageState({ projects, mcpOverview, mcpRegistry, refetchMcp
             endpoints: customEndpoints.filter(e => e.path.trim() !== ''),
             auth: customAuth,
             default_headers: customHeaders.filter(h => h.name.trim() !== '' || h.value.trim() !== ''),
-            test_endpoint: effectiveTestEndpoint(customEndpoints, customTestEndpoint) ?? undefined,
+            ...testEndpointField,
           },
         });
         // Kept tracked until attached: a failed create above leaves them for
@@ -460,7 +469,9 @@ export function useMcpPageState({ projects, mcpOverview, mcpRegistry, refetchMcp
 
   return {
     t, isMobile, toast, ToastContainer,
-    projects, mcpOverview, mcpRegistry, refetchMcps, installedAgentTypes, configLanguage,
+    projects, mcpOverview, mcpRegistry, refetchMcps,
+    ...(installedAgentTypes === undefined ? {} : { installedAgentTypes }),
+    ...(configLanguage === undefined ? {} : { configLanguage }),
     ...list,
     ...addRegistry,
     ...customForm,

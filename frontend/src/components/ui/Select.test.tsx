@@ -25,7 +25,7 @@ function Harness({ placeholder, onValue }: { placeholder?: string; onValue?: (v:
     <Select
       aria-label="Agent"
       value={value}
-      placeholder={placeholder}
+      {...(placeholder !== undefined ? { placeholder } : {})}
       onChange={v => { setValue(v); onValue?.(v); }}
       options={AGENTS}
     />
@@ -60,6 +60,18 @@ describe('Select', () => {
     expect(first.value).toBe('');
     expect(select).toHaveValue('');
     expect(select).toHaveAttribute('data-empty', 'true');
+  });
+
+  it('keeps an empty-string placeholder option until the prop is omitted', () => {
+    const { rerender } = render(<Harness placeholder="" />);
+    const select = screen.getByRole('combobox');
+    const options = within(select).getAllByRole('option');
+    expect(options).toHaveLength(AGENTS.length + 1);
+    expect(options[0]).toHaveAttribute('value', '');
+    expect(options[0]).toBeEmptyDOMElement();
+
+    rerender(<Harness />);
+    expect(within(select).getAllByRole('option')).toHaveLength(AGENTS.length);
   });
 
   it('cannot go back to the placeholder once a required select has a value', () => {

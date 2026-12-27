@@ -303,6 +303,7 @@ describe('QuickApiForm — save', () => {
     expect(payload.api_plugin_slug).toBe('mcp-testapi');
     expect(payload.api_config_id).toBe('cfg-1');
     expect(payload.api_endpoint_path).toBe('/v1/things');
+    expect(payload).toMatchObject({ api_body: null, api_extract: null, api_pagination: null });
     // Empty project_id maps to null per the form contract.
     expect(payload.project_id).toBeNull();
   });

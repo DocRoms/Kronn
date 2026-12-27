@@ -38,8 +38,7 @@ import { useT } from '../../lib/I18nContext';
 export function PluginDetailPanel({ cfg, state }: { cfg: McpConfigDisplay; state: McpPageState }) {
   const {
     t, projects, mcpOverview, mcpRegistry,
-    probeByConfig, probingConfigId, handleProbeConfig, securityByConfig,
-    probeTestedAtByConfig, driftBySlug,
+    probingConfigId, handleProbeConfig, securityByConfig, driftBySlug,
     checkingTokenId, handleCheckToken, approvingLaunchId, handleApproveLaunch,
     handleSetPreferredInterface,
     editingLabelId, editingLabelText, setEditingLabelId, setEditingLabelText, handleSaveLabel,
@@ -53,7 +52,7 @@ export function PluginDetailPanel({ cfg, state }: { cfg: McpConfigDisplay; state
     handleStartEditSecrets, handleSaveSecrets, toggleFieldVisibility,
     handleToggleConfigGlobal, handleToggleConfigGeneral, handleToggleConfigProject, handleSetHostSync,
     handleSaveAccessPolicy,
-    handleOpenContext, healthFor,
+    handleOpenContext, healthFor, healthContextFor,
   } = state;
   const tp = usePlural(t);
   const { locale } = useT();
@@ -88,21 +87,15 @@ export function PluginDetailPanel({ cfg, state }: { cfg: McpConfigDisplay; state
     setSelectedConfigId(null);
   };
   const serverIncomp = mcpOverview.incompatibilities.filter(i => i.server_id === cfg.server_id);
-  const probeResult = probeByConfig[cfg.id];
   const security = securityByConfig[cfg.id];
   const isProbing = probingConfigId === cfg.id;
   // KT-828 — both computed once server-side (`registry::
   // available_plugin_interfaces` / the `preferred_interface` clamp).
   const availableInterfaces: PluginInterface[] = cfg.interfaces;
   const effectivePreferredInterface = cfg.effective_preferred_interface;
-  const incompleteConfig = mcpOverview.incomplete_configs.find(item => item.config_id === cfg.id);
   const endpointDrifts = driftBySlug[cfg.server_id] ?? [];
-  const accessHealthContext = {
-    liveProbe: probeResult,
-    liveTestedAt: probeTestedAtByConfig[cfg.id],
-    incomplete: incompleteConfig,
-    hasEndpointDrift: endpointDrifts.length > 0,
-  };
+  const accessHealthContext = healthContextFor(cfg);
+  const { liveProbe: probeResult } = accessHealthContext;
   // After a reload only the stored result of each access is left: show it dated.
   const shownChecks = probeResult
     ? probeResult.checks.map(check => ({
@@ -420,7 +413,11 @@ export function PluginDetailPanel({ cfg, state }: { cfg: McpConfigDisplay; state
         {/* An API-only plugin launches nothing and lists no tools: nothing to scan. */}
         {cfgServer?.transport !== 'ApiOnly' && <div data-detail-tab="status" data-testid="mcp-security-scan">
           {security
-            ? <SecurityScanPanel report={security.report} tools={security.tools} scope={t('scan.scope.mcp')} />
+            ? <SecurityScanPanel
+                report={security.report}
+                {...(security.tools === undefined ? {} : { tools: security.tools })}
+                scope={t('scan.scope.mcp')}
+              />
             : <ScanUnavailablePanel />}
         </div>}
         <section className="mcp-detail-section mcp-probe-section" data-testid="mcp-plugin-probe" data-detail-tab="status">
@@ -668,7 +665,7 @@ export function PluginDetailPanel({ cfg, state }: { cfg: McpConfigDisplay; state
           supportsHostSync={supportsHostSync}
           hostSync={cfg.host_sync}
           onSetHostSync={(mode) => handleSetHostSync(cfg.id, mode)}
-          hostSyncNote={cfgKind === 'hybrid' ? 'hybrid' : undefined}
+          {...(cfgKind === 'hybrid' ? { hostSyncNote: 'hybrid' } : {})}
           warnHostSyncRemoval
           onRepairOrphan={() => void handleToggleConfigGeneral(cfg)}
           renderProjectExtra={(projectId, isLinked) => {

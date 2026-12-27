@@ -19,12 +19,13 @@ const spec = (endpoints: { path: string; method: string; description: string }[]
   base_url: 'https://api.example.test', auth: 'None' as const, endpoints, docs_url: null, config_keys: [],
 });
 
+const registrySpec = spec([{ path: '/issues', method: 'GET', description: 'List issues' }]);
 const registryServer: McpServer = {
   id: 'mcp-tracker', name: 'Tracker', description: 'Tracker server',
   transport: { Stdio: { command: 'npx', args: ['-y', '@mcp/tracker'] } }, source: 'Registry',
-  api_spec: spec([{ path: '/issues', method: 'GET', description: 'List issues' }]),
+  api_spec: registrySpec,
 };
-const customServer: McpServer = {
+export const customServer: McpServer = {
   id: 'custom-notes', name: 'Notes API', description: 'Custom notes API',
   transport: 'ApiOnly', source: 'Registry', api_spec: spec([]),
 };
@@ -32,7 +33,7 @@ const customServer: McpServer = {
 const registryDefinition: McpDefinition = {
   id: 'mcp-tracker', name: 'Tracker', description: 'Tracker hybrid', transport: registryServer.transport,
   env_keys: ['TRACKER_TOKEN'], tags: ['api'], token_url: 'https://tracker.example.test/tokens', token_help: 'Create a token',
-  publisher: 'Vendor', official: true, api_spec: registryServer.api_spec,
+  publisher: 'Vendor', official: true, api_spec: registrySpec,
 };
 
 const config = (id: string, server: McpServer, opts: Partial<McpConfigDisplay>): McpConfigDisplay => ({

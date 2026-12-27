@@ -515,7 +515,7 @@ export function CustomApiForm({ state }: { state: McpPageState }) {
               }
             }}
             installedAgents={installedAgentTypes}
-            configLanguage={configLanguage}
+            {...(configLanguage === undefined ? {} : { configLanguage })}
             t={t}
           />
         )}

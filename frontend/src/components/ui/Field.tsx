@@ -65,9 +65,10 @@ export function Field({
   const hasError = error !== undefined && error !== null && error !== false && error !== '';
   const hasHelp = help !== undefined && help !== null && help !== false && help !== '';
 
+  const describedBy = join(hasError && errorId, hasHelp && helpId, childProps['aria-describedby']);
   const control: FieldControlProps = {
     id: controlId,
-    'aria-describedby': join(hasError && errorId, hasHelp && helpId, childProps['aria-describedby']),
+    ...(describedBy !== undefined ? { 'aria-describedby': describedBy } : {}),
     ...(hasError ? { 'aria-invalid': true as const } : {}),
     ...(required ? { 'aria-required': true as const } : {}),
     ...(disabled ? { disabled: true } : {}),

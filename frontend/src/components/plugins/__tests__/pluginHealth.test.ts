@@ -66,7 +66,7 @@ describe('plugin health projection', () => {
     });
 
     expect(accessHealth(target, 'mcp')).toMatchObject({ state: 'ok', code: 'ok' });
-    expect(accessHealth(target, 'api')).toEqual({
+    expect(accessHealth(target, 'api')).toStrictEqual({
       access: 'api', state: 'error', code: 'unauthorized', testedAt: '2026-09-28T09:00:00Z',
     });
     expect(configHealth(target)).toBe('error');
@@ -101,7 +101,7 @@ describe('plugin health projection', () => {
       checks: [{ id: 'api', label: 'API', ok: true, required: true, detail: 'ok', code: 'ok' as const }],
     };
     expect(accessHealth(target, 'api', { liveProbe, liveTestedAt: '2026-11-10T09:00:00Z' }))
-      .toMatchObject({ state: 'ok', code: 'ok' });
+      .toStrictEqual({ access: 'api', state: 'ok', code: 'ok', testedAt: '2026-11-10T09:00:00Z' });
   });
 
   it('marks untested access for verification and broken secrets as errors', () => {

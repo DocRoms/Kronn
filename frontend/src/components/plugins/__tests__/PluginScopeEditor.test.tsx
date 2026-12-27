@@ -100,7 +100,7 @@ describe('PluginScopeEditor', () => {
           supportsHostSync
           hostSync={hostSync}
           onSetHostSync={() => undefined}
-          warnHostSyncRemoval={warn}
+          {...(warn === undefined ? {} : { warnHostSyncRemoval: warn })}
         />
       </I18nProvider>
     );

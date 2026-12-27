@@ -6,8 +6,9 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, screen } from '@testing-library/react';
+import { mcps } from '../../../lib/api';
 import { solidButtonsByScope } from '../../../lib/solidButtons';
-import { openPluginDetail } from './pluginDetailFixture';
+import { customServer, openPluginDetail } from './pluginDetailFixture';
 
 vi.mock('../../../lib/api', () => ({
   mcps: {
@@ -84,4 +85,16 @@ describe('Plugin detail buttons (KT-1925)', () => {
     expect(byName('Enregistrer')[0]).toHaveAttribute('data-variant', 'neutral');
     expect(byName('Afficher')[0]).toHaveAttribute('data-variant', 'ghost');
   });
+});
+
+it('omits the test endpoint when saving a Custom API without endpoints', async () => {
+  const updateSpec = vi.mocked(mcps.updateCustomSpec);
+  updateSpec.mockResolvedValueOnce({ server: customServer, orphan_env_keys: [] });
+  await openPluginDetail(page, customServer.name);
+  fireEvent.click(screen.getByRole('button', { name: 'Modifier le plugin' }));
+  const save = await screen.findByRole('button', { name: 'Enregistrer les modifications' });
+  await act(async () => { fireEvent.click(save); });
+
+  expect(updateSpec).toHaveBeenCalledWith(customServer.id, expect.objectContaining({ endpoints: [] }));
+  expect(updateSpec.mock.lastCall?.[1]).not.toHaveProperty('test_endpoint');
 });

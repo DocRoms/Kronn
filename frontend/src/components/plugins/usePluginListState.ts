@@ -563,12 +563,18 @@ export function usePluginListState({ projects, mcpOverview, mcpRegistry, refetch
   );
   const builtinConfig = configs.find(isBuiltinConfig);
 
-  const healthFor = (cfg: McpConfigDisplay) => configHealth(cfg, {
-    liveProbe: probeByConfig[cfg.id],
-    liveTestedAt: probeTestedAtByConfig[cfg.id],
-    incomplete: mcpOverview.incomplete_configs.find(item => item.config_id === cfg.id),
-    hasEndpointDrift: (driftBySlug[cfg.server_id]?.length ?? 0) > 0,
-  });
+  const healthContextFor = (cfg: McpConfigDisplay) => {
+    const liveProbe = probeByConfig[cfg.id];
+    const liveTestedAt = probeTestedAtByConfig[cfg.id];
+    const incomplete = mcpOverview.incomplete_configs.find(item => item.config_id === cfg.id);
+    return {
+      ...(liveProbe === undefined ? {} : { liveProbe }),
+      ...(liveTestedAt === undefined ? {} : { liveTestedAt }),
+      ...(incomplete === undefined ? {} : { incomplete }),
+      hasEndpointDrift: (driftBySlug[cfg.server_id]?.length ?? 0) > 0,
+    };
+  };
+  const healthFor = (cfg: McpConfigDisplay) => configHealth(cfg, healthContextFor(cfg));
 
   // KT-828 — the badge/filter classification is computed once server-side
   // (`effective_kind`/`interfaces`) so it can't drift from what the agent
@@ -655,7 +661,7 @@ export function usePluginListState({ projects, mcpOverview, mcpRegistry, refetch
     handleTestProject, handlePreviewRescan, handleApplyRescan,
     portabilityMode, setPortabilityMode,
 
-    driftBySlug, securityByConfig, probeByConfig, probeTestedAtByConfig, probingConfigId, handleProbeConfig, handleSetPreferredInterface,
+    driftBySlug, securityByConfig, probingConfigId, handleProbeConfig, handleSetPreferredInterface,
     checkingTokenId, checkingAllTokens, handleCheckToken, handleCheckAllTokens,
     approvingLaunchId, handleApproveLaunch,
 
@@ -669,6 +675,6 @@ export function usePluginListState({ projects, mcpOverview, mcpRegistry, refetch
     contextEditor, setContextEditor, contextSaving, handleOpenContext, handleSaveContext,
 
     servers, configs, totalConfigs, globalConfigs, isBuiltinConfig, builtinConfig, builtinMatchesList,
-    visibleConfigs, matchingConfigs, pluginSearchLabel, healthFor,
+    visibleConfigs, matchingConfigs, pluginSearchLabel, healthFor, healthContextFor,
   };
 }

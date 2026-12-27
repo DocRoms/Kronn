@@ -114,7 +114,7 @@ export function accessHealth(
       state: liveCheck.ok ? 'ok' : liveCheck.required && liveCheck.code !== 'gitlab_client_auth' ? 'error' : 'warning',
       code: liveCheck.code,
       testedAt: context.liveTestedAt ?? null,
-      missingTool: liveCheck.missing_tool,
+      ...(liveCheck.missing_tool === undefined ? {} : { missingTool: liveCheck.missing_tool }),
     };
   }
 
@@ -133,7 +133,7 @@ export function accessHealth(
     state: stored.ok ? 'ok' : stored.code === 'gitlab_client_auth' ? 'warning' : 'error',
     code: stored.code,
     testedAt: stored.tested_at,
-    missingTool: stored.missing_tool,
+    ...(stored.missing_tool === undefined ? {} : { missingTool: stored.missing_tool }),
   };
 }
 

@@ -14,7 +14,7 @@ const ACCESS_ORDER: PluginInterface[] = ['mcp', 'api', 'cli'];
 export function PluginProjectOverview({ state }: { state: McpPageState }) {
   const {
     t, projects, configs, matchingConfigs, selectedProjectId, setSelectedConfigId,
-    probeByConfig, probeTestedAtByConfig, driftBySlug, mcpOverview, healthFor,
+    healthFor, healthContextFor,
     syncing, handlePreviewRescan,
     rescanPreview, setRescanPreview, handleApplyRescan,
     checkingAllTokens, handleCheckAllTokens,
@@ -29,12 +29,6 @@ export function PluginProjectOverview({ state }: { state: McpPageState }) {
       : selectedProject?.name ?? t('mcp.allProjects');
   // `matchingConfigs` already carries the Project filter (usePluginListState).
   const scopedConfigs = matchingConfigs;
-  const healthContext = (config: McpConfigDisplay) => ({
-    liveProbe: probeByConfig[config.id],
-    liveTestedAt: probeTestedAtByConfig[config.id],
-    incomplete: mcpOverview.incomplete_configs.find(item => item.config_id === config.id),
-    hasEndpointDrift: (driftBySlug[config.server_id]?.length ?? 0) > 0,
-  });
   const states = scopedConfigs.map(healthFor);
   // KT-2355 — a launch nobody approved, or one no program can receive, is
   // loaded nowhere: each has its own group and count.
@@ -46,7 +40,7 @@ export function PluginProjectOverview({ state }: { state: McpPageState }) {
   const mcpCount = loaded.filter(config => config.interfaces.includes('mcp')).length;
   const localCount = loaded.filter(isAvailableLocally).length;
   const card = (config: McpConfigDisplay, access: PluginInterface) => {
-    const health = accessHealth(config, access, healthContext(config));
+    const health = accessHealth(config, access, healthContextFor(config));
     return <button
       type="button"
       className="mcp-access-card"
