@@ -19,7 +19,8 @@ async function getTranscriber(model: string) {
     transcriber = await pipeline(
       'automatic-speech-recognition',
       model,
-      { dtype: 'q8' },
+      // Above 'basic', the WebAssembly engine corrupts Whisper's output in Chromium (KT-1143).
+      { dtype: 'q8', session_options: { graphOptimizationLevel: 'basic' } },
     ) as unknown as AutomaticSpeechRecognitionPipeline;
     loadedModel = model;
     self.postMessage({ status: 'ready' });
