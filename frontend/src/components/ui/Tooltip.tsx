@@ -116,7 +116,7 @@ export function Tooltip({ content, children, placement = 'top', describe = true 
       onKeyDownCapture={onKeyDownCapture}
       onPointerDownCapture={onPointerDownCapture}
     >
-      {cloneElement(children, { 'aria-describedby': describedBy })}
+      {describedBy === undefined ? children : cloneElement(children, { 'aria-describedby': describedBy })}
       {open && createPortal(
         <span
           ref={tipRef}

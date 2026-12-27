@@ -418,7 +418,7 @@ export function DiffViewer({
               key={`${i}:${file.previousPath ?? ''}:${file.path}`}
               file={file}
               layout={shown}
-              highlight={highlight}
+              {...(highlight !== undefined ? { highlight } : {})}
               highlightLimit={highlightLimit}
               copyable={copyable}
               selectable={selectable}

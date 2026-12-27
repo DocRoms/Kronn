@@ -58,6 +58,24 @@ describe('DecideStepForm (KT-1367)', () => {
     expect((onChange.mock.calls.at(-1)![0] as DecideConfig).state).toBe('{{steps.tests.output}}');
   });
 
+  it('discards the previous answer format and distinguishes a zero threshold from a cleared one', () => {
+    const onChange = vi.fn();
+    const config: DecideConfig = {
+      state: 's', min_confidence: 0.6,
+      questions: [{ id: 'rank', kind: 'score', instructions: 'Rank it', levels: ['low', 'high'] }],
+    };
+    render(<DecideStepForm config={config} previousSteps={[]} onChange={onChange} t={t} />);
+    fireEvent.change(screen.getByLabelText('wiz.decideKind'), { target: { value: 'choice' } });
+    expect(onChange.mock.lastCall?.[0].questions).toStrictEqual([
+      { id: 'rank', kind: 'choice', instructions: 'Rank it', options: { a: '', b: '' } },
+    ]);
+    const threshold = screen.getByLabelText('wiz.decideMinConfidence');
+    fireEvent.change(threshold, { target: { value: '0' } });
+    expect(onChange.mock.lastCall?.[0].min_confidence).toBe(0);
+    fireEvent.change(threshold, { target: { value: '' } });
+    expect(onChange.mock.lastCall?.[0]).not.toHaveProperty('min_confidence');
+  });
+
   // KT-1697 — the same picker as the overview card, writing the step's model.
   it('picks the step\'s decision model from the editor, and back to the default', async () => {
     const onChange = vi.fn();

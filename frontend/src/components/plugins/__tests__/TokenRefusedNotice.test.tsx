@@ -9,7 +9,6 @@ const t = (key: string, ...args: (string | number)[]) =>
 
 const failure = (over: Partial<McpAuthFailure> = {}): McpAuthFailure => ({
   kind: 'refused',
-  http_status: 401,
   message: 'Bad credentials',
   failed_at: '2026-11-10T08:00:00Z',
   ...over,
@@ -18,7 +17,7 @@ const failure = (over: Partial<McpAuthFailure> = {}): McpAuthFailure => ({
 describe('TokenRefusedNotice', () => {
   it('shows the badge, the provider message and the update action', () => {
     const onUpdate = vi.fn();
-    render(<TokenRefusedNotice failure={failure()} t={t} onUpdate={onUpdate} />);
+    render(<TokenRefusedNotice failure={failure({ http_status: 401 })} t={t} onUpdate={onUpdate} />);
 
     const notice = screen.getByTestId('mcp-token-refused');
     expect(notice.textContent).toContain('mcp.authFailure.title.refused (HTTP 401)');
@@ -28,7 +27,7 @@ describe('TokenRefusedNotice', () => {
   });
 
   it('names a failed refresh without an HTTP status', () => {
-    render(<TokenRefusedNotice failure={failure({ kind: 'refresh_failed', http_status: undefined })} t={t} onUpdate={() => {}} />);
+    render(<TokenRefusedNotice failure={failure({ kind: 'refresh_failed' })} t={t} onUpdate={() => {}} />);
     const notice = screen.getByTestId('mcp-token-refused');
     expect(notice.textContent).toContain('mcp.authFailure.title.refresh_failed');
     expect(notice.textContent).not.toContain('HTTP');

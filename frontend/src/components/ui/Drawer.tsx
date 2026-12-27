@@ -35,9 +35,9 @@ export function Drawer({ header, ...props }: DrawerProps) {
         title={props.title}
         onClose={props.onClose}
         closeLabel={closeLabel ?? t('ui.overlay.close')}
-        closeTestId={closeTestId}
+        {...(closeTestId !== undefined ? { closeTestId } : {})}
       />
     );
   } : undefined;
-  return <OverlayFrame kind="drawer" {...props} renderHeader={renderHeader} />;
+  return <OverlayFrame kind="drawer" {...props} {...(renderHeader ? { renderHeader } : {})} />;
 }

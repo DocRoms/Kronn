@@ -87,7 +87,8 @@ export function OverlayFrame({
   }), [initialFocus, titleId]);
 
   const focusRef = useDialogFocus<HTMLElement>({
-    active: open, onEscape: onClose, initialFocus: firstFocus, trap: modal, returnFocus,
+    active: open, onEscape: onClose, initialFocus: firstFocus, trap: modal,
+    ...(returnFocus !== undefined ? { returnFocus } : {}),
   });
   const setPanel = useCallback((node: HTMLElement | null) => {
     focusRef.current = node;

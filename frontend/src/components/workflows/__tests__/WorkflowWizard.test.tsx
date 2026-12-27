@@ -933,19 +933,27 @@ describe('WorkflowWizard — step list handlers', () => {
     });
   });
 
-  it('explains « acts outside Kronn » next to its checkbox and saves it (KT-1449)', async () => {
-    renderWizard({ editWorkflow: mkWorkflow({ steps: [mkStep(), mkStep({ name: 'post', external_effect: true })] }) });
-    fireEvent.click(screen.getByText('wiz.next')); // Infos → Trigger
-    fireEvent.click(screen.getByText('wiz.next')); // Trigger → Steps
-    fireEvent.click(screen.getAllByText('wiz.advanced *').at(-1)!);
-    const box = await screen.findByTestId('wiz-external-effect-1') as HTMLInputElement;
-    expect(box.checked).toBe(true);
-    expect(document.getElementById(box.getAttribute('aria-describedby')!)).toHaveTextContent('wiz.externalEffectHint');
-    fireEvent.click(screen.getByText('wiz.next')); // Steps → Config
-    fireEvent.click(screen.getByText('wiz.next')); // Config → Summary
+  it.each([true, false])('explains external effects and saves the second step with the flag set to %s', async enabled => {
+    renderWizard({ editWorkflow: mkWorkflow({ steps: [
+      mkStep({ external_effect: true }), mkStep({ name: 'post', external_effect: true }),
+    ] }) });
+    fireEvent.click(screen.getByText('wiz.next'));
+    fireEvent.click(screen.getByText('wiz.next'));
+    const advanced = screen.getAllByText('wiz.advanced *').at(-1);
+    if (!advanced) throw new Error('Expected the advanced settings of the second step');
+    fireEvent.click(advanced);
+    const box = await screen.findByTestId('wiz-external-effect-1');
+    expect(box).toBeChecked();
+    expect(box).toHaveAccessibleDescription('wiz.externalEffectHint');
+    if (!enabled) fireEvent.click(box);
+    fireEvent.click(screen.getByText('wiz.next'));
+    fireEvent.click(screen.getByText('wiz.next'));
     fireEvent.click(screen.getByText('wiz.save'));
     await waitFor(() => expect(updateMock).toHaveBeenCalledTimes(1));
-    expect(updateMock.mock.calls[0][1].steps[1].external_effect).toBe(true);
+    const steps = updateMock.mock.calls[0]?.[1].steps;
+    expect(steps[0].external_effect).toBe(true);
+    if (enabled) expect(steps[1].external_effect).toBe(true);
+    else expect(steps[1]).not.toHaveProperty('external_effect');
   });
 
   it('hides the starting point while the run is not isolated and never sends it', async () => {
@@ -1179,6 +1187,9 @@ describe('WorkflowWizard — save handler', () => {
     await waitFor(() => expect(createMock).toHaveBeenCalledTimes(1));
     const payload = createMock.mock.calls[0][0];
     expect(payload.name).toBe('SaveMe');
+    for (const key of ['concurrency_limit', 'concurrency_key', 'guards', 'retention', 'project_scope']) {
+      expect(payload).not.toHaveProperty(key);
+    }
     expect(payload.trigger).toEqual({ type: 'Manual' });
     expect(Array.isArray(payload.steps)).toBe(true);
     expect(payload.steps.length).toBe(1);
@@ -1217,6 +1228,9 @@ describe('WorkflowWizard — save handler', () => {
     expect(updateMock.mock.calls[0][0]).toBe('wf-1');
     const payload = updateMock.mock.calls[0][1];
     expect(payload.name).toBe('ExistingWorkflow');
+    expect(payload).toMatchObject({
+      concurrency_limit: null, concurrency_key: null, guards: null, retention: null, project_scope: null,
+    });
     await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
   });
 

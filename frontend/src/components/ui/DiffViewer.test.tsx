@@ -262,7 +262,7 @@ describe('DiffViewer', () => {
           files={[APP]}
           selectable
           selection={selection}
-          maxSelection={max}
+          {...(max !== undefined ? { maxSelection: max } : {})}
           onSelectionChange={s => { setSelection(s); onChange?.(s); }}
           selectionToolbar={<button type="button">Comment</button>}
         />
@@ -308,6 +308,31 @@ describe('DiffViewer', () => {
       await user.click(toggles()[4]);
       await user.keyboard('{/Shift}');
       expect(onChange).toHaveBeenLastCalledWith({ path: 'src/app.ts', start: 0, end: 1 });
+    });
+
+    it('limits a zero maxSelection to one line and restores the default when omitted', async () => {
+      function toggleAt(index: number) {
+        const toggle = toggles()[index];
+        if (toggle === undefined) {
+          throw new Error(`Missing line toggle at index ${index}`);
+        }
+        return toggle;
+      }
+
+      const user = userEvent.setup();
+      const onChange = vi.fn();
+      const { rerender } = render(<Selectable max={0} onChange={onChange} />);
+      await user.click(toggleAt(0));
+      await user.keyboard('{Shift>}');
+      await user.click(toggleAt(4));
+      await user.keyboard('{/Shift}');
+      expect(onChange).toHaveBeenLastCalledWith({ path: 'src/app.ts', start: 0, end: 0 });
+
+      rerender(<Selectable onChange={onChange} />);
+      await user.keyboard('{Shift>}');
+      await user.click(toggleAt(4));
+      await user.keyboard('{/Shift}');
+      expect(onChange).toHaveBeenLastCalledWith({ path: 'src/app.ts', start: 0, end: 4 });
     });
 
     it('names every toggle of a file uniquely, a removed line saying so, in both layouts', () => {

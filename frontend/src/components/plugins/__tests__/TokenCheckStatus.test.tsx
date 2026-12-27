@@ -10,8 +10,12 @@ const t = (key: string, ...args: (string | number)[]) =>
 
 type Shape = Pick<McpConfigDisplay, 'token_probe' | 'token_check'>;
 
-const withProbe = (token_check?: Shape['token_check']): Shape => ({ token_probe: true, token_check });
-const withoutProbe = (token_check?: Shape['token_check']): Shape => ({ token_probe: false, token_check });
+const tokenCheckConfig = (token_probe: boolean, token_check?: Shape['token_check']): Shape => ({
+  token_probe,
+  ...(token_check === undefined ? {} : { token_check }),
+});
+const withProbe = (check?: Shape['token_check']) => tokenCheckConfig(true, check);
+const withoutProbe = (check?: Shape['token_check']) => tokenCheckConfig(false, check);
 
 const checked = (outcome: 'ok' | 'refused' | 'inconclusive', detail = '') => ({
   checked_at: '2026-11-11T08:00:00Z',
@@ -28,7 +32,7 @@ describe('tokenCheckSummary', () => {
   });
 
   it('says a probed connection never checked has never been checked', () => {
-    expect(tokenCheckSummary(withProbe(undefined), t, 'fr')).toEqual({ state: 'never', text: 'mcp.tokenCheck.never' });
+    expect(tokenCheckSummary(withProbe(), t, 'fr')).toEqual({ state: 'never', text: 'mcp.tokenCheck.never' });
   });
 
   it('shows the date of the last good call of a connection without a probe', () => {
@@ -42,7 +46,7 @@ describe('tokenCheckSummary', () => {
   });
 
   it('says a connection without a probe and without a good call never checked', () => {
-    expect(tokenCheckSummary(withoutProbe(undefined), t, 'fr').state).toBe('never');
+    expect(tokenCheckSummary(withoutProbe(), t, 'fr').state).toBe('never');
     expect(tokenCheckSummary(withoutProbe({ detail: '' }), t, 'fr').state).toBe('never');
   });
 });
@@ -61,7 +65,7 @@ describe('TokenCheckStatus', () => {
   });
 
   it('disables Check while a check runs', () => {
-    render(<TokenCheckStatus cfg={cfg(withProbe(undefined))} t={t} checking onCheck={() => {}} />);
+    render(<TokenCheckStatus cfg={cfg(withProbe())} t={t} checking onCheck={() => {}} />);
     expect((screen.getByTestId('mcp-token-check-button') as HTMLButtonElement).disabled).toBe(true);
   });
 

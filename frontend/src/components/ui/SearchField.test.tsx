@@ -10,7 +10,13 @@ function Field({ onOuterKey, showLabel }: { onOuterKey?: (key: string) => void; 
   const [value, setValue] = useState('');
   return (
     <div onKeyDown={e => onOuterKey?.(e.key)}>
-      <SearchField label="Search the tasks" placeholder="Title or id" value={value} onChange={setValue} showLabel={showLabel} />
+      <SearchField
+        label="Search the tasks"
+        placeholder="Title or id"
+        value={value}
+        onChange={setValue}
+        {...(showLabel !== undefined ? { showLabel } : {})}
+      />
     </div>
   );
 }
@@ -27,6 +33,16 @@ describe('SearchField', () => {
   it('can show its label', () => {
     render(<Field showLabel />);
     expect(screen.getByText('Search the tasks')).toHaveClass('ui-search-field-label');
+  });
+
+  it.each([
+    { state: 'false', props: { showLabel: false } },
+    { state: 'omitted', props: {} },
+  ])('hides a previously shown label when showLabel is $state', ({ props }) => {
+    const { rerender } = render(<Field showLabel />);
+    rerender(<Field {...props} />);
+    expect(screen.getByText('Search the tasks')).toHaveClass('ui-visually-hidden');
+    expect(screen.getByRole('searchbox', { name: 'Search the tasks' })).toBeInTheDocument();
   });
 
   it('reports what is typed, and shows a named clear button only when there is text', async () => {

@@ -2,6 +2,7 @@ import { Compass, Plus, Trash2 } from 'lucide-react';
 import type { DecideConfig, DecideKind, DecideQuestion } from '../../types/generated';
 import { DECIDE_KINDS, blankDecideQuestion, decideSignals } from '../../lib/decideStep';
 import { decideModelChoice, withDecisionModel } from '../../lib/decisionModels';
+import { withOptionalField } from '../../lib/withOptionalField';
 import { DecisionModelPicker } from '../DecisionModelPicker';
 
 interface DecideStepFormProps {
@@ -19,10 +20,16 @@ export function DecideStepForm({ config, defaultModel, previousSteps, onChange, 
   const setQuestion = (index: number, patch: Partial<DecideQuestion>) =>
     onChange({ ...config, questions: config.questions.map((question, i) => i === index ? { ...question, ...patch } : question) });
   const setKind = (index: number, kind: DecideKind) => {
-    const patch: Partial<DecideQuestion> = { kind, options: undefined, levels: undefined };
-    if (kind === 'choice') patch.options = { a: '', b: '' };
-    if (kind === 'score') patch.levels = ['', '', ''];
-    setQuestion(index, patch);
+    const questions = config.questions.map((question, i) => {
+      if (i !== index) return question;
+      const next = { ...question, kind };
+      delete next.options;
+      delete next.levels;
+      if (kind === 'choice') next.options = { a: '', b: '' };
+      if (kind === 'score') next.levels = ['', '', ''];
+      return next;
+    });
+    onChange({ ...config, questions });
   };
   const setOption = (index: number, key: string, next: { key?: string; text?: string }) => {
     const entries = Object.entries(config.questions[index].options ?? {})
@@ -45,7 +52,7 @@ export function DecideStepForm({ config, defaultModel, previousSteps, onChange, 
         <span className="text-xs text-muted">{t('decisionPicker.editorLabel')}</span>
         <DecisionModelPicker
           choice={decideModelChoice(config)}
-          defaultModel={defaultModel}
+          defaultModel={defaultModel ?? null}
           onChange={choice => onChange(withDecisionModel(config, choice))}
           ariaLabel={t('decisionPicker.editorAria')}
         />
@@ -172,7 +179,7 @@ export function DecideStepForm({ config, defaultModel, previousSteps, onChange, 
         step={0.05}
         value={config.min_confidence ?? ''}
         placeholder={t('wiz.decideMinConfidenceDefault')}
-        onChange={e => onChange({ ...config, min_confidence: e.target.value === '' ? undefined : Number(e.target.value) })}
+        onChange={e => onChange(withOptionalField(config, 'min_confidence', e.target.value === '' ? undefined : Number(e.target.value)))}
       />
       <p className="text-2xs text-ghost mt-1">{t('wiz.decideSignalsHint')}</p>
       <div className="flex-wrap flex-row gap-1" data-testid="decide-signals">

@@ -15,6 +15,8 @@ import { SearchableSelect } from '../SearchableSelect';
 import type {
   AgentType,
   CreateQuickApiRequest,
+  ExtractSpec,
+  PaginationSpec,
   Project,
   PromptVariable,
   QuickApi,
@@ -103,8 +105,8 @@ export function QuickApiForm({
   const [apiPathParams, setApiPathParams] = useState<Record<string, string> | null>(editApi?.api_path_params ?? null);
   const [apiHeaders, setApiHeaders] = useState<Record<string, string> | null>(editApi?.api_headers ?? null);
   const [apiBody, setApiBody] = useState<JsonValue | null>(editApi?.api_body ?? null);
-  const [apiExtract, setApiExtract] = useState<QuickApi['api_extract']>(editApi?.api_extract ?? null);
-  const [apiPagination, setApiPagination] = useState<QuickApi['api_pagination']>(editApi?.api_pagination ?? null);
+  const [apiExtract, setApiExtract] = useState<ExtractSpec | null>(editApi?.api_extract ?? null);
+  const [apiPagination, setApiPagination] = useState<PaginationSpec | null>(editApi?.api_pagination ?? null);
   const [apiTimeoutMs, setApiTimeoutMs] = useState<number | null>(editApi?.api_timeout_ms ?? null);
   const [apiMaxRetries, setApiMaxRetries] = useState<number | null>(editApi?.api_max_retries ?? null);
   // 0.8.5 — profile + directive bindings (symmetric with QuickPrompt).
@@ -201,7 +203,7 @@ export function QuickApiForm({
       api_query: apiQuery,
       api_path_params: apiPathParams,
       api_headers: apiHeaders,
-      api_body: apiBody as QuickApi['api_body'],
+      api_body: apiBody,
     });
     setVariables(prev => {
       const existing = new Map(prev.map(v => [v.name, v]));
@@ -327,9 +329,9 @@ export function QuickApiForm({
           availableApiPlugins={availableApiPlugins}
           projectId={projectId || null}
           installedAgents={installedAgents}
-          configLanguage={configLanguage}
+          {...(configLanguage !== undefined && { configLanguage })}
           assistantOwnerId={editApi?.id ?? null}
-          onAssistantConversationStarted={editApi ? undefined : trackAssistantConversation}
+          {...(!editApi && { onAssistantConversationStarted: trackAssistantConversation })}
           t={t}
         />
       </div>

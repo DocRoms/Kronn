@@ -50,6 +50,7 @@ import QuickPromptVersionPin from '../QuickPromptVersionPin';
 import { StepShadowsEditor } from './StepShadowsEditor';
 import { StepOwnerBrowser } from './StepOwnerBrowser';
 import { StepShadowRows } from './StepShadowRows';
+import { withOptionalField } from '../../lib/withOptionalField';
 import type { ShadowEdit } from '../../lib/shadowMerge';
 import { WorkflowRefsCard } from './WorkflowRefsCard';
 import type { RefOptions } from '../../lib/workflowRefs';
@@ -456,7 +457,7 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
         mode={modeOfTier(step.agent_settings?.tier)}
         value={step.agent_settings?.fallback ?? null}
         onChange={async next => updateStep(index, {
-          agent_settings: { ...step.agent_settings, fallback: next ?? undefined }
+          agent_settings: withOptionalField(step.agent_settings ?? {}, 'fallback', next ?? undefined)
         })}
       />
     </div>
@@ -802,14 +803,13 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
       const req = buildOldestIssueRequest(slug, parsed);
       if (!req) return s;
       return {
-        ...s,
+        ...withOptionalField(s, 'api_path_params', req.path_params),
         step_type: { type: 'ApiCall' } as WorkflowStep['step_type'],
         api_plugin_slug: slug,
         api_config_id: trackerPlugin.config.id,
         api_endpoint_path: req.endpoint,
         api_method: 'GET',
         api_query: req.query,
-        api_path_params: req.path_params,
         api_extract: {
           path: req.extract_path,
           fallback: null,
@@ -1149,9 +1149,12 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
     });
   };
 
+  const editStep = (idx: number, edit: (step: WorkflowStep) => WorkflowStep) =>
+    setSteps(steps.map((step, i) => i === idx ? edit(step) : step));
+
   const updateStep = (idx: number, patch: Partial<WorkflowStep>) => {
     if (patch.name !== undefined && steps[idx]) followStepRename(steps[idx].name, patch.name);
-    setSteps(steps.map((s, i) => i === idx ? { ...s, ...patch } : s));
+    editStep(idx, step => ({ ...step, ...patch }));
   };
 
   /** The step name when its field took the focus: a rename reaches the Gates
@@ -1179,7 +1182,10 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
 
   /** KT-1696 — a change from the shadow sub-rows: the step's shadows, and its merge when the change moves it. */
   const applyShadowEdit = (idx: number, edit: ShadowEdit) =>
-    updateStep(idx, edit.merge === undefined ? { shadows: edit.shadows } : { shadows: edit.shadows, shadow_merge: edit.merge ?? undefined });
+    editStep(idx, step => {
+      const next = { ...step, shadows: edit.shadows };
+      return edit.merge === undefined ? next : withOptionalField(next, 'shadow_merge', edit.merge ?? undefined);
+    });
   /** KT-1710 — the rows' « Settings »: the step's detailed shadow settings, opened and in view. */
   const openShadowSettings = (idx: number) => {
     setExpandedStepAdvanced(idx);
@@ -1395,24 +1401,26 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
       // stall timeout. Drop everything else so the new type starts clean.
       const universal: Partial<WorkflowStep> = {
         name: s.name,
-        description: s.description,
-        on_result: s.on_result,
-        on_timeout: s.on_timeout,
-        retry: s.retry,
-        stall_timeout_secs: s.stall_timeout_secs,
+        ...(s.description !== undefined && { description: s.description }),
+        ...(s.on_result !== undefined && { on_result: s.on_result }),
+        ...(s.on_timeout !== undefined && { on_timeout: s.on_timeout }),
+        ...(s.retry !== undefined && { retry: s.retry }),
+        ...(s.stall_timeout_secs !== undefined && { stall_timeout_secs: s.stall_timeout_secs }),
         // Only Agent and Exec steps take a maximum duration: the server
         // refuses it on any other type, so it goes with the old type.
-        max_duration_secs: MAX_DURATION_TYPES.includes(newType) ? s.max_duration_secs : null,
-        delay_after_secs: s.delay_after_secs,
-        external_effect: s.external_effect,
+        ...(MAX_DURATION_TYPES.includes(newType)
+          ? s.max_duration_secs !== undefined && { max_duration_secs: s.max_duration_secs }
+          : { max_duration_secs: null }),
+        ...(s.delay_after_secs !== undefined && { delay_after_secs: s.delay_after_secs }),
+        ...(s.external_effect !== undefined && { external_effect: s.external_effect }),
         mode: s.mode,
         step_type: { type: newType } as WorkflowStep['step_type'],
       };
       // SubWorkflow ↔ TriggerWorkflow keep their target and variable mapping.
       const childLaunch = ['SubWorkflow', 'TriggerWorkflow'];
       if (childLaunch.includes(currentType) && childLaunch.includes(newType)) {
-        universal.sub_workflow_id = s.sub_workflow_id;
-        universal.sub_workflow_variables = s.sub_workflow_variables;
+        if (s.sub_workflow_id !== undefined) universal.sub_workflow_id = s.sub_workflow_id;
+        if (s.sub_workflow_variables !== undefined) universal.sub_workflow_variables = s.sub_workflow_variables;
       }
       // Keep `agent` field present (the type allows AgentType only) — the
       // backend ignores it for non-Agent steps but the model field is
@@ -1464,9 +1472,7 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
         return {
           ...s,
           output_format: needsStructured ? { type: 'Structured' } : s.output_format,
-          agent_settings: needsLowEffort
-            ? { ...s.agent_settings, reasoning_effort: 'low' }
-            : s.agent_settings,
+          ...(needsLowEffort && { agent_settings: { ...s.agent_settings, reasoning_effort: 'low' } }),
         };
       }
       return s;
@@ -1560,7 +1566,7 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
           actions: [],
           // Always sent: an all-cleared panel must replace the stored settings.
           safety,
-          workspace_config: wsConfig ?? undefined,
+          ...(wsConfig && { workspace_config: wsConfig }),
           concurrency_limit: concurrency ?? null,
           concurrency_key: trimmedConcurrencyKey || null,
           guards,
@@ -1579,15 +1585,15 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
           steps,
           actions: [],
           safety,
-          workspace_config: wsConfig ?? undefined,
-          concurrency_limit: concurrency,
-          concurrency_key: trimmedConcurrencyKey || undefined,
-          guards: guards ?? undefined,
-          retention: retention ?? undefined,
+          ...(wsConfig && { workspace_config: wsConfig }),
+          ...(concurrency !== undefined && { concurrency_limit: concurrency }),
+          ...(trimmedConcurrencyKey && { concurrency_key: trimmedConcurrencyKey }),
+          ...(guards && { guards }),
+          ...(retention && { retention }),
           on_failure: onFailureSteps,
           exec_allowlist: execAllowlist,
           variables: wfVariables,
-          project_scope: projectScope ?? undefined,
+          ...(projectScope && { project_scope: projectScope }),
           refs,
         };
         let created: Workflow | null = null;
@@ -1706,6 +1712,13 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
     });
     return () => cancelAnimationFrame(frame);
   }, [initialStepId, initialStepIndex, wizardStep]);
+
+  const apiCardOptions = {
+    ...(installedAgentTypes !== undefined && { installedAgents: installedAgentTypes }),
+    ...(configLanguage !== undefined && { configLanguage }),
+    assistantOwnerId: editWorkflow?.id ?? null,
+    ...(!editWorkflow && { onAssistantConversationStarted: trackAssistantConversation }),
+  };
 
   return (
     <div className="wf-wizard-card" data-focused-step={focusedStepOnly}>
@@ -1848,9 +1861,9 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
             }))}
             onChange={pid => {
             setProjectId(pid);
-            const proj = projects.find(p => p.id === pid);
-            if (proj?.default_skill_ids?.length) {
-              setSteps(prev => prev.map(s => ({ ...s, skill_ids: s.skill_ids?.length ? s.skill_ids : proj.default_skill_ids })));
+            const defaults = projects.find(p => p.id === pid)?.default_skill_ids;
+            if (defaults?.length) {
+              setSteps(prev => prev.map(s => s.skill_ids?.length ? s : { ...s, skill_ids: defaults }));
             }
             }}
             label={t('wiz.project')}
@@ -2121,7 +2134,7 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
             <StepShadowsEditor
               testId="wf-step-shadows-simple"
               step={steps[0]}
-              onChange={(shadows, merge) => updateStep(0, merge === undefined ? { shadows } : { shadows, shadow_merge: merge ?? undefined })}
+              onChange={(shadows, merge) => applyShadowEdit(0, { shadows, merge })}
               projects={projects}
               skills={availableSkills}
               quickPrompts={availableQuickPrompts}
@@ -2143,7 +2156,7 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                   data-testid="wiz-external-effect-simple"
                   checked={steps[0].external_effect ?? false}
                   aria-describedby="wiz-external-effect-hint-simple"
-                  onChange={e => updateStep(0, { external_effect: e.target.checked || undefined })}
+                  onChange={e => editStep(0, current => withOptionalField(current, 'external_effect', e.target.checked || undefined))}
                 />{' '}
                 {t('wiz.externalEffect')}
               </label>
@@ -2510,6 +2523,8 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
           {steps.map((step, i) => {
             if (focusedStepOnly && i !== initialStepIndex) return null;
             const isAdvOpen = expandedStepAdvanced === i;
+            const targetModelTiers = isAdvOpen && agentChoices?.find(target => target.agent === step.agent
+              && (target.connectionId ?? null) === (step.agent_settings?.connection_id ?? null))?.modelTiers;
             const hasAdvanced = (step.on_result && step.on_result.length > 0) ||
               step.agent_settings ||
               step.stall_timeout_secs || step.max_duration_secs || step.retry || step.delay_after_secs || step.external_effect || step.room_id || step.read_only_repos?.length || step.shadows?.length;
@@ -3045,10 +3060,7 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                     availableApiPlugins={availableApiPlugins}
                     projectId={projectId || null}
                     nextStepType={steps[i + 1]?.step_type}
-                    installedAgents={installedAgentTypes}
-                    configLanguage={configLanguage}
-                    assistantOwnerId={editWorkflow?.id ?? null}
-                    onAssistantConversationStarted={editWorkflow ? undefined : trackAssistantConversation}
+                    {...apiCardOptions}
                     availableQuickApis={availableQuickApis}
                     allowBinaryResponse
                     t={t}
@@ -3117,7 +3129,7 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                     )}
                     <DecideStepForm
                       config={step.decide ?? blankDecideConfig()}
-                      defaultModel={decisionModel}
+                      {...(decisionModel !== undefined && { defaultModel: decisionModel })}
                       previousSteps={steps.slice(0, i).map(prev => prev.name)}
                       onChange={decide => updateStep(i, { decide })}
                       t={t}
@@ -3367,13 +3379,13 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                         <UnmodelledApproval
                           command={step.exec_command ?? ''}
                           args={step.exec_args ?? []}
-                          stdin={step.exec_stdin ?? undefined}
-                          setupCommand={step.exec_setup_command ?? undefined}
+                          {...(step.exec_stdin != null && { stdin: step.exec_stdin })}
+                          {...(step.exec_setup_command != null && { setupCommand: step.exec_setup_command })}
                           setupArgs={step.exec_setup_args ?? []}
                           agentWritten={step.exec_agent_written === true}
                           declaredScripts={(step.exec_script_files ?? []).map(file => file.path)}
                           approved={step.exec_unmodelled_args_approved === true}
-                          onChange={approved => updateStep(i, { exec_unmodelled_args_approved: approved || undefined })}
+                          onChange={approved => editStep(i, current => withOptionalField(current, 'exec_unmodelled_args_approved', approved || undefined))}
                         />
                         <ExecScriptFilesEditor
                           key={step.id ?? `exec-scripts-${i}`}
@@ -3494,10 +3506,7 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                       onChange={updates => updateStep(i, updates)}
                       availableApiPlugins={availableApiPlugins}
                       projectId={projectId || null}
-                      installedAgents={installedAgentTypes}
-                      configLanguage={configLanguage}
-                      assistantOwnerId={editWorkflow?.id ?? null}
-                      onAssistantConversationStarted={editWorkflow ? undefined : trackAssistantConversation}
+                      {...apiCardOptions}
                       allowBinaryResponse
                       t={t}
                     />
@@ -3716,7 +3725,7 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                                     agentWritten={step.exec_agent_written === true}
                                     clearStale={false}
                                     approved={step.exec_unmodelled_args_approved === true}
-                                    onChange={approved => updateStep(i, { exec_unmodelled_args_approved: approved || undefined })}
+                                    onChange={approved => editStep(i, current => withOptionalField(current, 'exec_unmodelled_args_approved', approved || undefined))}
                                   />
                                 </div>
                                 <label>
@@ -4039,7 +4048,10 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                             <select
                               className="wf-select text-sm"
                               value={field.value_type ?? ''}
-                              onChange={e => updateField({ value_type: (e.target.value || null) as typeof field.value_type })}
+                              onChange={e => {
+                                const value = e.target.value;
+                                updateField({ value_type: value === 'string' || value === 'number' || value === 'boolean' ? value : null });
+                              }}
                               aria-label={t('wiz.transformDataType')}
                             >
                               <option value="">{t('wiz.transformDataPreserve')}</option>
@@ -4746,7 +4758,7 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                     usedSkills,
                     versionPins: true,
                     selectedIds: step.skill_ids ?? [],
-                    onChange: ids => updateStep(i, { skill_ids: ids.length > 0 ? ids : undefined }),
+                    onChange: ids => editStep(i, current => withOptionalField(current, 'skill_ids', ids.length ? ids : undefined)),
                   } : undefined}
                   profiles={availableProfiles.length > 0 ? {
                     catalog: availableProfiles,
@@ -4835,11 +4847,10 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                           <div className="wf-agent-settings-pickers">
                             <ModelCatalogPicker
                               agent={step.agent}
-                              connectionId={step.agent_settings?.connection_id}
+                              connectionId={step.agent_settings?.connection_id ?? null}
                               tier={step.agent_settings?.tier ?? 'default'}
-                              modelTiers={agentAccess?.model_tiers}
-                              targetModelTiers={agentChoices?.find(target => target.agent === step.agent
-                                && (target.connectionId ?? null) === (step.agent_settings?.connection_id ?? null))?.modelTiers}
+                              modelTiers={agentAccess?.model_tiers ?? null}
+                              {...(targetModelTiers && { targetModelTiers })}
                               value={step.agent_settings?.model ?? ''}
                               onChange={model => updateStep(i, {
                                 agent_settings: { ...step.agent_settings, model: model || null }
@@ -4986,10 +4997,8 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                           aria-label={t('wiz.stepTools')}
                           value={step.agent_settings?.tools ? 'declared' : 'all'}
                           onChange={e => updateStep(i, {
-                            agent_settings: {
-                              ...step.agent_settings,
-                              tools: e.target.value === 'declared' ? { cli: [], kronn_internal: [] } : undefined,
-                            },
+                            agent_settings: withOptionalField(step.agent_settings ?? {}, 'tools',
+                              e.target.value === 'declared' ? { cli: [], kronn_internal: [] } : undefined),
                           })}
                         >
                           <option value="all">{t('wiz.stepTools.all')}</option>
@@ -5143,7 +5152,7 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                             data-testid={`wiz-external-effect-${i}`}
                             checked={step.external_effect ?? false}
                             aria-describedby={`wiz-external-effect-hint-${i}`}
-                            onChange={e => updateStep(i, { external_effect: e.target.checked || undefined })}
+                            onChange={e => editStep(i, current => withOptionalField(current, 'external_effect', e.target.checked || undefined))}
                           />{' '}
                           {t('wiz.externalEffect')}
                         </label>
@@ -5159,7 +5168,7 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                           step={step}
                           t={t}
                           onChange={enabled => updateStep(i, {
-                            agent_settings: { ...step.agent_settings, owner_browser: enabled ? true : undefined } as WorkflowStep['agent_settings'],
+                            agent_settings: withOptionalField(step.agent_settings ?? {}, 'owner_browser', enabled || undefined),
                           })}
                         />
                       )}
@@ -5171,7 +5180,7 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                         <StepShadowsEditor
                           testId={`wf-step-shadows-${i}`}
                           step={step}
-                          onChange={(shadows, merge) => updateStep(i, merge === undefined ? { shadows } : { shadows, shadow_merge: merge ?? undefined })}
+                          onChange={(shadows, merge) => applyShadowEdit(i, { shadows, merge })}
                           projects={projects}
                           skills={availableSkills}
                           quickPrompts={availableQuickPrompts}
@@ -5441,10 +5450,7 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                       onChange={updateRb}
                       availableApiPlugins={availableApiPlugins}
                       projectId={projectId || null}
-                      installedAgents={installedAgentTypes}
-                      configLanguage={configLanguage}
-                      assistantOwnerId={editWorkflow?.id ?? null}
-                      onAssistantConversationStarted={editWorkflow ? undefined : trackAssistantConversation}
+                      {...apiCardOptions}
                       availableQuickApis={availableQuickApis}
                       t={t}
                     />
@@ -5489,8 +5495,8 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
             </div>
             <p className="text-xs text-muted mb-4">{t('wiz.securityHint')}</p>
             <SafetyWarnings request={{
-              workflow_id: editWorkflow?.id,
-              project_id: projectId || undefined,
+              ...(editWorkflow && { workflow_id: editWorkflow.id }),
+              ...(projectId && { project_id: projectId }),
               per_run_project: !!projectScope,
               safety,
             }} />
