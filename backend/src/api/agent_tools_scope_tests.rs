@@ -1295,3 +1295,81 @@ async fn an_http_agent_saves_an_unmodelled_cli_inactive_and_its_room_gets_the_ca
         edited.content
     );
 }
+
+/// KT-2697 — the discussion's tasks stay the default, its project's are one
+/// argument away, and the answer says which were read.
+#[tokio::test]
+async fn a_room_agent_lists_its_project_s_tasks_only_when_it_asks() {
+    let World { state, .. } = two_projects().await;
+    let agent = room_agent(&state, "room-a");
+    let own = call(agent.as_ref(), "task_list", json!({})).await;
+    assert!(own.ok, "{}", own.content);
+    assert_eq!(own.content["scope"], "discussion");
+    assert_eq!(own.content["total"], 0);
+
+    let project = call(agent.as_ref(), "task_list", json!({"scope": "project"})).await;
+    assert!(project.ok, "{}", project.content);
+    assert_eq!(project.content["scope"], "project");
+    assert_eq!(project.content["total"], 1);
+    let text = project.content.to_string();
+    assert!(
+        text.contains("task-a") && !text.contains("task-b"),
+        "{text}"
+    );
+
+    for refused in [
+        json!({"scope": "project", "project_id": "b"}),
+        json!({"scope": "everything"}),
+    ] {
+        let outcome = call(agent.as_ref(), "task_list", refused).await;
+        assert!(!outcome.ok, "{}", outcome.content);
+        assert!(!outcome.content.to_string().contains("task-b"));
+    }
+    let general = call(
+        room_agent(&state, "general").as_ref(),
+        "task_list",
+        json!({"scope": "project"}),
+    )
+    .await;
+    assert!(!general.ok, "{}", general.content);
+}
+
+/// KT-2697 — a model can tell who wrote what and answer a precise message;
+/// Kronn's tool log is not part of the conversation.
+#[tokio::test]
+async fn a_read_message_names_its_author_and_leaves_tool_traces_out() {
+    let World { state, .. } = two_projects().await;
+    state
+        .db
+        .with_conn(|conn| {
+            for (id, role, content, agent, model, pseudo, reply, order) in [
+                ("m1", "User", "Which one?", None, None, Some("Ana"), None, 0),
+                ("m2", "System", "[kronn-internal: task_get() → ok]", None, None, None, None, 1),
+                ("m3", "Agent", "This one.", Some("LiteLlm"), Some("model-b"), None, Some("m1"), 2),
+            ] {
+                conn.execute(
+                    "INSERT INTO messages (id,discussion_id,role,content,agent_type,model,author_pseudo,reply_to_message_id,timestamp,sort_order) \
+                     VALUES (?1,'room-a',?2,?3,?4,?5,?6,?7,'2026-10-17T00:00:00Z',?8)",
+                    rusqlite::params![id, role, content, agent, model, pseudo, reply, order],
+                )?;
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let read = call(
+        room_agent(&state, "room-a").as_ref(),
+        "disc_read",
+        json!({}),
+    )
+    .await;
+    assert!(read.ok, "{}", read.content);
+    assert_eq!(read.content["total_messages"], 2);
+    let messages = &read.content["messages"];
+    assert_eq!(messages[0]["message_id"], "m1");
+    assert_eq!(messages[0]["author"], "Ana");
+    assert!(messages[0].get("model").is_none(), "unknown stays absent");
+    assert_eq!(messages[1]["model"], "model-b");
+    assert_eq!(messages[1]["reply_to_message_id"], "m1");
+    assert!(messages[1]["timestamp"].is_string());
+}
