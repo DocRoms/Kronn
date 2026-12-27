@@ -191,6 +191,8 @@ Release notes for 0.9.3 and earlier are available in the
 
 ### Fixed
 
+- Dictation: spoken text is transcribed correctly again in Chromium browsers,
+  where the speech engine returned repeated or meaningless words (KT-1143).
 - Docker: `KRONN_AGENT_SANDBOX=1 make start` lets Kronn isolate agents from its
   data directory. Docker's default policy refused it, and stays the default:
   the option widens what the container may ask of the kernel (KT-2488).
