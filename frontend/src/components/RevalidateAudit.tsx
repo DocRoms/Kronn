@@ -90,8 +90,8 @@ export function RevalidateAudit({
     try {
       const [nextPlan, auditSteps, timeline] = await Promise.all([
         projectsApi.revalidationPlan(project.id),
-        projectsApi.auditSteps(project.id).catch(() => []),
-        projectsApi.auditTimeline(project.id).catch(() => null),
+        projectsApi.auditSteps(project.id).catch(() => /* the plan shows without the file names */ []),
+        projectsApi.auditTimeline(project.id).catch(() => /* no estimate without the past runs */ null),
       ]);
       setPlan(nextPlan);
       setStepTargets(new Map(auditSteps.map(step => [step.index, step.target_file])));
@@ -112,7 +112,7 @@ export function RevalidateAudit({
         });
         const latestFull = timeline.runs.find(run => run.kind === 'Full' && run.status === 'Completed') ?? null;
         const fullCost = latestFull
-          ? await projectsApi.auditRunCost(latestFull.id).then(cost => cost.total.cost_usd_micros ?? null).catch(() => null)
+          ? await projectsApi.auditRunCost(latestFull.id).then(cost => cost.total.cost_usd_micros ?? null).catch(() => /* an unread cost is unknown */ null)
           : null;
         setEstimates({
           partialDurationMs: partialRows.length > 0 && partialRows.every(row => row.duration_ms != null)

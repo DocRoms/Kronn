@@ -49,7 +49,7 @@ export function useQpChain({
     quickPromptsApi
       .list()
       .then(setAllQuickPrompts)
-      .catch(() => {});
+      .catch(() => { /* no chain is offered without the list */ });
   }, []);
 
   // Auto-fire on sending true→false.

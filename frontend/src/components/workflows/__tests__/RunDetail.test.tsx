@@ -1644,7 +1644,7 @@ describe('RunDetail — ProducedBranches panel', () => {
     const notice = await screen.findByRole('alert');
     expect(notice).toHaveTextContent('refusal.testWorktreeMismatch:abcd1234');
     expect(notice).toHaveTextContent('/test/checkout');
-    expect(screen.queryByText('wf.produced.cdLabel')).toBeNull();
+    expect(screen.queryByText('wf.produced.copyCd')).toBeNull();
     clickBranch('wf.produced.cleanup');
     expect(await dismissConfirm()).toHaveTextContent('wf.produced.confirmCleanup:/test/checkout');
     expect(cleanup).not.toHaveBeenCalled();
@@ -1665,10 +1665,10 @@ describe('RunDetail — ProducedBranches panel', () => {
     const other = { ...savedBranch, branch_name: 'other', head_sha: '2'.repeat(40) };
     render(<RunDetail run={mkRun({ produced_branches: [savedBranch, other] })} onDelete={() => {}} />);
     fireEvent.click(screen.getAllByRole('button', { name: 'wf.produced.test' })[0]);
-    await screen.findByText('wf.produced.cdLabel');
+    await screen.findByText('wf.produced.copyCd');
     clickBranch('wf.produced.test');
     expect(await screen.findByRole('alert')).toHaveTextContent(savedBranch.head_sha);
-    expect(screen.queryByText('wf.produced.cdLabel')).toBeNull();
+    expect(screen.queryByText('wf.produced.copyCd')).toBeNull();
     expect(screen.getAllByText('wf.produced.cleanup')).toHaveLength(1);
   });
 

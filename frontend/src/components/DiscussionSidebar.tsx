@@ -11,7 +11,7 @@ import { describeDeleteRefusals, DiscussionsDeleteRefused } from '../lib/discuss
 import { GlobalSearchPanel } from './GlobalSearchPanel';
 import { useCollectionView } from '../hooks/useCollectionView';
 import { CollectionSidebarFooter } from './CollectionSidebarFooter';
-import { CollectionShell, type CollectionMenuAction, type CollectionSectionsContext } from './CollectionShell';
+import { CollectionShell, type CollectionLoadState, type CollectionMenuAction, type CollectionSectionsContext } from './CollectionShell';
 import type { CollectionRowMarker, CollectionRowModel } from './CollectionRow';
 import type { CollectionSection, CollectionSectionTool } from './CollectionSection';
 import type { MenuItem } from './ui/Menu';
@@ -40,6 +40,8 @@ import { isStrongDeclined } from '../lib/strongConfirm';
 
 export interface DiscussionSidebarProps {
   discussions: Discussion[];
+  loadState?: CollectionLoadState | undefined;
+  onRetryLoad?: (() => void) | undefined;
   /** Human-facing agent/provider label by discussion id. */
   agentLabels?: Record<string, string>;
   /** KT-1936 — the agent's model by discussion id, resolved as the header resolves it. */
@@ -194,6 +196,8 @@ function formatBatchParent(summary: BatchRunSummary | undefined, t: (k: string, 
 
 export function DiscussionSidebar({
   discussions,
+  loadState,
+  onRetryLoad,
   agentLabels = EMPTY_LABELS,
   agentModels = EMPTY_MODELS,
   projects,
@@ -1348,6 +1352,8 @@ export function DiscussionSidebar({
           firstUse: { title: t('disc.empty.title'), description: t('disc.empty.description') },
           noResult: { title: t('disc.noResult') },
         }}
+        loadState={loadState}
+        onRetryLoad={onRetryLoad}
         menuActions={menuActions}
         searchResults={messageQuery && onOpenGlobalSearchResult ? (
           <GlobalSearchPanel

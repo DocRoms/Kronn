@@ -6,6 +6,7 @@ import { useRoomBelow } from './ui/anchor';
 import { Button } from './ui/Button';
 import { ConfirmDialog } from './ui/ConfirmDialog';
 import { EmptyState } from './ui/EmptyState';
+import { LoadFailedNotice } from './LoadFailedNotice';
 import { Field } from './ui/Field';
 import { IconButton } from './ui/IconButton';
 import { LoadingState } from './ui/LoadingState';
@@ -79,6 +80,8 @@ export interface CollectionCreateAction {
   onSelect: () => void;
   tourId?: string;
 }
+
+export type CollectionLoadState = 'loading' | 'failed';
 
 /** KT-1897 — the words of an empty state; the shell draws it with EmptyState. */
 export interface CollectionEmptyText {
@@ -238,9 +241,11 @@ export interface CollectionShellProps<TItem> {
   headerActions?: React.ReactNode;
   slots: CollectionShellSlots<TItem>;
   empty: CollectionEmptyStates;
-  /** KT-1897 — while loading the list shows a loader; once failed, no empty
-   *  state (the page says what failed). Absent: loaded. */
-  loadState?: 'loading' | 'failed' | undefined;
+  /** KT-1897 — while loading the list shows a loader; once failed, the error
+   *  with Retry (KT-1890), never an empty state. Absent: loaded. */
+  loadState?: CollectionLoadState | undefined;
+  /** Reads the list again after a failed load. */
+  onRetryLoad?: (() => void) | undefined;
   /** KT-1892 — the row the shell draws from data. */
   row?: CollectionRowModel<TItem>;
   /** KT-1892 — the list as sections (favourites, recent, all, page groups),
@@ -367,7 +372,7 @@ function FilterChip({ label, removeLabel, onRemove }: { label: string; removeLab
 export function CollectionShell<TItem>({
   ariaLabel, items, getId, getLabel, getItemPath, isFavorite, onToggleFavorite, filters = NO_FILTERS, sorts = NO_SORTS, itemFilter, filterQuery = true, getSearchText, searchHint,
   persistence, selectedId, onSelect, selectedIds, onSelectedIdsChange, actions = [],
-  title, titleCount, headerActions, slots, empty, loadState, row, sections, createAction, createActionRef, menuActions: pageMenuActions = NO_MENU_ACTIONS, filterTourId, searchResults, isMobile = false, sidebarOnly = false, sidebarClassName = '', globalSearchShortcut = false, shortcutsEnabled = true, sidebarOpen: sidebarOpenProp = true, onSidebarOpenChange, foldsBesideWidePanel = true, onSearchSubmit, labels,
+  title, titleCount, headerActions, slots, empty, loadState, onRetryLoad, row, sections, createAction, createActionRef, menuActions: pageMenuActions = NO_MENU_ACTIONS, filterTourId, searchResults, isMobile = false, sidebarOnly = false, sidebarClassName = '', globalSearchShortcut = false, shortcutsEnabled = true, sidebarOpen: sidebarOpenProp = true, onSidebarOpenChange, foldsBesideWidePanel = true, onSearchSubmit, labels,
 }: CollectionShellProps<TItem>) {
   const { t, tp, locale } = useT();
   const [listFoldedByPanel, showListOverPanel] = useListFoldedByWidePanel();
@@ -772,9 +777,10 @@ export function CollectionShell<TItem>({
   })();
 
   // KT-1897 — an empty list says why: still loading, nothing yet, or nothing
-  // matching. A failed load shows none of them.
-  const emptyList = visibleItems.length > 0 || loadState === 'failed' ? null
-    : loadState === 'loading' ? <LoadingState size="sm" message={t('common.loading')} />
+  // matching. A failed load says so instead.
+  const emptyList = visibleItems.length > 0 ? null
+    : loadState === 'failed' ? onRetryLoad && <LoadFailedNotice onRetry={onRetryLoad} />
+      : loadState === 'loading' ? <LoadingState size="sm" message={t('common.loading')} />
       : items.length > 0 || persistence.query.trim() !== '' || activeFilterCount > 0
         ? <EmptyState kind="noResult" title={empty.noResult.title} description={empty.noResult.description} clearLabel={t('collection.clearFilters')} onClear={clearSearchAndFilters} />
         : createAction && <EmptyState

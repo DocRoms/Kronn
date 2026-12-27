@@ -102,7 +102,7 @@ export function ContextPicker({ t, projectId = null, projects = [], skills, prof
   useEffect(() => {
     if (!wantsSkills) return;
     const request = ++latest.current;
-    const read = <T,>(call: () => Promise<T>): Promise<T | null> => Promise.resolve().then(call).catch(() => null);
+    const read = <T,>(call: () => Promise<T>): Promise<T | null> => Promise.resolve().then(call).catch(() => /* keeps what the surface handed over */ null);
     void Promise.all([
       read(() => skillsApi.list()),
       providedUsed ? Promise.resolve(null) : read(() => projectsApi.usedSkills()),

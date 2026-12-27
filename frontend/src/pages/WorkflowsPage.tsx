@@ -107,6 +107,7 @@ import { EmptyState } from '../components/ui/EmptyState';
 import { IconButton } from '../components/ui/IconButton';
 import { deleteAllRunsConfirmation, deleteRunConfirmation, workflowDeleteImpact } from '../lib/stepArtifacts';
 import { ContextHelp } from '../components/ContextHelp';
+import { LoadFailedNotice } from '../components/LoadFailedNotice';
 import { CollectionShell, type CollectionFilterGroup, type CollectionMenuAction, type CollectionSectionsContext } from '../components/CollectionShell';
 import { useCollectionView } from '../hooks/useCollectionView';
 import type { CollectionRowModel } from '../components/CollectionRow';
@@ -463,11 +464,11 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
     }
     refetch();
   };
-  const { data: quickPromptList, loading: quickPromptListLoading, refetch: refetchQP, pollRefetch: pollQP } = useApi(() => quickPromptsApi.list(), []);
+  const { data: quickPromptList, loading: quickPromptListLoading, error: quickPromptListError, refetch: refetchQP, pollRefetch: pollQP } = useApi(() => quickPromptsApi.list(), []);
   // A Quick Prompt created by an agent or the API appears without a reload.
   usePollWhileVisible(pollQP, 10_000);
   const { data: quickApiList, loading: quickApiListLoading, error: quickApiListError, refetch: refetchQA } = useApi(() => quickApisApi.list(), []);
-  const { data: quickExecList, loading: quickExecListLoading, refetch: refetchQE } = useApi(() => quickExecsApi.list(), []);
+  const { data: quickExecList, loading: quickExecListLoading, error: quickExecListError, refetch: refetchQE } = useApi(() => quickExecsApi.list(), []);
   // KT-1398 — which Quick Execs wait for a human's approval (refreshed with the list).
   const { data: pendingQE } = useApi(() => quickExecsApi.pendingApprovals(), [quickExecList]);
   const pendingByQE = new Map((pendingQE ?? []).map(item => [item.id, item]));
@@ -475,7 +476,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
   // 0.8.5 — catalogs for the QP form binding pickers (skills + profiles +
   // directives). Empty-array fallback keeps the form rendering during the
   // first paint before the API resolves.
-  const { data: skillsCatalog, loading: skillsLoading, refetch: refetchSkills } = useApi(() => skillsApi.list(), []);
+  const { data: skillsCatalog, loading: skillsLoading, error: skillsError, refetch: refetchSkills } = useApi(() => skillsApi.list(), []);
   // KT-1924 — what this page just attached (default skills) or made default
   // (profile) on a project, until the project list handed by the parent follows.
   const [projectOverrides, setProjectOverrides] = useState<Record<string, Partial<Pick<Project, 'default_skill_ids' | 'default_profile_id'>>>>({});
@@ -491,8 +492,19 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
     [liveProjects, skillsCatalog, usedSkillList],
   );
   const skillEntryById = useMemo(() => new Map(skillEntries.map(entry => [entry.id, entry])), [skillEntries]);
-  const { data: profilesCatalog, loading: profilesLoading, refetch: refetchProfiles } = useApi(() => profilesApi.list(), []);
-  const { data: directivesCatalog, loading: directivesLoading, refetch: refetchDirectives } = useApi(() => directivesApi.list(), []);
+  const { data: profilesCatalog, loading: profilesLoading, error: profilesError, refetch: refetchProfiles } = useApi(() => profilesApi.list(), []);
+  const { data: directivesCatalog, loading: directivesLoading, error: directivesError, refetch: refetchDirectives } = useApi(() => directivesApi.list(), []);
+  // KT-1890 — the lists whose first load failed: named with Retry, since the
+  // others still fill the page. Quick APIs have their own notice.
+  const failedLists = ([
+    ['workflows', !workflowListLoaded && workflowListError, refetch],
+    ['quickPrompts', !quickPromptList && quickPromptListError, refetchQP],
+    ['quickExecs', !quickExecList && quickExecListError, refetchQE],
+    ['skills', !skillsCatalog && skillsError, refetchSkills],
+    ['profiles', !profilesCatalog && profilesError, refetchProfiles],
+    ['directives', !directivesCatalog && directivesError, refetchDirectives],
+  ] as const).filter(([, failed]) => failed);
+  const retryFailedLists = () => { for (const [, , read] of failedLists) read(); };
   // KT-1924 — the skills declaring `auto_triggers` the operator switched off
   // (moved from Settings): toggled from the skill's sheet.
   const { data: disabledAutoSkillList, refetch: refetchDisabledAutoSkills } = useApi(() => autoTriggersApi.listDisabled(), []);
@@ -1336,7 +1348,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
       const [wf, page, focusedRun] = await Promise.all([
         workflowsApi.get(id),
         fetchRunPage(id, 0, runLimit),
-        runId ? workflowsApi.getRun(id, runId).catch(() => null) : Promise.resolve(null),
+        runId ? workflowsApi.getRun(id, runId).catch(() => /* a deleted run: the page falls back to the list */ null) : Promise.resolve(null),
       ]);
       if (detailSeqRef.current !== seq) return;
       setDetailWorkflow(wf);
@@ -1600,7 +1612,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
         return;
       }
       toastProp?.(t('wf.unsafeChanged'), 'error');
-      const fresh = await workflowsApi.get(workflow.id).catch(() => null);
+      const fresh = await workflowsApi.get(workflow.id).catch(() => /* null is handled just below */ null);
       if (fresh) setDetailWorkflow(current => current?.id === workflow.id ? fresh : current);
     }
   };
@@ -1767,7 +1779,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
       setDetailRunTotal(page.total);
       setDetailNoOpHidden(page.noOpHidden);
       setHasMoreDetailRuns(page.hasMore);
-    }).catch(() => {});
+    }).catch(() => { /* the poll reads it again */ });
   });
 
   const toggleNoOpRuns = async () => {
@@ -3388,7 +3400,8 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
           firstUse: { title: t('automation.empty.title'), description: t('automation.empty.description') },
           noResult: { title: t('automation.noSearchResults') },
         }}
-        loadState={automationResources.length > 0 ? undefined : workflowListPending ? 'loading' : workflowListError ? 'failed' : undefined}
+        loadState={automationResources.length > 0 ? undefined : workflowListPending ? 'loading' : failedLists.length > 0 || (!quickApiList && quickApiListError) ? 'failed' : undefined}
+        onRetryLoad={() => { retryFailedLists(); if (quickApiListError) refetchQA(); }}
         createActionRef={automationActionsTriggerRef}
         menuActions={automationMenuActions}
         row={automationRow}
@@ -3416,6 +3429,13 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
       />
 
       <section className="automation-viewer">
+        {failedLists.length > 0 && automationResources.length > 0 && (
+          <LoadFailedNotice
+            className="mb-2"
+            what={failedLists.map(([kind]) => t(AUTOMATION_KIND_LABEL_KEYS[kind])).join(', ')}
+            onRetry={retryFailedLists}
+          />
+        )}
         {quickApiListError && (tab === 'quickApis' || !automationHasSelection) && (
           <div className="wf-apicall-error mb-2" role="alert">
             {t('refusal.quickApiLoadFailed')}{' '}

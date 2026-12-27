@@ -110,7 +110,7 @@ export function McpPage(props: McpPageProps) {
       <AddPluginModal state={state} />
 
       {/* ── Installed plugins grid (detail expands inline) ── */}
-      <PluginCollectionView state={state} />
+      <PluginCollectionView state={state} loadState={props.loadState} />
 
       {/* ── MCP Context Editor Modal ── */}
       {contextEditor && (

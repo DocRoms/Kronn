@@ -1,9 +1,9 @@
 // KT-1956 — the update pill and popup of a CLI Kronn uses (RTK, ccusage).
 // The command comes from the backend, read from where the executable
 // resolves; without one, the popup says so instead of guessing.
-import { ArrowUpCircle, Copy } from 'lucide-react';
+import { ArrowUpCircle } from 'lucide-react';
 import { useT } from '../../lib/I18nContext';
-import { Button } from '../ui/Button';
+import { CopyButton } from '../ui/CopyButton';
 import { Dialog } from '../ui/Dialog';
 
 export interface UpdateRelease {
@@ -51,14 +51,7 @@ export function UpdateCommandModal({ release, onClose }: { release: UpdateReleas
           <>
             <div className="set-compression-install-label">{t('config.update.command')}</div>
             <pre className="set-compression-install-cmd">{command}</pre>
-            <Button
-              variant="ghost"
-              size="sm"
-              icon={<Copy size={12} />}
-              onClick={() => navigator.clipboard.writeText(command).catch(() => {})}
-            >
-              {t('common.copy')}
-            </Button>
+            <CopyButton form="text" variant="ghost" size="sm" label={t('common.copy')} text={command} />
           </>
         ) : (
           <p>{t('config.update.noCommand', release.tool)}</p>

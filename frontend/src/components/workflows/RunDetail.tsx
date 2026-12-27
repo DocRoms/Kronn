@@ -10,8 +10,9 @@ import type { WorkflowRun, WorkflowStep, DecideRunRequest, ProducedBranch, Quota
 import { formatCost, runSpend } from '../../lib/shadowRuns';
 import { quotaPauseLabel } from '../../lib/quotaPause';
 import { QuotaAgentSwitch } from './QuotaPauseControls';
-import { Trash2, ChevronRight, Square, Loader2, Plug, Send, Layers, Shield, Hand, Check, X, RotateCcw, Terminal, GitBranch, Copy, FlaskConical, AlertTriangle, CornerDownRight, Database, Shuffle, Clock, ListRestart } from 'lucide-react';
+import { Trash2, ChevronRight, Square, Loader2, Plug, Send, Layers, Shield, Hand, Check, X, RotateCcw, Terminal, GitBranch, FlaskConical, AlertTriangle, CornerDownRight, Database, Shuffle, Clock, ListRestart } from 'lucide-react';
 import { AGENT_LABELS, agentTextColor } from '../../lib/constants';
+import { CopyButton } from '../ui/CopyButton';
 import { AgentProvenanceDetails, StepModelBadge } from './AgentProvenance';
 import { StepTokensBadge } from './StepTokens';
 import { stepTokensUnknown } from './stepTokenStatus';
@@ -745,8 +746,6 @@ function ProducedBranchesPanel({
     </button>
   );
 
-  const copy = (s: string) => navigator.clipboard?.writeText(s).catch(() => {});
-
   return (
     <div className="wf-produced-branches mt-3">
       {dialog}
@@ -782,22 +781,8 @@ function ProducedBranchesPanel({
               )}
             </div>
             <div className="wf-produced-branch-actions">
-              <button
-                type="button"
-                className="wf-small-btn"
-                onClick={() => copy(checkoutCmd)}
-                title={t('wf.produced.copyCheckout')}
-              >
-                <Copy size={9} /> {t('wf.produced.copyCheckout')}
-              </button>
-              <button
-                type="button"
-                className="wf-small-btn"
-                onClick={() => copy(diffCmd)}
-                title={t('wf.produced.copyDiff')}
-              >
-                <Copy size={9} /> {t('wf.produced.copyDiff')}
-              </button>
+              <CopyButton form="text" size="sm" label={t('wf.produced.copyCheckout')} text={checkoutCmd} />
+              <CopyButton form="text" size="sm" label={t('wf.produced.copyDiff')} text={diffCmd} />
               {!creating && (!checkout || checkout.mismatch) && (
                 <button
                   type="button"
@@ -814,14 +799,7 @@ function ProducedBranchesPanel({
               )}
               {checkout && !checkout.mismatch && (
                 <>
-                  <button
-                    type="button"
-                    className="wf-small-btn"
-                    onClick={() => copy(`cd "${checkout.path}"`)}
-                    title={t('wf.produced.copyCd')}
-                  >
-                    <Copy size={9} /> {t('wf.produced.cdLabel')}
-                  </button>
+                  <CopyButton form="text" size="sm" label={t('wf.produced.copyCd')} text={`cd "${checkout.path}"`} />
                   <code className="wf-produced-test-path" title={checkout.path}>{checkout.path}</code>
                   {cleanupButton(checkout)}
                 </>
@@ -1075,18 +1053,7 @@ export function RunDetail({ run, workflowSteps, shadowSteps, onDelete, onCancel,
           <code className="wf-run-worktree-path" title={run.workspace_path}>
             {run.workspace_path}
           </code>
-          <button
-            type="button"
-            className="wf-run-worktree-copy"
-            onClick={(e) => {
-              e.stopPropagation();
-              navigator.clipboard?.writeText(run.workspace_path ?? '').catch(() => {});
-            }}
-            title={t('wf.runWorktreeCopy')}
-            aria-label={t('wf.runWorktreeCopy')}
-          >
-            <Copy size={10} />
-          </button>
+          <CopyButton size="sm" label={t('wf.runWorktreeCopy')} text={run.workspace_path} />
         </div>
       )}
       {/* 0.7.0 — Produced branches panel. Surfaces commits the agent

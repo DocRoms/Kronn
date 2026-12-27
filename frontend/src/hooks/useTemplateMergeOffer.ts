@@ -63,7 +63,7 @@ export function useTemplateMergeOffer(
 
   const gateLaunch = useCallback(async (launch: () => void) => {
     const current = request.current ? await request.current
-      : await Promise.resolve(projectsApi.templateMergePlan(projectId)).catch(() => null);
+      : await Promise.resolve(projectsApi.templateMergePlan(projectId)).catch(() => /* no plan, no offer */ null);
     planRef.current = current ?? null;
     if (current) setPlan(current);
     if ((current?.merge.branch_ahead_commits ?? 0) > 0 || (candidate && !skipped && offersTemplateMerge(current))) {

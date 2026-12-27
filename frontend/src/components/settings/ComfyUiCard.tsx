@@ -128,7 +128,7 @@ export function ComfyUiCard({ t, modelsBlock }: ComfyUiCardProps) {
     const recheck = () => {
       comfyui.status()
         .then(next => { if (active) setStatus(next); })
-        .catch(() => {});
+        .catch(() => { /* the card keeps its last status */ });
     };
     const timer = window.setInterval(recheck, 5000);
     window.addEventListener('focus', recheck);

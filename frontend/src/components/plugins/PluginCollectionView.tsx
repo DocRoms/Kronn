@@ -2,7 +2,7 @@ import { Clock, Copy, Download, Loader2, Plug, Puzzle, RefreshCw, SearchCheck, S
 import { useT } from '../../lib/I18nContext';
 import { pluginPath } from '../../lib/routes';
 import type { McpConfigDisplay } from '../../types/generated';
-import { CollectionShell, type CollectionFilterGroup, type CollectionMenuAction, type CollectionSectionsContext, type CollectionSortOption } from '../CollectionShell';
+import { CollectionShell, type CollectionFilterGroup, type CollectionLoadState, type CollectionMenuAction, type CollectionSectionsContext, type CollectionSortOption } from '../CollectionShell';
 import type { CollectionRowBadge, CollectionRowModel } from '../CollectionRow';
 import type { CollectionSection } from '../CollectionSection';
 import { CollectionSidebarFooter } from '../CollectionSidebarFooter';
@@ -20,7 +20,7 @@ import { SMART_SECTIONS_MIN_ITEMS } from '../../lib/constants';
 const HEALTH_TONE: Record<PluginHealthState, StatusTone> = { ok: 'success', warning: 'warning', error: 'danger' };
 const SORT_LABEL_KEYS = { name: 'automation.sort.name', kind: 'mcp.sortKind', scope: 'mcp.sortScope' } as const;
 
-export function PluginCollectionView({ state }: { state: McpPageState }) {
+export function PluginCollectionView({ state, loadState }: { state: McpPageState; loadState?: CollectionLoadState | undefined }) {
   const { tp } = useT();
   const {
     t, toast, isMobile, configs,
@@ -30,7 +30,7 @@ export function PluginCollectionView({ state }: { state: McpPageState }) {
     sidebarOpen, setSidebarOpen,
     isBuiltinConfig, driftBySlug, securityByConfig, healthFor,
     collapsedMcpGroups, setCollapsedMcpGroups,
-    showBuiltinFallback,
+    showBuiltinFallback, refetchMcps,
     pluginView, projects,
     mcpSort, mcpSortReversed, mcpKindFilter, mcpHealthFilter, mcpSyncFilter,
     selectedProjectId, testingProjectId, handleTestProject,
@@ -200,6 +200,8 @@ export function PluginCollectionView({ state }: { state: McpPageState }) {
         firstUse: { title: t('mcp.empty.title'), description: t('mcp.empty.description') },
         noResult: { title: t('mcp.filter.empty') },
       }}
+      loadState={loadState}
+      onRetryLoad={refetchMcps}
       createActionRef={addMcpTriggerRef}
       menuActions={menuActions}
       filters={filters}
@@ -254,7 +256,9 @@ export function PluginCollectionView({ state }: { state: McpPageState }) {
         // KT-1898 (variant A) — a plugin opens in the centre like every detail;
         // the overview shows when none is selected.
         renderDetail: config => <div className="mcp-project-detail-layout">
-          {config ? <PluginDetailPanel key={config.id} cfg={config} state={state} /> : <PluginProjectOverview state={state} />}
+          {config ? <PluginDetailPanel key={config.id} cfg={config} state={state} />
+            // KT-1890 — its counts would read as « no plugin » before the list is known.
+            : loadState ? null : <PluginProjectOverview state={state} />}
         </div>,
       }}
     />

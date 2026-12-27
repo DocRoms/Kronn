@@ -26,7 +26,7 @@ export function useAuthFailureNotices(): void {
             category: 'automations' as const,
           })));
         })
-        .catch(() => {});
+        .catch(() => { /* background check, tried again on the next tick */ });
     };
     load();
     const timer = window.setInterval(load, REFRESH_MS);

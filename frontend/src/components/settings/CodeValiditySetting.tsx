@@ -31,7 +31,7 @@ export function CodeValiditySetting() {
       const whole = secs % 60 === 0;
       setUnit(whole ? 'minutes' : 'seconds');
       setAmount(String(whole ? secs / 60 : secs));
-    }).catch(() => undefined);
+    }).catch(() => /* the setting stays hidden until it is read */ undefined);
     return () => { current = false; };
   }, []);
 

@@ -41,7 +41,7 @@ export function RunRetentionBanner({ retentionDays, onOpenSetting }: Props) {
     let live = true;
     config.getServerConfig()
       .then(cfg => { if (live) setFetched(cfg.run_payload_retention_days ?? null); })
-      .catch(() => {});
+      .catch(() => { /* no banner without the setting */ });
     return () => { live = false; };
   }, [retentionDays]);
 
@@ -51,7 +51,7 @@ export function RunRetentionBanner({ retentionDays, onOpenSetting }: Props) {
     let live = true;
     config.dbUsage({ sizeOnly: true })
       .then(usage => { if (live) setBytes(usage.file_bytes); })
-      .catch(() => {});
+      .catch(() => { /* the size is a detail of the banner */ });
     return () => { live = false; };
   }, [off]);
 

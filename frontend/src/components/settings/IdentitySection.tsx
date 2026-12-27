@@ -1,3 +1,5 @@
+import { LoadingState } from '../ui/LoadingState';
+import { LoadFailedNotice } from '../LoadFailedNotice';
 import { useEffect, useRef, useState } from 'react';
 import { AtSign, ChevronDown, Copy, FileText, Network, ShieldCheck, UserCircle } from 'lucide-react';
 import { config as configApi, contacts as contactsApi, setAuthToken, type NetworkExposure } from '../../lib/api';
@@ -70,8 +72,16 @@ export function IdentitySection({ toast, t, onExposureChange }: IdentitySectionP
   const [frontendOriginsDirty, setFrontendOriginsDirty] = useState(false);
   const isTauri = isTauriRuntime();
 
+  // KT-1890 — a form that is not read is never offered as an empty one.
+  const [load, setLoad] = useState<'loading' | 'ready' | 'failed'>('loading');
+  const [loadAttempt, setLoadAttempt] = useState(0);
   useEffect(() => {
-    configApi.getServerConfig().then(config => {
+    let live = true;
+    void Promise.all([configApi.getServerConfig(), configApi.getGlobalContext(), configApi.getGlobalContextMode()]).then(([config, context, mode]) => {
+      if (!live) return;
+      setGlobalContext(context ?? '');
+      setGlobalContextMode(mode ?? 'always');
+      setLoad('ready');
       if (!config) return;
       setServerDomain(config.domain ?? '');
       setPseudo(config.pseudo ?? '');
@@ -82,14 +92,9 @@ export function IdentitySection({ toast, t, onExposureChange }: IdentitySectionP
       setSavedPseudo(config.pseudo ?? '');
       setP2pEnabled(config.p2p_enabled ?? false);
       setFrontendOrigins((config.frontend_origins ?? []).join('\n'));
-    }).catch(() => {});
-    configApi.getGlobalContext().then(context => {
-      setGlobalContext(context ?? '');
-    }).catch(() => {});
-    configApi.getGlobalContextMode().then(mode => {
-      setGlobalContextMode(mode ?? 'always');
-    }).catch(() => {});
-  }, []);
+    }).catch(() => { if (live) setLoad('failed'); });
+    return () => { live = false; };
+  }, [loadAttempt]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => setPreviewEmail(avatarEmail), 400);
@@ -97,14 +102,14 @@ export function IdentitySection({ toast, t, onExposureChange }: IdentitySectionP
   }, [avatarEmail]);
 
   useEffect(() => {
-    contactsApi.networkInfo().then(setNetworkInfo).catch(() => {});
+    contactsApi.networkInfo().then(setNetworkInfo).catch(() => { /* the addresses stay hidden until they are read */ });
   }, [savedPseudo, serverDomain]);
 
   useEffect(() => {
     configApi.getNetworkExposure().then(loaded => {
       setExposure(loaded);
       setProxyOrigin(loaded?.public_origin ?? '');
-    }).catch(() => {});
+    }).catch(() => { /* an unread exposure stays unknown */ });
   }, []);
 
   // Behind a TLS proxy the invite names the proxy's https address, which only
@@ -216,7 +221,9 @@ export function IdentitySection({ toast, t, onExposureChange }: IdentitySectionP
         </div>
         <p className="set-hint">{t('settings.identityHint')}</p>
 
-        <div className="set-identity-stack">
+        {load === 'loading' && <LoadingState message={t('common.loading')} />}
+        {load === 'failed' && <LoadFailedNotice what={t('settings.identity')} onRetry={() => { setLoad('loading'); setLoadAttempt(attempt => attempt + 1); }} />}
+        {load === 'ready' && <div className="set-identity-stack">
           <section className="set-identity-panel" data-kind="profile">
             <div className="set-identity-panel-head">
               <div className="set-identity-panel-icon"><UserCircle size={16} /></div>
@@ -633,7 +640,7 @@ export function IdentitySection({ toast, t, onExposureChange }: IdentitySectionP
                               return;
                             }
                             setServerDomain(detected.ip);
-                            contactsApi.networkInfo().then(setNetworkInfo).catch(() => {});
+                            contactsApi.networkInfo().then(setNetworkInfo).catch(() => { /* the addresses stay hidden until they are read */ });
                             toast(t('contacts.ipSelected'), 'success');
                           }}
                           className="set-ip-btn"
@@ -662,7 +669,7 @@ export function IdentitySection({ toast, t, onExposureChange }: IdentitySectionP
               </div>
             )}
           </section>
-        </div>
+        </div>}
       </div>
     </div>
   );

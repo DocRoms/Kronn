@@ -21,7 +21,7 @@ export function DesktopPortField({ toast, onRestart }: Props) {
   useEffect(() => {
     configApi.getDesktopPort()
       .then(next => { setInfo(next); setValue(String(next.saved ?? next.current)); })
-      .catch(() => {});
+      .catch(() => { /* the field stays hidden until the port is known */ });
   }, []);
 
   if (!info) return null;

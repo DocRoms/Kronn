@@ -25,7 +25,7 @@ export async function readTextAttachmentPreview(
       if (value.byteLength > remaining) return { text, truncated: true };
     }
   } finally {
-    await reader.cancel().catch(() => undefined);
+    await reader.cancel().catch(() => /* the read is over, the preview is already built */ undefined);
     reader.releaseLock();
   }
 }

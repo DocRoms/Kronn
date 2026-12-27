@@ -16,7 +16,7 @@ export function LiveExecutionLink({ taskId, onOpen }: { taskId: string; onOpen: 
     orchestration.discussionLinks()
       // Last link wins: a relaunch leaves the older ones behind.
       .then(links => { if (active) setLink([...links].reverse().find(item => item.task_id === taskId && !isTerminalExecution(item.status)) ?? null); })
-      .catch(() => {});
+      .catch(() => { /* no link then, the task still opens */ });
     return () => { active = false; };
   }, [taskId]);
 

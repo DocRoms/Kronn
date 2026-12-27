@@ -31,7 +31,7 @@ export function StepOwnerBrowser({ step, onChange, t, inDocker, testId = 'wf-ste
   useEffect(() => {
     if (inDocker !== undefined) return;
     try {
-      healthApi.get().then(h => setProbed(!!h?.in_docker)).catch(() => {});
+      healthApi.get().then(h => setProbed(!!h?.in_docker)).catch(() => { /* the host name in a hint only */ });
     } catch { /* no health probe: treated as a native install */ }
   }, [inDocker]);
   const docker = inDocker ?? probed;

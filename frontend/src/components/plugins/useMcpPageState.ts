@@ -1,3 +1,4 @@
+import type { CollectionLoadState } from '../CollectionShell';
 import { useCallback, useEffect, useRef } from 'react';
 import { mcps as mcpsApi } from '../../lib/api';
 import { useT } from '../../lib/I18nContext';
@@ -25,6 +26,8 @@ export interface McpPageProps {
    * the address wait for it, instead of acting on the empty list shown
    * meanwhile. */
   overviewLoaded?: boolean;
+  /** The first overview request: pending, failed, or absent once answered. */
+  loadState?: CollectionLoadState | undefined;
   /** The config to open on mount, when the page keeps its own selection. */
   initialSelectedConfigId?: string | null;
   /**

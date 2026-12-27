@@ -1140,7 +1140,7 @@ describe('AgentsSection — runtime-available rendering', () => {
     expect(screen.queryByText(/agentRuntimeWarning\.shadowedInstall/)).toBeNull();
   });
 
-  it('shows authentication required separately from installed and copies the setup command', () => {
+  it('shows authentication required separately from installed and copies the setup command', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, 'clipboard', {
       configurable: true,
@@ -1160,7 +1160,7 @@ describe('AgentsSection — runtime-available rendering', () => {
 
     expect(screen.getAllByText('config.agentAuthRequired')).toHaveLength(2);
     fireEvent.click(screen.getByText('vibe --setup').closest('button')!);
-    expect(writeText).toHaveBeenCalledWith('vibe --setup');
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith('vibe --setup'));
   });
 });
 

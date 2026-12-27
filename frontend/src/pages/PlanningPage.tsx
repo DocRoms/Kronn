@@ -514,10 +514,10 @@ function PlanningPageView({
       : { tone: TASK_STATUS_TONE[task.status], label: t(`planning.status.${task.status}`), testId: 'planning-row-status' }),
     rowActions: task => {
       const actions: MenuItem[] = [{ id: 'copy-id', label: t('disc.copyId'), icon: <Copy />, onSelect: () => copyTaskId(task.id) }];
-      if (task.status !== 'archived') actions.push({ id: 'archive', label: t('disc.archive'), icon: <Archive />, onSelect: () => { void archiveRef.current(task).catch(() => {}); } });
+      if (task.status !== 'archived') actions.push({ id: 'archive', label: t('disc.archive'), icon: <Archive />, onSelect: () => { void archiveRef.current(task).catch(error => toast(userError(error), 'error')); } });
       return actions;
     },
-  }), [copyTaskId, projectNames, t]);
+  }), [copyTaskId, projectNames, t, toast]);
 
   const sections = ({ visibleItems, selectionMode }: CollectionSectionsContext<PlanningTaskSummary>): CollectionSection<PlanningTaskSummary>[] => {
     // A search unfolds every section; a selection unfolds the projects too.
@@ -612,6 +612,7 @@ function PlanningPageView({
             nothingSelected: { title: t('planning.selectTitle'), description: t('planning.selectHint') },
           }}
           loadState={!tasksSettled ? 'loading' : !tasksLoaded ? 'failed' : undefined}
+          onRetryLoad={() => { setTasksSettled(false); void fetchTasks(); }}
           createActionRef={createTriggerRef}
           filters={planningFilters}
           items={tasks}
@@ -687,7 +688,7 @@ function PlanningPageView({
                       onClose={() => setSelectedId(null)}
                       onStep={patch => void saveTaskPatch(detail, patch)}
                       onHandToAgent={discussionId => void handToAgent(detail, discussionId)}
-                      onArchive={() => { void archiveRef.current(detail).catch(() => {}); }}
+                      onArchive={() => { void archiveRef.current(detail).catch(error => toast(userError(error), 'error')); }}
                     />
                   )}
                   {detail && sidePanel.active && (
@@ -914,7 +915,7 @@ function PlanningPageView({
           setLaunch(null);
           toast(t('planning.handedToAgent'), 'success');
           refreshTasks();
-          if (taskId) void planning.get(taskId).then(setDetail).catch(() => undefined);
+          if (taskId) void planning.get(taskId).then(setDetail).catch(() => /* the refreshed list already shows it */ undefined);
         }}
       />
     </div>
@@ -1470,7 +1471,7 @@ function PlanningDetailForm({
               setCreatingSubtask(true);
               void onCreateSubtask(subtaskTitle.trim())
                 .then(() => setSubtaskTitle(''))
-                .catch(() => undefined)
+                .catch(() => /* already reported by the page */ undefined)
                 .finally(() => setCreatingSubtask(false));
             }}
             placeholder={t('planning.addSubtask')}
@@ -1499,7 +1500,7 @@ function PlanningDetailForm({
             if (!discussionId) return;
             setLinking(true);
             void onLinkDiscussion(discussionId)
-              .catch(() => undefined)
+              .catch(() => /* already reported by the page */ undefined)
               .finally(() => setLinking(false));
           }}
         >
@@ -1527,7 +1528,7 @@ function PlanningDetailForm({
               onClick={() => {
                 setLinking(true);
                 void onRemoveBlocker(blocker.id)
-                  .catch(() => undefined)
+                  .catch(() => /* already reported by the page */ undefined)
                   .finally(() => setLinking(false));
               }}
             >
@@ -1551,7 +1552,7 @@ function PlanningDetailForm({
               setLinking(true);
               void onAddBlocker(blockerReference.trim())
                 .then(() => setBlockerReference(''))
-                .catch(() => undefined)
+                .catch(() => /* already reported by the page */ undefined)
                 .finally(() => setLinking(false));
             }}
           >

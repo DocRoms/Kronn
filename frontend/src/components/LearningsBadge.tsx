@@ -30,7 +30,7 @@ export function LearningsBadge({ t, toast, pollMs = 60000 }: LearningsBadgeProps
     learningsApi
       .pending()
       .then((r) => setCount(r.count))
-      .catch(() => {});
+      .catch(() => { /* no badge then, read again on the next visit */ });
   }, []);
 
   useEffect(() => {

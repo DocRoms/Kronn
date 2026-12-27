@@ -207,6 +207,9 @@ Release notes for 0.9.3 and earlier are available in the
 
 ### Fixed
 
+- A page that cannot load its list says so and offers to retry, instead of
+  looking empty. In Settings, an identity that could not be read is no longer shown
+  as blank fields. Copy buttons say when the clipboard refused (KT-1890).
 - ComfyUI: a model Kronn recognizes runs with its own workflow, even when
   another one was chosen before Kronn knew it: FLUX.2 Klein is an image model
   again, no longer offered for video (KT-2715).

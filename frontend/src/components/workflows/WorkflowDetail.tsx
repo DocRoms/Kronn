@@ -551,7 +551,7 @@ function StepCard({ step, index, agentAccess, projectId, t, quickPromptsById, wo
   useEffect(() => {
     if (!launchesChild || !step.sub_workflow_id || subRefIsBundle) { setChildWf(null); return; }
     let alive = true;
-    workflowsApi.get(step.sub_workflow_id).then(w => { if (alive) setChildWf(w); }).catch(() => {});
+    workflowsApi.get(step.sub_workflow_id).then(w => { if (alive) setChildWf(w); }).catch(() => { /* the step keeps the sub-workflow id */ });
     return () => { alive = false; };
   }, [launchesChild, step.sub_workflow_id, subRefIsBundle]);
 
@@ -1977,11 +1977,11 @@ export function WorkflowDetail({ workflow, runs, availableAgentTypes, agentChoic
     if (!hasBatchStep && !hasShadows) return;
     quickPromptsApi.list()
       .then(list => setQuickPromptsById(new Map(list.map(qp => [qp.id, qp]))))
-      .catch(() => {});
+      .catch(() => { /* the steps keep their ids */ });
   }, [hasBatchStep, hasShadows]);
   useEffect(() => {
     if (!hasShadows) return;
-    skillsApi.list().then(setSkillNames).catch(() => {});
+    skillsApi.list().then(setSkillNames).catch(() => { /* the steps keep their ids */ });
   }, [hasShadows]);
   const loadNames = useMemo(() => ({ quickPrompts: [...quickPromptsById.values()], skills: skillNames }), [quickPromptsById, skillNames]);
 
@@ -2000,7 +2000,7 @@ export function WorkflowDetail({ workflow, runs, availableAgentTypes, agentChoic
         }
         setBatchByParentRunId(m);
       })
-      .catch(() => {});
+      .catch(() => { /* no batch chip then, the runs still show */ });
   }, [hasBatchStep, runs.length]); // refetch when a new run lands
 
   const triggerLabel = (() => {

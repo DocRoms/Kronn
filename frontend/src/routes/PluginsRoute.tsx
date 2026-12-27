@@ -34,6 +34,7 @@ export function PluginsRoute() {
       mcpRegistry={ctx.mcpRegistry}
       refetchMcps={ctx.refetchMcps}
       overviewLoaded={ctx.mcpOverviewLoaded}
+      loadState={ctx.mcpOverviewLoadState}
       selectedConfigId={configId ?? null}
       onSelectedConfigChange={selectConfig}
       arrivalProjectId={arrivalProjectId}

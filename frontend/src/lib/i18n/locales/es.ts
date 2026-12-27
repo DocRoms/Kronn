@@ -9145,6 +9145,9 @@ Termina con [SIGNAL: OK].`,
 
   // ── Shell de colección compartido (barra lateral + vista de detalle) ──
   'collection.favorites': 'Favoritos',
+  'common.loadFailed.title': 'No se pudo cargar',
+  'common.loadFailed.titleOf': 'No se pudo cargar: {0}',
+  'common.loadFailed.hint': 'Kronn no pudo leer esta información. No se ha eliminado nada: inténtelo de nuevo.',
   'collection.clearFilters': 'Borrar filtros',
   'projects.empty.title': 'Todavía no hay ningún proyecto',
   'projects.empty.description': 'Un proyecto es una carpeta o un repositorio en el que trabajan los agentes.',

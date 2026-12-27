@@ -82,7 +82,7 @@ export function useSystemNotices(resetError: string | null, dismissResetError: (
         }
         setNotices('key', notices);
       })
-      .catch(() => {});
+      .catch(() => { /* background check, tried again on the next tick */ });
     return () => { live = false; };
     // Read once: the wording of the names follows the language of that moment.
     // eslint-disable-next-line react-hooks/exhaustive-deps

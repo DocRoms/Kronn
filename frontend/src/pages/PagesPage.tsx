@@ -1334,6 +1334,7 @@ export function PagesPage({
           noResult: { title: t('pages.noSearchResults') },
         }}
         loadState={pages.length > 0 ? undefined : loading ? 'loading' : error ? 'failed' : undefined}
+        onRetryLoad={() => { setLoading(true); void refresh(); }}
         menuActions={[{
           id: 'refresh',
           label: t('pages.refresh'),
@@ -1424,7 +1425,7 @@ export function PagesPage({
       />
 
       <section className="live-pages-viewer">
-        {error && <div className="live-pages-error" role="alert">{error}</div>}
+        {error && pages.length > 0 && <div className="live-pages-error" role="alert">{error}</div>}
         {exportNotice && exportNotice.pageId === detail?.id
           && <div className="live-pages-notice" role="status" data-testid="artifact-export-redacted">{exportNotice.text}</div>}
         {detail ? (
