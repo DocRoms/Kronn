@@ -503,6 +503,7 @@ async fn an_image_question_says_what_each_model_accepts_and_what_it_cost() {
                 {"id": "painter", "supported_parameters": {
                     "aspect_ratio": {"type": "enum", "values": ["1:1", "16:9"]},
                     "resolution": {"type": "enum", "values": ["1K", "2K"]},
+                    "background": {"type": "enum", "values": ["auto", "transparent"]},
                     "input_references": {"type": "range", "max": 3}}},
                 {"id": "sketcher"}
             ]})),
@@ -595,6 +596,7 @@ async fn an_image_question_says_what_each_model_accepts_and_what_it_cost() {
             "limits_known": true,
             "resolutions": ["1K", "2K"],
             "aspect_ratios": ["1:1", "16:9"],
+            "transparent_background": true,
             "source_images": ["reference"],
             "max_input_references": 3,
             "observed_cost": {"usd": 0.25, "per": "image", "samples": 1}
@@ -605,7 +607,7 @@ async fn an_image_question_says_what_each_model_accepts_and_what_it_cost() {
     assert_eq!(sketcher.state, ModelState::Untried);
     assert_eq!(
         serde_json::to_value(&sketcher.media).unwrap(),
-        serde_json::json!({"limits_known": true})
+        serde_json::json!({"limits_known": true, "transparent_background": false})
     );
     // The same name elsewhere, with no catalogue: unknown, and no borrowed cost.
     let elsewhere = row("SILENT", "painter");
@@ -702,6 +704,7 @@ async fn a_comfyui_file_is_described_before_the_first_choice() {
     media_facts::describe(&state, &config, &mut rows, Some("image"), &[], &[]).await;
     let media = rows[0].media.as_ref().expect("the file is described");
     assert!(!media.aspect_ratios.is_empty(), "{media:?}");
+    assert_eq!(media.transparent_background, Some(false));
 }
 
 /// KT-2710 — SDXL told only by its header takes a source image, as a generation says.

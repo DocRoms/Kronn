@@ -283,7 +283,7 @@ So the boundary today is **not** "HTTP agents cannot write". It is:
 > cannot verify their own work.
 
 The one mutating git tool, `git_commit`, has two callers
-`[src: file: backend/src/api/agent_tools.rs:4369-4473#git_commit]`:
+`[src: file: backend/src/api/agent_tools.rs:4374-4478#git_commit]`:
 
 - the active native worker in its managed task worktree;
 - since KT-2400, a room's agent when the room is at Accès complet. The run is offered the tool
@@ -421,7 +421,7 @@ setting `KRONN_TIERED_TOOLS=1` starts with the core tools and an index of the
 `pages`, `media`, `delegation`, `edit` and `automations` families. `tools_load` adds a family
 for the remainder of the run. Bounded workers cannot expand their catalogue.
 [src: file: backend/src/api/agent_tools.rs#TOOL_FAMILIES]
-[src: file: backend/src/api/agent_tools.rs:3052-3102#tools_load]
+[src: file: backend/src/api/agent_tools.rs:3057-3107#tools_load]
 
 The native dispatcher now routes `tools_load` correctly. Earlier benchmarks used
 a substitute dispatcher and their claimed savings did not validate this path.

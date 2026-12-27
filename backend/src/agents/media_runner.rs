@@ -741,6 +741,8 @@ async fn usable_model(
 /// on the row of the source it was on, then the rows of the fallbacks, never a
 /// source it already left. Only a job with no provider handle and no source
 /// image moves — a generation the provider may be producing is never touched.
+/// One asked with a transparent background stays too: another source may not
+/// know how, and would bill an opaque image.
 /// `refusal` is the error of this advance; a job the advance itself settled as
 /// failed is read from the store. `true` when the job moved (it is pending again
 /// and nothing else must settle it).
@@ -765,6 +767,7 @@ async fn fall_back_if_refused(
         .as_deref()
         .is_some_and(|handle| !handle.is_empty())
         || !stored.params.reference_ids().is_empty()
+        || stored.params.transparent_background
         || !(settled_failed || stored.status == MediaJobStatus::Running)
     {
         return Ok(false);
@@ -912,6 +915,14 @@ async fn advance_claimed(
     if !codec.accepts_reference_images() && !job.params.reference_ids().is_empty() {
         return Err(AdvanceFailure::Permanent(
             "this connection's provider does not accept a source image".into(),
+        ));
+    }
+    if job.params.transparent_background
+        && !codec.carries_transparency()
+        && job.provider_job_id.as_deref().is_none_or(str::is_empty)
+    {
+        return Err(AdvanceFailure::Permanent(
+            "Kronn cannot ask this connection's provider for a transparent background".into(),
         ));
     }
     let ctx = MediaContext {

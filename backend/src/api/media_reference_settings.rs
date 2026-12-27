@@ -36,6 +36,8 @@ pub fn resolve(
         max_input_references: None,
         reference_support: None,
         generate_audio: None,
+        transparent_background: None,
+        png_by_name: false,
     });
     let mut support = caps
         .reference_support
@@ -67,6 +69,13 @@ pub fn resolve(
                 .map_or(configured, |known| known.min(configured)),
         );
         support.source = MediaReferenceLimitSource::Configured;
+    }
+    if modality == MediaModality::Image
+        && (local
+            || !crate::agents::media_codec::codec_for(connection.origin_preset)
+                .carries_transparency())
+    {
+        caps.transparent_background = Some(false);
     }
     if !local {
         let codec = crate::agents::media_codec::codec_for(connection.origin_preset);

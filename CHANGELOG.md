@@ -13,6 +13,9 @@ Release notes for 0.9.3 and earlier are available in the
 
 ### Added
 
+- Media: `media_generate({transparent_background: true})` and the generation form ask
+  for an image with a transparent background, for the models that announce it.
+  Another model is refused before anything is billed (KT-2711).
 - Agents: `model_list({type: "image"})` and `({type: "video"})` say what each model
   accepts (durations, resolutions, ratios, source images) and what it really cost
   here on average. A model that already generated is `answered` (KT-2710).

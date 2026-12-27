@@ -9,8 +9,8 @@ cells also failed, so this is not evidence of general reliability for either
 prompt style.
 [src: file: backend/src/api/signal_catalog.rs#catalogue]
 [src: file: backend/src/api/signal_catalog.rs#get]
-[src: file: backend/src/api/agent_tools.rs:5762-5764#signals]
-[src: file: backend/scripts/disc-introspection-mcp.py:12230-12231#signals]
+[src: file: backend/src/api/agent_tools.rs:5767-5769#signals]
+[src: file: backend/scripts/disc-introspection-mcp.py:12251-12252#signals]
 [src: file: docs/research/signal-catalogue-2026-09-22.json:579#decision]
 [src: file: docs/research/signal-catalogue-2026-09-22.json:275-339]
 [src: file: docs/research/signal-catalogue-2026-09-22.json:24-72]

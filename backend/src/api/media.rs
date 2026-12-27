@@ -102,6 +102,9 @@ pub struct GenerateMediaRequest {
     pub aspect_ratio: Option<String>,
     #[serde(default)]
     pub generate_audio: Option<bool>,
+    /// Images only.
+    #[serde(default)]
+    pub transparent_background: bool,
     /// Images of THIS discussion to generate from, in the order they should
     /// reach the provider. Ids, never paths or URLs: the caller — browser or
     /// agent — never learns where a file lives, and cannot point the
@@ -147,6 +150,8 @@ pub struct MediaJobSettings {
     resolution: Option<String>,
     aspect_ratio: Option<String>,
     generate_audio: Option<bool>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    transparent_background: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -345,11 +350,13 @@ pub async fn generate(
     // lists without is refused here, with the list, rather than at the
     // provider. An agent asking for a 15 s clip on a model that stops at 12 s
     // spent a whole turn learning what Kronn already knew.
-    if let Err(message) =
-        refuse_unadvertised_params(&state, &connection, &model, &req, &resolved).await
-    {
-        return Json(ApiResponse::err_coded(ApiErrorCode::MediaOptions, message));
-    }
+    let output_format =
+        match refuse_unadvertised_params(&state, &connection, &model, &req, &resolved).await {
+            Ok(output_format) => output_format,
+            Err(message) => {
+                return Json(ApiResponse::err_coded(ApiErrorCode::MediaOptions, message))
+            }
+        };
 
     // Every non-DB validation has passed. From here on, the discussion (when
     // one has to be created), its anchor message and the job itself are
@@ -383,6 +390,8 @@ pub async fn generate(
         resolution: req.resolution.clone(),
         aspect_ratio: req.aspect_ratio.clone(),
         generate_audio: req.generate_audio,
+        transparent_background: req.transparent_background,
+        output_format: output_format.map(str::to_string),
         reference_asset_ids: references
             .as_ref()
             .map(|(ids, _, _)| ids.clone())
@@ -575,11 +584,16 @@ fn idempotent_response(
     params: &MediaParams,
     requested_discussion_id: Option<&str>,
 ) -> ApiResponse<GenerateMediaResponse> {
+    // The format is deduced from the catalogue, which may change between tries.
+    let asked = MediaParams {
+        output_format: existing.params.output_format.clone(),
+        ..params.clone()
+    };
     let same_intention = existing.connection_id == connection_id
         && existing.modality == modality
         && existing.model == model
         && existing.prompt == prompt
-        && existing.params == *params
+        && existing.params == asked
         && requested_discussion_id
             .map(|id| existing.discussion_id.as_deref() == Some(id))
             .unwrap_or(true);
@@ -900,6 +914,7 @@ pub async fn get_job(
                 resolution: job.params.resolution,
                 aspect_ratio: job.params.aspect_ratio,
                 generate_audio: job.params.generate_audio,
+                transparent_background: job.params.transparent_background,
             },
             id: job.id,
             modality: job.modality,
@@ -1724,6 +1739,8 @@ mod tests {
             max_input_references: None,
             reference_support: None,
             generate_audio: None,
+            transparent_background: None,
+            png_by_name: false,
         }
     }
 
@@ -2191,13 +2208,15 @@ type ResolvedCell = tokio::sync::OnceCell<(
 /// never advertises, leaves the submission to the provider — it stays the
 /// authority on its own models. Only an explicit list that excludes the value
 /// refuses, and the refusal carries that list so the caller can retry once.
+///
+/// Returns the output format to ask for, when the request needs one.
 async fn refuse_unadvertised_params(
     state: &AppState,
     connection: &crate::models::ExternalApiConnection,
     model: &str,
     req: &GenerateMediaRequest,
     resolved: &ResolvedCell,
-) -> Result<(), String> {
+) -> Result<Option<&'static str>, String> {
     let (capabilities, _) = resolved
         .get_or_init(|| resolved_capabilities(state, connection, model, req.modality))
         .await;
@@ -2208,9 +2227,28 @@ async fn refuse_unadvertised_params(
         req.resolution.as_deref(),
         req.aspect_ratio.as_deref(),
     ) {
-        Some(refusal) => Err(refusal),
-        None => Ok(()),
+        Some(refusal) => return Err(refusal),
+        None if !req.transparent_background => return Ok(None),
+        None => {}
     }
+    if req.modality != MediaModality::Image {
+        return Err("a transparent background applies to an image, not to a video".into());
+    }
+    // Billed, so a readable catalogue must announce it, model included. Only an
+    // unreadable one leaves the answer to the provider.
+    let announced = match capabilities.transparent_background {
+        Some(announced) => announced,
+        None => media_catalogue(state, connection, req.modality, Some(model))
+            .await
+            .is_none(),
+    };
+    if !announced {
+        return Err(format!(
+            "model '{model}' on this connection cannot make a transparent background: \
+             model_list({{type: \"image\"}}) says which models can"
+        ));
+    }
+    Ok(capabilities.png_by_name.then_some("png"))
 }
 
 /// Whether Kronn can send a source image to this connection at all.

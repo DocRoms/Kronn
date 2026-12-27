@@ -31975,6 +31975,149 @@ async fn media_generate_refuses_a_source_image_on_a_provider_that_takes_none() {
     );
 }
 
+/// KT-2711 — asked of a model that announces it, refused before any job elsewhere.
+#[tokio::test]
+async fn media_generate_asks_for_a_transparent_background_only_where_it_exists() {
+    let server = wiremock::MockServer::builder().start().await;
+    kronn::api::media::clear_capability_cache();
+    let formats = serde_json::json!({"type": "enum", "values": ["png", "jpeg"]});
+    wiremock::Mock::given(wiremock::matchers::path("/v1/images/models"))
+        .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(
+            serde_json::json!({"data": [
+                {"id": "clear", "supported_parameters": {"output_format": formats,
+                    "background": {"type": "enum", "values": ["auto", "transparent"]}}},
+                {"id": "plain", "supported_parameters": {"output_format": formats}},
+                {"id": "silent"}
+            ]}),
+        ))
+        .mount(&server)
+        .await;
+    let ask = |model: &'static str, preset: &'static str, modality: &'static str| {
+        let base = server.uri();
+        async move {
+            let state = test_state();
+            seed_media_connection(&state, Some(model), Some("clip")).await;
+            state
+                .db
+                .with_conn(move |conn| {
+                    conn.execute(
+                        "UPDATE external_api_connections SET endpoint = ?1, origin_preset = ?2
+                         WHERE id = 'conn-media'",
+                        [base.as_str(), preset],
+                    )?;
+                    Ok(())
+                })
+                .await
+                .unwrap();
+            let app = build_router_with_auth(state.clone(), false);
+            let (_, body) = post_json(
+                app,
+                "/api/media/generate",
+                serde_json::json!({
+                    "connection_id": "conn-media", "modality": modality, "prompt": "a fox",
+                    "discussion_id": "disc-media", "transparent_background": true
+                }),
+            )
+            .await;
+            let jobs: Vec<String> = state
+                .db
+                .with_read_conn(|conn| {
+                    let mut rows = conn.prepare("SELECT params_json FROM media_jobs")?;
+                    let found = rows.query_map([], |row| row.get(0))?;
+                    Ok(found.collect::<Result<_, _>>()?)
+                })
+                .await
+                .unwrap();
+            (body, jobs)
+        }
+    };
+
+    let (body, jobs) = ask("clear", "open_router", "image").await;
+    assert_eq!(body["success"], true, "got {body}");
+    let params: serde_json::Value = serde_json::from_str(&jobs[0]).unwrap();
+    assert_eq!(params["transparent_background"], true);
+    assert_eq!(params["output_format"], "png");
+
+    for (model, preset, modality) in [
+        ("plain", "open_router", "image"),
+        ("silent", "open_router", "image"),
+        ("absent", "open_router", "image"),
+        ("clear", "nvidia", "image"),
+        ("clear", "open_router", "video"),
+    ] {
+        let (body, jobs) = ask(model, preset, modality).await;
+        assert_eq!(
+            body["success"], false,
+            "{model} {preset} {modality}: {body}"
+        );
+        assert!(
+            body["error"]
+                .as_str()
+                .unwrap()
+                .contains("transparent background"),
+            "{body}"
+        );
+        assert!(jobs.is_empty(), "{model} {preset} {modality} left a job");
+    }
+
+    // No readable catalogue: the provider decides, and no format is guessed.
+    server.reset().await;
+    kronn::api::media::clear_capability_cache();
+    let (body, jobs) = ask("clear", "open_router", "image").await;
+    assert_eq!(body["success"], true, "got {body}");
+    let params: serde_json::Value = serde_json::from_str(&jobs[0]).unwrap();
+    assert_eq!(params["transparent_background"], true);
+    assert!(params.get("output_format").is_none(), "{params}");
+}
+
+/// KT-2711 — PNG is deduced from the catalogue: losing it between two tries of one
+/// request must neither refuse the second nor bill it.
+#[tokio::test]
+async fn a_transparent_request_sent_again_after_the_catalogue_changed_is_the_same_job() {
+    let server = wiremock::MockServer::builder().start().await;
+    kronn::api::media::clear_capability_cache();
+    wiremock::Mock::given(wiremock::matchers::path("/v1/images/models"))
+        .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(
+            serde_json::json!({"data": [{"id": "clear", "supported_parameters": {
+                "output_format": {"type": "enum", "values": ["png"]},
+                "background": {"type": "enum", "values": ["transparent"]}}}]}),
+        ))
+        .mount(&server)
+        .await;
+    let state = test_state();
+    seed_media_connection(&state, Some("clear"), None).await;
+    let base = server.uri();
+    state
+        .db
+        .with_conn(move |conn| {
+            conn.execute(
+                "UPDATE external_api_connections SET endpoint = ?1 WHERE id = 'conn-media'",
+                [base],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let mut jobs = Vec::new();
+    for _ in 0..2 {
+        let (_, body) = post_json(
+            build_router_with_auth(state.clone(), false),
+            "/api/media/generate",
+            serde_json::json!({
+                "connection_id": "conn-media", "modality": "image", "prompt": "a fox",
+                "discussion_id": "disc-media", "transparent_background": true,
+                "idempotency_key": "one-intention"
+            }),
+        )
+        .await;
+        assert_eq!(body["success"], true, "got {body}");
+        jobs.push(body["data"]["job_id"].clone());
+        server.reset().await;
+        kronn::api::media::clear_capability_cache();
+    }
+    assert_eq!(jobs[0], jobs[1]);
+}
+
 /// KT-555 — several reference images reach the job, in the order chosen.
 #[tokio::test]
 async fn media_generate_records_every_reference_image_for_an_image() {

@@ -500,7 +500,7 @@ menu naming each one, plus Stop all. Stopping one addresses its dispatch id, not
 the discussion or the agent type, so cancelling an older response preserves
 later responses from the same agent.
 `[src: file: frontend/src/components/AgentWorking.tsx#AgentWorking]`
-`[src: file: frontend/src/components/ChatInput.tsx:2307-2322#stop-all]`
+`[src: file: frontend/src/components/ChatInput.tsx:2311-2326#stop-all]`
 `[src: file: frontend/src/pages/DiscussionsPage.tsx#handleStopAgent]`
 `[src: file: backend/src/api/discussions/messaging.rs:1810-1900#stop_agent_dispatch@use]`
 

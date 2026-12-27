@@ -15841,6 +15841,15 @@ class MediaGenerateAudioTests(unittest.TestCase):
     def test_an_image_is_never_asked_for_a_soundtrack(self):
         self.assertNotIn("generate_audio", self._body({"modality": "image"}))
 
+    def test_a_transparent_background_is_sent_for_an_image_only(self):
+        plain = self._body({"modality": "image"})
+        clear = self._body({"modality": "image", "transparent_background": True})
+        self.assertNotIn("transparent_background", plain)
+        self.assertIs(clear["transparent_background"], True)
+        self.assertNotEqual(plain["idempotency_key"], clear["idempotency_key"])
+        with self.assertRaisesRegex(RuntimeError, "image only"):
+            self._body({"modality": "video", "transparent_background": True})
+
     def test_the_schema_states_the_real_default(self):
         """An agent reads the description, not our source: if the default is
         not written there, `false` is never passed and the option is dead."""

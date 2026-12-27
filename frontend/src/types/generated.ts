@@ -8006,13 +8006,22 @@ max_input_references: number | null, reference_support?: MediaReferenceSupport,
  * Whether the model itself advertises a soundtrack switch. A model that
  * does not name it must not be shown an audio checkbox (KT-553).
  */
-generate_audio: boolean | null, };
+generate_audio: boolean | null,
+/**
+ * Images only. `None` when no catalogue describes the model; one that
+ * describes it without a word about transparency means no.
+ */
+transparent_background?: boolean, };
 
 /**
  * Generation parameters as REQUESTED. The provider may honour them loosely,
  * so nothing downstream may treat these as describing the output.
  */
-export type MediaParams = { duration_secs?: number | null, resolution?: string | null, aspect_ratio?: string | null, generate_audio?: boolean | null,
+export type MediaParams = { duration_secs?: number | null, resolution?: string | null, aspect_ratio?: string | null, generate_audio?: boolean | null, transparent_background?: boolean,
+/**
+ * Asked by name only when the model's catalogue lists it.
+ */
+output_format?: string,
 /**
  * Context files of the SAME discussion used as visual sources. Only ids
  * are stored: the bytes are read at execution time, so a job resumed
