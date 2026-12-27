@@ -3153,6 +3153,75 @@ def _cmdline_of(pid):
 _CLI_CMDLINE_HINTS = ("claude", "codex", "opencode", "gemini", "kiro", "copilot", "vibe", "cursor", "cline")
 
 
+_SHELL_NAMES = frozenset(("sh", "bash", "zsh", "dash", "ksh", "fish", "pwsh", "powershell"))
+
+
+_CLI_PROGRAMS = frozenset((
+    "claude", "claude-code", "codex", "opencode", "gemini", "gemini-cli", "kiro",
+    "kiro-cli", "copilot", "vibe", "cursor-agent", "cline",
+))
+_SCRIPT_RUNNERS = _SHELL_NAMES | {"node", "bun", "deno"}
+_NODE_PACKAGE_RE = re.compile(r"/node_modules/(?:@[^/]+/)?([^/]+)/")
+
+
+def _program_name(path):
+    name = os.path.basename(path.replace("\\", "/")).lstrip("-").lower()
+    return re.sub(r"\.(?:exe|cmd|js|mjs|cjs)$", "", name)
+
+
+def _is_command_shell(cmdline):
+    """A shell that runs a command or a prompt. A script run by a shell is not
+    one: a CLI may be installed as such a wrapper."""
+    words = (cmdline or "").split()
+    return (
+        bool(words)
+        and _program_name(words[0]) in _SHELL_NAMES
+        and (len(words) == 1 or words[1].startswith("-"))
+    )
+
+
+def _is_cli_program(cmdline):
+    """The program itself is an agent CLI. A folder, an argument or a desktop
+    application of the same name is not one."""
+    words = (cmdline or "").split()
+    if not words or ".app/contents/macos/" in words[0].lower():
+        return False
+    if _program_name(words[0]) in _CLI_PROGRAMS:
+        return True
+    name = _program_name(words[0])
+    if len(words) < 2 or not (name in _SCRIPT_RUNNERS or name.startswith("python")):
+        return False
+    package = _NODE_PACKAGE_RE.search(words[1].replace("\\", "/").lower())
+    return _program_name(words[1]) in _CLI_PROGRAMS or bool(
+        package and package[1] in _CLI_PROGRAMS
+    )
+
+
+def _nested_cli_identity():
+    """`(pid, start_token)` of a CLI that another CLI started from its shell,
+    or `None`. It inherits the terminal and the project of its parent: keyed on
+    those, its `disc_leave` would erase the parent's binding.
+    """
+    cur = os.getppid()
+    seen = set()
+    own = None
+    shell_above = False
+    for _ in range(24):
+        if cur is None or cur <= 1 or cur in seen:
+            return None
+        seen.add(cur)
+        cmd = _cmdline_of(cur) or ""
+        if _is_command_shell(cmd):
+            shell_above = own is not None
+        elif _is_cli_program(cmd):
+            if shell_above:
+                return own
+            token = _start_token_of(cur)
+            own = (cur, token) if token is not None else own
+        cur = _ppid_of(cur)
+    return None
+
+
 def _cli_ancestor_identity():
     """`(pid, start_token)` of the OUTERMOST ancestor that looks like the CLI
     the user launched (claude/codex/…). Walk the whole chain up to init and
@@ -3170,7 +3239,12 @@ def _cli_ancestor_identity():
     reload) nor to the cwd (two CLI tabs in the same repo would then share one
     resume credential). Fail-closed just means that rare session re-joins with
     a fresh token — never that it can hijack another session's row.
+
+    A CLI started from another CLI's shell stops at itself.
     """
+    nested = _nested_cli_identity()
+    if nested is not None:
+        return nested
     cur = os.getppid()
     seen = set()
     outermost = None
@@ -3207,7 +3281,7 @@ def _platform_session_identity():
     client_agent = _infer_agent_type_from_client_name(_CLIENT_INFO.get("name"))
     if client_agent == "Unknown":
         client_agent = _infer_agent_type_from_client_name(_parent_process_cmdline())
-    if client_agent != "ClaudeCode":
+    if client_agent != "ClaudeCode" or _nested_cli_identity() is not None:
         return None
 
     def safe_part(name, max_length):
