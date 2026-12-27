@@ -66,6 +66,9 @@ pub const VITE_CACHE_DIR_ENV: &str = "VITE_CACHE_DIR";
 /// dependencies look out of date. In a lane they always do, and the install goes
 /// through the layer's links into the owner's checkout (KT-2690).
 pub const PNPM_VERIFY_DEPS_ENV: &str = "pnpm_config_verify_deps_before_run";
+/// Without it, pnpm finds its store by creating a file next to `package.json`.
+/// A verification turn cannot write there (KT-1771).
+pub const PNPM_STORE_DIR_ENV: &str = "pnpm_config_store_dir";
 /// Playwright's Chromium runs single-process: the sandbox denies its rendezvous.
 pub const E2E_CHROMIUM_SINGLE_PROCESS_ENV: &str = "KRONN_E2E_CHROMIUM_SINGLE_PROCESS";
 /// KT-1742 — the C compiler flags the `cc` crate (and so `aws-lc-sys`,
@@ -936,6 +939,10 @@ impl crate::core::task_worker_sandbox::SandboxLane for WorkerLane {
         };
         let mut env = lane.env_with_home(home);
         env.push(("PYTHONDONTWRITEBYTECODE", "1".into()));
+        env.push((
+            PNPM_STORE_DIR_ENV,
+            lane.data_dir.join("pnpm-store").into_os_string(),
+        ));
         env.push((
             "XDG_CACHE_HOME",
             lane.data_dir.join("cache").into_os_string(),

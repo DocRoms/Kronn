@@ -49161,6 +49161,7 @@ async fn verify_only_confines_checks_and_pins_the_delivery_to_the_principals_com
             "target = pathlib.Path(os.environ['CARGO_TARGET_DIR'])",
             "assert (target/'warm').read_text() == 'cached'",
             "(target/'verified').write_text('ok')",
+            "assert target in pathlib.Path(os.environ['pnpm_config_store_dir']).parents",
             "for path in ['fix', 'ignored-cache']:",
             "    try: pathlib.Path(path).write_text('forbidden')",
             "    except OSError: continue",
