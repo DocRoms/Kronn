@@ -3649,6 +3649,7 @@ const es: TranslationDict = {
   'disc.routingCliModelManaged': 'Modo y modelo gestionados por esta sesión CLI',
   'disc.parallelLaunchCount': '{0} agentes lanzados en paralelo',
   'disc.targetWarning.unreachable': '{0} no accesible ({1}) — comprobado el {2}. Revisa la conexión o la VPN.',
+  'disc.targetWarning.slow': '{0}: sin respuesta a tiempo — comprobado el {1}. La conexión puede ser lenta o la VPN estar desactivada. Puedes enviar igualmente.',
   'disc.targetWarning.refused': '{0}: modelo «{1}» rechazado ({2}) desde el {3}.',
   'disc.targetWarning.reason.dns': 'nombre no encontrado (DNS)',
   'disc.targetWarning.reason.refused': 'conexión rechazada',

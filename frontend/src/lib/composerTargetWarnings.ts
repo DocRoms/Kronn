@@ -3,11 +3,13 @@ import type { ResolvedCatalogTier } from './modelCatalogSelection';
 
 export type ComposerTargetWarning =
   | { kind: 'unreachable'; reason: string; checkedAt: string | null }
+  | { kind: 'slow'; checkedAt: string | null }
   | { kind: 'refused'; model: string; reason: string | null; since: string | null };
 
 /**
  * What a mentioned agent would hit if the message left now: an endpoint the
- * last probe could not reach first, then a model the catalogue refuses.
+ * last probe could not reach first, then a model the catalogue refuses, then
+ * an endpoint that did not answer in time.
  */
 export function composerTargetWarning(
   reachability: TargetReachability | undefined,
@@ -29,6 +31,9 @@ export function composerTargetWarning(
       // The catalogue's own date: a refusal remembered for days says so.
       since: resolved.entry?.last_checked_at ?? null,
     };
+  }
+  if (connectivity?.state === 'unverified' && connectivity.unreachable_reason) {
+    return { kind: 'slow', checkedAt: connectivity.checked_at ?? null };
   }
   return null;
 }

@@ -904,12 +904,16 @@ export function ChatInput({
     );
     return warning ? [{ target, trigger: mention?.trigger ?? mentionTrigger(target.agent_type), warning }] : [];
   }), [draftTargets, mentionForTarget, mentionRoutingMode, targetReachability, discussion?.connection_id]);
-  const targetWarningText = (trigger: string, warning: ComposerTargetWarning) => warning.kind === 'unreachable'
-    ? t('disc.targetWarning.unreachable', trigger, t(`disc.targetWarning.reason.${warning.reason}`),
-      formatWarningDate(warning.checkedAt))
-    : t('disc.targetWarning.refused', trigger, warning.model || t('disc.defaultAgentModel'),
+  const targetWarningText = (trigger: string, warning: ComposerTargetWarning) => {
+    if (warning.kind === 'slow') return t('disc.targetWarning.slow', trigger, formatWarningDate(warning.checkedAt));
+    if (warning.kind === 'unreachable') {
+      return t('disc.targetWarning.unreachable', trigger, t(`disc.targetWarning.reason.${warning.reason}`),
+        formatWarningDate(warning.checkedAt));
+    }
+    return t('disc.targetWarning.refused', trigger, warning.model || t('disc.defaultAgentModel'),
       warning.reason ? t(`modelCatalog.reason.${warning.reason}`) : t('modelCatalog.unavailable'),
       formatWarningDate(warning.since));
+  };
   const selectMention = (mention: (typeof AGENT_MENTIONS)[number], tier?: ModelTier) => {
     const unavailable = tier ? mentionTierResolution(mention, tier).unavailable : mentionRoutingMode(mention)?.unavailable;
     if (unavailable) return;

@@ -1341,9 +1341,10 @@ pub struct TaskWorkerCatalogueEntry {
 pub enum WorkerConnectivityState {
     /// A probe got an answer within its bound.
     Verified,
-    /// A probe ran and failed; `unreachable_reason` says how when known.
+    /// A probe ran and could not reach it; `unreachable_reason` says how when known.
     Unreachable,
-    /// No probe result, or one too old to vouch for now. Never success.
+    /// No probe result, one too old to vouch for now, or no answer in time
+    /// (`unreachable_reason` is then `timeout`). Never success.
     Unverified,
 }
 

@@ -201,8 +201,12 @@ impl ReachabilityCache {
         }
     }
 
+    /// One late answer does not erase a success that still vouches: that one is
+    /// returned with its own date, and the next call probes again.
     pub async fn observe(&self, endpoint: &str, budget: ProbeBudget) -> EndpointObservation {
         let key = endpoint.trim().to_string();
+        // Before the read: a verdict written right after it is still newer.
+        let started = Instant::now();
         if let Some(observation) = self.fresh(&key) {
             return observation;
         }
@@ -210,8 +214,7 @@ impl ReachabilityCache {
             outcome: probe_endpoint(&key, budget).await,
             checked_at: Utc::now(),
         };
-        self.store(key, observation);
-        observation
+        self.settle(key, observation, started)
     }
 
     /// Why a launch on `endpoint` would not reach it, or `None` when it may
@@ -226,13 +229,7 @@ impl ReachabilityCache {
                     outcome: probe_endpoint(&key, budget).await,
                     checked_at: Utc::now(),
                 };
-                if !matches!(
-                    observation.outcome,
-                    ProbeOutcome::Unreachable {
-                        reason: UnreachableReason::Timeout,
-                        ..
-                    }
-                ) {
+                if !is_late(observation.outcome) {
                     self.store(key, observation);
                 }
                 observation
@@ -249,6 +246,32 @@ impl ReachabilityCache {
         }
     }
 
+    /// Stores a probe begun at `started` and returns the verdict to serve. A late
+    /// answer yields to a success that still vouches, and to any verdict another
+    /// probe reached meanwhile. One lock, so nothing slips in between.
+    fn settle(
+        &self,
+        key: String,
+        observation: EndpointObservation,
+        started: Instant,
+    ) -> EndpointObservation {
+        let Ok(mut entries) = self.entries.lock() else {
+            return observation;
+        };
+        if is_late(observation.outcome) {
+            if let Some((at, known)) = entries.get(&key) {
+                let vouches = matches!(known.outcome, ProbeOutcome::Reachable { .. })
+                    && at.elapsed() < MAX_OBSERVATION_AGE;
+                if vouches || (*at >= started && !is_late(known.outcome)) {
+                    return *known;
+                }
+            }
+        }
+        entries.retain(|_, (at, _)| at.elapsed() < self.ttl.max(MAX_OBSERVATION_AGE));
+        entries.insert(key, (Instant::now(), observation));
+        observation
+    }
+
     fn fresh(&self, key: &str) -> Option<EndpointObservation> {
         let entries = self.entries.lock().ok()?;
         entries
@@ -259,10 +282,21 @@ impl ReachabilityCache {
 
     fn store(&self, key: String, observation: EndpointObservation) {
         if let Ok(mut entries) = self.entries.lock() {
-            entries.retain(|_, (at, _)| at.elapsed() < self.ttl);
+            entries.retain(|_, (at, _)| at.elapsed() < self.ttl.max(MAX_OBSERVATION_AGE));
             entries.insert(key, (Instant::now(), observation));
         }
     }
+}
+
+/// No answer within the budget: slow, not down.
+fn is_late(outcome: ProbeOutcome) -> bool {
+    matches!(
+        outcome,
+        ProbeOutcome::Unreachable {
+            reason: UnreachableReason::Timeout,
+            ..
+        }
+    )
 }
 
 /// A failure no request to that address can get past. A timeout or a 5xx
@@ -633,6 +667,64 @@ mod tests {
         assert_eq!(cache.start_refusal(&endpoint, START_BUDGET).await, None);
         assert_eq!(cache.fresh(&endpoint), None);
         drop(listener);
+    }
+
+    /// A slow minute used to flip a connection from `verified` to down between
+    /// two calls. A refusal still replaces the success at once.
+    #[tokio::test]
+    async fn a_late_answer_keeps_a_recent_success_but_a_refusal_replaces_it() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let slow = format!("http://{}", listener.local_addr().unwrap());
+        // Every entry is past its TTL at once, so each call probes.
+        let cache = ReachabilityCache::new(Duration::ZERO);
+        let answered = EndpointObservation {
+            outcome: ProbeOutcome::Reachable { http_status: 401 },
+            checked_at: Utc::now(),
+        };
+        cache.store(slow.clone(), answered);
+        cache.store(CLOSED.to_string(), answered);
+        assert_eq!(cache.observe(&slow, FAST).await, answered);
+        assert!(matches!(
+            cache.observe(CLOSED, CLOSED_PORT).await.outcome,
+            ProbeOutcome::Unreachable {
+                reason: UnreachableReason::Refused,
+                ..
+            }
+        ));
+        let never_answered = ReachabilityCache::new(Duration::ZERO);
+        assert!(matches!(
+            never_answered.observe(&slow, FAST).await.outcome,
+            ProbeOutcome::Unreachable {
+                reason: UnreachableReason::Timeout,
+                ..
+            }
+        ));
+        drop(listener);
+    }
+
+    /// Two probes of one address at once: the slow one ends last, and must not
+    /// hide the refusal the other recorded while it waited.
+    #[test]
+    fn a_late_answer_does_not_hide_a_refusal_recorded_while_it_waited() {
+        let failed = |reason| EndpointObservation {
+            outcome: ProbeOutcome::Unreachable {
+                reason,
+                http_status: None,
+            },
+            checked_at: Utc::now(),
+        };
+        let cache = ReachabilityCache::new(Duration::from_secs(30));
+        let key = CLOSED.to_string();
+        let slow_started = Instant::now();
+        let refused = failed(UnreachableReason::Refused);
+        cache.store(key.clone(), refused);
+        let late = failed(UnreachableReason::Timeout);
+        assert_eq!(cache.settle(key.clone(), late, slow_started), refused);
+        assert_eq!(cache.fresh(CLOSED), Some(refused));
+        // A probe begun after that refusal is newer: its late answer is told.
+        let after = Instant::now() + Duration::from_secs(1);
+        assert_eq!(cache.settle(key, late, after), late);
+        assert_eq!(cache.fresh(CLOSED), Some(late));
     }
 
     #[tokio::test]

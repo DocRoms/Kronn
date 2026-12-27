@@ -139,6 +139,34 @@ describe('composer — mention warnings (KT-1154)', () => {
     expect(agentsApi.reachability).toHaveBeenCalledWith([{ agent_type: 'LiteLlm', connection_id: null }]);
   });
 
+  it('says a late answer is slow, not unreachable', async () => {
+    vi.mocked(agentsApi.reachability).mockResolvedValue([{
+      agent_type: 'LiteLlm',
+      connection_id: null,
+      connectivity: { state: 'unverified', unreachable_reason: 'timeout', checked_at: '2026-10-10T12:00:00Z' },
+    }]);
+    renderInput();
+    type('@litellm une blague ');
+
+    const warnings = await screen.findByTestId('composer-target-warnings');
+    expect(warnings.textContent).toContain('disc.targetWarning.slow|@litellm|');
+    expect(warnings.querySelector('[data-warning="slow"]')).not.toBeNull();
+  });
+
+  it('tells a refused model before a slow connection', async () => {
+    vi.mocked(agentsApi.reachability).mockResolvedValue([{
+      agent_type: 'LiteLlm',
+      connection_id: null,
+      connectivity: { state: 'unverified', unreachable_reason: 'timeout', checked_at: '2026-10-10T12:00:00Z' },
+    }]);
+    vi.mocked(modelCatalogApi.list).mockResolvedValue(deniedCatalog());
+    renderInput();
+    type('@litellm une blague ');
+
+    await waitFor(() => expect(screen.getByTestId('composer-target-warnings').textContent)
+      .toContain('disc.targetWarning.refused|@litellm|'));
+  });
+
   it('shows a stored catalogue refusal with its date', async () => {
     vi.mocked(modelCatalogApi.list).mockResolvedValue(deniedCatalog());
     renderInput();

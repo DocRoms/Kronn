@@ -3632,6 +3632,7 @@ const zh: TranslationDict = {
   "disc.routingCliModelManaged": "模式和模型由此 CLI 会话管理",
   "disc.parallelLaunchCount": "{0} 个智能体并行启动",
   "disc.targetWarning.unreachable": "{0} 无法访问（{1}）— 检查于 {2}。请检查网络或 VPN。",
+  "disc.targetWarning.slow": "{0}：响应超时 — 检查于 {1}。连接可能较慢，或 VPN 未开启。您仍可发送。",
   "disc.targetWarning.refused": "{0}：模型“{1}”被拒绝（{2}），自 {3} 起。",
   "disc.targetWarning.reason.dns": "无法解析域名（DNS）",
   "disc.targetWarning.reason.refused": "连接被拒绝",

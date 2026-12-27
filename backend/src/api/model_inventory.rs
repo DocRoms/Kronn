@@ -122,9 +122,10 @@ pub struct ModelInventory {
     pub old_model_lists: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub old_model_lists_note: Option<&'static str>,
-    /// One dated failure per HTTP target, even when usable=true hides all its models.
+    /// One dated problem per HTTP target, even when usable=true hides all its models.
+    /// Only `unreachable` blocks them: `unverified` means no answer in time.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    pub unreachable_connections: BTreeMap<String, WorkerConnectivity>,
+    pub connection_problems: BTreeMap<String, WorkerConnectivity>,
     /// Sources that cannot be read at all now.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub unread_sources: BTreeMap<String, String>,
@@ -418,7 +419,7 @@ fn select(mut rows: Vec<ModelRow>, query: &ModelQuery) -> Result<ModelInventory,
         left_out_unknown,
         old_model_lists: Vec::new(),
         old_model_lists_note: None,
-        unreachable_connections: BTreeMap::new(),
+        connection_problems: BTreeMap::new(),
         unread_sources: BTreeMap::new(),
         refresh_incomplete: false,
     })
@@ -434,21 +435,26 @@ fn apply_connectivity(
     )],
     now: DateTime<Utc>,
 ) -> BTreeMap<String, WorkerConnectivity> {
-    let failures: BTreeMap<_, _> = observations
+    let problems: BTreeMap<_, _> = observations
         .iter()
         .filter_map(|(id, observation)| {
             let status = crate::api::orchestration::connection_connectivity(Some(observation), now);
-            (status.state == WorkerConnectivityState::Unreachable)
+            status
+                .unreachable_reason
+                .is_some()
                 .then(|| (store::http_runtime_target_id(id), status))
         })
         .collect();
     for model in rows {
-        if failures.contains_key(&model.target) && model.state != ModelState::Blocked {
+        let unreachable = problems
+            .get(&model.target)
+            .is_some_and(|status| status.state == WorkerConnectivityState::Unreachable);
+        if unreachable && model.state != ModelState::Blocked {
             model.state = ModelState::Blocked;
             model.reason = Some("connection_unreachable".into());
         }
     }
-    failures
+    problems
 }
 
 pub(super) fn cli_agents() -> [AgentType; 7] {
@@ -764,13 +770,13 @@ pub async fn read(
         .map(|(_, source)| source.label.clone())
         .collect();
     old_model_lists.sort();
-    let unreachable_connections = apply_connectivity(&mut rows, &observations, Utc::now());
+    let connection_problems = apply_connectivity(&mut rows, &observations, Utc::now());
     Ok(select(rows, query).map(|inventory| ModelInventory {
         old_model_lists_note: (!old_model_lists.is_empty()).then_some(
             "The list of models of these sources is over a day old or could not be refreshed. It says nothing about the connection: `agent_list` does.",
         ),
         old_model_lists,
-        unreachable_connections,
+        connection_problems,
         unread_sources,
         refresh_incomplete,
         ..inventory
