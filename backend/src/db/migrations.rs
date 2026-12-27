@@ -1283,6 +1283,7 @@ const MIGRATIONS: &[(&str, &str)] = &[
         include_str!("sql/344_execution_lead.sql"),
     ),
     ("345_cli_tools", include_str!("sql/345_cli_tools.sql")),
+    ("346_cli_launches", include_str!("sql/346_cli_launches.sql")),
 ];
 
 /// Copy `config.toml` to `config.toml.backup.enc` (owner-only), encrypted whole

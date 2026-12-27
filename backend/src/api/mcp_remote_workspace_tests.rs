@@ -190,6 +190,40 @@ async fn qp_batch_run_isolates_every_child_and_records_the_base_branch() {
 }
 
 #[tokio::test]
+async fn recovery_finds_both_quick_prompt_launches_by_their_cli_seat() {
+    let (state, _repos) = state().await;
+    let seat = state
+        .db
+        .with_conn(|conn| {
+            conn.execute(
+                "INSERT INTO discussions (id, title, created_at, updated_at)
+                      VALUES ('home','test','now','now')",
+                [],
+            )?;
+            crate::db::discussion_sessions::join_disc_session_resumable(
+                conn, "home", "Codex", "one",
+            )
+        })
+        .await
+        .unwrap();
+    let proof = serde_json::json!({"session_credential":seat.resume_token});
+    let Json(response) = qp_batch_run(
+        State(state.clone()),
+        None,
+        Json(batch("qp-bound", proof.clone())),
+    )
+    .await;
+    response.data.expect("batch");
+    let Json(response) = qp_run(State(state.clone()), None, Json(single("qp-bound", proof))).await;
+    response.data.expect("single");
+    let owned = state.db.with_conn(move |conn| {
+        Ok(conn.query_row("SELECT COUNT(*) FROM workflow_runs WHERE run_type = 'batch' AND launch_cli_session_id = ?1",
+            [seat.session_pk], |row| row.get::<_,i64>(0))?)
+    }).await.unwrap();
+    assert_eq!(owned, 2);
+}
+
+#[tokio::test]
 async fn qp_batch_run_and_qp_run_stay_direct_by_default() {
     let (state, _repos) = state().await;
     let Json(batch_response) = qp_batch_run(

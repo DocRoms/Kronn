@@ -91,6 +91,42 @@ async fn end(state: &AppState, run: &str, answer: Result<&str, &str>) {
 }
 
 #[tokio::test]
+async fn only_the_proven_launcher_owns_the_agent_job_even_after_a_retry() {
+    let state = state().await;
+    let (a, b) = state
+        .db
+        .with_conn(|conn| {
+            let join = |name| {
+                crate::db::discussion_sessions::join_disc_session_resumable(
+                    conn, "room", "Codex", name,
+                )
+            };
+            Ok((join("a")?, join("b")?))
+        })
+        .await
+        .unwrap();
+    let mut body = ask("http:c", "Check");
+    body["session_credential"] = json!(a.resume_token);
+    body["idempotency_key"] = json!("once");
+    let first = call(&state, "room", body.clone()).await.unwrap();
+    body["session_credential"] = json!(b.resume_token);
+    let retry = call(&state, "room", body).await.unwrap();
+    assert_eq!(first.view.run_id, retry.view.run_id);
+    let owner = state
+        .db
+        .with_conn(move |conn| {
+            Ok(conn.query_row(
+                "SELECT launch_cli_session_id FROM agent_dispatch_jobs WHERE discussion_id = ?1",
+                [first.view.run_id],
+                |r| r.get::<_, i64>(0),
+            )?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(owner, a.session_pk);
+}
+
+#[tokio::test]
 async fn one_call_asks_and_the_same_tool_follows_and_continues() {
     let state = state().await;
     let started = call(&state, "room", ask("http:c", "Is it fine?\nDetails"))
@@ -231,7 +267,19 @@ async fn a_run_stays_with_its_discussion_and_starts_no_other() {
         .unwrap();
     state
         .db
-        .with_conn(move |conn| post(conn, &discussion, "From the page", None, "peer:x"))
+        .with_conn(move |conn| {
+            post(
+                conn,
+                &discussion,
+                "From the page",
+                QuestionAuthor {
+                    agent: None,
+                    credential: None,
+                },
+                &discussion.id,
+                "peer:x",
+            )
+        })
         .await
         .unwrap();
     let reply = call(&state, "room", json!({"run_id": run})).await.unwrap();

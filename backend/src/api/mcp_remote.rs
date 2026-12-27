@@ -83,6 +83,9 @@ fn avg_workflow_duration_ms(runs: &[WorkflowRun]) -> (Option<u64>, u32) {
 
 #[derive(Deserialize)]
 pub struct McpTriggerWorkflowRequest {
+    /// Supplied by a joined bridge only. Identifies the origin for recovery.
+    #[serde(default)]
+    pub session_credential: Option<crate::db::discussion_sessions::SessionCredential>,
     pub workflow_id: String,
     #[serde(default)]
     pub variables: HashMap<String, String>,
@@ -95,7 +98,7 @@ pub struct McpTriggerWorkflowRequest {
     pub step_agents: Option<crate::models::StepAgents>,
 }
 
-crate::debug_without_secrets!(McpTriggerWorkflowRequest { workflow_id, project_id, step_agents; masked: variables });
+crate::debug_without_secrets!(McpTriggerWorkflowRequest { workflow_id, project_id, step_agents, session_credential; masked: variables });
 
 #[derive(Debug, Serialize)]
 pub struct McpTriggerWorkflowResponse {
@@ -147,6 +150,25 @@ pub async fn workflow_trigger(
     let (expected_duration_ms, samples) = avg_workflow_duration_ms(&history);
     let next_check = next_check_initial(expected_duration_ms, samples);
 
+    let launch_cli_session_id = if let Some(credential) = req.session_credential {
+        match state
+            .db
+            .with_conn(move |conn| {
+                crate::db::discussion_sessions::launch_owner(conn, Some(&credential), None)
+            })
+            .await
+        {
+            Ok(session) => session,
+            Err(error) => {
+                return Json(ApiResponse::err_coded(
+                    crate::models::ApiErrorCode::PeerSession,
+                    error.to_string(),
+                ))
+            }
+        }
+    } else {
+        None
+    };
     // A run an agent starts is held to that agent's level: the
     // opener is recorded for the reserved id before the run row exists, and
     // forgotten if the run is then not created.
@@ -176,6 +198,7 @@ pub async fn workflow_trigger(
         req.variables,
         Default::default(),
         crate::core::launch_context::LaunchContext {
+            launch_cli_session_id,
             requested_project_id: req.project_id,
             step_agents: req.step_agents.unwrap_or_default(),
             ..Default::default()
@@ -441,6 +464,8 @@ pub async fn workflow_run_status(
 
 #[derive(Deserialize)]
 pub struct McpQpRunRequest {
+    #[serde(default)]
+    pub session_credential: Option<crate::db::discussion_sessions::SessionCredential>,
     pub qp_id: String,
     /// Variable values for the QP's `{{var}}` placeholders. Missing
     /// keys for required variables → 400 like the existing batch path.
@@ -478,7 +503,7 @@ pub struct McpQpRunRequest {
     pub launch: Option<crate::core::launch_context::LaunchContext>,
 }
 
-crate::debug_without_secrets!(McpQpRunRequest { qp_id, agent, project_id, fallback_project_id, title, workspace_mode, base_branch, launch; masked: vars });
+crate::debug_without_secrets!(McpQpRunRequest { qp_id, agent, project_id, fallback_project_id, title, workspace_mode, base_branch, launch, session_credential; masked: vars });
 
 /// KT-2209 — the project a `qp_run` / `qp_batch_run` launch runs in when the
 /// request names none: the QP's own, else the caller's. A bridge token's
@@ -760,6 +785,7 @@ pub async fn qp_run_scoped(
                 Some(batch_run_id.clone()),
                 std::slice::from_ref(&execution_id),
                 launch_model_tiers.as_ref(),
+                req.session_credential.as_ref(),
             );
             if created.is_err() && opener.is_some() {
                 crate::db::trust::forget_opener(conn, opened)?;
@@ -852,6 +878,8 @@ crate::debug_without_secrets!(McpBatchItem { title; masked: vars });
 
 #[derive(Debug, Deserialize)]
 pub struct McpQpBatchRunRequest {
+    #[serde(default)]
+    pub session_credential: Option<crate::db::discussion_sessions::SessionCredential>,
     pub qp_id: String,
     pub items: Vec<McpBatchItem>,
     /// Optional project override — defaults to the QP's project_id, else
@@ -1081,7 +1109,7 @@ pub async fn qp_batch_run(
             if let Some(opener) = &opener {
                 crate::db::trust::record_opener(conn, opened, opener)?;
             }
-            let created = crate::db::batch_launch::create_batch_run_with_identities(
+            let created = crate::db::batch_launch::create_batch_run_with_launch_settings(
                 conn,
                 crate::db::batch_launch::CreateBatchRunInput {
                     quick_prompt: &qp_for_create,
@@ -1100,6 +1128,8 @@ pub async fn qp_batch_run(
                 },
                 Some(batch_run_id.clone()),
                 &assigned_discussion_ids,
+                None,
+                req.session_credential.as_ref(),
             );
             if created.is_err() && opener.is_some() {
                 crate::db::trust::forget_opener(conn, opened)?;

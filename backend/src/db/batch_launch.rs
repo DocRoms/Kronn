@@ -130,6 +130,7 @@ pub fn create_batch_run_with_identities(
         assigned_run_id,
         assigned_discussion_ids,
         None,
+        None,
     )
 }
 
@@ -142,6 +143,7 @@ pub fn create_batch_run_with_launch_settings(
     assigned_run_id: Option<String>,
     assigned_discussion_ids: &[String],
     model_tiers: Option<&crate::models::ModelTiersConfig>,
+    credential: Option<&crate::db::discussion_sessions::SessionCredential>,
 ) -> Result<CreateBatchRunOutput> {
     let batch_total = input.items.len() as u32;
     let run_id = assigned_run_id.unwrap_or_else(|| Uuid::new_v4().to_string());
@@ -335,6 +337,12 @@ pub fn create_batch_run_with_launch_settings(
     let tx_result: Result<()> = (|| {
         ensure_batch_placeholder_workflow(conn, &qp.id, &qp.name, qp.project_id.as_deref())?;
         insert_run(conn, &run)?;
+        if let Some(pk) = crate::db::discussion_sessions::launch_owner(conn, credential, None)? {
+            conn.execute(
+                "UPDATE workflow_runs SET launch_cli_session_id = ?1 WHERE id = ?2",
+                rusqlite::params![pk, run_id],
+            )?;
+        }
         for (index, (disc, msg, batch_item)) in discussions.iter().enumerate() {
             crate::db::discussions::insert_discussion(conn, disc)?;
             if let Some(tiers) = model_tiers.filter(|_| input.items[index].agent_override.is_none())

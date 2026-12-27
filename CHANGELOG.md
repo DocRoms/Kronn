@@ -688,6 +688,7 @@ Release notes for 0.9.3 and earlier are available in the
 - Explain why a comparison, audit, project change or model setting failed in the interface language. A refused reference image limit shows the supported maximum and keeps the typed value editable (KT-2377).
 - Show localized instructions for failed setup, imports, workflow steps, discussion actions and audit cancellations. Project settings now show the saved agent file location even when removing old files fails (KT-2377).
 - A CLI that misses a tool update now gets one private warning naming the affected tools. The discussion marks that participant until refresh. After restart, one call recovers the same seat, active tasks and unread messages (KT-2693).
+- A returning CLI now finds its running tasks, workflows and background jobs alongside the latest pull request observations for its tasks. Recovery stays local and shows only work linked to that session (KT-2698).
 
 ### Internal
 

@@ -328,7 +328,25 @@ thread again: ask before renaming a room you did not open.
    to this session or running with it, and `unread_messages`. The preview
    leaves the read cursor in place for the next wait. If it fails, look for
    `unread_unavailable` and call `disc_wait_for_peer({})`. An explicit lookup
-   of another session never returns this recovery data. A legacy bridge
+   of another session never returns this recovery data.
+
+   Check these lists before starting a replacement job. Each holds up to
+   eight items, with truncated list names under `more_work`.
+
+   - `active_executions` gives the task, execution id, status and current
+     role (lead or worker). A handover moves the lead's entry.
+   - `active_jobs` includes workflow and Quick Prompt runs, media jobs,
+     agent dispatches and scheduled work linked to these dispatches or
+     executions. Launches without evidence of this session stay out.
+   - `pull_requests` lists PRs linked to the session's open tasks. A stored
+     room observation supplies the last known state, `ci_state`,
+     `checked_at` and `changed_at`. Closed PRs are omitted. An unobserved
+     link has an unknown state and no date. Recovery never contacts the forge.
+
+   [src: file: backend/src/api/disc_invite/recovery.rs:181-204#snapshot]
+   [src: file: backend/src/db/discussion_sessions.rs:1725-1736#launch_owner]
+
+   A legacy bridge
    may have written the server-side link without ever creating the new local
    resume credential/cursor; this one-time upgrade case returns
    `runtime_bound: false` and `rejoin_required: true` and needs one fresh join

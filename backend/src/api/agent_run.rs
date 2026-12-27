@@ -45,6 +45,9 @@ fn internal(error: impl std::fmt::Display) -> Refusal {
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AgentRunRequest {
+    /// Supplied by a joined bridge only. Identifies the origin for recovery.
+    #[serde(default)]
+    pub session_credential: Option<crate::db::discussion_sessions::SessionCredential>,
     /// Follow this run, or continue it when `prompt` is given.
     #[serde(default)]
     pub run_id: Option<String>,
@@ -306,16 +309,22 @@ fn question(prompt: &str, author: Option<AgentType>, to: &AgentType) -> Discussi
     }
 }
 
+struct QuestionAuthor {
+    agent: Option<AgentType>,
+    credential: Option<crate::db::discussion_sessions::SessionCredential>,
+}
+
 /// Post `prompt` in `discussion` and start its agent, inside the caller's transaction.
 fn post(
     tx: &Connection,
     discussion: &Discussion,
     prompt: &str,
-    author: Option<AgentType>,
+    author: QuestionAuthor,
+    parent: &str,
     key: &str,
 ) -> anyhow::Result<String> {
     let job = Uuid::new_v4().to_string();
-    let message = question(prompt, author, &discussion.agent);
+    let message = question(prompt, author.agent, &discussion.agent);
     crate::db::discussions::insert_message_with_targets_and_dispatches_within_tx(
         tx,
         &discussion.id,
@@ -329,6 +338,14 @@ fn post(
         }],
         None,
     )?;
+    if let Some(pk) =
+        crate::db::discussion_sessions::launch_owner(tx, author.credential.as_ref(), Some(parent))?
+    {
+        tx.execute(
+            "UPDATE agent_dispatch_jobs SET launch_cli_session_id = ?1 WHERE id = ?2",
+            rusqlite::params![pk, job],
+        )?;
+    }
     Ok(message.id)
 }
 
@@ -392,7 +409,7 @@ struct Ask {
     model: Option<String>,
     prompt: String,
     key: String,
-    author: Option<AgentType>,
+    author: QuestionAuthor,
     opener: Option<TrustOrigin>,
     reader: Option<String>,
 }
@@ -431,7 +448,14 @@ fn open(conn: &Connection, ask: Ask) -> anyhow::Result<Result<Turn, Refusal>> {
             opener,
         )?;
     }
-    let message_id = post(&tx, &discussion, &ask.prompt, ask.author, &ask.key)?;
+    let message_id = post(
+        &tx,
+        &discussion,
+        &ask.prompt,
+        ask.author,
+        &ask.parent,
+        &ask.key,
+    )?;
     tx.commit()?;
     Ok(Ok(Turn {
         run_id: discussion.id,
@@ -445,7 +469,7 @@ fn resume(
     run_id: &str,
     prompt: &str,
     key: &str,
-    author: Option<AgentType>,
+    author: QuestionAuthor,
     reader: Option<&str>,
 ) -> anyhow::Result<Result<Turn, Refusal>> {
     let tx = conn.unchecked_transaction()?;
@@ -466,7 +490,7 @@ fn resume(
     if let Some(refusal) = refuse_start(&tx, parent, reader)? {
         return Ok(Err(refusal));
     }
-    let message_id = post(&tx, &discussion, prompt, author, key)?;
+    let message_id = post(&tx, &discussion, prompt, author, parent, key)?;
     tx.commit()?;
     Ok(Ok(Turn {
         run_id: discussion.id,
@@ -827,6 +851,10 @@ pub async fn request(
     );
     let reader = request.session_id;
     let reading = author.clone();
+    let author = QuestionAuthor {
+        agent: author,
+        credential: request.session_credential,
+    };
     let (run_id, turn) = match (request.run_id, prompt) {
         (Some(run_id), None) => (run_id, None),
         (Some(run_id), Some(prompt)) => {

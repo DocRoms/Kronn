@@ -276,28 +276,7 @@ pub struct DiscAppendMessage {
     pub ack: Option<Vec<String>>,
 }
 
-/// A bridge-held secret, carried without ever being printed.
-///
-/// KT-619 — `DiscAppendRequest` derives `Debug`, and a tracing line or a test
-/// failure that dumps the request would put the credential in a log. The
-/// redacting `Debug` makes that impossible rather than unlikely; there is no
-/// `Serialize`, so it cannot travel back out either.
-#[derive(Clone, Deserialize, TS)]
-#[ts(export)]
-pub struct SessionCredential(String);
-
-impl std::fmt::Debug for SessionCredential {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("SessionCredential(<redacted>)")
-    }
-}
-
-impl SessionCredential {
-    /// Deliberately crate-visible and named: every read is greppable.
-    pub fn expose(&self) -> &str {
-        &self.0
-    }
-}
+pub use crate::db::discussion_sessions::SessionCredential;
 
 #[derive(Debug, Clone, Deserialize, TS)]
 #[ts(export)]

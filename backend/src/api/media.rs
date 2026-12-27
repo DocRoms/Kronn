@@ -65,6 +65,9 @@ async fn read_head(path: &str) -> std::io::Result<Vec<u8>> {
 
 #[derive(Debug, Deserialize)]
 pub struct GenerateMediaRequest {
+    /// Supplied by a joined bridge only. Identifies the origin for recovery.
+    #[serde(default)]
+    pub session_credential: Option<crate::db::discussion_sessions::SessionCredential>,
     /// Stable client-generated key for this launch intention. Retrying the
     /// same request with the same key returns the already-created durable job
     /// instead of scheduling a second billable provider call.
@@ -421,6 +424,7 @@ pub async fn generate(
         }
     }
     let launch = MediaLaunchWrite {
+        session_credential: req.session_credential,
         job_id: job_id.clone(),
         modality: req.modality,
         connection_id: connection.id.clone(),
@@ -649,6 +653,7 @@ fn build_prompt_message(
 /// Everything about a launch that was already resolved (connection, model)
 /// before `generate` allows a single write.
 struct MediaLaunchWrite {
+    session_credential: Option<crate::db::discussion_sessions::SessionCredential>,
     job_id: String,
     modality: MediaModality,
     connection_id: String,
@@ -753,6 +758,16 @@ fn write_media_launch(
         launch.scheduled_at,
     )?;
 
+    if let Some(pk) = crate::db::discussion_sessions::launch_owner(
+        &transaction,
+        launch.session_credential.as_ref(),
+        None,
+    )? {
+        transaction.execute(
+            "UPDATE media_jobs SET launch_cli_session_id = ?1 WHERE id = ?2",
+            rusqlite::params![pk, launch.job_id],
+        )?;
+    }
     transaction.commit()?;
     Ok((discussion_id, anchor))
 }
@@ -1433,6 +1448,7 @@ mod tests {
 
     fn launch(job_id: &str, prompt: &str, now: chrono::DateTime<Utc>) -> MediaLaunchWrite {
         MediaLaunchWrite {
+            session_credential: None,
             job_id: job_id.to_string(),
             modality: MediaModality::Image,
             connection_id: "conn-1".to_string(),
@@ -1445,6 +1461,42 @@ mod tests {
             scheduled_at: now,
             deadline_at: now + chrono::Duration::minutes(20),
         }
+    }
+
+    #[tokio::test]
+    async fn a_media_job_remembers_its_cli_without_storing_the_proof_in_its_parameters() {
+        let db = Database::open_in_memory().expect("db");
+        let (expected, owner, params) = db
+            .with_conn(|conn| {
+                conn.execute(
+                    "INSERT INTO discussions (id, title, created_at, updated_at)
+                          VALUES ('d','Media','now','now')",
+                    [],
+                )?;
+                let seat = crate::db::discussion_sessions::join_disc_session_resumable(
+                    conn, "d", "Codex", "one",
+                )?;
+                let mut job = launch("image", "fixture", Utc::now());
+                job.session_credential = Some(serde_json::from_value(serde_json::json!(
+                    seat.resume_token
+                ))?);
+                write_media_launch(conn, Some("d".into()), job)?;
+                Ok(conn.query_row(
+                    "SELECT launch_cli_session_id, params_json FROM media_jobs WHERE id='image'",
+                    [],
+                    |row| {
+                        Ok((
+                            seat.session_pk,
+                            row.get::<_, i64>(0)?,
+                            row.get::<_, String>(1)?,
+                        ))
+                    },
+                )?)
+            })
+            .await
+            .unwrap();
+        assert_eq!(owner, expected);
+        assert!(!params.contains("kr-resume-"));
     }
 
     /// KT-549 blocker #1: a job insert failure — here forced by colliding on

@@ -187,6 +187,7 @@ async fn execute_claimed_action(
                 State(state.clone()),
                 None,
                 Json(crate::api::mcp_remote::McpQpRunRequest {
+                    session_credential: None,
                     qp_id: action.target_id.clone(),
                     vars: variables,
                     agent: None,
