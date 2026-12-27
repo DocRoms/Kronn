@@ -11154,6 +11154,11 @@ class StableIdentityKeyTests(unittest.TestCase):
 
     def setUp(self):
         self.mod = _load_module()
+        # These tests may themselves run from an agent's shell.
+        self.real_nested = mock.patch.object(
+            self.mod, "_nested_cli_identity", self.mod._nested_cli_identity
+        )
+        self.mod._nested_cli_identity = lambda: None
 
     def test_same_ancestor_yields_same_key(self):
         # An MCP reconnect keeps the same CLI ancestor → same key → same file.
@@ -11340,6 +11345,72 @@ class StableIdentityKeyTests(unittest.TestCase):
                     self.mod._binding_identity(),
                     ("claude-session", sid),
                 )
+
+    def _tree(self, *cmdlines):
+        """Process tree seen from the bridge, nearest ancestor first."""
+        cmd = dict(enumerate(cmdlines, start=100))
+        return (
+            mock.patch.object(self.mod.os, "getppid", return_value=100),
+            mock.patch.object(self.mod, "_cmdline_of", side_effect=cmd.get),
+            mock.patch.object(
+                self.mod, "_ppid_of", side_effect=lambda p: p + 1 if p + 1 in cmd else 1
+            ),
+            mock.patch.object(self.mod, "_start_token_of", side_effect=lambda p: f"t{p}"),
+        )
+
+    def _identity_in(self, *cmdlines):
+        self.mod._CLIENT_INFO["name"] = "ClaudeCode"
+        env = {
+            "TERM_SESSION_ID": "terminal-a",
+            "CLAUDE_PROJECT_DIR": "/workspace/Kronn",
+            "CLAUDE_CODE_SESSION_ID": "baa5dce7-f178-4e7d-b35f-34ee2db6b33d",
+        }
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(mock.patch.dict(self.mod.os.environ, env, clear=True))
+            for patch in self.real_nested, *self._tree(*cmdlines):
+                stack.enter_context(patch)
+            return self.mod._binding_identity()
+
+    def test_a_cli_started_from_the_shell_of_another_keeps_its_own_binding(self):
+        shell = "/bin/zsh -c source /Users/me/.claude/shell-snapshots/a.sh && claude -p hi"
+        parent = self._identity_in("claude", "-zsh", "/usr/bin/login")
+        self.assertEqual(parent[0], "claude-terminal")
+        nested = self._identity_in("claude -p hi", shell, "claude", "-zsh", "/usr/bin/login")
+        self.assertEqual(nested, (100, "t100"))
+        # A runner between the bridge and its CLI may rotate: the CLI is kept.
+        nested = self._identity_in("node runner claude", "claude -p hi", shell, "codex", "-zsh")
+        self.assertEqual(nested, (101, "t101"))
+        for own in (
+            "node /opt/lib/node_modules/@anthropic-ai/claude-code/cli.js",
+            "/opt/homebrew/bin/codex exec",
+            "python3 /home/me/.local/bin/vibe",
+        ):
+            with self.subTest(own=own):
+                self.assertEqual(self._identity_in(own, shell, "claude"), (100, "t100"))
+
+    def test_the_native_id_of_codex_wins_over_a_nested_process(self):
+        sid = "c7648454-7f13-4488-b17c-1b4fb7e32935"
+        self.mod._CLIENT_INFO["name"] = "Codex"
+        with self.real_nested, contextlib.ExitStack() as stack, mock.patch.object(
+            self.mod, "_native_conversation_id", return_value=sid
+        ):
+            for patch in self._tree("codex", "/bin/zsh -c codex", "claude", "-zsh"):
+                stack.enter_context(patch)
+            self.assertEqual(self.mod._binding_identity(), ("codex-session", sid))
+
+    def test_a_daemon_a_wrapper_or_an_mcp_shell_is_not_a_nested_cli(self):
+        for tree in (
+            ("claude bg-spare", "claude daemon"),
+            ("claude", "bash /usr/local/bin/claude", "-zsh"),
+            ("sh -c python3 bridge.py", "claude", "-zsh", "/usr/bin/login"),
+            ("claude", "/bin/zsh -c claude", "Terminal"),
+            ("claude", "-zsh", "/applications/cursor.app/contents/macos/cursor"),
+            ("claude", "-zsh", "/applications/claude.app/contents/macos/claude"),
+            ("claude", "-zsh", "node /home/me/.codex/tools/runner.js"),
+            ("node /home/me/.codex/tools/runner.js", "sh -c python bridge.py", "claude"),
+        ):
+            with self.subTest(tree=tree):
+                self.assertEqual(self._identity_in(*tree)[0], "claude-terminal")
 
     def test_ancestor_walk_returns_outermost_match_not_nearest(self):
         # A reconnect may respawn an intermediate runner whose cmdline also

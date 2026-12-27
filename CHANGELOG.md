@@ -222,6 +222,8 @@ Release notes for 0.9.3 and earlier are available in the
   no longer sent twice in the same result (KT-2692).
 - Dictation: spoken text is transcribed correctly again in Chromium browsers,
   where the speech engine returned repeated or meaningless words (KT-1143).
+- Discussions: an agent started from another agent's shell no longer removes its
+  parent's link to a discussion when it leaves one (KT-2712).
 - Discussions: an agent waiting for a reply keeps listening while it uses other
   Kronn tools, instead of having to start the wait again after each one. A
   reply that then waits no longer gets back the message it answers (KT-2692).
