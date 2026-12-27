@@ -189,6 +189,25 @@ fn only_a_fresh_transport_failure_blocks_an_answer_and_preserves_a_quota() {
     assert_eq!(rows[0].reason.as_deref(), Some("connection_unreachable"));
     assert_eq!(rows[0].last_answered_at, model.last_answered_at);
     assert_eq!(rows[1], paused);
+    // Slow is not down: the problem is told with its date, nothing is blocked.
+    let late = EndpointObservation {
+        outcome: ProbeOutcome::Unreachable {
+            reason: UnreachableReason::Timeout,
+            http_status: None,
+        },
+        ..dns
+    };
+    let mut rows = [answered.clone(), paused.clone()];
+    let problems = apply_connectivity(&mut rows, &[("one".into(), late)], now);
+    assert_eq!(
+        problems["http:one"].state,
+        WorkerConnectivityState::Unverified
+    );
+    assert_eq!(
+        problems["http:one"].unreachable_reason.as_deref(),
+        Some("timeout")
+    );
+    assert_eq!(rows, [answered.clone(), paused.clone()]);
     for probes in [
         vec![],
         vec![(
@@ -395,7 +414,7 @@ async fn one_model_name_on_distinct_connections_keeps_independent_states() {
     assert_eq!(response.total, 1);
     assert_eq!(response.models[0].source, "ONE");
     let json = serde_json::to_value(response).unwrap();
-    let failure = &json["unreachable_connections"]["http:down"];
+    let failure = &json["connection_problems"]["http:down"];
     assert_eq!(failure["unreachable_reason"], "http_status");
     assert_eq!(failure["http_status"], 503);
     assert!(failure["checked_at"].is_string());

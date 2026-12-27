@@ -11235,7 +11235,7 @@ TOOL_MANUALS = {
         "filter removed because their source does not say: widen the filter to see them. "
         "If `total` exceeds `shown`, filter, raise `limit` (default 30, maximum 200) or read the next page with `offset`. "
         "`refresh: true` first reads the lists older than ten minutes again, for up to a minute (`refresh_incomplete`: some were not read in time); no model is called. "
-        "`unreachable_connections` dates HTTP failures even with `usable: true`. `old_model_lists` "
+        "`connection_problems` dates HTTP failures even with `usable: true`: `unreachable` blocks the models, `unverified` only means no answer in time. `old_model_lists` "
         "names the sources whose last refresh failed or that had none in 24h: the connection may still work. `unread_sources` could not be read.\n\n"
         "Examples: a free local helper is `model_list({free: true, local: true, "
         "type: \"chat\"})`; a way to make a picture is `model_list({type: \"image\"})`, then "

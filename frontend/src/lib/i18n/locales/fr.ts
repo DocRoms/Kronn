@@ -3659,6 +3659,7 @@ const fr: TranslationDict = {
   'disc.routingCliModelManaged': 'Mode et modèle gérés par cette session CLI',
   'disc.parallelLaunchCount': '{0} agents lancés en parallèle',
   'disc.targetWarning.unreachable': '{0} injoignable ({1}) — vérifié le {2}. Vérifiez la connexion ou le VPN.',
+  'disc.targetWarning.slow': '{0} : pas de réponse dans le délai — vérifié le {1}. La connexion est peut-être lente, ou le VPN coupé. Vous pouvez quand même envoyer.',
   'disc.targetWarning.refused': '{0} : modèle « {1} » refusé ({2}) depuis le {3}.',
   'disc.targetWarning.reason.dns': 'nom introuvable (DNS)',
   'disc.targetWarning.reason.refused': 'connexion refusée',

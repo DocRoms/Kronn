@@ -24479,8 +24479,8 @@ fn fixed_worker_reason(code: &str) -> crate::models::CampaignTaskReason {
             "The HTTP provider did not answer within the bounded discovery probe."
         }
         "connectivity_unverified" => {
-            "No recent bounded probe result exists for this HTTP connection; Kronn does not \
-             treat an unprobed address as reachable."
+            "This HTTP connection did not answer in time, or was not checked recently; Kronn \
+             does not treat it as reachable. It may only be slow: ask again in a minute."
         }
         "model_not_configured" => {
             "No concrete model resolves for this HTTP provider; configure at least one tier."
@@ -24606,11 +24606,14 @@ fn connection_media(
 
 /// What the catalogue says about a named connection's network. A missing or
 /// expired observation is unverified: the absence of a probe is never success.
+/// So is a late answer: under a short budget it says slow, not down.
 pub fn connection_connectivity(
     observation: Option<&crate::core::endpoint_reachability::EndpointObservation>,
     now: chrono::DateTime<chrono::Utc>,
 ) -> crate::models::WorkerConnectivity {
-    use crate::core::endpoint_reachability::{ProbeOutcome, MAX_OBSERVATION_AGE};
+    use crate::core::endpoint_reachability::{
+        ProbeOutcome, UnreachableReason, MAX_OBSERVATION_AGE,
+    };
     use crate::models::WorkerConnectivityState as State;
     let Some(observation) = observation else {
         return crate::models::WorkerConnectivity {
@@ -24643,7 +24646,11 @@ pub fn connection_connectivity(
             reason,
             http_status,
         } => crate::models::WorkerConnectivity {
-            state: State::Unreachable,
+            state: if reason == UnreachableReason::Timeout {
+                State::Unverified
+            } else {
+                State::Unreachable
+            },
             unreachable_reason: Some(reason.as_str().to_string()),
             http_status,
             checked_at,
@@ -24686,7 +24693,9 @@ fn build_task_worker_catalogue(
             .find(|(kind, _)| kind == &agent)
             .map(|(_, value)| *value);
         // LiteLLM and NVIDIA are also stored as a named connection: the same
-        // endpoint and account, so the same row. Either probe proves it answers.
+        // endpoint and account, so the same row. The dated probe of that address
+        // decides, as in `model_list`; the provider's own fills in when it is late,
+        // expired or missing.
         let named = connections
             .iter()
             .find(|c| crate::db::external_api_connections::is_legacy_row_of(c, &agent));
@@ -24700,10 +24709,11 @@ fn build_task_worker_catalogue(
                 chrono::Utc::now(),
             )
         });
-        let named_answers = named_connectivity
-            .as_ref()
-            .is_some_and(|c| c.state == crate::models::WorkerConnectivityState::Verified);
-        let observed = if named_answers { Some(true) } else { observed };
+        let observed = match named_connectivity.as_ref().map(|c| c.state) {
+            Some(crate::models::WorkerConnectivityState::Verified) => Some(true),
+            Some(crate::models::WorkerConnectivityState::Unreachable) => Some(false),
+            _ => observed,
+        };
         let reachable = if http {
             observed.unwrap_or(false)
         } else {
@@ -24722,9 +24732,8 @@ fn build_task_worker_catalogue(
         let connectivity = match named_connectivity {
             // A missing or expired probe says nothing: the provider's own answer stays.
             Some(named)
-                if named_answers
-                    || (!reachable
-                        && named.state == crate::models::WorkerConnectivityState::Unreachable) =>
+                if named.state != crate::models::WorkerConnectivityState::Unverified
+                    || (!reachable && named.unreachable_reason.is_some()) =>
             {
                 Some(named)
             }
@@ -29845,6 +29854,50 @@ pub mod tests {
             rows[0].media_connection_id.as_deref(),
             Some(row.id.as_str())
         );
+    }
+
+    /// `agent_list` said `verified` and `model_list` said down for one address.
+    #[test]
+    fn the_dated_probe_of_an_address_decides_unless_it_is_only_late() {
+        use crate::core::endpoint_reachability::{
+            EndpointObservation, ProbeOutcome, UnreachableReason,
+        };
+        use crate::models::WorkerConnectivityState::{Unreachable, Unverified, Verified};
+        let row = lite_llm_row();
+        for (reason, provider, state) in [
+            (UnreachableReason::Dns, true, Unreachable),
+            (UnreachableReason::HttpStatus, true, Unreachable),
+            (UnreachableReason::Timeout, true, Verified),
+            (UnreachableReason::Timeout, false, Unverified),
+        ] {
+            let probe = [(
+                row.id.clone(),
+                EndpointObservation {
+                    outcome: ProbeOutcome::Unreachable {
+                        reason,
+                        http_status: None,
+                    },
+                    checked_at: chrono::Utc::now(),
+                },
+            )];
+            let catalogue = catalogue_observing(
+                std::slice::from_ref(&row),
+                &probe,
+                &[(AgentType::LiteLlm, provider)],
+            );
+            let entry = catalogue
+                .workers
+                .iter()
+                .find(|entry| entry.worker.agent_type == AgentType::LiteLlm)
+                .unwrap();
+            let connectivity = entry.connectivity.as_ref().unwrap();
+            assert_eq!(connectivity.state, state, "{reason:?} {provider}");
+            assert_eq!(entry.reachable, state == Verified, "{reason:?} {provider}");
+            assert_eq!(
+                connectivity.unreachable_reason.as_deref(),
+                (state != Verified).then_some(reason.as_str())
+            );
+        }
     }
 
     #[test]
