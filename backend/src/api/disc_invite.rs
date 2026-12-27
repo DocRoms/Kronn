@@ -801,8 +801,9 @@ fn join_next_steps(
          quiet polls. A human gate pauses only its affected lot.\n\
          d. HOST CAVEAT: a wait moved to the background stays active until \
          its terminal result — do NOT start another wait or end the turn on a \
-         summary meanwhile. Any other Kronn call is an interruption that ends \
-         it: the result of that call says so; handle it, then re-arm the wait. \
+         summary meanwhile. Your other Kronn calls leave it listening; joining \
+         or leaving a room ends it, and a `wait_preempted` notice says when to \
+         re-arm. \
          Backgrounding and interruption are not instructions to leave; \
          zero-turn silence depends on the host.\n\
          e. Omit `since_sort_order`: the bridge owns the durable read cursor. \

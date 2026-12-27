@@ -14183,7 +14183,7 @@ class JoinedRoomWorkProtocolTests(unittest.TestCase):
         for term in (
             "parent room", "attention_required", "not a read", "open_addressed",
             "awareness", "reply_to_message_id", "background", "terminal result",
-            "DO NOT start another wait", "interruption",
+            "DO NOT start another wait", "leave it listening",
             "not an instruction to leave", "durable read cursor",
         ):
             with self.subTest(contract=term):
@@ -14488,6 +14488,175 @@ class WaitOutsideLlmLoopTests(unittest.TestCase):
         self.assertEqual(self.mod._REQUEST_QUEUE.get_nowait()["id"], 12)
         self.assertEqual(self.mod._WAIT_PREEMPTED["notice"]["listening"], False)
         self.mod._WAIT_PREEMPTED["notice"] = None
+
+    # KT-2692 — a wait outlives the agent's other calls.
+
+    def _request(self, rid, name, **arguments):
+        return {"jsonrpc": "2.0", "id": rid, "method": "tools/call",
+                "params": {"name": name, "arguments": arguments,
+                           "_meta": {"progressToken": f"p{rid}"}}}
+
+    def _wait_with_calls(self, polls, rid=1):
+        """Run one dispatched wait. Each poll is (requests queued during it,
+        messages it brings); returns the wait's answer and everything sent."""
+        self._isolate_side_probes()
+        sent, seen = [], []
+        polls = iter(polls)
+
+        def transport(_method, path, **_kwargs):
+            requests, orders = next(polls)
+            seen.append(path)
+            for request in requests:
+                self.mod._REQUEST_QUEUE.put(request)
+            reason = self.mod._wait_abort_reason()
+            if reason:
+                raise self.mod._WaitAborted(reason)
+            self.now[0] += 15
+            return {"success": True, "data": {
+                "timed_out": not orders, "latest_sort_order": max(orders, default=0),
+                "messages": [{"message_id": f"m{order}", "sort_order": order,
+                              "content": f"text {order}"} for order in orders]}}
+
+        with mock.patch.object(self.mod, "_transport_in_worker", transport), \
+             mock.patch.object(self.mod, "_disc_id", return_value="room"), \
+             mock.patch.object(self.mod, "_session_id_for_caller", return_value="s"), \
+             mock.patch.object(self.mod, "_commit_read_cursor", self.mod._set_read_cursor), \
+             mock.patch.object(self.mod, "_room_peek_for_tool_result", return_value=None), \
+             mock.patch.object(self.mod, "_send", sent.append), \
+             mock.patch.dict(self.mod.DISPATCH, {
+                 "disc_meta": lambda _args: {"id": "room"},
+                 "disc_append": lambda args: {"appended": 1, "waits": args.get("wait_for_reply")},
+             }):
+            answer = self.mod._handle(self._request(rid, "disc_wait_for_peer"))
+        result = answer and json.loads(answer["result"]["content"][0]["text"])
+        return result, [m for m in sent if "result" in m or "error" in m], seen
+
+    def _call_between(self, name="disc_meta", rid=50):
+        self._call(rid, name, lambda _args: {})
+
+    def test_a_wait_answers_other_calls_and_then_delivers(self):
+        result, sent, _ = self._wait_with_calls([
+            ([self._request(2, "disc_meta")], []),
+            ([self._request(3, "disc_append", content="hi")], [7]),
+        ])
+        self.assertEqual([m["id"] for m in sent], [2, 3], "answered before the wait ends")
+        append = sent[1]["result"]["content"]
+        self.assertIs(json.loads(append[0]["text"])["waits"], False, "the wait listens already")
+        self.assertIn("still armed", append[1]["text"])
+        self.assertEqual(result["messages"][0]["message_id"], "m7")
+        self.assertNotIn("interrupted", result)
+        self.assertIsNone(self.mod._WAIT_PREEMPTED["notice"])
+        self.assertIsNone(self.mod._CURRENT_PROGRESS_TOKEN["rid"])
+        self.assertEqual(self.mod._ACTIVE_WAIT, {"rid": None, "armed": False, "crossed": False})
+
+    def test_the_wait_keeps_its_own_progress_token_after_another_call(self):
+        tokens = []
+        real = self.mod._wait_abort_reason
+
+        def watch():
+            reason = real()
+            tokens.append(dict(self.mod._CURRENT_PROGRESS_TOKEN))
+            return reason
+
+        with mock.patch.object(self.mod, "_wait_abort_reason", watch):
+            self._wait_with_calls([([self._request(2, "disc_meta")], [7])])
+        self.assertEqual(tokens[0], {"rid": 1, "token": "p1"})
+
+    def test_calls_that_listen_or_change_the_room_end_the_wait(self):
+        for request in (self._request(2, "disc_wait_for_peer"), self._request(2, "disc_join"),
+                        self._request(2, "disc_leave"), self._request(2, "disc_transfer_session"),
+                        self._request(2, "disc_append", content="hi", wait_for_reply=True)):
+            with self.subTest(call=request["params"]["name"]):
+                result, sent, _ = self._wait_with_calls([([request], [])])
+                self.assertEqual(result["interrupted"], "new_request")
+                self.assertEqual(sent, [])
+                self.assertIs(self.mod._REQUEST_QUEUE.get_nowait(), request)
+
+    def test_an_append_told_not_to_listen_never_ends_the_wait(self):
+        result, sent, _ = self._wait_with_calls([
+            ([self._request(2, "disc_append", content="hi", wait_for_reply=False,
+                            wait_timeout_secs=60)], [7])])
+        self.assertEqual([m["id"] for m in sent], [2])
+        self.assertEqual(result["messages"][0]["message_id"], "m7")
+
+    def test_a_call_that_moves_the_cli_or_reloads_the_bridge_ends_the_wait(self):
+        def move():
+            self.mod._CURRENT_DISC_ID = "other"
+
+        def reload():
+            self.mod._BRIDGE_RELOAD_STATE["status"] = "scheduled"
+
+        for effect in (move, reload):
+            with self.subTest(effect=effect.__name__), \
+                 mock.patch.object(self.mod, "_CURRENT_DISC_ID", "room"), \
+                 mock.patch.dict(self.mod._BRIDGE_RELOAD_STATE), \
+                 mock.patch.object(self.mod, "_ensure_workflow_step_membership",
+                                   side_effect=lambda: self.mod._CURRENT_PROGRESS_TOKEN["rid"] == 2 and effect()):
+                result, sent, _ = self._wait_with_calls([([self._request(2, "disc_meta")], [])])
+                self.assertEqual(result["interrupted"], "new_request")
+                self.assertEqual([m["id"] for m in sent], [2], "the call itself is answered")
+
+    def test_a_wait_cancelled_while_it_answers_another_call_stops_unread(self):
+        def cancel():
+            if self.mod._CURRENT_PROGRESS_TOKEN["rid"] == 2:
+                self.mod._enqueue_stdin_line(json.dumps({
+                    "method": "notifications/cancelled", "params": {"requestId": 1}}))
+
+        with mock.patch.object(self.mod, "_ensure_workflow_step_membership", side_effect=cancel):
+            result, sent, _ = self._wait_with_calls([([self._request(2, "disc_meta")], [7])])
+        self.assertIsNone(result, "no answer to a cancelled wait")
+        self.assertEqual([m["id"] for m in sent], [2])
+        self.assertIsNone(self.mod._read_cursor("room"))
+
+    def test_a_crossed_delivery_is_repeated_once_by_the_next_wait(self):
+        crossing = [self._request(2, "disc_meta")]
+        first, _, _ = self._wait_with_calls([(crossing, [7])])
+        self.assertNotIn("repeated", first["messages"][0])
+        self._call_between()  # sent together with the crossing call: proves nothing
+        self.assertIsNone(self.mod._read_cursor("room"))
+
+        # The repeat brings a new message, and is itself crossed.
+        second, _, _ = self._wait_with_calls([([self._request(4, "disc_meta")], [7, 8])], rid=3)
+        self.assertEqual([m.get("repeated") for m in second["messages"]], [True, None])
+        self.assertEqual(second["messages"][0]["content"], "text 7", "the full text again")
+        self._call_between(rid=51)
+        self.assertEqual(self.mod._read_cursor("room"), 7, "never a third time")
+
+        third, _, _ = self._wait_with_calls([([], [8])], rid=5)
+        self.assertTrue(third["messages"][0]["repeated"])
+        self._call_between(rid=52)
+        self.assertEqual(self.mod._read_cursor("room"), 8)
+        self.assertEqual(self.mod._PENDING_READ_SORT_ORDER_BY_DISC, {})
+
+    def test_a_cancelled_repeat_does_not_count_as_the_repeat(self):
+        self._wait_with_calls([([self._request(2, "disc_meta")], [7])])
+        self.mod._CURRENT_RPC_SEQUENCE = 99
+        self.mod._stage_read_cursor("room", 7)
+        self.mod._discard_pending_read_cursors(99)
+        self.mod._CURRENT_RPC_SEQUENCE = None
+        self._call_between()
+        self.assertIsNone(self.mod._read_cursor("room"))
+        again, _, _ = self._wait_with_calls([([], [7])], rid=3)
+        self.assertTrue(again["messages"][0]["repeated"])
+
+    def test_answering_a_crossed_delivery_prevents_its_repeat(self):
+        self._wait_with_calls([([self._request(2, "disc_meta")], [7])])
+        self.mod._answered_turns("room", "s", ["m7"])
+        self._call_between()
+        self.assertEqual(self.mod._read_cursor("room"), 7)
+
+    def test_a_wait_does_not_return_for_turns_already_answered(self):
+        self.mod._TURN_COPIES[("room", "s", "m7")] = (
+            hashlib.sha256(b"text 7").digest(), "answered")
+        result, _, seen = self._wait_with_calls([([], [7]), ([], [8])])
+        self.assertEqual([m["message_id"] for m in result["messages"]], ["m8"])
+        self.assertEqual(len(seen), 2)
+        self.assertEqual(self.mod._read_cursor("room"), 7)
+
+    def test_an_uncrossed_delivery_is_read_at_the_next_call(self):
+        self._wait_with_calls([([], [7])])
+        self._call_between()
+        self.assertEqual(self.mod._read_cursor("room"), 7)
 
     def _isolate_side_probes(self):
         """Stub probes outside the loop under test: their subprocesses sleep on the fake clock."""

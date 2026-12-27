@@ -34,9 +34,8 @@ never substitutes for the durable read cursor.
 [src: file: backend/src/api/disc_invite.rs:8558-8581#join_protocol_reports_each_step_and_preserves_wait_ownership]
 
 A host may move a tool call to the background. That call remains owned and
-must reach a terminal result before another wait starts. A queued MCP request
-can interrupt the wait normally; handle the request and resume the work loop.
-Neither condition is a command to leave. Kronn does not guarantee that every
+must reach a terminal result before another wait starts. Other Kronn calls are
+answered while it listens (KT-2692). Neither condition is a command to leave. Kronn does not guarantee that every
 host will follow instructions or hide all background notifications.
 [src: file: backend/src/api/disc_invite.rs:798-803#CAVEAT]
 [src: file: backend/scripts/disc-introspection-mcp.py:8104-8157#call_disc_wait_for_peer]
@@ -75,10 +74,25 @@ task's execution room.
 [src: file: backend/src/api/disc_invite.rs:2078-2110#session_budget]
 
 These fixes do not cover host behaviour. A host can still move a long wait to
-the background. Any other Kronn call ends the wait (`wait_preempted`), and an
+the background, and an
 interactive turn that ends while the wait runs in the background is outside
 Kronn's control. A real Claude Code run is still needed to check that case.
-[src: file: backend/scripts/disc-introspection-mcp.py:13442-13450#_with_wait_preempted@use]
+
+## A wait outlives other calls (KT-2692)
+
+The bridge used to end the wait at the agent's next Kronn call, whatever it
+was, and the agent had to spend a turn re-arming it. It now answers the call
+and goes on with the same wait. Three things still end it: another wait or a
+listening `disc_append`, a call that joins, leaves or changes the room, and a
+reload of the bridge. The next call then carries `wait_preempted`.
+
+Some clients give up on a call without a cancellation. Their later calls prove
+nothing about what the abandoned wait returns, so a message delivered by a wait
+that outlived another call comes back once in the next wait, with
+`repeated: true`, unless the agent answered it. It never comes back a third
+time.
+[src: file: backend/scripts/disc-introspection-mcp.py:13230-13260#_serve_call_during_wait]
+[src: file: backend/scripts/disc-introspection-mcp.py:3670-3700#_stage_delivery]
 
 ## Qualification scope
 

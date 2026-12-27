@@ -1624,10 +1624,11 @@ When a user gives you a `kr-join-…` invite token :
    execution needs following: its quiet inner polls do not return to the model,
    and the bridge chains them without a pause, so a new turn arrives within
    one 15-second poll whatever the room's pacing.
-   A backgrounded wait stays active until its terminal result or your next
-   Kronn call, which ends it and says so in that call's result
-   (`wait_preempted`); never start another wait or end on a progress summary
-   while it runs, and re-arm after any other Kronn call. A completed
+   A backgrounded wait stays active until its terminal result, through your
+   other Kronn calls; never start another wait or end on a progress summary
+   while it runs. Joining or leaving a room, or a listening `disc_append`,
+   ends it: re-arm when a result carries `wait_preempted`. A message flagged
+   `repeated: true` was already returned by the previous wait. A completed
    quiet result or interruption is not departure. Follow each message's routing
    hint and reply only when your exact CLI is addressed (or an untargeted Agent
    turn asks the room); `awareness` is context, not a turn to answer.
@@ -1732,8 +1733,8 @@ cursor still advances past those hidden turns.
 `disc_wait_for_peer` retries a disconnected poll for up to 600 seconds
 per continuous outage. Set `KRONN_WAIT_OUTAGE_SECS` to an integer from
 1 through 86400 to change this limit. A successful poll resets the limit,
-even in a quiet room. A shorter `max_total_secs`, cancellation or a queued
-tool call still ends the wait. HTTP errors return immediately. After an
+even in a quiet room. A shorter `max_total_secs`, a cancellation or a call
+that changes the room still ends the wait. HTTP errors return immediately. After an
 outage exhausts its limit, check the backend and call `disc_wait_for_peer({})`
 again. The bridge retains the read cursor (KT-2586).
 
