@@ -1253,8 +1253,8 @@ Agents learn this contract where they write Artifact HTML: the MCP manuals of
 `data-kronn-action-state`, what the card shows), `page_update_html` adds that a
 block's reference must stay stable across revisions since it ties a button to
 its past launches, and the `workflow-architect` skill carries the same rules.
-`[src: file: backend/scripts/disc-introspection-mcp.py:11103-11146#_PAGE_HTML_CONTRACT]`
-`[src: file: backend/scripts/disc-introspection-mcp.py:11737#page_update_html]`
+`[src: file: backend/scripts/disc-introspection-mcp.py:11177-11220#_PAGE_HTML_CONTRACT]`
+`[src: file: backend/scripts/disc-introspection-mcp.py:11811#page_update_html]`
 `[src: file: backend/src/skills/workflow-architect.md:406-413#data-kronn-action-state]`
 Active and terminal execution rendering delegates to the common
 `RunStatusCard` contract used by Discussions. A Quick Prompt result records
@@ -1293,7 +1293,7 @@ Quick APIs, Quick Execs, root and child workflows. A late validation or SQL
 failure rolls everything back and preserves existing resources. The Artifact
 creation helper accepts the caller's transaction; starting and committing a
 separate Artifact transaction inside an import would break this guarantee.
-[src: file: backend/src/api/workflows.rs:8167-8169#create_live_page_in_transaction]
+[src: file: backend/src/api/workflows.rs:8208-8210#create_live_page_in_transaction]
 [src: file: backend/src/db/live_pages.rs#create_live_page_in_transaction]
 
 Kronn-bundled declarative charts are the default. Custom JavaScript and D3 are

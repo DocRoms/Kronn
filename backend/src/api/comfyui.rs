@@ -2056,5 +2056,19 @@ mod tests {
             .await,
             Ok(ComfyFamily::Sdxl)
         );
+        // KT-2715: a choice made before Kronn recognized the file no longer
+        // keeps an image model in the video slot.
+        let klein = "flux-2-klein-4b.safetensors";
+        config
+            .model_families
+            .insert(format!("{VIDEO_FOLDER}/{klein}"), ComfyFamily::Wan21T2v);
+        assert_eq!(config.chosen_family(VIDEO_FOLDER, klein), None);
+        assert_eq!(
+            slot_family(base, &config, klein, MediaModality::Image).await,
+            Ok(ComfyFamily::Flux2Klein4b)
+        );
+        assert!(slot_family(base, &config, klein, MediaModality::Video)
+            .await
+            .is_err());
     }
 }

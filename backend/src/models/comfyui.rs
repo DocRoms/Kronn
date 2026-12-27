@@ -45,8 +45,13 @@ pub struct ComfyUiConfig {
 }
 
 impl ComfyUiConfig {
-    /// The workflow the user chose for one model file, if any.
+    /// The workflow the user chose for one model file, if any. A file Kronn now
+    /// recognizes runs with its own: a choice made before it did would keep an
+    /// image model in the video list (KT-2715).
     pub fn chosen_family(&self, folder: &str, file: &str) -> Option<ComfyFamily> {
+        if crate::core::comfyui::family_of(folder, file, None, None).is_some() {
+            return None;
+        }
         self.model_families
             .get(&format!("{folder}/{file}"))
             .copied()
