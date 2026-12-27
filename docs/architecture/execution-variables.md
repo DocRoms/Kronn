@@ -21,10 +21,10 @@ Open **Environment** beside the prompt to search names for the selected
 project. Names load on demand. Picking one inserts the reference at the
 caret and returns focus to the editor. The picker receives names only.
 
-[src: file: backend/src/models/quick.rs:308-315#declarations_with_template_environment_variables]
+[src: file: backend/src/models/quick.rs#declarations_with_template_environment_variables]
 [src: file: backend/src/api/quick_prompts.rs:1324-1336#declarations_with_template_environment_variables]
-[src: file: backend/src/api/mcps.rs:1222-1243#project_environment_names]
-[src: file: frontend/src/components/workflows/QuickPromptForm.tsx:46-63#EnvironmentNames]
+[src: file: backend/src/api/mcps.rs#project_environment_names]
+[src: file: frontend/src/components/workflows/QuickPromptForm.tsx#EnvironmentNames]
 [src: file: frontend/src/components/workflows/QuickPromptForm.tsx:273-275#EnvironmentNames@use]
 
 ## Launch contract
@@ -66,11 +66,11 @@ card in a discussion or a Live Page, which posts `""` for an optional field
 the human left empty or no binding filled, launches like a manual trigger
 without the key. A present empty value from any other source (a step output,
 a trigger field) still does not fall back.
-[src: file: backend/src/workflows/template.rs:91-112#set_launch_variables]
+[src: file: backend/src/workflows/template.rs#set_launch_variables]
 [src: file: backend/src/workflows/runner.rs:2641#set_launch_variables]
 
-[src: file: backend/src/core/execution_variables.rs:47-181#resolve]
-[src: file: backend/src/api/execution_variables.rs:23-101#preview]
+[src: file: backend/src/core/execution_variables.rs#resolve]
+[src: file: backend/src/api/execution_variables.rs#preview]
 [src: file: frontend/src/components/workflows/ProvidedVariablesPreview.tsx:75-136#revealTimers@use]
 
 ## Snapshot and discussion trace
@@ -86,8 +86,8 @@ Metadata access first verifies that the opaque run id still belongs to its
 durable discussion/run and project scope. Reveals are audited without storing
 the returned value.
 
-[src: file: backend/src/db/execution_variable_snapshots.rs:151-222#insert_execution_context_message] [src: file: backend/src/db/execution_variable_snapshots.rs:33-41#has_live_owner]
-[src: file: frontend/src/components/MessageBubble.tsx:717-749#revealExecutionVariable]
+[src: file: backend/src/db/execution_variable_snapshots.rs#insert_execution_context_message] [src: file: backend/src/db/execution_variable_snapshots.rs#has_live_owner]
+[src: file: frontend/src/components/MessageBubble.tsx#revealExecutionVariable]
 
 ## Retention
 
@@ -112,5 +112,5 @@ value-free errors.
 
 [src: file: backend/src/core/execution_variables.rs:319-1025#tests]
 [src: file: backend/src/db/execution_variable_snapshots.rs:319-597#tests]
-[src: file: backend/tests/api_tests.rs:13368-13578#execution_context_http_routes_keep_values_masked_reveal_on_demand_and_audit_extension]
+[src: file: backend/tests/api_tests.rs#execution_context_http_routes_keep_values_masked_reveal_on_demand_and_audit_extension]
 [src: file: frontend/src/components/workflows/__tests__/ProvidedVariablesPreview.test.tsx:71-120#ProvidedVariablesPreview]

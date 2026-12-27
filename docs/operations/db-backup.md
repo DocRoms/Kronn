@@ -18,8 +18,8 @@ loss = **lost forever** without a copy.
 ## Built-in backups
 
 Kronn writes three kinds of copies. The scheduled one is built from the
-environment by `[src: file: backend/src/core/backup.rs:196-210#BackupScheduler]`;
-the manual one is `[src: file: backend/src/api/setup.rs:2399-2410#db_backup]`;
+environment by `[src: file: backend/src/core/backup.rs#BackupScheduler]`;
+the manual one is `[src: file: backend/src/api/setup.rs#db_backup]`;
 the pre-migration one is described below.
 
 | Copy | When | Where |
@@ -46,27 +46,27 @@ KT-2141 — copies filled a disk on their own. Now:
   fails, returns early or panics. At boot, under the maintenance lock, Kronn
   sweeps what an interrupted process left: `.kronn*.db.partial` directories,
   orphan `-journal` files of a copy, and `kronn.db.backup.tmp`.
-  `[src: file: backend/src/core/backup_files.rs:280-283#sweep_partials]`
+  `[src: file: backend/src/core/backup_files.rs#sweep_partials]`
 - **A free-space floor.** A copy is refused when the disk would keep less than
   `server.disk_critical_gib` (5 GiB) once it is written. The refusal is logged
   and shown in Settings → Disk until the next successful copy.
-  `[src: file: backend/src/core/backup.rs:54-56#snapshot_database_checked]`
+  `[src: file: backend/src/core/backup.rs#snapshot_database_checked]`
 - **A byte budget.** After each copy, the oldest copies go past
   `KRONN_BACKUP_KEEP` or once all of them exceed `KRONN_BACKUP_MAX_GIB`, with
   their `-wal`/`-shm` files. The newest copy always stays, even alone over the
-  budget. `[src: file: backend/src/core/backup_files.rs:104-108#prune_backups]`
+  budget. `[src: file: backend/src/core/backup_files.rs#prune_backups]`
 - **Visible and purgeable.** `GET /api/maintenance/disk` lists every copy (scheduled,
   manual, pre-migration) and every leftover, with the policy and the last refusal.
   `POST /api/maintenance/disk/backups/purge` (`paths`, `confirm: true`) deletes named
   ones, each looked up again first; a leftover is refused while a copy is running.
   Both purge routes are human only (not on `BRIDGE_ROUTES`).
-  `[src: file: backend/src/core/backup_files.rs:393-396#purge]`
+  `[src: file: backend/src/core/backup_files.rs#purge]`
 
 The pre-migration copy is a file copy of the checkpointed database to
 `kronn.db.backup.tmp`, synced, then renamed over `kronn.db.backup`. If the
 disk lacks room or the copy fails, boot stops before any migration with a
 message saying so. `KRONN_MIGRATION_BACKUP=0` upgrades without a backup; use
-it only after taking a copy by hand. `[src: file: backend/src/db/migrations.rs:1549-1606#backup_before_migration]`
+it only after taking a copy by hand. `[src: file: backend/src/db/migrations.rs#backup_before_migration]`
 The copy is taken only when a migration is pending, after the WAL is folded in
 and pinned. `[src: file: backend/src/db/migrations.rs:1741-1751#has_pending]`
 
@@ -74,9 +74,9 @@ and pinned. `[src: file: backend/src/db/migrations.rs:1741-1751#has_pending]`
 
 Step outputs are almost all of a workflow run's weight, and `workflow_runs`
 was 9.2 GB of a 10 GB base. Two mechanisms keep it bounded.
-`[src: file: backend/src/db/run_retention.rs:190-216#compact_run_payloads_chunk]`
-`[src: file: backend/src/db/run_retention.rs:568-586#delete_runs_chunk]`
-`[src: file: backend/src/core/run_retention.rs:39-40#FIRST_PASS_DELAY]`
+`[src: file: backend/src/db/run_retention.rs#compact_run_payloads_chunk]`
+`[src: file: backend/src/db/run_retention.rs#delete_runs_chunk]`
+`[src: file: backend/src/core/run_retention.rs#FIRST_PASS_DELAY]`
 
 - **Payload retention.** Every 6 h (first pass 10 min after boot, never
   during boot), Kronn replaces step outputs with `[Output removed by run
@@ -88,7 +88,7 @@ was 9.2 GB of a 10 GB base. Two mechanisms keep it bounded.
     runs (default 50) and of `server.run_payload_scheduled_days` (default 30).
     These keys are new, so an existing config gets the defaults on upgrade and
     an explicit `run_payload_retention_days` is never rewritten; `0` turns a
-    rule off. `[src: file: backend/src/core/run_retention.rs:244-245#run_pass]`
+    rule off. `[src: file: backend/src/core/run_retention.rs#run_pass]`
 
   The run row, its steps, statuses, timings, sizes (`output_bytes`), tokens,
   branches and links stay, so no foreign key cascade fires. It works 25 runs per
@@ -103,13 +103,13 @@ was 9.2 GB of a 10 GB base. Two mechanisms keep it bounded.
   parent ended, a run whose worktree is gone, or a run without a worktree past
   `server.interrupted_worktree_ttl_days`. One whose worktree is still on disk is
   left to the worktree reclaim. It is then trimmed like any finished run.
-  `[src: file: backend/src/db/run_retention.rs:311-316#abandoned_interrupted_runs]`
+  `[src: file: backend/src/db/run_retention.rs#abandoned_interrupted_runs]`
 - **Step output cap (KT-2142).** When a run reaches a final status other than
   `Interrupted`, each step output over `server.run_step_output_max_kib` (default
   256, `0` = whole) is stored as its first and last halves around a note of what
   was left out; `output_bytes` keeps the real size. A run in progress, paused or
   interrupted keeps its outputs whole for its resume. New runs only.
-  `[src: file: backend/src/models/workflows.rs:2954-2974#cap_step_output]`
+  `[src: file: backend/src/models/workflows.rs#cap_step_output]`
 - **Row deletion, opt-in.** `server.run_retention_days > 0` deletes old runs
   with the same rules and chunking. `0` (default) never deletes history.
 - **Runs without changes (KT-1100), on by default.** A top-level run that
@@ -119,8 +119,8 @@ was 9.2 GB of a 10 GB base. Two mechanisms keep it bounded.
   publication stays with its run link cleared. Its step outputs are cut to
   2 000 characters as soon as it is classified (every step succeeded, so no
   error is cut). See [Runs without changes](#runs-without-changes-kt-1100).
-  `[src: file: backend/src/workflows/run_effect.rs:26-27#NO_OP_OUTPUT_CHARS]`
-  `[src: file: backend/src/core/run_retention.rs:32-34#DEFAULT_NO_OP_RETENTION_HOURS]`
+  `[src: file: backend/src/workflows/run_effect.rs#NO_OP_OUTPUT_CHARS]`
+  `[src: file: backend/src/core/run_retention.rs#DEFAULT_NO_OP_RETENTION_HOURS]`
 - **Per-workflow retention (KT-1100).** `Workflow.retention`
   (`{no_op_hours, success_days, failure_days}`, editor card "Run retention",
   `workflow_update`) overrides each global window for its class: no-op runs,
@@ -134,9 +134,9 @@ was 9.2 GB of a 10 GB base. Two mechanisms keep it bounded.
   stored value in the UPDATE itself (no stale read), a `kronn/` re-import keeps
   the stored value, and an agent may set it only on a new draft, which runs
   nothing until a human enables it.
-  `[src: file: backend/src/core/run_retention.rs:167-185#window_hours]`
-  `[src: file: backend/src/core/run_retention.rs:244-284#run_pass]`
-  `[src: file: backend/src/db/workflows.rs:2821-2832#retention_from_column]`
+  `[src: file: backend/src/core/run_retention.rs#window_hours]`
+  `[src: file: backend/src/core/run_retention.rs#run_pass]`
+  `[src: file: backend/src/db/workflows.rs#retention_from_column]`
 
 Never trimmed, whatever their age: runs that are not `Success`, `Partial`,
 `Failed`, `Cancelled` or `StoppedByGuard` (so not `Running`, `Pending`,
@@ -157,7 +157,7 @@ triggered another (`workflow_runs.parent_run_id`, `triggered_by_run_id`) keeps
 the link; a Live Page renders from its publication (`datasets_json`, counts,
 changed datasets) and its dataset points (`payload_json`), which keep every
 value they published, so nothing is copied before trimming.
-`[src: file: backend/src/db/run_retention.rs:61-65#LINK_ONLY_COLUMNS]`
+`[src: file: backend/src/db/run_retention.rs#LINK_ONLY_COLUMNS]`
 Deleting a workflow is refused while one of its runs is live, paused or
 interrupted with a worktree.
 
@@ -173,20 +173,20 @@ pass and the reclaim right away in the background, with the expected duration
 (100 MB/s of live data for the `VACUUM`, measured low); `GET` on the same path
 returns the progress. Settings → Database → *Compact the database*
 (`POST /api/db/compact`) still runs the `VACUUM` alone.
-`[src: file: backend/src/core/run_retention.rs:337-340#reclaim]`
-`[src: file: backend/src/core/db_reclaim.rs:166-168#incremental_reclaim]`
+`[src: file: backend/src/core/run_retention.rs#reclaim]`
+`[src: file: backend/src/core/db_reclaim.rs#incremental_reclaim]`
 
 The disk report (`GET /api/maintenance/disk`, `database`) gives the file, live
 and free sizes, the ten workflows storing the most (`octet_length` reads record
 headers, no payload), the uncompacted runs grouped by what holds them
 (`not_finished`, `rated`, `worktree`, `parent_resumable`,
 `referenced:<table>.<column>`, `scheduled_window`, `manual_window`), the policy
-and the progress. `[src: file: backend/src/db/run_retention.rs:471-473#retention_holds]`
+and the progress. `[src: file: backend/src/db/run_retention.rs#retention_holds]`
 
 Migration 221 (and every other) runs once: `_migrations` keeps one receipt.
 The "Running migration" lines repeated at each boot came from the schema check,
 which builds an in-memory reference base; that build no longer logs them.
-`[src: file: backend/src/db/migrations.rs:1542-1545#build_reference_schema]`
+`[src: file: backend/src/db/migrations.rs#build_reference_schema]`
 
 ### Runs without changes (KT-1100)
 
@@ -223,7 +223,7 @@ the child's **last** step. The parent reads
 `{{steps.<name>.data.last_output}}`. The no-op history cut skips these
 children. A separate cap on stored terminal outputs still applies.
 [src: file: backend/src/workflows/sub_workflow_step.rs:732-750#last_output]
-[src: file: backend/src/workflows/run_effect.rs:32-40#is_candidate]
+[src: file: backend/src/workflows/run_effect.rs#is_candidate]
 
 For an independent HTTP trigger, poll
 `GET /api/workflows/{workflow_id}/runs/{run_id}` on the same instance.
@@ -233,7 +233,7 @@ The response leaves `output` empty and puts masked, display-only text in
 `output_preview`. Treat this as a failed read, preserve the previous state
 and report the run and step. An empty preview says nothing about whether
 an issue changed. Older no-op cuts are recognised on read.
-[src: file: backend/src/workflows/run_effect.rs:237-279#prepare_detail]
+[src: file: backend/src/workflows/run_effect.rs#prepare_detail]
 
 For recent no-op runs a shared memory buffer can serve the complete
 masked result for up to 120 seconds after classification. It holds at most
@@ -242,8 +242,8 @@ pressure. Polling does not renew the window. A restart loses the buffer.
 SQLite keeps only the first 2,000 characters per shortened step. Historical
 previews cannot be expanded. The MCP tool `workflow_run_get` also applies
 its own 1,500-character display budget and uses the same preview fields.
-[src: file: backend/src/state/recent_run_outputs.rs:8-9#MAX_BYTES]
-[src: file: backend/src/workflows/run_effect.rs:282-310#record]
+[src: file: backend/src/state/recent_run_outputs.rs#MAX_BYTES]
+[src: file: backend/src/workflows/run_effect.rs#record]
 [src: file: backend/scripts/disc-introspection-mcp.py:9476-9495#output_truncated]
 
 ### Measured on a generated base

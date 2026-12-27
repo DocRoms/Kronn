@@ -8,8 +8,8 @@ exists on the MCP bridge only; native discussion agents do not get it. See
 [Dataset lifecycle](../architecture/live-pages.md#dataset-lifecycle-kt-1104). The dispatcher returns real stored
 objects, not an HTML preview.
 [src: file: backend/src/api/agent_tools.rs:2180-2182#execute_page_tool]
-[src: file: backend/src/api/agent_page_tools.rs:199-412#execute_page_tool]
-[src: file: backend/scripts/disc-introspection-mcp.py:8876-8882#call_page_delete_dataset]
+[src: file: backend/src/api/agent_page_tools.rs#execute_page_tool]
+[src: file: backend/scripts/disc-introspection-mcp.py#call_page_delete_dataset]
 
 Native and bridge access are two policies, not one:
 
@@ -35,12 +35,12 @@ project or origin discussion outside its scope, and derives revision
 authorship from the executor instead of model arguments. Standalone Artifacts accept an empty dataset array.
 An unknown project or discussion fails through the shared foreign-key checks;
 a failed creation does not leave a partial Artifact.
-[src: file: backend/src/api/agent_page_tools.rs:108-140#page_in_scope]
-[src: file: backend/src/api/agent_page_tools.rs:142-193#scoped_links]
-[src: file: backend/src/api/agent_tools.rs:5805-5807#project_is_in_scope]
-[src: file: backend/src/api/agent_page_tests.rs:18-99#native_pages_follow_mcp_project_scope_inheritance_and_selector_contracts]
+[src: file: backend/src/api/agent_page_tools.rs#page_in_scope]
+[src: file: backend/src/api/agent_page_tools.rs#scoped_links]
+[src: file: backend/src/api/agent_tools.rs#project_is_in_scope]
+[src: file: backend/src/api/agent_page_tests.rs#native_pages_follow_mcp_project_scope_inheritance_and_selector_contracts]
 [src: file: backend/src/api/agent_page_tests.rs:86-88#standalone]
-[src: file: backend/src/api/agent_page_tests.rs:110-173#native_page_validation_failures_leave_no_partial_page]
+[src: file: backend/src/api/agent_page_tests.rs#native_page_validation_failures_leave_no_partial_page]
 [src: file: backend/src/db/sql/123_live_pages.sql:3-5#project_id]
 [src: file: backend/src/db/sql/124_live_page_library.sql:10-17#live_page_discussion_links]
 
@@ -55,14 +55,14 @@ among tools whose names contain `create`, `update`, `remove` or `link`.
 Workflows also publish data through the `PublishPageData` step.
 Rendering still uses the existing Artifact viewer and its network-denying CSP;
 persisting an action block never launches its automation.
-[src: file: backend/src/api/agent_tools.rs:507-513#TOOL_FAMILIES]
-[src: file: backend/src/api/agent_tools.rs:613-622#declarations_for_family]
-[src: file: backend/src/api/agent_tools.rs:1731-1758#workflow_tool_catalogue]
+[src: file: backend/src/api/agent_tools.rs#TOOL_FAMILIES]
+[src: file: backend/src/api/agent_tools.rs#declarations_for_family]
+[src: file: backend/src/api/agent_tools.rs#workflow_tool_catalogue]
 [src: file: backend/src/api/agent_tools.rs:2180-2182#execute_page_tool]
-[src: file: backend/src/api/agent_tools.rs:7172-7230#workflow_catalogue_is_bounded_and_contains_no_planning_mutation]
-[src: file: backend/src/api/agent_page_tests.rs:300-343#native_page_html_uses_shared_inert_action_ingestion]
-[src: file: backend/src/api/agent_page_tests.rs:407-538#native_workflow_page_tools_inherit_run_scope_and_execute_all_operations]
-[src: file: backend/src/api/agent_page_bench.rs:83-132#native_page_pipeline_publishes_through_the_real_workflow_runner]
+[src: file: backend/src/api/agent_tools.rs#workflow_catalogue_is_bounded_and_contains_no_planning_mutation]
+[src: file: backend/src/api/agent_page_tests.rs#native_page_html_uses_shared_inert_action_ingestion]
+[src: file: backend/src/api/agent_page_tests.rs#native_workflow_page_tools_inherit_run_scope_and_execute_all_operations]
+[src: file: backend/src/api/agent_page_bench.rs#native_page_pipeline_publishes_through_the_real_workflow_runner]
 [src: file: frontend/src/lib/__tests__/live-page-sandbox.test.ts:46-52#LIVE_PAGE_CSP]
 [src: user: 2026-09-27: KT-705 review 2 relays Romu's decision to allow workflow Agent Page creation and modification]
 
@@ -82,9 +82,9 @@ catalogue cost. The pipeline fixture saves a disabled workflow through the
 native dispatcher and executes
 `JsonData` followed by `PublishPageData` through the real workflow runner, then
 checks the Artifact and publication ledger.
-[src: file: backend/src/api/agent_page_tests.rs:18-99#native_pages_follow_mcp_project_scope_inheritance_and_selector_contracts]
-[src: file: backend/src/api/agent_page_tests.rs:345-378#native_page_family_loads_and_dispatches_all_five_operations]
-[src: file: backend/src/api/agent_page_bench.rs:83-132#native_page_pipeline_publishes_through_the_real_workflow_runner]
+[src: file: backend/src/api/agent_page_tests.rs#native_pages_follow_mcp_project_scope_inheritance_and_selector_contracts]
+[src: file: backend/src/api/agent_page_tests.rs#native_page_family_loads_and_dispatches_all_five_operations]
+[src: file: backend/src/api/agent_page_bench.rs#native_page_pipeline_publishes_through_the_real_workflow_runner]
 
 The ignored local-model trial uses an in-memory database and a seeded
 `mon-suivi` Artifact. It retains the prompt, all attempted calls and outcomes,
@@ -93,10 +93,10 @@ and final Artifact in `KRONN_BENCH_REPORT`, including failed attempts. It expose
 the actual catalogue but only executes Artifact tools and disabled workflow
 authoring against this fixture. The harness validates the authored data
 pipeline before executing it; it does not add a workflow-launch tool.
-[src: file: backend/src/api/agent_page_bench.rs:6-25#fixture]
-[src: file: backend/src/api/agent_page_bench.rs:28-81#publish_draft]
-[src: file: backend/src/api/agent_page_bench.rs:134-172#RecordingTools]
-[src: file: backend/src/api/agent_page_bench.rs:174-282#bench_native_page_workflow]
+[src: file: backend/src/api/agent_page_bench.rs#fixture]
+[src: file: backend/src/api/agent_page_bench.rs#publish_draft]
+[src: file: backend/src/api/agent_page_bench.rs#RecordingTools]
+[src: file: backend/src/api/agent_page_bench.rs#bench_native_page_workflow]
 
 For each attempt, choose an installed local model and a new report filename:
 
@@ -117,8 +117,8 @@ Unset `KRONN_TIERED_TOOLS` for the first command. If the environment points
 `CARGO_TARGET_DIR` outside the writable worktree, override it with a local
 build directory. A transport failure with zero calls does not establish model
 quality or satisfy the real-model acceptance criterion.
-[src: file: backend/src/api/agent_tools.rs:582-590#tiered_tools_enabled]
-[src: file: backend/src/api/agent_page_bench.rs:174-282#bench_native_page_workflow]
+[src: file: backend/src/api/agent_tools.rs#tiered_tools_enabled]
+[src: file: backend/src/api/agent_page_bench.rs#bench_native_page_workflow]
 
 ## Catalogue size
 
@@ -132,5 +132,5 @@ Artifact family stays at or under 4,000 bytes; the absolute sizes move whenever 
 other declaration changes, the Artifact delta does not. These are byte counts, not
 provider token measurements. The bridge
 declarations keep their own byte ceiling (83,910 bytes, `mcp_surface_budget.py`).
-[src: file: backend/src/api/agent_page_tests.rs:380-405#native_page_surface_has_a_bounded_measured_cost]
+[src: file: backend/src/api/agent_page_tests.rs#native_page_surface_has_a_bounded_measured_cost]
 [src: file: backend/scripts/ci/mcp_surface_budget.py:224#CATALOGUE_MAX_BYTES]

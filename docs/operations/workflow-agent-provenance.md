@@ -67,7 +67,7 @@ the tooltip and clipboard expose the full ID. Connection names are not
 snapshotted, so the detail never resolves them from the current configuration.
 Attempts without a saved connection ID do not invent one.
 
-[src: file: frontend/src/components/workflows/AgentProvenance.tsx:36-75#AgentProvenanceDetails]
+[src: file: frontend/src/components/workflows/AgentProvenance.tsx#AgentProvenanceDetails]
 
 ## Cost in the comparison
 
@@ -85,7 +85,7 @@ On a new run, check that the gateway returns `x-litellm-response-cost`.
 Without it, the run says that the cost is unknown and to set the price in LiteLLM.
 Kronn uses the amount the proxy reports. A model alias alone cannot tell
 Kronn what the proxy charged. Changing rates leaves old runs unchanged.
-[src: file: backend/src/agents/runner.rs:8227-8236#response_cost_header_micros]
+[src: file: backend/src/agents/runner.rs#response_cost_header_micros]
 
 For direct Claude Code runs, the standard and 1M context variants of
 Fable 5.2 use the [published rates](https://platform.claude.com/docs/en/about-claude/pricing)
@@ -114,9 +114,9 @@ step with no recorded provenance (older runs, non-Agent steps) exposes nothing:
 `render_strict` fails on these paths rather than inventing an author from the
 current configuration.
 
-[src: file: backend/src/models/workflows.rs:2592-2700#WorkflowAgentProvenance]
+[src: file: backend/src/models/workflows.rs#WorkflowAgentProvenance]
 [src: file: backend/src/workflows/steps.rs:2146-2216#WorkflowAgentAttempt]
-[src: file: backend/src/workflows/runner.rs:6249-6267#record_step_completion]
-[src: file: backend/src/agents/provenance.rs:36-101#observe_model]
+[src: file: backend/src/workflows/runner.rs#record_step_completion]
+[src: file: backend/src/agents/provenance.rs#observe_model]
 [src: file: backend/src/agents/runner.rs:6236-6242#claude_observed_model]
-[src: file: backend/src/workflows/template.rs:224-265#set_step_provenance]
+[src: file: backend/src/workflows/template.rs#set_step_provenance]

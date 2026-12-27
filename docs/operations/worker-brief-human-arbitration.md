@@ -27,9 +27,9 @@ through their actually available output and to explicitly ask the principal to
 relay it toward the parent room — without promising automatic visibility,
 guaranteed delivery, or a publication tool the surface does not declare.
 [src: file: backend/src/api/orchestration.rs:18360-18442#parent_milestones]
-[src: file: backend/src/db/orchestration.rs:10324-10368#get_execution_lineage]
-[src: file: backend/src/api/orchestration_tests_up.rs:297-449#worker_briefs_make_human_arbitration_and_parent_milestones_transport_aware]
-[src: file: backend/src/models/orchestration.rs:1411-1424#TaskExecutionLineage]
+[src: file: backend/src/db/orchestration.rs#get_execution_lineage]
+[src: file: backend/src/api/orchestration_tests_up.rs#worker_briefs_make_human_arbitration_and_parent_milestones_transport_aware]
+[src: file: backend/src/models/orchestration.rs#TaskExecutionLineage]
 
 The bridge documents that `disc_question_list` reads durable question state and
 that `disc_append` is the live discussion publication tool; its implementation
@@ -38,5 +38,5 @@ runtime-bound one) while `disc_question_list` always resolves `_disc_id()` and
 ignores any id argument.
 [src: file: backend/scripts/disc-introspection-mcp.py:233-235#disc_question_list]
 [src: file: backend/scripts/disc-introspection-mcp.py:700-702#disc_append]
-[src: file: backend/scripts/disc-introspection-mcp.py:5891-5959#call_disc_append]
-[src: file: backend/scripts/disc-introspection-mcp.py:4921-4931#call_disc_question_list]
+[src: file: backend/scripts/disc-introspection-mcp.py#call_disc_append]
+[src: file: backend/scripts/disc-introspection-mcp.py#call_disc_question_list]

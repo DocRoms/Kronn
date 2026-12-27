@@ -53,12 +53,12 @@ journalled, confined by an OS sandbox, and taken back when the level is lowered.
   decided at the level of the launch that files it (all its rooms, its run),
   and of the room it names: both have to grant it, so neither a room the
   agent just opened nor the workflow it runs in opens what the other would not.
-  [src: file: backend/src/db/trust.rs:697-765#effective_from]
+  [src: file: backend/src/db/trust.rs#effective_from]
 - **The workflow's level is for its own runs.** A workflow's level applies to the
   agents its steps launch (the run is on the bridge token). A room that merely
   edits a workflow never takes that workflow's level: an agent in a room with no
   level, editing a Full workflow, gets no approval from it.
-  [src: file: backend/src/api/workflows.rs:3259-3274#approve_exec_steps_by_trust]
+  [src: file: backend/src/api/workflows.rs#approve_exec_steps_by_trust]
 - **Storage**: `trust_settings` (one row per scope, no row = inherit), the journal
   `trust_audit_log` (migrations 278 to 282, 306 and 312), and two marks on the objects a
   level approved: `quick_execs.approved_by_trust` and the step field
@@ -162,7 +162,7 @@ journalled, confined by an OS sandbox, and taken back when the level is lowered.
 - **Policy table**: one function (`core::trust::minimum_level`) says which
   level grants which approval. The gates and the risk panel (`GET /api/trust`
   returns `effects`) read the same table, so the panel lists what the gates do.
-  [src: file: backend/src/core/trust.rs:13-24#minimum_level]
+  [src: file: backend/src/core/trust.rs#minimum_level]
 
 | Approval (`TrustApproval`) | From | Gate |
 |---|---|---|
@@ -219,7 +219,7 @@ reaches the route and is refused for want of a code (see below).
   a symlinked alias (a linked `$HOME`, a `KRONN_DATA_DIR` through a link) would
   leave the real directory readable. Landlock was not used: it cannot hide one
   directory and keep the rest.
-  [src: file: backend/src/core/trust_sandbox.rs:103-107#seatbelt_profile]
+  [src: file: backend/src/core/trust_sandbox.rs#seatbelt_profile]
 - What is confined: an Exec step or a Quick Exec a level approved (the
   `approved_by_trust` mark, `workflows::exec_step::confined_for_level`), a
   validation a level opened to the host (`ValidationReachLaunch::TrustHost`, the
@@ -265,7 +265,7 @@ does not approve it, and it waits for a human activation as under Standard
 [src: file: backend/src/api/quick_execs.rs:155]. A line a level approved while
 the sandbox was active is refused at run time once it is gone, on every path that
 runs a saved Quick Exec (`/run`, CollectApiData, readiness, background jobs)
-[src: file: backend/src/core/inline_code.rs:381#saved_quick_exec_waiting]; a
+[src: file: backend/src/core/inline_code.rs#saved_quick_exec_waiting]; a
 human activation makes it usable again. See
 [agent-secret-boundary.md §4.6b](../design/agent-secret-boundary.md). What changes
 otherwise is what the human is told. `GET /api/trust`
@@ -276,7 +276,7 @@ confirmation repeats it, and a raise while the vault is unprotected needs its ow
 acknowledgement: the PUT answers 400 unless `acknowledged_vault_unprotected` is
 true, which the confirmation sends while it names the missing protection. The
 raise still needs the TOTP proof when an authenticator is enrolled.
-[src: file: backend/src/core/trust_sandbox.rs:1028-1035#vault_protection]
+[src: file: backend/src/core/trust_sandbox.rs#vault_protection]
 
 ## Raising a level needs a proof an agent cannot produce
 
@@ -303,7 +303,7 @@ agent can raise a level with the confirmation fields alone; enrolling closes it.
 Tests: `without_an_enrolment_the_confirmation_alone_raises_a_level`,
 `with_an_enrolment_the_confirmation_alone_does_not_raise`,
 `the_old_switch_raised_asks_the_strong_confirmation_of_the_trust_routes`.
-[src: file: backend/src/core/trust_proof.rs:528-578#check_inner]
+[src: file: backend/src/core/trust_proof.rs#check_inner]
 
 - **The code is the proof, whatever the channel.** It is accepted from:
   - the UI (the risk panel's code field, the `proof` body field);
@@ -401,7 +401,7 @@ Tests: `without_an_enrolment_the_confirmation_alone_raises_a_level`,
   `the_first_enrolment_needs_the_admin_secret_and_an_agent_without_it_gets_nothing`,
   `a_pending_enrolment_is_not_replaced_until_it_expires`,
   `the_owner_cancels_a_pending_enrolment_with_the_admin_secret`.
-  [src: file: backend/src/core/trust_proof.rs:424-457#begin_enrolment]
+  [src: file: backend/src/core/trust_proof.rs#begin_enrolment]
 
 ### Lockout and brute force
 
@@ -652,7 +652,7 @@ the level now in force for the room or workflow it came from (`effective` on the
 origin the journal stores), and when that level no longer grants it the approval
 is removed from the object (a Quick Exec's, a step's, a scope grant is revoked) and
 a `withdrawn` line names it in the journal, shown in Settings › Trust levels.
-[src: file: backend/src/db/trust.rs:1909-2020#withdraw]
+[src: file: backend/src/db/trust.rs#withdraw]
 
 - A grant is judged by its **origin**, not by the scope that first gave it.
   Choosing Standard for a room writes an explicit Standard: a grant the room got

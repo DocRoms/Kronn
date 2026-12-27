@@ -9,14 +9,14 @@ explicit return to the agent default. [src: file: frontend/src/components/workfl
 `AgentSwitchPicker` accepts a nullable current tier so an existing saved review
 can be displayed without forcing a tier selection. Its concrete-tier and
 default-tier callbacks remain the only paths that report a selection to its
-caller. [src: file: frontend/src/components/AgentSwitchPicker.tsx:479-492#AgentSwitchPickerProps] [src: file: frontend/src/components/AgentSwitchPicker.tsx:1392-1423#select]
+caller. [src: file: frontend/src/components/AgentSwitchPicker.tsx#AgentSwitchPickerProps] [src: file: frontend/src/components/AgentSwitchPicker.tsx#select]
 
 The manual catalogue form keys a target by `runtime_target_id` and updates its
 matching `agent_type` only in the searchable selector callback. During edit,
 the picker is disabled and a saved target absent from the current snapshot is
 kept as an option, preserving its runtime namespace. A target is described as
 current ("Catalog retrieved") only after a successful, non-stale live refresh;
-otherwise it reads "Catalog needs rechecking". [src: file: frontend/src/components/settings/ModelCatalogSection.tsx:27-37#ManualForm] [src: file: frontend/src/components/settings/ModelCatalogSection.tsx:272-289#SearchableSelect] [src: file: frontend/src/components/settings/ModelCatalogSection.tsx:165-181#targetOptions] [src: file: frontend/src/components/settings/ModelCatalogSection.tsx:346-362#live_refresh_ok]
+otherwise it reads "Catalog needs rechecking". [src: file: frontend/src/components/settings/ModelCatalogSection.tsx#ManualForm] [src: file: frontend/src/components/settings/ModelCatalogSection.tsx:272-289#SearchableSelect] [src: file: frontend/src/components/settings/ModelCatalogSection.tsx#targetOptions] [src: file: frontend/src/components/settings/ModelCatalogSection.tsx:346-362#live_refresh_ok]
 
 ## Principal qualification, September 10
 

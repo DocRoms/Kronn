@@ -7,11 +7,11 @@ opening, searching, or a failed catalogue read leaves the stored value alone.
 An override absent from the saved catalogue stays in the list as a disabled
 "not in the catalogue" entry, so it can be preserved rather than silently
 replaced.
-[src: file: frontend/src/components/TaskLaunchDialog.tsx:244-251#selectAgent]
+[src: file: frontend/src/components/TaskLaunchDialog.tsx#selectAgent]
 [src: file: frontend/src/components/TaskLaunchDialog.tsx:340-349#AgentSwitchPicker]
-[src: file: frontend/src/components/DiscussionPlanPanel.tsx:470-477#selectReassignAgent]
+[src: file: frontend/src/components/DiscussionPlanPanel.tsx#selectReassignAgent]
 [src: file: frontend/src/components/DiscussionPlanPanel.tsx:1263-1272#AgentSwitchPicker]
-[src: file: frontend/src/lib/modelCatalogSelection.ts:24-32#configured]
+[src: file: frontend/src/lib/modelCatalogSelection.ts#configured]
 
 An empty model field shows, as its default, the model the worker will run. An
 Ollama worker on the endpoint of an Ollama room runs the room's own model, and
@@ -19,8 +19,8 @@ the dialog sends it. Otherwise the default is the tier's catalogue model. A
 default the runtime does not have, such as a historical `qwen3:8b` seed that
 Ollama never pulled, is marked unavailable instead of offered, and the launch
 waits for an explicit model (KT-2508).
-[src: file: frontend/src/components/TaskLaunchDialog.tsx:96-101#roomModel]
-[src: file: frontend/src/components/ModelCatalogPicker.tsx:40-44#fallback]
+[src: file: frontend/src/components/TaskLaunchDialog.tsx#roomModel]
+[src: file: frontend/src/components/ModelCatalogPicker.tsx#fallback]
 On the backend, an untiered Ollama worker with no chosen model keeps the room's
 model on the same endpoint, through a campaign too.
 [src: file: backend/src/api/orchestration.rs:15920-15935#worker_model]

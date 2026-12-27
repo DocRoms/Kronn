@@ -4,8 +4,8 @@ The Darwin host-binary exclusion is conditional on container execution. A
 native macOS backend must keep a CLI even when its directory is listed in
 `KRONN_HOST_BIN`. In a container, resolution continues through PATH after a
 skipped host binary so a later Linux installation can still win.
-[src: file: backend/src/agents/mod.rs:163-172#should_skip_darwin_host_binary]
-[src: file: backend/src/agents/mod.rs:1591-1673#find_binary_in_paths]
+[src: file: backend/src/agents/mod.rs#should_skip_darwin_host_binary]
+[src: file: backend/src/agents/mod.rs#find_binary_in_paths]
 
 Agent detection exposes the installed `path`, or a `fallback_command` containing
 the resolved npx executable and arguments. The version comes from that command's
@@ -14,10 +14,10 @@ shows the command and explicitly warns about npx fallback. Refreshing detection
 also clears cached fallback versions.
 [src: file: backend/src/models/setup.rs:2413-2416#fallback_command]
 [src: file: backend/src/agents/mod.rs:772#fallback_command]
-[src: file: backend/src/agents/mod.rs:1341-1411#probe_npx_invocation]
-[src: file: backend/src/agents/mod.rs:1706-1733#version_from_output]
-[src: file: backend/src/agents/mod.rs:441-448#detect_all_cached]
-[src: file: backend/src/agents/mod.rs:623-631#invalidate_detect_cache]
+[src: file: backend/src/agents/mod.rs#probe_npx_invocation]
+[src: file: backend/src/agents/mod.rs#version_from_output]
+[src: file: backend/src/agents/mod.rs#detect_all_cached]
+[src: file: backend/src/agents/mod.rs#invalidate_detect_cache]
 [src: file: frontend/src/components/settings/AgentsSection.tsx:1406-1423#fallback_command]
 
 A direct CLI spawn failure can also trigger npx. The launch records the fallback
@@ -28,15 +28,15 @@ facts separately from the output, including through serialization and templates.
 Settings detection is a cached backend-level probe, not a record of a particular
 project's run. A missing version remains unknown.
 [src: file: backend/src/agents/runner.rs:6070-6105#record_npx_fallback]
-[src: file: backend/src/agents/provenance.rs:7-19#AgentRuntimeProvenance]
-[src: file: backend/src/agents/provenance.rs:23-34#record_npx_fallback]
-[src: file: backend/src/models/workflows.rs:2653-2693#WorkflowAgentAttempt]
+[src: file: backend/src/agents/provenance.rs#AgentRuntimeProvenance]
+[src: file: backend/src/agents/provenance.rs#record_npx_fallback]
+[src: file: backend/src/models/workflows.rs#WorkflowAgentAttempt]
 [src: file: backend/src/workflows/steps.rs:2188-2209#npx_fallback_command]
-[src: file: backend/src/workflows/template.rs:224-265#set_step_provenance]
+[src: file: backend/src/workflows/template.rs#set_step_provenance]
 [src: file: backend/src/agents/mod.rs:45-46#RUNTIME_CACHE]
 [src: file: backend/src/agents/mod.rs:1370#cache_key]
-[src: file: backend/src/agents/mod.rs:1290-1310#probe_runtime]
-[src: file: backend/src/agents/mod.rs:441-448#detect_all_cached]
+[src: file: backend/src/agents/mod.rs#probe_runtime]
+[src: file: backend/src/agents/mod.rs#detect_all_cached]
 
 When the backend's current directory cannot be read, only the PATH scan is
 skipped; absolute host-bin directories are still scanned with the same native
@@ -51,8 +51,8 @@ and the selected or skipped path. Record its `KRONN_HOST_BIN` value and compare
 the reported installed version with the command that was actually selected.
 The debug entry reads the backend environment; a terminal's PATH alone is not
 that evidence.
-[src: file: backend/src/agents/mod.rs:1440-1584#find_binary_on_machine]
-[src: file: backend/src/agents/mod.rs:163-172#should_skip_darwin_host_binary]
+[src: file: backend/src/agents/mod.rs#find_binary_on_machine]
+[src: file: backend/src/agents/mod.rs#should_skip_darwin_host_binary]
 
 The native/container regression and fake npx tests establish resolver behavior;
 they do not establish the cause of the colleague's reported KT-665 version

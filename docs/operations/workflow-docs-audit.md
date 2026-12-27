@@ -2,21 +2,21 @@
 
 Before launching an Agent step, Kronn records content fingerprints of regular
 files in the project's detected documentation directory (`docs/`, `doc/` or
-legacy `ai/`). [src: file: backend/src/core/docs_write_filter.rs:1241-1272#snapshot_docs] [src: file: backend/src/workflows/runner.rs:3282-3309#docs_before] The scope is Git-tracked files and non-ignored untracked files,
+legacy `ai/`). [src: file: backend/src/core/docs_write_filter.rs#snapshot_docs] [src: file: backend/src/workflows/runner.rs:3282-3309#docs_before] The scope is Git-tracked files and non-ignored untracked files,
 enumerated with `git ls-files --cached --others --exclude-standard`; tracked
 files remain included even if an ignore pattern matches them. Non-Git projects
-remain outside this audit, as in earlier releases. [src: file: backend/src/core/docs_write_filter.rs:1165-1239#document_paths]
+remain outside this audit, as in earlier releases. [src: file: backend/src/core/docs_write_filter.rs#document_paths]
 On Unix, Git's NUL-delimited filename bytes are kept intact for filesystem
 access, including non-UTF-8 names. Diagnostics preserve ordinary Unicode names;
 invalid names, control characters and literal backslashes use an explicit
 `[escaped path bytes]` label with byte escapes instead of replacement characters.
 The label is never used to open a file. Platforms without Unix byte paths keep
-the UTF-8 conversion and fail explicitly if a Git path cannot be represented. [src: file: backend/src/core/docs_write_filter.rs:1122-1163#native_document_path]
+the UTF-8 conversion and fail explicitly if a Git path cannot be represented. [src: file: backend/src/core/docs_write_filter.rs#native_document_path]
 After the step, it checks new or changed text for credential
 patterns and overlaps with the run's sensitive-file scan: either one fails the
 step, and the rejection names the file and the line, never the content. A
 rejected audit also drops the step's quota wait, which would run it again over
-the rejected content. [src: file: backend/src/core/docs_write_filter.rs:104-120#check_docs_content]
+the rejected content. [src: file: backend/src/core/docs_write_filter.rs#check_docs_content]
 
 A long run (32 characters or more among letters, digits and `_ - / + =`, at
 least 15 % digits, as a whole or in a part between `=` or `/`, so that a name
@@ -57,7 +57,7 @@ Kronn pins that place in a worktree it manages. In a checkout it does not
 manage, the checkout's own configuration can move it: a value is then forgotten
 only if the remote publishes it in a `.env*` file, possibly at another path.
 Without a tip (no `repo_url`, a fetch that failed), or when the worktree is
-refused, nothing is forgotten (KT-2280). [src: file: backend/src/core/docs_write_filter.rs:461-466#forget_published] [src: file: backend/src/core/docs_write_filter.rs:680-689#scan_sensitive_files]
+refused, nothing is forgotten (KT-2280). [src: file: backend/src/core/docs_write_filter.rs#forget_published] [src: file: backend/src/core/docs_write_filter.rs#scan_sensitive_files]
 Any other run fails nothing: the step stands, and the run records, per step,
 the documents and the lines that hold one (50 documents and 5 lines each at
 most, then a count; never the content). A rejected document still lists its
@@ -78,7 +78,7 @@ shorter than 32 characters and reworded, a part of it without a digit and
 in one case, or in a sensitive file over 4 MiB, which is read by lines only),
 is reported and not blocked. A step
 cancelled or stopped by a guard while it runs is not audited at all
-(KT-1796). [src: file: backend/src/core/docs_write_filter.rs:127-163#possible_secret_lines] [src: file: backend/src/workflows/runner.rs:99-127#possible_secrets_report] [src: file: frontend/src/lib/docsPossibleSecrets.ts:49-54#runPossibleSecrets]
+(KT-1796). [src: file: backend/src/core/docs_write_filter.rs#possible_secret_lines] [src: file: backend/src/workflows/runner.rs#possible_secrets_report] [src: file: frontend/src/lib/docsPossibleSecrets.ts#runPossibleSecrets]
 Unchanged content that was already modified, staged or untracked before the
 step is outside this audit. Changes committed during the step are still checked.
 In a changed document, only the lines the step added are checked: a line the
@@ -96,11 +96,11 @@ Either way a run fetches it at most once every 15 minutes.
 A key body added under a PEM header the document already held is still
 rejected, and so is a value added under a keyword line the document already
 held (`password:` then `"hunter2-prod"`): the patterns that span a newline run
-on the full text and count when they end on an added line. [src: file: backend/src/core/docs_write_filter.rs:751-762#added_lines_only] [src: file: backend/src/core/docs_write_filter.rs:956-960#lines_at_commit]
+on the full text and count when they end on an added line. [src: file: backend/src/core/docs_write_filter.rs#added_lines_only] [src: file: backend/src/core/docs_write_filter.rs#lines_at_commit]
 A document's size alone is not a leak signal. Fingerprinting uses a streaming
 hash; the post-step check retains at most 16 MiB per file and inspects the same
 bytes that were hashed. An unchanged larger file is allowed; a changed larger
-file fails with an explicit incomplete-audit diagnostic and remains intact. [src: file: backend/src/core/docs_write_filter.rs:1084-1124#MAX_AUDIT_BUFFER_BYTES] [src: file: backend/src/core/docs_write_filter.rs:1310-1425#audit_docs_writes]
+file fails with an explicit incomplete-audit diagnostic and remains intact. [src: file: backend/src/core/docs_write_filter.rs#MAX_AUDIT_BUFFER_BYTES] [src: file: backend/src/core/docs_write_filter.rs#audit_docs_writes]
 
 The audit never restores, deletes, stages or commits files. A change observed
 during the step may have been written concurrently by a person or another
@@ -109,7 +109,7 @@ the step, clear its condition action and stop normal workflow continuation.
 The persisted step output names the paths and detection reasons without
 copying suspected credentials. Files and index entries remain available for
 inspection. An incomplete snapshot prevents the agent launch; an incomplete
-post-step audit also fails the step. [src: file: backend/src/workflows/runner.rs:80-89#fail_document_audit] [src: file: backend/src/workflows/runner.rs:3342-3349#preparation_error] [src: file: backend/src/workflows/runner.rs:3567-3634#audit_docs_writes_asking_upstream]
+post-step audit also fails the step. [src: file: backend/src/workflows/runner.rs#fail_document_audit] [src: file: backend/src/workflows/runner.rs:3342-3349#preparation_error] [src: file: backend/src/workflows/runner.rs:3567-3634#audit_docs_writes_asking_upstream]
 
 Explicit failure compensation and workspace hooks keep their existing
 behavior. This audit is a post-step check, not a sandbox: it cannot undo an

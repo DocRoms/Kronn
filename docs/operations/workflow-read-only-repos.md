@@ -23,8 +23,8 @@ includes external Git metadata for linked worktrees. Missing/non-Git paths,
 permission-pattern characters, overlap with the working directory, unsupported
 agents and native Windows launches are rejected before dispatch. The list does
 not accept workflow template expressions.
-[src: file: backend/src/agents/read_only_repos.rs:3164-3403#resolve_with_dirs]
-[src: file: backend/src/agents/read_only_repos.rs:4343-4378#canonical_directory]
+[src: file: backend/src/agents/read_only_repos.rs#resolve_with_dirs]
+[src: file: backend/src/agents/read_only_repos.rs#canonical_directory]
 [src: file: backend/src/api/workflow_step_schema.json:18#read_only_repos]
 
 Claude receives `--add-dir` together with `Edit` deny rules and sandbox
@@ -70,9 +70,9 @@ Both the default [ACP adapters](acp-adapters.md) and the direct CLI route use
 this policy, overriding `full_access`. The Claude process cannot inherit the
 container sandbox-bypass marker when a mandatory sandbox policy is present.
 [src: file: backend/src/agents/runner.rs:5682-5683#read_only_repos]
-[src: file: backend/src/agents/runner.rs:6569-6572#adapter_launch_args]
+[src: file: backend/src/agents/runner.rs#adapter_launch_args]
 [src: file: backend/src/agents/runner.rs:5847-5849#launch_policy]
-[src: file: backend/src/agents/read_only_repos.rs:3776-3786#apply]
+[src: file: backend/src/agents/read_only_repos.rs#apply]
 [src: file: backend/src/agents/runner.rs:17205-17214#sandbox_required]
 [src: file: backend/src/agents/runner.rs:17472-17476#CLAUDE_CODE_BUBBLEWRAP]
 [src: file: backend/src/acp/codex_adapter.rs:160-177#worker_args]
@@ -82,7 +82,7 @@ All Codex `exec` launches, with or without `--strict-config`, receive one
 applicable, its `KRONN_HOST_HOME` alias for `/host-home`. The same launcher
 handles direct CLI, adapter, worker and resumed turns. Path keys are serialized
 as TOML; identical aliases are deduplicated.
-[src: file: backend/src/agents/runner.rs:17034-17053#codex_project_trust_override]
+[src: file: backend/src/agents/runner.rs#codex_project_trust_override]
 [src: file: backend/src/agents/runner.rs:17214-17229#is_codex]
 
 The principal's 2026-09-28 check found that Codex 0.156.1 rejects the previous
@@ -125,8 +125,8 @@ two launch routes (the direct CLI and the ACP adapter) build their arguments fro
 the same policy at every launch, so a revoke applies from the next turn; revoking
 a `code` grant (or lowering the trust level that gave it) also stops the room's
 running turn, which still holds the checkout open.
-[src: file: backend/src/agents/read_only_repos.rs:3296-3367#resolve_room]
-[src: file: backend/src/api/discussions/messaging.rs:1871-1900#stop_running_turn]
+[src: file: backend/src/agents/read_only_repos.rs#resolve_room]
+[src: file: backend/src/api/discussions/messaging.rs#stop_running_turn]
 
 A writable root never opens what a later program runs or what is secret, whether
 or not the path exists when the turn starts:
@@ -300,8 +300,8 @@ or not the path exists when the turn starts:
   whole: two real-sandbox tests (`sandbox-exec`, `bwrap`) assert that read fails
   while the read at the real path succeeds. The details are in
   [agent-vault-protection](../architecture/agent-vault-protection.md).
-  [src: file: backend/src/agents/read_only_repos.rs:1027-1047#skipped_whole]
-  [src: file: backend/src/agents/read_only_repos.rs:1121-1139#walk_cut_refusal]
+  [src: file: backend/src/agents/read_only_repos.rs#skipped_whole]
+  [src: file: backend/src/agents/read_only_repos.rs#walk_cut_refusal]
 - **The Kronn data directory** (and the backup directory): a checkout that holds it
   (a dotfiles repository registered at `$HOME`) is never opened for editing. The
   directories are in `denyWrite` of a launch only when the vault protection is on
@@ -327,9 +327,9 @@ Claude Code or Codex Agent step whose rendered prompt contains that path gets
 it as a read-only directory under the policy above, without the Git checkout
 requirement: `--add-dir`, `Edit` deny rule and sandbox `denyWrite` for Claude,
 an explicit `read` entry for Codex. Other agents receive no grant.
-[src: file: backend/src/core/run_dirs.rs:184-192#ensure]
-[src: file: backend/src/workflows/steps.rs:398-419#artifacts_read_only_dirs]
-[src: file: backend/src/agents/read_only_repos.rs:3164-3195#resolve_with_dirs]
+[src: file: backend/src/core/run_dirs.rs#ensure]
+[src: file: backend/src/workflows/steps.rs#artifacts_read_only_dirs]
+[src: file: backend/src/agents/read_only_repos.rs#resolve_with_dirs]
 
 ```json
 [
@@ -346,7 +346,7 @@ is removed when the run ends, the same moment as its worktree, and at startup
 for a run that ended, was deleted, or stayed interrupted past that TTL.
 A gate rejection ends the run without executing it again: its directory goes
 at the next startup.
-[src: file: backend/src/workflows/run_artifacts.rs:39-60#keeps_directory]
+[src: file: backend/src/workflows/run_artifacts.rs#keeps_directory]
 
 **A run without a project** works in an empty directory of its own (KT-2572),
 `<base>/kronn-run-scratch/<key>/<run id>/main`, never in the system's temporary
@@ -359,7 +359,7 @@ can be made, the run is refused and names `KRONN_RUN_ARTIFACTS_DIR`. An Exec ste
 still needs a project. The step editor's Test button gets a directory for the
 time of the test. Off unix the directory is made and removed by path, and one a
 crash left behind stays.
-[src: file: backend/src/core/run_dirs.rs:222-246#ensure_scratch]
+[src: file: backend/src/core/run_dirs.rs#ensure_scratch]
 
 Location (KT-1585): each run directory (`<root>/<run id>`, owner-only) lives
 **outside** the Kronn data directory. The vault protection (KT-1495) denies
@@ -413,14 +413,14 @@ rename, or across volumes a copy that skips links, made under a temporary name
 and renamed into place, so a crash never leaves a partial run). Failures are
 logged and the directory is left where it was. The file work runs off the
 async executor.
-[src: file: backend/src/core/run_dirs.rs:62-106#resolve_root]
-[src: file: backend/src/core/run_dirs.rs:110-124#refusal]
-[src: file: backend/src/core/run_dirs.rs:148-174#open_root]
-[src: file: backend/src/core/run_dirs.rs:328-336#open_run_dir]
+[src: file: backend/src/core/run_dirs.rs#resolve_root]
+[src: file: backend/src/core/run_dirs.rs#refusal]
+[src: file: backend/src/core/run_dirs.rs#open_root]
+[src: file: backend/src/core/run_dirs.rs#open_run_dir]
 [src: file: backend/src/core/rooted_fd.rs:473-539#remove_child]
 [src: file: backend/src/workflows/run_artifacts.rs:364-405#migrate_from@use]
-[src: file: backend/src/workflows/run_artifacts.rs:209-227#move_into]
-[src: file: backend/src/workflows/run_artifacts.rs:234-266#sweep_root]
+[src: file: backend/src/workflows/run_artifacts.rs#move_into]
+[src: file: backend/src/workflows/run_artifacts.rs#sweep_root]
 
 Access across runs (KT-1587): run artifacts sit outside the data directory, so
 the vault protection does not hide them; a rule of their own does. An Agent step
@@ -458,7 +458,7 @@ setup output, a `CollectApiData` source and a Quick Exec run keep the
 historical `[... output tronqué — limite N KB ...]` suffix and write no file,
 so a collected value never carries a local path. The file goes with the run's
 directory.
-[src: file: backend/src/workflows/exec_step.rs:1849-1894#captured_text]
+[src: file: backend/src/workflows/exec_step.rs#captured_text]
 [src: file: backend/src/workflows/exec_step.rs:1874-1891#truncation_marker@use]
 
 ### Run folders on native Windows (KT-2652)
@@ -474,9 +474,9 @@ approved script copies, generated images or videos and long command output
 in the run folder. Cleanup removes a junction as an entry and leaves its
 target alone. Project pictures and declared scripts must be regular files
 without reparse points or additional hard links.
-[src: file: backend/src/core/rooted_fd/windows.rs:172-212#open_under]
-[src: file: backend/src/core/rooted_fd/windows.rs:500-511#remove_or_enter]
-[src: file: backend/src/workflows/readiness.rs:62-72#run_folder_available]
+[src: file: backend/src/core/rooted_fd/windows.rs#open_under]
+[src: file: backend/src/core/rooted_fd/windows.rs#remove_or_enter]
+[src: file: backend/src/workflows/readiness.rs#run_folder_available]
 [src: url: https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntifs/nf-ntifs-ntcreatefile]
 
 ### Approved repository scripts (KT-918)
@@ -489,8 +489,8 @@ then records each file's SHA-256: the person saving approves that content.
 A save through an agent (a bridge token or a Kronn agent tool) checks the
 paths but leaves an empty hash empty, so the step refuses to run ("no
 approved hash") until a human saves the workflow from the UI.
-[src: file: backend/src/core/approved_scripts.rs:88-134#read_declared]
-[src: file: backend/src/core/approved_scripts.rs:213-226#prepare_copy]
+[src: file: backend/src/core/approved_scripts.rs#read_declared]
+[src: file: backend/src/core/approved_scripts.rs#prepare_copy]
 
 ```json
 {"name": "framing", "step_type": {"type": "Exec"}, "exec_command": "node",
@@ -510,10 +510,10 @@ runs with the copy as its working directory, so `node <declared path>` and a
 helper loaded through `process.cwd()` or the script's own directory come from
 the copy. The run's checkout is in `KRONN_WORKTREE`, the copy in
 `KRONN_APPROVED_SCRIPTS_DIR`. The setup command still runs in the checkout.
-[src: file: backend/src/workflows/exec_step.rs:256-276#approved_script_child]
-[src: file: backend/src/workflows/exec_step.rs:280-304#prepare_approved_scripts]
+[src: file: backend/src/workflows/exec_step.rs#approved_script_child]
+[src: file: backend/src/workflows/exec_step.rs#prepare_approved_scripts]
 [src: file: backend/src/workflows/exec_step.rs:1072-1084#approved_copy]
-[src: file: backend/src/workflows/exec_step.rs:256-262#approved_script_child]
+[src: file: backend/src/workflows/exec_step.rs#approved_script_child]
 
 Limits: only the declared files are verified. Absolute imports, paths built
 from `KRONN_WORKTREE` and interpreter search paths outside the copy are not
@@ -528,8 +528,8 @@ path, since the cwd is the copy. The copy goes with the artifacts directory.
 The automated policy and dispatch regressions use temporary repositories and
 fake CLI processes. They verify declarations and arguments; they do not prove
 vendor sandbox enforcement.
-[src: file: backend/src/agents/read_only_repos.rs:4396-4417#fixture]
-[src: file: backend/tests/adapter_worker_policy.rs:41#default_adapters_and_explicit_fallback_keep_worker_spawn_boundaries]
+[src: file: backend/src/agents/read_only_repos.rs#fixture]
+[src: file: backend/tests/adapter_worker_policy.rs#default_adapters_and_explicit_fallback_keep_worker_spawn_boundaries]
 
 The dispatch regression checks initial and resumed Codex adapter arguments:
 options occur once, repeated `-c` flags have distinct keys, the project MCP
@@ -540,8 +540,8 @@ including ordinary non-strict and direct launches. Unit coverage checks host
 aliases, duplicate aliases and path escaping.
 [src: file: backend/tests/adapter_worker_policy.rs:207-237#trust_overrides]
 [src: file: backend/tests/adapter_worker_policy.rs:240-330#config_keys]
-[src: file: backend/src/agents/runner_test_tests_up.rs:13701-13766#codex_project_trust_override_preserves_paths_and_host_alias]
-[src: file: backend/src/acp/codex_adapter.rs:301-313#codex_project_mcp_override]
+[src: file: backend/src/agents/runner_test_tests_up.rs#codex_project_trust_override_preserves_paths_and_host_alias]
+[src: file: backend/src/acp/codex_adapter.rs#codex_project_mcp_override]
 
 Run the opt-in host probe with authenticated Claude Code and Codex installations
 and OS sandbox privileges:
@@ -555,7 +555,7 @@ checks externally read values from Read (or the Codex equivalent), Git history,
 head and grep, records the OS rejection of a subprocess write, checks a protected
 file is unchanged, and verifies a worktree write. Review the printed receipt
 for the built-in Edit/Write denial.
-[src: file: backend/tests/workflow_read_only_repos_probe.rs:7-158#workflow_read_only_repos_live_probe]
+[src: file: backend/tests/workflow_read_only_repos_probe.rs#workflow_read_only_repos_live_probe]
 
 The KT-806 worker could not run a nested macOS sandbox: invoking
 `codex sandbox macos --help` returned `sandbox-exec: sandbox_apply: Operation not
@@ -573,7 +573,7 @@ linked to the project. Nothing is declared in the audit. The links, and for an
 audit an agent opened the grants of every room behind it, are read again at each
 step: an unlinked repository or a revoked grant closes at the next one. The same
 decision writes what the prompt says of each repository.
-[src: file: backend/src/api/audit/linked_reach.rs:56-74#plan]
+[src: file: backend/src/api/audit/linked_reach.rs#plan]
 
 A repository stays closed, with the reason in the prompt, when it is a URL, a path
 through a link, not the root of a Git checkout, overlaps the audited project or
@@ -588,8 +588,8 @@ Kronn's data, or holds another project registered in Kronn. The audit goes on.
 Claude Code gets no `--add-dir`: in `acceptEdits` an added directory accepts `cp` and
 `mv`, and its skills are loaded. The shell is closed because a `grep -r` there prints a
 file that a `Read` rule denies (checked on Claude Code 2.1.358). `Grep` and `Glob` stay.
-[src: file: backend/src/agents/read_only_repos.rs:4181-4215#claude_linked_settings]
-[src: file: backend/src/agents/read_only_repos.rs:4219-4237#codex_linked_hidden]
+[src: file: backend/src/agents/read_only_repos.rs#claude_linked_settings]
+[src: file: backend/src/agents/read_only_repos.rs#codex_linked_hidden]
 
 At Full access an agent runs outside Kronn's confinement, as everywhere else: it can
 read a linked repository, and nothing but its prompt keeps it from writing there.

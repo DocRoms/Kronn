@@ -9,7 +9,7 @@ contracts. An Artifact is the same persisted resource; renaming its product
 label does not migrate or duplicate it. Code identifiers keep
 “page” for that domain model (`live_page_*`, `page_*`, `/api/pages`).
 [src: file: frontend/src/lib/i18n/locales/en.ts:403-404#nav.pages]
-[src: file: frontend/src/lib/live-page-navigation.ts:50-55#standaloneLivePageUrl]
+[src: file: frontend/src/lib/live-page-navigation.ts#standaloneLivePageUrl]
 
 ## Portable JSON bundles
 
@@ -33,11 +33,11 @@ truncated. Historical HTML revisions, run/publication history and discussion
 links are not included. A bare export reads only the page, its current revision
 and its dataset definitions: no value or point is loaded, and the 64 MiB
 estimate counts that exported metadata.
-[src: file: backend/src/models/artifact_portability.rs:9-52#ArtifactBundlePoint]
-[src: file: backend/src/models/artifact_portability.rs:54-74#ArtifactBundle]
-[src: file: backend/src/api/artifact_portability.rs:26-29#MAX_BUNDLE_ITEMS]
-[src: file: backend/src/api/artifact_portability.rs:73-78#export_bare_page]
-[src: file: backend/src/api/artifact_portability.rs:173-182#export_bundle]
+[src: file: backend/src/models/artifact_portability.rs#ArtifactBundlePoint]
+[src: file: backend/src/models/artifact_portability.rs#ArtifactBundle]
+[src: file: backend/src/api/artifact_portability.rs#MAX_BUNDLE_ITEMS]
+[src: file: backend/src/api/artifact_portability.rs#export_bare_page]
+[src: file: backend/src/api/artifact_portability.rs#export_bundle]
 
 Import is available in the library and in a workflow's publishing step before
 the library is activated. The user selects a project and reviews each planned
@@ -151,25 +151,25 @@ the plan decided, never matched again. The preview counts the
 rewrites (`pasted_ids_replaced`). The MCP `workflow_clone` exports
 with `follow_cited=false` and imports with `keep_pasted`, so a clone's scripts
 keep calling the originals.
-[src: file: backend/src/core/export_graph.rs:228-230#walk]
-[src: file: backend/src/core/export_graph.rs:315-317#rows]
-[src: file: backend/src/core/export_report.rs:419-422#report]
-[src: file: backend/src/core/export_report.rs:263-266#replace_pasted_ids]
-[src: file: backend/src/core/export_report.rs:576-579#replace_pasted_ids_in_files]
-[src: file: backend/src/core/skill_bundle.rs:288-291#same_but_pasted]
-[src: file: backend/src/core/binding_bundle.rs:440-442#apply_decided]
-[src: file: backend/src/core/bridge_token.rs:1935-1939#ReadScope]
-[src: file: backend/src/core/bridge_token.rs:1966-1971#keeps_whole]
-[src: file: backend/src/db/resource_identities.rs:85-85#CopyKind]
-[src: file: backend/src/db/resource_identities.rs:133-138#copy_is_live]
-[src: file: backend/src/db/resource_identities.rs:152-155#record_import_copy]
-[src: file: backend/src/db/resource_identities.rs:172-176#import_copies]
-[src: file: backend/src/api/artifact_portability.rs:226-226#export_bundle_masked]
-[src: file: backend/src/api/artifact_portability/import.rs:537-540#remap_value_counted]
+[src: file: backend/src/core/export_graph.rs#walk]
+[src: file: backend/src/core/export_graph.rs#rows]
+[src: file: backend/src/core/export_report.rs#report]
+[src: file: backend/src/core/export_report.rs#replace_pasted_ids]
+[src: file: backend/src/core/export_report.rs#replace_pasted_ids_in_files]
+[src: file: backend/src/core/skill_bundle.rs#same_but_pasted]
+[src: file: backend/src/core/binding_bundle.rs#apply_decided]
+[src: file: backend/src/core/bridge_token.rs#ReadScope]
+[src: file: backend/src/core/bridge_token.rs#keeps_whole]
+[src: file: backend/src/db/resource_identities.rs#CopyKind]
+[src: file: backend/src/db/resource_identities.rs#copy_is_live]
+[src: file: backend/src/db/resource_identities.rs#record_import_copy]
+[src: file: backend/src/db/resource_identities.rs#import_copies]
+[src: file: backend/src/api/artifact_portability.rs#export_bundle_masked]
+[src: file: backend/src/api/artifact_portability/import.rs#remap_value_counted]
 [src: file: backend/src/api/artifact_portability/import.rs:1052-1055#identical]
-[src: file: frontend/src/components/ExportCitedDialog.tsx:41-50#ExportCitedDialog]
-[src: file: frontend/src/hooks/useExportFile.tsx:100-101#rebuild]
-[src: file: backend/scripts/disc-introspection-mcp.py:9600-9615#call_workflow_clone]
+[src: file: frontend/src/components/ExportCitedDialog.tsx#ExportCitedDialog]
+[src: file: frontend/src/hooks/useExportFile.tsx#rebuild]
+[src: file: backend/scripts/disc-introspection-mcp.py#call_workflow_clone]
 [src: file: backend/src/api/artifact_portability/import.rs:802-804#approved_quick_exec_ids]
 [src: file: backend/src/api/artifact_portability/import.rs:1220-1222#digest]
 [src: file: frontend/src/components/ArtifactImportDialog.tsx:104#setApprovedExecIds]
@@ -184,7 +184,7 @@ recipient's configured connection and reopen the Artifact before checking that
 default; do not infer the viewer from an imported identity snapshot.
 [src: file: backend/src/api/artifact_portability.rs:144-148#has_current]
 [src: file: backend/src/api/artifact_portability/import.rs:1426#initial]
-[src: file: frontend/src/lib/live-page-sandbox.ts:327-346#runtimeData]
+[src: file: frontend/src/lib/live-page-sandbox.ts#runtimeData]
 
 Configured connections, their stored credentials, agent-library entries and
 local files are not bundled. Definitions retain those references; preview lists missing known
@@ -217,8 +217,8 @@ its variable's name: it holds no literal (KT-2126)
 [src: file: backend/src/core/script_code.rs:23#CODE_LINE]. One of its values can be kept
 only when its bounds are certain and the export's masks, run again on the rest,
 find nothing more there; the dialog shows that rest, which the file then holds.
-[src: file: backend/src/core/export_keep.rs:402#opened]
-[src: file: backend/src/core/export_keep.rs:254#keep]
+[src: file: backend/src/core/export_keep.rs#opened]
+[src: file: backend/src/core/export_keep.rs#keep]
 
 Every string of those definitions is read: each is exported as JSON and walked
 with a rule table that says how a field is read (header map, argv, shell line,
@@ -228,10 +228,10 @@ same masking applies to a workflow export, a single Quick Prompt export and a
 repository render, except that a render replaces a secret inside free text by a
 `secret://NAME` reference itself and keeps the rest of the text. A field that
 cannot take the marker back fails the export with a message instead.
-[src: file: backend/src/core/export_secrets.rs:4294-4326#redact_as]
+[src: file: backend/src/core/export_secrets.rs#redact_as]
 The selected project applies to newly created automation definitions and
 Artifact action scopes. A deliberately reused local definition is unchanged.
-[src: file: backend/src/api/artifact_portability/import.rs:471-475#remap_value]
+[src: file: backend/src/api/artifact_portability/import.rs#remap_value]
 
 `GET /api/pages/{id}/export`, `POST /api/pages/import/preview` and
 `POST /api/pages/import` retain the established Artifact API naming. Import requires
@@ -273,7 +273,7 @@ Workflow run when that provenance still exists. A publication that changes no
 dataset at all writes no ledger entry (KT-1819), so the timeline lists data
 updates; the "Synced" time next to it is the Artifact's `last_published_at`, which
 every successful publication moves, changed or not.
-`[src: file: frontend/src/pages/PagesPage.tsx:1162-1163#lastRefreshAt]`
+`[src: file: frontend/src/pages/PagesPage.tsx#lastRefreshAt]`
 Every enabled linked Workflow also exposes a compact run
 action in this control; disabled Workflows remain visible but cannot be launched
 until the operator enables them from the Workflow screen.
@@ -331,7 +331,7 @@ the message clears only its source anchor and preserves the Artifact and its
 discussion link. Streamed previews without a persisted message id do not offer
 this action.
 [src: file: backend/src/api/live_pages.rs:609-627#source_message_id]
-[src: file: frontend/src/hooks/useDocArtifact.ts:27#create]
+[src: file: frontend/src/hooks/useDocArtifact.ts#create]
 [src: file: frontend/src/components/DocPreview.tsx:157#DocPreviewArtifact]
 
 ### Run folders (KT-1990)
@@ -358,8 +358,8 @@ The writing routes are human only: they are not bridge-token routes and refuse
 a caller marked as an agent. The comparison (`…/step-shadows`) carries, per
 execution, its HTML state (`html`: `none`, `complete`, `cut_unclosed_fence`,
 `cut_no_closing_tag`, `cut_output`) and the id of its Artifact.
-[src: file: backend/src/api/step_artifacts.rs:183-266#ensure]
-[src: file: backend/src/db/step_artifacts.rs:127-164#list_folders]
+[src: file: backend/src/api/step_artifacts.rs#ensure]
+[src: file: backend/src/db/step_artifacts.rs#list_folders]
 
 **The library** shows one folder per run, `<workflow> · run #N` (run #1 is the
 workflow's oldest run, as the batch folders count; two runs that started at
@@ -371,7 +371,7 @@ sidebar: the chevron opens it (it opens by itself while it holds the Artifact
 shown, and while the library search holds a query, as the project groups do),
 its « … » menu offers **Open in mosaic** and **Delete the folder**. Its
 count is the rows it lists (search applied, archived Artifacts left out).
-[src: file: frontend/src/lib/stepArtifacts.ts:29-43#visibleRunFolders]
+[src: file: frontend/src/lib/stepArtifacts.ts#visibleRunFolders]
 [src: file: frontend/src/pages/PagesPage.tsx:1128-1154#runSections@use]
 
 **Lifetime.** Deleting one Artifact drops its link (foreign key `ON DELETE
@@ -381,10 +381,10 @@ transaction as the runs; the confirmations count them apart from the run's
 working files. `DELETE /api/workflows/{id}/runs/{run_id}` deletes only a run of
 workflow `id`: a run of another workflow, or an unknown one, answers `Run not
 found` and nothing is deleted.
-[src: file: backend/src/api/workflows.rs:11088-11117#delete_run]
+[src: file: backend/src/api/workflows.rs#delete_run]
 A link names its run in `run_retention::REFERENCING_COLUMNS`, so retention
 never trims nor deletes such a run.
-[src: file: backend/src/db/step_artifacts.rs:198-207#delete]
+[src: file: backend/src/db/step_artifacts.rs#delete]
 [src: file: backend/src/db/run_retention.rs:58#step_execution_artifacts]
 
 ## Domain model
@@ -408,7 +408,7 @@ renders the selected revision and the current draft side by side on wide screens
 using the same static isolated HTML policy as Project Code; it has no Artifact
 action bridge. An explicit restore-to-draft action remains separate from the
 comparison. Restoring does not mutate history: saving the restored draft creates
-another immutable revision. `[src: file: frontend/src/components/HtmlCodeEditor.tsx:91-142#HtmlRevisionDiff]`
+another immutable revision. `[src: file: frontend/src/components/HtmlCodeEditor.tsx#HtmlRevisionDiff]`
 
 ### HTML weight
 
@@ -458,7 +458,7 @@ before the limit are neither changed nor rejected on read, but a collection
 already over it refuses every later upsert, even of one small item, since the
 merged result is what is checked: its PublishPageData step fails until a Replace
 or a Clear brings the dataset back under the limit.
-`[src: file: backend/src/db/live_pages.rs:1328-1334#max_dataset_write_bytes]`
+`[src: file: backend/src/db/live_pages.rs#max_dataset_write_bytes]`
 
 JSON is the dataset payload format. Snapshot and collection values are stored
 as one JSON value. Time-series observations are stored as individual rows so a
@@ -478,7 +478,7 @@ A dataset can be emptied, re-limited and deleted after creation:
 - **Limits.** `PATCH /api/pages/{id}/datasets/{name}` with `max_points` and/or
   `max_age_days` (`null` lifts the age limit) prunes the points beyond the new
   limits in the same transaction, then moves the Artifact to a new data revision
-  when anything was removed. `[src: file: backend/src/db/live_page_datasets.rs:255-293#update_live_page_dataset_limits]`
+  when anything was removed. `[src: file: backend/src/db/live_page_datasets.rs#update_live_page_dataset_limits]`
 - **Delete.** `DELETE /api/pages/{id}/datasets/{name}` removes the dataset and
   its points. It is refused (`conflict`) with the list of references while a
   saved workflow's `PublishPageData` step writes it (target matched by id, live
@@ -487,14 +487,14 @@ A dataset can be emptied, re-limited and deleted after creation:
   and returns the references it went past. The check and the deletion share
   one transaction: a publication lands before (and is deleted) or after (and
   fails with "Unknown dataset"). A workflow page target written as a runtime
-  template cannot be matched. `[src: file: backend/src/db/live_page_datasets.rs:58-86#targets_page]`
-  `[src: file: backend/src/db/live_page_datasets.rs:212-236#delete_live_page_dataset]`
+  template cannot be matched. `[src: file: backend/src/db/live_page_datasets.rs#targets_page]`
+  `[src: file: backend/src/db/live_page_datasets.rs#delete_live_page_dataset]`
 - **Usage.** `GET /api/pages/{id}/dataset-usage` returns, per dataset, its
   writers, whether the HTML names it, and its bound buttons; the data panel
   shows it next to each dataset's size and last write, with Empty, Delete and
   (time series) limit controls behind confirmations.
-  `[src: file: backend/src/db/live_page_datasets.rs:162-177#list_live_page_dataset_usage]`
-  `[src: file: frontend/src/components/LivePageDatasetControls.tsx:40-41#LivePageDatasetControls]`
+  `[src: file: backend/src/db/live_page_datasets.rs#list_live_page_dataset_usage]`
+  `[src: file: frontend/src/components/LivePageDatasetControls.tsx#LivePageDatasetControls]`
 
 Who may do what: a human may do all four. A bridge token (MCP
 `page_delete_dataset`) may delete only a dataset nothing references, within its
@@ -505,19 +505,19 @@ caller.
 None of these touch what a trusted button's approval fingerprint covers (the
 block and the workflow definition), so approvals stay valid; deleting a dataset
 a button binds needs `force`, after which that button fails at launch.
-`[src: file: backend/src/api/live_pages.rs:779-811#delete_dataset]`
-`[src: file: backend/src/api/live_pages.rs:815-848#update_dataset]`
-`[src: file: backend/scripts/disc-introspection-mcp.py:8876-8883#call_page_delete_dataset]`
+`[src: file: backend/src/api/live_pages.rs#delete_dataset]`
+`[src: file: backend/src/api/live_pages.rs#update_dataset]`
+`[src: file: backend/scripts/disc-introspection-mcp.py#call_page_delete_dataset]`
 
 CSV export normalizes that retained JSON into tabular rows: top-level arrays
 become rows, a single array inside an object envelope is expanded while scalar
 metadata is repeated, parallel nested arrays are zipped by index, and matrix
 arrays receive stable `column_N` headers. Time-series exports apply the same
 normalization per observation and retain `observed_at` plus
-`workflow_run_id`. `[src: file: frontend/src/lib/live-page-csv.ts:1-106#ExportCell]` The
+`workflow_run_id`. `[src: file: frontend/src/lib/live-page-csv.ts#ExportCell]` The
 export uses a semicolon for French and Spanish UI locales so spreadsheet tools
 configured with those regional separators open columns directly; other locales
-keep the standard comma. `[src: file: frontend/src/pages/PagesPage.tsx:812-836#exportDatasetCsv]`
+keep the standard comma. `[src: file: frontend/src/pages/PagesPage.tsx#exportDatasetCsv]`
 
 ## Theme and refresh behavior
 
@@ -527,7 +527,7 @@ do not reload the iframe. Artifacts can style explicit `light` and `dark` values
 on their root element. A `prefers-color-scheme` fallback should exclude an
 explicit light value, for example with `:root:not([data-theme="light"])`.
 Custom theme names can use the Artifact's own fallback rules.
-`[src: file: frontend/src/lib/live-page-sandbox.ts:240-257#postLivePageTheme]`
+`[src: file: frontend/src/lib/live-page-sandbox.ts#postLivePageTheme]`
 
 A publish that changes an Artifact (API `POST /api/pages/{id}/publish` or a
 `PublishPageData` step) broadcasts the local WebSocket event
@@ -535,8 +535,8 @@ A publish that changes an Artifact (API `POST /api/pages/{id}/publish` or a
 standalone tab catch up at once and post `kronn:page-data` to the open frame
 without rebuilding it; their 30 s poll stays as a fallback. A publication that
 changes nothing broadcasts nothing.
-`[src: file: backend/src/api/live_pages.rs:988-1000#announce_page_data_changed]`
-`[src: file: frontend/src/hooks/useLivePageDataPush.ts:9-13#useLivePageDataPush]`
+`[src: file: backend/src/api/live_pages.rs#announce_page_data_changed]`
+`[src: file: frontend/src/hooks/useLivePageDataPush.ts#useLivePageDataPush]`
 
 ### Live workflow runs
 
@@ -594,7 +594,7 @@ refused.
 An Artifact without the tag costs no request and learns nothing about the
 project's workflows. Datasets stay the place for history and aggregates; the
 run list only says what is happening now.
-`[src: file: frontend/src/hooks/useLivePageRuns.ts:35-53#useLivePageRuns]`
+`[src: file: frontend/src/hooks/useLivePageRuns.ts#useLivePageRuns]`
 
 ### What a read sends (KT-2073)
 
@@ -620,8 +620,8 @@ run list only says what is happening now.
 The database read is the same: this saves the transfer, not the query. Reopening
 a 16 MB Artifact in Chromium (25/12/2026) sends 0 bytes instead of 16 MB: 0.4 s
 instead of 3.0 s at 50 Mb/s, and no real change on the same machine.
-`[src: file: backend/src/api/page_transfer.rs:36-52#page_reads]`
-`[src: file: backend/src/api/page_transfer.rs:54-68#plain_on_this_machine]`
+`[src: file: backend/src/api/page_transfer.rs#page_reads]`
+`[src: file: backend/src/api/page_transfer.rs#plain_on_this_machine]`
 
 ### Incremental read (KT-1819)
 
@@ -632,8 +632,8 @@ for what it misses. The answer is a `LivePageDataDelta`: `page` (the Artifact ro
 no HTML, no dataset), `datasets` (only the datasets changed since `since`,
 each one whole: a time series comes with all its retained points) and `full`
 (`null`, or the complete Artifact as `GET /api/pages/{id}` returns it).
-`[src: file: backend/src/models/live_pages.rs:128-132#LivePageDataDelta]`
-`[src: file: backend/src/api/live_pages.rs:146-172#data]`
+`[src: file: backend/src/models/live_pages.rs#LivePageDataDelta]`
+`[src: file: backend/src/api/live_pages.rs#data]`
 
 The changed datasets are the union of `changed_datasets_json` over the
 publication-ledger rows after `since`. With `since` equal to the current
@@ -649,17 +649,17 @@ costs. The route answers with the **full state** in `full`, and an empty
 - `revision` is given and is not the Artifact's current HTML revision (the HTML
   was updated). A caller that holds no HTML omits `revision`.
 
-`[src: file: backend/src/db/live_pages.rs:753-786#read_live_page_data]`
-`[src: file: backend/src/db/live_pages.rs:792-820#datasets_changed_since]`
+`[src: file: backend/src/db/live_pages.rs#read_live_page_data]`
+`[src: file: backend/src/db/live_pages.rs#datasets_changed_since]`
 
 Adding a dataset therefore moves the Artifact to a new data revision and tells
 open views, like deleting one; declaring an existing dataset again changes
 nothing and tells nobody. A repository re-import that replaces the datasets
 of a stored Artifact always moves the revision, even when the file declares no
 dataset, so a reader that sends no `revision` still gets the full state.
-`[src: file: backend/src/db/live_pages.rs:822-940#add_live_page_dataset]`
-`[src: file: backend/src/api/live_pages.rs:684-739#add_dataset]`
-`[src: file: backend/src/db/live_page_datasets.rs:202-210#clear_live_page_datasets]`
+`[src: file: backend/src/db/live_pages.rs#add_live_page_dataset]`
+`[src: file: backend/src/api/live_pages.rs#add_dataset]`
+`[src: file: backend/src/db/live_page_datasets.rs#clear_live_page_datasets]`
 
 Two things can be up to one full read late in an open view, because neither
 moves the data revision nor reaches the delta: the dataset limits (new limits
@@ -674,8 +674,8 @@ be placed (another Artifact id, another HTML revision, a dataset it does not
 hold). It then posts the same complete `kronn:page-data` snapshot as before,
 so Artifact HTML needs no change. Opening an Artifact, and every explicit action in the
 Artifacts view, still reads the whole Artifact.
-`[src: file: frontend/src/lib/live-page-refresh.ts:14-26#mergeLivePageData]`
-`[src: file: frontend/src/lib/live-page-refresh.ts:43-48#refreshLivePageDetail]`
+`[src: file: frontend/src/lib/live-page-refresh.ts#mergeLivePageData]`
+`[src: file: frontend/src/lib/live-page-refresh.ts#refreshLivePageDetail]`
 
 Reads of one view can overlap (an event during the 30 s poll, a full read
 while a delta is in flight, a burst of publications). Each read takes a ticket
@@ -684,7 +684,7 @@ after it was applied first. A read that fails applies nothing, so it never
 costs the view the answer of an older read, and during a burst every answer
 that arrives in order is shown. The error of the first read is shown only
 while no later read has brought the Artifact.
-`[src: file: frontend/src/lib/live-page-refresh.ts:79-103#createRequestSequence]`
+`[src: file: frontend/src/lib/live-page-refresh.ts#createRequestSequence]`
 
 Two reads can also be served out of order, so the ticket rule alone could put
 older data over newer. The exact rule for an answer that may replace the Artifact
@@ -695,8 +695,8 @@ case is a full answer from the data route whose data revision is below the
 lower. Any other answer with a lower data revision for the same Artifact and the
 same HTML is not shown; a whole-Page read (`GET /api/pages/{id}`) carries no
 `since`, so a lower one is left to the next incremental read.
-`[src: file: frontend/src/lib/live-page-refresh.ts:43-48#refreshLivePageDetail]`
-`[src: file: frontend/src/lib/live-page-refresh.ts:56-59#replacesShown]`
+`[src: file: frontend/src/lib/live-page-refresh.ts#refreshLivePageDetail]`
+`[src: file: frontend/src/lib/live-page-refresh.ts#replacesShown]`
 
 A read of another Artifact drops every read in flight, and so does a view that no
 longer shows any Artifact. In the Artifacts view a publication is followed only once
@@ -726,11 +726,11 @@ offers to read again. Saving over it sends the revision the server named as
 base, so a further revision is refused again. A caller that sends no base (the `page_update_html` tool,
 the HTTP-agent tools, a repository import) is never refused: the last save
 wins, as before.
-`[src: file: backend/src/db/live_pages.rs:569-628#update_live_page_html_from]`
-`[src: file: backend/src/api/live_pages.rs:527-544#update_html_route]`
-`[src: file: frontend/src/pages/PagesPage.tsx:735-745#toggleHtmlEditor]`
+`[src: file: backend/src/db/live_pages.rs#update_live_page_html_from]`
+`[src: file: backend/src/api/live_pages.rs#update_html_route]`
+`[src: file: frontend/src/pages/PagesPage.tsx#toggleHtmlEditor]`
 `[src: file: frontend/src/pages/PagesPage.tsx:736-763#persistHtml@use]`
-`[src: file: frontend/src/pages/PagesPage.tsx:683-700#readConflictingHtml]`
+`[src: file: frontend/src/pages/PagesPage.tsx#readConflictingHtml]`
 
 ## Dressing the action card (`kronn-action-skin`)
 
@@ -752,7 +752,7 @@ paints them. Discussion cards never read a skin.
   never executed. Top-level tokens apply to both themes; `light` / `dark`
   objects override them for that theme, picked from the host's `data-theme`
   and followed live (`dark`, `arcade`, `gotham`, `matrix` are dark).
-  `[src: file: frontend/src/lib/live-page-action-skin.ts:126-147#extractActionSkin]`
+  `[src: file: frontend/src/lib/live-page-action-skin.ts#extractActionSkin]`
   `[src: file: frontend/src/components/LivePageActionOverlay.tsx:44]`
 - **Allow-list.** Colours `surface`, `surface-alt`, `text`, `text-muted`,
   `accent`, `accent-text`, `border`, `field-bg`, `field-text`; `radius`
@@ -761,8 +761,8 @@ paints them. Discussion cards never read a skin.
   `#rgba`, `#rrggbb`, `#rrggbbaa` or numeric `rgb()` / `rgba()`. Anything
   else (names, `var()`, `url()`, `;`, `}`, unknown keys) is ignored for that
   token only. Kronn re-emits normalised values, never the Page's string.
-  `[src: file: frontend/src/lib/live-page-action-skin.ts:12-15#ACTION_SKIN_COLOR_TOKENS]`
-  `[src: file: frontend/src/lib/live-page-action-skin.ts:67-87#parseSkinColor]`
+  `[src: file: frontend/src/lib/live-page-action-skin.ts#ACTION_SKIN_COLOR_TOKENS]`
+  `[src: file: frontend/src/lib/live-page-action-skin.ts#parseSkinColor]`
 - **Fallbacks (WCAG 4.5:1).** `surface`, `surface-alt` and `text` stand or
   fall together (text must read on both; `text` and `surface` are both
   required); `text-muted` is dropped alone and reuses `text`;
@@ -772,7 +772,7 @@ paints them. Discussion cards never read a skin.
   `surface`, so the Page's text never lands on a Kronn background. The accent
   colours the card's icon and links only if it reads on both surfaces. Each theme
   is checked on its own.
-  `[src: file: frontend/src/lib/live-page-action-skin.ts:154-206#resolveActionSkin]`
+  `[src: file: frontend/src/lib/live-page-action-skin.ts#resolveActionSkin]`
 - **Never skinned.** Labels and every text (Kronn i18n), the project, state
   and values, the state chip and diagnostics (own opaque background), the run
   card, and the Launch button's presence and position. The stylesheet only
@@ -857,7 +857,7 @@ value and the Artifact the frame shows; it stores it in the host's `localStorage
 (`kronn:page-pref:<page id>:<key>`, errors swallowed) and never acts on it.
 `runtimeData` hands the stored flags back as `KronnPageData.prefs`.
 `[src: file: frontend/src/lib/live-page-sandbox.ts:652-655#KronnPagePref]`
-`[src: file: frontend/src/lib/live-page-sandbox.ts:54-60#LIVE_PAGE_PREF_KEYS]`
+`[src: file: frontend/src/lib/live-page-sandbox.ts#LIVE_PAGE_PREF_KEYS]`
 
 `TaskBoard` (zero tokens) reads or changes the planning tasks carrying the
 board tag; it refuses any task without it. The order of open cards lives in
@@ -909,14 +909,14 @@ Where a board acts (KT-2210):
   board's next run, so a moved task stays on the personal list's Page until
   then.
 
-`[src: file: backend/src/workflows/task_board_step.rs:229-231#board_task]`
-`[src: file: backend/src/workflows/task_board_step.rs:512-520#board_project]`
-`[src: file: backend/src/workflows/task_board_step.rs:541-545#board_projects]`
-`[src: file: backend/src/db/planning.rs:546-552#keep_board_tags]`
+`[src: file: backend/src/workflows/task_board_step.rs#board_task]`
+`[src: file: backend/src/workflows/task_board_step.rs#board_project]`
+`[src: file: backend/src/workflows/task_board_step.rs#board_projects]`
+`[src: file: backend/src/db/planning.rs#keep_board_tags]`
 `[src: file: backend/src/db/sql/313_task_board_tasks_join_their_project.sql:21#kt2210_board_tasks]`
 `[src: file: backend/src/db/sql/313_task_board_tasks_join_their_project.sql:65#kt2210_board_rooms]`
 `[src: file: backend/src/db/task_boards.rs:115#task_board_orders]`
-`[src: file: backend/src/workflows/task_board_step.rs:34-37#column_marker]`
+`[src: file: backend/src/workflows/task_board_step.rs#column_marker]`
 `[src: file: backend/src/core/default_todo/board.html:297#marker]`
 
 ## View parameters
@@ -931,9 +931,9 @@ tokens pass: keys `^[a-z][a-z0-9_]{0,31}$`, values `^[A-Za-z0-9_.-]{0,64}$`,
 at most 8, first occurrence wins; anything else is dropped. The embedded viewer
 and mosaic tiles have no URL of their own and send no `params` key. Parameters
 are hints for the Artifact's own rendering, never an authorization input.
-`[src: file: frontend/src/lib/live-page-navigation.ts:30-38#LIVE_PAGE_PARAM_KEY]`
-`[src: file: frontend/src/lib/live-page-navigation.ts:40-47#livePageViewParams]`
-`[src: file: frontend/src/lib/live-page-sandbox.ts:327-338#runtimeData]`
+`[src: file: frontend/src/lib/live-page-navigation.ts#LIVE_PAGE_PARAM_KEY]`
+`[src: file: frontend/src/lib/live-page-navigation.ts#livePageViewParams]`
+`[src: file: frontend/src/lib/live-page-sandbox.ts#runtimeData]`
 
 The embedded viewer, standalone Artifact and mosaic skip automatic data
 publication when the Artifact id, slug, title, data revision and dataset count
@@ -941,7 +941,7 @@ are unchanged. This preserves local state during quiet polling cycles.
 A newly loaded iframe always receives the current data. A publication that
 changes data increments the data revision and still reaches the Artifact; preserving expanded
 rows or scroll position across that render is the Artifact's responsibility.
-`[src: file: frontend/src/hooks/useLivePageActions.ts:356-370#usePublishPageDataWhenChanged]`
+`[src: file: frontend/src/hooks/useLivePageActions.ts#usePublishPageDataWhenChanged]`
 
 ## Publication contract
 
@@ -949,8 +949,8 @@ One `PublishPageData` execution contains one or more writes. The database
 applies all writes and the publication-ledger insert in one SQLite transaction.
 On the normal path the runner resolves every source before submitting the
 request. A missing source prevents that step from writing anything.
-[src: file: backend/src/workflows/publish_page_step.rs:21-37#execute_publish_page_data_step]
-[src: file: backend/src/workflows/publish_page_step.rs:105-130#build_request]
+[src: file: backend/src/workflows/publish_page_step.rs#execute_publish_page_data_step]
+[src: file: backend/src/workflows/publish_page_step.rs#build_request]
 
 ### After an upstream failure (KT-718)
 
@@ -959,7 +959,7 @@ example, if shaping page counts succeeded but generating advice failed, the
 page receives the new counts and keeps its previous advice. Requiring every
 source in the step would keep both datasets stale. The run stays failed and
 its compensation steps still see the original failure.
-[src: file: backend/src/workflows/runner/tests/partial_publish_runs.rs:131-171#publish_only_available_sources_after_failure_and_keep_the_original_failure]
+[src: file: backend/src/workflows/runner/tests/partial_publish_runs.rs#publish_only_available_sources_after_failure_and_keep_the_original_failure]
 
 The runner executes no intervening steps. It stops before an approval gate
 or a route whose decision is unknown. A cancellation, a safety stop or an
@@ -968,8 +968,8 @@ dataset. The page target, value, timestamp and deduplication key must be
 available independently. A failed producer cannot supply an error message
 or a fallback as fresh data.
 [src: file: backend/src/workflows/runner.rs:4430-4456#partial_publish]
-[src: file: backend/src/workflows/runner/partial_publish.rs:29-76#available]
-[src: file: backend/src/workflows/runner/partial_publish.rs:80-145#after_failure]
+[src: file: backend/src/workflows/runner/partial_publish.rs#available]
+[src: file: backend/src/workflows/runner/partial_publish.rs#after_failure]
 
 Each eligible subset retains the normal project check and one transaction.
 A database refusal rolls back that subset. An independent later publication
@@ -977,9 +977,9 @@ can still succeed. Append keys retain the original write positions so a
 retry can add missing data without duplicating samples. The run detail lists
 the datasets published, unavailable or refused for each attempted step.
 [src: file: backend/src/workflows/runner/partial_publish.rs:145-178#report]
-[src: file: backend/src/workflows/publish_page_step.rs:39-80#publish_request]
-[src: file: backend/src/workflows/runner/tests/partial_publish_runs.rs:174-214#filtered_append_keeps_its_original_key_and_does_not_clear_other_data]
-[src: file: frontend/src/components/workflows/PublicationNotice.tsx:34-49#PublicationNotice]
+[src: file: backend/src/workflows/publish_page_step.rs#publish_request]
+[src: file: backend/src/workflows/runner/tests/partial_publish_runs.rs#filtered_append_keeps_its_original_key_and_does_not_clear_other_data]
+[src: file: frontend/src/components/workflows/PublicationNotice.tsx#PublicationNotice]
 
 ### Operations
 
@@ -1009,10 +1009,10 @@ keeps its previous data. A stdout that starts with `{` or `[` is parsed and
 stored as the JSON value; if it does not parse, the step fails the same way.
 Other text is published as a string. The Exec output is scrubbed of the
 project's GitHub token before it reaches the run record or an Artifact.
-`[src: file: backend/src/workflows/exec_step.rs:61-63#MAX_PUBLISH_OUTPUT_BYTES]`
+`[src: file: backend/src/workflows/exec_step.rs#MAX_PUBLISH_OUTPUT_BYTES]`
 `[src: file: backend/src/workflows/exec_step.rs:1010-1015#secrets]`
-`[src: file: backend/src/workflows/publish_page_step.rs:182-195#from_exec]`
-`[src: file: backend/src/workflows/publish_page_step.rs:210-256#exec_value]`
+`[src: file: backend/src/workflows/publish_page_step.rs#from_exec]`
+`[src: file: backend/src/workflows/publish_page_step.rs#exec_value]`
 
 Every publication that changes at least one dataset increments the Artifact data
 revision once and writes one ledger row with its workflow run id when
@@ -1056,7 +1056,7 @@ Images load only from `data:` and `blob:` URIs. An image behind authentication,
 such as a Jira attachment thumbnail, is fetched by an `ApiCall` with
 `api_response: Binary` and published as a data URI; see
 [binary responses](../operations/deagent-apicall.md#binary-responses-images-and-other-files).
-[src: file: frontend/src/lib/live-page-sandbox.ts:7-18#LIVE_PAGE_CSP]
+[src: file: frontend/src/lib/live-page-sandbox.ts#LIVE_PAGE_CSP]
 
 PDF and DOCX export starts from the materialized iframe DOM, not from the stored
 HTML template. A request/response `postMessage` bridge keeps the opaque-origin
@@ -1133,7 +1133,7 @@ at its `concurrency_limit` included. That refusal is stored coded
 cannot be read back, the answer is the `launch_outcome_unknown` error: its run
 may exist, so nothing relaunches it and the card says to check the workflow's
 runs first.
-`[src: file: backend/src/api/live_page_actions.rs:216-236#workflow_launch_answer] [src: file: backend/src/workflows/concurrency.rs:227-236#coded_limit_refusal]`
+`[src: file: backend/src/api/live_page_actions.rs#workflow_launch_answer] [src: file: backend/src/workflows/concurrency.rs#coded_limit_refusal]`
 
 Action launch history retains at most 1,000 terminal rows per
 `(page_id, action_ref)`, shared across bindings and revisions. The launch involved
@@ -1144,8 +1144,8 @@ prunes terminal overflow in the same write transaction. Existing excess history
 is therefore cleaned on the next such write, not during a read or at startup.
 Reconciliation reads lifecycle metadata rather than result/step-output/stderr
 payloads. A cleanup failure rolls back the associated mutation.
-[src: file: backend/src/db/live_page_actions.rs:544-610#MAX_RETAINED_TERMINAL_LAUNCHES]
-[src: file: backend/src/db/live_page_action_retention_tests.rs:192-234#retention_and_completion_roll_back_together_and_compose_with_an_outer_transaction]
+[src: file: backend/src/db/live_page_actions.rs#MAX_RETAINED_TERMINAL_LAUNCHES]
+[src: file: backend/src/db/live_page_action_retention_tests.rs#retention_and_completion_roll_back_together_and_compose_with_an_outer_transaction]
 
 Pruning removes the Artifact launch snapshot only: shared results, result discussions,
 Page-to-discussion links and declarations remain. A row whose last snapshot aged
@@ -1153,8 +1153,8 @@ out no longer displays that historical result in the Artifact; retained runs and
 discussions remain accessible through their own history. An old pruned launch
 handle returns not-found and never falls back to a new launch. Only an explicit
 click on the still-current declaration can start another execution.
-[src: file: backend/src/db/live_page_actions.rs:546-554#MAX_RETAINED_TERMINAL_LAUNCHES]
-[src: file: backend/src/db/live_page_action_retention_tests.rs:57-107#retention_is_per_block_across_bindings_and_a_pruned_handle_never_relaunches]
+[src: file: backend/src/db/live_page_actions.rs#MAX_RETAINED_TERMINAL_LAUNCHES]
+[src: file: backend/src/db/live_page_action_retention_tests.rs#retention_is_per_block_across_bindings_and_a_pruned_handle_never_relaunches]
 
 The Artifact reads back how each row went. `GET /api/pages/{id}/action-launches`
 returns the latest launch per row (declines excluded), polled every few seconds
@@ -1171,14 +1171,14 @@ opens a fresh offer, which launches a new attempt of that row, with the
 previous launch one click away (a trusted action launches directly instead,
 see "Trusted actions" below); a Discussion card never relaunches, since a
 fence carries one intention.
-[src: file: backend/src/db/live_page_actions.rs:513-517#latest_launches_for_live_page]
-[src: file: frontend/src/lib/live-page-sandbox.ts:310-325#postLivePageActionStates]
-[src: file: frontend/src/lib/live-page-sandbox.ts:541-560#markActions]
-[src: file: frontend/src/lib/live-page-sandbox.ts:350-353#ACTION_STATE_STYLE]
-[src: file: frontend/src/hooks/useLivePageActions.ts:174-218#handleIntent]
-[src: file: frontend/src/hooks/useLivePageActions.ts:287-299#anyInFlight]
+[src: file: backend/src/db/live_page_actions.rs#latest_launches_for_live_page]
+[src: file: frontend/src/lib/live-page-sandbox.ts#postLivePageActionStates]
+[src: file: frontend/src/lib/live-page-sandbox.ts#markActions]
+[src: file: frontend/src/lib/live-page-sandbox.ts#ACTION_STATE_STYLE]
+[src: file: frontend/src/hooks/useLivePageActions.ts#handleIntent]
+[src: file: frontend/src/hooks/useLivePageActions.ts#anyInFlight]
 [src: file: frontend/src/components/LivePageActionOverlay.tsx:54#Escape]
-[src: file: frontend/src/components/DiscussionActionCard.tsx:283-285#relaunch]
+[src: file: frontend/src/components/DiscussionActionCard.tsx#relaunch]
 
 When authoring a local row move after an action succeeds, preserve the row's
 detail fields and update any separate detail dataset and in-memory index before
@@ -1187,7 +1187,7 @@ components when moving a ticket between queues; missing cached details must not
 be treated as a confirmed absence of components. Action-state marking and
 dataset delivery are separate bridge operations, so an action's `succeeded`
 state alone does not refresh those details.
-[src: file: frontend/src/lib/live-page-sandbox.ts:541-560#markActions]
+[src: file: frontend/src/lib/live-page-sandbox.ts#markActions]
 [src: file: frontend/src/lib/live-page-sandbox.ts:746-749]
 
 Authoring guidance for shared automation reports: the next action must be
@@ -1205,11 +1205,11 @@ tokens. Recheck the selected target with execution preflight before launching,
 preserve an existing execution when reassignment is possible, and present a
 resource wait separately from a failed plan. Do not send a generation request
 merely to guess whether a quota is available.
-[src: file: backend/src/models/orchestration.rs:1253-1276#TaskWorkerTier]
-[src: file: backend/src/api/orchestration.rs:23553-23754#reassign_execution]
-[src: file: backend/src/api/orchestration.rs:25129-25275#bounded_provider_quota_details]
-[src: file: backend/src/api/orchestration.rs:25531-25579#task_worker_catalogue]
-[src: file: backend/src/api/orchestration.rs:25591-25661#task_exec_prepare]
+[src: file: backend/src/models/orchestration.rs#TaskWorkerTier]
+[src: file: backend/src/api/orchestration.rs#reassign_execution]
+[src: file: backend/src/api/orchestration.rs#bounded_provider_quota_details]
+[src: file: backend/src/api/orchestration.rs#task_worker_catalogue]
+[src: file: backend/src/api/orchestration.rs#task_exec_prepare]
 
 A `user_input` value may also carry a `<page.…>` `source_ref`: when the card
 opens, `POST /api/live-page-actions/{id}/prefill` resolves it server-side for
@@ -1220,8 +1220,8 @@ overwritten. The launch runs what the reader sends. `GET /api/pages/{id}/actions
 lists only the blocks of the current revision: a block removed from the
 published HTML keeps its row for the launches that reference it, but is no
 longer offered, and its old id refuses a launch.
-[src: file: backend/src/db/live_page_actions.rs:820-863#prefill_values]
-[src: file: backend/src/db/live_page_actions.rs:494-508#list_for_live_page]
+[src: file: backend/src/db/live_page_actions.rs#prefill_values]
+[src: file: backend/src/db/live_page_actions.rs#list_for_live_page]
 
 The visible Artifacts list checks for new and renamed pages every 10 seconds
 and on return to the tab. It waits during HTML edits or an outstanding refresh.
@@ -1235,8 +1235,8 @@ rows, the bridge reopens the collapse under the row that now carries the same
 binding and the card follows it. A placeholder is shown as an example
 (`e.g. …`), since an empty field sends nothing, unless its author already
 phrased it as an example or an instruction.
-[src: file: frontend/src/lib/live-page-sandbox.ts:466-473#openSlot]
-[src: file: frontend/src/components/DiscussionActionCard.tsx:83-93#examplePlaceholder]
+[src: file: frontend/src/lib/live-page-sandbox.ts#openSlot]
+[src: file: frontend/src/components/DiscussionActionCard.tsx#examplePlaceholder]
 
 Once launched, a card tells what the run produced, the same way on an Artifact and
 in a Discussion. A workflow's steps are listed (name, type, status, duration)
@@ -1245,8 +1245,8 @@ discussions of the run's whole tree, because a `BatchQuickPrompt` step opens
 its discussions under a child batch run. Each one carries its agent's state
 and the head of its latest answer, where agents put their verdict. A launch
 whose result is a discussion reads `GET /api/discussions/{id}/outcome`.
-`[src: file: backend/src/db/run_outcome.rs:61-70#for_run]`
-`[src: file: frontend/src/components/RunOutcomePanel.tsx:24-29#RunOutcomePanel]`
+`[src: file: backend/src/db/run_outcome.rs#for_run]`
+`[src: file: frontend/src/components/RunOutcomePanel.tsx#RunOutcomePanel]`
 
 Agents learn this contract where they write Artifact HTML: the MCP manuals of
 `page_create` and `page_update_html` share one text (one block per row,
@@ -1271,15 +1271,15 @@ the shared offer, and never on a later click's card if the answer arrives
 late), and (for mosaic) keeps one tile's action state fully isolated from
 its siblings — a valid or fail-closed click in one tile never affects another,
 even when two tiles share the same `action_ref` string for different Artifacts.
-`[src: file: frontend/src/hooks/useLivePageActions.ts:86-99#useLivePageActions]`
-`[src: file: frontend/src/hooks/useLivePageActions.ts:174-179#handleIntent]`
-`[src: file: frontend/src/hooks/useLivePageActions.ts:220-227#handleChanged]`
+`[src: file: frontend/src/hooks/useLivePageActions.ts#useLivePageActions]`
+`[src: file: frontend/src/hooks/useLivePageActions.ts#handleIntent]`
+`[src: file: frontend/src/hooks/useLivePageActions.ts#handleChanged]`
 `[src: file: frontend/src/components/LivePageActionOverlay.tsx:121-133#LivePageActionCard]`
 The standalone tab and mosaic tiles have no Dashboard shell to navigate
 within, so a terminal action's "open discussion" jump opens the
 discussion's own address in a fresh same-origin tab (`noopener,noreferrer`)
 instead of switching in place; the address carries the discussion, so nothing is
-cloned across windows. `[src: file: frontend/src/lib/live-page-navigation.ts:114-120#openStandaloneDiscussion]`
+cloned across windows. `[src: file: frontend/src/lib/live-page-navigation.ts#openStandaloneDiscussion]`
 
 Workflow export bundle v2 includes each statically referenced Artifact's current
 HTML template and dataset contract, then remaps every `PublishPageData.page_id`
@@ -1294,7 +1294,7 @@ failure rolls everything back and preserves existing resources. The Artifact
 creation helper accepts the caller's transaction; starting and committing a
 separate Artifact transaction inside an import would break this guarantee.
 [src: file: backend/src/api/workflows.rs:8167-8169#create_live_page_in_transaction]
-[src: file: backend/src/db/live_pages.rs:131-263#create_live_page_in_transaction]
+[src: file: backend/src/db/live_pages.rs#create_live_page_in_transaction]
 
 Kronn-bundled declarative charts are the default. Custom JavaScript and D3 are
 an advanced escape hatch and remain subject to the same iframe, CSP, payload
@@ -1307,7 +1307,7 @@ without its card. The approval lives in `live_page_action_trusts`, never in the
 HTML, and is human only: its routes (`GET /api/pages/{id}/action-trusts`,
 `POST|DELETE /api/live-page-actions/{id}/trust`) are absent from the
 bridge-token list and the handlers refuse a bridge caller.
-[src: file: backend/src/api/live_page_actions.rs:653-665#trust]
+[src: file: backend/src/api/live_page_actions.rs#trust]
 
 - **Scope.** One declaration (`page + action_ref`), bound to a SHA-256 over the
   block (kind, target, project, values), the Artifact's project and the workflow's
@@ -1322,7 +1322,7 @@ bridge-token list and the handlers refuse a bridge caller.
   CollectApiData Quick Exec source (a run does not pin it); no `user_input`,
   `project_env` or overridable value; target, block and Artifact in one project;
   workflow enabled.
-  [src: file: backend/src/db/live_page_action_trusts.rs:152-165#AGENTLESS_STEP_TYPES]
+  [src: file: backend/src/db/live_page_action_trusts.rs#AGENTLESS_STEP_TYPES]
 - **Invalidation.** Any fingerprint difference or lost eligibility marks the
   approval invalidated with a reason, for good. SQLite triggers on `workflows`
   and `quick_apis` invalidate at write time through
@@ -1342,9 +1342,9 @@ bridge-token list and the handlers refuse a bridge caller.
   and one action allows 30 per minute.
 - **Revocation.** Deletes the row; the next click opens the card.
 [src: file: backend/src/api/live_page_actions.rs:288-295]
-[src: file: backend/src/api/workflows.rs:8326-8349#create_manual_run_coded]
-[src: file: backend/src/workflows/run_pins.rs:105-111#pin_within_with_profiles]
-[src: file: backend/src/db/live_page_action_trusts.rs:31-35#ROW_MIN_INTERVAL_SECS]
+[src: file: backend/src/api/workflows.rs#create_manual_run_coded]
+[src: file: backend/src/workflows/run_pins.rs#pin_within_with_profiles]
+[src: file: backend/src/db/live_page_action_trusts.rs#ROW_MIN_INTERVAL_SECS]
 
 Embed permission (third-party embeds) is a separate mechanism and is not
 affected by action trust.
@@ -1372,7 +1372,7 @@ on its origin (scheme, host and port, compared exactly, so
 `https://player.example.com` does not cover `https://cdn.player.example.com`
 nor `:8443`). URLs with credentials or another scheme are ignored. Adding a new
 service is a configuration change plus HTML, never an engine change.
-[src: file: frontend/src/lib/live-page-embeds.ts:20-37#parseWebUrl]
+[src: file: frontend/src/lib/live-page-embeds.ts#parseWebUrl]
 A third-party site can still refuse to be framed (`X-Frame-Options` or a CSP
 `frame-ancestors`); allowing it in Kronn does not override that, and the
 player then shows the site's own error.
@@ -1383,8 +1383,8 @@ Allowed sites. One global list per Kronn, `embed_allowed_origins` in
 normalized (lowercase host, default port dropped, IDN as punycode) and a
 malformed one rejects the whole change.
 [src: file: backend/src/models/setup.rs:81-87#embed_allowed_origins]
-[src: file: backend/src/core/embed_origins.rs:52-55#normalize_origin]
-[src: file: backend/src/api/live_pages.rs:1087-1111#change_embed_origins]
+[src: file: backend/src/core/embed_origins.rs#normalize_origin]
+[src: file: backend/src/api/live_pages.rs#change_embed_origins]
 The UI is Configuration → Artifacts → External content (Allowed sites): type an
 origin, see the exact value that will be saved, add it, or remove a
 permission. Every Artifact view, the import dialog and that section share one
@@ -1394,14 +1394,14 @@ the local WebSocket, with no origin in it (never relayed to a P2P peer); every
 open tab, a visible wall screen included, re-reads the list at once and a
 revoked site's players are unmounted. A tab also re-reads on WebSocket
 reconnect (for an event sent while it was disconnected) and on focus.
-[src: file: backend/src/api/live_pages.rs:1002-1006#announce_embed_origins_changed]
+[src: file: backend/src/api/live_pages.rs#announce_embed_origins_changed]
 Changes are sent one after the
 other, and a read that started before a change landed (or while one is in
 flight) is discarded, so a slow read can never bring back a revoked site or
 drop a confirmed one. An import that allowed sites invalidates the store the
 same way and reads the list again at once.
-[src: file: frontend/src/hooks/useEmbedAllowedOrigins.ts:74-79#changeEmbedAllowedOrigins]
-[src: file: frontend/src/hooks/useEmbedAllowedOrigins.ts:52-60#invalidateEmbedAllowedOrigins]
+[src: file: frontend/src/hooks/useEmbedAllowedOrigins.ts#changeEmbedAllowedOrigins]
+[src: file: frontend/src/hooks/useEmbedAllowedOrigins.ts#invalidateEmbedAllowedOrigins]
 
 Browser enforcement. The host, not only the overlay, limits what may be
 framed: every app document carries `frame-src` (and `child-src`) set to
@@ -1467,11 +1467,11 @@ Not enforceable: a frame that an allowed site creates inside its own page is
 governed by that site's document, not by Kronn's CSP, so an allowed site can
 itself embed other origins; Kronn controls only what the Artifact frames directly,
 redirects included.
-[src: file: backend/src/core/embed_origins.rs:254#frame_src_sources]
-[src: file: backend/src/api/live_pages.rs:962-983#embed_frame_src]
-[src: file: backend/src/api/live_pages.rs:1019-1067#document_frame_policy]
-[src: file: frontend/vite-frame-policy.ts:72#framePolicyMiddleware]
-[src: file: frontend/src/lib/served-frame-policy.ts:9#parseServedFrameSources]
+[src: file: backend/src/core/embed_origins.rs#frame_src_sources]
+[src: file: backend/src/api/live_pages.rs#embed_frame_src]
+[src: file: backend/src/api/live_pages.rs#document_frame_policy]
+[src: file: frontend/vite-frame-policy.ts#framePolicyMiddleware]
+[src: file: frontend/src/lib/served-frame-policy.ts#parseServedFrameSources]
 [src: file: .docker/nginx.conf:206-207#auth_request]
 
 Bridge. The injected script finds every `[data-kronn-embed]` (including ones
@@ -1491,12 +1491,12 @@ own cap (8) is applied by the host after its check, so refused placeholders
 never crowd out allowed ones. A fresh port always receives the full list,
 even empty. The message needs no user activation: it only positions
 host-owned content.
-[src: file: frontend/src/lib/live-page-sandbox.ts:756-785#sendEmbeds]
+[src: file: frontend/src/lib/live-page-sandbox.ts#sendEmbeds]
 [src: file: frontend/src/lib/live-page-sandbox.ts:718-727#queueEmbeds@use]
 
 Host. The relay checks the list structurally (bounded, finite rectangles, key
 grammar, URL length; a malformed clip becomes an empty one, never none)
-[src: file: frontend/src/lib/live-page-sandbox.ts:189-191#parseLivePageEmbeds], then
+[src: file: frontend/src/lib/live-page-sandbox.ts#parseLivePageEmbeds], then
 `planLivePageEmbeds` decides: nothing before the allowed sites are known; an
 allowed origin gets a player (at most 8); a valid URL from another site gets a
 warning drawn by Kronn (at most 8), naming the origin, with a "Configure
@@ -1506,7 +1506,7 @@ never added. Inside the app the current tab navigates to
 or a Back never types it in again (the legacy `#settings/artifacts?origin=…`
 redirects there); a standalone Artifact or mosaic keeps running and opens the
 settings in a new tab.
-[src: file: frontend/src/lib/live-page-embeds.ts:70-116#planLivePageEmbeds]
+[src: file: frontend/src/lib/live-page-embeds.ts#planLivePageEmbeds]
 [src: file: frontend/src/lib/live-page-navigation.ts:146-164]
 [src: file: frontend/src/routes/SettingsRoute.tsx:16-35]
 [src: file: frontend/src/lib/legacyRoutes.ts:31-38]
@@ -1515,7 +1515,7 @@ settings in a new tab.
 UI; each item is also cut with `clip-path: inset(…)` to the reported `clip`,
 which clips hit-testing too, so an Artifact control next to a clipped placeholder
 still gets its clicks (`e2e/specs/live-page-embed-clipping.spec.ts`).
-[src: file: frontend/src/lib/live-page-embeds.ts:137-153#embedPlacementStyle]
+[src: file: frontend/src/lib/live-page-embeds.ts#embedPlacementStyle]
 The layer sits at z-index 3, under the action card (4), and lets clicks
 through except on its items. Players are keyed and kept in first-seen DOM
 order, because moving an iframe reloads it: scrolling, re-clipping or
@@ -1525,7 +1525,7 @@ referrerpolicy="strict-origin-when-cross-origin"
 sandbox="allow-scripts allow-same-origin allow-popups allow-presentation">`;
 `allow-same-origin` keeps the site's own origin, cross-origin to Kronn.
 [src: file: frontend/src/components/LivePageEmbedOverlay.css:1-9]
-[src: file: frontend/src/components/LivePageEmbedOverlay.tsx:81-92#nextOrder]
+[src: file: frontend/src/components/LivePageEmbedOverlay.tsx#nextOrder]
 [src: file: frontend/src/components/LivePageEmbedOverlay.tsx:105-118#sandbox]
 
 Export and import. An exported Artifact carries `embed_origins` (omitted when
@@ -1538,7 +1538,7 @@ it was itself imported with. That last part is stored with the Artifact
 (`live_pages.declared_embed_origins`), so content built by script keeps its
 declaration through a chain of imports. It is information for the importer,
 never an authorization, and the creator's allowed sites are not exported.
-[src: file: backend/src/core/embed_origins.rs:149-172#declared_origins]
+[src: file: backend/src/core/embed_origins.rs#declared_origins]
 [src: file: backend/src/api/artifact_portability.rs:161#export_embed_origins@use]
 The import preview lists one row per distinct origin (from the HTML and the
 declaration): already allowed ("in the Artifact and already in your
@@ -1554,7 +1554,7 @@ changed meanwhile, the configuration cannot be saved), the result lists those
 sites in `not_allowed_embed_origins` with `embed_origins_error`, and the dialog
 says so before opening the Artifact.
 [src: file: frontend/src/components/ArtifactImportDialog.tsx:254#embed_origins]
-[src: file: backend/src/api/artifact_portability/import.rs:96-109#origins_to_allow]
+[src: file: backend/src/api/artifact_portability/import.rs#origins_to_allow]
 [src: file: backend/src/api/artifact_portability/import.rs:1847-1852#apply_changes]
 [src: file: backend/src/core/embed_origins.rs:217-218#MAX_EMBED_ORIGINS@use]
 [src: file: backend/src/api/artifact_portability/import.rs:1868-1872#not_allowed_embed_origins]
@@ -1614,8 +1614,8 @@ list deliberately omits outputs; expanding a run fetches its full detail and
 reports a failed detail read with a retry action. A focused navigation keeps
 the full run even when the compact list already contains its id.
 [src: file: backend/src/workflows/collect_api_data_step.rs:683-704#source_id]
-[src: file: backend/src/workflows/collect_api_data_step.rs:1151-1194#missing_required_api_keeps_its_alias_id_and_cause]
-[src: file: frontend/src/components/workflows/LoadedRunDetail.tsx:18-40#needsDetail]
+[src: file: backend/src/workflows/collect_api_data_step.rs#missing_required_api_keeps_its_alias_id_and_cause]
+[src: file: frontend/src/components/workflows/LoadedRunDetail.tsx#needsDetail]
 [src: file: frontend/src/pages/WorkflowsPage.tsx:1328-1338#focusedRun]
 
 Rolling windows use the common run-anchored time grammar in source variables,
@@ -1665,7 +1665,7 @@ coupling the template to every upstream provider response.
 
 The built-in Workflow Architect and the `kronn-internal` MCP expose the same
 sixteen step types.
-[src: file: backend/src/models/workflows.rs:1606-1624#StepType]
+[src: file: backend/src/models/workflows.rs#StepType]
 [src: file: backend/src/api/workflows.rs:2473]
 HTTP agents reach the same five Artifact tools through their
 native catalogue ([Native Artifact tools](../operations/native-page-tools.md)). For an Artifact pipeline, an agent must discover dependencies
@@ -1699,8 +1699,8 @@ A dataset's `initial` or `schema` that an agent sends as the JSON text of an
 object or array is stored as that value, by `page_create` and `page_add_dataset`
 in the native tools and the bridge alike; any other string stays a string. Stored
 as text, a model's double-encoded rows would reach the Artifact as one string.
-[src: file: backend/src/api/agent_page_tools.rs:54-66#unwrap_dataset_json_text]
-[src: file: backend/scripts/disc-introspection-mcp.py:8735-8751#_unwrap_dataset_json_text]
+[src: file: backend/src/api/agent_page_tools.rs#unwrap_dataset_json_text]
+[src: file: backend/scripts/disc-introspection-mcp.py#_unwrap_dataset_json_text]
 
 ## Scope sequence
 

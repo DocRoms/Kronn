@@ -13,7 +13,7 @@ get SIGTERM, then SIGKILL, and the table is re-read for what was started
 meanwhile. Only the ended dispatch's id is matched.
 [src: file: backend/src/core/dispatch_reaper.rs:29-30#DISPATCH_ENV]
 [src: file: backend/src/core/child_env.rs:179-191#DISPATCH_ENV]
-[src: file: backend/src/api/orchestration.rs:1026-1040#stop_worker_dispatch_processes]
+[src: file: backend/src/api/orchestration.rs#stop_worker_dispatch_processes]
 [src: file: backend/src/api/orchestration.rs:1036-1042#stop_worker_dispatch_processes_with@use]
 [src: file: backend/src/core/dispatch_reaper.rs:714-770#reap_dispatch]
 
@@ -37,9 +37,9 @@ What is taken, and what is not:
   (`agent_orphans::start_stamp`) is compared at kill time, and the tag or the
   session is read again right before each signal (SIGTERM and SIGKILL).
   A process whose stamp could not be read is never a target.
-[src: file: backend/src/core/dispatch_reaper.rs:118-158#run_processes]
-[src: file: backend/src/core/dispatch_reaper.rs:552-588#macos_procargs]
-[src: file: backend/src/core/dispatch_reaper.rs:659-692#is_still_ours]
+[src: file: backend/src/core/dispatch_reaper.rs#run_processes]
+[src: file: backend/src/core/dispatch_reaper.rs#macos_procargs]
+[src: file: backend/src/core/dispatch_reaper.rs#is_still_ours]
 
 - macOS hides the environment of platform binaries (`/bin/sh`, `/bin/sleep`,
   `/usr/bin/*`), as `ps eww` does: such a process is found only as a descendant
@@ -58,8 +58,8 @@ What is taken, and what is not:
   for an HTTP worker, which runs none, it holds no launch, release or
   relaunch (KT-2118). The stop reads the agent the launch recorded, never the
   room's: a reassignment rewrites the room before it stops the replaced run.
-  [src: file: backend/src/core/dispatch_reaper.rs:370-399#hidden_kin]
-[src: file: backend/src/core/dispatch_reaper_test.rs:195-199#start_python_under_shell]
+  [src: file: backend/src/core/dispatch_reaper.rs#hidden_kin]
+[src: file: backend/src/core/dispatch_reaper_test.rs#start_python_under_shell]
 - Boot stops only the worker sessions its own instance recorded (KT-2021).
   Each CLI or HTTP worker launch leaves a row in `task_worker_processes` (a
   joined CLI worker, which Kronn does not start, has none): dispatch,
@@ -132,7 +132,7 @@ lane and no `--configLoader native` is needed. A whole-directory link from an
 earlier launch is replaced; packages installed in the main checkout since are
 linked at the next launch. An entry the lane already holds as a real directory
 is left alone and does not stop the entries after it.
-[src: file: backend/src/core/task_worker_env.rs:763-810#link_frontend_deps]
+[src: file: backend/src/core/task_worker_env.rs#link_frontend_deps]
 [src: file: backend/src/core/task_worker_env.rs:759-803#layer_frontend_deps@use]
 [src: file: backend/src/core/task_worker_env.rs:831-849#link_entries]
 
@@ -142,5 +142,5 @@ match>`), which `--version` never did. That executes the worker-authored
 lane's first build (KT-1255): the deny-default profile, never the backend's own
 rights. If vitest cannot load its config under that profile the frontend reads
 as unavailable, with the command's output as the reason.
-[src: file: backend/src/core/task_worker_env_probes.rs:104-180#check_frontend]
-[src: file: backend/src/api/orchestration.rs:5140-5160#worker_probe_runner]
+[src: file: backend/src/core/task_worker_env_probes.rs#check_frontend]
+[src: file: backend/src/api/orchestration.rs#worker_probe_runner]

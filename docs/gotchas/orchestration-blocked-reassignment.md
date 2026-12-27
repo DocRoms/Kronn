@@ -58,8 +58,8 @@ Regression coverage, and exactly what each layer proves:
   by the code check. This proves the primitive's own state transition and
   CAS; it does NOT exercise either HTTP handler, so removing the API-layer
   branches below would not fail these tests.
-  [src: file: backend/src/db/orchestration_tests.rs:1226-1436#reassignment_resumes_a_blocked_awaiting_cli_acceptance_execution_and_invalidates_the_stale_offer]
-  [src: file: backend/src/db/orchestration_tests.rs:1438-1576#reassignment_refuses_an_applying_origin_blocked_hold_without_mutation]
+  [src: file: backend/src/db/orchestration_tests.rs#reassignment_resumes_a_blocked_awaiting_cli_acceptance_execution_and_invalidates_the_stale_offer]
+  [src: file: backend/src/db/orchestration_tests.rs#reassignment_refuses_an_applying_origin_blocked_hold_without_mutation]
 - API-layer `reassign_native_execution`: drives the SAME fixture through the
   Provisioning→Working dispatch branch, asserting the execution reaches
   `Working` with its sub-discussion/workspace/attempt unchanged, exactly one
@@ -69,14 +69,14 @@ Regression coverage, and exactly what each layer proves:
   cancellation. Every execution field must equal the pre-call snapshot and
   the old offer must remain `pending`. This proves checkpoint rollback at the
   CLI-origin restoration boundary, not a later API failure after cancellation.
-  [src: file: backend/src/api/orchestration_tests_up.rs:34648-34741#native_reassignment_resumes_a_blocked_awaiting_cli_acceptance_execution_through_dispatch]
-  [src: file: backend/src/api/orchestration_tests_up.rs:34856-34941#native_reassignment_from_blocked_awaiting_acceptance_rolls_back_when_child_room_vanished]
+  [src: file: backend/src/api/orchestration_tests_up.rs#native_reassignment_resumes_a_blocked_awaiting_cli_acceptance_execution_through_dispatch]
+  [src: file: backend/src/api/orchestration_tests_up.rs#native_reassignment_from_blocked_awaiting_acceptance_rolls_back_when_child_room_vanished]
 - API-layer `task_exec_reassign` (CLI target): the same fixture redirected to
   a different joined CLI session opens a genuinely fresh offer (distinct id,
   correct target session) after the `Blocked`→`Provisioning`→`Interrupted`
   checkpoint sequence, the OLD offer's late accept is refused, and accepting
   the NEW offer reaches `Working`.
-  [src: file: backend/src/api/orchestration_tests_up.rs:34750-34850#cli_reassignment_resumes_a_blocked_awaiting_cli_acceptance_execution_with_a_fresh_offer]
+  [src: file: backend/src/api/orchestration_tests_up.rs#cli_reassignment_resumes_a_blocked_awaiting_cli_acceptance_execution_with_a_fresh_offer]
 
 None of this is a proof of concurrent-call idempotence for the API handlers —
 the "second call loses the CAS" coverage is a sequential DB-layer race check

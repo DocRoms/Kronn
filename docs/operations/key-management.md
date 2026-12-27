@@ -26,16 +26,16 @@ as a verified copy.
 Every encrypted column is listed in one registry, `keystore::ENCRYPTED_COLUMNS`;
 a test compares it with the schema, so a new `*_encrypted` / cipher column
 cannot be added without the reconciler seeing it.
-[src: file: backend/src/core/keystore.rs:41-61#ENCRYPTED_COLUMNS]
-[src: file: backend/src/core/keystore.rs:5068-5105#encrypted_column_registry_matches_the_schema]
+[src: file: backend/src/core/keystore.rs#ENCRYPTED_COLUMNS]
+[src: file: backend/src/core/keystore.rs#encrypted_column_registry_matches_the_schema]
 
 The running process still reads `config.tokens.keys` and
 `config.server.auth_token`: the boot fills them from the table, and every
 `config::save` writes them back to the table (encrypted, read back) before it
 writes `config.toml` without them. A failure there fails the save and leaves
 the previous file untouched.
-[src: file: backend/src/core/credential_store.rs:346-403#sync_for_save]
-[src: file: backend/src/core/config.rs:748-782#save]
+[src: file: backend/src/core/credential_store.rs#sync_for_save]
+[src: file: backend/src/core/config.rs#save]
 
 ## Boot order
 
@@ -111,7 +111,7 @@ the previous file untouched.
      and no key in memory (fail closed: nothing new is encrypted under a key
      no vault holds). Kronn keeps running so the key can be restored from
      Settings → Recovery.
-   [src: file: backend/src/core/keystore.rs:450-697#reconcile_with]
+   [src: file: backend/src/core/keystore.rs#reconcile_with]
 3. The resolved key is mirrored into the **empty** writable vaults; a vault
    holding another key, or whose read failed, is never written. `config.toml`
    drops its copy only when the key decrypts at least one row of every
@@ -151,14 +151,14 @@ the previous file untouched.
    do"; Settings → Recovery shows the warnings, and the
    app-wide banner shows a locked key, `credentials_unavailable` and
    `config_set_aside`.
-   [src: file: backend/src/core/keystore.rs:293-347#settle_disk_copy] [src: file: backend/src/core/keystore.rs:419-425#enough_copies] [src: file: backend/src/core/keystore.rs:249-254#decrypts_every_column] [src: file: backend/src/core/keystore.rs:430-448#persist] [src: file: backend/src/core/keyvault.rs:482-501#mirror] [src: file: backend/src/core/keystore.rs:387-417#ensure_durable_copy]
+   [src: file: backend/src/core/keystore.rs#settle_disk_copy] [src: file: backend/src/core/keystore.rs#enough_copies] [src: file: backend/src/core/keystore.rs#decrypts_every_column] [src: file: backend/src/core/keystore.rs#persist] [src: file: backend/src/core/keyvault.rs#mirror] [src: file: backend/src/core/keystore.rs#ensure_durable_copy]
 4. `credential_store::boot` loads the stored credentials, moves any still in
    `config.toml` into the table, and generates an auth token only when none
    exists anywhere. Locked key: the store stays off and `config.toml` is left
    as it is. If this step fails before loading the token while a token is
    stored, auth is locked (below), never open. The stored token row also
    records whether auth is enabled, so a lost `config.toml` does not turn
-   auth off. [src: file: backend/src/core/credential_store.rs:465-612#boot] [src: file: backend/src/lib.rs:432-452#stored_auth_token_exists]
+   auth off. [src: file: backend/src/core/credential_store.rs#boot] [src: file: backend/src/lib.rs:432-452#stored_auth_token_exists]
 
    A set-aside `config.toml.corrupt.<ts>` is never deleted by Kronn. The owner
    deletes one in Settings → Recovery (`DELETE
@@ -374,7 +374,7 @@ Safe to interrupt at any point; a rerun converges:
    for another kind does not open.
 
 `credential_store::read_backup(path, key)` decrypts the backup.
-[src: file: backend/src/core/credential_store.rs:753-757#read_backup]
+[src: file: backend/src/core/credential_store.rs#read_backup]
 
 Not migrated in this release: rows that do not decrypt with the current key
 are kept untouched (logged as locked) and never deleted by later saves.
@@ -444,8 +444,8 @@ all back, so local MCP secrets are never lost to a half import. GitHub
 connections are not exported; those of projects that come back by id are
 kept (the `projects` cascade no longer drops their tokens), and the report
 counts the ones whose project is gone.
-[src: file: backend/src/api/setup.rs:3062-3115#import_clear_statements]
-[src: file: backend/src/db/github_connections.rs:84-107#restore_rows]
+[src: file: backend/src/api/setup.rs#import_clear_statements]
+[src: file: backend/src/db/github_connections.rs#restore_rows]
 
 ## Reset
 
@@ -546,4 +546,4 @@ rebuild, so macOS would prompt on every restart). To exercise the keychain
 path, including a denied prompt, start the dev backend with
 `KRONN_USE_KEYCHAIN=1`; `KRONN_USE_KEYCHAIN=0` forces the sidecar in a release
 build. Outside macOS and Windows the default is off (no keychain backend).
-[src: file: backend/src/core/keyvault.rs:328-346#use_os_keychain]
+[src: file: backend/src/core/keyvault.rs#use_os_keychain]

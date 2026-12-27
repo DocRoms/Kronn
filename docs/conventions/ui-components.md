@@ -53,12 +53,12 @@ fails if a component lacks one of the three.
 A floating layer never leaves the window: it is measured once rendered,
 flips to the side with more room, is clamped `--kr-space-2` from the edges,
 and a menu taller than the room scrolls inside a max-height
-`[src: file: frontend/src/components/ui/anchor.ts:25-35#anchoredStyle]`.
+`[src: file: frontend/src/components/ui/anchor.ts#anchoredStyle]`.
 The place is redone while the layer is open on a scroll outside it (its own
 list scrolling does not count), a resize of the window, and a size change of
 the layer or its anchor (`ResizeObserver`); a place that did not move keeps
 the same style object, so nothing re-renders (KT-2014)
-`[src: file: frontend/src/components/ui/anchor.ts:79-82#useAnchoredStyle]`.
+`[src: file: frontend/src/components/ui/anchor.ts#useAnchoredStyle]`.
 
 ## Dialog, Drawer and ConfirmDialog (KT-1881)
 
@@ -67,11 +67,11 @@ a scrim, then a panel with `role`, `aria-modal="true"`, `aria-labelledby` on
 its heading, `aria-describedby` on its description, and one cross (an
 `IconButton` named "Close") at the top end, at the same size and place on
 every dialog and drawer
-`[src: file: frontend/src/components/ui/overlay.tsx:59-63#OverlayFrame]`.
+`[src: file: frontend/src/components/ui/overlay.tsx#OverlayFrame]`.
 Focus, Tab trap, Escape and focus return come from `useDialogFocus`: one
 Escape closes one layer, the innermost first; when the focus is lost to
 `body` (its control was removed) the top layer of the stack answers, modal or
-not `[src: file: frontend/src/hooks/useDialogFocus.ts:102#useDialogFocus]`.
+not `[src: file: frontend/src/hooks/useDialogFocus.ts#useDialogFocus]`.
 A `Tooltip` costs an Escape only when the user put it there: opened by the
 pointer, or by a focus the user moved (Tab, the arrows), and with no layer
 opened above the one holding its anchor. That Escape hides it and stops, the
@@ -79,10 +79,10 @@ dialog around stays open. A focus a layer places — its initial focus, the
 focus it gives back on close, `Menu` back on its trigger, an anchored layer
 back on its anchor — goes through `placeFocus`; the tooltip it shows stays
 visible but owns no Escape: it hides on it and the key goes on to the layer
-`[src: file: frontend/src/hooks/useDialogFocus.ts:71#placeFocus]`. Every open
+`[src: file: frontend/src/hooks/useDialogFocus.ts#placeFocus]`. Every open
 tooltip hides on the same Escape, and activating its anchor (Enter, Space, a
 press) hides it, so a menu trigger's tooltip costs no press on the way out
-`[src: file: frontend/src/components/ui/Tooltip.tsx:33#Tooltip]`.
+`[src: file: frontend/src/components/ui/Tooltip.tsx#Tooltip]`.
 
 - **Layers.** A `Drawer` sits on `--kr-z-drawer`, a `Dialog` on
   `--kr-z-modal`, a `ConfirmDialog` on `--kr-z-modal-nested`, so a
@@ -103,14 +103,14 @@ press) hides it, so a menu trigger's tooltip costs no press on the way out
 - **Tested once for both.** `describeOverlayContract` runs the same checks
   on `Dialog` and `Drawer` (role and name, initial focus, Tab, Escape, cross,
   scrim, nested layers, axe on the open layer)
-  `[src: file: frontend/src/test/overlayContract.tsx:23#describeOverlayContract]`.
+  `[src: file: frontend/src/test/overlayContract.tsx#describeOverlayContract]`.
   `src/test/axe.ts` runs axe-core in vitest: it is the copy that
   `@axe-core/playwright` (already a devDependency) brings, so no new
   dependency.
 - **A confirmation, not `window.confirm`.** Use `useConfirm()`:
   `if (!(await confirm({ title, message, confirmLabel }))) return;`, and
   render its `dialog` once in the component
-  `[src: file: frontend/src/components/ui/useConfirm.tsx:21-29#useConfirm]`.
+  `[src: file: frontend/src/components/ui/useConfirm.tsx#useConfirm]`.
   `ConfirmDeleteButton` and `StrongConfirmDialog` stay as they are.
 - **No new native `confirm()`.** ESLint refuses `confirm(…)` (scope-aware
   `no-restricted-globals`: a local function named `confirm` passes) and
@@ -140,7 +140,7 @@ press) hides it, so a menu trigger's tooltip costs no press on the way out
   `optional` writes the word; the props are exclusive at the type level. A
   text label ending in `*` loses it: an asterisk for "advanced options are
   set" (`WorkflowWizard.tsx`) cannot pass through `Field`
-  `[src: file: frontend/src/components/ui/Field.tsx:43#plainLabel]`.
+  `[src: file: frontend/src/components/ui/Field.tsx#plainLabel]`.
 - **The error is announced.** The error line sits in a polite live region
   rendered from the start; while there is an error the control is
   `aria-invalid` and its description reads the error first, then the help
@@ -156,7 +156,7 @@ press) hides it, so a menu trigger's tooltip costs no press on the way out
   `aria-disabled` (not `disabled`) while there are `blockers` or it is
   `busy`: the keyboard still reaches it, its description is the list of
   reasons, a click or Enter does nothing (and does not submit the form)
-  `[src: file: frontend/src/components/ui/FormFooter.tsx:32#FormFooter]`.
+  `[src: file: frontend/src/components/ui/FormFooter.tsx#FormFooter]`.
 - **One switch.** `Switch` is the native checkbox with the `switch` role,
   transparent over its track; the focus ring is drawn on the track. Its off
   thumb and border (`--kr-text-muted`), its on track (`--kr-accent`) and on
@@ -182,12 +182,12 @@ press) hides it, so a menu trigger's tooltip costs no press on the way out
 - **An empty state always has its way out.** `EmptyState` is a union on
   `kind`: a first use without `action`, a no-result without `onClear`, or a
   nothing-selected with an `onClear` do not compile (`@ts-expect-error` lines
-  in its test) `[src: file: frontend/src/components/ui/EmptyState.tsx:48#EmptyStateProps]`.
+  in its test) `[src: file: frontend/src/components/ui/EmptyState.tsx#EmptyStateProps]`.
 - **One LoadingState.** `components/LoadingState.tsx` re-exports
   `ui/LoadingState` (and `BootHold`) for its ten users; the sizes replace the
   14 sizes of `<Loader2>` as screens move (lots 2-5). Every animation stops
   under `prefers-reduced-motion`, which the test reads from the stylesheet
-  `[src: file: frontend/src/components/ui/LoadingState.tsx:43#LoadingState]`.
+  `[src: file: frontend/src/components/ui/LoadingState.tsx#LoadingState]`.
   A loader shown as content, never waiting for anything (the gallery's
   demos), passes `holdsBootScreen={false}`: mounted for good, md and lg would
   otherwise hold the cold-start screen and leave Settings behind it when it
@@ -207,13 +207,13 @@ press) hides it, so a menu trigger's tooltip costs no press on the way out
   read-only card has no state (`foldable` folds it all the same). `data-state`
   holds only those three values; the caller's finer state (`answered`,
   `declined`, a launch phase…) goes on `data-detail`.
-  `[src: file: frontend/src/components/ui/ThreadCard.tsx:14#ThreadCardState]`
+  `[src: file: frontend/src/components/ui/ThreadCard.tsx#ThreadCardState]`
   `[src: file: frontend/src/components/ui/ThreadCard.tsx:132-136#data-detail]`
 - **Keyboard and focus.** Ctrl/Cmd+Enter in a field of the body runs the
   primary; when a card resolves under the focus, the focus lands on its folded
   line. The primary is tinted, not solid: the composer's Send stays the
   discussion's one solid button.
-  `[src: file: frontend/src/components/ui/ThreadCard.tsx:113-118#onKeyDown]`
+  `[src: file: frontend/src/components/ui/ThreadCard.tsx#onKeyDown]`
   `[src: file: frontend/src/components/ui/ThreadCard.tsx:193-195#ui-thread-card-primary]`
 - **Its users.** The question card, the agent question form, the action card
   (Live Pages included), command activation, plan proposal, document preview,
@@ -230,11 +230,11 @@ press) hides it, so a menu trigger's tooltip costs no press on the way out
   loading, transcribing; the strips that hold the message being written stay
   outside the slot. A new notice about a room is a row of the table and an
   entry in `ThreadNotices`, never a banner of its own.
-  `[src: file: frontend/src/lib/noticeSlot.ts:39#THREAD_NOTICES]`
-  `[src: file: frontend/src/lib/noticeSlot.ts:55#COMPOSER_NOTICES]`
-  `[src: file: frontend/src/lib/noticeSlot.ts:64-72#rankNotices]`
-  `[src: file: frontend/src/components/NoticeSlot.tsx:26#NoticeSlot]`
-  `[src: file: frontend/src/components/ThreadNotices.tsx:44#ThreadNotices]`
+  `[src: file: frontend/src/lib/noticeSlot.ts#THREAD_NOTICES]`
+  `[src: file: frontend/src/lib/noticeSlot.ts#COMPOSER_NOTICES]`
+  `[src: file: frontend/src/lib/noticeSlot.ts#rankNotices]`
+  `[src: file: frontend/src/components/NoticeSlot.tsx#NoticeSlot]`
+  `[src: file: frontend/src/components/ThreadNotices.tsx#ThreadNotices]`
   `[src: file: frontend/src/components/ChatInput.tsx:1634#COMPOSER_NOTICES]`
 
 ## Header kinds (KT-1884)
@@ -244,7 +244,7 @@ press) hides it, so a menu trigger's tooltip costs no press on the way out
   smaller when `compact`) and its padding. `describeHeaderContract` runs the
   same checks on each (one heading at its level in both forms, slot order,
   sizes, no `position` or `z-index`, axe)
-  `[src: file: frontend/src/test/headerContract.tsx:32#describeHeaderContract]`.
+  `[src: file: frontend/src/test/headerContract.tsx#describeHeaderContract]`.
 - **Variants** live in `headerKinds.ts` (`HEADER_LEVELS`, `HEADER_KINDS`).
 - **In the gallery** each kind shows its normal and compact form (the compact
   one with a long title, to show it ellipsize). A demo renders its real
@@ -287,11 +287,11 @@ press) hides it, so a menu trigger's tooltip costs no press on the way out
   named by the caption, with `tabindex="0"`, when `maxHeight` bounds it or
   when its content is wider than it (measured with a `ResizeObserver`); a
   table that fits is no Tab stop.
-  `[src: file: frontend/src/components/ui/Table.tsx:107#useOverflowsSideways]`
+  `[src: file: frontend/src/components/ui/Table.tsx#useOverflowsSideways]`
 - **Sorting is controlled.** The table never reorders rows: a sortable header
   is a button that calls `onSortChange` with `nextSort` (ascending first,
   then the other way on the same column); `aria-sort` sits on the sorted
-  header only. `[src: file: frontend/src/components/ui/dataKinds.ts:38#nextSort]`
+  header only. `[src: file: frontend/src/components/ui/dataKinds.ts#nextSort]`
 - **A row opens from the keyboard.** With `onRowOpen` the first data cell
   (the `rowHeader` column, else the first) holds a real button. A click on
   the rest of the row is a mouse shortcut: it never fires from a control in
@@ -310,7 +310,7 @@ press) hides it, so a menu trigger's tooltip costs no press on the way out
   polite live region next to it, empty again after
   `COPY_FEEDBACK_MS` (1500). No clipboard, a refused permission or a
   `getText` that throws are all a failure.
-  `[src: file: frontend/src/components/ui/CopyButton.tsx:42#CopyButton]`
+  `[src: file: frontend/src/components/ui/CopyButton.tsx#CopyButton]`
   `[src: file: frontend/src/components/ui/dataKinds.ts:6]`
 - **Never colour alone.** A delta's direction is written for assistive
   technology ("Up", "Down", "No change") and its tone colours the arrow
@@ -346,7 +346,7 @@ press) hides it, so a menu trigger's tooltip costs no press on the way out
   technology and start at `startNumber` (default 1), so a tail is numbered
   where it starts. `maxHeight` is `sm`, `md` (default), `lg` or `fill`.
   `[src: file: frontend/src/components/ui/LogViewer.tsx:142]`
-  `[src: file: frontend/src/components/ui/logKinds.ts:37#stripAnsi]`
+  `[src: file: frontend/src/components/ui/logKinds.ts#stripAnsi]`
 - **One diff viewer (`DiffViewer`, KT-2004).** It renders a model, never raw
   text: `parseUnifiedDiff` builds it from a git patch (old and new numbers
   from the hunk headers, renames, binary files), `diffFileFromRows` from the
@@ -376,10 +376,10 @@ press) hides it, so a menu trigger's tooltip costs no press on the way out
   first screen moves to it. `loading` shows a `LoadingState` with the viewer
   `aria-busy`; no file shows "No change" or `empty`. A bounded `maxHeight`
   makes the files a focusable region named by `label`.
-  `[src: file: frontend/src/components/ui/DiffViewer.tsx:317-322#DiffViewer]`
+  `[src: file: frontend/src/components/ui/DiffViewer.tsx#DiffViewer]`
   `[src: file: frontend/src/components/ui/DiffViewer.tsx:185]`
-  `[src: file: frontend/src/lib/diffModel.ts:82#parseUnifiedDiff]`
-  `[src: file: frontend/src/lib/diffModel.ts:193#diffFileFromRows]`
+  `[src: file: frontend/src/lib/diffModel.ts#parseUnifiedDiff]`
+  `[src: file: frontend/src/lib/diffModel.ts#diffFileFromRows]`
 - **Variants** live in `dataKinds.ts` (`TABLE_DENSITIES`,
   `TABLE_MAX_HEIGHTS`, `TABLE_NARROW_FORMS`, `TABLE_ROW_TONES`,
   `KEY_VALUE_LAYOUTS`, `STAT_TILE_SIZES`, `PROGRESS_TONES`,
@@ -395,7 +395,7 @@ press) hides it, so a menu trigger's tooltip costs no press on the way out
   scroll there; no padding on the containers), with sample data whose
   numbers are written with `Intl.NumberFormat` in the interface's locale;
   the test is `DesignSystemDataComponents.test.tsx`.
-  `[src: file: frontend/src/components/settings/DesignSystemComponents.tsx:812-816#WideAndNarrow]`
+  `[src: file: frontend/src/components/settings/DesignSystemComponents.tsx#WideAndNarrow]`
 - **A size container needs a width of its own.** Inline-size containment
   ignores the content, so a `Table` or `KeyValueList` placed as a flex item
   with no width or flex-basis collapses to 0 px and vanishes. In the gallery
@@ -412,7 +412,7 @@ press) hides it, so a menu trigger's tooltip costs no press on the way out
   attribute against the props unless the prop is declared). The test file
   holds `@ts-expect-error` lines that `tsc -b` turns into errors if the type
   ever accepts them.
-  `[src: file: frontend/src/components/ui/IconButton.tsx:15-18#IconButtonNativeProps]`
+  `[src: file: frontend/src/components/ui/IconButton.tsx#IconButtonNativeProps]`
 - **Tokens only, no theme named.** The stylesheets take colours, text sizes,
   spacing, radii, control heights, durations and z-index from tokens; the
   only px written is a 1 or 2 px line. `stylesheets.test.ts` reads every
@@ -450,12 +450,12 @@ press) hides it, so a menu trigger's tooltip costs no press on the way out
   `[src: file: frontend/src/pages/__tests__/SettingsPage.buttons.test.tsx:18]`
   `[src: file: frontend/src/components/plugins/__tests__/PluginDetailPanel.buttons.test.tsx:28]`.
   A test answers a `ConfirmDialog` with `acceptConfirm` / `dismissConfirm`
-  `[src: file: frontend/src/test/confirmDialog.ts:11#acceptConfirm]`.
+  `[src: file: frontend/src/test/confirmDialog.ts#acceptConfirm]`.
   A Settings card header holds one action and a « … » `Menu` for the rest
   ([header kinds](header-kinds.md)); the inventory reads the menu entries
   too, and a test reaches an entry with `chooseCardMenuItem` (a `MenuItem`
   takes a `testId`)
-  `[src: file: frontend/src/test/cardMenu.ts:23#chooseCardMenuItem]`.
+  `[src: file: frontend/src/test/cardMenu.ts#chooseCardMenuItem]`.
 - **Text inside a component** goes through `useT()` (`ui.*` keys); the
   caller passes every other label.
 
@@ -475,17 +475,17 @@ the current theme. An entry's address is its tab plus the heading in the hash
 (`/config/design-system/components#ds-c-menu`). The old `/config#design-system`
 and the old `/config#ds-…` entry anchors still land on the right tab and entry:
 the table is `DESIGN_SYSTEM_ANCHOR_TABS`.
-`[src: file: frontend/src/lib/routes.ts:447-451#DESIGN_SYSTEM_ANCHOR_TABS]`
-`[src: file: frontend/src/lib/routes.ts:464-469#legacyDesignSystemLocation]`
+`[src: file: frontend/src/lib/routes.ts#DESIGN_SYSTEM_ANCHOR_TABS]`
+`[src: file: frontend/src/lib/routes.ts#legacyDesignSystemLocation]`
 The route is its own chunk, never preloaded, so Settings does not load the
 gallery.
-`[src: file: frontend/src/routes/lazyRoutes.ts:17#DesignSystemRoute]` Adding a component: add it to `UI_GALLERY_COMPONENTS`, a
+`[src: file: frontend/src/routes/lazyRoutes.ts#DesignSystemRoute]` Adding a component: add it to `UI_GALLERY_COMPONENTS`, a
 demo in `DesignSystemComponents.tsx`, and its `designSystem.caption.<id>` in
 the four locales; the gallery test fails if a component of the folder is
 missing. A shared component built on those controls (the agent picker,
 KT-1885) goes in `SHARED_GALLERY_COMPONENTS`, shown after them.
-`[src: file: frontend/src/components/settings/designSystemGallery.ts:19#UI_GALLERY_COMPONENTS]`
-`[src: file: frontend/src/components/settings/designSystemGallery.ts:58-60#SHARED_GALLERY_COMPONENTS]`
+`[src: file: frontend/src/components/settings/designSystemGallery.ts#UI_GALLERY_COMPONENTS]`
+`[src: file: frontend/src/components/settings/designSystemGallery.ts#SHARED_GALLERY_COMPONENTS]`
 
 ## Settings: five sub-pages, a list and a search (KT-1923)
 
@@ -498,14 +498,14 @@ list; a hint drawn inside a label is matched with it, never shown), its folds
 and the anchors inside it: it is the single source of the list, the
 section links, the redirects of the old `/config#…` anchors and the search.
 A new section, a moved one or a new setting starts there.
-`[src: file: frontend/src/lib/routes.ts:185-190#SETTINGS_SECTIONS]`
+`[src: file: frontend/src/lib/routes.ts#SETTINGS_SECTIONS]`
 
 - **The list** (`SettingsNav`, a `nav` named « Pages des réglages ») —
   `SearchField` on top, then the five sub-pages with their section count, the
   current one `aria-current="page"`, then the design system apart. It is a
   plain navigation over the existing `.set-nav` frame, so the shell of lot 2
   can take its place without changing an address.
-  `[src: file: frontend/src/components/settings/SettingsNav.tsx:49#SettingsNav]`
+  `[src: file: frontend/src/components/settings/SettingsNav.tsx#SettingsNav]`
 - **The search** (`searchSettings`) matches every word of the query in the
   sub-page names, the section names and the names of the table, and in the
   names of the agents (a hit lands on the agent's row,
@@ -515,12 +515,12 @@ A new section, a moved one or a new setting starts there.
   their count (`role="status"`); Down from the field goes to the first hit;
   no hit is an `EmptyState` of kind `noResult`. A hit is a link to the
   section's address.
-  `[src: file: frontend/src/lib/settingsSearch.ts:64-71#searchSettings]`
+  `[src: file: frontend/src/lib/settingsSearch.ts#searchSettings]`
 - **A sub-page** opens on a `CardHeader` (its name as an `h2`, its sentence) and a row
   of links to its sections (`SettingsSubPageHead`). A section that used to
   sit inside another, or that folds, is a `SettingsListedSection` (a card
   with its anchor and a `SectionHeader`).
-  `[src: file: frontend/src/components/settings/SettingsSection.tsx:29#SettingsListedSection]`
+  `[src: file: frontend/src/components/settings/SettingsSection.tsx#SettingsListedSection]`
 - **The band of section links** (KT-2017) — the row of links is a sticky
   band, a direct child of the sub-page's box (`.set-subpage-band`; a sticky
   element only sticks inside its parent), right under the app's top bar
@@ -531,7 +531,7 @@ A new section, a moved one or a new setting starts there.
   `--kr-bg-sticky` surface, with a line and a shadow once stuck
   (`data-stuck`); its layer (30) is under the top bar and under the agent row
   an open model menu lifts to 40. The name and sentence scroll away.
-  `[src: file: frontend/src/components/settings/SettingsSection.tsx:66#SettingsSubPageHead]`
+  `[src: file: frontend/src/components/settings/SettingsSection.tsx#SettingsSubPageHead]`
 - **The section being read** is the link with `aria-current="location"`
   (filled and underlined, not colour alone): the last section whose top has
   passed under the band, the last one at the bottom of the page; a click
@@ -540,13 +540,13 @@ A new section, a moved one or a new setting starts there.
   sub-page is the visible one and reads the boxes once per frame at most. It
   also moves a control the Tab key leaves under the stuck band below it
   (WCAG 2.4.11), outside dialogs, menus and listboxes.
-  `[src: file: frontend/src/components/settings/useSubPageBand.ts:69#useSubPageBand]`
+  `[src: file: frontend/src/components/settings/useSubPageBand.ts#useSubPageBand]`
 - **Folds** (`SettingsFold`: `SectionHeader` + a ghost `Button` with
   `aria-expanded`) — the model catalogue, the usage, the API call log and the
   debug log viewer. The page holds which are open, so an arrival or a hit on
   a folded anchor opens it; the content mounts on the first opening and
   stays mounted.
-  `[src: file: frontend/src/components/settings/SettingsFold.tsx:28#SettingsFold]`
+  `[src: file: frontend/src/components/settings/SettingsFold.tsx#SettingsFold]`
 - **After a jump** (a section link, a hit, an arrival), the focus goes to the
   heading of the section, without scrolling: the caller scrolls. Every
   element with an id inside Settings stops below the fixed top bar and the
@@ -555,7 +555,7 @@ A new section, a moved one or a new setting starts there.
   width); no card carries its own margin. The targets of the guided tour
   share the rule (`[data-tour-id]`), and the tour counts a target's scroll
   margin as covered, so its spotlight never sits on the band.
-  `[src: file: frontend/src/pages/SettingsPage.tsx:126-130#focusSectionHeading]`
+  `[src: file: frontend/src/pages/SettingsPage.tsx#focusSectionHeading]`
   `[src: file: frontend/src/components/tour/useTourPositioning.ts:95]`
 - **A sub-page is drawn on its first visit and kept**, hidden while another
   is shown, so an edit in progress survives a visit elsewhere.
@@ -575,7 +575,7 @@ model. One component does it, on every surface: the discussion header (the
 picker's trigger, its static form too), the message header, the activity
 bubbles (pending, streaming, failed), the workflow-step bubble and message,
 the participant chips and their details, and the discussion list rows.
-`[src: file: frontend/src/components/ui/AgentIdentity.tsx:44#AgentIdentity]`
+`[src: file: frontend/src/components/ui/AgentIdentity.tsx#AgentIdentity]`
 
 - **Order:** icon, name, model, tier icon, role chip. Its text is « name ·
   model · role », so the button around it reads the same.
@@ -587,7 +587,7 @@ the participant chips and their details, and the discussion list rows.
   reply; the workflow step, which reports none). The agent is not repeated in
   that state: its name is written just before it. `agentModel(id, fallback)`
   picks.
-  `[src: file: frontend/src/components/ui/agentIdentityKinds.ts:40#agentModel]`
+  `[src: file: frontend/src/components/ui/agentIdentityKinds.ts#agentModel]`
 - **Which model a discussion's agent runs** is resolved one way for the
   header's picker trigger, the discussion list row and the activity bubbles
   (pending, streaming, failed), so the three never disagree: the exact model
@@ -596,8 +596,8 @@ the participant chips and their details, and the discussion list rows.
   agent's last reply on that mode, else « default model ». None of them reads
   the catalogue, which the picker loads only when it opens: their text does
   not change when the list opens.
-  `[src: file: frontend/src/lib/agentModelResolution.ts:130#discussionAgentModel]`
-  `[src: file: frontend/src/lib/agentModelResolution.ts:36#resolveIdentityModel]`
+  `[src: file: frontend/src/lib/agentModelResolution.ts#discussionAgentModel]`
+  `[src: file: frontend/src/lib/agentModelResolution.ts#resolveIdentityModel]`
 - **The roles:** main agent, one-off agent, CLI session, workflow step
   (`ui.agentIdentity.role.*`); `roleLabel` writes another word in the chip
   (the picker's caller, the guided-tour demo).
@@ -612,9 +612,9 @@ the participant chips and their details, and the discussion list rows.
   trigger reads « Changer d'agent ou de mode IA — @opencode ·
   opencode-go/kimi-k3.1-pro · Avancé · agent principal », the mode or
   « Personnalisé » in the place of the tier.
-  `[src: file: frontend/src/components/ui/agentIdentityKinds.ts:37#AGENT_IDENTITY_MODEL_MAX_CHARS]`
-  `[src: file: frontend/src/components/ui/agentIdentityKinds.ts:74#agentIdentityText]`
-  `[src: file: frontend/src/components/AgentSwitchPicker.tsx:1450-1454#identityText]`
+  `[src: file: frontend/src/components/ui/agentIdentityKinds.ts#AGENT_IDENTITY_MODEL_MAX_CHARS]`
+  `[src: file: frontend/src/components/ui/agentIdentityKinds.ts#agentIdentityText]`
+  `[src: file: frontend/src/components/AgentSwitchPicker.tsx#identityText]`
 - **Colour:** the name takes `agentTextColor()`, a text-safe token per agent
   (`--kr-agent-<agent>-text`) that holds 4.5:1 on every surface of every
   theme; the brand colour (`agentColor()`) stays on dots, borders and icons;
@@ -674,12 +674,12 @@ native one) or a joined CLI session.
   that layer is on the stack of open layers that `useDialogFocus` keeps: a
   `Menu`, a `Dialog` / `Drawer` / `ConfirmDialog` (and every other
   `useDialogFocus` dialog), another anchored layer (KT-2014)
-  `[src: file: frontend/src/hooks/useDialogFocus.ts:51#insideLayerAbove]`.
+  `[src: file: frontend/src/hooks/useDialogFocus.ts#insideLayerAbove]`.
   Any other popover rendered in `body` (`AgentSwitchPicker`,
   `DecisionModelPicker` today) is not on that stack: a press in it closes the
   anchored layer under it. Before such a popover is opened from an anchored
   layer, it must call `registerLayer` while it is open
-  `[src: file: frontend/src/hooks/useDialogFocus.ts:40#registerLayer]`; none
+  `[src: file: frontend/src/hooks/useDialogFocus.ts#registerLayer]`; none
   does yet because no caller nests one.
   A new anchored layer of this kind uses the same hook.
 - **The details header** is a flex row: the full-size identity shrinks
@@ -688,15 +688,15 @@ native one) or a joined CLI session.
   accessible name and the « declared model » row), and the close button never
   shrinks, so it stays inside the 320px layer at every width
   (`styles/components.css`, held by `components/ui/stylesheets.test.ts`).
-`[src: file: frontend/src/components/ui/useAnchoredLayer.ts:34#useAnchoredLayer]`
-`[src: file: frontend/src/components/ParticipantsStrip.tsx:48#ParticipantsStrip]`
-`[src: file: frontend/src/components/HeaderScrollLine.tsx:28#HeaderScrollLine]`
+`[src: file: frontend/src/components/ui/useAnchoredLayer.ts#useAnchoredLayer]`
+`[src: file: frontend/src/components/ParticipantsStrip.tsx#ParticipantsStrip]`
+`[src: file: frontend/src/components/HeaderScrollLine.tsx#HeaderScrollLine]`
 `[src: file: frontend/src/components/ChatHeader.tsx:324-328#DiscussionAccessChip]`
 `[src: file: frontend/src/components/workflows/WorkflowDetail.tsx:2041-2047#WorkflowAccessChip]`
-`[src: file: frontend/src/lib/stripOverflow.ts:5#measureStripOverflow]`
-`[src: file: frontend/src/lib/stripOverflow.ts:15#measureChipsOutOfView]`
-`[src: file: frontend/src/components/DiscParticipantsHeader.tsx:128-131#participantRole]`
-`[src: file: frontend/src/components/DiscParticipantsHeader.tsx:196-207#ParticipantDetailsLayer]`
+`[src: file: frontend/src/lib/stripOverflow.ts#measureStripOverflow]`
+`[src: file: frontend/src/lib/stripOverflow.ts#measureChipsOutOfView]`
+`[src: file: frontend/src/components/DiscParticipantsHeader.tsx#participantRole]`
+`[src: file: frontend/src/components/DiscParticipantsHeader.tsx#ParticipantDetailsLayer]`
 
 ## The one agent picker
 
@@ -723,13 +723,13 @@ new discussion's prompt field: `100%` in its `min(...)`, no floor), so the
 column that clips it (`.disc-messages-col`, overflow hidden) never cuts a
 tier: in a narrow column it takes the anchor's width and the three tier
 columns hold down to 368 px.
-`[src: file: frontend/src/components/AgentSwitchPicker.tsx:617#place]`
+`[src: file: frontend/src/components/AgentSwitchPicker.tsx#place]`
 Availability always goes through
 `AgentAvailabilityBadge` (`unavailable` and `disabled` block the choice,
 `needs-full-access` and `not-listed` only warn, `catalog` is the neutral
 « Détecté », « Cache à revérifier », « Configuration migrée »).
-`[src: file: frontend/src/lib/agentAvailability.ts:11-16#AgentAvailabilityState]`
-`[src: file: frontend/src/components/AgentSwitchPicker.tsx:150#AgentAvailabilityBadge]`
+`[src: file: frontend/src/lib/agentAvailability.ts#AgentAvailabilityState]`
+`[src: file: frontend/src/components/AgentSwitchPicker.tsx#AgentAvailabilityBadge]`
 
 **The grouped list (disposition A, KT-1994)** is the popover of every picker
 that chooses a mode (the discussion header, the new-discussion form, workflow
@@ -773,8 +773,8 @@ unfolding « Autres modèles » puts the control right under the band. Both
 measure the band's height (`stickyHeaderHeight`). Band text holds 4.5:1 in
 every theme (`agentPickerContrast.test.ts`).
 `[src: file: frontend/src/components/AgentSwitchPicker.css:455]`
-`[src: file: frontend/src/components/AgentSwitchPicker.tsx:752-757#stickyHeaderHeight]`
-`[src: file: frontend/src/components/AgentSwitchPicker.tsx:833-836#keepFocusClearOfHeader]`
+`[src: file: frontend/src/components/AgentSwitchPicker.tsx#stickyHeaderHeight]`
+`[src: file: frontend/src/components/AgentSwitchPicker.tsx#keepFocusClearOfHeader]`
 
 **Free models (KT-2010).** The catalogue entry carries no price, so the
 model's own words decide, and providers spell it several ways (owner's
@@ -801,11 +801,11 @@ secondary text role (4.5:1 on a row at rest, hovered and current in every
 theme). The trigger is unchanged: it already writes the full id. If a provider
 later states prices in its listing, that fact moves to the catalogue entry
 server-side.
-`[src: file: frontend/src/lib/freeModel.ts:35#isFreeModel]`
-`[src: file: frontend/src/lib/freeModel.ts:25#isFreeDisplayName]`
-`[src: file: frontend/src/components/AgentSwitchPicker.tsx:54-60#FreeModelBadge]`
-`[src: file: frontend/src/components/AgentSwitchPicker.tsx:69-70#withFreeName]`
-`[src: file: frontend/src/components/AgentSwitchPicker.tsx:73-74#freeSearchTerms]`
+`[src: file: frontend/src/lib/freeModel.ts#isFreeModel]`
+`[src: file: frontend/src/lib/freeModel.ts#isFreeDisplayName]`
+`[src: file: frontend/src/components/AgentSwitchPicker.tsx#FreeModelBadge]`
+`[src: file: frontend/src/components/AgentSwitchPicker.tsx#withFreeName]`
+`[src: file: frontend/src/components/AgentSwitchPicker.tsx#freeSearchTerms]`
 `[src: file: frontend/src/components/AgentSwitchPicker.css:614]`
 
 With a search text, a mode row is shown only when the text hits the agent's
@@ -815,8 +815,8 @@ listed, and when nothing matches one line says so. The fold controls are
 hidden while searching. The trigger writes the model id the configuration
 names (or the custom model), whether or not the catalogue is loaded: its text
 never changes when the list opens; the display name goes to its title.
-`[src: file: frontend/src/components/AgentSwitchPicker.tsx:805#AgentModelList]`
-`[src: file: frontend/src/lib/modelCatalogSelection.ts:62-68#modeModelId]`
+`[src: file: frontend/src/components/AgentSwitchPicker.tsx#AgentModelList]`
+`[src: file: frontend/src/lib/modelCatalogSelection.ts#modeModelId]`
 `[src: file: frontend/src/components/AgentSwitchPicker.tsx:920]`
 
 With `customModel` (the discussion header and the new-discussion form) and in
@@ -838,8 +838,8 @@ a custom choice as `model` and a mode as `tier` alone, which clears the model
 server-side (KT-1993, [discussion-agent-routing](../architecture/discussion-agent-routing.md));
 a refusal is shown next to the entry and the previous choice stays: the picker
 trims, it never re-validates.
-`[src: file: frontend/src/components/AgentSwitchPicker.tsx:77-81#OTHER_MODELS_RENDER_LIMIT]`
-`[src: file: frontend/src/components/AgentSwitchPicker.tsx:1430-1431#selectModel]`
+`[src: file: frontend/src/components/AgentSwitchPicker.tsx#OTHER_MODELS_RENDER_LIMIT]`
+`[src: file: frontend/src/components/AgentSwitchPicker.tsx#selectModel]`
 `[src: file: frontend/src/components/ChatHeader.tsx:363]`
 `[src: file: frontend/src/pages/DiscussionsPage.tsx:2470]`
 
@@ -862,11 +862,11 @@ of an inherited turn): (a) the dropped exact models are the open page's memory
 only, so after a reload and until the next reply the header names the cleared
 exact model again; (b) after the discussion moves to another connection, the
 replies of the previous connection read as the new one's.
-`[src: file: frontend/src/components/AgentSwitchPicker.tsx:1146#renderRecent]`
-`[src: file: frontend/src/components/AgentSwitchPicker.tsx:1680#isMain]`
-`[src: file: frontend/src/lib/agentModelResolution.ts:100#lastReplyModel]`
+`[src: file: frontend/src/components/AgentSwitchPicker.tsx#renderRecent]`
+`[src: file: frontend/src/components/AgentSwitchPicker.tsx#isMain]`
+`[src: file: frontend/src/lib/agentModelResolution.ts#lastReplyModel]`
 `[src: file: frontend/src/components/ChatHeader.tsx:160#droppedExact]`
-`[src: file: frontend/src/lib/agentPickerRecents.ts:54#readAgentPickerRecents]`
+`[src: file: frontend/src/lib/agentPickerRecents.ts#readAgentPickerRecents]`
 `[src: file: frontend/src/lib/uiPreferences.ts:53]`
 
 **A row with tier choices** (the @ palette: `AgentPickerTierChoices`) is one
@@ -886,11 +886,11 @@ their gaps (584 px), the row's gap and padding (24 px) and an agent column of
 at least 140 px; at 760 px that column gets 142 px. Narrower, the tiers go
 under the agent in three equal columns. The @ menu offers no other model and
 no exact model: nothing exists server-side for a one-off call.
-`[src: file: frontend/src/components/AgentSwitchPicker.tsx:217#AgentPickerTierChoices]`
+`[src: file: frontend/src/components/AgentSwitchPicker.tsx#AgentPickerTierChoices]`
 `[src: file: frontend/src/components/AgentSwitchPicker.tsx:200#showModel]`
-`[src: file: frontend/src/components/AgentSwitchPicker.tsx:204-209#tierRowState]`
-`[src: file: frontend/src/lib/agentAvailability.ts:79-84#sharedTierState]`
-`[src: file: frontend/src/lib/agentAvailability.ts:103-104#rowAvailability]`
+`[src: file: frontend/src/components/AgentSwitchPicker.tsx#tierRowState]`
+`[src: file: frontend/src/lib/agentAvailability.ts#sharedTierState]`
+`[src: file: frontend/src/lib/agentAvailability.ts#rowAvailability]`
 
 A menu a text field drives (the composer's @ menu) renders
 `AgentPickerPalette` and keeps its own keys. The palette is a listbox: give it
@@ -901,15 +901,15 @@ height is then measured from its anchored edge to that area's far edge, minus
 `--kr-space-2`, and it scrolls inside. The composer's boundary is the message
 list (`composerMentionBoundary`), so the menu never slides under the
 discussion header or a banner.
-`[src: file: frontend/src/components/AgentSwitchPicker.tsx:310-316#AgentPickerPalette]`
+`[src: file: frontend/src/components/AgentSwitchPicker.tsx#AgentPickerPalette]`
 `[src: file: frontend/src/components/AgentSwitchPicker.tsx:335#boundary]`
-`[src: file: frontend/src/lib/agentPickerPalette.ts:21#agentPaletteFieldAria]`
-`[src: file: frontend/src/lib/agentPickerPalette.ts:11#composerMentionBoundary]`
+`[src: file: frontend/src/lib/agentPickerPalette.ts#agentPaletteFieldAria]`
+`[src: file: frontend/src/lib/agentPickerPalette.ts#composerMentionBoundary]`
 The API assistants go through `AssistantAgentPicker` (installed agents,
 external connections, tiers); a reopened conversation shows the connection
 and tier it runs on (`assistantChoiceFromDiscussion`).
-`[src: file: frontend/src/components/AssistantAgentPicker.tsx:14#AssistantAgentPicker]`
-`[src: file: frontend/src/lib/assistantAgentChoice.ts:32#assistantChoiceFromDiscussion]`
+`[src: file: frontend/src/components/AssistantAgentPicker.tsx#AssistantAgentPicker]`
+`[src: file: frontend/src/lib/assistantAgentChoice.ts#assistantChoiceFromDiscussion]`
 Kept apart on purpose: the audit's card grid (a decision aid), the default-tier
 radios of Settings (a preference) and the chips of agents detected in a prompt
 (a read-only summary).

@@ -19,27 +19,27 @@ alone does not establish a user-visible duration.
 
 1. `GET /api/discussions/{id}` invokes `get_discussion`, then additionally
    obtains active dispatches, a partial response, and the message-target map.
-   [src: file: backend/src/api/discussions/crud.rs:119-159#load_detail]
+   [src: file: backend/src/api/discussions/crud.rs#load_detail]
 2. `get_discussion` loads every message for the selected discussion and derives
    both message counters by iterating that returned array.
-   [src: file: backend/src/db/discussions.rs:2966-2976#list_messages]
+   [src: file: backend/src/db/discussions.rs#list_messages]
 3. `list_messages` selects the message content and other message fields for one
    discussion, ordered by `sort_order, timestamp`; it has no `LIMIT` or
-   pagination clause. [src: file: backend/src/db/discussions.rs:2966-3034#list_messages]
+   pagination clause. [src: file: backend/src/db/discussions.rs#list_messages]
    The `(discussion_id, sort_order)` unique index supports the first ordering
    key. [src: file: backend/src/db/sql/082_message_sequence.sql:14-15#idx_messages_discussion_sort_order_unique]
 4. The frontend polls `GET /api/discussions/{id}/poll` on active-discussion
    changes, immediately and then every five seconds.
-   [src: file: frontend/src/pages/DiscussionsPage.tsx:1167-1175#fetchActive]
-   [src: file: frontend/src/pages/DiscussionsPage.tsx:989-1022#reloadDiscussion]
+   [src: file: frontend/src/pages/DiscussionsPage.tsx#fetchActive]
+   [src: file: frontend/src/pages/DiscussionsPage.tsx#reloadDiscussion]
    The server builds the complete detail on every poll and omits it only when
    its revision matches the one the client holds; a changed response replaces
    that discussion's cached detail object.
-   [src: file: backend/src/api/discussions/crud.rs:247-283#poll]
-   [src: file: frontend/src/pages/DiscussionsPage.tsx:960-961#reconcileLoadedDiscussion]
+   [src: file: backend/src/api/discussions/crud.rs#poll]
+   [src: file: frontend/src/pages/DiscussionsPage.tsx#reconcileLoadedDiscussion]
 5. The detail response also queries all message targets belonging to the
    discussion and groups them in a map.
-   [src: file: backend/src/db/discussions.rs:3542-3586#list_discussion_message_targets]
+   [src: file: backend/src/db/discussions.rs#list_discussion_message_targets]
    This means the refresh payload and
    server-side deserialization can grow with both messages and addressed
    targets, independently of visible transcript rows.
@@ -49,7 +49,7 @@ alone does not establish a user-visible duration.
 1. The active transcript is rendered as the complete `activeDiscussion.messages`
    collection inside one scrolling container; this code does not window or
    paginate visible message rows.
-   [src: file: frontend/src/pages/DiscussionsPage.tsx:4068-4088#transcriptElements]
+   [src: file: frontend/src/pages/DiscussionsPage.tsx#transcriptElements]
    Each normal item creates a
    `MessageBubble`; tool groups create `ToolCallsGroup`.
    [src: file: frontend/src/pages/DiscussionsPage.tsx:4241-4300#MessageBubble]
@@ -57,26 +57,26 @@ alone does not establish a user-visible duration.
    conversation order and builds lookup maps, memoized per transcript change;
    the memoized element list then makes several more passes to calculate
    metadata and reply/turn anchors.
-   [src: file: frontend/src/pages/DiscussionsPage.tsx:3378-3395#transcriptIndex]
-   [src: file: frontend/src/pages/DiscussionsPage.tsx:4068-4141#transcriptElements]
+   [src: file: frontend/src/pages/DiscussionsPage.tsx#transcriptIndex]
+   [src: file: frontend/src/pages/DiscussionsPage.tsx#transcriptElements]
 3. The conversation-order projection maps every message and sorts the resulting
    array; resolving a reply chain can walk up to 16 links for an eligible row.
-   [src: file: frontend/src/lib/messageTargets.ts:333-381#messagesInConversationOrder]
+   [src: file: frontend/src/lib/messageTargets.ts#messagesInConversationOrder]
    Thus the sort is a
    demonstrated count-dependent operation, while its user-visible cost still
    requires measurement.
 4. A `MessageBubble` passes normal text through `MessageBody`, which splits
    injected context and sends the content to `ReactMarkdown` with
    `remark-gfm` and `remark-emoji`.
-   [src: file: frontend/src/components/MessageBubble.tsx:2507-2555#MessageBody]
+   [src: file: frontend/src/components/MessageBubble.tsx#MessageBody]
    [src: file: frontend/src/components/MessageBubble.tsx:2474-2487#ReactMarkdown]
    Each message first renders as plain text and upgrades to Markdown once it is
    near the viewport or the browser is idle, so every message is still parsed.
-   [src: file: frontend/src/components/MessageBubble.tsx:2412-2444#canDefer]
+   [src: file: frontend/src/components/MessageBubble.tsx#canDefer]
    There is a per-message
    200,000-character fallback that avoids this Markdown path for very large
    individual messages; it does not cap the count of ordinary messages.
-   [src: file: frontend/src/components/MessageBubble.tsx:2204-2211#MAX_MARKDOWN_CHARS]
+   [src: file: frontend/src/components/MessageBubble.tsx#MAX_MARKDOWN_CHARS]
 5. The active-detail change also triggers an effect that filters the complete
    array to mark the discussion seen.
    [src: file: frontend/src/pages/DiscussionsPage.tsx:2019-2033#markDiscussionSeen]
@@ -89,18 +89,18 @@ alone does not establish a user-visible duration.
 1. On initial settling of a loaded discussion, `scrollToBottomSettled` writes
    `scrollTop = scrollHeight` on animation frames for up to 700 ms; the effect
    is reached after a non-empty message list loads.
-   [src: file: frontend/src/pages/DiscussionsPage.tsx:2094-2136#bottomSettleRafRef]
-   [src: file: frontend/src/pages/DiscussionsPage.tsx:2171-2185#lastSettledDiscIdRef]
+   [src: file: frontend/src/pages/DiscussionsPage.tsx#bottomSettleRafRef]
+   [src: file: frontend/src/pages/DiscussionsPage.tsx#lastSettledDiscIdRef]
 2. For streaming content while stuck to the bottom, the page calls
    `scrollIntoView` no more often than once per 250 ms.
-   [src: file: frontend/src/pages/DiscussionsPage.tsx:2062-2077#lastScrollRef]
+   [src: file: frontend/src/pages/DiscussionsPage.tsx#lastScrollRef]
 3. Incoming stream chunks are buffered and flush at most once per animation
    frame into the discussion streaming map.
-   [src: file: frontend/src/hooks/useRafBatchedStream.ts:20-49#useRafBatchedStream]
+   [src: file: frontend/src/hooks/useRafBatchedStream.ts#useRafBatchedStream]
    The active streaming text is
    deferred before being passed to the streaming reply renderer.
-   [src: file: frontend/src/pages/DiscussionsPage.tsx:1583-1589#deferredStreamingText]
-   [src: file: frontend/src/pages/DiscussionsPage.tsx:1581-1589#deferredStreamingText]
+   [src: file: frontend/src/pages/DiscussionsPage.tsx#deferredStreamingText]
+   [src: file: frontend/src/pages/DiscussionsPage.tsx#deferredStreamingText]
 
 ## Findings and priorities
 

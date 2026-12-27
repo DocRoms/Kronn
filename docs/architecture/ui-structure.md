@@ -44,8 +44,8 @@ Views that take the whole window, outside the dashboard shell:
 
 A mosaic's members and layout are its query string; changing the layout
 rewrites the address in place. An invalid mosaic (fewer than two members)
-redirects to `/projects`. `[src: file: frontend/src/lib/routes.ts:653-664#STANDALONE_ROOT]`
-`[src: file: frontend/src/lib/discussion-mosaic-navigation.ts:7-17#discussionMosaicRoute]`
+redirects to `/projects`. `[src: file: frontend/src/lib/routes.ts#STANDALONE_ROOT]`
+`[src: file: frontend/src/lib/discussion-mosaic-navigation.ts#discussionMosaicRoute]`
 `[src: file: frontend/src/routes/StandaloneDiscussionsMosaicRoute.tsx:7-19]`
 
 **Legacy `#…` deep links keep working, permanently.** They are stored in Live
@@ -66,8 +66,8 @@ the page has already scrolled: the route is told so in memory, for that one
 move only, never in the history entry, so a reload, Back or Forward to the
 entry is an arrival like any other.
 `[src: file: frontend/src/routes/SettingsRoute.tsx:56-75]`
-`[src: file: frontend/src/lib/routes.ts:378-385#settingsRedirectPath]`
-`[src: file: frontend/src/lib/revealWhenSettled.ts:32-93#revealWhenSettled]`
+`[src: file: frontend/src/lib/routes.ts#settingsRedirectPath]`
+`[src: file: frontend/src/lib/revealWhenSettled.ts#revealWhenSettled]`
 `[src: file: frontend/src/lib/legacyRoutes.ts:11-49]`
 `[src: file: frontend/src/App.tsx:185-188#legacyHashToPath]`
 
@@ -77,26 +77,26 @@ entry is an arrival like any other.
   `<Outlet>`.
   `[src: file: frontend/src/router.tsx:13-17]`
   `[src: file: frontend/src/routes/appRoutes.tsx:14-31]`
-  `[src: file: frontend/src/routes/dashboardRoutes.tsx:19-41#dashboardRoutes]`
+  `[src: file: frontend/src/routes/dashboardRoutes.tsx#dashboardRoutes]`
   `[src: file: frontend/src/App.tsx:213-216#Outlet]`
   `[src: file: frontend/src/pages/Dashboard.tsx:1357-1359#Outlet]`
 - **Paths** — spelled out once, in `lib/routes.ts`. Components navigate with
   `useKronnNavigate()`, never with a literal path.
   `[src: file: frontend/src/lib/routes.ts:1-8]`
-  `[src: file: frontend/src/hooks/useKronnNavigate.ts:66-76#useKronnNavigate]`
+  `[src: file: frontend/src/hooks/useKronnNavigate.ts#useKronnNavigate]`
 - **Route components** — one per page under `routes/`, each its own lazy chunk.
   It reads the shell's outlet context and maps it to the page's props; the
   pages themselves do not know the router.
-  `[src: file: frontend/src/lib/dashboardContext.ts:27-81#DashboardOutletContext]`
+  `[src: file: frontend/src/lib/dashboardContext.ts#DashboardOutletContext]`
   `[src: file: frontend/src/routes/lazyRoutes.ts:6-12]`
 - **Page shell** — every page renders inside its own error zone and loader,
   keyed by page so a crashed page does not take the next one down.
-  `[src: file: frontend/src/routes/dashboardRoutes.tsx:10-17#pageRoute]`
-  `[src: file: frontend/src/routes/RouteShell.tsx:13-20#RouteShell]`
+  `[src: file: frontend/src/routes/dashboardRoutes.tsx#pageRoute]`
+  `[src: file: frontend/src/routes/RouteShell.tsx#RouteShell]`
 - **Artifact links** — a sandboxed Artifact asks the parent to open a link; the
   relay resolves any same-origin address of the app (a legacy hash included)
   to its canonical path and follows it in the current tab, and opens anything
-  else in a new one. `[src: file: frontend/src/lib/live-page-sandbox.ts:902-917#internalKronnLinkPath]`
+  else in a new one. `[src: file: frontend/src/lib/live-page-sandbox.ts#internalKronnLinkPath]`
   `[src: file: frontend/src/lib/live-page-sandbox.ts:936-944#navigateInternal]`
 - **Arrival intents** — what a navigation asks the page to do once it lands
   (run the agent, focus a batch group, open a discussion's Git panel on a
@@ -135,7 +135,7 @@ entry is an arrival like any other.
   location object, new on every navigation — the id alone looks unchanged
   when A → B → A never committed B, and Back to the first entry keeps its key.
   `[src: file: frontend/src/main.tsx:53-58#useTransitions]`
-  `[src: file: frontend/src/routes/DiscussionsRoute.tsx:37-52#addressed]`
+  `[src: file: frontend/src/routes/DiscussionsRoute.tsx#addressed]`
   `[src: file: frontend/src/routes/DiscussionsRoute.tsx:101#addressToken]`
   `[src: file: frontend/src/pages/DiscussionsPage.tsx:229-233#addressToken]`
   `[src: file: frontend/src/pages/DiscussionsPage.tsx:2414-2423#addressToken]`
@@ -156,8 +156,8 @@ entry is an arrival like any other.
   multi-selection, where a click ticks, and actions that merely end on a page
   (create a discussion, a bundle, a workflow). Inline text links to an address
   are `AppLink`s with the shared `kr-inline-link` look.
-  `[src: file: frontend/src/lib/newTabNavigation.ts:38-63#newTabClickProps]`
-  `[src: file: frontend/src/lib/newTabNavigation.ts:16-26#NESTED_CONTROL]`
+  `[src: file: frontend/src/lib/newTabNavigation.ts#newTabClickProps]`
+  `[src: file: frontend/src/lib/newTabNavigation.ts#NESTED_CONTROL]`
   `[src: file: frontend/src/components/CollectionShell.tsx:435-440]`
 - **Serving** — a reload on a deep address needs the server to answer it with
   `index.html`: nginx does under Docker, the embedded desktop server does
@@ -173,19 +173,19 @@ Kronn adds ccusage's local CLI estimates and known HTTP amounts recorded on
 agent replies, workflow attempts, shadow runs and original audit steps. A missing
 amount stays unknown. CLI filters affect the CLI breakdown only. The HTTP report
 remains available without ccusage and refreshes independently of tab changes.
-[src: file: backend/src/api/usage.rs:42-52#recorded_http_costs]
+[src: file: backend/src/api/usage.rs#recorded_http_costs]
 
 Dashboard tabs (current / planned):
 
 | Tab | Status | Content |
 |-----|--------|---------|
-| Projets | Done | Master/detail project workspace with independent list/detail scrolling, filters and sorting. Per-project views: overview, discussions, tasks, docs/audit, resources, **Code**, **Git** and **Docker**. The Docker view detects a Compose file at the project root, reports configured/running/not-created services with container, health and published-port details, and offers explicit start/stop/restart controls for either the stack or one validated service. `[src: file: frontend/src/components/ProjectDockerPanel.tsx:260-356#actionButton@use]` Tasks lists explicit project work plus tasks inherited through a linked project discussion, supports quick creation/completion, opens the global backlog and deep-links each row to its full Planning detail. `[src: file: backend/src/db/planning.rs:1665-1671#planning_task_discussions]` `[src: file: frontend/src/components/ProjectTasksPanel.tsx:88-121#createTask] [src: file: frontend/src/components/ProjectTasksPanel.tsx:171-175#onOpenPlanning]` Discussion/task totals are shown in their tabs; Discussions renders the ten newest entries first and can load 10, 50 or all older entries. `[src: file: frontend/src/components/ProjectCard.tsx:1780-1783#projectTaskCount]` `[src: file: frontend/src/components/ProjectCard.tsx:264-265#visibleDiscussionCount]` `[src: file: frontend/src/components/ProjectCard.tsx:2678-2703#discussionLoadAmount]` Code switches between the read-only source explorer and an on-demand syntax-aware Git diff with separate working-tree and committed-on-branch files. `[src: file: frontend/src/components/ProjectCodePanel.tsx:26-98#committed_files]` The overview exposes browser-safe repository + PR/MR shortcuts, branch/latest-tag/upstream state, local changes, a bounded language breakdown and cached dependency-update health for JavaScript, Composer, Cargo, Go, Bundler, NuGet, Poetry and Gradle manifests. Dependency checks prefer bounded read-only manager commands; failed or unavailable runtimes share one pinned Renovate local dry-run fallback, including Gradle/Android and locked Bundler projects without a matching host toolchain. Failures remain explicit, results expire after six hours or any manifest/lockfile change, and the UI supports a forced refresh. When the host has no Composer, Kronn first probes an already-running Docker Compose service, then falls back to the official Composer image with the manifest directory mounted read-only; neither path starts the project stack. Git working-tree/branch state always stays live, while only the heavier language breakdown is cached for one hour (invalidated by source-exclusion changes) and exposes a compact checked-at/refresh control. The source explorer uses Rust `source-files` / `source-file` / `source-search` / `source-exclusions` / `git-blame` endpoints, discovers UTF-8 text files regardless of extension, marks Git-ignored entries, and excludes docs/dependencies/build outputs/binaries/obvious secret files. `source-files?shallow=true` returns repository-root entries; opening a folder fetches only that directory with `path`, caches completed results and shares in-flight requests. Deep links await their ancestors in order. Each directory response includes `entries` and a conservative `truncated` flag at the 10,000-file safety ceiling; the UI warns for both root and nested folders rather than silently hiding the limit. Directory requests reject symlinks and paths outside the canonical project root. `[src: file: frontend/src/components/SourceCodeViewer.tsx:165-247#loadDirectory]` `[src: file: backend/src/api/ai_docs.rs:1176-1187#SourceFilesQuery] [src: file: backend/src/api/ai_docs.rs:1189-1281#list_source_files]` Git-ignore lookup writes candidates concurrently with output collection so large ignored sets cannot deadlock on a full pipe. Common cache/vendor/bundle folders are skipped by default; any visible folder can be excluded per project and restored from the UI, and source search has a bounded byte budget. The overview language summary reuses the same exclusions. Source browsing adds curated highlight.js syntax colours, cross-file occurrence navigation, the current Git branch and optional author/date annotations per line. Also hosts the AI audit pipeline (template → audit → validation), project bootstrap, MCP overview and per-project workflows/skills. |
-| Discussions | Done | Single/multi-agent chat, @mentions, orchestration, global discussions, archive/unarchive (swipe gestures), inline title editing, disabled agent detection. **Stop** in the composer, in place of Send while an agent works (CancellationToken via `AppState.cancel_registry`, CancelGuard RAII). **Partial response recovery (0.3.5, restart UX hardened in 0.13.0)**: agent output is checkpointed every ~30s/~100 chunks into `discussions.partial_response` together with a stable message id, start time, exact dispatch/trigger, agent, model and external HTTP connection. Checkpoint writes are awaited in stream order, the first dispatch owns the slot, and terminal cleanup is owner-conditional; a queued follow-up or late callback cannot relabel, regress or resurrect another reply's draft. Discussion detail exposes that non-terminal snapshot plus retry metadata; a reconnect therefore keeps the longest saved Markdown visible with an explicit recovery notice and the real provider label instead of replacing it with an empty loader or `Custom`. Local same-frame chunks are retained until the exact response id or reply relation settles. Backend restart converts dangling partials into Agent messages with an interrupted footer, then the requeued dispatch sees that fragment in history. `POST /api/discussions/:id/dismiss-partial` remains the manual recovery fallback, and `send_message` refuses a competing run while recovery is pending. `[src: file: backend/src/db/discussions.rs:145-209#set_partial_response_for_dispatch]` `[src: file: backend/src/db/discussions.rs:478-490#has_pending_partial] [src: file: backend/src/db/discussions.rs:486-554#get_in_flight_agent_response]` `[src: file: backend/src/api/discussions/streaming.rs:5919#last_checkpoint]` `[src: file: backend/src/api/discussions/messaging.rs:1069#PartialPending]` `[src: file: frontend/src/pages/DiscussionsPage.tsx:1545-1554#resilientStreamingText]` `[src: file: frontend/src/pages/DiscussionsPage.tsx:1558-1562#recoveryConnectionId]` **Structured agent questions (0.3.5)**: `{{var}}: question` patterns in agent messages auto-render a mini-form (`AgentQuestionForm`) above ChatInput. **0.5.0 — Test mode (worktree swap-in-main)**: `🧪 Tester cette version` CTA in the ChatHeader swaps the main repo to the discussion's branch; while active, a test-mode notice with its exit shows above the thread (at the top of the page outside a discussion); single-click exit restores previous branch + pops auto-stash + re-creates the worktree. Triple preflight (worktree dirty, main dirty, detached HEAD) with a dedicated modal for the MainDirty case (stash-and-proceed / commit-first / cancel). `POST /api/discussions/:id/test-mode/{enter,exit}` return tagged envelopes. Persistent across reboots via migration 034. **0.5.0 — Decoder-loop detection**: agent streams now kill the child after 50 consecutive identical non-whitespace deltas (fixes Claude Opus extended-thinking `</thinking>`-loop leaking 76 KB into one response on EW-7189). Parser-level strip of literal `<thinking>` tags is the first line of defense. **0.5.0 — Prompt over stdin for Claude Code**: `start_agent_with_config` writes the prompt to `stdin` instead of argv, bypassing Linux `ARG_MAX` (~128 KiB). `--append-system-prompt` still travels via argv but truncates at 100 KiB with a clear marker. **Split into 8 components**: DiscussionsPage (orchestrator) + ChatHeader, ChatInput, DiscussionSidebar, NewDiscussionForm, MessageBubble, SwipeableDiscItem, AgentQuestionForm — plus the test-mode preflight `TestModeModal`. **0.8.12 — owed-run tracking**: `discussions.awaiting_agent` (migration 074) is set inside `make_agent_stream` AFTER every preflight early-return (plus at batch enqueue), cleared only on delivery/error/deliberate cancel; a 3rd boot-reconcile (`reconcile_awaiting_agents`, after partial recovery) appends an interruption notice + broadcasts `AgentRunsInterrupted` — **never** a re-spawn. `DELETE /discussions/:id` fires the disc's cancel token before the DB delete. Sidebar: live-first ordering (running > queued ⏳ > recency, applied before the per-project display cap), a collapsible cross-project Favorites section, and a compact multi-selection mode for bulk archive/delete with one confirmation. `[src: file: frontend/src/components/DiscussionSidebar.tsx:384-390#byLiveThenRecent] [src: file: frontend/src/components/DiscussionSidebar.tsx:1029-1030#favorites]` `[src: file: frontend/src/components/DiscussionSidebar.tsx:1375-1392#onBulkArchive]` **0.9.2 — model provenance (KT-37):** a reply records the concrete model it ran on, resolved once before spawn and reused on non-zero exit / stall / cancel `[src: file: backend/src/api/discussions/streaming.rs:6970#attempted_model]` and on a genuine spawn error (the System error message carries agent + attempted model for a provenance label) `[src: file: backend/src/api/discussions/streaming.rs:7721-7736#attempted_model]`; a mid-stream checkpoint now carries agent + model so a restart-recovered partial is attributed, and legacy pre-089 checkpoints degrade to an anonymous bubble `[src: file: backend/src/db/discussions.rs:401-407#recovered_agent]`; orchestration rounds + synthesis stamp the tier-resolved model, and an owed-but-never-started run invents none. A JOIN peer may self-DECLARE the model it runs on via `disc_join(model?)` → `peer-join`: optional, trimmed, bounded (an over-long declaration is refused, never truncated) `[src: file: backend/src/api/disc_invite.rs:321-345#model]`, recorded as **declared-at-join** — durable and never inferred as a live value; an explicit value on a later join updates it, an omitted one preserves the prior declaration `[src: file: backend/src/api/disc_invite.rs:443-462#set_session_model]` `[src: file: backend/src/db/discussion_sessions.rs:527-538#set_session_model]`, surfaced on `DiscussionSession` + `ParticipantView` (migration 089). `[src: file: backend/src/db/sql/089_agent_model_provenance.sql:15-19#discussion_sessions]` |
-| Plugins | Done | Plugin registry — installed plugins in a master/detail collection view with a per-project overview; the Add-plugin modal holds the registry card grid with kind-filter and category pills. `[src: file: frontend/src/components/plugins/AddPluginModal.tsx:141-371#mcp-registry-grid]` **0.5.0 — plugin kind: MCP \| API \| hybrid** (see the plugin kind table below). **56 plugins: 53 MCPs + 3 API plugins** (Chartbeat `apikey` query, Adobe Analytics OAuth2 S2S, Google Search `apikey` query). Per-card badges `🔌 MCP` / `🌐 API` / `MCP + API`. Kind-filter pills `All \| MCP \| API \| CLI` at the top of the Add-plugin modal. `[src: file: frontend/src/components/plugins/AddPluginModal.tsx:231-233#kind]` Publisher origin badges (official/community). Per-project MCP load indicator (green/orange/red). Env placeholders with realistic hints (sourced from `api_spec.config_keys` for API plugins, else static map). Eye toggle on add form; API plugins auto-expose non-secret fields as plain text with inline description. OAuth2 plugins get Kronn-managed bearer refresh transparent to the agent. Recent additions: MongoDB, Kubernetes, Qdrant, Perplexity, Microsoft 365, Chartbeat, Adobe Analytics, Google Search. Puppeteer removed (use Playwright). **Detail beside the list:** installed plugins are listed in the shared `CollectionShell` master/detail view (favorites, recently tested and all plugins in the sidebar); selecting one opens its detail (`<aside data-testid="mcp-plugin-detail">`) in the detail pane, which shows the project overview while no plugin is selected, so clicking another row swaps the content in one click. `[src: file: frontend/src/components/plugins/PluginCollectionView.tsx:171-172#CollectionShell]` `[src: file: frontend/src/components/plugins/PluginCollectionView.tsx:255-259#PluginDetailPanel]` `[src: file: frontend/src/components/plugins/PluginDetailPanel.tsx:231-236#mcp-plugin-detail]` Readiness is a **real probe** (`POST /api/mcps/configs/:id/probe`) rendered per check with a server-provided `required` flag, so an optional capability missing (e.g. `fastly-mcp` outside Docker) doesn't mark the whole plugin broken. Registry-owned configs whose stored key names diverge from the current definition show a warning containing stored and expected names; removed registry ids remain visible as orphans with an explicit replacement hint where known, never a silent migration. A configuration with no Global, General or project scope is visibly flagged as agent-invisible, offers a one-click repair through General discussions. In the plugin page, a scope toggle that would leave no scope is not sent: a warning toast is shown instead (a frontend check only; the backend does not enforce it). `[src: file: frontend/src/components/plugins/PluginDetailPanel.tsx:368-430#handleProbeConfig] [src: file: frontend/src/components/plugins/usePluginListState.ts:165-178#handleProbeConfig]` `[src: file: frontend/src/components/plugins/PluginDetailPanel.tsx:319-344#registry_drift]` `[src: file: frontend/src/components/plugins/PluginScopeEditor.tsx:55-80#showOrphanWarning]` `[src: file: frontend/src/components/plugins/usePluginListState.ts:351-382#handleToggleConfigGlobal] [src: file: frontend/src/components/plugins/usePluginListState.ts:410-419#handleToggleConfigProject] [src: file: backend/src/api/mcps.rs:4262-4295#set_config_projects]` `[src: file: backend/src/db/mcps.rs:1070-1128#registry_drift]` **Portable selections (KT-53):** multi-select export is configuration-only by default. Including values requires the red-zone confirmation phrase and a passphrase, and encrypts the complete payload; CLI-resolved credentials never leave the machine. Import resolves registry definitions locally, refuses unknown executables and silent overwrites, discards (and reports) undeclared environment keys, drops every source scope, and is idempotent + audited. After import, the shared scope editor defaults each new config to all projects, offers General/project visibility plus local-CLI sync when supported, and applies the displayed choices on explicit confirmation or dialog close; a failed close-time write keeps the dialog open. `[src: file: backend/src/api/plugin_portability.rs:441-550#build_export]` `[src: file: backend/src/api/plugin_portability.rs:780-835#resolve_import_server] [src: file: backend/src/api/plugin_portability.rs:948-1247#import_payload]` `[src: file: frontend/src/components/PluginPortabilityModal.tsx:294-329#handleClose]` |
+| Projets | Done | Master/detail project workspace with independent list/detail scrolling, filters and sorting. Per-project views: overview, discussions, tasks, docs/audit, resources, **Code**, **Git** and **Docker**. The Docker view detects a Compose file at the project root, reports configured/running/not-created services with container, health and published-port details, and offers explicit start/stop/restart controls for either the stack or one validated service. `[src: file: frontend/src/components/ProjectDockerPanel.tsx:260-356#actionButton@use]` Tasks lists explicit project work plus tasks inherited through a linked project discussion, supports quick creation/completion, opens the global backlog and deep-links each row to its full Planning detail. `[src: file: backend/src/db/planning.rs:1665-1671#planning_task_discussions]` `[src: file: frontend/src/components/ProjectTasksPanel.tsx#createTask] [src: file: frontend/src/components/ProjectTasksPanel.tsx:171-175#onOpenPlanning]` Discussion/task totals are shown in their tabs; Discussions renders the ten newest entries first and can load 10, 50 or all older entries. `[src: file: frontend/src/components/ProjectCard.tsx:1780-1783#projectTaskCount]` `[src: file: frontend/src/components/ProjectCard.tsx:264-265#visibleDiscussionCount]` `[src: file: frontend/src/components/ProjectCard.tsx:2678-2703#discussionLoadAmount]` Code switches between the read-only source explorer and an on-demand syntax-aware Git diff with separate working-tree and committed-on-branch files. `[src: file: frontend/src/components/ProjectCodePanel.tsx:26-98#committed_files]` The overview exposes browser-safe repository + PR/MR shortcuts, branch/latest-tag/upstream state, local changes, a bounded language breakdown and cached dependency-update health for JavaScript, Composer, Cargo, Go, Bundler, NuGet, Poetry and Gradle manifests. Dependency checks prefer bounded read-only manager commands; failed or unavailable runtimes share one pinned Renovate local dry-run fallback, including Gradle/Android and locked Bundler projects without a matching host toolchain. Failures remain explicit, results expire after six hours or any manifest/lockfile change, and the UI supports a forced refresh. When the host has no Composer, Kronn first probes an already-running Docker Compose service, then falls back to the official Composer image with the manifest directory mounted read-only; neither path starts the project stack. Git working-tree/branch state always stays live, while only the heavier language breakdown is cached for one hour (invalidated by source-exclusion changes) and exposes a compact checked-at/refresh control. The source explorer uses Rust `source-files` / `source-file` / `source-search` / `source-exclusions` / `git-blame` endpoints, discovers UTF-8 text files regardless of extension, marks Git-ignored entries, and excludes docs/dependencies/build outputs/binaries/obvious secret files. `source-files?shallow=true` returns repository-root entries; opening a folder fetches only that directory with `path`, caches completed results and shares in-flight requests. Deep links await their ancestors in order. Each directory response includes `entries` and a conservative `truncated` flag at the 10,000-file safety ceiling; the UI warns for both root and nested folders rather than silently hiding the limit. Directory requests reject symlinks and paths outside the canonical project root. `[src: file: frontend/src/components/SourceCodeViewer.tsx#loadDirectory]` `[src: file: backend/src/api/ai_docs.rs#SourceFilesQuery] [src: file: backend/src/api/ai_docs.rs#list_source_files]` Git-ignore lookup writes candidates concurrently with output collection so large ignored sets cannot deadlock on a full pipe. Common cache/vendor/bundle folders are skipped by default; any visible folder can be excluded per project and restored from the UI, and source search has a bounded byte budget. The overview language summary reuses the same exclusions. Source browsing adds curated highlight.js syntax colours, cross-file occurrence navigation, the current Git branch and optional author/date annotations per line. Also hosts the AI audit pipeline (template → audit → validation), project bootstrap, MCP overview and per-project workflows/skills. |
+| Discussions | Done | Single/multi-agent chat, @mentions, orchestration, global discussions, archive/unarchive (swipe gestures), inline title editing, disabled agent detection. **Stop** in the composer, in place of Send while an agent works (CancellationToken via `AppState.cancel_registry`, CancelGuard RAII). **Partial response recovery (0.3.5, restart UX hardened in 0.13.0)**: agent output is checkpointed every ~30s/~100 chunks into `discussions.partial_response` together with a stable message id, start time, exact dispatch/trigger, agent, model and external HTTP connection. Checkpoint writes are awaited in stream order, the first dispatch owns the slot, and terminal cleanup is owner-conditional; a queued follow-up or late callback cannot relabel, regress or resurrect another reply's draft. Discussion detail exposes that non-terminal snapshot plus retry metadata; a reconnect therefore keeps the longest saved Markdown visible with an explicit recovery notice and the real provider label instead of replacing it with an empty loader or `Custom`. Local same-frame chunks are retained until the exact response id or reply relation settles. Backend restart converts dangling partials into Agent messages with an interrupted footer, then the requeued dispatch sees that fragment in history. `POST /api/discussions/:id/dismiss-partial` remains the manual recovery fallback, and `send_message` refuses a competing run while recovery is pending. `[src: file: backend/src/db/discussions.rs#set_partial_response_for_dispatch]` `[src: file: backend/src/db/discussions.rs#has_pending_partial] [src: file: backend/src/db/discussions.rs#get_in_flight_agent_response]` `[src: file: backend/src/api/discussions/streaming.rs:5919#last_checkpoint]` `[src: file: backend/src/api/discussions/messaging.rs:1069#PartialPending]` `[src: file: frontend/src/pages/DiscussionsPage.tsx#resilientStreamingText]` `[src: file: frontend/src/pages/DiscussionsPage.tsx#recoveryConnectionId]` **Structured agent questions (0.3.5)**: `{{var}}: question` patterns in agent messages auto-render a mini-form (`AgentQuestionForm`) above ChatInput. **0.5.0 — Test mode (worktree swap-in-main)**: `🧪 Tester cette version` CTA in the ChatHeader swaps the main repo to the discussion's branch; while active, a test-mode notice with its exit shows above the thread (at the top of the page outside a discussion); single-click exit restores previous branch + pops auto-stash + re-creates the worktree. Triple preflight (worktree dirty, main dirty, detached HEAD) with a dedicated modal for the MainDirty case (stash-and-proceed / commit-first / cancel). `POST /api/discussions/:id/test-mode/{enter,exit}` return tagged envelopes. Persistent across reboots via migration 034. **0.5.0 — Decoder-loop detection**: agent streams now kill the child after 50 consecutive identical non-whitespace deltas (fixes Claude Opus extended-thinking `</thinking>`-loop leaking 76 KB into one response on EW-7189). Parser-level strip of literal `<thinking>` tags is the first line of defense. **0.5.0 — Prompt over stdin for Claude Code**: `start_agent_with_config` writes the prompt to `stdin` instead of argv, bypassing Linux `ARG_MAX` (~128 KiB). `--append-system-prompt` still travels via argv but truncates at 100 KiB with a clear marker. **Split into 8 components**: DiscussionsPage (orchestrator) + ChatHeader, ChatInput, DiscussionSidebar, NewDiscussionForm, MessageBubble, SwipeableDiscItem, AgentQuestionForm — plus the test-mode preflight `TestModeModal`. **0.8.12 — owed-run tracking**: `discussions.awaiting_agent` (migration 074) is set inside `make_agent_stream` AFTER every preflight early-return (plus at batch enqueue), cleared only on delivery/error/deliberate cancel; a 3rd boot-reconcile (`reconcile_awaiting_agents`, after partial recovery) appends an interruption notice + broadcasts `AgentRunsInterrupted` — **never** a re-spawn. `DELETE /discussions/:id` fires the disc's cancel token before the DB delete. Sidebar: live-first ordering (running > queued ⏳ > recency, applied before the per-project display cap), a collapsible cross-project Favorites section, and a compact multi-selection mode for bulk archive/delete with one confirmation. `[src: file: frontend/src/components/DiscussionSidebar.tsx#byLiveThenRecent] [src: file: frontend/src/components/DiscussionSidebar.tsx#favorites]` `[src: file: frontend/src/components/DiscussionSidebar.tsx:1375-1392#onBulkArchive]` **0.9.2 — model provenance (KT-37):** a reply records the concrete model it ran on, resolved once before spawn and reused on non-zero exit / stall / cancel `[src: file: backend/src/api/discussions/streaming.rs:6970#attempted_model]` and on a genuine spawn error (the System error message carries agent + attempted model for a provenance label) `[src: file: backend/src/api/discussions/streaming.rs:7721-7736#attempted_model]`; a mid-stream checkpoint now carries agent + model so a restart-recovered partial is attributed, and legacy pre-089 checkpoints degrade to an anonymous bubble `[src: file: backend/src/db/discussions.rs:401-407#recovered_agent]`; orchestration rounds + synthesis stamp the tier-resolved model, and an owed-but-never-started run invents none. A JOIN peer may self-DECLARE the model it runs on via `disc_join(model?)` → `peer-join`: optional, trimmed, bounded (an over-long declaration is refused, never truncated) `[src: file: backend/src/api/disc_invite.rs:321-345#model]`, recorded as **declared-at-join** — durable and never inferred as a live value; an explicit value on a later join updates it, an omitted one preserves the prior declaration `[src: file: backend/src/api/disc_invite.rs:443-462#set_session_model]` `[src: file: backend/src/db/discussion_sessions.rs#set_session_model]`, surfaced on `DiscussionSession` + `ParticipantView` (migration 089). `[src: file: backend/src/db/sql/089_agent_model_provenance.sql:15-19#discussion_sessions]` |
+| Plugins | Done | Plugin registry — installed plugins in a master/detail collection view with a per-project overview; the Add-plugin modal holds the registry card grid with kind-filter and category pills. `[src: file: frontend/src/components/plugins/AddPluginModal.tsx:141-371#mcp-registry-grid]` **0.5.0 — plugin kind: MCP \| API \| hybrid** (see the plugin kind table below). **56 plugins: 53 MCPs + 3 API plugins** (Chartbeat `apikey` query, Adobe Analytics OAuth2 S2S, Google Search `apikey` query). Per-card badges `🔌 MCP` / `🌐 API` / `MCP + API`. Kind-filter pills `All \| MCP \| API \| CLI` at the top of the Add-plugin modal. `[src: file: frontend/src/components/plugins/AddPluginModal.tsx:231-233#kind]` Publisher origin badges (official/community). Per-project MCP load indicator (green/orange/red). Env placeholders with realistic hints (sourced from `api_spec.config_keys` for API plugins, else static map). Eye toggle on add form; API plugins auto-expose non-secret fields as plain text with inline description. OAuth2 plugins get Kronn-managed bearer refresh transparent to the agent. Recent additions: MongoDB, Kubernetes, Qdrant, Perplexity, Microsoft 365, Chartbeat, Adobe Analytics, Google Search. Puppeteer removed (use Playwright). **Detail beside the list:** installed plugins are listed in the shared `CollectionShell` master/detail view (favorites, recently tested and all plugins in the sidebar); selecting one opens its detail (`<aside data-testid="mcp-plugin-detail">`) in the detail pane, which shows the project overview while no plugin is selected, so clicking another row swaps the content in one click. `[src: file: frontend/src/components/plugins/PluginCollectionView.tsx:171-172#CollectionShell]` `[src: file: frontend/src/components/plugins/PluginCollectionView.tsx:255-259#PluginDetailPanel]` `[src: file: frontend/src/components/plugins/PluginDetailPanel.tsx:231-236#mcp-plugin-detail]` Readiness is a **real probe** (`POST /api/mcps/configs/:id/probe`) rendered per check with a server-provided `required` flag, so an optional capability missing (e.g. `fastly-mcp` outside Docker) doesn't mark the whole plugin broken. Registry-owned configs whose stored key names diverge from the current definition show a warning containing stored and expected names; removed registry ids remain visible as orphans with an explicit replacement hint where known, never a silent migration. A configuration with no Global, General or project scope is visibly flagged as agent-invisible, offers a one-click repair through General discussions. In the plugin page, a scope toggle that would leave no scope is not sent: a warning toast is shown instead (a frontend check only; the backend does not enforce it). `[src: file: frontend/src/components/plugins/PluginDetailPanel.tsx:368-430#handleProbeConfig] [src: file: frontend/src/components/plugins/usePluginListState.ts#handleProbeConfig]` `[src: file: frontend/src/components/plugins/PluginDetailPanel.tsx:319-344#registry_drift]` `[src: file: frontend/src/components/plugins/PluginScopeEditor.tsx#showOrphanWarning]` `[src: file: frontend/src/components/plugins/usePluginListState.ts#handleToggleConfigGlobal] [src: file: frontend/src/components/plugins/usePluginListState.ts#handleToggleConfigProject] [src: file: backend/src/api/mcps.rs#set_config_projects]` `[src: file: backend/src/db/mcps.rs:1070-1128#registry_drift]` **Portable selections (KT-53):** multi-select export is configuration-only by default. Including values requires the red-zone confirmation phrase and a passphrase, and encrypts the complete payload; CLI-resolved credentials never leave the machine. Import resolves registry definitions locally, refuses unknown executables and silent overwrites, discards (and reports) undeclared environment keys, drops every source scope, and is idempotent + audited. After import, the shared scope editor defaults each new config to all projects, offers General/project visibility plus local-CLI sync when supported, and applies the displayed choices on explicit confirmation or dialog close; a failed close-time write keeps the dialog open. `[src: file: backend/src/api/plugin_portability.rs#build_export]` `[src: file: backend/src/api/plugin_portability.rs#resolve_import_server] [src: file: backend/src/api/plugin_portability.rs#import_payload]` `[src: file: frontend/src/components/PluginPortabilityModal.tsx#handleClose]` |
 | Automatisation | Done | Two tabs: **Workflows** + **Quick Prompts**. Workflows: list (grouped by project), creation wizard (simple 3-step + advanced 5-step), detail + runs with live SSE, manual trigger, run deletion. MCP-based suggestions (10 templates). Structured inter-step contracts. AI Architect ("Create with AI" → discussion → `KRONN:WORKFLOW_READY`). Test step (dry-run + live streaming, state survives tab switches via module-level tracker). Starter templates (6 examples). Raw cron editor. **⏹ Cancel run** with cascade to child batch discussions via `parent_run_id`. **Notify step (0.3.5)**: `StepType::Notify` with webhook support (POST/PUT/GET), zero tokens, template rendering in URL + body. **Quick Prompts**: reusable prompt templates with `{{variables}}` and conditional sections `{{#var}}text{{/var}}`. Launch creates a discussion with rendered prompt and dynamic title. **Batch Quick Prompts (0.3.5)**: fan-out to N items (tickets / list / resolved template), each child gets its own discussion + optional worktree, aggregated in sidebar groups. Dry-run preview with per-item rendered prompt + per-item test button. **Active runs (0.13.0, #207; the permanent bell since KT-1658)**: the live runs are listed, with elapsed time and a guarded Stop action, in the header's activity bell panel without changing pages; the Automation tab always navigates. See the attention center below. **0.6.0 — Workflow Engine 0.7.x step types**: `StepType::Gate` (human approval, `WaitingApproval` run status, `POST /api/workflows/.../decide`), `StepType::Exec` (allowlisted binary, argv literal, no shell), plus `WorkflowGuards` (timeout / max LLM calls / loop revisits → `StoppedByGuard`), artifacts (`---ARTIFACT:name---` → workspace files), durable run state (`---STATE:k=v---` + `{{state.X}}` + `{{iter.X}}`), `ConditionAction::Goto` loops, `on_failure` rollback steps, per-item Workflow + QP Export/Import. See the Workflow Engine 0.7.x features table below. **`StepType::ApiCall` (0.5.1 — désagentification)**: workflow step that hits an API plugin directly from the Rust engine (0 tokens), extracts JSON via `serde_json_path` (RFC 9535), pipes to the next step. Full wizard card (`ApiCallStepCard.tsx`) with plugin+endpoint pickers, Test button, clickable JSON tree for click-to-pick path generation, live preview debounced 150 ms via `/api/workflow-steps/test-extract`, 3 example-path buttons, next-step-batch compatibility banner, advanced options collapsible (timeout/retries/output_var/fail_on_empty). Starter template "Chartbeat top 5 → Agent résumé → Slack" cloneable from the wizard. Security triple-guard: SSRF host allowlist, DNS rebind block, `ResolvedAuth` redact (Bearer / api-keys / OAuth2). Auto-pagination shape detection (Jira offset / CF cursor / Stripe has_more / Jira v3 nextPageToken). See [`docs/operations/deagent-apicall.md`](../operations/deagent-apicall.md). **0.8.12 — honest batch-child states**: `BatchRunChildQueued` broadcast up-front vs `BatchRunChildStarted` fired only after the global agent-semaphore permit (⏳ queued vs ▶ running; the queued state is DB-backed via `awaiting_agent` on the Discussion DTO so it survives reloads and WS frames missed while another page was mounted); a child that fails preflight or never starts still bumps the batch counters, so runs can't stick at n-1/N. `delete_batch_run` AND `cancel_run` cascade to direct children (`workflow_run_id = run_id`, not only `parent_run_id`); a deliberate cancel clears the awaiting marker of unstarted children. **0.8.12 wf-ux**: sticky frosted-glass save bar in the wizard, copyable short-id pill in the detail header, and **workflow favorites** (migration 075) — star toggle on cards, pinned workflows in a collapsible cross-project Favorites group at the top of the list. |
 | Artifacts | Done (0.10.0) | Progressive-disclosure library hidden until the first Artifact is created or imported. An Artifact combines immutable sandboxed HTML revisions with persisted named JSON datasets and independent data history. The sidebar deliberately reuses Discussion search, favorites, active selection, multi-selection, archive and delete interactions. Artifacts can be standalone, seeded with mock data, linked to Discussions and/or fed by one or more `PublishPageData` workflow steps. The editor renders in a no-credentials iframe (`sandbox="allow-scripts"`, restrictive CSP, no same-origin) and receives validated datasets from the parent. See [`live-pages.md`](live-pages.md). |
 | Config | Done | Multi-key API management (incl. Mistral/Vibe API keys), token usage tracking, language, agent detection + permissions, agent usage dashboard links, a pointer (with counts) to Automation › « Consignes des agents », where skills, profiles and directives are created and edited since KT-1924 ([agent instructions](agent-instructions.md)), DB management (**export ZIP** with data.json + config.toml, **import ZIP/JSON** with config merge + path remapping). **Global context (0.3.5)**: markdown textarea + mode dropdown (always/no_project/never), injected into agent prompts via `ServerConfig.global_context`. **Skill auto-trigger opt-out (0.5.1)**: per-skill toggle (on the skill's sheet in Automation since KT-1924) backed by `auto_triggers` table — disable a skill from contributing to prompt injection without removing it. **RTK integration (0.5.1)** in the Agents section: `<CompressionSection />` card at the top with 3 activation states, one-click "Activate on all compatible agents" CTA, install modal with copy-paste curl when the binary is absent, live savings counter + 3-card expand (tokens / ratio / samples), sobriety (?) tooltip nuancing the "eco mode" label. Per-agent badge inline next to the version: 🟢 `RTK actif` / 🟡 hook missing / ⚪ not installed / italic `Non pris en charge par RTK` (Kiro, Copilot CLI, Vibe). See [`rtk-integration.md`](rtk-integration.md). |
-| Planification | Done (0.9.2) | Shared ranked tasks/subtasks, DoD, links/tags/blockers, project/discussion relations, attributable activity, global backlog, discussion side panel, compact MCP reads/writes, delta-only context notice and human-gated agent proposal cards. `[src: file: docs/design/planning-and-discussion-plans.md:1-12#Planning] [src: file: docs/design/planning-and-discussion-plans.md:20-83#Product]` **Durable proposals (0.9.2):** an agent's `kronn-plan-action` fence is parsed and persisted the instant its message is stored — a proposal exists in the inbox even if nobody opened the message — then validated item by item by a human. `[src: file: backend/src/db/proposal_ingest.rs:265-335#ingest_message_proposals]` Acceptance applies the underlying task mutation + discussion link in one transaction, idempotently: a retry with the same key returns the same result/receipt (never a duplicate) and a contradictory decision on an already-terminal item is a 409. `[src: file: backend/src/db/planning_proposals.rs:712-852#decide_item_inner]` A light, non-error `[kronn-planning: …]` System receipt is written in the same transaction. The discussion-plan panel shows a validation inbox with a pending header counter. Contract: **agents PROPOSE, only a human DECIDES** — the MCP surface is strictly read-only (`proposal_list`, `proposal_get`; no accept/reject/decide tool exists). `[src: file: backend/scripts/disc-introspection-mcp.py:390-418#proposal_list] [src: file: backend/scripts/disc-introspection-mcp.py:5140-5155#call_proposal_list]` `[src: file: backend/src/lib.rs:1748-1760#list_proposals]` **Plan focus + all-tasks view (0.9.2 KT-30):** `get_discussion_plan` builds a compact projection in a FIXED number of query families — batched summaries + a batched active-dependency pass, no per-task N+1. `[src: file: backend/src/db/planning.rs:3418-3516#get_discussion_plan]` `[src: file: backend/src/db/planning.rs:3685-3779#load_active_dependencies_for_discussion]` Each relation carries `active_blockers` (minimal, read-only) + an `actionable` flag, and the plan carries a strict-precedence `stats` bucketing (done > blocked > in_progress > ideas > ready; the five Active buckets sum to `total_active`). `[src: file: backend/src/models/planning.rs:501-537#PlanningPlanStats]` The panel opens in **Focus** (primary objective + ≤3 in-progress + the 5 first `actionable` in plan order + a compact ready/blocked/done summary); each overflow count expands the remaining tasks in that same order and collapses them again. `[src: file: frontend/src/components/DiscussionPlanPanel.tsx:254-267#current]` `[src: file: frontend/src/components/DiscussionPlanPanel.tsx:940-999#plan-focus-stats] [src: file: frontend/src/components/DiscussionPlanPanel.tsx:1050-1069#plan-focus-overflow]` It toggles to a searchable, TanStack-virtualised **all-tasks** view with roving `listbox`/`option` a11y and non-focusable headers. `[src: file: frontend/src/components/PlanAllTasksView.tsx:105-115#useVirtualizer]` `[src: file: frontend/src/components/PlanAllTasksView.tsx:194-260#listbox]` Its DOM stays bounded at 200/1000 rows. `[src: file: frontend/src/components/__tests__/PlanAllTasksView.test.tsx:162-170#bounded]` Selecting a task reveals a dependency neighbourhood (blockers → task → blocked tasks) with honest links to an external blocker's own discussion/project. `[src: file: frontend/src/components/DiscussionPlanPanel.tsx:780-840#renderDependencyNode] [src: file: frontend/src/components/DiscussionPlanPanel.tsx:1360-1386#plan-dependency-neighborhood]` |
+| Planification | Done (0.9.2) | Shared ranked tasks/subtasks, DoD, links/tags/blockers, project/discussion relations, attributable activity, global backlog, discussion side panel, compact MCP reads/writes, delta-only context notice and human-gated agent proposal cards. `[src: file: docs/design/planning-and-discussion-plans.md:1-12#Planning] [src: file: docs/design/planning-and-discussion-plans.md:20-83#Product]` **Durable proposals (0.9.2):** an agent's `kronn-plan-action` fence is parsed and persisted the instant its message is stored — a proposal exists in the inbox even if nobody opened the message — then validated item by item by a human. `[src: file: backend/src/db/proposal_ingest.rs#ingest_message_proposals]` Acceptance applies the underlying task mutation + discussion link in one transaction, idempotently: a retry with the same key returns the same result/receipt (never a duplicate) and a contradictory decision on an already-terminal item is a 409. `[src: file: backend/src/db/planning_proposals.rs#decide_item_inner]` A light, non-error `[kronn-planning: …]` System receipt is written in the same transaction. The discussion-plan panel shows a validation inbox with a pending header counter. Contract: **agents PROPOSE, only a human DECIDES** — the MCP surface is strictly read-only (`proposal_list`, `proposal_get`; no accept/reject/decide tool exists). `[src: file: backend/scripts/disc-introspection-mcp.py:390-418#proposal_list] [src: file: backend/scripts/disc-introspection-mcp.py#call_proposal_list]` `[src: file: backend/src/lib.rs:1748-1760#list_proposals]` **Plan focus + all-tasks view (0.9.2 KT-30):** `get_discussion_plan` builds a compact projection in a FIXED number of query families — batched summaries + a batched active-dependency pass, no per-task N+1. `[src: file: backend/src/db/planning.rs#get_discussion_plan]` `[src: file: backend/src/db/planning.rs#load_active_dependencies_for_discussion]` Each relation carries `active_blockers` (minimal, read-only) + an `actionable` flag, and the plan carries a strict-precedence `stats` bucketing (done > blocked > in_progress > ideas > ready; the five Active buckets sum to `total_active`). `[src: file: backend/src/models/planning.rs#PlanningPlanStats]` The panel opens in **Focus** (primary objective + ≤3 in-progress + the 5 first `actionable` in plan order + a compact ready/blocked/done summary); each overflow count expands the remaining tasks in that same order and collapses them again. `[src: file: frontend/src/components/DiscussionPlanPanel.tsx#current]` `[src: file: frontend/src/components/DiscussionPlanPanel.tsx:940-999#plan-focus-stats] [src: file: frontend/src/components/DiscussionPlanPanel.tsx:1050-1069#plan-focus-overflow]` It toggles to a searchable, TanStack-virtualised **all-tasks** view with roving `listbox`/`option` a11y and non-focusable headers. `[src: file: frontend/src/components/PlanAllTasksView.tsx:105-115#useVirtualizer]` `[src: file: frontend/src/components/PlanAllTasksView.tsx:194-260#listbox]` Its DOM stays bounded at 200/1000 rows. `[src: file: frontend/src/components/__tests__/PlanAllTasksView.test.tsx:162-170#bounded]` Selecting a task reveals a dependency neighbourhood (blockers → task → blocked tasks) with honest links to an external blocker's own discussion/project. `[src: file: frontend/src/components/DiscussionPlanPanel.tsx#renderDependencyNode] [src: file: frontend/src/components/DiscussionPlanPanel.tsx:1360-1386#plan-dependency-neighborhood]` |
 
 ## Attention center: the permanent bell (KT-1658, phase 1 of KT-334)
 
@@ -201,10 +201,10 @@ name states the counts. It owns its polling (3 s while something moves, 15 s idl
 once more on open and when the tab returns), so a refresh re-renders the bell and
 its panel, not the dashboard.
 [src: file: frontend/src/pages/Dashboard.tsx:880#ActivityBell]
-[src: file: frontend/src/components/activity/ActivityBell.tsx:45#ActivityBell]
+[src: file: frontend/src/components/activity/ActivityBell.tsx#ActivityBell]
 [src: file: frontend/src/components/activity/ActivityBell.tsx:78#waitingOnOwnerCount]
 [src: file: frontend/src/components/activity/ActivityBell.css:14-44#data-running]
-[src: file: frontend/src/hooks/useActivityOverview.ts:12-52#useActivityOverview]
+[src: file: frontend/src/hooks/useActivityOverview.ts#useActivityOverview]
 
 Clicking it opens the activity in the shared side panel (KT-2247), the slot
 « Détails » uses: opening one closes the other. Unpinned it is a non-modal dialog
@@ -214,7 +214,7 @@ through clicks and navigation; the pin is a UI preference. Below 640 px it is fu
 screen. A synchronous per-action guard as well as the disabled button prevents a
 double stop; a failure shows a localized alert and allows an explicit retry. See
 [activity-navigation.md](../gotchas/activity-navigation.md).
-[src: file: frontend/src/components/activity/ActivityPanel.tsx:82-90#ActivityPanel]
+[src: file: frontend/src/components/activity/ActivityPanel.tsx#ActivityPanel]
 [src: file: frontend/src/components/activity/ActivityPanel.tsx:212#SidePanelShell]
 [src: file: frontend/src/components/SidePanelShell.tsx:69#landmark]
 
@@ -230,8 +230,8 @@ Each section is hidden while it is empty; with all three empty the panel says so
 One row of category chips at the top filters every section. Out of scope here and
 later: the notification history page (KT-1126) and the event bus (KT-1176).
 [src: file: frontend/src/components/activity/ActivityPanel.tsx:180-181#needs_decision]
-[src: file: frontend/src/components/activity/RecentSection.tsx:44#RecentSection]
-[src: file: frontend/src/lib/activity.ts:34#ACTIVITY_COMPARTMENTS]
+[src: file: frontend/src/components/activity/RecentSection.tsx#RecentSection]
+[src: file: frontend/src/lib/activity.ts#ACTIVITY_COMPARTMENTS]
 [src: file: frontend/src/components/activity/__tests__/ActivityPanel.test.tsx:331#tabs]
 
 ### One endpoint, one generic row, no store
@@ -251,10 +251,10 @@ makes; a handler the build does not know hides its button. The panel renders onl
 generic facts, so **a new kind of row is one new `ActivitySource` in the backend and
 nothing in the panel**: a backend test injects one, and a frontend test renders a row
 type no locale file names.
-[src: file: backend/src/models/activity.rs:87-139#ActivityRow]
-[src: file: backend/src/api/activity.rs:61-90#collect_activity]
-[src: file: backend/src/api/activity_tests.rs:433-456#a_new_row_type_is_one_new_source_and_nothing_else]
-[src: file: frontend/src/lib/activity.ts:139-158#ACTIVITY_ACTION_HANDLERS]
+[src: file: backend/src/models/activity.rs#ActivityRow]
+[src: file: backend/src/api/activity.rs#collect_activity]
+[src: file: backend/src/api/activity_tests.rs#a_new_row_type_is_one_new_source_and_nothing_else]
+[src: file: frontend/src/lib/activity.ts#ACTIVITY_ACTION_HANDLERS]
 
 What each source counts, and leaves out (so nothing is listed twice and nothing that
 waits on a person is called « running »): an agent turn is a `Running` dispatch job
@@ -268,8 +268,8 @@ the audit tracker, minus its transient `done` entry. A source that cannot be rea
 named in `unavailable_sources` and the panel says the list may be incomplete; the other
 sources are unaffected. The route is operator-only: it is not on the bridge-token route
 table.
-[src: file: backend/src/api/activity.rs:166-235#AgentTurnSource]
-[src: file: backend/src/api/activity.rs:524-542#overview]
+[src: file: backend/src/api/activity.rs#AgentTurnSource]
+[src: file: backend/src/api/activity.rs#overview]
 
 **Stalled** means a running row whose last sign of life is older than 15 minutes
 (`STALL_AFTER_SECS`): « No activity for 21m 00s », a hint to look, not a verdict (the
@@ -279,7 +279,7 @@ latest finished step for a workflow run. A row with no continuous signal at all 
 `last_activity_at` and is never flagged: missing telemetry is not a stall (see
 [task-worker-progress.md](task-worker-progress.md)). A paused row is waiting, not stuck,
 and is never flagged.
-[src: file: backend/src/api/activity.rs:29-32#STALL_AFTER_SECS]
+[src: file: backend/src/api/activity.rs#STALL_AFTER_SECS]
 [src: file: backend/src/api/activity_tests.rs:226-243#stalled]
 
 ## Discussion creation and retries
@@ -290,15 +290,15 @@ channel and reply target. A collision emits `message_id_conflict` without
 accepting the changed submission. Send a new message with its own ID or use
 the revision flow to change an existing turn.
 [src: file: backend/src/api/discussions/crud.rs:735-744]
-[src: file: backend/src/db/discussions.rs:1518-1560#existing_user_turn]
-[src: file: backend/src/api/discussions/messaging.rs:577-584#message_id_conflict]
+[src: file: backend/src/db/discussions.rs#existing_user_turn]
+[src: file: backend/src/api/discussions/messaging.rs#message_id_conflict]
 
 ## Project header
 
 The audit and documentation states share the status area beside the project
 name and wrap together. The documentation badge opens the existing review
 or audit view. The primary audit action sits directly beside Details.
-`[src: file: frontend/src/components/ProjectCard.tsx:1591-1607#headerStatuses]`
+`[src: file: frontend/src/components/ProjectCard.tsx#headerStatuses]`
 `[src: file: frontend/src/components/DocStateSummary.tsx:41-51#StatusBadge]`
 
 ## Project access in discussions
@@ -307,7 +307,7 @@ At Full access the discussion panel shows all repositories as accessible.
 It keeps the saved permissions in a disclosure and hides the project request
 form. Switching to Standard or Trusted shows the previous permissions again.
 [src: file: frontend/src/components/DiscussionScope.tsx:490#full_access_projects]
-[src: file: backend/src/db/discussion_scope_tests.rs:68#full_room_runs_workers_everywhere_without_rewriting_saved_grants]
+[src: file: backend/src/db/discussion_scope_tests.rs#full_room_runs_workers_everywhere_without_rewriting_saved_grants]
 
 ## Launching and reassigning a task
 
@@ -317,9 +317,9 @@ transport unchanged. A joined CLI needs an explicit session choice. If that
 session leaves, the user must choose again. A session never inherits a model
 or profile override, and automatic quota fallback only lists available direct
 workers.
-[src: file: frontend/src/hooks/useTaskWorkers.ts:12#useTaskWorkers]
-[src: file: frontend/src/components/TaskWorkerRoute.tsx:16#TaskWorkerRoute]
-[src: file: frontend/src/components/DiscussionPlanPanel.tsx:452#reassignWorkers]
+[src: file: frontend/src/hooks/useTaskWorkers.ts#useTaskWorkers]
+[src: file: frontend/src/components/TaskWorkerRoute.tsx#TaskWorkerRoute]
+[src: file: frontend/src/components/DiscussionPlanPanel.tsx#reassignWorkers]
 [src: file: frontend/src/components/TaskLaunchDialog.tsx:272-281#require_launchable_target]
 
 For immediate launches the server checks the integration branch before it
@@ -328,8 +328,8 @@ again in case a checkout changed. If launch fails after creation, the dialog
 reuses the saved campaign on retry and checks whether the discussion has
 reached its CLI limit across repositories.
 [src: file: frontend/src/components/TaskLaunchDialog.tsx:291-312#cli_concurrency_limit]
-[src: file: backend/src/api/orchestration.rs:15431-15446#resolve_launch_target]
-[src: file: backend/src/api/orchestration_tests_up.rs:38238-38239#immediate_campaign_launch_keeps_a_refused_target_editable]
+[src: file: backend/src/api/orchestration.rs#resolve_launch_target]
+[src: file: backend/src/api/orchestration_tests_up.rs#immediate_campaign_launch_keeps_a_refused_target_editable]
 
 ## Discussion inline automation actions
 
@@ -354,9 +354,9 @@ run tree, each with its agent's state and the head of its latest answer. A
 Quick API reads as its summary line and a table of its first rows, a Quick
 Exec's flat JSON output as key → value; the raw payload stays folded under
 the details.
-`[src: file: backend/src/db/kronn_action_engine.rs:233-270#reconcile_from_agent_turn]`
-`[src: file: frontend/src/lib/runResultPreview.ts:80-86#flatEntries]`
-`[src: file: frontend/src/lib/runResultPreview.ts:88-100#quickApiPreview]`
+`[src: file: backend/src/db/kronn_action_engine.rs#reconcile_from_agent_turn]`
+`[src: file: frontend/src/lib/runResultPreview.ts#flatEntries]`
+`[src: file: frontend/src/lib/runResultPreview.ts#quickApiPreview]`
 
 Quick Exec cards also show the measured exit code and a folded, bounded stderr
 preview after reload. `SharedRun.exec_details` persists those diagnostics
@@ -374,12 +374,12 @@ spawn failures have no captured exit code. Signal deaths keep a null code.
 `KRONN:CHAIN_QP` remains a temporary variable-free Quick Prompt compatibility
 path; `kronn-action` is the canonical contract for new agent proposals.
 
-`[src: file: backend/src/db/discussion_actions.rs:439-565#ingest_message_actions]`
-`[src: file: backend/src/db/discussion_actions.rs:753-797#claim_launch]`
-`[src: file: backend/src/db/kronn_action_engine.rs:335-458#claim_launch]`
+`[src: file: backend/src/db/discussion_actions.rs#ingest_message_actions]`
+`[src: file: backend/src/db/discussion_actions.rs#claim_launch]`
+`[src: file: backend/src/db/kronn_action_engine.rs#claim_launch]`
 `[src: file: backend/src/db/kronn_action_engine.rs:143-178#stale]`
 `[src: file: backend/src/api/discussion_actions.rs:84-130#claim_launch]`
-`[src: file: frontend/src/components/DiscussionActionCard.tsx:150-173#provenanceLabel]`
+`[src: file: frontend/src/components/DiscussionActionCard.tsx#provenanceLabel]`
 
 **Right-pane header surface:** master/detail pages use
 `.collection-detail-header` for the shared subtle accent gradient and bottom
@@ -420,23 +420,23 @@ and the [operator guide](../guides/task-orchestration.md).
 Navigation preferences are local UI state. Automatisation restores its active
 resource and collapsed resource categories, while search expands matching
 categories only temporarily.
-`[src: file: frontend/src/lib/automationNavigation.ts:20-33#readAutomationLastVisit]`
-`[src: file: frontend/src/lib/automationNavigation.ts:35-41#writeAutomationLastVisit]`
-`[src: file: frontend/src/pages/WorkflowsPage.tsx:227-237#readCollapsedAutomationSections]`
-`[src: file: frontend/src/pages/WorkflowsPage.tsx:182-191#AUTOMATION_COLLAPSED_STORAGE_KEY]`
-`[src: file: frontend/src/pages/WorkflowsPage.tsx:3166-3183#unfolded]`
+`[src: file: frontend/src/lib/automationNavigation.ts#readAutomationLastVisit]`
+`[src: file: frontend/src/lib/automationNavigation.ts#writeAutomationLastVisit]`
+`[src: file: frontend/src/pages/WorkflowsPage.tsx#readCollapsedAutomationSections]`
+`[src: file: frontend/src/pages/WorkflowsPage.tsx#AUTOMATION_COLLAPSED_STORAGE_KEY]`
+`[src: file: frontend/src/pages/WorkflowsPage.tsx#unfolded]`
 Artifacts follows the same contract for its active Artifact and sidebar categories, including a safe
 fallback when a saved Artifact was removed.
-`[src: file: frontend/src/pages/PagesPage.tsx:100#PAGE_NAVIGATION_STORAGE_KEY]`
-`[src: file: frontend/src/pages/PagesPage.tsx:133-142#readPageNavigation]`
-`[src: file: frontend/src/pages/PagesPage.tsx:96-103#PAGE_COLLAPSED_STORAGE_KEY]`
-`[src: file: frontend/src/pages/PagesPage.tsx:442-489#refresh]`
-`[src: file: frontend/src/pages/PagesPage.tsx:976-979#isSectionCollapsed]`
+`[src: file: frontend/src/pages/PagesPage.tsx#PAGE_NAVIGATION_STORAGE_KEY]`
+`[src: file: frontend/src/pages/PagesPage.tsx#readPageNavigation]`
+`[src: file: frontend/src/pages/PagesPage.tsx#PAGE_COLLAPSED_STORAGE_KEY]`
+`[src: file: frontend/src/pages/PagesPage.tsx#refresh]`
+`[src: file: frontend/src/pages/PagesPage.tsx#isSectionCollapsed]`
 Project detail restores the last valid tab across project switches and falls back to Overview
 when a stale value is found.
-`[src: file: frontend/src/components/ProjectCard.tsx:91-104#readProjectDetailView]`
-`[src: file: frontend/src/components/ProjectCard.tsx:216-224#selectDetailView]`
-`[src: file: frontend/src/components/ProjectCard.tsx:216-224#selectDetailView]`
+`[src: file: frontend/src/components/ProjectCard.tsx#readProjectDetailView]`
+`[src: file: frontend/src/components/ProjectCard.tsx#selectDetailView]`
+`[src: file: frontend/src/components/ProjectCard.tsx#selectDetailView]`
 
 The project Docker tab is intentionally Compose-only. It renders a useful empty
 state when no root Compose file exists and an actionable availability state when
@@ -444,10 +444,10 @@ the Docker CLI, Compose plugin or daemon cannot be reached. Lifecycle buttons
 are disabled while an operation is in flight and the returned status snapshot
 replaces the previous service list after every action. Its configuration action
 deep-links to the detected Compose file in the project's Code source explorer.
-`[src: file: frontend/src/components/ProjectDockerPanel.tsx:167-208#runAction]`
+`[src: file: frontend/src/components/ProjectDockerPanel.tsx#runAction]`
 `[src: file: frontend/src/components/ProjectDockerPanel.tsx:237-248#onOpenConfig]`
 `[src: file: frontend/src/components/ProjectDockerPanel.tsx:260-275#compose_present]`
-`[src: file: frontend/src/components/ProjectCard.tsx:225-234#openCodeFile]`
+`[src: file: frontend/src/components/ProjectCard.tsx#openCodeFile]`
 
 **Discussion-agent failure recovery (0.9.7):** native-agent startup/model
 failures are persisted as attributed System messages instead of leaving a
@@ -471,18 +471,18 @@ on stored messages only record when the transcript was saved.
 For `git_commit`, the requested tool call appears separately from its result.
 Arguments can be missing on older calls. A refusal is never reconstructed as
 a shell command.
-`[src: file: frontend/src/components/ToolCallsGroup.tsx:193-200#commitRequest]`
+`[src: file: frontend/src/components/ToolCallsGroup.tsx#commitRequest]`
 
 Failed calls show the recorded diagnostic or a localized explanation of a
 known refusal under the response disclosure. If only a failure status was
 saved, the disclosure explicitly says the reason was not recorded.
-`[src: file: frontend/src/components/ToolCallsGroup.tsx:179-191#responseText]`
-`[src: file: frontend/src/components/ToolCallsGroup.tsx:79-126#ToolHistory]`
-`[src: file: backend/src/agents/tool_trace.rs:53-76#ToolCallTimer]`
-`[src: file: backend/src/api/discussions/streaming.rs:7872-7899#saved_tool_call]`
-`[src: file: backend/src/agents/runner.rs:10161-10171#http_tool_duration]`
-`[src: file: frontend/src/components/ActivityToggle.tsx:6-21#ActivityToggle]`
-`[src: file: frontend/src/components/MessageVariants.tsx:133-188#logsInDetails]`
+`[src: file: frontend/src/components/ToolCallsGroup.tsx#responseText]`
+`[src: file: frontend/src/components/ToolCallsGroup.tsx#ToolHistory]`
+`[src: file: backend/src/agents/tool_trace.rs#ToolCallTimer]`
+`[src: file: backend/src/api/discussions/streaming.rs#saved_tool_call]`
+`[src: file: backend/src/agents/runner.rs#http_tool_duration]`
+`[src: file: frontend/src/components/ActivityToggle.tsx#ActivityToggle]`
+`[src: file: frontend/src/components/MessageVariants.tsx#logsInDetails]`
 `[src: file: frontend/src/components/MessageBubble.tsx:1809-1811#ToolCallsGroup]`
 
 When a completed Ollama reply has no recorded tool calls linked to it,
@@ -490,7 +490,7 @@ the footer states that fact (KT-2440). An acknowledgement such as “OK”
 does not prove a file changed. The label is informational, leaves the
 reply untouched and never triggers a retry. Partial replies and imported
 messages without reliable turn metadata are excluded.
-`[src: file: frontend/src/components/MessageBubble.tsx:1531-1541#noRecordedCall]`
+`[src: file: frontend/src/components/MessageBubble.tsx#noRecordedCall]`
 
 **Per-reply cancellation:** every durable pending/running agent response is
 rendered in its source turn as one `AgentWorking` block (queued, running or
@@ -499,9 +499,9 @@ Stop is the composer's, in place of Send: with several agents working it is a
 menu naming each one, plus Stop all. Stopping one addresses its dispatch id, not
 the discussion or the agent type, so cancelling an older response preserves
 later responses from the same agent.
-`[src: file: frontend/src/components/AgentWorking.tsx:40-42#AgentWorking]`
+`[src: file: frontend/src/components/AgentWorking.tsx#AgentWorking]`
 `[src: file: frontend/src/components/ChatInput.tsx:2307-2322#stop-all]`
-`[src: file: frontend/src/pages/DiscussionsPage.tsx:3224-3227#handleStopAgent]`
+`[src: file: frontend/src/pages/DiscussionsPage.tsx#handleStopAgent]`
 `[src: file: backend/src/api/discussions/messaging.rs:1810-1900#stop_agent_dispatch@use]`
 
 **Message deletion and authorship:** deleting an individual discussion message
@@ -516,8 +516,8 @@ human user bubbles. Their card spans the full message column like a discussion
 note. The first meaningful line stays visible as a compact summary while the
 full operational payload is collapsed behind “Show details” by default; that
 toggle lives in the fixed card header so expanding it never moves the pointer
-target. `[src: file: backend/src/db/discussions.rs:4085-4161#tombstone_message]`
-`[src: file: frontend/src/components/MessageBubble.tsx:570-582#orchestratorPreview]`
+target. `[src: file: backend/src/db/discussions.rs#tombstone_message]`
+`[src: file: frontend/src/components/MessageBubble.tsx#orchestratorPreview]`
 `[src: file: frontend/src/components/MessageBubble.tsx:1079-1091#disc-msg-orchestrator-toggle]`
 
 **Attachment preview:** message attachments and the Assets panel share the
@@ -537,11 +537,11 @@ Office documents represented only by extracted text (no original disk file)
 remain filename chips.
 `[src: file: frontend/src/components/TextAttachmentPreview.tsx:22-28#AbortController]`
 `[src: file: frontend/src/components/TextAttachmentPreview.tsx:60-75#markdown.raw]`
-`[src: file: frontend/src/lib/textAttachmentPreview.ts:2-30#TEXT_PREVIEW_MAX_BYTES]`
-`[src: file: frontend/src/lib/mediaKind.ts:35-38#isMarkdownAttachment]`
-`[src: file: frontend/src/lib/mediaKind.ts:41-48#isTextAttachment]`
-`[src: file: backend/src/api/discussions/context.rs:300-460#attach_files_linked_in_message]`
-`[src: file: backend/src/api/discussions/context.rs:687-711#get_context_file_content]`
+`[src: file: frontend/src/lib/textAttachmentPreview.ts#TEXT_PREVIEW_MAX_BYTES]`
+`[src: file: frontend/src/lib/mediaKind.ts#isMarkdownAttachment]`
+`[src: file: frontend/src/lib/mediaKind.ts#isTextAttachment]`
+`[src: file: backend/src/api/discussions/context.rs#attach_files_linked_in_message]`
+`[src: file: backend/src/api/discussions/context.rs#get_context_file_content]`
 
 **Compact routing receipt:** durable targets are shown inline in the human
 author header (`human → @agent · tier`) instead of consuming a separate message
@@ -553,7 +553,7 @@ for dots, borders and tinted surfaces. Text labels use `agentTextColor`; NVIDIA
 therefore keeps its `#76B900` brand accent while using a WCAG-AA companion green
 adapted to light and dark themes in aliases, message attribution, comparisons,
 workflow summaries and the shared agent selector.
-`[src: file: frontend/src/lib/constants.ts:207-223#agentTextColor]`
+`[src: file: frontend/src/lib/constants.ts#agentTextColor]`
 `[src: file: frontend/src/styles/tokens.css:86-88#kr-agent-nvidia-text]`
 `[src: file: frontend/src/styles/tokens.css:399-400#kr-agent-nvidia-text]`
 
@@ -567,11 +567,11 @@ versioned blind rubric over anonymous answers. AI verdicts persist confidence,
 positive/negative points, contract violations and judge provenance (model,
 duration and tokens). Weighted quality exposes its human/AI weights and
 renormalizes only over present ratings instead of hiding missing evidence.
-`[src: file: frontend/src/components/BatchCompareDetailsPanel.tsx:79-90#weightedQuality]`
-`[src: file: frontend/src/components/BatchCompareDetailsPanel.tsx:183-201#ranked]`
-`[src: file: backend/src/api/compare.rs:118-138#build_judge_prompt]`
-`[src: file: backend/src/api/compare.rs:433-450#details]`
-`[src: file: backend/src/api/compare.rs:458-490#update_manual_score]`
+`[src: file: frontend/src/components/BatchCompareDetailsPanel.tsx#weightedQuality]`
+`[src: file: frontend/src/components/BatchCompareDetailsPanel.tsx#ranked]`
+`[src: file: backend/src/api/compare.rs#build_judge_prompt]`
+`[src: file: backend/src/api/compare.rs#details]`
+`[src: file: backend/src/api/compare.rs#update_manual_score]`
 `[src: file: backend/src/db/sql/130_batch_compare_evaluations.sql:1-42#batch_compare_judge_runs]`
 
 Note: the old "Agents" tab has been merged into Config. Nav order: Projets → Discussions → Planification → Plugins → Workflows → Artifacts (after activation) → Config. **"?" button** in nav replays the guided tour.
@@ -593,7 +593,7 @@ Frontend modal includes **drag & drop file upload** for documents. Files uploade
 
 ### Pre-audit briefing (optional)
 
-`POST /api/projects/:id/start-briefing` — creates a briefing discussion where the AI asks 5 quick questions (project purpose, stack, team, conventions, watch points). The agent writes `docs/briefing.md` and emits `KRONN:BRIEFING_COMPLETE`. The briefing content is injected into each audit step via `PROMPT_PREAMBLE`. Vibe (API-only) is excluded from the briefing. The audit itself is open to the CLI agents (Claude Code, Codex, OpenCode, Gemini CLI, Kiro, GitHub Copilot) and to the HTTP agents (Ollama and LiteLLM since 0.14.2, NVIDIA, and Custom through a validated named connection), whose file tools Kronn runs scoped to the project — see [HTTP-agent capabilities](http-agent-capabilities.md#audits-kt-924). Only Vibe is refused, with a message naming who is accepted [src: file: backend/src/core/cross_audit.rs:62-76#agent_can_audit] [src: file: backend/src/api/audit/mod.rs:449-463#AUDIT_AGENTS] [src: file: backend/src/api/audit/mod.rs:470-482#audit_refusal_message].
+`POST /api/projects/:id/start-briefing` — creates a briefing discussion where the AI asks 5 quick questions (project purpose, stack, team, conventions, watch points). The agent writes `docs/briefing.md` and emits `KRONN:BRIEFING_COMPLETE`. The briefing content is injected into each audit step via `PROMPT_PREAMBLE`. Vibe (API-only) is excluded from the briefing. The audit itself is open to the CLI agents (Claude Code, Codex, OpenCode, Gemini CLI, Kiro, GitHub Copilot) and to the HTTP agents (Ollama and LiteLLM since 0.14.2, NVIDIA, and Custom through a validated named connection), whose file tools Kronn runs scoped to the project — see [HTTP-agent capabilities](http-agent-capabilities.md#audits-kt-924). Only Vibe is refused, with a message naming who is accepted [src: file: backend/src/core/cross_audit.rs#agent_can_audit] [src: file: backend/src/api/audit/mod.rs#AUDIT_AGENTS] [src: file: backend/src/api/audit/mod.rs#audit_refusal_message].
 
 ### CI pipeline
 
@@ -705,9 +705,9 @@ run list and never encrypted, so it holds plain labels such as the ticket a run
 is about, never a secret. `GET /api/workflows/{id}/runs?state_key=ticketKey&state_value=EW-7791&limit=1`
 returns the newest run carrying that entry, whether it was seeded or written by
 a step, without reading any step output.
-`[src: file: backend/src/api/workflows.rs:8831-8863#validate_initial_run_state]`
+`[src: file: backend/src/api/workflows.rs#validate_initial_run_state]`
 `[src: file: backend/src/api/workflows.rs:9570-9584#list_runs_by_state_visible]`
-`[src: file: backend/src/db/workflows.rs:1301-1337#list_runs_by_state_visible]`
+`[src: file: backend/src/db/workflows.rs#list_runs_by_state_visible]`
 
 **6. Rollback / `on_failure`.** `Workflow.on_failure: Vec<WorkflowStep>` — a separate step list that fires **only** when the run terminates with `RunStatus::Failed`. Skipped on `Cancelled`, `StoppedByGuard`, and Gate `reject`. Templates `{{failed_step.name}}` and `{{failed_step.output}}` are exposed inside on_failure prompts. Migration `041_workflow_on_failure.sql`. The wizard rejects `Gate` inside the rollback list (Notify + Agent + ApiCall accepted).
 
@@ -803,8 +803,8 @@ Pas de migration SQL : steps en JSON dans `workflows.steps_json`, les nouveaux c
   before launch so the helper cannot hold a command's output pipe open.
   Disabling the last cron workflow releases the watcher's lease. The helper
   stops when the last lease ends.
-  [src: file: desktop/src-tauri/src/main.rs:36-58#cron_lease]
-  [src: file: backend/src/core/power_guard.rs:77-97#caffeinate_command]
+  [src: file: desktop/src-tauri/src/main.rs#cron_lease]
+  [src: file: backend/src/core/power_guard.rs#caffeinate_command]
 - **PATH enrichment**: GUI apps on macOS inherit minimal PATH. `enrich_path()` at startup adds homebrew, npm global, cargo, nvm, fnm, bun, uv directories if they exist.
 - **Desktop signing and verification**: Tauri applies an ad-hoc macOS identity
   before assembling the DMG unless CI supplies a Developer ID. The release job

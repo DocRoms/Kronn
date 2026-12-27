@@ -23,43 +23,43 @@ read a [summary of the comparison](#show-the-shadows-on-an-artifact).
 A human can explicitly [enable merging](#merge-the-shadows-into-the-steps-output)
 to use a combined result. An agent updating the workflow preserves the stored
 shadow and merge settings.
-[src: file: backend/src/workflows/shadow.rs:1988-1997#keep_stored_shadows]
+[src: file: backend/src/workflows/shadow.rs#keep_stored_shadows]
 [src: file: backend/src/api/workflow_step_schema.json:14-15]
-[src: file: backend/src/workflows/shadow.rs:591-597#start_for_step]
+[src: file: backend/src/workflows/shadow.rs#start_for_step]
 
 Only an Agent step can carry shadows, and not one marked **Acts outside Kronn**.
-[src: file: backend/src/workflows/shadow.rs:469-473#can_run_shadows]
+[src: file: backend/src/workflows/shadow.rs#can_run_shadows]
 
 Each shadow has:
 
 - **an id and a label**: the id is a short slug (`qwen-local`, `v3.10.1`),
   unique in the step; the label is what the comparison shows; `enabled: false`
   keeps a shadow saved without running it;
-  [src: file: backend/src/models/workflows.rs:307-314#StepShadow]
+  [src: file: backend/src/models/workflows.rs#StepShadow]
 - **what it changes**, all optional, one level or several:
   - **an agent and a model** (`agent`): a local Ollama, a LiteLLM proxy or
     another hosted model, with its `model`, its `reasoning_effort` and, for a
     custom HTTP agent, its `connection_id`;
-    [src: file: backend/src/models/workflows.rs:245-249#ShadowAgent]
+    [src: file: backend/src/models/workflows.rs#ShadowAgent]
   - **a prompt**: another Quick Prompt (optionally a version of it) or a prompt
     written in the shadow;
-    [src: file: backend/src/models/workflows.rs:264-268#ShadowPrompt]
+    [src: file: backend/src/models/workflows.rs#ShadowPrompt]
   - **skills**: `skills` swaps a skill by its base id (`custom-x` →
     `custom-x@3`), or drops it with an empty replacement, to measure what a
     skill brings; `quick_prompt_versions` loads a version of a Quick Prompt;
-    [src: file: backend/src/workflows/shadow.rs:315-317#apply_versions]
+    [src: file: backend/src/workflows/shadow.rs#apply_versions]
 - **its scope**: `project_ids` (empty means every project) and `sample_every`
   (one run in N gets the shadow, to bound the cost);
-  [src: file: backend/src/workflows/shadow.rs:460-462#is_sampled]
+  [src: file: backend/src/workflows/shadow.rs#is_sampled]
 - **a budget**: `max_tokens`, `max_duration_secs`, `max_cost_usd`.
-  [src: file: backend/src/models/workflows.rs:280-284#ShadowBudget]
+  [src: file: backend/src/models/workflows.rs#ShadowBudget]
 
 A shadow that changes nothing is **identical** to its step. It re-runs the same
 agent on the same input, to show how many different outputs that agent gives.
 
 What a shadow changes is applied to a copy of the step, never to the step
 itself.
-[src: file: backend/src/workflows/shadow.rs:297-298#apply_shadow]
+[src: file: backend/src/workflows/shadow.rs#apply_shadow]
 
 ## Pin the versions your steps load
 
@@ -68,7 +68,7 @@ A comparison means something only if the step loads a known version.
 - **Skills.** On an Agent step, each custom skill loads its latest version, or
   a pinned one written `custom-x@N`. Only custom skills have versions; built-in
   and repository skills have none.
-  [src: file: backend/src/core/skill_versions.rs:151#split_pin]
+  [src: file: backend/src/core/skill_versions.rs#split_pin]
 - **Quick Prompts.** An Agent step linked to a Quick Prompt has a version
   picker next to it (`quick_prompt_version`); unset, the step follows the
   latest version.
@@ -88,11 +88,11 @@ workflow has it under its one task):
 Only a person sets shadows: they start extra executions, so an agent's save that
 sets or changes them is refused, and a save that sends the steps back keeps the
 stored ones.
-[src: file: backend/src/api/workflows.rs:4294#AGENT_SHADOW_REFUSAL]
-[src: file: backend/src/workflows/shadow.rs:1988-1990#keep_stored_shadows]
+[src: file: backend/src/api/workflows.rs#AGENT_SHADOW_REFUSAL]
+[src: file: backend/src/workflows/shadow.rs#keep_stored_shadows]
 A save is checked: the ids, the sampling, the overrides, the budgets, and that
 the step is an Agent step that stays inside Kronn.
-[src: file: backend/src/workflows/shadow.rs:1831-1833#validate]
+[src: file: backend/src/workflows/shadow.rs#validate]
 An Artifact's **Quick Prompts and skills** panel also adds a shadow that tests a
 version on a step, changes the version a shadow tests, and removes a shadow.
 
@@ -111,7 +111,7 @@ bypasses validation, an Agent step marked `external_effect` records its shadows
 as *skipped*. A Gate creates no step shadow at all. A later step
 marked `external_effect` runs once, in the main path: no GitHub write, no message,
 no publication happens because of a shadow.
-[src: file: backend/src/workflows/shadow.rs:1604-1610#run_one]
+[src: file: backend/src/workflows/shadow.rs#run_one]
 [src: file: backend/src/workflows/runner.rs:3375-3384]
 
 Two cautions:
@@ -139,7 +139,7 @@ KT-2489): no shadow outlives its run, and none reads a tree that the next run
 or the next item of a foreach has moved. The run waits for them within its own
 time limit; past it, the shadows are stopped and the run ends timed out. A
 stopped run, a guard stop, an error or a Gate reject stops them at once.
-[src: file: backend/src/workflows/shadow.rs:662#run_step_shadows]
+[src: file: backend/src/workflows/shadow.rs#run_step_shadows]
 
 - the **time budget** is enforced: the shadow is stopped (status *time limit
   reached*) and `max_duration_secs` replaces the workflow's timeout for it, so a
@@ -147,9 +147,9 @@ stopped run, a guard stop, an error or a Gate reject stops them at once.
 - the **token and cost budgets** are checked when the shadow ends: one that
   spent more is marked *over budget* with the limit, its output kept;
   `max_tokens` is also handed to an agent that takes a generation cap;
-  [src: file: backend/src/workflows/shadow.rs:1763-1764#budget_exceeded]
+  [src: file: backend/src/workflows/shadow.rs#budget_exceeded]
 - a shadow left running by a restart is marked *interrupted*.
-  [src: file: backend/src/db/step_shadows.rs:159-163#interrupt_running]
+  [src: file: backend/src/db/step_shadows.rs#interrupt_running]
 
 What each execution loaded and produced is stored in `step_shadow_runs`, with its
 tokens, duration and cost, and removed with its run; run retention blanks the
@@ -159,12 +159,12 @@ outputs with the run's.
 
 Open a run: for each step that ran shadows, the run view shows the main
 execution beside its shadows.
-[src: file: backend/src/workflows/shadow.rs:2268-2270#comparisons]
+[src: file: backend/src/workflows/shadow.rs#comparisons]
 `GET /api/workflows/{id}/runs/{run_id}/step-shadows` returns the same data.
 
 - **a header per execution** says what differs from the others (agent, model,
   prompt version, skill versions) and groups what is identical;
-  [src: file: frontend/src/lib/shadowRuns.ts:102-103#compareIdentities]
+  [src: file: frontend/src/lib/shadowRuns.ts#compareIdentities]
 - **tokens, cost and duration** of each, and how far a shadow is from the main
   execution;
 - **the output of each shadow against the main one**, with a line diff where
@@ -172,10 +172,10 @@ execution beside its shadows.
   Each execution is named with its agent and model. JSON fields are compared
   in alphabetical order at every depth, so two models that write the same
   fields in another order are not shown as different; lists keep their order.
-  [src: file: frontend/src/lib/shadowRuns.ts:121-130#withSortedKeys]
+  [src: file: frontend/src/lib/shadowRuns.ts#withSortedKeys]
 - **a determinism summary** when some shadows are identical to the step: how many
   distinct outputs there are out of N+1.
-  [src: file: frontend/src/lib/shadowRuns.ts:198-200#determinism]
+  [src: file: frontend/src/lib/shadowRuns.ts#determinism]
 
 While a shadow is still going, the comparison refreshes and shows it as running.
 
@@ -196,8 +196,8 @@ not tool calling.
   `main`) in the run's project, and opens it in its standalone tab. The button
   then reads **Open the Artifact**. A closed fence holding a fragment (no
   `<html>` tag) is taken whole.
-  [src: file: backend/src/workflows/shadow_artifact.rs:295-324#find]
-  [src: file: backend/src/api/step_artifacts.rs:130-133#artifact_title]
+  [src: file: backend/src/workflows/shadow_artifact.rs#find]
+  [src: file: backend/src/api/step_artifacts.rs#artifact_title]
 - **Where the document starts and ends (KT-1999).** A page's script may hold
   `<html>` or `</html>` in a string (a template, a `document.write`); that
   string never cuts the page.
@@ -206,7 +206,7 @@ not tool calling.
     or a comment, to the fence's **last** `</html>`, so a document template in
     a fragment's script is not taken for the page. A fence with an opening and
     no `</html>` after it is refused as cut.
-    [src: file: backend/src/workflows/shadow_artifact.rs:210-228#fenced_document]
+    [src: file: backend/src/workflows/shadow_artifact.rs#fenced_document]
   - A bare document is read as a browser reads it: a `<!DOCTYPE html>` or an
     `<html>` opens a document, the first `</html>` closes it, and nothing inside
     a `<script>`, a `<style>` or an HTML comment counts as either. Another
@@ -214,14 +214,14 @@ not tool calling.
     (the earlier one never closed). The last document closed wins; an output
     that ends inside a document, or inside a script or comment that never
     closes, is refused as cut.
-    [src: file: backend/src/workflows/shadow_artifact.rs:246-288#bare_document]
+    [src: file: backend/src/workflows/shadow_artifact.rs#bare_document]
   - In a bare output, a doctype or an `<html>` tag is an opening only when
     markup follows it (after its `>` and any whitespace, the next character is
     `<`, or the output ends there): prose naming the tag before, inside or after
     a page neither opens nor restarts a document. Known limit: a bare
     `<html>Hello</html>` with no doctype before it is therefore not seen as a
     document.
-    [src: file: backend/src/workflows/shadow_artifact.rs:172-180#markup_follows]
+    [src: file: backend/src/workflows/shadow_artifact.rs#markup_follows]
 - **No HTML, or a cut one, makes nothing.** A document that is cut is refused
   with the reason: its fence never closes, it opens `<html>` with no `</html>`
   after it, or the stored output ends with the cut marker
@@ -229,15 +229,15 @@ not tool calling.
   only in a step where another execution wrote one, complete or cut: in a step
   that writes a review or an analysis, no execution shows anything about
   Artifacts.
-  [src: file: frontend/src/lib/stepArtifacts.ts:66-74#stepHasHtml]
+  [src: file: frontend/src/lib/stepArtifacts.ts#stepHasHtml]
   [src: file: frontend/src/components/workflows/StepArtifactControls.tsx:103-107#stepHasHtml]
-  [src: file: backend/src/workflows/shadow_artifact.rs:28-39#ExecutionHtml]
-  [src: file: backend/src/workflows/shadow.rs:34#CUT_MARKER]
+  [src: file: backend/src/workflows/shadow_artifact.rs#ExecutionHtml]
+  [src: file: backend/src/workflows/shadow.rs#CUT_MARKER]
 - **Per step, « Open the renders in a mosaic »** appears when two executions or
   more have a render. It makes the missing Artifacts and opens the Artifact
   mosaic: the main execution first, then the shadows in the order they started.
   Each tile names its Artifact above the page.
-  [src: file: backend/src/api/step_artifacts.rs:292-321#mosaic]
+  [src: file: backend/src/api/step_artifacts.rs#mosaic]
   [src: file: frontend/src/pages/StandaloneLivePageMosaic.tsx:148#standalone-live-page-mosaic-caption]
 - **One Artifact per execution.** The link Artifact ↔ (run, step result,
   execution) is stored in `step_execution_artifacts` (migration 302), unique per
@@ -246,7 +246,7 @@ not tool calling.
   marked as an agent is refused, and the routes are absent from the bridge
   tokens.
   [src: file: backend/src/db/sql/302_step_execution_artifacts.sql:12-24#step_execution_artifacts]
-  [src: file: backend/src/api/step_artifacts.rs:361-376#make_route]
+  [src: file: backend/src/api/step_artifacts.rs#make_route]
 
 The HTML is copied from the output with no dataset, through the redaction pass an
 agent's message gets when a discussion stores it (`redact_agent_output`), not the
@@ -256,8 +256,8 @@ stay as written, and an Artifact made from an execution holds what one made from
 a discussion preview holds. The Artifact shows what the execution wrote at that
 time.
 [src: file: backend/src/api/step_artifacts.rs:200-208#redact_agent_output_ahead]
-[src: file: backend/src/core/redact.rs:4559-4608#redact_agent_output]
-[src: file: backend/src/db/discussions.rs:3339-3348#mask_agent_output]
+[src: file: backend/src/core/redact.rs#redact_agent_output]
+[src: file: backend/src/db/discussions.rs#mask_agent_output]
 It lives in the
 Artifact library like any other, in a folder of its run (see
 [the Artifacts architecture](../architecture/live-pages.md#run-folders-kt-1990)).
@@ -271,18 +271,18 @@ workflow delete, shown on one line of the workflow card, counts them in the
 same short sentence as its runs.
 Deleting one Artifact only removes its link: the run view offers the button
 again. Run retention never trims nor deletes a run that has such an Artifact.
-[src: file: backend/src/db/workflows.rs:2389-2396#delete_run]
+[src: file: backend/src/db/workflows.rs#delete_run]
 [src: file: backend/src/db/run_retention.rs:58#step_execution_artifacts]
-[src: file: frontend/src/lib/stepArtifacts.ts:92-101#artifactsSentence]
-[src: file: frontend/src/lib/stepArtifacts.ts:118-124#workflowDeleteImpact]
+[src: file: frontend/src/lib/stepArtifacts.ts#artifactsSentence]
+[src: file: frontend/src/lib/stepArtifacts.ts#workflowDeleteImpact]
 
 What each output keeps, so you know what a render can hold: a shadow keeps at
 most 1 000 000 bytes of output and marks a longer one cut, which is then
 refused; the main execution's output is the step result of the run, stored
 whole with no cap of its own (the run view grades a heavy one, see
 [heavy step outputs](../operations/workflow-heavy-outputs.md)).
-[src: file: backend/src/workflows/shadow.rs:32#MAX_STORED_OUTPUT_BYTES]
-[src: file: backend/src/workflows/steps.rs:43-45#with_runtime_notices]
+[src: file: backend/src/workflows/shadow.rs#MAX_STORED_OUTPUT_BYTES]
+[src: file: backend/src/workflows/steps.rs#with_runtime_notices]
 
 ## Merge the shadows into the step's output
 
@@ -293,7 +293,7 @@ rest of the workflow. Measured on the pull-request review above, two different
 first passes merged find more than either alone; but a shadow on a small local
 model may invent a finding, so the merge **verifies every point before it keeps
 it**.
-[src: file: backend/src/workflows/shadow_merge.rs:1235-1241#merge_step]
+[src: file: backend/src/workflows/shadow_merge.rs#merge_step]
 
 - **Which shadows merge**: one, several or all of the step's shadows
   (`shadows`, empty means all). The others still run and are compared.
@@ -353,7 +353,7 @@ the workflow card and the token statistics show the same tokens, steps plus
 shadows (KT-1957): each run stores what its shadows spent, recounted whenever
 one of them finishes. The MCP status and wait answers keep the steps' tokens,
 next to the steps they list.
-[src: file: frontend/src/lib/shadowRuns.ts:401-406#mergeTally]
+[src: file: frontend/src/lib/shadowRuns.ts#mergeTally]
 
 ### Trace a missing merge report
 
@@ -370,8 +370,8 @@ the runner used before sampling. The workflow may have changed since then.
 
 These events do not include the reviews or the prompt. A missing event
 alone cannot establish what an older binary ran.
-[src: file: backend/src/workflows/shadow_merge.rs:1189-1234#save]
-[src: file: backend/src/workflows/shadow_merge.rs:1235-1267#merge_step]
+[src: file: backend/src/workflows/shadow_merge.rs#save]
+[src: file: backend/src/workflows/shadow_merge.rs#merge_step]
 
 ## Show the shadows on an Artifact
 
@@ -383,8 +383,8 @@ how each ended and what it cost, what the merge kept, and how deterministic the
 step is. A `PublishPageData` step writes it into a dataset with
 `value_from: "steps.advise.shadows"`, and the Artifact then shows the merged shadow
 and the identical one beside the step's own agent.
-[src: file: backend/src/workflows/shadow_summary.rs:296-298#summarize]
-[src: file: backend/src/workflows/template.rs:269-273#set_step_shadows]
+[src: file: backend/src/workflows/shadow_summary.rs#summarize]
+[src: file: backend/src/workflows/template.rs#set_step_shadows]
 
 ```json
 { "step": "advise",
@@ -408,17 +408,17 @@ and the identical one beside the step's own agent.
   or `local` (Ollama). An unreported cost is `null`. If an agent reports no
   token total, Kronn adds the counts from its attempts. If none reported a
   count, the sum is `0`.
-  [src: file: backend/src/workflows/shadow.rs:1491-1512#spent]
+  [src: file: backend/src/workflows/shadow.rs#spent]
 - **`merge`** is `null` when the step merges nothing. `included` are the
   shadows whose output went into the condense pass, `missing` those that did
   not, with the reason. `points` counts the points by what became of them
   (`unique` is the kept points only one execution found), `per_execution` the
   share of each execution.
-  [src: file: backend/src/workflows/shadow_summary.rs:260#merge_summary]
+  [src: file: backend/src/workflows/shadow_summary.rs#merge_summary]
 - **`determinism`** is `null` without an identical shadow; otherwise how many
   executions produced an output (the main one and the identical shadows) and how
   many distinct outputs they gave, timings left out, as the run view counts them.
-  [src: file: backend/src/workflows/shadow_summary.rs:220-222#determinism]
+  [src: file: backend/src/workflows/shadow_summary.rs#determinism]
 - **It is final when the next step renders.** The merge runs inside the
   shadowed step, so the step after it waits for the merge, up to its timeout. A
   step that reads the summary first waits until the run's shadows have ended
@@ -428,7 +428,7 @@ and the identical one beside the step's own agent.
   what was stored. In the example, Qwen finished after the merge stopped
   waiting and before the summary was published.
   [src: file: backend/src/workflows/runner.rs:3031-3049]
-  [src: file: backend/src/workflows/shadow_summary.rs:366-367#restore]
+  [src: file: backend/src/workflows/shadow_summary.rs#restore]
 - **No output, prompt or secret is in it**: the identity (agent, model,
   transport), the status, the measures and the merge's counts only. The outputs
   and the merge's points stay in the run view.
@@ -442,7 +442,7 @@ and the identical one beside the step's own agent.
 An Artifact shows, in its **Quick Prompts and skills** panel, every Quick Prompt and
 skill used by the workflows behind it, step by step, with the version each step
 loads and the one each of its shadows tests.
-[src: file: backend/src/db/live_pages.rs:2494-2516#list_live_page_resources]
+[src: file: backend/src/db/live_pages.rs#list_live_page_resources]
 **Promote** hands the version a shadow tested to its step in one click:
 
 - a skill: the step now loads the tested version, pinned (a skill the shadow
@@ -452,8 +452,8 @@ loads and the one each of its shadows tests.
 
 Either way that shadow stops testing it; the other shadows keep theirs. Promotion
 is a person's decision too: the route has no agent access.
-[src: file: backend/src/workflows/shadow.rs:2048#promote]
-[src: file: backend/src/api/workflows.rs:4212-4216#promote_shadow]
+[src: file: backend/src/workflows/shadow.rs#promote]
+[src: file: backend/src/api/workflows.rs#promote_shadow]
 
 ## From the workflow-level shadow
 
@@ -466,7 +466,7 @@ that step. The role (`witness`, `contributor`) is gone. The migration moves only
 the stored shadow: the steps are left as they were.
 [src: file: backend/src/workflows/shadow.rs:2315#legacy_shadow_to_steps]
 [src: file: backend/src/workflows/shadow.rs:2315#migrate_workflow_shadows]
-[src: file: backend/src/db/workflows.rs:2756-2759#split_shadows]
+[src: file: backend/src/db/workflows.rs#split_shadows]
 
 Runs the former shadow recorded stay in the run list with a **Shadow** badge.
 An export written before this change carries a `shadow` key that an import now

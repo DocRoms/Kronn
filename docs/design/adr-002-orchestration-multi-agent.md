@@ -79,7 +79,7 @@ composition and one genuinely new capability (protected merge), not reinvention.
    discussion row: `Discussion` carries only the batch `workflow_run_id`
    `[src: file: backend/src/models/discussions.rs:323-327#workflow_run_id]` and its task links sit in
    `planning_task_discussions` (§2). The edge is carried by the execution row
-   (`parent_discussion_id`, `sub_discussion_id`) `[src: file: backend/src/models/orchestration.rs:843-852#TaskExecution]`.
+   (`parent_discussion_id`, `sub_discussion_id`) `[src: file: backend/src/models/orchestration.rs#TaskExecution]`.
 3. **Cross-discussion wake** — deliver a child worker's result into the parent discussion and wake
    the parent agent. `notify_one` is process-global, not parent-scoped
    `[src: file: backend/src/api/discussions/runtime.rs:358]`; the only cross-object completion path today
@@ -88,7 +88,7 @@ composition and one genuinely new capability (protected merge), not reinvention.
    anywhere in `backend/src`, and the git command runner still denies merge/rebase
    `[src: file: backend/src/api/git_ops.rs:1592-1601]`. Conflict detection + validation gate + cleanup for
    merge-back had to be built from scratch; the protected merge now lives in `core::worktree`
-   `[src: file: backend/src/core/worktree.rs:6153-6193#build_candidate]`.
+   `[src: file: backend/src/core/worktree.rs#build_candidate]`.
 5. **Versioned Brief + DeliveryManifest + ReviewDecision contracts** — everything at the discussion
    layer is Markdown today; the only structured, persisted message payload is `kronn-plan-action`.
 6. **Child worktree pinned at a base SHA + lineage columns** — the schema has no parent/base-SHA/lineage
@@ -301,7 +301,7 @@ Every transition is journaled with an attributed actor (requires the new `backen
 Integration is only ever toward an **explicitly pinned** target. No implicit branch, ever.
 
 - **Workspace** — the parent discussion's declared workspace (`canonical_path` + `project`), validated
-  by the existing repo-scope/registration checks `[src: file: backend/src/api/disc_workspace.rs:161-261#local_repo_roots]`. The
+  by the existing repo-scope/registration checks `[src: file: backend/src/api/disc_workspace.rs#local_repo_roots]`. The
   parent workspace must be **registered** (a resolvable project repo) before a TaskExecution can start.
   Cleanliness is **not** a provisioning precondition for a native launch: the base SHA is pinned from a
   committed rev (next bullet) and the child runs in an isolated sibling worktree, fully decoupled from
@@ -311,11 +311,11 @@ Integration is only ever toward an **explicitly pinned** target. No implicit bra
   while the human has uncommitted edits in the main checkout.
 - **Base SHA** — the target rev resolved server-side at provisioning to a **committed** SHA
   (`resolve_commit`, default the parent workspace's target branch tip,
-  `[src: file: backend/src/core/worktree.rs:5661-5682#resolve_commit]`) and **pinned** into `task_executions.base_sha`. The child is
+  `[src: file: backend/src/core/worktree.rs#resolve_commit]`) and **pinned** into `task_executions.base_sha`. The child is
   created from this exact SHA, not from a moving branch tip — and never from a dirty working tree,
   which is precisely why parent cleanliness is an apply-time concern, not a provisioning one. HEAD of
   the fresh child is verified to equal `base_sha` after creation
-  (`verify_worktree_head`, `[src: file: backend/src/core/worktree.rs:6969-6982#verify_worktree_head]`).
+  (`verify_worktree_head`, `[src: file: backend/src/core/worktree.rs#verify_worktree_head]`).
 - **Child branch + worktree** — a managed worktree under `.kronn/worktrees/`, created with
   `git worktree add -b kronn/task/<KT-ref>-<exec-short> <path> <base_sha>` (the SHA-arg variant the
   managed creator must gain, §0-Adapt). The branch carries a short **execution** id, not a review
@@ -335,7 +335,7 @@ Integration is only ever toward an **explicitly pinned** target. No implicit bra
      throwaway integration worktree/branch at `candidate_target_sha` (reusing the managed-worktree
      creator + teardown). Merge the child branch there (`--no-ff`). As implemented, no throwaway
      worktree is created: the pinned parent tip is merged into the child branch inside the child's own
-     worktree, and a conflicting merge is aborted `[src: file: backend/src/core/worktree.rs:6153-6193#build_candidate]`.
+     worktree, and a conflicting merge is aborted `[src: file: backend/src/core/worktree.rs#build_candidate]`.
      A conflict ends the phase → nothing is touched on the parent, the round is handed
      back to the worker with the conflict as feedback (matches "échec de merge → rien n'est clôturé,
      le worker est réactivé"). The successful merge commit is the **candidate** — pin its SHA as
@@ -345,11 +345,11 @@ Integration is only ever toward an **explicitly pinned** target. No implicit bra
   3. **Apply phase — guarded fast-forward.** No advisory history lease is taken (the original design
      planned one). The mandatory backup ref is written earlier: `write_backup_ref` writes and reads back
      `refs/kronn-backup/<task-id>-<exec-short>` at `candidate_target_sha` before the candidate is built
-     `[src: file: backend/src/core/worktree.rs:6122-6150#write_backup_ref]`. `fast_forward_target_to`
+     `[src: file: backend/src/core/worktree.rs#write_backup_ref]`. `fast_forward_target_to`
      verifies that the parent tip is **still exactly `candidate_target_sha`** (a compare-and-swap) and
-     that the parent worktree is **clean** `[src: file: backend/src/core/worktree.rs:6929-6949#fast_forward_target_to]`
+     that the parent worktree is **clean** `[src: file: backend/src/core/worktree.rs#fast_forward_target_to]`
      (a target no worktree has checked out has no tree to keep clean: it advances by a `git update-ref`
-     compare-and-swap `[src: file: backend/src/core/worktree.rs:6874-6926#update_ref_target_to]`).
+     compare-and-swap `[src: file: backend/src/core/worktree.rs#update_ref_target_to]`).
   4. Advance the parent to `candidate_merge_sha` **fast-forward only** — a deterministic, short,
      verifiable mutation (the candidate already contains `candidate_target_sha` as an ancestor).
   5. **Never** `stash`, and **never** silently `update-ref` a checked-out branch. If the parent has
@@ -357,7 +357,7 @@ Integration is only ever toward an **explicitly pinned** target. No implicit bra
      rebuilt on the new tip (→ `Integrating`), never forced through.
 - **Cleanup** — on `Done`, the child worktree is torn down
   (`remove_integrated_task_worktree`, which ends in `remove_discussion_worktree`,
-  `[src: file: backend/src/core/worktree.rs:8313-8381#remove_integrated_task_worktree]`) and the sub-discussion
+  `[src: file: backend/src/core/worktree.rs#remove_integrated_task_worktree]`) and the sub-discussion
   archived. On `Cancelled`/`Failed`, the child branch is preserved for inspection and the worktree
   removed only if clean.
 
@@ -369,7 +369,7 @@ Integration is only ever toward an **explicitly pinned** target. No implicit bra
 transaction boundary. A backend restart can land between the parent ref moving and the task closing, or
 between the candidate being built and the parent advancing. V1 therefore models integration as an
 **idempotent saga** whose durable checkpoints are compared against the *real* Git refs at boot, exactly
-as `workflow_runs` reconciles non-terminal rows against reality `[src: file: backend/src/db/workflows.rs:88-126#reconcile_stale_runs]`.
+as `workflow_runs` reconciles non-terminal rows against reality `[src: file: backend/src/db/workflows.rs#reconcile_stale_runs]`.
 
 Durable columns on `task_executions` that make each step replay-safe:
 `candidate_target_sha` (parent tip the candidate was built on), `candidate_merge_sha` (validated
@@ -419,16 +419,16 @@ The implemented recovery layer makes that decision durable rather than recomputi
 restart. Boot first quiesces due dispatches and moves non-terminal executions to `Interrupted` in the
 same SQLite boundary, then classifies the checkpoint against discussions, worker availability,
 workspace ownership and the real Git refs. A pending decision survives a second crash and is consumed
-only by an explicit guarded resume `[src: file: backend/src/api/orchestration.rs:399-503#reconcile_at_boot]`
-`[src: file: backend/src/db/orchestration.rs:10563-10634#set_execution_recovery]`. The runtime watchdog uses four independent clocks — total
+only by an explicit guarded resume `[src: file: backend/src/api/orchestration.rs#reconcile_at_boot]`
+`[src: file: backend/src/db/orchestration.rs#set_execution_recovery]`. The runtime watchdog uses four independent clocks — total
 duration, activity, review wait and human wait — so an acknowledged human gate is never mistaken for a
-dead worker `[src: file: backend/src/api/orchestration.rs:1907-2227#start_resilience_watchdog]`.
+dead worker `[src: file: backend/src/api/orchestration.rs#start_resilience_watchdog]`.
 
 Cancellation and reassignment preserve the same lineage. Cancellation first cancels live processes and
 due dispatches, then applies the persisted cleanup policy; `remove_if_clean` removes only the proven
 managed checkout and preserves its branch. Reassignment keeps the task, sub-discussion, worktree,
 manifests, findings and SHAs while recording the exact typed worker identity and assignment generation
-`[src: file: backend/src/api/orchestration.rs:22892-23046#cancel_execution]` `[src: file: backend/src/db/orchestration.rs:11916-11962#cancel_execution_tree]` `[src: file: backend/src/api/orchestration.rs:23553-23754#reassign_execution]` `[src: file: backend/src/db/orchestration.rs:11570-11876#reassign_execution_worker]`. Boot also
+`[src: file: backend/src/api/orchestration.rs#cancel_execution]` `[src: file: backend/src/db/orchestration.rs#cancel_execution_tree]` `[src: file: backend/src/api/orchestration.rs#reassign_execution]` `[src: file: backend/src/db/orchestration.rs#reassign_execution_worker]`. Boot also
 collects `managed` workspace rows orphaned by `ON DELETE SET NULL`; dirty or unverifiable worktrees are
 left visible for human action rather than silently deleted `[src: file: backend/src/api/orchestration.rs:443-545#list_orphaned_managed]`
 `[src: file: backend/src/db/discussion_workspaces.rs:439-464]`.
@@ -463,7 +463,7 @@ and/or a `kronn-delivery` fence):
 ```
 
 **ReviewDecision v1** (principal → backend, via a new `task_exec_review` MCP tool; reuses the
-`GateDecision` enum semantics `[src: file: backend/src/workflows/runner.rs:5262-5285#GateDecision]`):
+`GateDecision` enum semantics `[src: file: backend/src/workflows/runner.rs#GateDecision]`):
 ```json
 { "version":"1", "task_ref":"KT-142", "decision":"approve|request_changes",
   "comment":"<required when request_changes>",
@@ -502,7 +502,7 @@ attributable handoff — "typed assignments and handoffs, never dependent on Mar
   out of V1 scope.)
 - **Budget** — as built, the run carries an optional `token_budget` (`NULL` = no ceiling) instead of
   reusing `SharedBudget`, the workflow engine's tree-wide LLM-call quota
-  `[src: file: backend/src/workflows/runner.rs:852-870#SharedBudget]`. Once the tokens used by the run's
+  `[src: file: backend/src/workflows/runner.rs#SharedBudget]`. Once the tokens used by the run's
   sub-discussions reach it, the campaign stops offering new tasks (`token_budget` candidate reason)
   `[src: file: backend/src/db/orchestration.rs:2075-2080#token_exhausted]`; it does not escalate an
   execution already running.
@@ -510,18 +510,18 @@ attributable handoff — "typed assignments and handoffs, never dependent on Mar
   one-live-session invariants) `[src: file: backend/src/db/sql/127_task_orchestration.sql:207-212#idx_task_executions_one_active_per_task]`.
   Across a parent discussion / OrchestrationRun, a configurable `max_concurrent_executions`, enforced
   when the campaign selects launchable tasks (`remaining_slots`, from the count of non-terminal
-  executions) `[src: file: backend/src/db/orchestration.rs:1971-1988#active_execution_counts]`. The
+  executions) `[src: file: backend/src/db/orchestration.rs#active_execution_counts]`. The
   `agent_dispatch_jobs` `group_id` concurrency limit `[src: file: backend/src/db/agent_dispatch.rs:892-899#group_concurrency_limit]`
   exists for batch fan-out; orchestration dispatches enqueue with `group_id: None`.
 - **Human escalation** — `Escalated` surfaces in the parent discussion, as the workflow Human Gate does
-  with its decide endpoint `[src: file: backend/src/api/workflows.rs:10023-10206#decide_run]`, but the
+  with its decide endpoint `[src: file: backend/src/api/workflows.rs#decide_run]`, but the
   execution's own state machine carries the decision: the user force-approves (→ `Approved`), hands back
   with guidance (→ `Working`) `[src: file: backend/src/models/orchestration.rs:331#Escalated]`, or abandons
-  (→ `Cancelled`, reachable from any non-terminal state) `[src: file: backend/src/models/orchestration.rs:287-296#can_transition_to]`.
+  (→ `Cancelled`, reachable from any non-terminal state) `[src: file: backend/src/models/orchestration.rs#can_transition_to]`.
   An optional `escalation_notify_url` is stored on the run
   `[src: file: backend/src/models/orchestration.rs:769#escalation_notify_url]`; nothing fires it yet.
   The gate webhook it was meant to reuse is `fire_gate_webhook`
-  `[src: file: backend/src/workflows/runner.rs:1378-1399#fire_gate_webhook]`.
+  `[src: file: backend/src/workflows/runner.rs#fire_gate_webhook]`.
 
 ---
 
@@ -559,10 +559,10 @@ Explicitly deferred, to keep V1 = *one task → one worker → one sub-discussio
 - **Coordinator / ready-task selection / policies** (`OrchestrationRun`) → **KT-321**.
 - **Reconcile of the TaskExecution tree at boot (incl. the §4bis integration-saga reconciliation),
   explicit resume/cancel/reassign, independent timeout clocks and orphan-managed-workspace collection**
-  is implemented by **KT-322** `[src: file: backend/src/api/orchestration.rs:399-503#reconcile_at_boot]`
-  `[src: file: backend/src/api/orchestration.rs:1907-2231#start_resilience_watchdog]`
-  `[src: file: backend/src/api/orchestration.rs:22892-23046#cancel_execution]`
-  `[src: file: backend/src/api/orchestration.rs:23553-23754#reassign_execution]`.
+  is implemented by **KT-322** `[src: file: backend/src/api/orchestration.rs#reconcile_at_boot]`
+  `[src: file: backend/src/api/orchestration.rs#start_resilience_watchdog]`
+  `[src: file: backend/src/api/orchestration.rs#cancel_execution]`
+  `[src: file: backend/src/api/orchestration.rs#reassign_execution]`.
 - **Actor-kind schema change** (`backend`/`system`) is a shared prerequisite, surfaced in KT-317.
 - The ADR began as a decision record; KT-317–KT-322 now implement its durable aggregate,
   provisioning, review, protected integration, coordination and recovery boundaries.

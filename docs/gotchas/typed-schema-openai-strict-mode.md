@@ -19,8 +19,8 @@ The workflow envelope defines `data`, `status`, and `summary`, requires only
 `data` and `status`, and omits `additionalProperties`. It embeds the author's
 schema unchanged. The existing regression fixture also contains an object
 with an optional string field and no `additionalProperties` restriction.
-[src: file: backend/src/workflows/steps.rs:1594-1617#ollama_envelope_format]
-[src: file: backend/src/workflows/steps.rs:1594-1632#ollama_envelope_format]
+[src: file: backend/src/workflows/steps.rs#ollama_envelope_format]
+[src: file: backend/src/workflows/steps.rs#ollama_envelope_format]
 
 Inference from that code and the official contract: this envelope is invalid
 under OpenAI strict mode, independently of whether a proxy accepts it.
@@ -31,19 +31,19 @@ Send `response_format.type: "json_schema"` with
 `response_format.json_schema.strict: false` on the OpenAI wire, preserving the
 supplied schema. This is an explicit request setting, not an error-triggered
 fallback. Requests without a schema omit `response_format`.
-[src: file: backend/src/agents/chat_codec.rs:175-210#build_openai_chat_body]
+[src: file: backend/src/agents/chat_codec.rs#build_openai_chat_body]
 
 Rationale: preserve optional-field omission and open objects instead of
 normalizing arbitrary author schemas. Making an optional string required and
 nullable would allow a null that the original schema rejects during local
 validation. The validator checks present properties recursively and compares
 their actual type to the authored string type.
-[src: file: backend/src/workflows/template.rs:1476-1580#validate_value]
+[src: file: backend/src/workflows/template.rs#validate_value]
 
 Ollama still receives the same envelope through its native `format` field,
 with a non-streaming request. No change to its decoding schema is required.
-[src: file: backend/src/agents/runner.rs:9794-9848#build_ollama_chat_body]
-[src: file: backend/src/workflows/steps.rs:1594-1602#ollama_envelope_format]
+[src: file: backend/src/agents/runner.rs#build_ollama_chat_body]
+[src: file: backend/src/workflows/steps.rs#ollama_envelope_format]
 
 ## Guarantees and regression coverage
 
@@ -55,7 +55,7 @@ for full provider-enforced validation. For example, it does not enforce
 `additionalProperties` or resolve `$ref`.
 [src: file: backend/src/workflows/steps.rs:947-970#validate_envelope_against_schema]
 [src: file: backend/src/workflows/steps.rs:1166-1195#on_invalid]
-[src: file: backend/src/workflows/template.rs:1448-1468#validate_envelope_against_schema]
+[src: file: backend/src/workflows/template.rs#validate_envelope_against_schema]
 
 Body regressions cover explicit `strict: false`, preservation of nested optional
 properties, array items and dictionary schemas, both streaming settings, and

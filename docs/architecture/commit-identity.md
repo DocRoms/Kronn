@@ -20,11 +20,11 @@ override.
   Validated on save (`WorkersConfig::validate`) and published to the process by
   `config::save` and at boot (`commit_policy::set_global_settings`).
   [src: file: backend/src/models/setup.rs:202#commit]
-  [src: file: backend/src/core/commit_policy.rs:221#set_global_settings]
+  [src: file: backend/src/core/commit_policy.rs#set_global_settings]
 - **Project — the card** (Dashboard › project › *Identité et signoff des commits*)
   saves `ProjectCommitSettings` inside the project workspace
   (`PUT /api/projects/{id}/workspace`, stored in `workspace_json` next to the
-  worktree hooks). [src: file: backend/src/models/projects.rs:73-79#ProjectCommitSettings]
+  worktree hooks). [src: file: backend/src/models/projects.rs#ProjectCommitSettings]
   Its sign-off defaults to *Hériter* (`auto`) and its name / e-mail fields to empty.
 - **Name and e-mail**: both or neither (the API refuses half an identity). Empty
   means *inherit*.
@@ -33,7 +33,7 @@ override.
 settings, what the project inherits (`detected`: repository → Settings › Workers →
 machine), what Kronn commits with (`effective`), where each answer comes from, and
 `global_identity`.
-[src: file: backend/src/api/projects/commit_policy.rs:78#get]
+[src: file: backend/src/api/projects/commit_policy.rs#get]
 When that call fails the card says so in the user's language, keeps the form
 editable (the saved settings are read from the workspace) and disables only
 *Utiliser les valeurs détectées*, with the reason as its title.
@@ -42,7 +42,7 @@ editable (the saved settings are read from the workspace) and disables only
 
 `core::commit_policy` resolves the identity and the sign-off of the repository a
 path belongs to (a linked worktree answers for its repository).
-[src: file: backend/src/core/commit_policy.rs:136-139#for_repo]
+[src: file: backend/src/core/commit_policy.rs#for_repo]
 
 | | Order, first that decides |
 | --- | --- |
@@ -55,8 +55,8 @@ open (`choose_identity`, `inherit_signoff`). An effective `user.*` identity that
 differs from both the plain `--global --no-includes` and `--system --no-includes`
 files is directory-specific and ranks with the repository's own, so a personal
 Kronn global identity never signs a company repository that git already
-identifies (`resolve_identity`). [src: file: backend/src/core/commit_policy.rs:368-371#choose_identity]
-[src: file: backend/src/core/commit_policy.rs:236-238#inherit_signoff]
+identifies (`resolve_identity`). [src: file: backend/src/core/commit_policy.rs#choose_identity]
+[src: file: backend/src/core/commit_policy.rs#inherit_signoff]
 
 The identity reaches git as `GIT_AUTHOR_*` / `GIT_COMMITTER_*`
 (`CommitPolicy::apply_identity`); an amend keeps its author. The worker brief says
@@ -64,7 +64,7 @@ The identity reaches git as `GIT_AUTHOR_*` / `GIT_COMMITTER_*`
 
 The merge and worker-commit code has no database, so the card's settings are
 published to the process by `register_project` — at boot (`main.rs`) and each time
-a card saves them. [src: file: backend/src/core/commit_policy.rs:262-264#register_project]
+a card saves them. [src: file: backend/src/core/commit_policy.rs#register_project]
 
 ## The machine identity is never silent
 
@@ -77,7 +77,7 @@ but:
   worker commits (`orch-commit-identity:<execution>:worker|principal`, so a resume
   cannot post it twice): *Ce projet n'a pas d'identité de commit : Kronn utilise
   `<email>`. Réglez-la dans la carte du projet.*
-  [src: file: backend/src/api/orchestration.rs:19704-19708#announce_global_commit_identity]
+  [src: file: backend/src/api/orchestration.rs#announce_global_commit_identity]
 - the project card shows the same warning (`global_identity`).
 
 An identity set in Settings › Workers is a decision, so it raises no notice.
@@ -89,12 +89,12 @@ The list is **Settings › Workers › OS junk files** (`workers.os_junk_pattern
 validated on save (`WorkersConfig::validate`, `os_junk_pattern_problem`) and
 published to the process by `config::save` and at boot
 (`worktree::set_os_junk_patterns`).
-[src: file: backend/src/core/worktree.rs:1877-1878#set_os_junk_patterns]
+[src: file: backend/src/core/worktree.rs#set_os_junk_patterns]
 
 - Each lane Kronn creates excludes the patterns in the repository's local exclude
   (`ensure_os_junk_excluded`), without touching a tracked `.gitignore`.
-  [src: file: backend/src/core/worktree.rs:1929-1931#ensure_os_junk_excluded]
+  [src: file: backend/src/core/worktree.rs#ensure_os_junk_excluded]
 - A checkout that holds only junk is not dirty: delivery and cleanup go through.
   A *tracked* junk file that changed is still work.
-  [src: file: backend/src/core/worktree.rs:8486-8492#worktree_dirty_files]
+  [src: file: backend/src/core/worktree.rs#worktree_dirty_files]
 - A type change (`T`, a file replaced by a symlink) is delivered as *Modified*.

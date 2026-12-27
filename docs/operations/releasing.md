@@ -122,7 +122,7 @@ as the unprivileged user, with the keys of that server only. A lockfile for each
 would mean installing every server of the catalogue in the image and on each
 host. The versions Playwright's server depends on are exact, so the browser the
 image installs is the one it drives.
-[src: file: backend/src/core/registry.rs:147#PLAYWRIGHT_MCP_PACKAGE]
+[src: file: backend/src/core/registry.rs#PLAYWRIGHT_MCP_PACKAGE]
 
 Digests do not move on their own: run `refresh-images` before a release to take the
 base images' security updates.
