@@ -320,14 +320,14 @@ fn settle_disk_copy(
     // The file copy goes only when at least two independent copies remain:
     // a verified recovery passphrase and one vault, or two distinct tiers.
     let recovery = recovery::matches_key(dir, key);
-    let copies = store.copies_of(key);
     if recovery != recovery::RecoveryMatch::Matches {
         tracing::warn!(
             "keystore: no recovery passphrase for this key ({recovery:?}) — every local copy is \
              kept; set one in Settings → Recovery so the key survives this machine"
         );
     }
-    if enough_copies(dir, store, key) && decrypts_every_column(key, columns) {
+    let copies = store.copies_of(key);
+    if enough_copies_among(dir, key, copies) && decrypts_every_column(key, columns) {
         if config::release_disk_key(dir) {
             tracing::info!(
                 "keystore: {copies} vault copies (recovery passphrase: {recovery:?}) and the key \
@@ -385,9 +385,17 @@ fn has_durable_copy(dir: &Path, store: &KeyStore, key: &str) -> bool {
 
 /// The key must survive a restart before anything is encrypted under it: a
 /// vault reads it back, or config.toml holds it (written now and read back).
-fn ensure_durable_copy(dir: &Path, store: &KeyStore, config: &AppConfig, key: &str) -> Result<()> {
-    if store.copies_of(key) >= 1 {
-        return Ok(());
+/// Return the number of vaults that read the key back. A durable copy
+/// in config.toml alone counts as zero vaults.
+fn ensure_durable_copy(
+    dir: &Path,
+    store: &KeyStore,
+    config: &AppConfig,
+    key: &str,
+) -> Result<usize> {
+    let copies = store.copies_of(key);
+    if copies >= 1 {
+        return Ok(copies);
     }
     // Another value kept for config.toml (a set-aside that failed) is never
     // overwritten by the key in use.
@@ -404,14 +412,14 @@ fn ensure_durable_copy(dir: &Path, store: &KeyStore, config: &AppConfig, key: &s
         .flatten()
         .is_some_and(|on_disk| crate::core::keyvault::same_key(&on_disk, key))
     {
-        return Ok(());
+        return Ok(0);
     }
     config::write_key_copy_now(dir, config)
         .and_then(|()| config::read_disk_key(dir))
         .ok()
         .flatten()
         .filter(|on_disk| crate::core::keyvault::same_key(on_disk, key))
-        .map(|_| ())
+        .map(|_| 0)
         .ok_or_else(|| KeyBootError::NoDurableCopy.into())
 }
 
@@ -671,10 +679,8 @@ pub async fn reconcile_with(
     config.encryption_secret = Some(key.clone());
     persist(store, &key);
     let file_keeps_key = settle_disk_copy(dir, store, &key, legacy_raw.as_deref(), &columns);
-    if let Err(e) = ensure_durable_copy(dir, store, config, &key) {
-        config.encryption_secret = None;
-        return Err(e);
-    }
+    let copies = ensure_durable_copy(dir, store, config, &key)
+        .inspect_err(|_| config.encryption_secret = None)?;
     // The encrypted config.toml backup follows the key in use (a retirement
     // that stopped half-way, or an older key).
     if let Err(e) = crate::core::credential_store::reencrypt_backup_to(dir, &candidates, &key) {
@@ -688,7 +694,8 @@ pub async fn reconcile_with(
         &candidates,
         Some(&key),
         &invalid_sources,
-        store.copies_of(&key),
+        // Backup re-encryption touches only files, so report the durability check.
+        copies,
         file_keeps_key
             || config::retained_disk_key(dir)
                 .is_some_and(|k| crate::core::keyvault::same_key(&k, &key)),
@@ -1922,6 +1929,8 @@ mod tests {
     use crate::core::keyvault::KeyVault;
     use crate::db::mcps;
     use std::collections::HashMap;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
 
     /// A vault that always holds one fixed value — enough to drive `reconcile_with`.
     struct FixedVault {
@@ -2433,6 +2442,110 @@ mod tests {
         )
     }
 
+    // Each read may see a different value. In these scenarios no vault is
+    // empty at mirror time, so even an attempted write is a regression.
+    struct BootVault {
+        name: &'static str,
+        reads: Arc<AtomicUsize>,
+        value: Box<dyn Fn(usize) -> Result<Option<String>> + Send + Sync>,
+    }
+
+    impl KeyVault for BootVault {
+        fn name(&self) -> &'static str {
+            self.name
+        }
+        fn retrieve(&self) -> Result<Option<String>> {
+            (self.value)(self.reads.fetch_add(1, Ordering::Relaxed) + 1)
+        }
+        fn store(&self, _: &str) -> Result<()> {
+            panic!("unexpected write to {}", self.name)
+        }
+    }
+
+    fn boot_vault(
+        name: &'static str,
+        value: impl Fn(usize) -> Result<Option<String>> + Send + Sync + 'static,
+    ) -> (Box<dyn KeyVault>, Arc<AtomicUsize>) {
+        let reads = Arc::new(AtomicUsize::new(0));
+        let vault = BootVault {
+            name,
+            reads: reads.clone(),
+            value: Box::new(value),
+        };
+        (Box::new(vault), reads)
+    }
+
+    #[tokio::test]
+    async fn boot_reads_each_matching_vault_four_times() {
+        let db = Database::open_in_memory().unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let key = crypto::generate_secret();
+        seed_row(&db, &key).await;
+        let copy = key.clone();
+        let (chain, chain_reads) = boot_vault("keychain", move |_| Ok(Some(key.clone())));
+        let (file, file_reads) = boot_vault("sidecar", move |_| Ok(Some(copy.clone())));
+        let store = KeyStore::from_vaults(vec![chain, file]);
+        let mut cfg = config::default_config();
+        cfg.encryption_secret = None;
+
+        reconcile_with(&mut cfg, &db, &store, tmp.path())
+            .await
+            .unwrap();
+
+        assert_eq!(chain_reads.load(Ordering::Relaxed), 4);
+        assert_eq!(file_reads.load(Ordering::Relaxed), 4);
+        let report = boot_report(tmp.path());
+        assert_eq!(report.copies, 2);
+        assert!(!report.file_keeps_key);
+    }
+
+    #[tokio::test]
+    async fn boot_reads_again_before_writing_an_initially_empty_vault() {
+        let db = Database::open_in_memory().unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let key = crypto::generate_secret();
+        let other = crypto::generate_secret();
+        let (chain, _) = boot_vault("keychain", move |n| Ok((n > 1).then(|| other.clone())));
+        let (file, _) = mem_vault("sidecar", Some(&key));
+        let store = KeyStore::from_vaults(vec![chain, file]);
+        let mut cfg = config::default_config();
+        cfg.encryption_secret = None;
+
+        reconcile_with(&mut cfg, &db, &store, tmp.path())
+            .await
+            .unwrap();
+
+        let report = boot_report(tmp.path());
+        assert_eq!(report.copies, 1);
+        assert!(report.file_keeps_key);
+    }
+
+    #[tokio::test]
+    async fn boot_reads_back_durability_even_after_two_copies_were_seen() {
+        let db = Database::open_in_memory().unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let key = crypto::generate_secret();
+        // Both vaults lose the key after the retention decision. Only the
+        // verified config.toml fallback can make this boot safe.
+        let vault = |name| {
+            let copy = key.clone();
+            boot_vault(name, move |n| Ok((n < 4).then(|| copy.clone()))).0
+        };
+        let store = KeyStore::from_vaults(vec![vault("keychain"), vault("sidecar")]);
+        let mut cfg = config::default_config();
+        cfg.encryption_secret = None;
+
+        reconcile_with(&mut cfg, &db, &store, tmp.path())
+            .await
+            .unwrap();
+
+        let report = boot_report(tmp.path());
+        assert_eq!(report.copies, 0);
+        assert!(report.file_keeps_key);
+        let disk = config::read_disk_key(tmp.path()).unwrap().unwrap();
+        assert!(crate::core::keyvault::same_key(&disk, &key));
+    }
+
     async fn seed_snapshot(db: &Database, secret: &str) {
         let key = crypto::parse_secret(secret).unwrap();
         let enc = crypto::encrypt("{\"TOKEN\":\"v\"}", &key).unwrap();
@@ -2466,10 +2579,10 @@ mod tests {
     #[tokio::test]
     async fn denied_keychain_at_boot_stops_without_minting_or_writing() {
         let db = Database::open_in_memory().unwrap();
-        let writes = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-        let store = KeyStore::from_vaults(vec![Box::new(DeniedVault {
-            writes: writes.clone(),
-        })]);
+        let (chain, reads) = boot_vault("keychain", |_| {
+            Err(crate::core::keyvault::VaultError::Denied("user denied the prompt".into()).into())
+        });
+        let store = KeyStore::from_vaults(vec![chain]);
         let tmp = tempfile::tempdir().unwrap();
         let mut cfg = config::default_config();
         cfg.encryption_secret = None;
@@ -2485,10 +2598,15 @@ mod tests {
         );
         assert!(msg.contains("Nothing was changed"), "{msg}");
         assert!(cfg.encryption_secret.is_none(), "no key may be minted");
-        assert!(
-            writes.lock().unwrap().is_empty(),
-            "the denied vault must not be written"
+        assert_eq!(
+            reads.load(Ordering::Relaxed),
+            1,
+            "do not retry a denied prompt"
         );
+        assert!(matches!(
+            err.downcast_ref::<KeyBootError>(),
+            Some(KeyBootError::VaultUnreadable { .. })
+        ));
     }
 
     #[tokio::test]
