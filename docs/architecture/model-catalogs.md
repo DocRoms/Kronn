@@ -310,7 +310,8 @@ used by `agent_list`. Two sources with the same model name stay two rows.
 
 Only a fresh failed check blocks a connection's models. A check without an answer
 in time says slow, not down: the state is `unverified`, a success of the last
-minute stays, and no model is blocked. `connection_problems`
+minute stays, and no model is blocked. For LiteLLM and NVIDIA, the provider's own
+check then settles it, for both lists. `connection_problems`
 keeps the reason and `checked_at` once per target, even if `usable: true` hides
 every blocked row. The past answer date and any quota expiry stay on the model.
 `old_model_lists` names the sources whose list of models could not be refreshed,

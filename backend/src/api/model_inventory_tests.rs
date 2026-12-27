@@ -315,6 +315,69 @@ fn connection(id: &str) -> ExternalApiConnection {
     }
 }
 
+/// `agent_list` settled a late probe with the provider's own check, and
+/// `model_list` still called the same connection late.
+#[tokio::test]
+async fn a_late_probe_settled_by_its_provider_reads_the_same_in_both_lists() {
+    use crate::db::external_api_connections::LEGACY_LITELLM_ID;
+    let server = wiremock::MockServer::start().await;
+    let list = serde_json::json!({"data": [{"id": "shared"}]});
+    // Only the provider's own check carries the key: the plain probe is late.
+    wiremock::Mock::given(wiremock::matchers::header(
+        "authorization",
+        "Bearer sk-test",
+    ))
+    .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(&list))
+    .with_priority(1)
+    .mount(&server)
+    .await;
+    wiremock::Mock::given(wiremock::matchers::any())
+        .respond_with(
+            wiremock::ResponseTemplate::new(200).set_delay(std::time::Duration::from_secs(20)),
+        )
+        .with_priority(2)
+        .mount(&server)
+        .await;
+    let mut row = connection(LEGACY_LITELLM_ID);
+    row.origin_preset = crate::models::ExternalApiConnectionPreset::LiteLlm;
+    row.endpoint = Some(server.uri());
+    let mut other = connection("other");
+    other.endpoint = Some(format!("{}/other", server.uri()));
+    let connections = [row, other];
+    let mut config = crate::core::config::default_config();
+    config.agents.lite_llm.base_url = Some(server.uri());
+    config.tokens.keys.push(crate::models::ApiKey {
+        id: "k".into(),
+        name: "k".into(),
+        provider: "litellm".into(),
+        value: "sk-test".into(),
+        active: true,
+    });
+    let state = AppState::new_defaults(
+        std::sync::Arc::new(tokio::sync::RwLock::new(config)),
+        std::sync::Arc::new(crate::db::Database::open_in_memory().unwrap()),
+        crate::DEFAULT_MAX_CONCURRENT_AGENTS,
+    );
+    use crate::api::orchestration::{bounded_connection_reachability, connection_verdicts};
+    let seen = bounded_connection_reachability(&connections).await;
+    let late = seen.clone();
+    assert!(late
+        .iter()
+        .all(|(_, seen)| crate::core::endpoint_reachability::is_late(seen.outcome)));
+    // What `agent_list` already knows, then what `model_list` asks for itself.
+    let silent = [(AgentType::LiteLlm, false)];
+    let kept = connection_verdicts(&state, &connections, seen.clone(), Some(&silent)).await;
+    assert_eq!(kept, late);
+    let models = connection_verdicts(&state, &connections, seen, None).await;
+    let problems = apply_connectivity(&mut [], &models, Utc::now());
+    assert_eq!(problems.keys().collect::<Vec<_>>(), ["http:other"]);
+    // The next reading of either list gets that same dated answer.
+    assert_eq!(
+        bounded_connection_reachability(&connections[..1]).await[0],
+        models[0]
+    );
+}
+
 /// A shared name does not share prices, answers or transport failures.
 #[tokio::test]
 async fn one_model_name_on_distinct_connections_keeps_independent_states() {

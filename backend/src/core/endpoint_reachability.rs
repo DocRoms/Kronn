@@ -272,6 +272,21 @@ impl ReachabilityCache {
         observation
     }
 
+    /// A late answer whose provider answered its own check: that success becomes
+    /// the verdict every reader gets. A verdict reached meanwhile stays.
+    pub fn vouch(&self, endpoint: &str) -> Option<EndpointObservation> {
+        let answered = EndpointObservation {
+            outcome: ProbeOutcome::Reachable { http_status: 200 },
+            checked_at: Utc::now(),
+        };
+        let mut entries = self.entries.lock().ok()?;
+        let (at, known) = entries.get_mut(endpoint.trim())?;
+        if is_late(known.outcome) {
+            (*at, *known) = (Instant::now(), answered);
+        }
+        Some(*known)
+    }
+
     fn fresh(&self, key: &str) -> Option<EndpointObservation> {
         let entries = self.entries.lock().ok()?;
         entries
@@ -289,7 +304,7 @@ impl ReachabilityCache {
 }
 
 /// No answer within the budget: slow, not down.
-fn is_late(outcome: ProbeOutcome) -> bool {
+pub fn is_late(outcome: ProbeOutcome) -> bool {
     matches!(
         outcome,
         ProbeOutcome::Unreachable {
@@ -725,6 +740,29 @@ mod tests {
         let after = Instant::now() + Duration::from_secs(1);
         assert_eq!(cache.settle(key, late, after), late);
         assert_eq!(cache.fresh(CLOSED), Some(late));
+    }
+
+    #[test]
+    fn a_provider_that_answered_replaces_a_late_probe_only() {
+        let failed = |reason| EndpointObservation {
+            outcome: ProbeOutcome::Unreachable {
+                reason,
+                http_status: None,
+            },
+            checked_at: Utc::now(),
+        };
+        let cache = ReachabilityCache::new(Duration::from_secs(30));
+        assert_eq!(cache.vouch(CLOSED), None);
+        cache.store(CLOSED.to_string(), failed(UnreachableReason::Timeout));
+        let answered = cache.vouch(CLOSED).unwrap();
+        assert_eq!(
+            answered.outcome,
+            ProbeOutcome::Reachable { http_status: 200 }
+        );
+        assert_eq!(cache.fresh(CLOSED), Some(answered));
+        let refused = failed(UnreachableReason::Refused);
+        cache.store(CLOSED.to_string(), refused);
+        assert_eq!(cache.vouch(CLOSED), Some(refused));
     }
 
     #[tokio::test]
