@@ -170,7 +170,7 @@ export type ActivityAction = { id: string, kind: ActivityActionKind, args: { [ke
 /**
  * How an action reads on its button. The label follows this, never the row's type.
  */
-export type ActivityActionKind = "stop" | "cancel" | "resume_now" | "review_changes";
+export type ActivityActionKind = "stop" | "cancel" | "resume_now" | "review_changes" | "resume";
 
 /**
  * What kind of action an agent's tool call is, from a fixed table
@@ -206,6 +206,12 @@ stall_after_secs: number, generated_at: string,
  * Sources that could not be read this time: the list is partial, and says so.
  */
 unavailable_sources: Array<string>, };
+
+/**
+ * A provider refusal. The announced reset can differ from the actual
+ * wake-up, or Kronn can be probing the provider without a known date.
+ */
+export type ActivityQuota = { provider?: string, model?: string, reset_at?: string, rechecking: boolean, };
 
 /**
  * One thing in the attention center.
@@ -254,7 +260,7 @@ stalled: boolean,
 /**
  * When a `Paused` row resumes on its own; `None` while it waits for a person.
  */
-wake_at?: string, link?: ActivityLink, actions: Array<ActivityAction>, };
+wake_at?: string, quota?: ActivityQuota, link?: ActivityLink, actions: Array<ActivityAction>, };
 
 /**
  * What a `Running`-compartment row is doing right now.

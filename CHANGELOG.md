@@ -13,6 +13,10 @@ Release notes for 0.9.3 and earlier are available in the
 
 ### Added
 
+- Activity: resume a rate-limited discussion reply, workflow, worker or audit
+  from the bell. Each pause shows the provider and model when known, the
+  reset time if announced, and whether Kronn will retry automatically (KT-1828).
+
 - Media: `media_generate({transparent_background: true})` and the generation form ask
   for an image with a transparent background, for the models that announce it.
   Another model is refused before anything is billed (KT-2711).

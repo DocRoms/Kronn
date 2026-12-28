@@ -30,6 +30,7 @@ import {
 } from '../../lib/activityFilters';
 import { hasUnresolvedAlert, markNotificationsSeen, useNotifications } from '../../lib/notifications';
 import { SidePanelHeaderSlot } from '../SidePanelHeaderSlot';
+import { useConfirm } from '../ui/useConfirm';
 import { SidePanelShell } from '../SidePanelShell';
 import { Button } from '../ui/Button';
 import { IconButton } from '../ui/IconButton';
@@ -74,6 +75,7 @@ function errorText(action: string, error: unknown, t: ReturnType<typeof useT>['t
 const ACTION_ICON = {
   stop: <Square size={10} style={{ fill: 'currentColor' }} aria-hidden="true" />,
   cancel: <XCircle size={11} aria-hidden="true" />,
+  resume: <RotateCcw size={10} aria-hidden="true" />,
   resume_now: <RotateCcw size={10} aria-hidden="true" />,
   // Shown by the row itself, not as an action button.
   review_changes: null,
@@ -124,18 +126,29 @@ export function ActivityPanel({
     return () => clearInterval(id);
   }, []);
 
+  const { confirm, dialog } = useConfirm();
   const perform = async (row: ActivityRow, action: ActivityAction) => {
     const handler = handlers[action.id];
     const key = `${row.id}|${action.id}`;
     if (!handler || pending.current.has(key)) return;
     pending.current.add(key);
-    setBusy(new Set(pending.current));
-    setErrors(current => {
-      const rest = { ...current };
-      delete rest[row.id];
-      return rest;
-    });
     try {
+      // A retry starts the turn again. Only an explicit zero rules out
+      // repeating a tool action, including on an older server or a CLI turn.
+      if (action.id === 'resume_agent_turn' && action.args['tool_rounds'] !== '0') {
+        const accepted = await confirm({
+          title: t('disc.retryAfterToolsTitle'),
+          message: t(action.args['tool_rounds'] ? 'disc.retryAfterToolsWarning' : 'activity.quota.retryUncertain'),
+          confirmLabel: t('disc.retryAfterToolsConfirm'),
+        });
+        if (!accepted) return;
+      }
+      setBusy(new Set(pending.current));
+      setErrors(current => {
+        const rest = { ...current };
+        delete rest[row.id];
+        return rest;
+      });
       await handler(action.args);
     } catch (error) {
       setErrors(current => ({ ...current, [row.id]: t('activity.action.failed', errorText(action.id, error, t, locale)) }));
@@ -230,6 +243,7 @@ export function ActivityPanel({
       landmark={keptOpen}
     >
       <div className="activity-panel">
+        {dialog}
         <SidePanelHeaderSlot
           standalone={null}
           actions={docked ? (
@@ -382,7 +396,7 @@ function ActivityRowItem({ row, now, busy, stale = false, error, handlers, onOpe
   const wake = row.state === 'paused' && !awaitingApproval
     ? (row.wake_at
       ? t('activity.resumesAt', formatResourceDate(row.wake_at, locale))
-      : t('activity.pausedParked'))
+      : t(row.quota?.rechecking ? 'activity.quota.rechecking' : 'activity.pausedParked'))
     : null;
 
   const body = (
@@ -488,6 +502,15 @@ function ActivityRowItem({ row, now, busy, stale = false, error, handlers, onOpe
             <span className="activity-stalled" data-testid="activity-stalled" title={t('activity.stalledHint')}>
               <TriangleAlert size={11} aria-hidden="true" />
               {t('activity.stalled', silentFor ?? '')}
+            </span>
+          )}
+          {wake && row.quota && (
+            <span className="activity-quota" data-testid="activity-quota">
+              <strong>{[row.quota.provider, row.quota.model].filter(Boolean).join(' · ') || t('activity.quota.provider')}</strong>
+              {' · '}
+              {row.quota.reset_at
+                ? t('activity.quota.reset', formatResourceDate(row.quota.reset_at, locale))
+                : t('activity.quota.unknown')}
             </span>
           )}
           {wake && <span className="activity-wake" data-testid="activity-wake">{wake}</span>}

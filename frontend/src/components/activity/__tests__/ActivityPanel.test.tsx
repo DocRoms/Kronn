@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { activity, discussions, projects } from '../../../lib/api';
 import { ApiRequestError } from '../../../lib/apiRequestError';
 import { I18nProvider } from '../../../lib/I18nContext';
 import { getNotifications, markNotificationsSeen, recordServerError, resetNotifications, setNotices } from '../../../lib/notifications';
@@ -78,6 +79,68 @@ afterEach(() => {
 });
 
 describe('ActivityPanel — « En cours »', () => {
+  it('resumes one refused room target and keeps its quota out of recent notifications', async () => {
+    recordServerError({ status: 500, method: 'GET', path: '/projects', message: 'db locked' });
+    const dispatch = '51592bc1-3976-4d03-bec4-e12062b8c20a';
+    renderPanel([row({
+      id: 'j', title: 'Billing discussion', type: 'agent_turn', state: 'paused',
+      quota: { provider: 'Codex', model: 'model-a', rechecking: false },
+      actions: [{ id: 'resume_agent_turn', kind: 'resume', args: { discussion_id: 'd', dispatch_id: dispatch, tool_rounds: '0' } }],
+    })]);
+    expect(screen.getByTestId('activity-quota')).toHaveTextContent('Codex · model-a · Heure de rétablissement inconnue');
+    expect(screen.getByTestId('activity-wake')).toHaveTextContent('En attente de votre reprise');
+    expect(screen.getByTestId('notifications-tab')).not.toHaveTextContent('Billing discussion');
+    expect(screen.getAllByText('Billing discussion')).toHaveLength(1);
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /Reprendre.*Billing discussion/ })); });
+    expect(discussions.retryAgentDispatch).toHaveBeenCalledWith('d', dispatch, dispatch);
+  });
+
+  it.each(['2', undefined])('asks before repeating a turn with %s tool rounds', async rounds => {
+    const retry = vi.fn();
+    const args: Record<string, string> = { discussion_id: 'd', dispatch_id: 'j' };
+    if (rounds) args['tool_rounds'] = rounds;
+    renderPanel([row({
+      id: 'j', title: 'Billing', type: 'agent_turn', state: 'paused',
+      quota: { provider: 'LiteLLM', rechecking: false },
+      actions: [{ id: 'resume_agent_turn', kind: 'resume', args }],
+    })], { handlers: { resume_agent_turn: retry } });
+    const resume = screen.getByRole('button', { name: /Reprendre.*Billing/ });
+    fireEvent.click(resume);
+    expect(screen.getByText(rounds ? /déjà utilisé des outils.*action déjà effectuée/ : /peut-être déjà utilisé/)).toBeVisible();
+    expect(retry).not.toHaveBeenCalled();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Annuler' })); });
+    expect(retry).not.toHaveBeenCalled();
+    fireEvent.click(resume);
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Relancer le tour' })); });
+    expect(retry).toHaveBeenCalledExactlyOnceWith(args);
+  });
+
+  it('distinguishes a worker probe from a scheduled wake and targets its current dispatch', async () => {
+    renderPanel([row({
+      id: 'e', type: 'task_worker', title: 'Ship it', state: 'paused',
+      quota: { provider: 'Codex', rechecking: true },
+      actions: [{ id: 'resume_worker', kind: 'resume_now', args: { execution_id: 'e', dispatch_id: 'j' } }],
+    })]);
+    expect(screen.getByTestId('activity-wake')).toHaveTextContent('revérifiera le quota');
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /Reprendre maintenant.*Ship it/ })); });
+    expect(activity.resumeWorker).toHaveBeenCalledWith('e', 'j');
+  });
+
+  it('resumes the interrupted audit checkpoint and shows any terminal refusal', async () => {
+    vi.mocked(projects.fullAuditStream).mockImplementationOnce(async (_project, _request, handlers) => {
+      handlers.onError('Checkpoint expired');
+    });
+    renderPanel([row({
+      id: 'a', title: 'Audit docs', type: 'audit', state: 'paused',
+      quota: { provider: 'Claude Code', reset_at: ago(-15), rechecking: false },
+      actions: [{ id: 'resume_audit', kind: 'resume', args: { project_id: 'p', run_id: 'a', agent: 'ClaudeCode' } }],
+    })]);
+    expect(screen.getByTestId('activity-quota')).toHaveTextContent(/Quota rétabli le .*nov/);
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /Reprendre.*Audit docs/ })); });
+    expect(projects.fullAuditStream).toHaveBeenCalledWith('p', { agent: 'ClaudeCode', resume_run_id: 'a' }, expect.anything());
+    expect(screen.getByText(/Checkpoint expired/)).toBeInTheDocument();
+  });
+
   it('lists discussions, workflow runs, audits and task workers with their state, project and elapsed time', () => {
     vi.useFakeTimers({ now: NOW, toFake: ['Date', 'setInterval', 'clearInterval'] });
     renderPanel(FOUR_KINDS);
@@ -123,7 +186,7 @@ describe('ActivityPanel — « En cours »', () => {
     const item = screen.getByTestId('activity-row');
     expect(item).toHaveAttribute('data-state', 'paused');
     expect(within(item).getByTestId('activity-row-state')).toHaveTextContent('En pause');
-    expect(within(item).getByTestId('activity-wake')).toHaveTextContent('Reprise automatique à');
+    expect(within(item).getByTestId('activity-wake')).toHaveTextContent('Reprise automatique le');
     // In the UI's language, not the browser's.
     expect(within(item).getByTestId('activity-wake')).toHaveTextContent(/nov\. 2026/);
     expect(within(item).getByTestId('activity-wake')).not.toHaveTextContent(/AM|PM/);

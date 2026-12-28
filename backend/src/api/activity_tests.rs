@@ -623,3 +623,5 @@ fn a_workflow_off_after_an_edit_of_what_it_uses_says_why_and_offers_its_review()
     assert_eq!(found.actions[0].kind, ActivityActionKind::ReviewChanges);
     assert_eq!(found.actions[0].args["workflow_id"], "wf-edit");
 }
+#[path = "activity_quota_tests.rs"]
+mod quota_tests;

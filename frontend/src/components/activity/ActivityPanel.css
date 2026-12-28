@@ -260,6 +260,11 @@ button.activity-row-link:hover .activity-row-name {
   font-weight: 500;
 }
 
+.activity-quota {
+  flex-basis: 100%;
+  overflow-wrap: anywhere;
+}
+
 .activity-wake {
   color: var(--kr-text-secondary);
 }
@@ -291,13 +296,13 @@ button.activity-row-link:hover .activity-row-name {
 }
 
 /* Resuming is not destructive: it reads as the accent action. */
-.activity-action-btn[data-kind="resume_now"] {
+.activity-action-btn:is([data-kind="resume_now"], [data-kind="resume"]) {
   background: rgba(var(--kr-accent-fill-rgb), 0.08);
   border-color: rgba(var(--kr-accent-fill-rgb), 0.35);
   color: var(--kr-accent-text);
 }
 
-.activity-action-btn[data-kind="resume_now"]:hover:not(:disabled) {
+.activity-action-btn:is([data-kind="resume_now"], [data-kind="resume"]):hover:not(:disabled) {
   background: rgba(var(--kr-accent-fill-rgb), 0.18);
   border-color: rgba(var(--kr-accent-fill-rgb), 0.6);
 }

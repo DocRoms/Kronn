@@ -572,7 +572,12 @@ pub fn enqueue_retry(
             trigger_sort_order: failed.trigger_sort_order,
             dedupe_key: &dedupe_key,
             agent_override: failed_agent.as_ref(),
-            chain_prompt_ids: &failed.chain_prompt_ids,
+            // Advancing a chain moves the trigger to its next prompt. The
+            // retry starts at that trigger and must not run earlier links again.
+            chain_prompt_ids: failed
+                .chain_prompt_ids
+                .get(failed.next_chain_index..)
+                .unwrap_or_default(),
             batch_item: failed.batch_item.as_deref(),
             group_id: None,
             group_concurrency_limit: None,

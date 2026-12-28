@@ -253,6 +253,20 @@ pub fn with_http_diagnostics(
     let mut causes = Vec::new();
     if let Some(summary) = crate::agents::http_diagnostics::failure_summary(stderr) {
         causes.push(summary);
+    } else if let Some(line) = stderr
+        .iter()
+        .rev()
+        .find(|line| !line.trim().is_empty())
+        .filter(|line| crate::core::quota_text::is_quota_refusal(line))
+    {
+        // Keep only the classification and an absolute reset. CLI diagnostics
+        // can contain prompts or secrets and are never safe to copy verbatim.
+        let reset = crate::core::quota_text::announced_reset(line, chrono::Utc::now());
+        let mut cause = String::from("Provider rate limit exceeded");
+        if let Some(at) = reset {
+            cause.push_str(&format!(" (reset at {})", at.to_rfc3339()));
+        }
+        causes.push(cause);
     }
     if let Some(report) = crate::agents::runner::parse_ceiling_report(stderr) {
         let mut limits: Vec<_> = report
@@ -2408,6 +2422,16 @@ mod tests {
                 .exists(),
             "no sidecar noise either"
         );
+    }
+
+    #[test]
+    fn failed_audit_preserves_quota_without_echoing_provider_output() {
+        let trace = vec!["private: HTTP 429 Too Many Requests, retry-after: 180".into()];
+        let warning = with_http_diagnostics(false, None, &trace).unwrap();
+        assert!(warning.reason.contains("rate limit exceeded"));
+        assert!(warning.reason.contains("reset at"));
+        assert!(!warning.reason.contains("private"));
+        assert!(with_http_diagnostics(true, None, &trace).is_none());
     }
 
     #[test]

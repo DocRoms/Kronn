@@ -20,7 +20,7 @@ in the page, so a run could not be followed while working. It is now lot 3's
 shared side panel (`SidePanelShell`), the slot « Détails » uses: the shell that
 opens closes the one already there, so the two never stack, and the newer one
 keeps the page's docked column.
-[src: file: frontend/src/components/activity/ActivityPanel.tsx:212#SidePanelShell]
+[src: file: frontend/src/components/activity/ActivityPanel.tsx:229#SidePanelShell]
 [src: file: frontend/src/components/SidePanelShell.tsx:144-153#SIDE_PANEL_OPENED_EVENT@use]
 
 Unpinned, the panel is a non-modal dialog: Escape, the cross or a press outside
@@ -39,7 +39,7 @@ Failures show a localized alert on the row, permit an explicit retry and refresh
 the parent's snapshot after settlement; they never navigate from the action button.
 Coarse-pointer controls keep a 44px minimum target.
 [src: file: frontend/src/components/activity/ActivityPanel.tsx#perform]
-[src: file: frontend/src/components/activity/ActivityPanel.css:332#coarse]
+[src: file: frontend/src/components/activity/ActivityPanel.css:337#coarse]
 
 ## Regression evidence
 
@@ -51,8 +51,8 @@ offered; the Dashboard tests keep the single-entry header and the always-navigat
 tabs.
 [src: file: frontend/src/components/activity/__tests__/ActivityBell.test.tsx:282-315#pinned]
 [src: file: frontend/src/components/__tests__/SidePanelShell.test.tsx:483-484#KT-2247]
-[src: file: frontend/src/components/activity/__tests__/ActivityPanel.test.tsx:198#double]
-[src: file: frontend/src/components/activity/__tests__/ActivityPanel.test.tsx:414-415#inventory]
+[src: file: frontend/src/components/activity/__tests__/ActivityPanel.test.tsx:261#double]
+[src: file: frontend/src/components/activity/__tests__/ActivityPanel.test.tsx:494-495#inventory]
 [src: file: frontend/src/pages/__tests__/Dashboard.navigation.test.tsx#bell]
 [src: file: frontend/src/pages/__tests__/Dashboard.navigation.test.tsx:216-254#navigates]
 

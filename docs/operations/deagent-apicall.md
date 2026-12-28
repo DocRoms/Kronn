@@ -98,7 +98,7 @@ declare `api_response: {"type": "Binary"}`; the body then comes back as
 `{content_type, size, base64, data_uri}`. Credentials are still injected by the
 server and never appear in the step output, the summary or the audit log.
 Omitting the field (or `{"type": "Json"}`) keeps the JSON behaviour unchanged.
-[src: file: backend/src/models/workflows.rs:1098-1101#api_response]
+[src: file: backend/src/models/workflows.rs:1164-1167#api_response]
 [src: file: backend/src/workflows/api_call_executor.rs:2878-2883#read_binary_body]
 
 ```json

@@ -511,7 +511,7 @@ attributable handoff — "typed assignments and handoffs, never dependent on Mar
   Across a parent discussion / OrchestrationRun, a configurable `max_concurrent_executions`, enforced
   when the campaign selects launchable tasks (`remaining_slots`, from the count of non-terminal
   executions) `[src: file: backend/src/db/orchestration.rs#active_execution_counts]`. The
-  `agent_dispatch_jobs` `group_id` concurrency limit `[src: file: backend/src/db/agent_dispatch.rs:892-899#group_concurrency_limit]`
+  `agent_dispatch_jobs` `group_id` concurrency limit `[src: file: backend/src/db/agent_dispatch.rs:897-904#group_concurrency_limit]`
   exists for batch fan-out; orchestration dispatches enqueue with `group_id: None`.
 - **Human escalation** — `Escalated` surfaces in the parent discussion, as the workflow Human Gate does
   with its decide endpoint `[src: file: backend/src/api/workflows.rs#decide_run]`, but the
