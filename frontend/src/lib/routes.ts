@@ -613,6 +613,30 @@ export function discussionPath(discussionId: string, messageId?: string | null):
   return messageId ? `${path}?${DISCUSSION_MESSAGE_PARAM}=${encodeURIComponent(messageId)}` : path;
 }
 
+/** The query parameter naming the decision card to reveal inside a discussion. */
+export const DISCUSSION_QUESTION_PARAM = 'question';
+
+export interface DiscussionQuestionAddress { discussionId: string; key: string }
+
+/** The address of a decision card: its latest round under this key. */
+export function discussionQuestionPath(discussionId: string, key: string): string {
+  return `${discussionPath(discussionId)}?${DISCUSSION_QUESTION_PARAM}=${encodeURIComponent(key)}`;
+}
+
+/** The card a link written in a message names, or null for any other link. */
+export function questionAddressOf(href: string | undefined): DiscussionQuestionAddress | null {
+  if (!href?.startsWith(`${PAGE_PATHS.discussions}/`)) return null;
+  const url = new URL(href, 'http://kronn.invalid');
+  const key = url.searchParams.get(DISCUSSION_QUESTION_PARAM);
+  const segment = url.pathname.slice(PAGE_PATHS.discussions.length + 1);
+  if (!key || !segment || segment.includes('/')) return null;
+  try {
+    return { discussionId: decodeURIComponent(segment), key };
+  } catch {
+    return null;
+  }
+}
+
 /** The route segment of a comparison, for the route table. */
 export const DISCUSSION_COMPARE_ROUTE = '/compare/:compareRunId';
 

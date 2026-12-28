@@ -6,6 +6,7 @@ import { newTabClickProps } from '../lib/newTabNavigation';
 import './DiscussionsPage.css';
 import { useTurnLogs } from '../hooks/useTurnLogs';
 import { MessageBubble } from '../components/MessageBubble';
+import { QuestionAddressReveal } from '../components/QuestionLinks';
 import { MessageCompactContext, MessageFoldContext } from '../components/messageKinds';
 import {
   DebateLaunchingMessage,
@@ -26,7 +27,7 @@ import { refreshImportantMessages } from '../lib/importantMessages';
 import { supersededActivationCards } from '../lib/activationCard';
 import { useTranscriptWindow } from '../hooks/useTranscriptWindow';
 import { pinScrollTarget } from '../lib/pinScrollTarget';
-import { QuestionRevealContext, questionCardSelector, type RevealQuestion } from '../lib/questionReveal';
+import { QuestionRevealContext, QuestionRoomContext, questionCardSelector, type RevealQuestion } from '../lib/questionReveal';
 import { preparePublication } from '../lib/importantPublication';
 import { unseenBasis } from '../lib/discussionUiUtils';
 import { ToolCallsGroup } from '../components/ToolCallsGroup';
@@ -225,6 +226,8 @@ export interface DiscussionsPageProps {
   prefill?: { projectId: string; title: string; prompt: string; locked?: boolean } | null;
   initialActiveDiscussionId?: string | null;
   initialMessageId?: string | null;
+  /** The decision card the address names (KT-2151), renewed by `addressToken`. */
+  questionKey?: string | null;
   onPrefillConsumed?: () => void;
   /** Lets a banner inside DiscussionsPage seed a NewDiscussionForm
    *  prefill on a sibling render — e.g. the post-bootstrap "Start dev
@@ -396,6 +399,7 @@ export function DiscussionsPage({
   lastSeenMsgCount,
   initialActiveDiscussionId,
   initialMessageId,
+  questionKey = null,
   mcpConfigs = [],
   mcpIncompatibilities = [],
   onLaunchWorkflowFromPreset,
@@ -3583,6 +3587,13 @@ export function DiscussionsPage({
     setStickToBottom(false);
   }, [activeDiscussionId]);
 
+  const revealedCard = globalSearchTarget?.anchorSelector ?? null;
+  const questionRoom = useMemo(
+    () => ({ discussionId: activeDiscussionId, revealedCard }),
+    [activeDiscussionId, revealedCard],
+  );
+  const noteMissingQuestion = useCallback(() => toast(t('disc.question.linkMissing'), 'info'), [t, toast]);
+
   // Stable sidebar callbacks (avoid breaking SwipeableDiscItem memo)
   const handleDiscSelect = useCallback((discId: string, msgCount: number) => {
     // Read through a ref: this callback must keep its identity (memoized sidebar rows).
@@ -4883,7 +4894,16 @@ export function DiscussionsPage({
             >
               <MessageCompactContext.Provider value={compactMessageActions}>
               <MessageFoldContext.Provider value={messageFoldStore}>
+              <QuestionRoomContext.Provider value={questionRoom}>
               <QuestionRevealContext.Provider value={revealQuestion}>
+              {questionKey && activeDiscussion?.id === openDiscussionId && activeDiscussion.messages.length > 0 && (
+                <QuestionAddressReveal
+                  discussionId={activeDiscussion.id}
+                  cardKey={questionKey}
+                  token={addressToken}
+                  onMissing={noteMissingQuestion}
+                />
+              )}
               {transcript.hasEarlier && (
                 <button type="button" className="disc-page-btn" onClick={() => moveTranscript('previous')}>
                   {t('disc.earlierMessages')}
@@ -5495,6 +5515,7 @@ export function DiscussionsPage({
                 </button>
               )}
               </QuestionRevealContext.Provider>
+              </QuestionRoomContext.Provider>
               </MessageFoldContext.Provider>
               </MessageCompactContext.Provider>
 

@@ -5009,14 +5009,21 @@ def call_disc_question_list(args):
     data = _unwrap(_http("GET", f"/api/discussions/{_disc_id()}/questions"))
     if not isinstance(data, dict) or not isinstance(data.get("questions"), list):
         raise RuntimeError("Invalid discussion questions response")
+
+    def linked(questions):
+        # KT-2151 — the card's address in the app, to write as a Markdown link.
+        room = urllib.parse.quote(_disc_id(), safe="")
+        return [{**q, "link": f"/discussions/{room}?question={urllib.parse.quote(str(q.get('key')), safe='')}"}
+                for q in questions]
+
     matches = [q for q in data["questions"] if
                (q.get("key") == key if key is not None else q.get("state") == "pending")]
     if key is not None:
         # KT-2085 — the rounds of a key, oldest first: the latest is the live card.
         latest, earlier = matches[-1:], matches[:-1]
-        return {"questions": latest, "previous_rounds": earlier[-10:], "matching_count": len(latest),
+        return {"questions": linked(latest), "previous_rounds": earlier[-10:], "matching_count": len(latest),
                 "pending_count": data.get("pending_count", 0), "truncated": len(earlier) > 10}
-    return {"questions": matches[-50:], "matching_count": len(matches),
+    return {"questions": linked(matches[-50:]), "matching_count": len(matches),
             "pending_count": data.get("pending_count", 0), "truncated": len(matches) > 50}
 
 
@@ -11262,6 +11269,8 @@ TOOL_MANUALS = {
         "(<=1000). Optional: context (<=4000), task_ref, multiple (default false), "
         "0-8 options with unique id, label (<=250), description (<=1000). "
         "Free text is always allowed. Recommendations never select or approve. "
+        "To send the human to a card, write its key as inline code in the same "
+        "room, or its `link` as a Markdown link from any room. "
         "A question authored by a workflow Agent step may add optional resume "
         '`{"workflow_id":"<workflow id>","variables":{"name":"value"}}`; '
         "answering or declining starts that workflow once, while commenting does not. "

@@ -92,8 +92,8 @@ function watchDiscussionQuestions(discussionId: string) {
   });
 }
 
-export function useDiscussionQuestions(discussionId: string | null): QuestionsSnapshot {
-  const subscribe = useCallback((listener: () => void) => {
+function useQuestionsSubscription(discussionId: string | null) {
+  return useCallback((listener: () => void) => {
     if (!discussionId) return () => {};
     const forRoom = listeners.get(discussionId) ?? new Set();
     forRoom.add(listener);
@@ -114,7 +114,10 @@ export function useDiscussionQuestions(discussionId: string | null): QuestionsSn
       }
     };
   }, [discussionId]);
+}
 
+export function useDiscussionQuestions(discussionId: string | null): QuestionsSnapshot {
+  const subscribe = useQuestionsSubscription(discussionId);
   const getSnapshot = useCallback(
     // The same object identity until something actually changes: returning a
     // fresh literal here would re-render every card on every render.
@@ -123,6 +126,15 @@ export function useDiscussionQuestions(discussionId: string | null): QuestionsSn
   );
 
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+}
+
+/** The latest card of a key. Re-renders only when it becomes another card. */
+export function useQuestionWithKey(discussionId: string | null, key: string): DiscussionQuestion | null {
+  const subscribe = useQuestionsSubscription(discussionId);
+  const find = () => (discussionId ? snapshots.get(discussionId)?.questions ?? [] : [])
+    .filter(question => question.key === key).at(-1) ?? null;
+  const id = useSyncExternalStore(subscribe, () => find()?.id ?? null);
+  return id === null ? null : find();
 }
 
 /** Replace one question after it was answered, without a round trip: the
