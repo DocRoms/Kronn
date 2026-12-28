@@ -569,7 +569,7 @@ export function RevalidateAudit({
               )}
               {needsResume && (
                 <button type="button" className="rv-btn rv-btn-primary" data-testid="revalidate-resume" disabled={auditActive} onClick={resume}>
-                  <RotateCcw size={11} /> {t('audit.revalidate.resume')}
+                  <RotateCcw size={11} /> {t(phase.kind === 'error' && phase.retry === 'plan' ? 'auditTimeline.error.retry' : 'audit.revalidate.resume')}
                 </button>
               )}
               {canLaunch && (

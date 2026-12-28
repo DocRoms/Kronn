@@ -183,7 +183,9 @@ export function DocReconfirm({
             <p className="dr-hint">{t('docReconfirm.intro')}</p>
             {report === null
               ? <p className="dr-hint"><Loader2 size={11} className="spin" /> {t('docReconfirm.loading')}</p>
-              : <ul className="dr-docs">{pending.map(docRow)}</ul>}
+              : pending.length === 0
+                ? <p className="dr-hint" role="status" data-testid="doc-reconfirm-empty">{t('docReconfirm.empty')}</p>
+                : <ul className="dr-docs">{pending.map(docRow)}</ul>}
             {pending.length > 1 && (
               <footer className="dr-footer">
                 <button

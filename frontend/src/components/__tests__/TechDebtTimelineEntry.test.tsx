@@ -66,6 +66,32 @@ describe('TechDebtTimelineEntry', () => {
     expect(screen.queryByTestId('td-review')).toBeNull();
   });
 
+  it('says that a later read failed, next to the list read before, and retries it', async () => {
+    await import('../TechDebtReview');
+    const ready = LIST();
+    ready.gate.met = true;
+    mocked(projectsApi.auditTds).mockResolvedValueOnce(ready).mockRejectedValueOnce(new Error('disk')).mockResolvedValue(LIST());
+    mocked(projectsApi.validateAudit).mockResolvedValue('Validated');
+    render(<TechDebtTimelineEntry {...baseProps()} onOpenFile={vi.fn()} />);
+    fireEvent.click(await screen.findByTestId('audit-timeline-td-open-review'));
+    const review = await screen.findByTestId('td-review', undefined, { timeout: 10000 });
+    fireEvent.click(within(review).getByRole('button', { name: 'techDebt.validate' }));
+    // The review stays open: the failure shows inside it, once.
+    expect(await within(review).findByTestId('td-load-error')).toHaveTextContent('disk');
+    expect(screen.getAllByTestId('td-load-error')).toHaveLength(1);
+    fireEvent.click(screen.getByTestId('td-load-retry'));
+    await waitFor(() => expect(screen.queryByTestId('td-load-error')).toBeNull());
+  }, 30000);
+
+  it('says it is loading, then offers a retry when the read failed', async () => {
+    mocked(projectsApi.auditTds).mockRejectedValueOnce(new Error('disk')).mockResolvedValue(LIST());
+    render(<TechDebtTimelineEntry {...baseProps()} onOpenFile={vi.fn()} />);
+    expect(screen.getByText('techDebt.loading')).toBeInTheDocument();
+    fireEvent.click(await screen.findByTestId('td-load-retry'));
+    expect(await screen.findByTestId('audit-timeline-td-open-review')).toBeInTheDocument();
+    expect(screen.queryByTestId('td-load-error')).toBeNull();
+  });
+
   it('shows an explicit empty state when the audit produced no debt', () => {
     render(<TechDebtTimelineEntry {...baseProps({ ...PROJECT, tech_debt_count: 0 })} onOpenFile={vi.fn()} />);
     expect(screen.getByTestId('audit-timeline-td-empty')).toHaveTextContent('auditTimeline.validated.noDebt');

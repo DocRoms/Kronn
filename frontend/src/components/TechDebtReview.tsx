@@ -1,5 +1,5 @@
 import { refusalWithFallback } from '../lib/userError';
-import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { ExternalLink, FileCode2, ListChecks, MessageSquare, Search, ShieldCheck, X } from 'lucide-react';
 import { useT } from '../lib/I18nContext';
 import { externalApi, projects as projectsApi } from '../lib/api';
@@ -38,6 +38,8 @@ export interface TechDebtReviewProps {
   onClose: () => void;
   onOpenDiscussion: (discId: string) => void;
   onNavigate: (page: string) => void;
+  /** The last read failed: the list shown may be out of date. */
+  alert?: ReactNode;
 }
 
 const REVIEW_TONES: Record<TdReviewItem['state'], StatusTone> = {
@@ -94,7 +96,7 @@ const TdRow = memo(function TdRow({ item, current, checked, onSelect, onToggle }
 
 /** Full-screen review of the audit's tech-debt sheets: filters, grouped list, bulk bar, detail and talk. */
 export function TechDebtReview({
-  project, list, agents, modelTiers, toast, onReload, onValidate, onClose, onOpenDiscussion, onNavigate,
+  project, list, agents, modelTiers, toast, alert, onReload, onValidate, onClose, onOpenDiscussion, onNavigate,
 }: TechDebtReviewProps) {
   const { t, locale, tp } = useT();
   const [filter, setFilter] = useState<TdFilter>('todo');
@@ -276,6 +278,7 @@ export function TechDebtReview({
             <X size={16} />
           </button>
         </header>
+        {alert}
 
         <div className="td-review-filters">
           <div className="td-segmented" role="group">
@@ -439,6 +442,16 @@ export function TechDebtReview({
 
                 <section className="td-detail-section">
                   <h4>{t('techDebt.detail.yourDecision')}</h4>
+                  <label className="td-reason">
+                    <span>{t('techDebt.detail.reason')}</span>
+                    <textarea
+                      value={reason}
+                      maxLength={2000}
+                      onChange={event => setReasonFor({ id: currentId, text: event.target.value })}
+                      placeholder={t('techDebt.detail.reasonPlaceholder')}
+                      rows={2}
+                    />
+                  </label>
                   <div className="td-decisions">
                     {TD_DECISIONS.map(decision => (
                       <button
@@ -456,16 +469,6 @@ export function TechDebtReview({
                       </button>
                     ))}
                   </div>
-                  <label className="td-reason">
-                    <span>{t('techDebt.detail.reason')}</span>
-                    <textarea
-                      value={reason}
-                      maxLength={2000}
-                      onChange={event => setReasonFor({ id: currentId, text: event.target.value })}
-                      placeholder={t('techDebt.detail.reasonPlaceholder')}
-                      rows={2}
-                    />
-                  </label>
                 </section>
 
                 <div className="td-detail-links">
