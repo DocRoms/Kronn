@@ -56,6 +56,22 @@ static ISOLATE_THE_GIT_CONFIG: extern "C" fn() = {
     isolate
 };
 
+/// A test re-run in its own process gets the environment from before any test
+/// changed it (KT-1608). Same constructor mechanism as above.
+#[used]
+#[cfg_attr(
+    any(target_os = "linux", target_os = "android"),
+    unsafe(link_section = ".init_array")
+)]
+#[cfg_attr(target_os = "macos", unsafe(link_section = "__DATA,__mod_init_func"))]
+#[cfg_attr(windows, unsafe(link_section = ".CRT$XCU"))]
+static REMEMBER_THE_STARTING_ENV: extern "C" fn() = {
+    extern "C" fn remember() {
+        own_process::remember_starting_env();
+    }
+    remember
+};
+
 /// Guard on the harness env: every test starts with scratch git config files.
 #[test]
 fn no_test_can_reach_the_real_global_git_config() {

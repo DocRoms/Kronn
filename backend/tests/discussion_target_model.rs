@@ -97,6 +97,12 @@ async fn read(db: &kronn::db::Database) -> Discussion {
 
 #[tokio::test]
 async fn changing_agent_clears_the_previous_explicit_model() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "changing_agent_clears_the_previous_explicit_model",
+    ) {
+        return;
+    }
     let (app, db) = fixture(AgentType::ClaudeCode, None).await;
     assert_eq!(
         patch(
@@ -117,6 +123,12 @@ async fn changing_agent_clears_the_previous_explicit_model() {
 
 #[tokio::test]
 async fn changing_only_tier_clears_the_explicit_model() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "changing_only_tier_clears_the_explicit_model",
+    ) {
+        return;
+    }
     let (app, db) = fixture(AgentType::ClaudeCode, None).await;
     assert_eq!(
         patch(&app, json!({"tier": "economy"})).await["success"],
@@ -132,6 +144,12 @@ async fn changing_only_tier_clears_the_explicit_model() {
 
 #[tokio::test]
 async fn changing_only_named_connection_clears_the_explicit_model() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "changing_only_named_connection_clears_the_explicit_model",
+    ) {
+        return;
+    }
     let (app, db) = fixture(AgentType::Custom, Some("one")).await;
     assert_eq!(
         patch(&app, json!({"connection_id": "two"})).await["success"],
@@ -147,6 +165,12 @@ async fn changing_only_named_connection_clears_the_explicit_model() {
 
 #[tokio::test]
 async fn explicit_json_null_clears_a_named_connection_and_its_model() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "explicit_json_null_clears_a_named_connection_and_its_model",
+    ) {
+        return;
+    }
     let (app, db) = fixture(AgentType::LiteLlm, Some("lite")).await;
     assert_eq!(
         patch(&app, json!({"connection_id": null})).await["success"],
@@ -163,6 +187,9 @@ async fn explicit_json_null_clears_a_named_connection_and_its_model() {
 #[tokio::test]
 async fn ordinary_edits_and_invalid_target_preserve_model_and_history_but_a_resent_tier_clears_the_model(
 ) {
+    if crate::own_process::delegated(module_path!(), "ordinary_edits_and_invalid_target_preserve_model_and_history_but_a_resent_tier_clears_the_model") {
+        return;
+    }
     let (app, db) = fixture(AgentType::ClaudeCode, None).await;
     assert_eq!(
         patch(&app, json!({"title": "Renamed"})).await["success"],
@@ -200,6 +227,12 @@ async fn ordinary_edits_and_invalid_target_preserve_model_and_history_but_a_rese
 
 #[tokio::test]
 async fn same_named_agent_and_tier_keep_the_connection_and_clear_the_exact_model() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "same_named_agent_and_tier_keep_the_connection_and_clear_the_exact_model",
+    ) {
+        return;
+    }
     let (app, db) = fixture(AgentType::LiteLlm, Some("lite")).await;
     assert_eq!(
         patch(&app, json!({"agent": "LiteLlm", "tier": "default"})).await["success"],
@@ -215,6 +248,12 @@ async fn same_named_agent_and_tier_keep_the_connection_and_clear_the_exact_model
 
 #[tokio::test]
 async fn same_custom_connection_preserves_model_and_clearing_it_is_refused() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "same_custom_connection_preserves_model_and_clearing_it_is_refused",
+    ) {
+        return;
+    }
     let (app, db) = fixture(AgentType::Custom, Some("one")).await;
     assert_eq!(
         patch(&app, json!({"connection_id": "one"})).await["success"],

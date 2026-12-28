@@ -92,6 +92,12 @@ async fn chat_models(server: &MockServer) -> Vec<String> {
 #[tokio::test]
 #[serial]
 async fn unassigned_http_models_refuse_before_any_provider_request() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "unassigned_http_models_refuse_before_any_provider_request",
+    ) {
+        return;
+    }
     let (_db, server, runtime, tokens) = fixture().await;
     let mut failures = Vec::new();
     for agent in [
@@ -123,6 +129,12 @@ async fn unassigned_http_models_refuse_before_any_provider_request() {
 #[tokio::test]
 #[serial]
 async fn whitespace_tier_values_do_not_become_provider_model_ids() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "whitespace_tier_values_do_not_become_provider_model_ids",
+    ) {
+        return;
+    }
     let (_db, server, runtime, tokens) = fixture().await;
     let mut tiers = ModelTiersConfig::default();
     tiers.ollama.default = Some(" \t ".into());
@@ -150,6 +162,12 @@ async fn whitespace_tier_values_do_not_become_provider_model_ids() {
 #[tokio::test]
 #[serial]
 async fn removing_a_persisted_model_does_not_revive_a_migration_seed() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "removing_a_persisted_model_does_not_revive_a_migration_seed",
+    ) {
+        return;
+    }
     let (db, server, runtime, tokens) = fixture().await;
     let model = "operator/Éclair:v2";
     let request: UpsertManualModelRequest = serde_json::from_value(json!({
@@ -235,6 +253,12 @@ async fn removing_a_persisted_model_does_not_revive_a_migration_seed() {
 #[tokio::test]
 #[serial]
 async fn configured_http_default_tier_and_explicit_override_keep_exact_identity() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "configured_http_default_tier_and_explicit_override_keep_exact_identity",
+    ) {
+        return;
+    }
     let (_db, server, runtime, tokens) = fixture().await;
     let mut tiers = ModelTiersConfig::default();
     tiers.ollama.default = Some("ollama-default".into());
@@ -295,6 +319,12 @@ async fn configured_http_default_tier_and_explicit_override_keep_exact_identity(
 #[tokio::test]
 #[serial]
 async fn unavailable_assigned_tier_cannot_disappear_behind_an_available_http_default() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "unavailable_assigned_tier_cannot_disappear_behind_an_available_http_default",
+    ) {
+        return;
+    }
     let (db, server, _runtime, _tokens) = fixture().await;
     for (model, tier) in [
         ("known-reasoning", "reasoning"),
@@ -362,6 +392,12 @@ async fn unavailable_assigned_tier_cannot_disappear_behind_an_available_http_def
 #[tokio::test]
 #[serial]
 async fn preflight_resolves_assignments_only_in_the_exact_connection_namespace() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "preflight_resolves_assignments_only_in_the_exact_connection_namespace",
+    ) {
+        return;
+    }
     let (db, server, _runtime, _tokens) = fixture().await;
     for target in ["http:connection-one", "http:connection-two"] {
         let request: UpsertManualModelRequest = serde_json::from_value(json!({
@@ -427,6 +463,12 @@ async fn preflight_resolves_assignments_only_in_the_exact_connection_namespace()
 #[tokio::test]
 #[serial]
 async fn preflight_assignment_read_error_fails_closed_without_provider_request() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "preflight_assignment_read_error_fails_closed_without_provider_request",
+    ) {
+        return;
+    }
     let (db, server, _runtime, _tokens) = fixture().await;
     // Corrupt only this disposable in-memory fixture, never an instance DB.
     db.with_conn(|conn| {

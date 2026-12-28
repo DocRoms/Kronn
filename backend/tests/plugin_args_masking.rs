@@ -402,6 +402,9 @@ async fn a_launch_finding_shows_the_owner_no_payload() {
 /// the owner as by an agent. The host home is a temporary one.
 #[tokio::test]
 async fn host_discovery_reads_a_host_entry_masked() {
+    if crate::own_process::delegated(module_path!(), "host_discovery_reads_a_host_entry_masked") {
+        return;
+    }
     let home = tempfile::tempdir().unwrap();
     std::fs::write(
         home.path().join(".claude.json"),

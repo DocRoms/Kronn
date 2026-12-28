@@ -12,7 +12,18 @@
 // The child is this very test binary: the one place a test starts a process.
 #![allow(clippy::disallowed_methods)]
 
+use std::ffi::OsString;
 use std::process::{Command, Stdio};
+use std::sync::OnceLock;
+
+/// The environment before any test ran: a neighbour's `KRONN_IN_DOCKER` set at
+/// the moment a child starts must not reach it (KT-1608).
+static STARTING_ENV: OnceLock<Vec<(OsString, OsString)>> = OnceLock::new();
+
+/// Called once before `main`, by `tests/it.rs`.
+pub fn remember_starting_env() {
+    let _ = STARTING_ENV.set(std::env::vars_os().collect());
+}
 
 /// Set in the child only: this process is the test's own.
 const CHILD_ENV: &str = "KRONN_TEST_OWN_PROCESS";
@@ -34,7 +45,11 @@ pub fn delegated(module: &str, name: &str) -> bool {
         Some((_, module)) => format!("{module}::{name}"),
         None => name.to_string(),
     };
-    let child = Command::new(std::env::current_exe().expect("test binary path"))
+    let mut child = Command::new(std::env::current_exe().expect("test binary path"));
+    if let Some(env) = STARTING_ENV.get() {
+        child.env_clear().envs(env.iter().map(|(k, v)| (k, v)));
+    }
+    let child = child
         .args([path.as_str(), "--exact", "--nocapture", "--test-threads=1"])
         .env(CHILD_ENV, "1")
         .stdin(Stdio::null())

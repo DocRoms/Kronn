@@ -19,6 +19,9 @@ async fn get_raw(uri: &str) -> (StatusCode, axum::http::HeaderMap, Vec<u8>) {
 #[tokio::test]
 #[serial(gravatar_base)]
 async fn the_route_refuses_a_bad_hash_or_size() {
+    if crate::own_process::delegated(module_path!(), "the_route_refuses_a_bad_hash_or_size") {
+        return;
+    }
     // Unreachable on purpose: a refusal must not depend on a request.
     kronn::core::child_env::set_overlay_var("KRONN_GRAVATAR_BASE", "http://127.0.0.1:9");
     let upper = HASH.to_uppercase();
@@ -39,6 +42,12 @@ async fn the_route_refuses_a_bad_hash_or_size() {
 #[tokio::test]
 #[serial(gravatar_base)]
 async fn an_offline_instance_answers_no_content_and_a_reachable_one_the_image() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "an_offline_instance_answers_no_content_and_a_reachable_one_the_image",
+    ) {
+        return;
+    }
     kronn::core::child_env::set_overlay_var("KRONN_GRAVATAR_BASE", "http://gravatar.invalid");
     let (status, headers, body) = get_raw(&format!("/api/gravatar/{HASH}?s=20")).await;
     assert_eq!(status, StatusCode::NO_CONTENT);

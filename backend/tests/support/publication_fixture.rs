@@ -38,6 +38,12 @@ impl Drop for PublicationFixture {
 #[test]
 #[serial_test::serial]
 fn fixture_owns_both_roots_and_restores_the_inherited_environment() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "fixture_owns_both_roots_and_restores_the_inherited_environment",
+    ) {
+        return;
+    }
     let keys = ["KRONN_DATA_DIR", "KRONN_HOST_HOME"];
     let before = keys.map(kronn::core::child_env::var_os::<&str>);
     {

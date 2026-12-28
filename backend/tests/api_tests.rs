@@ -11272,6 +11272,12 @@ async fn discussions_list_empty() {
 // configurable hard ceiling above every window.
 #[tokio::test]
 async fn discussion_prompt_limit_follows_the_target_model_window() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "discussion_prompt_limit_follows_the_target_model_window",
+    ) {
+        return;
+    }
     let state = test_state_with_agents();
     // Gemini CLI starts only once allowed and signed in (KT-2680), whatever this machine has.
     let home = tempfile::tempdir().unwrap();
@@ -15145,6 +15151,9 @@ async fn discover_repos_route_exists() {
 #[tokio::test]
 #[serial_test::serial]
 async fn discover_repos_no_token_returns_error() {
+    if crate::own_process::delegated(module_path!(), "discover_repos_no_token_returns_error") {
+        return;
+    }
     // The env-token fallback is a feature: a shell exporting GITHUB_TOKEN /
     // GH_TOKEN / GITLAB_TOKEN legitimately yields a source, so "no token"
     // must hold whatever the host exports.
@@ -17900,6 +17909,12 @@ async fn ollama_models_returns_valid_response() {
 #[tokio::test]
 #[serial_test::serial]
 async fn ollama_pull_route_proxies_fragmented_ndjson_bounds_failures_and_cancels_upstream() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "ollama_pull_route_proxies_fragmented_ndjson_bounds_failures_and_cancels_upstream",
+    ) {
+        return;
+    }
     use axum::{body::Bytes, response::Response, routing::post, Json};
     use futures::stream;
     use std::{convert::Infallible, sync::Mutex};
@@ -18069,6 +18084,12 @@ async fn ollama_pull_route_proxies_fragmented_ndjson_bounds_failures_and_cancels
 #[tokio::test]
 #[serial_test::serial]
 async fn ollama_context_override_route_set_reset_and_model_projection() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "ollama_context_override_route_set_reset_and_model_projection",
+    ) {
+        return;
+    }
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -19021,6 +19042,9 @@ async fn ws_broadcast_relay() {
 /// An admitted peer's Presence reaches the local bus (its contact is online).
 #[tokio::test]
 async fn ws_peer_presence_reaches_the_bus() {
+    if crate::own_process::delegated(module_path!(), "ws_peer_presence_reaches_the_bus") {
+        return;
+    }
     let state = test_state();
     let addr = start_test_server(state.clone()).await;
     enable_p2p(&state).await;
@@ -19043,6 +19067,12 @@ async fn ws_peer_presence_reaches_the_bus() {
 /// bus, before and after admission.
 #[tokio::test]
 async fn ws_heartbeat_is_answered_on_its_socket_and_not_broadcast() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "ws_heartbeat_is_answered_on_its_socket_and_not_broadcast",
+    ) {
+        return;
+    }
     let state = test_state();
     let addr = start_test_server(state.clone()).await;
     enable_p2p(&state).await;
@@ -19106,6 +19136,9 @@ async fn ws_heartbeat_is_answered_on_its_socket_and_not_broadcast() {
 /// doesn't get the channel torn down because of a stale buffered frame.
 #[tokio::test]
 async fn ws_drops_pre_presence_garbage_silently() {
+    if crate::own_process::delegated(module_path!(), "ws_drops_pre_presence_garbage_silently") {
+        return;
+    }
     let state = test_state();
     let addr = start_test_server(state.clone()).await;
     enable_p2p(&state).await;
@@ -19147,6 +19180,9 @@ async fn ws_drops_pre_presence_garbage_silently() {
 /// peer) is refused at the upgrade, even for an accepted contact.
 #[tokio::test]
 async fn ws_refuses_peers_while_p2p_is_off() {
+    if crate::own_process::delegated(module_path!(), "ws_refuses_peers_while_p2p_is_off") {
+        return;
+    }
     let state = test_state();
     insert_test_contact(&state, TEST_PEER_CODE, "accepted").await;
     let addr = start_test_server(state.clone()).await;
@@ -19175,6 +19211,12 @@ async fn ws_refuses_peers_while_p2p_is_off() {
 /// sends keepalives.
 #[tokio::test]
 async fn ws_deleting_a_contact_cuts_its_inbound_connection() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "ws_deleting_a_contact_cuts_its_inbound_connection",
+    ) {
+        return;
+    }
     let state = test_state();
     let addr = start_test_server(state.clone()).await;
     let (ws_stream, _) = {
@@ -19306,6 +19348,12 @@ async fn contacts_ping_refuses_requests_and_url_tricks() {
 /// sent afterwards never reaches the shared discussion.
 #[tokio::test]
 async fn ws_unknown_valid_invite_code_is_a_request_not_a_verified_peer() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "ws_unknown_valid_invite_code_is_a_request_not_a_verified_peer",
+    ) {
+        return;
+    }
     let state = test_state();
     let disc = seed_shared_discussion(&state, "shared-unknown").await;
     let addr = start_test_server(state.clone()).await;
@@ -19355,6 +19403,12 @@ async fn ws_unknown_valid_invite_code_is_a_request_not_a_verified_peer() {
 /// and so is one from a contact refused after its Presence was verified.
 #[tokio::test]
 async fn ws_chat_from_a_non_accepted_contact_is_dropped() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "ws_chat_from_a_non_accepted_contact_is_dropped",
+    ) {
+        return;
+    }
     let state = test_state();
     let disc = seed_shared_discussion(&state, "shared-gate").await;
     let pending = "kronn:Pending@10.0.0.60:3456";
@@ -19469,6 +19523,9 @@ async fn ws_allowed_origin_with_a_valid_token_gets_the_full_bus() {
 /// only gets peer-relayable frames, and nothing before its Presence.
 #[tokio::test]
 async fn ws_peer_without_origin_gets_no_local_bus() {
+    if crate::own_process::delegated(module_path!(), "ws_peer_without_origin_gets_no_local_bus") {
+        return;
+    }
     let state = test_state();
     let addr = start_test_server(state.clone()).await;
     enable_p2p(&state).await;
@@ -19523,6 +19580,9 @@ async fn ws_accepts_the_desktop_webview_origin() {
 /// contact B, and B cannot write into it even knowing its shared id.
 #[tokio::test]
 async fn ws_a_share_reaches_only_its_members() {
+    if crate::own_process::delegated(module_path!(), "ws_a_share_reaches_only_its_members") {
+        return;
+    }
     let state = test_state();
     let addr = start_test_server(state.clone()).await;
     enable_p2p(&state).await;
@@ -19705,6 +19765,9 @@ fn chat_frame(shared_id: &str, message_id: &str, code: &str) -> WsMessage {
 /// WS rejects invalid invite code format (not parseable as kronn:pseudo@host:port).
 #[tokio::test]
 async fn ws_rejects_invalid_invite_code_format() {
+    if crate::own_process::delegated(module_path!(), "ws_rejects_invalid_invite_code_format") {
+        return;
+    }
     let state = test_state();
     let addr = start_test_server(state.clone()).await;
     enable_p2p(&state).await;
@@ -19746,6 +19809,9 @@ async fn ws_rejects_invalid_invite_code_format() {
 /// WS rejects non-Presence as first message (security: prevent bypass of invite code check).
 #[tokio::test]
 async fn ws_rejects_non_presence_first_message() {
+    if crate::own_process::delegated(module_path!(), "ws_rejects_non_presence_first_message") {
+        return;
+    }
     let state = test_state();
     let addr = start_test_server(state.clone()).await;
     enable_p2p(&state).await;
@@ -19812,6 +19878,12 @@ async fn ws_close_reason(receiver: &mut WsSource) -> Option<(u16, String)> {
 /// bus, and the refused peer is told how to re-pair in the close frame.
 #[tokio::test]
 async fn ws_public_invite_code_alone_is_refused_and_the_peer_is_told_to_repair() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "ws_public_invite_code_alone_is_refused_and_the_peer_is_told_to_repair",
+    ) {
+        return;
+    }
     let state = test_state();
     let addr = start_test_server(state.clone()).await;
     enable_p2p(&state).await;
@@ -19866,6 +19938,9 @@ async fn ws_public_invite_code_alone_is_refused_and_the_peer_is_told_to_repair()
 /// update, with a code of its own.
 #[tokio::test]
 async fn ws_a_0153_presence_is_told_to_update() {
+    if crate::own_process::delegated(module_path!(), "ws_a_0153_presence_is_told_to_update") {
+        return;
+    }
     let state = test_state();
     let addr = start_test_server(state.clone()).await;
     enable_p2p(&state).await;
@@ -19922,6 +19997,9 @@ async fn ws_a_0153_presence_is_told_to_update() {
 /// the Presence put on the bus has it cleared.
 #[tokio::test]
 async fn ws_peer_secret_never_reaches_the_bus() {
+    if crate::own_process::delegated(module_path!(), "ws_peer_secret_never_reaches_the_bus") {
+        return;
+    }
     let state = test_state();
     let addr = start_test_server(state.clone()).await;
     enable_p2p(&state).await;
@@ -19944,6 +20022,9 @@ async fn ws_peer_secret_never_reaches_the_bus() {
 /// WS accepts known invite code from a contact in the DB.
 #[tokio::test]
 async fn ws_accepts_known_invite_code() {
+    if crate::own_process::delegated(module_path!(), "ws_accepts_known_invite_code") {
+        return;
+    }
     let state = test_state();
 
     // Insert a contact into the DB
@@ -20112,6 +20193,12 @@ async fn share_discussion_creates_shared_id() {
 /// ChatMessage from a remote peer is inserted into the local shared discussion.
 #[tokio::test]
 async fn ws_chat_message_inserts_into_shared_discussion() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "ws_chat_message_inserts_into_shared_discussion",
+    ) {
+        return;
+    }
     let state = test_state();
     let addr = start_test_server(state.clone()).await;
     enable_p2p(&state).await;
@@ -20258,6 +20345,9 @@ async fn ws_chat_message_inserts_into_shared_discussion() {
 /// were posted catches up on reconnect.
 #[tokio::test]
 async fn disc_sync_request_resends_missing_messages() {
+    if crate::own_process::delegated(module_path!(), "disc_sync_request_resends_missing_messages") {
+        return;
+    }
     let state = test_state();
     // A shared disc we host, with one message already in it.
     state
@@ -20748,6 +20838,12 @@ async fn send_message_to_no_agent_disc_skips_the_runner() {
 /// DiscussionInvite creates a new local discussion with the shared_id.
 #[tokio::test]
 async fn ws_discussion_invite_creates_local_discussion() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "ws_discussion_invite_creates_local_discussion",
+    ) {
+        return;
+    }
     let state = test_state();
     let addr = start_test_server(state.clone()).await;
     enable_p2p(&state).await;
@@ -20806,6 +20902,9 @@ async fn ws_discussion_invite_creates_local_discussion() {
 /// Duplicate ChatMessage (same message_id) is not inserted twice.
 #[tokio::test]
 async fn ws_chat_message_idempotent() {
+    if crate::own_process::delegated(module_path!(), "ws_chat_message_idempotent") {
+        return;
+    }
     let state = test_state();
     let addr = start_test_server(state.clone()).await;
     enable_p2p(&state).await;
@@ -22708,6 +22807,12 @@ async fn a_declared_proxy_never_makes_the_docker_bridge_gateway_the_owner() {
 #[tokio::test]
 #[serial]
 async fn in_docker_a_declared_proxy_request_from_the_bridge_gateway_is_not_trusted() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "in_docker_a_declared_proxy_request_from_the_bridge_gateway_is_not_trusted",
+    ) {
+        return;
+    }
     // The same round-3 hole through the Docker path: `X-Real-IP` (set by nginx)
     // names the bridge gateway, which is "local", so the old Docker exemption
     // gave every proxied request owner trust.
@@ -24580,6 +24685,12 @@ mod auth_middleware_tests {
     #[tokio::test]
     #[serial_test::serial]
     async fn x_real_ip_localhost_bypasses_auth_only_in_docker() {
+        if crate::own_process::delegated(
+            module_path!(),
+            "x_real_ip_localhost_bypasses_auth_only_in_docker",
+        ) {
+            return;
+        }
         // Docker: the bundled nginx OVERWRITES X-Real-IP, so a loopback value
         // really means the host machine — trusted (self-hosted default).
         kronn::core::child_env::set_var("KRONN_IN_DOCKER", "1");
@@ -24846,6 +24957,12 @@ mod cold_api_handlers_tests {
     #[tokio::test]
     #[serial_test::serial]
     async fn discover_repos_returns_err_envelope_when_no_tokens_configured() {
+        if crate::own_process::delegated(
+            module_path!(),
+            "discover_repos_returns_err_envelope_when_no_tokens_configured",
+        ) {
+            return;
+        }
         // The env-token fallback is a feature: a developer shell that exports
         // GITHUB_TOKEN / GH_TOKEN / GITLAB_TOKEN legitimately yields a source.
         // "No tokens configured" must therefore hold whatever the host exports.
@@ -26535,6 +26652,12 @@ mod cold_api_handlers_tests {
     /// nothing (there is no half-paired contact to retry).
     #[tokio::test]
     async fn contacts_add_unreachable_peer_or_p2p_off_persists_nothing() {
+        if crate::own_process::delegated(
+            module_path!(),
+            "contacts_add_unreachable_peer_or_p2p_off_persists_nothing",
+        ) {
+            return;
+        }
         let code = format!(
             "kronn:Test@127.0.0.1:1#{}",
             kronn::db::contacts::generate_secret()
@@ -26576,6 +26699,12 @@ mod cold_api_handlers_tests {
     /// be reached changes nothing and adds no row.
     #[tokio::test]
     async fn contacts_add_for_a_listed_contact_re_pairs_it_in_place() {
+        if crate::own_process::delegated(
+            module_path!(),
+            "contacts_add_for_a_listed_contact_re_pairs_it_in_place",
+        ) {
+            return;
+        }
         let state = test_state();
         super::enable_p2p(&state).await;
         let code = "kronn:Dup@127.0.0.1:1";
@@ -34180,6 +34309,12 @@ mod github_connection_api {
     #[tokio::test]
     #[serial(github_machine_token)]
     async fn connect_turn_off_and_stored_token_round_trip_without_leaking_it() {
+        if crate::own_process::delegated(
+            module_path!(),
+            "connect_turn_off_and_stored_token_round_trip_without_leaking_it",
+        ) {
+            return;
+        }
         let server = github_stub().await;
         kronn::core::child_env::set_var("KRONN_GITHUB_API_BASE", server.uri());
         let state = state_with_project("r16-api-flow", Some("git@github.com:octo/kronn.git")).await;
@@ -34321,6 +34456,12 @@ mod github_connection_api {
     #[tokio::test]
     #[serial(github_machine_token)]
     async fn an_unreachable_github_reports_an_unverified_scope() {
+        if crate::own_process::delegated(
+            module_path!(),
+            "an_unreachable_github_reports_an_unverified_scope",
+        ) {
+            return;
+        }
         kronn::core::child_env::set_var("KRONN_GITHUB_API_BASE", "http://127.0.0.1:9");
         kronn::core::github_connection::override_machine_token_for_tests(Some(Some(MACHINE)));
         let state = state_with_project("r16-api-down", None).await;
