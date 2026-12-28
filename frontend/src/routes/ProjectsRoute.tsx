@@ -53,6 +53,7 @@ export function ProjectsRoute() {
       discussions={ctx.allDiscussions}
       discussionsByProject={ctx.discussionsByProject}
       driftByProject={ctx.driftByProject}
+      failedDrift={ctx.failedDrift}
       agents={ctx.agents}
       allSkills={ctx.allSkills}
       mcpConfigs={ctx.mcpOverview.configs}

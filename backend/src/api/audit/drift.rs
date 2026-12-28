@@ -47,14 +47,15 @@ pub async fn check_drift(
     };
 
     let project_path = scanner::resolve_host_path(&project.path);
-
+    // Only the repository inspection is shared with the revalidation plan.
+    // The bundled template may change independently of this checkout.
     let result = tokio::task::spawn_blocking(move || {
         let placeholders = crate::api::projects::template_reinstall::placeholder_docs(
             &project_path,
             &crate::api::projects::template::resolve_templates_dir().join("docs"),
         );
         (
-            crate::core::checksums::check_drift_cached(&project_path),
+            super::revalidate::cached_views(&project_path),
             placeholders,
             crate::core::template_manifest::check(
                 &project_path,
@@ -64,13 +65,11 @@ pub async fn check_drift(
         )
     })
     .await;
-
     match result {
-        Ok((drift, placeholder_docs, template_update)) => Json(ApiResponse::ok(drift_response(
-            drift,
-            placeholder_docs,
-            template_update,
-        ))),
+        Ok((Err(e), _, _)) => Json(ApiResponse::err_coded(ApiErrorCode::AuditDrift, e)),
+        Ok((Ok(views), placeholder_docs, template_update)) => Json(ApiResponse::ok(
+            drift_response(views.drift.clone(), placeholder_docs, template_update),
+        )),
         Err(e) => Json(ApiResponse::err_coded(
             ApiErrorCode::AuditDrift,
             format!("Drift check failed: {}", e),
@@ -155,7 +154,7 @@ pub async fn acknowledge_drift(
                 &crate::api::projects::template::resolve_templates_dir().join("docs"),
             );
             Ok(drift_response(
-                crate::core::checksums::check_drift_cached(&project_path),
+                crate::core::checksums::check_drift(&project_path),
                 placeholders,
                 crate::core::template_manifest::check(
                     &project_path,

@@ -378,7 +378,7 @@ export function Dashboard({ onReset }: DashboardProps) {
     };
   }, [page, activeAudits.length]);
 
-  const { driftByProject, refetchDrift: handleRefetchDrift } = useProjectDrift(page === 'projects', projects);
+  const { driftByProject, failedDrift, refetchDrift: handleRefetchDrift } = useProjectDrift(page === 'projects', projects);
 
   const mcpRegistry = registry ?? [];
   // KT-2257 — a failed refetch keeps the list, never a scan that may no longer hold: each plugin reads
@@ -749,6 +749,7 @@ export function Dashboard({ onReset }: DashboardProps) {
     workflowList: workflowList ?? [],
     activeAudits,
     driftByProject,
+    failedDrift,
     configLanguage: configLanguage ?? null,
     agentAccess: agentAccess ?? null,
     mcpOverview,

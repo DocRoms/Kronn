@@ -213,6 +213,9 @@ Release notes for 0.9.3 and earlier are available in the
 
 ### Fixed
 
+- Audit: the project shows its audit state at once. The doc state says whether it
+  is being checked, was never measured or could not be read, instead of
+  « unknown » for all three (KT-2718).
 - Briefing: the five required questions come first and the rest is folded.
   Closing with unsaved text asks first, « Skip for now » keeps what was typed,
   and a missing answer is named beside its question (KT-2720).
@@ -221,6 +224,18 @@ Release notes for 0.9.3 and earlier are available in the
   an empty « to reconfirm » list says that nothing is left (KT-2723).
 - Interface: buttons, fields and lists use the application font everywhere; some
   screens drew them in Arial (KT-2721).
+- Audit: the proposed corrections and the reasons a section is out of date read
+  in your language, and Git changes are no longer shown as file names. A clone
+  missing only empty `.gitkeep` files no longer prompts a template update (KT-2722).
+- Opening the Audit tab shares one documentation check between the drift
+  report and the revalidation plan. An unreadable baseline now returns an
+  error so older audits without a measurement remain distinguishable (KT-2718).
+- Audit validation asks for decisions only on debt sheets still present in
+  the repository. Earlier reconciliation notes cannot bring deleted findings
+  back into the list (KT-2719).
+- Audit checks identify Git changes separately from file paths and provide a
+  translation key for each proposed correction. A clone missing only empty
+  `.gitkeep` files no longer prompts a template update (KT-2722).
 - Workers: the task card words each execution status in your language, instead
   of the internal English name (KT-2717).
 - Settings and workflows: the last two texts that called the middle model tier

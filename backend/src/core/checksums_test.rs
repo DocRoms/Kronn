@@ -920,16 +920,30 @@ fn audited_project(name: &str) -> PathBuf {
     dir
 }
 
+fn check_drift_cached(path: &std::path::Path) -> DriftResult {
+    cached_audit_views(path, || {
+        Ok(AuditViews {
+            drift: check_drift(path),
+            plan: Default::default(),
+        })
+    })
+    .unwrap()
+    .drift
+    .clone()
+}
+
 #[test]
-fn cached_drift_is_reused_while_the_audit_manifest_is_unchanged() {
+fn cached_drift_is_reused_until_a_source_changes() {
     // KT-987 — the Projects page asked for drift per audited project on every
     // refresh, re-hashing every source each time.
     let dir = audited_project("cached_reuse");
     assert!(check_drift_cached(&dir).stale_sections.is_empty());
+    assert!(check_drift_cached(&dir).stale_sections.is_empty());
     fs::write(dir.join("src/main.rs"), "fn main() { changed(); }").unwrap();
 
-    assert!(check_drift_cached(&dir).stale_sections.is_empty());
     assert_eq!(drift_computations(&dir), 1);
+    assert_eq!(check_drift_cached(&dir).stale_sections.len(), 1);
+    assert_eq!(drift_computations(&dir), 2);
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -949,6 +963,24 @@ fn cached_drift_recomputes_as_soon_as_an_audit_rewrites_the_manifest() {
         .set_modified(later)
         .unwrap();
 
+    assert_eq!(check_drift_cached(&dir).stale_sections.len(), 1);
+    assert_eq!(drift_computations(&dir), 2);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn an_edit_during_inspection_prevents_reuse() {
+    let dir = audited_project("cached_edit");
+    let result = cached_audit_views(&dir, || {
+        let drift = check_drift(&dir);
+        fs::write(dir.join("src/main.rs"), "fn main() { changed(); }").unwrap();
+        Ok(AuditViews {
+            drift,
+            plan: Default::default(),
+        })
+    })
+    .unwrap();
+    assert!(result.drift.stale_sections.is_empty());
     assert_eq!(check_drift_cached(&dir).stale_sections.len(), 1);
     assert_eq!(drift_computations(&dir), 2);
     let _ = fs::remove_dir_all(&dir);

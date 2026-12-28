@@ -252,19 +252,24 @@ enum FileLines {
     /// Present but not line-addressable here (too large, binary, unreadable).
     Opaque,
     Lines {
-        lines: Vec<String>,
+        text: String,
         /// Last line a citation may end on: N, or N+1 for a newline-terminated
         /// file (the empty line an editor or the Read tool shows after it).
         citable: usize,
     },
 }
 
-/// The lines a citation of `start..=end` covers, `None` when the range is not
-/// citable. A range ending on the empty line N+1 covers up to line N; one that
-/// starts there cites nothing.
-fn cited_block(lines: &[String], citable: usize, start: usize, end: usize) -> Option<&[String]> {
-    crate::core::anti_halluc::range_is_citable(lines.len(), citable, start, end)
-        .then(|| &lines[start - 1..end.min(lines.len())])
+/// Redaction and whitespace normalization are line-local. Only process the
+/// cited range on a hit. The final virtual newline contributes no bytes.
+fn cited_block(text: &str, citable: usize, start: usize, end: usize) -> Option<Vec<String>> {
+    let count = citable - usize::from(text.ends_with('\n'));
+    crate::core::anti_halluc::range_is_citable(count, citable, start, end).then(|| {
+        text.lines()
+            .skip(start - 1)
+            .take(end - start + 1)
+            .map(normalize_line)
+            .collect()
+    })
 }
 
 fn read_lines(path: &Path) -> FileLines {
@@ -282,7 +287,7 @@ fn read_lines(path: &Path) -> FileLines {
     match std::fs::read_to_string(path) {
         Ok(text) => FileLines::Lines {
             citable: crate::core::anti_halluc::last_citable_line(&text),
-            lines: text.lines().map(normalize_line).collect(),
+            text,
         },
         Err(_) => FileLines::Opaque,
     }
@@ -388,9 +393,9 @@ fn fingerprint(
     }
     fp.line = Some(start);
     fp.end_line = Some(end);
-    if let FileLines::Lines { lines, citable } = read_lines(&path) {
-        if let Some(block) = cited_block(&lines, citable, start, end) {
-            fp.sha256 = Some(block_hash(block));
+    if let FileLines::Lines { text, citable } = read_lines(&path) {
+        if let Some(block) = cited_block(&text, citable, start, end) {
+            fp.sha256 = Some(block_hash(&block));
         }
     }
     Some(fp)
@@ -974,15 +979,29 @@ pub fn current_review<'a>(
 
 // ─── Evaluation ───────────────────────────────────────────────────────────
 
-fn find_moved(lines: &[String], start: usize, len: usize, hash: &str) -> Option<usize> {
-    let fits = |s: usize| s >= 1 && s + len - 1 <= lines.len();
-    let matches = |s: usize| fits(s) && block_hash(&lines[s - 1..s - 1 + len]) == hash;
-    (1..=REANCHOR_WINDOW).find_map(|d| {
-        [start.checked_sub(d), Some(start + d)]
-            .into_iter()
-            .flatten()
-            .find(|&s| matches(s))
-    })
+/// Only a mismatch requires the search window. Normalize each line in it
+/// once, and try the same nearest-first order on both sides of the citation.
+fn find_moved(text: &str, start: usize, end: usize, hash: &str) -> Option<usize> {
+    let len = end.checked_sub(start)?.checked_add(1)?;
+    let first = start.saturating_sub(REANCHOR_WINDOW).max(1);
+    let lines: Vec<_> = text
+        .lines()
+        .skip(first - 1)
+        .take(len.saturating_add(2 * REANCHOR_WINDOW))
+        .map(normalize_line)
+        .collect();
+    let block = |s: usize| {
+        let i = s.checked_sub(first)?;
+        lines.get(i..i.checked_add(len)?)
+    };
+    (1..=REANCHOR_WINDOW)
+        .find_map(|d| {
+            [start.checked_sub(d), start.checked_add(d)]
+                .into_iter()
+                .flatten()
+                .find(|&s| block(s).is_some_and(|b| block_hash(b) == hash))
+        })
+        .filter(|&s| block(s).is_some_and(worth_reanchoring))
 }
 
 // Keep symbol fingerprints independent of line numbers. Moving the
@@ -1087,13 +1106,13 @@ fn evaluate_citation(
             return status;
         }
     }
-    let (lines, citable) = match read_lines(&path) {
+    let (text, citable) = match read_lines(&path) {
         FileLines::Missing => {
             status.state = CitationState::FileMissing;
             return status;
         }
         FileLines::Opaque => return status,
-        FileLines::Lines { lines, citable } => (lines, citable),
+        FileLines::Lines { text, citable } => (text, citable),
     };
     let (Some(start), Some(end)) = (fp.line, fp.end_line) else {
         return status;
@@ -1105,16 +1124,13 @@ fn evaluate_citation(
         }
         return status;
     };
-    if cited_block(&lines, citable, start, end).is_some_and(|block| block_hash(block) == hash) {
+    if cited_block(&text, citable, start, end).is_some_and(|block| block_hash(&block) == hash) {
         return status;
     }
-    let len = end - start + 1;
-    if let Some(found) = find_moved(&lines, start, len, hash) {
-        if worth_reanchoring(&lines[found - 1..found - 1 + len]) {
-            status.state = CitationState::Moved;
-            status.current_line = Some(found);
-            return status;
-        }
+    if let Some(found) = find_moved(&text, start, end, hash) {
+        status.state = CitationState::Moved;
+        status.current_line = Some(found);
+        return status;
     }
     status.state = if end > citable {
         CitationState::Removed
@@ -1197,15 +1213,16 @@ fn probe_unrecorded(
             CitationState::Changed
         };
     }
-    let (lines, citable) = match read_lines(&path) {
+    let (text, citable) = match read_lines(&path) {
         FileLines::Missing => return CitationState::FileMissing,
         FileLines::Opaque => return CitationState::Unchanged,
-        FileLines::Lines { lines, citable } => (lines, citable),
+        FileLines::Lines { text, citable } => (text, citable),
     };
     let Some((start, end)) = citation.lines else {
         return CitationState::Unchanged;
     };
-    if cited_block(&lines, citable, start, end).is_none() {
+    let count = citable - usize::from(text.ends_with('\n'));
+    if !crate::core::anti_halluc::range_is_citable(count, citable, start, end) {
         return CitationState::Removed;
     }
     match citation.anchor.as_deref() {
@@ -1291,13 +1308,16 @@ pub fn unrecorded_problems(project_path: &Path) -> Vec<(String, CitationStatus)>
 
 /// Every recorded section, evaluated against the current code.
 pub fn check(project_path: &Path) -> CitationDriftReport {
-    let file = match read_strict(project_path) {
-        Ok(Some(file)) => file,
-        Ok(None) => return CitationDriftReport::default(),
-        Err(e) => {
-            tracing::warn!("Citation drift unavailable: {e}");
-            return CitationDriftReport::default();
-        }
+    check_strict(project_path).unwrap_or_else(|e| {
+        tracing::warn!("Citation drift unavailable: {e}");
+        CitationDriftReport::default()
+    })
+}
+
+/// The audit views reserve Unknown for a genuinely absent baseline.
+pub fn check_strict(project_path: &Path) -> Result<CitationDriftReport, String> {
+    let Some(file) = read_strict(project_path)? else {
+        return Ok(CitationDriftReport::default());
     };
     let mut definitions = Definitions::default();
     let mut report = CitationDriftReport::default();
@@ -1318,7 +1338,7 @@ pub fn check(project_path: &Path) -> CitationDriftReport {
     } else {
         SourcesState::Clean
     };
-    report
+    Ok(report)
 }
 
 /// The drift entries naming what broke in a stale section.

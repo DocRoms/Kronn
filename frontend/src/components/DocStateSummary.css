@@ -116,3 +116,8 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+.doc-state-block-icon svg {
+  width: 14px;
+  height: 14px;
+}

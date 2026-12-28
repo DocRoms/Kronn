@@ -5,6 +5,9 @@ export interface DocStateCounts {
   reconfirm: number;
 }
 
+/** Why there are no counts: not there yet, never recorded, or not readable. */
+export type DocStateGap = 'computing' | 'never' | 'failed';
+
 export type DocStateKey = keyof DocStateCounts;
 
 export function docStateNeedsAttention(counts: DocStateCounts | null): boolean {

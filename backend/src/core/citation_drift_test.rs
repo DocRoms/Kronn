@@ -381,6 +381,21 @@ fn moved_line_is_reanchored_not_stale() {
 }
 
 #[test]
+fn selective_normalization_matches_the_full_digest_at_both_window_edges() {
+    let source = "let   count = 1234;\n\treturn count;\n";
+    let all: Vec<_> = source.lines().map(normalize_line).collect();
+    let hash = block_hash(&all);
+    let padding = "// padding\n".repeat(REANCHOR_WINDOW);
+    let text = format!("{padding}{source}{padding}");
+    let start = REANCHOR_WINDOW + 1;
+    let last = crate::core::anti_halluc::last_citable_line(&text);
+    assert_eq!(cited_block(&text, last, start, start + 1).unwrap(), all);
+    assert_eq!(find_moved(&text, 1, 2, &hash), Some(start));
+    assert_eq!(find_moved(&text, last - 2, last - 1, &hash), Some(start));
+    assert_eq!(find_moved(&text, last - 1, last, &hash), None);
+}
+
+#[test]
 fn move_beyond_the_window_is_a_change() {
     let tmp = fixture();
     let dir = tmp.path();

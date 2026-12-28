@@ -47,6 +47,7 @@ export interface DashboardOutletContext extends LiftedDiscussionState {
   workflowList: WorkflowSummary[];
   activeAudits: AuditProgress[];
   driftByProject: Record<string, DriftCheckResponse>;
+  failedDrift: ReadonlySet<string>;
   configLanguage: string | null;
   agentAccess: AgentsConfig | null;
   mcpOverview: McpOverview;

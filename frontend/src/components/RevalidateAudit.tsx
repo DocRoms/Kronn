@@ -13,7 +13,7 @@ import { placeholderSteps } from '../lib/placeholderDocs';
 import { formatUsd } from '../lib/audit-cost';
 import { isUnverifiedAgentsRefusal } from '../lib/auditRefusal';
 import { DocStateSummary } from './DocStateSummary';
-import type { DocStateCounts } from './docState';
+import type { DocStateCounts, DocStateGap } from './docState';
 import './RevalidateAudit.css';
 
 type Phase =
@@ -42,7 +42,7 @@ export interface RevalidateAuditProps {
   hideTrigger?: boolean;
   drift?: DriftCheckResponse;
   reconfirmCount?: number | null;
-  docStateUnknown?: boolean;
+  docStateGap?: DocStateGap | null;
   onUpdateStale?: (steps: number[]) => void;
   onAcknowledgeStale?: () => void;
   driftAcking?: boolean;
@@ -61,7 +61,7 @@ export function RevalidateAudit({
   project, auditActive, agent, tier, connectionId, toast, gateLaunch,
   onRefetch, onRefetchDrift, onOpenDiscussion,
   open: controlledOpen, onOpenChange, hideTrigger = false,
-  drift, reconfirmCount = null, docStateUnknown = false,
+  drift, reconfirmCount = null, docStateGap = null,
   onUpdateStale, onAcknowledgeStale, driftAcking = false, onFillPlaceholders, onReconfirm, onFullAudit,
 }: RevalidateAuditProps) {
   const { t, locale, tp } = useT();
@@ -351,8 +351,12 @@ export function RevalidateAudit({
   const canLaunch = !needsResume && phase.kind !== 'loading' && !running && !auditActive
     && plan !== null && plan.sections.length > 0
     && (plan.sources_state !== 'unknown' || hasTargetedAgentWork);
-  const docStateCounts: DocStateCounts | null = docStateUnknown || !drift || reconfirmCount === null
-    || plan === null || plan.sources_state === 'unknown'
+  const gap: DocStateGap | null = docStateGap === 'failed' || (plan === null && phase.kind === 'error')
+    ? 'failed'
+    : plan?.sources_state === 'unknown'
+      ? 'never'
+      : docStateGap ?? (!drift || reconfirmCount === null || plan === null ? 'computing' : null);
+  const docStateCounts: DocStateCounts | null = gap !== null || !drift || reconfirmCount === null || plan === null
     ? null
     : {
       broken: (drift.broken_citations ?? 0) + (drift.missing_paths ?? 0),
@@ -408,6 +412,7 @@ export function RevalidateAudit({
             <p className="rv-intro">{t('audit.revalidate.intro')}</p>
             <DocStateSummary
               counts={docStateCounts}
+              gap={gap ?? 'computing'}
               variant="block"
               actions={{
                 broken: {

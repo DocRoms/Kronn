@@ -22,7 +22,7 @@ import { AuditStepActivity } from './AuditStepActivity';
 import { activityCategoryLabel } from '../lib/activity-category';
 import { DocStateSummary } from './DocStateSummary';
 import { Button } from './ui/Button';
-import type { DocStateCounts } from './docState';
+import type { DocStateCounts, DocStateGap } from './docState';
 import type {
   AgentDetection, AgentType, AuditEntry, AuditRecentActivity, AuditTimelineValidation, AuditTokenBreakdown, BrokenDocCitation, RepoAuditRun, ValidationBlock,
   LinkedRepo, ModelTier, ModelTiersConfig,
@@ -181,6 +181,7 @@ export interface AuditTimelineProps {
   /** « Valider cette version » recorded the docs as they read: refetch what shows the validation. */
   onVersionValidated?: () => void;
   docStateCounts?: DocStateCounts | null;
+  docStateGap?: DocStateGap;
   refreshTrigger: number;
   toast: (msg: string, kind: 'success' | 'error' | 'info' | 'warning') => void;
 }
@@ -624,7 +625,7 @@ export function AuditTimeline(props: AuditTimelineProps) {
 
       {audited && (
         <section className="audit-tl-doc-state" data-testid="audit-timeline-doc-state">
-          <DocStateSummary counts={props.docStateCounts ?? null} variant="block" />
+          <DocStateSummary counts={props.docStateCounts ?? null} gap={props.docStateGap ?? 'computing'} variant="block" />
           {props.onVerifyDocs && (
             <button type="button" className="audit-tl-btn" onClick={props.onVerifyDocs}>
               <ShieldCheck size={12} /> {t('audit.revalidate.button')}

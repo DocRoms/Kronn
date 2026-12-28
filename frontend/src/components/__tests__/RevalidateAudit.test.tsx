@@ -198,7 +198,7 @@ describe('RevalidateAudit', () => {
         broken_citations: 2, placeholder_docs: [],
       },
       reconfirmCount: 1,
-      docStateUnknown: false,
+      docStateGap: null,
       onUpdateStale,
       onAcknowledgeStale,
       onReconfirm,
@@ -584,7 +584,7 @@ describe('RevalidateAudit', () => {
 
     expect(await within(panel).findByTestId('revalidate-unknown'))
       .toHaveTextContent('audit.revalidate.unknownWithAgentWork');
-    expect(within(panel).getByTestId('doc-state-block')).toHaveTextContent('docState.unknown');
+    expect(within(panel).getByTestId('doc-state-block')).toHaveTextContent('docState.gap.never.hint');
     expect(within(panel).getByTestId('revalidate-prose-changed'))
       .toHaveTextContent('audit.revalidate.proseChanged');
     expect(within(panel).getByTestId('revalidate-launch')).toBeEnabled();

@@ -71,7 +71,7 @@ import { ProjectDocsLocationSetting } from './ProjectDocsLocationSetting';
 import { ProjectRepositoryResourcesPanel } from './ProjectRepositoryResourcesPanel';
 import { rememberProjectRepositoryResourcesTab } from '../lib/projectRepositoryResourcesTab';
 import { DocStateSummary } from './DocStateSummary';
-import { docStateNeedsAttention, type DocStateCounts } from './docState';
+import { docStateNeedsAttention, type DocStateCounts, type DocStateGap } from './docState';
 import { PAGE_PATHS, PROJECT_VIEWS, discussionPath, pluginsPath, projectPath, type ProjectLocation, type ProjectView } from '../lib/routes';
 import { newTabClickProps } from '../lib/newTabNavigation';
 import { isStrongDeclined } from '../lib/strongConfirm';
@@ -124,6 +124,8 @@ export interface ProjectCardProps {
   onToggleOpen: () => void;
   discussions: Discussion[];
   driftStatus: DriftCheckResponse | undefined;
+  /** The last drift request of this project failed. */
+  driftFailed?: boolean;
   /** The Dashboard fleet poll sees a live audit for this project (possibly
    *  launched outside this card — MCP bridge, CLI). Triggers poll adoption. */
   externalAuditLive?: boolean;
@@ -162,6 +164,7 @@ export function ProjectCard({
   onToggleOpen,
   discussions: projDiscussions,
   driftStatus,
+  driftFailed = false,
   agents,
   mcpConfigs,
   workflows,
@@ -1508,16 +1511,17 @@ export function ProjectCard({
     setExpandedTab('aiContext');
   };
 
-  const docStateUnknown = docProvenanceFailed
-    || docProvenanceCount === null
-    || !driftStatus
-    || driftStatus.sources_state == null
-    || driftStatus.sources_state === 'unknown'
-    || ((proj.audit_status === 'Audited' || proj.audit_status === 'Validated')
-      && (headerRevalidationPlanFailed
-        || headerRevalidationPlan === null
-        || headerRevalidationPlan.sources_state === 'unknown'));
-  const docStateCounts: DocStateCounts | null = docStateUnknown
+  const auditedProject = proj.audit_status === 'Audited' || proj.audit_status === 'Validated';
+  const docStateGap: DocStateGap | null = !auditedProject
+    ? 'never'
+    : docProvenanceFailed || driftFailed || headerRevalidationPlanFailed
+      ? 'failed'
+      : driftStatus?.sources_state === 'unknown' || headerRevalidationPlan?.sources_state === 'unknown'
+        ? 'never'
+        : docProvenanceCount === null || !driftStatus || headerRevalidationPlan === null
+          ? 'computing'
+          : null;
+  const docStateCounts: DocStateCounts | null = docStateGap !== null || !driftStatus || docProvenanceCount === null
     ? null
     : {
       broken: (driftStatus.broken_citations ?? 0) + (driftStatus.missing_paths ?? 0),
@@ -1537,8 +1541,7 @@ export function ProjectCard({
     && briefingDefaultsState?.folder.kind === 'human_docs';
   const cancelledFirstAudit = headerTimeline?.latest?.status === 'Cancelled'
     && headerTimeline.latestCompleted === null;
-  const auditTruthUnknown = (proj.audit_status === 'Audited' || proj.audit_status === 'Validated')
-    && (headerTimeline === null || headerTimelineFailed || docStateCounts === null);
+  const auditTruthUnknown = auditedProject && (headerTimeline === null || headerTimelineFailed);
   const templateTruthUnknown = proj.audit_status === 'TemplateInstalled'
     && (briefingDefaultsState === null || briefingDefaultsFailed || headerTimeline === null || headerTimelineFailed);
 
@@ -1555,7 +1558,9 @@ export function ProjectCard({
             icon: <AlertTriangle size={10} />,
           }
           : auditTruthUnknown || templateTruthUnknown
-            ? { tone: 'muted', label: t('docState.status.unknown'), icon: <Loader2 size={10} className="spin" /> }
+            ? headerTimelineFailed || (templateTruthUnknown && briefingDefaultsFailed)
+              ? { tone: 'warning', label: t('docState.status.unknown'), icon: <AlertTriangle size={10} /> }
+              : { tone: 'muted', label: t('docState.status.reading'), icon: <Loader2 size={10} className="spin" /> }
             : validationInProgress
               ? { tone: 'running', label: t('projects.status.validating'), icon: <Loader2 size={10} className="spin" /> }
               : validatedModified
@@ -1604,6 +1609,7 @@ export function ProjectCard({
       </StatusBadge>
       <DocStateSummary
         counts={docStateCounts}
+        gap={docStateGap ?? 'computing'}
         onOpen={() => (proj.audit_status === 'Audited' || proj.audit_status === 'Validated') ? setVerifyDocsOpen(true) : openAuditView()}
       />
     </>
@@ -2014,7 +2020,7 @@ export function ProjectCard({
         hideTrigger
         {...(driftStatus === undefined ? {} : { drift: driftStatus })}
         reconfirmCount={docProvenanceCount}
-        docStateUnknown={docStateUnknown}
+        docStateGap={docStateGap}
         onUpdateStale={(steps) => { setVerifyDocsOpen(false); void startPartialAudit(steps); }}
         onAcknowledgeStale={() => { if (driftStatus) void acknowledgeDrift(driftStatus); }}
         driftAcking={driftAcking}
@@ -3006,6 +3012,7 @@ export function ProjectCard({
                       setDocStateReload(n => n + 1);
                     }}
                     docStateCounts={docStateCounts}
+                    docStateGap={docStateGap ?? 'computing'}
                     refreshTrigger={auditCompletedTick}
                     toast={toast}
                   />

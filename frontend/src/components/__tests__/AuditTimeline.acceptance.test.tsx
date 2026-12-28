@@ -49,6 +49,7 @@ function mockTimeline({ status = 'Completed', steps = [], orphaned = false, vali
 function baseProps(over: Partial<AuditTimelineProps> = {}): AuditTimelineProps {
   return {
     projectId: 'p1', auditStatus: 'TemplateInstalled', agents: [AGENT],
+    docStateCounts: { broken: 0, reanchor: 0, stale: 0, reconfirm: 0 },
     selectedAgent: 'ClaudeCode', selectedTier: 'reasoning', modelTiers: null, selectedConnectionId: null, onSelect: vi.fn(),
     briefingDone: true, onBriefingSaved: vi.fn(), auditActive: false, liveStep: 0, liveTotal: 0,
     liveFile: '', liveElapsed: null, liveTool: null, liveStartedAt: null, liveToolCalls: null, liveStepTokens: null,
