@@ -192,7 +192,7 @@ export type ActivityLink = { target: ActivityLinkTarget, id: string, run_id?: st
  * The kinds of place a row's deep link can open. Resolved to an address by the
  * UI's route table, so a path is never spelled in the backend.
  */
-export type ActivityLinkTarget = "discussion" | "workflow" | "workflow_review" | "project" | "planning_task";
+export type ActivityLinkTarget = "discussion" | "workflow" | "workflow_review" | "project" | "project_audit" | "planning_task";
 
 /**
  * `GET /api/activity`.

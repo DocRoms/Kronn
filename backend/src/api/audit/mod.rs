@@ -17,6 +17,7 @@ pub mod agent_launch;
 pub mod anti_hallu_enforce;
 mod linked_reach;
 pub use crate::core::anti_hallu_step;
+mod bell;
 pub mod briefing;
 pub mod briefing_cards;
 pub mod briefing_docs;

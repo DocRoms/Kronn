@@ -18,6 +18,7 @@ export function categoryOfRow(row: ActivityRow): NotificationCategory {
     case 'workflow_run':
     case 'workflow_approval': return 'automations';
     case 'audit':
+    case 'audit_validation':
     case 'task_worker': return 'kronn';
   }
   switch (row.link?.target) {

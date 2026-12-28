@@ -4,7 +4,10 @@
 
 use crate::core::lint_types::InvalidCard;
 use crate::core::secret_scrub::SecretSet;
-use crate::models::{DiscussionMessage, McpServer, PlanningActor, PlanningDodItem, TaskExecution};
+use crate::models::{
+    ActivityRow, AuditProgress, DiscussionMessage, McpServer, PlanningActor, PlanningDodItem,
+    TaskExecution,
+};
 use anyhow::Result;
 use rusqlite::Connection;
 use std::collections::HashMap;
@@ -37,6 +40,13 @@ inventory::collect!(MessageQuestionIngest);
 /// The actions of a Page revision: (connection, page, revision, html).
 pub struct PageActionIngest(pub fn(&Connection, &str, &str, &str) -> Result<()>);
 inventory::collect!(PageActionIngest);
+
+/// The finished audits nobody validated yet, as rows of the bell:
+/// (connection, audits in flight).
+pub struct AuditsAwaitingValidation(
+    pub fn(&Connection, &[AuditProgress]) -> Result<Vec<ActivityRow>>,
+);
+inventory::collect!(AuditsAwaitingValidation);
 
 /// Which execution a lookup means.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

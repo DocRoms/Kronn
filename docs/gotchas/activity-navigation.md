@@ -10,7 +10,7 @@ activity panel. Tour anchors stay on the navigation tabs. The bell sets
 [ui-structure.md](../architecture/ui-structure.md) § Attention center for what the
 panel lists.
 [src: file: frontend/src/pages/Dashboard.tsx:832-844#data-tour-id]
-[src: file: frontend/src/pages/Dashboard.tsx:898#ActivityBell]
+[src: file: frontend/src/pages/Dashboard.tsx:899#ActivityBell]
 [src: file: frontend/src/components/activity/ActivityBell.tsx:158#aria-controls]
 
 ## One side panel, not a popover (KT-2247)
@@ -52,7 +52,7 @@ tabs.
 [src: file: frontend/src/components/activity/__tests__/ActivityBell.test.tsx:282-315#pinned]
 [src: file: frontend/src/components/__tests__/SidePanelShell.test.tsx:483-484#KT-2247]
 [src: file: frontend/src/components/activity/__tests__/ActivityPanel.test.tsx:261#double]
-[src: file: frontend/src/components/activity/__tests__/ActivityPanel.test.tsx:494-495#inventory]
+[src: file: frontend/src/components/activity/__tests__/ActivityPanel.test.tsx:512-513#inventory]
 [src: file: frontend/src/pages/__tests__/Dashboard.navigation.test.tsx#bell]
 [src: file: frontend/src/pages/__tests__/Dashboard.navigation.test.tsx:216-254#navigates]
 

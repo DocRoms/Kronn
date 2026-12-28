@@ -282,6 +282,16 @@ pub fn committed_state(project: &Path) -> Option<RunState> {
     RunState::parse(&committed_text(project)?)
 }
 
+/// What the working-tree file says, committed or not: no Git call.
+pub fn working_state(project: &Path) -> Option<RunState> {
+    let path = state_path(project);
+    // As `probe`: a link is not the project's own file.
+    if !std::fs::symlink_metadata(&path).ok()?.is_file() {
+        return None;
+    }
+    RunState::parse(&std::fs::read_to_string(path).ok()?)
+}
+
 /// Read the working-tree file and say whether it is the committed one.
 pub fn probe(project: &Path) -> RepoProbe {
     let path = state_path(project);

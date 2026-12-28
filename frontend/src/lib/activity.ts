@@ -121,6 +121,7 @@ export function activityLinkPath(link: ActivityLink): string {
     case 'workflow': return workflowPath(link.id, link.run_id);
     case 'workflow_review': return workflowReviewPath(link.id);
     case 'project': return projectPath(link.id);
+    case 'project_audit': return projectPath(link.id, { view: 'audit' });
     case 'planning_task': return planningTaskPath(link.id);
   }
 }
@@ -132,6 +133,7 @@ export function openActivityLink(nav: KronnNavigate, link: ActivityLink): void {
     case 'workflow': nav.toWorkflow(link.id, link.run_id); return;
     case 'workflow_review': nav.toWorkflowReview(link.id); return;
     case 'project': nav.toProject(link.id); return;
+    case 'project_audit': nav.toProject(link.id, { view: 'audit' }); return;
     case 'planning_task': nav.toPlanningTask(link.id); return;
   }
 }

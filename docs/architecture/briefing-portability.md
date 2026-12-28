@@ -16,11 +16,11 @@ reads the resolved briefing once for both options.
 [src: file: backend/src/api/audit/full.rs:301-309#briefing_option_set]
 
 UI, MCP and workflow launches require saved briefing notes. A human can
-explicitly choose the form's default answers; that saves “Not provided”
-answers through the normal form endpoint. A workflow launch cannot make that
-choice automatically.
+explicitly skip the blank questions of the form; that keeps every typed answer
+and saves “Not provided” for the others through the normal form endpoint. A
+workflow launch cannot make that choice automatically.
 [src: file: backend/src/api/audit/briefing_cards.rs#briefing_gate]
-[src: file: frontend/src/components/BriefingForm.tsx#saveDefaults]
+[src: file: frontend/src/components/BriefingForm.tsx:308#skipBlanks]
 
 Phase 1 copies the resolved briefing into the selected docs folder immediately
 after installing the templates, before the first agent step. A fresh clone

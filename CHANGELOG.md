@@ -13,6 +13,7 @@ Release notes for 0.9.3 and earlier are available in the
 
 ### Added
 
+- The bell keeps a finished audit under « Waiting for you » until it is validated: the row counts the questions to answer and opens the validation discussion, then the Audit tab. (KT-2724)
 - Activity: resume a rate-limited discussion reply, workflow, worker or audit
   from the bell. Each pause shows the provider and model when known, the
   reset time if announced, and whether Kronn will retry automatically (KT-1828).
