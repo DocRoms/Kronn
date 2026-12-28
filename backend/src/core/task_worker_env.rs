@@ -920,6 +920,10 @@ impl crate::core::task_worker_sandbox::SandboxLane for WorkerLane {
         &self.worktree
     }
 
+    fn main_checkout(&self) -> Option<&Path> {
+        self.main_checkout.as_deref()
+    }
+
     fn write_roots(&self) -> Vec<PathBuf> {
         WorkerLane::write_roots(self)
     }

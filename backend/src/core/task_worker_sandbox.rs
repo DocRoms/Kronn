@@ -292,6 +292,8 @@ pub trait SandboxLane: Sized {
     fn prepare(work_dir: &Path) -> Result<(Self, Self::Provisioned), String>;
     fn name(&self) -> &str;
     fn worktree(&self) -> &Path;
+    /// The canonical checkout that owns a managed worktree.
+    fn main_checkout(&self) -> Option<&Path>;
     fn write_roots(&self) -> Vec<PathBuf>;
     fn tmp_dir(&self) -> PathBuf;
     fn warnings(provisioned: &Self::Provisioned) -> &[String];
@@ -1011,19 +1013,29 @@ impl Confinement {
         let mut policy = SandboxPolicy::for_lane(&lane);
         policy.write_roots.retain(|root| root != &tree);
         let [target] = policy.write_roots.as_slice() else {
-            return Err("verification needs a separate warm target".into());
+            return Err("verification needs a separate lane target".into());
         };
+        let owner = lane
+            .main_checkout()
+            .ok_or("verification needs a managed worktree")?;
         if target.starts_with(&tree)
             || tree.starts_with(target)
             || !policy.temp_dir.starts_with(target)
-            || target.canonicalize().as_ref().ok() != Some(target)
+        {
+            return Err("verification needs scratch space outside the worktree".into());
+        }
+        // A non-Rust project may never warm a target. Start at the checkout
+        // so the no-follow walk covers target/ itself, the lane and its temp
+        // directory. Do not provision anything in the read-only worktree.
+        crate::core::fs_guard::guarded_create_dir_all(owner, &policy.temp_dir)?;
+        if target.canonicalize().as_ref().ok() != Some(target)
+            || policy.temp_dir.canonicalize().as_ref().ok() != Some(&policy.temp_dir)
         {
             return Err(format!(
                 "verification needs the original lane target at {}",
                 target.display()
             ));
         }
-        create_temp_dir(&policy)?;
         let lane_env = lane
             .verification_env()
             .into_iter()

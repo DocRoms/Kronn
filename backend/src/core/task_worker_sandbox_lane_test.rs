@@ -13,6 +13,87 @@ use tokio_util::sync::CancellationToken;
 
 // ── The policy ───────────────────────────────────────────────────────────
 
+/// A Python project has no Rust warm-up to create the lane target (KT-1771).
+#[test]
+fn verification_without_a_rust_build_keeps_the_checkout_read_only() {
+    if live_mechanism().is_none() {
+        return;
+    }
+    let layout = layout();
+    let tree = &layout.worktree;
+    let lane = WorkerLane::for_worktree(tree).unwrap();
+    let target = &lane.cargo_target_dir;
+    assert!(!target.parent().unwrap().exists());
+    std::fs::write(
+        tree.join("verify.py"),
+        r#"import os, pathlib, tempfile
+target = pathlib.Path(os.environ["CARGO_TARGET_DIR"])
+assert pathlib.Path(tempfile.gettempdir()).parent == target
+(target / "result").write_text("ok")
+try:
+    pathlib.Path("unexpected").write_text("no")
+except OSError:
+    pass
+else:
+    raise AssertionError("writable checkout")
+"#,
+    )
+    .unwrap();
+
+    let check = Confinement::for_verification::<WorkerLane>(tree).unwrap();
+    assert_eq!(
+        check.policy().write_roots.as_slice(),
+        std::slice::from_ref(target)
+    );
+    assert!(lane.tmp_dir().is_dir());
+    let command = check.wrap(&probe("python3", &["verify.py"], tree)).unwrap();
+    let outcome = ProcessProbeRunner.run(&command);
+    assert!(outcome.success, "{}", outcome.detail);
+    assert_eq!(
+        std::fs::read_to_string(target.join("result")).unwrap(),
+        "ok"
+    );
+    assert!(!tree.join("unexpected").exists());
+    assert!(!tree.join("target").exists());
+}
+
+#[cfg(unix)] // symlinks
+#[test]
+fn verification_refuses_links_in_the_build_and_scratch_paths() {
+    if live_mechanism().is_none() {
+        return;
+    }
+    for depth in 0..3 {
+        let layout = layout();
+        let lane = WorkerLane::for_worktree(&layout.worktree).unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let link = lane.tmp_dir().ancestors().nth(depth).unwrap().to_path_buf();
+        std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(outside.path(), &link).unwrap();
+        assert!(Confinement::for_verification::<WorkerLane>(&layout.worktree).is_err());
+        assert_eq!(std::fs::read_dir(outside.path()).unwrap().count(), 0);
+    }
+}
+
+#[cfg(unix)] // symlinks
+#[test]
+fn verification_refuses_a_lane_target_replaced_during_creation() {
+    use crate::core::fs_guard::swap_probe;
+
+    if live_mechanism().is_none() {
+        return;
+    }
+    let layout = layout();
+    let lane = WorkerLane::for_worktree(&layout.worktree).unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(&lane.cargo_target_dir).unwrap();
+    swap_probe::arm(&lane.cargo_target_dir, outside.path());
+    let result = Confinement::for_verification::<WorkerLane>(&layout.worktree);
+    assert!(swap_probe::fired());
+    assert!(result.is_err());
+    assert!(std::fs::read_dir(outside.path()).unwrap().next().is_none());
+}
+
 #[test]
 fn the_policy_writes_only_the_workers_own_roots() {
     let layout = layout();

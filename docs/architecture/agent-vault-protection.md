@@ -459,7 +459,7 @@ launch before it starts, with the path named (escaped, each byte that is not UTF
 `\xNN`). No stand-in document is written, and the arguments are left as they were:
 - Seatbelt and `bwrap` text, and a Claude room's `--add-dir` and sandbox-list paths, go
   through `sandbox_text`
-  [src: file: backend/src/core/task_worker_sandbox.rs:316]: the path must be UTF-8, and a
+  [src: file: backend/src/core/task_worker_sandbox.rs#sandbox_text]: the path must be UTF-8, and a
   Seatbelt literal or pattern also refuses a control character. Refusal: "`<path>` has a name
   that is not UTF-8: Kronn cannot hide or close it in an agent's sandbox or rules. Rename it".
   This covers every Seatbelt profile and every `bwrap` argument list, for every confined

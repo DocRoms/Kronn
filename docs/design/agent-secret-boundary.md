@@ -772,7 +772,7 @@ the user, outside the vault sandbox, with its output returned to the model.
     binds, except those under `/run` and `/tmp`, which it already empties
     (unless a writable root binds the path back), and the one socket a
     validation was given Docker through, bound back after the masks
-    [src: file: backend/src/core/task_worker_sandbox.rs:601-604#lane_runtime_channels@use].
+    [src: file: backend/src/core/task_worker_sandbox.rs:603-606#lane_runtime_channels@use].
     On macOS the lane already refuses every outbound connection but that
     socket.
   - **Lines stored before the rule.** A saved Quick Exec whose stored command

@@ -43,11 +43,16 @@ full worker turn is needed.
 ```
 
 Kronn runs the listed checks in order before dispatch. The managed tree must be
-clean and at the named commit before and after the checks. Only the lane's warm
-target and its scratch directory are writable. A failed check returns its output
-to the principal and leaves the delivery in `AwaitingReview` without spending a
-round. Fix the issue and submit the new SHA. A CLI worker, missing isolation,
-or a reported write denial triggers a full rework with a reason in
+clean and at the named commit before and after the checks. Only the lane's build
+target and its scratch directory are writable. If no Rust build has created them,
+Kronn creates both outside the worktree on the first verification. A symlink in
+either path blocks verification.
+[src: file: backend/src/core/task_worker_sandbox.rs#verification_with]
+
+A failed check returns its output to the principal and leaves the delivery in
+`AwaitingReview` without spending a round. Fix the issue and submit the
+new SHA. A CLI worker, missing isolation, or a reported write denial triggers a
+full rework with a reason in
 `verify_only_fallback`.
 
 A tool that writes next to its configuration is denied too. Vitest does it to read
