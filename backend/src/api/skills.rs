@@ -197,26 +197,42 @@ pub async fn update(
                 .unwrap_or_default();
             let summary = format!("Skill « {} » edited by {agent}", existing.name);
             let skill_id = id.clone();
-            if let Err(error) = state
+            // The file is written under the same write connection: a re-enable
+            // comes before the whole edit or after it, never in between.
+            let saved = state
                 .db
                 .with_conn(move |conn| {
+                    let before = skills::get_skill(&skill_id).unwrap_or(existing);
+                    let tx = conn.unchecked_transaction()?;
                     crate::core::resource_refs::disable_workflows_loading_skill(
-                        conn, &skill_id, &agent, &summary,
-                    )
-                    .map(|_| ())
+                        &tx, &skill_id, &agent, &summary,
+                    )?;
+                    crate::core::resource_refs::remember_skill_before(
+                        &tx, &skill_id, &before, &agent,
+                    )?;
+                    tx.commit()?;
+                    Ok(write_skill(&skill_id, &req))
                 })
-                .await
-            {
-                return Json(ApiResponse::err_coded(
+                .await;
+            return Json(match saved {
+                Ok(written) => saved_skill(written),
+                Err(error) => ApiResponse::err_coded(
                     ApiErrorCode::InstructionWorkflowsFailed,
                     format!("Cannot disable the workflows using this skill: {error}"),
-                ));
-            }
+                ),
+            });
         }
     }
 
-    match skills::update_custom_skill(
-        &id,
+    Json(saved_skill(write_skill(&id, &req)))
+}
+
+fn write_skill(
+    id: &str,
+    req: &CreateSkillRequest,
+) -> Result<String, crate::core::instruction_save::InstructionSaveError> {
+    skills::update_custom_skill(
+        id,
         &req.name,
         &req.description,
         &req.icon,
@@ -225,15 +241,21 @@ pub async fn update(
         req.license.as_deref(),
         req.allowed_tools.as_deref(),
         req.project_id.as_ref().map(|p| p.as_deref()),
-    ) {
+    )
+}
+
+fn saved_skill(
+    written: Result<String, crate::core::instruction_save::InstructionSaveError>,
+) -> ApiResponse<Skill> {
+    match written {
         Ok(updated_id) => match skills::get_skill(&updated_id) {
-            Some(skill) => Json(ApiResponse::ok(skill)),
-            None => Json(ApiResponse::err_coded(
+            Some(skill) => ApiResponse::ok(skill),
+            None => ApiResponse::err_coded(
                 ApiErrorCode::InstructionReloadFailed,
                 "Skill updated but could not be loaded",
-            )),
+            ),
         },
-        Err(e) => Json(e.response()),
+        Err(e) => e.response(),
     }
 }
 

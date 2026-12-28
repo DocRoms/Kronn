@@ -170,7 +170,7 @@ export type ActivityAction = { id: string, kind: ActivityActionKind, args: { [ke
 /**
  * How an action reads on its button. The label follows this, never the row's type.
  */
-export type ActivityActionKind = "stop" | "cancel" | "resume_now";
+export type ActivityActionKind = "stop" | "cancel" | "resume_now" | "review_changes";
 
 /**
  * What kind of action an agent's tool call is, from a fixed table
@@ -229,6 +229,10 @@ source: string, title: string,
  * A second line of context that is data, not prose (project, step, progress).
  */
 detail?: string,
+/**
+ * Why Kronn stopped it, as stored; the UI words it.
+ */
+cause?: string,
 /**
  * The project it belongs to, when it has one.
  */
@@ -2719,6 +2723,23 @@ notice_code?: CatalogReasonCode | null, };
  * through the rows of the fallbacks, or the reason it is refused.
  */
 export type ChainView = { agent: AgentType, mode: FallbackMode, links: Array<LinkView>, inherited: Array<InheritedView>, error?: string, };
+
+/**
+ * The workflow itself, or a resource it uses, that an agent edited.
+ */
+export type ChangedResource = { workflow_id: string, workflow_name: string,
+/**
+ * `workflow`, `prompt`, `qa`, `qe` or `skill`.
+ */
+kind: string, id: string, name: string, edited_by: string,
+/**
+ * The first edit since a human's version.
+ */
+edited_at: string, changes: Array<WorkflowFieldChange>,
+/**
+ * Fields whose earlier value was too large to keep.
+ */
+omitted: Array<string>, deleted: boolean, };
 
 export type CheckBriefingDocRequest = { path: string, };
 
@@ -10802,7 +10823,12 @@ line?: number, };
 /**
  * `POST /api/workflows/reenable` body: one id or many.
  */
-export type ReenableWorkflowsRequest = { ids: Array<string>, };
+export type ReenableWorkflowsRequest = { ids: Array<string>,
+/**
+ * KT-2089 — the changes the human read: refused when they are no longer
+ * those, and `ids` must be the ones they came with.
+ */
+reviewed?: ReviewedWorkflowChanges, };
 
 /**
  * What `POST /api/config/recovery/reencrypt` did.
@@ -11496,6 +11522,8 @@ omissions: Array<string>, };
  * The principal's verdict on a delivered attempt.
  */
 export type ReviewVerdict = "approve" | "request_changes";
+
+export type ReviewedWorkflowChanges = { workflow_id: string, revision: string, };
 
 /**
  * Atomic edit/resend request. `expected_revision` is the opaque timestamp
@@ -15968,6 +15996,28 @@ disabled_sub_workflow?: DisabledSubWorkflow, };
 export type WorkflowBlockerKind = "validation_error" | "misconfigured_step" | "human_approval" | "unsafe_interpolation" | "missing_child" | "child_cycle" | "collection_error";
 
 /**
+ * What agents changed since a human last had the workflow running (KT-2089).
+ */
+export type WorkflowChanges = { workflow_id: string,
+/**
+ * Names these changes: a re-enable sends it back.
+ */
+revision: string,
+/**
+ * Empty for a workflow turned off before Kronn kept the earlier version.
+ */
+resources: Array<ChangedResource>,
+/**
+ * The workflows one re-enable turns on, a sub-workflow before its parent;
+ * empty while lines wait for an approval.
+ */
+reenable: Array<WorkflowToReenable>,
+/**
+ * One of them starts on its own once enabled.
+ */
+scheduled: boolean, };
+
+/**
  * Self-contained envelope produced by `GET /api/workflows/:id/export`.
  * Designed to be saved to disk, mailed, attached to a Github issue, etc.
  * `version: 4` is the current shape (bundled custom skills, named refs);
@@ -16051,6 +16101,20 @@ cited?: Array<CitedObject>, };
 export type WorkflowExportPage = { id: string, slug: string, title: string, html: string, created_by_agent: string | null, datasets: Array<WorkflowExportPageDataset>, };
 
 export type WorkflowExportPageDataset = { name: string, kind: LivePageDatasetKind, schema: any, max_points: number, max_age_days: number | null, };
+
+export type WorkflowFieldChange = { field: string,
+/**
+ * The step it belongs to.
+ */
+step: string | null,
+/**
+ * `None`: it did not exist.
+ */
+before: string | null,
+/**
+ * `None`: it is gone.
+ */
+after: string | null, };
 
 /**
  * Per-workflow execution limits enforced by the runner. Each field is
@@ -16793,6 +16857,8 @@ pinned: boolean, last_run: WorkflowRunSummary | null,
  * Poll history of a `Watch` trigger; absent for other triggers.
  */
 watch?: WatchStatus, created_at: string, };
+
+export type WorkflowToReenable = { id: string, name: string, };
 
 export type WorkflowTrigger = { "type": "Cron", schedule: string,
 /**

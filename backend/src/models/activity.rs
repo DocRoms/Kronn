@@ -73,6 +73,8 @@ pub enum ActivityActionKind {
     Stop,
     Cancel,
     ResumeNow,
+    /// Shows, inside the row, what agents changed, then re-enables (KT-2089).
+    ReviewChanges,
 }
 
 /// An existing action a row offers. `id` names the UI handler that performs it
@@ -107,6 +109,10 @@ pub struct ActivityRow {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub detail: Option<String>,
+    /// Why Kronn stopped it, as stored; the UI words it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub cause: Option<String>,
     /// The project it belongs to, when it has one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]

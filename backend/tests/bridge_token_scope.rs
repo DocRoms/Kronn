@@ -700,7 +700,7 @@ async fn skills_are_written_like_quick_prompts_within_the_token_s_project() {
     }
     let data = tempfile::tempdir().unwrap();
     kronn::core::child_env::set_var("KRONN_DATA_DIR", data.path());
-    let (app, _repos) = fixture().await;
+    let (app, _repos, db) = fixture_with_db().await;
     let other = custom_skill("Write scope other", Some("p2"));
     let shared = custom_skill("Write scope shared", None);
     let guard = bridge_for("room-a");
@@ -727,6 +727,19 @@ async fn skills_are_written_like_quick_prompts_within_the_token_s_project() {
     let (status, json) = call(&app, "POST", "/api/skills", Some(&token), Some(named)).await;
     assert_eq!(status, 200, "{json}");
 
+    // KT-2089 — a workflow a human runs with this skill.
+    let steps = json!([{"name": "read", "skill_ids": [&own]}]).to_string();
+    db.with_conn(move |conn| {
+        conn.execute(
+            "INSERT INTO workflows(id, name, project_id, trigger_json, steps_json, enabled, created_at, updated_at) \
+             VALUES ('wf-skill', 'wf-skill', 'p1', '{\"type\":\"Manual\"}', ?1, 1, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+            [steps],
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+
     let path = format!("/api/skills/{own}");
     let mut edit = draft.clone();
     edit["content"] = json!("rule two");
@@ -734,6 +747,16 @@ async fn skills_are_written_like_quick_prompts_within_the_token_s_project() {
     assert_eq!(status, 200, "{json}");
     assert_eq!(json["data"]["content"], "rule two", "{json}");
     assert_eq!(json["data"]["project_id"], "p1", "{json}");
+    let changes = "/api/workflows/wf-skill/changes";
+    let (_, json) = call(&app, "GET", changes, None, None).await;
+    let shown = &json["data"]["resources"][0];
+    assert_eq!(shown["kind"], "skill", "{json}");
+    assert_eq!(
+        shown["changes"],
+        json!([{"field": "content", "step": null, "before": "rule one", "after": "rule two"}])
+    );
+    let (_, json) = call(&app, "GET", changes, Some(&token), None).await;
+    assert_ne!(json["success"], true, "{json}");
     let (_, history) = call(&app, "GET", &format!("{path}/history"), Some(&token), None).await;
     assert_eq!(history["data"].as_array().unwrap().len(), 2, "{history}");
     let (status, _) = call(&app, "PUT", &path, Some(&token), Some(edit.clone())).await;

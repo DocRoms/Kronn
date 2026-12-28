@@ -2590,6 +2590,10 @@ pub fn build_router_with_auth(state: AppState, enable_auth: bool) -> Router {
             get(api::workflows::list_auto_disabled),
         )
         .route("/api/workflows/reenable", post(api::workflows::reenable))
+        .route(
+            "/api/workflows/{id}/changes",
+            get(api::workflow_changes::get),
+        )
         // KT-2152 — the review's shown lines approved with one code, then enabled.
         .route(
             "/api/workflows/approve-lines",

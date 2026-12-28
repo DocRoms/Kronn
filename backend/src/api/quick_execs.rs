@@ -495,7 +495,7 @@ pub async fn store_quick_exec_by(
                         anyhow::bail!(CHANGED_MEANWHILE);
                     }
                 }
-                let old_name = current.map(|row| row.name);
+                let old_name = current.as_ref().map(|row| row.name.clone());
                 if insert {
                     crate::db::quick_execs::insert_quick_exec(conn, &saved)?;
                 } else {
@@ -528,6 +528,17 @@ pub async fn store_quick_exec_by(
                         agent,
                         &summary,
                     )?;
+                    if let Some(before) = &current {
+                        crate::core::resource_refs::remember_dependency_before(
+                            conn,
+                            "qe",
+                            &saved.id,
+                            &slugs,
+                            saved.project_id.as_deref(),
+                            before,
+                            agent,
+                        )?;
+                    }
                 }
                 Ok(())
             };

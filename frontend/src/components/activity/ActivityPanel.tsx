@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { Clock, Loader2, Maximize2, Minimize2, Pin, ShieldAlert, Square, TriangleAlert, RotateCcw, XCircle } from 'lucide-react';
 import { newTabClickProps } from '../../lib/newTabNavigation';
 import { insideLayerAbove } from '../../hooks/useDialogFocus';
@@ -38,6 +38,7 @@ import { ActivityFilterChips } from './ActivityFilterChips';
 import { RecentSection } from './RecentSection';
 import { countRecent, recentItems, unreadIds } from './recentItems';
 import type { ActivityAction, ActivityLink, ActivityOverview, ActivityRow } from '../../types/generated';
+import { WorkflowChangesReview } from '../workflows/WorkflowChangesReview';
 import './ActivityPanel.css';
 import { useWidePanel } from '../../lib/widePanel';
 
@@ -74,6 +75,8 @@ const ACTION_ICON = {
   stop: <Square size={10} style={{ fill: 'currentColor' }} aria-hidden="true" />,
   cancel: <XCircle size={11} aria-hidden="true" />,
   resume_now: <RotateCcw size={10} aria-hidden="true" />,
+  // Shown by the row itself, not as an action button.
+  review_changes: null,
 } as const;
 
 const NO_RAIL: never[] = [];
@@ -205,6 +208,7 @@ export function ActivityPanel({
       handlers={handlers}
       onOpenLink={onOpenLink}
       onPerform={perform}
+      onReviewed={onActionSettled}
     />
   );
 
@@ -346,22 +350,30 @@ interface RowItemProps {
   handlers: Readonly<Record<string, ActivityActionHandler>>;
   onOpenLink: (link: ActivityLink) => void;
   onPerform: (row: ActivityRow, action: ActivityAction) => void;
+  onReviewed: (() => void) | undefined;
 }
 
-function ActivityRowItem({ row, now, busy, stale = false, error, handlers, onOpenLink, onPerform }: RowItemProps) {
+function ActivityRowItem({ row, now, busy, stale = false, error, handlers, onOpenLink, onPerform, onReviewed }: RowItemProps) {
   const { t, tp, locale } = useT();
+  const [reviewing, setReviewing] = useState(false);
+  const reviewId = useId();
+  // KT-2089 — a workflow an agent's edit turned off is reviewed inside its row.
+  const changedWorkflow = row.actions.find(action => action.kind === 'review_changes')?.args['workflow_id'];
   const started = new Date(row.started_at).getTime();
   const elapsed = formatDuration(now - started);
   const typeLabel = translateOr(t, `activity.type.${row.type}`, humanizeType(row.type));
   const stateLabel = translateOr(t, `activity.state.${row.state}`, humanizeType(row.state));
   const link = row.link ?? null;
   // A workflow awaiting approval carries its line count as data (KT-2127).
-  const detail = row.type === 'workflow_approval' && row.detail
+  const lineCount = row.type === 'workflow_approval' ? Number(row.detail) : 0;
+  const cause = row.cause ? localizeAutoDisableSummary(row.cause, '', t) : null;
+  const detail = cause && lineCount === 0 ? cause : row.type === 'workflow_approval' && row.detail
     ? (Number(row.detail) > 0 ? tp('activity.detail.workflowApproval', Number(row.detail)) : t('activity.detail.workflowApprovalNone'))
     // KT-2339 — a paused schedule carries the stored summary: worded here.
     : row.type === 'workflow_paused' && row.detail
     ? localizeAutoDisableSummary(row.detail, '', t)
     : row.detail;
+  const reviewed = cause && lineCount > 0 ? cause : null;
   const silentFor = row.last_activity_at ? formatDuration(now - new Date(row.last_activity_at).getTime()) : null;
 
   // A row that needs a decision (a workflow awaiting approval, a run stopped
@@ -413,6 +425,12 @@ function ActivityRowItem({ row, now, busy, stale = false, error, handlers, onOpe
               <span className="activity-row-detail" data-testid="activity-row-detail" title={detail}>{detail}</span>
             </>
           )}
+          {reviewed && (
+            <>
+              <span className="activity-row-sep" aria-hidden="true">·</span>
+              <span className="activity-row-detail" title={reviewed}>{reviewed}</span>
+            </>
+          )}
         </span>
       </span>
       <span
@@ -449,7 +467,7 @@ function ActivityRowItem({ row, now, busy, stale = false, error, handlers, onOpe
           <div className="activity-row-link">{body}</div>
         )}
         {/* The decision is taken where the row points: that is its main action. */}
-        {awaitingApproval && link && (
+        {awaitingApproval && link && (!changedWorkflow || lineCount > 0) && (
           <Button
             size="sm"
             variant="primary"
@@ -497,6 +515,34 @@ function ActivityRowItem({ row, now, busy, stale = false, error, handlers, onOpe
               </button>
             );
           })}
+        </div>
+      )}
+
+      {changedWorkflow && (
+        <div className="activity-row-actions">
+          <Button
+            size="sm"
+            variant={reviewing || lineCount > 0 ? 'neutral' : 'primary'}
+            data-testid="activity-review-changes"
+            aria-expanded={reviewing}
+            aria-controls={reviewId}
+            aria-label={t('activity.action.on', t(reviewing ? 'wf.changes.hide' : 'activity.action.review_changes'), row.title)}
+            disabled={stale}
+            onClick={() => setReviewing(value => !value)}
+          >
+            {t(reviewing ? 'wf.changes.hide' : 'activity.action.review_changes')}
+          </Button>
+        </div>
+      )}
+      {changedWorkflow && (
+        <div id={reviewId} hidden={!reviewing}>
+          {reviewing && (
+            <WorkflowChangesReview
+              workflowId={changedWorkflow}
+              onReenabled={() => onReviewed?.()}
+              onOpen={() => onOpenLink({ target: 'workflow', id: changedWorkflow })}
+            />
+          )}
         </div>
       )}
 

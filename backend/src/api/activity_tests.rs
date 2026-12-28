@@ -602,3 +602,24 @@ fn a_sub_workflow_of_a_listed_workflow_is_reviewed_inside_it_not_as_a_second_row
     assert_eq!(ids, vec!["workflow_approvals:wf-parent"]);
     assert_eq!(rows[0].detail.as_deref(), Some("1"));
 }
+
+#[test]
+fn a_workflow_off_after_an_edit_of_what_it_uses_says_why_and_offers_its_review() {
+    let conn = db();
+    seed_agent_edited_workflow(&conn, "wf-edit", true);
+    let summary = "Quick API « Fetch » edited by Codex";
+    crate::db::workflows::mark_auto_disabled(
+        &conn,
+        "wf-edit",
+        crate::models::AutoDisableReason::DependencyEditedByAgent,
+        "Codex",
+        summary,
+    )
+    .unwrap();
+    let now = overview(&conn, &[]);
+    let found = row(&now, "workflow_approvals:wf-edit");
+    assert_eq!(found.cause.as_deref(), Some(summary));
+    assert_eq!(found.actions.len(), 1);
+    assert_eq!(found.actions[0].kind, ActivityActionKind::ReviewChanges);
+    assert_eq!(found.actions[0].args["workflow_id"], "wf-edit");
+}

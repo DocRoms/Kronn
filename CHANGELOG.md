@@ -209,6 +209,10 @@ Release notes for 0.9.3 and earlier are available in the
 
 ### Fixed
 
+- Workflows: a workflow turned off by an agent's edit says so in the activity
+  panel, shows what the agent changed next to the version you had running, and can
+  be re-enabled there. If anything changed since you read it, Kronn shows the new
+  changes instead of re-enabling (KT-2089).
 - Leaving a form with unsaved input asks first: save it, discard it or keep
   editing. This covers closing it, opening another item, changing page and closing the
   browser tab, for automations, agent instructions, tasks and plugins (KT-1909).

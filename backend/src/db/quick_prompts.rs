@@ -521,27 +521,32 @@ pub fn update_quick_prompt_invalidating(
     agent: Option<&str>,
 ) -> Result<usize> {
     let tx = conn.unchecked_transaction()?;
-    let old_name = tx
-        .query_row(
-            "SELECT name FROM quick_prompts WHERE id = ?1",
-            params![item.id],
-            |row| row.get::<_, String>(0),
-        )
-        .unwrap_or_default();
+    let old = get_quick_prompt(&tx, &item.id)?;
+    let slugs = [
+        crate::core::repository_resources::ascii_slug(
+            old.as_ref().map_or("", |old| old.name.as_str()),
+        ),
+        crate::core::repository_resources::ascii_slug(&item.name),
+    ];
     update_quick_prompt(&tx, item)?;
     let disabled = match agent {
-        Some(agent) => crate::core::resource_refs::disable_workflows_naming(
-            &tx,
-            "prompt",
-            &item.id,
-            &[
-                crate::core::repository_resources::ascii_slug(&old_name),
-                crate::core::repository_resources::ascii_slug(&item.name),
-            ],
-            crate::models::AutoDisableReason::DependencyEditedByAgent,
-            agent,
-            &format!("Quick Prompt « {} » edited by {agent}", item.name),
-        )?,
+        Some(agent) => {
+            let disabled = crate::core::resource_refs::disable_workflows_naming(
+                &tx,
+                "prompt",
+                &item.id,
+                &slugs,
+                crate::models::AutoDisableReason::DependencyEditedByAgent,
+                agent,
+                &format!("Quick Prompt « {} » edited by {agent}", item.name),
+            )?;
+            if let Some(old) = &old {
+                crate::core::resource_refs::remember_dependency_before(
+                    &tx, "prompt", &item.id, &slugs, None, old, agent,
+                )?;
+            }
+            disabled
+        }
         None => 0,
     };
     tx.commit()?;

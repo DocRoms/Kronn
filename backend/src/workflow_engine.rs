@@ -42,6 +42,7 @@ pub mod api {
     pub mod quick_prompts;
     mod quick_save;
     pub mod run_relaunch;
+    pub mod workflow_changes;
     pub mod workflows;
 }
 pub mod core {
