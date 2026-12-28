@@ -1,28 +1,27 @@
 /**
- * 0.8.4 (#285) — Désagentified briefing form.
- *
- * Replaces the conversational briefing flow (which spawned a discussion
- * + 1 LLM call to ask 6 questions) with a direct HTML form. The user
- * fills the 6 fields, hits Save, and the backend writes
- * `docs/briefing.md` byte-for-byte compatible with the conversational
- * output — so the audit Phase 1 reads the same shape regardless of
- * the briefing entry point.
- *
- * Token cost = 0. Latency = a single HTTP roundtrip. The user can
- * still pick the conversational variant if they prefer guidance —
- * both are surfaced side-by-side in ProjectCard.
+ * 0.8.4 (#285) — the project briefing as a plain form: no agent, no token. The
+ * backend writes the answers to `docs/briefing.md`, which every audit step
+ * reads. Five questions are required; everything else is optional and folded
+ * (KT-2720).
  */
 import { withOptionalField } from '../lib/withOptionalField';
 import { refusalWithFallback } from '../lib/userError';
 import { useEffect, useRef, useState } from 'react';
 import { useT } from '../lib/I18nContext';
 import { projects as projectsApi } from '../lib/api';
-import { Save, X, Loader2 } from 'lucide-react';
+import { X } from 'lucide-react';
+import { useAsyncGuard } from '../hooks/useAsyncGuard';
+import { useDirtyForm } from '../hooks/useDirtyForm';
 import type {
   AgentType, BriefingDefaults, BriefingDocLocation, BriefingFact, BriefingProjectAnswers, CrossAuditEstimate, LinkedRepo, ModelTier, ProjectRule,
   SavedBriefing,
 } from '../types/generated';
 import { AGENT_LABELS } from '../lib/constants';
+import { Button } from './ui/Button';
+import { Field } from './ui/Field';
+import { FormFooter } from './ui/FormFooter';
+import { IconButton } from './ui/IconButton';
+import { BriefingChoices } from './BriefingChoices';
 import { formatUsd } from '../lib/audit-cost';
 import { BriefingExistingDocs } from './BriefingExistingDocs';
 import { BriefingProjectRules } from './BriefingProjectRules';
@@ -40,6 +39,20 @@ import {
   trackerTakesKey,
   type BriefingChoiceCard,
 } from './briefingProjectCards';
+import './BriefingForm.css';
+
+/** The five answers an audit needs, in the order they are asked. */
+const REQUIRED_QUESTIONS = [
+  { key: 'purpose', rows: 2, label: 'briefing.q1Purpose', placeholder: 'briefing.q1Placeholder' },
+  { key: 'team', rows: 2, label: 'briefing.q2Team', placeholder: 'briefing.q2Placeholder' },
+  { key: 'maturity', rows: 2, label: 'briefing.q3Maturity', placeholder: 'briefing.q3Placeholder' },
+  { key: 'dependencies', rows: 3, label: 'briefing.q4Dependencies', placeholder: 'briefing.q4Placeholder' },
+  { key: 'traps', rows: 3, label: 'briefing.q5Traps', placeholder: 'briefing.q5Placeholder' },
+] as const;
+type RequiredKey = typeof REQUIRED_QUESTIONS[number]['key'];
+
+/** What the backend stores for a question the user skipped. */
+const NOT_PROVIDED = 'Not provided';
 
 /** KT-1183 — agents a cross-agent audit may use: audit-capable, no named connection. */
 const CROSS_AUDIT_AGENTS: AgentType[] = [
@@ -74,6 +87,8 @@ interface BriefingFormProps {
   tier: ModelTier;
   /** KT-977 — `false` saves the answers only: no review discussion is created. */
   review?: boolean;
+  /** The label of the action; « Save » by default. */
+  submitLabel?: string;
   /** Toast emitter — same shape as the rest of the dashboard. The
    * required (non-optional) kind matches Dashboard's stricter signature. */
   toast: (msg: string, kind: 'success' | 'error' | 'info' | 'warning') => void;
@@ -84,7 +99,7 @@ interface BriefingFormProps {
 }
 
 export function BriefingForm({
-  projectId, onClose, onSaved, agent, tier, review = true, toast, linkedRepos, onLinkedReposChange,
+  projectId, onClose, onSaved, agent, tier, review = true, submitLabel, toast, linkedRepos, onLinkedReposChange,
 }: BriefingFormProps) {
   const { t, locale, tp } = useT();
   const [form, setForm] = useState({
@@ -144,6 +159,7 @@ export function BriefingForm({
   const [lateSaved, setLateSaved] = useState<SavedBriefing | null>(null);
   const [incoming, setIncoming] = useState<{ saved: SavedBriefing; late: boolean } | null>(null);
   const touched = useRef(false);
+  const formRef = useRef<HTMLFormElement>(null);
 
   useEffect(() => {
     let live = true;
@@ -283,47 +299,18 @@ export function BriefingForm({
   /** The human docs block the save until a choice keeps them safe. */
   const existingBlocked = !!humanDocs && !moveToLegacy;
 
-  // KT-1192 — one click: « Not provided » answers, the folder as shown.
-  const saveDefaults = async () => {
-    if (existingBlocked) {
-      toast(t('briefing.existingChoiceRequired'), 'error');
-      return;
-    }
-    setSubmitting(true);
-    try {
-      const notProvided = 'Not provided';
-      await projectsApi.saveBriefing(projectId, {
-        purpose: notProvided,
-        team: notProvided,
-        maturity: notProvided,
-        dependencies: notProvided,
-        traps: notProvided,
-        additional: '',
-        ...(docsDir.trim() ? { docs_dir: docsDir.trim() } : {}),
-        ...(moveToLegacy ? { move_existing_to_legacy: true } : {}),
-      });
-      toast(t('briefing.savedOnlyToast'), 'success');
-      onSaved(null);
-      onClose();
-    } catch (err) {
-      toast(refusalWithFallback(err, t, String(err)), 'error');
-    } finally {
-      setSubmitting(false);
-    }
-  };
+  const [showMissing, setShowMissing] = useState(false);
+  const missing = REQUIRED_QUESTIONS.filter(q => !form[q.key].trim()).map(q => q.key);
+  const dirty = useDirtyForm({
+    current: { form, project, docs, rules, tdToTasks, crossAudit, crossAgents, docsDir, existingChoice },
+  });
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    // Q1-Q5 mandatory, mirror the backend validation so the user gets
-    // an inline error before the round-trip.
-    const missing: string[] = [];
-    if (!form.purpose.trim()) missing.push('purpose');
-    if (!form.team.trim()) missing.push('team');
-    if (!form.maturity.trim()) missing.push('maturity');
-    if (!form.dependencies.trim()) missing.push('dependencies');
-    if (!form.traps.trim()) missing.push('traps');
-    if (missing.length > 0) {
-      toast(t('briefing.missingFields', missing.join(', ')), 'error');
+  /** Saves what is typed. `skipBlanks` keeps every answer and marks only the
+   *  empty questions as not provided (KT-1192, KT-2720). */
+  const send = useAsyncGuard(async (skipBlanks: boolean) => {
+    if (!skipBlanks && missing.length > 0) {
+      setShowMissing(true);
+      formRef.current?.querySelector<HTMLElement>(`[name="briefing-${missing[0]}"]`)?.focus();
       return;
     }
     if (crossAudit && !crossCountOk) {
@@ -334,17 +321,22 @@ export function BriefingForm({
       toast(t('briefing.existingChoiceRequired'), 'error');
       return;
     }
+    const answer = (key: RequiredKey) => (form[key].trim() ? form[key] : NOT_PROVIDED);
     setSubmitting(true);
     try {
-      // 1. Save the answers — writes `docs/briefing.md` + DB notes.
       const projectAnswers = withOptionalField<BriefingProjectAnswers, 'notes'>({
         ...project,
         tracker_key: trackerTakesKey(project.tracker) ? project.tracker_key.trim() : '',
         forge_repo: project.forge === 'unknown' ? '' : project.forge_repo.trim(),
         people: project.people.filter(p => p.name.trim() || p.contact.trim()),
       }, 'notes', cleanFactNotes(project));
-      await projectsApi.saveBriefing(projectId, {
-        ...form,
+      await dirty.hold(() => projectsApi.saveBriefing(projectId, {
+        purpose: answer('purpose'),
+        team: answer('team'),
+        maturity: answer('maturity'),
+        dependencies: answer('dependencies'),
+        traps: answer('traps'),
+        additional: form.additional,
         project: projectAnswers,
         td_to_tasks: tdToTasks,
         existing_docs: { locations: docs },
@@ -352,29 +344,22 @@ export function BriefingForm({
         cross_audit_agents: crossAudit ? crossAgents : [],
         ...(docsDir.trim() ? { docs_dir: docsDir.trim() } : {}),
         ...(moveToLegacy ? { move_existing_to_legacy: true } : {}),
-      });
-      if (!review) {
-        toast(t('briefing.savedOnlyToast'), 'success');
-        onSaved(null);
-        onClose();
-        return;
-      }
-      // 2. Spawn the AI review discussion. The backend now sees the
-      //    pre-filled briefing notes and switches to a short
-      //    "review + clarify" prompt instead of re-asking the 6 Qs.
-      //    If this fails (e.g. no audit-capable agent), we still
-      //    consider the save a success — the answers are persisted,
-      //    the audit can still pick them up.
+      }));
+      dirty.release();
       let discId: string | null = null;
-      try {
-        const { discussion_id } = await projectsApi.startBriefing(projectId, agent, tier);
-        discId = discussion_id;
-      } catch (spawnErr) {
-        console.warn('Briefing review disc could not spawn:', spawnErr);
-        toast(t('briefing.savedButNoDiscToast'), 'warning');
-      }
-      if (discId !== null) {
-        toast(t('briefing.savedToast'), 'success');
+      if (!review || skipBlanks) {
+        toast(t('briefing.savedOnlyToast'), 'success');
+      } else {
+        // The answers are saved whatever happens here: without the review
+        // discussion, the audit still reads them.
+        try {
+          const { discussion_id } = await projectsApi.startBriefing(projectId, agent, tier);
+          discId = discussion_id;
+          toast(t('briefing.savedToast'), 'success');
+        } catch (spawnErr) {
+          console.warn('Briefing review disc could not spawn:', spawnErr);
+          toast(t('briefing.savedButNoDiscToast'), 'warning');
+        }
       }
       onSaved(discId);
       onClose();
@@ -383,129 +368,54 @@ export function BriefingForm({
     } finally {
       setSubmitting(false);
     }
-  };
+  });
+  const close = () => dirty.guard(onClose);
 
   return (
     <form
-      onSubmit={handleSubmit}
+      {...dirty.track}
+      ref={formRef}
+      noValidate
+      onSubmit={e => { e.preventDefault(); void send(false); }}
       className="briefing-form"
-      onChangeCapture={markChanged}
+      onChangeCapture={() => { markChanged(); dirty.track.onChangeCapture(); }}
       onClickCapture={e => {
         // Choice buttons change a value; a click that only focuses a field does not.
         if ((e.target as HTMLElement).closest('[role="radio"], [role="checkbox"]')) markChanged();
+        dirty.track.onClickCapture();
       }}
     >
+      {dirty.dialog}
       <div className="briefing-form-header">
         <h3>{t('briefing.formTitle')}</h3>
-        <button type="button" className="briefing-form-close" onClick={onClose} aria-label={t('common.close')}>
-          <X size={14} />
-        </button>
+        <IconButton size="sm" label={t('common.close')} icon={<X />} onClick={close} />
       </div>
       <p className="briefing-form-intro">{t('briefing.formIntro')}</p>
       {prefilled && <p className="briefing-form-intro" data-testid="briefing-prefilled">{t('briefing.prefilled')}</p>}
       {lateSaved && (
         <div className="briefing-form-notice" role="status" data-testid="briefing-late-prefill">
           <span>{t('briefing.prefillLate')}</span>
-          <button type="button" className="briefing-card-option" onClick={() => applySaved(lateSaved)}>
-            {t('briefing.loadSaved')}
-          </button>
+          <Button size="sm" onClick={() => applySaved(lateSaved)}>{t('briefing.loadSaved')}</Button>
         </div>
       )}
-      <div className="briefing-form-defaults">
-        <button
-          type="button"
-          onClick={() => void saveDefaults()}
-          disabled={submitting || !docsDirLoaded}
-          data-testid="briefing-use-defaults"
+
+      {REQUIRED_QUESTIONS.map(q => (
+        <Field
+          key={q.key}
+          label={t(q.label)}
+          required
+          error={showMissing && !form[q.key].trim() ? t('briefing.answerMissing') : undefined}
         >
-          {t('briefing.useDefaults')}
-        </button>
-        <span className="briefing-form-option-hint">{t('briefing.useDefaultsHint')}</span>
-      </div>
+          <textarea
+            name={`briefing-${q.key}`}
+            rows={q.rows}
+            value={form[q.key]}
+            onChange={e => update(q.key, e.target.value)}
+            placeholder={t(q.placeholder)}
+          />
+        </Field>
+      ))}
 
-      <label>
-        <span className="briefing-form-q">{t('briefing.q1Purpose')}</span>
-        <textarea
-          rows={2}
-          value={form.purpose}
-          onChange={e => update('purpose', e.target.value)}
-          placeholder={t('briefing.q1Placeholder')}
-          required
-        />
-      </label>
-
-      <label>
-        <span className="briefing-form-q">{t('briefing.q2Team')}</span>
-        <textarea
-          rows={2}
-          value={form.team}
-          onChange={e => update('team', e.target.value)}
-          placeholder={t('briefing.q2Placeholder')}
-          required
-        />
-      </label>
-
-      <label>
-        <span className="briefing-form-q">{t('briefing.q3Maturity')}</span>
-        <textarea
-          rows={2}
-          value={form.maturity}
-          onChange={e => update('maturity', e.target.value)}
-          placeholder={t('briefing.q3Placeholder')}
-          required
-        />
-      </label>
-
-      <label>
-        <span className="briefing-form-q">{t('briefing.q4Dependencies')}</span>
-        <textarea
-          rows={3}
-          value={form.dependencies}
-          onChange={e => update('dependencies', e.target.value)}
-          placeholder={t('briefing.q4Placeholder')}
-          required
-        />
-      </label>
-
-      <label>
-        <span className="briefing-form-q">{t('briefing.q5Traps')}</span>
-        <textarea
-          rows={3}
-          value={form.traps}
-          onChange={e => update('traps', e.target.value)}
-          placeholder={t('briefing.q5Placeholder')}
-          required
-        />
-      </label>
-
-      <label>
-        <span className="briefing-form-q">{t('briefing.q6Additional')}</span>
-        <textarea
-          rows={2}
-          value={form.additional}
-          onChange={e => update('additional', e.target.value)}
-          placeholder={t('briefing.q6Placeholder')}
-        />
-      </label>
-
-      <label data-testid="briefing-docs-dir">
-        <span className="briefing-form-q">{t('briefing.docsDir')}</span>
-        <input
-          className="briefing-card-input"
-          value={docsDir}
-          disabled={!docsDirLoaded}
-          placeholder={t('projects.docsLocation.placeholder')}
-          maxLength={255}
-          onChange={e => setDocsDir(e.target.value)}
-          data-testid="briefing-docs-dir-input"
-        />
-        <span className="briefing-form-option-hint" data-testid="briefing-docs-dir-state">
-          {docsDirExists && docsDir.trim()
-            ? t('briefing.docsDirExists', `${normalizedDir}/`)
-            : t('briefing.docsDirHint')}
-          {folder?.kind === 'kronn_managed' && <> {t('briefing.folderKronn')}</>}
-        </span>
-      </label>
       {humanDocs && (
         <fieldset className="briefing-card" data-testid="briefing-existing-docs">
           <legend className="briefing-form-q">{tp('briefing.existingHuman', humanDocs.files, `${normalizedDir}/`)}</legend>
@@ -540,258 +450,297 @@ export function BriefingForm({
         </fieldset>
       )}
 
-      <section className="briefing-project" aria-labelledby="briefing-project-title">
-        <h4 id="briefing-project-title" className="briefing-form-q">{t('briefing.project.title')}</h4>
-        <p className="briefing-form-intro">{t('briefing.project.intro')}</p>
+      <details className="briefing-more" data-testid="briefing-more">
+        <summary>{t('briefing.more')}</summary>
+        <div className="briefing-more-body">
+          <Field label={t('briefing.q6Additional')} optional>
+            <textarea
+              rows={2}
+              value={form.additional}
+              onChange={e => update('additional', e.target.value)}
+              placeholder={t('briefing.q6Placeholder')}
+            />
+          </Field>
 
-        {BRIEFING_PROJECT_CARDS.map(card => (
-          <fieldset key={card.key} className="briefing-card" data-card={card.key}>
-            <legend className="briefing-form-q">{t(card.questionKey)}</legend>
-            <div className="briefing-card-options" role="radiogroup" aria-label={t(card.questionKey)}>
-              {card.options.map(option => {
-                const selected = project[card.key] === option.id;
+          <div data-testid="briefing-docs-dir">
+            <Field
+              label={t('briefing.docsDir')}
+              optional
+              disabled={!docsDirLoaded}
+              help={(
+                <span data-testid="briefing-docs-dir-state">
+                  {docsDirExists && docsDir.trim()
+                    ? t('briefing.docsDirExists', `${normalizedDir}/`)
+                    : t('briefing.docsDirHint')}
+                  {folder?.kind === 'kronn_managed' && <> {t('briefing.folderKronn')}</>}
+                </span>
+              )}
+            >
+              <input
+                value={docsDir}
+                placeholder={t('projects.docsLocation.placeholder')}
+                maxLength={255}
+                onChange={e => setDocsDir(e.target.value)}
+                data-testid="briefing-docs-dir-input"
+              />
+            </Field>
+          </div>
+
+          <section className="briefing-project" aria-labelledby="briefing-project-title">
+            <h4 id="briefing-project-title" className="briefing-form-q">{t('briefing.project.title')}</h4>
+            <p className="briefing-form-intro">{t('briefing.project.intro')}</p>
+
+            {BRIEFING_PROJECT_CARDS.map(card => (
+              <fieldset key={card.key} className="briefing-card" data-card={card.key}>
+                <legend className="briefing-form-q">{t(card.questionKey)}</legend>
+                <BriefingChoices
+                  label={t(card.questionKey)}
+                  value={project[card.key]}
+                  options={card.options.map(option => ({ id: option.id, label: option.literal ?? t(option.labelKey ?? '') }))}
+                  onChoose={id => choose(card.key, id)}
+                />
+                {card.key === 'tracker' && trackerTakesKey(project.tracker) && (
+                  <input
+                    className="briefing-card-input"
+                    aria-label={t('briefing.project.trackerKey')}
+                    placeholder={t('briefing.project.trackerKeyPlaceholder')}
+                    value={project.tracker_key}
+                    maxLength={64}
+                    onChange={e => setProject(p => ({ ...p, tracker_key: e.target.value }))}
+                  />
+                )}
+                {card.key === 'tracker' && trackerTakesKey(project.tracker)
+                  && noteInput('tracker_key', t('briefing.project.trackerKey'))}
+                {card.key === 'forge' && project.forge !== 'unknown' && (
+                  <input
+                    className="briefing-card-input"
+                    aria-label={t('briefing.project.forgeRepo')}
+                    placeholder={t('briefing.project.forgeRepoPlaceholder')}
+                    value={project.forge_repo}
+                    maxLength={140}
+                    onChange={e => setProject(p => ({ ...p, forge_repo: e.target.value }))}
+                  />
+                )}
+                {card.key === 'forge' && project.forge !== 'unknown'
+                  && noteInput('forge_repo', t('briefing.project.forgeRepo'))}
+                {noteInput(card.fact, t(card.questionKey))}
+              </fieldset>
+            ))}
+
+            <fieldset className="briefing-card" data-card="external_docs">
+              <legend className="briefing-form-q">{t('briefing.project.docsQ')}</legend>
+              <div className="briefing-card-options" role="group" aria-label={t('briefing.project.docsQ')}>
+                {BRIEFING_EXTERNAL_DOCS.map(doc => {
+                  const selected = (project.external_docs ?? []).some(d => d.kind === doc.id);
+                  return (
+                    <button
+                      key={doc.id}
+                      type="button"
+                      role="checkbox"
+                      aria-checked={selected}
+                      className={`briefing-card-option${selected ? ' is-selected' : ''}`}
+                      onClick={() => toggleDoc(doc.id)}
+                    >
+                      {t(doc.labelKey)}
+                    </button>
+                  );
+                })}
+              </div>
+              {(project.external_docs ?? []).map(doc => (
+                <input
+                  key={doc.kind}
+                  className="briefing-card-input"
+                  type="url"
+                  aria-label={`${t(BRIEFING_EXTERNAL_DOCS.find(d => d.id === doc.kind)?.labelKey ?? '')} — URL`}
+                  placeholder={t('briefing.project.docsUrlPlaceholder')}
+                  value={doc.url}
+                  maxLength={200}
+                  onChange={e => setDocUrl(doc.kind, e.target.value)}
+                />
+              ))}
+              {noteInput('external_docs', t('briefing.project.docsQ'))}
+            </fieldset>
+
+            <fieldset className="briefing-card" data-card="environments">
+              <legend className="briefing-form-q">{t('briefing.project.envQ')}</legend>
+              <div className="briefing-card-options" role="group" aria-label={t('briefing.project.envQ')}>
+                {BRIEFING_ENVIRONMENTS.map(env => {
+                  const selected = project.environments.some(e => e.kind === env.id);
+                  return (
+                    <button
+                      key={env.id}
+                      type="button"
+                      role="checkbox"
+                      aria-checked={selected}
+                      className={`briefing-card-option${selected ? ' is-selected' : ''}`}
+                      onClick={() => toggleEnv(env.id)}
+                    >
+                      {t(env.labelKey)}
+                    </button>
+                  );
+                })}
+              </div>
+              {project.environments.map(env => (
+                <input
+                  key={env.kind}
+                  className="briefing-card-input"
+                  type="url"
+                  aria-label={`${t(BRIEFING_ENVIRONMENTS.find(e => e.id === env.kind)?.labelKey ?? '')} — URL`}
+                  placeholder={t('briefing.project.envUrlPlaceholder')}
+                  value={env.url}
+                  maxLength={200}
+                  onChange={e => setEnvUrl(env.kind, e.target.value)}
+                />
+              ))}
+              {noteInput('environments', t('briefing.project.envQ'))}
+            </fieldset>
+
+            <fieldset className="briefing-card" data-card="people">
+              <legend className="briefing-form-q">{t('briefing.project.peopleQ')}</legend>
+              <div className="briefing-card-options" role="group" aria-label={t('briefing.project.peopleQ')}>
+                {BRIEFING_ROLES.map(role => {
+                  const selected = project.people.some(p => p.role === role.id);
+                  return (
+                    <button
+                      key={role.id}
+                      type="button"
+                      role="checkbox"
+                      aria-checked={selected}
+                      className={`briefing-card-option${selected ? ' is-selected' : ''}`}
+                      onClick={() => toggleRole(role.id)}
+                    >
+                      {t(role.labelKey)}
+                    </button>
+                  );
+                })}
+              </div>
+              {project.people.map(person => {
+                const roleLabel = t(BRIEFING_ROLES.find(r => r.id === person.role)?.labelKey ?? '');
                 return (
-                  <button
-                    key={option.id}
-                    type="button"
-                    role="radio"
-                    aria-checked={selected}
-                    className={`briefing-card-option${selected ? ' is-selected' : ''}`}
-                    onClick={() => choose(card.key, option.id)}
-                  >
-                    {option.literal ?? t(option.labelKey ?? '')}
-                  </button>
+                  <div key={person.role} className="briefing-card-person">
+                    <input
+                      className="briefing-card-input"
+                      aria-label={`${roleLabel} — ${t('briefing.project.personName')}`}
+                      placeholder={t('briefing.project.personName')}
+                      value={person.name}
+                      maxLength={80}
+                      onChange={e => setPerson(person.role, 'name', e.target.value)}
+                    />
+                    <input
+                      className="briefing-card-input"
+                      aria-label={`${roleLabel} — ${t('briefing.project.personContact')}`}
+                      placeholder={t('briefing.project.personContact')}
+                      value={person.contact}
+                      maxLength={120}
+                      onChange={e => setPerson(person.role, 'contact', e.target.value)}
+                    />
+                  </div>
                 );
               })}
-            </div>
-            {card.key === 'tracker' && trackerTakesKey(project.tracker) && (
-              <input
-                className="briefing-card-input"
-                aria-label={t('briefing.project.trackerKey')}
-                placeholder={t('briefing.project.trackerKeyPlaceholder')}
-                value={project.tracker_key}
-                maxLength={64}
-                onChange={e => setProject(p => ({ ...p, tracker_key: e.target.value }))}
+              {noteInput('people', t('briefing.project.peopleQ'))}
+              <p className="briefing-form-intro">{t('briefing.project.peoplePrivacy')}</p>
+            </fieldset>
+          </section>
+
+          <BriefingExistingDocs projectId={projectId} onChange={setDocs} saved={savedDocs} />
+
+          <BriefingProjectRules key={rulesSeed.key} initial={rulesSeed.rules} onChange={setRules} />
+
+          {linkedRepos && (
+            <section className="briefing-project" aria-labelledby="briefing-linked-title" data-testid="briefing-linked-repos">
+              <h4 id="briefing-linked-title" className="briefing-form-q">{t('briefing.linked.title')}</h4>
+              <p className="briefing-form-intro">{t('briefing.linked.intro')}</p>
+              <ProjectLinkedRepos
+                projectId={projectId}
+                currentRepos={linkedRepos}
+                onUpdate={onLinkedReposChange ?? (() => {})}
+                inlineSuggestions
               />
-            )}
-            {card.key === 'tracker' && trackerTakesKey(project.tracker)
-              && noteInput('tracker_key', t('briefing.project.trackerKey'))}
-            {card.key === 'forge' && project.forge !== 'unknown' && (
-              <input
-                className="briefing-card-input"
-                aria-label={t('briefing.project.forgeRepo')}
-                placeholder={t('briefing.project.forgeRepoPlaceholder')}
-                value={project.forge_repo}
-                maxLength={140}
-                onChange={e => setProject(p => ({ ...p, forge_repo: e.target.value }))}
-              />
-            )}
-            {card.key === 'forge' && project.forge !== 'unknown'
-              && noteInput('forge_repo', t('briefing.project.forgeRepo'))}
-            {noteInput(card.fact, t(card.questionKey))}
-          </fieldset>
-        ))}
+            </section>
+          )}
 
-        <fieldset className="briefing-card" data-card="external_docs">
-          <legend className="briefing-form-q">{t('briefing.project.docsQ')}</legend>
-          <div className="briefing-card-options" role="group" aria-label={t('briefing.project.docsQ')}>
-            {BRIEFING_EXTERNAL_DOCS.map(doc => {
-              const selected = (project.external_docs ?? []).some(d => d.kind === doc.id);
-              return (
-                <button
-                  key={doc.id}
-                  type="button"
-                  role="checkbox"
-                  aria-checked={selected}
-                  className={`briefing-card-option${selected ? ' is-selected' : ''}`}
-                  onClick={() => toggleDoc(doc.id)}
-                >
-                  {t(doc.labelKey)}
-                </button>
-              );
-            })}
-          </div>
-          {(project.external_docs ?? []).map(doc => (
+          <label className="briefing-form-option">
             <input
-              key={doc.kind}
-              className="briefing-card-input"
-              type="url"
-              aria-label={`${t(BRIEFING_EXTERNAL_DOCS.find(d => d.id === doc.kind)?.labelKey ?? '')} — URL`}
-              placeholder={t('briefing.project.docsUrlPlaceholder')}
-              value={doc.url}
-              maxLength={200}
-              onChange={e => setDocUrl(doc.kind, e.target.value)}
+              type="checkbox"
+              checked={tdToTasks}
+              onChange={e => setTdToTasks(e.target.checked)}
+              data-testid="briefing-td-to-tasks"
             />
-          ))}
-          {noteInput('external_docs', t('briefing.project.docsQ'))}
-        </fieldset>
+            <span>
+              <span className="briefing-form-q">{t('briefing.tdToTasks')}</span>
+              <span className="briefing-form-option-hint">{t('briefing.tdToTasksHint')}</span>
+            </span>
+          </label>
 
-        <fieldset className="briefing-card" data-card="environments">
-          <legend className="briefing-form-q">{t('briefing.project.envQ')}</legend>
-          <div className="briefing-card-options" role="group" aria-label={t('briefing.project.envQ')}>
-            {BRIEFING_ENVIRONMENTS.map(env => {
-              const selected = project.environments.some(e => e.kind === env.id);
-              return (
-                <button
-                  key={env.id}
-                  type="button"
-                  role="checkbox"
-                  aria-checked={selected}
-                  className={`briefing-card-option${selected ? ' is-selected' : ''}`}
-                  onClick={() => toggleEnv(env.id)}
-                >
-                  {t(env.labelKey)}
-                </button>
-              );
-            })}
-          </div>
-          {project.environments.map(env => (
+          <label className="briefing-form-option">
             <input
-              key={env.kind}
-              className="briefing-card-input"
-              type="url"
-              aria-label={`${t(BRIEFING_ENVIRONMENTS.find(e => e.id === env.kind)?.labelKey ?? '')} — URL`}
-              placeholder={t('briefing.project.envUrlPlaceholder')}
-              value={env.url}
-              maxLength={200}
-              onChange={e => setEnvUrl(env.kind, e.target.value)}
+              type="checkbox"
+              checked={crossAudit}
+              onChange={e => setCrossAudit(e.target.checked)}
+              data-testid="briefing-cross-audit"
             />
-          ))}
-          {noteInput('environments', t('briefing.project.envQ'))}
-        </fieldset>
-
-        <fieldset className="briefing-card" data-card="people">
-          <legend className="briefing-form-q">{t('briefing.project.peopleQ')}</legend>
-          <div className="briefing-card-options" role="group" aria-label={t('briefing.project.peopleQ')}>
-            {BRIEFING_ROLES.map(role => {
-              const selected = project.people.some(p => p.role === role.id);
-              return (
-                <button
-                  key={role.id}
-                  type="button"
-                  role="checkbox"
-                  aria-checked={selected}
-                  className={`briefing-card-option${selected ? ' is-selected' : ''}`}
-                  onClick={() => toggleRole(role.id)}
-                >
-                  {t(role.labelKey)}
-                </button>
-              );
-            })}
-          </div>
-          {project.people.map(person => {
-            const roleLabel = t(BRIEFING_ROLES.find(r => r.id === person.role)?.labelKey ?? '');
-            return (
-              <div key={person.role} className="briefing-card-person">
-                <input
-                  className="briefing-card-input"
-                  aria-label={`${roleLabel} — ${t('briefing.project.personName')}`}
-                  placeholder={t('briefing.project.personName')}
-                  value={person.name}
-                  maxLength={80}
-                  onChange={e => setPerson(person.role, 'name', e.target.value)}
-                />
-                <input
-                  className="briefing-card-input"
-                  aria-label={`${roleLabel} — ${t('briefing.project.personContact')}`}
-                  placeholder={t('briefing.project.personContact')}
-                  value={person.contact}
-                  maxLength={120}
-                  onChange={e => setPerson(person.role, 'contact', e.target.value)}
-                />
+            <span>
+              <span className="briefing-form-q">
+                {t('briefing.crossAudit.label')}{' '}
+                <span className="briefing-experimental">{t('briefing.crossAudit.experimental')}</span>
+              </span>
+              <span className="briefing-form-option-hint">{t('briefing.crossAudit.hint')}</span>
+            </span>
+          </label>
+          {crossAudit && (
+            <fieldset className="briefing-card" data-card="cross-audit">
+              <legend className="briefing-form-q">{t('briefing.crossAudit.agentsQ')}</legend>
+              <div className="briefing-card-options" role="group" aria-label={t('briefing.crossAudit.agentsQ')}>
+                {CROSS_AUDIT_AGENTS.map(agent => {
+                  const selected = crossAgents.includes(agent);
+                  return (
+                    <button
+                      key={agent}
+                      type="button"
+                      role="checkbox"
+                      aria-checked={selected}
+                      className={`briefing-card-option${selected ? ' is-selected' : ''}`}
+                      onClick={() => toggleCrossAgent(agent)}
+                      data-testid={`briefing-cross-agent-${agent}`}
+                    >
+                      {AGENT_LABELS[agent] ?? agent}
+                    </button>
+                  );
+                })}
               </div>
-            );
-          })}
-          {noteInput('people', t('briefing.project.peopleQ'))}
-          <p className="briefing-form-intro">{t('briefing.project.peoplePrivacy')}</p>
-        </fieldset>
-      </section>
+              <p className="briefing-form-intro" data-testid="briefing-cross-estimate">
+                {!crossCountOk
+                  ? t('briefing.crossAudit.pickAgents')
+                  : estimate && estimate.agents === crossAgents.length
+                    ? estimateText(estimate)
+                    : t('briefing.crossAudit.estimateLoading')}
+              </p>
+              <p className="briefing-form-option-hint">{t('briefing.crossAudit.scope')}</p>
+            </fieldset>
+          )}
 
-      <BriefingExistingDocs projectId={projectId} onChange={setDocs} saved={savedDocs} />
+        </div>
+      </details>
 
-      <BriefingProjectRules key={rulesSeed.key} initial={rulesSeed.rules} onChange={setRules} />
-
-      {linkedRepos && (
-        <section className="briefing-project" aria-labelledby="briefing-linked-title" data-testid="briefing-linked-repos">
-          <h4 id="briefing-linked-title" className="briefing-form-q">{t('briefing.linked.title')}</h4>
-          <p className="briefing-form-intro">{t('briefing.linked.intro')}</p>
-          <ProjectLinkedRepos
-            projectId={projectId}
-            currentRepos={linkedRepos}
-            onUpdate={onLinkedReposChange ?? (() => {})}
-            inlineSuggestions
-          />
-        </section>
+      {!prefilled && missing.length > 0 && (
+        <div className="briefing-form-skip">
+          <Button
+            variant="ghost"
+            onClick={() => void send(true)}
+            disabled={submitting || !docsDirLoaded}
+            data-testid="briefing-use-defaults"
+          >
+            {t('briefing.useDefaults')}
+          </Button>
+          <span className="briefing-form-option-hint">{t('briefing.useDefaultsHint')}</span>
+        </div>
       )}
-
-      <label className="briefing-form-option">
-        <input
-          type="checkbox"
-          checked={tdToTasks}
-          onChange={e => setTdToTasks(e.target.checked)}
-          data-testid="briefing-td-to-tasks"
-        />
-        <span>
-          <span className="briefing-form-q">{t('briefing.tdToTasks')}</span>
-          <span className="briefing-form-option-hint">{t('briefing.tdToTasksHint')}</span>
-        </span>
-      </label>
-
-      <label className="briefing-form-option">
-        <input
-          type="checkbox"
-          checked={crossAudit}
-          onChange={e => setCrossAudit(e.target.checked)}
-          data-testid="briefing-cross-audit"
-        />
-        <span>
-          <span className="briefing-form-q">
-            {t('briefing.crossAudit.label')}{' '}
-            <span className="briefing-experimental">{t('briefing.crossAudit.experimental')}</span>
-          </span>
-          <span className="briefing-form-option-hint">{t('briefing.crossAudit.hint')}</span>
-        </span>
-      </label>
-      {crossAudit && (
-        <fieldset className="briefing-card" data-card="cross-audit">
-          <legend className="briefing-form-q">{t('briefing.crossAudit.agentsQ')}</legend>
-          <div className="briefing-card-options" role="group" aria-label={t('briefing.crossAudit.agentsQ')}>
-            {CROSS_AUDIT_AGENTS.map(agent => {
-              const selected = crossAgents.includes(agent);
-              return (
-                <button
-                  key={agent}
-                  type="button"
-                  role="checkbox"
-                  aria-checked={selected}
-                  className={`briefing-card-option${selected ? ' is-selected' : ''}`}
-                  onClick={() => toggleCrossAgent(agent)}
-                  data-testid={`briefing-cross-agent-${agent}`}
-                >
-                  {AGENT_LABELS[agent] ?? agent}
-                </button>
-              );
-            })}
-          </div>
-          <p className="briefing-form-intro" data-testid="briefing-cross-estimate">
-            {!crossCountOk
-              ? t('briefing.crossAudit.pickAgents')
-              : estimate && estimate.agents === crossAgents.length
-                ? estimateText(estimate)
-                : t('briefing.crossAudit.estimateLoading')}
-          </p>
-          <p className="briefing-form-option-hint">{t('briefing.crossAudit.scope')}</p>
-        </fieldset>
-      )}
-
-      <div className="briefing-form-actions">
-        <button type="button" onClick={onClose} disabled={submitting}>{t('common.cancel')}</button>
-        <button type="submit" className="briefing-form-submit" disabled={submitting}>
-          {submitting
-            ? <><Loader2 size={11} style={{ animation: 'spin 1s linear infinite' }} /> {t('common.saving')}</>
-            : <><Save size={11} /> {review ? t('briefing.saveAndReviewBtn') : t('briefing.saveOnlyBtn')}</>}
-        </button>
-      </div>
+      <FormFooter
+        submitLabel={submitting ? t('common.saving') : submitLabel ?? t(review ? 'briefing.saveAndReviewBtn' : 'briefing.saveOnlyBtn')}
+        onCancel={close}
+        busy={submitting}
+        pinned={false}
+      />
     </form>
   );
 }

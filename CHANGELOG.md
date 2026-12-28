@@ -213,6 +213,9 @@ Release notes for 0.9.3 and earlier are available in the
 
 ### Fixed
 
+- Briefing: the five required questions come first and the rest is folded.
+  Closing with unsaved text asks first, « Skip for now » keeps what was typed,
+  and a missing answer is named beside its question (KT-2720).
 - Tech debt: the reason comes before the decision buttons, which save at once.
   Reading the debts shows that it is loading, and offers a retry when it fails;
   an empty « to reconfirm » list says that nothing is left (KT-2723).

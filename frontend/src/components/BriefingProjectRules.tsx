@@ -6,6 +6,7 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { Plus, X } from 'lucide-react';
 import { useT } from '../lib/I18nContext';
+import { BriefingChoices } from './BriefingChoices';
 import type { ProjectRule, ProjectRuleKind, ProjectRulePatternKind } from '../types/generated';
 import {
   PATTERN_PLACEHOLDERS, RULES_MAX, RULE_PATTERN_KINDS, RULE_PATTERN_MAX, RULE_TEXT_MAX, rowsToRules, rulesToRows, type RuleRow,
@@ -44,20 +45,12 @@ export function BriefingProjectRules({ onChange, initial = [] }: Props) {
         return (
           <fieldset key={row.id} className="briefing-card briefing-rule" data-rule-kind={row.kind}>
             <div className="briefing-rule-head">
-              <div className="briefing-card-options" role="radiogroup" aria-label={t('briefing.rules.kindQ', n)}>
-                {KINDS.map(kind => (
-                  <button
-                    key={kind}
-                    type="button"
-                    role="radio"
-                    aria-checked={row.kind === kind}
-                    className={`briefing-card-option${row.kind === kind ? ' is-selected' : ''}`}
-                    onClick={() => patch(row.id, { kind })}
-                  >
-                    {t(`briefing.rules.kind.${kind}`)}
-                  </button>
-                ))}
-              </div>
+              <BriefingChoices
+                label={t('briefing.rules.kindQ', n)}
+                value={row.kind}
+                options={KINDS.map(kind => ({ id: kind, label: t(`briefing.rules.kind.${kind}`) }))}
+                onChoose={kind => patch(row.id, { kind })}
+              />
               <input
                 className="briefing-card-input briefing-rule-text"
                 aria-label={t('briefing.rules.textLabel', n)}
