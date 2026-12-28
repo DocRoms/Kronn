@@ -1,4 +1,5 @@
 /** KT-1686 — what the install has to say goes to the bell, never above the menu. */
+import { requireAt } from '../../test/requireAt';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, cleanup, waitFor, act } from '@testing-library/react';
 
@@ -42,7 +43,7 @@ describe('useSystemNotices', () => {
     });
     render(<Host />);
     await waitFor(() => expect(kinds()).toEqual(['key_locked']));
-    const [notice] = getNotifications().notices;
+    const notice = requireAt(getNotifications().notices, 0);
     expect(notice.link).toBe('/config/security#settings-recovery');
     expect(notice.args?.[0]).toContain('Anthropic');
     expect(notice.dismiss).toBeUndefined();
@@ -54,7 +55,9 @@ describe('useSystemNotices', () => {
     });
     render(<Host />);
     await waitFor(() => expect(kinds()).toEqual(['key_beside_data', 'credentials_unavailable', 'config_set_aside']));
-    const [, credentials, aside] = getNotifications().notices;
+    const { notices } = getNotifications();
+    const credentials = requireAt(notices, 1);
+    const aside = requireAt(notices, 2);
     expect(credentials.args).toEqual(['disk full']);
     expect(aside.args).toEqual(['kept as config.toml.corrupt.1']);
     dismissNotice(aside.id);
@@ -66,7 +69,7 @@ describe('useSystemNotices', () => {
     render(<Host />);
     await waitFor(() => expect(kinds()).toEqual(['key_beside_data']));
     const before = Date.now();
-    dismissNotice(getNotifications().notices[0].id);
+    dismissNotice(requireAt(getNotifications().notices, 0).id);
     const until = Number(localStorage.getItem(PROTECT_SNOOZE_KEY));
     expect(until).toBeGreaterThanOrEqual(before + PROTECT_SNOOZE_MS);
     expect(kinds()).toEqual([]);
@@ -107,7 +110,7 @@ describe('useSystemNotices', () => {
     version.check.mockResolvedValue({ current: '0.15.2', latest: '0.15.3', up_to_date: false, release_url: 'https://example.test/r' });
     render(<Host />);
     await waitFor(() => expect(kinds()).toEqual(['update_available']));
-    const [notice] = getNotifications().notices;
+    const notice = requireAt(getNotifications().notices, 0);
     expect(notice).toMatchObject({ args: ['0.15.2', '0.15.3'], link: 'https://example.test/r', external: true });
     dismissNotice(notice.id);
     expect(localStorage.getItem(UPDATE_DISMISS_KEY)).toBe('0.15.3');
@@ -129,8 +132,8 @@ describe('useSystemNotices', () => {
     const onDismiss = vi.fn();
     const view = render(<Host resetError="disk full" onDismiss={onDismiss} />);
     await waitFor(() => expect(kinds()).toEqual(['reset_error']));
-    expect(getNotifications().notices[0].args).toEqual(['disk full']);
-    dismissNotice(getNotifications().notices[0].id);
+    expect(requireAt(getNotifications().notices, 0).args).toEqual(['disk full']);
+    dismissNotice(requireAt(getNotifications().notices, 0).id);
     expect(onDismiss).toHaveBeenCalledTimes(1);
     view.rerender(<Host resetError={null} onDismiss={onDismiss} />);
     expect(kinds()).toEqual([]);

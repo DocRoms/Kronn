@@ -40,7 +40,7 @@ function split(): { wide: string; narrow: string } {
 /** The declarations of `selector` in `block`, as a property → value map. */
 function decls(block: string, selector: string): Record<string, string> {
   const out: Record<string, string> = {};
-  for (const [, sel, body] of block.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+  for (const [, sel = '', body = ''] of block.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
     if (!sel.split(',').map(s => s.trim()).includes(selector)) continue;
     for (const d of body.split(';')) {
       const at = d.indexOf(':');

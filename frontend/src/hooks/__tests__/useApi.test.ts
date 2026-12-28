@@ -1,3 +1,4 @@
+import { requireAt } from '../../test/requireAt';
 import { describe, it, expect, vi } from 'vitest';
 import { renderHook, waitFor, act } from '@testing-library/react';
 import { useApi } from '../useApi';
@@ -137,8 +138,8 @@ describe('useApi', () => {
     await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(2));
 
     // Resolve in reverse order: second one first, then first
-    act(() => { resolvers[1]('second'); });
-    act(() => { resolvers[0]('first'); });
+    act(() => { requireAt(resolvers, 1)('second'); });
+    act(() => { requireAt(resolvers, 0)('first'); });
 
     await waitFor(() => expect(result.current.loading).toBe(false));
 

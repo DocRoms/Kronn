@@ -1,3 +1,4 @@
+import { requireAt } from '../../test/requireAt';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, act } from '@testing-library/react';
 import { Button } from '../../components/ui/Button';
@@ -36,8 +37,8 @@ describe('useSolidButtonCheck (KT-1899)', () => {
     rerender(<Screen solid={2} />);
     await settle();
     expect(warn).toHaveBeenCalledTimes(1);
-    expect(warn.mock.calls[0][0]).toContain('2 solid buttons');
-    expect(warn.mock.calls[0][1]).toEqual(['Go 0', 'Go 1']);
+    expect(requireAt(warn.mock.calls, 0)[0]).toContain('2 solid buttons');
+    expect(requireAt(warn.mock.calls, 0)[1]).toEqual(['Go 0', 'Go 1']);
   });
 
   it('counts an open modal dialog as its own screen', async () => {
@@ -71,7 +72,7 @@ describe('useSolidButtonCheck (KT-1899)', () => {
     rerender(<Sections crowded />);
     await settle();
     expect(warn).toHaveBeenCalledTimes(1);
-    expect(warn.mock.calls[0][1]).toEqual(['Save B', 'Test B']);
+    expect(requireAt(warn.mock.calls, 0)[1]).toEqual(['Save B', 'Test B']);
   });
 
   it('ignores hidden buttons and does nothing when disabled', async () => {

@@ -1,3 +1,4 @@
+import { requireAt } from '../../test/requireAt';
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { buildApiMock } from '../../test/apiMock';
@@ -38,7 +39,7 @@ it('retains the visible snapshot while refreshing and after an error', async () 
   await waitFor(() => expect(modelCatalogApi.refresh).toHaveBeenCalledTimes(1));
   await act(async () => reject(new Error('offline')));
   await waitFor(() => expect(result.current.catalogError).toBe(true));
-  expect(result.current.catalog?.targets[0].runtime_target_id).toBe('agent:claude-code');
+  expect(result.current.catalog?.targets[0]?.runtime_target_id).toBe('agent:claude-code');
 });
 
 it('deduplicates overlapping openings of the same target', async () => {
@@ -50,7 +51,7 @@ it('deduplicates overlapping openings of the same target', async () => {
   await waitFor(() => expect(right.result.current.catalog).not.toBeNull());
   expect(modelCatalogApi.refresh).toHaveBeenCalledTimes(1);
   await act(async () => resolve(target({ stale: false, live_refresh_ok: true })));
-  await waitFor(() => expect(right.result.current.catalog?.targets[0].stale).toBe(false));
+  await waitFor(() => expect(right.result.current.catalog?.targets[0]?.stale).toBe(false));
 });
 
 it('does not discover closed selectors, fresh targets or HTTP connections', async () => {
@@ -70,25 +71,25 @@ it('ignores a late catalogue after closing and refetches on a later opening', as
   await waitFor(() => expect(modelCatalogApi.refresh).toHaveBeenCalledTimes(1));
   hook.rerender({ open: false });
   await act(async () => finish(target({ stale: false, live_refresh_ok: true })));
-  expect(hook.result.current.catalog?.targets[0].stale).toBe(true);
+  expect(hook.result.current.catalog?.targets[0]?.stale).toBe(true);
   hook.rerender({ open: true });
   await waitFor(() => expect(modelCatalogApi.refresh).toHaveBeenCalledTimes(2));
-  await waitFor(() => expect(hook.result.current.catalog?.targets[0].stale).toBe(false));
+  await waitFor(() => expect(hook.result.current.catalog?.targets[0]?.stale).toBe(false));
 });
 
 it('rejects a refreshed view belonging to another runtime', async () => {
   vi.mocked(modelCatalogApi.refresh).mockResolvedValue(target({ runtime_target_id: 'http:other', stale: false, live_refresh_ok: true }));
   const { result } = renderHook(() => useModelCatalogSnapshot(true));
   await waitFor(() => expect(result.current.catalogError).toBe(true));
-  expect(result.current.catalog?.targets[0].runtime_target_id).toBe('agent:claude-code');
-  expect(result.current.catalog?.targets[0].stale).toBe(true);
+  expect(result.current.catalog?.targets[0]?.runtime_target_id).toBe('agent:claude-code');
+  expect(result.current.catalog?.targets[0]?.stale).toBe(true);
 });
 
 it('preserves the display label when the refresh response only names the runtime', async () => {
   vi.mocked(modelCatalogApi.refresh).mockResolvedValue(target({ target_label: null, stale: false, live_refresh_ok: true }));
   const { result } = renderHook(() => useModelCatalogSnapshot(true));
-  await waitFor(() => expect(result.current.catalog?.targets[0].stale).toBe(false));
-  expect(result.current.catalog?.targets[0].target_label).toBe('Claude');
+  await waitFor(() => expect(result.current.catalog?.targets[0]?.stale).toBe(false));
+  expect(result.current.catalog?.targets[0]?.target_label).toBe('Claude');
 });
 
 it('bounds concurrent refreshes and leaves HTTP targets untouched', async () => {
@@ -100,9 +101,9 @@ it('bounds concurrent refreshes and leaves HTTP targets untouched', async () => 
   }));
   const { result } = renderHook(() => useModelCatalogSnapshot(true));
   await waitFor(() => expect(modelCatalogApi.refresh).toHaveBeenCalledTimes(2));
-  await act(async () => finishes[0]());
+  await act(async () => requireAt(finishes, 0)());
   await waitFor(() => expect(modelCatalogApi.refresh).toHaveBeenCalledTimes(3));
-  await act(async () => { finishes[1](); finishes[2](); });
+  await act(async () => { requireAt(finishes, 1)(); requireAt(finishes, 2)(); });
   await waitFor(() => expect(result.current.catalog?.targets.every(view => !view.stale)).toBe(true));
 });
 
@@ -117,7 +118,7 @@ it('refreshes a never-refreshed local Ollama its picker names, never a remote HT
   expect(modelCatalogApi.refresh).not.toHaveBeenCalled();
   all.unmount();
   const named = renderHook(() => useModelCatalogSnapshot(true, ['agent:ollama', 'agent:custom']));
-  await waitFor(() => expect(named.result.current.catalog?.targets[0].live_refresh_ok).toBe(true));
+  await waitFor(() => expect(named.result.current.catalog?.targets[0]?.live_refresh_ok).toBe(true));
   expect(modelCatalogApi.refresh).toHaveBeenCalledTimes(1);
   expect(modelCatalogApi.refresh).toHaveBeenCalledWith({ runtime_target_id: 'agent:ollama', agent_type: 'Ollama', force: false });
 });

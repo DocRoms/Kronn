@@ -1,3 +1,4 @@
+import { requireAt } from '../../test/requireAt';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { renderHook, waitFor, act } from '@testing-library/react';
 import { useApi } from '../useApi';
@@ -55,14 +56,14 @@ describe('usePollWhileVisible', () => {
     const pending: Array<(rows: string[]) => void> = [];
     const fetcher = vi.fn(() => new Promise<string[]>(resolve => { pending.push(resolve); }));
     const { result } = renderHook(() => useApi(fetcher, []));
-    await act(async () => { pending[0](['a']); });
+    await act(async () => { requireAt(pending, 0)(['a']); });
     await waitFor(() => expect(result.current.data).toEqual(['a']));
 
     // Two ticks while the first poll is still waiting: the second is skipped.
     act(() => { result.current.pollRefetch(); });
     act(() => { result.current.pollRefetch(); });
     expect(fetcher).toHaveBeenCalledTimes(2);
-    await act(async () => { pending[1](['a', 'b']); });
+    await act(async () => { requireAt(pending, 1)(['a', 'b']); });
     await waitFor(() => expect(result.current.data).toEqual(['a', 'b']));
   });
 
@@ -81,14 +82,14 @@ describe('usePollWhileVisible', () => {
     const pending: Array<(rows: string[]) => void> = [];
     const fetcher = vi.fn(() => new Promise<string[]>(resolve => { pending.push(resolve); }));
     const { result } = renderHook(() => useApi(fetcher, []));
-    await act(async () => { pending[0](['a']); });
+    await act(async () => { requireAt(pending, 0)(['a']); });
     await waitFor(() => expect(result.current.data).toEqual(['a']));
 
     // A slow manual fetch, then a tick: the poll waits for the manual one.
     act(() => { result.current.refetch(); });
     act(() => { result.current.pollRefetch(); });
     expect(fetcher).toHaveBeenCalledTimes(2);
-    await act(async () => { pending[1](['newest']); });
+    await act(async () => { requireAt(pending, 1)(['newest']); });
     await waitFor(() => expect(result.current.data).toEqual(['newest']));
     expect(result.current.loading).toBe(false);
   });

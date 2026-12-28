@@ -13,7 +13,7 @@ export function ToastStack({ toasts, onDismiss, onHide }: {
   onHide: (id: number, hidden: boolean) => void;
 }) {
   const stack = useRef<HTMLDivElement>(null);
-  const newest = toasts.length ? toasts[toasts.length - 1].id : null;
+  const newest = toasts.at(-1)?.id ?? null;
   useLayoutEffect(() => {
     const el = stack.current;
     if (el && newest !== null) el.scrollTop = el.scrollHeight;

@@ -754,6 +754,8 @@ Release notes for 0.9.3 and earlier are available in the
 
 ### Internal
 
+- The React hooks and their tests now pass strict TypeScript index checks.
+  When a dialog loses its last control, Tab can focus the dialog itself (KT-2609).
 - The backend is built with the Rust 2024 edition. Shipped code changes an
   environment variable only at start-up, before any thread (KT-2616).
 - CI runs the access-level E2E specs, and the desktop build fails on any

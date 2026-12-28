@@ -30,6 +30,24 @@ function Harness({ options, onEscapeSpy }: { options?: DialogFocusOptions; onEsc
 afterEach(cleanup);
 
 describe('useDialogFocus (KT-1072)', () => {
+  it('keeps focus in the dialog when the last focusable control disappears', () => {
+    function Waiting({ busy }: { busy: boolean }) {
+      const ref = useDialogFocus();
+      return <div ref={ref} role="dialog">{!busy && <button>Save</button>}</div>;
+    }
+    const { rerender } = render(<Waiting busy={false} />);
+    const button = screen.getByRole('button');
+    expect(button).toHaveFocus();
+    button.blur();
+    rerender(<Waiting busy />);
+    const dialog = screen.getByRole('dialog');
+    for (const shiftKey of [true, false]) {
+      fireEvent.keyDown(document.body, { key: 'Tab', shiftKey });
+      expect(dialog).toHaveAttribute('tabindex', '-1');
+      expect(dialog).toHaveFocus();
+    }
+  });
+
   it('focuses the first control on open', async () => {
     render(<Harness />);
     await userEvent.click(screen.getByText('open'));

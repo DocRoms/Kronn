@@ -42,7 +42,7 @@ describe('useQpChain', () => {
     );
 
     await waitFor(() => expect(result.current.chainableQPs.length).toBe(1));
-    expect(result.current.chainableQPs[0].id).toBe('c1');
+    expect(result.current.chainableQPs[0]?.id).toBe('c1');
     expect(listMock).toHaveBeenCalledOnce();
   });
 

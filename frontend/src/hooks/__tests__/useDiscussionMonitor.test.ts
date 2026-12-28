@@ -1,3 +1,4 @@
+import { requireAt } from '../../test/requireAt';
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useDiscussionMonitor } from '../useDiscussionMonitor';
@@ -45,7 +46,7 @@ describe('discussion monitor reader', () => {
     expect(Socket.instances).toHaveLength(1);
     expect(result.current.items).toEqual(items);
     rerender();
-    const socket = Socket.instances[0];
+    const socket = requireAt(Socket.instances, 0);
     act(() => socket.event({ type: 'discussion_updated', discussion_id: 'elsewhere' }));
     await advance(1000);
     expect(discussions.monitor).toHaveBeenCalledTimes(1);
@@ -65,12 +66,12 @@ describe('discussion monitor reader', () => {
     vi.mocked(discussions.monitor).mockReturnValue(new Promise(done => { resolve = done; }));
     const { result, unmount } = renderHook(() => useDiscussionMonitor(['a', 'b']));
     await advance(0);
-    const signal = vi.mocked(discussions.monitor).mock.calls[0][1]!;
+    const signal = requireAt(vi.mocked(discussions.monitor).mock.calls, 0)[1];
     act(() => result.current.refresh());
     await advance(1000);
     expect(discussions.monitor).toHaveBeenCalledTimes(1);
     unmount();
-    expect(signal.aborted).toBe(true);
+    expect(signal?.aborted).toBe(true);
     expect(vi.getTimerCount()).toBe(0);
     await act(async () => resolve(items));
     await advance(20000);
@@ -88,14 +89,14 @@ describe('discussion monitor reader', () => {
     hide(false); await advance(0);
     expect(discussions.monitor).toHaveBeenCalledTimes(3);
     expect(result.current.error).toBe(false);
-    act(() => Socket.instances[0].close());
+    act(() => requireAt(Socket.instances, 0).close());
     await advance(1000);
     expect(Socket.instances).toHaveLength(2);
-    act(() => Socket.instances[1].open());
+    act(() => requireAt(Socket.instances, 1).open());
     await advance(250);
     expect(discussions.monitor).toHaveBeenCalledTimes(4);
     expect(result.current.connectionState).toBe('connected');
-    expect(Socket.instances[1].sent.map(value => JSON.parse(value).type)).toEqual(['presence']);
+    expect(requireAt(Socket.instances, 1).sent.map(value => JSON.parse(value).type)).toEqual(['presence']);
   });
   it('bounds a hung request and recovers on the next refresh', async () => {
     vi.mocked(discussions.monitor).mockImplementationOnce((_ids, signal) => new Promise((_resolve, reject) => {

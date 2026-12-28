@@ -39,7 +39,7 @@ export function useTaskWorkers(
   // the cap. A read-only catalogue cannot. Never use this as a fallback.
   const canSweep = (row: TaskWorkerCatalogueEntry) => operation === 'launch' && row.worker.kind === 'agent'
     && row.worker.agent_type === 'ClaudeCode' && row.reachable && row.configured
-    && row.reasons.length === 1 && row.reasons[0].code === 'claude_sandbox_catalogue_unsafe';
+    && row.reasons.length === 1 && row.reasons[0]?.code === 'claude_sandbox_catalogue_unsafe';
   const usable = rows.filter(row => row.available || canSweep(row) || (row.worker.kind !== 'cli' && row.reasons.length > 0
     && row.reasons.every(({ code }) => ['quota_exhausted', 'model_unavailable', 'model_not_configured'].includes(code))));
   const candidates = usable.filter(row => row.worker.agent_type === agent);
@@ -54,7 +54,7 @@ export function useTaskWorkers(
     agents: Array.from(new Set(usable.map(row => row.worker.agent_type))),
     fallbacks: rows.filter(row => row.available && row.worker.kind !== 'cli').map(row => row.worker.agent_type),
     sessions, native, needsModel, target: needsModel ? undefined : selected?.worker,
-    sweepReason: selected && canSweep(selected) ? selected.reasons[0].detail : undefined,
+    sweepReason: selected && canSweep(selected) ? selected.reasons[0]?.detail : undefined,
     needsCli: blocked?.worker.kind === 'agent' && blocked.reasons.some(reason => reason.code === 'worker_capability'),
     reason: blocked?.reasons[0]?.detail,
     /** The same reason's code and the agent it names, for the reasons the interface words itself. */
