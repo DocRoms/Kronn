@@ -2102,3 +2102,166 @@ fn a_missing_closed_project_is_refused_in_the_saved_language_by_its_name() {
     );
     assert!(!refused.contains("/srv/projects"), "{refused}");
 }
+
+/// A project whose `docs/` an audit step writes, next to another project.
+fn audit_fixture() -> (tempfile::TempDir, PathBuf, LaunchRoots) {
+    let temp = tempfile::tempdir().unwrap();
+    let base = temp.path().canonicalize().unwrap();
+    let work = base.join("shop");
+    for dir in [
+        "shop/src",
+        "shop/.git",
+        "shop/docs/tech-debt",
+        "shop/docs/site/.git",
+        "other",
+        "tmp",
+        "home",
+    ] {
+        std::fs::create_dir_all(base.join(dir)).unwrap();
+    }
+    std::fs::write(work.join("src/main.rs"), "code").unwrap();
+    std::fs::write(work.join("docs/.env"), "KEY=1").unwrap();
+    // An alias of the document the step writes, and one that leads nowhere.
+    #[cfg(unix)] // creates symlinks through std::os::unix::fs
+    for (name, target) in [("CLAUDE.md", "AGENTS.md"), ("GEMINI.md", "gone.md")] {
+        std::os::unix::fs::symlink(target, work.join("docs").join(name)).unwrap();
+    }
+    let docs = crate::core::audit_docs::AuditDocs::pin(&work, "docs").unwrap();
+    let roots = LaunchRoots {
+        work_dir: work.clone(),
+        codex_home: Some(base.join("home")),
+        temp: vec![base.join("tmp")],
+        write_closed: vec![base.join("other")],
+        audit_docs: Some(docs.roots(std::slice::from_ref(&work)).unwrap()),
+        ..LaunchRoots::default()
+    };
+    (temp, base, roots)
+}
+
+/// KT-2734 — a read-only Codex audit step writes the project's documentation and
+/// nothing else of it. Only where this process may start a sandbox of its own.
+#[cfg(unix)] // runs /bin/sh under sandbox-exec or bwrap: Windows has neither
+#[test]
+#[serial]
+fn a_shell_of_an_audit_step_writes_the_docs_and_nothing_else_of_the_project() {
+    let mechanism = if cfg!(target_os = "macos") {
+        Mechanism::Seatbelt
+    } else {
+        Mechanism::Bubblewrap
+    };
+    if let Err(reason) = mechanism.check_usable() {
+        let missing = format!("a sandbox cannot be applied from here ({reason})");
+        return crate::core::cmd::skip_without_real_sandbox(&missing);
+    }
+    let (_temp, base, roots) = audit_fixture();
+    std::os::unix::fs::symlink(base.join("shop/src"), base.join("shop/docs/link")).unwrap();
+    // Kronn's own files are there when a step starts: `bwrap` closes only what exists.
+    for name in crate::core::audit_docs::STATE_FILES {
+        std::fs::write(base.join("shop/docs").join(name), "{}").unwrap();
+    }
+    let sandbox = match mechanism {
+        Mechanism::Seatbelt => vec![
+            "-p".to_string(),
+            codex_seatbelt_profile(CodexMode::ReadOnly, &roots, &vault()).unwrap(),
+        ],
+        Mechanism::Bubblewrap => codex_bubblewrap_args(CodexMode::ReadOnly, &roots, &[]).unwrap(),
+    };
+    let run = |script: &str| {
+        crate::core::cmd::sync_tool_cmd(mechanism.launcher())
+            .args(&sandbox)
+            .args(["/bin/sh", "-c", script])
+            .current_dir(base.join("shop"))
+            .output()
+            .unwrap()
+            .status
+            .success()
+    };
+    for allowed in [
+        "echo x > docs/overview.md",
+        "echo x > docs/AGENTS.md",
+        "mkdir -p docs/architecture && echo x > docs/architecture/new.md",
+        "echo x > docs/tech-debt/TD-1.md && mv docs/tech-debt/TD-1.md docs/tech-debt/TD-2.md",
+    ] {
+        assert!(run(allowed), "{allowed}");
+    }
+    for refused in [
+        "echo x > README.md",
+        "echo x > src/main.rs",
+        "echo x > .git/config",
+        "echo x > ../other/file",
+        "echo x > docs/link/planted.rs",
+        "echo x > docs/.kronn.json",
+        "echo x > docs/provenance.json",
+        "echo x > docs/.kronn-audit-run.json",
+        "echo x > docs/site/.git/config",
+        "echo x > docs/.env",
+        "mv docs docs-moved",
+        "mv docs/site docs/moved",
+        "mv docs ../tmp/docs",
+    ] {
+        assert!(!run(refused), "{refused}");
+    }
+    // Names that do not exist yet: `bwrap` has no pattern to close them with.
+    if mechanism == Mechanism::Seatbelt {
+        for refused in [
+            "mkdir docs/architecture/.git",
+            "mkdir docs/.Claude",
+            "echo x > docs/.mcp.json",
+        ] {
+            assert!(!run(refused), "{refused}");
+        }
+    }
+    run("ln src/main.rs docs/hard.md && echo x > docs/hard.md");
+    assert_eq!(
+        std::fs::read_to_string(base.join("shop/src/main.rs")).unwrap(),
+        "code",
+        "a second name of a source file is not a way to write it"
+    );
+}
+
+/// Its profile is what lets the step write: it never depends on the vault setting.
+#[test]
+fn only_a_read_only_codex_launch_with_a_folder_opens_audit_docs() {
+    let read_only = LaunchSandbox::Codex(CodexMode::ReadOnly);
+    let with = Ok(OutsideRoom {
+        audit_docs: Some(Default::default()),
+        ..Default::default()
+    });
+    assert!(opens_audit_docs(read_only, &with));
+    assert!(!opens_audit_docs(read_only, &Ok(OutsideRoom::default())));
+    assert!(!opens_audit_docs(read_only, &Err("refused".to_string())));
+    for other in [
+        LaunchSandbox::Codex(CodexMode::WorkspaceWrite),
+        LaunchSandbox::None,
+    ] {
+        assert!(!opens_audit_docs(other, &with));
+    }
+}
+
+#[cfg(unix)] // the sandbox is sandbox-exec or bwrap: Windows has neither
+#[test]
+fn only_a_read_only_launch_opens_the_docs_and_bubblewrap_closes_what_is_in_them() {
+    let (_temp, base, mut roots) = audit_fixture();
+    let docs = base.join("shop/docs");
+    // A state file that is not there could be created: refused, not opened.
+    let missing = codex_bubblewrap_args(CodexMode::ReadOnly, &roots, &[]).unwrap_err();
+    assert!(missing.contains("state file is missing"), "{missing}");
+    for name in crate::core::audit_docs::STATE_FILES {
+        std::fs::write(docs.join(name), "{}").unwrap();
+    }
+    assert!(codex_writable(CodexMode::ReadOnly, &roots).contains(&docs));
+    assert!(!codex_writable(CodexMode::WorkspaceWrite, &roots).contains(&docs));
+    let args = codex_bubblewrap_args(CodexMode::ReadOnly, &roots, &[]).unwrap();
+    let bound = |flag: &str, path: &Path| {
+        let path = path.to_str().unwrap();
+        args.windows(3)
+            .any(|part| part[0] == flag && part[1] == path && part[2] == path)
+    };
+    assert!(bound("--bind", &docs), "{args:?}");
+    for closed in ["site/.git", ".kronn.json", "provenance.json", ".env"] {
+        assert!(bound("--ro-bind", &docs.join(closed)), "{closed}: {args:?}");
+    }
+    assert!(!bound("--bind", &base.join("shop")), "{args:?}");
+    roots.audit_docs = None;
+    assert!(!codex_writable(CodexMode::ReadOnly, &roots).contains(&docs));
+}

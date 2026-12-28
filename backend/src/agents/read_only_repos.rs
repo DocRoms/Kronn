@@ -4214,6 +4214,74 @@ pub fn claude_linked_settings(
     ))
 }
 
+/// Whether the name of `path` is one the rules of [`claude_audit_docs_settings`]
+/// close at any depth, in the letter case they are written in.
+fn closed_by_pattern(path: &Path) -> bool {
+    let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+        return false;
+    };
+    crate::core::audit_docs::CLOSED_NAMES.contains(&name)
+        || SECRET_FILE_GLOBS.iter().any(|glob| {
+            let parts: Vec<&str> = glob.split('*').collect();
+            match parts.as_slice() {
+                [whole] => name == *whole,
+                [start, end] => {
+                    name.len() >= start.len() + end.len()
+                        && name.starts_with(start)
+                        && name.ends_with(end)
+                }
+                ["", middle, ""] => name.contains(middle),
+                _ => false,
+            }
+        })
+}
+
+/// KT-2734 — `settings` with the one folder an audit step writes: its edits are
+/// allowed there and refused on what `docs` closes, on the names a later program
+/// loads and on the secrets. The launch's `dontAsk` mode refuses the rest.
+pub fn claude_audit_docs_settings(
+    settings: Option<String>,
+    docs: &crate::core::audit_docs::AuditDocsRoots,
+) -> Result<String, String> {
+    let mut settings: serde_json::Value = match settings {
+        Some(text) => serde_json::from_str(&text).map_err(|error| error.to_string())?,
+        None => serde_json::json!({}),
+    };
+    let tools = ["Edit", "Write"];
+    let root = claude_rule_text(&docs.dir)?;
+    let allow = tools.map(|tool| rule(tool, &root, "**")).to_vec();
+    let mut deny = secret_rules(&tools, &root);
+    for name in crate::core::audit_docs::CLOSED_NAMES {
+        deny.extend(rules_for_name(&tools, &root, name, true));
+    }
+    for path in &docs.closed {
+        // Named by a pattern above: a path no rule can spell (`[slug]/CLAUDE.md`)
+        // must not refuse the step, nor a long list outgrow the command line.
+        if closed_by_pattern(path) {
+            continue;
+        }
+        let text = claude_rule_text(path)?;
+        for tool in tools {
+            for suffix in ["", "/**"] {
+                deny.push(format!("{tool}(/{text}{suffix})"));
+            }
+        }
+    }
+    for (list, rules) in [("allow", allow), ("deny", deny)] {
+        let kept = &mut settings["permissions"][list];
+        if !kept.is_array() {
+            *kept = serde_json::json!([]);
+        }
+        let kept = kept.as_array_mut().expect("just made an array");
+        for rule in rules.into_iter().map(serde_json::Value::from) {
+            if !kept.contains(&rule) {
+                kept.push(rule);
+            }
+        }
+    }
+    Ok(settings.to_string())
+}
+
 /// KT-2457 — the secrets of the `linked` repositories a Codex audit reads, hidden
 /// one by one where no name pattern holds (`linux`: `bwrap`).
 pub fn codex_linked_hidden(
@@ -5561,6 +5629,22 @@ mod tests {
         assert_eq!(refused.kind(), std::io::ErrorKind::AlreadyExists);
         assert!(!repo.join("nowhere").exists());
         assert_eq!(leftovers(&repo), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_closed_path_no_rule_can_spell_does_not_refuse_an_audit_step() {
+        let dir = PathBuf::from("/w/docs");
+        let docs = |closed: &[&str]| crate::core::audit_docs::AuditDocsRoots {
+            dir: dir.clone(),
+            closed: closed.iter().map(|name| dir.join(name)).collect(),
+        };
+        let given = docs(&["app/[slug]/CLAUDE.md", "keys/client (1).pem", ".kronn.json"]);
+        let settings = claude_audit_docs_settings(None, &given).unwrap();
+        assert!(settings.contains("docs/**/CLAUDE.md)"), "{settings}");
+        assert!(settings.contains("docs/**/*.pem)"), "{settings}");
+        assert!(settings.contains("docs/.kronn.json)"), "{settings}");
+        // One that no pattern closes still refuses it.
+        assert!(claude_audit_docs_settings(None, &docs(&["[other]"])).is_err());
     }
 
     #[cfg(unix)] // the room policy refuses Windows in check_platform

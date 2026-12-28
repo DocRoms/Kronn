@@ -658,7 +658,8 @@ In plain words: one level decides how an agent is held in, whoever starts it.
 - **Audits and step tests.** An audit a human launches runs at the instance level; one an
   agent launches through the bridge runs at the level of its room or run, and at Standard when
   it names neither. Its Claude Code and Codex steps run unconfined only at that Accès complet,
-  read again at each step (a level lowered during the audit confines the next step), and a
+  read again at each step (a level lowered during the audit confines the next step); confined,
+  they write the project's docs root only (docs/gotchas/audit-step-remit.md). A
   native agent starts only there (`an_audit_runs_claude_at_the_level_of_what_launched_it`,
   `an_opencode_audit_an_agent_opened_follows_the_level_of_its_room`). A step's « Test » in the
   workflow editor runs at that workflow's level, which may be lower than the instance's (the

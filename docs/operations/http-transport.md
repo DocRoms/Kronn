@@ -38,8 +38,8 @@ counters through `AgentProcess`, which Full and partial audits consume. Each
 provider response contributes once, even when a stream repeats cumulative usage
 frames. Unreported usage stays unknown. Sums cover reported values only; they
 are not an independent billing reconciliation.
-[src: file: backend/src/agents/runner.rs:10838-10849#cached_prompt_tokens]
-[src: file: backend/src/agents/runner.rs:2324-2331#reported_usage_counters] [src: file: backend/src/agents/runner.rs:12522-12544#task_usage]
+[src: file: backend/src/agents/runner.rs:10889-10900#cached_prompt_tokens]
+[src: file: backend/src/agents/runner.rs:2324-2331#reported_usage_counters] [src: file: backend/src/agents/runner.rs:12573-12595#task_usage]
 A cost the provider reports itself (OpenRouter's `usage.cost`, requested with
 `usage.include` on OpenRouter only; Claude Code's `total_cost_usd`) is summed
 per response as integer micro-USD and exposed by `reported_cost_usd_micros`;
@@ -48,8 +48,8 @@ no cost, the sum is partial and the run's cost is `None` as well.
 [src: file: backend/src/agents/chat_codec.rs:162#cost_usd_micros]
 [src: file: backend/src/agents/runner.rs#request_provider_cost]
 [src: file: backend/src/agents/runner.rs:2321-2326#cost_incomplete]
-[src: file: backend/src/api/audit/full.rs:2244#reported_cost_usd_micros]
-[src: file: backend/src/api/audit/drift.rs:1397#reported_cost_usd_micros]
+[src: file: backend/src/api/audit/full.rs:2245#reported_cost_usd_micros]
+[src: file: backend/src/api/audit/drift.rs:1399#reported_cost_usd_micros]
 
 Audit executors have a separate bounded policy: 64 calls per file mutation tool
 (`write_file`, `edit_file`, `edit_lines`, `insert_after_line`), 48 for
@@ -73,7 +73,7 @@ are not clamped on this wire, and discussion round caps still follow the
 advertised window (KT-998).
 [src: file: backend/src/agents/runner.rs#HOSTED_STEP_CTX_BUDGET]
 [src: file: backend/src/agents/runner.rs#HOSTED_AUDIT_STEP_INPUT_BUDGET]
-[src: file: backend/src/agents/runner.rs:14822-14837#audit_budget_spent]
+[src: file: backend/src/agents/runner.rs:14873-14888#audit_budget_spent]
 
 Full audits check changed documents against the final documentary gate during
 each step. Comma-bundled file references (including a repeated `file:` prefix)
@@ -88,7 +88,7 @@ total (KT-952).
 [src: file: backend/src/api/audit/document_repair.rs#split_verified_citations]
 [src: file: backend/src/core/audit_state.rs#CITATION_ORIGINALS_DIR]
 [src: file: backend/src/api/audit/full.rs:2560-2590#check_attempt]
-[src: file: backend/src/api/audit/full.rs:1900-1904#max_attempts]
+[src: file: backend/src/api/audit/full.rs:1901-1905#max_attempts]
 [src: file: backend/src/api/audit/anti_hallu_enforce.rs#MAX_ATTEMPTS]
 [src: file: backend/src/api/audit/document_repair.rs#feedback]
 
@@ -99,7 +99,7 @@ recomputes the matrix failure from the current index before its first attempt.
 Invalid tables remain blocking, provider errors do not trigger this correction,
 and existing TD files and human sections remain protected (KT-956).
 [src: file: backend/src/api/audit/validation.rs#coverage_repair_feedback]
-[src: file: backend/src/api/audit/full.rs:2451-2470#coverage_repair_feedback]
+[src: file: backend/src/api/audit/full.rs:2452-2471#coverage_repair_feedback]
 
 A failed provider launch finalizes the step with its error and elapsed time.
 If a corrective attempt had already consumed tokens, that usage remains in the

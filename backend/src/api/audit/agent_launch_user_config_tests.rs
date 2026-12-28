@@ -95,7 +95,7 @@ impl ScriptedClaudeOnPath {
         crate::core::test_mode::write_executable(
             &script,
             format!(
-                "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\n{}",
+                "#!/bin/sh\nprintf '%s\\n' \"$* url=$ANTHROPIC_BASE_URL\" >> '{}'\n{}",
                 log.display(),
                 crate::acp::test_support::CLAUDE_TURN_WITH_CACHE
             ),
@@ -524,5 +524,92 @@ async fn a_confined_claude_step_reads_the_linked_repositories_by_rule() {
             assert_eq!(line.contains(&rule), open, "{level:?} {rule}: {line}");
         }
         assert!(!line.contains(&format!("\"Read(/{api})\"")), "{line}");
+    }
+}
+
+// KT-2734 — below Full access a Claude step of a run edits the documentation folder
+// and nothing else, whatever the user's own default mode; a cross-audit call, which
+// pins no folder, and a step at Full access start as before.
+#[tokio::test]
+#[serial_test::serial(acp_adapter_env_toggle, agent_user_config, kronn_templates_env)]
+async fn a_confined_claude_step_edits_the_documentation_folder_only() {
+    use crate::core::docs_location::DocsRoot;
+    use crate::models::{TrustLevel, TrustScope};
+    // Below Full access none of the user's settings are loaded, their sign-in is kept.
+    crate::agents::claude_sign_in::test_settings::set(serde_json::json!({
+        "apiKeyHelper": "/opt/key.sh",
+        "permissions": { "allow": ["Bash(owner)"] },
+        "env": { "ANTHROPIC_BASE_URL": "https://gateway.test" }
+    }));
+    for (level, bind, open) in [
+        (TrustLevel::Standard, true, true),
+        (TrustLevel::Trusted, true, true),
+        (TrustLevel::Standard, false, false),
+        (TrustLevel::Full, true, false),
+    ] {
+        let claude = ScriptedClaudeOnPath::install();
+        let state = fresh_state();
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        std::fs::create_dir(root.join("docs")).unwrap();
+        project_among_others(&state, &root, false).await;
+        let _values = UserConfigValues::set(None).await;
+        state
+            .db
+            .with_conn(move |conn| {
+                crate::db::trust::set_level(conn, TrustScope::Instance, None, level, "t")
+            })
+            .await
+            .unwrap();
+        let launcher = AuditAgentLauncher::for_request(&state, &AgentType::ClaudeCode, None, None)
+            .await
+            .unwrap();
+        launcher.bind_project(PROJECT_ID);
+        launcher.bind_run("run-1");
+        if bind {
+            launcher.bind_docs(&root, &DocsRoot::default_root());
+        }
+        let tokens = state.config.read().await.tokens.clone();
+        let path = root.to_string_lossy().into_owned();
+        let start = || {
+            launcher.start(
+                &AgentType::ClaudeCode,
+                ModelTier::Default,
+                &root,
+                &path,
+                "step",
+                &tokens,
+                None,
+                "docs/AGENTS.md",
+                None,
+            )
+        };
+        let mut process = start().await.expect("the audit agent starts");
+        while process.next_line().await.is_some() {}
+        let started = claude.step_arguments();
+        assert_eq!(started.len(), 1, "{started:?}");
+        for part in [
+            format!("\"Edit(/{path}/docs/**)\",\"Write(/{path}/docs/**)\""),
+            format!("\"Edit(/{path}/docs/.kronn.json)\""),
+            "--permission-mode dontAsk".to_string(),
+            "--setting-sources  --".to_string(),
+            "\"apiKeyHelper\":\"/opt/key.sh\"".to_string(),
+            "url=https://gateway.test".to_string(),
+        ] {
+            assert_eq!(started[0].contains(&part), open, "{part}: {}", started[0]);
+        }
+
+        assert!(!started[0].contains("Bash(owner)"), "{}", started[0]);
+        let on_argv = started[0].rsplit_once(" url=").unwrap().0;
+        assert!(!on_argv.contains("gateway.test"), "{on_argv}");
+
+        // Another folder in its place: refused below Full access, before any start.
+        std::fs::rename(root.join("docs"), root.join("old")).unwrap();
+        std::fs::create_dir(root.join("docs")).unwrap();
+        let again = start().await;
+        assert_eq!(again.is_err(), open, "{level:?} {bind}");
+        if let Err(reason) = again {
+            assert!(reason.contains("was replaced during the audit"), "{reason}");
+        }
     }
 }

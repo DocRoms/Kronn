@@ -366,7 +366,7 @@ rest of the discussion, or keep the partial answer.
 * **In a discussion, the round ceiling is no longer a failure.** The round's calls are
   refused, the model answers with what it has, and the question follows. A workflow step or
   a worker still fails with its reason: there is no one there to answer.
-  [src: file: backend/src/agents/runner.rs:13311-13426#ask_on_ceiling]
+  [src: file: backend/src/agents/runner.rs:13362-13477#ask_on_ceiling]
   [src: file: backend/src/api/discussions/ceilings.rs#ceiling_question]
 
 ## Saved Quick Prompt generation settings (KT-670)
@@ -390,7 +390,7 @@ context fitting; an explicit thinking request removes Kronn's older Qwen
 round trips, rather than defining a total run budget. The provider may refuse
 a setting its selected model does not support. Kronn does not retry by dropping
 the saved control. [src: file: backend/src/agents/generation_settings.rs#apply_http]
-[src: file: backend/src/agents/runner.rs:12034#apply_http]
+[src: file: backend/src/agents/runner.rs:12085#apply_http]
 [src: url: https://docs.ollama.com/api/chat]
 [src: url: https://docs.ollama.com/capabilities/thinking]
 [src: url: https://docs.litellm.ai/docs/completion/input]
@@ -436,7 +436,7 @@ Tiering reduces the initial declaration text, not the context capacity required
 to reach every family. Window reservation counts the whole reachable catalogue,
 including JSON separators, before loading a family. A regression test checks
 exact byte counts and an unchanged window through every family load.
-[src: file: backend/src/agents/runner.rs:8725-8766#reachable_tools_bytes@use]
+[src: file: backend/src/agents/runner.rs:8776-8817#reachable_tools_bytes@use]
 [src: file: backend/src/agents/runner_test_tests_up.rs#the_window_does_not_move_when_a_run_loads_a_tool_family]
 
 ## Audits (KT-924)
@@ -510,8 +510,8 @@ one.
 **Stopping.** An HTTP agent's request and tool loop are a task, not a process:
 killing the lifeline PID does not stop it. A Full audit therefore registers a
 cancellation token per step, and `cancel_audit` trips it
-[src: file: backend/src/api/audit/full.rs:1936-1941#agent_cancels]
-[src: file: backend/src/api/audit/full.rs:4814-4817#agent_cancels]. Since KT-927 the partial audit does
+[src: file: backend/src/api/audit/full.rs:1937-1942#agent_cancels]
+[src: file: backend/src/api/audit/full.rs:4816-4819#agent_cancels]. Since KT-927 the partial audit does
 the same, and so does an ACP agent, whose PID is a lifeline too: see
 [auditing with an ACP agent](audit-acp-agents.md).
 
@@ -652,7 +652,7 @@ undergo the existing clamping. This protects a protocol contract;
 it does not establish model authoring quality. The measured attempts and their
 execution checks are recorded in
 [`native-workflow-2026-09-22.md`](../research/native-workflow-2026-09-22.md).
-[src: file: backend/src/agents/runner.rs:9448-9465#workflow_step_schema]
+[src: file: backend/src/agents/runner.rs:9499-9516#workflow_step_schema]
 [src: file: backend/src/agents/runner_test_tests_up.rs#authoring_schemas_survive_clamping_when_tool_history_fills_the_window]
 
 ### Further capabilities

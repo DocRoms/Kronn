@@ -48,6 +48,7 @@ use std::path::{Path, PathBuf};
 
 use crate::agents::read_only_repos::claude_rule_text;
 use crate::core::artifacts_reach::{ArtifactsReach, ClaudeReach};
+use crate::core::audit_docs::AuditDocsRoots;
 use crate::core::child_env::AgentFamily;
 use crate::core::home_credentials;
 use crate::core::task_worker_sandbox::{
@@ -132,6 +133,8 @@ pub struct LaunchRoots {
     /// Of `write_closed`, the projects the launch reads: a refusal may name
     /// them, never the others (the launch was not given them).
     pub shown_closed: Vec<PathBuf>,
+    /// KT-2734 — the one folder of the project a read-only audit step writes.
+    pub audit_docs: Option<AuditDocsRoots>,
 }
 
 /// KT-2103 (F8), KT-2451 — what a Codex launch outside a room keeps from the
@@ -142,6 +145,8 @@ pub struct OutsideRoom {
     pub write_closed: Vec<PathBuf>,
     /// Of `write_closed`, the projects the launch reads.
     pub shown: Vec<PathBuf>,
+    /// KT-2734 — set for an audit step below Full access only.
+    pub audit_docs: Option<AuditDocsRoots>,
 }
 
 /// KT-2103 (F8) — the registered projects' paths a launch hides: only a Codex
@@ -157,6 +162,15 @@ pub fn registered_hidden_for(
         return Ok(OutsideRoom::default());
     }
     hiding.clone()
+}
+
+/// KT-2734 — a read-only Codex launch that writes its project's documentation: like a
+/// room's, only Kronn's profile lets it, whatever the vault setting or the home hold.
+pub fn opens_audit_docs(sandbox: LaunchSandbox, outside: &Result<OutsideRoom, String>) -> bool {
+    sandbox == LaunchSandbox::Codex(CodexMode::ReadOnly)
+        && outside
+            .as_ref()
+            .is_ok_and(|outside| outside.audit_docs.is_some())
 }
 
 /// KT-2103 — the roots of a Codex room launch beyond the work directory's defaults.
@@ -244,6 +258,7 @@ impl LaunchRoots {
             registered_hidden: Vec::new(),
             write_closed: Vec::new(),
             shown_closed: Vec::new(),
+            audit_docs: None,
         }
     }
 
@@ -781,6 +796,8 @@ fn codex_writable_given(mode: CodexMode, roots: &LaunchRoots) -> Vec<PathBuf> {
         if let Some(room) = &roots.room {
             dirs.extend(room.extra_writable.iter().cloned());
         }
+    } else if let Some(docs) = &roots.audit_docs {
+        dirs.push(docs.dir.clone());
     }
     dirs
 }
@@ -867,7 +884,10 @@ fn codex_read_only_inside(mode: CodexMode, roots: &LaunchRoots) -> Vec<PathBuf> 
         }
         with_real_paths(vec![roots.work_dir.join(".git")])
     } else {
-        Vec::new()
+        // KT-2734 — as they are spelled below the folder, itself resolved: a closed
+        // link must not close the document it leads to.
+        let docs = roots.audit_docs.as_ref();
+        docs.map(|docs| docs.closed.clone()).unwrap_or_default()
     }
 }
 
@@ -931,6 +951,14 @@ pub fn codex_seatbelt_profile(
                 seatbelt_regex_escape(&top)?
             ));
         }
+    }
+    if let (Some(docs), CodexMode::ReadOnly) = (&roots.audit_docs, mode) {
+        let escaped = seatbelt_regex_escape(&docs.dir)?;
+        profile.push_str("(deny file-write*\n");
+        for pattern in crate::core::audit_docs::seatbelt_closed_patterns(&escaped) {
+            profile.push_str(&format!("  (regex #\"{pattern}\")\n"));
+        }
+        profile.push_str(")\n");
     }
     let read_only = codex_read_only_inside(mode, roots);
     let (sealed, reopened) = codex_git_allow_list(mode, roots);
@@ -1001,6 +1029,14 @@ pub fn codex_bubblewrap_args(
     // Nothing in a linked worktree's Git paths outside its tree is meant to be
     // bound writable: a folder under one stays read-only with it.
     let writable = bound_roots(mode, roots);
+    // KT-2734 — `bwrap` mounts only over what exists: a missing state file would
+    // be the agent's to create.
+    if let (Some(docs), CodexMode::ReadOnly) = (&roots.audit_docs, mode) {
+        let state = crate::core::audit_docs::STATE_FILES.iter();
+        if state.map(|name| docs.dir.join(name)).any(|p| !p.is_file()) {
+            return Err(crate::core::audit_docs::Refusal::NotClosable.message());
+        }
+    }
     // KT-2451 — a closed path read-only again under the temp roots, the own roots
     // inside it writable again.
     let (closed, missing): (Vec<PathBuf>, Vec<PathBuf>) =
@@ -1008,7 +1044,11 @@ pub fn codex_bubblewrap_args(
             .into_iter()
             .filter(|path| writable.iter().any(|dir| path.starts_with(dir)))
             .partition(|path| path.exists());
-    let read_only: Vec<PathBuf> = real_paths(codex_read_only_inside(mode, roots))
+    let mut inside = codex_read_only_inside(mode, roots);
+    if mode == CodexMode::ReadOnly {
+        inside.retain(|path| !crate::core::audit_docs::is_link(path));
+    }
+    let read_only: Vec<PathBuf> = real_paths(inside)
         .into_iter()
         .filter(|dir| dir.exists() && !sealed.iter().any(|git| dir.starts_with(git)))
         .collect();
@@ -1611,7 +1651,7 @@ pub fn plugin_launch_confinement() -> Option<LevelConfinement> {
     launch_confinement_for(AgentFamily::Other, LaunchSandbox::None, true)
 }
 
-/// [`launch_confinement_for`] for a Codex room launch: the profile is what lets
+/// [`launch_confinement_for`] for a Codex room launch or audit step: the profile is what lets
 /// it write, so it exists whatever the vault setting says and whether or not the
 /// home holds a store to hide. `None` only when the host has no sandbox, and the
 /// launch then keeps Codex's own read-only sandbox.

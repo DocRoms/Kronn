@@ -146,6 +146,13 @@ pub struct AuditAgentLauncher {
     run_id: std::sync::OnceLock<String>,
     /// The audited project, whose own personal-settings value its agents follow.
     project_id: std::sync::OnceLock<String>,
+    /// KT-2734 — where the run documents the project. Never bound for a
+    /// cross-audit call: its agents write nothing.
+    docs_at: std::sync::OnceLock<(std::path::PathBuf, String)>,
+    /// That folder, pinned before the first step a confined launch may write it.
+    docs: std::sync::OnceLock<
+        Result<crate::core::audit_docs::AuditDocs, crate::core::audit_docs::Refusal>,
+    >,
 }
 
 impl AuditAgentLauncher {
@@ -183,13 +190,15 @@ impl AuditAgentLauncher {
             provenance: Default::default(),
             run_id: std::sync::OnceLock::new(),
             project_id: std::sync::OnceLock::new(),
+            docs_at: std::sync::OnceLock::new(),
+            docs: std::sync::OnceLock::new(),
         }
     }
 
     /// Tag every agent this launcher starts from now on with the run's id. Set
     /// once the run is recorded; a launcher never bound (a cross-audit call)
     /// starts untagged agents.
-    pub(super) fn bind_run(&self, run_id: &str) {
+    pub fn bind_run(&self, run_id: &str) {
         let _ = self.run_id.set(run_id.to_string());
     }
 
@@ -197,6 +206,27 @@ impl AuditAgentLauncher {
     /// "read or ignore the personal settings" value, not only the global one.
     pub fn bind_project(&self, project_id: &str) {
         let _ = self.project_id.set(project_id.to_string());
+    }
+
+    /// Bind the folder the run documents the project in: below Full access, all a
+    /// Claude Code or Codex step may write. Pinned now, and created if missing, only
+    /// when the run is confined: another launch leaves the project as it found it.
+    pub fn bind_docs(&self, project_path: &Path, docs_root: &crate::core::docs_location::DocsRoot) {
+        let at = (project_path.to_path_buf(), docs_root.rel().to_string());
+        let _ = self.docs_at.set(at);
+        if self.http.is_none() && !self.full_access {
+            self.pinned_docs();
+        }
+    }
+
+    fn pinned_docs(
+        &self,
+    ) -> Option<&Result<crate::core::audit_docs::AuditDocs, crate::core::audit_docs::Refusal>> {
+        let (project, rel) = self.docs_at.get()?;
+        Some(
+            self.docs
+                .get_or_init(|| crate::core::audit_docs::AuditDocs::pin(project, rel)),
+        )
     }
 
     /// Launcher for one audit request, held to `opener`'s level (`None`: a
@@ -428,6 +458,20 @@ impl AuditAgentLauncher {
         };
         let Some(http) = &self.http else {
             let access = self.full_level_access(agent_type).await;
+            let confined =
+                !full_access && matches!(agent_type, AgentType::ClaudeCode | AgentType::Codex);
+            let audit_docs = match confined.then(|| self.pinned_docs()).flatten() {
+                Some(Ok(docs)) => {
+                    // `bwrap` closes only what exists: Kronn's records come first.
+                    if cfg!(target_os = "linux") && *agent_type == AgentType::Codex {
+                        crate::core::kronn_state::ensure_file(project_path)?;
+                        crate::core::doc_provenance::ensure_file(project_path)?;
+                    }
+                    Some(docs)
+                }
+                Some(Err(refusal)) => return Err(refusal.message()),
+                None => None,
+            };
             return runner::start_agent_with_config(AgentStartConfig {
                 provenance: Some(self.provenance.clone()),
                 activity,
@@ -443,6 +487,7 @@ impl AuditAgentLauncher {
                 audit_run_id: self.run_id.get().map(String::as_str),
                 user_config_project_id: self.project_id.get().map(String::as_str),
                 linked_checkouts: &linked.open,
+                audit_docs,
                 ..AgentStartConfig::new(agent_type, project_path_str, prompt, tokens, registered)
             })
             .await;

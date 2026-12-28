@@ -807,6 +807,8 @@ pub(crate) async fn run_partial_pipeline(
                 .map(|&n| (n as u32, super::full::step_file_label(&chain[n - 1]).to_string()))
                 .collect(),
         ));
+        // Before the run state is written: it is only where the folder exists.
+        agent_launcher.bind_docs(&project_path, &docs_root);
         {
             let writer = run_state_writer.clone();
             let _ = state.db.with_conn(move |conn| { writer.sync(conn, false); Ok(()) }).await;

@@ -27,6 +27,7 @@ pub mod agents {
     pub use kronn_resources::agents::*;
     pub mod acp_start;
     pub mod chat_codec;
+    pub mod claude_sign_in;
     pub mod generation_settings;
     pub mod ollama_memory;
     pub mod runner;

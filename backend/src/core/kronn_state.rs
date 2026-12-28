@@ -129,6 +129,13 @@ pub struct KronnState {
 }
 
 impl KronnState {
+    /// What [`ensure_file`] writes: Kronn's own notice and no record.
+    pub fn is_placeholder(&self) -> bool {
+        let mut blank = Self::default();
+        blank.touch_readme();
+        *self == blank
+    }
+
     /// Refresh the README to the canonical text — called before every write
     /// so teammates editing by hand get the warning re-injected.
     fn touch_readme(&mut self) {
@@ -195,6 +202,15 @@ pub fn write(project_path: &Path, state: &mut KronnState) -> Result<(), String> 
 
     let path = docs_dir.join(KRONN_STATE_FILENAME);
     crate::core::fs_guard::guarded_replace(project_path, &path, json.as_bytes())
+}
+
+/// Writes the state when there is none, from the legacy evidence: a sandbox closes
+/// only a file that exists.
+pub fn ensure_file(project_path: &Path) -> Result<(), String> {
+    if state_path(project_path).exists() {
+        return Ok(());
+    }
+    write(project_path, &mut load_for_mutation(project_path)?)
 }
 
 fn today_iso() -> String {

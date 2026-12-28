@@ -21944,6 +21944,83 @@ fn the_spawn_refuses_a_confined_codex_launch_hiding_a_path_that_is_not_utf8() {
     );
 }
 
+// KT-2734 — an audit step opened to its documentation starts only behind Kronn's
+// sandbox: with none, Codex would read the project and then write nothing of it.
+#[test]
+fn an_audit_step_no_sandbox_holds_is_refused_before_it_starts() {
+    crate::core::test_mode::in_own_process_async(
+        module_path!(),
+        "an_audit_step_no_sandbox_holds_is_refused_before_it_starts",
+        || async {
+            crate::core::vault_guard::set_test_wrap(false);
+            let args = vec!["exec".to_string(), "-".to_string()];
+            let missing = std::path::Path::new("/kronn-missing-work-dir/gone");
+            let spawned = crate::agents::runner::try_spawn_granted(
+                "codex",
+                Some("@openai/codex"),
+                &args,
+                missing,
+                "OPENAI_API_KEY",
+                None,
+                crate::agents::runner::SpawnIo::Direct(None),
+                None,
+                None,
+                None,
+                None,
+                None,
+                &[],
+                None,
+                crate::core::background_priority::Priority::Normal,
+                false,
+                &[],
+                None,
+                &Ok(crate::core::vault_guard::OutsideRoom {
+                    audit_docs: Some(Default::default()),
+                    ..Default::default()
+                }),
+            );
+            let error = spawned.err().map(|e| e.message).unwrap_or_default();
+            assert!(error.contains("no system sandbox"), "{error}");
+        },
+    );
+}
+
+// KT-2734 — the folder's own refusal reaches the reader even where nothing confines
+// the launch: without it, Codex would start and write none of its documents.
+#[test]
+fn a_refused_documentation_folder_stops_codex_with_no_sandbox_either() {
+    crate::core::test_mode::in_own_process_async(
+        module_path!(),
+        "a_refused_documentation_folder_stops_codex_with_no_sandbox_either",
+        || async {
+            use crate::agents::runner::RegisteredProjects;
+            crate::core::vault_guard::set_test_wrap(false);
+            let work = tempfile::tempdir().unwrap();
+            std::fs::create_dir(work.path().join("docs")).unwrap();
+            let docs = crate::core::audit_docs::AuditDocs::pin(work.path(), "docs").unwrap();
+            let tokens = crate::models::setup::TokensConfig {
+                anthropic: None,
+                openai: None,
+                google: None,
+                keys: Vec::new(),
+                disabled_overrides: Vec::new(),
+            };
+            let registered = RegisteredProjects::Unknown("database locked".into());
+            let path = work.path().to_str().unwrap();
+            let failure = start_agent_classified(AgentStartConfig {
+                mcp_context_override: Some(""),
+                audit_docs: Some(&docs),
+                ..AgentStartConfig::new(&AgentType::Codex, path, "p", &tokens, registered)
+            })
+            .await
+            .err()
+            .expect("a refused folder must stop the launch");
+            assert_eq!(failure.kind, StartFailureKind::Refused, "{failure}");
+            assert!(failure.message.contains("database locked"), "{failure}");
+        },
+    );
+}
+
 // KT-2426: five sibling requests arrive together. A model can only apply
 // the path hints on its following turn. Three separate bad turns still stop.
 #[tokio::test]
