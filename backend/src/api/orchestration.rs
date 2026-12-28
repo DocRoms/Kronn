@@ -23852,6 +23852,8 @@ pub enum TaskWorkerScopeIntent {
 pub struct TaskWorkerCatalogueRequest {
     /// The discussion whose catalogue is read. No caller identity: reading it
     /// has no caller identity requirement, even outside a principal room.
+    /// Empty outside a discussion: no joined CLI is listed (#1187).
+    #[serde(default)]
     pub parent_discussion_id: String,
     /// Optional worker project, checked against this room's current grants.
     pub project_id: Option<String>,
@@ -25444,7 +25446,7 @@ fn with_local_media_source(
     connections
 }
 
-pub(crate) async fn task_worker_catalogue_for_discussion(
+pub async fn task_worker_catalogue_for_discussion(
     state: &AppState,
     parent_discussion_id: &str,
 ) -> Result<crate::models::TaskWorkerCatalogue> {
@@ -25597,6 +25599,53 @@ pub async fn rearm_provider_quota(
     }
 }
 
+/// The connections and agents a host CLI that joined no discussion can choose
+/// from. A project's workers depend on the grants of a discussion, so naming
+/// one is refused here.
+async fn catalogue_outside_a_discussion(
+    state: &AppState,
+    request: &TaskWorkerCatalogueRequest,
+) -> ApiResponse<serde_json::Value> {
+    if request.project_id.is_some() {
+        return ApiResponse::err_coded(
+            ApiErrorCode::Validation,
+            "project_id needs a discussion: join one with disc_join, or leave project_id out",
+        );
+    }
+    match task_worker_catalogue_for_discussion(state, "").await {
+        Ok(catalogue) => {
+            let mut list = compact_worker_catalogue(&catalogue);
+            keep_reason_codes_only(&mut list["workers"]);
+            list["outside_discussion"] = "Joined CLIs are not listed, and a reason is its code \
+                 alone: the details are read inside a discussion. To generate a media here, \
+                 pass `discussion_id` to media_generate (disc_create makes one). A task needs \
+                 disc_join first."
+                .into();
+            ApiResponse::ok(list)
+        }
+        Err(error) => {
+            tracing::warn!("Worker catalogue not read outside a discussion: {error:#}");
+            ApiResponse::err_coded(
+                ApiErrorCode::WorkerCatalog,
+                "the catalogue could not be read: see Kronn's log",
+            )
+        }
+    }
+}
+
+/// A reason's detail can repeat a provider's own error text: outside a
+/// discussion only its code leaves.
+fn keep_reason_codes_only(value: &mut serde_json::Value) {
+    match value {
+        serde_json::Value::Object(fields) => {
+            fields.retain(|key, _| key != "detail" && key != "same_detail_as");
+            fields.values_mut().for_each(keep_reason_codes_only);
+        }
+        serde_json::Value::Array(items) => items.iter_mut().for_each(keep_reason_codes_only),
+        _ => {}
+    }
+}
+
 /// MCP-only worker discovery. Caller identity is injected by the bridge and
 /// authorized against the principal room before any room/session catalogue is
 /// returned.
@@ -25612,10 +25661,7 @@ pub async fn task_worker_catalogue(
 ) -> Json<ApiResponse<serde_json::Value>> {
     let parent = request.parent_discussion_id.trim().to_string();
     if parent.is_empty() {
-        return Json(ApiResponse::err_coded(
-            ApiErrorCode::Validation,
-            "parent_discussion_id is required",
-        ));
+        return Json(catalogue_outside_a_discussion(&state, &request).await);
     }
     let exists = {
         let parent = parent.clone();

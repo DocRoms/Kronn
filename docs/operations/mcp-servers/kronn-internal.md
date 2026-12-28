@@ -980,7 +980,8 @@ modality the generation request would then refuse.
 including ComfyUI, and two counts taken differently contradicted each other.
 [src: file: backend/src/api/orchestration.rs#compact_worker_catalogue]
 
-`agent_list` answers in every discussion, a room or not (0.13.2). Reading the
+`agent_list` answers in every discussion, a room or not (0.13.2), and outside
+one, without the joined CLIs and without `project_id` (0.15.5). Reading the
 catalogue is not a delegation: nothing in it is secret or scoped to one party.
 It used to sit behind the room-membership guard of `task_exec_prepare` and
 `task_exec_launch`, which an agent Kronn launches in a plain discussion can

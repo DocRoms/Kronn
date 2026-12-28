@@ -1858,6 +1858,18 @@ class TaskExecPrincipalSurfaceTests(unittest.TestCase):
         self.assertIn("room agent context is incomplete", str(refused.exception))
         http.assert_not_called()
 
+    def test_agent_list_answers_outside_a_discussion_but_not_for_a_project(self):
+        http = mock.MagicMock(return_value={"success": True, "data": {"workers": []}})
+        unbound = mock.patch.object(self.mod, "_disc_id", side_effect=RuntimeError("no disc bound"))
+        with unbound, mock.patch.object(self.mod, "_session_id_for_caller", return_value=""), \
+             mock.patch.object(self.mod, "_http", http):
+            self.assertEqual(self.mod.call_agent_list({}), {"workers": []})
+            with self.assertRaisesRegex(RuntimeError, "no disc bound"):
+                self.mod.call_agent_list({"project_id": "project-b"})
+        http.assert_called_once_with("POST", "/api/orchestration/tool/workers", {
+            "parent_discussion_id": "", "compact": True,
+        })
+
     def test_model_list_forwards_the_filters_it_declares(self):
         declared = next(t for t in self.mod.TOOLS if t["name"] == "model_list")
         args = {"type": "chat", "free": True, "local": False, "usable": True,
