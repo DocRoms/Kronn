@@ -6209,6 +6209,8 @@ const en: TranslationDict = {
   'orch.exec.roundsUnlimited': '(no limit)',
   'orch.exec.queued': 'Queued: {0} of {1} local task workers are running (Settings › Work › Workers). It starts when a slot frees.',
   'orch.exec.queuedPosition': 'Position {0} in the queue.',
+  'orch.exec.buildAdmission': 'Waiting for a build slot.',
+  'orch.exec.buildWait': 'Waiting for a build slot. The validation joined the queue at position {2} when slot usage was {0}/{1}.',
   'orch.exec.rateLimitWait': 'Rate limited: the worker waits on its own agent for the reset its provider announced. The turn restarts at {0} (Settings › Work › Workers).',
   'orch.extend.current': 'Review rounds used: {0} of {1}.',
   'orch.extend.by': 'Rounds to add',

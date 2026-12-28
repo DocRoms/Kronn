@@ -6165,6 +6165,8 @@ const zh: TranslationDict = {
   "orch.exec.roundsUnlimited": "（无上限）",
   "orch.exec.queued": "排队中：{0}/{1} 个本地任务 worker 正在运行（设置 › 工作 › Workers）。空出名额后将自动开始。",
   "orch.exec.queuedPosition": "队列第 {0} 位。",
+  "orch.exec.buildAdmission": "验证正在等待编译名额。",
+  "orch.exec.buildWait": "验证正在等待编译名额。入队时排在第 {2} 位，已使用 {0}/{1} 个名额。",
   "orch.exec.rateLimitWait": "触发速率限制：worker 在自己的 agent 上等待其提供商公布的解除时间。本轮将于 {0} 重新开始（设置 › 工作 › Workers）。",
   "orch.extend.current": "已用评审轮数：{0} / {1}。",
   "orch.extend.by": "增加的轮数",

@@ -9,7 +9,7 @@ import type {
 } from '../types/generated';
 import { allowedActions } from '../lib/orch-actions';
 import { isUnlimitedRounds, roundsLimitLabel } from '../lib/reviewRounds';
-import { parseTaskWorkerQueue } from '../lib/taskWorkers';
+import { parseBuildQueue, parseTaskWorkerQueue } from '../lib/taskWorkers';
 import { formatRateLimitRestart, parseRateLimitWait } from '../lib/rateLimitWait';
 import { formatWarmingStepDuration } from '../lib/warmingStepDuration';
 
@@ -106,13 +106,11 @@ export function TaskExecutionCard({
   const splitCoversAll = split !== null && split.messages >= usage.in_app_messages;
   // KT-1632 — a launch held by the cap on local task workers says why and where
   // it stands, instead of looking like a worker that never starts.
-  const queue = detail.progress?.phase === 'queued'
-    ? parseTaskWorkerQueue(detail.progress.reason)
-    : null;
+  const waitReason = detail.progress?.phase === 'queued' ? detail.progress.reason : null;
+  const queue = parseTaskWorkerQueue(waitReason);
+  const buildWait = parseBuildQueue(waitReason);
   // KT-2117 — a worker waiting on its own agent for the reset its provider announced.
-  const rateLimitWait = detail.progress?.phase === 'queued'
-    ? parseRateLimitWait(detail.progress.reason)
-    : null;
+  const rateLimitWait = parseRateLimitWait(waitReason);
   // KT-1727 — where the build time went, to compare one lot with the next.
   const buildTiming = detail.build_timing;
   const latestBuild = buildTiming?.latest_validations;
@@ -298,6 +296,14 @@ export function TaskExecutionCard({
           {detail.progress.queue_position != null && (
             <> {t('orch.exec.queuedPosition', detail.progress.queue_position)}</>
           )}
+        </p>
+      )}
+
+      {buildWait && (
+        <p className="orch-exec-queued" data-testid="orch-exec-build-wait">
+          {buildWait === 'admission'
+            ? t('orch.exec.buildAdmission')
+            : t('orch.exec.buildWait', buildWait.running, buildWait.cap, buildWait.position)}
         </p>
       )}
 
