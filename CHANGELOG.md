@@ -221,6 +221,9 @@ Release notes for 0.9.3 and earlier are available in the
 
 ### Fixed
 
+- Audit: Claude Code, Codex and the other command-line agents run each step on the
+  model chosen in Settings for the tier; they used the catalogue's own proposal.
+  A step whose provider refused the model now names it (KT-2732).
 - Audit: the running step no longer ends on a separator with nothing after it (KT-1497).
 - Audit: the project shows its audit state at once. The doc state says whether it
   is being checked, was never measured or could not be read, instead of

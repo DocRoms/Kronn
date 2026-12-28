@@ -240,12 +240,41 @@ pub(crate) fn companion_repair_feedback(project_path: &Path, target_file: &str) 
     ))
 }
 
+/// Whether a provider refused the model it was asked for. Nothing of the line is
+/// kept: it may hold a prompt, a path or a secret. The `launched` identifier is
+/// taken out first, so every wording reads « model is not supported ».
+fn model_was_refused(line: &str, launched: Option<&str>) -> bool {
+    let bare = match launched {
+        Some(model) => line.replace(model, " "),
+        None => line.to_string(),
+    };
+    let words = bare
+        .to_ascii_lowercase()
+        .replace(['\'', '`', '"'], " ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    [
+        "model is not supported",
+        "model is not available",
+        "model not found",
+        "model was not found",
+        "model does not exist",
+        "model requires a newer version",
+        "model_not_found",
+        "refused model",
+    ]
+    .iter()
+    .any(|refusal| words.contains(refusal))
+}
+
 /// Retain safe provider and tool-budget causes alongside the artifact failure.
 /// A recovered ceiling or negotiated provider fallback does not fail a good step.
 pub fn with_http_diagnostics(
     success: bool,
     warning: Option<StepValidationWarning>,
     stderr: &[String],
+    launched_model: Option<&str>,
 ) -> Option<StepValidationWarning> {
     if success {
         return warning;
@@ -267,6 +296,15 @@ pub fn with_http_diagnostics(
             cause.push_str(&format!(" (reset at {})", at.to_rfc3339()));
         }
         causes.push(cause);
+    } else if stderr
+        .iter()
+        .any(|line| model_was_refused(line, launched_model))
+    {
+        // Kronn names the model it asked for, never one read from the line.
+        let model = launched_model.map_or_else(String::new, |model| format!(" `{model}`"));
+        causes.push(format!(
+            "The provider refused the model{model}: choose another one for this agent in Settings"
+        ));
     }
     if let Some(report) = crate::agents::runner::parse_ceiling_report(stderr) {
         let mut limits: Vec<_> = report
@@ -2427,11 +2465,42 @@ mod tests {
     #[test]
     fn failed_audit_preserves_quota_without_echoing_provider_output() {
         let trace = vec!["private: HTTP 429 Too Many Requests, retry-after: 180".into()];
-        let warning = with_http_diagnostics(false, None, &trace).unwrap();
+        let warning = with_http_diagnostics(false, None, &trace, None).unwrap();
         assert!(warning.reason.contains("rate limit exceeded"));
         assert!(warning.reason.contains("reset at"));
         assert!(!warning.reason.contains("private"));
-        assert!(with_http_diagnostics(true, None, &trace).is_none());
+        assert!(with_http_diagnostics(true, None, &trace, None).is_none());
+    }
+
+    #[test]
+    fn failed_audit_names_the_model_it_asked_for_and_nothing_of_the_line() {
+        let asked = Some("vendor-9.1-big");
+        for line in [
+            "ACP prompt failed: private: The 'vendor-9.1-big' model is not supported with this account.",
+            "private: Codex refused model `vendor-9.1-big`: it requires a newer version of the CLI",
+            "error: private: model \"vendor-9.1-big\" not found",
+            "private: the model `vendor-9.1-big` does not exist",
+        ] {
+            let warning = with_http_diagnostics(false, None, &[line.into()], asked).unwrap();
+            assert!(warning.reason.contains("`vendor-9.1-big`"), "{line}");
+            assert!(!warning.reason.contains("private"), "{line}");
+            assert!(with_http_diagnostics(true, None, &[line.into()], asked).is_none());
+        }
+        // Kronn did not choose the model: it is not guessed from the line.
+        let line = "The 'private-name' model is not supported";
+        let warning = with_http_diagnostics(false, None, &[line.into()], None).unwrap();
+        assert!(!warning.reason.contains("private-name") && !warning.reason.contains('`'));
+        for line in [
+            "file 'private.txt' model configuration not found",
+            "the file 'notes.md' was not found by the model",
+            "{\"model\":\"vendor-9\",\"error\":\"not found\"}",
+            "The 'vendor-9.1-big' model answered",
+        ] {
+            assert!(
+                with_http_diagnostics(false, None, &[line.into()], asked).is_none(),
+                "{line}"
+            );
+        }
     }
 
     #[test]
@@ -2449,14 +2518,15 @@ mod tests {
                 repaired: false,
             }),
             &trace,
+            None,
         )
         .unwrap();
         assert!(warning.reason.contains("docs/index.md is missing"));
         assert!(warning.reason.contains("write_file: 64 calls"));
         assert!(warning.reason.contains("resume this step"));
         assert!(!warning.reason.contains("sensitive output"));
-        assert!(with_http_diagnostics(true, None, &trace).is_none());
-        assert!(with_http_diagnostics(false, None, &[]).is_none());
+        assert!(with_http_diagnostics(true, None, &trace, None).is_none());
+        assert!(with_http_diagnostics(false, None, &[], None).is_none());
     }
 
     /// KT-1388 — docroms D04: the SSH host-key signals dismissed as a false

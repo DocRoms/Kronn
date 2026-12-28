@@ -22,10 +22,8 @@ use crate::models::{AgentType, ModelTier, ModelTiersConfig, TokensConfig};
 use crate::AppState;
 
 /// What an HTTP provider reads from Settings. Snapshotted once per audit, so every
-/// step of a run resolves the same models and endpoints even if Settings change
-/// underneath it.
+/// step of a run resolves the same endpoints even if Settings change underneath it.
 pub struct HttpSettings {
-    model_tiers: ModelTiersConfig,
     endpoints: HttpEndpoints,
     ollama_context_overrides: HashMap<String, u64>,
     request_timeout: Duration,
@@ -40,7 +38,6 @@ impl HttpSettings {
             cfg.server.agent_global_timeout_min
         };
         Self {
-            model_tiers: cfg.agents.model_tiers.clone(),
             endpoints: HttpEndpoints::from_agents(&cfg.agents),
             ollama_context_overrides: cfg.server.ollama_context_overrides.clone(),
             request_timeout: Duration::from_secs(
@@ -120,6 +117,9 @@ impl StreamTurns {
 
 pub struct AuditAgentLauncher {
     state: AppState,
+    /// The models Settings give each tier, for every agent family. Snapshotted
+    /// like [`HttpSettings`], and what `run_model` calls configured.
+    model_tiers: ModelTiersConfig,
     /// `None` for a CLI agent: its spawn is left exactly as it always was.
     pub http: Option<HttpSettings>,
     /// The agent runs inside Kronn's ACP host: OpenCode and the other native ACP
@@ -171,8 +171,10 @@ impl AuditAgentLauncher {
         );
         // A native agent's switch is its enable: its reach is the broker's.
         let full_access = route != crate::acp::AcpProductionRoute::NativeAcp;
+        let model_tiers = state.config.read().await.agents.model_tiers.clone();
         Self {
             state: state.clone(),
+            model_tiers,
             http,
             acp,
             full_access,
@@ -257,9 +259,18 @@ impl AuditAgentLauncher {
             .map(|(connection, _)| connection.id.clone())
     }
 
+    /// The model a step asks its provider for, as [`Self::start`] resolves it.
+    /// `None`: the agent's own default.
+    pub(super) fn step_model(&self, agent: &AgentType, tier: ModelTier) -> Option<String> {
+        let connection = self.connection.as_ref().and_then(|(connection, _)| {
+            crate::http_transport::connection_tier_model(connection, tier)
+        });
+        runner::effective_model_flag(connection.as_deref(), agent, tier, Some(&self.model_tiers))
+    }
+
     /// The run's model as recorded on `audit_runs.model`: observed by any of its
     /// steps so far, else the one Settings or the named connection configure.
-    pub(super) async fn run_model(&self, agent: &AgentType, tier: ModelTier) -> Option<String> {
+    pub(super) fn run_model(&self, agent: &AgentType, tier: ModelTier) -> Option<String> {
         let observed = self
             .provenance
             .lock()
@@ -272,13 +283,7 @@ impl AuditAgentLauncher {
             crate::http_transport::connection_tier_model(connection, tier)
         }) {
             Some(model) => Some(model),
-            None => match &self.http {
-                Some(http) => runner::configured_model_flag(agent, tier, Some(&http.model_tiers)),
-                None => {
-                    let tiers = self.state.config.read().await.agents.model_tiers.clone();
-                    runner::configured_model_flag(agent, tier, Some(&tiers))
-                }
-            },
+            None => runner::configured_model_flag(agent, tier, Some(&self.model_tiers)),
         };
         run_model_label(&[], configured.as_deref())
     }
@@ -429,6 +434,7 @@ impl AuditAgentLauncher {
                 full_access,
                 access: access.as_ref(),
                 tier,
+                model_tiers: Some(&self.model_tiers),
                 // A CLI agent reaches the project through its own filesystem;
                 // native tools stay absent rather than inherited by omission.
                 tools: None,
@@ -460,7 +466,7 @@ impl AuditAgentLauncher {
                     linked.open.clone(),
                 ),
             ),
-            model_tiers: Some(&http.model_tiers),
+            model_tiers: Some(&self.model_tiers),
             http_endpoints: Some(&http.endpoints),
             ollama_context_overrides: Some(&http.ollama_context_overrides),
             http_request_timeout: Some(http.request_timeout),

@@ -7877,6 +7877,7 @@ async fn permanent_quota_failure_after_a_mutating_tool_is_not_retried() {
             repaired: false,
         }),
         &trace,
+        None,
     )
     .expect("the audit retains its provider failure");
     assert!(warning.reason.contains("429"), "{}", warning.reason);
