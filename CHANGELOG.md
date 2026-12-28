@@ -213,6 +213,9 @@ Release notes for 0.9.3 and earlier are available in the
 
 ### Fixed
 
+- Tech debt: the reason comes before the decision buttons, which save at once.
+  Reading the debts shows that it is loading, and offers a retry when it fails;
+  an empty « to reconfirm » list says that nothing is left (KT-2723).
 - Interface: buttons, fields and lists use the application font everywhere; some
   screens drew them in Arial (KT-2721).
 - Workers: the task card words each execution status in your language, instead

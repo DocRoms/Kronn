@@ -107,6 +107,9 @@ describe('TechDebtReview', () => {
       gate: { blocking_total: 2, blocking_settled: 1, met: false, open_disputes: 0 },
     });
     setup();
+    // The reason is read and typed before the button that saves the decision.
+    expect(screen.getByPlaceholderText('techDebt.detail.reasonPlaceholder')
+      .compareDocumentPosition(screen.getByTestId('td-decide-confirm'))).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     fireEvent.change(screen.getByPlaceholderText('techDebt.detail.reasonPlaceholder'), {
       target: { value: '  Choix voulu  ' },
     });

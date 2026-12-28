@@ -68,6 +68,12 @@ describe('DocReconfirm', () => {
     expect(container.innerHTML).toBe('');
   });
 
+  it('says nothing is left when the docs were handled elsewhere', async () => {
+    provenance().mockResolvedValue(report([]));
+    render(<DocReconfirm project={PROJECT} auditActive={false} toast={vi.fn()} open hideTrigger />);
+    expect(await screen.findByTestId('doc-reconfirm-empty')).toHaveTextContent('docReconfirm.empty');
+  });
+
   it('stays hidden and fetches nothing during an audit', () => {
     render(<DocReconfirm project={PROJECT} auditActive toast={vi.fn()} />);
     expect(provenance()).not.toHaveBeenCalled();

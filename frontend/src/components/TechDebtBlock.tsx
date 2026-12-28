@@ -7,6 +7,8 @@ import { useAsyncGuard } from '../hooks/useAsyncGuard';
 import type { AgentDetection, ModelTiersConfig, Project, TdReviewList } from '../types/generated';
 import { TdProgressBar } from './TdProgressBar';
 import { Button } from './ui/Button';
+import { LoadingState } from './ui/LoadingState';
+import { Notice } from './ui/Notice';
 import './TechDebt.css';
 
 const TechDebtReview = lazy(() => import('./TechDebtReview').then(m => ({ default: m.TechDebtReview })));
@@ -101,9 +103,20 @@ function useTechDebtList(
   return { list, error, reload, validate };
 }
 
+function TechDebtLoadError({ error, onRetry }: { error: string; onRetry: () => void }) {
+  const { t } = useT();
+  return (
+    <Notice tone="danger" testId="td-load-error" action={{ label: t('auditTimeline.error.retry'), onClick: onRetry, testId: 'td-load-retry' }}>
+      {t('techDebt.loadError', error)}
+    </Notice>
+  );
+}
+
 interface TechDebtReviewButtonProps extends Pick<TechDebtBlockProps,
   'project' | 'agents' | 'modelTiers' | 'toast' | 'onOpenDiscussion' | 'onNavigate'> {
   list: TdReviewList;
+  /** Why the last read failed; the list then shows what was read before. */
+  error: string | null;
   onReload: () => Promise<void>;
   onValidate: () => Promise<unknown>;
   testId: string;
@@ -111,7 +124,7 @@ interface TechDebtReviewButtonProps extends Pick<TechDebtBlockProps,
 
 /** The control that opens the tech-debt review screen: the overview and the audit timeline both render this one. */
 function TechDebtReviewButton({
-  project, list, agents, modelTiers, toast, onReload, onValidate, onOpenDiscussion, onNavigate, testId,
+  project, list, agents, modelTiers, toast, error, onReload, onValidate, onOpenDiscussion, onNavigate, testId,
 }: TechDebtReviewButtonProps) {
   const { t } = useT();
   const [open, setOpen] = useState(false);
@@ -119,6 +132,7 @@ function TechDebtReviewButton({
 
   return (
     <>
+      {error && !open && <TechDebtLoadError error={error} onRetry={() => void onReload()} />}
       {/* KT-1899 — a secondary action: the screen's solid one is the next audit step. */}
       <Button className="td-review-btn" data-testid={testId} onClick={() => setOpen(true)}>
         {remaining > 0 ? t('techDebt.open', remaining) : t('techDebt.openAll')}
@@ -131,6 +145,7 @@ function TechDebtReviewButton({
             agents={agents}
             {...(modelTiers === undefined ? {} : { modelTiers })}
             toast={toast}
+            alert={error && <TechDebtLoadError error={error} onRetry={() => void onReload()} />}
             onReload={onReload}
             onValidate={() => onValidate()}
             onClose={() => setOpen(false)}
@@ -169,6 +184,7 @@ export function TechDebtTimelineEntry({
           agents={agents}
           {...(modelTiers === undefined ? {} : { modelTiers })}
           toast={toast}
+          error={error}
           onReload={reload}
           onValidate={validate}
           onOpenDiscussion={onOpenDiscussion}
@@ -176,8 +192,8 @@ export function TechDebtTimelineEntry({
           testId="audit-timeline-td-open-review"
         />
       ) : error ? (
-        <span className="td-block-error">{t('techDebt.loadError', error)}</span>
-      ) : null}
+        <TechDebtLoadError error={error} onRetry={() => void reload()} />
+      ) : <LoadingState size="sm" message={t('techDebt.loading')} />}
       <span className="td-timeline-sep" aria-hidden="true">·</span>
       <button type="button" className="td-link-btn" data-testid="audit-timeline-td-open-file" onClick={onOpenFile}>
         <FileText size={12} /> {t('auditTimeline.validated.openFile')}
@@ -198,11 +214,18 @@ export function TechDebtBlock({
   if (error && !list) {
     return (
       <section className="td-block" data-testid="td-block">
-        <div className="td-block-error">{t('techDebt.loadError', error)}</div>
+        <TechDebtLoadError error={error} onRetry={() => void reload()} />
       </section>
     );
   }
-  if (!list || list.items.length === 0) return null;
+  if (!list) {
+    return (
+      <section className="td-block" data-testid="td-block-loading">
+        <LoadingState size="sm" message={t('techDebt.loading')} />
+      </section>
+    );
+  }
+  if (list.items.length === 0) return null;
 
   const total = list.items.length;
   const remaining = list.counts.pending + list.counts.deferred;
@@ -261,6 +284,7 @@ export function TechDebtBlock({
           agents={agents}
           {...(modelTiers === undefined ? {} : { modelTiers })}
           toast={toast}
+          error={error}
           onReload={reload}
           onValidate={validate}
           onOpenDiscussion={onOpenDiscussion}
