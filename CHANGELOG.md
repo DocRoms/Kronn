@@ -213,6 +213,8 @@ Release notes for 0.9.3 and earlier are available in the
 
 ### Fixed
 
+- Interface: buttons, fields and lists use the application font everywhere; some
+  screens drew them in Arial (KT-2721).
 - Workers: the task card words each execution status in your language, instead
   of the internal English name (KT-2717).
 - Settings and workflows: the last two texts that called the middle model tier

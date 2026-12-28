@@ -16,6 +16,9 @@
 /* ── Reset ──────────────────────────────────────────────────────────────── */
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
+/* Browsers give form controls their own font: they take the page's instead. */
+button, input, select, textarea { font-family: inherit; }
+
 /* ── Body + Aurora ambient ──────────────────────────────────────────────
    Every theme paints a flat bg-base. The arcade theme layers the Lila
    Arcade aurora gradient (magenta from bottom, electric violet from
