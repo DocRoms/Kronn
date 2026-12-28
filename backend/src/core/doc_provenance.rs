@@ -227,6 +227,34 @@ fn write(project: &Path, file: &mut ProvenanceFile) -> Result<(), String> {
     Ok(())
 }
 
+/// Whether `path` is the record [`ensure_file`] wrote and nothing filled since:
+/// it tells nothing about whose the folder is.
+pub fn is_blank_record(path: &Path) -> bool {
+    let named = path.file_name().is_some_and(|n| n == PROVENANCE_FILENAME);
+    let small = |meta: std::fs::Metadata| meta.is_file() && meta.len() < 4096;
+    named
+        && std::fs::symlink_metadata(path).is_ok_and(small)
+        && std::fs::read_to_string(path)
+            .ok()
+            .and_then(|text| serde_json::from_str::<ProvenanceFile>(&text).ok())
+            .is_some_and(|file| {
+                file.readme == README && file.docs.is_empty() && file.last_kronn_docs.is_empty()
+            })
+}
+
+/// Writes an empty record when there is none: a sandbox closes only a file that exists.
+pub fn ensure_file(project: &Path) -> Result<(), String> {
+    let _guard = LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    let path = provenance_path(project);
+    if path.exists() {
+        return Ok(());
+    }
+    let mut file = read_strict(project)?;
+    file.readme = README.to_string();
+    let json = serde_json::to_string_pretty(&file).map_err(|e| format!("JSON error: {e}"))?;
+    crate::core::fs_guard::guarded_replace(project, &path, format!("{json}\n").as_bytes())
+}
+
 /// A plain relative Markdown path inside the docs dir.
 fn is_doc(project: &Path, doc: &str) -> bool {
     let rel = Path::new(doc);

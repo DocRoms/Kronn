@@ -3389,6 +3389,9 @@ pub struct AgentStartConfig<'a> {
     /// audit launcher and re-checked here: a confined Claude Code or Codex reads
     /// them and never writes them. Empty for every other launch.
     pub linked_checkouts: &'a [super::read_only_repos::VerifiedCheckout],
+    /// KT-2734 — the documentation folder an audit step writes below Full access:
+    /// the only part of the project open to its writes. `None` for every other launch.
+    pub audit_docs: Option<&'a crate::core::audit_docs::AuditDocs>,
     /// KT-2103 — what the access level lets this discussion turn do. Only a
     /// Claude Code or Codex room launch reads it: a confined one always gets the
     /// room policy, with or without opened projects. `None` = the launch decides
@@ -3621,6 +3624,7 @@ impl<'a> AgentStartConfig<'a> {
             read_only_dirs: &[],
             room_checkouts: &[],
             linked_checkouts: &[],
+            audit_docs: None,
             access: None,
             registered,
             room_scope_prompt: "",
@@ -4723,6 +4727,7 @@ pub fn claude_undecided_settings(
 /// KT-2103 — Claude Code's own rules for a launch no read-only policy holds: the
 /// Restricted level's, or the settings of a launch with no access decision. `None`:
 /// nothing to add.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn claude_launch_policy(
     agent: &AgentType,
     task_worker: bool,
@@ -4731,11 +4736,12 @@ pub(crate) fn claude_launch_policy(
     work_dir: &Path,
     registered: &RegisteredProjects,
     linked: &[super::read_only_repos::VerifiedCheckout],
+    audit_docs: Option<&crate::core::audit_docs::AuditDocs>,
 ) -> Result<Option<Vec<String>>, String> {
     if claude_restricted(agent, task_worker, access) {
         return super::read_only_repos::restricted_claude_args(work_dir).map(Some);
     }
-    Ok(claude_undecided_settings(
+    let settings = claude_undecided_settings(
         agent,
         task_worker,
         access,
@@ -4743,8 +4749,42 @@ pub(crate) fn claude_launch_policy(
         work_dir,
         registered,
         linked,
-    )?
-    .map(|settings| vec!["--settings".to_string(), settings]))
+    )?;
+    let docs =
+        audit_docs.filter(|_| *agent == AgentType::ClaudeCode && !task_worker && !full_access);
+    if let Some(docs) = docs {
+        let docs = audit_docs_roots(docs, registered)?;
+        let settings = super::read_only_repos::claude_audit_docs_settings(settings, &docs)?;
+        let user = super::claude_sign_in::user_settings();
+        let settings = super::claude_sign_in::with_helpers(&settings, &user)?;
+        // No settings source, as in a sandboxed room, and what no rule allows is
+        // refused: neither the user's rules nor their default mode opens more. Their
+        // sign-in alone is carried over, its variables at the spawn.
+        return Ok(Some(vec![
+            "--setting-sources".to_string(),
+            String::new(),
+            "--settings".to_string(),
+            settings,
+            "--permission-mode".to_string(),
+            "dontAsk".to_string(),
+        ]));
+    }
+    Ok(settings.map(|settings| vec!["--settings".to_string(), settings]))
+}
+
+/// KT-2734 — the folder checked again for this launch; refused when the
+/// registered projects are not known, one of which could lie in it.
+fn audit_docs_roots(
+    docs: &crate::core::audit_docs::AuditDocs,
+    registered: &RegisteredProjects,
+) -> Result<crate::core::audit_docs::AuditDocsRoots, String> {
+    match registered {
+        RegisteredProjects::Known(paths) => docs.roots(paths).map_err(|refusal| refusal.message()),
+        RegisteredProjects::Unknown(why) => Err(format!(
+            "refused: the registered projects could not be read ({why}), so this audit step \
+             cannot keep them closed to writes"
+        )),
+    }
 }
 
 /// KT-2103 — what a launch adds to its CLI's own command line, decided once
@@ -4888,6 +4928,7 @@ pub fn codex_registered_hiding(
         },
         write_closed: registered.chain(&read).cloned().collect(),
         shown: read,
+        audit_docs: None,
     })
 }
 
@@ -5044,38 +5085,47 @@ pub async fn start_agent_classified(
     };
     // KT-2103 (F8), KT-2451 — a Codex launch outside a room hides the registered
     // projects too (Linux) and never writes them; applied at the spawn.
-    let codex_registered = if *config.agent_type == AgentType::Codex && !confined_codex {
-        let work_dir = resolve_agent_work_dir(config.work_dir, config.project_path)
-            .map_err(StartFailure::unavailable)?;
-        let opened: Vec<PathBuf> = config
-            .read_only_repos
-            .iter()
-            .chain(config.read_only_dirs)
-            .map(PathBuf::from)
-            .chain(
-                config
-                    .room_checkouts
-                    .iter()
-                    .chain(config.linked_checkouts)
-                    .map(|checkout| checkout.root().to_path_buf()),
-            )
-            .collect();
-        let registered = config.registered.clone();
-        let linked = config.linked_checkouts.to_vec();
-        tokio::task::spawn_blocking(move || {
-            let linux = cfg!(target_os = "linux");
-            let mut outside = codex_registered_hiding(linux, &work_dir, &opened, &registered)?;
-            outside
-                .hidden
-                .extend(super::read_only_repos::codex_linked_hidden(linux, &linked)?);
-            Ok(outside)
-        })
-        .await
-        .map_err(|error| format!("registered projects resolution failed: {error}"))
-        .map_err(StartFailure::unavailable)?
-    } else {
-        Ok(Default::default())
-    };
+    let codex_registered: Result<_, String> =
+        if *config.agent_type == AgentType::Codex && !confined_codex {
+            let work_dir = resolve_agent_work_dir(config.work_dir, config.project_path)
+                .map_err(StartFailure::unavailable)?;
+            let opened: Vec<PathBuf> = config
+                .read_only_repos
+                .iter()
+                .chain(config.read_only_dirs)
+                .map(PathBuf::from)
+                .chain(
+                    config
+                        .room_checkouts
+                        .iter()
+                        .chain(config.linked_checkouts)
+                        .map(|checkout| checkout.root().to_path_buf()),
+                )
+                .collect();
+            let registered = config.registered.clone();
+            let linked = config.linked_checkouts.to_vec();
+            let docs = config.audit_docs.cloned();
+            tokio::task::spawn_blocking(move || {
+                let linux = cfg!(target_os = "linux");
+                let mut outside = codex_registered_hiding(linux, &work_dir, &opened, &registered)?;
+                outside
+                    .hidden
+                    .extend(super::read_only_repos::codex_linked_hidden(linux, &linked)?);
+                outside.audit_docs = docs
+                    .map(|docs| audit_docs_roots(&docs, &registered))
+                    .transpose()?;
+                Ok(outside)
+            })
+            .await
+            .map_err(|error| format!("registered projects resolution failed: {error}"))
+            .map_err(StartFailure::unavailable)?
+        } else {
+            Ok(Default::default())
+        };
+    // Settled here: a launch no sandbox confines never reads this refusal.
+    if let (Some(_), Err(why)) = (config.audit_docs, &codex_registered) {
+        return Err(StartFailure::refused(why.clone()));
+    }
     let read_only_repos = if confined_room {
         if has_read_only_paths {
             return Err(StartFailure::refused(
@@ -5690,6 +5740,7 @@ pub async fn start_agent_classified(
             &work_dir,
             &config.registered,
             config.linked_checkouts,
+            config.audit_docs,
         )
         .map_err(StartFailure::refused)?
         .map(LaunchPolicy::Claude)
@@ -17296,6 +17347,7 @@ pub fn try_spawn_granted(
     // read the keys and the database whatever Kronn's gates say. A host with no
     // sandbox, or the owner's setting off, leaves the launch exactly as it was.
     let (final_cmd, final_args, browser_env) = if runs_in_wsl || resolved_via_wsl {
+        refuse_unheld_audit_docs(binary, npx_package, args, codex_registered)?;
         (final_cmd, final_args, None)
     } else {
         confined_invocation(
@@ -17332,6 +17384,17 @@ pub fn try_spawn_granted(
     let inherited = crate::core::child_env::names_of(cmd.as_std());
     // Under Docker, the MCP values the project's `.mcp.json` refers to (KT-964).
     crate::core::mcp_secret_refs::apply_to(&mut cmd, std::path::Path::new(&effective_work_dir));
+    // KT-2734 — an audit step that loads no settings keeps the user's sign-in.
+    if audit_run_id.is_some()
+        && is_claude_code_launch(binary, npx_package)
+        && args
+            .windows(2)
+            .any(|pair| pair == ["--setting-sources", ""])
+    {
+        cmd.envs(super::claude_sign_in::env(
+            &super::claude_sign_in::user_settings(),
+        ));
+    }
     if let SpawnIo::Adapter(env) = io {
         cmd.envs(env.iter().map(|(name, value)| (name, value)));
     }
@@ -17685,7 +17748,9 @@ fn confined_invocation(
     // The launch's trust level, not the kind of its sandbox: a task worker
     // never has the owner's full access, whatever agent it runs.
     let owner_full_access = launch.full_access && !launch.task_worker;
-    let confinement = if launch.codex_room.is_some() {
+    let confinement = if launch.codex_room.is_some()
+        || crate::core::vault_guard::opens_audit_docs(sandbox, launch.codex_registered)
+    {
         crate::core::vault_guard::codex_room_confinement(family, sandbox, owner_full_access)
     } else {
         crate::core::vault_guard::launch_confinement_for(family, sandbox, owner_full_access)
@@ -17710,7 +17775,13 @@ fn confined_invocation(
         roots.registered_hidden,
         roots.write_closed,
         roots.shown_closed,
-    ) = (outside.hidden, outside.write_closed, outside.shown);
+        roots.audit_docs,
+    ) = (
+        outside.hidden,
+        outside.write_closed,
+        outside.shown,
+        outside.audit_docs,
+    );
     // KT-2273 — refused where the sandbox text is written: a path that is not
     // UTF-8 would be confined at another path. Every sandbox refusal is settled
     // by the launch's inputs: npx or a later try meets it again.
@@ -17732,6 +17803,13 @@ fn confined_invocation(
                 })?;
                 wrapped_args.splice(at..at, ["--add-dir".to_string(), path.to_string()]);
             }
+            // KT-2734 — read-only and held by nothing of Kronn's, the step would
+            // read the project for minutes and then write none of its documents.
+            if crate::core::vault_guard::opens_audit_docs(sandbox, launch.codex_registered) {
+                return Err(StartFailure::refused(
+                    crate::core::audit_docs::Refusal::NotHeld.message(),
+                ));
+            }
             tracing::debug!("Kronn vault not sandboxed for this launch: {why}");
         }
         crate::core::vault_guard::Confined::Replaced => {
@@ -17744,6 +17822,23 @@ fn confined_invocation(
     Ok((program, wrapped_args, browser_env))
 }
 
+/// KT-2734 — a launch Kronn's sandbox does not reach (an agent in WSL) cannot be
+/// held to the documentation folder: Codex would read for minutes and write nothing.
+fn refuse_unheld_audit_docs(
+    binary: &str,
+    npx_package: Option<&str>,
+    args: &[String],
+    outside: &Result<crate::core::vault_guard::OutsideRoom, String>,
+) -> Result<(), StartFailure> {
+    let sandbox = crate::core::vault_guard::launch_sandbox(binary, npx_package, args);
+    if crate::core::vault_guard::opens_audit_docs(sandbox, outside) {
+        return Err(StartFailure::refused(
+            crate::core::audit_docs::Refusal::NotHeld.message(),
+        ));
+    }
+    Ok(())
+}
+
 /// The sandbox refusal a spawn of `binary` with `launch` would meet, checked
 /// before anything starts (an ACP adapter spawns at its first prompt). `None`
 /// when it would be confined, run as it is, or not found.
@@ -17753,7 +17848,14 @@ pub fn spawn_refusal(mut launch: ConfinedLaunch<'_>, work_dir: &Path) -> Option<
     // As the spawn reads it: a package resolved to `npx` writes its cache.
     launch.npx = launch.npx_package.is_some() && cmd_name != launch.binary;
     if via_wsl || agent_runs_in_wsl(&cmd_name, via_wsl) {
-        return None;
+        return refuse_unheld_audit_docs(
+            launch.binary,
+            launch.npx_package,
+            launch.args,
+            launch.codex_registered,
+        )
+        .err()
+        .map(|failure| failure.message);
     }
     let (program, args, at) = platform_agent_invocation(cmd_name, cmd_args, via_wsl, work_dir);
     confined_invocation(launch, Path::new(&at), program, args, None)

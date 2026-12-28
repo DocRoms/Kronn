@@ -190,12 +190,14 @@ pub fn folder_state_with_runs(root: &Path, rel: &str, recorded_run: bool) -> Doc
     let state = read_state(&dir);
     // A clone of a v1-documented repository carries no `.kronn.json`: the v1
     // entry file's own signature stands for the record (KT-1310). An unparsable
-    // or empty state file is not "no record", it stays unproven.
+    // or empty state file is not "no record", it stays unproven. The one Kronn
+    // writes before an audit step, to close it, records nothing yet (KT-2734).
     let recorded = recorded_run
         || has_kronn_state(state.as_ref())
-        || (!dir
+        || ((!dir
             .join(crate::core::kronn_state::KRONN_STATE_FILENAME)
             .exists()
+            || state.as_ref().is_some_and(|s| s.is_placeholder()))
             && has_v1_signature(&dir));
     // What Kronn wrote is its own, never a human's. It stands as proof the
     // folder is Kronn's only once an install made the folder Kronn's: written
@@ -223,7 +225,10 @@ pub fn folder_state_with_runs(root: &Path, rel: &str, recorded_run: bool) -> Doc
         }
         // The briefing Kronn writes from the human's answers and its state
         // file are not their docs.
-        if entry.depth() == 1 && is_kronn_state_file(&entry.file_name().to_string_lossy()) {
+        if entry.depth() == 1
+            && (is_kronn_state_file(&entry.file_name().to_string_lossy())
+                || crate::core::doc_provenance::is_blank_record(entry.path()))
+        {
             continue;
         }
         let kronns = written.contains(&rel_key(&dir, entry.path()));
@@ -344,6 +349,37 @@ mod tests {
             folder_state(t.path(), "docs"),
             DocsFolderState::KronnManaged
         );
+    }
+
+    // KT-2734 — written before an audit step so the sandbox can close them: they
+    // record nothing, and change nothing of what the folder is.
+    #[test]
+    fn the_records_kronn_writes_before_a_step_change_no_folder_state() {
+        let ensure = |root: &Path| {
+            crate::core::kronn_state::ensure_file(root).unwrap();
+            crate::core::doc_provenance::ensure_file(root).unwrap();
+            assert!(root.join("docs/.kronn.json").is_file());
+            assert!(root.join("docs/provenance.json").is_file());
+        };
+        let bare = tempfile::tempdir().unwrap();
+        std::fs::create_dir(bare.path().join("docs")).unwrap();
+        ensure(bare.path());
+        assert_eq!(folder_state(bare.path(), "docs"), DocsFolderState::Missing);
+
+        for (entry, page) in [
+            (
+                "<!-- kronn:doc-version=\"1.0\" -->\n# AI agent context — Entry point\n",
+                SECTION,
+            ),
+            ("# Our notes\n", "Text.\n"),
+        ] {
+            let t = tempfile::tempdir().unwrap();
+            write(t.path(), "docs/AGENTS.md", entry);
+            write(t.path(), "docs/architecture/overview.md", page);
+            let before = folder_state(t.path(), "docs");
+            ensure(t.path());
+            assert_eq!(folder_state(t.path(), "docs"), before);
+        }
     }
 
     #[test]

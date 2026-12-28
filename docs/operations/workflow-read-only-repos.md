@@ -36,7 +36,7 @@ It keeps the standard broad filesystem read access; the declared directories
 are never added as writable roots, including when they live under a temporary
 directory; where Kronn's own profile replaces Codex's sandbox, it denies them again
 after the temp allows (KT-2451). `--strict-config` rejects unsupported Codex settings.
-[src: file: backend/src/agents/read_only_repos.rs:4118-4363#args@use]
+[src: file: backend/src/agents/read_only_repos.rs:4118-4431#args@use]
 [Claude permission rules](https://code.claude.com/docs/en/permissions)
 [Claude sandbox](https://code.claude.com/docs/en/sandboxing)
 [Codex permissions](https://learn.chatgpt.com/docs/permissions)
@@ -69,12 +69,12 @@ host probe confirmed that Python, Write and shell redirection were all refused.
 Both the default [ACP adapters](acp-adapters.md) and the direct CLI route use
 this policy, overriding `full_access`. The Claude process cannot inherit the
 container sandbox-bypass marker when a mandatory sandbox policy is present.
-[src: file: backend/src/agents/runner.rs:5682-5683#read_only_repos]
+[src: file: backend/src/agents/runner.rs:5732-5733#read_only_repos]
 [src: file: backend/src/agents/runner.rs#adapter_launch_args]
-[src: file: backend/src/agents/runner.rs:5847-5849#launch_policy]
+[src: file: backend/src/agents/runner.rs:5898-5900#launch_policy]
 [src: file: backend/src/agents/read_only_repos.rs#apply]
-[src: file: backend/src/agents/runner.rs:17205-17214#sandbox_required]
-[src: file: backend/src/agents/runner.rs:17472-17476#CLAUDE_CODE_BUBBLEWRAP]
+[src: file: backend/src/agents/runner.rs:17256-17265#sandbox_required]
+[src: file: backend/src/agents/runner.rs:17535-17539#CLAUDE_CODE_BUBBLEWRAP]
 [src: file: backend/src/acp/codex_adapter.rs:160-177#worker_args]
 
 All Codex `exec` launches, with or without `--strict-config`, receive one
@@ -83,7 +83,7 @@ applicable, its `KRONN_HOST_HOME` alias for `/host-home`. The same launcher
 handles direct CLI, adapter, worker and resumed turns. Path keys are serialized
 as TOML; identical aliases are deduplicated.
 [src: file: backend/src/agents/runner.rs#codex_project_trust_override]
-[src: file: backend/src/agents/runner.rs:17214-17229#is_codex]
+[src: file: backend/src/agents/runner.rs:17265-17280#is_codex]
 
 The principal's 2026-09-28 check found that Codex 0.156.1 rejects the previous
 dotted `projects."<path>".trust_level` override under `--strict-config`, even

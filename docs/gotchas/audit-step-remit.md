@@ -59,6 +59,41 @@ a prefix pattern is bypassed by `git -c k=v commit` or a `sh -c` wrapper. The
 reset-based guard is the net that holds on every route; a deny rule would only
 be an extra layer on one of them.
 
+## What the launch opens (KT-2734)
+
+At Accès complet a Claude Code or Codex step runs unconfined and the guard above
+is what holds it. Below, at Standard as at Confiance, its launch opens the docs
+root and nothing else of the project (`backend/src/core/audit_docs.rs`):
+
+- **Codex** keeps the read-only profile, with that folder as one more writable
+  root. On a host with no system sandbox, or with Codex in WSL, the step is
+  refused before it starts.
+- **Claude Code** gets `Edit` and `Write` allow rules on that folder and the
+  `dontAsk` mode, which refuses what no rule allows. No settings source is
+  loaded, as in a sandboxed room: a rule or a default mode of the user's own
+  opens nothing more. Their sign-in alone is carried over
+  (`backend/src/agents/claude_sign_in.rs`): the key helpers in the launch's
+  settings, the provider's variables in the process environment, never on the
+  command line. Without it, a user signed in through `~/.claude/settings.json`
+  got « Not logged in ».
+- **Closed inside the folder**: `.git`, the files a CLI, an editor or a hook
+  manager loads, Kronn's own records, the secrets, and a registered project that
+  lies in it. `bwrap` mounts only over what exists, so on Linux Kronn writes
+  its missing records before the launch and refuses the step when one is absent
+  (they record nothing, so they never make the folder a human's or Kronn's);
+  a nested agent or editor folder that does not exist yet can still be created
+  there, as in a room. A closed name that is a link (`CLAUDE.md` -> `AGENTS.md`)
+  is closed by its own name, never the document it leads to; `bwrap` cannot
+  mount on a link, so on Linux the link itself can be replaced.
+- **The folder is pinned** when a confined run starts, created if the project has
+  none, and checked before every step: a link, or another folder in its place,
+  refuses the step.
+
+The level only decides between confined and not: Standard is the floor, so a
+level that cannot be read, or an opener that names no room, gives the same
+folder. An HTTP agent already writes it at every level. A cross-agent check pins
+no folder: its agents write nothing.
+
 ## Limits (what the guard cannot know)
 
 An audit runs 30-60 minutes on the user's working repository and the user keeps

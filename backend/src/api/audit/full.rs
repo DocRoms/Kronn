@@ -1166,6 +1166,7 @@ pub async fn full_audit_opened(
         if index_file.exists() {
             remove_bootstrap_block(&project_path, &index_file);
         }
+        agent_launcher.bind_docs(&project_path, &docs_root);
 
         // 0.9.0 security blocker — PRE-AGENT redaction boundary. The audit
         // agent runs with the project root as cwd + full fs access, so it can
@@ -4615,6 +4616,7 @@ pub(crate) fn classify_docs_dir_for_cancel(
                 let name_str = name.to_string_lossy();
                 name_str != crate::core::kronn_state::KRONN_STATE_FILENAME
                     && name_str != crate::core::audit_run_state::RUN_STATE_FILENAME
+                    && !crate::core::doc_provenance::is_blank_record(&e.path())
             })
         })
         .unwrap_or(false);
@@ -6904,6 +6906,19 @@ mod cluster_tests {
             }
             DocsCancelAction::Wipe => panic!("MUST preserve user content"),
         }
+    }
+
+    #[test]
+    fn classify_docs_wipes_the_records_written_before_a_step() {
+        let temp = tempfile::tempdir().unwrap();
+        let docs = temp.path().join("docs");
+        fs::create_dir_all(&docs).unwrap();
+        crate::core::kronn_state::ensure_file(temp.path()).unwrap();
+        crate::core::doc_provenance::ensure_file(temp.path()).unwrap();
+        assert!(matches!(
+            classify_docs_dir_for_cancel(temp.path(), &docs),
+            DocsCancelAction::Wipe
+        ));
     }
 
     #[test]

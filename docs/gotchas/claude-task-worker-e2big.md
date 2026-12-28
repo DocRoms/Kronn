@@ -23,7 +23,7 @@ the sandbox to enumerate. Any other unreadable Git root still fails closed with
 `claude_sandbox_catalogue_unreadable`, naming the project or linked repository
 (never its path).
 [src: file: backend/src/agents/runner.rs#ClaudeSandboxCatalogueReceipt]
-[src: file: backend/src/agents/runner.rs:15607-15656#claude_sandbox_catalogue_receipt@use]
+[src: file: backend/src/agents/runner.rs:15658-15707#claude_sandbox_catalogue_receipt@use]
 [src: file: backend/src/agents/runner.rs#claude_sandbox_catalogue_roots]
 [src: file: backend/src/api/orchestration.rs#worker_project_refusal]
 
