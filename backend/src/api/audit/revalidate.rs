@@ -90,7 +90,13 @@ pub(crate) fn stamp_validated_rereads(project_path: &FsPath) -> Result<(), Strin
 
 /// What "Revalider l'audit" would do, computed without writing anything.
 pub fn plan(project_path: &FsPath) -> RevalidationPlan {
-    let report = citation_drift::check(project_path);
+    analyzed_plan(project_path, &citation_drift::check(project_path)).0
+}
+
+fn analyzed_plan(
+    project_path: &FsPath,
+    report: &citation_drift::CitationDriftReport,
+) -> (RevalidationPlan, doc_relevance::RelevanceReport) {
     // The deterministic fingerprints above are reused as they are; relevance
     // adds the per-section verdict and the prose paths no fingerprint covers.
     // A citation the git diff maps to a new line is re-anchored, not stale.
@@ -109,7 +115,7 @@ pub fn plan(project_path: &FsPath) -> RevalidationPlan {
         moved.insert(section.doc.clone(), labels);
         statuses.insert(section.doc.clone(), found);
     }
-    let relevance = doc_relevance::analyze_with_moves(project_path, &report, &moved);
+    let relevance = doc_relevance::analyze_with_moves(project_path, report, &moved);
     let docs_root = crate::core::docs_location::DocsRoot::of(project_path);
     let chain = super::steps_for(AuditKind::Full, &docs_root);
     let mut plan = RevalidationPlan {
@@ -289,7 +295,22 @@ pub fn plan(project_path: &FsPath) -> RevalidationPlan {
     }
     plan.agent_steps.sort_unstable();
     plan.agent_steps.dedup();
-    plan
+    (plan, relevance)
+}
+
+/// Read-only views share the expensive inspection. The write paths always
+/// rebuild their plans from disk, including after a citation was re-anchored.
+pub(super) fn cached_views(
+    project: &FsPath,
+) -> Result<std::sync::Arc<crate::core::checksums::AuditViews>, String> {
+    use crate::core::checksums::{self, AuditViews};
+    checksums::cached_audit_views(project, || {
+        let baseline = checksums::read_checksums_file_strict(project)?;
+        let report = citation_drift::check_strict(project)?;
+        let (plan, relevance) = analyzed_plan(project, &report);
+        let drift = checksums::drift_from_reports(project, &report, &relevance, baseline);
+        Ok(AuditViews { drift, plan })
+    })
 }
 
 /// Citation checks alone cannot see changed prose or newly pulled docs.
@@ -298,7 +319,14 @@ fn plan_with_documents(
     project_path: &FsPath,
     documents: Option<&str>,
 ) -> Result<RevalidationPlan, String> {
-    let mut planned = plan(project_path);
+    with_documents(project_path, plan(project_path), documents)
+}
+
+fn with_documents(
+    project_path: &FsPath,
+    mut planned: RevalidationPlan,
+    documents: Option<&str>,
+) -> Result<RevalidationPlan, String> {
     let Some(documents) = documents else {
         return Ok(planned);
     };
@@ -687,8 +715,14 @@ pub async fn revalidation_plan(
         Ok(documents) => documents,
         Err(e) => return Json(ApiResponse::err_coded(ApiErrorCode::RevalidationPlan, e)),
     };
-    match tokio::task::spawn_blocking(move || plan_with_documents(&path, documents.as_deref()))
-        .await
+    match tokio::task::spawn_blocking(move || {
+        with_documents(
+            &path,
+            cached_views(&path)?.plan.clone(),
+            documents.as_deref(),
+        )
+    })
+    .await
     {
         Ok(Ok(plan)) => Json(ApiResponse::ok(plan)),
         Ok(Err(e)) => Json(ApiResponse::err_coded(ApiErrorCode::RevalidationPlan, e)),

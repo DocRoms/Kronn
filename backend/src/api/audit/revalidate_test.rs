@@ -783,3 +783,65 @@ fn a_docs_folder_swapped_after_the_walk_never_receives_the_re_anchored_doc() {
         "{kept}"
     );
 }
+
+#[test]
+fn the_two_audit_views_share_one_inspection_and_see_uncommitted_edits() {
+    use std::sync::Arc;
+    let tmp = drifted();
+    let dir = tmp.path();
+    git(dir, &["init", "-q"]);
+    fs::write(dir.join(".gitignore"), "/docs/\n").unwrap();
+    commit(dir, "Project", &[".gitignore", "src/lib.rs"]);
+    let views = std::thread::scope(|scope| {
+        let other = scope.spawn(|| cached_views(dir).unwrap());
+        let views = cached_views(dir).unwrap();
+        assert!(Arc::ptr_eq(&views, &other.join().unwrap()));
+        views
+    });
+    assert_eq!(views.plan, plan(dir));
+    assert_eq!(views.drift.sources_state, views.plan.sources_state);
+    assert_eq!(views.drift.broken_citations, 2);
+    assert!(Arc::ptr_eq(&views, &cached_views(dir).unwrap()));
+
+    fs::write(dir.join("src/lib.rs"), "fn main() {}\n").unwrap();
+    let edited = cached_views(dir).unwrap();
+    assert!(!Arc::ptr_eq(&views, &edited));
+    assert_eq!(edited.plan, plan(dir));
+    fs::write(dir.join("src/untracked.rs"), "fn extra() {}").unwrap();
+    let added = cached_views(dir).unwrap();
+    assert!(!Arc::ptr_eq(&edited, &added));
+    fs::remove_file(dir.join("src/untracked.rs")).unwrap();
+    let removed = cached_views(dir).unwrap();
+    assert!(!Arc::ptr_eq(&added, &removed));
+
+    // The audit directory may be ignored by Git.
+    fs::write(dir.join(RULES), "# Edited\n").unwrap();
+    let docs = cached_views(dir).unwrap();
+    assert!(!Arc::ptr_eq(&removed, &docs));
+    assert_eq!(docs.plan, plan(dir));
+}
+
+#[test]
+fn only_an_absent_baseline_means_never_measured_and_errors_do_not_stick() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    fs::create_dir(dir.join("docs")).unwrap();
+    let views = cached_views(dir).unwrap();
+    assert_eq!(views.drift.sources_state, SourcesState::Unknown);
+    assert_eq!(views.plan.sources_state, SourcesState::Unknown);
+    for file in [
+        citation_drift::citations_path(dir),
+        dir.join("docs/checksums.json"),
+    ] {
+        fs::write(&file, "{").unwrap();
+        assert!(cached_views(dir).is_err());
+        fs::remove_file(file).unwrap();
+        assert!(cached_views(dir).is_ok());
+    }
+    citation_drift::record_all(dir).unwrap();
+    assert_eq!(
+        cached_views(dir).unwrap().plan.sources_state,
+        SourcesState::Clean
+    );
+    assert!(cached_views(&dir.join("missing")).is_err());
+}

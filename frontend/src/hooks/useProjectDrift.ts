@@ -9,7 +9,17 @@ import type { DriftCheckResponse, Project } from '../types/generated';
  */
 export function useProjectDrift(active: boolean, projects: Project[]) {
   const [driftByProject, setDriftByProject] = useState<Record<string, DriftCheckResponse>>({});
+  const [failedDrift, setFailedDrift] = useState<ReadonlySet<string>>(new Set());
   const requested = useRef(new Set<string>());
+
+  const markFailed = useCallback((projectId: string, failed: boolean) => {
+    setFailedDrift(prev => {
+      if (prev.has(projectId) === failed) return prev;
+      const next = new Set(prev);
+      if (failed) next.add(projectId); else next.delete(projectId);
+      return next;
+    });
+  }, []);
 
   useEffect(() => {
     if (!active) return;
@@ -20,16 +30,21 @@ export function useProjectDrift(active: boolean, projects: Project[]) {
       requested.current.add(key);
       projectsApi.checkDrift(project.id).then(drift => {
         if (drift) setDriftByProject(prev => ({ ...prev, [project.id]: drift }));
-      }).catch(() => requested.current.delete(key));
+        markFailed(project.id, false);
+      }).catch(() => {
+        requested.current.delete(key);
+        markFailed(project.id, true);
+      });
     }
-  }, [active, projects]);
+  }, [active, projects, markFailed]);
 
   /** After a partial audit: that project's drift changed for sure. */
   const refetchDrift = useCallback((projectId: string) => {
     projectsApi.checkDrift(projectId).then(drift => {
       if (drift) setDriftByProject(prev => ({ ...prev, [projectId]: drift }));
-    }).catch(() => { /* no drift badge then */ });
-  }, []);
+      markFailed(projectId, false);
+    }).catch(() => markFailed(projectId, true));
+  }, [markFailed]);
 
-  return { driftByProject, refetchDrift };
+  return { driftByProject, failedDrift, refetchDrift };
 }

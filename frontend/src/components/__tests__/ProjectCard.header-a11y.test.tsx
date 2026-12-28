@@ -297,7 +297,7 @@ describe('ProjectCard — header accessibility', () => {
     });
   });
 
-  it('keeps the doc state unknown when the revalidation plan cannot be loaded', async () => {
+  it('says the doc check failed when the revalidation plan cannot be loaded, and still shows the audit state (KT-2718)', async () => {
     vi.mocked(projectsApi.auditTimeline).mockResolvedValue({
       runs: [{
         id: 'run-1', project_id: 'p-1', kind: 'Full', agent_type: 'ClaudeCode',
@@ -317,8 +317,30 @@ describe('ProjectCard — header accessibility', () => {
     });
 
     const header = document.querySelector('.dash-card-header') as HTMLElement;
-    await waitFor(() => expect(within(header).getByTestId('project-doc-state-summary')).toHaveTextContent('docState.summaryUnknown'));
-    expect(within(header).getByText('docState.status.unknown')).toBeInTheDocument();
+    await waitFor(() => expect(within(header).getByTestId('project-doc-state-summary')).toHaveTextContent('docState.gap.failed'));
+    expect(within(header).getByText('projects.master.status.toValidate')).toBeInTheDocument();
+    expect(header.querySelector('.spin')).toBeNull();
+  });
+
+  it('shows the audit state at once while the doc is being compared, and says when it was never measured (KT-2718)', async () => {
+    vi.mocked(projectsApi.auditTimeline).mockResolvedValue({
+      runs: [], steps: [], recorded_audits: [], recorded_validated_at: null, latest_validation: null, lease_orphaned: false,
+    } as never);
+    vi.mocked(projectsApi.docProvenance).mockResolvedValue({ docs: [], to_reconfirm: 0, outside_kronn: [] });
+    vi.mocked(projectsApi.revalidationPlan).mockReturnValue(new Promise(() => {}));
+    const drift = {
+      audit_date: '2026-10-12', stale_sections: [], fresh_sections: [], total_sections: 0,
+      broken_citations: 0, placeholder_docs: [],
+    };
+    const first = renderCard({ project: { audit_status: 'Validated' } });
+    let header = document.querySelector('.dash-card-header') as HTMLElement;
+    expect(await within(header).findByText('projects.master.status.validated')).toBeInTheDocument();
+    expect(within(header).getByTestId('project-doc-state-summary')).toHaveTextContent('docState.gap.computing');
+    first.unmount();
+
+    renderCard({ project: { audit_status: 'Validated' }, driftStatus: { ...drift, sources_state: 'unknown' } });
+    header = document.querySelector('.dash-card-header') as HTMLElement;
+    expect(within(header).getByTestId('project-doc-state-summary')).toHaveTextContent('docState.gap.never');
   });
 
   it('reports a legacy ai/ layout with migration as the only next action', () => {

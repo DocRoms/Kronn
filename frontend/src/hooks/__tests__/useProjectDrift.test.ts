@@ -1,7 +1,7 @@
 // KT-987 — every refresh of the project list asked drift again for every
 // audited project, and drift hashes each mapped source.
 import { describe, expect, it, vi, beforeEach } from 'vitest';
-import { renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import type { Project } from '../../types/generated';
 
 vi.mock('../../lib/api', () => ({
@@ -24,6 +24,8 @@ const project = (id: string, audit_status: Project['audit_status']): Project => 
 });
 
 const drift = { audit_date: null, stale_sections: [], fresh_sections: [], total_sections: 0, sources_state: 'unknown' as const, broken_citations: 0, placeholder_docs: [] };
+
+const AUDITED = [project('a', 'Audited')];
 
 beforeEach(() => {
   vi.mocked(projectsApi.checkDrift).mockReset().mockResolvedValue(drift);
@@ -56,6 +58,15 @@ describe('useProjectDrift', () => {
     );
     rerender({ list: [project('a', 'Validated')] });
     expect(vi.mocked(projectsApi.checkDrift).mock.calls).toEqual([['a'], ['a']]);
+  });
+
+  it('says a check failed, and stops saying it once one succeeds (KT-2718)', async () => {
+    vi.mocked(projectsApi.checkDrift).mockRejectedValueOnce(new Error('down'));
+    const { result } = renderHook(() => useProjectDrift(true, AUDITED));
+    await waitFor(() => expect(result.current.failedDrift.has('a')).toBe(true));
+    act(() => result.current.refetchDrift('a'));
+    await waitFor(() => expect(result.current.driftByProject['a']).toEqual(drift));
+    expect(result.current.failedDrift.has('a')).toBe(false);
   });
 
   it('asks again after a failure', async () => {

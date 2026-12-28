@@ -278,6 +278,18 @@ timeline and a stale document's viewer. It has no lifecycle of its own.
   provenance response is shown as unknown, never clean or validated.
   [src: file: frontend/src/components/ProjectCard.tsx#docStateUnknown]
   [src: file: frontend/src/components/DocStateSummary.tsx:67-84#doc-state-counts]
+- **One inspection per project** (KT-2718). Drift and revalidation share the
+  citation and relevance checks for up to five minutes from computation while
+  the repository stamp stays unchanged. Reading again does not extend the limit.
+  This bounds stale results for ignored source files and submodule contents.
+  [src: file: backend/src/core/checksums.rs#MAX_VIEW_AGE]
+  The stamp covers HEAD, tracked and untracked source metadata, and the docs
+  directory including ignored manifests. Failed inspections are never cached.
+  A missing citation baseline gives an unknown state. An unreadable or malformed
+  baseline returns an error. Revalidation writes recompute from disk.
+  [src: file: backend/src/api/audit/revalidate.rs#cached_views]
+  [src: file: backend/src/core/checksums.rs#repository_stamp]
+  [src: file: backend/src/core/citation_drift.rs#check_strict]
 - **Deterministic first.** Opening the entry point computes the citation plan
   without an agent. Re-anchoring moved citations is also deterministic.
   [src: file: frontend/src/components/RevalidateAudit.tsx:85-93#revalidationPlan]
@@ -331,7 +343,7 @@ timeline and a stale document's viewer. It has no lifecycle of its own.
 Sources:
 
 - The plan and the re-anchoring. [src: file: backend/src/api/audit/revalidate.rs#plan] [src: file: backend/src/api/audit/revalidate.rs#apply_reanchors]
-- The partial pipeline the agent part reuses. [src: file: backend/src/api/audit/revalidate.rs:769-783#run_partial_pipeline]
+- The partial pipeline the agent part reuses. [src: file: backend/src/api/audit/revalidate.rs:815-820#run_partial_pipeline]
 
 ## Refreshing stale sections (KT-1207)
 
@@ -446,7 +458,7 @@ Historical runs without fingerprints require a new audit before signoff.
 The explicit re-anchor action sends `deterministic_only: true`. It returns the
 remaining plan without launching an agent, even when other sections still need
 agent work; retry retains this mode. A later general fix is a separate choice.
-[src: file: backend/src/api/audit/revalidate.rs:766-768#deterministic_only@use]
+[src: file: backend/src/api/audit/revalidate.rs:800-804#deterministic_only@use]
 [src: file: frontend/src/components/RevalidateAudit.tsx:157-168#deterministicOnlyRef@use] [src: file: frontend/src/components/RevalidateAudit.tsx:216-223#deterministicOnlyRef@use]
 
 Local TD decisions and deterministic citation repairs advance this proof only

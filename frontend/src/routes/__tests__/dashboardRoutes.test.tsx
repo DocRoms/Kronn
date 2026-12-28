@@ -68,7 +68,7 @@ function makeContext(overrides: Partial<DashboardOutletContext> = {}): Dashboard
     allSkills: [],
     workflowList: [],
     activeAudits: [],
-    driftByProject: {},
+    driftByProject: {}, failedDrift: new Set(),
     configLanguage: 'fr',
     agentAccess: null,
     mcpOverview: emptyOverview,

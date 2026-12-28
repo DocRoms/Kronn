@@ -3,7 +3,7 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ChecksumsFile {
@@ -927,13 +927,28 @@ pub fn check_drift(project_path: &Path) -> DriftResult {
     // KT-1168 — the badge also weighs the relevance of each section: prose
     // naming a path that is gone needs a re-check though no citation broke.
     let relevance = crate::core::doc_relevance::analyze(project_path, &citations);
+    drift_from_reports(
+        project_path,
+        &citations,
+        &relevance,
+        read_checksums_file(project_path),
+    )
+}
+
+/// Project the shared citation and relevance checks onto the checksum mappings.
+pub fn drift_from_reports(
+    project_path: &Path,
+    citations: &crate::core::citation_drift::CitationDriftReport,
+    relevance: &crate::core::doc_relevance::RelevanceReport,
+    baseline: Option<ChecksumsFile>,
+) -> DriftResult {
     let sources_state = crate::core::citation_drift::escalate_partial(
         project_path,
         relevance.escalate(citations.sources_state),
     );
     let broken_citations = citations.broken_count;
     let missing_paths = relevance.counts.prose_missing;
-    let checksums_file = match read_checksums_file(project_path) {
+    let checksums_file = match baseline {
         Some(f) => f,
         None => {
             return DriftResult {
@@ -1077,75 +1092,166 @@ pub fn unchanged_tree_sections(project_path: &Path) -> BTreeSet<String> {
         .collect()
 }
 
-/// How long a drift result is reused while the manifest is unchanged. Drift
-/// hashes every mapped source file; the Projects page asks for it per audited
-/// project, so recomputing it on each request cost seconds.
-const DRIFT_REUSE: Duration = Duration::from_secs(60);
-
-type DriftStamp = (Option<std::time::SystemTime>, Option<std::time::SystemTime>);
+/// Only GETs reuse these views. The final document baseline comes from the
+/// database and is applied by the caller on each request.
+pub struct AuditViews {
+    pub drift: DriftResult,
+    pub plan: crate::models::RevalidationPlan,
+}
 
 struct CachedDrift {
-    computed_at: std::time::Instant,
-    manifest: DriftStamp,
-    result: DriftResult,
+    stamp: u64,
+    computed: Instant,
+    used: Instant,
+    result: std::sync::Arc<AuditViews>,
 }
 
-type DriftGate = std::sync::Arc<std::sync::Mutex<()>>;
+// Git does not list ignored sources or the files inside submodules. Bound
+// staleness even for a project that is opened frequently (KT-2718).
+const MAX_VIEW_AGE: Duration = Duration::from_secs(5 * 60);
 
-static DRIFT_CACHE: std::sync::LazyLock<
-    std::sync::Mutex<std::collections::HashMap<PathBuf, CachedDrift>>,
-> = std::sync::LazyLock::new(Default::default);
-static DRIFT_GATES: std::sync::LazyLock<
-    std::sync::Mutex<std::collections::HashMap<PathBuf, DriftGate>>,
-> = std::sync::LazyLock::new(Default::default);
-
-/// Both manifests: an acknowledgement rewrites `citations.json` only.
-fn manifest_stamp(project_path: &Path) -> DriftStamp {
-    let modified = |path: PathBuf| std::fs::metadata(path).and_then(|m| m.modified()).ok();
-    let manifest = crate::core::scanner::detect_docs_dir(project_path).join("checksums.json");
-    (
-        modified(manifest),
-        modified(crate::core::citation_drift::citations_path(project_path)),
-    )
-}
-
-/// `check_drift`, reused for `DRIFT_REUSE` while the audit manifest is
-/// unchanged (an audit rewrites it, which recomputes at once). Concurrent
-/// requests for one project compute it once and share the result.
-pub fn check_drift_cached(project_path: &Path) -> DriftResult {
-    let gate = DRIFT_GATES
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .entry(project_path.to_path_buf())
-        .or_default()
-        .clone();
-    let _computing = gate.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-
-    let manifest = manifest_stamp(project_path);
-    if let Some(hit) = DRIFT_CACHE
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .get(project_path)
-    {
-        if hit.manifest == manifest && hit.computed_at.elapsed() < DRIFT_REUSE {
-            return hit.result.clone();
+impl CachedDrift {
+    fn reuse(&mut self, stamp: Option<u64>, now: Instant) -> Option<std::sync::Arc<AuditViews>> {
+        if stamp != Some(self.stamp) || now.duration_since(self.computed) >= MAX_VIEW_AGE {
+            return None;
         }
+        self.used = now;
+        Some(self.result.clone())
+    }
+}
+
+type DriftGate = std::sync::Mutex<()>;
+static DRIFT_CACHE: std::sync::LazyLock<std::sync::Mutex<BTreeMap<PathBuf, CachedDrift>>> =
+    std::sync::LazyLock::new(Default::default);
+static DRIFT_GATES: std::sync::LazyLock<
+    std::sync::Mutex<BTreeMap<PathBuf, std::sync::Weak<DriftGate>>>,
+> = std::sync::LazyLock::new(Default::default);
+
+/// A cheap change detector for display data. HEAD alone misses unstaged edits,
+/// the index alone misses untracked files, and Git may ignore the audit docs.
+/// Never use this stamp as evidence for validation or a write.
+fn repository_stamp(project: &Path) -> Option<u64> {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut stamp = DefaultHasher::new();
+    let docs = crate::core::scanner::detect_docs_dir(project);
+    let git = project.join(".git").exists();
+    if git {
+        run_git_bytes(project, &["rev-parse", "HEAD"])?.hash(&mut stamp);
+        let listing = run_git_bytes(
+            project,
+            &[
+                "ls-files",
+                "-z",
+                "--cached",
+                "--others",
+                "--exclude-standard",
+            ],
+        )?;
+        listing.hash(&mut stamp);
+        for name in listing.split(|b| *b == 0).filter(|s| !s.is_empty()) {
+            let path = project.join(os_path_from_bytes(name));
+            if !path.starts_with(&docs) {
+                stamp_file(&path, &mut stamp)?;
+            }
+        }
+    }
+    let root = if git { &docs } else { project };
+    if root.try_exists().ok()? {
+        for (i, entry) in walkdir::WalkDir::new(root)
+            .follow_root_links(false)
+            .sort_by_file_name()
+            .into_iter()
+            .enumerate()
+        {
+            if i >= 100_000 {
+                return None;
+            }
+            let entry = entry.ok()?;
+            entry.path().hash(&mut stamp);
+            stamp_file(entry.path(), &mut stamp)?;
+        }
+    }
+    Some(stamp.finish())
+}
+
+fn stamp_file(path: &Path, stamp: &mut impl std::hash::Hasher) -> Option<()> {
+    use std::hash::Hash;
+    let metadata = match std::fs::symlink_metadata(path) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            false.hash(stamp);
+            return Some(());
+        }
+        Err(_) => return None,
+    };
+    true.hash(stamp);
+    metadata.len().hash(stamp);
+    metadata.modified().ok()?.hash(stamp);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        (metadata.ino(), metadata.ctime(), metadata.ctime_nsec()).hash(stamp);
+    }
+    Some(())
+}
+
+/// Serialize work per project. A concurrent edit or an incomplete inventory
+/// makes the result ineligible for reuse. Never retain failed inspections.
+pub fn cached_audit_views(
+    project_path: &Path,
+    inspect: impl FnOnce() -> Result<AuditViews, String>,
+) -> Result<std::sync::Arc<AuditViews>, String> {
+    use std::sync::{Arc, Weak};
+    if !project_path.is_dir() {
+        return Err(format!(
+            "Cannot inspect repository {}",
+            project_path.display()
+        ));
+    }
+    let gate = {
+        let mut gates = DRIFT_GATES.lock().unwrap_or_else(|e| e.into_inner());
+        gates.retain(|_, gate| gate.strong_count() > 0);
+        let slot = gates.entry(project_path.to_path_buf()).or_default();
+        let gate = Weak::upgrade(slot).unwrap_or_default();
+        *slot = Arc::downgrade(&gate);
+        gate
+    };
+    let _computing = gate.lock().unwrap_or_else(|e| e.into_inner());
+    let before = repository_stamp(project_path);
+    {
+        let mut cache = DRIFT_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(hit) = cache
+            .get_mut(project_path)
+            .and_then(|hit| hit.reuse(before, Instant::now()))
+        {
+            return Ok(hit);
+        }
+        cache.remove(project_path);
     }
     #[cfg(any(test, feature = "test-support"))]
     record_drift_computation(project_path);
-    let result = check_drift(project_path);
-    DRIFT_CACHE
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .insert(
+    let result = Arc::new(inspect()?);
+    if let Some(stamp) = before.filter(|_| repository_stamp(project_path) == before) {
+        let mut cache = DRIFT_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        // A plan can contain the evidence of every section of a large project.
+        if cache.len() >= 16 {
+            if let Some((oldest, _)) = cache.iter().min_by_key(|(_, entry)| entry.used) {
+                let key = oldest.clone();
+                cache.remove(&key);
+            }
+        }
+        let computed = Instant::now();
+        cache.insert(
             project_path.to_path_buf(),
             CachedDrift {
-                computed_at: std::time::Instant::now(),
-                manifest,
+                stamp,
+                computed,
+                used: computed,
                 result: result.clone(),
             },
         );
-    result
+    }
+    Ok(result)
 }
 
 // How many times the drift of a project was computed, for the tests of its reuse.
@@ -1171,4 +1277,28 @@ pub fn drift_computations(project_path: &Path) -> usize {
         .get(project_path)
         .copied()
         .unwrap_or(0)
+}
+
+#[cfg(all(test, feature = "full-tests"))]
+mod cache_tests {
+    use super::*;
+
+    #[test]
+    fn frequent_hits_cannot_extend_the_five_minute_lifetime() {
+        let project = tempfile::tempdir().unwrap();
+        let computed = Instant::now();
+        let mut entry = CachedDrift {
+            stamp: 42,
+            computed,
+            used: computed,
+            result: std::sync::Arc::new(AuditViews {
+                drift: check_drift(project.path()),
+                plan: Default::default(),
+            }),
+        };
+        let later = |seconds| computed + Duration::from_secs(seconds);
+        assert!(entry.reuse(Some(42), later(299)).is_some());
+        assert_eq!(entry.used, later(299));
+        assert!(entry.reuse(Some(42), later(300)).is_none());
+    }
 }

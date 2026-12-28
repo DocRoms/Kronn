@@ -67,6 +67,7 @@ export interface ProjectListProps {
   discussions: Discussion[];
   discussionsByProject: Record<string, Discussion[]>;
   driftByProject: Record<string, DriftCheckResponse>;
+  failedDrift?: ReadonlySet<string>;
   agents: AgentDetection[];
   allSkills: Skill[];
   mcpConfigs: McpConfigDisplay[];
@@ -100,6 +101,7 @@ export function ProjectList({
   activeAudits = [],
   discussionsByProject,
   driftByProject,
+  failedDrift,
   agents,
   allSkills,
   mcpConfigs,
@@ -536,6 +538,7 @@ export function ProjectList({
                   onToggleOpen={() => {}}
                   discussions={discussionsByProject[selectedProject.id] ?? []}
                   driftStatus={driftByProject[selectedProject.id]}
+                  driftFailed={failedDrift?.has(selectedProject.id) ?? false}
                   agents={agents}
                   allSkills={allSkills}
                   mcpConfigs={mcpConfigs}

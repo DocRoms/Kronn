@@ -27377,9 +27377,8 @@ mod cold_api_handlers_tests {
         std::fs::write(
             repo.join("docs/checksums.json"),
             r#"{
-              "audit_date": "2026-05-28T00:00:00Z",
-              "kronn_version": "0.8.7",
-              "sections": []
+              "audited_at": "2026-05-28T00:00:00Z",
+              "mappings": []
             }"#,
         )
         .unwrap();
@@ -27390,6 +27389,7 @@ mod cold_api_handlers_tests {
         let (st, json) = get_json(app, &format!("/api/projects/{}/drift", pid)).await;
         assert_eq!(st, StatusCode::OK);
         assert_eq!(json["success"], serde_json::Value::Bool(true));
+        assert_eq!(json["data"]["stale_sections"], serde_json::json!([]));
     }
 
     #[tokio::test]
