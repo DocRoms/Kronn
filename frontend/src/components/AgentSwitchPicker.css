@@ -210,7 +210,7 @@
 /* KT-1885 — a row with tier choices (the field and chip modes, the API
    assistants, the @ palette): the agent on the left, its tiers on the right
    in equal tracks, one line at desktop widths. Every row of a list has the
-   same tiers in the same tracks, so Éco / Standard / Avancé line up. */
+   same tiers in the same tracks, so Éco / Normal / Avancé line up. */
 .kr-agent-switch-tier-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
