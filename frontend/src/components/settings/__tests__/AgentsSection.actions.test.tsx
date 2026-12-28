@@ -1644,7 +1644,9 @@ describe('AgentsSection — ready, to finish and to install', () => {
     ] });
 
     const section = await screen.findByTestId('agent-handoff-section');
-    const targets = section.querySelectorAll('.set-agent-handoff-target');
-    expect(Array.from(targets, target => target.textContent)).toEqual([expect.stringContaining('Codex')]);
+    await waitFor(() => {
+      const targets = section.querySelectorAll('.set-agent-handoff-target');
+      expect(Array.from(targets, target => target.textContent)).toEqual([expect.stringContaining('Codex')]);
+    });
   });
 });

@@ -121,6 +121,9 @@ const attempt = (over: Partial<WorkflowAgentAttempt>): WorkflowAgentAttempt => (
   ...over,
 });
 
+// Some suites below freeze the clock: no test inherits it from another.
+afterEach(() => { vi.useRealTimers(); });
+
 describe('RunDetail — step_kind snapshot badges (run history honesty)', () => {
   beforeEach(() => {
     // Some tests render a Running run; freeze Date.now so the elapsed
@@ -1480,8 +1483,6 @@ describe('tryParseTriageManifest — JSON extraction from Gate message (0.8.3)',
 });
 
 describe('RunDetail — B5 (0.6.0 UX pass) WaitingApproval badge + PausedSince', () => {
-  afterEach(() => { vi.useRealTimers(); });
-
   beforeEach(() => {
     // Freeze the clock so PausedSince is deterministic. Run started at
     // 12:00:00 + 1 step took 60s (gate enters at 12:01:00). "Now" is

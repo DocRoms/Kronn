@@ -155,9 +155,9 @@ describe('DocReconfirm', () => {
     render(<Harness />);
 
     await waitFor(() => expect(provenance()).toHaveBeenCalledWith('p-doc', true));
+    await waitFor(() => expect(screen.queryByTestId('doc-reconfirm-panel')).toBeNull());
     expect(toast).toHaveBeenCalledWith('docReconfirm.error read failed', 'error');
     expect(onOpenChange).toHaveBeenCalledWith(false);
-    expect(screen.queryByTestId('doc-reconfirm-panel')).toBeNull();
   });
 
   it('cancels a controlled detail read when the parent closes the panel', async () => {

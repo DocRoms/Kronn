@@ -226,9 +226,9 @@ describe('DebugSection — actions', () => {
     debugApi.clearLogs.mockResolvedValue(undefined);
     renderCard();
     await waitFor(() => expect(debugApi.getLogs).toHaveBeenCalled());
-    debugApi.getLogs.mockClear();
-
     const clearBtn = screen.getByRole('button', { name: 'settings.debugLogsClear' });
+    await waitFor(() => expect(clearBtn).not.toBeDisabled());
+    debugApi.getLogs.mockClear();
     // KT-1925 — clearing is red and asks first.
     expect(clearBtn).toHaveAttribute('data-variant', 'danger');
     await act(async () => { fireEvent.click(clearBtn); });
@@ -247,6 +247,7 @@ describe('DebugSection — actions', () => {
     await waitFor(() => expect(debugApi.getLogs).toHaveBeenCalled());
 
     const clearBtn = screen.getByRole('button', { name: 'settings.debugLogsClear' });
+    await waitFor(() => expect(clearBtn).not.toBeDisabled());
     await act(async () => { fireEvent.click(clearBtn); });
     await acceptConfirm();
 

@@ -57,7 +57,7 @@ async function open(path: string) {
 }
 const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 30)); });
 const type = (field: HTMLElement, value = 'Something typed') => fireEvent.change(field, { target: { value } });
-const create = (label: string) => async () => {
+const create = (label: string, root: string) => async () => {
   await open('/workflows');
   const trigger = () => document.querySelector<HTMLElement>('[data-tour-id="automation-actions"]');
   await waitFor(() => expect(trigger()).not.toBeNull());
@@ -68,6 +68,8 @@ const create = (label: string) => async () => {
     if (!option) throw new Error(`no ${label}`);
     return option;
   }));
+  // Each form is loaded on demand.
+  await waitFor(() => expect(document.querySelector(root)).not.toBeNull());
   await settle();
 };
 const firstText = (root: string) => () => document.querySelector<HTMLElement>(`${root} input:not([type="checkbox"]):not([type="color"]):not([maxlength="8"]):not(:disabled), ${root} textarea`)!;
@@ -75,13 +77,13 @@ const firstText = (root: string) => () => document.querySelector<HTMLElement>(`$
 interface Case { name: string; show: () => Promise<void>; field: () => HTMLElement; cancel?: () => HTMLElement }
 const byName = (root: string, name: RegExp) => () => within(document.querySelector<HTMLElement>(root)!).getAllByRole('button', { name })[0]!;
 const CASES: Case[] = [
-  { name: 'workflow editor', show: create('Nouveau workflow'), field: firstText('.wf-wizard-card'), cancel: byName('.wf-wizard-card', /^Annuler$/) },
-  { name: 'Quick Prompt', show: create('Nouveau Quick Prompt'), field: firstText('.qp-editor'), cancel: byName('.qp-editor', /^Fermer$/) },
-  { name: 'Quick API', show: create('Nouvelle action rapide API'), field: firstText('.qp-form'), cancel: byName('.qp-form', /^Fermer$/) },
-  { name: 'Quick Exec', show: create('Nouvelle action rapide CLI'), field: firstText('.qe-form'), cancel: byName('.qe-form', /^Annuler$/) },
-  { name: 'skill', show: create('Nouveau skill'), field: firstText('.qe-form'), cancel: byName('.qe-form', /^Annuler$/) },
-  { name: 'profile', show: create('Nouveau profil'), field: firstText('.qe-form'), cancel: byName('.qe-form', /^Annuler$/) },
-  { name: 'directive', show: create('Nouvelle directive'), field: firstText('.qe-form'), cancel: byName('.qe-form', /^Annuler$/) },
+  { name: 'workflow editor', show: create('Nouveau workflow', '.wf-wizard-card'), field: firstText('.wf-wizard-card'), cancel: byName('.wf-wizard-card', /^Annuler$/) },
+  { name: 'Quick Prompt', show: create('Nouveau Quick Prompt', '.qp-editor'), field: firstText('.qp-editor'), cancel: byName('.qp-editor', /^Fermer$/) },
+  { name: 'Quick API', show: create('Nouvelle action rapide API', '.qp-form'), field: firstText('.qp-form'), cancel: byName('.qp-form', /^Fermer$/) },
+  { name: 'Quick Exec', show: create('Nouvelle action rapide CLI', '.qe-form'), field: firstText('.qe-form'), cancel: byName('.qe-form', /^Annuler$/) },
+  { name: 'skill', show: create('Nouveau skill', '.qe-form'), field: firstText('.qe-form'), cancel: byName('.qe-form', /^Annuler$/) },
+  { name: 'profile', show: create('Nouveau profil', '.qe-form'), field: firstText('.qe-form'), cancel: byName('.qe-form', /^Annuler$/) },
+  { name: 'directive', show: create('Nouvelle directive', '.qe-form'), field: firstText('.qe-form'), cancel: byName('.qe-form', /^Annuler$/) },
   { name: 'task detail', show: async () => { await open('/planning/task-1'); await screen.findByDisplayValue('First task'); }, field: () => document.querySelector<HTMLElement>('.planning-detail-title')! },
   {
     name: 'plugin add', cancel: byName('.mcp-add-modal', /^Fermer$/), field: firstText('.mcp-add-modal'),
