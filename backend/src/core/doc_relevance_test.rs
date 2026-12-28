@@ -81,13 +81,22 @@ fn each_section_gets_its_own_verdict_with_evidence_and_a_proposed_correction() {
     assert_eq!(timeout.verdict, SectionVerdict::Outdated);
     assert_eq!(timeout.evidence[0].state, CitationState::Changed);
     assert_eq!(timeout.corrections[0].kind, CorrectionKind::Recheck);
+    assert_eq!(
+        timeout.corrections[0].code,
+        CorrectionCode::CitedContentChanged
+    );
 
     let flag = verdict_of(&report, "Flag").unwrap();
     assert_eq!(flag.evidence[0].state, CitationState::Removed);
+    assert_eq!(flag.corrections[0].code, CorrectionCode::CitedLineRemoved);
 
     let legacy = verdict_of(&report, "Legacy").unwrap();
     assert_eq!(legacy.verdict, SectionVerdict::NoLongerRelevant);
     assert_eq!(legacy.evidence.len(), 2);
+    assert_eq!(
+        legacy.corrections.last().unwrap().code,
+        CorrectionCode::RemoveSection
+    );
     assert!(legacy
         .corrections
         .iter()
@@ -98,6 +107,7 @@ fn each_section_gets_its_own_verdict_with_evidence_and_a_proposed_correction() {
     assert_eq!(layout.evidence.len(), 1);
     assert_eq!(layout.evidence[0].kind, EvidenceKind::PathReference);
     assert_eq!(layout.evidence[0].reference, "src/removed.rs");
+    assert_eq!(layout.corrections[0].code, CorrectionCode::ReferenceMissing);
 }
 
 #[test]
@@ -508,6 +518,7 @@ fn unanchored_sections_are_listed_with_a_check_or_anchor_proposal() {
     let first = &report.unanchored[0];
     assert_eq!(first.verdict, SectionVerdict::Unanchored);
     assert_eq!(first.corrections[0].kind, CorrectionKind::CheckOrAnchor);
+    assert_eq!(first.corrections[0].code, CorrectionCode::CheckOrAnchor);
     // They cannot be measured, so they never raise the badge by themselves.
     assert!(!report.needs_attention());
     assert_eq!(report.escalate(SourcesState::Clean), SourcesState::Clean);
@@ -581,6 +592,12 @@ fn absence_proposals_and_naming_patterns_are_not_claims() {
          ## Current state\nTracked in `docs/real_gone.md`.\n",
     );
     assert_eq!(flagged(&report), ["docs/real_gone.md"]);
+    let future = report
+        .unanchored
+        .iter()
+        .find(|row| row.heading == "Suggested direction")
+        .unwrap();
+    assert_eq!(future.corrections[0].code, CorrectionCode::ProposedWork);
 }
 
 #[test]

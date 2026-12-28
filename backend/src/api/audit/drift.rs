@@ -88,9 +88,10 @@ fn drift_response(
         stale_sections: drift
             .stale_sections
             .into_iter()
-            .map(|s| DriftSection {
+            .map(|mut s| DriftSection {
                 ai_file: s.ai_file,
                 audit_step: s.audit_step,
+                changed_scopes: DriftScope::extract(&mut s.changed_sources),
                 changed_sources: s.changed_sources,
                 missing_paths: s.missing_paths,
             })

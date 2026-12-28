@@ -4,6 +4,7 @@ import remarkGfm from 'remark-gfm';
 import rehypeRaw from 'rehype-raw';
 import rehypeSanitize, { defaultSchema } from 'rehype-sanitize';
 import { projects as projectsApi, getApiBase } from '../lib/api';
+import { changedScopes } from '../lib/driftText';
 import type { AiFileNode, DriftSection } from '../types/generated';
 import { refusalWithFallback } from '../lib/userError';
 import { useT } from '../lib/I18nContext';
@@ -530,7 +531,7 @@ function AiDocViewerProject({ projectId, onDiscussFile, initialExpandFolder, ban
             <div>
               <strong>{t('docState.staleDoc.title')}</strong>
               <span>{t('docState.stale.explanation')}</span>
-              <span>{t('docState.staleDoc.sources', selectedStaleSections.flatMap(section => section.changed_sources).join(', '))}</span>
+              <span>{t('docState.staleDoc.sources', [...new Set(selectedStaleSections.flatMap(section => [...changedScopes(section, t), ...section.changed_sources]))].join(', '))}</span>
             </div>
             {onOpenDocState && (
               <button type="button" data-testid="aidoc-open-doc-state" onClick={onOpenDocState}>{t('audit.revalidate.button')}</button>

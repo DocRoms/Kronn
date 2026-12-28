@@ -12,6 +12,7 @@ import { useDialogFocus } from '../hooks/useDialogFocus';
 import { placeholderSteps } from '../lib/placeholderDocs';
 import { formatUsd } from '../lib/audit-cost';
 import { isUnverifiedAgentsRefusal } from '../lib/auditRefusal';
+import { changedScopes, correctionText } from '../lib/driftText';
 import { DocStateSummary } from './DocStateSummary';
 import type { DocStateCounts, DocStateGap } from './docState';
 import './RevalidateAudit.css';
@@ -264,8 +265,8 @@ export function RevalidateAudit({
                   <li key={e.reference}><code>{e.reference}</code> — {t(`audit.revalidate.state.${e.state}`)}</li>
                 ))}
                 {r.corrections.map(c => (
-                  <li key={`${c.kind}:${c.reference}`} className="rv-hint">
-                    {t('audit.revalidate.relevance.proposed')}: {c.proposal}
+                  <li key={`${c.code}:${c.reference}`} className="rv-hint">
+                    {t('audit.revalidate.relevance.proposed')}: {correctionText(c, t)}
                   </li>
                 ))}
               </ul>
@@ -449,6 +450,7 @@ export function RevalidateAudit({
                       <span>{t('docState.stale.step', section.audit_step, stepTargets.get(section.audit_step) ?? section.ai_file)}</span>
                       <span>{t('docState.stale.sources')}</span>
                       <ul>
+                        {changedScopes(section, t).map(scope => <li key={scope}>{scope}</li>)}
                         {section.changed_sources.map(source => <li key={source}><code>{source}</code></li>)}
                       </ul>
                       {(section.missing_paths ?? []).length > 0 && (

@@ -92,12 +92,26 @@ pub enum CorrectionKind {
     CheckOrAnchor,
 }
 
+/// The precise suggestion a client can translate with the reference (KT-2722).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "snake_case")]
+pub enum CorrectionCode {
+    CitedContentChanged,
+    CitedLineRemoved,
+    ReferenceMissing,
+    RemoveSection,
+    ProposedWork,
+    CheckOrAnchor,
+}
+
 /// A correction Kronn proposes. Nothing is applied by itself: the agent pass
 /// the human launches carries it out, and the human validates the result.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct ProposedCorrection {
     pub kind: CorrectionKind,
+    pub code: CorrectionCode,
     pub reference: String,
     pub proposal: String,
 }
@@ -1269,6 +1283,7 @@ fn corrections_for(
         .iter()
         .map(|e| match e.state {
             CitationState::Changed => ProposedCorrection {
+                code: CorrectionCode::CitedContentChanged,
                 kind: CorrectionKind::Recheck,
                 reference: e.reference.clone(),
                 proposal: format!(
@@ -1277,6 +1292,7 @@ fn corrections_for(
                 ),
             },
             CitationState::Removed => ProposedCorrection {
+                code: CorrectionCode::CitedLineRemoved,
                 kind: CorrectionKind::Recheck,
                 reference: e.reference.clone(),
                 proposal: format!(
@@ -1285,6 +1301,7 @@ fn corrections_for(
                 ),
             },
             _ => ProposedCorrection {
+                code: CorrectionCode::ReferenceMissing,
                 kind: CorrectionKind::ReplaceOrRemove,
                 reference: e.reference.clone(),
                 proposal: format!(
@@ -1297,6 +1314,7 @@ fn corrections_for(
     if verdict == SectionVerdict::NoLongerRelevant {
         out.push(ProposedCorrection {
             kind: CorrectionKind::RemoveSection,
+            code: CorrectionCode::RemoveSection,
             reference: String::new(),
             proposal: "Everything this section points at is gone: remove the section unless it still describes something that exists.".into(),
         });
@@ -1399,10 +1417,16 @@ fn judge(
     counts.sections += 1;
     if anchors == 0 {
         counts.unanchored += 1;
+        let proposed = is_proposal_heading(&section.heading) || names_proposal(&section.text);
         let correction = ProposedCorrection {
+            code: if proposed {
+                CorrectionCode::ProposedWork
+            } else {
+                CorrectionCode::CheckOrAnchor
+            },
             kind: CorrectionKind::CheckOrAnchor,
             reference: String::new(),
-            proposal: if is_proposal_heading(&section.heading) || names_proposal(&section.text) {
+            proposal: if proposed {
                 "Kronn does not judge the paths of this section: it proposes work still to be done (a fix, a remediation, next steps), so what it names is not a claim about the repository now. It has no citation to verify.".into()
             } else {
                 "Kronn cannot verify this section: it has no citation and names no repository path. Check it against the code, then anchor it with a `[src: file: path:line]` citation, or remove it if it no longer applies.".into()

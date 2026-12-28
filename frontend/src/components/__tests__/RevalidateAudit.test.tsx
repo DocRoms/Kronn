@@ -192,6 +192,7 @@ describe('RevalidateAudit', () => {
           ai_file: 'docs/coding-rules.md',
           audit_step: 4,
           changed_sources: ['frontend/src/App.tsx', 'backend/src/main.rs'],
+          changed_scopes: ['tracked_files'],
           missing_paths: [{ section: 'Routing', paths: ['frontend/src/lib/gone.ts'] }],
         }],
         fresh_sections: [], total_sections: 1, sources_state: 'needs_reverification',
@@ -510,7 +511,7 @@ describe('RevalidateAudit', () => {
       },
       unanchored: [{
         doc: 'docs/glossary.md', heading: 'Intro', verdict: 'unanchored', evidence: [],
-        corrections: [{ kind: 'check_or_anchor', reference: '', proposal: 'Check it, then anchor it.' }],
+        corrections: [{ kind: 'check_or_anchor', code: 'check_or_anchor', reference: '', proposal: 'Check it, then anchor it.' }],
         untouched_since_code_changed: false,
       }],
       unanchored_docs: [
@@ -525,7 +526,7 @@ describe('RevalidateAudit', () => {
           doc: 'docs/coding-rules.md', heading: 'Engine', verdict: 'no_longer_relevant',
           evidence: [{ kind: 'path_reference', reference: 'src/engine.rs', state: 'file_missing' }],
           corrections: [{
-            kind: 'remove_section', reference: '', proposal: 'Everything this section points at is gone.',
+            kind: 'remove_section', code: 'remove_section', reference: '', proposal: 'Everything this section points at is gone.',
           }],
           untouched_since_code_changed: true,
         }],
@@ -540,7 +541,7 @@ describe('RevalidateAudit', () => {
     expect(section).toHaveAttribute('data-verdict', 'no_longer_relevant');
     expect(section).toHaveTextContent('Engine');
     expect(section).toHaveTextContent('src/engine.rs');
-    expect(section).toHaveTextContent('Everything this section points at is gone.');
+    expect(section).toHaveTextContent('audit.correction.remove_section');
     expect(within(section).getByTestId('revalidate-untouched')).toBeInTheDocument();
     expect(within(panel).queryByTestId('revalidate-prose-changed')).toBeNull();
     expect(within(panel).getByTestId('revalidate-launch')).toBeEnabled();
