@@ -1,7 +1,7 @@
 // KT-1213 — a briefing counts as done only when it holds text: notes made of
 // whitespace leave the briefing step to fill (and so the audit launch blocked).
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import { buildApiMock } from '../../test/apiMock';
 
 vi.mock('../../lib/api', () => buildApiMock());
@@ -64,13 +64,13 @@ afterEach(() => {
 describe('ProjectCard — briefing done (KT-1213)', () => {
   it('treats whitespace-only notes as no briefing: the step stays to fill', async () => {
     renderCard('  \n\t \n');
-    await waitFor(() => expect(screen.getByText('auditTimeline.status.toFill')).toBeInTheDocument());
-    expect(screen.queryByText('auditTimeline.status.saved')).toBeNull();
+    expect(await screen.findByText('briefing.saveAndContinue')).toBeInTheDocument();
+    expect(screen.queryByTestId('audit-timeline-briefing-edit')).toBeNull();
   });
 
   it('counts a briefing with text as done', async () => {
     renderCard('# Project Briefing');
-    await waitFor(() => expect(screen.getByText('auditTimeline.status.saved')).toBeInTheDocument());
-    expect(screen.queryByText('auditTimeline.status.toFill')).toBeNull();
+    expect(await screen.findByTestId('audit-timeline-briefing-edit')).toBeInTheDocument();
+    expect(screen.queryByText('briefing.saveAndContinue')).toBeNull();
   });
 });

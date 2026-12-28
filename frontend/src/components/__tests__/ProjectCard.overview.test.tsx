@@ -1250,11 +1250,10 @@ describe('ProjectCard — one solid action per tab', () => {
     expect(screen.getByTestId('project-audit-next-action')).toHaveAttribute('data-variant', 'neutral');
   });
 
-  it('audit tab: launching the audit is the one solid button', async () => {
+  it('audit tab: saving the briefing is the one solid button before the first audit', async () => {
     const { container } = renderTab('audit');
-    await screen.findByTestId('audit-timeline-launch');
-    const primary = expectOnePrimary(/.+/, shownTab(container, 'audit'));
-    expect(primary).toHaveAttribute('data-testid', 'audit-timeline-launch');
+    expect(await screen.findByText('briefing.saveAndContinue')).toBeInTheDocument();
+    expectOnePrimary('briefing.saveAndContinue', shownTab(container, 'audit'));
   });
 
   it('docker tab: the header step leaves the solid place to the panel\'s Start all', () => {

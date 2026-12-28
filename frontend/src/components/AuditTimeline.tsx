@@ -1,27 +1,29 @@
 /**
- * KT-977 — the audit tab as a timeline: briefing, template, the audit's steps
- * grouped as the pipeline runs them, validation, validated. Presentational:
- * every action is a handler the ProjectCard already owns.
+ * The audit tab (KT-977, KT-1497): one card says where the project stands and
+ * offers the next action, then three lines hold the briefing, the audit's
+ * steps and the validation. Presentational: every action is a handler the
+ * ProjectCard already owns.
  */
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
-  Check, ChevronDown, ChevronRight, FileText, Loader2, Play, RotateCcw,
-  ShieldCheck, Sparkles, StopCircle, X, AlertTriangle,
+  AlertTriangle, Check, ChevronDown, ChevronRight, FileText, Loader2, Play, RotateCcw, ShieldCheck, StopCircle, X,
 } from 'lucide-react';
 import { useT } from '../lib/I18nContext';
 import { refusalWithFallback } from '../lib/userError';
-import { projects as projectsApi, externalApi, type ExternalApiConnectionView } from '../lib/api';
-import { connectionAgent } from '../lib/auditLaunchChoice';
-import { AGENT_LABELS, MODEL_TIER_ICONS, isUsable } from '../lib/constants';
+import { projects as projectsApi } from '../lib/api';
+import { AGENT_LABELS, MODEL_TIER_ICONS } from '../lib/constants';
 import { stepRanges } from '../lib/stepRanges';
-import { canRunAudit } from '../lib/agentCapabilities';
 import { formatStepList } from '../lib/audit-resume';
 import { costReasonKey, formatUsd, summarizeAuditCost, tokenBreakdownTitle } from '../lib/audit-cost';
+import { useAsyncGuard } from '../hooks/useAsyncGuard';
+import { auditTierModel, useAuditAgentChoices } from '../hooks/useAuditAgentChoices';
+import { AuditAgentPicker } from './AuditAgentPicker';
 import { BriefingForm } from './BriefingForm';
 import { AuditStepActivity } from './AuditStepActivity';
 import { activityCategoryLabel } from '../lib/activity-category';
-import { DocStateSummary } from './DocStateSummary';
 import { Button } from './ui/Button';
+import { Dialog } from './ui/Dialog';
+import { Notice } from './ui/Notice';
 import type { DocStateCounts, DocStateGap } from './docState';
 import type {
   AgentDetection, AgentType, AuditEntry, AuditRecentActivity, AuditTimelineValidation, AuditTokenBreakdown, BrokenDocCitation, RepoAuditRun, ValidationBlock,
@@ -189,33 +191,11 @@ export interface AuditTimelineProps {
 /** Prefix of the backend's refusal that asks for an explicit override (KT-1211). */
 export const OVERRIDE_REQUIRED_PREFIX = 'override_required:';
 
-const NEWS_KEY = 'kr.audit.timeline.news.0.14.2';
-const LOCAL_AGENTS = new Set<AgentType>(['Ollama']);
-const HTTP_AGENTS = new Set<AgentType>(['LiteLlm', 'Nvidia', 'Custom']);
-const TIERS: ModelTier[] = ['reasoning', 'default', 'economy'];
-
-interface AgentChoice {
-  key: string;
-  agent: AgentType;
-  label: string;
-  usable: boolean;
-  kind: 'cli' | 'http' | 'local';
-  connection: ExternalApiConnectionView | null;
-}
-
-const TIER_KEY: Partial<Record<AgentType, keyof ModelTiersConfig>> = {
-  ClaudeCode: 'claude_code', Codex: 'codex', OpenCode: 'open_code', GeminiCli: 'gemini_cli',
-  Kiro: 'kiro', Vibe: 'vibe', CopilotCli: 'copilot_cli', Ollama: 'ollama', LiteLlm: 'lite_llm',
-  Nvidia: 'nvidia',
-};
+const DOC_COUNT_KEYS = ['broken', 'reanchor', 'stale', 'reconfirm'] as const;
 
 /** A step that needs nothing more: written, checked unchanged, accepted, or warned. */
 function isDoneStatus(status: StepStatus): boolean {
   return status === 'done' || status === 'unchanged' || status === 'accepted' || status === 'warned';
-}
-
-function readNewsDismissed(): boolean {
-  try { return localStorage.getItem(NEWS_KEY) === '1'; } catch { return false; }
 }
 
 function stepStatus(
@@ -269,8 +249,9 @@ export function AuditTimeline(props: AuditTimelineProps) {
   const {
     projectId, auditStatus, auditActive, resumable, refreshTrigger, liveStep,
   } = props;
-  const [newsDismissed, setNewsDismissed] = useState(readNewsDismissed);
-  const [briefingOpen, setBriefingOpen] = useState(false);
+  // null: the reader has not chosen, the audit's state decides.
+  const [briefingOpen, setBriefingOpen] = useState<boolean | null>(null);
+  const [stepsOpen, setStepsOpen] = useState<boolean | null>(null);
   const [runId, setRunId] = useState<string | null>(null);
   const [tdTotal, setTdTotal] = useState(0);
   const [steps, setSteps] = useState<StepRow[]>([]);
@@ -278,7 +259,6 @@ export function AuditTimeline(props: AuditTimelineProps) {
   // never flash as "to do" while the runs load.
   const [stepsLoaded, setStepsLoaded] = useState(false);
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({});
-  const [connections, setConnections] = useState<ExternalApiConnectionView[]>([]);
   const [plan, setPlan] = useState<Map<number, string>>(new Map());
   // Audits the branch's `.kronn.json` records: another instance, an attestation.
   const [recorded, setRecorded] = useState<AuditEntry[]>([]);
@@ -325,14 +305,6 @@ export function AuditTimeline(props: AuditTimelineProps) {
       .catch(() => { /* the timeline still shows recorded steps */ });
     return () => { alive = false; };
   }, [projectId]);
-
-  useEffect(() => {
-    let alive = true;
-    externalApi.list()
-      .then(list => { if (alive) setConnections(list ?? []); })
-      .catch(() => { if (alive) setConnections([]); });
-    return () => { alive = false; };
-  }, []);
 
   // A resume or a partial run records only the steps it ran: the other steps
   // live in earlier runs. Merge the recent Full and Partial runs step by step,
@@ -468,7 +440,7 @@ export function AuditTimeline(props: AuditTimelineProps) {
       let status = stepStatus(row, index, redo, auditActive, cancelledRun);
       if (auditActive && index === liveIndex) status = 'running';
       const file = row?.file_label ?? plan.get(index) ?? (auditActive && index === liveIndex ? props.liveFile : '');
-      return { index, row, status, file, descriptionKey: stepDescriptionKey(file) };
+      return { index, row, status, file, slug: knownStepSlug(file) };
     });
   }, [steps, total, redo, auditActive, liveIndex, props.liveFile, plan, resumable, props.liveStartedAt, partialRun, cancelledRun]);
 
@@ -497,27 +469,7 @@ export function AuditTimeline(props: AuditTimelineProps) {
   const consolidationRedone = consolidationIndex !== undefined && redo.has(consolidationIndex)
     && [...redo].some(i => i !== consolidationIndex);
 
-  const agentChoices = useMemo(() => {
-    const kindOf = (agent: AgentType): AgentChoice['kind'] =>
-      LOCAL_AGENTS.has(agent) ? 'local' : HTTP_AGENTS.has(agent) ? 'http' : 'cli';
-    // A named connection replaces the bare provider slot of the same preset.
-    const connected = new Set(connections.map(c => connectionAgent(c)));
-    const detected: AgentChoice[] = props.agents
-      .filter(a => canRunAudit(a) || (!isUsable(a) && isCliCandidate(a.agent_type)))
-      .filter(a => !(HTTP_AGENTS.has(a.agent_type) && connected.has(a.agent_type)))
-      .map(a => ({
-        key: a.agent_type, agent: a.agent_type, label: AGENT_LABELS[a.agent_type] ?? a.name,
-        usable: canRunAudit(a), kind: kindOf(a.agent_type), connection: null,
-      }));
-    const named: AgentChoice[] = connections.map(c => ({
-      key: `conn:${c.id}`, agent: connectionAgent(c), label: c.display_name,
-      usable: !!c.endpoint, kind: 'http', connection: c,
-    }));
-    const all = [...detected, ...named];
-    return (['cli', 'http', 'local'] as const)
-      .map(kind => ({ kind, items: all.filter(e => e.kind === kind) }))
-      .filter(g => g.items.length > 0);
-  }, [props.agents, connections]);
+  const { choices: agentChoices, connections } = useAuditAgentChoices(props.agents);
 
   // While an audit runs, the panel shows the agent that runs it and cannot
   // change: launching again would start a second audit on the same docs.
@@ -528,35 +480,22 @@ export function AuditTimeline(props: AuditTimelineProps) {
   const selected = locked ? live?.agent ?? null : props.selectedAgent;
   const selectedTier: ModelTier | null = locked ? live?.tier ?? null : props.selectedTier;
   const selectedConnectionId = locked ? live?.connectionId ?? null : props.selectedConnectionId;
-  const selectedKind = selected && LOCAL_AGENTS.has(selected) ? 'local'
-    : selected && HTTP_AGENTS.has(selected) ? 'http' : 'cli';
   const selectedConnection = connections.find(c => c.id === selectedConnectionId) ?? null;
-  const tierModel = (tier: ModelTier) => {
-    if (selectedConnection) return selectedConnection[`${tier}_model`] ?? selectedConnection.default_model ?? '';
-    const key = selected ? TIER_KEY[selected] : undefined;
-    const config = key ? props.modelTiers?.[key] : undefined;
-    return (config?.[tier] as string | null | undefined) ?? '';
-  };
-
-  const dismissNews = () => {
-    setNewsDismissed(true);
-    try { localStorage.setItem(NEWS_KEY, '1'); } catch { /* per-viewer convenience only */ }
-  };
+  const tierModel = (tier: ModelTier) => auditTierModel(tier, selected, selectedConnection, props.modelTiers);
 
   const completedLocalRun = stepsLoaded && !loadFailed && latestRunStatus === 'Completed';
   const validated = auditStatus === 'Validated' && completedLocalRun;
   const audited = auditStatus === 'Audited' || auditStatus === 'Validated';
-  const templateInstalled = auditStatus !== 'NoTemplate';
   const auditNodeStatus: StepStatus = auditActive ? 'running'
     : failed.length > 0 ? 'failed' : audited ? 'done' : 'pending';
-  const launchLabel = auditActive ? t('auditTimeline.launch.running') : resumable
+  const launchLabel = resumable
     ? (resumable.steps_to_redo && resumable.steps_to_redo.length > 0
       ? tp('audit.resumeRedoSteps', resumable.steps_to_redo.length, formatStepList(resumable.steps_to_redo))
       // Every failed step was accepted: the resume only finalizes the run.
       : resumable.steps_to_redo ? t('auditTimeline.audit.finalize')
         : t('audit.resumeFromStep', resumable.last_completed_step + 1))
-    : cancelledRun && latestRun?.status === 'Cancelled' ? t('auditTimeline.cancelled.relaunch')
-      : audited ? t('audit.revalidate.button') : t('audit.startFullAudit');
+    : audited ? t('audit.revalidate.button')
+      : cancelledRun && latestRun?.status === 'Cancelled' ? t('auditTimeline.cancelled.relaunch') : t('audit.startFullAudit');
   // Per-step actions exist only on the run a resume continues.
   // A run still in the repository has no local row to retry or accept a step
   // on: the resume adopts it first.
@@ -566,8 +505,18 @@ export function AuditTimeline(props: AuditTimelineProps) {
   const launchBlocked = leaseOrphaned || !!props.resumableUnknown || !props.briefingDone;
   // The latest run is interrupted: validating waits for its failed steps.
   const runPending = !!resumable && !auditActive;
-  const validationRunning = completedLocalRun && linkedValidation !== null && !linkedValidation.finished && !auditActive;
+  // A run kept in the repository and newer than the local one is the one to
+  // validate: the discussion linked to the older local run no longer counts.
+  const repoLeads = !!repoRun?.newer_than_local && !auditActive;
+  const currentValidation = repoLeads ? null : linkedValidation;
+  const validationRunning = completedLocalRun && currentValidation !== null && !currentValidation.finished && !auditActive;
   const verifyEntry = audited && !resumable && props.onVerifyDocs !== undefined;
+
+  // Two clicks in the same instant send one request.
+  const markValid = useAsyncGuard(async () => {
+    setMarking(true);
+    try { await props.onMarkValid(); } finally { setMarking(false); }
+  });
 
   const submitAccept = async (step: number, overrideUnsound = false) => {
     if (!props.onAcceptStep || acceptBusy) return;
@@ -604,903 +553,846 @@ export function AuditTimeline(props: AuditTimelineProps) {
     }
   };
 
+  const auditedAgentLine = selected && selectedTier && (
+    [
+      selectedConnection?.display_name ?? AGENT_LABELS[selected] ?? selected,
+      `${MODEL_TIER_ICONS[selectedTier]} ${t(`disc.tier.${selectedTier}`)}`,
+      tierModel(selectedTier),
+    ].filter(Boolean).join(' · ')
+  );
+  const stepTotal = partialRun ? total : props.liveTotal;
+  const liveSlug = knownStepSlug(props.liveFile);
+  const liveTitle = liveSlug ? t(`auditTimeline.stepTitle.${liveSlug}`) : props.liveFile;
+  const docNoteCount = docNotes
+    ? docNotes.preexisting.length + docNotes.autofixes.length + docNotes.unverified.length
+      + docNotes.advisories.length + docNotes.unverified_commands.length
+    : 0;
+  const costLine = cost.kind !== 'none' && (
+    <span data-testid="audit-timeline-cost-total"
+      title={(cost.kind === 'exact' || cost.kind === 'floor') && cost.estimated
+        ? `${t('auditTimeline.cost.totalTitle')} ${t('auditTimeline.cost.estimatedTitle')}`
+        : t('auditTimeline.cost.totalTitle')}>
+      {cost.kind === 'exact'
+        ? t(cost.estimated ? 'auditTimeline.cost.totalEstimated' : 'auditTimeline.cost.total', formatUsd(cost.usdMicros, locale))
+        : cost.kind === 'floor'
+          ? tp(cost.estimated ? 'auditTimeline.cost.totalEstimatedFloor' : 'auditTimeline.cost.totalFloor', cost.unknownSteps, formatUsd(cost.usdMicros, locale))
+          : t('auditTimeline.cost.totalUnknown')}
+    </span>
+  );
+
+  // Before the first audit the briefing comes first: its form is the page's
+  // main action, then the launch is.
+  const firstRun = !audited && !resumable && !auditActive;
+  const briefingFirst = firstRun && !props.briefingDone;
+  const briefingShown = !auditActive && !props.onResumeBriefingDiscussion && (briefingOpen ?? briefingFirst);
+  const showSteps = stepsOpen ?? (auditActive || failed.length > 0);
+  const canRelaunchFull = !auditActive && (runPending || audited) && !!props.onRelaunchFull;
+  const agentUsable = agentChoices.some(g => g.items.some(i => i.usable));
+
+  // The audit is done and only waits for a person: that comes before a check.
+  const nextValidation = ((): 'open' | 'confirm' | null => {
+    if (auditActive || runPending) return null;
+    if (repoLeads) return repoCanValidate && !repoRun?.validated_at ? 'confirm' : null;
+    if (auditStatus !== 'Audited' || !completedLocalRun || !currentValidation) return null;
+    if (!currentValidation.finished) return 'open';
+    return validationBlock ? null : 'confirm';
+  })();
+  // What the validation line shows: the state of the run that counts.
+  const lineValidated = repoLeads ? !!repoRun?.validated_at : validated;
+  const validationDue = repoLeads ? nextValidation !== null : completedLocalRun && !runPending && !auditActive;
+  const debtCount = repoLeads && repoRun ? repoRun.td_total - repoRun.td_settled : tdTotal;
+  const counts = props.docStateCounts ?? null;
+  const gap = props.docStateGap ?? 'computing';
+  const pointCount = counts ? counts.broken + counts.reanchor + counts.stale + counts.reconfirm : 0;
+  const headline = ((): { title: string; text: string } => {
+    if (auditActive) {
+      return {
+        title: liveIndex > 0 ? t('auditTimeline.head.running', liveIndex, stepTotal) : t('auditTimeline.head.starting'),
+        text: liveTitle ? t('auditTimeline.head.runningText', liveTitle) : t('auditTimeline.head.leave'),
+      };
+    }
+    if (resumable) return { title: t('auditTimeline.head.interrupted'), text: tp('auditTimeline.audit.summary', total, done) };
+    if (nextValidation) {
+      return {
+        title: t(`auditTimeline.head.validation.${nextValidation}`),
+        text: debtCount > 0 ? tp('auditTimeline.validation.tdCount', debtCount)
+          : t(repoLeads ? 'auditTimeline.repo.validateText' : `auditTimeline.head.validation.${nextValidation}Text`),
+      };
+    }
+    if (audited) {
+      if (!counts) return { title: t(`auditTimeline.head.doc.${gap}`), text: t(`docState.gap.${gap}.hint`) };
+      if (pointCount === 0) return { title: t('auditTimeline.head.doc.clean'), text: t('auditTimeline.head.doc.cleanText') };
+      return {
+        title: tp('auditTimeline.head.doc.attention', pointCount),
+        text: DOC_COUNT_KEYS.filter(key => counts[key] > 0).map(key => tp(`auditTimeline.head.count.${key}`, counts[key])).join(' · '),
+      };
+    }
+    if (props.onResumeBriefingDiscussion && !props.briefingDone) return { title: t('auditTimeline.head.first'), text: t('auditTimeline.briefing.inDiscussion') };
+    if (!props.briefingDone) return { title: t('auditTimeline.head.first'), text: t('auditTimeline.head.firstText') };
+    return { title: t('auditTimeline.head.ready'), text: t('auditTimeline.head.firstText') };
+  })();
+
   return (
     <div className="audit-tl" data-testid="audit-timeline">
-      {!newsDismissed && (
-        <section className="audit-tl-news" aria-label={t('auditTimeline.news.title')}>
-          <Sparkles size={16} aria-hidden="true" className="audit-tl-news-icon" />
-          <div className="audit-tl-news-body">
-            <strong>{t('auditTimeline.news.title')}</strong>
-            <ul>
-              <li><b>{t('auditTimeline.news.resumeTitle')}</b> {t('auditTimeline.news.resume')}</li>
-              <li><b>{t('auditTimeline.news.consolidationTitle')}</b> {t('auditTimeline.news.consolidation')}</li>
-              <li><b>{t('auditTimeline.news.validationTitle')}</b> {t('auditTimeline.news.validation')}</li>
-            </ul>
-          </div>
-          <button type="button" className="audit-tl-btn audit-tl-btn-small" onClick={dismissNews}>
-            {t('auditTimeline.news.dismiss')}
-          </button>
-        </section>
-      )}
-
-      {audited && (
-        <section className="audit-tl-doc-state" data-testid="audit-timeline-doc-state">
-          <DocStateSummary counts={props.docStateCounts ?? null} gap={props.docStateGap ?? 'computing'} variant="block" />
-          {props.onVerifyDocs && (
-            <button type="button" className="audit-tl-btn" onClick={props.onVerifyDocs}>
-              <ShieldCheck size={12} /> {t('audit.revalidate.button')}
-            </button>
+      <section className="audit-tl-card" aria-labelledby="audit-tl-head-title" data-testid="audit-timeline-head">
+        <div className="audit-tl-head-row">
+          <h2 id="audit-tl-head-title">{headline.title}</h2>
+          {auditActive && (
+            <Button size="sm" icon={<StopCircle />} onClick={props.onCancel} data-testid="audit-timeline-cancel">
+              {props.cancelPending ? t('auditTimeline.cancelRetry') : t('audit.cancelAudit')}
+            </Button>
           )}
-        </section>
-      )}
-
-      <div className="audit-tl-layout">
-        <ol className="audit-tl-phases" aria-label={t('auditTimeline.ariaPhases')}>
-          <Phase
-            status={props.briefingDone ? 'done' : 'pending'}
-            eyebrow={t('auditTimeline.phase.n', 0)}
-            title={t('auditTimeline.briefing.title')}
-            tag={props.briefingDone ? t('auditTimeline.status.saved') : t('auditTimeline.status.toFill')}
+        </div>
+        <p className="audit-tl-text" data-testid="audit-timeline-head-text">{headline.text}</p>
+        {(auditActive || runPending) && total > 0 && (
+          <div className="audit-tl-progress" role="progressbar" aria-valuemin={0} aria-valuemax={total} aria-valuenow={done} aria-label={t('auditTimeline.audit.title')}>
+            <div style={{ width: `${Math.round((done / total) * 100)}%` }} />
+          </div>
+        )}
+        {/* Mounted before the run starts so screen readers pick up the first step; only the step text changes. */}
+        <p className="audit-tl-sr-only" role="status" aria-live="polite" aria-atomic="true" data-testid="audit-timeline-step-announce">
+          {auditActive ? t('audit.step', liveIndex, stepTotal, props.liveFile) : ''}
+        </p>
+        {auditActive && (
+          <div className="audit-tl-meta" data-testid="audit-timeline-live">
+            {props.liveElapsed && <span>{props.liveElapsed}</span>}
+            {costLine}
+            {props.liveTool && (
+              <span>
+                {t('audit.currentTool', activityCategoryLabel(t, props.liveTool))}
+                {props.liveToolCalls != null && props.liveToolCalls > 0 && ` (${props.liveToolCalls})`}
+              </span>
+            )}
+            {props.liveTotalTokens != null && props.liveTotalTokens > 0 && (
+              <span title={t('auditTimeline.tokens.freshTitle')}>{t('audit.totalTokens', formatTokens(props.liveTotalTokens, locale))}</span>
+            )}
+          </div>
+        )}
+        {auditActive && props.cancelPending && (
+          <Notice tone="warning" testId="audit-timeline-cancel-pending">{t('auditTimeline.cancelPending')}</Notice>
+        )}
+        {cancelledRun && latestRun && (
+          <Notice
+            tone="info"
+            testId="audit-timeline-cancelled"
+            title={latestRun.cancelledAtStep && latestRun.cancelledAtStep > 0
+              ? t('auditTimeline.cancelled.during', formatStepDate(latestRun.endedAt ?? '', locale, true), latestRun.cancelledAtStep)
+              : t('auditTimeline.cancelled.before', formatStepDate(latestRun.endedAt ?? '', locale, true))}
           >
-            {props.briefingDone && !briefingOpen ? (
-              <div className="audit-tl-row">
-                <p className="audit-tl-muted">{t('auditTimeline.briefing.used')}</p>
-                <button
-                  type="button"
-                  className="audit-tl-btn audit-tl-btn-small"
-                  onClick={() => setBriefingOpen(true)}
-                  disabled={auditActive}
-                  title={auditActive ? t('auditTimeline.briefing.lockedDuringAudit') : undefined}
-                  data-testid="audit-timeline-briefing-edit"
-                >
-                  <FileText size={12} /> {t('auditTimeline.briefing.edit')}
-                </button>
-              </div>
-            ) : !props.briefingDone && props.onResumeBriefingDiscussion ? (
-              <div className="audit-tl-row">
-                <p className="audit-tl-muted">{t('auditTimeline.briefing.inDiscussion')}</p>
-                <button type="button" className="audit-tl-btn audit-tl-btn-small" onClick={props.onResumeBriefingDiscussion}>
-                  {t('audit.resumeBriefing')}
-                </button>
-              </div>
-            ) : briefingOpen ? (
-              <BriefingForm
-                projectId={projectId}
-                agent={selected ?? 'ClaudeCode'}
-                tier={props.selectedTier}
-                review={false}
-                onClose={() => setBriefingOpen(false)}
-                onSaved={() => { setBriefingOpen(false); props.onBriefingSaved(); }}
-                toast={props.toast}
-                {...(props.linkedRepos === undefined ? {} : { linkedRepos: props.linkedRepos })}
-                {...(props.onLinkedReposChange === undefined ? {} : { onLinkedReposChange: props.onLinkedReposChange })}
-              />
+            {/* An audited project keeps its documentation: the headline says what comes next. */}
+            {(resumable || !audited) && (
+              <span data-testid="audit-timeline-cancelled-next">
+                {resumable
+                  ? t('auditTimeline.cancelled.resumable', resumable.last_completed_step + 1)
+                  : props.briefingDone
+                    ? t('auditTimeline.cancelled.nextRelaunch')
+                    : t('auditTimeline.cancelled.nextBriefing')}
+              </span>
+            )}
+          </Notice>
+        )}
+        {leaseOrphaned && !auditActive && (
+          <Notice
+            tone="danger"
+            testId="audit-timeline-lease-orphaned"
+            action={props.onCleanupLease && {
+              label: t('auditTimeline.lease.release'), onClick: () => void releaseLease(), testId: 'audit-timeline-lease-release',
+              icon: releasing ? <Loader2 className="spin" /> : <RotateCcw />, buttonProps: { disabled: releasing },
+            }}
+          >
+            {t('auditTimeline.lease.stuck')}
+          </Notice>
+        )}
+        {props.launchError && !auditActive && (
+          <Notice
+            tone="danger"
+            testId="audit-timeline-launch-error"
+            title={t('auditTimeline.error.title')}
+            onDismiss={props.onDismissLaunchError}
+            action={[
+              { label: t('auditTimeline.error.resume'), onClick: props.launchError.retry, icon: <RotateCcw />, testId: 'audit-timeline-launch-error-retry' },
+              ...(props.launchError.confirmUnverified ? [{
+                label: t('auditTimeline.error.unverified.confirm'), onClick: props.launchError.confirmUnverified, testId: 'audit-timeline-launch-error-confirm-unverified',
+              }] : []),
+            ]}
+          >
+            <span className="audit-tl-error-message">{props.launchError.message}</span>
+            {props.launchError.confirmUnverified && (
+              <p data-testid="audit-timeline-launch-error-unverified">{t('auditTimeline.error.unverified.explain')}</p>
+            )}
+          </Notice>
+        )}
+        {props.resumableUnknown && !auditActive && (
+          <Notice
+            tone="danger"
+            testId="audit-timeline-resumable-unknown"
+            action={props.onReloadResumable && {
+              label: t('auditTimeline.error.retry'), onClick: props.onReloadResumable, icon: <RotateCcw />, testId: 'audit-timeline-resumable-reload',
+            }}
+          >
+            {t('auditTimeline.error.resumableUnknown')}
+          </Notice>
+        )}
+        {loadFailed && (
+          <Notice
+            tone="danger"
+            testId="audit-timeline-load-error"
+            action={{ label: t('auditTimeline.error.retry'), onClick: () => setReloadTick(n => n + 1), icon: <RotateCcw />, testId: 'audit-timeline-load-retry' }}
+          >
+            {t('auditTimeline.error.timeline')}
+          </Notice>
+        )}
+
+        {!auditActive && (
+          <div className="audit-tl-actions">
+            {/* KT-1899 — the Audit tab's one solid action: the briefing, then launch, resume or verify. */}
+            {nextValidation === 'open' && currentValidation && (
+              <Button variant={briefingShown ? 'neutral' : 'primary'} icon={<FileText />} onClick={() => props.onOpenValidation(currentValidation.discussion_id)}>
+                {t('audit.resumeValidation')}
+              </Button>
+            )}
+            {nextValidation === 'confirm' && (
+              <Button
+                variant={briefingShown ? 'neutral' : 'primary'}
+                icon={marking ? <Loader2 className="spin" /> : <ShieldCheck />}
+                disabled={marking}
+                onClick={() => void markValid()}
+                data-testid="audit-timeline-mark-valid"
+              >
+                {t(repoLeads ? 'auditTimeline.repo.validate' : 'audit.validate')}
+              </Button>
+            )}
+            {briefingFirst ? (
+              props.onResumeBriefingDiscussion ? (
+                <Button variant={nextValidation ? 'neutral' : 'primary'} icon={<FileText />} onClick={props.onResumeBriefingDiscussion}>{t('audit.resumeBriefing')}</Button>
+              ) : !briefingShown && (
+                <Button variant={nextValidation ? 'neutral' : 'primary'} icon={<FileText />} onClick={() => setBriefingOpen(true)} data-testid="audit-timeline-briefing-open">
+                  {t('auditTimeline.briefing.fill')}
+                </Button>
+              )
             ) : (
-              <div className="audit-tl-row">
-                <p className="audit-tl-muted" data-testid="audit-timeline-briefing-required">{t('auditTimeline.briefing.required')}</p>
-                <button
-                  type="button"
-                  className="audit-tl-btn audit-tl-btn-small"
-                  onClick={() => setBriefingOpen(true)}
-                  disabled={auditActive}
-                  title={auditActive ? t('auditTimeline.briefing.lockedDuringAudit') : undefined}
-                  data-testid="audit-timeline-briefing-open"
-                >
-                  <FileText size={12} /> {t('auditTimeline.briefing.fill')}
-                </button>
-              </div>
+              <Button
+                variant={briefingShown || nextValidation ? 'neutral' : 'primary'}
+                icon={verifyEntry ? <ShieldCheck /> : <Play />}
+                onClick={verifyEntry ? (props.onVerifyDocs ?? props.onLaunch) : props.onLaunch}
+                disabled={verifyEntry ? !!props.resumableUnknown : launchBlocked || !selected || !agentUsable}
+                data-testid="audit-timeline-launch"
+              >
+                {launchLabel}
+              </Button>
             )}
-          </Phase>
+            {canRelaunchFull && (
+              <Button
+                onClick={() => setConfirmRelaunch(true)}
+                disabled={launchBlocked || !selected || !agentUsable}
+                data-testid="audit-timeline-relaunch-full"
+              >
+                {t('auditTimeline.relaunchFull')}
+              </Button>
+            )}
+            {verifyEntry && !nextValidation && !props.resumableUnknown && (
+              <span className="audit-tl-hint" data-testid="audit-timeline-reverify-hint">{t('auditTimeline.reverifyHint')}</span>
+            )}
+          </div>
+        )}
 
-          <Phase
-            status={templateInstalled ? 'done' : 'pending'}
-            eyebrow={t('auditTimeline.phase.n', 1)}
-            title={t('auditTimeline.template.title')}
-            tag={templateInstalled ? t('auditTimeline.status.installed') : t('auditTimeline.status.atLaunch')}
-          >
-            <p className="audit-tl-muted">{t('auditTimeline.template.desc')}</p>
-          </Phase>
+        {auditActive ? auditedAgentLine && (
+          <p className="audit-tl-meta" data-testid="audit-timeline-auditor">{t('auditTimeline.agent.line', auditedAgentLine)}</p>
+        ) : (
+          <>
+            <AuditAgentPicker
+              choices={agentChoices}
+              line={auditedAgentLine || null}
+              selected={selected}
+              selectedTier={selectedTier ?? props.selectedTier}
+              connectionId={selectedConnectionId}
+              tierModel={tierModel}
+              onSelect={props.onSelect}
+            />
+            {props.selectionFromRun && selected && selectedTier && (
+              <p className="audit-tl-hint" data-testid="audit-timeline-selection-from-run">
+                {t('auditTimeline.agent.fromRun', `${MODEL_TIER_ICONS[selectedTier]} ${t(`disc.tier.${selectedTier}`)}`)}
+              </p>
+            )}
+            {props.selectionFromRun && props.selectionConnectionGone && selected && (
+              <Notice tone="warning" testId="audit-timeline-connection-gone">
+                {t('auditTimeline.agent.connectionGone', AGENT_LABELS[selected] ?? selected)}
+              </Notice>
+            )}
+          </>
+        )}
+      </section>
 
-          <Phase
-            status={auditNodeStatus}
-            eyebrow={t('auditTimeline.phase.n', 2)}
-            title={t('auditTimeline.audit.title')}
-            tag={auditActive ? t('auditTimeline.status.running')
-              : failed.length > 0 ? tp(resumable ? 'auditTimeline.audit.toResume' : 'auditTimeline.audit.failedCount', failed.length)
-                : audited ? t('auditTimeline.status.done') : t('auditTimeline.status.todo')}
-          >
-            {total > 0 && (
-              <>
-                <p className="audit-tl-muted">{tp('auditTimeline.audit.summary', total, done)}</p>
-                {cost.kind !== 'none' && (
-                  <p className="audit-tl-muted audit-tl-mono" data-testid="audit-timeline-cost-total"
-                    title={(cost.kind === 'exact' || cost.kind === 'floor') && cost.estimated
-                      ? `${t('auditTimeline.cost.totalTitle')} ${t('auditTimeline.cost.estimatedTitle')}`
-                      : t('auditTimeline.cost.totalTitle')}>
-                    {cost.kind === 'exact'
-                      ? t(cost.estimated ? 'auditTimeline.cost.totalEstimated' : 'auditTimeline.cost.total', formatUsd(cost.usdMicros, locale))
-                      : cost.kind === 'floor'
-                        ? tp(cost.estimated ? 'auditTimeline.cost.totalEstimatedFloor' : 'auditTimeline.cost.totalFloor', cost.unknownSteps, formatUsd(cost.usdMicros, locale))
-                        : t('auditTimeline.cost.totalUnknown')}
-                  </p>
+      <ol className="audit-tl-card audit-tl-lines" aria-label={t('auditTimeline.ariaPhases')}>
+        <Line
+          status={props.briefingDone ? 'done' : 'pending'}
+          rank={1}
+          title={t('auditTimeline.briefing.title')}
+          text={briefingShown ? t('briefing.formIntro') : props.briefingDone
+            ? t('auditTimeline.briefing.used')
+            : props.onResumeBriefingDiscussion ? t('auditTimeline.briefing.inDiscussion') : t('auditTimeline.briefing.required')}
+          textTestId={props.briefingDone || briefingShown ? undefined : 'audit-timeline-briefing-required'}
+          action={briefingShown || briefingFirst ? undefined : props.onResumeBriefingDiscussion ? !props.briefingDone && !auditActive && (
+            <Button size="sm" onClick={props.onResumeBriefingDiscussion} data-testid="audit-timeline-briefing-resume">{t('audit.resumeBriefing')}</Button>
+          ) : (
+            <Button
+              size="sm"
+              variant={props.briefingDone ? 'ghost' : 'neutral'}
+              onClick={() => setBriefingOpen(true)}
+              disabled={auditActive}
+              title={auditActive ? t('auditTimeline.briefing.lockedDuringAudit') : undefined}
+              data-testid={props.briefingDone ? 'audit-timeline-briefing-edit' : 'audit-timeline-briefing-open'}
+            >
+              {t(props.briefingDone ? 'auditTimeline.briefing.edit' : 'auditTimeline.briefing.fill')}
+            </Button>
+          )}
+        >
+          {briefingShown && (
+            <BriefingForm
+              projectId={projectId}
+              agent={selected ?? 'ClaudeCode'}
+              tier={props.selectedTier}
+              review={false}
+              {...(briefingFirst ? { submitLabel: t('briefing.saveAndContinue') } : {})}
+              onClose={() => setBriefingOpen(false)}
+              onSaved={() => { setBriefingOpen(false); props.onBriefingSaved(); }}
+              toast={props.toast}
+              {...(props.linkedRepos === undefined ? {} : { linkedRepos: props.linkedRepos })}
+              {...(props.onLinkedReposChange === undefined ? {} : { onLinkedReposChange: props.onLinkedReposChange })}
+            />
+          )}
+        </Line>
+
+        <Line
+          status={auditNodeStatus}
+          rank={2}
+          title={t('auditTimeline.audit.title')}
+          text={(
+            <>
+              {/* Unread, the runs say nothing: the error above carries the retry. */}
+              {(!loadFailed || auditActive) && (
+                <span>
+                  {(audited || steps.length > 0 || auditActive) && total > 0
+                    ? tp('auditTimeline.audit.summary', total, done)
+                    : audited ? null : t('auditTimeline.audit.notStarted')}
+                </span>
+              )}
+              {!auditActive && !loadFailed && costLine}
+            </>
+          )}
+          tag={auditActive ? t('auditTimeline.status.running')
+            : failed.length > 0 ? tp(resumable ? 'auditTimeline.audit.toResume' : 'auditTimeline.audit.failedCount', failed.length)
+              : audited || loadFailed ? undefined : t('auditTimeline.status.next')}
+          action={total > 0 && (
+            <Button
+              size="sm"
+              variant="ghost"
+              aria-expanded={showSteps}
+              onClick={() => { setStepsOpen(!showSteps); setOpenGroups({}); }}
+              data-testid="audit-timeline-steps-toggle"
+            >
+              {t(showSteps ? 'auditTimeline.audit.hideSteps' : 'auditTimeline.audit.showSteps')}
+            </Button>
+          )}
+        >
+          {latestRun?.resumeDrift && !auditActive && (
+            <div className="audit-tl-warn" role="status" data-testid="audit-timeline-resume-drift">
+              <AlertTriangle size={13} aria-hidden="true" />
+              <div>
+                <p>{latestRun.resumeDrift}</p>
+                {props.onRedoSteps && resumable && stepActions && inheritedDone.length > 0 && (
+                  <Button
+                    size="sm"
+                    onClick={() => props.onRedoSteps?.(inheritedDone)}
+                    disabled={launchBlocked || !selected}
+                    data-testid="audit-timeline-redo-drifted" icon={<RotateCcw size={11} />}
+                  >
+                    {tp('auditTimeline.drift.redo', inheritedDone.length)}
+                  </Button>
                 )}
-                <div className="audit-tl-progress" role="progressbar" aria-valuemin={0} aria-valuemax={total} aria-valuenow={done} aria-label={t('auditTimeline.audit.title')}>
-                  <div style={{ width: `${Math.round((done / total) * 100)}%` }} />
-                </div>
-              </>
-            )}
-            {/* Mounted before the run starts so screen readers pick up the first step; only the step text changes. */}
-            <p className="audit-tl-sr-only" role="status" aria-live="polite" aria-atomic="true" data-testid="audit-timeline-step-announce">
-              {auditActive ? t('audit.step', liveIndex, partialRun ? total : props.liveTotal, props.liveFile) : ''}
-            </p>
-            {auditActive && (
-              <div className="audit-tl-live" data-testid="audit-timeline-live">
-                <Loader2 size={13} className="spin" aria-hidden="true" />
-                <span>{t('audit.step', liveIndex, partialRun ? total : props.liveTotal, props.liveFile)}</span>
-                {props.liveElapsed && <span className="audit-tl-muted">{props.liveElapsed}</span>}
-                {props.liveTool && (
-                  <span className="audit-tl-muted">
-                    {t('audit.currentTool', activityCategoryLabel(t, props.liveTool))}
-                    {props.liveToolCalls != null && props.liveToolCalls > 0 && ` (${props.liveToolCalls})`}
-                  </span>
+              </div>
+            </div>
+          )}
+          {docNotes && !auditActive && (
+            <details className="audit-tl-fold" data-testid="audit-timeline-documentary-notes">
+              <summary>{tp('auditTimeline.docnotes.title', docNoteCount)}</summary>
+              <div className="audit-tl-fold-body">
+                {docNotes.preexisting.length > 0 && (
+                  <details data-testid="audit-timeline-documentary-preexisting">
+                    <summary>{tp('auditTimeline.docnotes.preexisting', docNotes.preexisting.length)}</summary>
+                    <ul>
+                      {docNotes.preexisting.map((item, i) => (
+                        <li key={`${item.path}-${i}`}><code>{item.path}</code> — {item.message}</li>
+                      ))}
+                    </ul>
+                  </details>
                 )}
-                {props.liveTotalTokens != null && props.liveTotalTokens > 0 && (
-                  <span className="audit-tl-muted" title={t('auditTimeline.tokens.freshTitle')}>{t('audit.totalTokens', formatTokens(props.liveTotalTokens, locale))}</span>
+                {docNotes.autofixes.length > 0 && (
+                  <details data-testid="audit-timeline-documentary-autofixes">
+                    <summary>{tp('auditTimeline.docnotes.autofixes', docNotes.autofixes.length)}</summary>
+                    <ul>
+                      {docNotes.autofixes.map((fix, i) => (
+                        <li key={`${fix.path}-${i}`}>
+                          <code>{fix.path}</code> — {fix.kind}: <code>{fix.from}</code> → <code>{fix.to}</code>
+                        </li>
+                      ))}
+                    </ul>
+                  </details>
                 )}
-                <button type="button" className="audit-tl-btn audit-tl-btn-small" onClick={props.onCancel} data-testid="audit-timeline-cancel">
-                  <StopCircle size={12} /> {props.cancelPending ? t('auditTimeline.cancelRetry') : t('audit.cancelAudit')}
-                </button>
+                {docNotes.unverified.length > 0 && (
+                  <details data-testid="audit-timeline-documentary-unverified">
+                    <summary>{tp('auditTimeline.docnotes.unverified', docNotes.unverified.length)}</summary>
+                    <ul>
+                      {docNotes.unverified.map((item, i) => (
+                        <li key={`${item.doc}-${i}`}>
+                          <code>{item.doc}</code> — {t('auditTimeline.docnotes.step', item.step)}: <code>{item.marker}</code>
+                        </li>
+                      ))}
+                    </ul>
+                  </details>
+                )}
+                {docNotes.advisories.length > 0 && (
+                  <details data-testid="audit-timeline-documentary-advisories">
+                    <summary>{tp('auditTimeline.docnotes.advisories', docNotes.advisories.length)}</summary>
+                    <ul>
+                      {docNotes.advisories.map((item, i) => (
+                        <li key={`${item.path}-${i}`}>
+                          {advisoryLabel(item.code)}: <code>{item.path}</code> — {item.message}
+                        </li>
+                      ))}
+                    </ul>
+                  </details>
+                )}
+                {docNotes.unverified_commands.length > 0 && (
+                  <details data-testid="audit-timeline-documentary-commands">
+                    <summary>{tp('auditTimeline.docnotes.commands', docNotes.unverified_commands.length)}</summary>
+                    <ul>
+                      {docNotes.unverified_commands.map((item, i) => (
+                        <li key={`${item.path}-${i}`}>
+                          <code>{item.path}</code> — {t('auditTimeline.docnotes.step', item.step)}: {item.message}
+                        </li>
+                      ))}
+                    </ul>
+                  </details>
+                )}
               </div>
-            )}
-            {auditActive && props.cancelPending && (
-              <p className="audit-tl-note" role="status" data-testid="audit-timeline-cancel-pending">{t('auditTimeline.cancelPending')}</p>
-            )}
-            {cancelledRun && latestRun && (
-              <div className="audit-tl-note" role="status" data-testid="audit-timeline-cancelled">
-                <p>
-                  <strong>
-                    {latestRun.cancelledAtStep && latestRun.cancelledAtStep > 0
-                      ? t('auditTimeline.cancelled.during', formatStepDate(latestRun.endedAt ?? '', locale, true), latestRun.cancelledAtStep)
-                      : t('auditTimeline.cancelled.before', formatStepDate(latestRun.endedAt ?? '', locale, true))}
-                  </strong>
-                </p>
-                <p className="audit-tl-muted" data-testid="audit-timeline-cancelled-next">
-                  {resumable
-                    ? t('auditTimeline.cancelled.resumable', resumable.last_completed_step + 1)
-                    : props.briefingDone
-                      ? t('auditTimeline.cancelled.nextRelaunch')
-                      : t('auditTimeline.cancelled.nextBriefing')}
-                </p>
-              </div>
-            )}
-            {latestRun?.resumeDrift && !auditActive && (
-              <div className="audit-tl-warn" role="status" data-testid="audit-timeline-resume-drift">
-                <AlertTriangle size={13} aria-hidden="true" />
-                <div>
-                  <p>{latestRun.resumeDrift}</p>
-                  {props.onRedoSteps && resumable && stepActions && inheritedDone.length > 0 && (
-                    <button
-                      type="button"
-                      className="audit-tl-btn audit-tl-btn-small audit-tl-btn-warn"
-                      onClick={() => props.onRedoSteps?.(inheritedDone)}
-                      disabled={launchBlocked || !selected}
-                      data-testid="audit-timeline-redo-drifted"
-                    >
-                      <RotateCcw size={11} /> {tp('auditTimeline.drift.redo', inheritedDone.length)}
-                    </button>
-                  )}
-                </div>
-              </div>
-            )}
-            {docNotes && !auditActive && (
-              <div className="audit-tl-warn" role="status" data-testid="audit-timeline-documentary-notes">
-                <AlertTriangle size={13} aria-hidden="true" />
-                <div>
-                  {docNotes.preexisting.length > 0 && (
-                    <details data-testid="audit-timeline-documentary-preexisting">
-                      <summary>{tp('auditTimeline.docnotes.preexisting', docNotes.preexisting.length)}</summary>
-                      <ul>
-                        {docNotes.preexisting.map((item, i) => (
-                          <li key={`${item.path}-${i}`}><code>{item.path}</code> — {item.message}</li>
-                        ))}
-                      </ul>
-                    </details>
-                  )}
-                  {docNotes.autofixes.length > 0 && (
-                    <details data-testid="audit-timeline-documentary-autofixes">
-                      <summary>{tp('auditTimeline.docnotes.autofixes', docNotes.autofixes.length)}</summary>
-                      <ul>
-                        {docNotes.autofixes.map((fix, i) => (
-                          <li key={`${fix.path}-${i}`}>
-                            <code>{fix.path}</code> — {fix.kind}: <code>{fix.from}</code> → <code>{fix.to}</code>
-                          </li>
-                        ))}
-                      </ul>
-                    </details>
-                  )}
-                  {docNotes.unverified.length > 0 && (
-                    <details data-testid="audit-timeline-documentary-unverified">
-                      <summary>{tp('auditTimeline.docnotes.unverified', docNotes.unverified.length)}</summary>
-                      <ul>
-                        {docNotes.unverified.map((item, i) => (
-                          <li key={`${item.doc}-${i}`}>
-                            <code>{item.doc}</code> — {t('auditTimeline.docnotes.step', item.step)}: <code>{item.marker}</code>
-                          </li>
-                        ))}
-                      </ul>
-                    </details>
-                  )}
-                  {docNotes.advisories.length > 0 && (
-                    <details data-testid="audit-timeline-documentary-advisories">
-                      <summary>{tp('auditTimeline.docnotes.advisories', docNotes.advisories.length)}</summary>
-                      <ul>
-                        {docNotes.advisories.map((item, i) => (
-                          <li key={`${item.path}-${i}`}>
-                            {advisoryLabel(item.code)}: <code>{item.path}</code> — {item.message}
-                          </li>
-                        ))}
-                      </ul>
-                    </details>
-                  )}
-                  {docNotes.unverified_commands.length > 0 && (
-                    <details data-testid="audit-timeline-documentary-commands">
-                      <summary>{tp('auditTimeline.docnotes.commands', docNotes.unverified_commands.length)}</summary>
-                      <ul>
-                        {docNotes.unverified_commands.map((item, i) => (
-                          <li key={`${item.path}-${i}`}>
-                            <code>{item.path}</code> — {t('auditTimeline.docnotes.step', item.step)}: {item.message}
-                          </li>
-                        ))}
-                      </ul>
-                    </details>
-                  )}
-                </div>
-              </div>
-            )}
-            {leaseOrphaned && !auditActive && (
-              <div className="audit-tl-warn" role="alert" data-testid="audit-timeline-lease-orphaned">
-                <AlertTriangle size={13} aria-hidden="true" />
-                <div>
-                  <p>{t('auditTimeline.lease.stuck')}</p>
-                  {props.onCleanupLease && (
-                    <button type="button" className="audit-tl-btn audit-tl-btn-small" disabled={releasing} onClick={() => void releaseLease()} data-testid="audit-timeline-lease-release">
-                      {releasing ? <Loader2 size={12} className="spin" /> : <RotateCcw size={12} />} {t('auditTimeline.lease.release')}
-                    </button>
-                  )}
-                </div>
-              </div>
-            )}
-            {props.launchError && !auditActive && (
-              <div className="audit-tl-warn" role="alert" data-testid="audit-timeline-launch-error">
-                <AlertTriangle size={13} aria-hidden="true" />
-                <div>
-                  <p><strong>{t('auditTimeline.error.title')}</strong></p>
-                  <p className="audit-tl-error-message">{props.launchError.message}</p>
-                  {props.launchError.confirmUnverified && (
-                    <p className="audit-tl-muted" data-testid="audit-timeline-launch-error-unverified">{t('auditTimeline.error.unverified.explain')}</p>
-                  )}
-                  <div className="audit-tl-validation-actions">
-                    <button type="button" className="audit-tl-btn audit-tl-btn-small audit-tl-btn-warn" onClick={props.launchError.retry} data-testid="audit-timeline-launch-error-retry">
-                      <RotateCcw size={12} /> {t('auditTimeline.error.resume')}
-                    </button>
-                    {props.launchError.confirmUnverified && (
-                      <button type="button" className="audit-tl-btn audit-tl-btn-small audit-tl-btn-warn" onClick={props.launchError.confirmUnverified} data-testid="audit-timeline-launch-error-confirm-unverified">
-                        {t('auditTimeline.error.unverified.confirm')}
-                      </button>
-                    )}
-                    {props.onDismissLaunchError && (
-                      <button type="button" className="audit-tl-btn audit-tl-btn-small" onClick={props.onDismissLaunchError}>
-                        {t('auditTimeline.error.dismiss')}
-                      </button>
-                    )}
-                  </div>
-                </div>
-              </div>
-            )}
-            {props.resumableUnknown && !auditActive && (
-              <div className="audit-tl-warn" role="alert" data-testid="audit-timeline-resumable-unknown">
-                <AlertTriangle size={13} aria-hidden="true" />
-                <div>
-                  <p>{t('auditTimeline.error.resumableUnknown')}</p>
-                  {props.onReloadResumable && (
-                    <button type="button" className="audit-tl-btn audit-tl-btn-small" onClick={props.onReloadResumable} data-testid="audit-timeline-resumable-reload">
-                      <RotateCcw size={12} /> {t('auditTimeline.error.retry')}
-                    </button>
-                  )}
-                </div>
-              </div>
-            )}
-            {loadFailed && (
-              <div className="audit-tl-warn" role="alert" data-testid="audit-timeline-load-error">
-                <AlertTriangle size={13} aria-hidden="true" />
-                <div>
-                  <p>{t('auditTimeline.error.timeline')}</p>
-                  <button type="button" className="audit-tl-btn audit-tl-btn-small" onClick={() => setReloadTick(n => n + 1)} data-testid="audit-timeline-load-retry">
-                    <RotateCcw size={12} /> {t('auditTimeline.error.retry')}
+            </details>
+          )}
+          {consolidationRedone && (
+            <p className="audit-tl-hint">{t('auditTimeline.audit.consolidationNote')}</p>
+          )}
+          {showSteps && groups.map(group => {
+            const groupFailed = group.rows.some(r => r.status === 'failed' || r.status === 'todo');
+            const open = openGroups[group.key] ?? (stepsOpen === true || groupFailed || group.rows.some(r => r.status === 'running'));
+            const groupDone = group.rows.filter(r => isDoneStatus(r.status)).length;
+            return (
+              <div key={group.key} className="audit-tl-group">
+                <div className="audit-tl-group-row">
+                  <button
+                    type="button"
+                    className="audit-tl-group-head"
+                    aria-expanded={open}
+                    onClick={() => setOpenGroups(g => ({ ...g, [group.key]: !open }))}
+                  >
+                    {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                    <span>{group.title}</span>
+                    <span className={`audit-tl-tag ${groupFailed ? 'is-failed' : 'is-done'}`}>
+                      {groupFailed ? t(resumable ? 'auditTimeline.group.failed' : 'auditTimeline.status.failed') : `${groupDone}/${group.rows.length}`}
+                    </span>
                   </button>
                 </div>
-              </div>
-            )}
-            {consolidationRedone && (
-              <p className="audit-tl-note">{t('auditTimeline.audit.consolidationNote')}</p>
-            )}
-            {groups.map(group => {
-              const groupFailed = group.rows.some(r => r.status === 'failed' || r.status === 'todo');
-              const open = openGroups[group.key] ?? (groupFailed || group.rows.some(r => r.status === 'running'));
-              const groupDone = group.rows.filter(r => isDoneStatus(r.status)).length;
-              return (
-                <div key={group.key} className="audit-tl-group">
-                  <div className="audit-tl-group-row">
-                    <button
-                      type="button"
-                      className="audit-tl-group-head"
-                      aria-expanded={open}
-                      onClick={() => setOpenGroups(g => ({ ...g, [group.key]: !open }))}
-                    >
-                      {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-                      <span>{group.title}</span>
-                      <span className={`audit-tl-tag ${groupFailed ? 'is-failed' : 'is-done'}`}>
-                        {groupFailed ? t(resumable ? 'auditTimeline.group.failed' : 'auditTimeline.status.failed') : `${groupDone}/${group.rows.length}`}
-                      </span>
-                    </button>
-                    {groupFailed && resumable && !auditActive && (
-                      <button type="button" className="audit-tl-btn audit-tl-btn-small audit-tl-btn-warn" onClick={props.onLaunch} disabled={launchBlocked || !selected}>
-                        <RotateCcw size={11} /> {t('auditTimeline.audit.resume')}
-                      </button>
-                    )}
-                  </div>
-                  {open && (
-                    <ul className="audit-tl-steps">
-                      {group.rows.map(r => (
-                        <li key={r.index} className={`audit-tl-step is-${r.status}`} data-testid={`audit-timeline-step-${r.index}`}>
-                          <span className={`audit-tl-dot is-${r.status}`} aria-hidden="true" />
-                          <span className="audit-tl-step-main">
-                            <span className="audit-tl-step-head">
-                              <span className="audit-tl-mono audit-tl-muted">{String(r.index).padStart(2, '0')}</span>
-                              <span className="audit-tl-mono">{r.file || t('auditTimeline.audit.notRun')}</span>
+                {open && (
+                  <ul className="audit-tl-steps">
+                    {group.rows.map(r => (
+                      <li key={r.index} className={`audit-tl-step is-${r.status}`} data-testid={`audit-timeline-step-${r.index}`}>
+                        <span className={`audit-tl-dot is-${r.status}`} aria-hidden="true" />
+                        <span className="audit-tl-step-main">
+                          <span className="audit-tl-step-head">
+                            <span className="audit-tl-step-title">
+                              {r.slug ? t(`auditTimeline.stepTitle.${r.slug}`) : r.file || t('auditTimeline.audit.notRun')}
                             </span>
-                            {r.descriptionKey && (
-                              <span className="audit-tl-step-desc">{t(r.descriptionKey)}</span>
-                            )}
-                            {r.status === 'running' && (
-                              <AuditStepActivity projectId={projectId} recent={props.liveActivity ?? null} />
-                            )}
-                            {r.status === 'accepted' && r.row ? (
-                              <span className="audit-tl-reason is-accepted" data-testid={`audit-timeline-step-accepted-${r.index}`} title={r.row.step_warning ?? undefined}>
-                                {r.row.accepted_reason
-                                  ? t('auditTimeline.reason.acceptedWhy', r.row.accepted_by ?? '', formatStepDate(r.row.accepted_at ?? '', locale, false), r.row.accepted_reason)
-                                  : t('auditTimeline.reason.accepted', r.row.accepted_by ?? '', formatStepDate(r.row.accepted_at ?? '', locale, false))}
-                              </span>
-                            ) : r.status === 'unchanged' ? (
-                              <span className="audit-tl-reason is-unchanged">{t('auditTimeline.reason.verified')}</span>
-                            ) : r.row?.step_warning ? (
-                              <span className={`audit-tl-reason is-${r.status}`} title={r.row.step_warning}>
-                                {stepReason(r.row.step_warning, t)}
-                              </span>
-                            ) : r.row && !r.row.ended_at && !auditActive && (
-                              cancelledRun
-                                ? <span className="audit-tl-reason" data-testid={`audit-timeline-step-cancelled-${r.index}`}>{t('auditTimeline.reason.cancelledHere')}</span>
-                                : <span className="audit-tl-reason is-failed">{t('auditTimeline.reason.interrupted')}</span>
-                            )}
-                            {r.row?.target_state && (
-                              <span className="audit-tl-reason is-failed" data-testid={`audit-timeline-step-target-${r.index}`}>
-                                {t(r.row.target_state === 'restored' ? 'auditTimeline.target.restored' : 'auditTimeline.target.partial')}
-                              </span>
-                            )}
-                            {stepActions && (r.status === 'failed' || r.status === 'todo') && (
-                              <span className="audit-tl-step-actions" data-testid={`audit-timeline-step-actions-${r.index}`}>
-                                {props.onRetryStep && (
-                                  <button type="button" className="audit-tl-btn audit-tl-btn-small audit-tl-btn-warn" onClick={() => props.onRetryStep?.(r.index)} disabled={launchBlocked || !selected} data-testid={`audit-timeline-step-retry-${r.index}`}>
-                                    <RotateCcw size={11} /> {t('auditTimeline.step.retry')}
-                                  </button>
-                                )}
-                                {props.onAcceptStep && accepting !== r.index && (
-                                  <button type="button" className="audit-tl-btn audit-tl-btn-small" onClick={() => { setAccepting(r.index); setAcceptReason(''); setAcceptError(null); setOverrideDiff(null); }} data-testid={`audit-timeline-step-accept-${r.index}`}>
-                                    <Check size={11} /> {t('auditTimeline.step.accept')}
-                                  </button>
-                                )}
-                              </span>
-                            )}
-                            {stepActions && accepting === r.index && (
-                              <span className="audit-tl-accept-form" data-testid={`audit-timeline-accept-form-${r.index}`}>
-                                <span className="audit-tl-muted">{t('auditTimeline.step.acceptHint')}</span>
-                                <textarea
-                                  className="audit-tl-accept-reason"
-                                  aria-label={t('auditTimeline.step.acceptReason')}
-                                  placeholder={t('auditTimeline.step.acceptReason')}
-                                  value={acceptReason}
-                                  maxLength={500}
-                                  rows={2}
-                                  onChange={e => setAcceptReason(e.target.value)}
-                                />
-                                {acceptError && (
-                                  <span className="audit-tl-reason is-failed" role="alert" data-testid={`audit-timeline-accept-error-${r.index}`}>
-                                    {t('auditTimeline.step.acceptFailed', acceptError)}
-                                  </span>
-                                )}
-                                {overrideDiff && (
-                                  <span className="audit-tl-warn" role="alert" data-testid={`audit-timeline-accept-override-${r.index}`}>
-                                    <AlertTriangle size={13} aria-hidden="true" />
-                                    <span>
-                                      <strong>{t('auditTimeline.step.overrideTitle')}</strong>
-                                      <pre className="audit-tl-accept-diff">{overrideDiff}</pre>
-                                      {t('refusal.auditOverride')}
-                                    </span>
-                                  </span>
-                                )}
-                                <span className="audit-tl-row">
-                                  <button
-                                    type="button"
-                                    className={`audit-tl-btn audit-tl-btn-small${overrideDiff ? ' audit-tl-btn-warn' : ''}`}
-                                    disabled={acceptBusy}
-                                    onClick={() => void submitAccept(r.index, overrideDiff !== null)}
-                                    data-testid={`audit-timeline-accept-confirm-${r.index}`}
-                                  >
-                                    {acceptBusy ? <Loader2 size={11} className="spin" /> : <Check size={11} />} {overrideDiff ? t('auditTimeline.step.overrideConfirm') : t('auditTimeline.step.acceptConfirm')}
-                                  </button>
-                                  <button type="button" className="audit-tl-btn audit-tl-btn-small" onClick={() => { setAccepting(null); setAcceptError(null); setOverrideDiff(null); }}>
-                                    {t('auditTimeline.step.acceptCancel')}
-                                  </button>
-                                </span>
-                              </span>
-                            )}
+                            {r.slug && <code className="audit-tl-step-file">{r.file}</code>}
                           </span>
-                          <span className="audit-tl-step-side">
-                            {r.row && (
-                              <time
-                                className="audit-tl-muted audit-tl-step-date"
-                                dateTime={r.row.ended_at ?? r.row.started_at}
-                                title={formatStepDate(r.row.ended_at ?? r.row.started_at, locale, true)}
-                              >
-                                {formatStepDate(r.row.ended_at ?? r.row.started_at, locale, false)}
-                              </time>
-                            )}
-                            <span className="audit-tl-mono audit-tl-muted">{formatDuration(r.row?.duration_ms)}</span>
-                            {(() => {
-                              // The running step reads its live count; a finished one its record.
-                              const tokens = r.status === 'running' ? props.liveStepTokens : r.row?.step_tokens;
-                              // A finished step whose agent reported nothing is unknown, not free.
-                              if (tokens == null && r.row?.ended_at && r.status !== 'running') {
+                          {r.slug && <span className="audit-tl-step-desc">{t(`auditTimeline.stepDesc.${r.slug}`)}</span>}
+                          {r.status === 'running' && (
+                            <AuditStepActivity projectId={projectId} recent={props.liveActivity ?? null} />
+                          )}
+                          {(r.row || r.status === 'running') && (
+                            <span className="audit-tl-step-meta">
+                              {r.row && (
+                                <time
+                                  className="audit-tl-muted audit-tl-step-date"
+                                  dateTime={r.row.ended_at ?? r.row.started_at}
+                                  title={formatStepDate(r.row.ended_at ?? r.row.started_at, locale, true)}
+                                >
+                                  {formatStepDate(r.row.ended_at ?? r.row.started_at, locale, false)}
+                                </time>
+                              )}
+                              <span className="audit-tl-mono audit-tl-muted">{formatDuration(r.row?.duration_ms)}</span>
+                              {(() => {
+                                // The running step reads its live count; a finished one its record.
+                                const tokens = r.status === 'running' ? props.liveStepTokens : r.row?.step_tokens;
+                                // A finished step whose agent reported nothing is unknown, not free.
+                                if (tokens == null && r.row?.ended_at && r.status !== 'running') {
+                                  return (
+                                    <span
+                                      className="audit-tl-mono audit-tl-muted"
+                                      data-testid={`audit-timeline-step-tokens-${r.index}`}
+                                      title={t('auditTimeline.tokens.unknownTitle')}
+                                    >
+                                      {t('auditTimeline.tokens.unknown')}
+                                    </span>
+                                  );
+                                }
+                                if (tokens == null || (r.status === 'running' && tokens <= 0)) return null;
+                                const breakdown = r.status === 'running' ? props.liveStepBreakdown : r.row?.breakdown;
                                 return (
                                   <span
                                     className="audit-tl-mono audit-tl-muted"
                                     data-testid={`audit-timeline-step-tokens-${r.index}`}
-                                    title={t('auditTimeline.tokens.unknownTitle')}
+                                    title={[
+                                      tokenBreakdownTitle(breakdown, t, locale),
+                                      r.status !== 'running' && r.row?.carried_from_run_id ? t('auditTimeline.tokens.carried', r.row.carried_from_run_id.slice(0, 8)) : '',
+                                    ].filter(Boolean).join(' · ') || undefined}
                                   >
-                                    {t('auditTimeline.tokens.unknown')}
+                                    {t('auditTimeline.tokens.short', formatTokens(tokens, locale))}
                                   </span>
                                 );
-                              }
-                              if (tokens == null || (r.status === 'running' && tokens <= 0)) return null;
-                              const breakdown = r.status === 'running' ? props.liveStepBreakdown : r.row?.breakdown;
-                              return (
-                                <span
-                                  className="audit-tl-mono audit-tl-muted"
-                                  data-testid={`audit-timeline-step-tokens-${r.index}`}
-                                  title={[
-                                    tokenBreakdownTitle(breakdown, t, locale),
-                                    r.status !== 'running' && r.row?.carried_from_run_id ? t('auditTimeline.tokens.carried', r.row.carried_from_run_id.slice(0, 8)) : '',
-                                  ].filter(Boolean).join(' · ') || undefined}
+                              })()}
+                              {r.row?.ended_at && r.status !== 'running' && (
+                                // A finished step whose agent reported no cost is unknown, never free.
+                                typeof r.row.cost_usd_micros === 'number' ? (
+                                  <span className="audit-tl-mono audit-tl-muted" data-testid={`audit-timeline-step-cost-${r.index}`}>
+                                    {t('auditTimeline.cost.short', formatUsd(r.row.cost_usd_micros, locale))}
+                                  </span>
+                                ) : typeof r.row.estimated_cost_usd_micros === 'number' ? (
+                                  <span
+                                    className="audit-tl-mono audit-tl-muted"
+                                    data-testid={`audit-timeline-step-cost-${r.index}`}
+                                    title={t('auditTimeline.cost.estimatedTitle')}
+                                  >
+                                    {t('auditTimeline.cost.estimated', formatUsd(r.row.estimated_cost_usd_micros, locale))}
+                                  </span>
+                                ) : (
+                                  <span
+                                    className="audit-tl-mono audit-tl-muted"
+                                    data-testid={`audit-timeline-step-cost-${r.index}`}
+                                    title={[t('auditTimeline.cost.unknownTitle'),
+                                      r.row.cost_unknown_reason ? t('auditTimeline.cost.unknownReason', localizedCostReason(r.row.cost_unknown_reason, t)) : '',
+                                    ].filter(Boolean).join(' ')}
+                                  >
+                                    {t('auditTimeline.cost.unknown')}
+                                  </span>
+                                )
+                              )}
+                            </span>
+                          )}
+                          {r.status === 'accepted' && r.row ? (
+                            <span className="audit-tl-reason is-accepted" data-testid={`audit-timeline-step-accepted-${r.index}`} title={r.row.step_warning ?? undefined}>
+                              {r.row.accepted_reason
+                                ? t('auditTimeline.reason.acceptedWhy', r.row.accepted_by ?? '', formatStepDate(r.row.accepted_at ?? '', locale, false), r.row.accepted_reason)
+                                : t('auditTimeline.reason.accepted', r.row.accepted_by ?? '', formatStepDate(r.row.accepted_at ?? '', locale, false))}
+                            </span>
+                          ) : r.status === 'unchanged' ? (
+                            <span className="audit-tl-reason is-unchanged">{t('auditTimeline.reason.verified')}</span>
+                          ) : r.row?.step_warning ? (
+                            <span className={`audit-tl-reason is-${r.status}`} title={r.row.step_warning}>
+                              {stepReason(r.row.step_warning, t)}
+                            </span>
+                          ) : r.row && !r.row.ended_at && !auditActive && (
+                            cancelledRun
+                              ? <span className="audit-tl-reason" data-testid={`audit-timeline-step-cancelled-${r.index}`}>{t('auditTimeline.reason.cancelledHere')}</span>
+                              : <span className="audit-tl-reason is-failed">{t('auditTimeline.reason.interrupted')}</span>
+                          )}
+                          {r.row?.target_state && (
+                            <span className="audit-tl-reason is-failed" data-testid={`audit-timeline-step-target-${r.index}`}>
+                              {t(r.row.target_state === 'restored' ? 'auditTimeline.target.restored' : 'auditTimeline.target.partial')}
+                            </span>
+                          )}
+                          {stepActions && (r.status === 'failed' || r.status === 'todo') && (
+                            <span className="audit-tl-step-actions" data-testid={`audit-timeline-step-actions-${r.index}`}>
+                              {props.onRetryStep && (
+                                <Button size="sm" onClick={() => props.onRetryStep?.(r.index)} disabled={launchBlocked || !selected} data-testid={`audit-timeline-step-retry-${r.index}`} icon={<RotateCcw size={11} />}>
+                                  {t('auditTimeline.step.retry')}
+                                </Button>
+                              )}
+                              {props.onAcceptStep && accepting !== r.index && (
+                                <Button size="sm" onClick={() => { setAccepting(r.index); setAcceptReason(''); setAcceptError(null); setOverrideDiff(null); }} data-testid={`audit-timeline-step-accept-${r.index}`} icon={<Check size={11} />}>
+                                  {t('auditTimeline.step.accept')}
+                                </Button>
+                              )}
+                            </span>
+                          )}
+                          {stepActions && accepting === r.index && (
+                            <span className="audit-tl-accept-form" data-testid={`audit-timeline-accept-form-${r.index}`}>
+                              <span className="audit-tl-muted">{t('auditTimeline.step.acceptHint')}</span>
+                              <textarea
+                                className="audit-tl-accept-reason"
+                                aria-label={t('auditTimeline.step.acceptReason')}
+                                placeholder={t('auditTimeline.step.acceptReason')}
+                                value={acceptReason}
+                                maxLength={500}
+                                rows={2}
+                                onChange={e => setAcceptReason(e.target.value)}
+                              />
+                              {acceptError && (
+                                <span className="audit-tl-reason is-failed" role="alert" data-testid={`audit-timeline-accept-error-${r.index}`}>
+                                  {t('auditTimeline.step.acceptFailed', acceptError)}
+                                </span>
+                              )}
+                              {overrideDiff && (
+                                <span className="audit-tl-warn" role="alert" data-testid={`audit-timeline-accept-override-${r.index}`}>
+                                  <AlertTriangle size={13} aria-hidden="true" />
+                                  <span>
+                                    <strong>{t('auditTimeline.step.overrideTitle')}</strong>
+                                    <pre className="audit-tl-accept-diff">{overrideDiff}</pre>
+                                    {t('refusal.auditOverride')}
+                                  </span>
+                                </span>
+                              )}
+                              <span className="audit-tl-row">
+                                <Button
+                                  size="sm"
+                                  disabled={acceptBusy}
+                                  onClick={() => void submitAccept(r.index, overrideDiff !== null)}
+                                  data-testid={`audit-timeline-accept-confirm-${r.index}`} icon={acceptBusy ? <Loader2 size={11} className="spin" /> : <Check size={11} />}
                                 >
-                                  {t('auditTimeline.tokens.short', formatTokens(tokens, locale))}
-                                </span>
-                              );
-                            })()}
-                            {r.row?.ended_at && r.status !== 'running' && (
-                              // A finished step whose agent reported no cost is unknown, never free.
-                              typeof r.row.cost_usd_micros === 'number' ? (
-                                <span className="audit-tl-mono audit-tl-muted" data-testid={`audit-timeline-step-cost-${r.index}`}>
-                                  {t('auditTimeline.cost.short', formatUsd(r.row.cost_usd_micros, locale))}
-                                </span>
-                              ) : typeof r.row.estimated_cost_usd_micros === 'number' ? (
-                                <span
-                                  className="audit-tl-mono audit-tl-muted"
-                                  data-testid={`audit-timeline-step-cost-${r.index}`}
-                                  title={t('auditTimeline.cost.estimatedTitle')}
-                                >
-                                  {t('auditTimeline.cost.estimated', formatUsd(r.row.estimated_cost_usd_micros, locale))}
-                                </span>
-                              ) : (
-                                <span
-                                  className="audit-tl-mono audit-tl-muted"
-                                  data-testid={`audit-timeline-step-cost-${r.index}`}
-                                  title={[t('auditTimeline.cost.unknownTitle'),
-                                    r.row.cost_unknown_reason ? t('auditTimeline.cost.unknownReason', localizedCostReason(r.row.cost_unknown_reason, t)) : '',
-                                  ].filter(Boolean).join(' ')}
-                                >
-                                  {t('auditTimeline.cost.unknown')}
-                                </span>
-                              )
-                            )}
-                            <span className={`audit-tl-tag is-${r.status}`}>{t(`auditTimeline.status.${r.status}`)}</span>
-                          </span>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </div>
-              );
-            })}
-            {runId === null && !auditActive && recorded.length > 0 && (
-              <div className="audit-tl-recorded" data-testid="audit-timeline-recorded">
-                <p className="audit-tl-muted">{t('auditTimeline.recorded.intro')}</p>
-                <ul>
-                  {[...recorded].reverse().map((entry, i) => (
-                    <li key={`${entry.date}-${i}`} data-testid="audit-timeline-recorded-entry">
-                      <time className="audit-tl-mono" dateTime={entry.date}>{entry.date}</time>
-                      <span>{t(`auditTimeline.recorded.provenance.${entry.provenance}`)}</span>
-                      <span className="audit-tl-muted">
-                        {entry.kronn_version === 'legacy'
-                          ? t('auditTimeline.recorded.legacyVersion')
-                          : t('auditTimeline.recorded.version', entry.kronn_version)}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
+                                  {overrideDiff ? t('auditTimeline.step.overrideConfirm') : t('auditTimeline.step.acceptConfirm')}
+                                </Button>
+                                <Button size="sm" onClick={() => { setAccepting(null); setAcceptError(null); setOverrideDiff(null); }}>
+                                  {t('auditTimeline.step.acceptCancel')}
+                                </Button>
+                              </span>
+                            </span>
+                          )}
+                        </span>
+                        <span className={`audit-tl-tag is-${r.status}`}>{t(`auditTimeline.status.${r.status}`)}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
               </div>
-            )}
-            {runId === null && total === 0 && !auditActive && recorded.length === 0 && !loadFailed && (
-              <p className="audit-tl-muted">{t('auditTimeline.audit.notStarted')}</p>
-            )}
-          </Phase>
+            );
+          })}
+          {runId === null && !auditActive && recorded.length > 0 && (
+            <div className="audit-tl-recorded" data-testid="audit-timeline-recorded">
+              <p className="audit-tl-muted">{t('auditTimeline.recorded.intro')}</p>
+              <ul>
+                {[...recorded].reverse().map((entry, i) => (
+                  <li key={`${entry.date}-${i}`} data-testid="audit-timeline-recorded-entry">
+                    <time className="audit-tl-mono" dateTime={entry.date}>{entry.date}</time>
+                    <span>{t(`auditTimeline.recorded.provenance.${entry.provenance}`)}</span>
+                    <span className="audit-tl-muted">
+                      {entry.kronn_version === 'legacy'
+                        ? t('auditTimeline.recorded.legacyVersion')
+                        : t('auditTimeline.recorded.version', entry.kronn_version)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </Line>
 
-          <Phase
-            status={validated ? 'done' : validationRunning ? 'running' : completedLocalRun && !runPending && !auditActive ? 'pending' : 'blocked'}
-            eyebrow={t('auditTimeline.phase.n', 3)}
-            title={t('auditTimeline.validation.title')}
-            tag={validated ? t('auditTimeline.status.done') : validationRunning ? t('auditTimeline.status.running')
-              : completedLocalRun && !runPending && !auditActive ? t('auditTimeline.status.todo') : t('auditTimeline.status.waitingAudit')}
-          >
-            <p className="audit-tl-muted">{t('auditTimeline.validation.desc')}</p>
-            {audited && tdTotal > 0 && (
-              <p className="audit-tl-muted" data-testid="audit-timeline-td-count">{tp('auditTimeline.validation.tdCount', tdTotal)}</p>
-            )}
-            {repoRun?.newer_than_local && !auditActive && (
-              <div className="audit-tl-validation-actions" data-testid="audit-timeline-repo-run">
-                <p className="audit-tl-muted" data-testid="audit-timeline-repo-run-summary">
-                  {t(
-                    'auditTimeline.repo.summary',
-                    repoRun.started_by,
-                    new Date(repoRun.started_at).toLocaleDateString(locale),
-                    stepRanges(repoRun.done_steps) || t('auditTimeline.repo.none'),
-                    stepRanges(repoRun.resume_steps) || t('auditTimeline.repo.none'),
-                    stepRanges(repoRun.recheck_steps) || t('auditTimeline.repo.none'),
-                  )}
-                </p>
-                <p className="audit-tl-muted" data-testid="audit-timeline-repo-run-td">
-                  {t('auditTimeline.repo.td', tp('auditTimeline.repo.td.n0', repoRun.td_total), tp('auditTimeline.repo.td.n1', repoRun.td_settled))}
-                </p>
-                {!repoRun.committed && (
-                  <p className="audit-tl-muted" data-testid="audit-timeline-repo-run-uncommitted">{t('auditTimeline.repo.uncommitted')}</p>
+        <Line
+          status={lineValidated ? 'done' : validationRunning ? 'running' : validationDue ? 'pending' : 'blocked'}
+          rank={3}
+          title={t('auditTimeline.validation.title')}
+          text={t(lineValidated ? 'auditTimeline.validated.desc'
+            : validationRunning ? 'auditTimeline.validation.runningDesc' : 'auditTimeline.validation.desc')}
+          tag={lineValidated ? undefined : validationRunning ? t('auditTimeline.status.running')
+            : validationDue ? t('auditTimeline.status.todo') : t('auditTimeline.status.next')}
+        >
+          {audited && !validated && !repoLeads && tdTotal > 0 && !nextValidation && (
+            <p className="audit-tl-muted" data-testid="audit-timeline-td-count">{tp('auditTimeline.validation.tdCount', tdTotal)}</p>
+          )}
+          {repoRun?.newer_than_local && !auditActive && (
+            <div className="audit-tl-validation-actions" data-testid="audit-timeline-repo-run">
+              <p className="audit-tl-muted" data-testid="audit-timeline-repo-run-summary">
+                {t(
+                  'auditTimeline.repo.summary',
+                  repoRun.started_by,
+                  new Date(repoRun.started_at).toLocaleDateString(locale),
+                  stepRanges(repoRun.done_steps) || t('auditTimeline.repo.none'),
+                  stepRanges(repoRun.resume_steps) || t('auditTimeline.repo.none'),
+                  stepRanges(repoRun.recheck_steps) || t('auditTimeline.repo.none'),
                 )}
-                {repoRun.resumable && resumable?.id === repoRun.run_id && (
-                  <p className="audit-tl-muted" data-testid="audit-timeline-repo-run-resumable">{t('auditTimeline.repo.resumable')}</p>
-                )}
-                {repoCanValidate && !repoRun.validated_at ? (
-                  <button
-                    type="button"
-                    className="audit-tl-btn audit-tl-btn-small"
-                    disabled={marking}
-                    data-testid="audit-timeline-repo-run-validate"
-                    onClick={() => {
-                      setMarking(true);
-                      void props.onMarkValid().finally(() => setMarking(false));
-                    }}
-                  >
-                    {marking ? <Loader2 size={12} className="spin" /> : <ShieldCheck size={12} />} {t('auditTimeline.repo.validate')}
-                  </button>
-                ) : validationBlock && repoRun.status === 'Completed' && !repoRun.validated_at ? (
-                  <p className="audit-tl-muted" data-testid="audit-timeline-repo-run-block">
-                    {t(`auditTimeline.validation.block.${validationBlock}`, unresolvedUnknowns.join(', '))}
-                  </p>
-                ) : null}
-              </div>
-            )}
-            {!validated && !auditActive && (runPending || (!audited && runId !== null)) ? (
-              // The run is not finished: the action here is the audit's own.
-              <div className="audit-tl-validation-actions" data-testid="audit-timeline-validation-blocked">
-                {runPending && <p className="audit-tl-muted">{t('auditTimeline.validation.afterRun')}</p>}
-                <button
-                  type="button"
-                  className="audit-tl-btn audit-tl-btn-small"
-                  onClick={props.onLaunch}
-                  disabled={launchBlocked || !selected}
-                  data-testid="audit-timeline-validation-launch"
-                >
-                  {runPending ? <RotateCcw size={12} /> : <Play size={12} />} {launchLabel}
-                </button>
-              </div>
-            ) : auditStatus === 'Audited' && completedLocalRun && linkedValidation?.finished ? (
-              // The finished discussion is auto-archived: validate from here, never start a new one.
-              <div className="audit-tl-validation-actions" data-testid="audit-timeline-validation-finished">
-                <p className="audit-tl-muted">{t('auditTimeline.validation.finished')}</p>
-                {linkedValidation.started_by && (
-                  <p className="audit-tl-muted" data-testid="audit-timeline-validation-started-by">
-                    {t('auditTimeline.validation.startedBy', linkedValidation.started_by)}
-                  </p>
-                )}
-                {validationBlock ? (
-                  // The server would refuse: the reason, not a button that fails.
-                  <p className="audit-tl-muted" data-testid="audit-timeline-validation-block">
-                    {t(`auditTimeline.validation.block.${validationBlock}`, unresolvedUnknowns.join(', '))}
-                  </p>
-                ) : (
-                  <button
-                    type="button"
-                    className="audit-tl-btn audit-tl-btn-small"
-                    disabled={marking}
-                    onClick={() => {
-                      setMarking(true);
-                      void props.onMarkValid().finally(() => setMarking(false));
-                    }}
-                  >
-                    {marking ? <Loader2 size={12} className="spin" /> : <ShieldCheck size={12} />} {t('audit.validate')}
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className="audit-tl-btn audit-tl-btn-small"
-                  onClick={() => props.onOpenValidation(linkedValidation.discussion_id)}
-                >
-                  <FileText size={12} /> {t('auditTimeline.validation.viewDiscussion')}
-                </button>
-              </div>
-            ) : auditStatus === 'Audited' && completedLocalRun && linkedValidation && !linkedValidation.finished && !auditActive ? (
-              <button type="button" className="audit-tl-btn audit-tl-btn-small" onClick={() => props.onOpenValidation(linkedValidation.discussion_id)}>
-                <FileText size={12} /> {t('audit.resumeValidation')}
-              </button>
-            ) : auditStatus === 'Audited' && stepsLoaded && !loadFailed && !completedLocalRun && !runPending ? (
-              <p className="audit-tl-muted" data-testid="audit-timeline-validation-unavailable">
-                {/* A peer or clone that never ran the audit is read-only: say it. */}
-                {validationBlock === 'no_local_run'
-                  ? t('auditTimeline.validation.block.no_local_run')
-                  : t('auditTimeline.validation.noCompletedRun')}
               </p>
-            ) : auditStatus === 'Audited' && completedLocalRun && linkedValidation === null ? (
-              <p className="audit-tl-muted" data-testid="audit-timeline-validation-unlinked">{t('auditTimeline.validation.unlinked')}</p>
-            ) : null}
-          </Phase>
-
-          <Phase
-            status={validated ? 'done' : 'blocked'}
-            eyebrow={t('auditTimeline.phase.n', 4)}
-            title={t('auditTimeline.validated.title')}
-            tag={validated ? t('auditTimeline.status.done') : t('auditTimeline.status.upcoming')}
-            last
-          >
-            <p className="audit-tl-muted">{t('auditTimeline.validated.desc')}</p>
-            {validated && (validatedBy || recordedStartedBy) && (
-              <p className="audit-tl-muted" data-testid="audit-timeline-validated-by">
-                {[
-                  recordedStartedBy ? t('auditTimeline.validation.startedBy', recordedStartedBy) : null,
-                  validatedBy
-                    ? t('auditTimeline.validation.validatedBy', validatedBy, recordedValidatedAt ?? '')
-                    : null,
-                ].filter(Boolean).join(' · ')}
+              <p className="audit-tl-muted" data-testid="audit-timeline-repo-run-td">
+                {t('auditTimeline.repo.td', tp('auditTimeline.repo.td.n0', repoRun.td_total), tp('auditTimeline.repo.td.n1', repoRun.td_settled))}
               </p>
-            )}
-            {validated && !auditActive && outsideKronn.length > 0 && (
-              <div className="audit-tl-note" role="status" data-testid="audit-timeline-outside-kronn">
-                {versionBroken.length > 0 ? (
-                  <p>⚠ {tp('auditTimeline.validated.outside.broken', versionBroken.length)}</p>
-                ) : (
+              {!repoRun.committed && (
+                <p className="audit-tl-muted" data-testid="audit-timeline-repo-run-uncommitted">{t('auditTimeline.repo.uncommitted')}</p>
+              )}
+              {repoRun.resumable && resumable?.id === repoRun.run_id && (
+                <p className="audit-tl-muted" data-testid="audit-timeline-repo-run-resumable">{t('auditTimeline.repo.resumable')}</p>
+              )}
+              {!repoCanValidate && validationBlock && repoRun.status === 'Completed' && !repoRun.validated_at && (
+                <p className="audit-tl-muted" data-testid="audit-timeline-repo-run-block">
+                  {t(`auditTimeline.validation.block.${validationBlock}`, unresolvedUnknowns.join(', '))}
+                </p>
+              )}
+            </div>
+          )}
+          {!validated && runPending ? (
+            <p className="audit-tl-muted" data-testid="audit-timeline-validation-blocked">{t('auditTimeline.validation.afterRun')}</p>
+          ) : auditStatus === 'Audited' && completedLocalRun && currentValidation?.finished ? (
+            // The finished discussion is auto-archived: validate from here, never start a new one.
+            <div className="audit-tl-validation-actions" data-testid="audit-timeline-validation-finished">
+              <p className="audit-tl-muted">{t('auditTimeline.validation.finished')}</p>
+              {currentValidation.started_by && (
+                <p className="audit-tl-muted" data-testid="audit-timeline-validation-started-by">
+                  {t('auditTimeline.validation.startedBy', currentValidation.started_by)}
+                </p>
+              )}
+              {validationBlock && (
+                // The server would refuse: the reason, not a button that fails.
+                <p className="audit-tl-muted" data-testid="audit-timeline-validation-block">
+                  {t(`auditTimeline.validation.block.${validationBlock}`, unresolvedUnknowns.join(', '))}
+                </p>
+              )}
+              <Button
+                size="sm"
+                onClick={() => props.onOpenValidation(currentValidation.discussion_id)} icon={<FileText size={12} />}
+              >
+                {t('auditTimeline.validation.viewDiscussion')}
+              </Button>
+            </div>
+          ) : auditStatus === 'Audited' && stepsLoaded && !loadFailed && !completedLocalRun && !runPending && !repoLeads ? (
+            <p className="audit-tl-muted" data-testid="audit-timeline-validation-unavailable">
+              {/* A peer or clone that never ran the audit is read-only: say it. */}
+              {validationBlock === 'no_local_run'
+                ? t('auditTimeline.validation.block.no_local_run')
+                : t('auditTimeline.validation.noCompletedRun')}
+            </p>
+          ) : auditStatus === 'Audited' && completedLocalRun && currentValidation === null && !repoLeads ? (
+            <p className="audit-tl-muted" data-testid="audit-timeline-validation-unlinked">
+              {/* The server names a linked discussion that is gone or belongs elsewhere. */}
+              {validationBlock === 'discussion_missing' || validationBlock === 'foreign_discussion'
+                ? t(`auditTimeline.validation.block.${validationBlock}`)
+                : t('auditTimeline.validation.unlinked')}
+            </p>
+          ) : null}
+          {validated && lineValidated && (validatedBy || recordedStartedBy) && (
+            <p className="audit-tl-muted" data-testid="audit-timeline-validated-by">
+              {[
+                recordedStartedBy ? t('auditTimeline.validation.startedBy', recordedStartedBy) : null,
+                validatedBy
+                  ? t('auditTimeline.validation.validatedBy', validatedBy, recordedValidatedAt ?? '')
+                  : null,
+              ].filter(Boolean).join(' · ')}
+            </p>
+          )}
+          {validated && lineValidated && !auditActive && outsideKronn.length > 0 && (
+            <div className="audit-tl-note" role="status" data-testid="audit-timeline-outside-kronn">
+              {versionBroken.length > 0 ? (
+                <p>⚠ {tp('auditTimeline.validated.outside.broken', versionBroken.length)}</p>
+              ) : (
+                <>
+                  <p>⚠ {recordedValidatedAt
+                    ? t('auditTimeline.validated.outside.banner', recordedValidatedAt)
+                    : t('auditTimeline.validated.outside.bannerNoDate')}</p>
+                  <p className="audit-tl-muted">{t('auditTimeline.validated.outside.hint')}</p>
+                </>
+              )}
+              <div className="audit-tl-validation-actions">
+                {versionBroken.length > 0 && props.onVerifyDocs ? (
                   <>
-                    <p>⚠ {recordedValidatedAt
-                      ? t('auditTimeline.validated.outside.banner', recordedValidatedAt)
-                      : t('auditTimeline.validated.outside.bannerNoDate')}</p>
-                    <p className="audit-tl-muted">{t('auditTimeline.validated.outside.hint')}</p>
-                  </>
-                )}
-                <div className="audit-tl-validation-actions">
-                  {versionBroken.length > 0 && props.onVerifyDocs ? (
-                    <>
-                      <button
-                        type="button"
-                        className="audit-tl-btn audit-tl-btn-small"
-                        data-testid="audit-timeline-fix-broken"
-                        onClick={props.onVerifyDocs}
-                      >
-                        {t('docState.action.fixBroken')}
-                      </button>
-                      {/* A fix made by hand in the repository: run the free check again. */}
-                      <button
-                        type="button"
-                        className="td-link-btn"
-                        data-testid="audit-timeline-recheck-version"
-                        disabled={versionBusy}
-                        onClick={() => void validateVersion()}
-                      >
-                        {versionBusy ? <Loader2 size={12} className="spin" /> : <RotateCcw size={12} />} {t('auditTimeline.validated.outside.recheck')}
-                      </button>
-                    </>
-                  ) : (
+                    <Button
+                      size="sm"
+                      data-testid="audit-timeline-fix-broken"
+                      onClick={props.onVerifyDocs}
+                    >
+                      {t('docState.action.fixBroken')}
+                    </Button>
+                    {/* A fix made by hand in the repository: run the free check again. */}
                     <button
                       type="button"
-                      className="audit-tl-btn audit-tl-btn-small"
-                      data-testid="audit-timeline-validate-version"
+                      className="td-link-btn"
+                      data-testid="audit-timeline-recheck-version"
                       disabled={versionBusy}
                       onClick={() => void validateVersion()}
                     >
-                      {versionBusy ? <Loader2 size={12} className="spin" /> : <ShieldCheck size={12} />} {t('auditTimeline.validated.outside.validate')}
+                      {versionBusy ? <Loader2 size={12} className="spin" /> : <RotateCcw size={12} />} {t('auditTimeline.validated.outside.recheck')}
                     </button>
-                  )}
-                </div>
-                {versionBroken.length > 0 ? (
-                  <details data-testid="audit-timeline-outside-broken">
-                    <summary>{tp('auditTimeline.validated.outside.brokenList', versionBroken.length)}</summary>
-                    <ul>
-                      {versionBroken.map(b => (
-                        <li key={`${b.doc}:${b.citation.cite}`}>
-                          <code>{b.doc}</code> — <code>{b.citation.cite}</code> ({t(`audit.revalidate.state.${b.citation.state}`)})
-                        </li>
-                      ))}
-                    </ul>
-                  </details>
+                  </>
                 ) : (
-                  <details data-testid="audit-timeline-outside-docs">
-                    <summary>{tp('auditTimeline.validated.outside.docs', outsideKronn.length)}</summary>
-                    <ul>
-                      {outsideKronn.map(doc => <li key={doc}><code>{doc}</code></li>)}
-                    </ul>
-                  </details>
+                  <Button
+                    size="sm"
+                    data-testid="audit-timeline-validate-version"
+                    disabled={versionBusy}
+                    onClick={() => void validateVersion()} icon={versionBusy ? <Loader2 size={12} className="spin" /> : <ShieldCheck size={12} />}
+                  >
+                    {t('auditTimeline.validated.outside.validate')}
+                  </Button>
                 )}
               </div>
-            )}
-            {validated && props.techDebtEntry}
-          </Phase>
-        </ol>
-
-        <aside className="audit-tl-side">
-          <section className={`audit-tl-card${locked ? ' is-locked' : ''}`} aria-labelledby="audit-tl-agent-h">
-            <h3 id="audit-tl-agent-h">{t('auditTimeline.agent.title')}</h3>
-            <p className="audit-tl-muted">{t('auditTimeline.agent.why')}</p>
-            {locked && selected && selectedTier && (
-              <p className="audit-tl-note" data-testid="audit-timeline-auditor">
-                {t('auditTimeline.agent.running', [
-                  selectedConnection?.display_name ?? AGENT_LABELS[selected] ?? selected,
-                  `${MODEL_TIER_ICONS[selectedTier]} ${t(`disc.tier.${selectedTier}`)}`,
-                  tierModel(selectedTier),
-                ].filter(Boolean).join(' · '))}
-              </p>
-            )}
-            {!locked && props.selectionFromRun && selected && selectedTier && (
-              <p className="audit-tl-note" data-testid="audit-timeline-selection-from-run">
-                {t('auditTimeline.agent.fromRun', `${MODEL_TIER_ICONS[selectedTier]} ${t(`disc.tier.${selectedTier}`)}`)}
-              </p>
-            )}
-            {!locked && props.selectionFromRun && props.selectionConnectionGone && selected && (
-              <p className="audit-tl-note" role="status" data-testid="audit-timeline-connection-gone">
-                {t('auditTimeline.agent.connectionGone', AGENT_LABELS[selected] ?? selected)}
-              </p>
-            )}
-            {agentChoices.length === 0 && <p className="audit-tl-muted">{t('disc.noAgent')}</p>}
-            {agentChoices.map(group => (
-              <div key={group.kind} className="audit-tl-agent-group">
-                <div className="audit-tl-eyebrow">{t(`auditTimeline.agent.group.${group.kind}`)}</div>
-                <div className="audit-tl-agent-grid">
-                  {group.items.map(choice => {
-                    const on = selected === choice.agent
-                      && (choice.connection?.id ?? null) === (selectedConnectionId ?? null);
-                    return (
-                      <button
-                        key={choice.key}
-                        type="button"
-                        className={`audit-tl-choice${on ? ' is-on' : ''}`}
-                        aria-pressed={on}
-                        disabled={!choice.usable || locked}
-                        onClick={() => props.onSelect(choice.agent, selectedTier ?? props.selectedTier, choice.connection?.id ?? null)}
-                      >
-                        <span className="audit-tl-choice-head">
-                          <span>{choice.label}</span>
-                          {choice.kind === 'cli' && choice.usable && <span className="audit-tl-tag is-reco">{t('auditTimeline.agent.reco')}</span>}
-                        </span>
-                        <span className="audit-tl-choice-hint">
-                          {!choice.usable ? t(choice.kind === 'cli' ? 'auditTimeline.agent.notInstalled' : 'auditTimeline.agent.notConfigured')
-                            : choice.connection ? (AGENT_LABELS[choice.agent] ?? t('auditTimeline.agent.http'))
-                              : choice.kind === 'cli' ? t('auditTimeline.agent.installed')
-                                : choice.kind === 'http' ? t('auditTimeline.agent.http') : t('auditTimeline.agent.local')}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            ))}
-            <div className="audit-tl-eyebrow">{t('auditTimeline.agent.level')}</div>
-            <div className="audit-tl-tiers">
-              {TIERS.map(tier => (
-                <button
-                  key={tier}
-                  type="button"
-                  className={`audit-tl-choice audit-tl-tier${selectedTier === tier ? ' is-on' : ''}`}
-                  aria-pressed={selectedTier === tier}
-                  disabled={!selected || locked}
-                  onClick={() => selected && props.onSelect(selected, tier, selectedConnectionId)}
-                >
-                  <span className="audit-tl-choice-head">
-                    <span><span aria-hidden="true">{MODEL_TIER_ICONS[tier]}</span> {t(`disc.tier.${tier}`)}</span>
-                    {tier === 'reasoning' && <span className="audit-tl-tag is-reco">{t('auditTimeline.agent.recommended')}</span>}
-                  </span>
-                  {tierModel(tier) && <span className="audit-tl-choice-hint audit-tl-mono">{tierModel(tier)}</span>}
-                </button>
-              ))}
+              {versionBroken.length > 0 ? (
+                <details data-testid="audit-timeline-outside-broken">
+                  <summary>{tp('auditTimeline.validated.outside.brokenList', versionBroken.length)}</summary>
+                  <ul>
+                    {versionBroken.map(b => (
+                      <li key={`${b.doc}:${b.citation.cite}`}>
+                        <code>{b.doc}</code> — <code>{b.citation.cite}</code> ({t(`audit.revalidate.state.${b.citation.state}`)})
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              ) : (
+                <details data-testid="audit-timeline-outside-docs">
+                  <summary>{tp('auditTimeline.validated.outside.docs', outsideKronn.length)}</summary>
+                  <ul>
+                    {outsideKronn.map(doc => <li key={doc}><code>{doc}</code></li>)}
+                  </ul>
+                </details>
+              )}
             </div>
-            {selected && (selectedKind !== 'cli' || selectedTier !== 'reasoning') && (
-              <div className="audit-tl-warn" data-testid="audit-timeline-agent-warning">
-                <AlertTriangle size={13} aria-hidden="true" />
-                <div>
-                  {selectedKind === 'http' && <p>{t('auditTimeline.agent.warnHttp')}</p>}
-                  {selectedKind === 'local' && <p>{t('auditTimeline.agent.warnLocal')}</p>}
-                  {selectedTier !== 'reasoning' && <p>{t('auditTimeline.agent.warnTier')}</p>}
-                  {selectedTier !== 'reasoning' && !locked && (
-                    <button type="button" className="audit-tl-btn audit-tl-btn-small" onClick={() => props.onSelect(selected, 'reasoning', selectedConnectionId)}>
-                      {t('auditTimeline.agent.backToReco')}
-                    </button>
-                  )}
-                </div>
-              </div>
-            )}
-            {audited && !resumable && !props.resumableUnknown && !auditActive && (
-              <p className="audit-tl-muted" data-testid="audit-timeline-reverify-hint">{t('auditTimeline.reverifyHint')}</p>
-            )}
-            {/* KT-1899 — the Audit tab's one solid action: launch, resume or verify. */}
-            <Button
-              variant="primary"
-              className="audit-tl-launch"
-              icon={auditActive ? <Loader2 size={13} className="spin" /> : <Play size={13} />}
-              onClick={verifyEntry ? (props.onVerifyDocs ?? props.onLaunch) : props.onLaunch}
-              disabled={verifyEntry
-                ? auditActive || !!props.resumableUnknown
-                : auditActive || launchBlocked || !selected || !agentChoices.some(g => g.items.some(i => i.usable))}
-              data-testid="audit-timeline-launch"
-            >
-              {launchLabel}
-            </Button>
-            {runPending && props.onRelaunchFull && !confirmRelaunch && (
-              <button
-                type="button"
-                className="audit-tl-btn audit-tl-btn-small"
-                onClick={() => setConfirmRelaunch(true)}
-                disabled={launchBlocked || !selected}
-                data-testid="audit-timeline-relaunch-full"
+          )}
+          {lineValidated && props.techDebtEntry}
+        </Line>
+      </ol>
+
+      <Dialog
+        open={confirmRelaunch}
+        onClose={() => setConfirmRelaunch(false)}
+        title={t('auditTimeline.confirmRelaunch.title')}
+        size="sm"
+        data-testid="audit-timeline-relaunch-confirm"
+        footer={(
+          <>
+            <Button variant="ghost" onClick={() => setConfirmRelaunch(false)}>{t('auditTimeline.step.acceptCancel')}</Button>
+            {runPending && (
+              <Button
+                onClick={() => { setConfirmRelaunch(false); setStepsOpen(true); setOpenGroups({}); }}
+                data-testid="audit-timeline-relaunch-confirm-review"
               >
-                {t('auditTimeline.relaunchFull')}
-              </button>
+                {t('auditTimeline.confirmRelaunch.review')}
+              </Button>
             )}
-            {runPending && confirmRelaunch && (
-              <div className="audit-tl-warn" role="dialog" aria-label={t('auditTimeline.confirmRelaunch.title')} data-testid="audit-timeline-relaunch-confirm">
-                <AlertTriangle size={13} aria-hidden="true" />
-                <div>
-                  <p><strong>{t('auditTimeline.confirmRelaunch.title')}</strong></p>
-                  <p>{tp('auditTimeline.confirmRelaunch.body', failed.length)}</p>
-                  <div className="audit-tl-validation-actions">
-                    <button type="button" className="audit-tl-btn audit-tl-btn-small" onClick={() => { setConfirmRelaunch(false); props.onLaunch(); }} data-testid="audit-timeline-relaunch-confirm-resume">
-                      <RotateCcw size={12} /> {launchLabel}
-                    </button>
-                    <button
-                      type="button"
-                      className="audit-tl-btn audit-tl-btn-small"
-                      onClick={() => {
-                        setConfirmRelaunch(false);
-                        setOpenGroups(Object.fromEntries(groups.map(g => [g.key, g.rows.some(r => r.status === 'failed' || r.status === 'todo')])));
-                      }}
-                      data-testid="audit-timeline-relaunch-confirm-review"
-                    >
-                      {t('auditTimeline.confirmRelaunch.review')}
-                    </button>
-                    <button type="button" className="audit-tl-btn audit-tl-btn-small audit-tl-btn-warn" onClick={() => { setConfirmRelaunch(false); props.onRelaunchFull?.(); }} data-testid="audit-timeline-relaunch-confirm-full">
-                      {t('auditTimeline.confirmRelaunch.full')}
-                    </button>
-                    <button type="button" className="audit-tl-btn audit-tl-btn-small" onClick={() => setConfirmRelaunch(false)}>
-                      {t('auditTimeline.step.acceptCancel')}
-                    </button>
-                  </div>
-                </div>
-              </div>
+            <Button
+              variant={runPending ? 'neutral' : 'primary'}
+              onClick={() => { setConfirmRelaunch(false); props.onRelaunchFull?.(); }}
+              data-testid="audit-timeline-relaunch-confirm-full"
+            >
+              {t(runPending ? 'auditTimeline.confirmRelaunch.full' : 'auditTimeline.relaunchFull')}
+            </Button>
+            {runPending && (
+              <Button
+                variant="primary"
+                icon={<RotateCcw />}
+                onClick={() => { setConfirmRelaunch(false); props.onLaunch(); }}
+                data-testid="audit-timeline-relaunch-confirm-resume"
+              >
+                {launchLabel}
+              </Button>
             )}
-          </section>
-        </aside>
-      </div>
+          </>
+        )}
+      >
+        <p className="audit-tl-text">
+          {runPending ? tp('auditTimeline.confirmRelaunch.body', failed.length) : tp('auditTimeline.confirmRelaunch.audited', total)}
+        </p>
+      </Dialog>
     </div>
   );
 }
@@ -1516,10 +1408,10 @@ function stepSlug(file: string): string {
   return file.split('/').pop()?.replace(/\.md$/, '') ?? '';
 }
 
-/** Translation key for what a step produces, when Kronn knows that step. */
-function stepDescriptionKey(file: string): string | null {
+/** The slug of a step Kronn can name in words, else null. */
+function knownStepSlug(file: string): string | null {
   const slug = stepSlug(file);
-  return STEP_DESCRIPTIONS.has(slug) ? `auditTimeline.stepDesc.${slug}` : null;
+  return STEP_DESCRIPTIONS.has(slug) ? slug : null;
 }
 
 function stepGroup(file: string): 'core' | 'specialists' | 'consolidation' | null {
@@ -1528,10 +1420,6 @@ function stepGroup(file: string): 'core' | 'specialists' | 'consolidation' | nul
   if (slug === 'decisions') return 'consolidation';
   if (slug.startsWith('inconsistencies-') && slug !== 'inconsistencies-tech-debt') return 'specialists';
   return 'core';
-}
-
-function isCliCandidate(agent: AgentType): boolean {
-  return !LOCAL_AGENTS.has(agent) && !HTTP_AGENTS.has(agent) && agent !== 'Vibe';
 }
 
 /** The backend warning is technical English; show its gist, keep it as title. */
@@ -1548,32 +1436,32 @@ function stepReason(warning: string, t: (key: string, ...args: (string | number)
   return warning.length > 140 ? `${warning.slice(0, 140)}…` : warning;
 }
 
-function Phase(props: {
+/** One line of the audit: its state, what it is, the action it offers, and
+ *  what it opens below. */
+function Line(props: {
   status: StepStatus | 'blocked';
-  eyebrow: string;
+  rank: number;
   title: string;
-  tag: string;
-  last?: boolean;
-  children?: React.ReactNode;
+  text: ReactNode;
+  textTestId?: string | undefined;
+  tag?: string | undefined;
+  action?: ReactNode;
+  children?: ReactNode;
 }) {
   return (
-    <li className={`audit-tl-phase${props.last ? ' is-last' : ''}`}>
-      <span className="audit-tl-rail" aria-hidden="true">
-        <span className={`audit-tl-dot audit-tl-dot-lg is-${props.status}`}>
-          {props.status === 'done' && <Check size={10} />}
-          {props.status === 'failed' && <X size={10} />}
+    <li className="audit-tl-line">
+      <div className="audit-tl-line-head">
+        <span className={`audit-tl-mark is-${props.status}`} aria-hidden="true">
+          {props.status === 'done' ? <Check /> : props.status === 'failed' ? <X /> : props.status === 'running' ? <Loader2 className="spin" /> : props.rank}
         </span>
-      </span>
-      <div className="audit-tl-phase-body">
-        <div className="audit-tl-phase-head">
-          <div>
-            <div className="audit-tl-eyebrow">{props.eyebrow}</div>
-            <div className="audit-tl-phase-title">{props.title}</div>
-          </div>
-          <span className={`audit-tl-tag is-${props.status}`}>{props.tag}</span>
+        <div className="audit-tl-line-main">
+          <h3>{props.title}</h3>
+          <p className="audit-tl-meta" data-testid={props.textTestId}>{props.text}</p>
         </div>
-        {props.children}
+        {props.tag && <span className={`audit-tl-tag is-${props.status}`}>{props.tag}</span>}
+        {props.action}
       </div>
+      {props.children && <div className="audit-tl-line-body">{props.children}</div>}
     </li>
   );
 }

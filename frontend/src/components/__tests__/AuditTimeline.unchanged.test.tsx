@@ -3,6 +3,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import type { ReactElement } from 'react';
+import { openAuditSteps } from '../../test/auditSteps';
 import { I18nProvider } from '../../lib/I18nContext';
 
 vi.mock('../../lib/api', async () => {
@@ -50,11 +51,6 @@ function mockSteps(runs: { id: string; kind: string }[], steps: unknown[]) {
   } as never);
 }
 
-async function openGroups(container: HTMLElement) {
-  await waitFor(() => expect(container.querySelector('.audit-tl-group-head')).not.toBeNull());
-  container.querySelectorAll<HTMLElement>('.audit-tl-group-head').forEach(head => fireEvent.click(head));
-}
-
 describe('AuditTimeline — unchanged steps', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -67,7 +63,7 @@ describe('AuditTimeline — unchanged steps', () => {
     const steps = [step(1, { unchanged: true }), step(2, { unchanged: true }), step(3)];
     mockSteps([{ id: 'run-1', kind: 'Full' }], steps);
     const { container } = wrap(<AuditTimeline {...props()} />);
-    await openGroups(container);
+    await openAuditSteps(container);
 
     const unchanged = await screen.findByTestId('audit-timeline-step-1');
     expect(unchanged).toHaveClass('is-unchanged');
@@ -76,9 +72,8 @@ describe('AuditTimeline — unchanged steps', () => {
     expect(unchanged.querySelector('.audit-tl-reason')).toHaveTextContent(fr['auditTimeline.reason.verified']);
     expect(screen.getByTestId('audit-timeline-step-3')).toHaveClass('is-done');
     expect(container).not.toHaveTextContent(fr['auditTimeline.status.failed']);
-    expect(screen.queryByText(fr['auditTimeline.audit.resume'])).toBeNull();
-    // Every step is done: the progress bar is full.
-    expect(container.querySelector('[role="progressbar"]')).toHaveAttribute('aria-valuenow', '3');
+    // Every step is done, and counted.
+    expect(container).toHaveTextContent('Étapes terminées : 3 sur 3');
   });
 
   it('a partial refresh that found its section unchanged shows it unchanged too', async () => {
@@ -87,7 +82,7 @@ describe('AuditTimeline — unchanged steps', () => {
       step(1), step(2),
     ]);
     const { container } = wrap(<AuditTimeline {...props()} />);
-    await openGroups(container);
+    await openAuditSteps(container);
     await waitFor(() => expect(screen.getByTestId('audit-timeline-step-2')).toHaveClass('is-unchanged'));
   });
 

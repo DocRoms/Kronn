@@ -4,6 +4,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import type { ReactElement } from 'react';
+import { openAuditSteps } from '../../test/auditSteps';
 import { I18nProvider } from '../../lib/I18nContext';
 
 vi.mock('../../lib/api', async () => {
@@ -56,11 +57,6 @@ function mockTimeline(run: Record<string, unknown>, steps: unknown[]) {
   } as never);
 }
 
-async function openGroups(container: HTMLElement) {
-  await waitFor(() => expect(container.querySelector('.audit-tl-group-head')).not.toBeNull());
-  container.querySelectorAll<HTMLElement>('.audit-tl-group-head[aria-expanded="false"]').forEach(head => fireEvent.click(head));
-}
-
 describe('AuditTimeline — cancelled runs, half-written targets, drift', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -77,10 +73,25 @@ describe('AuditTimeline — cancelled runs, half-written targets, drift', () => 
     expect(note).toHaveTextContent(/Audit annulé le .* pendant l'étape 1/);
     expect(screen.getByTestId('audit-timeline-cancelled-next')).toHaveTextContent(fr['auditTimeline.cancelled.nextRelaunch']);
     expect(screen.getByTestId('audit-timeline-launch')).toHaveTextContent(fr['auditTimeline.cancelled.relaunch']);
-    await openGroups(container);
+    await openAuditSteps(container);
     // The step is never the dead « interrompu » one.
     expect(screen.getByTestId('audit-timeline-step-cancelled-1')).toHaveTextContent(fr['auditTimeline.reason.cancelledHere']);
     expect(screen.queryByText(fr['auditTimeline.reason.interrupted'])).toBeNull();
+  });
+
+  it('a cancelled re-audit offers what its button does: check the doc, or run it all again', async () => {
+    mockTimeline({ status: 'Cancelled', cancelled_at_step: 1 }, [step(1, { ended_at: null, cli_success: null })]);
+    const onVerifyDocs = vi.fn();
+    const onLaunch = vi.fn();
+    wrap(<AuditTimeline {...props({ auditStatus: 'Validated', onVerifyDocs, onLaunch, onRelaunchFull: vi.fn() })} />);
+    expect(await screen.findByTestId('audit-timeline-cancelled')).toBeInTheDocument();
+    expect(screen.queryByTestId('audit-timeline-cancelled-next')).toBeNull();
+    const main = screen.getByTestId('audit-timeline-launch');
+    expect(main).toHaveTextContent(fr['auditTimeline.relaunch']!);
+    fireEvent.click(main);
+    expect(onVerifyDocs).toHaveBeenCalledTimes(1);
+    expect(onLaunch).not.toHaveBeenCalled();
+    expect(screen.getByTestId('audit-timeline-relaunch-full')).toBeEnabled();
   });
 
   it('without a briefing the next action says to finish it first', async () => {
@@ -109,7 +120,7 @@ describe('AuditTimeline — cancelled runs, half-written targets, drift', () => 
       step(3, { cli_success: false, step_warning: 'output looks truncated', target_state: 'partial' }),
     ]);
     const { container } = wrap(<AuditTimeline {...props({ resumable: { id: 'run-1', steps_to_redo: [2, 3], last_completed_step: 1 } as never })} />);
-    await openGroups(container);
+    await openAuditSteps(container);
     expect(await screen.findByTestId('audit-timeline-step-target-2')).toHaveTextContent(fr['auditTimeline.target.restored']);
     expect(screen.getByTestId('audit-timeline-step-target-3')).toHaveTextContent(fr['auditTimeline.target.partial']);
   });
@@ -122,7 +133,7 @@ describe('AuditTimeline — cancelled runs, half-written targets, drift', () => 
     const { container } = wrap(<AuditTimeline {...props({
       resumable: { id: 'run-1', steps_to_redo: [3], last_completed_step: 1 } as never, onAcceptStep,
     })} />);
-    await openGroups(container);
+    await openAuditSteps(container);
     fireEvent.click(await screen.findByTestId('audit-timeline-step-accept-3'));
     fireEvent.click(screen.getByTestId('audit-timeline-accept-confirm-3'));
     const ask = await screen.findByTestId('audit-timeline-accept-override-3');
@@ -243,7 +254,7 @@ describe('AuditTimeline — cancelled runs, half-written targets, drift', () => 
   it('KT-1353: nothing is shown without notes, or with notes that cannot be read', async () => {
     mockTimeline({ status: 'Completed', documentary_notes: '{not json' }, [step(1)]);
     const { container } = wrap(<AuditTimeline {...props()} />);
-    await waitFor(() => expect(container.querySelector('.audit-tl-group-head')).not.toBeNull());
+    await openAuditSteps(container);
     expect(screen.queryByTestId('audit-timeline-documentary-notes')).toBeNull();
   });
 });

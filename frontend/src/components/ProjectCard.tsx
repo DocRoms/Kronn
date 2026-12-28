@@ -2855,7 +2855,7 @@ export function ProjectCard({
                   </div>
                 )}
 
-                {shouldShowTrackerHint && (
+                {shouldShowTrackerHint && !briefingDone && !auditActive && (
                   <div className="dash-tracker-hint" data-testid="audit-tracker-prerequisite">
                     <span className="dash-tracker-hint-text">
                       💡 {t('audit.trackerHint')}
@@ -2877,22 +2877,6 @@ export function ProjectCard({
                 )}
                 {!bootstrapInProgress && !auditActive && (
                   <TemplateMergeOfferSlot offer={templateMerge} projectId={proj.id} />
-                )}
-                {!bootstrapInProgress && !auditActive && (
-                  <TemplateUpdateNotice
-                    key={proj.id}
-                    projectId={proj.id}
-                    {...(driftStatus?.template_update === undefined ? {} : { update: driftStatus?.template_update })}
-                    onRunSteps={steps => { void startPartialAudit(steps); }}
-                    onChanged={() => { onRefetch(); onRefetchDrift(proj.id); }}
-                  />
-                )}
-                {!bootstrapInProgress && !auditActive && proj.audit_status !== 'NoTemplate' && (
-                  <TemplateReinstall
-                    projectId={proj.id}
-                    onRunSteps={steps => { void startPartialAudit(steps); }}
-                    onChanged={() => { onRefetch(); onRefetchDrift(proj.id); }}
-                  />
                 )}
                 {!bootstrapInProgress && (
                   <AuditTimeline
@@ -3017,13 +3001,39 @@ export function ProjectCard({
                     toast={toast}
                   />
                 )}
+                {!bootstrapInProgress && !auditActive && (
+                  <TemplateUpdateNotice
+                    key={proj.id}
+                    projectId={proj.id}
+                    {...(driftStatus?.template_update === undefined ? {} : { update: driftStatus?.template_update })}
+                    onRunSteps={steps => { void startPartialAudit(steps); }}
+                    onChanged={() => { onRefetch(); onRefetchDrift(proj.id); }}
+                  />
+                )}
+                {!bootstrapInProgress && !auditActive && proj.audit_status !== 'NoTemplate' && (
+                  <details className="audit-tl-fold" data-testid="audit-maintenance">
+                    <summary>{t('auditTimeline.maintenance')}</summary>
+                    <div className="audit-tl-fold-body">
+                  <TemplateReinstall
+                    projectId={proj.id}
+                    onRunSteps={steps => { void startPartialAudit(steps); }}
+                    onChanged={() => { onRefetch(); onRefetchDrift(proj.id); }}
+                  />
+                    </div>
+                  </details>
+                )}
                 {/* Past runs and their per-step timings, below the current one. */}
-                <AuditRecapPanel
-                  projectId={proj.id}
-                  refreshTrigger={auditCompletedTick}
-                  selectedRunId={selectedAuditRunId}
-                  {...(detailMode ? { onOpenHistory: () => sidePanel.open('audits') } : {})}
-                />
+                <details className="audit-tl-fold" data-testid="audit-history" open={selectedAuditRunId !== null || undefined}>
+                  <summary>{t('auditTimeline.history')}</summary>
+                  <div className="audit-tl-fold-body">
+                    <AuditRecapPanel
+                      projectId={proj.id}
+                      refreshTrigger={auditCompletedTick}
+                      selectedRunId={selectedAuditRunId}
+                      {...(detailMode ? { onOpenHistory: () => sidePanel.open('audits') } : {})}
+                    />
+                  </div>
+                </details>
               </>
             )}
           </div>

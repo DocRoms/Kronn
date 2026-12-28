@@ -115,7 +115,8 @@ describe('AuditTimeline — docs modified outside Kronn (KT-1489)', () => {
   it('does not look for outside edits on a project that is not validated', async () => {
     wrap(<AuditTimeline {...props({ auditStatus: 'Audited' })} />);
 
-    await screen.findByText(/Documentation validée/);
+    await waitFor(() => expect(projectsApi.auditTimeline).toHaveBeenCalled());
+    await screen.findByTestId('audit-timeline-launch');
     expect(projectsApi.docProvenance).not.toHaveBeenCalled();
     expect(screen.queryByTestId('audit-timeline-outside-kronn')).toBeNull();
   });
@@ -160,7 +161,7 @@ describe('AuditTimeline — docs modified outside Kronn (KT-1489)', () => {
     expect(onVersionValidated).not.toHaveBeenCalled();
     // The fix action, named by its outcome, replaces the validation; the retry is a quiet link.
     // KT-1899 — neither is solid: the tab's one solid button is the launch.
-    expect(within(banner).getByTestId('audit-timeline-fix-broken')).toHaveClass('audit-tl-btn');
+    expect(within(banner).getByTestId('audit-timeline-fix-broken')).toHaveAttribute('data-variant', 'neutral');
     expect(visibleSolidButtons(banner)).toHaveLength(0);
     expect(within(banner).queryByTestId('audit-timeline-validate-version')).toBeNull();
     await userEvent.click(within(banner).getByRole('button', { name: 'Corriger les citations et chemins' }));

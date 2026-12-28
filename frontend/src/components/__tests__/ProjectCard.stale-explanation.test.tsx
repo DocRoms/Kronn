@@ -157,15 +157,8 @@ describe('KT-1218 — the stale-section explanation is reachable everywhere', ()
     await expectStaleExplanation();
   });
 
-  it('opens from the audit timeline, both the doc-state block and the launch entry', async () => {
+  it('opens from the main action of the audit tab', async () => {
     render(card({ view: 'audit' }));
-    const block = await screen.findByTestId('audit-timeline-doc-state');
-    fireEvent.click(within(block).getByRole('button', { name: 'audit.revalidate.button' }));
-    const panel = await expectStaleExplanation();
-
-    fireEvent.click(within(panel).getByRole('button', { name: 'common.close' }));
-    await waitFor(() => expect(screen.queryByTestId('revalidate-panel')).toBeNull());
-
     const launch = await screen.findByTestId('audit-timeline-launch');
     await waitFor(() => expect(launch).toBeEnabled());
     fireEvent.click(launch);

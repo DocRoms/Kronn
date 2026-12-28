@@ -89,7 +89,7 @@ const RUN_STATES: RunState[] = [
   },
   {
     name: 're-audit interrupted, steps to redo', timeline: { status: 'Interrupted', steps: STEP_3_FAILED },
-    props: { auditStatus: 'Audited', resumable: RESUMABLE }, action: 'audit-timeline-validation-launch',
+    props: { auditStatus: 'Audited', resumable: RESUMABLE }, action: 'audit-timeline-launch',
   },
   {
     name: 'interrupted, every failed step accepted', action: 'audit-timeline-launch',
@@ -97,7 +97,7 @@ const RUN_STATES: RunState[] = [
     props: { auditStatus: 'TemplateInstalled', resumable: { id: 'run-1', steps_to_redo: [], last_completed_step: 3 } },
   },
   {
-    name: 'interrupted with nothing done', action: 'audit-timeline-validation-launch',
+    name: 'interrupted with nothing done', action: 'audit-timeline-launch',
     timeline: { status: 'Interrupted', steps: [step(1, { ended_at: null, duration_ms: null })] },
     props: { auditStatus: 'TemplateInstalled' },
   },
@@ -188,7 +188,7 @@ describe('AuditTimeline — KT-1169 acceptance: never an error without an action
       expect(container.querySelector('.audit-tl-tag.is-running')).toBeNull();
       expect(container.querySelector('.spin')).toBeNull();
     } else {
-      expect(screen.getByTestId('audit-timeline-launch')).toBeDisabled();
+      expect(screen.queryByTestId('audit-timeline-launch')).toBeNull();
       expect(screen.queryByTestId('audit-timeline-relaunch-full')).toBeNull();
     }
     // A run to resume, or one whose state is unknown, never offers "re-verify".

@@ -65,7 +65,7 @@ describe('AuditTimeline — validation reason and provenance (KT-1122)', () => {
     wrap(<AuditTimeline {...props()} />);
 
     const block = await screen.findByTestId('audit-timeline-validation-finished');
-    expect(within(block).getByRole('button', { name: /Valider l'audit/ })).toBeEnabled();
+    expect(screen.getByRole('button', { name: /Valider l'audit/ })).toBeEnabled();
     expect(within(block).getByTestId('audit-timeline-validation-started-by')).toHaveTextContent('Romu');
     expect(screen.queryByTestId('audit-timeline-validation-block')).toBeNull();
   });
@@ -76,7 +76,7 @@ describe('AuditTimeline — validation reason and provenance (KT-1122)', () => {
 
     const block = await screen.findByTestId('audit-timeline-validation-finished');
     expect(within(block).getByTestId('audit-timeline-validation-block')).toHaveTextContent(/audit est en cours/i);
-    expect(within(block).queryByRole('button', { name: /Valider l'audit/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Valider l'audit/ })).toBeNull();
     // Opening the discussion stays possible: only the action is withheld.
     expect(within(block).getByRole('button', { name: /Voir la discussion de validation/ })).toBeInTheDocument();
   });
@@ -92,7 +92,7 @@ describe('AuditTimeline — validation reason and provenance (KT-1122)', () => {
     const reason = within(block).getByTestId('audit-timeline-validation-block');
     expect(reason).toHaveTextContent('docs/environments.md, docs/project.md');
     expect(reason).toHaveTextContent(/Compléter/);
-    expect(within(block).queryByRole('button', { name: /Valider l'audit/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Valider l'audit/ })).toBeNull();
   });
 
   it('says an instance without the run is read-only', async () => {

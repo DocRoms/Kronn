@@ -9,7 +9,6 @@ import { refusalWithFallback } from '../lib/userError';
 import { useEffect, useRef, useState } from 'react';
 import { useT } from '../lib/I18nContext';
 import { projects as projectsApi } from '../lib/api';
-import { X } from 'lucide-react';
 import { useAsyncGuard } from '../hooks/useAsyncGuard';
 import { useDirtyForm } from '../hooks/useDirtyForm';
 import type {
@@ -20,7 +19,6 @@ import { AGENT_LABELS } from '../lib/constants';
 import { Button } from './ui/Button';
 import { Field } from './ui/Field';
 import { FormFooter } from './ui/FormFooter';
-import { IconButton } from './ui/IconButton';
 import { BriefingChoices } from './BriefingChoices';
 import { formatUsd } from '../lib/audit-cost';
 import { BriefingExistingDocs } from './BriefingExistingDocs';
@@ -386,11 +384,6 @@ export function BriefingForm({
       }}
     >
       {dirty.dialog}
-      <div className="briefing-form-header">
-        <h3>{t('briefing.formTitle')}</h3>
-        <IconButton size="sm" label={t('common.close')} icon={<X />} onClick={close} />
-      </div>
-      <p className="briefing-form-intro">{t('briefing.formIntro')}</p>
       {prefilled && <p className="briefing-form-intro" data-testid="briefing-prefilled">{t('briefing.prefilled')}</p>}
       {lateSaved && (
         <div className="briefing-form-notice" role="status" data-testid="briefing-late-prefill">

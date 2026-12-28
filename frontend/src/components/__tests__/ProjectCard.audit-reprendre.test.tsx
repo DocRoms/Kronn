@@ -3,6 +3,7 @@
 // state it must start from: a run to resume, or a state that could not be read.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, act, fireEvent, screen, waitFor } from '@testing-library/react';
+import { openAuditSteps } from '../../test/auditSteps';
 import { buildApiMock } from '../../test/apiMock';
 import type * as TemplateUpdateNoticeModule from '../TemplateUpdateNotice';
 
@@ -74,11 +75,6 @@ function renderCard(over: Record<string, unknown> = {}) {
   return { ...render(<ProjectCard {...(props as any)} />), props };
 }
 
-async function openGroups(container: HTMLElement) {
-  await waitFor(() => expect(container.querySelector('.audit-tl-group-head')).not.toBeNull());
-  container.querySelectorAll<HTMLElement>('.audit-tl-group-head[aria-expanded="false"]').forEach(h => fireEvent.click(h));
-}
-
 const launches = () => vi.mocked(projectsApi.fullAuditStream).mock.calls.map(call => call[1]);
 
 beforeEach(() => {
@@ -103,7 +99,7 @@ describe('ProjectCard — KT-1169 "Reprendre" after every audit error', () => {
       handlers.onError('agent crashed');
     });
     const { container } = renderCard();
-    await openGroups(container);
+    await openAuditSteps(container);
     await act(async () => { fireEvent.click(await screen.findByTestId('audit-timeline-step-retry-3')); });
     const alert = await screen.findByTestId('audit-timeline-launch-error');
     expect(alert).toHaveTextContent('agent crashed');
@@ -302,7 +298,7 @@ describe('ProjectCard — KT-1169 "Reprendre" after every audit error', () => {
 
   it('a step retried after its run stopped being resumable never launches a whole audit', async () => {
     const { container } = renderCard();
-    await openGroups(container);
+    await openAuditSteps(container);
     const retry = await screen.findByTestId('audit-timeline-step-retry-3');
     // The first launch fails and the run is superseded meanwhile.
     vi.mocked(projectsApi.fullAuditStream).mockImplementationOnce(async (_id, _req, handlers) => {
@@ -326,7 +322,7 @@ describe('ProjectCard — KT-1169 "Reprendre" after every audit error', () => {
   it('a refused acceptance keeps the form open with its error and reason', async () => {
     vi.mocked(projectsApi.acceptAuditStep).mockRejectedValueOnce(new Error('`docs/step-3.md` still holds template placeholders'));
     const { container } = renderCard();
-    await openGroups(container);
+    await openAuditSteps(container);
     fireEvent.click(await screen.findByTestId('audit-timeline-step-accept-3'));
     fireEvent.change(screen.getByRole('textbox'), { target: { value: 'kept by hand' } });
     await act(async () => { fireEvent.click(screen.getByTestId('audit-timeline-accept-confirm-3')); });

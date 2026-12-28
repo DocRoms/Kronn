@@ -3,6 +3,7 @@
 // default (Reasoning), unless the human picks something else in the panel.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, act, fireEvent, screen, waitFor } from '@testing-library/react';
+import { openAuditSteps } from '../../test/auditSteps';
 import { buildApiMock } from '../../test/apiMock';
 
 vi.mock('../../lib/api', () => buildApiMock());
@@ -82,11 +83,6 @@ function renderCard() {
   return render(<ProjectCard {...(props as any)} />);
 }
 
-async function openGroups(container: HTMLElement) {
-  await waitFor(() => expect(container.querySelector('.audit-tl-group-head')).not.toBeNull());
-  container.querySelectorAll<HTMLElement>('.audit-tl-group-head[aria-expanded="false"]').forEach(h => fireEvent.click(h));
-}
-
 const launches = () => vi.mocked(projectsApi.fullAuditStream).mock.calls.map(call => call[1]);
 
 beforeEach(() => {
@@ -110,7 +106,7 @@ afterEach(() => { vi.restoreAllMocks(); });
 describe('ProjectCard — KT-1320 a retry runs on the tier of the run it continues', () => {
   it("a step retry sends the run's tier, not the picker's default, and the panel shows it", async () => {
     const { container } = renderCard();
-    await openGroups(container);
+    await openAuditSteps(container);
     expect(await screen.findByTestId('audit-timeline-selection-from-run')).toHaveTextContent('disc.tier.economy');
     await act(async () => { fireEvent.click(await screen.findByTestId('audit-timeline-step-retry-3')); });
     await waitFor(() => expect(launches()).toHaveLength(1));
@@ -129,7 +125,7 @@ describe('ProjectCard — KT-1320 a retry runs on the tier of the run it continu
 
   it("a tier the human picks in the panel wins over the run's", async () => {
     const { container } = renderCard();
-    await openGroups(container);
+    await openAuditSteps(container);
     await screen.findByTestId('audit-timeline-selection-from-run');
     const tiers = Array.from(container.querySelectorAll<HTMLElement>('.audit-tl-tier'));
     expect(tiers).toHaveLength(3);
@@ -145,7 +141,7 @@ describe('ProjectCard — KT-1320 a retry runs on the tier of the run it continu
   it("an untouched picker leaves the run's connection to the server (it may have been deleted)", async () => {
     vi.mocked(projectsApi.auditResumable).mockResolvedValue({ ...RESUMABLE, connection_id: 'conn-gone' });
     const { container } = renderCard();
-    await openGroups(container);
+    await openAuditSteps(container);
     await screen.findByTestId('audit-timeline-selection-from-run');
     await act(async () => { fireEvent.click(await screen.findByTestId('audit-timeline-step-retry-3')); });
     await waitFor(() => expect(launches()).toHaveLength(1));
@@ -157,7 +153,7 @@ describe('ProjectCard — KT-1320 a retry runs on the tier of the run it continu
     vi.mocked(externalApi.list).mockResolvedValue([NAMED] as never);
     vi.mocked(projectsApi.auditResumable).mockResolvedValue(RUN_ON_NAMED);
     const { container } = renderCard();
-    await openGroups(container);
+    await openAuditSteps(container);
     expect(await screen.findByTestId('audit-timeline-selection-from-run')).toHaveTextContent('disc.tier.economy');
     // The panel lights the named connection and the run's tier, not a detected agent.
     await waitFor(() => {
@@ -177,7 +173,7 @@ describe('ProjectCard — KT-1320 a retry runs on the tier of the run it continu
     vi.mocked(externalApi.list).mockResolvedValue([NAMED] as never);
     vi.mocked(projectsApi.auditResumable).mockResolvedValue(RUN_ON_NAMED);
     const { container } = renderCard();
-    await openGroups(container);
+    await openAuditSteps(container);
     await screen.findByTestId('audit-timeline-selection-from-run');
     fireEvent.click(container.querySelectorAll<HTMLElement>('.audit-tl-tier')[0]);
     await waitFor(() => expect(screen.queryByTestId('audit-timeline-selection-from-run')).toBeNull());
@@ -227,7 +223,7 @@ describe('ProjectCard — KT-1320 a retry runs on the tier of the run it continu
 
   it("a pick made for one run does not follow the next run to continue", async () => {
     const { container } = renderCard();
-    await openGroups(container);
+    await openAuditSteps(container);
     await screen.findByTestId('audit-timeline-selection-from-run');
     fireEvent.click(container.querySelectorAll<HTMLElement>('.audit-tl-tier')[0]);
     await waitFor(() => expect(screen.queryByTestId('audit-timeline-selection-from-run')).toBeNull());
@@ -245,7 +241,7 @@ describe('ProjectCard — KT-1320 a retry runs on the tier of the run it continu
 // connection cannot be resolved at click time — loading, failed, or really gone.
 describe('ProjectCard — KT-1320 the run keeps its agent and tier whatever its connection', () => {
   const retry = async (container: HTMLElement) => {
-    await openGroups(container);
+    await openAuditSteps(container);
     await act(async () => { fireEvent.click(await screen.findByTestId('audit-timeline-step-retry-3')); });
     await waitFor(() => expect(launches()).toHaveLength(1));
   };

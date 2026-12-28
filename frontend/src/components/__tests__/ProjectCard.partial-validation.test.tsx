@@ -335,11 +335,8 @@ describe('ProjectCard — full audit step_error visibility', () => {
       driftStatus: null,
       agents: [AGENT, CODEX_AGENT],
     });
-    const trackerPrerequisite = screen.getByTestId('audit-tracker-prerequisite');
-    // The briefing is saved (KT-1192 gate): the prerequisite precedes the launch.
-    const launchButton = screen.getByTestId('audit-timeline-launch');
-    expect(trackerPrerequisite.compareDocumentPosition(launchButton) & Node.DOCUMENT_POSITION_FOLLOWING)
-      .toBeTruthy();
+    // The briefing is saved (KT-1192 gate): the tracker tip, meant for before it, is gone.
+    expect(screen.queryByTestId('audit-tracker-prerequisite')).toBeNull();
     expect(container.querySelector('select')).toBeNull();
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: /^Codex/ })); });
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: /disc\.tier\.economy/ })); });
@@ -424,7 +421,7 @@ describe('ProjectCard — new-tab addresses', () => {
 
   it('the tracker hint configure button opens /plugins in a new tab on Ctrl-click', () => {
     const open = vi.spyOn(window, 'open').mockImplementation(() => null);
-    const { props } = renderCard({ project: { ...PROJECT, audit_status: 'TemplateInstalled' }, driftStatus: null });
+    const { props } = renderCard({ project: { ...PROJECT, audit_status: 'TemplateInstalled', briefing_notes: null }, driftStatus: null });
     const hint = screen.getByTestId('audit-tracker-prerequisite');
     const configure = hint.querySelector('.dash-tracker-hint-actions .dash-icon-btn:not(.dash-tracker-hint-dismiss)') as HTMLElement;
 

@@ -6751,6 +6751,30 @@ describe('DiscussionsPage', () => {
     expect(screen.queryByRole('button', { name: /Marquer l'audit comme valide/i })).toBeNull();
   });
 
+  it('says the validation is being prepared until the agent has spoken (KT-1497)', async () => {
+    const proj = makeProject('p-wait', 'Audited', 'context');
+    const waiting: Discussion = {
+      ...makeProjectDisc('d-wait', proj.id, 'Validation audit AI'),
+      agent_running: true,
+      messages: [
+        { id: 'm-user', role: 'User', channel: 'main', content: 'Validate', agent_type: null, timestamp: '2026-01-01T00:00:00Z', tokens_used: 0, auth_mode: null },
+      ],
+      message_count: 1,
+      non_system_message_count: 1,
+    };
+    await renderWithDisc(proj, waiting);
+    expect(await screen.findByTestId('validation-preparing')).toHaveTextContent('prépare vos questions');
+    cleanup();
+
+    await renderWithDisc(proj, {
+      ...waiting,
+      messages: [...waiting.messages, { id: 'm-agent', role: 'Agent', channel: 'main', content: 'Première question', agent_type: 'ClaudeCode', timestamp: '2026-01-01T00:01:00Z', tokens_used: 1, auth_mode: null }],
+      message_count: 2,
+      non_system_message_count: 2,
+    });
+    expect(screen.queryByTestId('validation-preparing')).toBeNull();
+  });
+
   it('flags a validation of an older audit run and offers the current one (KT-1122)', async () => {
     const proj = makeProject('p-old', 'Audited', 'context');
     const stale: Discussion = {

@@ -2,7 +2,7 @@
 // repository's state (steps done / to resume / to re-verify, TD settled) and
 // offers to validate only when the server says the repository state can.
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
 import type { ReactElement } from 'react';
 import { I18nProvider } from '../../lib/I18nContext';
 
@@ -11,6 +11,7 @@ vi.mock('../../lib/api', async () => {
   return buildApiMock();
 });
 
+import { expectOnePrimary } from '../../test/onePrimary';
 import { projects as projectsApi, externalApi } from '../../lib/api';
 import { AuditTimeline, type AuditTimelineProps } from '../AuditTimeline';
 import type { AgentDetection } from '../../types/generated';
@@ -84,7 +85,7 @@ describe('AuditTimeline — the audit run of the repository', () => {
     expect(screen.getByTestId('audit-timeline-repo-run-td').textContent).toContain('83');
     expect(screen.getByTestId('audit-timeline-repo-run-td').textContent).toContain('40');
     expect(screen.getByTestId('audit-timeline-repo-run-resumable')).toBeTruthy();
-    expect(screen.queryByTestId('audit-timeline-repo-run-validate')).toBeNull();
+    expect(screen.queryByTestId('audit-timeline-mark-valid')).toBeNull();
   });
 
   it('never says the run can be resumed here when no resume is offered', async () => {
@@ -128,8 +129,62 @@ describe('AuditTimeline — the audit run of the repository', () => {
       repo_can_validate: true,
     });
     wrap(<AuditTimeline {...props({ onMarkValid })} />);
-    fireEvent.click(await screen.findByTestId('audit-timeline-repo-run-validate'));
+    fireEvent.click(await screen.findByTestId('audit-timeline-mark-valid'));
     await waitFor(() => expect(onMarkValid).toHaveBeenCalledTimes(1));
+  });
+
+  it('puts the newer repository audit before the discussion of an older local run', async () => {
+    const onMarkValid = vi.fn().mockResolvedValue(undefined);
+    const onOpenValidation = vi.fn();
+    mockTimeline({
+      runs: [{ id: 'old', kind: 'Full', status: 'Completed', project_id: 'p1', agent_type: 'ClaudeCode', started_at: '2026-10-01T08:00:00Z', td_total: 4 }],
+      latest_validation: { discussion_id: 'old-disc', finished: false, archived: false },
+      repo: repoRun({ status: 'Completed', resume_steps: [], resumable: false, td_total: 83, td_settled: 83 }),
+      repo_can_validate: true,
+    });
+    wrap(<AuditTimeline {...props({ auditStatus: 'Audited', onMarkValid, onOpenValidation })} />);
+    const validate = await screen.findByTestId('audit-timeline-mark-valid');
+    expect(screen.queryByRole('button', { name: /Reprendre la validation/ })).toBeNull();
+    expect(screen.queryByTestId('audit-timeline-validation-unlinked')).toBeNull();
+    // Two clicks before the button is redrawn still validate once.
+    act(() => { validate.click(); validate.click(); });
+    await waitFor(() => expect(onMarkValid).toHaveBeenCalledTimes(1));
+    expect(onOpenValidation).not.toHaveBeenCalled();
+  });
+
+  it('shows the validation of the newer repository audit as due, not done or unavailable', async () => {
+    const repo = repoRun({ status: 'Completed', resume_steps: [], resumable: false });
+    mockTimeline({ repo, repo_can_validate: true });
+    const { rerender } = wrap(<AuditTimeline {...props({ auditStatus: 'Audited' })} />);
+    await screen.findByTestId('audit-timeline-mark-valid');
+    expect(screen.queryByTestId('audit-timeline-validation-unavailable')).toBeNull();
+    const line = () => screen.getByText('Validation avec vous').closest('.audit-tl-line') as HTMLElement;
+    expect(line()).toHaveTextContent('À faire');
+
+    // Validated here once, then audited again elsewhere: that one is not validated yet.
+    mockTimeline({
+      runs: [{ id: 'old', kind: 'Full', status: 'Completed', project_id: 'p1', agent_type: 'ClaudeCode', started_at: '2026-10-01T08:00:00Z', td_total: 0 }],
+      recorded_validated_at: '2026-10-02', recorded_validated_by: 'Ada', repo, repo_can_validate: true,
+    });
+    rerender(<I18nProvider><AuditTimeline {...props({ auditStatus: 'Validated', refreshTrigger: 1, techDebtEntry: <span data-testid="debt-entry" /> })} /></I18nProvider>);
+    await waitFor(() => expect(projectsApi.auditTimeline).toHaveBeenCalledTimes(2));
+    expect(line()).toHaveTextContent('À faire');
+    expect(screen.queryByTestId('audit-timeline-validated-by')).toBeNull();
+    expect(screen.queryByTestId('debt-entry')).toBeNull();
+  });
+
+  it('offers the debts once the newer repository audit is validated, without a local run', async () => {
+    mockTimeline({ repo: repoRun({ status: 'Completed', resume_steps: [], resumable: false, validated_at: '2026-10-12', validated_by: 'Ada' }) });
+    wrap(<AuditTimeline {...props({ auditStatus: 'Validated', techDebtEntry: <span data-testid="debt-entry" /> })} />);
+    expect(await screen.findByTestId('debt-entry')).toBeInTheDocument();
+    expect(screen.queryByTestId('audit-timeline-mark-valid')).toBeNull();
+  });
+
+  it('keeps one solid button when a briefing is also missing', async () => {
+    mockTimeline({ repo: repoRun({ status: 'Completed', resume_steps: [], resumable: false }), repo_can_validate: true });
+    const { container } = wrap(<AuditTimeline {...props({ auditStatus: 'TemplateInstalled', briefingDone: false, onResumeBriefingDiscussion: vi.fn() })} />);
+    await screen.findByTestId('audit-timeline-mark-valid');
+    expect(expectOnePrimary(/.+/, container)).toHaveAttribute('data-testid', 'audit-timeline-mark-valid');
   });
 
   it('shows the reason instead of the action when the gate refuses', async () => {
@@ -140,6 +195,6 @@ describe('AuditTimeline — the audit run of the repository', () => {
     });
     wrap(<AuditTimeline {...props()} />);
     expect(await screen.findByTestId('audit-timeline-repo-run-block')).toBeTruthy();
-    expect(screen.queryByTestId('audit-timeline-repo-run-validate')).toBeNull();
+    expect(screen.queryByTestId('audit-timeline-mark-valid')).toBeNull();
   });
 });
