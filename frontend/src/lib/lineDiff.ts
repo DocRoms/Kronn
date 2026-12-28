@@ -31,7 +31,7 @@ export function lineDiff(before: string, after: string): DiffLine[] | null {
   let j = 0;
   while (i < n || j < m) {
     if (i < n && j < m && midA[i] === midB[j]) { mid.push({ kind: 'same', text: midA[i] }); i++; j++; }
-    else if (j < m && (i === n || lcs[i][j + 1] >= lcs[i + 1][j])) { mid.push({ kind: 'add', text: midB[j] }); j++; }
+    else if (j < m && (i === n || lcs[i][j + 1] > lcs[i + 1][j])) { mid.push({ kind: 'add', text: midB[j] }); j++; }
     else { mid.push({ kind: 'del', text: midA[i] }); i++; }
   }
   const before_ = a.slice(Math.max(0, head - CONTEXT), head).map(text => ({ kind: 'same' as const, text }));

@@ -13,6 +13,7 @@ Release notes for 0.9.3 and earlier are available in the
 
 ### Added
 
+- Audit tab: when validated docs were edited outside Kronn, « Show the differences » opens them before the docs are approved, and the differences panel follows the light theme. (KT-1497)
 - The bell keeps a finished audit under « Waiting for you » until it is validated: the row counts the questions to answer and opens the validation discussion, then the Audit tab. (KT-2724)
 - Activity: resume a rate-limited discussion reply, workflow, worker or audit
   from the bell. Each pause shows the provider and model when known, the
@@ -218,6 +219,7 @@ Release notes for 0.9.3 and earlier are available in the
 
 ### Fixed
 
+- Audit: the running step no longer ends on a separator with nothing after it (KT-1497).
 - Audit: the project shows its audit state at once. The doc state says whether it
   is being checked, was never measured or could not be read, instead of
   « unknown » for all three (KT-2718).

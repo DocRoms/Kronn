@@ -183,6 +183,9 @@ describe('AuditTimeline — KT-1169 acceptance: never an error without an action
       expect(screen.queryByText(/Aucun audit lancé|No audit launched/)).toBeNull();
     }
 
+    // A step detail with nothing to say would leave its separator alone.
+    for (const detail of container.querySelectorAll('.audit-tl-step-meta > *')) expect(detail).not.toBeEmptyDOMElement();
+
     // Nothing reads "running" once stopped; no launch next to a live audit.
     if (!props.auditActive) {
       expect(container.querySelector('.audit-tl-tag.is-running')).toBeNull();

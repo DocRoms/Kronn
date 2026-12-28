@@ -180,10 +180,14 @@ export interface AuditTimelineProps {
   techDebtEntry: ReactNode;
   /** The same verifier opened from the compact project header and stale docs. */
   onVerifyDocs?: () => void;
+  /** Opens the differences of the docs changed since their validation. */
+  onReviewDocs?: () => void;
   /** « Valider cette version » recorded the docs as they read: refetch what shows the validation. */
   onVersionValidated?: () => void;
   docStateCounts?: DocStateCounts | null;
   docStateGap?: DocStateGap;
+  /** Moves when docs were confirmed elsewhere: read their state again. */
+  docStateReload?: number;
   refreshTrigger: number;
   toast: (msg: string, kind: 'success' | 'error' | 'info' | 'warning') => void;
 }
@@ -274,6 +278,8 @@ export function AuditTimeline(props: AuditTimelineProps) {
   // KT-1489 — docs edited outside Kronn since the validation, and the outcome
   // of « Valider cette version » when citations still block it.
   const [outsideKronn, setOutsideKronn] = useState<string[]>([]);
+  /** One of them was validated before: its differences can be read. */
+  const [outsideComparable, setOutsideComparable] = useState(false);
   const [versionBusy, setVersionBusy] = useState(false);
   const [versionBroken, setVersionBroken] = useState<BrokenDocCitation[]>([]);
   // KT-1199 — the audit run the repository describes (a colleague's, after a
@@ -368,13 +374,15 @@ export function AuditTimeline(props: AuditTimelineProps) {
     projectsApi.docProvenance(projectId)
       .then(report => {
         if (!alive) return;
-        setOutsideKronn(report.outside_kronn ?? []);
+        const outside = report.outside_kronn ?? [];
+        setOutsideKronn(outside);
+        setOutsideComparable(report.docs.some(d => d.state === 'to_reconfirm' && outside.includes(d.doc)));
         // A fresh load: the docs may have been fixed since the refusal.
         setVersionBroken([]);
       })
       .catch(() => { if (alive) setOutsideKronn([]); });
     return () => { alive = false; };
-  }, [projectId, auditStatus, refreshTrigger, reloadTick]);
+  }, [projectId, auditStatus, refreshTrigger, reloadTick, props.docStateReload]);
 
   const validateVersion = async () => {
     if (versionBusy) return;
@@ -1028,7 +1036,9 @@ export function AuditTimeline(props: AuditTimelineProps) {
                                   {formatStepDate(r.row.ended_at ?? r.row.started_at, locale, false)}
                                 </time>
                               )}
-                              <span className="audit-tl-mono audit-tl-muted">{formatDuration(r.row?.duration_ms)}</span>
+                              {r.row?.duration_ms != null && (
+                                <span className="audit-tl-mono audit-tl-muted">{formatDuration(r.row.duration_ms)}</span>
+                              )}
                               {(() => {
                                 // The running step reads its live count; a finished one its record.
                                 const tokens = r.status === 'running' ? props.liveStepTokens : r.row?.step_tokens;
@@ -1324,6 +1334,16 @@ export function AuditTimeline(props: AuditTimelineProps) {
                     onClick={() => void validateVersion()} icon={versionBusy ? <Loader2 size={12} className="spin" /> : <ShieldCheck size={12} />}
                   >
                     {t('auditTimeline.validated.outside.validate')}
+                  </Button>
+                )}
+                {outsideComparable && props.onReviewDocs && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    data-testid="audit-timeline-review-docs"
+                    onClick={props.onReviewDocs} icon={<FileText size={12} />}
+                  >
+                    {t('auditTimeline.validated.outside.review')}
                   </Button>
                 )}
               </div>
