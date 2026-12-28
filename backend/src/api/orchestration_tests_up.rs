@@ -49867,3 +49867,84 @@ async fn validation_build_queue_shows_the_wait_then_releases_the_slot() {
         .unwrap();
     assert_eq!(count, 0);
 }
+
+#[tokio::test]
+async fn the_catalogue_answers_outside_a_discussion_but_not_for_a_project() {
+    let state = AppState::new_defaults(
+        Arc::new(tokio::sync::RwLock::new(
+            crate::core::config::default_config(),
+        )),
+        Arc::new(Database::open_in_memory().unwrap()),
+        1,
+    );
+    let ask = |body: serde_json::Value| {
+        let request: TaskWorkerCatalogueRequest = serde_json::from_value(body).unwrap();
+        task_worker_catalogue(State(state.clone()), Json(request))
+    };
+
+    let Json(outside) = ask(serde_json::json!({"compact": true})).await;
+    let list = outside.data.expect("a catalogue");
+    assert!(list["workers"].is_array(), "{list}");
+    assert!(list["outside_discussion"]
+        .as_str()
+        .is_some_and(|note| note.contains("disc_join") && !note.contains("  ")));
+
+    let Json(refused) = ask(serde_json::json!({"compact": true, "project_id": "p"})).await;
+    assert!(refused.data.is_none());
+    assert!(refused.error.is_some_and(|why| why.contains("disc_join")));
+
+    let Json(missing) =
+        ask(serde_json::json!({"compact": true, "parent_discussion_id": "gone"})).await;
+    assert!(
+        missing.data.is_none(),
+        "an unknown discussion stays refused"
+    );
+}
+
+#[tokio::test]
+async fn the_catalogue_outside_a_discussion_keeps_a_provider_error_to_itself() {
+    use crate::models::{AgentType, ModelTier, ModelUnavailableReason};
+    let mut config = crate::core::config::default_config();
+    config.agents.model_tiers.codex.reasoning = Some("vendor-9".into());
+    let state = AppState::new_defaults(
+        Arc::new(tokio::sync::RwLock::new(config)),
+        Arc::new(Database::open_in_memory().unwrap()),
+        1,
+    );
+    state
+        .db
+        .with_conn(|conn| {
+            use crate::db::model_catalog as catalog;
+            catalog::insert_migrated_seed(
+                conn,
+                &AgentType::Codex,
+                "vendor-9",
+                "Vendor 9",
+                Some(ModelTier::Reasoning),
+                &[],
+                &[],
+            )?;
+            catalog::record_refresh_failure(
+                conn,
+                &catalog::agent_runtime_target_id(&AgentType::Codex),
+                &AgentType::Codex,
+                ModelUnavailableReason::AuthRequired,
+                "sentinel provider text",
+            )
+        })
+        .await
+        .unwrap();
+    let whole = task_worker_catalogue_for_discussion(&state, "")
+        .await
+        .unwrap();
+    assert!(
+        serde_json::to_string(&whole).unwrap().contains("sentinel"),
+        "the detail exists before the projection"
+    );
+
+    let request = serde_json::from_value(serde_json::json!({"compact": true})).unwrap();
+    let Json(outside) = task_worker_catalogue(State(state), Json(request)).await;
+    let list = outside.data.expect("a catalogue").to_string();
+    assert!(!list.contains("sentinel"), "{list}");
+    assert!(list.contains("model_unavailable"), "{list}");
+}

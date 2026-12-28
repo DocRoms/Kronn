@@ -6810,7 +6810,15 @@ def call_agent_list(args):
     # A read of the bound discussion's catalogue, like disc_meta. It requires no
     # room identity: an agent Kronn launched in a plain discussion has none, and
     # without this list it could never learn a media connection id.
-    body = {"parent_discussion_id": _disc_id(), "compact": True}
+    try:
+        parent = _disc_id()
+    except RuntimeError:
+        # Outside a discussion the connections are still readable; the workers
+        # of a project are not.
+        if args.get("project_id") is not None:
+            raise
+        parent = ""
+    body = {"parent_discussion_id": parent, "compact": True}
     if args.get("project_id") is not None:
         body["project_id"] = args["project_id"]
     # Older backends still require the bridge identity on this read.
@@ -12262,7 +12270,7 @@ TOOL_MANUALS["media_generate"] = (
     "human for it. When several can serve it, the refusal names them and you "
     "retry with one. To name one yourself, take `media_connection_id` from an "
     "`agent_list` entry whose `media` has that modality — `agent_list` answers in "
-    "every discussion — or pass its alias (`openrouter`) or display name. The "
+    "every discussion, and outside one — or pass its alias (`openrouter`) or display name. The "
     "answer says which connection was billed.\n\n"
     "Local ComfyUI. When the operator set a ComfyUI model, `agent_list` also "
     "lists `local:comfyui` (alias `comfyui`): images and videos generated on "
