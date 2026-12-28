@@ -3474,6 +3474,11 @@ model: string, until: string,
  */
 reason: string, };
 
+/**
+ * The precise suggestion a client can translate with the reference (KT-2722).
+ */
+export type CorrectionCode = "cited_content_changed" | "cited_line_removed" | "reference_missing" | "remove_section" | "proposed_work" | "check_or_anchor";
+
 export type CorrectionKind = "recheck" | "replace_or_remove" | "remove_section" | "check_or_anchor";
 
 export type Correspondence = {
@@ -5639,7 +5644,12 @@ missing_paths?: number,
  */
 placeholder_docs: Array<PlaceholderDoc>, };
 
-export type DriftSection = { ai_file: string, audit_step: number, changed_sources: Array<string>,
+/**
+ * Whole-repository inputs that changed, distinct from paths (KT-2722).
+ */
+export type DriftScope = "head" | "tracked_files" | "source_tree";
+
+export type DriftSection = { ai_file: string, audit_step: number, changed_sources: Array<string>, changed_scopes?: Array<DriftScope>,
 /**
  * Gone paths the doc's prose names, none accepted yet (KT-1168).
  */
@@ -10212,7 +10222,7 @@ export type ProposeResult = { accepted: boolean, reason: string | null, warnings
  * A correction Kronn proposes. Nothing is applied by itself: the agent pass
  * the human launches carries it out, and the human validates the result.
  */
-export type ProposedCorrection = { kind: CorrectionKind, reference: string, proposal: string, };
+export type ProposedCorrection = { kind: CorrectionKind, code: CorrectionCode, reference: string, proposal: string, };
 
 export type ProvenanceChange = {
 /**

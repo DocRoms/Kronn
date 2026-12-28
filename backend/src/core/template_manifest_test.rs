@@ -64,6 +64,26 @@ fn legacy_audited_project_gets_new_files_and_current_owning_steps_without_invent
 }
 
 #[test]
+fn a_clone_can_omit_empty_gitkeep_but_not_real_template_files() {
+    let (_tmp, project, template) = fixture();
+    record_install(&project, &template).unwrap();
+    write(&template, "var/.gitkeep", "");
+    assert!(!check(&project, &template).unwrap().available);
+    record_install(&project, &template).unwrap();
+    let update = check(&project, &template).unwrap();
+    assert!(update.missing_files.is_empty());
+    assert!(!update.available);
+    write(&template, "nested/.gitkeep", "preserve this");
+    write(&template, "empty.md", "");
+    record_install(&project, &template).unwrap();
+    let update = check(&project, &template).unwrap();
+    assert!(update.available);
+    let mut paths: Vec<_> = update.missing_files.into_iter().map(|f| f.path).collect();
+    paths.sort();
+    assert_eq!(paths, ["docs/empty.md", "docs/nested/.gitkeep"]);
+}
+
+#[test]
 fn install_records_upstream_bytes_and_does_not_flag_filled_human_edits() {
     let (_tmp, project, template) = fixture();
     record_install(&project, &template).unwrap();

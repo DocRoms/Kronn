@@ -40,12 +40,47 @@ pub struct CitationDriftResponse {
     pub last_scheduled_check: Option<crate::core::citation_drift::ScheduledCheck>,
 }
 
+/// Whole-repository inputs that changed, distinct from paths (KT-2722).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "snake_case")]
+pub enum DriftScope {
+    Head,
+    TrackedFiles,
+    SourceTree,
+}
+
+impl DriftScope {
+    /// Extract only checksum keys, including the suffixes added by check_drift.
+    pub fn extract(sources: &mut Vec<String>) -> Option<Vec<Self>> {
+        let mut scopes = Vec::new();
+        sources.retain(|source| {
+            let key = source
+                .strip_suffix(" (deleted)")
+                .or_else(|| source.strip_suffix(" (new)"))
+                .unwrap_or(source);
+            let scope = match key {
+                "__GIT_HEAD__" => Self::Head,
+                "__GIT_LS_FILES__" => Self::TrackedFiles,
+                "__GIT_SOURCE_TREE__" => Self::SourceTree,
+                _ => return true,
+            };
+            scopes.push(scope);
+            false
+        });
+        (!scopes.is_empty()).then_some(scopes)
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct DriftSection {
     pub ai_file: String,
     pub audit_step: usize,
     pub changed_sources: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub changed_scopes: Option<Vec<DriftScope>>,
     /// Gone paths the doc's prose names, none accepted yet (KT-1168).
     #[serde(default)]
     pub missing_paths: Vec<crate::core::doc_relevance::VanishedPaths>,
@@ -140,4 +175,27 @@ pub struct RevalidationPlan {
     /// The docs made only of such sections, with their last re-read date.
     #[serde(default)]
     pub unanchored_docs: Vec<UnanchoredDoc>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn git_inputs_are_scopes_and_real_paths_stay_in_changed_sources() {
+        let mut paths = vec![
+            "__GIT_HEAD__ (deleted)".to_owned(),
+            "src/__GIT_HEAD__".to_owned(),
+            "__GIT_LS_FILES__".to_owned(),
+            "__GIT_SOURCE_TREE__ (new)".to_owned(),
+            "src/lib.rs (new)".to_owned(),
+        ];
+        let scopes = DriftScope::extract(&mut paths);
+        assert_eq!(
+            serde_json::to_value(scopes).unwrap(),
+            serde_json::json!(["head", "tracked_files", "source_tree"])
+        );
+        assert_eq!(paths, ["src/__GIT_HEAD__", "src/lib.rs (new)"]);
+        assert_eq!(DriftScope::extract(&mut paths), None);
+    }
 }

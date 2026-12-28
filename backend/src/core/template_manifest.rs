@@ -48,10 +48,18 @@ pub fn snapshot(template_docs: &Path) -> Result<TemplateManifest, String> {
 }
 
 pub fn check(project: &Path, template_docs: &Path) -> Result<TemplateUpdate, String> {
-    let current = snapshot(template_docs)?;
+    let mut current = snapshot(template_docs)?;
     let root = DocsRoot::for_project(project)?;
     let docs = scanner::detect_docs_dir(project);
-    let previous = kronn_state::read(project).and_then(|s| s.template);
+    let mut previous = kronn_state::read(project).and_then(|s| s.template);
+    // Git can omit an ignored empty directory marker on clone. Compare both
+    // manifests without those markers, including ones from older installs.
+    let empty = crate::core::docs_merge::sha256_hex(&[]);
+    for manifest in std::iter::once(&mut current).chain(previous.iter_mut()) {
+        manifest
+            .files
+            .retain(|rel, hash| !Path::new(rel).ends_with(".gitkeep") || *hash != empty);
+    }
     let chain = crate::core::audit_steps::steps_for(crate::models::AuditKind::Full, &root);
     let path_of = |rel: &str| {
         docs.join(rel)
