@@ -216,6 +216,8 @@ Release notes for 0.9.3 and earlier are available in the
 - Rooms: the key of a decision card is shown on the card and can be copied. An
   agent that names it gives a link to the card, which opens the discussion on it
   (KT-2151).
+- Agents: `agent_list` no longer offers a ComfyUI image model for video when an old
+  setting still points at it (KT-2681).
 - Leaving a form with unsaved input asks first: save it, discard it or keep
   editing. This covers closing it, opening another item, changing page and closing the
   browser tab, for automations, agent instructions, tasks and plugins (KT-1909).

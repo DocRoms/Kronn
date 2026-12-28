@@ -29570,6 +29570,8 @@ pub mod tests {
         let mut config = crate::core::config::default_config();
         assert!(with_local_media_source(Vec::new(), &config).is_empty());
         config.comfyui.image_model = Some("RealVisXL_V5.0_fp16.safetensors".into());
+        // An image file left in the video slot is no video model.
+        config.comfyui.video_model = Some("flux-2-klein-4b.safetensors".into());
         let connections = with_local_media_source(Vec::new(), &config);
         assert_eq!(connections.len(), 1);
         let capabilities = vec![MediaCapabilityEntry {

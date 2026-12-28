@@ -1290,10 +1290,25 @@ pub async fn set_model_family(
 }
 
 /// The in-memory connection media generation uses for ComfyUI, when at least
-/// one slot is set. Never stored, never listed as an agent.
+/// one slot is usable. Never stored, never listed as an agent.
 pub fn local_connection(config: &ComfyUiConfig) -> Option<ExternalApiConnection> {
-    Some(local_source(config))
-        .filter(|local| local.image_model.is_some() || local.video_model.is_some())
+    let mut local = local_source(config);
+    // A slot saved before its file was recognized may hold the other type.
+    local.image_model = local
+        .image_model
+        .filter(|model| !is_other_type(config, model, MediaModality::Image));
+    local.video_model = local
+        .video_model
+        .filter(|model| !is_other_type(config, model, MediaModality::Video));
+    (local.image_model.is_some() || local.video_model.is_some()).then_some(local)
+}
+
+fn is_other_type(config: &ComfyUiConfig, model: &str, slot: MediaModality) -> bool {
+    let other = match slot {
+        MediaModality::Image => MediaModality::Video,
+        MediaModality::Video => MediaModality::Image,
+    };
+    reference_family(config, model, other).is_some()
 }
 
 /// The same, before any model is chosen: to describe the installed files.
@@ -1543,6 +1558,12 @@ mod tests {
     #[test]
     fn the_local_connection_exists_only_with_a_slot_and_never_carries_a_credential() {
         assert!(local_connection(&ComfyUiConfig::default()).is_none());
+        // The only slot holds a file of the other type: nothing is usable.
+        assert!(local_connection(&ComfyUiConfig {
+            video_model: Some("flux-2-klein-4b.safetensors".into()),
+            ..Default::default()
+        })
+        .is_none());
         assert!(local_connection(&ComfyUiConfig {
             image_model: Some("   ".into()),
             ..Default::default()
