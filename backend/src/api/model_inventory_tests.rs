@@ -267,6 +267,38 @@ fn a_filter_counts_what_it_removes_without_knowing() {
 }
 
 #[test]
+fn an_unfiltered_list_is_short_and_counts_each_source() {
+    let none = HashMap::new();
+    let from = source(ModelLocation::Remote, &none);
+    let rows: Vec<ModelRow> = (0..12)
+        .map(|n| row(&from, &entry("http:a", &format!("m{n:02}"), &["chat"])))
+        .chain([row(&from, &entry("http:b", "other", &["chat"]))])
+        .collect();
+    let ask = |query: serde_json::Value| {
+        select(rows.clone(), &serde_json::from_value(query).unwrap()).unwrap()
+    };
+    for plain in [serde_json::json!({}), serde_json::json!({"refresh": true})] {
+        let list = ask(plain);
+        assert_eq!((list.total, list.shown), (13, 10));
+        let counts: Vec<_> = list
+            .sources
+            .iter()
+            .map(|(target, line)| (target.as_str(), line.models, line.answered, line.blocked))
+            .collect();
+        assert_eq!(counts, [("http:a", 12, 0, 0), ("http:b", 1, 0, 0)]);
+    }
+    for asked in [
+        serde_json::json!({"type": "chat"}),
+        serde_json::json!({"offset": 10}),
+        serde_json::json!({"limit": 200}),
+    ] {
+        assert!(ask(asked).sources.is_empty());
+    }
+    // A key of `sources` filters on that source alone.
+    assert_eq!(ask(serde_json::json!({"query": "http:b"})).total, 1);
+}
+
+#[test]
 fn a_comfyui_file_says_what_it_makes_and_how() {
     let mut file = crate::models::ComfyUiModel {
         folder: "diffusion_models".into(),

@@ -11319,7 +11319,8 @@ TOOL_MANUALS = {
     ),
     "model_list": (
         "One row per source and model: two connections offering the same name stay two "
-        "rows. No model is run to build the list.\n\n"
+        "rows. No model is run to build the list. Without a filter the answer is short: ten rows, those "
+        "that answered first, and `sources`, the count of models per target: pass a key of it as `query`.\n\n"
         "- `types`: chat, agentic (calls tools), vision (reads images), decision, image and "
         "video (makes them), or `unknown` alone when the source declares nothing. "
         "`types_assumed` means the source lists names only, so `chat` is a guess.\n"
@@ -11340,7 +11341,7 @@ TOOL_MANUALS = {
         "ask the human to choose it in Settings.\n\n"
         "`usable: true` keeps `answered` rows only: a past reply, not a right to delegate. `query` searches source and model names. `left_out_unknown` counts the rows a "
         "filter removed because their source does not say: widen the filter to see them. "
-        "If `total` exceeds `shown`, filter, raise `limit` (default 30, maximum 200) or read the next page with `offset`. "
+        "If `total` exceeds `shown`, filter, raise `limit` (default 10, maximum 200) or read the next page with `offset`. "
         "`refresh: true` first reads the lists older than ten minutes again, for up to a minute (`refresh_incomplete`: some were not read in time); no model is called. "
         "`connection_problems` dates HTTP failures even with `usable: true`: `unreachable` blocks the models, `unverified` only means no answer in time. `old_model_lists` "
         "names the sources whose last refresh failed or that had none in 24h: the connection may still work. `unread_sources` could not be read.\n\n"

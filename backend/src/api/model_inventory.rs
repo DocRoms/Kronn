@@ -26,7 +26,7 @@ use crate::AppState;
 mod media_facts;
 
 const UNKNOWN: &str = "unknown";
-const DEFAULT_LIMIT: usize = 30;
+const DEFAULT_LIMIT: usize = 10;
 const MAX_LIMIT: usize = 200;
 /// A silent CLI or server holds the reader no longer than this.
 const REFRESH_BUDGET: std::time::Duration = std::time::Duration::from_secs(60);
@@ -95,7 +95,7 @@ pub struct ModelRow {
     pub media: Option<media_facts::MediaFacts>,
 }
 
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ModelQuery {
     /// One of [`MODEL_TYPES`].
@@ -114,12 +114,24 @@ pub struct ModelQuery {
     pub refresh: Option<bool>,
 }
 
+/// What one source offers, in one line.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct SourceSummary {
+    pub source: String,
+    pub models: usize,
+    pub answered: usize,
+    pub blocked: usize,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ModelInventory {
     /// Rows that match, shown or not.
     pub total: usize,
     pub shown: usize,
     pub models: Vec<ModelRow>,
+    /// By target, only when nothing was asked: the map to filter from.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub sources: BTreeMap<String, SourceSummary>,
     /// Rows a filter left out only because their source does not say.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub left_out_unknown: BTreeMap<&'static str, usize>,
@@ -350,6 +362,18 @@ fn unknown_type(query: &ModelQuery) -> Option<String> {
     })
 }
 
+fn by_source(rows: &[ModelRow]) -> BTreeMap<String, SourceSummary> {
+    let mut sources: BTreeMap<String, SourceSummary> = BTreeMap::new();
+    for row in rows {
+        let line = sources.entry(row.target.clone()).or_default();
+        line.source.clone_from(&row.source);
+        line.models += 1;
+        line.answered += usize::from(row.state == ModelState::Answered);
+        line.blocked += usize::from(row.state == ModelState::Blocked);
+    }
+    sources
+}
+
 /// Apply the filters, put the rows an agent can use first, and keep a page.
 /// `Err` names the unknown type.
 fn select(mut rows: Vec<ModelRow>, query: &ModelQuery) -> Result<ModelInventory, String> {
@@ -364,7 +388,7 @@ fn select(mut rows: Vec<ModelRow>, query: &ModelQuery) -> Result<ModelInventory,
         .map(str::to_lowercase)
         .collect();
     rows.retain(|row| {
-        let text = format!("{} {}", row.source, row.model).to_lowercase();
+        let text = format!("{} {} {}", row.source, row.target, row.model).to_lowercase();
         words.iter().all(|word| text.contains(word))
     });
     let mut left_out_unknown = BTreeMap::new();
@@ -418,12 +442,22 @@ fn select(mut rows: Vec<ModelRow>, query: &ModelQuery) -> Result<ModelInventory,
             .then_with(|| (&a.source, &a.model).cmp(&(&b.source, &b.model)))
     });
     let total = rows.len();
+    let asked = ModelQuery {
+        refresh: None,
+        ..query.clone()
+    };
+    let sources = if asked == ModelQuery::default() {
+        by_source(&rows)
+    } else {
+        BTreeMap::new()
+    };
     rows.drain(..query.offset.unwrap_or(0).min(total));
     rows.truncate(query.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT));
     Ok(ModelInventory {
         total,
         shown: rows.len(),
         models: rows,
+        sources,
         left_out_unknown,
         old_model_lists: Vec::new(),
         old_model_lists_note: None,
