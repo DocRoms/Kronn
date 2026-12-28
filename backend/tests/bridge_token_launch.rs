@@ -62,6 +62,12 @@ async fn token_written_to(path: &Path) -> String {
 
 #[tokio::test(flavor = "current_thread")]
 async fn a_launch_token_lives_exactly_as_long_as_its_process() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "a_launch_token_lives_exactly_as_long_as_its_process",
+    ) {
+        return;
+    }
     let dir = tempfile::tempdir().unwrap();
     for name in ["bin", "host", "host-bin", "data", "project"] {
         std::fs::create_dir(dir.path().join(name)).unwrap();

@@ -443,6 +443,12 @@ async fn kt2369_a_peer_revises_only_the_messages_it_wrote() {
 /// a peer that no longer knows us is never online, a linked one is.
 #[tokio::test]
 async fn kt2369_ping_is_online_only_for_an_authenticated_link() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "kt2369_ping_is_online_only_for_an_authenticated_link",
+    ) {
+        return;
+    }
     let (alice, alice_addr) = instance("Alice", true).await;
     let (bob, bob_addr) = instance("Bob", true).await;
     let (bob_id, bob_side) = pair(&alice, &bob).await;
@@ -478,6 +484,12 @@ async fn kt2369_ping_is_online_only_for_an_authenticated_link() {
 /// refusal reaches the interface: the contact is to re-pair, and an event says so.
 #[tokio::test]
 async fn kt2369_a_refused_dial_is_never_online_and_turns_the_contact_to_repair() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "kt2369_a_refused_dial_is_never_online_and_turns_the_contact_to_repair",
+    ) {
+        return;
+    }
     let (alice, _) = instance("Alice", true).await;
     let (bob, _) = instance("Bob", true).await;
     let (bob_id, bob_side) = pair(&alice, &bob).await;
@@ -877,6 +889,12 @@ async fn kt2369_a_recheck_of_a_contact_that_deleted_us_is_no_request() {
 /// re-pair accepts again meanwhile is dialled at once, not at the next recheck.
 #[tokio::test]
 async fn kt2369_a_contact_accepted_again_is_dialled_without_waiting_for_the_recheck() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "kt2369_a_contact_accepted_again_is_dialled_without_waiting_for_the_recheck",
+    ) {
+        return;
+    }
     let (alice, _) = instance("Alice", true).await;
     let (bob, _) = instance("Bob", true).await;
     let (bob_id, _) = pair(&alice, &bob).await;
@@ -1095,6 +1113,12 @@ async fn kt2370_a_one_sided_repair_pairs_in_place_from_either_side() {
 /// side's person asks.
 #[tokio::test]
 async fn kt2370_a_deleted_contacts_rooms_are_given_back_only_on_request() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "kt2370_a_deleted_contacts_rooms_are_given_back_only_on_request",
+    ) {
+        return;
+    }
     let (alice, _) = instance("Alice", true).await;
     let (bob, _) = instance("Bob", true).await;
     let (bob_id, alice_id) = pair(&alice, &bob).await;
@@ -1218,6 +1242,12 @@ async fn kt2370_a_code_redeemer_naming_a_deleted_contact_inherits_nothing() {
 /// pairing, reads nothing of the deleted contact's room.
 #[tokio::test]
 async fn kt2370_the_redeemer_reads_nothing_of_the_deleted_contacts_room() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "kt2370_the_redeemer_reads_nothing_of_the_deleted_contacts_room",
+    ) {
+        return;
+    }
     let (alice, alice_addr) = instance("Alice", true).await;
     let (bob, _) = instance("Bob", true).await;
     let (bob_id, _) = pair(&alice, &bob).await;
@@ -1278,6 +1308,12 @@ async fn kt2370_the_redeemer_reads_nothing_of_the_deleted_contacts_room() {
 /// secret close at once.
 #[tokio::test]
 async fn kt2370_a_re_pair_closes_the_sockets_of_the_old_secret() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "kt2370_a_re_pair_closes_the_sockets_of_the_old_secret",
+    ) {
+        return;
+    }
     let (alice, alice_addr) = instance("Alice", true).await;
     let (_peer, mut rx) = test_peer_socket(&alice, alice_addr).await;
     let member = test_contact_id(TEST_PEER_CODE);
@@ -1797,6 +1833,12 @@ async fn kt2370_the_side_that_gave_the_code_hears_the_pairing() {
 /// sharer in it, and never starts the receiver's agent on its own.
 #[tokio::test]
 async fn kt2371_a_received_room_takes_the_receivers_language_and_no_agent() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "kt2371_a_received_room_takes_the_receivers_language_and_no_agent",
+    ) {
+        return;
+    }
     let state = test_state();
     let addr = start_test_server(state.clone()).await;
     {
@@ -1859,6 +1901,12 @@ async fn kt2371_unsharing_takes_the_room_back_from_that_contact_only() {
 /// it dials in, with nothing to do; one taken back meanwhile never does.
 #[tokio::test]
 async fn kt2401_a_share_made_offline_reaches_the_contact_when_it_dials_in() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "kt2401_a_share_made_offline_reaches_the_contact_when_it_dials_in",
+    ) {
+        return;
+    }
     let (alice, _) = instance("Alice", true).await;
     let (bob, _) = instance("Bob", true).await;
     let (bob_id, _) = pair(&alice, &bob).await;
@@ -1890,6 +1938,12 @@ async fn kt2401_a_share_made_offline_reaches_the_contact_when_it_dials_in() {
 /// KT-2401 — the same when this side dials the contact.
 #[tokio::test]
 async fn kt2401_a_share_made_offline_reaches_the_contact_when_it_is_dialled() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "kt2401_a_share_made_offline_reaches_the_contact_when_it_is_dialled",
+    ) {
+        return;
+    }
     let (alice, _) = instance("Alice", true).await;
     let (bob, _) = instance("Bob", true).await;
     let (bob_id, _) = pair(&alice, &bob).await;
@@ -1909,6 +1963,12 @@ async fn kt2401_a_share_made_offline_reaches_the_contact_when_it_is_dialled() {
 /// member taken back leaves the list.
 #[tokio::test]
 async fn kt2401_the_detail_names_the_members_a_share_has_not_reached() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "kt2401_the_detail_names_the_members_a_share_has_not_reached",
+    ) {
+        return;
+    }
     let (alice, _) = instance("Alice", true).await;
     let (bob, _) = instance("Bob", true).await;
     let (bob_id, _) = pair(&alice, &bob).await;
@@ -2611,6 +2671,12 @@ async fn stored_within(state: &AppState, message_id: &str, wait: std::time::Dura
 /// KT-2445 — a later message here cannot acknowledge a missed one there.
 #[tokio::test]
 async fn kt2445_catch_up_replays_a_message_before_a_later_one_in_the_same_room() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "kt2445_catch_up_replays_a_message_before_a_later_one_in_the_same_room",
+    ) {
+        return;
+    }
     let (alice, _) = instance("Alice", true).await;
     let (bob, _) = instance("Bob", true).await;
     let (bob_id, alice_id) = pair(&alice, &bob).await;
@@ -2634,6 +2700,12 @@ async fn kt2445_catch_up_replays_a_message_before_a_later_one_in_the_same_room()
 /// back meanwhile is never sent.
 #[tokio::test]
 async fn kt2401_waiting_shares_never_hold_the_socket_and_none_outlives_its_unshare() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "kt2401_waiting_shares_never_hold_the_socket_and_none_outlives_its_unshare",
+    ) {
+        return;
+    }
     let state = test_state();
     let addr = start_test_server(state.clone()).await;
     let member = test_contact_id(TEST_PEER_CODE);
@@ -2916,6 +2988,12 @@ async fn open_chat(state: &AppState, contact_id: &str) -> String {
 /// a room that contact hosts.
 #[tokio::test]
 async fn kt2410_chat_opens_the_one_to_one_chat_never_a_group_or_a_contacts_room() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "kt2410_chat_opens_the_one_to_one_chat_never_a_group_or_a_contacts_room",
+    ) {
+        return;
+    }
     let (alice, _) = instance("Alice", true).await;
     let (bob, _) = instance("Bob", true).await;
     let (bob_id, alice_id) = pair(&alice, &bob).await;
@@ -3053,11 +3131,23 @@ async fn offline_withdrawal(host_dials: bool) {
 
 #[tokio::test]
 async fn kt2401_offline_withdrawal_when_the_host_dials() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "kt2401_offline_withdrawal_when_the_host_dials",
+    ) {
+        return;
+    }
     offline_withdrawal(true).await;
 }
 
 #[tokio::test]
 async fn kt2401_offline_withdrawal_when_the_recipient_dials() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "kt2401_offline_withdrawal_when_the_recipient_dials",
+    ) {
+        return;
+    }
     offline_withdrawal(false).await;
 }
 
@@ -3144,6 +3234,12 @@ async fn kt2401_only_the_host_withdraws_its_own_mirror() {
 /// member, which the interface words as « taken back » or « re-pair ».
 #[tokio::test]
 async fn kt2409_a_storage_failure_reaches_the_sender_as_a_storage_failure() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "kt2409_a_storage_failure_reaches_the_sender_as_a_storage_failure",
+    ) {
+        return;
+    }
     let state = test_state();
     let addr = start_test_server(state.clone()).await;
     let member = test_contact_id(TEST_PEER_CODE);
@@ -3272,6 +3368,9 @@ async fn kt2409_a_storage_failure_reaches_the_sender_as_a_storage_failure() {
 /// changes nothing is neither written nor announced.
 #[tokio::test]
 async fn kt2409_a_refusal_changes_its_reason_once() {
+    if crate::own_process::delegated(module_path!(), "kt2409_a_refusal_changes_its_reason_once") {
+        return;
+    }
     let state = test_state();
     let addr = start_test_server(state.clone()).await;
     let member = test_contact_id(TEST_PEER_CODE);
@@ -3310,6 +3409,12 @@ async fn kt2409_a_refusal_changes_its_reason_once() {
 /// bus the moment each link comes up, right before its welcome is queued.
 #[tokio::test]
 async fn kt2401_no_room_frame_reaches_a_contact_before_its_welcome() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "kt2401_no_room_frame_reaches_a_contact_before_its_welcome",
+    ) {
+        return;
+    }
     let state = test_state();
     let addr = start_test_server(state.clone()).await;
     enable_p2p(&state).await;
@@ -3434,6 +3539,12 @@ async fn kt2401_the_copies_checked_for_one_host_are_bounded() {
 /// once it reads again, each room withdrawn since its last visit is told.
 #[tokio::test]
 async fn kt2401_refusals_to_a_contact_that_stopped_reading_never_hold_the_socket() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "kt2401_refusals_to_a_contact_that_stopped_reading_never_hold_the_socket",
+    ) {
+        return;
+    }
     let state = test_state();
     let addr = start_test_server(state.clone()).await;
     let member = test_contact_id(TEST_PEER_CODE);
@@ -3683,6 +3794,12 @@ fn peer_chat(room: &str, message_id: &str) -> Value {
 /// contact that stopped reading cannot pile such answers up here.
 #[tokio::test]
 async fn kt2401_no_answer_repeats_an_id_no_kronn_makes() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "kt2401_no_answer_repeats_an_id_no_kronn_makes",
+    ) {
+        return;
+    }
     let state = test_state();
     let addr = start_test_server(state.clone()).await;
     let (mut peer, mut rx) = test_peer_socket(&state, addr).await;
@@ -3730,6 +3847,12 @@ async fn kt2401_no_answer_repeats_an_id_no_kronn_makes() {
 /// missed, once that request can be built.
 #[tokio::test]
 async fn kt2409_a_failed_membership_check_is_never_answered_as_not_stored() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "kt2409_a_failed_membership_check_is_never_answered_as_not_stored",
+    ) {
+        return;
+    }
     let (_guard, sink) = capture_logs();
     let state = test_state();
     let addr = start_test_server(state.clone()).await;
@@ -3799,6 +3922,12 @@ async fn kt2409_a_failed_membership_check_is_never_answered_as_not_stored() {
 /// once its requests are written: a socket dropped while they wait keeps it.
 #[tokio::test]
 async fn kt2409_an_owed_catch_up_outlives_a_socket_dropped_before_it_is_written() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "kt2409_an_owed_catch_up_outlives_a_socket_dropped_before_it_is_written",
+    ) {
+        return;
+    }
     let state = test_state();
     let addr = start_test_server(state.clone()).await;
     let member = test_contact_id(TEST_PEER_CODE);
@@ -4084,6 +4213,12 @@ async fn kt2369_a_member_of_a_room_hosted_here_speaks_only_for_itself() {
 /// unmarked.
 #[tokio::test]
 async fn kt2369_a_renamed_or_moved_host_keeps_its_name_on_its_own_messages() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "kt2369_a_renamed_or_moved_host_keeps_its_name_on_its_own_messages",
+    ) {
+        return;
+    }
     let (hugo, _) = instance("Hugo", true).await;
     let (bob, _) = instance("Bob", true).await;
     bob.config.write().await.ui_language = "en".into();
@@ -4178,6 +4313,12 @@ async fn kt2369_a_message_to_a_contact_that_deleted_us_is_marked_not_delivered()
 /// recheck: what it sends meanwhile is never lost unseen.
 #[tokio::test]
 async fn kt2369_deleting_a_contact_closes_its_socket_at_once() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "kt2369_deleting_a_contact_closes_its_socket_at_once",
+    ) {
+        return;
+    }
     let state = test_state();
     let addr = start_test_server(state.clone()).await;
     let member = test_contact_id(TEST_PEER_CODE);
@@ -4278,11 +4419,23 @@ async fn deleted_by_the_host_marks_our_next_message(bob_dials: bool) {
 
 #[tokio::test]
 async fn kt2369_deleted_by_a_contact_that_dialled_us_marks_our_next_message() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "kt2369_deleted_by_a_contact_that_dialled_us_marks_our_next_message",
+    ) {
+        return;
+    }
     deleted_by_the_host_marks_our_next_message(false).await;
 }
 
 #[tokio::test]
 async fn kt2369_deleted_by_a_contact_we_dialled_marks_our_next_message() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "kt2369_deleted_by_a_contact_we_dialled_marks_our_next_message",
+    ) {
+        return;
+    }
     deleted_by_the_host_marks_our_next_message(true).await;
 }
 
@@ -4518,6 +4671,12 @@ async fn kt2369_a_refusal_close_from_an_older_pairing_demotes_nothing() {
 /// counted: that close counts for nothing, so it never makes the second.
 #[tokio::test]
 async fn kt2369_a_refusal_close_our_dialler_reads_after_a_re_pair_demotes_nothing() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "kt2369_a_refusal_close_our_dialler_reads_after_a_re_pair_demotes_nothing",
+    ) {
+        return;
+    }
     let (alice, _) = instance("Alice", true).await;
     let (bob, _) = instance("Bob", true).await;
     let (alice_bob, bob_alice) = pair(&alice, &bob).await;
@@ -4567,6 +4726,12 @@ async fn kt2369_a_refusal_close_our_dialler_reads_after_a_re_pair_demotes_nothin
 /// the screen offers.
 #[tokio::test]
 async fn kt2369_the_edit_route_refuses_a_contacts_message() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "kt2369_the_edit_route_refuses_a_contacts_message",
+    ) {
+        return;
+    }
     let state = test_state();
     let addr = start_test_server(state.clone()).await;
     let member = test_contact_id(TEST_PEER_CODE);

@@ -769,6 +769,10 @@ Release notes for 0.9.3 and earlier are available in the
 
 ### Internal
 
+- Tests: `cargo test` passes without nextest on macOS. The tests that share
+  process state each run in their own process (KT-1608).
+- Tests: two frontend tests no longer depend on the order of their neighbours
+  (KT-1521).
 - The React hooks and their tests now pass strict TypeScript index checks.
   When a dialog loses its last control, Tab can focus the dialog itself (KT-2609).
 - The backend is built with the Rust 2024 edition. Shipped code changes an

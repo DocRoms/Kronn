@@ -39,6 +39,12 @@ impl Drop for Environment {
 
 #[tokio::test(flavor = "current_thread")]
 async fn default_adapters_and_explicit_fallback_keep_worker_spawn_boundaries() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "default_adapters_and_explicit_fallback_keep_worker_spawn_boundaries",
+    ) {
+        return;
+    }
     let dir = tempfile::tempdir().unwrap();
     // KT-2487 — deep as a run or lane worktree on every host: its
     // `.kronn/tmp` is longer than a socket path allows.

@@ -36,6 +36,12 @@ fn is_controlled(path: &Path) -> bool {
 /// probe would start is a stub the test wrote, never `~/.local/bin/claude`.
 #[test]
 fn detection_never_resolves_an_agent_cli_of_the_machine() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "detection_never_resolves_an_agent_cli_of_the_machine",
+    ) {
+        return;
+    }
     for name in [
         "claude", "codex", "gemini", "copilot", "vibe", "opencode", "kiro-cli", "ollama",
     ] {
@@ -54,6 +60,12 @@ fn detection_never_resolves_an_agent_cli_of_the_machine() {
 /// agent it reports as installed is under a directory the test controls.
 #[tokio::test]
 async fn the_detection_sweep_reports_no_agent_cli_of_the_machine() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "the_detection_sweep_reports_no_agent_cli_of_the_machine",
+    ) {
+        return;
+    }
     for force in [false, true] {
         for agent in kronn::agents::detect_all_cached(force).await {
             if let Some(path) = agent.path.as_deref().filter(|_| agent.installed) {

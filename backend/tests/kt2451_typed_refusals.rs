@@ -109,6 +109,12 @@ async fn a_room_launch_whose_registered_projects_are_unread_is_a_refusal() {
 #[test]
 #[serial_test::serial(acp_adapter_env_toggle)]
 fn a_claude_rule_no_path_spells_is_a_refusal_on_both_routes() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "a_claude_rule_no_path_spells_is_a_refusal_on_both_routes",
+    ) {
+        return;
+    }
     kronn::core::test_mode::in_own_process_async(
         module_path!(),
         "a_claude_rule_no_path_spells_is_a_refusal_on_both_routes",
@@ -153,6 +159,12 @@ fn a_claude_rule_no_path_spells_is_a_refusal_on_both_routes() {
 // caller guessed. A launch only that cache's rename could expose is refused.
 #[test]
 fn the_spawn_check_reads_npx_as_the_spawn_does() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "the_spawn_check_reads_npx_as_the_spawn_does",
+    ) {
+        return;
+    }
     kronn::core::test_mode::in_own_process(
         module_path!(),
         "the_spawn_check_reads_npx_as_the_spawn_does",

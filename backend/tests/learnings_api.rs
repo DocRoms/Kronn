@@ -279,6 +279,12 @@ async fn validate_refuses_preference_without_dated_user_evidence() {
 
 #[tokio::test]
 async fn validate_accepts_inference_with_single_human_validation() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "validate_accepts_inference_with_single_human_validation",
+    ) {
+        return;
+    }
     let _env = ENV_LOCK.lock().await;
     // 0.10.0 policy (documented, not double-validation): an inference is promoted
     // on a single human validation. Pins the intended behaviour so a future
@@ -340,6 +346,9 @@ async fn validate_refuses_fact_without_verified_evidence() {
 
 #[tokio::test]
 async fn reject_after_promote_is_refused() {
+    if crate::own_process::delegated(module_path!(), "reject_after_promote_is_refused") {
+        return;
+    }
     // Race-safety: once promoted, a direct /reject must NOT flip the DB to
     // rejected (which would desync DB vs the already-written learnings.md).
     let _env = ENV_LOCK.lock().await;
@@ -415,6 +424,9 @@ async fn validate_refuses_non_pending() {
 
 #[tokio::test]
 async fn validate_promotes_user_scope_to_file() {
+    if crate::own_process::delegated(module_path!(), "validate_promotes_user_scope_to_file") {
+        return;
+    }
     let _env = ENV_LOCK.lock().await;
     // Isolate the user-context dir so the promotion write is sandboxed.
     let tmp = std::env::temp_dir().join(format!("kronn_uc_{}", uuid::Uuid::new_v4()));

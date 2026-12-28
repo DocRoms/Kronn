@@ -4,6 +4,9 @@
 #[tokio::test]
 #[serial_test::serial]
 async fn unisolated_config_write_is_refused() {
+    if crate::own_process::delegated(module_path!(), "unisolated_config_write_is_refused") {
+        return;
+    }
     // Deliberately NO isolate_config_dir() and KRONN_DATA_DIR cleared.
     kronn::core::child_env::remove_var("KRONN_DATA_DIR");
     let cfg = kronn::core::config::default_config();
@@ -19,6 +22,12 @@ async fn unisolated_config_write_is_refused() {
 #[test]
 #[serial_test::serial]
 fn an_integration_binary_never_reads_the_real_data_directory() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "an_integration_binary_never_reads_the_real_data_directory",
+    ) {
+        return;
+    }
     let previous = kronn::core::child_env::var_os("KRONN_DATA_DIR");
     kronn::core::child_env::remove_var("KRONN_DATA_DIR");
     let dir = kronn::core::config::config_dir();

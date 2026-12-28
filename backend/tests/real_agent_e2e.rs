@@ -151,6 +151,9 @@ fn real_agent_produces_valid_triage_manifest_for_big_ticket() {
 
 #[test]
 fn opt_in_panic_message_is_actionable() {
+    if crate::own_process::delegated(module_path!(), "opt_in_panic_message_is_actionable") {
+        return;
+    }
     // Meta-test: when somebody runs this file WITHOUT the env var
     // set AND removes the `#[ignore]` attribute, the panic message
     // must be actionable. Run a sub-process to capture the panic
