@@ -304,7 +304,7 @@ needs human intervention offers **Resume**. These rows produce no Recent entry.
 | Worker waiting briefly | The timer owns one pending dispatch. The operator can advance that same job once. [src: file: backend/src/api/discussions/agent_fallback.rs:729#wait_for_announced_reset] [src: file: backend/src/api/activity/quota.rs:396-399#prepare_worker] |
 | Escalated worker | The reset sweep or a provider probe reassigns the original worker. The operator route checks the current dispatch and derives the selection from the execution. [src: file: backend/src/db/orchestration.rs:3618#executions_past_quota_reset] [src: file: backend/src/api/orchestration.rs:1849#resume_quota_escalation_after_probe] [src: file: backend/src/api/activity/quota.rs:464-465#resume_worker] |
 | Interrupted worker | When no fallback took over, a pending worker recovery resumes the same execution manually. [src: file: backend/src/api/discussions/runtime.rs:1984#worker_refusal_diagnostic] [src: file: backend/src/api/orchestration.rs:21911#resume_execution] |
-| Audit | The latest interrupted audit with an unaccepted quota failure resumes from its saved run. The live tracker replaces this row during execution. [src: file: backend/src/api/audit/validation.rs:245#with_http_diagnostics] [src: file: backend/src/api/audit/full.rs:4503#resolve_resume_row] |
+| Audit | The latest interrupted audit with an unaccepted quota failure resumes from its saved run. The live tracker replaces this row during execution. [src: file: backend/src/api/audit/validation.rs:273#with_http_diagnostics] [src: file: backend/src/api/audit/full.rs:4504#resolve_resume_row] |
 
 HTTP actions already have a bounded retry policy. A failed media request may
 have incurred a charge. Neither exposes a safe continuation to the bell.
@@ -544,7 +544,7 @@ saved, the disclosure explicitly says the reason was not recorded.
 `[src: file: backend/src/agents/runner.rs#http_tool_duration]`
 `[src: file: frontend/src/components/ActivityToggle.tsx#ActivityToggle]`
 `[src: file: frontend/src/components/MessageVariants.tsx#logsInDetails]`
-`[src: file: frontend/src/components/MessageBubble.tsx:1810-1812#ToolCallsGroup]`
+`[src: file: frontend/src/components/MessageBubble.tsx:1813-1815#ToolCallsGroup]`
 
 When a completed Ollama reply has no recorded tool calls linked to it,
 the footer states that fact (KT-2440). An acknowledgement such as “OK”

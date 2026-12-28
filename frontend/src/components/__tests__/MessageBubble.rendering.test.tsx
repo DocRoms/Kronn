@@ -1122,11 +1122,27 @@ describe('MessageBubble — inline CTAs', () => {
   it('renders the override-key CTA on an auth-error message and navigates to settings', () => {
     const onNavigate = vi.fn();
     renderBubble(
-      makeMessage({ role: 'Agent', content: 'Error: invalid API key, please authenticate.' }),
+      makeMessage({ role: 'Agent', content: '[Agent exited with error] (exit 1)\n\nError: invalid API key, please authenticate.' }),
       { onNavigate },
     );
     fireEvent.click(screen.getByText('disc.overrideKey'));
     expect(onNavigate).toHaveBeenCalledWith('settings');
+  });
+
+  it('offers it on a failure card, never on an answer or a question that talks about a login', () => {
+    const text = 'The login page checks the API key, then authenticates the user.';
+    const failure = renderBubble(makeMessage({ role: 'System', kind: 'failure', content: text }));
+    expect(screen.getByText('disc.overrideKey')).toBeInTheDocument();
+    failure.unmount();
+    const headline = renderBubble(makeMessage({ role: 'Agent', content: '⚠️ **Expired session or invalid API key.**\nRe-authenticate.' }));
+    expect(screen.getByText('disc.overrideKey')).toBeInTheDocument();
+    headline.unmount();
+    const quoted = 'When you see [Agent exited with error], check your login.';
+    for (const [role, content] of [['Agent', text], ['User', text], ['System', text], ['Agent', quoted]] as const) {
+      const { unmount } = renderBubble(makeMessage({ role, content }));
+      expect(screen.queryByText('disc.overrideKey')).toBeNull();
+      unmount();
+    }
   });
 
   it('renders the edit-timeout CTA on a partial-response message and scrolls to server config', () => {
@@ -1483,7 +1499,7 @@ describe('MessageBubble — inline CTAs open their Configuration address in a ne
   it('the override-key CTA opens /config', () => {
     const onNavigate = vi.fn();
     renderBubble(
-      makeMessage({ role: 'Agent', content: 'Error: invalid API key, please authenticate.' }),
+      makeMessage({ role: 'Agent', content: '[Agent exited with error] (exit 1)\n\nError: invalid API key, please authenticate.' }),
       { onNavigate },
     );
     expectNewTab('disc.overrideKey', onNavigate, '/config');
