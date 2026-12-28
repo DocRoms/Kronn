@@ -188,6 +188,44 @@ describe('TaskExecutionCard', () => {
     expect(queued.textContent).toContain('3');
   });
 
+  it.each([[0, 1], [2, 3]])('shows the initial build position with %i ahead', (ahead, position) => {
+    const row = detail({ progress: progress({
+      phase: 'queued', reason: `host build queue: 1/1 slots in use, ${ahead} waiting ahead`,
+    }) });
+    row.lineage.execution.status = 'Validating';
+    wrap(<TaskExecutionCard detail={row} />);
+    const wait = screen.getByTestId('orch-exec-build-wait').textContent ?? '';
+    expect(wait).toContain('1/1');
+    expect(wait.replace('1/1', '')).toContain(String(position));
+    expect(wait).not.toContain('host build queue');
+    expect(screen.queryByTestId('orch-exec-queued')).toBeNull();
+  });
+
+  it('shows admission without inventing counts and clears the wait on release', () => {
+    const reason = 'host build queue: waiting for admission';
+    const view = (phase: string) => (
+      <I18nProvider>
+        <TaskExecutionCard detail={detail({ progress: progress({ phase, reason }) })} />
+      </I18nProvider>
+    );
+    const { rerender } = render(view('queued'));
+    const wait = screen.getByTestId('orch-exec-build-wait').textContent ?? '';
+    expect(wait).not.toMatch(/host build queue|\d|undefined/);
+    rerender(view('tool_activity'));
+    expect(screen.queryByTestId('orch-exec-build-wait')).toBeNull();
+  });
+
+  it.each([
+    'host build queue: internal detail',
+    'host build queue: 1/1 slots in use, 0 waiting ahead, internal detail',
+    'host build queue: 1/0 slots in use, 0 waiting ahead',
+    'host build queue: 1/1 slots in use, 9007199254740991 waiting ahead',
+  ])('does not echo an unknown build reason (%s)', reason => {
+    wrap(<TaskExecutionCard detail={detail({ progress: progress({ phase: 'queued', reason }) })} />);
+    expect(screen.queryByTestId('orch-exec-build-wait')).toBeNull();
+    expect(screen.getByTestId('orch-exec-card').textContent).not.toContain(reason);
+  });
+
   it('shows no position when the queue position is null or skipped from the payload', () => {
     const skipped = progress({ phase: 'queued', reason: 'task_worker_limit:2/2' }) as unknown as Record<string, unknown>;
     delete skipped['queue_position'];

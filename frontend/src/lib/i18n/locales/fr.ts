@@ -6220,6 +6220,8 @@ const fr: TranslationDict = {
   'orch.exec.roundsUnlimited': '(sans limite)',
   'orch.exec.queued': 'En file : {0} workers de tâche locaux sur {1} sont actifs (Réglages › Travail › Workers). Il démarre dès qu\'une place se libère.',
   'orch.exec.queuedPosition': 'Position {0} dans la file.',
+  'orch.exec.buildAdmission': 'La validation attend une place de compilation.',
+  'orch.exec.buildWait': 'La validation attend une place de compilation. À son arrivée, elle était en position {2} dans la file (occupation des places {0}/{1}).',
   'orch.exec.rateLimitWait': 'Limite de débit : le worker attend sur son propre agent la levée annoncée par son fournisseur. Le tour reprend à {0} (Réglages › Travail › Workers).',
   'orch.extend.current': 'Tours de revue utilisés : {0} sur {1}.',
   'orch.extend.by': 'Tours à ajouter',

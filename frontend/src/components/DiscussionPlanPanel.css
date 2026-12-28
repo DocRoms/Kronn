@@ -855,6 +855,7 @@
 .orch-exec-recovery { overflow-wrap: anywhere; }
 .orch-exec-failing,
 .orch-exec-recovery { padding: 7px; border-left: 2px solid var(--kr-warning); background: rgba(var(--kr-warning-rgb), .07); color: var(--kr-warning); font-size: var(--kr-fs-2xs); }
+.orch-exec-queued { margin: 0; color: var(--kr-text-secondary); font-size: var(--kr-fs-xs); }
 .orch-exec-dod { color: var(--kr-text-secondary); font-size: var(--kr-fs-2xs); }
 .orch-exec-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .orch-exec-actions button { padding: 5px 8px; border: 1px solid var(--kr-border-medium); border-radius: var(--kr-radius-sm); }
