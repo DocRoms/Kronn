@@ -1,0 +1,272 @@
+/* The project briefing: a form inside the audit tab. Design tokens only. */
+.briefing-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--kr-space-4);
+}
+
+.briefing-form-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.briefing-form-header h3 {
+  margin: 0;
+  font-size: var(--kr-type-lg);
+  color: var(--kr-text-primary);
+}
+
+.briefing-form-intro {
+  margin: 0;
+  font-size: var(--kr-type-sm);
+  color: var(--kr-text-secondary);
+}
+
+.briefing-form label:not(.ui-field-label) {
+  display: flex;
+  flex-direction: column;
+  gap: var(--kr-space-1);
+  font-size: var(--kr-type-sm);
+}
+
+.briefing-form-q {
+  font-weight: 600;
+  color: var(--kr-text-primary);
+}
+
+.briefing-form label.briefing-form-option {
+  flex-direction: row;
+  align-items: flex-start;
+  gap: var(--kr-space-2);
+}
+
+.briefing-form-option > span {
+  display: flex;
+  flex-direction: column;
+  gap: var(--kr-space-1);
+}
+
+.briefing-form-option-hint {
+  font-size: var(--kr-type-sm);
+  color: var(--kr-text-secondary);
+}
+
+.briefing-experimental {
+  padding: 0 var(--kr-space-2);
+  border: 1px solid var(--kr-warning);
+  border-radius: var(--kr-radius-pill);
+  color: var(--kr-warning);
+  font-size: var(--kr-type-sm);
+  font-weight: 600;
+}
+
+/* KT-1173 — closed project cards (one choice per card, like a kronn-question). */
+.briefing-project {
+  display: flex;
+  flex-direction: column;
+  gap: var(--kr-space-3);
+  padding-top: var(--kr-space-3);
+  border-top: 1px solid var(--kr-border-soft);
+}
+
+.briefing-project h4 {
+  margin: 0;
+}
+
+.briefing-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--kr-space-2);
+  margin: 0;
+  padding: 0;
+  border: none;
+  min-width: 0;
+}
+
+.briefing-card legend {
+  padding: 0;
+  margin-bottom: var(--kr-space-2);
+  font-size: var(--kr-type-sm);
+}
+
+.briefing-card-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--kr-space-2);
+}
+
+.briefing-card-option {
+  min-height: var(--kr-control-h-sm);
+  padding: 0 var(--kr-space-3);
+  font-size: var(--kr-type-sm);
+  background: var(--kr-bg-elevated);
+  border: 1px solid var(--kr-border-soft);
+  border-radius: var(--kr-radius-pill);
+  color: var(--kr-text-secondary);
+  cursor: pointer;
+}
+
+.briefing-card-option.is-selected {
+  background: var(--kr-accent-bg);
+  border-color: var(--kr-accent-ink);
+  color: var(--kr-accent-ink);
+  font-weight: 600;
+}
+
+.briefing-card-option:focus-visible,
+.briefing-card-input:focus {
+  outline: 1px solid var(--kr-accent-ink);
+}
+
+.briefing-card-input {
+  background: var(--kr-bg-elevated);
+  border: 1px solid var(--kr-border-soft);
+  border-radius: var(--kr-radius-control);
+  min-height: var(--kr-control-h-md);
+  padding: 0 var(--kr-space-2);
+  font-family: inherit;
+  font-size: var(--kr-type-sm);
+  color: var(--kr-text-primary);
+  min-width: 0;
+}
+
+/* KT-1196 — the saved briefing arrived after a change. */
+.briefing-form-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--kr-space-2);
+  padding: var(--kr-space-2);
+  border: 1px solid var(--kr-border-soft);
+  border-radius: var(--kr-radius-control);
+  background: var(--kr-bg-elevated);
+  font-size: var(--kr-type-sm);
+}
+
+/* KT-1196 — optional note under a project fact. */
+.briefing-card-note {
+  font-size: var(--kr-type-sm);
+  border-style: dashed;
+}
+
+.briefing-card-person {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: var(--kr-space-2);
+}
+
+/* KT-999 — existing documentation locations in the briefing. */
+.briefing-doc {
+  padding: var(--kr-space-2) 0;
+  border-top: 1px dashed var(--kr-border-soft);
+}
+
+.briefing-doc legend.briefing-doc-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--kr-space-2);
+}
+
+.briefing-doc-include {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--kr-space-2);
+}
+
+.briefing-doc-kind,
+.briefing-doc-date {
+  font-size: var(--kr-type-sm);
+  color: var(--kr-text-muted);
+}
+
+.briefing-doc-extra,
+.briefing-doc-manual {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--kr-space-2);
+}
+
+.briefing-doc-extra .briefing-card-input,
+.briefing-doc-manual .briefing-card-input {
+  flex: 1 1 200px;
+}
+
+.briefing-doc-sot {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--kr-space-2);
+  font-size: var(--kr-type-sm);
+}
+
+.briefing-doc-error {
+  margin: 0;
+  font-size: var(--kr-type-sm);
+  color: var(--kr-error);
+}
+
+/* KT-1193 — rules and bans editor */
+.briefing-rule {
+  padding: var(--kr-space-2) 0;
+  border-top: 1px dashed var(--kr-border-soft);
+}
+
+.briefing-rule-head,
+.briefing-rule-pattern {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--kr-space-2);
+}
+
+.briefing-rule-pattern {
+  margin-top: var(--kr-space-2);
+}
+
+.briefing-rule-head .briefing-rule-text,
+.briefing-rule-pattern .briefing-card-input {
+  flex: 1 1 200px;
+}
+
+.briefing-rule-pattern select.briefing-card-input {
+  flex: 0 0 auto;
+}
+
+.briefing-rule-remove {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border: none;
+  background: transparent;
+  color: var(--kr-text-muted);
+  cursor: pointer;
+}
+
+.briefing-rule-remove:hover {
+  color: var(--kr-error);
+}
+
+/* KT-2720 — everything that is optional, folded under the five questions. */
+.briefing-more > summary {
+  min-height: var(--kr-control-h-sm);
+  font-size: var(--kr-type-md);
+  font-weight: var(--kr-weight-medium);
+  color: var(--kr-text-secondary);
+  cursor: pointer;
+}
+
+.briefing-more-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--kr-space-4);
+  padding-top: var(--kr-space-3);
+}
+
+.briefing-form-skip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--kr-space-2);
+}

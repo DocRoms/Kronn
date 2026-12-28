@@ -9,7 +9,7 @@
 //   - submit button toggles to "saving…" state while in flight + buttons disabled
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { I18nProvider } from '../../lib/I18nContext';
 
 vi.mock('../../lib/api', async () => {
@@ -59,6 +59,19 @@ describe('BriefingForm (0.8.5)', () => {
     expect(textareas[3]).toBeRequired();
     expect(textareas[4]).toBeRequired();
     expect(textareas[5]).not.toBeRequired();
+  });
+
+  it('saves once when the form is sent twice in the same instant', async () => {
+    (projectsApi.saveBriefing as ReturnType<typeof vi.fn>).mockResolvedValue({});
+    (projectsApi.startBriefing as ReturnType<typeof vi.fn>).mockResolvedValue({ discussion_id: 'd' });
+    const onSaved = vi.fn();
+    wrap(<BriefingForm projectId="p-99" onClose={() => {}} onSaved={onSaved} agent="ClaudeCode" tier="reasoning" toast={vi.fn()} />);
+    fillMandatory();
+    const form = document.querySelector('form') as HTMLFormElement;
+    act(() => { form.requestSubmit(); form.requestSubmit(); });
+    await waitFor(() => expect(onSaved).toHaveBeenCalled());
+    expect(projectsApi.saveBriefing).toHaveBeenCalledTimes(1);
+    expect(onSaved).toHaveBeenCalledTimes(1);
   });
 
   it('calls saveBriefing then startBriefing and forwards the spawned id on success', async () => {
@@ -145,9 +158,9 @@ describe('BriefingForm (0.8.5)', () => {
 
     fireEvent.click(submit);
 
-    // In-flight: both buttons disabled.
-    await waitFor(() => expect(submit).toBeDisabled());
-    expect(cancel).toBeDisabled();
+    // In flight: the form is frozen and its action held.
+    await waitFor(() => expect(submit).toHaveAttribute('aria-disabled', 'true'));
+    expect(cancel.closest('form')).toHaveAttribute('inert');
 
     // Resolve the save → the form proceeds to startBriefing → eventually completes.
     resolveSave({});
@@ -281,6 +294,39 @@ describe('BriefingForm (0.8.5)', () => {
       purpose: 'Not provided', traps: 'Not provided', docs_dir: 'docs',
     });
     await waitFor(() => expect(onSaved).toHaveBeenCalledWith(null));
+  });
+
+  it('keeps what was typed when the briefing is skipped (KT-2720)', async () => {
+    wrap(<BriefingForm projectId="p-1" onClose={() => {}} onSaved={() => {}} agent="ClaudeCode" tier="reasoning" review={false} toast={() => {}} />);
+    const skip = await screen.findByTestId('briefing-use-defaults');
+    await waitFor(() => expect(skip).not.toBeDisabled());
+    const purpose = document.querySelector<HTMLTextAreaElement>('[name="briefing-purpose"]')!;
+    fireEvent.change(purpose, { target: { value: 'A portfolio' } });
+    fireEvent.click(skip);
+    await waitFor(() => expect(projectsApi.saveBriefing).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(projectsApi.saveBriefing).mock.calls[0]![1]).toMatchObject({ purpose: 'A portfolio', team: 'Not provided' });
+  });
+
+  it('asks before closing over what was typed, and closes at once otherwise (KT-2720)', async () => {
+    const onClose = vi.fn();
+    wrap(<BriefingForm projectId="p-1" onClose={onClose} onSaved={() => {}} agent="ClaudeCode" tier="reasoning" review={false} toast={() => {}} />);
+    await waitFor(() => expect(screen.getByTestId('briefing-use-defaults')).not.toBeDisabled());
+    fireEvent.change(document.querySelector('[name="briefing-purpose"]')!, { target: { value: 'A portfolio' } });
+    fireEvent.click(screen.getByRole('button', { name: /^(Close|Fermer|Cerrar)$/ }));
+    expect(onClose).not.toHaveBeenCalled();
+    const question = await screen.findByRole('alertdialog');
+    fireEvent.click(within(question).getByRole('button', { name: /Discard|Abandonner|Quitter|Ne pas/i }));
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(projectsApi.saveBriefing).not.toHaveBeenCalled();
+  });
+
+  it('says which answer is missing beside its question, and goes there (KT-2720)', () => {
+    wrap(<BriefingForm projectId="p-1" onClose={() => {}} onSaved={() => {}} agent="ClaudeCode" tier="reasoning" review={false} toast={() => {}} />);
+    fireEvent.click(screen.getByRole('button', { name: /^(Save|Enregistrer|Guardar)$/i }));
+    const purpose = document.querySelector('[name="briefing-purpose"]')!;
+    expect(purpose).toHaveAttribute('aria-invalid', 'true');
+    expect(purpose).toHaveFocus();
+    expect(projectsApi.saveBriefing).not.toHaveBeenCalled();
   });
 
   it('asks for an explicit choice before touching human docs, with the warning (KT-1192)', async () => {

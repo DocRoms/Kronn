@@ -8,6 +8,7 @@ import { refusalWithFallback } from '../lib/userError';
 import { useEffect, useLayoutEffect, useState } from 'react';
 import { Plus } from 'lucide-react';
 import { useT } from '../lib/I18nContext';
+import { BriefingChoices } from './BriefingChoices';
 import { projects as projectsApi } from '../lib/api';
 import type { BriefingDetectedDoc, BriefingDocKind, BriefingDocLocation, BriefingDocState } from '../types/generated';
 import {
@@ -117,23 +118,12 @@ export function BriefingExistingDocs({ projectId, onChange, saved = null }: Prop
           </legend>
           {row.included && (
             <>
-              <div className="briefing-card-options" role="radiogroup" aria-label={t('briefing.docs.stateQ', row.path)}>
-                {BRIEFING_DOC_STATES.map(state => {
-                  const selected = row.state === state;
-                  return (
-                    <button
-                      key={state}
-                      type="button"
-                      role="radio"
-                      aria-checked={selected}
-                      className={`briefing-card-option${selected ? ' is-selected' : ''}`}
-                      onClick={() => chooseState(row.path, state)}
-                    >
-                      {t(`briefing.docs.state.${state}`)}
-                    </button>
-                  );
-                })}
-              </div>
+              <BriefingChoices
+                label={t('briefing.docs.stateQ', row.path)}
+                value={row.state}
+                options={BRIEFING_DOC_STATES.map(state => ({ id: state, label: t(`briefing.docs.state.${state}`) }))}
+                onChoose={state => chooseState(row.path, state)}
+              />
               <div className="briefing-doc-extra">
                 <input
                   className="briefing-card-input"
