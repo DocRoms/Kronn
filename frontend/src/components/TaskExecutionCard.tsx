@@ -1,6 +1,7 @@
 import { useT } from '../lib/I18nContext';
 import type {
   TaskExecutionDetail,
+  TaskExecutionStatus,
   TaskExecutionUsage,
   WarmingRelocation,
   WarmingRelocationReason,
@@ -44,6 +45,24 @@ const RELOCATION_REASONS: Record<WarmingRelocationReason | 'unknown', string> = 
   over_budget: 'orch.exec.warming.relocationReason.over_budget',
   relocation_failed: 'orch.exec.warming.relocationReason.relocation_failed',
   unknown: 'orch.exec.warming.relocationReason.unknown',
+};
+
+const STATUS_LABELS: Record<TaskExecutionStatus, (t: ReturnType<typeof useT>['t']) => string> = {
+  Pending: t => t('orch.exec.status.pending'),
+  Provisioning: t => t('orch.exec.status.provisioning'),
+  Blocked: t => t('planning.status.blocked'),
+  Working: t => t('planning.status.in_progress'),
+  AwaitingReview: t => t('orch.exec.status.awaitingReview'),
+  Approved: t => t('orch.exec.status.approved'),
+  ChangesRequested: t => t('orch.exec.status.changesRequested'),
+  Integrating: t => t('orch.exec.status.integrating'),
+  Validating: t => t('orch.exec.status.validating'),
+  Applying: t => t('orch.exec.status.applying'),
+  Escalated: t => t('orch.exec.status.escalated'),
+  Interrupted: t => t('orch.exec.status.interrupted'),
+  Done: t => t('planning.status.done'),
+  Failed: t => t('planning.failed'),
+  Cancelled: t => t('orch.exec.status.cancelled'),
 };
 
 interface Props {
@@ -130,7 +149,9 @@ export function TaskExecutionCard({
   return (
     <section className="orch-exec" data-testid="orch-exec-card">
       <header className="orch-exec-head">
-        <span className="orch-exec-status" data-testid="orch-exec-status">{exec.status}</span>
+        <span className="orch-exec-status" data-testid="orch-exec-status">
+          {Object.hasOwn(STATUS_LABELS, exec.status) ? STATUS_LABELS[exec.status](t) : t('orch.exec.status.unknown')}
+        </span>
         <span className="orch-exec-task">{lineage.task_reference} — {lineage.task_title}</span>
       </header>
 

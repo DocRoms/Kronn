@@ -213,6 +213,8 @@ Release notes for 0.9.3 and earlier are available in the
 
 ### Fixed
 
+- Workers: the task card words each execution status in your language, instead
+  of the internal English name (KT-2717).
 - Settings and workflows: the last two texts that called the middle model tier
   « Standard » now say « Normal » in every language (KT-2543).
 - Discussions: access notes and agent error cards use the same text size as

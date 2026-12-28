@@ -145,6 +145,47 @@ describe('review-round limit (KT-1345)', () => {
 });
 
 describe('TaskExecutionCard', () => {
+  it.each([
+    ['fr', 'Validation en cours'],
+    ['en', 'Validating'],
+    ['es', 'Validación en curso'],
+    ['zh', '验证中'],
+  ] as const)('uses the %s locale for every task execution status', (locale, validating) => {
+    const previous = localStorage.getItem('kronn:ui-locale');
+    localStorage.setItem('kronn:ui-locale', locale);
+    try {
+      const row = detail();
+      const labels = new Set<string>();
+      const statuses: TaskExecutionStatus[] = [
+        'Pending', 'Provisioning', 'Blocked', 'Working', 'AwaitingReview', 'Approved',
+        'ChangesRequested', 'Integrating', 'Validating', 'Applying', 'Escalated',
+        'Interrupted', 'Done', 'Failed', 'Cancelled',
+      ];
+      for (const status of statuses) {
+        row.lineage.execution.status = status;
+        const { unmount } = wrap(<TaskExecutionCard detail={row} />);
+        const label = screen.getByTestId('orch-exec-status').textContent ?? '';
+        if (status === 'Validating') expect(label).toBe(validating);
+        if (locale !== 'en') expect(label).not.toBe(status);
+        expect(label).not.toMatch(/^$|^(orch|planning)\./);
+        labels.add(label);
+        unmount();
+      }
+      expect(labels.size).toBe(statuses.length);
+    } finally {
+      if (previous === null) localStorage.removeItem('kronn:ui-locale');
+      else localStorage.setItem('kronn:ui-locale', previous);
+    }
+  });
+
+  it('keeps an unknown status from a newer server out of the badge', () => {
+    const row = detail();
+    row.lineage.execution.status = 'FutureState' as TaskExecutionStatus;
+    wrap(<TaskExecutionCard detail={row} />);
+    const badge = screen.getByTestId('orch-exec-status');
+    expect(badge.textContent).not.toMatch(/^$|FutureState|orch\.exec\./);
+  });
+
   it('says a token total is incomplete instead of presenting it as the cost', () => {
     // Sessions that never reported are unknown, not zero. A bare total drawn
     // over them reads as "this is what it cost".
