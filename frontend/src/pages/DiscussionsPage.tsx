@@ -5044,6 +5044,15 @@ export function DiscussionsPage({
                 );
               })()}
 
+              {/* KT-1497 — the agent rereads the audit for minutes before its first
+                  words: without this the discussion looks empty. */}
+              {isValidationDisc(activeDiscussion.title) && (sending || serverStillRunning)
+                && !activeDiscussion.messages.some(message => message.role === 'Agent') && (
+                <Notice className="disc-cta-notice" tone="info" testId="validation-preparing">
+                  {t('audit.validationPreparing')}
+                </Notice>
+              )}
+
               {/* Validation complete banner */}
               {(() => {
                 if (!isValidationDisc(activeDiscussion.title) || !activeDiscussion.project_id) return null;

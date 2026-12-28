@@ -22,7 +22,7 @@
       },
       "settings": {
         "configs?": 50,
-        "configurations?": 46
+        "configurations?": 45
       },
       "task": {
         "planning": 12
@@ -63,7 +63,7 @@
       },
       "run": {
         "exécutions?": 69,
-        "lancements?": 47
+        "lancements?": 46
       },
       "run-status": {
         "failed": 1
@@ -73,7 +73,7 @@
       },
       "settings": {
         "configs?": 45,
-        "configurations?": 49
+        "configurations?": 48
       },
       "step": {
         "steps?": 9
@@ -123,7 +123,7 @@
       },
       "settings": {
         "configs?": 35,
-        "configuraci(?:ón|ones)": 65
+        "configuraci(?:ón|ones)": 64
       },
       "step": {
         "steps?": 5
@@ -141,7 +141,7 @@
     },
     "zh": {
       "agent": {
-        "智能体": 154
+        "智能体": 151
       },
       "credentials": {
         "凭证": 10
@@ -165,7 +165,7 @@
         "沙盒": 3
       },
       "settings": {
-        "配置": 173
+        "配置": 172
       },
       "task": {
         "规划": 16
@@ -191,7 +191,6 @@
       "aiHelper.keptHint": ["b2eeca50","term:discussion:conversations?"],
       "audit.runningMcpFilterBanner": ["701bae26","term:plugin:MCPs?"],
       "auditTimeline.activity.category.Mcp": ["ab91af8b","term:plugin:MCPs?"],
-      "auditTimeline.stepDesc.repo-map": ["487519cd","term:settings:configurations?"],
       "authFailure.banner.body": ["2a035e9a","term:quick-action:Quick APIs?"],
       "automation.search": ["f8bb9d71","term:workflow:automations?"],
       "bootstrap.devKickoffPrompt": ["337643ab","term:plugin:MCPs?"],
@@ -517,8 +516,6 @@
       "auditTimeline.agent.fromRun": ["8cbed799","term:run:lancements?"],
       "auditTimeline.error.resumableUnknown": ["4bd38ac7","term:run:lancements?"],
       "auditTimeline.lease.stuck": ["d7547d39","term:run:lancements?"],
-      "auditTimeline.status.atLaunch": ["362b04f4","term:run:lancements?"],
-      "auditTimeline.stepDesc.repo-map": ["7a20829e","term:settings:configurations?"],
       "auditTimeline.tokens.unknown": ["ef4a5633","term:token:jetons?"],
       "authFailure.banner.body": ["e7e5d524","term:quick-action:Quick APIs?","term:token:jetons?"],
       "authFailure.banner.title": ["340bd4ea","term:token:jetons?"],
@@ -952,7 +949,6 @@
       "auditTimeline.cost.estimatedTitle": ["0640edae","term:run:runs?"],
       "auditTimeline.error.resumableUnknown": ["8993ccc0","term:run:lanzamientos?"],
       "auditTimeline.lease.stuck": ["329278d2","term:run:lanzamientos?"],
-      "auditTimeline.stepDesc.repo-map": ["53f93c26","term:settings:configuraci(?:ón|ones)"],
       "auditTimeline.tokens.carried": ["3237252e","term:run:runs?"],
       "auditTimeline.validation.block.discussion_missing": ["bff9f6eb","term:discussion:conversaci(?:ón|ones)"],
       "auditTimeline.validation.block.foreign_discussion": ["0a859a00","term:discussion:conversaci(?:ón|ones)"],
@@ -1393,17 +1389,13 @@
       "auditTimeline.activity.empty": ["57bf67ca","term:agent:智能体"],
       "auditTimeline.activity.label": ["5dd82aff","term:agent:智能体"],
       "auditTimeline.agent.notConfigured": ["530a4f9a","term:settings:配置"],
-      "auditTimeline.agent.title": ["1c633dd7","term:agent:智能体"],
       "auditTimeline.agent.warnHttp": ["78931de6","term:agent:智能体"],
       "auditTimeline.agent.warnTier": ["efdbf9ee","term:agent:智能体"],
       "auditTimeline.agent.why": ["fade542f","term:agent:智能体"],
       "auditTimeline.cost.estimatedTitle": ["3453ec45","term:agent:智能体"],
       "auditTimeline.reason.rounds": ["fa58bbad","term:agent:智能体"],
-      "auditTimeline.stepDesc.AGENTS": ["eca6ae1c","term:agent:智能体"],
-      "auditTimeline.stepDesc.repo-map": ["a81f4990","term:settings:配置"],
       "auditTimeline.tokens.detailUnknownSplit": ["fa1d97f8","term:agent:智能体"],
       "auditTimeline.tokens.freshTitle": ["60a37006","term:agent:智能体"],
-      "auditTimeline.validated.desc": ["2a1c85ed","term:agent:智能体"],
       "authFailure.banner.body": ["57323e53","term:quick-action:Quick APIs?"],
       "authLocked.proxyDocLink": ["d46be5d6","term:credentials:凭证"],
       "bootstrap.devKickoffPrompt": ["1e435e4e","term:plugin:MCPs?"],

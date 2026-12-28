@@ -75,7 +75,7 @@ describe('ProjectCard — validating after the validation discussion finished', 
     const props = renderCard();
 
     const block = await screen.findByTestId('audit-timeline-validation-finished');
-    await act(async () => { fireEvent.click(within(block).getByRole('button', { name: /audit\.validate/ })); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /audit\.validate/ })); });
     await waitFor(() => expect(projectsApi.validateAudit).toHaveBeenCalledWith('p-val'));
     await waitFor(() => expect(props.toast).toHaveBeenCalledWith('audit.done', 'success'));
     expect(props.onRefetch).toHaveBeenCalled();
@@ -94,8 +94,8 @@ describe('ProjectCard — validating after the validation discussion finished', 
     vi.mocked(projectsApi.validateAudit).mockRejectedValue(new Error('An audit is currently running'));
     const props = renderCard();
 
-    const block = await screen.findByTestId('audit-timeline-validation-finished');
-    await act(async () => { fireEvent.click(within(block).getByRole('button', { name: /audit\.validate/ })); });
+    await screen.findByTestId('audit-timeline-validation-finished');
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /audit\.validate/ })); });
     await waitFor(() => expect(props.toast).toHaveBeenCalledWith(expect.stringContaining('An audit is currently running'), 'error'));
     expect(props.toast).not.toHaveBeenCalledWith('audit.done', 'success');
   });

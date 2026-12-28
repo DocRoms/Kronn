@@ -244,16 +244,16 @@ this degrades and continues.
 
 | Surface | Error | Action next to it |
 |---|---|---|
-| Timeline, audit phase | A launch or a resume stopped on an error: refused by the server, the stream closed, the network failed, or a step retried alone lost its run. | "Resume" replays that same launch, with the state of the moment it is clicked. A lost run is read again instead. |
-| Timeline, audit phase | Whether a run can be resumed could not be read. | "Retry" reads it again. Launching waits. |
-| Timeline, audit phase | The recorded runs could not be read. | "Retry" reads them again. The audit is never shown as not started. |
-| Timeline, failed step | Acceptance refused, for example because the target still holds placeholders. | The form stays open with its reason. "Accept" tries again. |
-| Timeline, lease | Orphaned lease. | "Unlock". |
-| Timeline, live audit | Cancel not acknowledged. | "Retry the cancel". |
-| Timeline, validation | The latest local run is not `Completed`, its state is unknown, or it has no linked validation discussion. | No Validate action is offered. The timeline explains which prerequisite is missing. |
+| Audit tab, repository audit | A launch or a resume stopped on an error: refused by the server, the stream closed, the network failed, or a step retried alone lost its run. | "Resume" replays that same launch, with the state of the moment it is clicked. A lost run is read again instead. |
+| Audit tab, repository audit | Whether a run can be resumed could not be read. | "Retry" reads it again. Launching waits. |
+| Audit tab, repository audit | The recorded runs could not be read. | "Retry" reads them again. The audit is never shown as not started. |
+| Audit tab, failed step | Acceptance refused, for example because the target still holds placeholders. | The form stays open with its reason. "Accept" tries again. |
+| Audit tab, lease | Orphaned lease. | "Unlock". |
+| Audit tab, live audit | Cancel not acknowledged. | "Retry the cancel". |
+| Audit tab, validation | The latest local run is not `Completed`, its state is unknown, or it has no linked validation discussion. | No Validate action is offered. The timeline explains which prerequisite is missing. |
 | Recap panel | History or steps could not be read. | "Retry". |
 | Template merge panel | Plan, start, accept or discard failed. | "Resume" replays that operation (KT-1181). |
-| Verify-docs dialog | A stale-sections refresh failed. | The stale section stays in the single doc-state block. “Update affected steps” retries the partial run; “Verified, unchanged” settles it without an agent. Both remain unavailable while a resumable run takes priority. |
+| Verify-docs dialog | A stale-sections refresh failed. | The stale section stays counted in the tab's headline. “Update affected steps” retries the partial run; “Verified, unchanged” settles it without an agent. Both remain unavailable while a resumable run takes priority. |
 | Toasts during a run | A step failed or warned. | Informational: the run ends with that step's "Retry this step" and "Accept as it stands". |
 
 - Launch error banner. [src: file: frontend/src/components/AuditTimeline.tsx:858-876#launchError] [src: file: frontend/src/components/ProjectCard.tsx:1113-1136#setAuditLaunchError] [src: file: frontend/src/components/ProjectCard.tsx:491#auditLaunchError]
@@ -312,7 +312,7 @@ timeline and a stale document's viewer. It has no lifecycle of its own.
   [src: file: backend/src/api/audit/drift.rs:459-487#briefing_notes]
   [src: file: backend/src/api/audit/drift.rs:1456-1464#mark_validated_doc_writes]
 - **One explanation, three doors.** The header summary and primary action, the
-  timeline's doc-state block and launch entry, and the banner of a stale
+  Audit tab's primary action, and the banner of a stale
   document all open the same dialog: why the sections are stale, each doc
   with its audit step and changed sources, and what “Update” and “Verified,
   unchanged” do. The last commit that touched the changed sources is not in
@@ -396,20 +396,25 @@ actions. Three pre-audit cases override the legacy `TemplateInstalled` label:
 | Never audited | Launch the audit | — |
 | Running | Cancel | — |
 | Cancel not acknowledged | Retry the cancel | The status poll clears it when the run stops. |
-| `Interrupted`, steps to redo (first audit or re-audit) | Resume the failed steps | Per failed step: retry it alone, or accept it as it stands. Run the full audit again, behind a confirmation that offers the first two. The validation phase points to the same resume. |
+| `Interrupted`, steps to redo (first audit or re-audit) | Resume the failed steps | Per failed step: retry it alone, or accept it as it stands. Run the full audit again, behind a confirmation that offers the first two. The validation line says it waits for the run. |
 | `Interrupted`, every failed step accepted | Finalize the audit | — |
 | `Interrupted` with nothing done (restart during step 1) | Launch the audit | — |
 | `Cancelled` before any completed run | Run the audit again, with the cancellation date in the header | — |
-| `Cancelled` after a completed run | Verify docs | Full audit remains an advanced option. |
+| `Cancelled` after a completed run | Verify docs | Run the full audit again, behind a confirmation. |
 | `Completed`, linked validation unfinished | Resume the linked validation discussion | Verify docs. |
 | `Completed`, linked validation finished | Validate | Open the linked discussion; Verify docs. |
 | `Completed` without a linked validation | Explain that validation is unavailable | Never create an unlinked validation discussion. |
-| Validated | Verify docs | Review the tech debt; full audit is an advanced option. |
+| Validated | Verify docs | Review the tech debt; run the full audit again, behind a confirmation. |
 | Orphaned lease | Unlock (cleanup) | Launch stays disabled until then. |
 | Resumable state unknown | Retry the read | Launch stays disabled until then. |
 | Any state, after a launch error | Resume that launch | Dismiss. |
 
-The validation phase never reads "running" while an audit runs. It derives its
+The tab holds one headline, one primary action and three lines: briefing,
+repository audit, validation. The steps fold under the audit line and open by
+themselves while it runs or when one failed. Maintenance (template update,
+agent files) and the history of runs fold below (KT-1497).
+
+The validation line never reads "running" while an audit runs. It derives its
 action from the latest local run of any kind and that run's `latest_validation`;
 an older completed Full or Partial run cannot authorize Validate after a newer
 specialized run. Discussion-title guesses never authorize Validate.
@@ -420,8 +425,8 @@ specialized run. Discussion-title guesses never authorize Validate.
 - Step status, accepted included. [src: file: frontend/src/components/AuditTimeline.tsx#stepStatus]
 - Launch label: resume, finalize, run again. [src: file: frontend/src/components/AuditTimeline.tsx#launchLabel]
 - Per-step actions only on the resumable run. [src: file: frontend/src/components/AuditTimeline.tsx#stepActions]
-- Validation phase is not running during an audit. [src: file: frontend/src/components/AuditTimeline.tsx#validationRunning] [src: file: frontend/src/components/ProjectCard.tsx#validationInProgress]
-- Validation phase hands over to the run. [src: file: frontend/src/components/AuditTimeline.tsx:1136-1149#runPending@use]
+- Validation line is not running during an audit. [src: file: frontend/src/components/AuditTimeline.tsx#validationRunning] [src: file: frontend/src/components/ProjectCard.tsx#validationInProgress]
+- Validation line waits for the run. [src: file: frontend/src/components/AuditTimeline.tsx:1136-1149#runPending@use]
 - Confirmation before a fresh full audit. [src: file: frontend/src/components/AuditTimeline.tsx:1448-1489#confirmRelaunch]
 - Orphaned lease banner. [src: file: frontend/src/components/AuditTimeline.tsx:782-859#leaseOrphaned]
 - Cancel pending. [src: file: frontend/src/components/AuditTimeline.tsx:749-750#cancelPending] [src: file: frontend/src/components/ProjectCard.tsx:489#cancelPending]

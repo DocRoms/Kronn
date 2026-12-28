@@ -2,6 +2,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, act, waitFor, within } from '@testing-library/react';
 import type { ReactElement } from 'react';
+import fr from '../../lib/i18n/locales/fr';
+import { openAuditSteps } from '../../test/auditSteps';
 import { I18nProvider } from '../../lib/I18nContext';
 
 vi.mock('../../lib/api', async () => {
@@ -56,14 +58,51 @@ function props(over: Partial<AuditTimelineProps> = {}): AuditTimelineProps {
 }
 
 describe('AuditTimeline', () => {
-  it('refuses to launch without a briefing and says so (KT-1192)', () => {
+  it('asks for the briefing before offering a launch (KT-1192)', () => {
     const onLaunch = vi.fn();
-    wrap(<AuditTimeline {...props({ briefingDone: false, onLaunch })} />);
+    const { container } = wrap(<AuditTimeline {...props({ briefingDone: false, onLaunch })} />);
+    // The briefing opens by itself and holds the page's one solid button.
+    expect(expectOnePrimary(/.+/, container)).toHaveTextContent('Enregistrer et continuer');
+    expect(screen.queryByTestId('audit-timeline-launch')).toBeNull();
+
+    // Closed, the page's main action opens it again.
+    fireEvent.click(screen.getByRole('button', { name: 'Annuler' }));
     expect(screen.getByTestId('audit-timeline-briefing-required')).toBeInTheDocument();
-    const launch = screen.getByTestId('audit-timeline-launch');
-    expect(launch).toBeDisabled();
-    fireEvent.click(launch);
+    expect(expectOnePrimary(/.+/, container)).toHaveAttribute('data-testid', 'audit-timeline-briefing-open');
     expect(onLaunch).not.toHaveBeenCalled();
+  });
+
+  it('says where the documentation stands, in words (KT-1497)', async () => {
+    mockTimeline([{ id: 'run-1', status: 'Completed' }], [step(1)]);
+    const title = () => screen.getByRole('heading', { level: 2 }).textContent;
+    const view = (over: Partial<AuditTimelineProps>) => (
+      <AuditTimeline {...props({ auditStatus: 'Validated', onVerifyDocs: vi.fn(), ...over })} />
+    );
+    const { rerender } = wrap(view({ docStateCounts: { broken: 2, reanchor: 0, stale: 6, reconfirm: 0 } }));
+    await screen.findByTestId('audit-timeline-launch');
+    expect(title()).toBe('La documentation a 8 points à revoir');
+    expect(screen.getByTestId('audit-timeline-head-text').textContent).toBe('2 citations cassées ou chemins disparus · 6 sections dont le code a changé');
+    const show = (over: Partial<AuditTimelineProps>) => rerender(<I18nProvider>{view(over)}</I18nProvider>);
+    show({ docStateCounts: { broken: 0, reanchor: 0, stale: 0, reconfirm: 0 } });
+    expect(title()).toBe('La documentation est à jour');
+    show({ docStateGap: 'computing' });
+    expect(title()).toBe('Vérification de la documentation…');
+    show({ docStateGap: 'never' });
+    expect(title()).toBe("La documentation n'a jamais été comparée au code");
+    show({ docStateGap: 'failed' });
+    expect(title()).toBe("La documentation n'a pas pu être vérifiée");
+  });
+
+  it('relaunches the whole audit of an audited project, after a confirmation (KT-1497)', async () => {
+    mockTimeline([{ id: 'run-1', status: 'Completed' }], [step(1), step(2)]);
+    const onRelaunchFull = vi.fn();
+    wrap(<AuditTimeline {...props({ auditStatus: 'Validated', onVerifyDocs: vi.fn(), onRelaunchFull })} />);
+    fireEvent.click(await screen.findByTestId('audit-timeline-relaunch-full'));
+    expect(onRelaunchFull).not.toHaveBeenCalled();
+    // Nothing failed: there is no step to resume or review.
+    expect(screen.queryByTestId('audit-timeline-relaunch-confirm-resume')).toBeNull();
+    fireEvent.click(screen.getByTestId('audit-timeline-relaunch-confirm-full'));
+    expect(onRelaunchFull).toHaveBeenCalledTimes(1);
   });
 
   it('opens the free verifier without requiring a briefing or an agent', async () => {
@@ -84,7 +123,7 @@ describe('AuditTimeline', () => {
   it('shows one solid button, the launch, on an audited project', async () => {
     mockTimeline([{ id: 'run-1', status: 'Completed' }], [step(1)]);
     const { container } = wrap(<AuditTimeline {...props({ auditStatus: 'Audited', onVerifyDocs: vi.fn() })} />);
-    await screen.findByTestId('audit-timeline-doc-state');
+    await screen.findByTestId('audit-timeline-launch');
     const primary = expectOnePrimary(/.+/, container);
     expect(primary).toHaveAttribute('data-testid', 'audit-timeline-launch');
   });
@@ -170,14 +209,11 @@ describe('AuditTimeline', () => {
     expect(screen.getByTestId('audit-timeline-live')).toHaveTextContent(/Lecture|Read/);
   });
 
-  it('does not present its own choice as the running agent when the server does not say (KT-994)', async () => {
-    const p = props({ auditActive: true, liveStep: 1, liveTotal: 16, selectedAgent: 'ClaudeCode', liveAuditor: null });
-    wrap(<AuditTimeline {...p} />);
-    const claude = await screen.findByRole('button', { name: /Claude Code/ });
-    expect(claude).toHaveAttribute('aria-pressed', 'false');
-    expect(claude).toBeDisabled();
+  it('names no running agent when the server does not say which one (KT-994)', async () => {
+    wrap(<AuditTimeline {...props({ auditActive: true, liveStep: 1, liveTotal: 16, selectedAgent: 'ClaudeCode', liveAuditor: null })} />);
+    await screen.findByTestId('audit-timeline-live');
     expect(screen.queryByTestId('audit-timeline-auditor')).toBeNull();
-    expect(screen.getAllByRole('button').filter(b => b.classList.contains('audit-tl-tier') && b.getAttribute('aria-pressed') === 'true')).toHaveLength(0);
+    expect(screen.queryByTestId('audit-timeline-agent')).toBeNull();
   });
 
   it('counts a finished partial run, newest result per step (KT-994)', async () => {
@@ -192,8 +228,7 @@ describe('AuditTimeline', () => {
       step(3, { audit_run_id: 'full-1', cli_success: false, step_warning: 'interrupted' }),
     ]);
     const { container } = wrap(<AuditTimeline {...props()} />);
-    await waitFor(() => expect(container.querySelector('.audit-tl-group-head')).not.toBeNull());
-    container.querySelectorAll<HTMLElement>('.audit-tl-group-head').forEach(head => fireEvent.click(head));
+    await openAuditSteps(container);
 
     await waitFor(() => expect(screen.getByTestId('audit-timeline-step-3')).toHaveClass('is-done'));
     expect(screen.getByTestId('audit-timeline-step-1')).toHaveClass('is-done');
@@ -213,10 +248,10 @@ describe('AuditTimeline', () => {
 
     await waitFor(() => expect(screen.getByTestId('audit-timeline-step-3')).toHaveClass('is-running'));
     expect(screen.getByTestId('audit-timeline-step-1')).toHaveClass('is-done');
-    expect(screen.getByTestId('audit-timeline-live').textContent).toMatch(/3.*16.*docs\/step-3\.md/);
+    expect(screen.getByTestId('audit-timeline-head').textContent).toMatch(/3.*16.*docs\/step-3\.md/);
   });
 
-  it('freezes the agent panel on the agent running the audit (KT-994)', async () => {
+  it('shows the agent running the audit, with nothing to change (KT-994)', async () => {
     // A card that did not launch the audit (page reloaded, another client)
     // still shows who runs it, and nothing can be changed or relaunched.
     vi.mocked(externalApi.list).mockResolvedValue([{
@@ -236,17 +271,10 @@ describe('AuditTimeline', () => {
     const auditor = await screen.findByTestId('audit-timeline-auditor');
     await waitFor(() => expect(auditor).toHaveTextContent('OpenRouter perso'));
     expect(auditor).toHaveTextContent('or/reasoning');
-    const openRouter = screen.getByRole('button', { name: /OpenRouter perso/ });
-    expect(openRouter).toHaveAttribute('aria-pressed', 'true');
-    expect(openRouter).toBeDisabled();
-    expect(screen.getByRole('button', { name: /Claude Code/ })).toBeDisabled();
-    for (const tier of screen.getAllByRole('button').filter(b => b.classList.contains('audit-tl-tier'))) {
-      expect(tier).toBeDisabled();
-    }
-    const launch = screen.getByTestId('audit-timeline-launch');
-    expect(launch).toBeDisabled();
-    // Disabled is not enough: the button says the audit is running.
-    expect(launch).toHaveTextContent(/Audit en cours|Audit running/);
+    // Nothing to change or launch meanwhile.
+    expect(screen.queryByTestId('audit-timeline-agent')).toBeNull();
+    expect(screen.queryByTestId('audit-timeline-launch')).toBeNull();
+    expect(screen.getByRole('heading', { name: /Audit en cours|Audit running/ })).toBeInTheDocument();
     // The audit read the briefing at start: editing it now would change nothing.
     expect(screen.getByTestId('audit-timeline-briefing-open')).toBeDisabled();
     expect(screen.getByTestId('audit-timeline-live')).toHaveTextContent(/(Lecture|Read) \(7\)/);
@@ -262,14 +290,11 @@ describe('AuditTimeline', () => {
     const p = props({ resumable: { id: 'run-1', steps_to_redo: [3, 16], last_completed_step: 14 } });
     wrap(<AuditTimeline {...p} />);
 
-    const failed = await screen.findByTestId('audit-timeline-step-3');
-    // One resume per group, beside its title: every failed step reruns together.
-    const resume = failed.closest('.audit-tl-group')?.querySelector('.audit-tl-group-row .audit-tl-btn-warn');
-    expect(resume).not.toBeNull();
-    expect(failed.querySelector('button')).toBeNull();
-    fireEvent.click(resume as HTMLElement);
+    await screen.findByTestId('audit-timeline-step-3');
+    // One resume for the whole run: every failed step reruns together.
+    fireEvent.click(screen.getByTestId('audit-timeline-launch'));
     expect(p.onLaunch).toHaveBeenCalledTimes(1);
-    await waitFor(() => expect(document.querySelector('.audit-tl-note')).not.toBeNull());
+    expect(await screen.findByText(fr['auditTimeline.audit.consolidationNote']!)).toBeInTheDocument();
   });
 
   it('groups agents and warns for an HTTP agent, a local model and a lower tier', async () => {
@@ -315,8 +340,7 @@ describe('AuditTimeline', () => {
       ...Array.from({ length: 8 }, (_, i) => step(i + 1, { audit_run_id: 'parent' })),
     ]);
     wrap(<AuditTimeline {...props({ auditStatus: 'Audited' })} />);
-    const progress = await screen.findByRole('progressbar');
-    await waitFor(() => expect(progress).toHaveAttribute('aria-valuenow', '16'));
+    expect(await screen.findByText('Étapes terminées : 16 sur 16')).toBeInTheDocument();
   });
 
   it('shows a step that never ended as interrupted when no audit runs', async () => {
@@ -336,10 +360,12 @@ describe('AuditTimeline', () => {
       'inconsistencies-docker', 'inconsistencies-performance', 'inconsistencies-accessibility',
       'inconsistencies-database', 'inconsistencies-api', 'inconsistencies-code-quality'];
     vi.mocked(projectsApi.auditSteps).mockResolvedValue(files.map((f, i) => ({ index: i + 1, target_file: `docs/${f}.md` })));
-    wrap(<AuditTimeline {...props()} />);
+    const { container } = wrap(<AuditTimeline {...props()} />);
 
-    await waitFor(() => expect(document.querySelectorAll('.audit-tl-group-head').length).toBe(3));
-    for (const group of document.querySelectorAll('.audit-tl-group-head')) fireEvent.click(group);
+    await openAuditSteps(container);
+    expect(document.querySelectorAll('.audit-tl-group-head')).toHaveLength(3);
+    // Each step is named in words, its file comes after.
+    expect(screen.getByTestId('audit-timeline-step-1').querySelector('.audit-tl-step-title')).toHaveTextContent("Point d'entrée des agents");
     const consolidation = await screen.findByTestId('audit-timeline-step-9');
     expect(consolidation).toHaveTextContent('docs/decisions.md');
     expect(consolidation.querySelector('.audit-tl-step-desc')).not.toBeNull();
@@ -394,7 +420,7 @@ describe('AuditTimeline', () => {
     expect(entries[1]).toHaveTextContent('Kronn 0.14.1');
     expect(entries[2]).toHaveTextContent('2026-08-13');
     expect(entries[2]).toHaveTextContent(/Attesté par une personne|Attested by a person/);
-    expect(screen.queryByText(/Aucun audit lancé|No audit launched/)).toBeNull();
+    expect(screen.queryByText(fr['auditTimeline.audit.notStarted']!)).toBeNull();
   });
 
   it('keeps the recorded audits out of the way once this instance has runs', async () => {
@@ -402,13 +428,13 @@ describe('AuditTimeline', () => {
       { date: '2026-08-13', kronn_version: '0.9.6', type: 'attested', provenance: 'human_attestation' },
     ]);
     wrap(<AuditTimeline {...props({ auditStatus: 'Audited' })} />);
-    await screen.findByRole('progressbar');
+    await screen.findByText('Étape terminée : 1 sur 1');
     expect(screen.queryByTestId('audit-timeline-recorded')).toBeNull();
   });
 
   it('says no audit ran when neither a run nor a record exists', async () => {
     wrap(<AuditTimeline {...props()} />);
-    expect(await screen.findByText(/Aucun audit lancé|No audit launched/)).toBeInTheDocument();
+    expect(await screen.findByText(fr['auditTimeline.audit.notStarted']!)).toBeInTheDocument();
     expect(screen.queryByTestId('audit-timeline-recorded')).toBeNull();
   });
 
@@ -419,10 +445,7 @@ describe('AuditTimeline', () => {
       step(3, { step_tokens: 5, input_tokens: 4, output_tokens: 1, carried_from_run_id: 'abcdef1234567890' }),
     ]);
     const { container } = wrap(<AuditTimeline {...props({ auditStatus: 'Audited' })} />);
-    await waitFor(() => expect(container.querySelector('.audit-tl-group-head')).not.toBeNull());
-    container.querySelectorAll<HTMLElement>('.audit-tl-group-head').forEach(head => {
-      if (head.getAttribute('aria-expanded') === 'false') fireEvent.click(head);
-    });
+    await openAuditSteps(container);
 
     const unknown = await screen.findByTestId('audit-timeline-step-tokens-1');
     expect(unknown).toHaveTextContent('?');
@@ -433,12 +456,6 @@ describe('AuditTimeline', () => {
     expect(carried.getAttribute('title')).toContain('abcdef12');
   });
 
-  const expandAll = (container: HTMLElement) => {
-    container.querySelectorAll<HTMLElement>('.audit-tl-group-head').forEach(head => {
-      if (head.getAttribute('aria-expanded') === 'false') fireEvent.click(head);
-    });
-  };
-
   it('shows each step\'s reported cost, a real zero as 0 and an unreported one as unknown (KT-997)', async () => {
     mockTimeline([{ id: 'run-1' }], [
       step(1, { cost_usd_micros: 420_000 }),
@@ -447,8 +464,7 @@ describe('AuditTimeline', () => {
       step(4, { cost_usd_micros: 3_100 }),
     ]);
     const { container } = wrap(<AuditTimeline {...props({ auditStatus: 'Audited' })} />);
-    await waitFor(() => expect(container.querySelector('.audit-tl-group-head')).not.toBeNull());
-    expandAll(container);
+    await openAuditSteps(container);
 
     expect(await screen.findByTestId('audit-timeline-step-cost-1')).toHaveTextContent(/^~0[.,]42 \$$/);
     expect(screen.getByTestId('audit-timeline-step-cost-2')).toHaveTextContent(/^~0[.,]00 \$$/);
@@ -468,8 +484,7 @@ describe('AuditTimeline', () => {
       step(1, { step_tokens: 1_500, breakdown: { input_as_reported: 1_000, output: 500, cache_read: 300 } }),
     ]);
     const { container } = wrap(<AuditTimeline {...props({ auditStatus: 'Audited' })} />);
-    await waitFor(() => expect(container.querySelector('.audit-tl-group-head')).not.toBeNull());
-    expandAll(container);
+    await openAuditSteps(container);
     const figure = await screen.findByTestId('audit-timeline-step-tokens-1');
     expect(figure.getAttribute('title')).toMatch(/inconnue|unknown/);
     expect(figure.getAttribute('title')).not.toMatch(/total/i);
@@ -483,8 +498,7 @@ describe('AuditTimeline', () => {
     ];
     mockTimeline([{ id: 'run-1', started_at: '2026-10-02T09:59:00Z' }], steps);
     const { container } = wrap(<AuditTimeline {...props({ auditStatus: 'Audited' })} />);
-    await waitFor(() => expect(container.querySelector('.audit-tl-group-head')).not.toBeNull());
-    expandAll(container);
+    await openAuditSteps(container);
 
     expect(await screen.findByTestId('audit-timeline-step-cost-1')).toHaveTextContent(/~0[.,]42 \$/);
     const estimated = screen.getByTestId('audit-timeline-step-cost-2');
@@ -515,7 +529,6 @@ describe('AuditTimeline', () => {
   it('saves the briefing without creating a discussion', async () => {
     const p = props({ briefingDone: false });
     wrap(<AuditTimeline {...p} />);
-    fireEvent.click(screen.getByTestId('audit-timeline-briefing-open'));
     const fields = document.querySelectorAll('.briefing-form textarea');
     fields.forEach((field, i) => { if (i < 5) fireEvent.change(field, { target: { value: `answer ${i}` } }); });
     await act(async () => { fireEvent.submit(document.querySelector('.briefing-form')!); });
@@ -540,7 +553,7 @@ describe('AuditTimeline', () => {
     wrap(<AuditTimeline {...p} />);
     expect(screen.queryByTestId('audit-timeline-briefing-open')).toBeNull();
     const edit = screen.getByTestId('audit-timeline-briefing-edit');
-    expect(edit).toHaveTextContent('Modifier le briefing');
+    expect(edit).toHaveTextContent('Modifier');
     fireEvent.click(edit);
     await waitFor(() => expect(document.querySelector('.briefing-form textarea')).toHaveValue('Saved purpose'));
     expect(projectsApi.savedBriefing).toHaveBeenCalledWith('p1');
@@ -551,23 +564,14 @@ describe('AuditTimeline', () => {
     expect(screen.getByTestId('audit-timeline-briefing-edit')).toBeInTheDocument();
   });
 
-  it('explains once what changed, and remembers the dismissal', () => {
-    const { unmount } = wrap(<AuditTimeline {...props()} />);
-    const news = document.querySelector('.audit-tl-news')!;
-    fireEvent.click(news.querySelector('button')!);
-    expect(document.querySelector('.audit-tl-news')).toBeNull();
-    unmount();
-    wrap(<AuditTimeline {...props()} />);
-    expect(document.querySelector('.audit-tl-news')).toBeNull();
-  });
-
   it('shows the live step and cancels from the timeline while an audit runs', () => {
     const p = props({ auditActive: true, liveStep: 4, liveTotal: 16, liveFile: 'docs/coding-rules.md' });
     wrap(<AuditTimeline {...p} />);
-    const live = screen.getByTestId('audit-timeline-live');
-    fireEvent.click(live.querySelector('button')!);
+    expect(screen.getByRole('heading', { name: 'Audit en cours : étape 4 sur 16' })).toBeInTheDocument();
+    expect(screen.getByTestId('audit-timeline-head-text')).toHaveTextContent('Règles de code observées');
+    fireEvent.click(screen.getByTestId('audit-timeline-cancel'));
     expect(p.onCancel).toHaveBeenCalledTimes(1);
-    expect(screen.getByTestId('audit-timeline-launch')).toBeDisabled();
+    expect(screen.queryByTestId('audit-timeline-launch')).toBeNull();
   });
   it('validates directly from a finished linked validation, archived, and opens it', async () => {
     mockTimeline([{ id: 'run-1' }], [step(1)], [], { discussion_id: 'd-val', finished: true, archived: true });
@@ -575,7 +579,7 @@ describe('AuditTimeline', () => {
     wrap(<AuditTimeline {...p} />);
 
     const block = await screen.findByTestId('audit-timeline-validation-finished');
-    fireEvent.click(within(block).getByRole('button', { name: /Valider l'audit/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Valider l'audit/ }));
     await waitFor(() => expect(p.onMarkValid).toHaveBeenCalledTimes(1));
     fireEvent.click(within(block).getByRole('button', { name: /Voir la discussion de validation/ }));
     expect(p.onOpenValidation).toHaveBeenCalledWith('d-val');
@@ -587,6 +591,7 @@ describe('AuditTimeline', () => {
     wrap(<AuditTimeline {...p} />);
 
     fireEvent.click(await screen.findByRole('button', { name: /Reprendre la validation/ }));
+    expect(screen.getByText("Répondez aux questions de l'agent dans la discussion de validation.")).toBeInTheDocument();
     expect(p.onOpenValidation).toHaveBeenCalledWith('d-val');
     expect(p.onMarkValid).not.toHaveBeenCalled();
     expect(screen.queryByTestId('audit-timeline-validation-finished')).toBeNull();
@@ -635,7 +640,7 @@ describe('AuditTimeline', () => {
     const block = await screen.findByTestId('audit-timeline-validation-finished');
     fireEvent.click(within(block).getByRole('button', { name: /Voir la discussion de validation/ }));
     expect(p.onOpenValidation).toHaveBeenCalledWith('d-security');
-    fireEvent.click(within(block).getByRole('button', { name: /Valider l'audit/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Valider l'audit/ }));
     await waitFor(() => expect(p.onMarkValid).toHaveBeenCalledTimes(1));
   });
 
@@ -646,6 +651,30 @@ describe('AuditTimeline', () => {
 
     expect(await screen.findByTestId('audit-timeline-validation-unlinked')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Valider l'audit/ })).toBeNull();
+  });
+
+  it('says that the linked validation is gone, not that none was ever linked', async () => {
+    mockTimeline([{ id: 'run-1', status: 'Completed' }], [step(1)]);
+    const answer = await projectsApi.auditTimeline('p1');
+    vi.mocked(projectsApi.auditTimeline).mockResolvedValue({ ...answer, validation_block: 'discussion_missing' });
+    wrap(<AuditTimeline {...props({ auditStatus: 'Audited' })} />);
+    expect(await screen.findByText(fr['auditTimeline.validation.block.discussion_missing']!)).toBeInTheDocument();
+    expect(screen.queryByText(fr['auditTimeline.validation.unlinked']!)).toBeNull();
+  });
+
+  it('reopens the briefing discussion of an audited project, whose launch waits for it', async () => {
+    mockTimeline([{ id: 'run-1', status: 'Completed' }], [step(1)]);
+    const onResumeBriefingDiscussion = vi.fn();
+    wrap(<AuditTimeline {...props({ auditStatus: 'Audited', briefingDone: false, onResumeBriefingDiscussion })} />);
+    fireEvent.click(await screen.findByTestId('audit-timeline-briefing-resume'));
+    expect(onResumeBriefingDiscussion).toHaveBeenCalledTimes(1);
+  });
+
+  it('never says that no audit ran when the runs could not be read', async () => {
+    vi.mocked(projectsApi.auditTimeline).mockRejectedValue(new Error('offline'));
+    wrap(<AuditTimeline {...props()} />);
+    expect(await screen.findByTestId('audit-timeline-load-error')).toBeInTheDocument();
+    expect(screen.queryByText(fr['auditTimeline.audit.notStarted']!)).toBeNull();
   });
 
   it('announces step changes, not ticks, through a polite live region (KT-1072)', async () => {

@@ -3,6 +3,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import type { ReactElement } from 'react';
+import { openAuditSteps } from '../../test/auditSteps';
 import { I18nProvider } from '../../lib/I18nContext';
 
 vi.mock('../../lib/api', async () => {
@@ -57,15 +58,10 @@ function mockTimeline(status: string, steps: unknown[], extra: Record<string, un
   } as never);
 }
 
-async function openGroups(container: HTMLElement) {
-  await waitFor(() => expect(container.querySelector('.audit-tl-group-head')).not.toBeNull());
-  container.querySelectorAll<HTMLElement>('.audit-tl-group-head[aria-expanded="false"]').forEach(head => fireEvent.click(head));
-}
-
-/** The validation phase (phase 3) as rendered. */
+/** The validation line as rendered. */
 function validationPhase(container: HTMLElement): HTMLElement {
   const title = within(container).getByText(fr['auditTimeline.validation.title']);
-  return title.closest('.audit-tl-phase') as HTMLElement;
+  return title.closest('.audit-tl-line') as HTMLElement;
 }
 
 const resumable = (stepsToRedo: number[]) => ({ id: 'run-1', steps_to_redo: stepsToRedo, last_completed_step: 2 });
@@ -124,7 +120,7 @@ describe('AuditTimeline — every run state offers an action', () => {
     const { container } = wrap(<AuditTimeline {...props({ auditActive: true, validationInProgress: true, liveTotal: 16, liveStep: 2 })} />);
     expect(await screen.findByTestId('audit-timeline-cancel')).toHaveTextContent(fr['audit.cancelAudit']);
     const phase = validationPhase(container);
-    expect(phase.querySelector('.audit-tl-phase-head .audit-tl-tag')).toHaveTextContent(fr['auditTimeline.status.waitingAudit']);
+    expect(phase.querySelector('.audit-tl-line-head .audit-tl-tag')).toHaveTextContent(fr['auditTimeline.status.next']);
     expect(within(phase).queryByText(fr['audit.resumeValidation'])).toBeNull();
   });
 
@@ -153,7 +149,7 @@ describe('AuditTimeline — every run state offers an action', () => {
     const onRetryStep = vi.fn();
     const onAcceptStep = vi.fn().mockResolvedValue(undefined);
     const { container } = wrap(<AuditTimeline {...props({ resumable: resumable([3]), onRetryStep, onAcceptStep })} />);
-    await openGroups(container);
+    await openAuditSteps(container);
     fireEvent.click(await screen.findByTestId('audit-timeline-step-retry-3'));
     expect(onRetryStep).toHaveBeenCalledWith(3);
     // Done steps carry no step action.
@@ -174,7 +170,8 @@ describe('AuditTimeline — every run state offers an action', () => {
     const blocked = await screen.findByTestId('audit-timeline-validation-blocked');
     expect(blocked).toHaveTextContent(fr['auditTimeline.validation.afterRun']);
     expect(within(validationPhase(container)).queryByText(fr['audit.validate'])).toBeNull();
-    fireEvent.click(screen.getByTestId('audit-timeline-validation-launch'));
+    // One way to continue, the page's main action.
+    fireEvent.click(screen.getByTestId('audit-timeline-launch'));
     expect(onLaunch).toHaveBeenCalled();
     expect(onMarkValid).not.toHaveBeenCalled();
   });
@@ -209,10 +206,10 @@ describe('AuditTimeline — every run state offers an action', () => {
       { ...failed(3), accepted_at: '2026-10-02T11:00:00Z', accepted_by: 'romu', accepted_reason: 'kept by hand' },
     ]);
     const { container } = wrap(<AuditTimeline {...props({ resumable: resumable([]) })} />);
-    await openGroups(container);
+    await openAuditSteps(container);
     const accepted = await screen.findByTestId('audit-timeline-step-3');
     expect(accepted).toHaveClass('is-accepted');
-    expect(accepted.querySelector('.audit-tl-step-side .audit-tl-tag')).toHaveTextContent(fr['auditTimeline.status.accepted']);
+    expect(accepted.querySelector('.audit-tl-tag')).toHaveTextContent(fr['auditTimeline.status.accepted']);
     expect(screen.getByTestId('audit-timeline-step-accepted-3')).toHaveTextContent('romu');
     expect(screen.getByTestId('audit-timeline-step-accepted-3')).toHaveTextContent('kept by hand');
     expect(screen.getByTestId('audit-timeline-step-2')).toHaveClass('is-unchanged');
@@ -230,7 +227,7 @@ describe('AuditTimeline — every run state offers an action', () => {
     const { container } = wrap(<AuditTimeline {...props({
       resumable: { id: 'run-1', steps_to_redo: left, last_completed_step: 3 }, onLaunch,
     })} />);
-    await openGroups(container);
+    await openAuditSteps(container);
 
     // Exact: three steps done, the in-flight one interrupted, the others to run.
     // Nothing reads « En cours » and no cancel is offered for a run that is gone.

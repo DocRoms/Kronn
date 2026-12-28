@@ -3,6 +3,7 @@
 // has not acknowledged, and no "validation in progress" while an audit runs.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { openAuditSteps } from '../../test/auditSteps';
 import { buildApiMock } from '../../test/apiMock';
 
 vi.mock('../../lib/api', () => buildApiMock());
@@ -60,11 +61,6 @@ function renderCard(discussions: Discussion[] = []) {
   return { ...render(<ProjectCard {...(props as any)} />), props };
 }
 
-async function openGroups(container: HTMLElement) {
-  await waitFor(() => expect(container.querySelector('.audit-tl-group-head')).not.toBeNull());
-  container.querySelectorAll<HTMLElement>('.audit-tl-group-head[aria-expanded="false"]').forEach(h => fireEvent.click(h));
-}
-
 beforeEach(() => {
   localStorage.clear();
   vi.clearAllMocks();
@@ -84,7 +80,7 @@ afterEach(() => { vi.restoreAllMocks(); });
 describe('ProjectCard — audit run states and their actions', () => {
   it('retrying one failed step resumes the run with that step only', async () => {
     const { container } = renderCard();
-    await openGroups(container);
+    await openAuditSteps(container);
     const retry = await screen.findByTestId('audit-timeline-step-retry-3');
     await act(async () => { fireEvent.click(retry); await Promise.resolve(); });
     expect(projectsApi.fullAuditStream).toHaveBeenCalledTimes(1);
@@ -97,7 +93,7 @@ describe('ProjectCard — audit run states and their actions', () => {
 
   it('accepting a failed step records it on the resumable run and refreshes the resume', async () => {
     const { container, props } = renderCard();
-    await openGroups(container);
+    await openAuditSteps(container);
     fireEvent.click(await screen.findByTestId('audit-timeline-step-accept-3'));
     const form = screen.getByTestId('audit-timeline-accept-form-3');
     fireEvent.change(within(form).getByRole('textbox'), { target: { value: 'kept by hand' } });
@@ -112,7 +108,7 @@ describe('ProjectCard — audit run states and their actions', () => {
   it('a refused acceptance says why and changes nothing', async () => {
     vi.mocked(projectsApi.acceptAuditStep).mockRejectedValueOnce(new Error('`docs/step-3.md` still holds template placeholders'));
     const { container, props } = renderCard();
-    await openGroups(container);
+    await openAuditSteps(container);
     fireEvent.click(await screen.findByTestId('audit-timeline-step-accept-3'));
     await act(async () => { fireEvent.click(screen.getByTestId('audit-timeline-accept-confirm-3')); await Promise.resolve(); });
     await waitFor(() => expect(props.toast).toHaveBeenCalledWith(expect.stringContaining('template placeholders'), 'error'));

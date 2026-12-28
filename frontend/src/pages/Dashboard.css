@@ -951,7 +951,7 @@ button.dash-badge-tech-debt {
   background: rgba(var(--kr-accent-rgb), 0.06);
   border: 1px solid rgba(var(--kr-accent-rgb), 0.25);
   border-radius: var(--kr-radius-sm);
-  font-size: var(--kr-fs-xs);
+  font-size: var(--kr-type-sm);
   line-height: 1.4;
 }
 .dash-tracker-hint-text {

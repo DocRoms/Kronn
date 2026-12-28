@@ -167,7 +167,7 @@ describe('BriefingForm (0.8.5)', () => {
     await waitFor(() => expect(projectsApi.startBriefing).toHaveBeenCalled());
   });
 
-  it('clicking the close button fires onClose without saving', () => {
+  it('cancelling fires onClose without saving', () => {
     const onClose = vi.fn();
     wrap(
       <BriefingForm
@@ -179,7 +179,7 @@ describe('BriefingForm (0.8.5)', () => {
         toast={() => {}}
       />
     );
-    fireEvent.click(screen.getByRole('button', { name: /common\.close|Close|Fermer|Cerrar/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^(Cancel|Annuler|Cancelar)$/ }));
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(projectsApi.saveBriefing).not.toHaveBeenCalled();
   });
@@ -312,7 +312,7 @@ describe('BriefingForm (0.8.5)', () => {
     wrap(<BriefingForm projectId="p-1" onClose={onClose} onSaved={() => {}} agent="ClaudeCode" tier="reasoning" review={false} toast={() => {}} />);
     await waitFor(() => expect(screen.getByTestId('briefing-use-defaults')).not.toBeDisabled());
     fireEvent.change(document.querySelector('[name="briefing-purpose"]')!, { target: { value: 'A portfolio' } });
-    fireEvent.click(screen.getByRole('button', { name: /^(Close|Fermer|Cerrar)$/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^(Cancel|Annuler|Cancelar)$/ }));
     expect(onClose).not.toHaveBeenCalled();
     const question = await screen.findByRole('alertdialog');
     fireEvent.click(within(question).getByRole('button', { name: /Discard|Abandonner|Quitter|Ne pas/i }));

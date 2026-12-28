@@ -5,18 +5,6 @@
   gap: var(--kr-space-4);
 }
 
-.briefing-form-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-}
-
-.briefing-form-header h3 {
-  margin: 0;
-  font-size: var(--kr-type-lg);
-  color: var(--kr-text-primary);
-}
-
 .briefing-form-intro {
   margin: 0;
   font-size: var(--kr-type-sm);

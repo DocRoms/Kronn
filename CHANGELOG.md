@@ -144,6 +144,10 @@ Release notes for 0.9.3 and earlier are available in the
 
 ### Changed
 
+- Projects: the Audit tab says in one sentence where the documentation stands,
+  offers one main action, and shows the briefing, the audit and its validation
+  on three lines. Steps, maintenance and history fold below. A validation
+  discussion says that its questions are being prepared (KT-1497).
 - Press Tab then Enter to skip navigation on any dashboard page. Screen readers can now identify the current page, form fields and icon buttons (KT-1891).
 - The code viewer renders a window of lines in large files. Loading Git annotations during a search preserves the reading position (KT-1071).
 - Long discussions open on the latest 80 grouped rows. Earlier and later messages stay accessible through paging, search and reply links (KT-733).
