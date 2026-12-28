@@ -2955,6 +2955,8 @@ export function ProjectCard({
                         toast(refusalWithFallback(error, t, userError(error)), 'error');
                       }
                     }}
+                    onReviewDocs={() => setReconfirmOpen(true)}
+                    docStateReload={docStateReload}
                     validationInProgress={validationInProgress}
                     onMarkValid={async () => {
                       try {

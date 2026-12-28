@@ -79,6 +79,33 @@ describe('AuditTimeline — docs modified outside Kronn (KT-1489)', () => {
     expect(docs).toHaveTextContent('Voir les 2 docs modifiées');
   });
 
+  it('opens the differences of a doc that was validated before, then reads the state again', async () => {
+    vi.mocked(projectsApi.docProvenance).mockResolvedValue({
+      ...provenance(['docs/AGENTS.md']), to_reconfirm: 1,
+      docs: [{
+        doc: 'docs/AGENTS.md', state: 'to_reconfirm', reason: 'validation', scope: 'doc',
+        validated_at: '2026-10-27', sections: [], kronn_writes: [], changes: [],
+      }],
+    } as never);
+    const onReviewDocs = vi.fn();
+    const view = wrap(<AuditTimeline {...props({ onReviewDocs, docStateReload: 0 })} />);
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Voir les différences' }));
+    expect(onReviewDocs).toHaveBeenCalledTimes(1);
+
+    vi.mocked(projectsApi.docProvenance).mockResolvedValue(provenance([]));
+    view.rerender(<I18nProvider><AuditTimeline {...props({ onReviewDocs, docStateReload: 1 })} /></I18nProvider>);
+    await waitFor(() => expect(screen.queryByTestId('audit-timeline-outside-kronn')).toBeNull());
+  });
+
+  it('offers no differences for a doc added since: there is no earlier text', async () => {
+    vi.mocked(projectsApi.docProvenance).mockResolvedValue(provenance(['docs/new.md']));
+    wrap(<AuditTimeline {...props({ onReviewDocs: vi.fn() })} />);
+
+    await screen.findByTestId('audit-timeline-outside-kronn');
+    expect(screen.queryByRole('button', { name: 'Voir les différences' })).toBeNull();
+  });
+
   it('shows no banner while an audit is running', async () => {
     vi.mocked(projectsApi.docProvenance).mockResolvedValue(provenance(['docs/AGENTS.md']));
     wrap(<AuditTimeline {...props({ auditActive: true })} />);

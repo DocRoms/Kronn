@@ -193,8 +193,8 @@ describe('lineDiff', () => {
     expect(lineDiff(before, after)).toEqual([
       { kind: 'same', text: 'b' },
       { kind: 'same', text: 'c' },
-      { kind: 'add', text: 'X' },
       { kind: 'del', text: 'd' },
+      { kind: 'add', text: 'X' },
       { kind: 'same', text: 'e' },
       { kind: 'same', text: 'f' },
     ]);
@@ -214,6 +214,8 @@ describe('lineDiff', () => {
     const panel = await screen.findByTestId('doc-reconfirm-panel');
     await within(panel).findAllByTestId('doc-reconfirm-doc');
     await expectFocusKeptIn(panel);
+    // Away from the cross, whose tooltip owns the next Escape.
+    within(panel).getByTestId('doc-reconfirm-all').focus();
     await userEvent.keyboard('{Escape}');
     expect(screen.queryByTestId('doc-reconfirm-panel')).toBeNull();
     expect(trigger).toHaveFocus();

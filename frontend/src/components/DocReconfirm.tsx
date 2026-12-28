@@ -1,13 +1,13 @@
 import { refusalWithFallback } from '../lib/userError';
 import { useCallback, useEffect, useState } from 'react';
-import { createPortal } from 'react-dom';
-import { CheckCircle2, FileWarning, Loader2, X } from 'lucide-react';
+import { CheckCircle2, FileWarning, Loader2 } from 'lucide-react';
 import { useT } from '../lib/I18nContext';
 import { projects as projectsApi } from '../lib/api';
 import { useAsyncGuard } from '../hooks/useAsyncGuard';
 import { lineDiff } from '../lib/lineDiff';
 import type { DocProvenanceReport, DocProvenanceStatus, Project, ProvenanceChange } from '../types/generated';
-import { useDialogFocus } from '../hooks/useDialogFocus';
+import { Button } from './ui/Button';
+import { Dialog } from './ui/Dialog';
 import './DocReconfirm.css';
 
 export interface DocReconfirmProps {
@@ -79,8 +79,6 @@ export function DocReconfirm({
     return () => { live = false; };
   }, [auditActive, project.id]);
 
-  const panelRef = useDialogFocus<HTMLDivElement>({ active: open, onEscape: () => setOpen(false) });
-
   useEffect(() => {
     if (!open || auditActive) return;
     let live = true;
@@ -133,16 +131,15 @@ export function DocReconfirm({
             ? doc.kronn_writes.map(w => t(`docReconfirm.writer.${w.writer}`)).join(', ')
             : t('docReconfirm.writer.outside')}
         </span>
-        <button
-          type="button"
-          className="dr-btn"
+        <Button
+          size="sm"
           data-testid="doc-reconfirm-confirm"
           disabled={busy !== null}
           onClick={() => void confirm([doc.doc])}
+          icon={busy === doc.doc ? <Loader2 size={12} className="spin" /> : <CheckCircle2 size={12} />}
         >
-          {busy === doc.doc ? <Loader2 size={11} className="spin" /> : <CheckCircle2 size={11} />}
           {t('docReconfirm.confirm')}
-        </button>
+        </Button>
       </div>
       <p className="dr-hint">{t('docReconfirm.validatedOn', doc.validated_at.slice(0, 10))}</p>
       {doc.changes.map((change, index) => <ChangeView key={index} change={change} />)}
@@ -163,47 +160,31 @@ export function DocReconfirm({
           {t('docReconfirm.button', String(count))}
         </button>
       )}
-      {open && createPortal(
-        <div className="dr-overlay" role="presentation" onClick={(e) => { e.stopPropagation(); setOpen(false); }}>
-          <div
-            ref={panelRef}
-            className="dr-panel"
-            role="dialog"
-            aria-modal="true"
-            aria-label={t('docReconfirm.title')}
-            data-testid="doc-reconfirm-panel"
-            onClick={(e) => e.stopPropagation()}
+      <Dialog
+        open={open}
+        onClose={() => setOpen(false)}
+        title={t('docReconfirm.title')}
+        size="lg"
+        data-testid="doc-reconfirm-panel"
+        footer={pending.length > 1 ? (
+          <Button
+            variant="primary"
+            data-testid="doc-reconfirm-all"
+            disabled={busy !== null}
+            onClick={() => void confirm([])}
+            icon={busy === '*' ? <Loader2 size={12} className="spin" /> : <CheckCircle2 size={12} />}
           >
-            <header className="dr-header">
-              <h2>{t('docReconfirm.title')}</h2>
-              <button type="button" className="dr-icon-btn" aria-label={t('common.close')} onClick={() => setOpen(false)}>
-                <X size={14} />
-              </button>
-            </header>
-            <p className="dr-hint">{t('docReconfirm.intro')}</p>
-            {report === null
-              ? <p className="dr-hint"><Loader2 size={11} className="spin" /> {t('docReconfirm.loading')}</p>
-              : pending.length === 0
-                ? <p className="dr-hint" role="status" data-testid="doc-reconfirm-empty">{t('docReconfirm.empty')}</p>
-                : <ul className="dr-docs">{pending.map(docRow)}</ul>}
-            {pending.length > 1 && (
-              <footer className="dr-footer">
-                <button
-                  type="button"
-                  className="dr-btn dr-btn-primary"
-                  data-testid="doc-reconfirm-all"
-                  disabled={busy !== null}
-                  onClick={() => void confirm([])}
-                >
-                  {busy === '*' ? <Loader2 size={11} className="spin" /> : <CheckCircle2 size={11} />}
-                  {t('docReconfirm.confirmAll', String(pending.length))}
-                </button>
-              </footer>
-            )}
-          </div>
-        </div>,
-        document.body,
-      )}
+            {t('docReconfirm.confirmAll', String(pending.length))}
+          </Button>
+        ) : undefined}
+      >
+        <p className="dr-hint">{t('docReconfirm.intro')}</p>
+        {report === null
+          ? <p className="dr-hint" role="status"><Loader2 size={12} className="spin" /> {t('docReconfirm.loading')}</p>
+          : pending.length === 0
+            ? <p className="dr-hint" role="status" data-testid="doc-reconfirm-empty">{t('docReconfirm.empty')}</p>
+            : <ul className="dr-docs">{pending.map(docRow)}</ul>}
+      </Dialog>
     </>
   );
 }
