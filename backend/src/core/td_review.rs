@@ -65,23 +65,25 @@ pub fn read_items(docs_dir: &Path) -> Vec<TdReviewItem> {
 pub fn read_items_rel(docs_dir: &Path, docs_name: &str) -> Vec<TdReviewItem> {
     debt_entries(docs_dir)
         .into_iter()
-        .map(|entry| {
-            let mut item = match &entry.file_name {
-                Some(name) => item_from(
-                    &entry.id,
-                    entry.content.as_deref().unwrap_or_default(),
-                    format!("{docs_name}/tech-debt/{name}"),
-                ),
-                None => item_from_row(&entry.id, format!("{docs_name}/{CENTRAL_INDEX}")),
-            };
-            if let Some(row) = &entry.row {
-                fill_from_index(&mut item, row);
-            }
-            // The state is the one the card counts from.
-            item.state = state_of(entry.decision);
-            item
-        })
+        .map(|entry| review_item(entry, docs_name))
         .collect()
+}
+
+pub fn review_item(entry: crate::core::td_index::DebtEntry, docs_name: &str) -> TdReviewItem {
+    let mut item = match &entry.file_name {
+        Some(name) => item_from(
+            &entry.id,
+            entry.content.as_deref().unwrap_or_default(),
+            format!("{docs_name}/tech-debt/{name}"),
+        ),
+        None => item_from_row(&entry.id, format!("{docs_name}/{CENTRAL_INDEX}")),
+    };
+    if let Some(row) = &entry.row {
+        fill_from_index(&mut item, row);
+    }
+    // The state is the one the card counts from.
+    item.state = state_of(entry.decision);
+    item
 }
 
 /// A debt only the central index lists: its row (filled in by the caller) is

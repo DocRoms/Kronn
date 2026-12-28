@@ -108,66 +108,19 @@ pub(super) fn compute_audit_info_sync(project_path_str: &str) -> AuditInfo {
 
     files.sort_by(|a, b| a.path.cmp(&b.path));
 
-    // KT-949 — every active sheet under tech-debt/, whichever audit (Full or
-    // one of the seven sub-audits) wrote it. Index rows only fill in what a
-    // sheet leaves blank; a row without a sheet is never surfaced.
-    let mut rows: std::collections::HashMap<String, Vec<String>> = std::collections::HashMap::new();
-    if let Ok(entries) = std::fs::read_dir(&docs_dir) {
-        let mut names: Vec<String> = entries
-            .flatten()
-            .filter_map(|e| e.file_name().to_str().map(str::to_string))
-            .filter(|n| n.starts_with("inconsistencies-") && n.ends_with(".md"))
-            .collect();
-        // The central index wins over the dimension indexes.
-        names.sort_by_key(|n| (n != crate::core::td_index::CENTRAL_INDEX, n.clone()));
-        for name in names {
-            let Ok(content) = std::fs::read_to_string(docs_dir.join(&name)) else {
-                continue;
-            };
-            for line in content.lines() {
-                let trimmed = line.trim();
-                if !trimmed.starts_with('|') || scanner::has_unfilled_placeholder(trimmed) {
-                    continue;
-                }
-                let cols: Vec<String> = trimmed.split('|').map(|c| c.trim().to_string()).collect();
-                let id: String = cols
-                    .get(1)
-                    .map(|c| c.trim_start_matches(['[', '`']))
-                    .unwrap_or("")
-                    .chars()
-                    .take_while(|c| c.is_ascii_alphanumeric() || *c == '-')
-                    .collect();
-                if cols.len() >= 5 && crate::core::td_index::is_td_id(&id) {
-                    rows.entry(id).or_insert(cols);
-                }
-            }
-        }
-    }
-    let known = |value: &str, row: Option<&Vec<String>>, col: usize| -> String {
-        if value != "Unknown" {
-            return value.to_string();
-        }
-        row.and_then(|r| r.get(col))
-            .cloned()
-            .unwrap_or_else(|| value.to_string())
-    };
-    let tech_debt_items = crate::core::td_index::read_sheets(&docs_dir)
+    // The audit counts active sheets of every dimension. The standalone
+    // review can also resolve handwritten rows that have no sheet yet.
+    let root = crate::core::docs_location::DocsRoot::of(&project_path);
+    let tech_debt_items = crate::core::td_index::debt_entries(&docs_dir)
         .into_iter()
-        .filter(|sheet| sheet.is_active())
-        .map(|sheet| {
-            let row = rows.get(&sheet.id);
-            let problem = if sheet.title == sheet.id {
-                row.and_then(|r| r.get(2))
-                    .cloned()
-                    .unwrap_or(sheet.title.clone())
-            } else {
-                sheet.title.clone()
-            };
+        .filter(|entry| entry.file_name.is_some() && entry.is_active())
+        .map(|entry| {
+            let item = crate::core::td_review::review_item(entry, root.rel());
             TechDebtItem {
-                area: known(&sheet.area, row, 3),
-                severity: known(&sheet.severity, row, 4),
-                id: sheet.id,
-                problem,
+                area: item.area,
+                severity: item.severity,
+                id: item.id,
+                problem: item.title,
             }
         })
         .collect();
@@ -210,7 +163,9 @@ pub(crate) fn build_partial_validation_prompt(
             let mut s = format!(
                 "Validate the PARTIAL refresh that just ran. WRITABLE SURFACE (exhaustive allowlist): `{allow}`. Touch NOTHING else — no source code, no other docs/ file, no other TD detail. End with the exact phrase \"KRONN:VALIDATION_COMPLETE\" on its own line once everything below is done.\n\n",
             );
-            s.push_str(&run_scope_block(run_td_ids, "en"));
+            if has_tds {
+                s.push_str(&run_scope_block(run_td_ids, "en"));
+            }
             s.push_str("## Phase 1 — Markers\nRun `grep -rn 'TODO: '` limited to the allowlisted files: resolve every marker (direct user question, a Glob/Read verification, or an explicit `unknown`), update the file and REMOVE the marker.\n\n");
             if has_tds {
                 s.push_str("## Phase 2 — Refreshed TD review (BULK-FIRST)\nIn ONE message: a `| # | ID | Severity | Area | Title | Status | Effort |` table of the in-scope TDs only, then offer (a) confirm all (b) reject all (c) discuss selected — unselected TDs KEEP their current status, silence never confirms. Apply the answer in each detail file's `audit_history`.\n\n");
@@ -224,7 +179,9 @@ pub(crate) fn build_partial_validation_prompt(
             let mut s = format!(
                 "Valida el refresh PARCIAL que acaba de ejecutarse. SUPERFICIE EDITABLE (allowlist exhaustiva): `{allow}`. NO toques nada mas — ni codigo fuente, ni otros archivos docs/, ni otros detalles TD. Termina con la frase exacta \"KRONN:VALIDATION_COMPLETE\" en su propia linea.\n\n",
             );
-            s.push_str(&run_scope_block(run_td_ids, "es"));
+            if has_tds {
+                s.push_str(&run_scope_block(run_td_ids, "es"));
+            }
             s.push_str("## Fase 1 — Marcadores\nEjecuta `grep -rn 'TODO: '` limitado a los archivos del allowlist: resuelve cada marcador (pregunta directa, verificacion Glob/Read, o `unknown` explicito), actualiza el archivo y RETIRA el marcador.\n\n");
             if has_tds {
                 s.push_str("## Fase 2 — Revision de TDs (BULK-FIRST)\nEn UN mensaje: tabla `| # | ID | Severidad | Area | Titulo | Estado | Esfuerzo |` de los TDs del scope, luego ofrece (a) confirmar todo (b) rechazar todo (c) detallar algunos — los no listados CONSERVAN su estado, el silencio nunca confirma. Aplica la respuesta en el `audit_history` de cada detalle.\n\n");
@@ -238,7 +195,9 @@ pub(crate) fn build_partial_validation_prompt(
             let mut s = format!(
                 "Validez le refresh PARTIEL qui vient de tourner. SURFACE MODIFIABLE (allowlist exhaustive) : `{allow}`. Ne touchez à RIEN d'autre — ni code source, ni autre fichier docs/, ni autre détail TD. Terminez par la phrase exacte \"KRONN:VALIDATION_COMPLETE\" sur sa propre ligne.\n\n",
             );
-            s.push_str(&run_scope_block(run_td_ids, "fr"));
+            if has_tds {
+                s.push_str(&run_scope_block(run_td_ids, "fr"));
+            }
             s.push_str("## Phase 1 — Marqueurs\nLancez `grep -rn 'TODO: '` limité aux fichiers de l'allowlist : résolvez chaque marqueur (question directe, vérification Glob/Read, ou `unknown` explicite), mettez à jour le fichier et RETIREZ le marqueur.\n\n");
             if has_tds {
                 s.push_str("## Phase 2 — Revue des TDs rafraîchis (BULK-FIRST)\nEn UN message : tableau `| # | ID | Sévérité | Domaine | Titre | Statut | Effort |` des TDs du scope uniquement, puis proposez (a) tout valider (b) tout rejeter (c) détailler certains — les non listés GARDENT leur statut, le silence ne confirme jamais. Appliquez la réponse dans l'`audit_history` de chaque détail.\n\n");
@@ -258,7 +217,11 @@ pub(crate) fn build_partial_validation_prompt(
 /// number their own phases.
 pub(crate) fn run_scope_block(run_td_ids: &[String], language: &str) -> String {
     if run_td_ids.is_empty() {
-        return String::new();
+        return match language {
+            "en" => "## SCOPE\nNo debt sheet needs a decision in this run. Skip the debt review and emit no TD card.\n\n",
+            "es" => "## SCOPE\nNinguna ficha requiere una decisión en esta ejecución. Omite la revisión de deuda y no emitas tarjetas TD.\n\n",
+            _ => "## SCOPE\nAucune fiche à trancher dans cet audit. Sautez la revue des dettes et ne créez aucune carte TD.\n\n",
+        }.into();
     }
     let ids = run_td_ids.join(", ");
     match language {
@@ -902,11 +865,11 @@ pub fn build_validation_prompt(
         prompt.push_str(&format!("\n\n{}", hint));
     }
 
-    if !info.tech_debt_items.is_empty() {
+    if !run_td_ids.is_empty() {
         let hint = match language {
-            "en" => format!("{} tech debt items to review across Phases 2 and 3. Read `docs/inconsistencies-tech-debt.md` and `docs/tech-debt/` for details.", info.tech_debt_items.len()),
-            "es" => format!("{} items de deuda tecnica a revisar entre las Fases 2 y 3. Lee `docs/inconsistencies-tech-debt.md` y `docs/tech-debt/` para detalles.", info.tech_debt_items.len()),
-            _ => format!("{} items de dette technique a revoir entre les Phases 2 et 3. Lisez `docs/inconsistencies-tech-debt.md` et `docs/tech-debt/` pour les details.", info.tech_debt_items.len()),
+            "en" => format!("{} tech debt items to review across Phases 2 and 3. Read `docs/inconsistencies-tech-debt.md` and `docs/tech-debt/` for details.", run_td_ids.len()),
+            "es" => format!("{} items de deuda tecnica a revisar entre las Fases 2 y 3. Lee `docs/inconsistencies-tech-debt.md` y `docs/tech-debt/` para detalles.", run_td_ids.len()),
+            _ => format!("{} items de dette technique a revoir entre les Phases 2 et 3. Lisez `docs/inconsistencies-tech-debt.md` et `docs/tech-debt/` pour les details.", run_td_ids.len()),
         };
         prompt.push_str(&format!("\n\n{}", hint));
     }
