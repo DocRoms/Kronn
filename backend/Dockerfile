@@ -200,11 +200,9 @@ RUN ARCH=$(dpkg --print-architecture) && \
 
 # Fastly's official MCP server shells out to the Fastly CLI. Bake both pinned
 # Go binaries so the registry entry works in Docker without user-side installs.
-# The wrapper below points the Linux CLI at the host's read-only Fastly profile;
-# the API token never becomes a Docker env var or a Kronn config value.
-# The CLI rewrites that profile at start when its `[cli] version` stamp differs,
-# and the mount is read-only: every call then fails. So the image's CLI must be
-# the host's version, held at 15.4.0 until the profile is decoupled (KT-2584).
+# The wrapper below gives each CLI call a private copy of the host's read-only
+# Fastly profile, so any host version works (KT-2716); the API token never
+# becomes a Docker env var or a Kronn config value.
 # fastly-mcp 0.1.11 is the last Go release; 2.x is a different npm package.
 ARG FASTLY_CLI_VERSION=15.4.0
 ARG FASTLY_MCP_VERSION=0.1.11

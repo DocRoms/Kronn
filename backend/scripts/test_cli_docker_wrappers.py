@@ -10,9 +10,11 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+import unittest.mock
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 WRAPPER = ROOT / "backend/scripts/azure-docker-wrapper.sh"
+FASTLY_WRAPPER = ROOT / "backend/scripts/fastly-docker-wrapper.sh"
 DOCKERFILE = ROOT / "backend/Dockerfile"
 COMPOSE = ROOT / "docker-compose.yml"
 CI_WORKFLOW = ROOT / ".github/workflows/ci-test.yml"
@@ -103,6 +105,82 @@ class AzureDockerWrapperTests(unittest.TestCase):
         self.assertEqual(result.returncode, 78)
         self.assertIn("az login", result.stderr)
         self.assertIn("host", result.stderr)
+
+
+class FastlyDockerWrapperTests(unittest.TestCase):
+    """KT-2716 — the CLI writes in its profile's folder; the host's is read-only."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = pathlib.Path(tmp.name)
+        self.state = self.root / "state"
+        self.state.mkdir()
+        self.profile = self.root / "host/.config/fastly/config.toml"
+        self.profile.parent.mkdir(parents=True)
+        self.profile.write_text("version = 'other'\n")
+
+    def start(self, real, *args, host_os="Linux", **options):
+        cli = self.root / "fastly-real"
+        cli.write_text("#!/bin/sh\n" + real)
+        cli.chmod(0o755)
+        wrapper = self.root / "fastly"
+        wrapper.write_text(
+            FASTLY_WRAPPER.read_text()
+            .replace("/usr/local/bin/fastly-real", str(cli))
+            .replace("/host-home", str(self.root / "host"))
+            .replace("/dev/shm", str(self.state))
+        )
+        env = {**os.environ, "KRONN_HOST_OS": host_os}
+        return subprocess.Popen(
+            ["sh", str(wrapper), *args], env=env, text=True,
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **options,
+        )
+
+    def test_the_cli_rewrites_a_private_copy_and_never_the_host_profile(self):
+        self.profile.parent.chmod(0o500)
+        self.addCleanup(self.profile.parent.chmod, 0o700)
+        run = self.start(
+            'f="$XDG_CONFIG_HOME/fastly/config.toml"; cat "$f"; ls -l "$f" | cut -c1-10\n'
+            'echo mine > "$f"; echo oops > "$XDG_CONFIG_HOME/fastly/errors.log"; cat; echo "$2"; exit 7',
+            "auth", "a b",
+        )
+        out, err = run.communicate("typed\n", timeout=20)
+        self.assertEqual(out, "version = 'other'\n-rw-------\ntyped\na b\n", err)
+        self.assertEqual(run.returncode, 7)
+        self.assertEqual(self.profile.read_text(), "version = 'other'\n")
+        self.assertEqual([p.name for p in self.profile.parent.iterdir()], ["config.toml"])
+        self.assertEqual(list(self.state.iterdir()), [], "the copy outlived the call")
+
+    def test_a_macos_profile_is_found_and_a_missing_one_starts_empty(self):
+        mac = self.root / "host/Library/Application Support/fastly/config.toml"
+        mac.parent.mkdir(parents=True)
+        mac.write_text("mac\n")
+        out, err = self.start('cat "$XDG_CONFIG_HOME/fastly/config.toml"', host_os="macOS").communicate(timeout=20)
+        self.assertEqual(out, "mac\n", err)
+        self.profile.unlink()
+        run = self.start('ls -A "$XDG_CONFIG_HOME/fastly"')
+        self.assertEqual(run.communicate(timeout=20)[0], "")
+        self.assertEqual(run.returncode, 0)
+
+    def test_a_stop_reaches_the_cli_and_still_removes_the_copy(self):
+        run = self.start("trap 'echo stopped; exit 3' TERM; echo ready; while :; do sleep 0.1; done")
+        self.assertEqual(run.stdout.readline(), "ready\n")
+        run.terminate()
+        out, _ = run.communicate(timeout=20)
+        self.assertEqual((out, run.returncode), ("stopped\n", 3))
+        self.assertEqual(list(self.state.iterdir()), [])
+
+    def test_a_stop_received_while_preparing_never_starts_the_cli(self):
+        tools = self.root / "tools"
+        tools.mkdir()
+        (tools / "cp").write_text('#!/bin/sh\nkill -TERM "$PPID"\nexec /bin/cp "$@"\n')
+        (tools / "cp").chmod(0o755)
+        with unittest.mock.patch.dict(os.environ, PATH=f"{tools}:{os.environ['PATH']}"):
+            run = self.start("echo started")
+        out, _ = run.communicate(timeout=20)
+        self.assertEqual((out, run.returncode), ("", 143))
+        self.assertEqual(list(self.state.iterdir()), [])
 
 
 class ImageNodeVersionTests(unittest.TestCase):

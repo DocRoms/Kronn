@@ -218,6 +218,8 @@ Release notes for 0.9.3 and earlier are available in the
   (KT-2151).
 - Agents: `agent_list` no longer offers a ComfyUI image model for video when an old
   setting still points at it (KT-2681).
+- Docker: the bundled Fastly CLI starts with a host profile written by any version of
+  the CLI, and never writes to it (KT-2716).
 - Leaving a form with unsaved input asks first: save it, discard it or keep
   editing. This covers closing it, opening another item, changing page and closing the
   browser tab, for automations, agent instructions, tasks and plugins (KT-1909).
