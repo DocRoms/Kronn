@@ -1007,8 +1007,8 @@ mod prompt_tests {
         assert!(block.contains("TD-20260720-a, TD-20260720-b"));
         assert!(block.contains("UNIQUEMENT"));
         assert!(
-            run_scope_block(&[], "fr").is_empty(),
-            "no ids → no scope block (fresh install)"
+            run_scope_block(&[], "fr").contains("aucune carte TD"),
+            "an empty run must never fall back to every historical debt"
         );
 
         let info = AuditInfo {
@@ -2550,7 +2550,12 @@ mod prompt_tests {
                     severity: "High".into(),
                 }],
             };
-            let prompt = build_validation_prompt(lang, &info, false, &[]);
+            let prompt = build_validation_prompt(
+                lang,
+                &info,
+                false,
+                std::slice::from_ref(&info.tech_debt_items[0].id),
+            );
             for contract in [
                 "kronn-question",
                 "audit-td:<TD-ID>",

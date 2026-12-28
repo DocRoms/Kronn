@@ -374,25 +374,30 @@ impl TdValidationScope {
 }
 
 pub fn td_validation_scope(project_path: &Path, index_files: &[String]) -> TdValidationScope {
-    let td_dir =
-        crate::core::docs_location::DocsRoot::of(project_path).file(project_path, "tech-debt");
-    let listed: std::collections::BTreeSet<String> = index_files
-        .iter()
-        .filter_map(|f| std::fs::read_to_string(project_path.join(f)).ok())
-        .flat_map(|c| parse_index_td_ids(&c))
-        .collect();
-    let undecided = listed
-        .iter()
-        .filter(|id| {
-            crate::core::audit_validation::read_td_decision(&td_dir, id)
-                .is_none_or(|decision| !decision.is_settled())
-        })
-        .cloned()
-        .collect();
-    TdValidationScope {
-        listed: listed.len(),
-        undecided,
+    let docs = crate::core::docs_location::DocsRoot::of(project_path).dir(project_path);
+    // A report, checklist or old evidence cell may still name a deleted sheet.
+    // Indexes select candidates for this run. Only live sheets can confirm them.
+    let mut candidates = std::collections::BTreeSet::new();
+    for index in index_files {
+        if let Ok(Some(text)) = read_text_strict(project_path, &project_path.join(index)) {
+            candidates.extend(parse_index_td_ids(&text));
+            candidates.extend(crate::core::td_index::index_rows(&text).into_keys());
+        }
     }
+    let mut scope = TdValidationScope::default();
+    if candidates.is_empty() {
+        return scope;
+    }
+    for entry in crate::core::td_index::debt_entries(&docs) {
+        if entry.file_name.is_none() || !candidates.contains(&entry.id) {
+            continue;
+        }
+        scope.listed += 1;
+        if entry.decision.is_none_or(|decision| !decision.is_settled()) {
+            scope.undecided.push(entry.id);
+        }
+    }
+    scope
 }
 
 /// Extract the set of `TD-<date>-<slug>` ids still referenced in the
@@ -1602,6 +1607,53 @@ also not interesting (this `path/that:1` should be ignored)
     }
 
     #[test]
+    fn deleted_sheets_in_old_reconciliation_evidence_do_not_reenter_validation() {
+        let tmp = tempfile::tempdir().unwrap();
+        let docs = tmp.path().join("docs");
+        let td = docs.join("tech-debt");
+        std::fs::create_dir_all(&td).unwrap();
+        let old = "TD-20261201-gone";
+        let live = "TD-20261228-live";
+        let index = ["docs/inconsistencies-tech-debt.md".to_string()];
+        let path = tmp.path().join(&index[0]);
+        let old_sheet = td.join(format!("{old}.md"));
+        std::fs::write(&old_sheet, "# Old\n- **Severity**: High\n").unwrap();
+        std::fs::write(&path, format!("| {old} | Old | DB | High |\n")).unwrap();
+        std::fs::write(td.join("_reconciliation-2026-12-01.md"), old).unwrap();
+        assert_eq!(td_validation_scope(tmp.path(), &index).undecided, [old]);
+
+        std::fs::remove_file(old_sheet).unwrap();
+        std::fs::write(td.join(format!("{live}.md")), "# Live\n").unwrap();
+        std::fs::write(td.join("CQ-001.md"), "# Code quality\n").unwrap();
+        std::fs::write(
+            &path,
+            format!(
+                "| {live} | Live | DB | Low |\n| CQ-001 | Slow | API | Medium |\n\
+             | {old} | Old | DB | High | [detail](tech-debt/{old}.md) |\n\
+             See _reconciliation-2026-12-01.md for {old}."
+            ),
+        )
+        .unwrap();
+        let scope = td_validation_scope(tmp.path(), &index);
+        assert_eq!(scope.listed, 2);
+        assert_eq!(scope.undecided, ["CQ-001", live]);
+        let project = tmp.path().to_str().unwrap();
+        let info = super::super::helpers::compute_audit_info_sync(project);
+        assert_eq!(info.tech_debt_items.len(), 2);
+        assert_eq!(crate::core::td_index::count_tech_debt(project), 2);
+        let items = crate::core::td_review::validation_items(tmp.path());
+        assert_eq!(items.len(), 2);
+        assert_eq!(crate::core::td_review::gate(&items).blocking_total, 0);
+        let prompt =
+            super::super::helpers::build_validation_prompt("en", &info, false, &scope.undecided);
+        assert!(!prompt.contains(old));
+        assert!(prompt.contains("2 tech debt items"));
+        let empty = super::super::helpers::build_validation_prompt("en", &info, false, &[]);
+        assert!(!empty.contains("2 tech debt items"));
+        assert!(empty.contains("emit no TD card"));
+    }
+
+    #[test]
     fn only_new_undecided_or_deferred_tds_are_asked() {
         let tmp = tempfile::TempDir::new().unwrap();
         let td_dir = tmp.path().join("docs/tech-debt");
@@ -1618,6 +1670,7 @@ also not interesting (this `path/that:1` should be ignored)
         sheet("TD-20260901-accepted", "Accepted decision");
         sheet("TD-20260901-deferred", "Deferred");
         sheet("TD-20260901-verified", "Verified in source");
+        sheet("TD-20260902-brand-new", "Open");
         std::fs::write(
             tmp.path().join("docs/inconsistencies-tech-debt.md"),
             "| ID |\n|---|\n| TD-20260901-confirmed |\n| TD-20260901-rejected |\n\

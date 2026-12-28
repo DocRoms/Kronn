@@ -411,6 +411,10 @@ fn kept_bullet(line: &str) -> Option<(String, String)> {
 /// `TD-`), read through the header of their table. A table without a header
 /// row uses the central index layout: ID | Problem | Area | Severity | Status.
 pub fn index_rows(content: &str) -> BTreeMap<String, IndexRow> {
+    parse_rows(content, false)
+}
+
+fn parse_rows(content: &str, manual_only: bool) -> BTreeMap<String, IndexRow> {
     let mut out = BTreeMap::new();
     let mut header: Vec<String> = Vec::new();
     let mut fenced = false;
@@ -432,6 +436,9 @@ pub fn index_rows(content: &str) -> BTreeMap<String, IndexRow> {
                     });
                 }
             }
+            continue;
+        }
+        if manual_only && t.contains("](tech-debt/") {
             continue;
         }
         let cells: Vec<String> = t
@@ -537,7 +544,10 @@ impl DebtEntry {
 pub fn debt_entries(docs_dir: &Path) -> Vec<DebtEntry> {
     let rows = docs_index_rows(docs_dir);
     let mut entries: BTreeMap<String, DebtEntry> = BTreeMap::new();
-    if let Ok(files) = std::fs::read_dir(docs_dir.join("tech-debt")) {
+    let folder = docs_dir.join("tech-debt");
+    if is_real_dir(&folder)
+        && let Ok(files) = std::fs::read_dir(&folder)
+    {
         for file in files.flatten() {
             if !file.file_type().is_ok_and(|t| t.is_file()) {
                 continue;
@@ -573,7 +583,12 @@ pub fn debt_entries(docs_dir: &Path) -> Vec<DebtEntry> {
         }
     }
     let central = std::fs::read_to_string(docs_dir.join(CENTRAL_INDEX)).unwrap_or_default();
-    for id in index_rows(&central).into_keys().filter(|id| is_td_id(id)) {
+    // As in kept_rows, a generated row with a detail link follows its file.
+    // Handwritten index-only debts remain reviewable until they get a sheet.
+    for id in parse_rows(&central, true)
+        .into_keys()
+        .filter(|id| is_td_id(id))
+    {
         if entries.contains_key(&id) {
             continue;
         }

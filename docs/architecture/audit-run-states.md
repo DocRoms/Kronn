@@ -704,7 +704,7 @@ Files without an owning step, including `environments.md`, workflow files and
 `operations/mcp-servers.md`, are listed for manual completion; the registry does
 not assign them an audit step.
 [src: file: backend/src/core/template_manifest.rs#check]
-[src: file: backend/src/api/audit/helpers.rs:173-178#template_update]
+[src: file: backend/src/api/audit/helpers.rs:126-132#template_update]
 [src: file: frontend/src/components/TemplateUpdateNotice.tsx:34-40#installTemplate]
 [src: file: backend/scripts/disc-introspection-mcp.py:2784-2792#audit_prepare]
 
