@@ -213,6 +213,8 @@ Release notes for 0.9.3 and earlier are available in the
 
 ### Fixed
 
+- Settings and workflows: the last two texts that called the middle model tier
+  « Standard » now say « Normal » in every language (KT-2543).
 - Discussions: access notes and agent error cards use the same text size as
   messages (KT-2542).
 - Workflows: a workflow turned off by an agent's edit says so in the activity
