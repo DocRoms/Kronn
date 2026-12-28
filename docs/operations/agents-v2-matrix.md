@@ -147,7 +147,7 @@ the same job.
 - **Task workers use the same default adapter route**, retaining the direct
   builder's restrictive worktree/settings/tool policy and a fresh session.
   An explicit false override selects direct compatibility for that agent.
-  [src: file: backend/tests/adapter_worker_policy.rs:198-206#adapted]
+  [src: file: backend/tests/adapter_worker_policy.rs:204-212#adapted]
   [src: file: backend/tests/adapter_worker_policy.rs:353-429#worker]
   Native ACP agents (OpenCode, Gemini, Copilot, Kiro, Vibe) cannot be
   launched as task workers: that route carries neither the delivery context

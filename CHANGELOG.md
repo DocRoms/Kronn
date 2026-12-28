@@ -219,6 +219,7 @@ Release notes for 0.9.3 and earlier are available in the
   « Standard » now say « Normal » in every language (KT-2543).
 - Discussions: access notes and agent error cards use the same text size as
   messages (KT-2542).
+- Secret assignments in Perl and PHP files are now masked in exports (#1292).
 - Workflows: a workflow turned off by an agent's edit says so in the activity
   panel, shows what the agent changed next to the version you had running, and can
   be re-enabled there. If anything changed since you read it, Kronn shows the new
@@ -777,7 +778,7 @@ Release notes for 0.9.3 and earlier are available in the
 
 - Tests: `cargo test` passes without nextest on macOS. The tests that share
   process state each run in their own process (KT-1608).
-- Tests: two frontend tests no longer depend on the order of their neighbours
+- Tests: nine frontend tests no longer depend on their order or on a fast machine
   (KT-1521).
 - The React hooks and their tests now pass strict TypeScript index checks.
   When a dialog loses its last control, Tab can focus the dialog itself (KT-2609).
