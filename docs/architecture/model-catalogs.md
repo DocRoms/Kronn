@@ -317,6 +317,9 @@ every blocked row. The past answer date and any quota expiry stay on the model.
 `old_model_lists` names the sources whose list of models could not be refreshed,
 or was not within 24 hours. The connection may still work: `agent_list` says so.
 
+An answer holds ten rows by default. Without a filter it adds `sources`, the
+count of models, answered and blocked, per target. (KT-2726)
+
 | Field | Where it comes from |
 |---|---|
 | `media` | Only with `type: image` or `video`, for the rows shown. The limits are those `media_generate` checks: the provider's media catalogue, then the owner's limits, or the local workflow for ComfyUI. `observed_cost` averages past generations by connection, without those paid with the owner's own provider key. `limits_known: false` is an unreadable catalogue or a model it does not name. |

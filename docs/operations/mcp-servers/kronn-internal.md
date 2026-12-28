@@ -930,8 +930,9 @@ them; without such a session they address the room's configured agent.
 `[src: file: backend/src/db/orchestration.rs#pin_principal_cli_session]`
 
 To choose a model, read `model_list`: every model of this Kronn with its types,
-cost, location and whether it really answered. Filter it (`type`, `free`,
-`local`, `usable`, `query`) rather than reading the whole list. See
+cost, location and whether it really answered. Without a filter it gives ten
+rows and the count of models per source; then filter it (`type`, `free`,
+`local`, `usable`, `query`). See
 [One list for agents](../../architecture/model-catalogs.md#one-list-for-agents-kt-1679).
 
 ### Ask other models for a review (KT-2677)
