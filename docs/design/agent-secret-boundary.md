@@ -1926,6 +1926,16 @@ as the human save of `PUT /api/workflows/{id}` with the proof given
 An agent-marked request is refused, and a bridge token is refused before the
 code it carries is spent (`PERSON_ONLY_ROUTES`).
 
+The first agent edit since a human enabled the workflow keeps the version it
+replaced (`workflow_edits_before`, migration 349), for the workflow and for each
+prompt, API call, command or skill it uses; later agent edits never replace that
+copy, and a human enable drops it. `GET /api/workflows/{id}/changes`, human-only
+too, compares it with the current version and returns a `revision` of all it read.
+A re-enable from that view sends the revision back: one immediate transaction
+reads everything again and refuses with `changed_meanwhile` if it differs.
+[src: file: backend/src/api/workflow_changes.rs#changes_of]
+[src: file: backend/src/db/workflow_edits.rs#remember]
+
 Exactly the lines seen are approved. A line's `approval_hash` is its
 workflow, step, chain, phase and structure (step type, program, each
 argument, pinned scripts; `workflows::readiness::approval_hash`), never its

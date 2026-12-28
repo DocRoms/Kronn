@@ -185,7 +185,7 @@ pub fn clear_auto_disabled(conn: &Connection, id: &str) -> Result<()> {
           WHERE id = ?1",
         params![id],
     )?;
-    Ok(())
+    crate::db::workflow_edits::forget(conn, id)
 }
 
 /// Workflows Kronn disabled on its own that no human has enabled since,

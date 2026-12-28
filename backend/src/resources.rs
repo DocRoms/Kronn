@@ -61,6 +61,7 @@ pub mod db {
     pub mod resource_identities;
     pub mod shared_runs;
     pub mod trust;
+    pub mod workflow_edits;
     pub mod workflows;
 }
 pub mod workflows {

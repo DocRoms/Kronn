@@ -613,6 +613,8 @@ export function buildApiMock(overrides: PartialDeep<DefaultMock> = {}): DefaultM
       deleteAllRuns: resolve(undefined),
       createTestWorktree: resolve({ worktree_path: '/test', branch_name: 'branch', head_sha: 'abc' }),
       deleteTestWorktree: resolve(undefined),
+      changes: resolve({ workflow_id: '', revision: '', resources: [], reenable: [], scheduled: false }),
+      reenableReviewed: resolve([]),
       cancelRun: resolve({ run_cancelled: false, child_discs_cancelled: 0 }),
       resumeRun: resolve({ run_id: '', new_status: 'Running' }),
       activeRuns: resolve([]),

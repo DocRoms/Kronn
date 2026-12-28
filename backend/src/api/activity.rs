@@ -115,6 +115,7 @@ fn running_row(
         source: source.to_string(),
         title,
         detail: None,
+        cause: None,
         project_name: None,
         started_at,
         last_activity_at: None,
@@ -345,7 +346,9 @@ impl ActivitySource for WorkflowApprovalSource {
                 (!item.enabled
                     && matches!(
                         item.reason,
-                        AutoDisableReason::AgentEdit | AutoDisableReason::RepeatedFailure
+                        AutoDisableReason::AgentEdit
+                            | AutoDisableReason::DependencyEditedByAgent
+                            | AutoDisableReason::RepeatedFailure
                     ))
                     || !item.pending_lines.is_empty()
                     || item.unlisted_approvals > 0
@@ -363,6 +366,20 @@ impl ActivitySource for WorkflowApprovalSource {
                 let count = item.pending_lines.len() as u32 + item.unlisted_approvals;
                 // KT-2339 — a paused schedule shows its cause, not a line count.
                 let paused = !item.enabled && item.reason == AutoDisableReason::RepeatedFailure;
+                let edited = !item.enabled
+                    && matches!(
+                        item.reason,
+                        AutoDisableReason::AgentEdit | AutoDisableReason::DependencyEditedByAgent
+                    );
+                let actions = if edited {
+                    vec![action(
+                        "review_workflow_changes",
+                        ActivityActionKind::ReviewChanges,
+                        &[("workflow_id", &item.id)],
+                    )]
+                } else {
+                    Vec::new()
+                };
                 let mut row = running_row(
                     self.name(),
                     &item.id,
@@ -375,9 +392,10 @@ impl ActivitySource for WorkflowApprovalSource {
                     item.name,
                     item.disabled_at,
                     Some(link(ActivityLinkTarget::WorkflowReview, &item.id, None)),
-                    Vec::new(),
+                    actions,
                 );
                 row.compartment = ActivityCompartment::NeedsDecision;
+                row.cause = edited.then(|| item.summary.clone());
                 row.detail = Some(if paused {
                     item.summary
                 } else {

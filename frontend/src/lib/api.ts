@@ -150,7 +150,7 @@ import type {
   CloneAndRemapResponse,
   DiscoverReposRequest,
   DiscoverReposResponse,
-  Workflow,
+  Workflow, WorkflowChanges,
   WorkflowStep,
   WorkflowSummary,
   UnsafeExecStep,
@@ -3223,6 +3223,13 @@ export const workflows = {
   autoDisabled: () => api<AutoDisabledWorkflow[]>('GET', '/workflows/auto-disabled'),
   /** KT-1037 — a human enables one workflow or several after review. */
   reenable: (ids: string[]) => api<Workflow[]>('POST', '/workflows/reenable', { ids }),
+  /** KT-2089 — what agents changed since a human last had the workflow running. */
+  changes: (id: string) => api<WorkflowChanges>('GET', `/workflows/${id}/changes`),
+  /** KT-2089 — enables what `changes` was read for, refused if it changed since. */
+  reenableReviewed: (changes: WorkflowChanges) => api<Workflow[]>('POST', '/workflows/reenable', {
+    ids: changes.reenable.map(item => item.id),
+    reviewed: { workflow_id: changes.workflow_id, revision: changes.revision },
+  }),
   /** KT-2152 — approves the lines the review showed and enables `ids`, under one strong confirmation. */
   approveLines: (req: ApproveWorkflowLinesRequest) => api<Workflow[]>('POST', '/workflows/approve-lines', req),
   delete: (id: string) => api<void>('DELETE', `/workflows/${id}`),

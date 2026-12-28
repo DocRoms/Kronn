@@ -231,7 +231,7 @@ double stop; a failure shows a localized alert and allows an explicit retry. See
 
 | Section | Rows | Content |
 |---------|------|---------|
-| Vous attend | compartment `needs_decision` | A workflow waiting for its Exec lines to be approved, a run stopped on a Gate. Tinted, with a primary « Examiner » that opens where the decision is taken. Feeds the bell's badge. Pending discussion questions and held integrations are not returned by the endpoint yet (KT-334). |
+| Vous attend | compartment `needs_decision` | A workflow waiting for its Exec lines to be approved or turned off by an agent's edit (the row shows what changed and re-enables it), a run stopped on a Gate. Tinted, with a primary « Examiner » that opens where the decision is taken. Feeds the bell's badge. Pending discussion questions and held integrations are not returned by the endpoint yet (KT-334). |
 | En cours | compartments `running` and `unseen_done` | Discussion agent turns, workflow runs (running, queued, paused on a provider quota with the wake time and « Resume now »), audits, task-worker executions, grouped by category: elapsed time, a stalled hint, a deep link and the existing stop / cancel / resume actions. A finished, unseen row keeps its tag. |
 | Récemment | the notifications | Outage, protect-your-secrets, authentication, locked key and update notices, then the error history; unread first. Being shown marks them read. |
 

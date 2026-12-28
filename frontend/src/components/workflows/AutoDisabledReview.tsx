@@ -5,6 +5,7 @@ import { useAsyncGuard } from '../../hooks/useAsyncGuard';
 import type { AutoDisabledWorkflow, DisabledSubWorkflow, PendingApprovalLine } from '../../types/generated';
 import { autoDisableReasonKey, localizeAutoDisableAuthor, localizeAutoDisableSummary, pauseCause } from '../../lib/autoDisableReason';
 import { useConfirm } from '../ui/useConfirm';
+import { WorkflowChangesReview } from './WorkflowChangesReview';
 import './AutoDisabledReview.css';
 
 /** A Cron, Tracker or Watch trigger runs on its own once enabled: always confirmed. */
@@ -20,6 +21,9 @@ const isShortLine = (line: PendingApprovalLine) => line.line.length <= SHORT_LIN
  *  again there, whatever cause its summary names first. */
 const childToEnable = (item: AutoDisabledWorkflow) =>
   !item.enabled ? item.disabled_sub_workflow ?? null : null;
+
+/** KT-2089 — the reasons for which a human's earlier version was kept. */
+const EDITED: ReadonlySet<string> = new Set(['agent_edit', 'dependency_edited_by_agent']);
 
 interface Props {
   items: AutoDisabledWorkflow[];
@@ -52,6 +56,7 @@ export function AutoDisabledReview({ items, onReenable, onApprove, onOpen, onEdi
   const [reviewAll, setReviewAll] = useState(false);
   const focusRef = useRef<HTMLLIElement | null>(null);
 
+  const [changesFor, setChangesFor] = useState<string | null>(null);
   // The review opens once per workflow the attention center points at.
   const [openedFor, setOpenedFor] = useState<string | null>(null);
   if (focusId && focusId !== openedFor) {
@@ -365,6 +370,20 @@ export function AutoDisabledReview({ items, onReenable, onApprove, onOpen, onEdi
                     <span className="wf-pending-count">{tp('wf.autoDisabled.lines', item.pending_lines.length)}</span>
                   )}
                 </div>
+                {!item.enabled && EDITED.has(item.reason) && (
+                  <>
+                    <button
+                      type="button"
+                      className="wf-small-btn"
+                      data-testid="auto-disabled-changes"
+                      aria-expanded={changesFor === item.id}
+                      onClick={() => setChangesFor(current => current === item.id ? null : item.id)}
+                    >
+                      {t(changesFor === item.id ? 'wf.changes.hide' : 'activity.action.review_changes')}
+                    </button>
+                    {changesFor === item.id && <WorkflowChangesReview workflowId={item.id} />}
+                  </>
+                )}
                 {item.pending_lines.length > 0 && <div className="wf-pending-lines">{renderLines(item)}</div>}
                 {renderFooter(item)}
               </li>

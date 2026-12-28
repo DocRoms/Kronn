@@ -3652,7 +3652,110 @@ pub async fn reenable(
             AGENT_ENABLE_REFUSAL,
         ));
     }
+    if let Some(reviewed) = req.reviewed {
+        return Json(reenable_reviewed(state, req.ids, reviewed).await);
+    }
     reenable_as_human(state, req.ids).await
+}
+
+/// KT-2089 — enables the workflows whose changes were read, all or none, and
+/// only while those changes are still the ones shown.
+async fn reenable_reviewed(
+    state: AppState,
+    ids: Vec<String>,
+    reviewed: crate::models::ReviewedWorkflowChanges,
+) -> ApiResponse<Vec<Workflow>> {
+    let changed = || {
+        ApiResponse::err_coded(
+            ApiErrorCode::ChangedMeanwhile,
+            "Nothing was enabled: the workflow changed since its changes were shown. \
+             Review them again.",
+        )
+    };
+    let mut prepared = Vec::with_capacity(ids.len());
+    for id in &ids {
+        let request: UpdateWorkflowRequest =
+            match serde_json::from_value(serde_json::json!({"enabled": true})) {
+                Ok(request) => request,
+                Err(e) => return ApiResponse::err_coded(ApiErrorCode::Internal, e.to_string()),
+            };
+        let read_id = id.clone();
+        let revision = match state
+            .db
+            .with_conn(move |conn| crate::db::workflows::written_revision(conn, &read_id))
+            .await
+        {
+            Ok(Some(revision)) => revision,
+            Ok(None) => return changed(),
+            Err(e) => {
+                return ApiResponse::err_coded(ApiErrorCode::Internal, format!("DB error: {e}"))
+            }
+        };
+        match prepare_update(
+            state.clone(),
+            id.clone(),
+            request,
+            WorkflowWriter::Human,
+            None,
+            false,
+        )
+        .await
+        {
+            Ok(update) => prepared.push((update, revision)),
+            Err(refused) => {
+                let mut answer = ApiResponse::err_coded(
+                    ApiErrorCode::WorkflowEnableFailed,
+                    format!(
+                        "Workflow {id} could not be enabled: {}",
+                        refused.error.unwrap_or_default()
+                    ),
+                )
+                .with_error_subject(id.clone());
+                answer.error_code = refused.error_code.or(answer.error_code);
+                answer.error_params = refused.error_params;
+                return answer;
+            }
+        }
+    }
+    let outcome = state
+        .db
+        .with_conn(move |conn| {
+            let tx = rusqlite::Transaction::new_unchecked(
+                conn,
+                rusqlite::TransactionBehavior::Immediate,
+            )?;
+            let shown = super::workflow_changes::changes_of(&tx, &reviewed.workflow_id)?;
+            let as_shown = shown.is_some_and(|now| {
+                now.revision == reviewed.revision
+                    && now.reenable.iter().map(|item| &item.id).eq(ids.iter())
+                    && !ids.is_empty()
+            });
+            if !as_shown {
+                return Ok(None);
+            }
+            let mut written = Vec::with_capacity(prepared.len());
+            for (update, revision) in prepared {
+                match write_prepared(
+                    &tx,
+                    update.updated,
+                    update.writer,
+                    update.unproved_human,
+                    Some(revision),
+                    &update.edited_by,
+                )? {
+                    (Some(true), workflow) => written.push(workflow),
+                    _ => return Ok(None),
+                }
+            }
+            tx.commit()?;
+            Ok(Some(written))
+        })
+        .await;
+    match outcome {
+        Ok(Some(written)) => ApiResponse::ok(written),
+        Ok(None) => changed(),
+        Err(e) => ApiResponse::err_coded(ApiErrorCode::Internal, format!("DB error: {e}")),
+    }
 }
 
 pub async fn reenable_as_human(
@@ -4164,6 +4267,7 @@ async fn approve_shown_lines(
                     update.writer,
                     update.unproved_human,
                     Some(revision),
+                    &update.edited_by,
                 )?;
                 match saved {
                     (Some(true), workflow) => written.push(workflow),
@@ -4222,7 +4326,7 @@ pub mod before_write_hook {
 }
 
 /// Everything that decides what a workflow runs, where and when.
-fn execution_fingerprint(wf: &Workflow) -> serde_json::Value {
+pub(crate) fn execution_fingerprint(wf: &Workflow) -> serde_json::Value {
     serde_json::json!({
         "steps": wf.steps,
         "on_failure": wf.on_failure,
@@ -5339,6 +5443,7 @@ async fn update_written(
         unproved_human,
         was_enabled,
         auto_disable_summary,
+        edited_by,
     } = match prepare_update(state.clone(), id, req, writer, label, replacement_proven).await {
         Ok(prepared) => prepared,
         Err(refused) => return Json(refused),
@@ -5349,7 +5454,16 @@ async fn update_written(
     let by_agent = writer == WorkflowWriter::Agent;
     match state
         .db
-        .with_conn(move |conn| write_prepared(conn, w, writer, unproved_human, expected_revision))
+        .with_conn(move |conn| {
+            write_prepared(
+                conn,
+                w,
+                writer,
+                unproved_human,
+                expected_revision,
+                &edited_by,
+            )
+        })
         .await
     {
         Ok((None, _)) => Json(ApiResponse::err_coded(
@@ -5416,6 +5530,8 @@ struct PreparedUpdate {
     unproved_human: bool,
     was_enabled: bool,
     auto_disable_summary: Option<(String, String)>,
+    /// Who saves it, when an agent does.
+    edited_by: String,
 }
 
 /// Every check of a save, and the workflow it would write; nothing is
@@ -5905,6 +6021,7 @@ async fn prepare_update(
         unproved_human,
         was_enabled,
         auto_disable_summary,
+        edited_by: label.unwrap_or_else(|| AN_AGENT.to_string()),
     })
 }
 
@@ -5913,10 +6030,37 @@ async fn prepare_update(
 /// `(Some(false), _)` when it is gone.
 fn write_prepared(
     conn: &rusqlite::Connection,
+    w: Workflow,
+    writer: WorkflowWriter,
+    unproved_human: bool,
+    expected_revision: Option<Vec<rusqlite::types::Value>>,
+    edited_by: &str,
+) -> anyhow::Result<(Option<bool>, Workflow)> {
+    // The version kept for the review and the save go together, inside the
+    // caller's transaction or not.
+    conn.execute_batch("SAVEPOINT write_prepared")?;
+    let written = write_prepared_in(
+        conn,
+        w,
+        writer,
+        unproved_human,
+        expected_revision,
+        edited_by,
+    );
+    if written.is_err() {
+        conn.execute_batch("ROLLBACK TO write_prepared")?;
+    }
+    conn.execute_batch("RELEASE write_prepared")?;
+    written
+}
+
+fn write_prepared_in(
+    conn: &rusqlite::Connection,
     mut w: Workflow,
     writer: WorkflowWriter,
     unproved_human: bool,
     expected_revision: Option<Vec<rusqlite::types::Value>>,
+    edited_by: &str,
 ) -> anyhow::Result<(Option<bool>, Workflow)> {
     // A human turning it on has reviewed it: the record of why Kronn turned
     // it off goes.
@@ -5954,6 +6098,23 @@ fn write_prepared(
                 || approval_needs_proof(&current.on_failure, &w.on_failure))
         {
             return Ok((None, w));
+        }
+        // KT-2089: the version a human had running, for the review's diff.
+        if by_agent {
+            let before = execution_fingerprint(&current);
+            let turns_off = current.enabled && !w.enabled;
+            if before != execution_fingerprint(&w)
+                && (turns_off || crate::db::workflow_edits::off_since_a_human_version(conn, &w.id)?)
+            {
+                crate::db::workflow_edits::remember(
+                    conn,
+                    std::slice::from_ref(&w.id),
+                    crate::db::workflow_edits::WORKFLOW,
+                    &w.id,
+                    &before,
+                    edited_by,
+                )?;
+            }
         }
     }
     let saved = if by_agent {
@@ -16467,6 +16628,7 @@ mod tests {
             None,
             Json(ReenableWorkflowsRequest {
                 ids: vec![created.id.clone()],
+                reviewed: None,
             }),
         )
         .await;
@@ -16480,6 +16642,7 @@ mod tests {
             None,
             Json(ReenableWorkflowsRequest {
                 ids: vec![created.id.clone()],
+                reviewed: None,
             }),
         )
         .await;

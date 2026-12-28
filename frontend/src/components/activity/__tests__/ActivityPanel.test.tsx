@@ -356,6 +356,23 @@ describe('ActivityPanel — three sections by urgency (KT-2247)', () => {
     expect(item).not.toHaveTextContent('scheduled runs failed');
   });
 
+  it('says why an agent edit turned a workflow off and reviews it inside the row (KT-2089)', () => {
+    renderPanel([row({
+      id: 'workflow_approvals:wf-3', type: 'workflow_approval', compartment: 'needs_decision', state: 'paused',
+      title: 'Nightly fetch', detail: '0', cause: 'Quick API « Fetch » edited by Codex',
+      link: { target: 'workflow_review', id: 'wf-3' },
+      actions: [{ id: 'review_workflow_changes', kind: 'review_changes', args: { workflow_id: 'wf-3' } }],
+    })]);
+    const item = screen.getByTestId('activity-row');
+    expect(item).toHaveTextContent('Action rapide API « Fetch » modifiée par Codex');
+    expect(within(item).queryByTestId('activity-decision-review')).toBeNull();
+    const toggle = within(item).getByTestId('activity-review-changes');
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(within(item).getByTestId('workflow-changes')).toBeInTheDocument();
+  });
+
   it('hides each section while it is empty', () => {
     renderPanel([RUN]);
     expect(sectionIds()).toEqual(['progress']);

@@ -129,6 +129,72 @@ pub struct PendingApprovalLine {
 #[ts(export)]
 pub struct ReenableWorkflowsRequest {
     pub ids: Vec<String>,
+    /// KT-2089 — the changes the human read: refused when they are no longer
+    /// those, and `ids` must be the ones they came with.
+    #[serde(default)]
+    #[ts(optional)]
+    pub reviewed: Option<ReviewedWorkflowChanges>,
+}
+
+#[derive(Debug, Clone, Deserialize, TS)]
+#[ts(export)]
+pub struct ReviewedWorkflowChanges {
+    pub workflow_id: String,
+    pub revision: String,
+}
+
+/// What agents changed since a human last had the workflow running (KT-2089).
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export)]
+pub struct WorkflowChanges {
+    pub workflow_id: String,
+    /// Names these changes: a re-enable sends it back.
+    pub revision: String,
+    /// Empty for a workflow turned off before Kronn kept the earlier version.
+    pub resources: Vec<ChangedResource>,
+    /// The workflows one re-enable turns on, a sub-workflow before its parent;
+    /// empty while lines wait for an approval.
+    pub reenable: Vec<WorkflowToReenable>,
+    /// One of them starts on its own once enabled.
+    pub scheduled: bool,
+}
+
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export)]
+pub struct WorkflowToReenable {
+    pub id: String,
+    pub name: String,
+}
+
+/// The workflow itself, or a resource it uses, that an agent edited.
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export)]
+pub struct ChangedResource {
+    pub workflow_id: String,
+    pub workflow_name: String,
+    /// `workflow`, `prompt`, `qa`, `qe` or `skill`.
+    pub kind: String,
+    pub id: String,
+    pub name: String,
+    pub edited_by: String,
+    /// The first edit since a human's version.
+    pub edited_at: String,
+    pub changes: Vec<WorkflowFieldChange>,
+    /// Fields whose earlier value was too large to keep.
+    pub omitted: Vec<String>,
+    pub deleted: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[ts(export)]
+pub struct WorkflowFieldChange {
+    pub field: String,
+    /// The step it belongs to.
+    pub step: Option<String>,
+    /// `None`: it did not exist.
+    pub before: Option<String>,
+    /// `None`: it is gone.
+    pub after: Option<String>,
 }
 
 /// A pending line as the review showed it, named by its `approval_hash`.

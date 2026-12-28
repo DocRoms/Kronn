@@ -1,0 +1,35 @@
+.wf-changes {
+  display: flex;
+  flex-direction: column;
+  gap: var(--kr-sp-4);
+  min-width: 0;
+}
+.wf-changes-resource {
+  display: flex;
+  flex-direction: column;
+  gap: var(--kr-sp-2);
+  min-width: 0;
+}
+.wf-changes-title {
+  margin: 0;
+  font-size: var(--kr-fs-sm);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.wf-changes-note {
+  margin: 0;
+  color: var(--kr-text-muted);
+  font-size: var(--kr-fs-xs);
+  overflow-wrap: anywhere;
+}
+.wf-changes-error {
+  margin: 0;
+  color: var(--kr-error);
+  font-size: var(--kr-fs-xs);
+}
+.wf-changes-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--kr-sp-3);
+}

@@ -546,6 +546,79 @@ pub fn disable_workflows_loading_skill(
     Ok(disabled)
 }
 
+/// KT-2089 — keeps `before`, a resource as it was before an agent's edit, for
+/// every workflow naming it that is off since a human's version ran. Call it
+/// after the edit disabled its users.
+#[allow(clippy::too_many_arguments)]
+pub fn remember_dependency_before(
+    conn: &Connection,
+    kind: &str,
+    id: &str,
+    slugs: &[String],
+    project_id: Option<&str>,
+    before: &impl serde::Serialize,
+    by: &str,
+) -> anyhow::Result<()> {
+    let project = project_id.filter(|project| !project.is_empty());
+    let mut slugs: Vec<String> = slugs.iter().filter(|s| !s.is_empty()).cloned().collect();
+    slugs.extend(identity_slugs(conn, kind, id)?);
+    remember_for(conn, kind, id, before, by, |workflow| {
+        workflow_names(workflow, kind, id, &[])
+            || (project.is_none_or(|project| workflow_can_run_in(workflow, project))
+                && workflow_names(workflow, kind, id, &slugs))
+    })
+}
+
+/// [`remember_dependency_before`] for a skill, loaded by a step or through a
+/// Quick Prompt.
+pub fn remember_skill_before(
+    conn: &Connection,
+    id: &str,
+    before: &impl serde::Serialize,
+    by: &str,
+) -> anyhow::Result<()> {
+    let loads = |ids: &[String]| ids.iter().any(|skill| skill.trim() == id);
+    let mut prompts = Vec::new();
+    for prompt in crate::db::quick_prompts::list_quick_prompts(conn)? {
+        if loads(&prompt.skill_ids) {
+            let mut slugs = identity_slugs(conn, "prompt", &prompt.id)?;
+            slugs.push(crate::core::repository_resources::ascii_slug(&prompt.name));
+            prompts.push((prompt.id, slugs));
+        }
+    }
+    remember_for(conn, "skill", id, before, by, |workflow| {
+        workflow
+            .steps
+            .iter()
+            .chain(workflow.on_failure.iter())
+            .any(|step| loads(&step.skill_ids))
+            || prompts
+                .iter()
+                .any(|(prompt, slugs)| workflow_names(workflow, "prompt", prompt, slugs))
+    })
+}
+
+fn remember_for(
+    conn: &Connection,
+    kind: &str,
+    id: &str,
+    before: &impl serde::Serialize,
+    by: &str,
+    uses: impl Fn(&Workflow) -> bool,
+) -> anyhow::Result<()> {
+    let mut users = Vec::new();
+    for workflow in crate::db::workflows::list_workflows(conn)? {
+        if !workflow.enabled
+            && uses(&workflow)
+            && crate::db::workflow_edits::off_since_a_human_version(conn, &workflow.id)?
+        {
+            users.push(workflow.id);
+        }
+    }
+    let before = serde_json::to_value(before)?;
+    crate::db::workflow_edits::remember(conn, &users, kind, id, &before, by)
+}
+
 /// Disables the given workflows; returns how many were still enabled.
 pub fn disable_workflows(conn: &Connection, ids: &[String]) -> anyhow::Result<usize> {
     let mut disabled = 0;
