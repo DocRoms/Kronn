@@ -26,6 +26,8 @@ use crate::models::{
 };
 use crate::AppState;
 
+pub mod quota;
+
 /// A running row with no sign of life for this long is flagged `stalled`. Long
 /// enough that a model thinking through a hard step is not flagged on every
 /// poll, short enough that a wedged one is noticed within the quarter hour.
@@ -54,6 +56,7 @@ pub fn default_sources() -> Vec<Box<dyn ActivitySource>> {
         Box::new(WorkflowApprovalSource),
         Box::new(TaskWorkerSource),
         Box::new(AuditSource),
+        Box::new(quota::PausedSource),
     ]
 }
 
@@ -121,6 +124,7 @@ fn running_row(
         last_activity_at: None,
         stalled: false,
         wake_at: None,
+        quota: None,
         link,
         actions,
     }
@@ -313,11 +317,8 @@ impl ActivitySource for WorkflowRunSource {
                 if awaits_gate {
                     row.compartment = ActivityCompartment::NeedsDecision;
                 }
-                if let Some(quota) = run.quota {
-                    row.wake_at = quota.wake_at;
-                    if !quota.step_name.is_empty() {
-                        row.detail = Some(quota.step_name);
-                    }
+                if run.status == RunStatus::WaitingQuota {
+                    quota::workflow(ctx.conn, &run, &mut row);
                 }
                 Some(row)
             })
@@ -423,11 +424,13 @@ impl ActivitySource for TaskWorkerSource {
     fn collect(&self, ctx: &ActivityContext<'_>) -> Result<Vec<ActivityRow>> {
         let mut stmt = ctx.conn.prepare(
             "SELECT e.id, e.task_id, t.task_number, t.title, e.status, e.created_at,
-                    j.last_progress_at, p.name, j.status
+                    j.last_progress_at, p.name, j.status, j.last_error, j.available_at,
+                    COALESCE(c.display_name,e.worker_agent_type), COALESCE(e.worker_served_model, e.worker_model), e.dispatch_job_id
                FROM task_executions e
                JOIN planning_tasks t ON t.id = e.task_id
                JOIN orchestration_runs r ON r.id = e.orchestration_run_id
                LEFT JOIN agent_dispatch_jobs j ON j.id = e.dispatch_job_id
+               LEFT JOIN external_api_connections c ON c.id=e.worker_connection_id
                LEFT JOIN projects p ON p.id = r.project_id
               WHERE e.status IN ('Pending', 'Provisioning', 'Working',
                                  'Integrating', 'Validating', 'Applying')",
@@ -444,13 +447,33 @@ impl ActivitySource for TaskWorkerSource {
                     row.get::<_, Option<String>>(6)?,
                     row.get::<_, Option<String>>(7)?,
                     row.get::<_, Option<String>>(8)?,
+                    row.get::<_, Option<String>>(9)?,
+                    row.get::<_, Option<String>>(10)?,
+                    row.get::<_, Option<String>>(11)?,
+                    row.get::<_, Option<String>>(12)?,
+                    row.get::<_, Option<String>>(13)?,
                 ))
             })?
             .collect::<std::result::Result<Vec<_>, _>>()?;
         Ok(rows
             .into_iter()
             .map(
-                |(id, task_id, number, title, status, created, progress, project, dispatch)| {
+                |(
+                    id,
+                    task_id,
+                    number,
+                    title,
+                    status,
+                    created,
+                    progress,
+                    project,
+                    dispatch,
+                    error,
+                    wake,
+                    provider,
+                    model,
+                    job,
+                )| {
                     // KT-1714 — `Working` with a dispatch still `Pending` waits for a
                     // worker slot: nothing runs yet, so nothing can be silent.
                     let waiting = status == "Working" && dispatch.as_deref() == Some("Pending");
@@ -477,6 +500,18 @@ impl ActivitySource for TaskWorkerSource {
                     // Only the dispatcher's own progress stamp: a worker with
                     // none reports no continuous signal, which is not a stall.
                     row.last_activity_at = parse_stored(progress).filter(|_| !waiting);
+                    if waiting && error.as_deref().is_some_and(quota::short_wait) {
+                        if let Some(job) = job {
+                            quota::waiting_worker(
+                                &mut row,
+                                &id,
+                                &job,
+                                provider,
+                                model,
+                                parse_stored(wake),
+                            );
+                        }
+                    }
                     row
                 },
             )

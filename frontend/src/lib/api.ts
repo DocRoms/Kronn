@@ -1016,6 +1016,8 @@ export interface HealthInfo {
 /** KT-1658 — the attention center: everything running in Kronn, derived on read. */
 export const activity = {
   overview: () => api<ActivityOverview>('GET', '/activity'),
+  resumeWorker: (executionId: string, dispatchId: string) =>
+    api<boolean>('POST', `/activity/workers/${encodeURIComponent(executionId)}/resume/${encodeURIComponent(dispatchId)}`),
 };
 
 export const health = {

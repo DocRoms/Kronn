@@ -192,7 +192,7 @@ describe('Dashboard — the permanent activity bell (KT-1658)', () => {
     const item = await screen.findByTestId('activity-row');
     expect(item).toHaveTextContent('PR Review v3.4');
     expect(item).toHaveTextContent('En pause');
-    expect(item).toHaveTextContent('Reprise automatique à');
+    expect(item).toHaveTextContent('Reprise automatique le');
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: /Reprendre maintenant/ })); });
     expect(workflowsApi.resumeRun).toHaveBeenCalledWith('run-paused');
   });

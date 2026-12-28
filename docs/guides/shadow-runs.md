@@ -72,7 +72,7 @@ A comparison means something only if the step loads a known version.
 - **Quick Prompts.** An Agent step linked to a Quick Prompt has a version
   picker next to it (`quick_prompt_version`); unset, the step follows the
   latest version.
-  [src: file: backend/src/models/workflows.rs:988#quick_prompt_version]
+  [src: file: backend/src/models/workflows.rs:1054#quick_prompt_version]
 
 ## Set up the shadows of a step
 
@@ -104,7 +104,7 @@ usage. Kronn checks the token and cost budgets when the shadow ends.
 Mark every step that posts, sends or writes outside Kronn (a message, a ticket,
 an API call) with **Acts outside Kronn**, under the step's advanced settings.
 That is the step's `external_effect` flag.
-[src: file: backend/src/models/workflows.rs:895#external_effect]
+[src: file: backend/src/models/workflows.rs:961#external_effect]
 
 Kronn rejects shadows on these steps and on Gates when you save. If a workflow
 bypasses validation, an Agent step marked `external_effect` records its shadows

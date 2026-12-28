@@ -136,9 +136,9 @@ entry is an arrival like any other.
   when A → B → A never committed B, and Back to the first entry keeps its key.
   `[src: file: frontend/src/main.tsx:53-58#useTransitions]`
   `[src: file: frontend/src/routes/DiscussionsRoute.tsx#addressed]`
-  `[src: file: frontend/src/routes/DiscussionsRoute.tsx:101#addressToken]`
-  `[src: file: frontend/src/pages/DiscussionsPage.tsx:240-244#addressToken]`
-  `[src: file: frontend/src/pages/DiscussionsPage.tsx:2415-2424#addressToken]`
+  `[src: file: frontend/src/routes/DiscussionsRoute.tsx:102#addressToken]`
+  `[src: file: frontend/src/pages/DiscussionsPage.tsx:243-247#addressToken]`
+  `[src: file: frontend/src/pages/DiscussionsPage.tsx:2419-2428#addressToken]`
 - **Open in a new tab** — anything that opens a view with an address opens it
   in a new tab on Ctrl/Cmd/Shift-click or a middle click, and in this tab on a
   plain click. The dashboard tabs, the run-card links and an Artifact's
@@ -224,7 +224,7 @@ screen. A synchronous per-action guard as well as the disabled button prevents a
 double stop; a failure shows a localized alert and allows an explicit retry. See
 [activity-navigation.md](../gotchas/activity-navigation.md).
 [src: file: frontend/src/components/activity/ActivityPanel.tsx#ActivityPanel]
-[src: file: frontend/src/components/activity/ActivityPanel.tsx:212#SidePanelShell]
+[src: file: frontend/src/components/activity/ActivityPanel.tsx:229#SidePanelShell]
 [src: file: frontend/src/components/SidePanelShell.tsx:69#landmark]
 
 ### Three sections by urgency, one scroll
@@ -238,10 +238,10 @@ double stop; a failure shows a localized alert and allows an explicit retry. See
 Each section is hidden while it is empty; with all three empty the panel says so.
 One row of category chips at the top filters every section. Out of scope here and
 later: the notification history page (KT-1126) and the event bus (KT-1176).
-[src: file: frontend/src/components/activity/ActivityPanel.tsx:180-181#needs_decision]
+[src: file: frontend/src/components/activity/ActivityPanel.tsx:197-198#needs_decision]
 [src: file: frontend/src/components/activity/RecentSection.tsx#RecentSection]
 [src: file: frontend/src/lib/activity.ts#ACTIVITY_COMPARTMENTS]
-[src: file: frontend/src/components/activity/__tests__/ActivityPanel.test.tsx:331#tabs]
+[src: file: frontend/src/components/activity/__tests__/ActivityPanel.test.tsx:394#tabs]
 
 ### One endpoint, one generic row, no store
 
@@ -255,8 +255,8 @@ the UI), `last_activity_at`, a `stalled` flag, a `wake_at` for a paused row, a t
 deep link (`discussion`, `workflow` + run, `project`, `planning_task`, resolved by the
 UI's route table so no path is spelled in the backend) and a list of actions. An action
 names a UI handler (`stop_dispatch`, `cancel_workflow_run`, `resume_workflow_run`,
-`cancel_audit`, `cancel_task_execution`) that makes the same call the page's own button
-makes; a handler the build does not know hides its button. The panel renders only those
+`cancel_audit`, `cancel_task_execution`, `resume_agent_turn`, `resume_worker`,
+`resume_audit`). The panel hides a button if its handler is unavailable. The panel renders only those
 generic facts, so **a new kind of row is one new `ActivitySource` in the backend and
 nothing in the panel**: a backend test injects one, and a frontend test renders a row
 type no locale file names.
@@ -279,6 +279,32 @@ sources are unaffected. The route is operator-only: it is not on the bridge-toke
 table.
 [src: file: backend/src/api/activity.rs#AgentTurnSource]
 [src: file: backend/src/api/activity.rs#overview]
+
+### Provider quota pauses (KT-1828)
+
+The bell shows one paused row under **In progress** for each resumable checkpoint.
+The optional `quota` field carries the provider, model and reset time when known.
+The reset is the provider's estimate. The separate `wake_at` is Kronn's scheduled
+retry. A probe without a timer also offers **Resume now**. A checkpoint that
+needs human intervention offers **Resume**. These rows produce no Recent entry.
+[src: file: backend/src/models/activity.rs#ActivityQuota]
+[src: file: frontend/src/components/activity/ActivityPanel.tsx#ActivityRowItem]
+[src: file: frontend/src/lib/activityQuota.ts#resumeAgentTurn]
+
+| Work stopped by a provider | Recovery and ownership |
+| --- | --- |
+| Discussion or room | A failed target keeps its trigger and the remaining prompt chain. Manual retry addresses only this dispatch. The bell asks before replaying a turn unless its error card explicitly reports zero tool rounds. Archived, superseded and worker-owned turns stay out, and so does a refusal 24 hours after it happened or after its announced reset. [src: file: backend/src/db/agent_dispatch.rs:520#enqueue_retry] [src: file: backend/src/api/activity/quota.rs:128#turns] |
+| Workflow and sub-workflow | The parent resumes its waiting step. The pinned leaf identifies the agent and model. A timer or a provider probe can wake the run. Exhausted retries require a person. [src: file: backend/src/workflows/quota_wait.rs:376#waiting_leaf] [src: file: backend/src/workflows/quota_wait.rs:633#NoResetTime] |
+| Workflow batch | Only a batch refused on every item for quota gives its parent a wait. The bell reads the item target and resumes the parent. A standalone or partial batch has no single-item checkpoint here. Retrying the whole batch would replay successful items. [src: file: backend/src/workflows/batch_step.rs:218#quota_wait_of_batch] [src: file: backend/src/db/batch_launch.rs:436#retry_batch_run] |
+| Worker waiting briefly | The timer owns one pending dispatch. The operator can advance that same job once. [src: file: backend/src/api/discussions/agent_fallback.rs:729#wait_for_announced_reset] [src: file: backend/src/api/activity/quota.rs:396-399#prepare_worker] |
+| Escalated worker | The reset sweep or a provider probe reassigns the original worker. The operator route checks the current dispatch and derives the selection from the execution. [src: file: backend/src/db/orchestration.rs:3618#executions_past_quota_reset] [src: file: backend/src/api/orchestration.rs:1849#resume_quota_escalation_after_probe] [src: file: backend/src/api/activity/quota.rs:464-465#resume_worker] |
+| Interrupted worker | When no fallback took over, a pending worker recovery resumes the same execution manually. [src: file: backend/src/api/discussions/runtime.rs:1984#worker_refusal_diagnostic] [src: file: backend/src/api/orchestration.rs:21911#resume_execution] |
+| Audit | The latest interrupted audit with an unaccepted quota failure resumes from its saved run. The live tracker replaces this row during execution. [src: file: backend/src/api/audit/validation.rs:245#with_http_diagnostics] [src: file: backend/src/api/audit/full.rs:4503#resolve_resume_row] |
+
+HTTP actions already have a bounded retry policy. A failed media request may
+have incurred a charge. Neither exposes a safe continuation to the bell.
+[src: file: backend/src/workflows/api_call_executor.rs:725#max_retries]
+[src: file: backend/src/api/media_request_guard.rs:206#retry]
 
 **Stalled** means a running row whose last sign of life is older than 15 minutes
 (`STALL_AFTER_SECS`): « No activity for 21m 00s », a hint to look, not a verdict (the
@@ -396,7 +422,7 @@ command fails or the configured output parser rejects its stdout. A process
 that exits 0 but returns invalid JSON still has a failed run and exit code 0.
 Old records are not backfilled with invented process metadata; timeouts and
 spawn failures have no captured exit code. Signal deaths keep a null code.
-[src: file: backend/src/api/quick_execs.rs:1161-1210#exit_code]
+[src: file: backend/src/api/quick_execs.rs:1172-1221#exit_code]
 [src: file: backend/src/models/shared_runs.rs:37-61#exec_details]
 [src: file: backend/src/db/sql/187_shared_run_exec_details.sql:1-3#exec_details_json]
 [src: file: frontend/src/components/RunStatusCard.tsx:353-368#execDetails]
@@ -736,7 +762,7 @@ is about, never a secret. `GET /api/workflows/{id}/runs?state_key=ticketKey&stat
 returns the newest run carrying that entry, whether it was seeded or written by
 a step, without reading any step output.
 `[src: file: backend/src/api/workflows.rs#validate_initial_run_state]`
-`[src: file: backend/src/api/workflows.rs:9611-9625#list_runs_by_state_visible]`
+`[src: file: backend/src/api/workflows.rs:9772-9786#list_runs_by_state_visible]`
 `[src: file: backend/src/db/workflows.rs#list_runs_by_state_visible]`
 
 **6. Rollback / `on_failure`.** `Workflow.on_failure: Vec<WorkflowStep>` — a separate step list that fires **only** when the run terminates with `RunStatus::Failed`. Skipped on `Cancelled`, `StoppedByGuard`, and Gate `reject`. Templates `{{failed_step.name}}` and `{{failed_step.output}}` are exposed inside on_failure prompts. Migration `041_workflow_on_failure.sql`. The wizard rejects `Gate` inside the rollback list (Notify + Agent + ApiCall accepted).

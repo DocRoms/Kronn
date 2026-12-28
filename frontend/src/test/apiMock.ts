@@ -173,6 +173,7 @@ export function buildApiMock(overrides: PartialDeep<DefaultMock> = {}): DefaultM
     },
 
     activity: {
+      resumeWorker: resolve(true),
       overview: resolve({ rows: [], stall_after_secs: 900, generated_at: '2026-01-01T00:00:00Z', unavailable_sources: [] }),
     },
 

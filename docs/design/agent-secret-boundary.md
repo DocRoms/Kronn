@@ -458,7 +458,7 @@ the user, outside the vault sandbox, with its output returned to the model.
     sources [src: file: backend/src/workflows/exec_step.rs#step_level_refusal_reason].
     A line or step a level approved before the rule is held at run, and the
     approval withdrawn and journaled
-    [src: file: backend/src/api/quick_execs.rs:2364#level_refusal]
+    [src: file: backend/src/api/quick_execs.rs:2375#level_refusal]
     [src: file: backend/src/workflows/exec_step.rs#level_argument_program_refusal].
     Round 13 reads the arguments as the program would: npm resolves an
     abbreviated or aliased subcommand (`npm exe curl` is `npm exec curl`)
@@ -644,7 +644,7 @@ the user, outside the vault sandbox, with its output returned to the model.
     (sandboxed, withdrawn with the level), and a human's unproved save that would write back an
     approval withdrawn since its read (a revoke landing in between) is refused
     as a change since the read; one that sends no such approval is written
-    [src: file: backend/src/api/workflows.rs:5778#unproved_human]. The routes
+    [src: file: backend/src/api/workflows.rs:5894#unproved_human]. The routes
     answer a refusal for want of the proof as a 403
     `strong_confirmation_required`, the answer
     `Strong::require` gives [src: file: backend/src/api/workflows.rs#as_proof_refusal].
@@ -791,7 +791,7 @@ the user, outside the vault sandbox, with its output returned to the model.
     [src: file: backend/src/workflows/readiness.rs#STALE_COMMAND_REASON].
     Round 11: such a line can be neither activated nor refused — `/activate`,
     `/refuse-activation` and `activate-batch` refuse it with the same message
-    [src: file: backend/src/api/quick_execs.rs:2065#stale_quick_exec_refusal]:
+    [src: file: backend/src/api/quick_execs.rs:2076#stale_quick_exec_refusal]:
     an activation would look like it worked while the run still refuses it,
     and a refusal would block the wrapper it names, not the program behind
     it. The room card and the notices say « edit the line », and « Tout
@@ -884,7 +884,7 @@ the user, outside the vault sandbox, with its output returned to the model.
   one rule: an agent's unapproved line waits, static or not
   [src: file: backend/src/core/inline_code.rs#quick_exec_approval_needed].
   The run refuses it before resolving any value or starting the program, with
-  the « en attente d'activation » message [src: file: backend/src/api/quick_execs.rs:1285#saved_quick_exec_waiting].
+  the « en attente d'activation » message [src: file: backend/src/api/quick_execs.rs:1296#saved_quick_exec_waiting].
 - Get a level's approval with no sandbox (owner decision, 2026-12-03). When
   `confinement()` is `None` (the owner turned "Protect the Kronn vault from
   agents" off, or the host has neither `sandbox-exec` nor `bwrap`), a level does
@@ -996,7 +996,7 @@ line, and only with a sandbox active.
 *A form save is never an activation.* A human's save goes through one function
 that reads the row once and derives everything from that read: whether the save
 gives an approval (and so asks for the strong proof), the approvals it keeps,
-and the writer [src: file: backend/src/api/quick_execs.rs:876-889#update_from_read@use].
+and the writer [src: file: backend/src/api/quick_execs.rs:887-900#update_from_read@use].
 The write then lands only if the row is still that read, inside its transaction
 [src: file: backend/src/api/quick_execs.rs#still_as_read]: an agent's edit,
 an activation or a level's withdrawal between the read and the write refuses the
@@ -1014,7 +1014,7 @@ save (« a changé »), never approves a row nobody checked.
   agent's line as a human's line.
 - **A level's approval stays the level's.** A save that runs exactly what the
   level approved (a rename, a new description) keeps `approved_by_trust` as
-  stored [src: file: backend/src/api/quick_execs.rs:943#level_keeps]: the line
+  stored [src: file: backend/src/api/quick_execs.rs:954#level_keeps]: the line
   stays under the vault sandbox, and lowering the level still withdraws it. The
   form shows it as « approved by the trust level » with no box, and sends no
   approval for it: what a request carries there is never read as a human's
@@ -1039,7 +1039,7 @@ save (« a changé »), never approves a row nobody checked.
   keep (an empty one) or any change of the run unticks it.
 - **A human's edit keeps the agent's mark.** Whatever the human changes, a line
   an agent wrote stays `agent_written`
-  [src: file: backend/src/api/quick_execs.rs:981#agent_written]: « fix the typo
+  [src: file: backend/src/api/quick_execs.rs:992#agent_written]: « fix the typo
   in my line » does not make the agent's code the human's. It runs only after
   `/activate`, or after the form's code box, shown and ticked, with the strong
   proof when an authenticator is enrolled (that tick is the activation). On an

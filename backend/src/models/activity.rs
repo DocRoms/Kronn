@@ -75,6 +75,7 @@ pub enum ActivityActionKind {
     ResumeNow,
     /// Shows, inside the row, what agents changed, then re-enables (KT-2089).
     ReviewChanges,
+    Resume,
 }
 
 /// An existing action a row offers. `id` names the UI handler that performs it
@@ -86,6 +87,23 @@ pub struct ActivityAction {
     pub kind: ActivityActionKind,
     #[serde(default)]
     pub args: BTreeMap<String, String>,
+}
+
+/// A provider refusal. The announced reset can differ from the actual
+/// wake-up, or Kronn can be probing the provider without a known date.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ActivityQuota {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub provider: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub reset_at: Option<DateTime<Utc>>,
+    pub rechecking: bool,
 }
 
 /// One thing in the attention center.
@@ -131,6 +149,9 @@ pub struct ActivityRow {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub wake_at: Option<DateTime<Utc>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub quota: Option<ActivityQuota>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub link: Option<ActivityLink>,
