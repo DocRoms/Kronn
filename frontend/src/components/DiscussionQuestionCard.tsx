@@ -18,14 +18,15 @@ import { useT } from '../lib/I18nContext';
 import { agentsRefusalText, configRefusalText } from '../lib/agentLaunch';
 import { findFenceProblem, withdrawnKey } from '../lib/questionFence';
 import { canAnswerTogether, draftsOf, holdDraft, useDraftCount } from '../lib/questionDrafts';
-import { QuestionRevealContext } from '../lib/questionReveal';
-import { settingsSectionPath } from '../lib/routes';
+import { QuestionRevealContext, QuestionRoomContext, questionCardSelector } from '../lib/questionReveal';
+import { discussionQuestionPath, settingsSectionPath } from '../lib/routes';
 import { isStrongDeclined } from '../lib/strongConfirm';
 import { refusalWithFallback, localizedRefusal, userError } from '../lib/userError';
 import type {
   AnswerDiscussionQuestionRequest, DiscussionQuestion, DiscussionQuestionAnswer, DiscussionQuestionEvent,
 } from '../types/generated';
 import { AppLink } from './AppLink';
+import { CopyButton } from './ui/CopyButton';
 import { TRUST_SETTINGS_SECTION } from './TrustLevel';
 import './ui/visuallyHidden.css';
 import './DiscussionQuestionCard.css';
@@ -163,6 +164,8 @@ function QuestionBody({
   onOpenSettingsSection?: ((sectionId: string) => void) | undefined;
 }) {
   const { t, tp } = useT();
+  const reveal = useContext(QuestionRevealContext);
+  const linked = useContext(QuestionRoomContext).revealedCard === questionCardSelector(question.id);
   const [selected, setSelected] = useState<string[]>([]);
   const [itemSelections, setItemSelections] = useState<Record<string, string>>({});
   const [text, setText] = useState('');
@@ -393,6 +396,7 @@ function QuestionBody({
       kind="question"
       testId={`disc-question-${question.id}`}
       detail={detail}
+      {...(linked ? { className: 'disc-question-linked' } : {})}
       icon={answered ? <CheckCircle2 /> : declined || cancelled || takenBack ? <MinusCircle /> : <AlertOctagon />}
       title={question.question}
       state={answered ? 'resolved' : declined || cancelled || takenBack ? 'refused' : 'pending'}
@@ -402,8 +406,18 @@ function QuestionBody({
         : withdrawn ? 'disc.question.withdrawnTitle'
         : replaced ? 'disc.question.replacedTitle'
         : 'disc.question.pendingTitle')}
-      meta={(question.task_ref || !settled) && (
+      meta={(
         <>
+          <span className="disc-question-key" data-testid="disc-question-key">
+            <AppLink
+              to={discussionQuestionPath(discussionId, question.key)}
+              onNavigate={reveal ? () => reveal(question) : undefined}
+              title={t('disc.question.keyLink')}
+            >
+              <code>{question.key}</code>
+            </AppLink>
+            <CopyButton size="sm" text={question.key} label={t('disc.question.copyKey')} />
+          </span>
           {question.task_ref && (
             <span className="disc-question-task" data-testid="disc-question-task">
               {t('disc.question.blocks', question.task_ref)}

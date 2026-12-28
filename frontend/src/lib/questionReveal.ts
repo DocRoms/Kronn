@@ -8,5 +8,10 @@ export type RevealQuestion = (question: DiscussionQuestion, focusSelectors?: rea
 
 export const QuestionRevealContext = createContext<RevealQuestion | null>(null);
 
+/** The room the thread shows, and the card just brought into view. */
+export const QuestionRoomContext = createContext<{ discussionId: string | null; revealedCard: string | null }>(
+  { discussionId: null, revealedCard: null },
+);
+
 /** The card's own selector, shared by the banner and the card. */
 export const questionCardSelector = (questionId: string) => `[data-testid="disc-question-${questionId}"]`;

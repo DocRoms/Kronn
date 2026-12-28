@@ -53,6 +53,10 @@ async fn an_http_step_posts_and_asks_in_its_room_as_its_agent() {
         assert!(read_back.ok, "{}", read_back.content);
         assert_eq!(read_back.content["matching_count"], 1);
         assert_eq!(read_back.content["questions"][0]["state"], "pending");
+        assert_eq!(
+            read_back.content["questions"][0]["link"],
+            "/discussions/room-a?question=scope"
+        );
         let pending = call(tools.as_ref(), "disc_question_list", json!({})).await;
         assert_eq!(pending.content["questions"][0]["key"], "scope");
         let absent = call(tools.as_ref(), "disc_question_list", json!({"key": "nope"})).await;

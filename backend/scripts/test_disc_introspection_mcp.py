@@ -509,7 +509,7 @@ class DiscussionQuestionReadTests(unittest.TestCase):
             self.assertEqual(pending["matching_count"], 55)
             self.assertTrue(pending["truncated"])
             answered = self.mod.call_disc_question_list({"key": "resolved"})
-            self.assertEqual(answered["questions"], [rows[-1]])
+            self.assertEqual(answered["questions"], [{**rows[-1], "link": "/discussions/room?question=resolved"}])
             self.assertFalse(answered["truncated"])
             self.assertEqual(self.mod.call_disc_question_list({"key": "absent"})["questions"], [])
             self.assertTrue(all(call == mock.call("GET", "/api/discussions/room/questions") for call in http.call_args_list))
@@ -526,12 +526,14 @@ class DiscussionQuestionReadTests(unittest.TestCase):
             self.mod, "_http", return_value={"success": True, "data": {"questions": rows, "pending_count": 2}}
         ):
             read = self.mod.call_disc_question_list({"key": "scope"})
-            self.assertEqual(read["questions"], [rows[3]])
+            # KT-2151 — the address leads to the live card, so an earlier round has none.
+            self.assertEqual(read["questions"], [{**rows[3], "link": "/discussions/room?question=scope"}])
             self.assertEqual(read["previous_rounds"], [rows[0], rows[2]])
             self.assertEqual(read["matching_count"], 1)
             self.assertFalse(read["truncated"])
             pending = self.mod.call_disc_question_list({})
-            self.assertEqual(pending["questions"], [rows[1], rows[3]])
+            self.assertEqual([q["link"] for q in pending["questions"]],
+                             ["/discussions/room?question=other", "/discussions/room?question=scope"])
             self.assertNotIn("previous_rounds", pending)
         manual = self.mod.TOOL_MANUALS["disc_question_list"]
         for contract in ["opens a new round", "previous_rounds", "still waiting for an answer is refused",
@@ -572,7 +574,7 @@ class DiscussionQuestionReadTests(unittest.TestCase):
         ):
             self.assertEqual(self.mod.call_disc_question_list({})["questions"], [])
             read = self.mod.call_disc_question_list({"key": "settled"})
-        self.assertEqual(read["questions"], [cancelled])
+        self.assertEqual(read["questions"], [{**cancelled, "link": "/discussions/room?question=settled"}])
         self.assertIsNone(read["questions"][0]["answer"])
         self.assertEqual(read["pending_count"], 0)
         manual = self.mod.TOOL_MANUALS["disc_question_list"]

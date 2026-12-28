@@ -1,7 +1,7 @@
 import { ToolCallsGroup } from './ToolCallsGroup';
 import { stripAcpToolMarkers } from '../lib/acpToolMarkers';
 import { shortcutLabel } from '../lib/platformKeys';
-import { PAGE_PATHS, projectPath, settingsSectionPath, type ProjectLocation, type SettingsIntent } from '../lib/routes';
+import { PAGE_PATHS, projectPath, questionAddressOf, settingsSectionPath, type ProjectLocation, type SettingsIntent } from '../lib/routes';
 import { newTabClickProps } from '../lib/newTabNavigation';
 import { messageShortLabel } from '../lib/discussionUiUtils';
 import { queueMarkdownUpgrade } from '../lib/markdownUpgradeQueue';
@@ -52,6 +52,7 @@ import { MessageAttachments } from './MessageAttachments';
 import { Message } from './Message';
 import type { MessageActionSet } from './messageKinds';
 import { CodeBlock } from './CodeBlock';
+import { LinkText, MessageInlineCode, QuestionAddressLink } from './QuestionLinks';
 import { languageOfClass } from '../lib/diff-syntax';
 import { ConfirmDialog } from './ui/ConfirmDialog';
 import { CopyButton } from './ui/CopyButton';
@@ -1983,7 +1984,8 @@ function UserMentionChip() {
   );
 }
 
-function MarkdownLink({ href, children }: MdProps) {
+function MarkdownLink({ href, children: text }: MdProps) {
+  const children = <LinkText>{text}</LinkText>;
   const { mentionColors } = useLocalIdentity();
   const { t } = useT();
   const discussionAgent = useContext(MentionDiscussionAgentContext);
@@ -1991,6 +1993,8 @@ function MarkdownLink({ href, children }: MdProps) {
   if (href === USER_MENTION_URL) {
     return <UserMentionChip />;
   }
+  const questionAddress = questionAddressOf(href);
+  if (questionAddress) return <QuestionAddressLink address={questionAddress}>{children}</QuestionAddressLink>;
   if (href === '#kronn-all') {
     return (
       <span className="disc-agent-mention-chip disc-all-mention-chip">
@@ -2174,7 +2178,7 @@ const mdComponents = {
   ul: ({ children }: MdProps) => <ul>{children}</ul>,
   ol: ({ children }: MdProps) => <ol>{children}</ol>,
   li: ({ children }: MdProps) => <li>{children}</li>,
-  code: ({ className, children }: MdProps) => <code className={className}>{children}</code>,
+  code: ({ className, children }: MdProps) => <MessageInlineCode className={className}>{children}</MessageInlineCode>,
   pre: ({ children }: MdProps) => {
     const { language, code } = fencedCode(children);
     return <CodeBlock code={code} language={language} />;

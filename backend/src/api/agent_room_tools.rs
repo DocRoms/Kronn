@@ -205,6 +205,15 @@ impl KronnToolExecutor {
             Ok(Value::Array(questions)) => questions,
             _ => return fail(call, "could not serialise the room's questions"),
         };
+        // KT-2151: ids and keys hold no character an address escapes.
+        let linked = |mut question: Value| {
+            question["link"] = format!(
+                "/discussions/{room}?question={}",
+                question["key"].as_str().unwrap_or_default()
+            )
+            .into();
+            question
+        };
         let mut matches: Vec<Value> = questions
             .into_iter()
             .filter(|question| match key {
@@ -214,7 +223,7 @@ impl KronnToolExecutor {
             .collect();
         if key.is_some() {
             // KT-2085 — the rounds of a key, oldest first: the latest is the live card.
-            let latest: Vec<Value> = matches.pop().into_iter().collect();
+            let latest: Vec<Value> = matches.pop().map(linked).into_iter().collect();
             let cut = matches.len().saturating_sub(PREVIOUS_ROUNDS_SHOWN);
             return ok(
                 call,
@@ -227,12 +236,14 @@ impl KronnToolExecutor {
                 }),
             );
         }
-        let shown = matches.len().saturating_sub(50);
+        let total = matches.len();
+        let shown = total.saturating_sub(50);
+        let questions: Vec<Value> = matches.drain(shown..).map(linked).collect();
         ok(
             call,
             json!({
-                "questions": matches[shown..],
-                "matching_count": matches.len(),
+                "questions": questions,
+                "matching_count": total,
                 "pending_count": pending_count,
                 "truncated": shown > 0,
             }),

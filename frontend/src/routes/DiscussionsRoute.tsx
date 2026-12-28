@@ -3,7 +3,7 @@ import { useLocation, useParams, useSearchParams } from 'react-router';
 import { useIsMobile } from '../hooks/useMediaQuery';
 import { useKronnNavigate } from '../hooks/useKronnNavigate';
 import { useDashboardContext } from '../lib/dashboardContext';
-import { DISCUSSION_MESSAGE_PARAM, type DashboardPage, type DiscussionsIntent } from '../lib/routes';
+import { DISCUSSION_MESSAGE_PARAM, DISCUSSION_QUESTION_PARAM, type DashboardPage, type DiscussionsIntent } from '../lib/routes';
 import { DiscussionsPage } from '../pages/DiscussionsPage';
 import { useLocationIntent } from './useLocationIntent';
 
@@ -20,6 +20,7 @@ export function DiscussionsRoute() {
   // New on every navigation: renews the request below (see `addressToken`).
   const location = useLocation();
   const messageId = discussionId ? search.get(DISCUSSION_MESSAGE_PARAM) : null;
+  const questionKey = discussionId ? search.get(DISCUSSION_QUESTION_PARAM) : null;
   const [intent, consumeIntent] = useLocationIntent<DiscussionsIntent>();
   const { setDiscPrefill, setActiveDiscussionId } = ctx;
   // An arrival from Planning: this discussion's Git panel, on a workspace.
@@ -127,6 +128,7 @@ export function DiscussionsRoute() {
       onActiveDiscussionChange={handleActiveDiscussionChange}
       initialActiveDiscussionId={discussionId ?? (isMobile ? null : ctx.restorableDiscussionId)}
       initialMessageId={messageId}
+      questionKey={questionKey}
       lastSeenMsgCount={ctx.lastSeenMsgCount}
       mcpConfigs={ctx.mcpOverview.configs}
       mcpIncompatibilities={ctx.mcpOverview.incompatibilities}

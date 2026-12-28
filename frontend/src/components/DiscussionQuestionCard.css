@@ -17,6 +17,31 @@
   font-weight: 500;
 }
 
+/* KT-2151 — the name an agent calls the card by. */
+.disc-question-key {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--kr-sp-1);
+  min-width: 0;
+  color: var(--kr-text-tertiary);
+  font-size: var(--kr-fs-2xs);
+}
+
+.disc-question-key a {
+  color: inherit;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.disc-question-key a:hover {
+  text-decoration: underline;
+}
+
+.disc-question-linked {
+  outline: 2px solid var(--kr-accent);
+  outline-offset: 2px;
+}
+
 /* KT-2287 — the room's other open cards, one click away. */
 .disc-question-nav {
   display: inline-flex;
