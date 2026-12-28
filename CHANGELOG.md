@@ -213,6 +213,8 @@ Release notes for 0.9.3 and earlier are available in the
 
 ### Fixed
 
+- Discussions: access notes and agent error cards use the same text size as
+  messages (KT-2542).
 - Workflows: a workflow turned off by an agent's edit says so in the activity
   panel, shows what the agent changed next to the version you had running, and can
   be re-enabled there. If anything changed since you read it, Kronn shows the new

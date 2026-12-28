@@ -5610,6 +5610,8 @@ button.disc-contact-open {
 
 .disc-model-error-content > p {
   margin: 0;
+  font-size: var(--kr-fs-md);
+  line-height: 1.55;
 }
 
 /* ── Context raise stepper on an oversized-prompt card ─── */
