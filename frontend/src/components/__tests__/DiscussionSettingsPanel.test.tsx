@@ -24,6 +24,13 @@ import type { Discussion, Skill, AgentProfile, Directive, Project } from '../../
 
 const noop = () => {};
 
+/** The choice once its mode is read: it is shown disabled until then. */
+async function enabledRadio(name: string) {
+  const radio = await screen.findByRole('radio', { name });
+  await waitFor(() => expect(radio).not.toBeDisabled());
+  return radio;
+}
+
 beforeEach(() => {
   // The skill picker reads its lists when it opens (KT-923).
   vi.mocked(skillsApi.list).mockReset();
@@ -195,7 +202,7 @@ describe('DiscussionSettingsPanel — collapsed context sections', () => {
     renderPanel();
     const defaultMode = await screen.findByRole('radio', { name: 'disc.agentHandoffMode.default' });
     expect(defaultMode).toBeDisabled();
-    expect(screen.getByText('disc.agentHandoffGlobalOff')).toBeInTheDocument();
+    expect(await screen.findByText('disc.agentHandoffGlobalOff')).toBeInTheDocument();
     expect(screen.getByText('disc.agentHandoffCliUnaffected')).toBeInTheDocument();
   });
 
@@ -219,8 +226,7 @@ describe('DiscussionSettingsPanel — collapsed context sections', () => {
     update.mockResolvedValueOnce(undefined);
     renderPanel();
 
-    const blocked = await screen.findByRole('radio', { name: 'disc.agentHandoffMode.disabled' });
-    expect(blocked).not.toBeDisabled();
+    const blocked = await enabledRadio('disc.agentHandoffMode.disabled');
     expect(screen.getByText('disc.agentHandoffChainLimited')).toBeInTheDocument();
     fireEvent.click(blocked);
 
@@ -238,7 +244,7 @@ describe('DiscussionSettingsPanel — collapsed context sections', () => {
     vi.mocked(discussionsApi.update).mockRejectedValueOnce(new ApiRequestError('DB error', 'discussion_update'));
     const toast = vi.fn();
     renderPanel(makeDiscussion(), { toast });
-    const unlimited = await screen.findByRole('radio', { name: 'disc.agentHandoffMode.unlimited' });
+    const unlimited = await enabledRadio('disc.agentHandoffMode.unlimited');
     fireEvent.click(unlimited);
     await waitFor(() => expect(toast).toHaveBeenCalledWith('refusal.discussionUpdate', 'error'));
     expect(unlimited).not.toBeChecked();
@@ -263,7 +269,7 @@ describe('DiscussionSettingsPanel — collapsed context sections', () => {
     vi.mocked(discussionsApi.update).mockResolvedValueOnce(undefined);
     renderPanel();
 
-    fireEvent.click(await screen.findByRole('radio', { name: 'disc.agentHandoffMode.unlimited' }));
+    fireEvent.click(await enabledRadio('disc.agentHandoffMode.unlimited'));
 
     expect(discussionsApi.update).toHaveBeenCalledWith('d-1', {
       agent_handoffs_disabled: false,
@@ -279,6 +285,7 @@ describe('DiscussionSettingsPanel — collapsed context sections', () => {
     renderPanel();
 
     const select = await screen.findByLabelText('disc.executionVariableRetention') as HTMLSelectElement;
+    await waitFor(() => expect(select).not.toBeDisabled());
     expect(select.value).toBe('inherit');
 
     await act(async () => { fireEvent.change(select, { target: { value: '7' } }); });

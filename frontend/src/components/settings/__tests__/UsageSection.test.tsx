@@ -245,10 +245,9 @@ describe('UsageSection — mount', () => {
   it('handles a usage.get failure without crashing the card', async () => {
     usageApi.get.mockRejectedValueOnce(new Error('boom'));
     render(<UsageSection />);
-    await waitFor(() => expect(usageApi.get).toHaveBeenCalled());
+    expect(await screen.findByTestId('usage-error')).toHaveTextContent('usage.errorRead');
     // The card stays mounted — no throw escaped to the test.
     expect(screen.getByTestId('usage-section')).toBeDefined();
-    expect(screen.getByTestId('usage-error')).toHaveTextContent('usage.errorRead');
   });
 
   it('turns a missing ccusage binary into a useful state', async () => {

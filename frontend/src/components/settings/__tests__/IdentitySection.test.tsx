@@ -53,6 +53,8 @@ const t = (key: string, ...args: (string | number)[]) =>
   args.length ? `${key}(${args.join('|')})` : key;
 
 beforeEach(() => {
+  // A test that shows the declared proxy asks for the code on mount.
+  contacts.inviteCode.mockReset().mockResolvedValue('kronn:me@192.168.1.10:3140');
   // Reasonable defaults — tests override per-case.
   config.getServerConfig.mockResolvedValue({
     domain: null, port: 3140, max_concurrent_agents: 5, auth_enabled: true,
