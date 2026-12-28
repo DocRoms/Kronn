@@ -738,7 +738,7 @@ describe('DiscussionPlanPanel', () => {
       fireEvent.click(await screen.findByTestId('orch-exec-approve'));
       const dialog = screen.getByRole('dialog', { name: 'orch.exec.approve' });
       fireEvent.click(within(dialog).getByRole('button', { name: 'orch.exec.approve' }));
-      await waitFor(() => expect(screen.getByTestId('orch-exec-status')).toHaveTextContent('Integrating'));
+      await waitFor(() => expect(screen.getByTestId('orch-exec-status')).toHaveTextContent('orch.exec.status.integrating'));
       expect(screen.queryByTestId('orch-exec-approve')).toBeNull();
     });
 
