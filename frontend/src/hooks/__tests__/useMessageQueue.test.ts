@@ -1,3 +1,4 @@
+import { requireAt } from '../../test/requireAt';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { useMessageQueue, type QueuedMessage, type QueuedMessageControl } from '../useMessageQueue';
@@ -21,6 +22,18 @@ describe('useMessageQueue — durable outbox', () => {
     vi.useRealTimers();
   });
 
+  it('keeps the UUID version, variant and random bits without crypto.randomUUID', () => {
+    vi.stubGlobal('crypto', { getRandomValues: (bytes: Uint8Array) => bytes.fill(0xff) });
+    try {
+      const { result, unmount } = renderHook(() => useMessageQueue({ discId: 'd1', onPersist: vi.fn(async () => {}) }));
+      act(() => { result.current.enqueue('offline', [punctual('Codex')]); });
+      expect(requireAt(result.current.queue, 0).id).toBe('ffffffff-ffff-4fff-bfff-ffffffffffff');
+      unmount();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('persists a stable UUID before asking the backend to accept it', async () => {
     let persistedBeforeCall: QueuedMessage[] = [];
     const onPersist = vi.fn(async (discId: string) => {
@@ -32,7 +45,8 @@ describe('useMessageQueue — durable outbox', () => {
       result.current.enqueue('first', [punctual('Codex')]);
     });
 
-    const durableId = (JSON.parse(localStorage.getItem(key('d1')) ?? '[]') as QueuedMessage[])[0].id;
+    const stored: QueuedMessage[] = JSON.parse(localStorage.getItem(key('d1')) ?? '[]');
+    const durableId = requireAt(stored, 0).id;
     expect(durableId).toMatch(/^[0-9a-f]{8}-[0-9a-f-]{27}$/i);
     await waitFor(() => expect(onPersist).toHaveBeenCalledTimes(1));
     expect(persistedBeforeCall).toEqual([
@@ -62,7 +76,7 @@ describe('useMessageQueue — durable outbox', () => {
       status: 'failed',
       error: 'backend offline',
     }));
-    const stableId = result.current.queue[0].id;
+    const stableId = requireAt(result.current.queue, 0).id;
 
     await act(async () => {
       vi.advanceTimersByTime(2_000);
@@ -115,12 +129,12 @@ describe('useMessageQueue — durable outbox', () => {
       { initialProps: { discId: 'd1' } },
     );
     act(() => { result.current.enqueue('belongs to d1'); });
-    const d1Id = result.current.queue[0].id;
+    const d1Id = requireAt(result.current.queue, 0).id;
 
     rerender({ discId: 'd2' });
     expect(result.current.queue).toEqual([]);
     act(() => { result.current.enqueue('belongs to d2'); });
-    expect(result.current.queue[0].id).not.toBe(d1Id);
+    expect(requireAt(result.current.queue, 0).id).not.toBe(d1Id);
 
     rerender({ discId: 'd1' });
     expect(result.current.queue).toEqual([
@@ -138,7 +152,7 @@ describe('useMessageQueue — durable outbox', () => {
     const { result } = renderHook(() => useMessageQueue({ discId: 'd1', onPersist }));
     act(() => { result.current.enqueue('one'); });
     await waitFor(() => expect(result.current.queue[0]?.status).toBe('sending'));
-    const id = result.current.queue[0].id;
+    const id = requireAt(result.current.queue, 0).id;
 
     act(() => result.current.removeQueued(id));
     expect(result.current.queue).toHaveLength(1);
@@ -164,12 +178,12 @@ describe('useMessageQueue — durable outbox', () => {
     const { result } = renderHook(() => useMessageQueue({ discId: 'd1', onPersist, prepareBeforePersist: true }));
     act(() => { result.current.enqueue('first'); });
     await waitFor(() => expect(onPersist).toHaveBeenCalledTimes(1));
-    const firstId = result.current.queue[0].id;
-    expect(result.current.queue[0].status).toBe('preparing');
+    const firstId = requireAt(result.current.queue, 0).id;
+    expect(requireAt(result.current.queue, 0).status).toBe('preparing');
     act(() => { result.current.removeQueued(firstId); result.current.enqueue('second'); });
     await waitFor(() => expect(onPersist).toHaveBeenCalledTimes(2));
-    expect(controls[0].signal.aborted).toBe(true);
-    expect(controls[0].beginPersist()).toBe(false);
+    expect(requireAt(controls, 0).signal.aborted).toBe(true);
+    expect(requireAt(controls, 0).beginPersist()).toBe(false);
     await waitFor(() => expect(result.current.queue).toEqual([]));
   });
 

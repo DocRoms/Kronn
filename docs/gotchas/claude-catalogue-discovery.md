@@ -85,7 +85,7 @@ fixtures and mocked UI APIs; they do not assert an authorized billable call.
 [src: file: backend/src/core/model_catalog/mod.rs#claude_refresh_preserves_manual_tiers_http_namespace_and_last_good_on_failure]
 [src: file: backend/src/db/model_catalog.rs#disappearance_downgrades_to_cached_never_deletes]
 [src: file: backend/src/db/model_catalog.rs#mark_unavailable_then_reappear_reactivates]
-[src: file: frontend/src/hooks/__tests__/useModelCatalogSnapshot.test.tsx:25-107#refreshes]
+[src: file: frontend/src/hooks/__tests__/useModelCatalogSnapshot.test.tsx:26-108#refreshes]
 [src: file: frontend/src/components/settings/__tests__/AgentsSection.catalog.test.tsx:77-100#Fable]
 
 Integration tests link the production library: its unit-test discovery override

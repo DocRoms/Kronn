@@ -1,3 +1,4 @@
+import { requireAt } from '../../test/requireAt';
 import { renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { WsMessage } from '../../types/generated';
@@ -9,7 +10,7 @@ vi.mock('../useWebSocket', () => ({
 
 import { useLivePageDataPush } from '../useLivePageDataPush';
 
-const send = (message: WsMessage) => handlers[handlers.length - 1](message);
+const send = (message: WsMessage) => requireAt(handlers, -1)(message);
 
 beforeEach(() => { handlers.length = 0; });
 

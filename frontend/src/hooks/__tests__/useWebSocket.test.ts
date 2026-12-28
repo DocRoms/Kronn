@@ -1,3 +1,4 @@
+import { requireAt } from '../../test/requireAt';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
 import { base64Url, resetWebSocketForTests, useWebSocket } from '../useWebSocket';
@@ -83,7 +84,7 @@ describe('useWebSocket', () => {
 
     // Simulate open
     act(() => {
-      MockWebSocket.instances[0].simulateOpen();
+      requireAt(MockWebSocket.instances, 0).simulateOpen();
     });
 
     expect(result.current.connected).toBe(true);
@@ -94,7 +95,7 @@ describe('useWebSocket', () => {
     vi.mocked(getApiBase).mockReturnValue('http://127.0.0.1:43140');
     renderHook(() => useWebSocket(vi.fn()));
 
-    expect(MockWebSocket.instances[0].url).toBe('ws://127.0.0.1:43140/api/ws');
+    expect(requireAt(MockWebSocket.instances, 0).url).toBe('ws://127.0.0.1:43140/api/ws');
   });
 
   it('calls onConnect on the first connect AND on every reconnect (re-sync hook)', () => {
@@ -103,15 +104,15 @@ describe('useWebSocket', () => {
     renderHook(() => useWebSocket(handler, onConnect));
 
     // First connect → re-sync once.
-    act(() => { MockWebSocket.instances[0].simulateOpen(); });
+    act(() => { requireAt(MockWebSocket.instances, 0).simulateOpen(); });
     expect(onConnect).toHaveBeenCalledTimes(1);
 
     // Drop the socket → backoff (1s) → a new socket → re-sync AGAIN (this is
     // what catches messages/presence missed during a backend rebuild).
-    act(() => { MockWebSocket.instances[0].close(); });
+    act(() => { requireAt(MockWebSocket.instances, 0).close(); });
     act(() => { vi.advanceTimersByTime(1000); });
     expect(MockWebSocket.instances).toHaveLength(2);
-    act(() => { MockWebSocket.instances[1].simulateOpen(); });
+    act(() => { requireAt(MockWebSocket.instances, 1).simulateOpen(); });
     expect(onConnect).toHaveBeenCalledTimes(2);
   });
 
@@ -119,7 +120,7 @@ describe('useWebSocket', () => {
     const handler = vi.fn();
     renderHook(() => useWebSocket(handler));
 
-    const ws = MockWebSocket.instances[0];
+    const ws = requireAt(MockWebSocket.instances, 0);
     act(() => ws.simulateOpen());
 
     const presenceMsg = JSON.stringify({
@@ -148,7 +149,7 @@ describe('useWebSocket', () => {
       ({ onMessage, onConnect }) => useWebSocket(onMessage, onConnect),
       { initialProps: { onMessage: firstMessage, onConnect: firstConnect } },
     );
-    const socket = MockWebSocket.instances[0];
+    const socket = requireAt(MockWebSocket.instances, 0);
 
     rerender({ onMessage: secondMessage, onConnect: secondConnect });
     act(() => socket.simulateOpen());
@@ -165,7 +166,7 @@ describe('useWebSocket', () => {
     const handler = vi.fn();
     renderHook(() => useWebSocket(handler));
 
-    const ws = MockWebSocket.instances[0];
+    const ws = requireAt(MockWebSocket.instances, 0);
     act(() => ws.simulateOpen());
     act(() => ws.simulateMessage('not json'));
 
@@ -176,7 +177,7 @@ describe('useWebSocket', () => {
     const handler = vi.fn();
     renderHook(() => useWebSocket(handler));
 
-    const ws = MockWebSocket.instances[0];
+    const ws = requireAt(MockWebSocket.instances, 0);
     // Default JSDOM location is http://localhost:3000
     expect(ws.url).toContain('/api/ws');
     expect(ws.url).not.toContain('token=');
@@ -186,7 +187,7 @@ describe('useWebSocket', () => {
     const handler = vi.fn();
     const { result } = renderHook(() => useWebSocket(handler));
 
-    const ws = MockWebSocket.instances[0];
+    const ws = requireAt(MockWebSocket.instances, 0);
     act(() => ws.simulateOpen());
     expect(result.current.connected).toBe(true);
 
@@ -204,7 +205,7 @@ describe('useWebSocket', () => {
     const handler = vi.fn();
     const { unmount } = renderHook(() => useWebSocket(handler));
 
-    const ws = MockWebSocket.instances[0];
+    const ws = requireAt(MockWebSocket.instances, 0);
     act(() => ws.simulateOpen());
 
     unmount();
@@ -221,7 +222,7 @@ describe('useWebSocket', () => {
     const handler = vi.fn();
     renderHook(() => useWebSocket(handler));
 
-    const ws = MockWebSocket.instances[0];
+    const ws = requireAt(MockWebSocket.instances, 0);
     expect(ws.url).not.toContain('token');
     expect(ws.url).not.toContain('my-secret-token');
     expect(ws.protocols).toEqual(['kronn', `kronn.auth.${base64Url('my-secret-token')}`]);
@@ -238,11 +239,11 @@ describe('useWebSocket', () => {
     const handler = vi.fn();
     renderHook(() => useWebSocket(handler));
 
-    const ws = MockWebSocket.instances[0];
+    const ws = requireAt(MockWebSocket.instances, 0);
     act(() => ws.simulateOpen());
 
     expect(ws.sent).toHaveLength(1);
-    const parsed = JSON.parse(ws.sent[0]);
+    const parsed = JSON.parse(requireAt(ws.sent, 0));
     expect(parsed.type).toBe('presence');
     expect(parsed.from_invite_code).toBe('');
     expect(parsed.online).toBe(true);
@@ -252,7 +253,7 @@ describe('useWebSocket', () => {
     const handler = vi.fn();
     renderHook(() => useWebSocket(handler));
 
-    const ws = MockWebSocket.instances[0];
+    const ws = requireAt(MockWebSocket.instances, 0);
     act(() => ws.simulateOpen());
 
     // After open: Presence already sent (test above).
@@ -262,14 +263,14 @@ describe('useWebSocket', () => {
     act(() => { vi.advanceTimersByTime(30000); });
     expect(ws.sent).toHaveLength(2);
 
-    const parsed = JSON.parse(ws.sent[1]);
+    const parsed = JSON.parse(requireAt(ws.sent, 1));
     expect(parsed.type).toBe('ping');
     expect(typeof parsed.timestamp).toBe('number');
   });
 
   it('closes a half-open socket when its heartbeat is not acknowledged', () => {
     renderHook(() => useWebSocket(vi.fn()));
-    const ws = MockWebSocket.instances[0];
+    const ws = requireAt(MockWebSocket.instances, 0);
     act(() => ws.simulateOpen());
 
     act(() => { vi.advanceTimersByTime(30_000); });
@@ -283,7 +284,7 @@ describe('useWebSocket', () => {
 
   it('keeps the socket open when the matching heartbeat receives a pong', () => {
     renderHook(() => useWebSocket(vi.fn()));
-    const ws = MockWebSocket.instances[0];
+    const ws = requireAt(MockWebSocket.instances, 0);
     act(() => ws.simulateOpen());
     act(() => { vi.advanceTimersByTime(30_000); });
     const ping = JSON.parse(ws.sent.at(-1) ?? '{}') as { timestamp?: number };
@@ -300,11 +301,11 @@ describe('useWebSocket', () => {
 
   it('ignores a stale close callback after a replacement socket exists', () => {
     renderHook(() => useWebSocket(vi.fn()));
-    const stale = MockWebSocket.instances[0];
+    const stale = requireAt(MockWebSocket.instances, 0);
     act(() => stale.simulateOpen());
     act(() => stale.close());
     act(() => { vi.advanceTimersByTime(1_000); });
-    const current = MockWebSocket.instances[1];
+    const current = requireAt(MockWebSocket.instances, 1);
     act(() => current.simulateOpen());
 
     act(() => stale.close());
@@ -319,7 +320,7 @@ describe('useWebSocket', () => {
     const { unmount } = renderHook(() => useWebSocket(handler));
 
     // WS[0] created on mount
-    const ws0 = MockWebSocket.instances[0];
+    const ws0 = requireAt(MockWebSocket.instances, 0);
     act(() => ws0.simulateOpen());
 
     // First disconnect — backoff starts at 1s
@@ -342,14 +343,14 @@ describe('useWebSocket', () => {
     renderHook(() => useWebSocket(handler));
 
     // Connect, disconnect, wait for reconnect
-    act(() => MockWebSocket.instances[0].simulateOpen());
-    act(() => MockWebSocket.instances[0].close());
+    act(() => requireAt(MockWebSocket.instances, 0).simulateOpen());
+    act(() => requireAt(MockWebSocket.instances, 0).close());
     act(() => { vi.advanceTimersByTime(1100); });
     expect(MockWebSocket.instances).toHaveLength(2);
 
     // Successful reconnect — backoff should reset
-    act(() => MockWebSocket.instances[1].simulateOpen());
-    act(() => MockWebSocket.instances[1].close());
+    act(() => requireAt(MockWebSocket.instances, 1).simulateOpen());
+    act(() => requireAt(MockWebSocket.instances, 1).close());
 
     // Should reconnect after 1s again (not 2s), because backoff was reset
     act(() => { vi.advanceTimersByTime(1100); });
@@ -360,7 +361,7 @@ describe('useWebSocket', () => {
     const handler = vi.fn();
     renderHook(() => useWebSocket(handler));
 
-    const ws = MockWebSocket.instances[0];
+    const ws = requireAt(MockWebSocket.instances, 0);
     act(() => ws.simulateOpen());
 
     // Presence message
@@ -375,7 +376,7 @@ describe('useWebSocket', () => {
     })));
 
     expect(handler).toHaveBeenCalledTimes(2);
-    expect(handler.mock.calls[0][0].type).toBe('presence');
-    expect(handler.mock.calls[1][0].type).toBe('pong');
+    expect(requireAt(handler.mock.calls, 0)[0].type).toBe('presence');
+    expect(requireAt(handler.mock.calls, 1)[0].type).toBe('pong');
   });
 });

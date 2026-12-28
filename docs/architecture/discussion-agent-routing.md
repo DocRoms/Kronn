@@ -121,7 +121,7 @@ New and migrated sessions start both cursors at the room's current tip.
 | Successful edit/resend | Replaces the message's target list atomically with the content revision and creates at most one new durable job per absent listed target. |
 | Federation/catch-up | The ordered target list travels with live messages and revision events. A frame from an older peer that carries only `target_agents` is read as plain `agent` targets, and the stored `target_agent` is the first target. |
 [src: file: frontend/src/hooks/useMessageQueue.ts#QueuedMessage]
-[src: file: frontend/src/hooks/useMessageQueue.ts:195-269#processingDiscsRef@use]
+[src: file: frontend/src/hooks/useMessageQueue.ts:196-270#processingDiscsRef@use]
 [src: file: frontend/src/hooks/useMessageQueue.ts#enqueue]
 [src: file: backend/src/db/discussions.rs#insert_user_message_with_dispatches]
 [src: file: backend/src/db/agent_dispatch.rs#recover_after_restart]

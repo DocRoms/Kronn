@@ -63,12 +63,12 @@ export function useMatrixDecode(target: string, active: boolean): string {
       // Build the next display string in a single pass.
       let out = '';
       for (let i = 0; i < target.length; i++) {
-        const ch = target[i];
+        const ch = target.charAt(i);
         // Always preserve whitespace + already-settled chars.
         if (settled.has(i) || /\s/.test(ch)) {
           out += ch;
         } else {
-          out += MATRIX_CHARS[Math.floor(Math.random() * MATRIX_CHARS.length)];
+          out += MATRIX_CHARS.charAt(Math.floor(Math.random() * MATRIX_CHARS.length));
         }
       }
       setDisplay(out);
@@ -97,7 +97,11 @@ function shuffleIndices(n: number): number[] {
   const arr = Array.from({ length: n }, (_, i) => i);
   for (let i = arr.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1));
-    [arr[i], arr[j]] = [arr[j], arr[i]];
+    const left = arr[i];
+    const right = arr[j];
+    if (left === undefined || right === undefined) continue;
+    arr[i] = right;
+    arr[j] = left;
   }
   return arr;
 }

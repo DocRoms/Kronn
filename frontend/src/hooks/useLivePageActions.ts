@@ -78,9 +78,11 @@ function launchKey(actionRef: string, bindingKey: string): string {
 }
 
 function sameLaunches(left: LivePageAction[], right: LivePageAction[]): boolean {
-  return left.length === right.length && left.every((launch, index) =>
-    launch.id === right[index].id && launch.state === right[index].state
-      && launch.updated_at === right[index].updated_at);
+  return left.length === right.length && left.every((launch, index) => {
+    const other = right[index];
+    return other !== undefined && launch.id === other.id && launch.state === other.state
+      && launch.updated_at === other.updated_at;
+  });
 }
 
 /**

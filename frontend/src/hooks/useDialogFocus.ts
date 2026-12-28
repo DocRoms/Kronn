@@ -163,13 +163,15 @@ export function useDialogFocus<T extends HTMLElement = HTMLDivElement>(options: 
       const lost = current === null || current === document.body;
       if (!lost && !node.contains(current)) return;
       const items = focusableIn(node);
-      if (items.length === 0) {
+      const first = items[0];
+      const last = items.at(-1);
+      if (!first || !last) {
         event.preventDefault();
-        node.focus();
+        // The last control can disappear after initial focus (e.g. while saving).
+        if (!node.hasAttribute('tabindex')) node.setAttribute('tabindex', '-1');
+        placeFocus(node);
         return;
       }
-      const first = items[0];
-      const last = items[items.length - 1];
       if (lost) {
         event.preventDefault();
         (event.shiftKey ? last : first).focus();
