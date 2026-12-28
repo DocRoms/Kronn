@@ -93,7 +93,7 @@ ID in either view. Each measurement describes this fixture only.
    injected context and sends the content to `ReactMarkdown` with
    `remark-gfm` and `remark-emoji`.
    [src: file: frontend/src/components/MessageBubble.tsx#MessageBody]
-   [src: file: frontend/src/components/MessageBubble.tsx:2469-2475#ReactMarkdown]
+   [src: file: frontend/src/components/MessageBubble.tsx:2472-2478#ReactMarkdown]
    A mounted message can first render as plain text and upgrade to Markdown
    near the viewport or when the browser is idle. Messages outside the
    current page skip this work until mounted.

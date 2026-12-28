@@ -103,6 +103,8 @@ function sessionContinuityHint(
 }
 
 const RE_AUTH_ERROR = /api.?key|invalid.*key|key.*not.*config|authenticat|unauthori|login|sign.?in/i;
+/** What the backend writes when an agent process ended on an error: its raw line, or the headline it leads with. */
+const RE_AGENT_EXIT_ERROR = /^\[Agent exited with error\]|^⚠️ \*\*Expired session or invalid API key/;
 const RE_PARTIAL_RESPONSE = /Réponse partielle.*interrompu|Timeout d'inactivité/i;
 const EDIT_TEXTAREA_MAX_HEIGHT = 160;
 
@@ -1402,7 +1404,8 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
             ))}
           </div>
         )}
-        {!modelError && RE_AUTH_ERROR.test(msg.content) && (
+        {/* Only a failed turn: an answer that talks about a login is not a missing key. */}
+        {!modelError && !isUser && (msg.kind === 'failure' || RE_AGENT_EXIT_ERROR.test(msg.content)) && RE_AUTH_ERROR.test(msg.content) && (
           <div className="disc-auth-error-cta">
             <button className="disc-scan-btn" style={{ fontSize: 11, padding: '5px 12px' }} {...newTabClickProps(PAGE_PATHS.settings)} onClick={() => onNavigate('settings')}>
               <Key size={11} /> {t('disc.overrideKey')}
