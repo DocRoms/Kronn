@@ -113,6 +113,7 @@ describe('deep links', () => {
 
   it('reveals the run of a workflow link', () => {
     expect(activityLinkPath({ target: 'workflow', id: 'wf-1', run_id: 'r1' })).toContain('r1');
+    expect(activityLinkPath({ target: 'project_audit', id: 'p1' })).toMatch(/p1\/audit$/);
   });
 
   it('opens each target through the typed navigation', () => {

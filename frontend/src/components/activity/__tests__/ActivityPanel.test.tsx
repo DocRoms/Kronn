@@ -406,6 +406,24 @@ describe('ActivityPanel — three sections by urgency (KT-2247)', () => {
     expect(screen.getAllByRole('group', { name: 'Filtrer par catégorie' })).toHaveLength(1);
   });
 
+  it('says what a finished audit waits for, and opens it', () => {
+    const audit = (detail?: string) => row({
+      id: 'audit_validations:p1', type: 'audit_validation', compartment: 'needs_decision', state: 'paused', title: 'Site',
+      link: detail === undefined ? { target: 'project_audit', id: 'p1' } : { target: 'discussion', id: 'val' },
+      ...(detail === undefined ? {} : { detail }),
+    });
+    renderPanel([audit('11')]);
+    expect(screen.getByTestId('activity-waiting')).toHaveTextContent(/Site.*Validation de l'audit.*11 questions à trancher/);
+    cleanup();
+    renderPanel([audit('0')]);
+    expect(screen.getByTestId('activity-row-detail')).toHaveTextContent('Discussion de validation à poursuivre');
+    cleanup();
+    const { onOpenLink } = renderPanel([audit()]);
+    expect(screen.getByTestId('activity-row-detail')).toHaveTextContent("Discussion terminée, voir l'audit");
+    fireEvent.click(screen.getByText('Site'));
+    expect(onOpenLink).toHaveBeenCalledWith({ target: 'project_audit', id: 'p1' });
+  });
+
   it('words a paused schedule in the interface language (KT-2339)', () => {
     renderPanel([row({
       id: 'workflow_approvals:wf-2', type: 'workflow_paused', compartment: 'needs_decision', state: 'paused',

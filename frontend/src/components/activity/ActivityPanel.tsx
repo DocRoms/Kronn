@@ -386,6 +386,10 @@ function ActivityRowItem({ row, now, busy, stale = false, error, handlers, onOpe
     // KT-2339 — a paused schedule carries the stored summary: worded here.
     : row.type === 'workflow_paused' && row.detail
     ? localizeAutoDisableSummary(row.detail, '', t)
+    // A finished audit counts the questions waiting in its validation discussion.
+    : row.type === 'audit_validation'
+    ? (!row.detail ? t('activity.detail.auditReady')
+      : Number(row.detail) > 0 ? tp('activity.detail.auditQuestions', Number(row.detail)) : t('activity.detail.auditDiscussion'))
     : row.detail;
   const reviewed = cause && lineCount > 0 ? cause : null;
   const silentFor = row.last_activity_at ? formatDuration(now - new Date(row.last_activity_at).getTime()) : null;

@@ -19,6 +19,7 @@ use axum::{extract::State, Json};
 use chrono::{DateTime, Duration, Utc};
 use rusqlite::Connection;
 
+use crate::core::uplink;
 use crate::models::{
     ActivityAction, ActivityActionKind, ActivityCompartment, ActivityLink, ActivityLinkTarget,
     ActivityOverview, ActivityRow, ActivityState, ApiErrorCode, ApiResponse, AuditProgress,
@@ -56,6 +57,7 @@ pub fn default_sources() -> Vec<Box<dyn ActivitySource>> {
         Box::new(WorkflowApprovalSource),
         Box::new(TaskWorkerSource),
         Box::new(AuditSource),
+        Box::new(AuditValidationSource),
         Box::new(quota::PausedSource),
     ]
 }
@@ -569,6 +571,22 @@ impl ActivitySource for AuditSource {
                 row
             })
             .collect())
+    }
+}
+
+/// A finished audit nobody validated yet. The audit's own crate decides it.
+pub struct AuditValidationSource;
+
+impl ActivitySource for AuditValidationSource {
+    fn name(&self) -> &'static str {
+        "audit_validations"
+    }
+
+    fn collect(&self, ctx: &ActivityContext<'_>) -> Result<Vec<ActivityRow>> {
+        match uplink::linked::<uplink::AuditsAwaitingValidation>() {
+            Some(waiting) => waiting.0(ctx.conn, ctx.audits),
+            None => Ok(Vec::new()),
+        }
     }
 }
 

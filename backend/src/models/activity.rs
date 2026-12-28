@@ -52,6 +52,8 @@ pub enum ActivityLinkTarget {
     /// `id` is the workflow whose lines awaiting approval the review opens on.
     WorkflowReview,
     Project,
+    /// The Audit tab of the project.
+    ProjectAudit,
     PlanningTask,
 }
 

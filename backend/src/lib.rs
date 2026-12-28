@@ -133,6 +133,7 @@ pub fn missing_uplinks() -> Vec<&'static str> {
         name::<uplink::AgentMessageIngest>(),
         name::<uplink::MessageQuestionIngest>(),
         name::<uplink::PageActionIngest>(),
+        name::<uplink::AuditsAwaitingValidation>(),
         name::<uplink::TaskExecutionLookup>(),
         name::<uplink::TaskDodAdoption>(),
         name::<uplink::TrustWithdrawal>(),
