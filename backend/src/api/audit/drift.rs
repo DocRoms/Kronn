@@ -1604,6 +1604,7 @@ pub(crate) async fn run_partial_pipeline(
                     }
                     let validation_warning = super::validation::with_http_diagnostics(
                         success, validation_warning, &process.captured_stderr(),
+                        agent_launcher.step_model(&agent_type, audit_tier).as_deref(),
                     );
                     if let Some(w) = validation_warning {
                         let ev = serde_json::json!({
@@ -2068,7 +2069,7 @@ pub(crate) async fn run_partial_pipeline(
                     tracing::error!("Failed to record the cost of partial audit step {step}: {e}");
                 }
             }
-            if let Some(model) = agent_launcher.run_model(&agent_type, audit_tier).await {
+            if let Some(model) = agent_launcher.run_model(&agent_type, audit_tier) {
                 if recorded_model.as_deref() != Some(model.as_str()) {
                     let (run_id, value) = (audit_run_id.clone(), model.clone());
                     match state.db.with_conn(move |conn| crate::db::audit_runs::set_run_model(conn, &run_id, &value)).await {

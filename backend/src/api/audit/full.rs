@@ -2483,6 +2483,7 @@ pub async fn full_audit_opened(
 
                     warning = super::validation::with_http_diagnostics(
                         success, warning, &process.captured_stderr(),
+                        agent_launcher.step_model(&agent_type, audit_tier).as_deref(),
                     );
 
                     if let Some(w) = &warning {
@@ -3068,7 +3069,7 @@ pub async fn full_audit_opened(
                     tracing::error!("Failed to record the cost of audit step {step}: {e}");
                 }
             }
-            if let Some(model) = agent_launcher.run_model(&agent_type, audit_tier).await {
+            if let Some(model) = agent_launcher.run_model(&agent_type, audit_tier) {
                 if recorded_model.as_deref() != Some(model.as_str()) {
                     let (run_id, value) = (audit_run_id.clone(), model.clone());
                     match db.with_conn(move |conn| crate::db::audit_runs::set_run_model(conn, &run_id, &value)).await {

@@ -1453,6 +1453,50 @@ async fn a_partial_audit_step_whose_runtime_reports_nothing_is_unknown_not_zero(
     an_acp_step_whose_runtime_reports_nothing_is_unknown_not_zero(Pipeline::Partial).await;
 }
 
+/// A command-line agent is started on the model Settings give the audit's tier,
+/// not on the one the catalogue proposes.
+#[cfg(unix)]
+async fn a_cli_step_runs_the_configured_model(pipeline: Pipeline) {
+    let bin = tempfile::tempdir().unwrap();
+    let project = tempfile::tempdir().unwrap();
+    let args = bin.path().join("args");
+    crate::core::test_mode::write_executable(
+        &bin.path().join("claude"),
+        format!("#!/bin/sh\nprintf '%s\\n' \"$@\" >> '{}'\n", args.display()),
+    );
+    let _environment = ScriptedDirectClaude::install(bin.path());
+    let state = new_state();
+    {
+        let mut config = state.config.write().await;
+        let tiers = &mut config.agents.model_tiers.claude_code;
+        tiers.economy = Some("picked-in-settings".into());
+        tiers.default = Some("picked-in-settings".into());
+        tiers.reasoning = Some("picked-in-settings".into());
+    }
+    add_project(&state, "proj-model", project.path()).await;
+    let _ = launch(&state, pipeline, "proj-model", AgentType::ClaudeCode).await;
+
+    let args = std::fs::read_to_string(&args).expect("the agent was started");
+    assert!(
+        args.contains("--model\npicked-in-settings\n"),
+        "{pipeline:?}: {args}"
+    );
+}
+
+#[cfg(unix)] // runs a POSIX shell script fixture, which Windows cannot exec
+#[tokio::test]
+#[serial_test::serial(acp_adapter_env_toggle)]
+async fn a_cli_step_of_a_full_audit_runs_the_configured_model() {
+    a_cli_step_runs_the_configured_model(Pipeline::Full).await;
+}
+
+#[cfg(unix)] // runs a POSIX shell script fixture, which Windows cannot exec
+#[tokio::test]
+#[serial_test::serial(acp_adapter_env_toggle)]
+async fn a_cli_step_of_a_partial_audit_runs_the_configured_model() {
+    a_cli_step_runs_the_configured_model(Pipeline::Partial).await;
+}
+
 /// Puts a scripted `opencode` first on `PATH` for one test and restores the
 /// environment afterwards, even when the test fails.
 #[cfg(unix)]
