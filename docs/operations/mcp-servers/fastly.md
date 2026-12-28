@@ -8,7 +8,9 @@ for exploration, plus deterministic Fastly API calls for repeatable workflows.
 ## 0. Installation, authentication and readiness
 
 Kronn's image bundles pinned Fastly CLI and MCP binaries. The container reads
-the host CLI profile through the read-only `/host-home` mount. The API broker
+the host CLI profile through the read-only `/host-home` mount. Each CLI call
+works on a private copy, removed when the call ends: the host profile may come
+from another CLI version, and nothing the CLI writes reaches it. The API broker
 resolves `fastly auth token` in memory when a request runs; the token is never
 copied into Kronn's plugin settings, Docker environment, or generated MCP files.
 
