@@ -105,7 +105,7 @@ the stable connection identifier. Re-running a comparison keeps the provider
 and reasoning tier while resolving the model currently mapped to that tier, so
 an unavailable or deliberately replaced model is not forced back into a retry.
 [src: file: frontend/src/lib/externalAgentIdentity.ts#externalAgentTargets]
-[src: file: backend/src/models/quick.rs:509-513#connection_id]
+[src: file: backend/src/models/quick.rs:511-515#connection_id]
 [src: file: frontend/src/lib/compareTargets.ts#CompareTarget]
 [src: file: backend/src/db/batch_launch.rs:477-526#connection_tier_model]
 

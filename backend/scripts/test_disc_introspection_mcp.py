@@ -7132,6 +7132,34 @@ class QuickExecMcpTests(unittest.TestCase):
         description = next(t for t in self.mod.TOOLS if t["name"] == "qe_run")["description"]
         self.assertIn("CSV as an array of objects", description)
 
+    def test_list_keeps_this_project_and_the_shared_ones_and_counts_the_rest(self):
+        saved = [dict(self.existing, id=qe, project_id=project) for qe, project in
+                 (("mine", "proj-1"), ("shared", None), ("theirs", "proj-2"))]
+        self.mod._CURRENT_DISC_META_CACHE.update({
+            "checked": True, "value": {"id": "disc-1", "project_id": "proj-1"},
+        })
+        with mock.patch.object(self.mod, "_restore_room_binding"), mock.patch.object(
+            self.mod, "_http", return_value={"success": True, "data": saved}
+        ):
+            def ids(args):
+                return [row["id"] for row in self.mod.call_qe_list(args)["quick_execs"]]
+            self.assertEqual(ids({}), ["mine", "shared"])
+            self.assertEqual(self.mod.call_qe_list({})["in_other_projects"], 1)
+            self.assertEqual(ids({"project_id": "proj-2"}), ["shared", "theirs"])
+            self.assertEqual(ids({"all_projects": True}), ["mine", "shared", "theirs"])
+            with self.assertRaises(RuntimeError):
+                self.mod.call_qe_list({"all_projects": True, "project_id": "proj-2"})
+
+    def test_a_repeated_command_is_named_before_the_client_cut(self):
+        for onboarded in (True, False):
+            with mock.patch.object(self.mod, "_onboarding_done_for", return_value=onboarded):
+                text = self.mod._handle({
+                    "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {},
+                })["result"]["instructions"]
+            seen = text[:2048]
+            self.assertIn(self.mod.REPEATED_COMMAND_BULLET, seen)
+            self.assertEqual("`kronn_intro`" in seen, not onboarded)
+
     def test_create_inherits_project_and_applies_safe_defaults(self):
         self.mod._CURRENT_DISC_META_CACHE.update({
             "checked": True,

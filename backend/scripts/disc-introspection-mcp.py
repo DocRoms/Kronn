@@ -2278,19 +2278,19 @@ TOOLS = [
     {
         "name": "qe_create_draft",
         "description": (
-            "Save a reusable shell-free CLI collector. Use one bare binary plus a literal "
-            "argv array; shells, paths and command wrappers are rejected. Test with qe_run, "
-            "then reference its id from CollectApiData. Call tool_manual first."
+            "Save a command you will run again: a test, a measure, a capture, a CLI data "
+            "collector. One bare binary plus a literal argv array, {{variables}} for what "
+            "changes; no shell, path or wrapper. Then qe_run. Call tool_manual first."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
                 "name": {"type": "string"},
-                "command": {"type": "string", "description": "Bare binary name, e.g. aws or fastly."},
+                "command": {"type": "string", "description": "Bare binary name."},
                 "args": {"type": "array", "items": {"type": "string"}, "description": "Literal argv values; {{variables}} are allowed."},
                 "output_format": {"type": "string", "enum": ["json", "csv", "text", "lines"]},
                 "timeout_secs": {"type": "integer", "minimum": 1, "maximum": 1800},
-                "variables": {"type": "array", "description": "PromptVariable declarations including source/source_ref/allow_manual_override/control. `project_env` stores `<env.NAME>` only and resolves for the selected project at run start."},
+                "variables": {"type": "array", "description": "`{name, label}`, more in tool_manual. `project_env` stores `<env.NAME>` only, resolved at run start."},
                 "description": {"type": "string"},
                 "icon": {"type": "string"},
                 "project_id": {"type": "string"},
@@ -2719,15 +2719,15 @@ TOOLS = [
     {
         "name": "qe_run",
         "description": (
-            "Execute one saved Quick Exec synchronously. Returns normalized data: JSON as-is, "
-            "CSV as an array of objects, text as a string, or lines as an array. The command "
-            "runs directly without a shell and is bounded to its saved project cwd or a temp cwd."
+            "Run one saved Quick Exec and wait. Returns JSON as-is, CSV as an array of "
+            "objects, text as a string, lines as an array. No shell; cwd is its project's "
+            "or a temporary one."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
                 "qe_id": {"type": "string", "description": "Quick Exec id from qe_list."},
-                "vars": {"type": "object", "description": "Values for declared {{variables}}."},
+                "vars": {"type": "object", "description": "Values of its {{variables}}."},
             },
             "required": ["qe_id"],
         },
@@ -11207,6 +11207,14 @@ HUMAN_DECISION_CARD_BULLET = (
     "`disc_question_list({key})`; only the human answers.\n"
 )
 
+# KT-2742: near the top, like the card. Claude Code cuts the text at 2048 chars.
+REPEATED_COMMAND_BULLET = (
+    "• **A long command to run again → Quick Exec.** For a test, a measure or a capture "
+    "that you or another agent will repeat, look in `qe_list`, or save it once with "
+    "`qe_create_draft`; `qe_run` then reruns it from its id, with only the values that "
+    "change.\n"
+)
+
 # Spawned task workers have neither `disc_append` nor `disc_question_list`.
 HUMAN_DECISION_WORKER_NOTE = (
     " You cannot post a decision card from here: when the human must arbitrate, "
@@ -12134,11 +12142,17 @@ TOOL_MANUALS = {
     ),
     "qe_create_draft": (
         "**DISCOVER → TEST → PERSIST.** Call `qe_list` first. A Quick Exec is a "
-        "saved CLI data collector, not a shell script: `command` is one bare binary "
+        "saved command, not a shell script. It suits what you run several times in a task "
+        "(one test file, a measure, a capture) as well as a workflow's CLI data collector. "
+        "For a test or a build take `output_format:'text'`. Below Full access a person "
+        "activates what an agent saved before it runs: use the command by hand meanwhile. `command` is one bare binary "
         "and every `args[]` entry is one literal argv value. Never use `sh -c`, pipes, "
         "redirections, globs or command substitution. Shells and executable paths are "
         "rejected server-side.\n\n"
-        "Declare every `{{variable}}` used in argv. PromptVariable supports `user_input` "
+        "Declare every `{{variable}}` used in argv: `{\"name\":\"file\",\"label\":\"Test file\"}` "
+        "is enough. `placeholder`, `description`, `required` (true by default), `pattern` "
+        "(a full-match regex), `source`, `source_ref`, `allow_manual_override` and `control` "
+        "are optional. PromptVariable supports `user_input` "
         "(default), or `project_env` with `source_ref:'<env.NAME>'` for a project-bound "
         "collector; `kronn_context` uses `<context.key>`. Discover safe key names through "
         "`mcp_list.configs[].env_keys`; never copy a masked/resolved value. Kronn resolves "
@@ -13795,6 +13809,7 @@ def _handle(req):
                     "values required by the local CLI configuration. Never paste secrets into prompts. "
                     "Your tools, by area:\n"
                     + HUMAN_DECISION_CARD_BULLET
+                    + REPEATED_COMMAND_BULLET
                     + first_contact +
                     "• Opaque IDs: when the user pastes an ID without naming its type, call `resolve_id` FIRST; it returns compact routing context and the object-specific tool to use next.\n"
                     "• Discussions (multi-agent threads): `disc_meta`/`disc_get_message`/`disc_search`/`disc_load_other`/`disc_create`/`disc_append`/`disc_join`/`disc_invite_peer`…\n"
@@ -13805,7 +13820,7 @@ def _handle(req):
                     "• Human-gated Automation proposals: after resolving a real QP/QA/QE/Workflow id and its declared variables through the catalogue/get tools, an agent may emit one `kronn-action` fence with `{\"kind\":\"quick_prompt|quick_api|quick_exec|workflow\",\"target_id\":\"<real id>\",\"project_id\":\"<optional id>\",\"values\":[{\"name\":\"<declared variable>\",\"value\":\"<editable suggestion>\",\"provenance\":\"agent_suggestion\",\"suggested_by\":\"<your alias>\"}]}`. This proposes only: Kronn validates and persists the card, and the human click launches it. Never invent ids/variables or include secret/resolved values.\n"
                     "• Workflows (multi-step pipelines): `workflow_list` (compact) · `workflow_get` (FULL, every step) · `workflow_step_schema` (CANONICAL step schema as an untruncatable result — the closed " + str(len(STEP_TYPES)) + " `step_type`s, per-type fields, runtime contracts and `authoring_doctrine`, which step type to prefer; call before authoring) · `workflow_create_draft` · `workflow_clone`/`workflow_update`/`workflow_set_enabled` · `workflow_trigger`/`workflow_run_status` · run history `workflow_runs`/`workflow_run_get` · `workflow_active_runs`/`workflow_cancel_run`. Agent-step bindings (full CRUD): `skills_list`/`profiles_list`/`directives_list` enumerate valid ids; `skill_get`/`profile_get`/`directive_get` read FULL bodies; `skill_create`/`skill_update`/`skill_delete` (+ `profile_*`/`directive_*`) author & edit custom ones.\n"
                     "• Quick Prompts (reusable prompt templates): `qp_list` (no body) · `qp_get` (FULL incl `prompt_template` — read this to know what a QP does, or to run it yourself) · `qp_create_draft`/`qp_update`/`qp_delete` · `qp_run`/`qp_batch_run`.\n"
-                    "• Quick APIs + API broker: `qa_list`/`qa_run`/`qa_create_draft`/`qa_update` · `mcp_list` → `api_call` (configured plugins, auth injected). Quick Execs: `qe_list`/`qe_run`/`qe_create_draft`/`qe_update` for saved shell-free CLI collectors.\n"
+                    "• Quick APIs + API broker: `qa_list`/`qa_run`/`qa_create_draft`/`qa_update` · `mcp_list` → `api_call` (configured plugins, auth injected). Quick Execs: `qe_list`/`qe_run`/`qe_create_draft`/`qe_update` for saved commands, run without a shell.\n"
                     "• Artifacts (shared HTML reports): `page_list` · `page_get` · `page_create` · `page_update_html` · `page_add_dataset` · `page_delete_dataset`. For a complex brief, offer one summary Artifact. Check project and purpose with page_get. Write only with permission. Resolve or create the Artifact before authoring a `PublishPageData` step. An Artifact button can launch a real QP/QA/QE/Workflow for each data row and shows that row's live state and outcome: `tool_manual({tool: \"page_create\"})`.\n"
                     "• Docs/conventions: `convention_get`. Continual learning: `learning_propose`.\n"
                     "**Navigation rule:** to understand a CAPABILITY, read the relevant tool's description AND `*_get` a REAL, rich example — never infer what the system can do from a single workflow/QP you happened to open.\n\n"

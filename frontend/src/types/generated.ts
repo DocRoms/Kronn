@@ -10095,7 +10095,11 @@ step: string,
  */
 shadow?: string, };
 
-export type PromptVariable = { name: string, label: string, placeholder: string,
+export type PromptVariable = { name: string, label: string,
+/**
+ * An example shown in the empty field. Absent reads as empty (KT-2742).
+ */
+placeholder: string,
 /**
  * Optional human description of what this variable means. Shown in
  * the batch-workflow UI so the user mapping tracker fields to QP
