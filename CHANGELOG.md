@@ -149,6 +149,7 @@ Release notes for 0.9.3 and earlier are available in the
 
 ### Changed
 
+- Agents: `agent_list` answers shortly by default: what can be used now, and why the rest cannot. `detail: true` adds the explanations and the media options. (KT-2745)
 - Projects: the Audit tab says in one sentence where the documentation stands,
   offers one main action, and shows the briefing, the audit and its validation
   on three lines. Steps, maintenance and history fold below. A validation

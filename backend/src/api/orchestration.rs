@@ -23860,6 +23860,9 @@ pub struct TaskWorkerCatalogueRequest {
     /// Asked by the bridge: the form an agent reads. The interface leaves it out.
     #[serde(default)]
     pub compact: bool,
+    /// With `compact`: explanations, connectivity and media options too (KT-2745).
+    #[serde(default)]
+    pub detail: bool,
 }
 
 #[derive(Deserialize)]
@@ -25369,6 +25372,49 @@ pub fn compact_worker_catalogue(
     })
 }
 
+/// KT-2745: what `agent_list` answers unless `detail` is asked. An unavailable
+/// worker keeps its name, its reason codes and its media slots; an available
+/// one drops what `available` already implies.
+pub fn shorten_worker_catalogue(list: &mut serde_json::Value) {
+    for row in list["workers"].as_array_mut().into_iter().flatten() {
+        let Some(row) = row.as_object_mut() else {
+            continue;
+        };
+        for slot in row
+            .get_mut("media")
+            .and_then(|media| media.as_array_mut())
+            .into_iter()
+            .flatten()
+            .filter_map(|slot| slot.as_object_mut())
+        {
+            slot.retain(|key, _| key == "modality" || key == "model");
+        }
+        if row.get("available") == Some(&true.into()) {
+            row.retain(|key, _| {
+                !matches!(key.as_str(), "configured" | "reachable" | "connectivity")
+            });
+            continue;
+        }
+        let has_media = row.contains_key("media");
+        row.retain(|key, _| {
+            matches!(
+                key.as_str(),
+                "label" | "available" | "reasons" | "media" | "media_connection_id"
+            ) || (has_media && key == "reachable")
+        });
+        for reason in row
+            .get_mut("reasons")
+            .and_then(|reasons| reasons.as_array_mut())
+            .into_iter()
+            .flatten()
+        {
+            *reason = reason["code"].take();
+        }
+    }
+    list["detail"] =
+        "agent_list({detail: true}) adds explanations, connectivity and media options.".into();
+}
+
 /// One connection's advertised envelope for one modality.
 ///
 /// Kept beside the catalogue rather than inside it so the builder stays pure:
@@ -25616,6 +25662,9 @@ async fn catalogue_outside_a_discussion(
         Ok(catalogue) => {
             let mut list = compact_worker_catalogue(&catalogue);
             keep_reason_codes_only(&mut list["workers"]);
+            if !request.detail {
+                shorten_worker_catalogue(&mut list);
+            }
             list["outside_discussion"] = "Joined CLIs are not listed, and a reason is its code \
                  alone: the details are read inside a discussion. To generate a media here, \
                  pass `discussion_id` to media_generate (disc_create makes one). A task needs \
@@ -25689,7 +25738,11 @@ pub async fn task_worker_catalogue(
     .await
     {
         Ok(catalogue) => Json(ApiResponse::ok(if request.compact {
-            compact_worker_catalogue(&catalogue)
+            let mut list = compact_worker_catalogue(&catalogue);
+            if !request.detail {
+                shorten_worker_catalogue(&mut list);
+            }
+            list
         } else {
             serde_json::json!(catalogue)
         })),
@@ -30185,6 +30238,42 @@ pub mod tests {
     }
 
     #[test]
+    fn the_short_catalogue_keeps_what_is_needed_to_choose() {
+        let mut catalogue = catalogue_with(&[media_connection(Some("img"), Some("vid"))]);
+        catalogue.workers[0].available = true;
+        catalogue.workers[0].reasons.clear();
+        catalogue.workers[1].available = false;
+        catalogue.workers[1].reasons = vec![fixed_worker_reason("model_unavailable")];
+        let full = compact_worker_catalogue(&catalogue);
+        let mut short = full.clone();
+        shorten_worker_catalogue(&mut short);
+        assert_eq!(short["workers"][0]["worker"], full["workers"][0]["worker"]);
+        assert_eq!(short["workers"][0]["tiers"], full["workers"][0]["tiers"]);
+        assert_eq!(
+            short["workers"][1],
+            serde_json::json!({
+                "label": catalogue.workers[1].label,
+                "available": false,
+                "reasons": ["model_unavailable"],
+            })
+        );
+        // A connection that cannot take a task still generates its media.
+        let media = short["workers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row.get("media").is_some())
+            .unwrap();
+        assert!(media["media_connection_id"].is_string(), "{media}");
+        assert!(media["reachable"].is_boolean(), "{media}");
+        for slot in media["media"].as_array().unwrap() {
+            assert_eq!(slot.as_object().unwrap().len(), 2, "{slot}");
+        }
+        assert!(short["detail"].as_str().unwrap().contains("detail: true"));
+        assert!(short.to_string().len() < full.to_string().len());
+    }
+
+    #[test]
     fn the_compact_catalogue_says_each_refusal_once() {
         let mut catalogue = catalogue_with(&[media_connection(None, None)]);
         let reason = fixed_worker_reason("model_unavailable");
@@ -30402,6 +30491,7 @@ pub mod tests {
                     parent_discussion_id: discussion.into(),
                     project_id: None,
                     compact: false,
+                    detail: false,
                 }),
             )
         };
@@ -30441,6 +30531,7 @@ pub mod tests {
                 parent_discussion_id: "disc-plain".into(),
                 project_id: Some("not-granted".into()),
                 compact: false,
+                detail: false,
             }),
         )
         .await;

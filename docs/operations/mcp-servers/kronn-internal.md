@@ -284,7 +284,7 @@ Without it the execution waits for the provider's announced reset.
 
 ### Request an image or video on the local machine
 
-For example, to generate road textures for a game, use `agent_list` to
+For example, to generate road textures for a game, use `agent_list({detail: true})` to
 check the requested modality and reference support on `local:comfyui`.
 If available, explicitly pass its `media_connection_id` to `media_generate`
 and follow the job with `media_job_status`. The operator chooses the
@@ -992,7 +992,14 @@ human pasting a connection id. The two delegation tools keep that guard.
 alias or display name; a name two connections share is refused rather than
 guessed, and every refusal lists the connections that can generate the
 modality asked for, with their ids.
-Repeated refusals keep their code. `same_detail_as` is the label of the first
+By default the answer is short (0.15.5): an unavailable worker keeps its name and
+its reason codes, an available one its `worker` and models, a media slot its kind
+and model. `agent_list({detail: true})` adds the explanations, `configured`,
+`reachable`, `connectivity` and the options of each media slot; read it before
+choosing a duration or a resolution.
+[src: file: backend/src/api/orchestration.rs#shorten_worker_catalogue]
+
+With `detail`, repeated refusals keep their code. `same_detail_as` is the label of the first
 worker whose reasons or warnings give the same explanation.
 [src: file: backend/src/api/media.rs:157-225#ConnectionReference]
 [src: file: backend/src/db/external_api_connections.rs#ConnectionReference]

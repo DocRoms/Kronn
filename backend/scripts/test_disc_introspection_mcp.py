@@ -1870,6 +1870,15 @@ class TaskExecPrincipalSurfaceTests(unittest.TestCase):
             "parent_discussion_id": "", "compact": True,
         })
 
+    def test_agent_list_asks_for_the_details_only_when_told(self):
+        http = mock.MagicMock(return_value={"success": True, "data": {"workers": []}})
+        with mock.patch.object(self.mod, "_disc_id", return_value="d"), \
+             mock.patch.object(self.mod, "_http", http):
+            self.mod.call_agent_list({"detail": False})
+            self.assertNotIn("detail", http.call_args.args[2])
+            self.mod.call_agent_list({"detail": True})
+            self.assertIs(http.call_args.args[2]["detail"], True)
+
     def test_model_list_forwards_the_filters_it_declares(self):
         declared = next(t for t in self.mod.TOOLS if t["name"] == "model_list")
         args = {"type": "chat", "free": True, "local": False, "usable": True,
