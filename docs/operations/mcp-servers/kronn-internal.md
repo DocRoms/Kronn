@@ -1026,10 +1026,11 @@ The stdio bridge fingerprints the script contents it loaded. Every orchestration
 mutation, including principal review/cancel and worker commit/delivery, passes a
 central freshness guard before any HTTP request; recovery status reads remain
 available while the bridge is stale.
-When a script changes, ordinary tool results include a separate
-`bridge_stale` text block. The first block remains the original receipt.
-Do not resend a successful write. Call `disc_meta({})` without settlement
-or `bridge_info({})` to schedule a reload after that read. A long wait never
+When a script changes, the next tool result includes a separate
+`bridge_stale` text block, once for each state of the bridge. The first block
+remains the original receipt.
+Do not resend a successful write. Call `disc_meta({})` without settlement,
+`bridge_info({})` or `agent_list({})` to schedule a reload after that read. A long wait never
 schedules a reload. If in-place reload is unavailable, disconnect and reconnect
 `kronn-internal` in the CLI's MCP settings, check `bridge_info({})`, then recover
 the room with `disc_find_by_session({})`.
