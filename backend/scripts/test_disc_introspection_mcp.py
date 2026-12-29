@@ -7126,8 +7126,9 @@ class QuickExecMcpTests(unittest.TestCase):
         ) as http:
             out = self.mod.call_qe_list({})
         http.assert_called_once_with("GET", "/api/quick-execs")
-        self.assertEqual(out[0]["command"], "aws")
-        self.assertEqual(out[0]["variables"][0]["name"], "region")
+        self.assertEqual(out["quick_execs"][0]["command"], "aws")
+        self.assertEqual(out["quick_execs"][0]["variables"][0]["name"], "region")
+        self.assertNotIn("in_other_projects", out)
         description = next(t for t in self.mod.TOOLS if t["name"] == "qe_run")["description"]
         self.assertIn("CSV as an array of objects", description)
 

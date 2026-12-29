@@ -150,6 +150,7 @@ Release notes for 0.9.3 and earlier are available in the
 ### Changed
 
 - Agents: `agent_list` answers shortly by default: what can be used now, and why the rest cannot. `detail: true` adds the explanations and the media options. (KT-2745)
+- Agents: `qe_list` gives the Quick Execs of the project and the shared ones, and counts the others. It now answers an object, `quick_execs`. (KT-2743)
 - Agents: after a Kronn update, the notice that the bridge is outdated is given once, and `agent_list` answers instead of being refused. (KT-2744)
 - Projects: the Audit tab says in one sentence where the documentation stands,
   offers one main action, and shows the briefing, the audit and its validation

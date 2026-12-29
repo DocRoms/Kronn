@@ -16,6 +16,13 @@ import { test, expect } from '../fixtures/kronn-fixture';
 import { DashboardPage } from '../pages/DashboardPage';
 
 test.describe('Discussion inline action — launch', () => {
+  let createdQuickExec: string | undefined;
+
+  test.afterEach(async ({ page }) => {
+    if (createdQuickExec) await page.request.delete(`/api/quick-execs/${createdQuickExec}`);
+    createdQuickExec = undefined;
+  });
+
   test('launches a proposed Quick Exec action from a real discussion message and reaches its terminal state', async ({ page }) => {
     const qeResponse = await page.request.post('/api/quick-execs', {
       data: {
@@ -30,6 +37,7 @@ test.describe('Discussion inline action — launch', () => {
     expect(qeResponse.ok()).toBe(true);
     const qe = (await qeResponse.json()) as { data: { id: string } };
     const targetId = qe.data.id;
+    createdQuickExec = targetId;
 
     const discResponse = await page.request.post('/api/disc/create', {
       data: { title: 'E2E inline action', agent: 'ClaudeCode' },
