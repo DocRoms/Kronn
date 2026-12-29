@@ -198,7 +198,7 @@ without a reload.
   idempotency digest excludes the connection on purpose.
 * Discovery: an agent reads which modalities are available from the worker
   catalogue `agent_list` returns — one entry per configured model, absent when
-  nothing is configured, so availability is never asserted on faith. Each entry
+  nothing is configured, so availability is never asserted on faith. With `detail`, each entry
   carries the same envelope the launcher reads (`capabilities`: durations,
   resolutions, ratios, frame positions), so an agent picks a duration the model
   named instead of discovering the list from a refusal.
@@ -244,7 +244,7 @@ is never a refusal: an unreadable catalogue or a field the provider never
 advertises leaves the submission to decide. Resolutions and ratios are compared
 trimmed and case-insensitively, so a caller is never refused over `720P`.
 
-The same read serves both surfaces. `agent_list` sweeps every configured media
+The same read serves both surfaces. `agent_list` (shown with `detail`) sweeps every configured media
 slot concurrently, each under its own 8 s window, and attaches what came back
 [src: file: backend/src/api/orchestration.rs#bounded_media_capabilities]; the catalogue builder
 itself stays pure and is handed the result, like the reachability and quota

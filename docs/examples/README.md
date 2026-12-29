@@ -69,7 +69,7 @@ manual trigger; it asks for its variables at each launch.
   close to impossible even on a good Mac.
 
 Steps ③ and ④ never generate without the brand images: when the model
-cannot take them, the cloud steps see it in `agent_list` and Kronn refuses
+cannot take them, the cloud steps see it in `agent_list({detail: true})` and Kronn refuses
 the local and hybrid steps' request before anything is billed; the step
 then stops and says why. A run starts at most 12 generations
 (`KRONN_WORKFLOW_MEDIA_JOBS_PER_RUN`), and a dry-run Test generates nothing.

@@ -49946,9 +49946,13 @@ async fn the_catalogue_outside_a_discussion_keeps_a_provider_error_to_itself() {
         "the detail exists before the projection"
     );
 
-    let request = serde_json::from_value(serde_json::json!({"compact": true})).unwrap();
-    let Json(outside) = task_worker_catalogue(State(state), Json(request)).await;
-    let list = outside.data.expect("a catalogue").to_string();
-    assert!(!list.contains("sentinel"), "{list}");
-    assert!(list.contains("model_unavailable"), "{list}");
+    for detail in [false, true] {
+        let request =
+            serde_json::from_value(serde_json::json!({"compact": true, "detail": detail})).unwrap();
+        let Json(outside) = task_worker_catalogue(State(state.clone()), Json(request)).await;
+        let list = outside.data.expect("a catalogue").to_string();
+        assert!(!list.contains("sentinel"), "{list}");
+        // The code sits on a model of an unavailable agent: only `detail` has it.
+        assert_eq!(list.contains("model_unavailable"), detail, "{list}");
+    }
 }

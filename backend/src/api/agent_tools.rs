@@ -1422,8 +1422,8 @@ fn orchestration_tool_catalogue() -> Vec<Value> {
     vec![
         tool(
             "agent_list",
-            "List workers and media connections. configured, reachable and available are separate facts. Copy an available worker verbatim to task_exec_prepare. OpenCode needs a joined CLI session. Media slots do not depend on task availability.",
-            json!({"project_id":{"type":"string","description":"Optional target project with code access in this discussion."}}),
+            "List workers and media connections. Copy an available worker verbatim to task_exec_prepare. OpenCode needs a joined CLI session. Media slots do not depend on task availability. `detail` adds explanations and media options.",
+            json!({"project_id":{"type":"string","description":"Optional target project with code access in this discussion."},"detail":{"type":"boolean"}}),
             json!([]),
         ),
         tool(
@@ -1446,7 +1446,7 @@ fn orchestration_tool_catalogue() -> Vec<Value> {
         ),
         tool(
             "media_generate",
-            "Generate an image or a video on a configured media source; returns {job_id, status, model, connection_id}. Never ask a human for the connection: omit it and Kronn picks it or names the candidates. `agent_list`'s `media` gives each source's `capabilities`: take duration, resolution and ratio from there. Billed: keep a clip short. The asset lands in the discussion on its own. A video can start from a picture (`reference_asset_ids`): tool_manual media_generate.",
+            "Generate an image or a video on a configured media source; returns {job_id, status, model, connection_id}. Never ask a human for the connection: omit it and Kronn picks it or names the candidates. `agent_list({detail: true})` gives each source's `capabilities`: take duration, resolution and ratio from there. Billed: keep a clip short. The asset lands in the discussion on its own. A video can start from a picture (`reference_asset_ids`): tool_manual media_generate.",
             json!({
                 "connection_id": {
                     "type": "string",
@@ -3053,10 +3053,14 @@ impl KronnToolExecutor {
                 )
                 .await
                 {
-                    Ok(catalogue) => ok(
-                        call,
-                        crate::api::orchestration::compact_worker_catalogue(&catalogue),
-                    ),
+                    Ok(catalogue) => {
+                        let mut list =
+                            crate::api::orchestration::compact_worker_catalogue(&catalogue);
+                        if call.arguments["detail"] != true {
+                            crate::api::orchestration::shorten_worker_catalogue(&mut list);
+                        }
+                        ok(call, list)
+                    }
                     Err(error) => fail(call, error.to_string()),
                 }
             }
@@ -5539,7 +5543,7 @@ pub const REVIEW_REQUEST_MANUAL: &str = "Start: review_request({head: \"<commit 
 
 /// What the declaration of `media_generate` leaves out: every local model would
 /// otherwise carry it on every turn.
-pub const MEDIA_GENERATE_MANUAL: &str = "The configured slot fixes the model; a modality with no slot is refused. connection_id is only needed when several connections serve the modality. A video can start from a picture of this room: generate it first, then pass its context file id in reference_asset_ids, when agent_list's capabilities.frame_positions lists first_frame or last_frame. reference_mode first_frame or last_frame pins ONE exact picture in a video; reference uses one or more sources, up to the effective max_input_references, and must be named for several. max_input_references only governs reference mode, and null there means unknown, never no. reference_support.blocker names what Kronn or ComfyUI lacks, not a limit of the model. To continue an earlier clip, ask the human to keep its LAST IMAGE from the Assets carousel, then use first_frame. transparent_background: true asks for a PNG image with no background; a model whose catalogue does not announce it is refused before billing; without a readable catalogue the provider decides. Billed: video per second, image per picture. Poll media_job_status only when you need the asset inside this very answer; wake_when_ready tells you when it settles, success or failure: use it when the result drives your next step. Without it the asset still arrives, but you are not told.";
+pub const MEDIA_GENERATE_MANUAL: &str = "The configured slot fixes the model; a modality with no slot is refused. connection_id is only needed when several connections serve the modality. A video can start from a picture of this room: generate it first, then pass its context file id in reference_asset_ids, when capabilities.frame_positions of agent_list({detail: true}) lists first_frame or last_frame. reference_mode first_frame or last_frame pins ONE exact picture in a video; reference uses one or more sources, up to the effective max_input_references, and must be named for several. max_input_references only governs reference mode, and null there means unknown, never no. reference_support.blocker names what Kronn or ComfyUI lacks, not a limit of the model. To continue an earlier clip, ask the human to keep its LAST IMAGE from the Assets carousel, then use first_frame. transparent_background: true asks for a PNG image with no background; a model whose catalogue does not announce it is refused before billing; without a readable catalogue the provider decides. Billed: video per second, image per picture. Poll media_job_status only when you need the asset inside this very answer; wake_when_ready tells you when it settles, success or failure: use it when the result drives your next step. Without it the asset still arrives, but you are not told.";
 
 pub const AGENT_RUN_MANUAL: &str = "Ask: agent_run({target: \"agent:ollama\", model: \"<id>\", prompt: \"...\"}) with a target and model of model_list; no model means the one its owner chose. The agent answers in its own discussion of this project, never above your access level, and does not see this discussion: put what it needs in the prompt. The call waits up to 90 s (wait_secs), then follow with agent_run({run_id}); add prompt to ask more once it answered. state: queued, running, review, blocked, succeeded or stopped; outcome tells a failure from a cancellation; next_call is ready to send, or null when nothing more runs. cost is what the catalogue says before the run; cost_usd and tokens come with the answer when the provider gives them. idempotency_key makes a repeated call safe. Work on code: agent_run({mode: \"code\", target, model?, task_reference: \"KT-1\", base_rev?, validations?}) launches a worker on a ready task with the checks of task_exec_launch, then review it as usual. base_rev is the branch that receives the work: one no checkout holds, never the branch its owner works on; leave it out when the room declares one. An asked agent and a worker cannot start others. Five questions at once per discussion.";
 

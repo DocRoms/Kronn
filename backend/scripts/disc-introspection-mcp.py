@@ -928,12 +928,11 @@ TOOLS = [
     {
         "name": "agent_list",
         "description": (
-            "List workers and media connections. Compare configured, reachable and "
-            "available separately. For task_exec_prepare copy an available worker "
-            "verbatim. OpenCode needs a joined CLI session, not a direct ACP launch. "
-            "Media slots are independent of task availability."
+            "List workers and media connections. For task_exec_prepare copy an available "
+            "worker verbatim. OpenCode needs a joined CLI session. Media slots are "
+            "independent of task availability. `detail` adds explanations and media options."
         ),
-        "inputSchema": {"type": "object", "properties": {"project_id": {"type": "string", "description": "Optional target project with code access in this discussion."}}, "required": []},
+        "inputSchema": {"type": "object", "properties": {"project_id": {"type": "string", "description": "Optional target project with code access in this discussion."}, "detail": {"type": "boolean"}}, "required": []},
     },
     {
         "name": "model_list",
@@ -2463,7 +2462,7 @@ TOOLS = [
                 },
                 "duration_secs": {
                     "type": "integer",
-                    "description": "Video only; from `agent_list` capabilities.",
+                    "description": "Video only; from its `capabilities`.",
                 },
                 "resolution": {
                     "type": "string",
@@ -6822,6 +6821,8 @@ def call_agent_list(args):
     body = {"parent_discussion_id": parent, "compact": True}
     if args.get("project_id") is not None:
         body["project_id"] = args["project_id"]
+    if args.get("detail"):
+        body["detail"] = True
     # Older backends still require the bridge identity on this read.
     # A current backend ignores it.
     source_agent = _agent_type_for_session()
@@ -11399,6 +11400,9 @@ TOOL_MANUALS = {
         "`kind: discussion_agent`, punctual host processes use `kind: agent`, and an "
         "already joined CLI uses `kind: cli` plus its exact `cli_session_id`. Joined CLI "
         "tiers are empty. OpenCode can chat over ACP but direct task launch returns worker_capability. Use the exact joined CLI row.\n\n"
+        "The default answer is short: an unavailable row keeps its name and its reason codes, "
+        "a media slot its kind and model. `agent_list({detail: true})` gives everything "
+        "described below.\n\n"
         "`configured` and `reachable` are independent observations. The strict invariant is "
         "`available => configured && reachable`; a configured provider can be temporarily "
         "down, while a public endpoint such as NVIDIA's catalogue can answer before an "
@@ -11422,7 +11426,8 @@ TOOL_MANUALS = {
         "Provider probes run in parallel under a short global bound. After choosing an "
         "available identity, call `task_exec_prepare` and obey its task-specific refusal "
         "codes before `task_exec_launch`.\n\n"
-        "An entry also carries `media`: one item per configured generation slot, with the "
+        "An entry also carries `media`: one item per configured generation slot. With "
+        "`detail: true`, read before `media_generate`, it has the "
         "`model` and the `capabilities` its provider advertises (`durations_secs`, "
         "`resolutions`, `aspect_ratios`, `frame_positions`, `max_input_references`, "
         "`generate_audio`). Those lists are what `media_generate` accepts — take the "
@@ -12279,11 +12284,11 @@ TOOL_MANUALS["media_generate"] = (
     "Local ComfyUI. When the operator set a ComfyUI model, `agent_list` also "
     "lists `local:comfyui` (alias `comfyui`): images and videos generated on "
     "this machine, billed nothing. Source support depends on the configured "
-    "workflow and installed dependencies: read max_input_references and "
+    "workflow and installed dependencies: with `detail: true`, read max_input_references and "
     "reference_support.blocker. A missing Kronn adapter is not a model's "
     "incapability. It is slow: about a minute for an image, around ten "
     "for two seconds of video, so prefer `wake_when_ready` over `wait`.\n\n"
-    "Parameters come from the model, not from habit. `agent_list` returns one "
+    "Parameters come from the model, not from habit. `agent_list({detail: true})` returns one "
     "entry per configured media slot, each carrying the `capabilities` the "
     "provider advertises: `durations_secs`, `resolutions`, `aspect_ratios`, "
     "`frame_positions`, `max_input_references`, `generate_audio`. Take the "
