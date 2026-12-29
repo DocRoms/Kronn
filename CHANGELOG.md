@@ -11,6 +11,8 @@ Release notes for 0.9.3 and earlier are available in the
 
 ## [Unreleased]
 
+## [0.15.5] - 2026-12-30
+
 ### Added
 
 - Audit tab: when validated docs were edited outside Kronn, « Show the differences » opens them before the docs are approved, and the differences panel follows the light theme. (KT-1497)
@@ -152,7 +154,7 @@ Release notes for 0.9.3 and earlier are available in the
 
 ### Changed
 
-- Agents: below Full access, Claude Code starts in Kronn's permission mode and no longer in the default mode of the user's own settings. A step that ran commands thanks to that mode needs « May edit files » and an isolated run, or Full access. The user's own rules still apply. (KT-2747)
+- Agents: below Full access, Claude Code starts in Kronn's permission mode and no longer in the default mode of the user's own settings. A step that ran commands thanks to that mode needs « May edit files » and an isolated run, or Full access. The user's own rules still apply, except in a step that edits files, which reads none of their settings. (KT-2747)
 - Agents: `agent_list` answers shortly by default: what can be used now, and why the rest cannot. `detail: true` adds the explanations and the media options. (KT-2745)
 - Agents: `qe_list` gives the Quick Execs of the project and the shared ones, and counts the others. It now answers an object, `quick_execs`. (KT-2743)
 - Agents: after a Kronn update, the notice that the bridge is outdated is given once, and `agent_list` answers instead of being refused. (KT-2744)
@@ -233,6 +235,7 @@ Release notes for 0.9.3 and earlier are available in the
 - Agents: without a discussion, `qe_list` finds the project from the working folder of the session. (KT-2749)
 - Automation: a Quick Exec started on demand runs at normal priority, so its measurements are no longer slowed down. Workflow steps stay in the background. (KT-2750)
 - Interface: icons keep their shape in narrow spaces, checkboxes line up with their label, and on a phone the project documentation and the agent of a workflow step use the full width. A step allowed to edit files in an isolated run is no longer said to be unable to. (KT-2751)
+- Site: the version badge opens the release page. It led to a missing page.
 - Audit: below Full access, Codex and Claude Code write the documentation folder they are asked to fill, and nothing else of the project. Codex could write none of it, so its steps failed; a folder that is a link or was replaced during the run is refused with the reason (KT-2734).
 - Audit: Claude Code, Codex and the other command-line agents run each step on the
   model chosen in Settings for the tier; they used the catalogue's own proposal.

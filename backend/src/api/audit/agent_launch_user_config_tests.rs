@@ -614,8 +614,16 @@ async fn a_confined_claude_step_edits_the_documentation_folder_only() {
         std::fs::create_dir(root.join("docs")).unwrap();
         let again = start().await;
         assert_eq!(again.is_err(), open, "{level:?} {bind}");
-        if let Err(reason) = again {
-            assert!(reason.contains("was replaced during the audit"), "{reason}");
+        match again {
+            Err(reason) => {
+                assert!(reason.contains("was replaced during the audit"), "{reason}")
+            }
+            // The agent starts in the background: left unread, it could start in the
+            // next case and be counted there.
+            Ok(mut process) => {
+                while process.next_line().await.is_some() {}
+                assert_eq!(claude.step_arguments().len(), 2, "{level:?} {bind}");
+            }
         }
     }
 }

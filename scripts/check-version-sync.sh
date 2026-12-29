@@ -108,6 +108,31 @@ for readme in README.md README.fr.md; do
     fi
 done
 
+# The contents link follows the « What's new » heading.
+for readme in README.md README.fr.md; do
+    if ! grep -Eq "^- \[.*$VERSION\]\(#.*-${VERSION//./}\)" "$ROOT/$readme"; then
+        fail "$readme contents do not link to what is new in $VERSION"
+    fi
+done
+
+# One prompt for a first install, one for an update to this release.
+check_prompt() {
+    if ! grep -A2 -Fx "**$2**" "$ROOT/$1" | grep -q '^> '; then
+        fail "$1 has no prompt under « $2 »"
+    fi
+}
+check_prompt README.md "First time with Kronn"
+check_prompt README.md "Updating to $VERSION"
+check_prompt README.fr.md "Première fois avec Kronn"
+check_prompt README.fr.md "Mise à jour vers la $VERSION"
+stale_notes="$(
+    grep -hoE 'docs/releases/[0-9]+\.[0-9]+\.[0-9]+-notes\.md' "$ROOT/README.md" "$ROOT/README.fr.md" |
+        sort -u | grep -vxF "docs/releases/$VERSION-notes.md" || true
+)"
+if [ -n "$stale_notes" ]; then
+    fail "the READMEs still link to earlier release notes: $stale_notes"
+fi
+
 if ! grep -Fq "git clone --branch $VERSION " "$ROOT/docs/install.md"; then
     fail "docs/install.md clone instructions do not use $VERSION"
 fi
@@ -121,13 +146,14 @@ if [ -n "$stale_install" ]; then
 fi
 
 for site in site/index.html site/en.html site/es.html site/zh.html; do
-    if ! grep -Fq "v$VERSION" "$ROOT/$site"; then
-        fail "$site does not mention v$VERSION"
+    # Release tags carry no `v`.
+    if ! grep -Fq "/releases/tag/$VERSION\"" "$ROOT/$site"; then
+        fail "$site does not link to the $VERSION release"
     fi
     stale_site="$(
-        grep -Eo 'v[0-9]+\.[0-9]+\.[0-9]+' "$ROOT/$site" |
+        grep -Eo '(v|/releases/tag/v?)[0-9]+\.[0-9]+\.[0-9]+' "$ROOT/$site" |
             sort -u |
-            grep -vx "v$VERSION" || true
+            grep -vxE "(v|/releases/tag/)${VERSION//./\\.}" || true
     )"
     if [ -n "$stale_site" ]; then
         fail "$site still contains stale current-version marker(s): $stale_site"
