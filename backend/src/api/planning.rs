@@ -248,7 +248,8 @@ pub async fn update_task_as(
         .db
         .with_conn(move |connection| {
             let tx = connection.unchecked_transaction()?;
-            let edit = body.request.definition_of_done.is_some();
+            let edit = body.request.definition_of_done.is_some()
+                || body.request.add_definition_of_done.is_some();
             let (mut request, proof) = body.resolve(&tx, &id, bridge, edit);
             let principal = name_principal(&mut request.actor, proof);
             let task = crate::db::planning::update_task_as(&tx, &id, &request, principal)?;

@@ -1180,7 +1180,7 @@ fn build_tool_catalogue() -> Vec<Value> {
             "type": "function",
             "function": {
                 "name": "task_update",
-                "description": "Patch one Planning task by KT reference or UUID. Below Full access, agents can only read a task without a project. A supplied list (`tags`, `project_ids`, `definition_of_done`, `links`) replaces the whole list; omitted fields stay. Use `add_tags`/`remove_tags` for individual tags. Open tasks keep their board tags. A `definition_of_done` edit answers with `dod_adoption`: whether each live execution adopted it (one under review does at request_changes).",
+                "description": "Patch one Planning task by KT reference or UUID. Below Full access, agents can only read a task without a project. A supplied list (`tags`, `project_ids`, `definition_of_done`, `links`) replaces the whole list; omitted fields stay. `add_tags`, `remove_tags` and `add_definition_of_done` change single entries. Open tasks keep their board tags. A `definition_of_done` edit answers with `dod_adoption`: whether each live execution adopted it (one under review does at request_changes).",
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -1197,6 +1197,7 @@ fn build_tool_catalogue() -> Vec<Value> {
                         "add_tags": { "type": "array", "items": { "type": "string" } },
                         "remove_tags": { "type": "array", "items": { "type": "string" } },
                         "definition_of_done": dod,
+                        "add_definition_of_done": { "type": "array" },
                         "links": { "type": "array", "items": { "type": "object" } }
                     },
                     "required": ["task_id"]
@@ -2827,7 +2828,9 @@ impl ToolExecutor for KronnToolExecutor {
                         return fail(call, format!("invalid task_update fields: {error}"))
                     }
                 };
-                let edits_dod = call.arguments.get("definition_of_done").is_some();
+                let edits_dod = ["definition_of_done", "add_definition_of_done"]
+                    .iter()
+                    .any(|field| call.arguments.get(field).is_some());
                 let mut request = request;
                 // This executor never presents a joined CLI session.
                 request.actor.token_declared = true;

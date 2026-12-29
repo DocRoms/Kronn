@@ -496,7 +496,7 @@ TOOLS = [
             "Patch a planning task by KT reference or UUID. Only supplied "
             "fields change; null clears parent_id, blocked_reason. "
             "Projects, tags, DoD and links replace theirs; "
-            "add_tags/remove_tags keep the others."
+            "add_tags, remove_tags and add_definition_of_done keep the others."
         ),
         "inputSchema": {
             "type": "object",
@@ -519,6 +519,7 @@ TOOLS = [
                 "tags": {"type": "array", "items": {"type": "string"}},
                 "add_tags": {"type": "array", "items": {"type": "string"}},
                 "remove_tags": {"type": "array", "items": {"type": "string"}},
+                "add_definition_of_done": {"type": "array", "items": {"type": "object"}},
                 "definition_of_done": {
                     "type": "array",
                     "maxItems": 200,
@@ -5379,11 +5380,11 @@ def call_task_update(args):
         "title", "description", "status", "priority", "parent_id",
         "blocked_reason", "rank", "project_ids", "tags",
         "add_tags", "remove_tags",
-        "definition_of_done", "links",
+        "definition_of_done", "add_definition_of_done", "links",
     ):
         if key in args:
             body[key] = args[key]
-    if "definition_of_done" in body:
+    if "definition_of_done" in body or "add_definition_of_done" in body:
         # An empty replacement can remove a live check. Ordinary edits still
         # work when this launch has no identity to prove.
         try:
@@ -12159,6 +12160,8 @@ TOOL_MANUALS["task_update"] = _DOD_LIMITS + (
     "Omit lists you want to keep. "
     "To change one tag, use `add_tags` and `remove_tags`: they leave every other tag as "
     "it is, so two writers never erase each other's. "
+    "To add a criterion, use `add_definition_of_done: [{sentence}]`: the others keep their "
+    "id, order and check. "
     "`tags` replaces the task's tags, with one exception: a tag of a task board the "
     "open task is a card of stays, so a board row's tags written back never take it "
     "off its board. The receipt then names it in `kept_board_tags` with a note. The "

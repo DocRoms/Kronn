@@ -40,10 +40,74 @@ fn update_request() -> UpdatePlanningTaskRequest {
         tags: None,
         add_tags: None,
         remove_tags: None,
+        add_definition_of_done: None,
         definition_of_done: None,
         links: None,
         actor: PlanningActor::default(),
     }
+}
+
+/// KT-2746 — criteria added one after the other are all kept, and the ones
+/// already there keep their id, order and check.
+#[test]
+fn criteria_are_added_without_touching_the_others() {
+    let conn = connection();
+    let item = |sentence: &str| CreatePlanningDodItem {
+        id: None,
+        sentence: sentence.into(),
+        completed: false,
+        verification: None,
+    };
+    let mut create = request("Growing");
+    create.definition_of_done = vec![item("first"), item("second")];
+    let before = create_task(&conn, &create).unwrap();
+    let id = before.summary.id.clone();
+    let first = before.definition_of_done[0].id.clone();
+    update_dod_item(
+        &conn,
+        &id,
+        &first,
+        &UpdatePlanningDodItemRequest {
+            completed: true,
+            evidence: Some("seen".into()),
+            actor: Default::default(),
+        },
+    )
+    .unwrap();
+    let add = |items: Vec<CreatePlanningDodItem>| UpdatePlanningTaskRequest {
+        add_definition_of_done: Some(items),
+        ..update_request()
+    };
+    // An id that names an existing criterion never rewrites it.
+    let mut named = item("third");
+    named.id = Some(first.clone());
+    update_task(&conn, &id, &add(vec![named])).unwrap();
+    let after = update_task(&conn, &id, &add(vec![item("fourth")])).unwrap();
+    let sentences: Vec<_> = after
+        .definition_of_done
+        .iter()
+        .map(|item| item.sentence.as_str())
+        .collect();
+    assert_eq!(sentences, ["first", "second", "third", "fourth"]);
+    assert_eq!(after.definition_of_done[0].id, first);
+    assert!(after.definition_of_done[0].completed);
+    assert_eq!(
+        after.definition_of_done[0].evidence.as_deref(),
+        Some("seen")
+    );
+    assert_eq!(
+        after.definition_of_done[1].id,
+        before.definition_of_done[1].id
+    );
+
+    let mut both = add(vec![item("x")]);
+    both.definition_of_done = Some(vec![]);
+    assert!(update_task(&conn, &id, &both).is_err());
+    assert!(update_task(&conn, &id, &add(vec![item(" ")])).is_err());
+    let many = (0..MAX_DOD_ITEMS - 3).map(|n| item(&format!("c{n}")));
+    assert!(update_task(&conn, &id, &add(many.collect())).is_err());
+    let kept = get_task(&conn, &id).unwrap().unwrap().definition_of_done;
+    assert_eq!(kept.len(), 4, "a refused edit changes nothing");
 }
 
 #[test]

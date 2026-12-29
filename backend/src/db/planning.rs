@@ -2024,6 +2024,7 @@ fn pin_only(request: &UpdatePlanningTaskRequest) -> Option<bool> {
         add_tags,
         remove_tags,
         definition_of_done,
+        add_definition_of_done,
         links,
         pinned,
         actor: _,
@@ -2040,6 +2041,7 @@ fn pin_only(request: &UpdatePlanningTaskRequest) -> Option<bool> {
         && add_tags.is_none()
         && remove_tags.is_none()
         && definition_of_done.is_none()
+        && add_definition_of_done.is_none()
         && links.is_none();
     pinned.filter(|_| nothing_else)
 }
@@ -2094,6 +2096,12 @@ pub fn update_task_as(
     if let Some(items) = request.definition_of_done.as_ref() {
         validate_dod(items)?;
     }
+    if let Some(added) = request.add_definition_of_done.as_ref() {
+        if request.definition_of_done.is_some() {
+            bail!("`definition_of_done` replaces every criterion: use it alone, or `add_definition_of_done`");
+        }
+        validate_dod(added)?;
+    }
     if let Some(links) = request.links.as_ref() {
         validate_links(links)?;
     }
@@ -2124,6 +2132,31 @@ pub fn update_task_as(
         merged.extend(added);
         tags = Some(normalize_tags(&merged)?);
     }
+    // The same: added to what this transaction reads. A given id would name an
+    // existing criterion, so it is dropped.
+    let grown_dod = match request.add_definition_of_done.as_ref() {
+        Some(added) if !added.is_empty() => {
+            let kept = existing
+                .definition_of_done
+                .iter()
+                .map(|item| CreatePlanningDodItem {
+                    id: Some(item.id.clone()),
+                    sentence: item.sentence.clone(),
+                    completed: item.completed,
+                    verification: Some(item.verification),
+                });
+            let added = added.iter().map(|item| CreatePlanningDodItem {
+                id: None,
+                ..item.clone()
+            });
+            let all: Vec<_> = kept.chain(added).collect();
+            if all.len() > MAX_DOD_ITEMS {
+                bail!(InvalidDod::TooMany(all.len()));
+            }
+            Some(all)
+        }
+        _ => None,
+    };
     let archives = request.status == Some(PlanningTaskStatus::Archived)
         && existing.summary.status != PlanningTaskStatus::Archived;
     if archives {
@@ -2221,7 +2254,7 @@ pub fn update_task_as(
         replace_tags(&transaction, task_id, tags)?;
     }
     let mut removed_dod = Vec::new();
-    if let Some(items) = request.definition_of_done.as_ref() {
+    if let Some(items) = request.definition_of_done.as_ref().or(grown_dod.as_ref()) {
         removed_dod = replace_dod(
             &transaction,
             task_id,
@@ -2252,6 +2285,9 @@ pub fn update_task_as(
         rebalance_priority_band(&transaction, priority, task_id)?;
     }
     let mut changes = compact_update_changes(request)?;
+    if let Some(grown) = grown_dod.as_ref() {
+        changes["definition_of_done"] = serde_json::to_value(grown)?;
+    }
     if archives {
         // KT-2243 — what « Restore » brings the task back to.
         changes["previous_status"] = serde_json::to_value(existing.summary.status)?;
@@ -3947,6 +3983,7 @@ mod tests {
             tags: None,
             add_tags: None,
             remove_tags: None,
+            add_definition_of_done: None,
             definition_of_done: None,
             links: None,
             actor: PlanningActor::default(),
@@ -4184,6 +4221,7 @@ mod tests {
             tags: None,
             add_tags: None,
             remove_tags: None,
+            add_definition_of_done: None,
             definition_of_done: None,
             links: None,
             actor: PlanningActor::default(),
@@ -4348,6 +4386,7 @@ mod tests {
                 tags: None,
                 add_tags: None,
                 remove_tags: None,
+                add_definition_of_done: None,
                 definition_of_done: None,
                 links: None,
                 actor: PlanningActor::default(),
@@ -4614,6 +4653,7 @@ mod tests {
             tags: None,
             add_tags: None,
             remove_tags: None,
+            add_definition_of_done: None,
             definition_of_done: None,
             links: None,
             actor: PlanningActor::default(),

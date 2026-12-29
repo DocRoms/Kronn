@@ -17338,6 +17338,7 @@ async fn edit_dod_by_update(
                 tags: None,
                 add_tags: None,
                 remove_tags: None,
+                add_definition_of_done: None,
                 definition_of_done: Some(items),
                 links: None,
                 actor: test_actor(),
@@ -27858,6 +27859,7 @@ async fn remove_dod_by_update(db: &Database, exec_id: &str) {
                 tags: None,
                 add_tags: None,
                 remove_tags: None,
+                add_definition_of_done: None,
                 definition_of_done: Some(vec![]),
                 links: None,
                 actor: test_actor(),
@@ -28200,6 +28202,7 @@ async fn only_the_principal_or_a_human_may_set_remove_or_tick_a_live_check() {
                             tags: None,
                             add_tags: None,
                             remove_tags: None,
+                            add_definition_of_done: None,
                             definition_of_done: Some(vec![CreatePlanningDodItem {
                                 id: Some(dod_id),
                                 sentence: "tests pass".into(),
@@ -28616,6 +28619,7 @@ async fn a_live_check_is_still_ticked_by_the_same_actors_once_the_execution_is_o
                     tags: None,
                     add_tags: None,
                     remove_tags: None,
+                    add_definition_of_done: None,
                     definition_of_done: Some(vec![CreatePlanningDodItem {
                         id: Some(dod_id),
                         sentence: "tests pass".into(),
