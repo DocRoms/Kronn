@@ -4626,6 +4626,7 @@ fn create_batch_run_persists_each_compare_target_tier() {
         max_tokens: None,
         connection_id: None,
         owner_browser: None,
+        edit_files: None,
     });
     crate::db::quick_prompts::insert_quick_prompt(&conn, &qp).unwrap();
     let target = |tier: crate::models::ModelTier| crate::db::batch_launch::BatchAgentOverride {

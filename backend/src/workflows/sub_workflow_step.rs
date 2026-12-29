@@ -1845,6 +1845,7 @@ async fn execute_foreach(
                             max_tokens: None,
                             connection_id: None,
                             owner_browser: None,
+                            edit_files: None,
                         })
                     }
                     _ => {}

@@ -25,6 +25,8 @@ Release notes for 0.9.3 and earlier are available in the
 - Agents: `model_list({type: "image"})` and `({type: "video"})` say what each model
   accepts (durations, resolutions, ratios, source images) and what it really cost
   here on average. A model that already generated is `answered` (KT-2710).
+- Workflows: below Full access, a Claude Code or Codex step can edit the files of its run's own worktree, in the sandbox discussions use. The step editor has the setting, on for a new step. Saved steps only read, and such a step never writes the project's main checkout. (KT-2528)
+- Agents: in a sandbox, the commands Claude Code or Codex runs no longer receive the variables the agent itself signs in with. (KT-2528)
 - Agents: `task_update({add_definition_of_done: [{sentence}]})` adds a criterion to a task and leaves the others as they are. (KT-2746)
 - Agents: an agent learns when it connects that a long command to run again can be saved as a Quick Exec, for itself and for the next agent. A variable needs only a name and a label. (KT-2742)
 - Agents: `agent_list` answers outside a discussion: a CLI started on its own sees the connections and the media they generate. (KT-2725)

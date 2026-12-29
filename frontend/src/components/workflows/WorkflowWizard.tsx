@@ -49,6 +49,7 @@ import { ExecutionLimitsCard } from './ExecutionLimitsCard';
 import { RunRetentionCard } from './RunRetentionCard';
 import QuickPromptVersionPin from '../QuickPromptVersionPin';
 import { StepShadowsEditor } from './StepShadowsEditor';
+import { StepEditFiles } from './StepEditFiles';
 import { StepOwnerBrowser } from './StepOwnerBrowser';
 import { StepShadowRows } from './StepShadowRows';
 import { withOptionalField } from '../../lib/withOptionalField';
@@ -685,6 +686,7 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
     mode: { type: 'Normal' },
     // Structured by default — see addStep() for the rationale.
     output_format: { type: 'Structured' },
+    agent_settings: { edit_files: true },
   }]);
   const [focusedStepIndex, setFocusedStepIndex] = useState(initialStepIndex);
   // 0.7.0 Phase 7 — rollback / compensation chain. Empty by default.
@@ -2541,7 +2543,8 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
             const targetModelTiers = isAdvOpen && agentChoices?.find(target => target.agent === step.agent
               && (target.connectionId ?? null) === (step.agent_settings?.connection_id ?? null))?.modelTiers;
             const hasAdvanced = (step.on_result && step.on_result.length > 0) ||
-              step.agent_settings ||
+              // Every new step says whether it edits files: that alone is no change.
+              Object.entries(step.agent_settings ?? {}).some(([key, value]) => key !== 'edit_files' && value != null) ||
               step.stall_timeout_secs || step.max_duration_secs || step.retry || step.delay_after_secs || step.external_effect || step.room_id || step.read_only_repos?.length || step.shadows?.length;
             const multiAgentReview = step.multi_agent_review;
             const activeStepType = step.step_type?.type ?? 'Agent';
@@ -5175,6 +5178,18 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                           {t('wiz.externalEffectHint')}
                         </p>
                       </div>
+
+                      {(!step.step_type || step.step_type.type === 'Agent') && (
+                        <StepEditFiles
+                          testId={`wf-step-edit-files-${i}`}
+                          step={step}
+                          isolated={requireIsolation}
+                          t={t}
+                          onChange={enabled => updateStep(i, {
+                            agent_settings: withOptionalField(step.agent_settings ?? {}, 'edit_files', enabled || undefined),
+                          })}
+                        />
+                      )}
 
                       {/* The owner's browser: a human choice, confirmed when turned on. */}
                       {(!step.step_type || step.step_type.type === 'Agent') && (

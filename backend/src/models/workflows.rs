@@ -2173,9 +2173,21 @@ pub struct AgentSettings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub owner_browser: Option<bool>,
+    /// KT-2528 — below Full access, a Claude Code or Codex step may edit the
+    /// files of its run's isolated worktree, inside the OS sandbox a discussion
+    /// uses. Absent or false: the step only reads. With no isolated worktree, or
+    /// on a host with no sandbox, it only reads too. Full access ignores it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub edit_files: Option<bool>,
 }
 
 impl AgentSettings {
+    /// Whether the step asked to edit its run's worktree below Full access.
+    pub fn wants_to_edit_files(settings: Option<&Self>) -> bool {
+        settings.and_then(|s| s.edit_files).unwrap_or(false)
+    }
+
     /// Whether the step asked for the owner's browser.
     pub fn wants_owner_browser(settings: Option<&Self>) -> bool {
         settings.and_then(|s| s.owner_browser).unwrap_or(false)

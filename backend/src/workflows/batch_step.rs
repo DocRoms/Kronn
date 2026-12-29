@@ -344,6 +344,7 @@ pub(crate) fn batch_item_step(step: &WorkflowStep, qp: &QuickPrompt) -> Workflow
             None,
         ),
         owner_browser: None,
+        edit_files: None,
     });
     item
 }

@@ -738,6 +738,19 @@ exactly as before.
   another directory) is not covered; neither is a secret in the agent's own
   environment (the child environment is built, not inherited: `core::child_env`).
 
+### What an agent signs in with (KT-2528)
+
+The program keeps the variables it signs in with (`AgentFamily::sign_in_names`); the
+commands it runs in a sandbox do not receive them: `sandbox.credentials.envVars` for
+Claude Code, `shell_environment_policy.exclude` for Codex, whose sandbox Kronn replaces.
+A GitHub connection given to the project stays available to its commands: the owner
+granted it. Checked on macOS 27.2 with a local model server and dummy keys.
+
+Limits: Codex shares one sandbox with its commands, so a command that looks for them on
+purpose can still read `~/.codex/auth.json` or, on macOS, the variables of its parent
+process (`KERN_PROCARGS2`, which no Seatbelt rule tried here closes). With the owner's
+protection off, or on a host with no sandbox, Codex commands receive the variables.
+
 ### Credential files of the home (KT-1656)
 
 A task worker that probed Gemini CLI printed `~/.gemini/settings.json`, tokens

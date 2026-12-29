@@ -2132,6 +2132,7 @@ fn record_step_completion_seeds_ctx_from_the_snapshot() {
         max_tokens: None,
         connection_id: None,
         owner_browser: None,
+        edit_files: None,
     });
     let mut result = fake_result("reason");
     assert!(

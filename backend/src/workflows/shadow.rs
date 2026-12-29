@@ -1653,6 +1653,10 @@ async fn run_one(
         .map_err(|reason| anyhow::anyhow!(reason)),
         Err(error) => Err(error),
     };
+    // KT-2528 — a shadow shares the main step's tree: it never edits it.
+    if let Some(settings) = varied.agent_settings.as_mut() {
+        settings.edit_files = None;
+    }
     if let Err(error) = hydrated {
         row.status = ShadowStatus::Failed;
         row.output = error.to_string();
