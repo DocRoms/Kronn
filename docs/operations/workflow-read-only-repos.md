@@ -12,8 +12,10 @@ The step only reads when the setting is absent, when the run has no worktree of 
 own, when the host has no sandbox, and for a debate reviewer, a shadow or the merge of
 shadows. Kronn never opens the project's main checkout to such a step.
 
-Claude Code loads none of the user's settings there, as in a discussion, and Kronn
-hands no credential to an agent that can run commands. On a computer where Claude Code
+Claude Code loads none of the user's settings there, as in a discussion. The commands
+an agent runs do not receive the variables it signs in with; the
+[limits](../architecture/agent-vault-protection.md#what-an-agent-signs-in-with-kt-2528)
+say what they can still reach. On a computer where Claude Code
 signs in through `~/.claude/settings.json` (a key helper, a gateway, a cloud provider),
 the step is refused before it starts, with the two ways out.
 [src: file: backend/src/workflows/steps.rs#edit_sign_in_refusal]

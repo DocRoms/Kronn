@@ -2487,7 +2487,7 @@ dependencies = [
 
 [[package]]
 name = "kronn"
-version = "0.15.4"
+version = "0.15.5"
 dependencies = [
  "anyhow",
  "async-stream",
@@ -2553,7 +2553,7 @@ dependencies = [
 
 [[package]]
 name = "kronn-access"
-version = "0.15.4"
+version = "0.15.5"
 dependencies = [
  "directories",
  "inventory",
@@ -2572,7 +2572,7 @@ dependencies = [
 
 [[package]]
 name = "kronn-agent-jobs"
-version = "0.15.4"
+version = "0.15.5"
 dependencies = [
  "anyhow",
  "axum",
@@ -2596,7 +2596,7 @@ dependencies = [
 
 [[package]]
 name = "kronn-agent-tools"
-version = "0.15.4"
+version = "0.15.5"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2624,7 +2624,7 @@ dependencies = [
 
 [[package]]
 name = "kronn-agents"
-version = "0.15.4"
+version = "0.15.5"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2662,7 +2662,7 @@ dependencies = [
 
 [[package]]
 name = "kronn-artifacts"
-version = "0.15.4"
+version = "0.15.5"
 dependencies = [
  "anyhow",
  "axum",
@@ -2686,7 +2686,7 @@ dependencies = [
 
 [[package]]
 name = "kronn-audit"
-version = "0.15.4"
+version = "0.15.5"
 dependencies = [
  "anyhow",
  "axum",
@@ -2707,7 +2707,7 @@ dependencies = [
 
 [[package]]
 name = "kronn-audit-runs"
-version = "0.15.4"
+version = "0.15.5"
 dependencies = [
  "anyhow",
  "async-stream",
@@ -2740,7 +2740,7 @@ dependencies = [
 
 [[package]]
 name = "kronn-cards"
-version = "0.15.4"
+version = "0.15.5"
 dependencies = [
  "anyhow",
  "axum",
@@ -2762,7 +2762,7 @@ dependencies = [
 
 [[package]]
 name = "kronn-config"
-version = "0.15.4"
+version = "0.15.5"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -2792,7 +2792,7 @@ dependencies = [
 
 [[package]]
 name = "kronn-conversation-store"
-version = "0.15.4"
+version = "0.15.5"
 dependencies = [
  "anyhow",
  "chrono",
@@ -2813,7 +2813,7 @@ dependencies = [
 
 [[package]]
 name = "kronn-desktop"
-version = "0.15.4"
+version = "0.15.5"
 dependencies = [
  "anyhow",
  "axum",
@@ -2837,7 +2837,7 @@ dependencies = [
 
 [[package]]
 name = "kronn-discussions"
-version = "0.15.4"
+version = "0.15.5"
 dependencies = [
  "anyhow",
  "async-stream",
@@ -2870,7 +2870,7 @@ dependencies = [
 
 [[package]]
 name = "kronn-documents"
-version = "0.15.4"
+version = "0.15.5"
 dependencies = [
  "anyhow",
  "chrono",
@@ -2886,7 +2886,7 @@ dependencies = [
 
 [[package]]
 name = "kronn-federation"
-version = "0.15.4"
+version = "0.15.5"
 dependencies = [
  "anyhow",
  "axum",
@@ -2909,7 +2909,7 @@ dependencies = [
 
 [[package]]
 name = "kronn-git"
-version = "0.15.4"
+version = "0.15.5"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -2932,7 +2932,7 @@ dependencies = [
 
 [[package]]
 name = "kronn-host"
-version = "0.15.4"
+version = "0.15.5"
 dependencies = [
  "anyhow",
  "async-stream",
@@ -2963,7 +2963,7 @@ dependencies = [
 
 [[package]]
 name = "kronn-l1"
-version = "0.15.4"
+version = "0.15.5"
 dependencies = [
  "anyhow",
  "async-stream",
@@ -2995,7 +2995,7 @@ dependencies = [
 
 [[package]]
 name = "kronn-l2"
-version = "0.15.4"
+version = "0.15.5"
 dependencies = [
  "anyhow",
  "async-stream",
@@ -3031,7 +3031,7 @@ dependencies = [
 
 [[package]]
 name = "kronn-l3"
-version = "0.15.4"
+version = "0.15.5"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3071,7 +3071,7 @@ dependencies = [
 
 [[package]]
 name = "kronn-lanes"
-version = "0.15.4"
+version = "0.15.5"
 dependencies = [
  "anyhow",
  "fs2",
@@ -3096,7 +3096,7 @@ dependencies = [
 
 [[package]]
 name = "kronn-models"
-version = "0.15.4"
+version = "0.15.5"
 dependencies = [
  "anyhow",
  "chrono",
@@ -3115,7 +3115,7 @@ dependencies = [
 
 [[package]]
 name = "kronn-orchestration"
-version = "0.15.4"
+version = "0.15.5"
 dependencies = [
  "anyhow",
  "axum",
@@ -3150,7 +3150,7 @@ dependencies = [
 
 [[package]]
 name = "kronn-pinned-config"
-version = "0.15.4"
+version = "0.15.5"
 dependencies = [
  "anyhow",
  "chrono",
@@ -3168,7 +3168,7 @@ dependencies = [
 
 [[package]]
 name = "kronn-plugins"
-version = "0.15.4"
+version = "0.15.5"
 dependencies = [
  "anyhow",
  "axum",
@@ -3201,7 +3201,7 @@ dependencies = [
 
 [[package]]
 name = "kronn-portability"
-version = "0.15.4"
+version = "0.15.5"
 dependencies = [
  "anyhow",
  "chrono",
@@ -3216,7 +3216,7 @@ dependencies = [
 
 [[package]]
 name = "kronn-projects"
-version = "0.15.4"
+version = "0.15.5"
 dependencies = [
  "anyhow",
  "axum",
@@ -3240,7 +3240,7 @@ dependencies = [
 
 [[package]]
 name = "kronn-redact"
-version = "0.15.4"
+version = "0.15.5"
 dependencies = [
  "aho-corasick",
  "regex-lite",
@@ -3256,7 +3256,7 @@ dependencies = [
 
 [[package]]
 name = "kronn-repository"
-version = "0.15.4"
+version = "0.15.5"
 dependencies = [
  "anyhow",
  "chrono",
@@ -3281,7 +3281,7 @@ dependencies = [
 
 [[package]]
 name = "kronn-resources"
-version = "0.15.4"
+version = "0.15.5"
 dependencies = [
  "anyhow",
  "chrono",
@@ -3306,7 +3306,7 @@ dependencies = [
 
 [[package]]
 name = "kronn-rooms"
-version = "0.15.4"
+version = "0.15.5"
 dependencies = [
  "anyhow",
  "axum",
@@ -3331,7 +3331,7 @@ dependencies = [
 
 [[package]]
 name = "kronn-runtime"
-version = "0.15.4"
+version = "0.15.5"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -3361,7 +3361,7 @@ dependencies = [
 
 [[package]]
 name = "kronn-secrets"
-version = "0.15.4"
+version = "0.15.5"
 dependencies = [
  "aes-gcm",
  "aho-corasick",
@@ -3399,7 +3399,7 @@ dependencies = [
 
 [[package]]
 name = "kronn-store"
-version = "0.15.4"
+version = "0.15.5"
 dependencies = [
  "anyhow",
  "chrono",
@@ -3419,7 +3419,7 @@ dependencies = [
 
 [[package]]
 name = "kronn-task-journal"
-version = "0.15.4"
+version = "0.15.5"
 dependencies = [
  "anyhow",
  "chrono",
@@ -3438,7 +3438,7 @@ dependencies = [
 
 [[package]]
 name = "kronn-workflow-steps"
-version = "0.15.4"
+version = "0.15.5"
 dependencies = [
  "anyhow",
  "axum",
@@ -3468,7 +3468,7 @@ dependencies = [
 
 [[package]]
 name = "kronn-workflows"
-version = "0.15.4"
+version = "0.15.5"
 dependencies = [
  "anyhow",
  "async-stream",

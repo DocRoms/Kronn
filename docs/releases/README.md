@@ -68,6 +68,10 @@ without bound.
 
 ## Version maintenance
 
+Each release keeps two prompts in both READMEs, under « Your first prompt »:
+one for a first install and one for an update to this release. Rewrite the
+update prompt for what changed. `make check-version` requires both.
+
 `make bump V=x.y.z` synchronizes Kronn's own public version only. It does not
 refresh the hand-maintained latest-known versions of third-party agent CLIs
 used by the Settings freshness pill. During a release, verify those entries

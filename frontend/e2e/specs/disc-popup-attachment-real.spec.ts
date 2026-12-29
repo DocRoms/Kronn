@@ -44,6 +44,11 @@ test.describe('Creation popup — attachment lands on the first message', () => 
 
   test('attach PNG in popup + create (no agent) → thumbnail on the first bubble', async ({ page }) => {
     await page.addInitScript(() => localStorage.setItem('kronn:tour-completed', 'true'));
+    // The tour progress saved by an earlier spec would win over the flag above.
+    await page.route('**/api/ui-preferences', route => route.fulfill({
+      contentType: 'application/json',
+      body: JSON.stringify({ success: true, data: route.request().method() === 'PUT' ? null : {}, error: null }),
+    }));
     const dashboard = new DashboardPage(page);
     // Own the boot wait: the real instance can hold many discussions, so the
     // shell render can exceed DashboardPage.goto's 15s on a cold first compile.

@@ -27,22 +27,33 @@ For example, ask an agent to draft a workflow that picks up a tagged ticket, ass
 - **Use a model only where it helps.** A command runs the tests. A rule checks the exit code. An agent can investigate a failure. [See how to choose each step](docs/guides/the-kronn-way.md).
 - **Measure a change before you adopt it.** Compare prompt, skill or model variants on the same inputs over several runs. Inspect outputs, elapsed time and reported token use in [shadow runs](docs/guides/shadow-runs.md).
 
-> **Status: 0.15.4 (current release).** Functional but pre-1.0. Breaking changes happen between minor versions; patch versions are safe.
+> **Status: 0.15.5 (current release).** Functional but pre-1.0. Breaking changes happen between minor versions; patch versions are safe.
 > **License: AGPL-3.0.** Using Kronn locally to build *your own* product is fine; the copyleft only kicks in if you distribute a modified Kronn to others. See [License notes](#license-notes-agpl-30).
 
 **[Release policy](docs/releases/README.md#choosing-a-version)** — Starting with 0.16.0, each minor release groups related tickets around one user goal. Patches cover fixes, stabilization and small usability adjustments.
 
-## What's new in 0.15.4
+## What's new in 0.15.5
 
-- **One ticket, several repositories.** Ask one room to change an API and its frontend. Full access applies to every repository in the discussion, and switching back restores the previous permissions. Each repository gets its own task worker, each delivery is reviewed, and once you confirm, Kronn pushes each branch and opens one pull request per repository on GitHub or GitLab.
-- **See what each agent did.** Open Details under a reply to inspect tool calls, durations and recorded errors. Review token usage and available costs by agent, from one day to the entire history.
-- **Retry without starting over.** A repeated Artifact creation request in the same agent run reuses the automatically named Artifact. A media retry restores the original model and settings, or asks you to choose a replacement if the model is gone.
+- **Pick up where a run stopped.** **Resume** retries the failed step in the same run and keeps the earlier results. If that could repeat an action outside Kronn, only a person can authorize it. The bell shows what stopped, why, and what you can do next.
+- **Let a workflow write code without opening your whole computer.** Below Full access, a Claude Code or Codex step can edit its run's own worktree, in a sandbox that keeps your main checkout and other projects closed. [What it can still reach](docs/architecture/agent-vault-protection.md#what-an-agent-signs-in-with-kt-2528)
+- **Know what leaves Kronn.** An export shows each masked value and asks before it includes one in clear text. When an agent changes a workflow, compare the versions before you turn it back on.
+- **Work with several agents more easily.** Ask several models to review the same change, hand a task over with its checkout, and see why a build is waiting.
 
-**Try this prompt after updating**
+**Before updating.** Below Full access, Claude Code no longer follows the default permission mode of your own settings. A step that ran commands thanks to that mode needs **May edit files** with an isolated run, or Full access. [All the notes before upgrading](docs/releases/0.15.5-notes.md#before-upgrading)
 
-> Read the 0.15.4 section of Kronn’s `CHANGELOG.md` and review how I work across my repositories, including recurring tasks I haven’t moved into Kronn yet. Pick one workflow where a deterministic step could replace repeated model calls. Show which steps still need an agent, how to verify the result, and how to compare token usage before and after. Distinguish measurements from estimates. Propose the change before editing anything.
+[Full changelog](CHANGELOG.md#0155---2026-12-30)
 
-[Full changelog](CHANGELOG.md#0154---2026-12-20)
+## Your first prompt
+
+Open a discussion on one of your projects in Kronn and paste the prompt that fits.
+
+**First time with Kronn**
+
+> Give me the Kronn tour, then read this project. Ask me up to three questions about the work I repeat. From my answers, suggest one small first workflow: which steps need no model, where an agent helps, and how I check the result. Do not create or change anything until I agree.
+
+**Updating to 0.15.5**
+
+> I have just updated Kronn to 0.15.5. Read https://github.com/DocRoms/Kronn/blob/0.15.5/docs/releases/0.15.5-notes.md, or ask me to paste it if you cannot open it. Then read my workflows. Tell me which ones the “Before upgrading” section affects and why. List those whose last run failed or stopped, and what a resume would keep. Finish with the one new feature that would help me most. Do not resume or change anything.
 
 ## One workflow, any engine
 
@@ -59,7 +70,8 @@ Import a lane: [cloud](docs/examples/design-system-first-visual.cloud.json), [10
 
 ## Contents
 
-- [What's new in 0.15.4](#whats-new-in-0154)
+- [What's new in 0.15.5](#whats-new-in-0155)
+- [Your first prompt](#your-first-prompt)
 - [One workflow, any engine](#one-workflow-any-engine)
 - [Key capabilities](#key-capabilities)
 - [The Kronn way](#the-kronn-way-engineering-not-incantation)
@@ -145,7 +157,7 @@ Download the installer for your OS from [Releases](https://github.com/DocRoms/Kr
 ### Docker: published images
 
 ```bash
-git clone --branch 0.15.4 --depth 1 https://github.com/DocRoms/Kronn.git   # latest stable release
+git clone --branch 0.15.5 --depth 1 https://github.com/DocRoms/Kronn.git   # latest stable release
 cd Kronn
 ./kronn start        # guided setup & launch (Docker) → http://localhost:3140
 ```
@@ -156,7 +168,7 @@ cd Kronn
 
 Docker on macOS cannot run your host agents or read the Keychain, so on a Mac use `./kronn start-dev`: backend and UI run natively, with backend hot-reload. It needs Rust, Node 26 (24 still works, 25 does not), pnpm and Watchexec, and names any missing tool with an install hint. Details: [docs/install.md](docs/install.md#develop--run-from-source-natively-no-app-build-hot-reload).
 
-**First 5 minutes:** open a project the wizard found (Kronn adopts its `.mcp.json`), start a discussion with an agent, then save a useful prompt as a Quick Prompt with `{{variables}}`. When you want multi-step, scheduled or gated work, move on to a [workflow](docs/architecture/overview.md#workflow-engine).
+**First 5 minutes:** start with the [prompt for a first time](#your-first-prompt), or open a project the wizard found (Kronn adopts its `.mcp.json`), start a discussion with an agent, then save a useful prompt as a Quick Prompt with `{{variables}}`. When you want multi-step, scheduled or gated work, move on to a [workflow](docs/architecture/overview.md#workflow-engine).
 
 ---
 

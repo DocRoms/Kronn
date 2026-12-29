@@ -744,7 +744,7 @@ The program keeps the variables it signs in with (`AgentFamily::sign_in_names`);
 commands it runs in a sandbox do not receive them: `sandbox.credentials.envVars` for
 Claude Code, `shell_environment_policy.exclude` for Codex, whose sandbox Kronn replaces.
 A GitHub connection given to the project stays available to its commands: the owner
-granted it. Checked on macOS 27.2 with a local model server and dummy keys.
+granted it. Checked on macOS 27.2 and Linux with a local model server and dummy keys.
 
 Limits: Codex shares one sandbox with its commands, so a command that looks for them on
 purpose can still read `~/.codex/auth.json` or, on macOS, the variables of its parent

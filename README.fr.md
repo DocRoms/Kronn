@@ -27,22 +27,33 @@ Par exemple, demande à un agent de préparer un workflow qui récupère un tick
 - **Réserve l’IA aux étapes qui le justifient.** Une commande lance les tests. Une règle vérifie le code de sortie. Un agent peut analyser un échec. [Choisir les étapes](docs/guides/the-kronn-way.md).
 - **Mesure l’effet d’un changement.** Compare plusieurs versions d’un prompt, d’un skill ou d’un modèle sur les mêmes entrées au fil des exécutions. Examine les réponses, la durée et les tokens déclarés avec les [shadow runs](docs/guides/shadow-runs.md).
 
-> **Statut : 0.15.4 (version actuelle).** Fonctionnel mais pré-1.0. Les versions mineures peuvent introduire des breaking changes ; les patch versions sont safe.
+> **Statut : 0.15.5 (version actuelle).** Fonctionnel mais pré-1.0. Les versions mineures peuvent introduire des breaking changes ; les patch versions sont safe.
 > **Licence : AGPL-3.0.** Utiliser Kronn localement pour développer *ton propre* produit ne déclenche pas le copyleft ; il ne s'applique que si tu redistribues une version modifiée à d'autres. Voir [Notes sur la licence](#notes-sur-la-licence-agpl-30).
 
 **[Politique de publication](docs/releases/README.md#choosing-a-version)** — À partir de la 0.16.0, chaque version mineure regroupe les tickets qui répondent à un même besoin utilisateur. Les patchs sont réservés aux correctifs, à la stabilisation et aux petits ajustements d’ergonomie.
 
-## Nouveautés de la 0.15.4
+## Nouveautés de la 0.15.5
 
-- **Un ticket, plusieurs dépôts.** Confie à une même discussion l’API et son front. L’accès complet s’applique à tous les dépôts de la discussion, et en quittant ce mode, tu retrouves les droits précédents. Chaque dépôt a son propre worker, chaque livraison est relue et, après ta confirmation, Kronn pousse chaque branche et ouvre une pull request par dépôt sur GitHub ou GitLab.
-- **Le détail du travail de chaque agent.** Sous chaque réponse, ouvre « Détails » pour voir les outils appelés, les durées et les erreurs enregistrées. Compare la consommation de tokens et les coûts disponibles par agent, de la journée à l’historique complet.
-- **Des relances sans repartir de zéro.** Si un agent répète la même demande de création pendant une exécution, Kronn réutilise l’Artifact nommé automatiquement. Pour une image ou une vidéo, tu retrouves le modèle et les réglages d’origine. Si le modèle a disparu, tu peux choisir son remplaçant.
+- **Reprends un run là où il s’est arrêté.** « Reprendre » relance l’étape en échec dans le même run et garde les résultats précédents. Si une action hors de Kronn risque d’être répétée, seule une personne peut l’autoriser. La cloche montre ce qui s’est arrêté, pourquoi, et ce que tu peux faire.
+- **Laisse un workflow écrire du code sans ouvrir tout ton ordinateur.** En dessous de l’Accès complet, une étape Claude Code ou Codex peut modifier la copie de travail de son run, dans un bac à sable qui garde fermés ton dépôt principal et tes autres projets. [Ce qu’elle peut encore atteindre](docs/architecture/agent-vault-protection.md#what-an-agent-signs-in-with-kt-2528)
+- **Sache ce qui sort de Kronn.** Un export montre chaque valeur masquée et demande confirmation avant d’en inclure une en clair. Quand un agent modifie un workflow, compare les versions avant de le réactiver.
+- **Travaille plus facilement avec plusieurs agents.** Fais relire un même changement par plusieurs modèles, cède une tâche avec sa copie de travail et vois pourquoi un build attend.
 
-**Un prompt à essayer après la mise à jour**
+**Avant la mise à jour.** En dessous de l’Accès complet, Claude Code ne suit plus le mode de permission par défaut de tes propres réglages. Une étape qui lançait des commandes grâce à ce mode a besoin de « Peut modifier les fichiers » avec un run isolé, ou de l’Accès complet. [Toutes les précautions avant la mise à jour](docs/releases/0.15.5-notes.md#before-upgrading)
 
-> Lis la section 0.15.4 du fichier `CHANGELOG.md` de Kronn et examine ma façon de travailler sur mes dépôts, y compris les tâches récurrentes que je n’ai pas encore confiées à Kronn. Choisis un workflow où une étape déterministe pourrait remplacer des appels répétés au modèle. Montre-moi où un agent reste utile, comment vérifier le résultat et comment comparer les tokens consommés avant et après. Distingue les mesures des estimations. Propose-moi le changement avant de modifier quoi que ce soit.
+[Journal complet des modifications](CHANGELOG.md#0155---2026-12-30)
 
-[Journal complet des modifications](CHANGELOG.md#0154---2026-12-20)
+## Ton premier prompt
+
+Dans Kronn, ouvre une discussion sur un de tes projets et colle le prompt qui te correspond.
+
+**Première fois avec Kronn**
+
+> Fais-moi la visite de Kronn, puis lis ce projet. Pose-moi jusqu’à trois questions sur les tâches que je répète. À partir de mes réponses, propose un premier petit workflow : quelles étapes se passent de modèle, où un agent est utile, et comment je vérifie le résultat. Ne crée et ne modifie rien avant mon accord.
+
+**Mise à jour vers la 0.15.5**
+
+> Je viens de mettre Kronn à jour vers la 0.15.5. Lis https://github.com/DocRoms/Kronn/blob/0.15.5/docs/releases/0.15.5-notes.md, ou demande-moi de le coller si tu ne peux pas l’ouvrir. Lis ensuite mes workflows. Dis-moi lesquels sont concernés par la section « Before upgrading » et pourquoi. Liste ceux dont le dernier run a échoué ou s’est arrêté, et ce qu’une reprise garderait. Termine par la nouveauté qui m’aiderait le plus. Ne reprends et ne modifie rien.
 
 ## Un workflow, n'importe quel moteur
 
@@ -59,7 +70,8 @@ Importe un couloir : [cloud](docs/examples/design-system-first-visual.cloud.json
 
 ## Sommaire
 
-- [Nouveautés de la 0.15.4](#nouveautés-de-la-0154)
+- [Nouveautés de la 0.15.5](#nouveautés-de-la-0155)
+- [Ton premier prompt](#ton-premier-prompt)
 - [Un workflow, n'importe quel moteur](#un-workflow-nimporte-quel-moteur)
 - [Capacités clés](#capacités-clés)
 - [L'approche Kronn](#lapproche-kronn--de-lingénierie-pas-de-lincantation)
@@ -145,7 +157,7 @@ Télécharge l'installeur de ton OS depuis les [Releases](https://github.com/Doc
 ### Docker : images publiées
 
 ```bash
-git clone --branch 0.15.4 --depth 1 https://github.com/DocRoms/Kronn.git   # dernière version stable
+git clone --branch 0.15.5 --depth 1 https://github.com/DocRoms/Kronn.git   # dernière version stable
 cd Kronn
 ./kronn start        # installation guidée et lancement (Docker) → http://localhost:3140
 ```
@@ -156,7 +168,7 @@ cd Kronn
 
 Docker sur macOS ne peut ni lancer tes agents hôtes ni lire le Trousseau : sur Mac, utilise `./kronn start-dev`, qui lance le backend et l'UI en natif, avec rechargement à chaud du backend. Il faut Rust, Node 26 (24 fonctionne encore, pas 25), pnpm et Watchexec ; la commande nomme chaque outil manquant avec une piste d'installation. Détails : [docs/install.md](docs/install.md#develop--run-from-source-natively-no-app-build-hot-reload).
 
-**Les 5 premières minutes :** ouvre un projet trouvé par l'assistant (Kronn reprend son `.mcp.json`), lance une discussion avec un agent, puis enregistre un prompt utile comme Quick Prompt avec des `{{variables}}`. Pour du travail en plusieurs étapes, planifié ou soumis à validation, passe à un [workflow](docs/architecture/overview.md#workflow-engine).
+**Les 5 premières minutes :** commence par le [prompt de première fois](#ton-premier-prompt), ou ouvre un projet trouvé par l'assistant (Kronn reprend son `.mcp.json`), lance une discussion avec un agent, puis enregistre un prompt utile comme Quick Prompt avec des `{{variables}}`. Pour du travail en plusieurs étapes, planifié ou soumis à validation, passe à un [workflow](docs/architecture/overview.md#workflow-engine).
 
 ---
 

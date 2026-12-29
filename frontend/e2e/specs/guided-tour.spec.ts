@@ -121,8 +121,11 @@ test.describe('Guided tour — first launch', () => {
     const tooltip = page.getByRole('dialog').filter({ has: page.locator('.tour-step-counter') });
     await expect(tooltip).toBeVisible({ timeout: TOOLTIP_TIMEOUT });
 
-    await page.keyboard.press('Escape');
-    await expect(tooltip).toBeHidden();
+    // The card is painted a moment before its keyboard shortcuts are attached.
+    await expect(async () => {
+      await page.keyboard.press('Escape');
+      await expect(tooltip).toBeHidden({ timeout: 1_000 });
+    }).toPass({ timeout: 5_000 });
   });
 });
 
