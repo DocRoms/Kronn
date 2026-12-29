@@ -246,6 +246,8 @@ still be available. Read their descriptions and schemas.
 ### From a request to a working dashboard
 
 For a morning digest, check `qa_list` and `qe_list` for existing sources.
+`qe_list` gives the Quick Execs of the current project and the shared ones, and
+counts the others; `all_projects: true` lists them all.
 Resolve the Artifact and its dataset first. A scheduled workflow can fetch
 the sources with `CollectApiData`, shape their JSON with `TransformData` and
 publish with `PublishPageData`. These steps require no language model.

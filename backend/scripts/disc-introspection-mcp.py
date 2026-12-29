@@ -1584,11 +1584,12 @@ TOOLS = [
     {
         "name": "qe_list",
         "description": (
-            "List saved Quick Execs — compact view (id, name, command, argv, "
-            "output_format, timeout_secs, project_id, variables). Reuse one through "
-            "CollectApiData.sources[].quick_exec_id instead of duplicating a CLI command."
+            "Saved commands of this project and shared ones, to rerun with qe_run or "
+            "to collect data in a workflow (CollectApiData.sources[].quick_exec_id)."
         ),
-        "inputSchema": {"type": "object", "properties": {}},
+        "inputSchema": {"type": "object", "properties": {
+            "project_id": {"type": "string"}, "all_projects": {"type": "boolean"},
+        }},
     },
     {
         "name": "page_list",
@@ -8779,10 +8780,20 @@ def call_qa_list(_args):
     return out
 
 
-def call_qe_list(_args):
-    """Compact saved Quick Exec discovery."""
+def call_qe_list(args):
+    """KT-2743: this project's Quick Execs and the shared ones, unless asked for all."""
     data = _unwrap(_http("GET", "/api/quick-execs")) or []
-    return [
+    project_id = args.get("project_id")
+    if args.get("all_projects"):
+        if project_id:
+            raise RuntimeError("qe_list: use project_id or all_projects, not both")
+    else:
+        _restore_room_binding()
+        project_id = project_id or _current_project_id()
+    shown = data
+    if project_id:
+        shown = [item for item in data if item.get("project_id") in (None, "", project_id)]
+    rows = [
         {
             "id": item.get("id"),
             "name": item.get("name"),
@@ -8794,8 +8805,13 @@ def call_qe_list(_args):
             "project_id": item.get("project_id"),
             "variables": [_compact_variable_contract(variable) for variable in (item.get("variables") or [])],
         }
-        for item in data
+        for item in shown
     ]
+    out = {"quick_execs": rows}
+    if len(data) > len(shown):
+        out["in_other_projects"] = len(data) - len(shown)
+        out["note"] = "qe_list({all_projects: true}) lists them too."
+    return out
 
 
 def call_page_list(args):
