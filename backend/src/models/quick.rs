@@ -131,6 +131,8 @@ pub enum PromptVariableControl {
 pub struct PromptVariable {
     pub name: String,
     pub label: String,
+    /// An example shown in the empty field. Absent reads as empty (KT-2742).
+    #[serde(default)]
     pub placeholder: String,
     /// Optional human description of what this variable means. Shown in
     /// the batch-workflow UI so the user mapping tracker fields to QP
@@ -1070,6 +1072,15 @@ pub struct BatchRunQuickApiResponse {
 #[cfg(all(test, feature = "full-tests"))]
 mod tests {
     use super::*;
+
+    /// KT-2742: a name and a label are enough to declare a variable.
+    #[test]
+    fn a_variable_without_a_placeholder_is_accepted() {
+        let variable: PromptVariable =
+            serde_json::from_str(r#"{"name":"file","label":"Test file"}"#).unwrap();
+        assert_eq!(variable.placeholder, "");
+        assert!(variable.required);
+    }
 
     /// The quoted items of `export const <name> = [...];` in the frontend copy.
     fn frontend_list(source: &str, name: &str) -> Vec<String> {

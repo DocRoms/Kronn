@@ -26,6 +26,7 @@ Release notes for 0.9.3 and earlier are available in the
   accepts (durations, resolutions, ratios, source images) and what it really cost
   here on average. A model that already generated is `answered` (KT-2710).
 - Agents: `task_update({add_definition_of_done: [{sentence}]})` adds a criterion to a task and leaves the others as they are. (KT-2746)
+- Agents: an agent learns when it connects that a long command to run again can be saved as a Quick Exec, for itself and for the next agent. A variable needs only a name and a label. (KT-2742)
 - Agents: `agent_list` answers outside a discussion: a CLI started on its own sees the connections and the media they generate. (KT-2725)
 - Agents: without a filter, `model_list` gives ten rows, those that answered first, and the count of models per source. (KT-2726)
 - Agents: `model_list` (and `GET /api/models`) lists every model Kronn can
