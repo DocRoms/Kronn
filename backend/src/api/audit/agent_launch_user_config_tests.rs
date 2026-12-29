@@ -591,13 +591,19 @@ async fn a_confined_claude_step_edits_the_documentation_folder_only() {
         for part in [
             format!("\"Edit(/{path}/docs/**)\",\"Write(/{path}/docs/**)\""),
             format!("\"Edit(/{path}/docs/.kronn.json)\""),
-            "--permission-mode dontAsk".to_string(),
             "--setting-sources  --".to_string(),
             "\"apiKeyHelper\":\"/opt/key.sh\"".to_string(),
             "url=https://gateway.test".to_string(),
         ] {
             assert_eq!(started[0].contains(&part), open, "{part}: {}", started[0]);
         }
+        // Kronn's mode below Full access, with or without the folder.
+        assert_eq!(
+            started[0].contains("--permission-mode dontAsk"),
+            level != TrustLevel::Full,
+            "{}",
+            started[0]
+        );
 
         assert!(!started[0].contains("Bash(owner)"), "{}", started[0]);
         let on_argv = started[0].rsplit_once(" url=").unwrap().0;

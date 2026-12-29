@@ -197,3 +197,30 @@ fn a_launch_with_no_access_decision_hides_the_registered_projects() {
         );
     }
 }
+
+// The user's default mode never decides for a launch below full access.
+#[test]
+fn a_claude_launch_with_no_access_decision_sets_its_own_permission_mode() {
+    let temp = tempfile::tempdir().unwrap();
+    let registered = runner::RegisteredProjects::Known(Vec::new());
+    let rules = |agent: &AgentType, worker: bool, full: bool| {
+        runner::claude_launch_policy(
+            agent,
+            worker,
+            None,
+            full,
+            temp.path(),
+            &registered,
+            &[],
+            None,
+        )
+        .unwrap()
+    };
+    assert_eq!(
+        rules(&AgentType::ClaudeCode, false, false).unwrap(),
+        ["--permission-mode", "dontAsk"]
+    );
+    assert_eq!(rules(&AgentType::ClaudeCode, false, true), None);
+    assert_eq!(rules(&AgentType::ClaudeCode, true, false), None);
+    assert_eq!(rules(&AgentType::Codex, false, false), None);
+}

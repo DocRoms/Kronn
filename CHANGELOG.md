@@ -150,6 +150,7 @@ Release notes for 0.9.3 and earlier are available in the
 
 ### Changed
 
+- Agents: below Full access, Claude Code starts in Kronn's permission mode and no longer in the default mode of the user's own settings. A step that ran commands thanks to that mode needs « May edit files » and an isolated run, or Full access. The user's own rules still apply. (KT-2747)
 - Agents: `agent_list` answers shortly by default: what can be used now, and why the rest cannot. `detail: true` adds the explanations and the media options. (KT-2745)
 - Agents: `qe_list` gives the Quick Execs of the project and the shared ones, and counts the others. It now answers an object, `quick_execs`. (KT-2743)
 - Agents: after a Kronn update, the notice that the bridge is outdated is given once, and `agent_list` answers instead of being refused. (KT-2744)
