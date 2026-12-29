@@ -65,6 +65,7 @@ fn status_update(status: PlanningTaskStatus, actor: PlanningActor) -> UpdatePlan
         tags: None,
         add_tags: None,
         remove_tags: None,
+        add_definition_of_done: None,
         definition_of_done: None,
         links: None,
         actor,

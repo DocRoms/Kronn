@@ -793,6 +793,7 @@ fn import_bundle(
                 tags: None,
                 add_tags: None,
                 remove_tags: None,
+                add_definition_of_done: None,
                 definition_of_done: None,
                 links: None,
                 actor: actor.clone(),

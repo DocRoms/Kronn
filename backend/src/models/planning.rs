@@ -640,6 +640,11 @@ pub struct UpdatePlanningTaskRequest {
     pub remove_tags: Option<Vec<String>>,
     #[serde(default)]
     pub definition_of_done: Option<Vec<CreatePlanningDodItem>>,
+    /// Appends these criteria and leaves the others as they are now (KT-2746).
+    /// Not with `definition_of_done`.
+    #[serde(default)]
+    #[ts(optional)]
+    pub add_definition_of_done: Option<Vec<CreatePlanningDodItem>>,
     #[serde(default)]
     pub links: Option<Vec<CreatePlanningTaskLink>>,
     /// Pin/unpin as favourite; omit to leave untouched.

@@ -15118,7 +15118,12 @@ add_tags?: Array<string>,
 /**
  * Removes these tags only. Not with `tags`.
  */
-remove_tags?: Array<string>, definition_of_done?: Array<CreatePlanningDodItem> | null, links?: Array<CreatePlanningTaskLink> | null,
+remove_tags?: Array<string>, definition_of_done?: Array<CreatePlanningDodItem> | null,
+/**
+ * Appends these criteria and leaves the others as they are now (KT-2746).
+ * Not with `definition_of_done`.
+ */
+add_definition_of_done?: Array<CreatePlanningDodItem>, links?: Array<CreatePlanningTaskLink> | null,
 /**
  * Pin/unpin as favourite; omit to leave untouched.
  */

@@ -266,6 +266,7 @@ fn update(
         tags: None,
         add_tags: None,
         remove_tags: None,
+        add_definition_of_done: None,
         definition_of_done: None,
         links: None,
         actor: actor.clone(),
@@ -988,6 +989,7 @@ mod tests {
                 tags: Some(tags.iter().map(|tag| tag.to_string()).collect()),
                 add_tags: None,
                 remove_tags: None,
+                add_definition_of_done: None,
                 definition_of_done: None,
                 links: None,
                 actor: PlanningActor {

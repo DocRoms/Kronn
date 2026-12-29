@@ -534,7 +534,7 @@ Reads or changes the planning tasks sharing one `tag` as a board with three colu
 
 In a project workflow, `add` and `discuss` attach the task and its room to the project. Below Full access, agents can only read a task without a project. Ask the owner to attach it to the project before updating it.
 
-With `task_update`, each supplied list (`tags`, `project_ids`, `definition_of_done`, `links`) replaces the whole list. Omit lists you want to keep. To change individual tags use `add_tags` or `remove_tags` instead of `tags`. A board tag kept on an open task appears in `kept_board_tags`.
+With `task_update`, each supplied list (`tags`, `project_ids`, `definition_of_done`, `links`) replaces the whole list. Omit lists you want to keep. To change individual tags use `add_tags` or `remove_tags` instead of `tags`; to add a criterion use `add_definition_of_done`. A board tag kept on an open task appears in `kept_board_tags`.
 
 ```json
 {
