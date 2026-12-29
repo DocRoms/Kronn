@@ -16685,9 +16685,14 @@ async fn below_full_access_a_claude_launch_receives_its_skills_inline() {
             !full_access,
             "full access {full_access}: CLAUDE.md in {argv}"
         );
-        // It is the last part of the context, closed by its end marker.
+        // It is the last part of the context, closed by its end marker; only
+        // Kronn's permission mode follows.
+        let context = argv.trim_end();
+        let context = context
+            .strip_suffix("\n--permission-mode\ndontAsk")
+            .unwrap_or(context);
         assert_eq!(
-            argv.trim_end().lines().last().is_some_and(|line| line
+            context.lines().last().is_some_and(|line| line
                 .starts_with("=== END OF REPOSITORY INSTRUCTIONS ")
                 && line.ends_with(" ===")),
             !full_access,

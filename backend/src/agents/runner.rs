@@ -4728,7 +4728,7 @@ pub fn claude_undecided_settings(
 /// Restricted level's, or the settings of a launch with no access decision. `None`:
 /// nothing to add.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn claude_launch_policy(
+pub fn claude_launch_policy(
     agent: &AgentType,
     task_worker: bool,
     access: Option<&crate::core::access::EffectiveAccess>,
@@ -4769,7 +4769,15 @@ pub(crate) fn claude_launch_policy(
             "dontAsk".to_string(),
         ]));
     }
-    Ok(settings.map(|settings| vec!["--settings".to_string(), settings]))
+    let mut rules = settings.map_or_else(Vec::new, |settings| {
+        vec!["--settings".to_string(), settings]
+    });
+    // The user's own default mode (`auto`, `acceptEdits`, a bypass) would approve
+    // what this launch says it does not: the mode is Kronn's, their rules stay.
+    if *agent == AgentType::ClaudeCode && !task_worker && access.is_none() && !full_access {
+        rules.extend(["--permission-mode".to_string(), "dontAsk".to_string()]);
+    }
+    Ok((!rules.is_empty()).then_some(rules))
 }
 
 /// KT-2734 — the folder checked again for this launch; refused when the
