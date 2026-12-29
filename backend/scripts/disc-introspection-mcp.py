@@ -6806,7 +6806,6 @@ def _task_exec_scope_contract(args, tool_name):
 
 
 def call_agent_list(args):
-    _require_fresh_bridge("agent_list")
     # A read of the bound discussion's catalogue, like disc_meta. It requires no
     # room identity: an agent Kronn launched in a plain discussion has none, and
     # without this list it could never learn a media connection id.
@@ -12395,7 +12394,6 @@ def _require_fresh_bridge(tool_name):
 # execution state. Status is intentionally absent because recovery reads must
 # remain available while a stale bridge is fail-closed.
 _GUARDED_ORCHESTRATION_TOOLS = frozenset({
-    "agent_list",
     "task_exec_prepare",
     "task_exec_launch",
     "agent_handover",
@@ -12440,7 +12438,7 @@ def _stale_notice(name, args, *, success):
     status = _BRIDGE_RELOAD_STATE["status"]
     if status == "failed" or getattr(sys, "frozen", False) or os.name == "nt":
         return {"reload": "unavailable", "action": _RECONNECT_BRIDGE}
-    if success and (name == "bridge_info" or (name == "disc_meta" and not args)):
+    if success and (name in ("bridge_info", "agent_list") or (name == "disc_meta" and not args)):
         # Incoming calls acknowledge the preceding wait before this point.
         # Do not lose a live CLI binding if it failed to reach durable storage.
         disc = _CURRENT_DISC_ID
@@ -12461,6 +12459,9 @@ def _stale_notice(name, args, *, success):
     return {"reload": status, "action": action}
 
 
+_STALE_NOTICE_SAID = {"last": None}
+
+
 def _with_stale_notice(response, name, args):
     result = response["result"]
     try:
@@ -12468,7 +12469,10 @@ def _with_stale_notice(response, name, args):
     except Exception:
         # A failed freshness probe cannot turn a successful write into a retry.
         notice = {"reload": "unavailable", "action": _RECONNECT_BRIDGE}
-    if notice:
+    # KT-2744: once per state. An agent that kept working has read it.
+    repeated = notice == _STALE_NOTICE_SAID["last"]
+    _STALE_NOTICE_SAID["last"] = notice
+    if notice and not repeated:
         result["content"].append({
             "type": "text",
             "text": json.dumps({"bridge_stale": notice}, ensure_ascii=False),

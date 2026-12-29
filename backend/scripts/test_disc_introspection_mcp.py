@@ -1946,11 +1946,6 @@ class TaskExecPrincipalSurfaceTests(unittest.TestCase):
         self.mod._BRIDGE_SCRIPT_SHA256_AT_LOAD = "outdated-contract"
         sensitive_calls = [
             (
-                "agent_list",
-                self.mod.call_agent_list,
-                {},
-            ),
-            (
                 "task_exec_prepare",
                 self.mod.call_task_exec_prepare,
                 {"task_reference": "KT-1", "worker": {}},
@@ -10387,7 +10382,8 @@ class AuditBridgeHardeningTests(unittest.TestCase):
                 "jsonrpc": "2.0",
                 "id": 17,
                 "method": "tools/call",
-                "params": {"name": "agent_list", "arguments": {}},
+                "params": {"name": "task_exec_cancel", "arguments": {
+                    "task_execution_id": "e", "reason": "stop"}},
             })
         http.assert_not_called()
         self.assertTrue(response["result"]["isError"])
@@ -10840,7 +10836,8 @@ class AuditBridgeHardeningTests(unittest.TestCase):
             "jsonrpc": "2.0",
             "id": 19,
             "method": "tools/call",
-            "params": {"name": "agent_list", "arguments": {}},
+            "params": {"name": "task_exec_cancel", "arguments": {
+                    "task_execution_id": "e", "reason": "stop"}},
         })
         self.mod._REQUEST_QUEUE.put(None)
         stale_sent = []
@@ -10876,29 +10873,25 @@ class AuditBridgeHardeningTests(unittest.TestCase):
                 "jsonrpc": "2.0",
                 "id": 20,
                 "method": "tools/call",
-                "params": {"name": "agent_list", "arguments": {}},
+                "params": {"name": "task_exec_cancel", "arguments": {
+                    "task_execution_id": "e", "reason": "stop"}},
             })
         stale_http.assert_not_called()
         self.assertTrue(refused["result"]["isError"])
 
         reloaded = _load_module()
-        http = mock.MagicMock(return_value={"success": True, "data": []})
+        cancel = mock.MagicMock(return_value={"cancelled": True})
         with mock.patch.object(reloaded, "_spawned_task_worker_mode", return_value=False), \
-             mock.patch.object(reloaded, "_session_id_for_caller", return_value=""), \
-             mock.patch.object(reloaded, "_disc_id", return_value="disc-1"), \
-             mock.patch.object(reloaded, "_http", http):
+             mock.patch.dict(reloaded.DISPATCH, {"task_exec_cancel": cancel}):
             retried = reloaded._handle({
                 "jsonrpc": "2.0",
                 "id": 21,
                 "method": "tools/call",
-                "params": {"name": "agent_list", "arguments": {}},
+                "params": {"name": "task_exec_cancel", "arguments": {
+                    "task_execution_id": "e", "reason": "stop"}},
             })
         self.assertNotIn("isError", retried["result"])
-        http.assert_called_once_with(
-            "POST",
-            "/api/orchestration/tool/workers",
-            {"parent_discussion_id": "disc-1", "compact": True},
-        )
+        cancel.assert_called_once_with({"task_execution_id": "e", "reason": "stop"})
 
     def test_initialize_advertises_tool_list_change_notifications(self):
         response = self.mod._handle({
@@ -10945,7 +10938,8 @@ class AuditBridgeHardeningTests(unittest.TestCase):
                     "jsonrpc": "2.0",
                     "id": 2,
                     "method": "tools/call",
-                    "params": {"name": "agent_list", "arguments": {}},
+                    "params": {"name": "task_exec_cancel", "arguments": {
+                    "task_execution_id": "e", "reason": "stop"}},
                 })
                 # Pipeline a control request before the stale response. The old
                 # reader may consume both lines in one os.read; the handoff must
@@ -11003,7 +10997,8 @@ class AuditBridgeHardeningTests(unittest.TestCase):
                     script.write(b"\n# fragmented reload\n")
                 stale = json.dumps({
                     "jsonrpc": "2.0", "id": 2, "method": "tools/call",
-                    "params": {"name": "agent_list", "arguments": {}},
+                    "params": {"name": "task_exec_cancel", "arguments": {
+                    "task_execution_id": "e", "reason": "stop"}},
                 }).encode() + b"\n"
                 ping = json.dumps({"jsonrpc": "2.0", "id": 23, "method": "ping"}).encode()
                 split = len(ping) // 2
@@ -11051,7 +11046,8 @@ class AuditBridgeHardeningTests(unittest.TestCase):
                     script.write("\n# cancelled reload\n")
                 batch = [
                     {"jsonrpc": "2.0", "id": 2, "method": "tools/call",
-                     "params": {"name": "agent_list", "arguments": {}}},
+                     "params": {"name": "task_exec_cancel", "arguments": {
+                    "task_execution_id": "e", "reason": "stop"}}},
                     {"jsonrpc": "2.0", "id": 24, "method": "tools/call",
                      "params": {"name": "task_exec_cancel", "arguments": {
                          "task_execution_id": "must-not-run", "reason": "cancelled"}}},
@@ -11776,6 +11772,7 @@ class ResumeBindingTests(unittest.TestCase):
         with mock.patch.dict(m.DISPATCH, tools), mock.patch.object(m, "_schedule_bridge_reload") as schedule:
             for name, args in [("disc_wait_for_peer", {}), ("disc_meta", {"settle": ["m1"]}),
                                ("test_error", {})]:
+                m._STALE_NOTICE_SAID["last"] = None
                 result = self._rpc(name, **args)
                 self.assertIn("bridge_stale", json.loads(result["content"][-1]["text"]))
                 self.assertEqual(bool(result.get("isError")), name == "test_error")
@@ -11785,6 +11782,32 @@ class ResumeBindingTests(unittest.TestCase):
             self.assertIn("disconnect kronn-internal", action)
             self.assertIn("reconnect", action)
             schedule.assert_not_called()
+
+    def test_the_stale_notice_is_said_once_until_its_state_changes(self):
+        m = self.mod
+        m._BRIDGE_SCRIPT_SHA256_AT_LOAD = "old"
+        reads = {"plan_get": lambda _: {}, "task_list": lambda _: {}}
+        with mock.patch.dict(m.DISPATCH, reads), \
+             mock.patch.object(m, "_room_peek_for_tool_result", return_value=None), \
+             mock.patch.object(m.os, "name", "posix"):
+            told = ["bridge_stale" in json.dumps(self._rpc(name))
+                    for name in ("plan_get", "task_list", "plan_get")]
+            self.assertEqual(told, [True, False, False])
+            m._BRIDGE_RELOAD_STATE["status"] = "failed"
+            self.assertIn("reconnect", json.dumps(self._rpc("plan_get")))
+            self.assertNotIn("bridge_stale", json.dumps(self._rpc("plan_get")))
+
+    def test_agent_list_answers_on_a_stale_bridge_then_reloads(self):
+        m = self.mod
+        m._BRIDGE_SCRIPT_SHA256_AT_LOAD = "old"
+        with mock.patch.dict(m.DISPATCH, {"agent_list": lambda _: {"workers": ["w"]}}), \
+             mock.patch.object(m, "_room_peek_for_tool_result", return_value=None), \
+             mock.patch.object(m.os, "name", "posix"), \
+             mock.patch.object(m, "_schedule_bridge_reload", return_value={"status": "scheduled"}) as schedule:
+            result = self._rpc("agent_list")
+        self.assertFalse(result.get("isError"))
+        self.assertEqual(json.loads(result["content"][0]["text"])["workers"], ["w"])
+        schedule.assert_called_once_with()
 
     def test_reload_with_new_bridge_id_resumes_same_room(self):
         # Replaces the obsolete PR118 "adhoc id survives reload" test. A
