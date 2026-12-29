@@ -8,10 +8,10 @@
 // surface in production.
 //
 // The contract pinned here :
-//   - `defaultTier === 'default' | null` → NO `agent_settings` field set
+//   - `defaultTier === 'default' | null` → no tier set
 //     (runner falls back to its built-in default, no `--model` flag passed)
 //   - `defaultTier === 'economy' | 'reasoning'` → step gains
-//     `agent_settings: { tier: <chosen> }`
+//     `agent_settings.tier: <chosen>`
 //   - Step name uses `step-{N+1}` convention so caller can pass
 //     `steps.length` consistently for both append + insert flows
 //   - Default output_format is `Structured` so chained steps can read
@@ -21,26 +21,24 @@ import { describe, it, expect } from 'vitest';
 import { buildBlankStep, splitToolList, withStepTools } from '../../../lib/workflowUiUtils';
 
 describe('buildBlankStep — default tier semantic', () => {
-  it('NULL defaultTier : no agent_settings field set (legacy-compatible)', () => {
+  it('NULL defaultTier : no tier, only the edit setting', () => {
     // Mount-time fallback before configApi.getServerConfig resolves.
-    // The step must NOT have agent_settings so the runner stays on
-    // its built-in default model (no `--model` flag passed). Any
-    // refactor introducing `agent_settings: {}` here would silently
-    // change behaviour for users who haven't visited Settings yet.
+    // The step must name no tier so the runner stays on its built-in
+    // default model (no `--model` flag passed).
     const step = buildBlankStep(0, null);
-    expect(step.agent_settings).toBeUndefined();
+    expect(step.agent_settings).toEqual({ edit_files: true });
     expect(step.agent).toBe('ClaudeCode');
     expect(step.name).toBe('step-1');
     expect(step.prompt_template).toBe('');
   });
 
-  it('"default" defaultTier : no agent_settings field set (matches null)', () => {
+  it('"default" defaultTier : no tier either (matches null)', () => {
     // User opened Settings but kept the picker on "default". Same
-    // behaviour as never having opened Settings — empty agent_settings,
+    // behaviour as never having opened Settings — no tier,
     // runner uses built-in default. The if-guard `tier !== 'default'`
     // protects this.
     const step = buildBlankStep(0, 'default');
-    expect(step.agent_settings).toBeUndefined();
+    expect(step.agent_settings).toEqual({ edit_files: true });
   });
 
   it('"economy" defaultTier : agent_settings.tier = "economy" on the new step', () => {

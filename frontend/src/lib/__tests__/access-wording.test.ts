@@ -57,8 +57,8 @@ describe('access sentences outside the room panel (KT-2451)', () => {
   });
 
   it('says what a workflow step below Accès complet can do, and what its opened projects give it', () => {
-    expect(t('fr', 'access.panel.introWorkflow')).toContain("En dessous de l'Accès complet, une étape Claude Code ou Codex ne modifie aucun fichier, pas même ceux de son projet");
-    expect(t('en', 'access.panel.introWorkflow')).toContain('Below Full access, a Claude Code or Codex step edits no file, not even in its own project');
+    expect(t('fr', 'access.panel.introWorkflow')).toContain("En dessous de l'Accès complet, une étape Claude Code ou Codex ne modifie des fichiers que si « Peut modifier les fichiers » est coché");
+    expect(t('en', 'access.panel.introWorkflow')).toContain('Below Full access, a Claude Code or Codex step edits files only when “May edit files” is ticked');
     expect(t('fr', 'wf.scopeHint')).toContain("par les outils de Kronn");
     expect(t('en', 'wf.scopeHint')).toContain("through Kronn's tools");
     expect(t('fr', 'access.projects.titleWorkflow')).toBe('Projets que ce workflow lit ou planifie');

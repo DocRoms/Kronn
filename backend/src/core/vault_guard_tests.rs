@@ -277,6 +277,9 @@ fn codex_is_replaced_not_nested_and_keeps_its_arguments() {
             "exec",
             "--sandbox=danger-full-access",
             "-c",
+            // KT-2528: what Codex signs in with is not for its commands.
+            r#"shell_environment_policy.exclude=["OPENAI_API_KEY","CODEX_API_KEY","CODEX_ACCESS_TOKEN"]"#,
+            "-c",
             "mcp_servers={}",
             "--ignore-rules",
             "the prompt"
@@ -292,10 +295,9 @@ fn codex_is_replaced_not_nested_and_keeps_its_arguments() {
     )
     .unwrap();
     let at = args.iter().position(|arg| arg == "codex").unwrap();
-    assert_eq!(
-        &args[at..],
-        ["codex", "exec", "--sandbox=danger-full-access", "p"]
-    );
+    let mut args = args[at..].to_vec();
+    args.drain(3..5);
+    assert_eq!(args, ["codex", "exec", "--sandbox=danger-full-access", "p"]);
     // Not an `exec` launch: left alone rather than half-rewritten.
     let (_, args, outcome) = wrap_launch(
         Some(&confinement),
@@ -952,7 +954,9 @@ fn a_resumed_codex_room_turn_keeps_the_room_profile_from_its_typed_mode() {
     let at = wrapped.iter().position(|arg| arg == "codex").unwrap();
     assert_eq!(wrapped[at + 1], "exec");
     assert_eq!(wrapped[at + 2], "--sandbox=danger-full-access");
-    assert_eq!(wrapped[at + 3], "resume");
+    assert_eq!(wrapped[at + 3], "-c");
+    assert!(wrapped[at + 4].starts_with("shell_environment_policy.exclude="));
+    assert_eq!(wrapped[at + 5], "resume");
     // Without the typed policy the same turn keeps the read-only profile.
     let mut bare = LaunchRoots {
         room: None,

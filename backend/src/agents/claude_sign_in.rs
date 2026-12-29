@@ -97,6 +97,28 @@ pub fn env(user: &Value) -> Vec<(String, String)> {
         .collect()
 }
 
+/// Variables that sign in or choose the provider by themselves. The others (a
+/// region, a profile, a model) only complete one of these.
+const SIGN_IN_NAMES: &[&str] = &[
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+    "ANTHROPIC_BASE_URL",
+    "ANTHROPIC_CUSTOM_HEADERS",
+    "CLAUDE_CODE_OAUTH_TOKEN",
+    "CLAUDE_CODE_OAUTH_REFRESH_TOKEN",
+];
+
+/// Whether `user` holds a way to sign in or a provider to call.
+pub fn holds_sign_in(user: &Value) -> bool {
+    user["apiKeyHelper"]
+        .as_str()
+        .is_some_and(|text| !text.is_empty())
+        || env(user).iter().any(|(name, value)| {
+            !matches!(value.as_str(), "" | "0" | "false")
+                && (SIGN_IN_NAMES.contains(&name.as_str()) || name.starts_with("CLAUDE_CODE_USE_"))
+        })
+}
+
 /// The settings a test gives in place of the machine's.
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_settings {
@@ -153,6 +175,46 @@ mod tests {
             ]
         );
         assert!(env(&Value::Null).is_empty());
+    }
+
+    #[test]
+    fn a_sign_in_is_told_from_a_choice_of_model() {
+        for (user, holds) in [
+            (serde_json::json!({"apiKeyHelper": "/opt/key.sh"}), true),
+            (
+                serde_json::json!({"env": {"ANTHROPIC_BASE_URL": "https://g.test"}}),
+                true,
+            ),
+            (
+                serde_json::json!({"env": {"CLAUDE_CODE_USE_BEDROCK": "1"}}),
+                true,
+            ),
+            (
+                serde_json::json!({"env": {"ANTHROPIC_MODEL": "m", "HTTPS_PROXY": "p"}}),
+                false,
+            ),
+            (
+                serde_json::json!({"env": {"ANTHROPIC_AUTH_TOKEN": "t"}}),
+                true,
+            ),
+            // Kept for other tools: the account of the CLI still signs in.
+            (
+                serde_json::json!({"env": {"AWS_REGION": "eu-west-1", "AWS_PROFILE": "work"},
+                    "awsAuthRefresh": "aws sso login"}),
+                false,
+            ),
+            (
+                serde_json::json!({"permissions": {"defaultMode": "auto"}}),
+                false,
+            ),
+            (
+                serde_json::json!({"apiKeyHelper": "", "env": {"CLAUDE_CODE_USE_BEDROCK": 0}}),
+                false,
+            ),
+            (Value::Null, false),
+        ] {
+            assert_eq!(holds_sign_in(&user), holds, "{user}");
+        }
     }
 
     #[test]

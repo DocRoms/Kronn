@@ -464,8 +464,8 @@ of a flat shadow is named `shadow`, a lane keeps its id, label, projects,
 sampling, skills, prompt and budget, and an agent set for a named step goes to
 that step. The role (`witness`, `contributor`) is gone. The migration moves only
 the stored shadow: the steps are left as they were.
-[src: file: backend/src/workflows/shadow.rs:2315#legacy_shadow_to_steps]
-[src: file: backend/src/workflows/shadow.rs:2315#migrate_workflow_shadows]
+[src: file: backend/src/workflows/shadow.rs:2319#legacy_shadow_to_steps]
+[src: file: backend/src/workflows/shadow.rs:2319#migrate_workflow_shadows]
 [src: file: backend/src/db/workflows.rs#split_shadows]
 
 Runs the former shadow recorded stay in the run list with a **Shadow** badge.

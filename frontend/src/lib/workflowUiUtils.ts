@@ -18,9 +18,11 @@ export function buildBlankStep(
     prompt_template: '',
     mode: { type: 'Normal' },
     output_format: { type: 'Structured' },
+    // KT-2528 — said on every new step; a saved one that does not say it only reads.
+    agent_settings: { edit_files: true },
   };
   if (defaultTier && defaultTier !== 'default') {
-    step.agent_settings = { tier: defaultTier };
+    step.agent_settings = { tier: defaultTier, edit_files: true };
   }
   return step;
 }

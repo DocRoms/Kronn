@@ -49,8 +49,8 @@ temporary files. It removes inherited worker context from ordinary turns and
 the permissive container marker from workers.
 [src: file: backend/src/agents/runner.rs#adapter_task_worker_args]
 [src: file: backend/src/agents/runner.rs#task_worker_route_policy]
-[src: file: backend/src/agents/runner.rs:5772#acp_resume_id]
-[src: file: backend/src/agents/runner.rs:17529-17539#CLAUDE_CODE_BUBBLEWRAP]
+[src: file: backend/src/agents/runner.rs:5780#acp_resume_id]
+[src: file: backend/src/agents/runner.rs:17538-17548#CLAUDE_CODE_BUBBLEWRAP]
 [src: file: backend/tests/adapter_worker_policy.rs:349-488#worker]
 
 Each adapter permits one active prompt at a time; sequential turns still resume
@@ -62,8 +62,8 @@ redacted runner diagnostic as prompt failures, never as a clean success.
 [src: file: backend/src/acp/adapter_process.rs#AdapterTurn]
 [src: file: backend/src/acp/adapter_process.rs#install]
 [src: file: backend/src/acp/adapter_process.rs#cancel]
-[src: file: backend/src/agents/runner.rs:7511-7542#acp_failure_diagnostic@use]
-[src: file: backend/src/agents/runner.rs:7517-7542#acp_failure_diagnostic@use]
+[src: file: backend/src/agents/runner.rs:7519-7550#acp_failure_diagnostic@use]
+[src: file: backend/src/agents/runner.rs:7525-7550#acp_failure_diagnostic@use]
 
 Claude Code deletes a conversation's transcript after 30 days by default, and
 `--resume` of a deleted one fails the turn ("No conversation found with session
@@ -210,8 +210,8 @@ When the adapter route is taken, the backend logs an `info`-level line
 (`"Starting shared ACP adapter session…"`) naming the agent and worker mode;
 the direct compatibility override is also logged. The actual route is visible
 in the logs without inspecting code.
-[src: file: backend/src/agents/runner.rs:5749-5753#acp_route]
-[src: file: backend/src/agents/runner.rs:5834-5841#AdaptedAcp]
+[src: file: backend/src/agents/runner.rs:5757-5761#acp_route]
+[src: file: backend/src/agents/runner.rs:5842-5849#AdaptedAcp]
 
 Every permission decision — live, for a native ACP agent's
 `session/request_permission`, or the adapters' static pre-session policy — is

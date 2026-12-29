@@ -3969,6 +3969,7 @@ impl ReadOnlyRepos {
                         "autoAllowBashIfSandboxed": true,
                         "allowUnsandboxedCommands": false,
                         "excludedCommands": [],
+                        "credentials": claude_hidden_sign_in(),
                         "filesystem": {
                             "disabled": false,
                             "allowWrite": allow_write,
@@ -4055,6 +4056,17 @@ impl ReadOnlyRepos {
             _ => unreachable!("provider checked at resolution"),
         }
     }
+}
+
+/// KT-2528 — the `sandbox.credentials` of a Claude Code launch: its commands do not
+/// receive the variables the CLI signs in with.
+pub fn claude_hidden_sign_in() -> serde_json::Value {
+    let hidden: Vec<_> = crate::core::child_env::AgentFamily::Claude
+        .sign_in_names()
+        .iter()
+        .map(|name| serde_json::json!({ "name": name, "mode": "deny" }))
+        .collect();
+    serde_json::json!({ "envVars": hidden })
 }
 
 /// Names a refusal lists before it counts the others.
@@ -4667,6 +4679,13 @@ mod tests {
             settings["permissions"]["blockReadsOutsideWorkingDirectories"],
             true
         );
+        // KT-2528: what the CLI signs in with is not for its commands.
+        let hidden = settings["sandbox"]["credentials"]["envVars"]
+            .as_array()
+            .unwrap();
+        for name in ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"] {
+            assert!(hidden.contains(&serde_json::json!({ "name": name, "mode": "deny" })));
+        }
         // The read-only rule first, then the Kronn data-dir rules (KT-1495) in
         // the same document.
         let mut deny = vec![format!("Edit(/{}/**)", repo.display())];

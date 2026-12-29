@@ -818,7 +818,14 @@ fallback?: Array<AgentFallback>,
  * The extension is attached to one browser, so Kronn runs one such step
  * at a time across every run.
  */
-owner_browser?: boolean, };
+owner_browser?: boolean,
+/**
+ * KT-2528 — below Full access, a Claude Code or Codex step may edit the
+ * files of its run's isolated worktree, inside the OS sandbox a discussion
+ * uses. Absent or false: the step only reads. With no isolated worktree, or
+ * on a host with no sandbox, it only reads too. Full access ignores it.
+ */
+edit_files?: boolean, };
 
 export type AgentType = "ClaudeCode" | "Codex" | "OpenCode" | "Vibe" | "GeminiCli" | "Kiro" | "CopilotCli" | "Ollama" | "LiteLlm" | "Nvidia" | "Custom";
 

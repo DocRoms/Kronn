@@ -1,5 +1,29 @@
 # Workflow Agent read-only repositories
 
+## Editing files below Full access
+
+`agent_settings.edit_files: true` lets a Claude Code or Codex step edit files below
+Full access (KT-2528). It runs in the OS sandbox of a discussion turn: its work
+directory is writable, the project's secrets, its Git hooks and settings, and the
+other registered projects are closed.
+[src: file: backend/src/core/access_launch.rs#sandboxed_step_access]
+
+The step only reads when the setting is absent, when the run has no worktree of its
+own, when the host has no sandbox, and for a debate reviewer, a shadow or the merge of
+shadows. Kronn never opens the project's main checkout to such a step.
+
+Claude Code loads none of the user's settings there, as in a discussion, and Kronn
+hands no credential to an agent that can run commands. On a computer where Claude Code
+signs in through `~/.claude/settings.json` (a key helper, a gateway, a cloud provider),
+the step is refused before it starts, with the two ways out.
+[src: file: backend/src/workflows/steps.rs#edit_sign_in_refusal]
+
+Any other Claude Code step below Full access starts with the permission mode `dontAsk`:
+what no rule allows is refused. The user's own default mode does not apply.
+[src: file: backend/src/agents/runner.rs#claude_launch_policy]
+
+## Read-only repositories
+
 An Agent step can declare `read_only_repos`, an array of absolute local Git
 repository paths. The wizard exposes one path per line in the step's advanced
 settings. An empty or absent list retains the existing launch policy. This is
@@ -69,12 +93,12 @@ host probe confirmed that Python, Write and shell redirection were all refused.
 Both the default [ACP adapters](acp-adapters.md) and the direct CLI route use
 this policy, overriding `full_access`. The Claude process cannot inherit the
 container sandbox-bypass marker when a mandatory sandbox policy is present.
-[src: file: backend/src/agents/runner.rs:5732-5733#read_only_repos]
+[src: file: backend/src/agents/runner.rs:5740-5741#read_only_repos]
 [src: file: backend/src/agents/runner.rs#adapter_launch_args]
-[src: file: backend/src/agents/runner.rs:5898-5900#launch_policy]
+[src: file: backend/src/agents/runner.rs:5906-5908#launch_policy]
 [src: file: backend/src/agents/read_only_repos.rs#apply]
-[src: file: backend/src/agents/runner.rs:17256-17265#sandbox_required]
-[src: file: backend/src/agents/runner.rs:17535-17539#CLAUDE_CODE_BUBBLEWRAP]
+[src: file: backend/src/agents/runner.rs:17265-17274#sandbox_required]
+[src: file: backend/src/agents/runner.rs:17544-17548#CLAUDE_CODE_BUBBLEWRAP]
 [src: file: backend/src/acp/codex_adapter.rs:160-177#worker_args]
 
 All Codex `exec` launches, with or without `--strict-config`, receive one
@@ -83,7 +107,7 @@ applicable, its `KRONN_HOST_HOME` alias for `/host-home`. The same launcher
 handles direct CLI, adapter, worker and resumed turns. Path keys are serialized
 as TOML; identical aliases are deduplicated.
 [src: file: backend/src/agents/runner.rs#codex_project_trust_override]
-[src: file: backend/src/agents/runner.rs:17265-17280#is_codex]
+[src: file: backend/src/agents/runner.rs:17273-17288#is_codex]
 
 The principal's 2026-09-28 check found that Codex 0.156.1 rejects the previous
 dotted `projects."<path>".trust_level` override under `--strict-config`, even

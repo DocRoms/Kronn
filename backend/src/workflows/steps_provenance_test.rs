@@ -21,6 +21,7 @@ fn step() -> WorkflowStep {
             reasoning_effort: None,
             max_tokens: None,
             owner_browser: None,
+            edit_files: None,
         }),
         ..WorkflowStep::default()
     }

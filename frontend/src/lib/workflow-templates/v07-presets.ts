@@ -282,6 +282,7 @@ export function buildV07Presets(t: Translator): WorkflowPreset[] {
       step({
         name: 'implement',
         step_type: { type: 'Agent' },
+        agent_settings: { edit_files: true },
         output_format: { type: 'Structured' },
         prompt_template: t('wiz.preset.autoDev.implementPrompt'),
       }),
@@ -362,6 +363,7 @@ export function buildV07Presets(t: Translator): WorkflowPreset[] {
       step({
         name: 'implement',
         step_type: { type: 'Agent' },
+        agent_settings: { edit_files: true },
         output_format: { type: 'Structured' },
         prompt_template: t('wiz.preset.prGate.implementPrompt'),
       }),
@@ -789,6 +791,7 @@ export function buildV07Presets(t: Translator): WorkflowPreset[] {
           step({
             name: 'implement',
             step_type: { type: 'Agent' },
+            agent_settings: { edit_files: true },
             output_format: { type: 'Structured' },
             prompt_template: t('wiz.preset.ticketToPr.implementPrompt'),
             skill_ids: [
@@ -1134,6 +1137,7 @@ export function buildV07Presets(t: Translator): WorkflowPreset[] {
           step({
             name: 'implement',
             step_type: { type: 'Agent' },
+            agent_settings: { edit_files: true },
             description: t('wiz.preset.feasibilityAutopilot.implementDesc'),
             prompt_template: t('wiz.preset.feasibilityAutopilot.implementPrompt'),
             stall_timeout_secs: 1800,

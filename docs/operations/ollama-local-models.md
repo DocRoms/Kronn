@@ -305,7 +305,7 @@ This is based on the caller's control flow, not an assumption from its comment.
 [src: file: backend/src/agents/runner.rs#is_http_chat_agent]
 [src: file: backend/src/agents/runner.rs#start_ollama_http_with_idle]
 [src: file: backend/src/agents/runner.rs#agent_command_with_task_worker_policy]
-[src: file: backend/src/agents/runner.rs:16611-16616#Ollama]
+[src: file: backend/src/agents/runner.rs:16620-16625#Ollama]
 
 Preflight checks the exact durable target/tier assignment, including unavailable
 rows, before using any HTTP Default assignment. Otherwise the launch cache's
@@ -495,7 +495,7 @@ gets depends on who runs the model, not only on the machine:
 | Rule | Window | Where |
 |---|---|---|
 | Memory band for 64 GiB, weights and cache cost not known | 65,536 | `ram_derived_ceiling` [src: file: backend/src/agents/runner.rs#ram_derived_ceiling] |
-| Trained window (262,144 in the test fixtures), held to the band | 65,536, origin `machine_ceiling` | `resolve_ctx_cap_within` [src: file: backend/src/agents/runner.rs:8224-8264#resolve_ctx_cap_within@use] |
+| Trained window (262,144 in the test fixtures), held to the band | 65,536, origin `machine_ceiling` | `resolve_ctx_cap_within` [src: file: backend/src/agents/runner.rs:8232-8272#resolve_ctx_cap_within@use] |
 | Same window, weights and attention shape known (KT-943) | 262,144, the whole window, origin `model_window` | `ceiling_for_model` [src: file: backend/src/agents/ollama_memory.rs#ceiling_for_model] |
 | Discussion principal (`ToolRunMode::General`) | the ceiling above — 262,144 once the model's shape is known, else 65,536 — requested up front because tools are declared | `worker_effective_ctx_cap` [src: file: backend/src/agents/runner.rs#worker_effective_ctx_cap] |
 | Task worker (`ToolRunMode::Worker`) on native MLX | 32,768 | `MLX_WORKER_EFFECTIVE_CTX_CAP` [src: file: backend/src/agents/runner.rs#MLX_WORKER_EFFECTIVE_CTX_CAP] |
@@ -689,7 +689,7 @@ policy is unchanged: `Fail` rejects output that remains invalid, while
 of schema compliance. Repeated launches, including a repair launch, negotiate
 the capability independently; no persistent capability cache is written.
 `[src: file: backend/src/agents/runner.rs#rejects_structured_output]`
-`[src: file: backend/src/agents/runner.rs:12132-12171#format_fallback_notice]`
+`[src: file: backend/src/agents/runner.rs:12140-12179#format_fallback_notice]`
 `[src: file: backend/src/workflows/steps.rs#ollama_envelope_format]`
 
 **Quality escalation** (`steps.rs::escalation_step`): if a LOCAL (Ollama)

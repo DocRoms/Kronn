@@ -701,6 +701,14 @@ pub async fn execute_step_until(
     };
 
     let artifact_dirs = artifacts_read_only_dirs(step, ctx, &prompt);
+    // Run folders to read bring another policy: the step is not in the editing sandbox.
+    if artifact_dirs.is_empty() {
+        if let Some(refusal) =
+            edit_sign_in_refusal(step, full_access, project_path, work_dir, registered)
+        {
+            return refusal_outcome(step, refusal);
+        }
+    }
 
     // Auto-inject on_result signal instructions into the prompt
     let valid_rules: Vec<_> = step
@@ -1634,6 +1642,7 @@ fn escalation_step(step: &WorkflowStep) -> WorkflowStep {
         max_tokens: None,
         connection_id: None,
         owner_browser: None,
+        edit_files: None,
     });
     escalated
 }
@@ -1690,6 +1699,7 @@ pub fn reviewer_step_for(
             .then(|| step_connection_id(step).map(str::to_string))
             .flatten(),
         owner_browser: None,
+        edit_files: None,
     });
     s
 }
@@ -2031,10 +2041,16 @@ async fn run_agent_with_timeout(
         // KT-2103 — a native runtime is held by the broker to the step's project.
         let native_access =
             crate::core::access_launch::native_step_access(&step.agent, full_access);
+        let step_access = native_access.or_else(|| {
+            read_only_dirs
+                .is_empty()
+                .then(|| editing_access(step, full_access, project_path, work_dir, registered))
+                .flatten()
+        });
         let launch = runner::start_agent_with_config(runner::AgentStartConfig {
             provenance: Some(capture.clone()),
             activity: activity.cloned(),
-            access: native_access.as_ref(),
+            access: step_access.as_ref(),
             work_dir: Some(work_dir),
             read_only_repos: &step.read_only_repos,
             read_only_dirs,
@@ -2746,6 +2762,53 @@ fn native_tool_calls_from_stderr(lines: &[String]) -> Vec<NativeToolCallLog> {
             })
         })
         .collect()
+}
+
+/// KT-2528 — the access of a step allowed to edit: a discussion's sandbox, on its
+/// run's worktree. Read-only paths bring their own policy, kept as it is.
+fn editing_access(
+    step: &WorkflowStep,
+    full_access: bool,
+    project_path: &str,
+    work_dir: &str,
+    registered: &runner::RegisteredProjects,
+) -> Option<crate::core::access::EffectiveAccess> {
+    if !crate::models::AgentSettings::wants_to_edit_files(step.agent_settings.as_ref())
+        || !step.read_only_repos.is_empty()
+    {
+        return None;
+    }
+    crate::core::access_launch::sandboxed_step_access(
+        &step.agent,
+        full_access,
+        project_path,
+        work_dir,
+        registered,
+    )
+}
+
+/// KT-2528 — the sandbox loads none of the user's Claude Code settings: a sign-in
+/// kept only there would fail in the provider's words, so the step says why first.
+fn edit_sign_in_refusal(
+    step: &WorkflowStep,
+    full_access: bool,
+    project_path: &str,
+    work_dir: &str,
+    registered: &runner::RegisteredProjects,
+) -> Option<String> {
+    if step.agent != crate::models::AgentType::ClaudeCode {
+        return None;
+    }
+    editing_access(step, full_access, project_path, work_dir, registered)?;
+    let user = crate::agents::claude_sign_in::user_settings();
+    crate::agents::claude_sign_in::holds_sign_in(&user).then(|| {
+        format!(
+            "'{}' may edit files, but Claude Code signs in through ~/.claude/settings.json on \
+             this computer, which the sandbox of such a step does not load. Untick « May edit \
+             files » for this step, or give the workflow Full access.",
+            step.name
+        )
+    })
 }
 
 /// The access of a debate reviewer that is not the step's own agent: the run's
@@ -3542,6 +3605,7 @@ mod tests {
             max_tokens: None,
             connection_id: None,
             owner_browser: None,
+            edit_files: None,
         });
         let esc = escalation_step(&local);
         assert_eq!(
@@ -3603,6 +3667,7 @@ mod tests {
                 connection_id: None,
                 tools: None,
                 owner_browser: None,
+                edit_files: None,
             }),
             ..WorkflowStep::default()
         };
@@ -3689,6 +3754,7 @@ mod tests {
             reasoning_effort: None,
             max_tokens: None,
             owner_browser: None,
+            edit_files: None,
         });
         let connection_a = connection("connection-a", "model-a");
         let connection_b = connection("connection-b", "model-b");
@@ -3834,6 +3900,7 @@ mod tests {
             reasoning_effort: None,
             max_tokens: None,
             owner_browser: None,
+            edit_files: None,
         });
 
         let resolved = resolve_step_connection(&step, Some(&db))
@@ -3861,6 +3928,7 @@ mod tests {
             reasoning_effort: None,
             max_tokens: None,
             owner_browser: None,
+            edit_files: None,
         });
 
         let error = resolve_step_connection(&step, Some(&db)).await.unwrap_err();
@@ -3879,6 +3947,7 @@ mod tests {
             reasoning_effort: None,
             max_tokens: None,
             owner_browser: None,
+            edit_files: None,
         });
         assert_eq!(
             step_model_override(&step, None).as_deref(),
@@ -4833,6 +4902,7 @@ mod http_native_tool_step_tests {
                 max_tokens: None,
                 connection_id: Some(connection_id.into()),
                 owner_browser: None,
+                edit_files: None,
             }),
             ..WorkflowStep::default()
         }
@@ -5328,6 +5398,7 @@ printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"usage":{"i
                 max_tokens: None,
                 connection_id: None,
                 owner_browser: None,
+                edit_files: None,
             }),
             ..WorkflowStep::default()
         };
@@ -5504,6 +5575,7 @@ printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"usage":{"i
                 max_tokens: None,
                 connection_id: None,
                 owner_browser: None,
+                edit_files: None,
             }),
             ..WorkflowStep::default()
         };
@@ -5756,6 +5828,7 @@ printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"usage":{"i
                 max_tokens: None,
                 connection_id: None,
                 owner_browser: None,
+                edit_files: None,
             }),
             ..WorkflowStep::default()
         };
@@ -5912,6 +5985,7 @@ printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"usage":{"i
                 max_tokens: None,
                 connection_id: None,
                 owner_browser: None,
+                edit_files: None,
             }),
             ..WorkflowStep::default()
         };

@@ -191,16 +191,16 @@ describe('buildBlankStep', () => {
     expect(s.name).toBe('step-3');
     expect(s.agent).toBe('ClaudeCode');
     expect(s.output_format).toEqual({ type: 'Structured' });
-    expect(s.agent_settings).toBeUndefined();
+    expect(s.agent_settings).toEqual({ edit_files: true });
   });
 
-  it('leaves agent_settings unset for the "default" tier', () => {
-    expect(buildBlankStep(0, 'default').agent_settings).toBeUndefined();
+  it('sets no tier for the "default" tier', () => {
+    expect(buildBlankStep(0, 'default').agent_settings).toEqual({ edit_files: true });
   });
 
   it('attaches a tier override for economy / reasoning', () => {
-    expect(buildBlankStep(0, 'economy').agent_settings).toEqual({ tier: 'economy' });
-    expect(buildBlankStep(0, 'reasoning').agent_settings).toEqual({ tier: 'reasoning' });
+    expect(buildBlankStep(0, 'economy').agent_settings).toEqual({ tier: 'economy', edit_files: true });
+    expect(buildBlankStep(0, 'reasoning').agent_settings).toEqual({ tier: 'reasoning', edit_files: true });
   });
 });
 

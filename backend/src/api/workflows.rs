@@ -18907,6 +18907,7 @@ mod tests {
                 kronn_internal: kronn.iter().map(|name| name.to_string()).collect(),
             }),
             owner_browser: None,
+            edit_files: None,
         };
         step.agent_settings = Some(tools(&[], &[]));
         validate_step_required_fields(&step).expect("tools: none");

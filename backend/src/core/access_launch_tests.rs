@@ -439,3 +439,93 @@ fn a_row_that_only_confines_holds_the_old_switch() {
     let level = room_level(&conn, "room", &AgentType::GeminiCli, true).unwrap();
     assert_eq!(level.0, TrustLevel::Trusted);
 }
+
+const SANDBOX_HOST: HostFacts = HostFacts {
+    in_container: false,
+    sandbox_available: true,
+    windows_or_wsl: false,
+};
+
+fn known(paths: &[&str]) -> crate::agents::runner::RegisteredProjects {
+    crate::agents::runner::RegisteredProjects::Known(paths.iter().map(Into::into).collect())
+}
+
+// KT-2528 — a step that edits gets a discussion's sandbox, and only where one holds.
+#[test]
+fn an_editing_step_runs_in_the_sandbox_of_a_discussion_or_only_reads() {
+    let registered = known(&["/projects/other"]);
+    for (agent, expected) in [
+        (AgentType::ClaudeCode, Confinement::ClaudeSandbox),
+        (AgentType::Codex, Confinement::KronnCodexProfile),
+    ] {
+        let access = sandboxed_step_access_on(&agent, SANDBOX_HOST, &registered).unwrap();
+        assert_eq!(access.confinement, expected);
+        assert_eq!(
+            access.registered,
+            [std::path::PathBuf::from("/projects/other")]
+        );
+        for host in [
+            HostFacts {
+                in_container: true,
+                sandbox_available: false,
+                ..SANDBOX_HOST
+            },
+            HostFacts {
+                sandbox_available: false,
+                ..SANDBOX_HOST
+            },
+            HostFacts {
+                windows_or_wsl: true,
+                ..SANDBOX_HOST
+            },
+        ] {
+            assert!(
+                sandboxed_step_access_on(&agent, host, &registered).is_none(),
+                "{agent:?} keeps the read-only launch on {host:?}"
+            );
+        }
+    }
+    let unread = crate::agents::runner::RegisteredProjects::Unknown("locked".into());
+    let access = sandboxed_step_access_on(&AgentType::ClaudeCode, SANDBOX_HOST, &unread).unwrap();
+    assert!(crate::agents::runner::registered_for_launch(Some(&access)).is_err());
+}
+
+// KT-2528 — the owner's checkout is never what a step below Full access edits.
+#[cfg(unix)] // the sandbox needs sandbox-exec or bwrap: Windows has neither
+#[test]
+fn only_an_isolated_worktree_is_edited_below_full_access() {
+    let temp = tempfile::tempdir().unwrap();
+    let project = temp.path().join("project");
+    let worktree = temp.path().join("run");
+    let plain = temp.path().join("plain");
+    for dir in [&project, &worktree, &plain] {
+        std::fs::create_dir(dir).unwrap();
+    }
+    std::fs::create_dir(project.join(".git")).unwrap();
+    std::fs::write(worktree.join(".git"), "gitdir: elsewhere").unwrap();
+    std::os::unix::fs::symlink(&project, temp.path().join("alias")).unwrap();
+    let text = |path: &std::path::Path| path.to_str().unwrap().to_string();
+    let (project, worktree, plain) = (text(&project), text(&worktree), text(&plain));
+    assert!(is_isolated_worktree(&project, &worktree));
+    assert!(!is_isolated_worktree(&project, &project));
+    assert!(!is_isolated_worktree(
+        &project,
+        &text(&temp.path().join("alias"))
+    ));
+    assert!(!is_isolated_worktree(&project, &plain));
+    assert!(!is_isolated_worktree(
+        &project,
+        &text(&temp.path().join("gone"))
+    ));
+    // A project that is itself a linked worktree is the owner's checkout.
+    assert!(!is_isolated_worktree(&worktree, &worktree));
+
+    let registered = known(&[]);
+    let access = |agent: AgentType, full: bool, dir: &str| {
+        sandboxed_step_access(&agent, full, &project, dir, &registered)
+    };
+    assert!(access(AgentType::ClaudeCode, false, &project).is_none());
+    assert!(access(AgentType::ClaudeCode, true, &worktree).is_none());
+    assert!(access(AgentType::Vibe, false, &worktree).is_none());
+    assert!(access(AgentType::LiteLlm, false, &worktree).is_none());
+}

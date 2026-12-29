@@ -295,6 +295,7 @@ fn blank_agent_settings() -> AgentSettings {
         max_tokens: None,
         connection_id: None,
         owner_browser: None,
+        edit_files: None,
     }
 }
 
@@ -455,6 +456,7 @@ fn build_triage_step(agent: AgentType, ticket_ref: &str, reviewer: AgentType) ->
         max_tokens: None,
         connection_id: None,
         owner_browser: None,
+        edit_files: None,
     });
     s.stall_timeout_secs = Some(900);
     s.retry = agent_retry();

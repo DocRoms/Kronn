@@ -7,7 +7,7 @@ directory. The discussion layer selects the resume identity and delta together;
 A first turn, incomplete checkpoint, missing marker or delta without a size
 saving uses the ordinary bounded full prompt and no resume identity.
 [src: file: backend/src/api/discussions/streaming.rs#resume_with_delta_if_possible]
-[src: file: backend/src/agents/runner.rs:5768-5772#acp_resume_id]
+[src: file: backend/src/agents/runner.rs:5776-5780#acp_resume_id]
 
 ## Two boundaries, one completed turn
 
@@ -69,8 +69,8 @@ The safe fresh-session fallback is restricted to absent resume capability or a
 positively identified missing session before a prompt is sent. Authentication,
 timeouts and ambiguous transport errors fail visibly. Prompt, cancellation and
 persistence failures are not followed by an automatic fresh-session replay.
-[src: file: backend/src/agents/runner.rs:7041-7097#resume_refused]
-[src: file: backend/src/agents/runner.rs:7475-7542#acp_failure_diagnostic@use]
+[src: file: backend/src/agents/runner.rs:7049-7105#resume_refused]
+[src: file: backend/src/agents/runner.rs:7483-7550#acp_failure_diagnostic@use]
 
 OpenCode v1.18.27 defines a structured missing-session error using code -32602,
 the exact message `session not found: <id>` and `data.sessionId`. The transport
@@ -91,7 +91,7 @@ discussion layer decides `new` and its reason; the runner reports a refused
 resume once the runtime answered it. Runtimes that never resume record nothing.
 [src: file: backend/src/api/discussions/streaming.rs#resume_with_delta_if_possible]
 [src: file: backend/src/api/discussions/streaming.rs#settle_turn_continuity]
-[src: file: backend/src/agents/runner.rs:7591-7603#resume_refused]
+[src: file: backend/src/agents/runner.rs:7599-7611#resume_refused]
 
 ## Deterministic qualification boundaries
 

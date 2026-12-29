@@ -53,8 +53,8 @@ the envelope, validates `data`, attempts repair, and applies `on_invalid`.
 That local validator supports a subset of JSON Schema; it is not a replacement
 for full provider-enforced validation. For example, it does not enforce
 `additionalProperties` or resolve `$ref`.
-[src: file: backend/src/workflows/steps.rs:947-970#validate_envelope_against_schema]
-[src: file: backend/src/workflows/steps.rs:1166-1195#on_invalid]
+[src: file: backend/src/workflows/steps.rs:955-978#validate_envelope_against_schema]
+[src: file: backend/src/workflows/steps.rs:1174-1203#on_invalid]
 [src: file: backend/src/workflows/template.rs#validate_envelope_against_schema]
 
 Body regressions cover explicit `strict: false`, preservation of nested optional
@@ -63,7 +63,7 @@ absence of `response_format` when no schema is supplied. The workflow regression
 passes the actual envelope to both request builders and checks the unchanged
 Ollama `format` and the non-strict OpenAI schema.
 [src: file: backend/src/agents/chat_codec.rs:502-567#build_openai_chat_body@use]
-[src: file: backend/src/workflows/steps.rs:3478-3516#build_openai_chat_body]
+[src: file: backend/src/workflows/steps.rs:3542-3580#build_openai_chat_body]
 
 Schema errors still do not trigger the KT-709 unsupported-feature fallback;
 the existing refusal regressions exercise that distinction.

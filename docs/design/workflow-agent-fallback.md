@@ -18,7 +18,7 @@ the same provider (KT-811), or is parked for a human. The user then has to
 notice the failed run, edit Claude to Codex (for example), and replay it by hand.
 [src: file: backend/src/models/workflows.rs#RetryConfig]
 [src: file: backend/src/workflows/steps.rs#retry_backoff_unit]
-[src: file: backend/src/workflows/steps.rs:1479-1486#classify]
+[src: file: backend/src/workflows/steps.rs:1487-1494#classify]
 [src: user: 2026-08-10: unattended workflow steps should continue on an
 explicit fallback and make the switch visible]
 
@@ -281,7 +281,7 @@ property of each surface, not of an agent being installed. [src: file: backend/s
 `DiscussionMessage` already persists the actual `agent_type`, `model_tier`, and
 concrete `model`. `StepResult` already has `step_agent` and `step_model`, and
 Run Detail renders them. [src: file: backend/src/models/discussions.rs#DiscussionMessage]
-[src: file: backend/src/models/workflows.rs:2902-2915#step_agent]
+[src: file: backend/src/models/workflows.rs:2914-2927#step_agent]
 [src: file: frontend/src/components/workflows/RunDetail.tsx:1412#StepModelBadge]
 
 Workflow Agent steps also keep a per-attempt trail (`StepResult.agent_provenance`:
@@ -291,7 +291,7 @@ are stamped from the selected attempt, else the last one. That trail has no
 fallback purpose, failure kind or effect state, so it is a foundation rather
 than enough for fallback, and discussions have no equivalent.
 [src: file: backend/src/models/workflows.rs#WorkflowAgentProvenance]
-[src: file: backend/src/workflows/steps.rs:2146-2192#WorkflowAgentAttempt]
+[src: file: backend/src/workflows/steps.rs:2159-2205#WorkflowAgentAttempt]
 [src: file: backend/src/workflows/runner.rs:6302-6324#selected_attempt]
 
 Persist an `AgentAttempt` record (table or versioned run JSON) with:
@@ -328,7 +328,7 @@ Required UI:
 Workflow runs persist token totals (`WorkflowRun.tokens_used`) and each Agent
 attempt carries its own `cost_usd`, but there is no run-level cost total. Exact
 cross-provider cost display therefore needs additive persistence of that total,
-not only a frontend estimate. [src: file: backend/src/models/workflows.rs:2420-2429#tokens_used] [src: file: backend/src/models/workflows.rs:2770-2775#cost_usd]
+not only a frontend estimate. [src: file: backend/src/models/workflows.rs:2432-2441#tokens_used] [src: file: backend/src/models/workflows.rs:2782-2787#cost_usd]
 
 The current workflow budget also increments once per logical Agent step, even
 though retry, repair, escalation, or debate can perform more model invocations.

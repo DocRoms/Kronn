@@ -714,8 +714,9 @@ fn codex_mode(args: &[String]) -> CodexMode {
 }
 
 /// `args` with Codex's own sandbox switched off: any `--sandbox` it carried is
-/// dropped and `--sandbox=danger-full-access` follows `exec`. `None` when this
-/// is not an `exec` launch.
+/// dropped and `--sandbox=danger-full-access` follows `exec`, with the variables
+/// Codex signs in with kept from its commands (KT-2528). `None` when this is not
+/// an `exec` launch.
 fn codex_without_its_sandbox(args: &[String]) -> Option<Vec<String>> {
     args.iter().position(|arg| arg == "exec")?;
     let mut kept = Vec::with_capacity(args.len() + 1);
@@ -731,7 +732,15 @@ fn codex_without_its_sandbox(args: &[String]) -> Option<Vec<String>> {
         }
     }
     let at = kept.iter().position(|arg| arg == "exec")?;
-    kept.insert(at + 1, "--sandbox=danger-full-access".to_string());
+    let hidden = serde_json::json!(AgentFamily::Codex.sign_in_names());
+    kept.splice(
+        at + 1..at + 1,
+        [
+            "--sandbox=danger-full-access".to_string(),
+            "-c".to_string(),
+            format!("shell_environment_policy.exclude={hidden}"),
+        ],
+    );
     Some(kept)
 }
 

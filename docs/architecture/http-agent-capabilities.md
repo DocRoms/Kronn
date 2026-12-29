@@ -366,7 +366,7 @@ rest of the discussion, or keep the partial answer.
 * **In a discussion, the round ceiling is no longer a failure.** The round's calls are
   refused, the model answers with what it has, and the question follows. A workflow step or
   a worker still fails with its reason: there is no one there to answer.
-  [src: file: backend/src/agents/runner.rs:13362-13477#ask_on_ceiling]
+  [src: file: backend/src/agents/runner.rs:13370-13485#ask_on_ceiling]
   [src: file: backend/src/api/discussions/ceilings.rs#ceiling_question]
 
 ## Saved Quick Prompt generation settings (KT-670)
@@ -390,7 +390,7 @@ context fitting; an explicit thinking request removes Kronn's older Qwen
 round trips, rather than defining a total run budget. The provider may refuse
 a setting its selected model does not support. Kronn does not retry by dropping
 the saved control. [src: file: backend/src/agents/generation_settings.rs#apply_http]
-[src: file: backend/src/agents/runner.rs:12085#apply_http]
+[src: file: backend/src/agents/runner.rs:12093#apply_http]
 [src: url: https://docs.ollama.com/api/chat]
 [src: url: https://docs.ollama.com/capabilities/thinking]
 [src: url: https://docs.litellm.ai/docs/completion/input]
@@ -403,7 +403,7 @@ validation to explicit workflow Agent-step controls. Legacy batch/compare target
 overrides are outside this single-launch snapshot change.
 [src: file: backend/src/api/agent_quick_prompt_tests.rs#quick_prompt_unsupported_saved_limit_refuses_without_a_child_or_dispatch_job]
 [src: file: backend/src/agents/generation_settings.rs#validate]
-[src: file: backend/src/workflows/steps.rs:2071-2075#reasoning_effort_override]
+[src: file: backend/src/workflows/steps.rs:2084-2088#reasoning_effort_override]
 [src: file: backend/src/agents/runner.rs#validate]
 
 The HTTP regression launches through the native QP tool and the discussion

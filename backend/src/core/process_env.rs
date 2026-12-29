@@ -310,6 +310,26 @@ impl AgentFamily {
         }
     }
 
+    /// The variables this agent signs in with: for the program, never for the
+    /// commands it runs below Full access (KT-2528).
+    pub fn sign_in_names(self) -> &'static [&'static str] {
+        match self {
+            Self::Claude => &[
+                "ANTHROPIC_API_KEY",
+                "ANTHROPIC_AUTH_TOKEN",
+                "ANTHROPIC_CUSTOM_HEADERS",
+                "CLAUDE_CODE_OAUTH_TOKEN",
+                "CLAUDE_CODE_OAUTH_REFRESH_TOKEN",
+                "AWS_ACCESS_KEY_ID",
+                "AWS_SECRET_ACCESS_KEY",
+                "AWS_SESSION_TOKEN",
+                "AWS_BEARER_TOKEN_BEDROCK",
+            ],
+            Self::Codex => &["OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_ACCESS_TOKEN"],
+            _ => &[],
+        }
+    }
+
     /// Each agent's own documented variables (vendor docs), exact names.
     fn own_names(self) -> &'static [&'static str] {
         match self {

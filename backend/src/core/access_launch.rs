@@ -199,6 +199,84 @@ pub fn native_step_access(agent: &AgentType, full_access: bool) -> Option<Effect
     }))
 }
 
+/// KT-2528 — the access of a Claude Code or Codex step that edits its run's
+/// worktree below Full access: the OS sandbox of a discussion turn, on that
+/// worktree alone. `None` keeps the read-only launch: another agent, Full access,
+/// a directory that is no linked worktree apart from the project's checkout, or
+/// a host whose sandbox cannot hold the agent.
+pub fn sandboxed_step_access(
+    agent: &AgentType,
+    full_access: bool,
+    project_path: &str,
+    work_dir: &str,
+    registered: &crate::agents::runner::RegisteredProjects,
+) -> Option<EffectiveAccess> {
+    if full_access || !matches!(agent, AgentType::ClaudeCode | AgentType::Codex) {
+        return None;
+    }
+    if !is_isolated_worktree(project_path, work_dir) {
+        return None;
+    }
+    sandboxed_step_access_on(agent, host_facts(), registered)
+}
+
+fn sandboxed_step_access_on(
+    agent: &AgentType,
+    host: HostFacts,
+    registered: &crate::agents::runner::RegisteredProjects,
+) -> Option<EffectiveAccess> {
+    use crate::agents::runner::RegisteredProjects;
+    use crate::core::access::Confinement;
+    let own = ProjectInput {
+        project_id: None,
+        kind: crate::core::access::ProjectKind::Own,
+        checkout: crate::models::discussion_scope::CheckoutState::Openable,
+        overlaps_kronn_data: false,
+    };
+    let mut access = effective_access(&AccessInput {
+        agent,
+        launch: LaunchKind::WorkflowStep,
+        level: TrustLevel::Standard,
+        source: AccessSource {
+            scope: TrustScope::Instance,
+            id: None,
+            agent_exception: false,
+            migrated: false,
+        },
+        reach_level: TrustLevel::Standard,
+        host,
+        native_enabled: true,
+        http_tools_enabled: true,
+        read_policy: false,
+        projects: &[own],
+    });
+    if !matches!(
+        access.confinement,
+        Confinement::ClaudeSandbox | Confinement::KronnCodexProfile
+    ) {
+        return None;
+    }
+    match registered {
+        RegisteredProjects::Known(paths) => access.registered = paths.clone(),
+        RegisteredProjects::Unknown(why) => access.registered_unread = Some(why.clone()),
+    }
+    Some(access)
+}
+
+/// A linked worktree outside the project's own checkout: its `.git` is a file.
+/// A project that is itself a linked worktree is still the owner's checkout.
+fn is_isolated_worktree(project_path: &str, work_dir: &str) -> bool {
+    let real = |path: &str| std::path::Path::new(path).canonicalize().ok();
+    let (Some(project), Some(work)) = (real(project_path), real(work_dir)) else {
+        return false;
+    };
+    project != work
+        && work
+            .join(".git")
+            .symlink_metadata()
+            .is_ok_and(|meta| meta.is_file())
+}
+
 /// The `full_access` a workflow step launches `agent` with: the confinement
 /// follows the level of the workflow (or of the instance when no run is known),
 /// never a weaker one than the switch gave. No database (a preview) keeps the

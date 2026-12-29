@@ -7552,6 +7552,7 @@ mod tests {
             max_tokens: None,
             connection_id: None,
             owner_browser: None,
+            edit_files: None,
         });
         let mut r = empty_result();
         apply_step_snapshot(&step, &mut r, None);
@@ -7573,6 +7574,7 @@ mod tests {
             max_tokens: None,
             connection_id: None,
             owner_browser: None,
+            edit_files: None,
         });
         let mut r2 = empty_result();
         apply_step_snapshot(&step, &mut r2, None);

@@ -605,6 +605,10 @@ fn condense_step(step: &WorkflowStep, merge: &ShadowMerge) -> WorkflowStep {
     if let Some(choice) = merge.agent.as_ref() {
         super::shadow::apply_shadow_agent(&mut condense, choice);
     }
+    // KT-2528 — it reads the working tree to compare answers, and edits nothing.
+    if let Some(settings) = condense.agent_settings.as_mut() {
+        settings.edit_files = None;
+    }
     condense
 }
 
