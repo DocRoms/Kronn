@@ -25,6 +25,10 @@ Release notes for 0.9.3 and earlier are available in the
 - ComfyUI: a generation keeps the settings of the moment it was asked for; changing them while it waits no longer changes it. (KT-2727)
 - Media: one request may start 24 local generations, a number you set in the ComfyUI card. A billed source keeps its limit of 6. Command-line agents are now held to the same numbers, counted on what they have unfinished in the discussion. (KT-2757)
 
+### Fixed
+
+- Two sentences no longer contradict the screen: the review of disabled workflows, and the discussion search when messages match. (KT-2759)
+
 ## [0.15.5] - 2026-12-30
 
 ### Added
