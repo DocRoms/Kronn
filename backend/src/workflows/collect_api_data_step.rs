@@ -289,6 +289,7 @@ pub async fn execute_collect_api_data_step(
                         &child_context,
                         super::exec_step::MAX_COLLECT_OUTPUT_BYTES,
                         project_id.as_deref(),
+                        crate::core::background_priority::Priority::Background,
                     )
                     .await,
                     Some(output_format),
