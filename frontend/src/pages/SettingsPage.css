@@ -3812,6 +3812,28 @@
   display: flex;
 }
 
+.set-media-allowed-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--kr-sp-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.set-media-allowed-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--kr-sp-3);
+  min-width: 0;
+}
+
+.set-media-allowed-list code {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 /* ── Section divider (inside a card) ───────────────────── */
 .set-inner-divider {
   padding-top: var(--kr-sp-6);

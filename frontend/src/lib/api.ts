@@ -361,7 +361,9 @@ import type {
   MediaFramePosition,
   MediaReferenceMode,
   MediaModelCapabilities,
+  SetAllowedMediaModels,
   SetMediaReferenceLimitRequest,
+  UsableMediaModels,
   ModelCatalogSnapshot,
   ModelCatalogView,
   RefreshModelCatalogRequest,
@@ -4189,6 +4191,8 @@ export type MediaModality = 'image' | 'video';
 export interface GenerateMediaBody {
   idempotency_key: string;
   expected_model?: string;
+  /** Another model than the slot's, among the usable ones. */
+  model?: string;
   connection_id: string;
   modality: MediaModality;
   prompt: string;
@@ -4217,6 +4221,7 @@ export interface GeneratedMediaJob {
 }
 
 export interface MediaJobSettings {
+  model?: string;
   aspect_ratio?: string | null;
   duration_secs?: number | null;
   resolution?: string | null;
@@ -4279,6 +4284,13 @@ export interface MediaSpend {
 }
 
 export const media = {
+  /** The models a generation may name on this source, the slot's first. */
+  usableModels: (connectionId: string, modality: MediaModality) => {
+    const params = new URLSearchParams({ connection_id: connectionId, modality });
+    return api<UsableMediaModels>('GET', `/media/usable-models?${params.toString()}`);
+  },
+  setAllowedModels: (body: SetAllowedMediaModels) =>
+    api<UsableMediaModels>('PUT', '/media/usable-models', body),
   setReferenceLimit: (body: SetMediaReferenceLimitRequest) =>
     api<MediaModelCapabilitiesResponse>('PUT', '/media/models', body),
   generate: (body: GenerateMediaBody) =>
@@ -4286,16 +4298,16 @@ export const media = {
   job: (id: string) => api<MediaJobView>('GET', `/media/jobs/${id}`),
   cancel: (id: string) => api<null>('POST', `/media/jobs/${id}/cancel`),
   costs: () => api<MediaSpend>('GET', '/media/costs'),
-  estimate: (connectionId: string, modality: MediaModality, durationSecs?: number) => {
-    const params = new URLSearchParams({ connection_id: connectionId, modality });
+  estimate: (connectionId: string, modality: MediaModality, durationSecs?: number, model?: string) => {
+    const params = new URLSearchParams({ connection_id: connectionId, modality, ...(model ? { model } : {}) });
     if (durationSecs !== undefined) params.set('duration_secs', String(durationSecs));
     return api<MediaEstimate>('GET', `/media/estimate?${params.toString()}`);
   },
   /** What the provider says the configured model accepts. `capabilities` is
    *  null when nothing is advertised (NVIDIA serves no media catalogue), and
    *  the caller must then keep its own defaults rather than emptying the form. */
-  capabilities: (connectionId: string, modality: MediaModality) => {
-    const params = new URLSearchParams({ connection_id: connectionId, modality });
+  capabilities: (connectionId: string, modality: MediaModality, model?: string) => {
+    const params = new URLSearchParams({ connection_id: connectionId, modality, ...(model ? { model } : {}) });
     return api<MediaModelCapabilitiesResponse>('GET', `/media/models?${params.toString()}`);
   },
 };

@@ -229,6 +229,7 @@ vi.mock('../../lib/api', () => ({
   },
   media: {
     capabilities: vi.fn().mockResolvedValue({ model: 'image-model', capabilities: null }),
+    usableModels: vi.fn().mockResolvedValue({ configured: null, models: [] }),
     estimate: vi.fn().mockResolvedValue({ model: 'image-model', estimated_usd: null, samples: 0 }),
     generate: vi.fn(),
   },

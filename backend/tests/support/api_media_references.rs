@@ -909,3 +909,161 @@ async fn a_text_to_avoid_is_refused_where_it_changes_nothing() {
         }
     }
 }
+
+/// KT-2755 — a named ComfyUI file runs in place of the slot's, with the defaults of
+/// its own workflow; one Kronn has no workflow for is refused with those that run.
+#[tokio::test]
+async fn a_named_local_model_runs_instead_of_the_slot_one() {
+    let state = test_state();
+    seed_media_connection(&state, None, None).await;
+    let server = MockServer::start().await;
+    for (folder, files) in [
+        (
+            "checkpoints",
+            json!([
+                "RealVisXL_V5.0_fp16.safetensors",
+                "flux1-schnell-fp8.safetensors",
+                "mystery.safetensors"
+            ]),
+        ),
+        ("diffusion_models", json!([])),
+    ] {
+        Mock::given(path(format!("/models/{folder}")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(files))
+            .mount(&server)
+            .await;
+    }
+    Mock::given(path("/system_stats"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"system": {"comfyui_version": "0.42.1"}})),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(path("/prompt"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"prompt_id": "p-1"})))
+        .mount(&server)
+        .await;
+    let mut config = kronn::models::ComfyUiConfig {
+        endpoint: Some(server.uri()),
+        image_model: Some("RealVisXL_V5.0_fp16.safetensors".into()),
+        ..Default::default()
+    };
+    config.image_settings.steps = Some(12);
+    state.config.write().await.comfyui = config;
+    let app = build_router_with_auth(state.clone(), false);
+    let ask = |model: &str| json!({"modality": "image", "prompt": "a tile", "discussion_id": "disc-media", "model": model});
+    // No connection named: the model alone finds its source.
+    let (_, answer) = post_json(
+        app.clone(),
+        "/api/media/generate",
+        ask("flux1-schnell-fp8.safetensors"),
+    )
+    .await;
+    assert_eq!(answer["success"], true, "{answer}");
+    kronn::agents::media_runner::tick(&state, &reqwest::Client::new())
+        .await
+        .unwrap();
+    let sent = server.received_requests().await.unwrap();
+    let sent = sent
+        .iter()
+        .find(|request| request.url.path() == "/prompt")
+        .unwrap();
+    let graph = serde_json::from_slice::<Value>(&sent.body).unwrap()["prompt"].clone();
+    assert_eq!(
+        graph["1"]["inputs"]["ckpt_name"],
+        "flux1-schnell-fp8.safetensors"
+    );
+    assert_eq!(
+        graph["5"]["inputs"]["steps"], 4,
+        "twelve belongs to the slot"
+    );
+    let (_, shown) = get_json(
+        app.clone(),
+        &format!(
+            "/api/media/jobs/{}",
+            answer["data"]["job_id"].as_str().unwrap()
+        ),
+    )
+    .await;
+    assert_eq!(
+        shown["data"]["requested"]["model"],
+        "flux1-schnell-fp8.safetensors"
+    );
+
+    let mut unknown = ask("mystery.safetensors");
+    unknown["connection_id"] = json!("local:comfyui");
+    let (_, refused) = post_json(app.clone(), "/api/media/generate", unknown).await;
+    assert_eq!(refused["success"], false);
+    let error = refused["error"].as_str().unwrap();
+    assert!(
+        error.contains("RealVisXL_V5.0_fp16.safetensors, flux1-schnell-fp8.safetensors"),
+        "{error}"
+    );
+    let (_, usable) = get_json(
+        app,
+        "/api/media/usable-models?connection_id=local:comfyui&modality=image",
+    )
+    .await;
+    assert_eq!(
+        usable["data"]["models"].as_array().unwrap().len(),
+        2,
+        "{usable}"
+    );
+}
+
+/// KT-2755 — on a billed source, only a person widens what may run.
+#[tokio::test]
+async fn a_billed_model_runs_only_once_a_person_allowed_it() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "a_billed_model_runs_only_once_a_person_allowed_it",
+    ) {
+        return;
+    }
+    let (state, app, _server) = remote().await;
+    let data = tempfile::tempdir().unwrap();
+    kronn::core::child_env::set_var("KRONN_DATA_DIR", data.path());
+    let ask = json!({"connection_id": "conn-media", "modality": "image", "prompt": "a tile",
+                     "discussion_id": "disc-media", "model": "other-model"});
+    let (_, refused) = post_json(app.clone(), "/api/media/generate", ask.clone()).await;
+    assert_eq!(refused["success"], false, "{refused}");
+    assert!(refused["error"].as_str().unwrap().contains("image-model"));
+
+    let allow = |models: Value| json!({"connection_id": "conn-media", "modality": "image", "models": models});
+    let by_agent = axum::http::Request::builder()
+        .method("PUT")
+        .uri("/api/media/usable-models")
+        .header("content-type", "application/json")
+        .header("x-kronn-agent", "1")
+        .body(axum::body::Body::from(
+            allow(json!(["other-model"])).to_string(),
+        ))
+        .unwrap();
+    tower::ServiceExt::oneshot(app.clone(), by_agent)
+        .await
+        .unwrap();
+    assert!(
+        state.config.read().await.media_allowed_models.is_empty(),
+        "an agent never allows itself a billed model"
+    );
+
+    let (_, saved) = put_json_root(
+        app.clone(),
+        "/api/media/usable-models",
+        allow(json!([" other-model ", "other-model", ""])),
+    )
+    .await;
+    assert_eq!(
+        saved["data"]["models"],
+        json!(["image-model", "other-model"]),
+        "{saved}"
+    );
+    let (_, answer) = post_json(app.clone(), "/api/media/generate", ask.clone()).await;
+    assert_eq!(answer["success"], true, "{answer}");
+    assert_eq!(answer["data"]["model"], "other-model");
+
+    put_json_root(app.clone(), "/api/media/usable-models", allow(json!([]))).await;
+    let (_, again) = post_json(app, "/api/media/generate", ask).await;
+    assert_eq!(again["success"], false, "{again}");
+}

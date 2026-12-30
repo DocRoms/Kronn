@@ -77,6 +77,10 @@ pub struct GenerateMediaRequest {
     /// choices rather than selecting which provider budget to spend.
     #[serde(default)]
     pub connection_id: Option<String>,
+    /// Another model than the slot's, among those that may run
+    /// ([`super::media_models`]).
+    #[serde(default)]
+    pub model: Option<String>,
     /// Optimistic guard from a previously displayed slot, never a model override.
     #[serde(default)]
     pub expected_model: Option<String>,
@@ -152,6 +156,9 @@ pub struct GenerateMediaResponse {
 /// Keep provider state, endpoints and fallback history out of the receipt.
 #[derive(Debug, Serialize)]
 pub struct MediaJobSettings {
+    /// The model the caller named; absent when the slot decided.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    model: Option<String>,
     duration_secs: Option<u32>,
     resolution: Option<String>,
     aspect_ratio: Option<String>,
@@ -227,6 +234,12 @@ pub async fn generate(
         }
     }
 
+    let asked_model = req
+        .model
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string);
     let named = req
         .connection_id
         .as_deref()
@@ -287,9 +300,19 @@ pub async fn generate(
         }
         // Select only an unambiguous provider, as for name-based resolution.
         Ok((None, all)) => {
-            let mut candidates = all
-                .iter()
-                .filter(|connection| media_slot(connection, req.modality).is_some());
+            let mut candidates = Vec::new();
+            for connection in &all {
+                let serves = match asked_model.as_deref() {
+                    Some(model) => {
+                        super::media_models::runs(&state, connection, req.modality, model).await
+                    }
+                    None => media_slot(connection, req.modality).is_some(),
+                };
+                if serves {
+                    candidates.push(connection);
+                }
+            }
+            let mut candidates = candidates.into_iter();
             match (candidates.next().cloned(), candidates.next()) {
                 (Some(only), None) => (only, all),
                 (Some(_), Some(_)) => {
@@ -303,10 +326,13 @@ pub async fn generate(
                     ))
                 }
                 _ => {
+                    let unknown = asked_model
+                        .map(|model| format!("No source may run the model '{model}'. "))
+                        .unwrap_or_default();
                     return Json(ApiResponse::err_coded(
                         ApiErrorCode::MediaConnection,
-                        usable_connections(&all, req.modality),
-                    ))
+                        format!("{unknown}{}", usable_connections(&all, req.modality)),
+                    ));
                 }
             }
         }
@@ -318,8 +344,19 @@ pub async fn generate(
         }
     };
 
-    // The slot, not the request, decides the model.
-    let Some(model) = media_slot(&connection, req.modality) else {
+    // The slot decides, unless the caller names a model that may run here.
+    let chosen = match super::media_models::choose(
+        &state,
+        &connection,
+        req.modality,
+        asked_model.as_deref(),
+    )
+    .await
+    {
+        Ok(chosen) => chosen,
+        Err(message) => return Json(ApiResponse::err_coded(ApiErrorCode::MediaOptions, message)),
+    };
+    let Some(model) = chosen else {
         return Json(ApiResponse::err_coded(
             ApiErrorCode::MediaConnection,
             format!(
@@ -400,6 +437,7 @@ pub async fn generate(
         .map(|key| idempotent_job_id(&connection.id, key))
         .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
     let params = MediaParams {
+        model: asked_model,
         duration_secs: req.duration_secs,
         resolution: req.resolution.clone(),
         aspect_ratio: req.aspect_ratio.clone(),
@@ -943,6 +981,7 @@ pub async fn get_job(
     {
         Ok(Some(job)) => Json(ApiResponse::ok(MediaJobView {
             requested: MediaJobSettings {
+                model: job.params.model,
                 duration_secs: job.params.duration_secs,
                 resolution: job.params.resolution,
                 aspect_ratio: job.params.aspect_ratio,
@@ -1076,6 +1115,8 @@ pub async fn spend(State(state): State<AppState>) -> Json<ApiResponse<MediaSpend
 
 #[derive(Debug, Deserialize)]
 pub struct EstimateQuery {
+    #[serde(default)]
+    pub model: Option<String>,
     pub connection_id: String,
     pub modality: MediaModality,
     #[serde(default)]
@@ -1117,10 +1158,11 @@ pub async fn estimate(
         }
     };
 
-    let model = match query.modality {
-        MediaModality::Image => connection.image_model.clone(),
-        MediaModality::Video => connection.video_model.clone(),
-    };
+    // Read from what was billed under this name: a name nobody ran has no price.
+    let model = query
+        .model
+        .clone()
+        .or_else(|| configured_media_model(&connection, query.modality));
     let Some(model) = model.filter(|m| !m.trim().is_empty()) else {
         return Json(ApiResponse::err_coded(
             ApiErrorCode::MediaConnection,
@@ -1933,6 +1975,9 @@ mod tests {
 
 #[derive(Debug, Deserialize)]
 pub struct ModelCapabilitiesQuery {
+    /// Another model than the slot's, among those that may run.
+    #[serde(default)]
+    pub model: Option<String>,
     pub connection_id: String,
     pub modality: MediaModality,
 }
@@ -2099,7 +2144,18 @@ pub async fn model_capabilities(
         }
     };
 
-    let Some(model) = configured_media_model(&connection, query.modality) else {
+    let chosen = match super::media_models::choose(
+        &state,
+        &connection,
+        query.modality,
+        query.model.as_deref(),
+    )
+    .await
+    {
+        Ok(chosen) => chosen,
+        Err(message) => return Json(ApiResponse::err_coded(ApiErrorCode::MediaOptions, message)),
+    };
+    let Some(model) = chosen else {
         return Json(ApiResponse::err_coded(
             ApiErrorCode::MediaConnection,
             format!(
@@ -2164,8 +2220,10 @@ async fn resolved_capabilities(
 ) {
     if crate::api::comfyui::is_local(connection) {
         let config = state.config.read().await.clone();
+        let comfyui =
+            crate::api::comfyui::knowing_model(config.comfyui.clone(), model, modality).await;
         let capabilities =
-            crate::api::comfyui::reference_capabilities(&config.comfyui, model, modality).await;
+            crate::api::comfyui::reference_capabilities(&comfyui, model, modality).await;
         return (
             super::media_reference_settings::resolve(
                 connection,
@@ -2650,6 +2708,7 @@ async fn resolve_references(
         }
         if crate::api::comfyui::is_local(connection) {
             let config = state.config.read().await.comfyui.clone();
+            let config = crate::api::comfyui::knowing_model(config, model, req.modality).await;
             let family = crate::api::comfyui::reference_family(&config, model, req.modality)
                 .ok_or("the ComfyUI reference workflow changed; reload its capabilities")?;
             if crate::core::comfyui_references::workflow_id(Some(family))
@@ -2665,11 +2724,7 @@ async fn resolve_references(
             reference_context = Some(crate::models::ComfyReferenceContext {
                 endpoint: crate::api::media_reference_settings::endpoint(connection),
                 family,
-                settings: if req.modality == MediaModality::Image {
-                    config.image_settings
-                } else {
-                    config.video_settings
-                },
+                settings: crate::api::comfyui::overrides_for(&config, model, req.modality),
             });
         }
         // The ceiling is per model, and it ranges from 1 to 16 across the

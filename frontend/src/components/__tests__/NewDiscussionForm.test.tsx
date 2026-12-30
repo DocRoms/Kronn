@@ -26,6 +26,7 @@ vi.mock('../../lib/api', () => ({
   trust: { instance: vi.fn().mockResolvedValue({ setting: { scope: 'instance' }, effective: { level: 'standard', source: 'instance', explicit: true }, agents: [] }) },
   media: {
     capabilities: vi.fn().mockResolvedValue({ model: 'image-model', capabilities: null }),
+    usableModels: vi.fn().mockResolvedValue({ configured: 'image-model', models: ['image-model'] }),
     estimate: vi.fn().mockResolvedValue({ model: 'image-model', estimated_usd: null, samples: 0 }),
     generate: vi.fn(),
   },

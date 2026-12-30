@@ -307,6 +307,7 @@ fn non_secret_shape(path: &[&str]) -> Option<Shape> {
         ["media_reference_limits", "[]", "connection_id" | "workflow" | "model" | "modality"] => {
             Text
         }
+        ["media_allowed_models", "[]", "connection_id" | "modality" | "model"] => Text,
         ["media_reference_limits", "[]", "endpoint"] => Url,
         ["media_reference_limits", "[]", "max_input_references"] => Number,
         ["agents", agent, field] if AGENTS.contains(agent) => match *field {
@@ -1309,6 +1310,11 @@ mod tests {
             model: "m".into(),
             modality: MediaModality::Image,
             max_input_references: 3,
+        }];
+        cfg.media_allowed_models = vec![crate::models::MediaAllowedModel {
+            connection_id: "c".into(),
+            modality: MediaModality::Image,
+            model: "m".into(),
         }];
         cfg.tokens.disabled_overrides = vec!["anthropic".into()];
         cfg.tokens.keys = vec![ApiKey {

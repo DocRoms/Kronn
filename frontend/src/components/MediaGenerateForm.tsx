@@ -79,6 +79,8 @@ type Slot = {
   connectionName: string;
   modality: MediaModality;
   model: string;
+  /** Chosen in place of the slot's model. */
+  named?: boolean;
 };
 
 function slotsOf(connections: ExternalApiConnectionView[]): Slot[] {
@@ -139,6 +141,11 @@ export function MediaGenerateForm({
   const tp = usePlural(t);
   const slots = useMemo(() => slotsOf(connections), [connections]);
   const [selectedKey, setSelectedKey] = useState<string>('');
+  // One choice per slot; a retry keeps the model it named.
+  const [namedModels, setNamedModels] = useState<Record<string, string>>(() => (
+    retry?.slotKey && retry.requested?.model ? { [retry.slotKey]: retry.requested.model } : {}
+  ));
+  const [usable, setUsable] = useState<{ key: string; models: string[] }>({ key: '', models: [] });
   const [prompt, setPrompt] = useState(retry?.prompt ?? '');
   // What the operator picked, which the model in front of them may not accept.
   // `null` means "never chose", so the model's own default applies.
@@ -208,10 +215,16 @@ export function MediaGenerateForm({
   // back to the first slot in the same pass, where an effect repaired it one
   // render late and made the form flicker through an invalid state.
   // A retry must never switch from a missing local model to a paid source.
-  const selected = slots.find(slot => slot.key === selectedKey)
-    ?? slots.find(slot => slot.key === (retry?.slotKey ?? initialSlotKey) && (!retry?.model || slot.model === retry.model))
+  const slot = slots.find(slot => slot.key === selectedKey)
+    ?? slots.find(slot => slot.key === (retry?.slotKey ?? initialSlotKey)
+      && (!retry?.model || !!retry.requested?.model || slot.model === retry.model))
     ?? (retry?.slotKey ? null : slots.find(slot => slot.modality === retry?.modality) ?? slots[0] ?? null);
-  const activeKey = selected?.key ?? '';
+  const activeKey = slot?.key ?? '';
+  const namedModel = namedModels[activeKey];
+  const selected = useMemo<Slot | null>(
+    () => (slot && namedModel && namedModel !== slot.model ? { ...slot, model: namedModel, named: true } : slot),
+    [slot, namedModel],
+  );
   // The endpoint is addressed by connection and modality, but its answer
   // describes the configured model. Include that model in the identity so a
   // response for the previous configured model cannot authorise a new one.
@@ -219,6 +232,22 @@ export function MediaGenerateForm({
     ? `${selected.connectionId}:${selected.modality}:${selected.model}`
     : '';
   const isVideo = selected?.modality === 'video';
+
+  // The other models this source may run. One, or none read: no choice to show.
+  useEffect(() => {
+    if (!slot) return;
+    let cancelled = false;
+    media.usableModels(slot.connectionId, slot.modality)
+      .then(result => { if (!cancelled) setUsable({ key: slot.key, models: result.models }); })
+      .catch(() => { if (!cancelled) setUsable({ key: slot.key, models: [] }); });
+    return () => { cancelled = true; };
+  }, [slot]);
+  const modelOptions = useMemo<SearchableSelectOption[]>(() => {
+    if (!selected) return [];
+    const models = usable.key === selected.key ? usable.models : [];
+    return (models.includes(selected.model) ? models : [selected.model, ...models])
+      .map(model => ({ value: model, label: model }));
+  }, [selected, usable]);
 
   // What this exact model accepts. Absent (an unreachable or catalogue-less
   // provider) keeps the fallback lists: an empty form would be worse than a
@@ -228,7 +257,7 @@ export function MediaGenerateForm({
     let cancelled = false;
     const requestKey = `${selected.connectionId}:${selected.modality}:${selected.model}`;
     media
-      .capabilities(selected.connectionId, selected.modality)
+      .capabilities(selected.connectionId, selected.modality, selected.named ? selected.model : undefined)
       .then(result => {
         if (cancelled) return;
         setCapabilityResult({ key: requestKey, status: 'resolved', capabilities: result.capabilities });
@@ -458,7 +487,7 @@ export function MediaGenerateForm({
 
   // Price of the click, derived from what this model was actually billed
   // before. Absent on a first run, and said so rather than shown as free.
-  const estimateKey = selected ? `${selected.key}:${durationSecs}` : '';
+  const estimateKey = selected ? `${selected.key}:${selected.model}:${durationSecs}` : '';
   // KT-1381 — the local ComfyUI bills nothing: no price to estimate.
   const isLocalSource = selected?.connectionId === LOCAL_COMFYUI_ID;
   useEffect(() => {
@@ -469,6 +498,7 @@ export function MediaGenerateForm({
         selected.connectionId,
         selected.modality,
         selected.modality === 'video' ? durationSecs : undefined,
+        selected.named ? selected.model : undefined,
       )
       .then(result => {
         if (!cancelled) {
@@ -536,7 +566,7 @@ export function MediaGenerateForm({
       const job = await media.generate({
         idempotency_key: pendingLaunchRef.current.key,
         connection_id: selected.connectionId,
-        expected_model: selected.model,
+        ...(selected.named ? { model: selected.model } : { expected_model: selected.model }),
         modality: selected.modality,
         prompt: prompt.trim(),
         discussion_id: targetDiscussionId,
@@ -617,6 +647,22 @@ export function MediaGenerateForm({
           );
         })}
       </div>
+
+      {selected && modelOptions.length > 1 && (
+        <div className="media-generate-field">
+          <span>{t('disc.media.model')}</span>
+          <SearchableSelect
+            value={selected.model}
+            options={modelOptions}
+            onChange={model => setNamedModels(current => ({ ...current, [selected.key]: model }))}
+            label={t('disc.media.model')}
+            placeholder={t('disc.media.model')}
+            emptyLabel={t('config.searchModelEmpty')}
+            clearable={false}
+            testId="media-generate-model"
+          />
+        </div>
+      )}
 
       <label className="media-generate-field">
         <span>{t('disc.media.prompt')}</span>

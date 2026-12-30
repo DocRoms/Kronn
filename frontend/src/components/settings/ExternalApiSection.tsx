@@ -11,7 +11,7 @@
 // own endpoint, mention alias and per-tier models, so several connections
 // (e.g. NVIDIA and Groq) coexist with fully independent settings.
 
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { externalApi } from '../../lib/api';
 import { ApiRequestError } from '../../lib/apiRequestError';
 import type {
@@ -29,6 +29,7 @@ import type { ToastFn } from '../../hooks/useToast';
 import { ContextHelp } from '../ContextHelp';
 import { SearchableSelect } from '../SearchableSelect';
 import { SecretField } from '../SecretField';
+import { MediaAllowedModels } from './MediaAllowedModels';
 import { MediaReferenceSettings } from './MediaReferenceSettings';
 import {
   AlertTriangle,
@@ -963,11 +964,15 @@ export function ExternalApiSection({ t, toast, revealConnection, modelCostSuffix
     }
   };
 
+  const modelOptions = (connection: ExternalApiConnectionView, capability: string) => (
+    cardCatalog.data?.targets.find(target => target.runtime_target_id === `http:${connection.id}`)?.models ?? []
+  ).filter(model => model.capabilities.includes(capability))
+    .map(model => ({ value: model.model_id, label: model.display_alias || model.display_name || model.model_id }));
+
   const rowPicker = (connection: ExternalApiConnectionView, mode: FallbackMode, value: string | null) => {
     const field = ({ eco: 'economy_model', standard: 'default_model', advanced: 'reasoning_model', decision: 'decision_model', image: 'image_model', video: 'video_model' } as const)[mode];
     const capability = ['eco', 'standard', 'advanced'].includes(mode) ? 'chat' : mode;
-    const catalog = cardCatalog.data?.targets.find(target => target.runtime_target_id === `http:${connection.id}`)?.models ?? [];
-    const options = catalog.filter(model => model.capabilities.includes(capability)).map(model => ({ value: model.model_id, label: model.display_alias || model.display_name || model.model_id }));
+    const options = modelOptions(connection, capability);
     if (value && !options.some(option => option.value === value)) options.unshift({ value, label: value });
     return <SearchableSelect value={value ?? ''} options={options} allowCustomValue disabled={savingModel !== null}
       onChange={model => void saveRowModel(connection, field, model)} label={t(`fallback.mode.${mode}`)}
@@ -1032,8 +1037,10 @@ export function ExternalApiSection({ t, toast, revealConnection, modelCostSuffix
           {mediaSlots.some(slot => slot.modality !== 'decision') && (
             <div className="set-ext-api-conn-media" data-testid={`ext-api-conn-media-${c.id}`}>
               {mediaSlots.filter(slot => slot.modality !== 'decision').map(({ modality, model }) => (
-                <MediaReferenceSettings
-                  key={`${modality}:${model}`} connectionId={c.id} model={model} modality={modality as 'image' | 'video'} t={t} />
+                <Fragment key={`${modality}:${model}`}>
+                  <MediaReferenceSettings connectionId={c.id} model={model} modality={modality as 'image' | 'video'} t={t} />
+                  <MediaAllowedModels connectionId={c.id} model={model} modality={modality as 'image' | 'video'} options={modelOptions(c, modality)} t={t} />
+                </Fragment>
               ))}
             </div>
           )}
@@ -1086,8 +1093,10 @@ export function ExternalApiSection({ t, toast, revealConnection, modelCostSuffix
                   {t(`config.extApi.media.${modality}`)}
                 </span>
                 <code title={model}>{model}</code>
-                {modality !== 'decision' && <MediaReferenceSettings
-                  key={`${modality}:${model}`} connectionId={c.id} model={model} modality={modality as 'image' | 'video'} t={t} />}
+                {modality !== 'decision' && <Fragment key={`${modality}:${model}`}>
+                  <MediaReferenceSettings connectionId={c.id} model={model} modality={modality as 'image' | 'video'} t={t} />
+                  <MediaAllowedModels connectionId={c.id} model={model} modality={modality as 'image' | 'video'} options={modelOptions(c, modality)} t={t} />
+                </Fragment>}
               </div>
             ))}
           </div>

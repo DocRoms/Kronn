@@ -20,6 +20,8 @@ const PARALLEL_READS: usize = 4;
 /// A field that is absent is one the source does not give, never a refusal.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct MediaFacts {
+    /// Whether `media_generate` may be given this model now.
+    pub usable: bool,
     /// `false`: no readable catalogue names this model, so nothing below says no.
     pub limits_known: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -131,6 +133,7 @@ pub(super) fn facts(
     capabilities: MediaModelCapabilities,
     limits_known: bool,
     observed_cost: Option<ObservedCost>,
+    usable: bool,
 ) -> MediaFacts {
     let carried = crate::api::media::carries_source_images(connection);
     let source_images = source_images(&capabilities, limits_known, carried);
@@ -142,6 +145,7 @@ pub(super) fn facts(
         && carried
         && !crate::api::comfyui::is_local(connection);
     MediaFacts {
+        usable,
         limits_known,
         durations_secs: capabilities.durations_secs,
         resolutions: capabilities.resolutions,
@@ -242,7 +246,19 @@ pub(super) async fn describe(
                 &config.media_reference_limits,
             );
             let cost = observed_cost(history, row, modality);
-            Some(facts(connection, resolved, known, cost))
+            let usable = if is_local {
+                row.workflow.is_some()
+            } else {
+                crate::api::media::configured_media_model(connection, modality)
+                    .is_some_and(|slot| slot == row.model)
+                    || crate::api::media_models::allowed_besides_slot(
+                        &config.media_allowed_models,
+                        &connection.id,
+                        modality,
+                    )
+                    .any(|model| model == row.model)
+            };
+            Some(facts(connection, resolved, known, cost, usable))
         });
     }
     let found: Vec<_> = futures::stream::iter(reads)

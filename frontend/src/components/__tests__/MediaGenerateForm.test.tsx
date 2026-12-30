@@ -3,7 +3,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { ExternalApiConnectionView } from '../../lib/api';
 
 const { mediaApi } = vi.hoisted(() => ({
-  mediaApi: { generate: vi.fn(), estimate: vi.fn(), capabilities: vi.fn() },
+  mediaApi: { generate: vi.fn(), estimate: vi.fn(), capabilities: vi.fn(), usableModels: vi.fn() },
 }));
 
 const contextFileBlob = vi.fn();
@@ -74,6 +74,7 @@ describe('MediaGenerateForm', () => {
     // Default: a provider that advertises nothing, so the form keeps its
     // fallback lists. Tests that care about the catalogue override this.
     mediaApi.capabilities.mockResolvedValue({ model: 'x', capabilities: null });
+    mediaApi.usableModels.mockResolvedValue({ configured: null, models: [] });
     contextFileBlob.mockResolvedValue(new Blob(['x']));
     // jsdom decodes nothing; the width is what the test says the picture has.
     globalThis.createImageBitmap = vi.fn(async () => ({ width: 512, height: 512, close: vi.fn() })) as never;
@@ -231,6 +232,23 @@ describe('MediaGenerateForm', () => {
       expect(await screen.findByTestId('media-generate-transparent')).toBeChecked();
       expect(await generate()).toMatchObject({ transparent_background: true });
     });
+  });
+
+  it('retries with the model the caller had named, not the slot one', async () => {
+    mediaApi.usableModels.mockResolvedValue({ configured: 'slot-model', models: ['slot-model', 'other'] });
+    mediaApi.generate.mockResolvedValue({ job_id: 'j', model: 'other' });
+    render(
+      <MediaGenerateForm
+        discussionId="d-1" connections={[{ ...connection(), image_model: 'slot-model', video_model: null }]} t={t}
+        retry={{ slotKey: 'conn-1:image', prompt: 'a tile', modality: 'image', model: 'other', requested: { model: 'other' } }}
+      />,
+    );
+    expect(await screen.findByTestId('media-generate-model')).toBeInTheDocument();
+    await waitFor(() => expect(mediaApi.capabilities).toHaveBeenCalledWith('conn-1', 'image', 'other'));
+    fireEvent.click(screen.getByRole('button', { name: /disc\.media\.generate/ }));
+    await waitFor(() => expect(mediaApi.generate).toHaveBeenCalledTimes(1));
+    expect(mediaApi.generate.mock.calls[0]?.[0]).toMatchObject({ model: 'other' });
+    expect(mediaApi.generate.mock.calls[0]?.[0]).not.toHaveProperty('expected_model');
   });
 
   it('sends the text to avoid only where it works, and only when written', async () => {

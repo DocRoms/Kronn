@@ -15,6 +15,7 @@ Release notes for 0.9.3 and earlier are available in the
 
 - Media: `media_generate({seed})` and the generation form take a seed. On ComfyUI the same seed, prompt, model and settings give the same picture. The library, the bubble and `media_job_status` show what a generation really ran with, seed included even when nobody chose one. A source that takes no seed refuses it before anything is billed. (KT-2727)
 - Media: `media_generate({negative_prompt})` and the generation form say what a picture or a clip must avoid, for the ComfyUI workflows where it has an effect. The text replaces the workflow's own; an empty one avoids nothing. (KT-2754)
+- Media: a generation can name its model, in the form or with `media_generate({model})`: any ComfyUI model Kronn has a workflow for, or a billed model you allowed on the connection's card. `model_list` says which ones are `usable`. A model that may not run is refused, never replaced. (KT-2755)
 
 ### Changed
 

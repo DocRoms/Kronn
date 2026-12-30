@@ -49,14 +49,11 @@ pub async fn resolve(
         // Unknown workflow: the job fails with what to choose, as before.
         return MediaRecipe { seed, ..named };
     };
-    let overrides = context.map_or(
-        match modality {
-            MediaModality::Image => &config.image_settings,
-            MediaModality::Video => &config.video_settings,
-        },
-        |context| &context.settings,
-    );
-    local(family, overrides, params, MediaRecipe { seed, ..named })
+    let overrides = match context {
+        Some(context) => context.settings.clone(),
+        None => crate::api::comfyui::overrides_for(&config, model, modality),
+    };
+    local(family, &overrides, params, MediaRecipe { seed, ..named })
 }
 
 fn local(
@@ -96,6 +93,8 @@ fn local(
 mod tests {
     use super::*;
 
+    const SDXL: &str = "RealVisXL_V5.0_fp16.safetensors";
+
     fn params(seed: Option<u64>) -> MediaParams {
         MediaParams {
             seed,
@@ -108,6 +107,7 @@ mod tests {
         let db = std::sync::Arc::new(crate::db::Database::open_in_memory().unwrap());
         let mut config = crate::core::config::default_config();
         config.comfyui.image_settings = overrides;
+        config.comfyui.image_model = Some(SDXL.into());
         let config = std::sync::Arc::new(tokio::sync::RwLock::new(config));
         AppState::new_defaults(config, db, crate::DEFAULT_MAX_CONCURRENT_AGENTS)
     }
@@ -119,7 +119,7 @@ mod tests {
             ..ComfyGenSettings::default()
         })
         .await;
-        let model = "RealVisXL_V5.0_fp16.safetensors";
+        let model = SDXL;
         let recipe = |seed| {
             let state = state.clone();
             async move {
@@ -150,6 +150,25 @@ mod tests {
             Some(comfyui::seed_for("job-1")),
             "a seed nobody chose is still told"
         );
+    }
+
+    #[tokio::test]
+    async fn the_overrides_of_the_slot_stay_with_its_model() {
+        let state = state(ComfyGenSettings {
+            steps: Some(12),
+            ..ComfyGenSettings::default()
+        })
+        .await;
+        let recipe = resolve(
+            &state,
+            comfyui::CONNECTION_ID,
+            MediaModality::Image,
+            "flux1-schnell-fp8.safetensors",
+            &params(None),
+            "job-1",
+        )
+        .await;
+        assert_eq!(recipe.steps, Some(4), "twelve was tuned for another model");
     }
 
     #[tokio::test]

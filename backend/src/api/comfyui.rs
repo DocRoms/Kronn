@@ -324,6 +324,42 @@ pub fn reference_family(
         .filter(|family| family.modality() == modality)
 }
 
+/// The settings a model runs with: the overrides are tuned for the model in the
+/// slot, so another one keeps the defaults of its workflow.
+pub fn overrides_for(
+    config: &ComfyUiConfig,
+    model: &str,
+    modality: MediaModality,
+) -> crate::core::comfyui::ComfyGenSettings {
+    let (in_slot, settings) = match modality {
+        MediaModality::Image => (&config.image_model, &config.image_settings),
+        MediaModality::Video => (&config.video_model, &config.video_settings),
+    };
+    if slot(in_slot).as_deref() == Some(model) {
+        settings.clone()
+    } else {
+        Default::default()
+    }
+}
+
+/// `config` with the workflow of a file only its header describes, so every check
+/// that follows reads the same one.
+pub async fn knowing_model(
+    mut config: ComfyUiConfig,
+    model: &str,
+    modality: MediaModality,
+) -> ComfyUiConfig {
+    if modality == MediaModality::Image && reference_family(&config, model, modality).is_none() {
+        let base = base_url(&config);
+        if let Some(family) = model_family(&base, &config, IMAGE_FOLDER, model).await {
+            config
+                .model_families
+                .insert(format!("{IMAGE_FOLDER}/{model}"), family);
+        }
+    }
+    config
+}
+
 pub async fn reference_capabilities(
     config: &ComfyUiConfig,
     model: &str,
@@ -439,12 +475,9 @@ pub async fn reference_capabilities(
             }
         }
     }
-    let overrides = match modality {
-        MediaModality::Image => &config.image_settings,
-        MediaModality::Video => &config.video_settings,
-    };
+    let overrides = overrides_for(config, model, modality);
     result.negative_prompt =
-        family.map(|family| family.takes_negative(&family.settings(overrides)));
+        family.map(|family| family.takes_negative(&family.settings(&overrides)));
     result.max_input_references = Some(if blocker.is_none() { maximum } else { 0 });
     result.reference_support = Some(MediaReferenceSupport {
         workflow: crate::core::comfyui_references::workflow_id(family).map(str::to_string),
