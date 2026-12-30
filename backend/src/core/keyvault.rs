@@ -110,6 +110,80 @@ fn set_native_store() -> std::result::Result<(), String> {
     Err(keyring_core::Error::NoDefaultStore.to_string())
 }
 
+type VaultRead = std::result::Result<Option<String>, VaultError>;
+
+enum StartupRead {
+    /// Not starting: every read asks the OS.
+    Off,
+    /// Starting, and nothing read yet.
+    Waiting,
+    /// Starting, with the OS's answer, a refusal included.
+    Known(VaultRead),
+}
+
+/// The keychain answer one start keeps (KT-708). A start needs the key in
+/// several places, and macOS can ask for a password at each read.
+struct StartupMemory(std::sync::Mutex<StartupRead>);
+
+static STARTUP_MEMORY: StartupMemory = StartupMemory::new();
+
+impl StartupMemory {
+    const fn new() -> Self {
+        Self(std::sync::Mutex::new(StartupRead::Off))
+    }
+
+    fn set(&self, state: StartupRead) {
+        *self.0.lock().unwrap_or_else(|p| p.into_inner()) = state;
+    }
+
+    /// The kept answer during a start, else a fresh `read`. The lock is held
+    /// while the OS asks: a second reader waits instead of asking again.
+    fn read(&self, read: impl FnOnce() -> VaultRead) -> VaultRead {
+        let mut state = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        match &*state {
+            StartupRead::Off => {
+                drop(state);
+                read()
+            }
+            StartupRead::Known(answer) => answer.clone(),
+            StartupRead::Waiting => {
+                let answer = read();
+                *state = StartupRead::Known(answer.clone());
+                answer
+            }
+        }
+    }
+
+    /// A write is checked by a real read, never by what was kept.
+    fn written(&self) {
+        let mut state = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        if !matches!(*state, StartupRead::Off) {
+            *state = StartupRead::Waiting;
+        }
+    }
+}
+
+/// While it lives, the OS keychain is read once. Dropped, on an error too, it
+/// forgets the answer: later reads ask the OS again.
+pub struct SingleKeychainRead(&'static StartupMemory);
+
+impl SingleKeychainRead {
+    pub fn begin() -> Self {
+        Self::on(&STARTUP_MEMORY)
+    }
+
+    fn on(memory: &'static StartupMemory) -> Self {
+        memory.set(StartupRead::Waiting);
+        Self(memory)
+    }
+}
+
+impl Drop for SingleKeychainRead {
+    fn drop(&mut self) {
+        self.0.set(StartupRead::Off);
+    }
+}
+
 /// OS keychain backend via `keyring-core` and the platform's native store.
 pub struct OsKeychain {
     service: String,
@@ -138,34 +212,37 @@ impl KeyVault for OsKeychain {
     }
 
     fn retrieve(&self) -> Result<Option<String>> {
-        let entry = self
-            .entry()
-            .map_err(|e| VaultError::Unavailable(format!("{e:#}")))?;
-        keychain_read_result(entry.get_password())
+        Ok(STARTUP_MEMORY.read(|| {
+            let entry = self
+                .entry()
+                .map_err(|e| VaultError::Unavailable(format!("{e:#}")))?;
+            keychain_read_result(entry.get_password())
+        })?)
     }
 
     fn store(&self, secret: &str) -> Result<()> {
-        self.entry()?
+        let written = self
+            .entry()?
             .set_password(secret)
-            .context("write key to OS keychain")
+            .context("write key to OS keychain");
+        STARTUP_MEMORY.written();
+        written
     }
 }
 
 /// Map a keychain read to the vault contract: only a missing item is "empty".
-fn keychain_read_result(read: keyring_core::Result<String>) -> Result<Option<String>> {
+fn keychain_read_result(read: keyring_core::Result<String>) -> VaultRead {
     match read {
         Ok(s) if !s.trim().is_empty() => Ok(Some(s.trim().to_string())),
         Ok(_) | Err(keyring_core::Error::NoEntry) => Ok(None),
-        Err(keyring_core::Error::NoStorageAccess(e)) => {
-            Err(VaultError::Denied(e.to_string()).into())
-        }
+        Err(keyring_core::Error::NoStorageAccess(e)) => Err(VaultError::Denied(e.to_string())),
         Err(
             e @ (keyring_core::Error::BadEncoding(_)
             | keyring_core::Error::BadDataFormat(..)
             | keyring_core::Error::BadStoreFormat(_)
             | keyring_core::Error::Ambiguous(_)),
-        ) => Err(VaultError::Corrupted(e.to_string()).into()),
-        Err(e) => Err(VaultError::Unavailable(e.to_string()).into()),
+        ) => Err(VaultError::Corrupted(e.to_string())),
+        Err(e) => Err(VaultError::Unavailable(e.to_string())),
     }
 }
 
@@ -514,6 +591,60 @@ mod tests {
         /// Holds a value but its read fails (denied prompt): a write would
         /// replace the only copy.
         Unreadable(String),
+    }
+
+    /// Runs `reads` reads against `memory` and says how often the OS was asked.
+    fn asked(memory: &StartupMemory, reads: usize, answer: &VaultRead) -> usize {
+        let mut asked = 0;
+        for _ in 0..reads {
+            let got = memory.read(|| {
+                asked += 1;
+                answer.clone()
+            });
+            assert_eq!(&got, answer);
+        }
+        asked
+    }
+
+    #[test]
+    fn a_start_asks_the_keychain_once_whatever_it_answers() {
+        for answer in [
+            Ok(Some("KEY".to_string())),
+            Ok(None),
+            Err(VaultError::Denied("prompt denied".into())),
+        ] {
+            let memory = StartupMemory::new();
+            assert_eq!(asked(&memory, 3, &answer), 3, "not starting: every read");
+            memory.set(StartupRead::Waiting);
+            assert_eq!(asked(&memory, 5, &answer), 1, "starting: one read");
+            memory.set(StartupRead::Off);
+            assert_eq!(asked(&memory, 2, &answer), 2, "started: every read again");
+        }
+    }
+
+    #[test]
+    fn a_start_that_fails_forgets_the_answer() {
+        static MEMORY: StartupMemory = StartupMemory::new();
+        let key = Ok(Some("KEY".to_string()));
+        let start = || -> Result<()> {
+            let _once = SingleKeychainRead::on(&MEMORY);
+            assert_eq!(asked(&MEMORY, 3, &key), 1);
+            anyhow::bail!("the start stops here")
+        };
+        assert!(start().is_err());
+        assert!(matches!(*MEMORY.0.lock().unwrap(), StartupRead::Off));
+        assert_eq!(asked(&MEMORY, 2, &key), 2);
+    }
+
+    #[test]
+    fn a_write_during_a_start_is_read_back_for_real() {
+        let memory = StartupMemory::new();
+        memory.written();
+        assert_eq!(asked(&memory, 2, &Ok(None)), 2, "a write starts nothing");
+        memory.set(StartupRead::Waiting);
+        assert_eq!(asked(&memory, 2, &Ok(None)), 1);
+        memory.written();
+        assert_eq!(asked(&memory, 2, &Ok(Some("KEY".into()))), 1);
     }
 
     struct MockVault {
@@ -875,32 +1006,20 @@ mod tests {
         let denied =
             keychain_read_result(Err(keyring_core::Error::NoStorageAccess("locked".into())))
                 .unwrap_err();
-        assert!(matches!(
-            denied.downcast_ref::<VaultError>(),
-            Some(VaultError::Denied(_))
-        ));
+        assert!(matches!(denied, VaultError::Denied(_)));
         let damaged =
             keychain_read_result(Err(keyring_core::Error::BadEncoding(vec![0xff]))).unwrap_err();
-        assert!(matches!(
-            damaged.downcast_ref::<VaultError>(),
-            Some(VaultError::Corrupted(_))
-        ));
+        assert!(matches!(damaged, VaultError::Corrupted(_)));
         let failed = keychain_read_result(Err(keyring_core::Error::PlatformFailure("boom".into())))
             .unwrap_err();
-        assert!(matches!(
-            failed.downcast_ref::<VaultError>(),
-            Some(VaultError::Unavailable(_))
-        ));
+        assert!(matches!(failed, VaultError::Unavailable(_)));
         // keyring-core's data and store format errors are corruption too.
         for format in [
             keyring_core::Error::BadDataFormat(vec![1], "bad blob".into()),
             keyring_core::Error::BadStoreFormat("bad store".into()),
         ] {
             let corrupt = keychain_read_result(Err(format)).unwrap_err();
-            assert!(matches!(
-                corrupt.downcast_ref::<VaultError>(),
-                Some(VaultError::Corrupted(_))
-            ));
+            assert!(matches!(corrupt, VaultError::Corrupted(_)));
         }
     }
 
