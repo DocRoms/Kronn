@@ -132,6 +132,7 @@ fn a_level_approved_quick_exec_line_is_refused_at_the_spawn_without_a_sandbox() 
                     &TemplateContext::new(),
                     MAX_COLLECT_OUTPUT_BYTES,
                     None,
+                    Priority::Background,
                 ))
             };
             for unprotected in ["no sandbox here", "setting off"] {

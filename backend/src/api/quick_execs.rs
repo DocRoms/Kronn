@@ -1498,6 +1498,7 @@ pub async fn run(
         &context,
         crate::workflows::exec_step::MAX_COLLECT_OUTPUT_BYTES,
         project_id.as_deref(),
+        crate::core::background_priority::Priority::Normal,
     )
     .await;
     let terminal_snapshot_run_id = run_id.clone();

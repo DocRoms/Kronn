@@ -298,7 +298,7 @@ behind it.
 - Interactive discussions: the room principal's agent and any plain discussion
   turn. Reviews now run as read-only discussions that never build, so there is
   no separate review launch to lower.
-- Quick Exec collectors the owner starts.
+- A Quick Exec started from its page or with `qe_run` (KT-2750).
 - The short bounded probes: `cargo metadata` (the validation target lookup),
   `cargo nextest --version` / `cargo fetch --offline` and the `vitest` smoke
   checks.

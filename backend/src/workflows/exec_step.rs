@@ -77,13 +77,13 @@ pub const GH_NOT_CONNECTED_HINT: &str = " — this project is not connected to G
 /// in the background: it yields to the owner's interactive applications.
 const EXEC_STEP_PRIORITY: Priority = Priority::Background;
 
-/// The command of an Exec step child at [`EXEC_STEP_PRIORITY`], behind the
-/// host's priority launcher unless the owner turned that off.
-fn step_command(program: &str) -> tokio::process::Command {
+/// The command of an Exec step child, behind the host's priority launcher at
+/// background priority unless the owner turned that off.
+fn step_command(program: &str, priority: Priority) -> tokio::process::Command {
     // Behind the launcher a missing program would be the launcher's exit 127,
     // not the spawn error the step reports.
     let plan = if which::which(program).is_ok() {
-        background_priority::plan_here(EXEC_STEP_PRIORITY)
+        background_priority::plan_here(priority)
     } else {
         background_priority::Plan::default()
     };
@@ -104,10 +104,11 @@ fn step_command_planned(program: &str, plan: background_priority::Plan) -> tokio
 /// `refs` are the workflow's `KRONN_REF_<NAME>` ids (KT-1448).
 fn exec_child(
     program: &str,
+    priority: Priority,
     github_env: &[(String, String)],
     refs: &[(String, String)],
 ) -> tokio::process::Command {
-    isolated_exec_child(step_command(program), github_env, refs)
+    isolated_exec_child(step_command(program, priority), github_env, refs)
 }
 
 fn isolated_exec_child(
@@ -266,7 +267,7 @@ fn approved_script_child(
     copy_dir: &Path,
 ) -> tokio::process::Command {
     use crate::core::approved_scripts::{SCRIPTS_DIR_ENV, WORKTREE_ENV};
-    let mut command = step_command(program);
+    let mut command = step_command(program, EXEC_STEP_PRIORITY);
     crate::core::child_env::isolate_with_github_values_and_refs(
         command.as_std_mut(),
         crate::core::child_env::ChildRoute::WorkflowExec,
@@ -354,6 +355,7 @@ pub async fn execute_quick_exec_line(
     ctx: &TemplateContext,
     output_limit_bytes: usize,
     project_id: Option<&str>,
+    priority: Priority,
 ) -> StepOutcome {
     let github_env = crate::core::github_connection::env_for_launch(project_id).await;
     execute_exec_step_inner(
@@ -361,7 +363,7 @@ pub async fn execute_quick_exec_line(
         workflow_allowlist,
         work_dir,
         ctx,
-        OutputPolicy::quick_exec_line(output_limit_bytes),
+        OutputPolicy::quick_exec_line(output_limit_bytes, priority),
         &github_env,
         None,
     )
@@ -1217,7 +1219,7 @@ async fn execute_exec_step_under(
             Ok(ticket) => ticket,
             Err(outcome) => return outcome,
         };
-        let mut sc = exec_child(&setup_program, github_env, &ctx.refs_env());
+        let mut sc = exec_child(&setup_program, output.priority, github_env, &ctx.refs_env());
         if let Err(refusal) = harden_step_git(step, &mut sc, work_dir) {
             return fail(step, start, format!("{refusal} (setup)"));
         }
@@ -1371,7 +1373,7 @@ async fn execute_exec_step_under(
     };
     let mut cmd = match approved_copy.as_deref() {
         Some(copy) => approved_script_child(&program, github_env, &ctx.refs_env(), work_dir, copy),
-        None => exec_child(&program, github_env, &ctx.refs_env()),
+        None => exec_child(&program, output.priority, github_env, &ctx.refs_env()),
     };
     if let Err(refusal) = harden_step_git(step, &mut cmd, work_dir) {
         return fail(step, start, refusal);
@@ -1799,6 +1801,8 @@ struct OutputPolicy {
     /// A saved Quick Exec line: a level's approval without a sandbox at the
     /// spawn refuses it ([`confined_quick_exec_line`], KT-2212).
     quick_exec_line: bool,
+    /// Normal for a command someone waits for (KT-2750).
+    priority: Priority,
 }
 
 impl OutputPolicy {
@@ -1808,6 +1812,7 @@ impl OutputPolicy {
             limit,
             template_facing: true,
             quick_exec_line: false,
+            priority: EXEC_STEP_PRIORITY,
         }
     }
 
@@ -1817,14 +1822,16 @@ impl OutputPolicy {
             limit,
             template_facing: false,
             quick_exec_line: false,
+            priority: EXEC_STEP_PRIORITY,
         }
     }
 
     /// A saved Quick Exec line: [`Self::plain`], failing closed without a
     /// vault sandbox when a level approved it.
-    fn quick_exec_line(limit: usize) -> Self {
+    fn quick_exec_line(limit: usize, priority: Priority) -> Self {
         Self {
             quick_exec_line: true,
+            priority,
             ..Self::plain(limit)
         }
     }
@@ -2089,7 +2096,7 @@ mod tests {
                 ("ANTHROPIC_API_KEY", "sk-ant"),
                 ("GH_TOKEN", "ghp"),
             ],
-            || exec_child("cargo", &[], &[]),
+            || exec_child("cargo", EXEC_STEP_PRIORITY, &[], &[]),
         );
         let env: Vec<String> = command
             .as_std()
@@ -2104,7 +2111,12 @@ mod tests {
             !env.iter().any(|name| name == "GH_TOKEN"),
             "an unconnected project's step never inherits the backend's GitHub token"
         );
-        let connected = exec_child("gh", &[("GH_TOKEN".into(), "project-token".into())], &[]);
+        let connected = exec_child(
+            "gh",
+            EXEC_STEP_PRIORITY,
+            &[("GH_TOKEN".into(), "project-token".into())],
+            &[],
+        );
         assert!(
             connected
                 .as_std()
@@ -2155,6 +2167,20 @@ mod tests {
             assert_eq!(command.as_std().get_program(), "cargo");
             assert_eq!(command.as_std().get_args().count(), 0);
         }
+    }
+
+    /// KT-2750: only a command someone waits for keeps the normal priority.
+    #[test]
+    fn a_quick_exec_on_demand_keeps_the_normal_priority() {
+        let on_demand = OutputPolicy::quick_exec_line(1, Priority::Normal);
+        assert_eq!(on_demand.priority, Priority::Normal);
+        assert_eq!(OutputPolicy::plain(1).priority, Priority::Background);
+        assert_eq!(
+            OutputPolicy::workflow_step(1).priority,
+            Priority::Background
+        );
+        let command = exec_child("cargo", on_demand.priority, &[], &[]);
+        assert_eq!(command.as_std().get_program(), "cargo");
     }
 
     fn s(v: &[&str]) -> Vec<String> {
