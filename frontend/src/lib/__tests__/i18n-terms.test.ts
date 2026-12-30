@@ -475,7 +475,7 @@ describe('the quick action sections', () => {
     const SCREENS = [
       ['API', ['automation.sort.qaLabel', 'automation.filter.qaApiLabel', 'qa.deleteConfirm', 'qa.runNoVars', 'qa.aiArchitectTitle', 'qa.importHint']],
       ['CLI', ['qe.newTitle', 'qe.editTitle', 'qe.formTitle', 'qe.deleteConfirm', 'qe.aiArchitectTitle', 'qe.importHint',
-        'qe.pendingHint', 'qeActivation.missing', 'qeActivateAll.title', 'qeActivateAll.confirm', 'wf.qeApproveMissing']],
+        'qeActivation.missing', 'qeActivateAll.title', 'qeActivateAll.confirm', 'wf.qeApproveMissing']],
       // The workflow wizard (CollectApiData, Watch, API call, named references) and the repository kinds.
       ['API', ['wiz.collectApiHint', 'wiz.collectApiQuickApi', 'wiz.collectApiQuickApiInfo', 'wiz.collectApiSelect',
         'wiz.collectSourceQuickApi', 'wiz.stepTypeCollectApiDataHint', 'wiz.watchQuickApi', 'wiz.watchSourceQuickApi',

@@ -137,6 +137,7 @@ vi.mock('../../lib/api', () => ({
     export: vi.fn(),
     import: vi.fn(),
     activate: vi.fn(),
+    pendingApprovals: vi.fn().mockResolvedValue([]),
   },
   executionVariables: {
     preview: vi.fn().mockResolvedValue({
@@ -1237,6 +1238,25 @@ describe('WorkflowsPage', () => {
     alphaButton.focus();
     fireEvent.keyDown(alphaButton, { key: 'ArrowDown' });
     expect(betaButton).toHaveFocus();
+  });
+
+  it('activates a Quick Exec that waits from its own page, with the line it shows (KT-2748)', async () => {
+    const quickExec = {
+      id: 'qe-wait', name: 'Essai du jeu', icon: '⌘', description: '', pinned: false, project_id: null,
+      command: 'node', args: ['tests/essai.cjs'], timeout_secs: 60, output_format: 'json', variables: [],
+      agent_written: true, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
+    } as unknown as QuickExec;
+    vi.mocked(quickExecsApi.list).mockResolvedValueOnce([quickExec]).mockResolvedValue([{ ...quickExec, unmodelled_args_approved: true }]);
+    vi.mocked(quickExecsApi.pendingApprovals)
+      .mockResolvedValueOnce([]).mockResolvedValueOnce([{ id: 'qe-wait', program: 'node', message: '', refused: false }]).mockResolvedValue([]);
+    vi.mocked(quickExecsApi.activate).mockResolvedValue(quickExec);
+
+    await wrap(<WorkflowsPage projects={[]} selection={{ tab: 'quickExecs', resourceId: 'qe-wait', runId: null }} />);
+    const card = document.querySelector('.qe-card') as HTMLElement;
+    expect(within(card).getByRole('button', { name: 'Tester' })).toHaveAttribute('data-variant', 'neutral');
+    await act(async () => { fireEvent.click(within(card).getByRole('button', { name: 'Activer « Essai du jeu »' })); });
+    expect(quickExecsApi.activate).toHaveBeenCalledWith('qe-wait', expect.objectContaining({ command: 'node', args: ['tests/essai.cjs'] }));
+    await waitFor(() => expect(within(card).queryByTestId('qe-pending-activation')).toBeNull());
   });
 
   it('opens a Quick Exec from the shared sidebar in the common detail area', async () => {

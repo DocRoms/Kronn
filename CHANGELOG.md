@@ -229,6 +229,7 @@ Release notes for 0.9.3 and earlier are available in the
 
 ### Fixed
 
+- Automation: a Quick Exec that waits for a person shows « Activate » on its card and its page, with the line it covers. The agent that wrote it gets the link. (KT-2748)
 - Audit: below Full access, Codex and Claude Code write the documentation folder they are asked to fill, and nothing else of the project. Codex could write none of it, so its steps failed; a folder that is a link or was replaced during the run is refused with the reason (KT-2734).
 - Audit: Claude Code, Codex and the other command-line agents run each step on the
   model chosen in Settings for the tier; they used the catalogue's own proposal.

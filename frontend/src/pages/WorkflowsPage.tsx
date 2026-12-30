@@ -12,7 +12,7 @@ import { guardOpenForms } from '../lib/unsavedForms';
 import { useT } from '../lib/I18nContext';
 import { isNoOpRun, isWorkflowRunning } from '../lib/runFilters';
 import { workflows as workflowsApi, discussions as discussionsApi, quickPrompts as quickPromptsApi, quickApis as quickApisApi, quickExecs as quickExecsApi, mcps as mcpsApi, skills as skillsApi, projects as projectsApi, profiles as profilesApi, directives as directivesApi, externalApi as externalApiConnections, autoTriggersApi } from '../lib/api';
-import { isAgentCode, sameQuickExecVersion } from '../lib/quickExecActivation';
+import { sameQuickExecVersion } from '../lib/quickExecActivation';
 import { isLocalizedRefusal, localizedRefusal, userError } from '../lib/userError';
 import { SaveError } from '../components/SaveError';
 import { requireIsolationAndEnable } from '../lib/workflowIsolation';
@@ -63,6 +63,7 @@ import { agentSettingsForSelection } from '../lib/agentSelection';
 import { saveDecisionModel, type DecisionModelChoice } from '../lib/decisionModels';
 import { QuickPromptForm } from '../components/workflows/QuickPromptForm';
 import { QuickApiForm } from '../components/workflows/QuickApiForm';
+import { PendingActivationNotice } from '../components/QuickExecActivation';
 import { QuickExecForm } from '../components/workflows/QuickExecForm';
 import { SkillForm } from '../components/workflows/SkillForm';
 import { SkillCard, SkillSheet } from '../components/SkillSheet';
@@ -5019,6 +5020,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
                 {visibleQuickExecs.map(quickExec => {
                   const project = projects.find(item => item.id === quickExec.project_id);
                   const isOpen = runningQE?.id === quickExec.id;
+                  const waiting = pendingByQE.get(quickExec.id);
                   const commandPreview = [quickExec.command, ...quickExec.args].join(' ');
                   const isDetail = selectedQuickExecId === quickExec.id;
                   const toggleRun = () => {
@@ -5067,7 +5069,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
                           )}
                           idChip={<CopyIdPill id={quickExec.id} title={t('automation.copyId', quickExec.name)} />}
                           description={meta}
-                          primaryAction={<Button variant={isOpen && quickExec.variables.length > 0 ? 'neutral' : 'primary'} icon={<Play />} aria-expanded={isOpen} onClick={toggleRun}>{t('qe.run')}</Button>}
+                          primaryAction={<Button variant={waiting || (isOpen && quickExec.variables.length > 0) ? 'neutral' : 'primary'} icon={<Play />} aria-expanded={isOpen} onClick={toggleRun}>{t('qe.run')}</Button>}
                           menu={{
                             triggerTestId: 'qe-detail-menu',
                             items: [{ id: 'export', label: t('qe.export'), icon: <Download />, onSelect: () => { void exportQe(); } }],
@@ -5109,7 +5111,8 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
                       </div>
                       )}
                       {quickExec.description && <p className="qp-card-desc">{quickExec.description}</p>}
-                      <div className="qe-command-preview">
+                      {/* The notice shows the line of a command that waits. */}
+                      {!waiting && <div className="qe-command-preview">
                         {isDetail ? (
                           <code className="qe-command-line" title={commandPreview}>{commandPreview}</code>
                         ) : (
@@ -5118,13 +5121,17 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
                             {quickExec.args.map((argument, index) => <code key={index}>{argument}</code>)}
                           </>
                         )}
-                      </div>
-                      {pendingByQE.has(quickExec.id) && (
-                        <p className="qe-pending" role="status" data-testid="qe-pending" data-stale={pendingByQE.get(quickExec.id)?.stale ? 'true' : undefined}>
-                          <strong>{t(pendingByQE.get(quickExec.id)?.stale ? 'qe.staleBadge' : 'qe.pendingBadge')}</strong> {pendingByQE.get(quickExec.id)?.stale
-                            ? t('qe.staleHint')
-                            : t(isAgentCode(quickExec) ? 'qe.pendingHintCode' : 'qe.pendingHint', pendingByQE.get(quickExec.id)?.program ?? '')}
-                        </p>
+                      </div>}
+                      {waiting && (
+                        <PendingActivationNotice
+                          items={[{
+                            id: quickExec.id, name: quickExec.name, program: waiting.program,
+                            command: quickExec.command, args: quickExec.args, exec: quickExec,
+                            blocked: waiting.blocked ?? null, stale: waiting.stale ? waiting.message : null,
+                          }]}
+                          onActivated={refetchQE}
+                          onRefresh={refetchQE}
+                        />
                       )}
                       {!isDetail && <div className="qp-card-meta">{meta}</div>}
                       {/* KT-1898 — the open Quick Exec's actions are in its header; a list card keeps its tools, without Delete. */}

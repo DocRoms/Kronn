@@ -207,7 +207,7 @@ const PLAIN_COUNT_ALLOWLIST = [
     'serverReason.fullAccessRequired', 'serverReason.modelNotChat', 'pages.datasetSizeTitle', 'briefing.existingLegacyExists',
     'disc.participantDetails', 'disc.participantStateDetails', 'disc.delegationExplain', 'disc.delegationOrchestrate',
     'pages.embed.reloadPendingDetail', 'exec.unmodelledApprove', 'exec.approvalNeeded', 'exec.approvalGiven',
-    'qe.pendingHint', 'qeActivation.title', 'qeActivation.hint', 'qeActivation.receives', 'qeActivation.receivesCode',
+    'qeActivation.title', 'qeActivation.hint', 'qeActivation.receives', 'qeActivation.receivesCode',
     'qeBlock.note', 'qeBlock.confirm', 'wf.qeApprove',
     'exp.cited.broughtBack', 'projects.contextAudit.history.restoreConfirm', 'readiness.reason.full_access_required',
     'readiness.reason.login_unverified', 'access.agent.setLevel', 'wf.shadow.rows.mergeTip', 'fallback.loop',
