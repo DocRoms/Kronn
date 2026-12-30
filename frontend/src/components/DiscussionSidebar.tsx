@@ -1351,7 +1351,8 @@ export function DiscussionSidebar({
         createAction={{ label: t('disc.newTitle'), onSelect: onNewDiscussion, tourId: 'new-disc-btn' }}
         empty={{
           firstUse: { title: t('disc.empty.title'), description: t('disc.empty.description') },
-          noResult: { title: t('disc.noResult') },
+          // The messages found are listed above: only the names have no match.
+          noResult: { title: t(messageQuery ? 'disc.noResultByName' : 'disc.noResult') },
         }}
         loadState={loadState}
         onRetryLoad={onRetryLoad}
