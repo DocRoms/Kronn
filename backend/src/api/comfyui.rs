@@ -439,6 +439,12 @@ pub async fn reference_capabilities(
             }
         }
     }
+    let overrides = match modality {
+        MediaModality::Image => &config.image_settings,
+        MediaModality::Video => &config.video_settings,
+    };
+    result.negative_prompt =
+        family.map(|family| family.takes_negative(&family.settings(overrides)));
     result.max_input_references = Some(if blocker.is_none() { maximum } else { 0 });
     result.reference_support = Some(MediaReferenceSupport {
         workflow: crate::core::comfyui_references::workflow_id(family).map(str::to_string),
@@ -1371,6 +1377,7 @@ pub fn capabilities(
         generate_audio: Some(false),
         transparent_background: None,
         seed: Some(true),
+        negative_prompt: None,
         png_by_name: false,
     }
 }

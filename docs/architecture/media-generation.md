@@ -277,6 +277,11 @@ A seed is refused before billing unless the source is known to take it
 it ignores returns a billed picture that cannot be made again.
 [src: file: backend/src/api/media.rs#refuse_unusable_seed]
 
+`negative_prompt` follows the same rule: refused where it would change nothing. No HTTP
+adapter sends one, and a local workflow uses it only with guidance above 1, so the two
+FLUX workflows refuse it. Absent, the workflow keeps its own text; empty, it avoids
+nothing. [src: file: backend/src/core/comfyui.rs#takes_negative]
+
 ## Chaining a clip into the next one
 
 A reference is always a picture, so continuing a clip means passing that clip's

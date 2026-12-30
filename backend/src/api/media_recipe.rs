@@ -18,6 +18,7 @@ pub async fn resolve(
     let named = MediaRecipe {
         model: model.to_string(),
         seed: params.seed,
+        negative_prompt: params.negative_prompt.clone(),
         ..MediaRecipe::default()
     };
     if connection_id != comfyui::CONNECTION_ID {
@@ -72,6 +73,13 @@ fn local(
     let size = comfyui::size_for(sizes, params.aspect_ratio.as_deref()).ok();
     let redraws = family == ComfyFamily::Sdxl && !params.reference_ids().is_empty();
     MediaRecipe {
+        negative_prompt: family.takes_negative(&settings).then(|| {
+            params
+                .negative_prompt
+                .clone()
+                .or(family.default_negative().map(str::to_string))
+                .unwrap_or_default()
+        }),
         steps: Some(settings.steps),
         cfg: Some(settings.cfg),
         sampler: Some(settings.sampler),
@@ -132,6 +140,11 @@ mod tests {
         assert_eq!((chosen.width, chosen.height), (Some(1344), Some(768)));
         assert_eq!(chosen.workflow, Some(ComfyFamily::Sdxl));
         assert_eq!(chosen.denoise, None, "no source image to redraw");
+        assert_eq!(
+            chosen.negative_prompt.as_deref(),
+            ComfyFamily::Sdxl.default_negative(),
+            "the default nobody asked for is told too"
+        );
         assert_eq!(
             recipe(None).await.seed,
             Some(comfyui::seed_for("job-1")),

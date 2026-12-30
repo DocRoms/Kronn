@@ -703,7 +703,8 @@ async fn a_chosen_seed_submits_the_same_local_picture_twice_and_is_read_back() {
             app.clone(),
             "/api/media/generate",
             json!({"connection_id": "local:comfyui", "modality": "image", "prompt": "a tile",
-                   "discussion_id": "disc-media", "aspect_ratio": "1:1", "seed": seed}),
+                   "discussion_id": "disc-media", "aspect_ratio": "1:1", "seed": seed,
+                   "negative_prompt": "visible seams"}),
         )
         .await;
         assert_eq!(answer["success"], true, "{answer}");
@@ -730,9 +731,12 @@ async fn a_chosen_seed_submits_the_same_local_picture_twice_and_is_read_back() {
         (&json!(42), &json!(7))
     );
 
+    assert_eq!(sent[0]["prompt"]["3"]["inputs"]["text"], "visible seams");
+
     let (_, chosen) = get_json(app.clone(), &format!("/api/media/jobs/{}", jobs[0])).await;
     assert_eq!(chosen["data"]["prompt"], "a tile");
     assert_eq!(chosen["data"]["requested"]["seed"], 42);
+    assert_eq!(chosen["data"]["recipe"]["negative_prompt"], "visible seams");
     let recipe = &chosen["data"]["recipe"];
     assert_eq!(
         (
@@ -853,6 +857,55 @@ async fn a_source_without_a_seed_refuses_it_before_a_job_exists() {
                 );
                 assert_eq!(jobs, 0, "{model} {preset}");
             }
+        }
+    }
+}
+
+/// KT-2754 — a text to avoid that would change nothing is refused before any job,
+/// a local workflow without guidance included.
+#[tokio::test]
+async fn a_text_to_avoid_is_refused_where_it_changes_nothing() {
+    for (model, cfg, connection, works) in [
+        (
+            "RealVisXL_V5.0_fp16.safetensors",
+            None,
+            "local:comfyui",
+            true,
+        ),
+        (
+            "RealVisXL_V5.0_fp16.safetensors",
+            Some(1.0),
+            "local:comfyui",
+            false,
+        ),
+        (
+            "flux1-schnell-fp8.safetensors",
+            None,
+            "local:comfyui",
+            false,
+        ),
+        ("any", None, "conn-media", false),
+    ] {
+        let state = test_state();
+        seed_media_connection(&state, Some("any"), None).await;
+        let mut config = kronn::models::ComfyUiConfig {
+            endpoint: Some("http://127.0.0.1:9".into()),
+            image_model: Some(model.into()),
+            ..Default::default()
+        };
+        config.image_settings.cfg = cfg;
+        state.config.write().await.comfyui = config;
+        let (_, answer) = post_json(
+            build_router_with_auth(state.clone(), false),
+            "/api/media/generate",
+            json!({"connection_id": connection, "modality": "image", "prompt": "a tile",
+                   "discussion_id": "disc-media", "negative_prompt": ""}),
+        )
+        .await;
+        assert_eq!(answer["success"], works, "{model} {cfg:?}: {answer}");
+        if !works {
+            let error = answer["error"].as_str().unwrap();
+            assert!(error.contains("negative_prompt"), "{error}");
         }
     }
 }

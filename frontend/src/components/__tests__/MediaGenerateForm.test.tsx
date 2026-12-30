@@ -233,6 +233,30 @@ describe('MediaGenerateForm', () => {
     });
   });
 
+  it('sends the text to avoid only where it works, and only when written', async () => {
+    mediaApi.capabilities.mockResolvedValue({
+      model: 'm',
+      capabilities: { durations_secs: [], resolutions: [], aspect_ratios: ['1:1'], generate_audio: null, negative_prompt: true },
+    });
+    mediaApi.generate.mockResolvedValue({ job_id: 'j', model: 'm' });
+    render(
+      <MediaGenerateForm
+        discussionId="d-1" connections={[{ ...connection(), video_model: null }]} t={t}
+        retry={{ slotKey: 'conn-1:image', prompt: 'a tile', modality: 'image' }}
+      />,
+    );
+    const field = await screen.findByTestId('media-generate-negative');
+    const submit = screen.getByRole('button', { name: /disc\.media\.generate/ });
+    fireEvent.click(submit);
+    await waitFor(() => expect(mediaApi.generate).toHaveBeenCalledTimes(1));
+    expect(mediaApi.generate.mock.calls[0]?.[0]).not.toHaveProperty('negative_prompt');
+    fireEvent.change(screen.getByPlaceholderText('disc.media.promptPlaceholder'), { target: { value: 'a tile' } });
+    fireEvent.change(field, { target: { value: ' seams ' } });
+    fireEvent.click(submit);
+    await waitFor(() => expect(mediaApi.generate).toHaveBeenCalledTimes(2));
+    expect(mediaApi.generate.mock.calls[1]?.[0]).toMatchObject({ negative_prompt: 'seams' });
+  });
+
   describe('seed', () => {
     const show = (seed: boolean, requested?: { seed: number }) => {
       mediaApi.capabilities.mockResolvedValue({

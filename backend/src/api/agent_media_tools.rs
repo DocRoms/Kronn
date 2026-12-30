@@ -209,6 +209,10 @@ impl KronnToolExecutor {
                 .and_then(serde_json::Value::as_bool),
             transparent_background: call.arguments["transparent_background"] == true,
             seed,
+            // Empty is a choice ("avoid nothing"), so it is not read as absent.
+            negative_prompt: call.arguments["negative_prompt"]
+                .as_str()
+                .map(str::to_string),
             // Hardcoded to None until 0.13.0, which is why an agent
             // could generate an image and a video but never join them.
             reference_asset_ids: call

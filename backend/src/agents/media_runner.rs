@@ -769,6 +769,7 @@ async fn fall_back_if_refused(
         || !stored.params.reference_ids().is_empty()
         || stored.params.transparent_background
         || stored.params.seed.is_some()
+        || stored.params.negative_prompt.is_some()
         || !(settled_failed || stored.status == MediaJobStatus::Running)
     {
         return Ok(false);
@@ -1035,6 +1036,11 @@ async fn advance_local_comfyui(
     // The recipe fixed when the job was accepted wins over the settings of now.
     // An older job has none: its workflow and settings are read at submission.
     let recipe = job.recipe.clone().unwrap_or_default();
+    let mut job = job.clone();
+    if recipe.negative_prompt.is_some() {
+        job.params.negative_prompt = recipe.negative_prompt.clone();
+    }
+    let job = &job;
     if let Some(family) = recipe.workflow {
         let folder = crate::core::comfyui::folder_of(family);
         config

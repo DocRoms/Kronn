@@ -8075,7 +8075,11 @@ transparent_background?: boolean,
 /**
  * Whether the caller may choose the seed. `None` when nothing says so.
  */
-seed?: boolean, };
+seed?: boolean,
+/**
+ * Whether the caller may say what the result must avoid.
+ */
+negative_prompt?: boolean, };
 
 /**
  * Generation parameters as REQUESTED. The provider may honour them loosely,
@@ -8086,6 +8090,11 @@ export type MediaParams = { duration_secs?: number | null, resolution?: string |
  * Chosen by the caller. The seed really used is in the recipe.
  */
 seed?: number,
+/**
+ * What the result must avoid. Empty avoids nothing; absent keeps the
+ * source's own default.
+ */
+negative_prompt?: string,
 /**
  * Asked by name only when the model's catalogue lists it.
  */
@@ -8124,7 +8133,7 @@ export type MediaPhase = "submitting" | "polling" | "downloading" | "persisting"
  * changed while it waits does not change it, and so that it can be made again.
  * A field is absent when the source does not let Kronn choose it.
  */
-export type MediaRecipe = { model: string, seed?: number, steps?: number, cfg?: number, sampler?: string, scheduler?: string,
+export type MediaRecipe = { model: string, seed?: number, negative_prompt?: string, steps?: number, cfg?: number, sampler?: string, scheduler?: string,
 /**
  * How much of a source image is redrawn, for a workflow that has it.
  */
