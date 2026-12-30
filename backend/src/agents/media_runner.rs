@@ -768,6 +768,7 @@ async fn fall_back_if_refused(
         .is_some_and(|handle| !handle.is_empty())
         || !stored.params.reference_ids().is_empty()
         || stored.params.transparent_background
+        || stored.params.model.is_some()
         || stored.params.seed.is_some()
         || stored.params.negative_prompt.is_some()
         || !(settled_failed || stored.status == MediaJobStatus::Running)

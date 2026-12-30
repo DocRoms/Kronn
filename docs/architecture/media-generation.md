@@ -18,8 +18,14 @@ have to grow a branch that means nothing.
 connection stores `integrate.api.nvidia.com` while visual models answer on
 `ai.api.nvidia.com`.
 
-The model is always read from the slot, never from the caller — an API or UI
-client cannot bill a model the operator did not configure.
+The slot gives the model, unless the caller names another one (`model`, KT-2755).
+On ComfyUI, any installed file Kronn has a workflow for may be named. On a billed
+source, only a model a person added to the connection's card may
+(`media_allowed_models`, set by `PUT /api/media/usable-models`, refused to an agent):
+nothing is billed on a model nobody chose. A model that may not run is refused with
+those that may, never replaced, and `GET /api/media/usable-models` lists them. The
+settings tuned for the slot stay with the slot's model; another one runs with the
+defaults of its workflow. [src: file: backend/src/api/media_models.rs#choose]
 
 The slots themselves are selected from the shared capability-bearing model
 catalog after a successful connection test. OpenRouter is queried through its

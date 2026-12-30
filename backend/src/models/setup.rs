@@ -19,6 +19,8 @@ pub struct AppConfig {
     pub comfyui: crate::models::ComfyUiConfig,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub media_reference_limits: Vec<crate::models::MediaReferenceLimit>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub media_allowed_models: Vec<crate::models::MediaAllowedModel>,
     /// Output language used by agents when they write their replies.
     /// Separate from `ui_language` below which controls the Kronn UI locale.
     #[serde(default = "default_language")]

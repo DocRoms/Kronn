@@ -182,6 +182,7 @@ impl KronnToolExecutor {
                     }),
             ),
             connection_id,
+            model: required_string(call, "model"),
             expected_model: required_string(call, "expected_model"),
             modality,
             prompt,

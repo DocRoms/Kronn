@@ -1041,7 +1041,7 @@ export type AppConfig = { server: ServerConfig, tokens: TokensConfig, scan: Scan
 /**
  * Local ComfyUI media target (KT-1381).
  */
-comfyui?: ComfyUiConfig, media_reference_limits?: Array<MediaReferenceLimit>,
+comfyui?: ComfyUiConfig, media_reference_limits?: Array<MediaReferenceLimit>, media_allowed_models?: Array<MediaAllowedModel>,
 /**
  * Output language used by agents when they write their replies.
  * Separate from `ui_language` below which controls the Kronn UI locale.
@@ -8011,6 +8011,11 @@ rate_limited: boolean, };
 export type McpTransport = { "Stdio": { command: string, args: Array<string>, } } | { "Sse": { url: string, } } | { "Streamable": { url: string, } } | "ApiOnly";
 
 /**
+ * A model a person allows on a billed source, besides the one in its slot.
+ */
+export type MediaAllowedModel = { connection_id: string, modality: MediaModality, model: string, };
+
+/**
  * Cost of one generation, as the provider declared it.
  */
 export type MediaCost = {
@@ -8086,6 +8091,10 @@ negative_prompt?: boolean, };
  * so nothing downstream may treat these as describing the output.
  */
 export type MediaParams = { duration_secs?: number | null, resolution?: string | null, aspect_ratio?: string | null, generate_audio?: boolean | null, transparent_background?: boolean,
+/**
+ * The model the caller named. Absent: the slot decided.
+ */
+model?: string,
 /**
  * Chosen by the caller. The seed really used is in the recipe.
  */
@@ -12587,6 +12596,12 @@ export type SetAgentToolsRequest = { agent: AgentType,
  */
 enabled?: boolean | null, };
 
+export type SetAllowedMediaModels = { connection_id: string, modality: MediaModality,
+/**
+ * The whole list, the slot's model left out.
+ */
+models: Array<string>, };
+
 /**
  * `PUT /api/mcps/servers/{id}/access-policy`; `policy: null` removes it.
  */
@@ -15283,6 +15298,16 @@ export type UpsertManualModelRequest = { runtime_target_id: string, agent_type: 
  * set or correct it.
  */
 cost_hint?: ModelCostHint | null, privacy_note?: string | null, };
+
+export type UsableMediaModels = {
+/**
+ * The model of the slot, run when none is named.
+ */
+configured: string | null,
+/**
+ * Every model that may run, the slot's included.
+ */
+models: Array<string>, };
 
 /**
  * A ranked usage entry (for top N lists)

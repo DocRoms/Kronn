@@ -1521,6 +1521,19 @@ class TaskExecPrincipalSurfaceTests(unittest.TestCase):
         self.assertEqual([body.get("seed") for body in sent], [None, 0, 7])
         self.assertEqual(len({body["idempotency_key"] for body in sent}), 3)
 
+    def test_media_names_a_model_and_buys_another_take_for_it(self):
+        self.mod._set_current_disc_id("d-media")
+        with mock.patch.object(
+            self.mod, "_http", return_value={"success": True, "data": {"job_id": "j"}}
+        ) as http:
+            for model in (None, "a", "b"):
+                self.mod.call_media_generate(
+                    {"modality": "image", "prompt": "a tile", "model": model}
+                )
+        sent = _bodies_for(http, "/api/media/generate")
+        self.assertEqual([body.get("model") for body in sent], [None, "a", "b"])
+        self.assertEqual(len({body["idempotency_key"] for body in sent}), 3)
+
     def test_media_text_to_avoid_keeps_an_empty_one(self):
         self.mod._set_current_disc_id("d-media")
         with mock.patch.object(

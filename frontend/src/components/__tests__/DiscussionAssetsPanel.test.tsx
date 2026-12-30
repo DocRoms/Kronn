@@ -14,7 +14,7 @@ const { discussionsApi, mediaApi, triggerDownload, extractLastFrame } = vi.hoist
     videoSequence: vi.fn(),
     setVideoSequence: vi.fn(),
   },
-  mediaApi: { capabilities: vi.fn(), estimate: vi.fn(), generate: vi.fn() },
+  mediaApi: { capabilities: vi.fn(), usableModels: vi.fn().mockResolvedValue({ configured: null, models: [] }), estimate: vi.fn(), generate: vi.fn() },
   triggerDownload: vi.fn(),
   extractLastFrame: vi.fn(),
 }));

@@ -2434,7 +2434,7 @@ TOOLS = [
         "name": "media_generate",
         "description": (
             "Generate image/video on a configured media source; returns "
-            "`{job_id, status, model}`. The slot fixes the model; missing slots "
+            "`{job_id, status, model}`. No model named: the slot's; missing slots "
             "return setup guidance. Billed per second/picture; audio adds cost. "
             "Use the shortest useful clip. Default `wait: false` delivers a "
             "context file to all discussion agents; use `true` only if needed now. "
@@ -2447,9 +2447,9 @@ TOOLS = [
                     "type": "string",
                     "description": "Optional, from `agent_list`; omitted, the only one.",
                 },
-                "expected_model": {
+                "model": {
                     "type": "string",
-                    "description": "From agent_list: reject a changed slot, never override it.",
+                    "description": "Another than the slot's: `usable` in model_list.",
                 },
                 "modality": {
                     "type": "string",
@@ -10159,7 +10159,7 @@ def _derived_media_key(body):
     # Only when asked: the key of every other request stays what it was.
     if body.get("transparent_background") is True:
         digest.update(b"\0transparent_background")
-    for field in ("seed", "negative_prompt"):
+    for field in ("seed", "negative_prompt", "model"):
         if body.get(field) is not None:
             digest.update(f"\0{field}={json.dumps(body[field])}".encode())
     return digest.hexdigest()
@@ -10196,7 +10196,7 @@ def call_media_generate(args):
     # Ambiguous providers are returned to the caller instead of selected here.
     if args.get("connection_id"):
         body["connection_id"] = args["connection_id"]
-    for key in ("duration_secs", "resolution", "aspect_ratio", "expected_model"):
+    for key in ("duration_secs", "resolution", "aspect_ratio", "model", "expected_model"):
         if args.get(key) is not None:
             body[key] = args[key]
     # Ids inside the bound discussion, checked server-side. Sending one without
@@ -12371,6 +12371,11 @@ TOOL_MANUALS["media_generate"] = (
     "is there even when you chose none, so a good picture can be made again. A "
     "seed with another prompt can change the whole picture: to change one detail, "
     "also pass the picture as a reference.\n\n"
+    "Model. Without `model`, the one in the slot runs. Another runs when "
+    "`model_list` shows its row `usable: true`: any ComfyUI file Kronn has a "
+    "workflow for, or a billed model a person allowed. A model that may not run "
+    "is refused with those that may, never replaced. The settings a person tuned "
+    "for the slot stay with the slot's model.\n\n"
     "What to avoid. `negative_prompt` names what the result must not show, for a "
     "model whose `negative_prompt` is true in `model_list`; elsewhere it is "
     "refused. It replaces the text the local workflow avoids by default, and an "

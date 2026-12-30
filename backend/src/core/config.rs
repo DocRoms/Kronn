@@ -1148,6 +1148,7 @@ pub fn default_config() -> AppConfig {
         },
         comfyui: crate::models::ComfyUiConfig::default(),
         media_reference_limits: Vec::new(),
+        media_allowed_models: Vec::new(),
         agents: AgentsConfig {
             claude_code: AgentConfig {
                 concurrency: None,

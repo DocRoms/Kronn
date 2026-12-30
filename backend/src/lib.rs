@@ -2434,6 +2434,10 @@ pub fn build_router_with_auth(state: AppState, enable_auth: bool) -> Router {
             "/api/media/models",
             get(api::media::model_capabilities).put(api::media_reference_settings::set_limit),
         )
+        .route(
+            "/api/media/usable-models",
+            get(api::media_models::list).put(api::media_models::set_allowed),
+        )
         // ── Secret themes (hidden palette unlock via code) ──
         .route("/api/themes/unlock", post(api::themes::unlock))
         // ── Document generation (5 formats through the Python sidecar) ──

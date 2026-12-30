@@ -694,6 +694,9 @@ async fn an_image_question_says_what_each_model_accepts_and_what_it_cost() {
             "transparent_background": true,
             "source_images": ["reference"],
             "max_input_references": 3,
+            "seed": false,
+            "negative_prompt": false,
+            "usable": false,
             "observed_cost": {"usd": 0.25, "per": "image", "samples": 1}
         })
     );
@@ -702,14 +705,15 @@ async fn an_image_question_says_what_each_model_accepts_and_what_it_cost() {
     assert_eq!(sketcher.state, ModelState::Untried);
     assert_eq!(
         serde_json::to_value(&sketcher.media).unwrap(),
-        serde_json::json!({"limits_known": true, "transparent_background": false})
+        serde_json::json!({"limits_known": true, "transparent_background": false,
+            "negative_prompt": false, "usable": false})
     );
     // The same name elsewhere, with no catalogue: unknown, and no borrowed cost.
     let elsewhere = row("SILENT", "painter");
     assert_eq!(elsewhere.state, ModelState::Untried);
     assert_eq!(
         serde_json::to_value(&elsewhere.media).unwrap(),
-        serde_json::json!({"limits_known": false})
+        serde_json::json!({"limits_known": false, "negative_prompt": false, "usable": false})
     );
 }
 
@@ -746,7 +750,7 @@ fn a_source_image_is_refused_only_when_a_generation_would_refuse_it() {
                 advertised,
                 &limits,
             );
-            let facts = media_facts::facts(&connection, resolved, known, None);
+            let facts = media_facts::facts(&connection, resolved, known, None, true);
             (facts.source_images, facts.source_images_blocker.is_some())
         };
     let (image, video) = (MediaModality::Image, MediaModality::Video);

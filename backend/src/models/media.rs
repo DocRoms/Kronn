@@ -48,6 +48,15 @@ pub struct MediaReferenceSupport {
     pub blocker: Option<String>,
 }
 
+/// A model a person allows on a billed source, besides the one in its slot.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct MediaAllowedModel {
+    pub connection_id: String,
+    pub modality: MediaModality,
+    pub model: String,
+}
+
 /// The local workflow accepted with the source images, kept across queueing and retries.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -217,6 +226,10 @@ pub struct MediaParams {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[ts(optional, as = "Option<bool>")]
     pub transparent_background: bool,
+    /// The model the caller named. Absent: the slot decided.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub model: Option<String>,
     /// Chosen by the caller. The seed really used is in the recipe.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional, type = "number")]
