@@ -5,6 +5,7 @@
  */
 import { FilePen } from 'lucide-react';
 import type { WorkflowStep } from '../../types/generated';
+import { SANDBOXED_STEP_AGENTS } from '../../lib/workflowUiUtils';
 
 interface Props {
   step: WorkflowStep;
@@ -15,22 +16,19 @@ interface Props {
   testId?: string;
 }
 
-/** The agents an OS sandbox holds (mirrors `access_launch::sandboxed_step_access`). */
-const SANDBOXED_AGENTS: readonly string[] = ['ClaudeCode', 'Codex'];
-
 export function StepEditFiles({ step, isolated, onChange, t, testId = 'wf-step-edit-files' }: Props) {
-  if (!SANDBOXED_AGENTS.includes(step.agent)) return null;
+  if (!SANDBOXED_STEP_AGENTS.includes(step.agent)) return null;
   const enabled = step.agent_settings?.edit_files === true;
   return (
     <div className="flex-1" data-testid={testId}>
-      <label className="wf-label">
+      <label className="wf-checkbox-label">
         <input
           type="checkbox"
           data-testid={`${testId}-toggle`}
           checked={enabled}
           aria-describedby={`${testId}-hint`}
           onChange={e => onChange(e.target.checked)}
-        />{' '}
+        />
         <FilePen size={12} /> {t('wf.editFiles.label')}
       </label>
       <p id={`${testId}-hint`} className="text-xs text-muted mb-1">{t('wf.editFiles.hint')}</p>

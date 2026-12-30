@@ -307,3 +307,10 @@
   .wf-shadow-subrow-toggles { flex-wrap: wrap; }
   .wf-shadow-subrow > .wf-shadow-load { flex-basis: 100%; }
 }
+
+/* On a phone the agent takes its own full line, under the role and its badges. */
+@media (max-width: 639px) {
+  .wf-shadow-subrow > .wf-shadow-subrow-name { flex-grow: 1; }
+  .wf-shadow-subrow > .wf-shadow-subrow-agent { order: 1; flex-basis: 100%; }
+  .wf-shadow-subrow > .wf-shadow-load { order: 2; }
+}

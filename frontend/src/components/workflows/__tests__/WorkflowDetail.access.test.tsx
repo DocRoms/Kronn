@@ -1,7 +1,7 @@
 // KT-2103, KT-2185 — a workflow's « Accès » is a header chip that opens the
 // same side panel as a room's: the level control, then the projects opened.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, cleanup, within, waitFor, fireEvent } from '@testing-library/react';
+import { act, render, screen, cleanup, within, waitFor, fireEvent } from '@testing-library/react';
 import { buildApiMock } from '../../../test/apiMock';
 
 vi.mock('../../../lib/api', () => buildApiMock({
@@ -122,6 +122,30 @@ describe('WorkflowDetail — a Claude Code step below Accès complet', () => {
     renderWithStep();
     expect(await screen.findByText('config.restrictedStep')).toBeInTheDocument();
     expect(trustApi.get).toHaveBeenCalledWith('workflow', 'wf-1');
+  });
+
+  // KT-2751 — the step edits its run's worktree: « cannot edit files » would be false.
+  it('does not say an isolated step that may edit files cannot edit them', async () => {
+    const step = { ...claudeStep, agent_settings: { edit_files: true } } as WorkflowStep;
+    const none = { hooks: {}, require_isolation: false };
+    for (const [config, isolated] of [
+      [{ ...none, require_isolation: true }, true],
+      [{ ...none, base_ref: 'release' }, true],
+      [{ ...none, hooks: { before_run: 'echo ready' } }, true],
+      [none, false],
+      [null, false],
+    ] as const) {
+      vi.mocked(trustApi.get).mockResolvedValue(accessWith('trusted'));
+      const { unmount } = renderDetail({ ...workflow, steps: [step], workspace_config: config } as unknown as Workflow);
+      if (isolated) {
+        await screen.findByTestId('wf-access-chip');
+        await act(async () => {});
+        expect(screen.queryByText('config.restrictedStep')).toBeNull();
+      } else {
+        expect(await screen.findByText('config.restrictedStep')).toBeInTheDocument();
+      }
+      unmount();
+    }
   });
 
   // KT-2451 — a native agent below Accès complet is refused, never run confined.

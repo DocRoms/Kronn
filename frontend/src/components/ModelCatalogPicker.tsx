@@ -86,8 +86,8 @@ export function ModelCatalogPicker({
           {effortMissing && hint(`${hintId}-effort`)}
         </div>}
       </div>
-      {catalog.error && <p role="alert" className="text-xs text-ghost">
-        {t('modelCatalog.loadError')}{' '}
+      {catalog.error && <p role="alert" className="flex-wrap gap-3 mt-2 text-xs text-ghost">
+        {t('modelCatalog.loadError')}
         <Button size="sm" disabled={catalog.loading} onClick={catalog.refetch}>{t('modelCatalog.reload')}</Button>
       </p>}
     </div>

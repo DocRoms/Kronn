@@ -101,6 +101,26 @@
   background: rgba(var(--kr-error-rgb), 0.1);
 }
 
+/* On a phone the file list goes above the document, not beside it. */
+@media (max-width: 639px) {
+  .aidoc-root {
+    flex-direction: column;
+    max-height: none;
+  }
+
+  .aidoc-root > .aidoc-tree-panel {
+    width: auto;
+    max-height: 35vh;
+    border-right: 0;
+    border-bottom: 1px solid var(--kr-border-light);
+  }
+
+  .aidoc-root > .aidoc-content-panel {
+    flex: none;
+    max-height: 75vh;
+  }
+}
+
 /* ── File tree panel ─────────────────────────────────── */
 .aidoc-tree-panel {
   width: 30%;

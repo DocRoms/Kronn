@@ -48,7 +48,7 @@ import { RunStatusTrail } from './RunDetail';
 import { LoadedRunDetail } from './LoadedRunDetail';
 import { RunStatusCard } from '../RunStatusCard';
 import { workflowRunStatusCardModel } from '../../lib/runStatusCardModel';
-import { liveStepWaitingKey, runStatusTimeline } from '../../lib/workflowUiUtils';
+import { editsItsWorktree, liveStepWaitingKey, requestsRunWorktree, runStatusTimeline } from '../../lib/workflowUiUtils';
 import { AgentSwitchPicker, type AgentSwitchTarget } from '../AgentSwitchPicker';
 import { CopyIdPill } from '../CopyIdPill';
 import { WorkflowWizard, type WorkflowWizardSection } from './WorkflowWizard';
@@ -473,7 +473,9 @@ export function BatchItemsList({
   );
 }
 
-function StepCard({ step, index, agentAccess, projectId, t, quickPromptsById, workflowId, allSteps, availableAgentTypes, agentChoices, onChangeAgent, onChangeDecision, onSelectStep, onNavigatePage, nested = false }: {
+function StepCard({ step, index, agentAccess, projectId, t, quickPromptsById, workflowId, allSteps, availableAgentTypes, agentChoices, onChangeAgent, onChangeDecision, onSelectStep, onNavigatePage, nested = false, isolated }: {
+  /** Each run works in its own worktree. */
+  isolated: boolean;
   step: WorkflowStep; index: number; agentAccess?: AgentsConfig | null;
   projectId?: string | null; t: (key: string, ...args: (string | number)[]) => string;
   quickPromptsById?: Map<string, QuickPrompt>;
@@ -922,7 +924,7 @@ function StepCard({ step, index, agentAccess, projectId, t, quickPromptsById, wo
             <AlertTriangle size={10} />
             {fullAccessRequiredText(t, AGENT_LABELS[step.agent] ?? step.agent)}
           </span>
-        ) : isAgentLike && isAgentRestricted(agentAccess ?? undefined, step.agent, workflowAccess, inContainer) ? (
+        ) : isAgentLike && isAgentRestricted(agentAccess ?? undefined, step.agent, workflowAccess, inContainer) && !editsItsWorktree(step, isolated, inContainer) ? (
           <span className="flex-row gap-1 text-xs text-warning" data-testid="step-restricted">
             <AlertTriangle size={10} />
             {isNativeAgent(step.agent)
@@ -1740,6 +1742,7 @@ function SubWorkflowOverview({
         <div className="wf-step-inspector-body">
           <StepCard
             key={`${workflow.id}:${selectedIndex}`}
+            isolated={requestsRunWorktree(workflow.workspace_config)}
             step={selectedStep}
             index={selectedIndex}
             nested
@@ -2370,6 +2373,7 @@ export function WorkflowDetail({ workflow, runs, availableAgentTypes, agentChoic
                 >
                   <StepCard
                     key={`${workflow.id}:${selectedStepIndex}`}
+                    isolated={requestsRunWorktree(workflow.workspace_config)}
                     step={selectedStep}
                     index={selectedStepIndex}
                     agentAccess={agentAccess ?? null}

@@ -232,6 +232,7 @@ Release notes for 0.9.3 and earlier are available in the
 - Automation: a Quick Exec that waits for a person shows « Activate » on its card and its page, with the line it covers. The agent that wrote it gets the link. (KT-2748)
 - Agents: without a discussion, `qe_list` finds the project from the working folder of the session. (KT-2749)
 - Automation: a Quick Exec started on demand runs at normal priority, so its measurements are no longer slowed down. Workflow steps stay in the background. (KT-2750)
+- Interface: icons keep their shape in narrow spaces, checkboxes line up with their label, and on a phone the project documentation and the agent of a workflow step use the full width. A step allowed to edit files in an isolated run is no longer said to be unable to. (KT-2751)
 - Audit: below Full access, Codex and Claude Code write the documentation folder they are asked to fill, and nothing else of the project. Codex could write none of it, so its steps failed; a folder that is a link or was replaced during the run is refused with the reason (KT-2734).
 - Audit: Claude Code, Codex and the other command-line agents run each step on the
   model chosen in Settings for the tier; they used the catalogue's own proposal.
