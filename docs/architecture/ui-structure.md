@@ -137,8 +137,8 @@ entry is an arrival like any other.
   `[src: file: frontend/src/main.tsx:53-58#useTransitions]`
   `[src: file: frontend/src/routes/DiscussionsRoute.tsx#addressed]`
   `[src: file: frontend/src/routes/DiscussionsRoute.tsx:102#addressToken]`
-  `[src: file: frontend/src/pages/DiscussionsPage.tsx:243-247#addressToken]`
-  `[src: file: frontend/src/pages/DiscussionsPage.tsx:2419-2428#addressToken]`
+  `[src: file: frontend/src/pages/DiscussionsPage.tsx:245-249#addressToken]`
+  `[src: file: frontend/src/pages/DiscussionsPage.tsx:2421-2430#addressToken]`
 - **Open in a new tab** — anything that opens a view with an address opens it
   in a new tab on Ctrl/Cmd/Shift-click or a middle click, and in this tab on a
   plain click. The dashboard tabs, the run-card links and an Artifact's
@@ -309,7 +309,7 @@ needs human intervention offers **Resume**. These rows produce no Recent entry.
 HTTP actions already have a bounded retry policy. A failed media request may
 have incurred a charge. Neither exposes a safe continuation to the bell.
 [src: file: backend/src/workflows/api_call_executor.rs:725#max_retries]
-[src: file: backend/src/api/media_request_guard.rs:206#retry]
+[src: file: backend/src/api/media_request_guard.rs:334#retry]
 
 **Stalled** means a running row whose last sign of life is older than 15 minutes
 (`STALL_AFTER_SECS`): « No activity for 21m 00s », a hint to look, not a verdict (the
@@ -563,7 +563,7 @@ later responses from the same agent.
 `[src: file: frontend/src/components/AgentWorking.tsx#AgentWorking]`
 `[src: file: frontend/src/components/ChatInput.tsx:2317-2332#stop-all]`
 `[src: file: frontend/src/pages/DiscussionsPage.tsx#handleStopAgent]`
-`[src: file: backend/src/api/discussions/messaging.rs:1810-1900#stop_agent_dispatch@use]`
+`[src: file: backend/src/api/discussions/messaging.rs:1816-1918#stop_agent_dispatch@use]`
 
 **Message deletion and authorship:** deleting an individual discussion message
 removes its original payload, message-scoped attachments and routing metadata,

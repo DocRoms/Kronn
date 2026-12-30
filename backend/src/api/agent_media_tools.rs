@@ -44,6 +44,8 @@ pub(super) struct MediaOrigin {
     /// The references as the room holds them, when a workflow step's were
     /// brought into it; `None` takes the ids the agent named.
     pub references: Option<Vec<String>>,
+    /// Why nothing new may start; the same call sent again is still answered.
+    pub full: Option<String>,
 }
 
 /// What a workflow step's generations are keyed on (KT-1605).
@@ -184,15 +186,7 @@ impl KronnToolExecutor {
             //
             // An agent that wants a genuinely different take says so by
             // passing its own key, or by changing the prompt.
-            idempotency_key: Some(
-                call.arguments
-                    .get("idempotency_key")
-                    .and_then(serde_json::Value::as_str)
-                    .map(str::to_string)
-                    .unwrap_or_else(|| {
-                        derived_media_idempotency_key(&origin.key_scope, &call.arguments)
-                    }),
-            ),
+            idempotency_key: Some(request_key(&origin.key_scope, call)),
             connection_id: connection_id.clone(),
             model: required_string(call, "model"),
             expected_model: required_string(call, "expected_model"),
@@ -302,9 +296,11 @@ impl KronnToolExecutor {
             })
             .to_string()
         });
-        let requester = request_root
-            .clone()
-            .map(crate::api::media_request_guard::Requester::Request);
+        use crate::api::media_request_guard::Requester;
+        let requester = match origin.full {
+            Some(reason) => Some(Requester::Full(reason)),
+            None => request_root.clone().map(Requester::Request),
+        };
         if resumed.is_some() || !request.prompts.is_empty() {
             let launcher = crate::api::media_batch::Launcher {
                 requester,
@@ -480,14 +476,12 @@ impl KronnToolExecutor {
         };
         let cap = run_cap();
         let count = named_prompts(call).map_or(1, |prompts| prompts.len().max(1));
-        if run_total + count > cap {
-            return fail(
-                call,
-                format!(
-                    "this workflow run already started {run_total} generations and this call asks for {count}: {cap} is the most one run may start ({RUN_CAP_ENV} raises it). Use what was produced, or ask for fewer"
-                ),
-            );
-        }
+        // Only what is new is refused: the same call sent again gets what it started.
+        let full = (run_total + count > cap).then(|| {
+            format!(
+                "this workflow run already started {run_total} generations and this call asks for {count}: {cap} is the most one run may start ({RUN_CAP_ENV} raises it). Use what was produced, or ask for fewer"
+            )
+        });
         let (room, created) = match prior.into_iter().find_map(|job| job.discussion_id) {
             Some(room) => (room, false),
             None => match self.open_step_room(run_id).await {
@@ -525,6 +519,7 @@ impl KronnToolExecutor {
                     dispatch_id: None,
                     wake_agent: None,
                     references,
+                    full,
                 },
             )
             .await;
@@ -1135,6 +1130,14 @@ fn read_capped(reader: impl std::io::Read, size_hint: u64) -> Result<Vec<u8>, St
 struct ProjectImage {
     mime: &'static str,
     bytes: Vec<u8>,
+}
+
+/// The key of a call: the one it names, or one derived from what it asks.
+fn request_key(scope: &str, call: &ToolCall) -> String {
+    match call.arguments["idempotency_key"].as_str() {
+        Some(key) => key.to_string(),
+        None => derived_media_idempotency_key(scope, &call.arguments),
+    }
 }
 
 /// The ids the agent named in `reference_asset_ids`.

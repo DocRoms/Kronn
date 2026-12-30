@@ -298,6 +298,11 @@ export function rememberSubjectNames(
   }
 }
 
+/** The name of an object the screen already loaded. */
+export function subjectName(kind: Exclude<StrongSubjectKind, 'agent'>, id: string): string | undefined {
+  return known[kind].get(id);
+}
+
 const SUBJECT_KEYS: Record<StrongSubjectKind, { named: string; unnamed: string }> = {
   project: { named: 'strongConfirm.subject.projectNamed', unnamed: 'strongConfirm.subject.project' },
   plugin: { named: 'strongConfirm.subject.pluginNamed', unnamed: 'strongConfirm.subject.plugin' },

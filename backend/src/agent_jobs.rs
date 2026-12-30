@@ -29,6 +29,7 @@ pub mod api {
     pub mod media;
     pub mod media_batch;
     pub mod media_models;
+    pub mod media_offer;
     pub mod media_recipe;
     pub mod media_reference_settings;
     pub mod media_request_guard;

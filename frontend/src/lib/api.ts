@@ -359,6 +359,7 @@ import type {
   DeleteManualModelRequest,
   DiscSearchScope,
   MediaBatchView,
+  MediaOffer,
   MediaLocalLimit,
   MediaFramePosition,
   MediaReferenceMode,
@@ -4237,6 +4238,8 @@ export interface MediaJobSettings {
 
 export interface MediaJobView {
   requested?: MediaJobSettings;
+  /** The other sources a person is asked to choose from. */
+  paid_offer?: MediaOffer;
   id: string;
   modality: MediaModality;
   status: string;
@@ -4303,6 +4306,11 @@ export const media = {
   batch: (id: string) => api<MediaBatchView>('GET', `/media/jobs/${id}`),
   resumeBatch: ({ batch_id, modality, discussion_id }: MediaBatchView) =>
     api<MediaBatchView>('POST', '/media/generate', { resume_batch: batch_id, modality, discussion_id }),
+  /** The other sources a person is asked to choose from, for one generation. */
+  offer: (id: string) => api<MediaJobView>('GET', `/media/jobs/${id}`).then(job => job.paid_offer ?? null),
+  /** A person's answer to that very question: the source to pay, or none. */
+  answerOffer: (offerId: string, connectionId?: string) =>
+    api<boolean>('POST', `/media/offers/${offerId}`, connectionId ? { connection_id: connectionId } : {}),
   /** How many local generations one human request may start. */
   localLimit: () => api<MediaLocalLimit>('GET', '/media/local-limit'),
   setLocalLimit: (limit: number) => api<MediaLocalLimit>('PUT', '/media/local-limit', { limit }),

@@ -83,8 +83,9 @@ fn local(
         sampler: Some(settings.sampler),
         scheduler: Some(settings.scheduler),
         denoise: redraws.then(|| overrides.denoise.unwrap_or(comfyui::DEFAULT_DENOISE)),
-        width: size.map(|(width, _)| width),
-        height: size.map(|(_, height)| height),
+        // Redrawn from a picture, it keeps the size of that picture, not of the ratio.
+        width: size.filter(|_| !redraws).map(|(width, _)| width),
+        height: size.filter(|_| !redraws).map(|(_, height)| height),
         workflow: Some(family),
         ..named
     }
@@ -141,6 +142,23 @@ mod tests {
         assert_eq!((chosen.width, chosen.height), (Some(1344), Some(768)));
         assert_eq!(chosen.workflow, Some(ComfyFamily::Sdxl));
         assert_eq!(chosen.denoise, None, "no source image to redraw");
+        let redrawn = resolve(
+            &state,
+            comfyui::CONNECTION_ID,
+            MediaModality::Image,
+            model,
+            &MediaParams {
+                reference_asset_ids: vec!["square".into()],
+                ..params(None)
+            },
+            "job-1",
+        )
+        .await;
+        assert!(redrawn.denoise.is_some());
+        assert_eq!(
+            redrawn.width, None,
+            "the picture decides, not the 16:9 asked"
+        );
         assert_eq!(
             chosen.negative_prompt.as_deref(),
             ComfyFamily::Sdxl.default_negative(),

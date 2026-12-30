@@ -2438,6 +2438,7 @@ pub fn build_router_with_auth(state: AppState, enable_auth: bool) -> Router {
             "/api/media/local-limit",
             get(api::media_batch::get_local_limit).put(api::media_batch::set_local_limit),
         )
+        .route("/api/media/offers/{id}", post(api::media_offer::answer))
         .route("/api/media/costs", get(api::media::spend))
         .route("/api/media/estimate", get(api::media::estimate))
         .route(

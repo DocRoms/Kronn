@@ -3821,7 +3821,7 @@ button.disc-contact-open {
   display: flex;
   flex-wrap: wrap;
   gap: 2px 12px;
-  margin: 0;
+  margin: 6px 0 0;
   color: var(--kr-text-muted);
   font-size: var(--kr-fs-xs);
 }

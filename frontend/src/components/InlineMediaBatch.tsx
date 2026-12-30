@@ -2,6 +2,8 @@
 // are done, the sheet that shows them all, and what to do about the missing ones.
 import { useCallback, useEffect, useState } from 'react';
 import { RotateCcw, Sparkles, X } from 'lucide-react';
+import { MediaMovedNote } from './MediaMovedNote';
+import { MediaPaidOffer } from './MediaPaidOffer';
 import { Message } from './Message';
 import { Button } from './ui/Button';
 import { useT } from '../lib/I18nContext';
@@ -17,6 +19,15 @@ const POLL_MS = 5000;
 /** A job that ended without having been sent reads as such, not as a failure. */
 function state(item: MediaBatchItem): string {
   return item.last_error?.startsWith('not sent: ') && item.status !== 'pending' ? 'not_sent' : item.status;
+}
+
+/** Each way the finished results changed source, once. */
+function moves(items: MediaBatchItem[]): { from: string[]; model: string }[] {
+  const found = new Map<string, { from: string[]; model: string }>();
+  for (const { status, moved_from: from, model } of items) {
+    if (status === 'completed' && from?.length) found.set(`${from.join()} ${model}`, { from, model });
+  }
+  return [...found.values()];
 }
 
 export function InlineMediaBatch({ batchId, messageId, onOpenAsset }: {
@@ -127,6 +138,16 @@ export function InlineMediaBatch({ batchId, messageId, onOpenAsset }: {
             </li>
           ))}
         </ol>
+      )}
+      {batch && moves(batch.items).map(move => (
+        <MediaMovedNote key={`${move.from.join()} ${move.model}`} {...move} />
+      ))}
+      {batch?.paid_offer && (
+        <MediaPaidOffer
+          offer={batch.paid_offer}
+          // The answer is recorded: a failed read is made up for by the next one.
+          onAnswered={() => void load().then(setBatch).catch(() => undefined)}
+        />
       )}
       {error && <p role="alert">{error}</p>}
       {running && (

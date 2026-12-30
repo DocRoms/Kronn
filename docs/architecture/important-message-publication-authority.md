@@ -182,8 +182,8 @@ newly entered grant the restored message is ordinary text. The refusal notice
 does not claim the message was delivered before an acceptance receipt arrives.
 [src: file: frontend/src/hooks/useMessageQueue.ts#loadQueue]
 [src: file: frontend/src/lib/importantPublication.ts#preparePublication]
-[src: file: frontend/src/pages/DiscussionsPage.tsx:459-461#publicationGrant]
-[src: file: backend/src/api/discussions/messaging.rs:5261-5285#fresh_proof]
+[src: file: frontend/src/pages/DiscussionsPage.tsx:461-463#publicationGrant]
+[src: file: backend/src/api/discussions/messaging.rs:5279-5303#fresh_proof]
 
 ## Reading the code
 

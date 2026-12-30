@@ -228,7 +228,7 @@ Runtime parity is capability-based:
 - Vibe runs without MCP to avoid its stdio hang. It therefore emits a durable
   `kronn-plan-action` proposal for human validation instead of pretending that
   a direct task write succeeded.
-  `[src: file: backend/src/api/agent_tools.rs:2411-2665#plan_get]` `[src: file: backend/src/api/agent_tools.rs:2722-2788#task_create]` `[src: file: backend/src/api/agent_tools.rs#actor]`
+  `[src: file: backend/src/api/agent_tools.rs:2424-2678#plan_get]` `[src: file: backend/src/api/agent_tools.rs:2722-2788#task_create]` `[src: file: backend/src/api/agent_tools.rs#actor]`
   `[src: file: backend/src/api/agent_tools.rs#unwrap_api_compact_task]`
   `[src: file: backend/src/api/disc_prompts.rs#agent_has_native_planning]`
 

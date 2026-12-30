@@ -1454,17 +1454,14 @@ fn orchestration_tool_catalogue() -> Vec<Value> {
         ),
         tool(
             "media_generate",
-            "Generate an image or a video on a configured media source; returns {job_id, status, model, connection_id}. Several: ONE call with `prompts`, never one call each. Never ask a human for the connection: omit it and Kronn picks it or names the candidates. `agent_list({detail: true})` gives each source's `capabilities`: take duration, resolution and ratio from there. Billed: keep a clip short. The asset lands in the discussion on its own. A video can start from a picture (`reference_asset_ids`): tool_manual media_generate.",
+            "Generate an image or a video on a configured media source; returns a job_id. Omit `connection_id`: Kronn picks it or names the candidates; never ask a human. Take duration, resolution and ratio from its `capabilities` (`agent_list({detail: true})`). Billed: keep a clip short. The asset lands here by itself. A video can start from a picture (`reference_asset_ids`): tool_manual media_generate.",
             json!({
-                "connection_id": {
-                    "type": "string",
-                    "description": "Optional: an id or alias from `agent_list`, only when several connections serve this modality."
-                },
-                "model": {"type":"string", "description":"Another model than the slot's, from a model_list row with usable: true. Omitted: the slot's."},
+                "connection_id": {"type": "string"},
+                "model": {"type":"string", "description":"A model_list row with usable: true. Default: the slot's."},
                 "modality": {"type": "string", "enum": ["image", "video"]},
                 "prompt": {"type": "string"},
-                "prompts": {"type": "array", "items": {"type": "string"}, "description": "In place of prompt: one result per text, one batch_id, one notice, one contact sheet."},
-                "resume_batch": {"type": "string", "description": "A batch id: redo only what is missing, when the user asks."},
+                "prompts": {"type": "array", "items": {"type": "string"}, "description": "Several results in ONE call, never one call each: one per text, one notice, one contact sheet."},
+                "resume_batch": {"type": "string", "description": "A batch id: redo what is missing, when the user asks."},
                 "duration_secs": {"type": "integer"},
                 "resolution": {"type": "string"},
                 "aspect_ratio": {"type": "string"},
@@ -1476,11 +1473,11 @@ fn orchestration_tool_catalogue() -> Vec<Value> {
                 "reference_asset_ids": {
                     "type": "array",
                     "items": {"type": "string"},
-                    "description": "Ordered context file ids of images in this room; several need reference mode."
+                    "description": "Ordered image file ids of this room; several need reference mode."
                 },
                 "wake_when_ready": {
                     "type": "boolean",
-                    "description": "Wake this room when the generation settles, success or failure, instead of polling."
+                    "description": "Wake this room when it settles, success or failure."
                 },
                 "reference_mode": {
                     "type": "string",
@@ -1489,14 +1486,14 @@ fn orchestration_tool_catalogue() -> Vec<Value> {
                 },
                 "idempotency_key": {
                     "type": "string",
-                    "description": "Reuse the SAME value to retry a generation already asked for: it is then billed once. Omitted, Kronn derives it from the request. Pass a new value only to buy another take."
+                    "description": "The SAME value is a retry, billed once; a new one buys another take. Default: derived from the request."
                 }
             }),
             json!(["modality"]),
         ),
         tool(
             "media_job_status",
-            "Read one media generation, or a whole batch, by id: status, model and the asset once it is ready. The asset reaches the discussion by itself; call this only when the result is needed within the current answer.",
+            "Read a generation or a batch by id: status, model, and the asset once ready. The asset reaches the discussion by itself: call only when this answer needs it.",
             json!({"job_id": {"type": "string", "description": "From `media_generate`."}}),
             json!(["job_id"]),
         ),
@@ -3185,6 +3182,7 @@ impl KronnToolExecutor {
                         dispatch_id: self.source_dispatch_job_id.clone(),
                         wake_agent: Some(actor_type),
                         references: None,
+                        full: None,
                     },
                 )
                 .await
@@ -5556,7 +5554,7 @@ pub const REVIEW_REQUEST_MANUAL: &str = "Start: review_request({head: \"<commit 
 
 /// What the declaration of `media_generate` leaves out: every local model would
 /// otherwise carry it on every turn.
-pub const MEDIA_GENERATE_MANUAL: &str = "Several at once: prompts, a list, in place of prompt gives one result per text with the same options. The answer holds one batch_id, and items in the order of your texts with their job_id and seed; with a seed, the texts take that one, then the next numbers. media_job_status takes the batch id and gives the exact count. Once all settled, contact_sheet_file_id is one picture that shows them all with their numbers, textures repeated 2 x 2: look at it first. wake_when_ready wakes you once for the whole batch. If the source breaks on the way, the rest is not sent (not_sent). Never ask for the whole list again: resume_batch redoes only what is missing, same texts and seeds, in a later request, when the user wants it. To redo one result, ask for its text alone, with another seed or with the same one and a changed word. One request may start a limited number of generations: a longer list is refused whole, with the number left. Without model, the configured slot decides; a modality with no slot and no model is refused. model names another one whose model_list row says usable: true; one that may not run is refused with those that may, never replaced, and the settings tuned for the slot stay with its own model. connection_id is only needed when several connections serve the modality. A video can start from a picture of this room: generate it first, then pass its context file id in reference_asset_ids, when capabilities.frame_positions of agent_list({detail: true}) lists first_frame or last_frame. reference_mode first_frame or last_frame pins ONE exact picture in a video; reference uses one or more sources, up to the effective max_input_references, and must be named for several. max_input_references only governs reference mode, and null there means unknown, never no. reference_support.blocker names what Kronn or ComfyUI lacks, not a limit of the model. To continue an earlier clip, ask the human to keep its LAST IMAGE from the Assets carousel, then use first_frame. transparent_background: true asks for a PNG image with no background; a model whose catalogue does not announce it is refused before billing; without a readable catalogue the provider decides. seed: a whole number; the same seed, prompt, model and settings give the same picture on ComfyUI, and close to it elsewhere. A source that takes no seed refuses it before billing. media_job_status gives the recipe really used, seed included, even when you chose none. A seed with another prompt can change the whole picture: to change one detail, also pass the picture in reference_asset_ids. negative_prompt: what the result must avoid, for a model whose negative_prompt is true in model_list; it replaces the default text of the workflow, and an empty string avoids nothing. seamless: true makes a texture whose edges continue into each other, on both axes, for a model whose seamless is true in model_list; another one is refused with the models that can. Describe a flat surface that fills the frame, and look at the picture shifted by half before using it: a number on its edges can look good on a visible seam. Billed: video per second, image per picture. Poll media_job_status only when you need the asset inside this very answer; wake_when_ready tells you when it settles, success or failure: use it when the result drives your next step. Without it the asset still arrives, but you are not told.";
+pub const MEDIA_GENERATE_MANUAL: &str = "Several at once: prompts, a list, in place of prompt gives one result per text with the same options. The answer holds one batch_id, and items in the order of your texts with their job_id and seed; with a seed, the texts take that one, then the next numbers. media_job_status takes the batch id and gives the exact count. Once all settled, contact_sheet_file_id is one picture that shows them all with their numbers, textures repeated 2 x 2: look at it first. wake_when_ready wakes you once for the whole batch. If the source breaks on the way, the rest is not sent (not_sent). Never ask for the whole list again: resume_batch redoes only what is missing, same texts and seeds, in a later request, when the user wants it. To redo one result, ask for its text alone, with another seed or with the same one and a changed word. One request may start a limited number of generations: a longer list is refused whole, with the number left. When its source is down, a generation moves to the fallback the user configured, only if that one accepts every option asked for; moved_from says where it was asked first. Otherwise it fails, and paid_offer means Kronn is asking the user whether to pay another source: only they can answer, so tell them and do not generate elsewhere yourself. Without model, the configured slot decides; a modality with no slot and no model is refused. model names another one whose model_list row says usable: true; one that may not run is refused with those that may, never replaced, and the settings tuned for the slot stay with its own model. connection_id is only needed when several connections serve the modality. A video can start from a picture of this room: generate it first, then pass its context file id in reference_asset_ids, when capabilities.frame_positions of agent_list({detail: true}) lists first_frame or last_frame. reference_mode first_frame or last_frame pins ONE exact picture in a video; reference uses one or more sources, up to the effective max_input_references, and must be named for several. max_input_references only governs reference mode, and null there means unknown, never no. reference_support.blocker names what Kronn or ComfyUI lacks, not a limit of the model. To continue an earlier clip, ask the human to keep its LAST IMAGE from the Assets carousel, then use first_frame. transparent_background: true asks for a PNG image with no background; a model whose catalogue does not announce it is refused before billing; without a readable catalogue the provider decides. seed: a whole number; the same seed, prompt, model and settings give the same picture on ComfyUI, and close to it elsewhere. A source that takes no seed refuses it before billing. media_job_status gives the recipe really used, seed included, even when you chose none. A seed with another prompt can change the whole picture: to change one detail, also pass the picture in reference_asset_ids. negative_prompt: what the result must avoid, for a model whose negative_prompt is true in model_list; it replaces the default text of the workflow, and an empty string avoids nothing. seamless: true makes a texture whose edges continue into each other, on both axes, for a model whose seamless is true in model_list; another one is refused with the models that can. Describe a flat surface that fills the frame, and look at the picture shifted by half before using it: a number on its edges can look good on a visible seam. Billed: video per second, image per picture. Poll media_job_status only when you need the asset inside this very answer; wake_when_ready tells you when it settles, success or failure: use it when the result drives your next step. Without it the asset still arrives, but you are not told.";
 
 pub const AGENT_RUN_MANUAL: &str = "Ask: agent_run({target: \"agent:ollama\", model: \"<id>\", prompt: \"...\"}) with a target and model of model_list; no model means the one its owner chose. The agent answers in its own discussion of this project, never above your access level, and does not see this discussion: put what it needs in the prompt. The call waits up to 90 s (wait_secs), then follow with agent_run({run_id}); add prompt to ask more once it answered. state: queued, running, review, blocked, succeeded or stopped; outcome tells a failure from a cancellation; next_call is ready to send, or null when nothing more runs. cost is what the catalogue says before the run; cost_usd and tokens come with the answer when the provider gives them. idempotency_key makes a repeated call safe. Work on code: agent_run({mode: \"code\", target, model?, task_reference: \"KT-1\", base_rev?, validations?}) launches a worker on a ready task with the checks of task_exec_launch, then review it as usual. base_rev is the branch that receives the work: one no checkout holds, never the branch its owner works on; leave it out when the room declares one. An asked agent and a worker cannot start others. Five questions at once per discussion.";
 

@@ -57,8 +57,8 @@ an explicit click on the eye requests the stored value. **Replace** opens a
 blank editable field, while saving without replacement preserves the current
 credential. [src: file: backend/src/api/external_api_connections.rs#reveal_credential]
 [src: file: backend/src/api/external_api_connections.rs#set_credential]
-[src: file: frontend/src/components/settings/ExternalApiSection.tsx:1131-1147#has_credential]
-[src: file: frontend/src/components/settings/ExternalApiSection.tsx:350-364#SecretField]
+[src: file: frontend/src/components/settings/ExternalApiSection.tsx:1140-1156#has_credential]
+[src: file: frontend/src/components/settings/ExternalApiSection.tsx:351-365#SecretField]
 
 ## LiteLLM proxy
 
@@ -262,7 +262,7 @@ those tokens ahead of the call.
   tokens** in the plugin list header (`POST /api/mcps/check-tokens`). The desktop
   app starts the same scheduler.
   [src: file: backend/src/core/token_checks.rs#spawn_scheduler]
-  [src: file: backend/src/lib.rs:2507-2509#check_token]
+  [src: file: backend/src/lib.rs:2522-2524#check_token]
 - **What it sends.** One authenticated GET to the connection's own provider,
   through the same ApiCall path as any call (SSRF policy, secret injection and
   OAuth / token-exchange refresh included), with the 15 s timeout of the
@@ -333,7 +333,7 @@ those tokens ahead of the call.
   [src: file: backend/src/api/orchestration.rs#task_worker_catalogue]
   [src: file: backend/scripts/disc-introspection-mcp.py#call_agent_list]
   [src: file: backend/src/db/external_api_connections.rs#resolve]
-  [src: file: backend/src/api/media.rs:157-226#ConnectionReference]
+  [src: file: backend/src/api/media.rs:187-299#ConnectionReference]
   [src: file: backend/src/api/media.rs#usable_connections]
 - **Wrong model after an endpoint edit:** test again before selecting tiers;
   model choices are tied to the exact tested endpoint and credential state.

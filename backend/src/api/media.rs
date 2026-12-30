@@ -195,6 +195,14 @@ pub struct MediaJobView {
     pub modality: MediaModality,
     pub status: MediaJobStatus,
     pub model: String,
+    /// The source that ran it, or will.
+    pub connection_id: String,
+    /// The sources it was asked on first and that could not serve it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub moved_from: Vec<String>,
+    /// The other sources a person is asked to choose from, with their price.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub paid_offer: Option<super::media_offer::MediaOffer>,
     pub discussion_id: Option<String>,
     /// Message the finished asset hangs from.
     pub message_id: Option<String>,
@@ -217,22 +225,16 @@ pub(super) struct Prepared {
     pub budget: std::time::Duration,
 }
 
+pub(super) fn cancel_failed(error: &anyhow::Error) -> ApiResponse<bool> {
+    ApiResponse::err(format!("failed to cancel: {error}"))
+}
+
 /// Why a generation is refused, whatever the answer it is told in.
 pub(super) struct Refusal(Box<ApiResponse<()>>);
 
 impl Refusal {
     pub(super) fn into_response<T: Serialize>(self) -> ApiResponse<T> {
-        let ApiResponse {
-            error,
-            error_code,
-            error_params,
-            ..
-        } = *self.0;
-        ApiResponse {
-            error_code,
-            error_params,
-            ..ApiResponse::err(error.unwrap_or_default())
-        }
+        self.0.carrying(None)
     }
 }
 
@@ -608,12 +610,6 @@ pub async fn generate_for(
         .await
     {
         Ok(result) => result,
-        Err(e) if e.is::<LimitReached>() => {
-            return Json(ApiResponse::err_coded(
-                ApiErrorCode::MediaOptions,
-                e.to_string(),
-            ))
-        }
         Err(e) => {
             // Two identical requests can race after both observed no row. The
             // deterministic primary key lets only one transaction commit; the
@@ -636,6 +632,12 @@ pub async fn generate_for(
                         &params,
                         requested_discussion_id.as_deref(),
                     ));
+                }
+                _ if e.is::<LimitReached>() => {
+                    return Json(ApiResponse::err_coded(
+                        ApiErrorCode::MediaOptions,
+                        e.to_string(),
+                    ))
                 }
                 _ => {
                     return Json(ApiResponse::err_coded(
@@ -746,11 +748,20 @@ fn idempotent_response(
     // The format is deduced from the catalogue, which may change between tries.
     let asked = MediaParams {
         output_format: existing.params.output_format.clone(),
+        // Nor does what happened since: another source may have taken it over.
+        fallback_from: existing.params.fallback_from.clone(),
+        comfyui_reference_context: match existing.params.fallback_from.is_empty() {
+            true => params.comfyui_reference_context.clone(),
+            false => existing.params.comfyui_reference_context.clone(),
+        },
         ..params.clone()
     };
-    let same_intention = existing.connection_id == connection_id
+    let same_source = match existing.params.fallback_from.first() {
+        Some(first) => first == connection_id,
+        None => existing.connection_id == connection_id && existing.model == model,
+    };
+    let same_intention = same_source
         && existing.modality == modality
-        && existing.model == model
         && existing.prompt == prompt
         && existing.params == asked
         && requested_discussion_id
@@ -1084,10 +1095,15 @@ pub async fn get_job(
     let lookup = id.clone();
     match state
         .db
-        .with_read_conn(move |conn| media_jobs::get(conn, &lookup))
+        .with_read_conn(move |conn| {
+            let Some(job) = media_jobs::get(conn, &lookup)? else {
+                return Ok(None);
+            };
+            Ok(Some((job, super::media_offer::open(conn, &lookup)?)))
+        })
         .await
     {
-        Ok(Some(job)) => Json(ApiResponse::ok(MediaJobView {
+        Ok(Some((job, paid_offer))) => Json(ApiResponse::ok(MediaJobView {
             requested: MediaJobSettings {
                 model: job.params.model,
                 duration_secs: job.params.duration_secs,
@@ -1107,6 +1123,9 @@ pub async fn get_job(
             discussion_id: job.discussion_id,
             message_id: job.message_id,
             model: job.model,
+            connection_id: job.connection_id,
+            moved_from: job.params.fallback_from,
+            paid_offer,
             context_file_id: job.context_file_id,
             width: job.rendered.width,
             height: job.rendered.height,
@@ -1151,7 +1170,7 @@ pub async fn cancel_job(
             }
             Json(ApiResponse::ok(cancelled))
         }
-        Err(e) => Json(ApiResponse::err(format!("failed to cancel: {e}"))),
+        Err(e) => Json(cancel_failed(&e)),
     }
 }
 
@@ -2421,6 +2440,57 @@ type ResolvedCell = tokio::sync::OnceCell<(
 /// refuses, and the refusal carries that list so the caller can retry once.
 ///
 /// Returns the output format to ask for, when the request needs one.
+/// Whether another source takes everything this job asks for, checked as a new
+/// request on it would be. Gives what ComfyUI needs to read the source pictures.
+pub(super) async fn accepts(
+    state: &AppState,
+    connection_id: &str,
+    model: &str,
+    job: &media_jobs::MediaJob,
+) -> Result<Option<crate::models::ComfyReferenceContext>, String> {
+    let connection = connection_by_id(state, connection_id)
+        .await
+        .map_err(|error| error.to_string())?
+        .ok_or_else(|| format!("connection '{connection_id}' no longer exists"))?;
+    let asked = job.params.clone();
+    let request = GenerateMediaRequest {
+        session_credential: None,
+        idempotency_key: None,
+        connection_id: Some(connection_id.to_string()),
+        model: Some(model.to_string()),
+        expected_model: None,
+        modality: job.modality,
+        prompt: job.prompt.clone(),
+        prompts: Vec::new(),
+        resume_batch: None,
+        discussion_id: job.discussion_id.clone(),
+        message_id: None,
+        duration_secs: asked.duration_secs,
+        resolution: asked.resolution.clone(),
+        aspect_ratio: asked.aspect_ratio.clone(),
+        generate_audio: asked.generate_audio,
+        transparent_background: asked.transparent_background,
+        seed: asked.seed,
+        negative_prompt: asked.negative_prompt.clone(),
+        seamless: asked.seamless,
+        reference_asset_ids: Some(asked.reference_ids()),
+        reference_asset_id: None,
+        reference_mode: asked.reference_mode,
+    };
+    let resolved = tokio::sync::OnceCell::new();
+    let references = resolve_references(state, &request, &connection, model, &resolved).await?;
+    refuse_unadvertised_params(state, &connection, model, &request, &resolved).await?;
+    if request.generate_audio == Some(true) {
+        let (capabilities, _) = resolved
+            .get_or_init(|| resolved_capabilities(state, &connection, model, request.modality))
+            .await;
+        if capabilities.generate_audio != Some(true) {
+            return Err(format!("model '{model}' does not say it can make sound"));
+        }
+    }
+    Ok(references.and_then(|(_, _, context)| context))
+}
+
 async fn refuse_unadvertised_params(
     state: &AppState,
     connection: &crate::models::ExternalApiConnection,

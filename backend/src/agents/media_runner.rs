@@ -72,14 +72,11 @@ pub async fn advance(
             Ok(MediaJobStatus::Failed)
         }
         MediaAction::Expire => {
-            settle_failure(
-                db,
-                &job.id,
-                MediaJobStatus::TimedOut,
-                "deadline exceeded",
-                now,
-            )
-            .await?;
+            let message = match &job.last_error {
+                Some(last) => format!("deadline exceeded ({last})"),
+                None => "deadline exceeded".to_string(),
+            };
+            settle_failure(db, &job.id, MediaJobStatus::TimedOut, &message, now).await?;
             Ok(MediaJobStatus::TimedOut)
         }
         MediaAction::Submit => submit(db, ctx, job, now).await,
@@ -234,9 +231,10 @@ async fn poll(
         .clone()
         .ok_or_else(|| anyhow!("polling a job without a provider handle"))?;
     let url = ctx.codec.video_poll_url(ctx.base, &handle);
-    let text = get_text(ctx.client, &url, ctx.api_key).await?;
-
-    match ctx.codec.parse_poll_response(&text) {
+    let answer = get_text(ctx.client, &url, ctx.api_key)
+        .await
+        .and_then(|text| ctx.codec.parse_poll_response(&text));
+    match answer {
         Ok(MediaPollState::Pending) => {
             reschedule(db, &job.id, ctx.codec.poll_delay(job.attempts), now).await?;
             Ok(MediaJobStatus::Pending)
@@ -270,7 +268,9 @@ async fn poll(
             Ok(MediaJobStatus::Completed)
         }
         Ok(MediaPollState::Failed { message }) => {
-            settle_failure(db, &job.id, MediaJobStatus::Failed, &message, now).await?;
+            let id = job.id.clone();
+            db.with_conn(move |conn| media_jobs::fail_at_source(conn, &id, &message, now))
+                .await?;
             Ok(MediaJobStatus::Failed)
         }
         Err(e) => {
@@ -278,6 +278,9 @@ async fn poll(
             // until the deadline rather than discarding a paid job.
             reschedule(db, &job.id, ctx.codec.poll_delay(job.attempts), now).await?;
             tracing::warn!(job = %job.id, error = %e, "media poll response unreadable");
+            let (id, note) = (job.id.clone(), e.to_string());
+            db.with_conn(move |conn| media_jobs::note_error(conn, &id, &note))
+                .await?;
             Ok(MediaJobStatus::Pending)
         }
     }
@@ -433,7 +436,18 @@ async fn get_text(client: &reqwest::Client, url: &str, api_key: &str) -> Result<
         .timeout(Duration::from_secs(60))
         .send()
         .await?;
-    read_body(response, url).await
+    let status = response.status();
+    let text = read_body(response, url).await?;
+    // An error answers this question only: read as the state of the generation, it would
+    // end one that may be running, and billed.
+    if !status.is_success() {
+        let said = serde_json::from_str::<serde_json::Value>(&text)
+            .ok()
+            .and_then(|value| value["error"]["message"].as_str().map(str::to_string));
+        let said: String = said.unwrap_or_default().chars().take(300).collect();
+        bail!("provider answered HTTP {status} {said}");
+    }
+    Ok(text)
 }
 
 /// The provider's own error text is kept, but the URL is not echoed back: it
@@ -668,15 +682,20 @@ pub async fn tick(state: &crate::AppState, client: &reqwest::Client) -> Result<(
         // KT-1706 — a source that refused the generation before accepting it
         // hands it to the fallback set for its mode, when there is one.
         let refusal = outcome.as_ref().err().map(AdvanceFailure::message);
-        let handed_over = match fall_back_if_refused(state, &job, refusal, now).await {
-            Ok(handed_over) => handed_over,
+        let handover = match hand_over(state, &job, refusal, now).await {
+            Ok(handover) => handover,
             Err(e) => {
                 tracing::warn!(job = %job.id, error = %e, "media fallback check failed");
-                false
+                Handover::Stays(Vec::new())
             }
         };
-        if let (Err(failure), false) = (&outcome, handed_over) {
-            settle_failed_advance(&state.db, &job, failure, now).await?;
+        if let Handover::Stays(refusals) = handover {
+            if let Err(failure) = &outcome {
+                settle_failed_advance(&state.db, &job, failure, now).await?;
+            }
+            if let Err(e) = after_failure(state, &job.id, &refusals).await {
+                tracing::warn!(job = %job.id, error = %e, "no other source could be offered");
+            }
         }
         // Published from the STORED job after every durable transition — the
         // advance may have written a handle, a cost or an error the local copy
@@ -690,7 +709,7 @@ pub async fn tick(state: &crate::AppState, client: &reqwest::Client) -> Result<(
     for result in futures::future::join_all(advances).await {
         result?;
     }
-    crate::api::media_batch::close_finished(state).await
+    crate::api::media_batch::close_finished(state, refused_before_acceptance).await
 }
 
 /// KT-1706 — whether `reason` is a refusal that came BEFORE the source accepted
@@ -711,111 +730,85 @@ fn refused_before_acceptance(connection_id: &str, reason: &str) -> bool {
     )
 }
 
-/// The model a fallback target runs for `modality`: its own explicit one, else
-/// the one in its own image / video slot; `None` when the target cannot serve
-/// the generation (unknown or without credential, endpoint or slot).
-async fn usable_model(
-    state: &crate::AppState,
-    target: &crate::models::ConnectionFallbackTarget,
-    modality: MediaModality,
-) -> Option<String> {
-    let explicit = target
-        .model
-        .clone()
-        .filter(|model| !model.trim().is_empty());
-    if target.connection == crate::core::comfyui::CONNECTION_ID {
-        let config = state.config.read().await;
-        let slot = match modality {
-            MediaModality::Image => config.comfyui.image_model.clone(),
-            MediaModality::Video => config.comfyui.video_model.clone(),
-        };
-        return explicit.or(slot).filter(|model| !model.trim().is_empty());
-    }
-    let id = target.connection.clone();
-    let connection = state
-        .db
-        .with_read_conn(move |conn| crate::db::external_api_connections::get(conn, &id))
-        .await
-        .ok()??;
-    let has_endpoint = connection
-        .media_endpoint
-        .as_deref()
-        .or(connection.endpoint.as_deref())
-        .is_some_and(|value| !value.trim().is_empty());
-    let has_key = state
-        .config
-        .read()
-        .await
-        .tokens
-        .active_key_for(&connection.credential_slug)
-        .is_some();
-    let codec = crate::agents::media_codec::codec_for(connection.origin_preset);
-    if !has_endpoint || !has_key || !codec.supports(modality) {
-        return None;
-    }
-    let slot = match modality {
-        MediaModality::Image => connection.image_model,
-        MediaModality::Video => connection.video_model,
-    };
-    explicit.or(slot).filter(|model| !model.trim().is_empty())
+enum Handover {
+    /// Pending again on another source: nothing else must settle it.
+    Moved,
+    /// Why each configured fallback was not used.
+    Stays(Vec<String>),
 }
 
 /// KT-1706 — hands a generation the provider refused before accepting it to the
 /// fallback of its mode (`AgentsConfig::connection_fallbacks`): the next usable target
 /// on the row of the source it was on, then the rows of the fallbacks, never a
-/// source it already left. Only a job with no provider handle and no source
-/// image moves — a generation the provider may be producing is never touched.
-/// One asked with a transparent background stays too: another source may not
-/// know how, and would bill an opaque image.
+/// source it already left. Only a job with no provider handle moves — a generation
+/// the provider may be producing is never touched — and only to a source that takes
+/// everything it asks for (KT-2758). A model named by the caller is part of that.
 /// `refusal` is the error of this advance; a job the advance itself settled as
-/// failed is read from the store. `true` when the job moved (it is pending again
-/// and nothing else must settle it).
-async fn fall_back_if_refused(
+/// failed is read from the store.
+async fn hand_over(
     state: &crate::AppState,
     job: &MediaJob,
     refusal: Option<&str>,
     now: DateTime<Utc>,
-) -> Result<bool> {
+) -> Result<Handover> {
     use crate::core::connection_fallback as policy;
+    let stays = || Ok(Handover::Stays(Vec::new()));
     let id = job.id.clone();
     let Some(stored) = state
         .db
         .with_read_conn(move |conn| media_jobs::get(conn, &id))
         .await?
     else {
-        return Ok(false);
+        return stays();
     };
     let settled_failed = stored.status == MediaJobStatus::Failed;
     if stored
         .provider_job_id
         .as_deref()
         .is_some_and(|handle| !handle.is_empty())
-        || !stored.params.reference_ids().is_empty()
-        || stored.params.transparent_background
-        || stored.params.model.is_some()
-        || stored.params.seed.is_some()
-        || stored.params.negative_prompt.is_some()
-        || stored.params.seamless
         || !(settled_failed || stored.status == MediaJobStatus::Running)
     {
-        return Ok(false);
+        return stays();
     }
     let reason = match (refusal, settled_failed) {
         (Some(reason), _) => reason.to_string(),
         (None, true) => stored.last_error.clone().unwrap_or_default(),
-        (None, false) => return Ok(false),
+        (None, false) => return stays(),
     };
     if !refused_before_acceptance(&stored.connection_id, &reason) {
-        return Ok(false);
+        return stays();
     }
+    let mut refusals = Vec::new();
     let mode = policy::mode_of(stored.modality);
     let agents = state.config.read().await.agents.clone();
     let mut left = stored.params.fallback_from.clone();
     left.push(stored.connection_id.clone());
     let mut from = stored.connection_id.clone();
+    let local_limit = crate::api::media_request_guard::local_limit(state).await;
     while let Some(target) = policy::next_target(&agents, &from, mode, &left) {
-        if let Some(model) = usable_model(state, target, stored.modality).await {
-            let mut params = stored.params.clone();
+        let model = crate::api::media_offer::usable_model(state, target, stored.modality).await;
+        let takes = match (&model, &stored.params.model) {
+            (None, _) => None,
+            (Some(model), Some(named)) if model != named => {
+                refusals.push(format!(
+                    "{}: it would run {model}, not the {named} asked for",
+                    target.connection
+                ));
+                None
+            }
+            (Some(model), _) => {
+                match crate::api::media_offer::taken_over(state, &target.connection, model, &stored)
+                    .await
+                {
+                    Ok(params) => Some((model.clone(), params)),
+                    Err(refusal) => {
+                        refusals.push(format!("{}: {refusal}", target.connection));
+                        None
+                    }
+                }
+            }
+        };
+        if let Some((model, mut params)) = takes {
             params.fallback_from = left.clone();
             let note = format!(
                 "{} could not serve this generation ({}); continued on {} · {model}",
@@ -837,8 +830,9 @@ async fn fall_back_if_refused(
             let moved = state
                 .db
                 .with_conn(move |conn| {
+                    let transaction = conn.unchecked_transaction()?;
                     let moved = media_jobs::retarget(
-                        conn,
+                        &transaction,
                         &id,
                         &connection,
                         &model_for_db,
@@ -847,11 +841,26 @@ async fn fall_back_if_refused(
                         now,
                     )?;
                     if moved {
-                        media_jobs::set_recipe(conn, &id, &recipe)?;
+                        media_jobs::set_recipe(&transaction, &id, &recipe)?;
+                        // A list accepted for free must not become a bill of the
+                        // same length.
+                        crate::api::media_request_guard::within_limits(
+                            &transaction,
+                            &id,
+                            local_limit,
+                        )?;
                     }
+                    transaction.commit()?;
                     Ok(moved)
                 })
-                .await?;
+                .await;
+            let moved = match moved {
+                Err(error) if error.is::<crate::api::media_request_guard::LimitReached>() => {
+                    refusals.push(format!("{}: {error}", target.connection));
+                    false
+                }
+                moved => moved?,
+            };
             if moved {
                 tracing::info!(
                     job = %stored.id,
@@ -860,13 +869,59 @@ async fn fall_back_if_refused(
                     "media generation handed to its fallback"
                 );
             }
-            return Ok(moved);
+            if moved {
+                return Ok(Handover::Moved);
+            }
         }
-        // Not usable (unknown, no key, no model): the walk goes on past it.
+        // Not usable, or not for this generation: the walk goes on past it.
         left.push(target.connection.clone());
         from = target.connection.clone();
     }
-    Ok(false)
+    Ok(Handover::Stays(refusals))
+}
+
+/// Says why the fallbacks were not used, then asks a person whether another source
+/// should be paid. A job of a batch is asked about with the others, at its end.
+async fn after_failure(state: &crate::AppState, id: &str, refusals: &[String]) -> Result<()> {
+    let lookup = id.to_string();
+    let stored = state
+        .db
+        .with_read_conn(move |conn| {
+            let batch: bool = conn.query_row(
+                "SELECT batch_id IS NOT NULL FROM media_jobs WHERE id = ?1",
+                [&lookup],
+                |row| row.get(0),
+            )?;
+            Ok(media_jobs::get(conn, &lookup)?.map(|job| {
+                let wake = media_jobs::wake_request(conn, &lookup);
+                (job, batch, wake)
+            }))
+        })
+        .await?;
+    let Some((job, batch, wake)) = stored.filter(|(job, ..)| job.status == MediaJobStatus::Failed)
+    else {
+        return Ok(());
+    };
+    if !refusals.is_empty() {
+        let note = format!(
+            "{}. Its fallback was not used ({})",
+            job.last_error.as_deref().unwrap_or_default(),
+            refusals.join("; ")
+        );
+        let id = id.to_string();
+        state
+            .db
+            .with_conn(move |conn| media_jobs::note_error(conn, &id, &note))
+            .await?;
+    }
+    let refused = refused_before_acceptance(
+        &job.connection_id,
+        job.last_error.as_deref().unwrap_or_default(),
+    );
+    if !batch && refused && !crate::api::media_batch::to_follow(&job) {
+        crate::api::media_offer::propose(state, id, &[job], wake?).await?;
+    }
+    Ok(())
 }
 
 /// Applies the failure policy so a claimed job is never left frozen in

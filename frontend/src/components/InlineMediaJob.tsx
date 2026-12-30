@@ -8,6 +8,8 @@ import { useEffect, useState } from 'react';
 import { ExternalLink, Image as ImageIcon, RotateCcw, Sparkles } from 'lucide-react';
 import { RunStatusCard } from './RunStatusCard';
 import { Message } from './Message';
+import { MediaMovedNote } from './MediaMovedNote';
+import { MediaPaidOffer } from './MediaPaidOffer';
 import { MediaRecipeLine } from './MediaRecipeLine';
 import { useT } from '../lib/I18nContext';
 import { useAsyncGuard } from '../hooks/useAsyncGuard';
@@ -15,7 +17,7 @@ import { mediaRunDetails, type MediaRetry } from '../lib/mediaRunResult';
 import { sharedRunStatusCardModel } from '../lib/runStatusCardModel';
 import { isLocalizedRefusal, localizedRefusal } from '../lib/userError';
 import { discussions as discussionsApi, media } from '../lib/api';
-import type { SharedRun } from '../types/generated';
+import type { MediaOffer, SharedRun } from '../types/generated';
 
 const FAILED_STATUSES = new Set<SharedRun['status']>(['failed', 'timeout', 'preflight_failed']);
 
@@ -70,6 +72,17 @@ export function InlineMediaJob({
       setLoadingRetry(false);
     }
   });
+  const failed = FAILED_STATUSES.has(run.status);
+  const [offer, setOffer] = useState<MediaOffer | null>(null);
+  useEffect(() => {
+    if (!failed) return;
+    let active = true;
+    media.offer(run.id)
+      .then(next => { if (active) setOffer(next); })
+      // The card still says why it failed, and offers to try again.
+      .catch(() => undefined);
+    return () => { active = false; setOffer(null); };
+  }, [failed, run.id]);
   // The produced file, shown where it was asked for. `<img src>` cannot carry
   // the auth header, so the bytes come through the API and live as an object
   // URL for as long as this bubble is mounted.
@@ -141,7 +154,13 @@ export function InlineMediaJob({
           </div>
         )}
         <MediaRecipeLine recipe={details?.recipe} t={t} />
-        {FAILED_STATUSES.has(run.status) && (
+        {run.status === 'success' && details?.movedFrom && details.model && (
+          <MediaMovedNote from={details.movedFrom} model={details.model} />
+        )}
+        {offer && (
+          <MediaPaidOffer offer={offer} onAnswered={() => setOffer(null)} />
+        )}
+        {failed && (
           // The card already states why; this says with what, and offers the
           // way out: the Creator, prefilled, where another source can be chosen.
           <div className="disc-media-msg-failure" data-testid="media-bubble-failure">

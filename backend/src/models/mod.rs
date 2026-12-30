@@ -1939,6 +1939,21 @@ impl<T: Serialize> ApiResponse<T> {
         }
     }
 
+    /// The same answer about another kind of data.
+    pub fn carrying<B: Serialize>(self, data: Option<B>) -> ApiResponse<B> {
+        ApiResponse {
+            success: self.success,
+            data,
+            error: self.error,
+            error_code: self.error_code,
+            error_params: self.error_params,
+            notice: self.notice,
+            readiness: self.readiness,
+            error_subject: self.error_subject,
+            connection_notes: self.connection_notes,
+        }
+    }
+
     /// Error response with a machine-readable category. Prefer this over `err`
     /// in new/updated handlers so the frontend + MCP can branch on the kind.
     pub fn err_coded(code: ApiErrorCode, msg: impl Into<String>) -> Self {

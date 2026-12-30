@@ -14,9 +14,10 @@ use sha2::{Digest, Sha256};
 use ts_rs::TS;
 
 use super::media::{self, GenerateMediaRequest, GenerateMediaResponse, MediaJobView, Prepared};
+use super::media_offer::MediaOffer;
 use super::media_request_guard::{self as guard, LimitReached, Requester, MAX_LOCAL_JOBS};
 use crate::core::contact_sheet::{self, Cell};
-use crate::db::media_batches::{self, MediaBatch, NewMediaBatch, NOT_SENT};
+use crate::db::media_batches::{self, Again, MediaBatch, NewMediaBatch, NOT_SENT};
 use crate::db::media_jobs::{self, MediaJob, NewMediaJob};
 use crate::models::{ApiErrorCode, ApiResponse, MediaJobStatus, MediaModality, MAX_MEDIA_SEED};
 use crate::AppState;
@@ -53,6 +54,10 @@ pub struct MediaBatchItem {
     pub prompt: String,
     pub status: MediaJobStatus,
     pub connection_id: String,
+    /// The sources it was asked on first and that could not serve it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<String>>")]
+    pub moved_from: Vec<String>,
     pub model: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional, type = "number")]
@@ -88,6 +93,10 @@ pub struct MediaBatchView {
     pub not_sent: u32,
     /// How many a resume would ask again. The others may already be billed.
     pub resumable: u32,
+    /// The other sources a person is asked to choose from, with their price.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub paid_offer: Option<MediaOffer>,
     /// One picture that shows them all, once settled.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -111,17 +120,11 @@ pub enum Followed {
 }
 
 fn lift<A: Serialize, B: Serialize>(
-    answer: ApiResponse<A>,
+    mut answer: ApiResponse<A>,
     into: impl FnOnce(A) -> B,
 ) -> ApiResponse<B> {
-    ApiResponse {
-        success: answer.success,
-        data: answer.data.map(into),
-        error: answer.error,
-        error_code: answer.error_code,
-        error_params: answer.error_params,
-        ..ApiResponse::err(String::new())
-    }
+    let data = answer.data.take().map(into);
+    answer.carrying(data)
 }
 
 fn refuse<T: Serialize>(code: ApiErrorCode, message: impl Into<String>) -> ApiResponse<T> {
@@ -134,7 +137,8 @@ pub fn is_batch_id(id: &str) -> bool {
         .is_some_and(|rest| !rest.is_empty() && !rest.contains('-'))
 }
 
-fn batch_id(discussion_id: &str, key: &str) -> String {
+/// The id this request always gets: a call sent again finds the first one by it.
+pub fn batch_id(discussion_id: &str, key: &str) -> String {
     let mut digest = Sha256::new();
     digest.update(b"kronn-media-batch-v1\0");
     digest.update(discussion_id.as_bytes());
@@ -171,8 +175,19 @@ fn asked(req: &GenerateMediaRequest) -> String {
     .to_string()
 }
 
-/// May this job be asked again without paying twice? On a billed source, only what
-/// was never sent and what the source itself said it failed.
+/// A billed source accepted this job and never said it failed: Kronn lost sight of it (its
+/// key was removed, the time ran out). It may be made and billed, so it is never sent again.
+pub fn to_follow(job: &MediaJob) -> bool {
+    job.connection_id != crate::core::comfyui::CONNECTION_ID
+        && !job.source_failed
+        && job
+            .provider_job_id
+            .as_deref()
+            .is_some_and(|handle| !handle.is_empty())
+}
+
+/// May this job be resumed without paying twice? On a billed source: what was never
+/// sent, what the source itself said it failed, and what it only has to be asked about.
 fn resumable(job: &MediaJob) -> bool {
     let error = job.last_error.as_deref().unwrap_or_default();
     match job.status {
@@ -181,17 +196,18 @@ fn resumable(job: &MediaJob) -> bool {
         MediaJobStatus::Failed | MediaJobStatus::TimedOut => {
             job.connection_id == crate::core::comfyui::CONNECTION_ID
                 || job.submit_attempted_at.is_none()
-                || (job.status == MediaJobStatus::Failed
-                    && job
-                        .provider_job_id
-                        .as_deref()
-                        .is_some_and(|handle| !handle.is_empty()))
+                || job.source_failed
+                || to_follow(job)
         }
         _ => false,
     }
 }
 
-fn view_of(batch: &MediaBatch, items: Vec<(u32, MediaJob)>) -> MediaBatchView {
+fn view_of(
+    batch: &MediaBatch,
+    items: Vec<(u32, MediaJob)>,
+    paid_offer: Option<MediaOffer>,
+) -> MediaBatchView {
     let count = |wanted: &dyn Fn(&MediaJob) -> bool| {
         items.iter().filter(|(_, job)| wanted(job)).count() as u32
     };
@@ -221,6 +237,7 @@ fn view_of(batch: &MediaBatch, items: Vec<(u32, MediaJob)>) -> MediaBatchView {
         failed: settled - done - not_sent,
         not_sent,
         resumable: count(&resumable),
+        paid_offer,
         contact_sheet_file_id: batch.sheet_file_id.clone(),
         items: items
             .into_iter()
@@ -230,6 +247,7 @@ fn view_of(batch: &MediaBatch, items: Vec<(u32, MediaJob)>) -> MediaBatchView {
                 prompt: job.prompt,
                 status: job.status,
                 connection_id: job.connection_id,
+                moved_from: job.params.fallback_from,
                 model: job.model,
                 seed: job.recipe.as_ref().and_then(|recipe| recipe.seed),
                 took_ms: job.recipe.as_ref().and_then(|recipe| recipe.took_ms),
@@ -245,8 +263,54 @@ fn load(conn: &Connection, id: &str) -> anyhow::Result<Option<(MediaBatch, Media
     let Some(batch) = media_batches::get(conn, id)? else {
         return Ok(None);
     };
-    let view = view_of(&batch, media_batches::items(conn, id)?);
+    let view = view_of(
+        &batch,
+        media_batches::items(conn, id)?,
+        super::media_offer::open(conn, id)?,
+    );
     Ok(Some((batch, view)))
+}
+
+/// How each of these jobs starts again on the source it was on.
+fn again(jobs: &[MediaJob], now: DateTime<Utc>) -> Vec<Again> {
+    jobs.iter()
+        .enumerate()
+        .map(|(at, job)| {
+            let budget = if job.connection_id == crate::core::comfyui::CONNECTION_ID {
+                crate::agents::media_worker::LOCAL_DEADLINE
+            } else {
+                crate::agents::media_worker::DEFAULT_DEADLINE
+            };
+            Again {
+                job: job.id.clone(),
+                deadline: deadline(now, budget, at),
+                follow: to_follow(job),
+            }
+        })
+        .collect()
+}
+
+/// The jobs of a batch that may be asked again.
+pub fn missing(conn: &Connection, id: &str) -> anyhow::Result<Vec<MediaJob>> {
+    Ok(media_batches::items(conn, id)?
+        .into_iter()
+        .map(|(_, job)| job)
+        .filter(resumable)
+        .collect())
+}
+
+/// Those another source could make without anything being paid twice.
+pub fn to_pay_elsewhere(conn: &Connection, id: &str) -> anyhow::Result<Vec<MediaJob>> {
+    let mut missing = missing(conn, id)?;
+    missing.retain(|job| !to_follow(job));
+    Ok(missing)
+}
+
+/// Those whose source only has to be asked what became of them.
+pub fn followed(conn: &Connection, id: &str, now: DateTime<Utc>) -> anyhow::Result<Vec<Again>> {
+    let mut missing = missing(conn, id)?;
+    missing.retain(to_follow);
+    Ok(again(&missing, now))
 }
 
 async fn read(state: &AppState, id: &str) -> anyhow::Result<Option<(MediaBatch, MediaBatchView)>> {
@@ -397,12 +461,16 @@ fn write(conn: &Connection, batch: Write, now: DateTime<Utc>) -> anyhow::Result<
 }
 
 /// The end of the `at`-th job to run: those before it take their time first.
-fn deadline(now: DateTime<Utc>, budget: std::time::Duration, at: usize) -> DateTime<Utc> {
+pub(super) fn deadline(
+    now: DateTime<Utc>,
+    budget: std::time::Duration,
+    at: usize,
+) -> DateTime<Utc> {
     let turns = at as u32 / media_batches::IN_FLIGHT + 1;
     now + chrono::Duration::from_std(budget * turns).unwrap_or(chrono::Duration::minutes(90))
 }
 
-async fn publish(state: &AppState, jobs: &[String]) {
+pub(super) async fn publish(state: &AppState, jobs: &[String]) {
     for job in jobs {
         if let Err(error) = super::shared_runs::publish_media_job(state, job).await {
             tracing::warn!(%job, "media run publication failed: {error}");
@@ -438,7 +506,7 @@ pub async fn launch(
     };
     if req
         .seed
-        .is_some_and(|seed| seed + (prompts.len() as u64 - 1) > MAX_MEDIA_SEED)
+        .is_some_and(|seed| seed > MAX_MEDIA_SEED - (prompts.len() as u64).saturating_sub(1))
     {
         return options(format!(
             "each text takes the next seed, so `seed` must leave room for {} of them under {MAX_MEDIA_SEED}",
@@ -533,12 +601,11 @@ pub async fn launch(
         .with_conn(move |conn| write(conn, batch, now))
         .await
     {
-        if error.is::<LimitReached>() {
-            return options(error.to_string());
-        }
-        // The same call twice at once: the one that wrote second reads the first.
+        // The same call twice at once: the one that wrote second reads the first, even
+        // when the first took the last places.
         return match replayed(state, &req).await {
             Some(answer) => answer,
+            None if error.is::<LimitReached>() => options(error.to_string()),
             None => refuse(
                 ApiErrorCode::MediaQueueFailed,
                 format!("failed to queue the batch: {error}"),
@@ -602,11 +669,8 @@ pub async fn resume(state: &AppState, id: &str, launcher: Launcher) -> ApiRespon
         .db
         .with_conn(move |conn| {
             let transaction = conn.unchecked_transaction()?;
-            let missing: Vec<MediaJob> = media_batches::items(&transaction, &id_owned)?
-                .into_iter()
-                .map(|(_, job)| job)
-                .filter(resumable)
-                .collect();
+            super::media_offer::withdraw(&transaction, &id_owned)?;
+            let missing = missing(&transaction, &id_owned)?;
             if let Some(requester) = &launcher.requester {
                 for local in [true, false] {
                     let of_source: Vec<&MediaJob> = missing
@@ -627,18 +691,7 @@ pub async fn resume(state: &AppState, id: &str, launcher: Launcher) -> ApiRespon
                     }
                 }
             }
-            let jobs: Vec<(String, DateTime<Utc>)> = missing
-                .iter()
-                .enumerate()
-                .map(|(at, job)| {
-                    let budget = if job.connection_id == crate::core::comfyui::CONNECTION_ID {
-                        crate::agents::media_worker::LOCAL_DEADLINE
-                    } else {
-                        crate::agents::media_worker::DEFAULT_DEADLINE
-                    };
-                    (job.id.clone(), deadline(now, budget, at))
-                })
-                .collect();
+            let jobs = again(&missing, now);
             let root = match &launcher.requester {
                 Some(Requester::Request(root)) => Some(root.as_str()),
                 _ => None,
@@ -652,7 +705,7 @@ pub async fn resume(state: &AppState, id: &str, launcher: Launcher) -> ApiRespon
                 now,
             )?;
             transaction.commit()?;
-            Ok(jobs.into_iter().map(|(job, _)| job).collect::<Vec<_>>())
+            Ok(jobs.into_iter().map(|again| again.job).collect::<Vec<_>>())
         })
         .await;
     match resumed {
@@ -687,8 +740,12 @@ pub async fn hold_back(state: &AppState, now: DateTime<Utc>) -> anyhow::Result<(
 }
 
 /// Ends every batch with nothing left to run: contact sheet, then notice, then the
-/// mark that says both are done.
-pub async fn close_finished(state: &AppState) -> anyhow::Result<()> {
+/// mark that says both are done. `refused` tells a source that turned a job away, by its
+/// connection and its error, from a job that failed.
+pub async fn close_finished(
+    state: &AppState,
+    refused: fn(&str, &str) -> bool,
+) -> anyhow::Result<()> {
     let finished = state.db.with_read_conn(media_batches::finished).await?;
     for id in finished {
         let Some((mut batch, view)) = read(state, &id).await? else {
@@ -701,12 +758,33 @@ pub async fn close_finished(state: &AppState) -> anyhow::Result<()> {
                 tracing::warn!(batch = %id, "the contact sheet could not be made: {error}")
             }
         }
+        let missing_of = id.clone();
+        let missing = state
+            .db
+            .with_read_conn(move |conn| to_pay_elsewhere(conn, &missing_of))
+            .await?;
+        // A result that failed by itself would fail elsewhere too, and be billed.
+        let source_stopped = missing.iter().any(|job| {
+            let error = job.last_error.as_deref().unwrap_or_default();
+            refused(&job.connection_id, error)
+                || error
+                    .strip_prefix(NOT_SENT)
+                    .is_some_and(|why| why.starts_with(media_batches::SOURCE_STOPPED))
+        });
+        let wake = batch.wake_agent_json.clone();
+        let offered = source_stopped
+            && super::media_offer::propose(state, &id, &missing, wake)
+                .await
+                .unwrap_or_else(|error| {
+                    tracing::warn!(batch = %id, "no other source could be offered: {error}");
+                    false
+                });
         if let Some(payload) = batch.wake_agent_json.as_deref() {
             if let Err(error) = super::shared_runs::wake_requester(
                 state,
                 &batch.discussion_id,
                 payload,
-                notice(&view, batch.sheet_file_id.as_deref()),
+                notice(&view, batch.sheet_file_id.as_deref(), offered),
                 format!("media-wake:{id}:{}", batch.round),
             )
             .await
@@ -725,7 +803,7 @@ pub async fn close_finished(state: &AppState) -> anyhow::Result<()> {
 }
 
 /// What the agent is told, once, with the exact count.
-fn notice(view: &MediaBatchView, sheet: Option<&str>) -> String {
+fn notice(view: &MediaBatchView, sheet: Option<&str>, offered: bool) -> String {
     let mut text = format!(
         "{} of the {} {}s you asked for in one call are done (batch {}).",
         view.done,
@@ -761,6 +839,9 @@ fn notice(view: &MediaBatchView, sheet: Option<&str>) -> String {
          own: if the user asks for the missing ones, media_generate with `resume_batch` does only \
          those."
     });
+    if offered {
+        text.push_str(super::media_offer::ASKED);
+    }
     text.push_str(" This is a notification, not a new request.");
     text
 }
@@ -954,7 +1035,7 @@ pub async fn cancel_route(
         .await;
     let (unsent, at_the_source) = match cancelled {
         Ok(cancelled) => cancelled,
-        Err(error) => return Json(ApiResponse::err(format!("failed to cancel: {error}"))),
+        Err(error) => return Json(media::cancel_failed(&error)),
     };
     publish(&state, &unsent).await;
     let mut any = !unsent.is_empty();

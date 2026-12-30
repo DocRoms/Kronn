@@ -1348,7 +1348,10 @@ async fn twelve_texts_make_twelve_pictures_one_sheet_and_one_notice() {
         .zip(100u64..)
         .map(|(t, s)| (s, t))
         .collect();
-    assert_eq!(comfy.sent(), expected, "in order, each with the next seed");
+    // Two leave at a time, and either may arrive first.
+    let mut sent = comfy.sent();
+    sent.sort();
+    assert_eq!(sent, expected, "each text with the next seed");
     for (at, item) in done["items"].as_array().unwrap().iter().enumerate() {
         assert_eq!(item["index"], at + 1);
         assert_eq!(item["seed"], 100 + at as u64);
@@ -1560,4 +1563,336 @@ async fn stop_sends_nothing_more_and_drops_the_notice() {
     assert_eq!(done["done"], 2, "what was drawing is kept");
     assert_eq!(comfy.sent().len(), sent);
     assert_eq!(batch_notices(&state).await, 0);
+}
+
+/// KT-2758 — ComfyUI is down and no fallback is set: another source is paid only once
+/// a person said so.
+#[tokio::test]
+async fn a_source_nobody_chose_is_paid_only_when_a_person_says_so() {
+    let (state, app, comfy) = batch_room("").await;
+    drop(comfy);
+    state
+        .db
+        .with_conn(|conn| {
+            conn.execute(
+                "UPDATE external_api_connections SET endpoint = 'http://127.0.0.1:1'",
+                [],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    state
+        .config
+        .write()
+        .await
+        .tokens
+        .keys
+        .push(kronn::models::ApiKey {
+            id: "k".into(),
+            name: "k".into(),
+            provider: "conn-media".into(),
+            value: "not-a-key".into(),
+            active: true,
+        });
+    let single = |prompt: &str| {
+        post_json(
+            app.clone(),
+            "/api/media/generate",
+            json!({"connection_id": "local:comfyui", "modality": "image", "prompt": prompt,
+                   "discussion_id": "disc-media"}),
+        )
+    };
+    let mut ids = Vec::new();
+    for prompt in ["one", "two"] {
+        let (_, asked) = single(prompt).await;
+        ids.push(asked["data"]["job_id"].as_str().unwrap().to_string());
+    }
+    let plain = |key: &str| {
+        let mut request = batch_request(json!(["a", "b", "c", "d"]), key);
+        request.seed = None;
+        request
+    };
+    let batch = kronn::api::media_batch::launch(&state, plain("offered-batch"), by_the_agent("r1"))
+        .await
+        .data
+        .unwrap()
+        .batch_id;
+    // This one asks for a seed the other source is not known to take.
+    let seeded = batch_request(json!(["a", "b"]), "not-offered");
+    let seeded = kronn::api::media_batch::launch(&state, seeded, by_the_agent("r1"))
+        .await
+        .data
+        .unwrap()
+        .batch_id;
+    for _ in 0..12 {
+        batch_tick(&state).await;
+    }
+    let mut offers = Vec::new();
+    for id in ids.iter().chain([&batch]) {
+        let waiting = batch_state(&app, id).await;
+        offers.push(waiting["paid_offer"]["id"].as_str().unwrap().to_string());
+        let offer = &waiting["paid_offer"]["options"][0];
+        assert_eq!(offer["connection_id"], "conn-media", "{waiting}");
+        assert_eq!(offer["model"], "any");
+        assert!(offer["estimated_usd"].is_null(), "no price is made up");
+    }
+    let silent = batch_state(&app, &seeded).await;
+    assert_eq!(silent["status"], "incomplete");
+    assert!(silent["paid_offer"].is_null(), "{silent}");
+    let told: String = state
+        .db
+        .with_read_conn({
+            let batch = batch.clone();
+            move |conn| {
+                Ok(conn.query_row(
+                    "SELECT reason FROM agent_resume_jobs WHERE dedupe_key LIKE '%' || ?1 || '%'",
+                    [batch],
+                    |row| row.get(0),
+                )?)
+            }
+        })
+        .await
+        .unwrap();
+    assert!(told.contains("only they can answer"), "{told}");
+
+    let answer = |id: String, body: Value, agent: bool| {
+        let app = app.clone();
+        async move {
+            let mut request = axum::http::Request::builder()
+                .method("POST")
+                .uri(format!("/api/media/offers/{id}"))
+                .header("content-type", "application/json");
+            if agent {
+                request = request.header("x-kronn-agent", "1");
+            }
+            let request = request
+                .body(axum::body::Body::from(body.to_string()))
+                .unwrap();
+            let answer = tower::ServiceExt::oneshot(app, request).await.unwrap();
+            let body = axum::body::to_bytes(answer.into_body(), 10_000)
+                .await
+                .unwrap();
+            serde_json::from_slice::<Value>(&body).unwrap()["success"] == true
+        }
+    };
+    let yes = json!({"connection_id": "conn-media"});
+    let [first, second, of_batch] = <[String; 3]>::try_from(offers).unwrap();
+    assert!(
+        !answer(of_batch.clone(), yes.clone(), true).await,
+        "never an agent"
+    );
+    assert!(!answer(of_batch.clone(), json!({"connection_id": "other"}), false).await);
+    assert!(answer(first.clone(), json!({}), false).await);
+    assert!(!answer(first, yes.clone(), false).await, "answered once");
+    assert_eq!(batch_state(&app, &ids[0]).await["status"], "failed");
+
+    // Asked again after another try: the old screen no longer answers anything.
+    let resumed = kronn::api::media_batch::resume(&state, &batch, by_the_agent("r2")).await;
+    assert!(resumed.success, "{:?}", resumed.error);
+    for _ in 0..6 {
+        batch_tick(&state).await;
+    }
+    assert!(
+        !answer(of_batch.clone(), yes.clone(), false).await,
+        "an old screen"
+    );
+    let waiting = batch_state(&app, &batch).await["paid_offer"].clone();
+    assert_eq!(waiting["count"], 4, "{waiting}");
+    let newer = waiting["id"].as_str().unwrap().to_string();
+    assert_ne!(newer, of_batch);
+
+    // Nothing ticks from here on: the source must not really be called.
+    assert!(answer(second, yes.clone(), false).await);
+    let moved = batch_state(&app, &ids[1]).await;
+    assert_eq!(moved["status"], "pending", "{moved}");
+    assert_eq!(moved["connection_id"], "conn-media");
+    assert_eq!(moved["model"], "any");
+    assert_eq!(moved["moved_from"], json!(["local:comfyui"]));
+    assert!(answer(newer, yes, false).await);
+    let moved = batch_state(&app, &batch).await;
+    assert_eq!(moved["status"], "running", "{moved}");
+    for item in moved["items"].as_array().unwrap() {
+        assert_eq!(item["status"], "pending");
+        assert_eq!(item["connection_id"], "conn-media");
+    }
+    // The first call sent again still finds its batch.
+    let again =
+        kronn::api::media_batch::launch(&state, plain("offered-batch"), by_the_agent("r1")).await;
+    assert_eq!(again.data.unwrap().batch_id, batch);
+}
+
+/// KT-2757 — a billed source accepted a job, then Kronn lost its key. Resuming asks what
+/// became of it: it is never sent, and paid, a second time.
+#[tokio::test]
+async fn resuming_follows_what_a_billed_source_accepted_instead_of_paying_again() {
+    let (state, app, _comfy) = batch_room("").await;
+    let id = kronn::api::media_batch::launch(
+        &state,
+        batch_request(
+            json!(["lost", "failed there", "never sent"]),
+            "billed-batch",
+        ),
+        by_the_agent("r1"),
+    )
+    .await
+    .data
+    .unwrap()
+    .batch_id;
+    state
+        .db
+        .with_conn({
+            let id = id.clone();
+            move |conn| {
+                let now = chrono::Utc::now();
+                conn.execute(
+                    "UPDATE media_jobs SET connection_id = 'conn-media', model = 'any'",
+                    [],
+                )?;
+                for at in [1, 2] {
+                    let job = format!("{id}-{at}");
+                    kronn::db::media_jobs::mark_submit_attempt(conn, &job, now)?;
+                    kronn::db::media_jobs::record_submission(conn, &job, "handle", now)?;
+                }
+                let failed = kronn::models::MediaJobStatus::Failed;
+                for at in [1, 3] {
+                    let job = format!("{id}-{at}");
+                    kronn::db::media_jobs::fail(conn, &job, failed, "no stored credential", now)?;
+                }
+                kronn::db::media_jobs::fail_at_source(conn, &format!("{id}-2"), "no", now)?;
+                conn.execute("UPDATE media_batches SET closed_at = 'now'", [])?;
+                Ok(())
+            }
+        })
+        .await
+        .unwrap();
+    assert_eq!(batch_state(&app, &id).await["resumable"], 3);
+    let resumed = kronn::api::media_batch::resume(&state, &id, by_the_agent("r2")).await;
+    assert!(resumed.success, "{:?}", resumed.error);
+    let handles: Vec<(Option<String>, bool)> = state
+        .db
+        .with_read_conn(|conn| {
+            let mut rows = conn.prepare(
+                "SELECT provider_job_id, submit_attempted_at IS NOT NULL
+                 FROM media_jobs WHERE status = 'pending' ORDER BY batch_index",
+            )?;
+            let rows = rows.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+            Ok(rows.collect::<Result<_, _>>()?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        handles,
+        [(Some("handle".into()), true), (None, false), (None, false)],
+        "only the first is followed; the two others are sent"
+    );
+}
+
+/// KT-2757 — the same call twice at once, when the first fills the limit; and a seed
+/// too large to add to.
+#[tokio::test]
+async fn the_same_list_twice_at_once_is_one_batch_even_at_the_limit() {
+    let (state, _app, _comfy) = batch_room("").await;
+    state.config.write().await.media_local_limit = Some(3);
+    let ask = || {
+        kronn::api::media_batch::launch(
+            &state,
+            batch_request(json!(["a", "b", "c"]), "twice-at-once"),
+            by_the_agent("r1"),
+        )
+    };
+    let (first, second) = tokio::join!(ask(), ask());
+    assert_eq!(
+        first.data.expect("first").batch_id,
+        second.data.expect("second").batch_id
+    );
+    let mut request = batch_request(json!(["a", "b"]), "largest-seed");
+    request.seed = Some(u64::MAX);
+    let refused = kronn::api::media_batch::launch(&state, request, by_the_agent("r2")).await;
+    assert!(refused
+        .error
+        .unwrap()
+        .contains("each text takes the next seed"));
+}
+
+/// KT-2757 — « too many requests » answers the question, not the generation: the job a
+/// billed source accepted is asked about again, sent once, and offered to nobody else.
+#[tokio::test]
+async fn an_error_while_following_a_billed_job_is_not_its_failure() {
+    let (state, app, _comfy) = batch_room("").await;
+    let source = MockServer::start().await;
+    Mock::given(wiremock::matchers::method("GET"))
+        .respond_with(
+            ResponseTemplate::new(429)
+                .set_body_json(json!({"error": {"message": "rate limit exceeded"}})),
+        )
+        .up_to_n_times(1)
+        .mount(&source)
+        .await;
+    Mock::given(wiremock::matchers::method("GET"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(
+                json!({"status": "failed", "error": {"message": "refused content"}}),
+            ),
+        )
+        .mount(&source)
+        .await;
+    let uri = source.uri();
+    state
+        .db
+        .with_conn(move |conn| {
+            let now = chrono::Utc::now();
+            conn.execute(
+                "UPDATE external_api_connections SET endpoint = ?1, media_endpoint = NULL",
+                [uri],
+            )?;
+            kronn::db::media_jobs::insert(
+                conn,
+                kronn::db::media_jobs::NewMediaJob {
+                    id: "accepted",
+                    modality: kronn::models::MediaModality::Video,
+                    connection_id: "conn-media",
+                    model: "any",
+                    prompt: "p",
+                    params: &kronn::models::MediaParams::default(),
+                    discussion_id: Some("disc-media"),
+                    message_id: None,
+                    project_id: None,
+                    scheduled_at: now,
+                    deadline_at: now + chrono::Duration::minutes(20),
+                },
+                now,
+            )?;
+            kronn::db::media_jobs::mark_submit_attempt(conn, "accepted", now)?;
+            kronn::db::media_jobs::record_submission(conn, "accepted", "handle", now)?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    state
+        .config
+        .write()
+        .await
+        .tokens
+        .keys
+        .push(kronn::models::ApiKey {
+            id: "k".into(),
+            name: "k".into(),
+            provider: "conn-media".into(),
+            value: "not-a-key".into(),
+            active: true,
+        });
+    batch_tick(&state).await;
+    let asked = batch_state(&app, "accepted").await;
+    assert_eq!(asked["status"], "pending", "{asked}");
+    assert!(asked["paid_offer"].is_null(), "{asked}");
+    let said = asked["last_error"].as_str().unwrap();
+    assert!(said.contains("rate limit exceeded"), "{said}");
+    batch_tick(&state).await;
+    let ended = batch_state(&app, "accepted").await;
+    assert_eq!(ended["status"], "failed", "{ended}");
+    assert_eq!(ended["last_error"], "refused content");
+    let sent = source.received_requests().await.unwrap();
+    assert_eq!(sent.len(), 2);
+    assert!(sent.iter().all(|request| request.method == "GET"));
 }

@@ -413,6 +413,10 @@ pub struct MediaRunResult {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub recipe: Option<MediaRecipe>,
+    /// The sources it was asked on first and that could not serve it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<String>>")]
+    pub moved_from: Vec<String>,
 }
 
 pub const MEDIA_RUN_RESULT_SCHEMA_VERSION: u32 = 1;
@@ -437,6 +441,7 @@ impl MediaRunResult {
             reference_mode: None,
             model: None,
             recipe: None,
+            moved_from: Vec::new(),
         }
     }
 }

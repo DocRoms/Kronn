@@ -51,7 +51,7 @@ it('counts exactly, opens each result and redoes only what is missing', async ()
     'batch.count (1/3) · disc.media.batch.failed (1) · disc.media.batch.notSent (1)');
   const rows = screen.getAllByRole('listitem');
   expect(rows.map(row => row.dataset['status'])).toEqual(['completed', 'failed', 'not_sent']);
-  fireEvent.click(rows[0].querySelector('button')!);
+  fireEvent.click(rows[0]!.querySelector('button')!);
   expect(open).toHaveBeenLastCalledWith('f1');
   fireEvent.click((await screen.findByRole('img')).closest('button')!);
   expect(open).toHaveBeenLastCalledWith('sheet');
@@ -68,4 +68,19 @@ it('offers no resume when what is missing may already be billed', async () => {
   show();
   await screen.findAllByRole('listitem');
   expect(screen.queryByRole('button', { name: /batch.resume/ })).toBeNull();
+});
+
+it('asks about the missing results, and says once which source took over', async () => {
+  api.batch.mockResolvedValue(view({
+    paid_offer: { id: 'o', count: 2, options: [{ connection_id: 'b', connection_name: 'Beta', model: 'm-b' }] },
+    items: [
+      item(1, { moved_from: ['local:comfyui'] }),
+      item(2, { moved_from: ['local:comfyui'] }),
+      item(3, { status: 'failed', moved_from: ['x'] }),
+    ],
+  }));
+  show();
+  expect(await screen.findByText('disc.media.offer.explain (2)')).toBeInTheDocument();
+  expect(screen.getAllByText(/disc.media.moved/).map(line => line.textContent))
+    .toEqual(['disc.media.moved (ComfyUI/m)']);
 });

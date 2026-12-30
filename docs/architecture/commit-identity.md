@@ -19,7 +19,7 @@ override.
   `ProjectCommitSettings` shape): name, e-mail and sign-off (Auto / Always / Never).
   Validated on save (`WorkersConfig::validate`) and published to the process by
   `config::save` and at boot (`commit_policy::set_global_settings`).
-  [src: file: backend/src/models/setup.rs:202#commit]
+  [src: file: backend/src/models/setup.rs:208#commit]
   [src: file: backend/src/core/commit_policy.rs#set_global_settings]
 - **Project — the card** (Dashboard › project › *Identité et signoff des commits*)
   saves `ProjectCommitSettings` inside the project workspace

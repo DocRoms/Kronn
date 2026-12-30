@@ -396,11 +396,6 @@ impl MediaCodec for OpenRouterMediaCodec {
     }
     fn parse_poll_response(&self, body: &str) -> Result<MediaPollState> {
         let value: Value = serde_json::from_str(body)?;
-        if let Some(message) = provider_error(&value) {
-            return Ok(MediaPollState::Failed {
-                message: bounded(&message),
-            });
-        }
         let status = value
             .get("status")
             .and_then(Value::as_str)
@@ -436,9 +431,20 @@ impl MediaCodec for OpenRouterMediaCodec {
                 })
             }
             "failed" | "cancelled" | "error" => Ok(MediaPollState::Failed {
-                message: bounded(&format!("provider reported status {status}")),
+                message: bounded(
+                    &provider_error(&value)
+                        .unwrap_or_else(|| format!("provider reported status {status}")),
+                ),
             }),
-            "" => bail!("poll response carries no status"),
+            // An error about this question, not about the generation: it may be running,
+            // and billed.
+            "" => bail!(
+                "{}",
+                provider_error(&value).map_or_else(
+                    || "poll response carries no status".to_string(),
+                    |message| bounded(&message)
+                )
+            ),
             _ => Ok(MediaPollState::Pending),
         }
     }
@@ -446,7 +452,7 @@ impl MediaCodec for OpenRouterMediaCodec {
 
 /// In-band error on an otherwise successful HTTP response.
 fn provider_error(value: &Value) -> Option<String> {
-    let error = value.get("error")?;
+    let error = value.get("error").filter(|error| !error.is_null())?;
     error
         .get("message")
         .and_then(Value::as_str)
@@ -597,11 +603,6 @@ impl MediaCodec for NvidiaMediaCodec {
 
     fn parse_poll_response(&self, body: &str) -> Result<MediaPollState> {
         let value: Value = serde_json::from_str(body)?;
-        if let Some(message) = provider_error(&value) {
-            return Ok(MediaPollState::Failed {
-                message: bounded(&message),
-            });
-        }
         let status = value
             .get("status")
             .and_then(Value::as_str)
@@ -631,9 +632,20 @@ impl MediaCodec for NvidiaMediaCodec {
                 })
             }
             "failed" | "cancelled" | "error" => Ok(MediaPollState::Failed {
-                message: bounded(&format!("provider reported status {status}")),
+                message: bounded(
+                    &provider_error(&value)
+                        .unwrap_or_else(|| format!("provider reported status {status}")),
+                ),
             }),
-            "" => bail!("poll response carries no status"),
+            // An error about this question, not about the generation: it may be running,
+            // and billed.
+            "" => bail!(
+                "{}",
+                provider_error(&value).map_or_else(
+                    || "poll response carries no status".to_string(),
+                    |message| bounded(&message)
+                )
+            ),
             _ => Ok(MediaPollState::Pending),
         }
     }
@@ -1345,7 +1357,7 @@ mod tests {
     #[test]
     fn provider_errors_are_surfaced_and_bounded() {
         let long = "x".repeat(5_000);
-        let body = format!(r#"{{"error":{{"message":"{long}"}}}}"#);
+        let body = format!(r#"{{"status":"failed","error":{{"message":"{long}"}}}}"#);
         match codec().parse_poll_response(&body).unwrap() {
             MediaPollState::Failed { message } => {
                 assert!(
@@ -1357,6 +1369,15 @@ mod tests {
             }
             other => panic!("expected failure, got {other:?}"),
         }
+        // Without a status, it says nothing about the generation.
+        let question = r#"{"error":{"message":"rate limited"}}"#;
+        let unanswered = codec().parse_poll_response(question).unwrap_err();
+        assert_eq!(unanswered.to_string(), "rate limited");
+        let fine = r#"{"status":"completed","error":null,"unsigned_urls":["https://x/y"]}"#;
+        assert!(matches!(
+            codec().parse_poll_response(fine).unwrap(),
+            MediaPollState::Completed { .. }
+        ));
         // On the synchronous path an in-band error is a hard error.
         assert!(codec()
             .parse_image_response(r#"{"error":{"message":"no such model"}}"#)

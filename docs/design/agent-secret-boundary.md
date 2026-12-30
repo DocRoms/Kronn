@@ -418,7 +418,7 @@ the user, outside the vault sandbox, with its output returned to the model.
     Win32 drops them: `env.exe.` is `env`)
     [src: file: backend/src/core/argv_roles.rs#UNMODELLED_LAUNCHERS]
     [src: file: backend/src/core/argv_roles.rs#is_wrapper_or_launcher]
-    [src: file: backend/src/models/setup.rs:807-810#trim_end_matches]. The
+    [src: file: backend/src/models/setup.rs:813-816#trim_end_matches]. The
     dynamic loaders are matched by name family (`ld-linux-x86-64.so.2`,
     `ld-musl-x86_64.so.1`) [src: file: backend/src/core/argv_roles.rs#LAUNCHER_FAMILIES].
     qemu's user-mode emulators (`qemu-x86_64 cmd`, `qemu-aarch64-static cmd`)
@@ -786,7 +786,7 @@ the user, outside the vault sandbox, with its output returned to the model.
     [src: file: backend/src/api/quick_execs.rs:99#stale_quick_exec_refusal];
     an HTTP agent's `qe_list` lists it too, marked `stale` (« cannot run
     until edited »), so the agent can fix it with `qe_update` (round 14)
-    [src: file: backend/src/api/agent_tools.rs:5926-5927#stale],
+    [src: file: backend/src/api/agent_tools.rs:5936-5937#stale],
     and readiness reports it as a command to edit, not an approval to give
     [src: file: backend/src/workflows/readiness.rs#STALE_COMMAND_REASON].
     Round 11: such a line can be neither activated nor refused — `/activate`,
@@ -819,7 +819,7 @@ the user, outside the vault sandbox, with its output returned to the model.
     agent may start lists it marked `stale` (« cannot run until edited »)
     rather than leaving it out, so the agent can fix it (round 14)
     [src: file: backend/src/api/agent_jobs.rs:517#stale_quick_exec_refusal]
-    [src: file: backend/src/api/agent_tools.rs:5925#stale_quick_exec_refusal].
+    [src: file: backend/src/api/agent_tools.rs:5936#stale_quick_exec_refusal].
     An Exec allowlist entry with `~` or `:` is refused: on Windows an 8.3
     short name (`POWERS~1.EXE`) or a stream suffix (`x.exe::$DATA`) names
     another program than the binary compared [src: file: backend/src/api/workflows.rs#FORBIDDEN].

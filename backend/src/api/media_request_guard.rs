@@ -41,6 +41,9 @@ pub enum Requester {
     /// one request cannot be told from the next: what it has unfinished in the room
     /// is counted instead.
     Room,
+    /// Nothing more may start, for this reason. A call sent again still finds what it
+    /// started, since that is looked up first.
+    Full(String),
 }
 
 /// A limit, told apart from a failed write.
@@ -67,6 +70,40 @@ pub async fn local_limit(state: &crate::AppState) -> usize {
         })
 }
 
+/// Checks a job that just moved to another source against that source's limit, in the
+/// same transaction. What it was accepted for elsewhere does not carry over.
+pub fn within_limits(conn: &Connection, job_id: &str, local_limit: usize) -> Result<()> {
+    let (discussion, connection, root): (Option<String>, String, Option<String>) = conn.query_row(
+        "SELECT discussion_id, connection_id, request_root_id FROM media_jobs WHERE id = ?1",
+        [job_id],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    )?;
+    if root.is_none() && connection != crate::core::comfyui::CONNECTION_ID {
+        // A room only counts what is unfinished, and a list moves two by two: each
+        // would find the way clear. So what left this machine for a bill is counted for
+        // everything asked around the same time, finished or not.
+        let moved: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM media_jobs j JOIN media_jobs mine ON mine.id = ?1
+             WHERE j.discussion_id IS mine.discussion_id AND j.connection_id <> ?2
+               AND ABS(julianday(j.created_at) - julianday(mine.created_at)) <= 1.0 / 24
+               AND EXISTS (SELECT 1 FROM json_each(j.params_json, '$.fallback_from')
+                           WHERE value = ?2)",
+            rusqlite::params![job_id, crate::core::comfyui::CONNECTION_ID],
+            |row| row.get(0),
+        )?;
+        if moved as usize > MAX_JOBS_PER_REQUEST {
+            return Err(LimitReached(format!(
+                "{MAX_JOBS_PER_REQUEST} generations asked on this machine already moved to a \
+                 billed source, the most that may without being asked"
+            ))
+            .into());
+        }
+    }
+    let requester = root.map_or(Requester::Room, Requester::Request);
+    let discussion = discussion.unwrap_or_default();
+    reserve(conn, &requester, &discussion, &connection, 0, local_limit)
+}
+
 /// Takes the place of `count` new jobs, or fails with [`LimitReached`]. Called in
 /// the transaction that writes them: two calls at once cannot both take the last one.
 pub fn reserve(
@@ -84,6 +121,7 @@ pub fn reserve(
         (MAX_JOBS_PER_REQUEST, "billed")
     };
     let (scope, value) = match requester {
+        Requester::Full(reason) => return Err(LimitReached(reason.clone()).into()),
         Requester::Request(root) => ("request_root_id = ?1", root.as_str()),
         Requester::Room => (
             "discussion_id = ?1 AND status IN ('pending','running')",
@@ -101,6 +139,7 @@ pub fn reserve(
     }
     let left = limit.saturating_sub(taken);
     Err(LimitReached(match requester {
+        Requester::Full(reason) => reason.clone(),
         Requester::Request(_) => format!(
             "this request already started {taken} generations on a {source} source and asks for \
              {count} more; {limit} is the most one request may start there, so {left} remain. \

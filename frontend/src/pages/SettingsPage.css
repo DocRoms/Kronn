@@ -6334,3 +6334,7 @@
 .set-disk-inventory td:nth-child(2) {
   min-width: 9rem;
 }
+
+.set-ollama-context-card > :is(.set-ollama-context-editor, .set-ollama-context-hint) + .set-ollama-context-editor {
+  margin-top: var(--kr-sp-2);
+}
