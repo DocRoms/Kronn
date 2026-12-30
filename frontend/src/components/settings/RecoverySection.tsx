@@ -403,7 +403,7 @@ export function RecoverySection({ toast, t }: RecoverySectionProps) {
               </a>
             </p>
             {configured && confirmable && (
-              <label className="set-hint-xs flex-row gap-3">
+              <label className="set-hint-xs flex-start gap-3">
                 <input
                   type="checkbox"
                   checked={replaceUnverified}

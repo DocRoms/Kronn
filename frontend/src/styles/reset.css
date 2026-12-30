@@ -16,6 +16,9 @@
 /* ── Reset ──────────────────────────────────────────────────────────────── */
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
+/* An icon keeps its size beside a long text. */
+svg.lucide { flex-shrink: 0; }
+
 /* Browsers give form controls their own font: they take the page's instead. */
 button, input, select, textarea { font-family: inherit; }
 

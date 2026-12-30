@@ -1,10 +1,25 @@
-import type { AgentSettings, StepTools, WorkflowRun, WorkflowStep } from '../types/generated';
+import type { AgentSettings, StepTools, WorkflowRun, WorkflowStep, WorkspaceConfig } from '../types/generated';
 
 const RUN_RESUME_HISTORY_KEY = '__kronn.resume_history';
 
 export function appendLiveBuffer(prev: string, chunks: string, max: number): string {
   const merged = prev + chunks;
   return merged.length <= max ? merged : merged.slice(merged.length - max);
+}
+
+/** The agents an OS sandbox holds (mirrors `access_launch::sandboxed_step_access`). */
+export const SANDBOXED_STEP_AGENTS: readonly string[] = ['ClaudeCode', 'Codex'];
+
+/** Whether each run asks for its own worktree (mirrors `workflow_requests_workspace`):
+ *  a starting point or a hook asks for one too, not only the isolation box. */
+export function requestsRunWorktree(config: WorkspaceConfig | null | undefined): boolean {
+  return !!config && (config.require_isolation || !!config.base_ref?.trim()
+    || Object.values(config.hooks ?? {}).some(hook => hook != null));
+}
+
+/** KT-2528 — whether the step edits its run's own worktree below Full access. */
+export function editsItsWorktree(step: WorkflowStep, isolated: boolean, inContainer: boolean): boolean {
+  return isolated && !inContainer && SANDBOXED_STEP_AGENTS.includes(step.agent) && step.agent_settings?.edit_files === true;
 }
 
 export function buildBlankStep(

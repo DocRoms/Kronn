@@ -53,7 +53,7 @@ export function StepOwnerBrowser({ step, onChange, t, inDocker, testId = 'wf-ste
 
   return (
     <div className="flex-1" data-testid={testId}>
-      <label className="wf-label">
+      <label className="wf-checkbox-label">
         <input
           type="checkbox"
           data-testid={`${testId}-toggle`}
@@ -61,7 +61,7 @@ export function StepOwnerBrowser({ step, onChange, t, inDocker, testId = 'wf-ste
           disabled={blocked}
           aria-describedby={`${testId}-hint`}
           onChange={e => { void toggle(e.target.checked); }}
-        />{' '}
+        />
         <Globe size={12} /> {t('wf.ownerBrowser.label')}
       </label>
       <p id={`${testId}-hint`} className="text-xs text-muted mb-1">

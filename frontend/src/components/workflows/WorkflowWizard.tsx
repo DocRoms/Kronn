@@ -8,7 +8,7 @@ import { newTabClickProps } from '../../lib/newTabNavigation';
 import { PAGE_PATHS, livePagePath, settingsSectionPath } from '../../lib/routes';
 import { AGENT_SETTINGS_ANCHOR, agentBlockText, isDefaultStepName, stepAgentBlocks, type AgentLaunchState, type StepAgentBlock } from '../../lib/agentLaunch';
 import { ArtifactImportDialog } from '../ArtifactImportDialog';
-import { buildBlankStep, isDelegateSubtasksIncomplete, jsonPathToTarget, splitToolList, gateDefaultTarget, gateTargetsAfterStepChange, gateTargetsAfterToggle, withGateDefault, withStepTools } from '../../lib/workflowUiUtils';
+import { buildBlankStep, editsItsWorktree, isDelegateSubtasksIncomplete, jsonPathToTarget, requestsRunWorktree, splitToolList, gateDefaultTarget, gateTargetsAfterStepChange, gateTargetsAfterToggle, withGateDefault, withStepTools } from '../../lib/workflowUiUtils';
 import { DelegateSubtasksSummary } from './DelegateSubtasksSummary';
 import { useDirtyForm } from '../../hooks/useDirtyForm';
 import { useT } from '../../lib/I18nContext';
@@ -1547,6 +1547,8 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
     };
   };
 
+  const ownWorktree = requestsRunWorktree(buildWorkspaceConfig());
+
   const handleSave = async (): Promise<boolean> => {
     if (savingRef.current) return false;
     savingRef.current = true;
@@ -2166,14 +2168,14 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
           {/* Simple mode has no step « Advanced » section: the one step's flag lives here. */}
           {steps[0] && ((steps[0].shadows ?? []).length > 0 || steps[0].external_effect) && (
             <div className="wf-simple-external-effect">
-              <label className="wf-label">
+              <label className="wf-checkbox-label">
                 <input
                   type="checkbox"
                   data-testid="wiz-external-effect-simple"
                   checked={steps[0].external_effect ?? false}
                   aria-describedby="wiz-external-effect-hint-simple"
                   onChange={e => editStep(0, current => withOptionalField(current, 'external_effect', e.target.checked || undefined))}
-                />{' '}
+                />
                 {t('wiz.externalEffect')}
               </label>
               <p id="wiz-external-effect-hint-simple" className="text-xs text-muted mb-1">
@@ -2736,7 +2738,7 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                     {renderStepFallback(step, i)}
                   </div>
                 )}
-                {stepRunsAgent(step) && (isAgentRestricted(agentAccess, step.agent, workflowAccess, inContainer) || requiresFullAccessToRun(agentAccess, step.agent)) && (
+                {stepRunsAgent(step) && ((isAgentRestricted(agentAccess, step.agent, workflowAccess, inContainer) && !editsItsWorktree(step, ownWorktree, inContainer)) || requiresFullAccessToRun(agentAccess, step.agent)) && (
                   <div className="wf-restricted-warning">
                     <AlertTriangle size={12} />
                     <span>{requiresFullAccessToRun(agentAccess, step.agent)
@@ -5164,14 +5166,14 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                     </div>
                     <div className="wf-step-advanced-flags mb-5">
                       <div>
-                        <label className="wf-label">
+                        <label className="wf-checkbox-label">
                           <input
                             type="checkbox"
                             data-testid={`wiz-external-effect-${i}`}
                             checked={step.external_effect ?? false}
                             aria-describedby={`wiz-external-effect-hint-${i}`}
                             onChange={e => editStep(i, current => withOptionalField(current, 'external_effect', e.target.checked || undefined))}
-                          />{' '}
+                          />
                           {t('wiz.externalEffect')}
                         </label>
                         <p id={`wiz-external-effect-hint-${i}`} className="text-xs text-muted mb-1">
@@ -5183,7 +5185,7 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                         <StepEditFiles
                           testId={`wf-step-edit-files-${i}`}
                           step={step}
-                          isolated={requireIsolation}
+                          isolated={ownWorktree}
                           t={t}
                           onChange={enabled => updateStep(i, {
                             agent_settings: withOptionalField(step.agent_settings ?? {}, 'edit_files', enabled || undefined),
@@ -5325,7 +5327,7 @@ export function WorkflowWizard({ projects, editWorkflow, onDone, onCancel, insta
                         </div>
                       )}
                       <p className="text-2xs text-ghost" style={{ margin: '4px 0 0' }}>
-                        {t('wiz.signalHint.before')} <code className="text-accent" style={{ opacity: 0.4 }}>[SIGNAL: {t('wiz.signalKeyword')}]</code> {t('wiz.signalHint.after')}
+                        {t('wiz.signalHint.before')} <code className="text-accent">[SIGNAL: {t('wiz.signalKeyword')}]</code> {t('wiz.signalHint.after')}
                       </p>
                     </div>
                   </div>

@@ -458,7 +458,7 @@ the user, outside the vault sandbox, with its output returned to the model.
     sources [src: file: backend/src/workflows/exec_step.rs#step_level_refusal_reason].
     A line or step a level approved before the rule is held at run, and the
     approval withdrawn and journaled
-    [src: file: backend/src/api/quick_execs.rs:2375#level_refusal]
+    [src: file: backend/src/api/quick_execs.rs:2376#level_refusal]
     [src: file: backend/src/workflows/exec_step.rs#level_argument_program_refusal].
     Round 13 reads the arguments as the program would: npm resolves an
     abbreviated or aliased subcommand (`npm exe curl` is `npm exec curl`)
@@ -791,7 +791,7 @@ the user, outside the vault sandbox, with its output returned to the model.
     [src: file: backend/src/workflows/readiness.rs#STALE_COMMAND_REASON].
     Round 11: such a line can be neither activated nor refused — `/activate`,
     `/refuse-activation` and `activate-batch` refuse it with the same message
-    [src: file: backend/src/api/quick_execs.rs:2076#stale_quick_exec_refusal]:
+    [src: file: backend/src/api/quick_execs.rs:2077#stale_quick_exec_refusal]:
     an activation would look like it worked while the run still refuses it,
     and a refusal would block the wrapper it names, not the program behind
     it. The room card and the notices say « edit the line », and « Tout

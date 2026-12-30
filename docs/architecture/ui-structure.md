@@ -182,7 +182,7 @@ a level-one heading. Opening an object hides that fallback and exposes the
 object title as the page heading. Settings supplies its own heading.
 [src: file: frontend/src/pages/Dashboard.tsx:785-794#dash-skip]
 [src: file: frontend/src/pages/Dashboard.tsx:1379-1381#dashboard-content]
-[src: file: frontend/src/pages/Dashboard.css:777-779#dash-fallback-title]
+[src: file: frontend/src/pages/Dashboard.css:770-772#dash-fallback-title]
 
 Dashboard tabs (current / planned):
 
@@ -209,7 +209,7 @@ the owner**: its badge counts the rows in « Vous attend » only. Its accessible
 name states the counts. It owns its polling (3 s while something moves, 15 s idle,
 once more on open and when the tab returns), so a refresh re-renders the bell and
 its panel, not the dashboard.
-[src: file: frontend/src/pages/Dashboard.tsx:899#ActivityBell]
+[src: file: frontend/src/pages/Dashboard.tsx:898#ActivityBell]
 [src: file: frontend/src/components/activity/ActivityBell.tsx#ActivityBell]
 [src: file: frontend/src/components/activity/ActivityBell.tsx:78#waitingOnOwnerCount]
 [src: file: frontend/src/components/activity/ActivityBell.css:14-44#data-running]
@@ -454,10 +454,10 @@ long-lived right pane so their internal scroll areas remain stable.
 Automation has no additional page-title band: the selected workflow, Quick
 Prompt, Quick API or Quick Exec header, drawn by `DetailHeader`, is the single
 visible content header.
-`[src: file: frontend/src/components/workflows/WorkflowDetail.tsx:2028#DetailHeader]`
-`[src: file: frontend/src/pages/WorkflowsPage.tsx:4111#DetailHeader]`
-`[src: file: frontend/src/pages/WorkflowsPage.tsx:4623#DetailHeader]`
-`[src: file: frontend/src/pages/WorkflowsPage.tsx:5056#DetailHeader]`
+`[src: file: frontend/src/components/workflows/WorkflowDetail.tsx:2031#DetailHeader]`
+`[src: file: frontend/src/pages/WorkflowsPage.tsx:4112#DetailHeader]`
+`[src: file: frontend/src/pages/WorkflowsPage.tsx:4624#DetailHeader]`
+`[src: file: frontend/src/pages/WorkflowsPage.tsx:5058#DetailHeader]`
 
 The Projects initial loading state keeps the complete master/detail shell
 mounted. The page passes `loadState` to the list shell, which shows its loader

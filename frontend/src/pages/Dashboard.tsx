@@ -808,8 +808,7 @@ export function Dashboard({ onReset }: DashboardProps) {
       <nav className="dash-nav" ref={navRef}>
         <div className="dash-nav-brand" data-mobile={isMobile}>
           <KronnMark size={20} className="dash-nav-mark" />
-          {!isMobile && <span className="dash-nav-title">Kronn</span>}
-          {isMobile && <span className="dash-nav-title-mobile">K</span>}
+          <span className="dash-nav-title">Kronn</span>
           {runningWorkflows > 0 && (
             <span
               className="dash-nav-live"

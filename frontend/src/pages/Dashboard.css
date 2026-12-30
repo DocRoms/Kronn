@@ -65,12 +65,6 @@
   letter-spacing: -0.02em;
 }
 
-.dash-nav-title-mobile {
-  font-weight: 700;
-  font-size: var(--kr-fs-base);
-  letter-spacing: -0.02em;
-}
-
 .dash-nav-tabs {
   display: contents;
 }
@@ -248,8 +242,7 @@
   background: var(--kr-accent);
   border-bottom-color: rgba(255, 255, 255, 0.15);
 }
-:root[data-theme="euronews"] .dash-nav-title,
-:root[data-theme="euronews"] .dash-nav-title-mobile {
+:root[data-theme="euronews"] .dash-nav-title {
   color: var(--kr-text-on-accent);
 }
 :root[data-theme="euronews"] .dash-nav-btn {
