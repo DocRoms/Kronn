@@ -2466,9 +2466,9 @@ TOOLS = [
                 },
                 "resolution": {
                     "type": "string",
-                    "description": "Same source, per model.",
+                    "description": "Same source.",
                 },
-                "aspect_ratio": {"type": "string", "description": "Same."},
+                "aspect_ratio": {"type": "string"},
                 "generate_audio": {
                     "type": "boolean",
                     "description": (
@@ -2480,6 +2480,7 @@ TOOLS = [
                 },
                 "transparent_background": {"type": "boolean", "description": "Images."},
                 "seed": {"type": "integer"},
+                "negative_prompt": {"type": "string"},
                 "reference_asset_ids": {
                     "type": "array",
                     "items": {"type": "string"},
@@ -10158,8 +10159,9 @@ def _derived_media_key(body):
     # Only when asked: the key of every other request stays what it was.
     if body.get("transparent_background") is True:
         digest.update(b"\0transparent_background")
-    if body.get("seed") is not None:
-        digest.update(b"\0seed=%d" % body["seed"])
+    for field in ("seed", "negative_prompt"):
+        if body.get(field) is not None:
+            digest.update(f"\0{field}={json.dumps(body[field])}".encode())
     return digest.hexdigest()
 
 
@@ -10242,6 +10244,9 @@ def call_media_generate(args):
         if isinstance(seed, bool) or not isinstance(seed, int) or not 0 <= seed < 2**48:
             raise RuntimeError("media_generate: seed must be a whole number between 0 and 2^48 - 1")
         body["seed"] = seed
+    # An empty text is a choice (avoid nothing), so only absence is skipped.
+    if args.get("negative_prompt") is not None:
+        body["negative_prompt"] = args["negative_prompt"]
     if modality == "video":
         audio = args.get("generate_audio")
         body["generate_audio"] = True if audio is None else bool(audio)
@@ -12366,6 +12371,10 @@ TOOL_MANUALS["media_generate"] = (
     "is there even when you chose none, so a good picture can be made again. A "
     "seed with another prompt can change the whole picture: to change one detail, "
     "also pass the picture as a reference.\n\n"
+    "What to avoid. `negative_prompt` names what the result must not show, for a "
+    "model whose `negative_prompt` is true in `model_list`; elsewhere it is "
+    "refused. It replaces the text the local workflow avoids by default, and an "
+    "empty string avoids nothing. `recipe` gives the text really used.\n\n"
     "References. Order matters: providers weigh reference images by position. "
     "Images and videos accept multiple visual references when their effective "
     "`max_input_references` permits it; unknown is not zero. Explicitly pass "

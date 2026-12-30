@@ -154,6 +154,8 @@ export function MediaGenerateForm({
   const [transparentBackground, setTransparentBackground] = useState(askedTransparent);
   const askedSeed = retry?.requested?.seed;
   const [seedText, setSeedText] = useState(askedSeed === undefined ? '' : String(askedSeed));
+  const askedNegative = retry?.requested?.negative_prompt;
+  const [negativeText, setNegativeText] = useState(askedNegative ?? '');
   // A viewer handoff is an explicit request to generate FROM a picture.  Keep
   // the capability request's lifecycle separately from its value: `null` can
   // mean either a provider that advertised no envelope or a request that has
@@ -269,6 +271,11 @@ export function MediaGenerateForm({
   const typedSeed = offersSeed ? seedText.trim() : '';
   const seed = /^\d+$/.test(typedSeed) && Number(typedSeed) <= MAX_SEED ? Number(typedSeed) : undefined;
   const seedInvalid = typedSeed !== '' && seed === undefined;
+
+  // Left empty, the local workflow keeps its own text. A retry that asked for an
+  // empty one keeps asking for it.
+  const offersNegative = capabilities?.negative_prompt === true || askedNegative !== undefined;
+  const negative = offersNegative && (negativeText.trim() || askedNegative === '') ? negativeText.trim() : undefined;
 
   // Only what this model advertises. 15 of the 28 video models take both a
   // first and a last frame, 9 only a first, and 4 none at all — so an empty
@@ -520,6 +527,7 @@ export function MediaGenerateForm({
       generateAudio: selected.modality === 'video' ? generateAudio : null,
       transparent: wantsTransparent,
       seed: seed ?? null,
+      negative: negative ?? null,
       reference: reference ? `${reference.assetIds.join(',')}:${reference.mode}` : null,
     });
     if (pendingLaunchRef.current?.signature !== signature) {
@@ -541,6 +549,7 @@ export function MediaGenerateForm({
           : {}),
         ...(wantsTransparent ? { transparent_background: true } : {}),
         ...(seed === undefined ? {} : { seed }),
+        ...(negative === undefined ? {} : { negative_prompt: negative }),
         ...(reference
           ? { reference_asset_ids: reference.assetIds, reference_mode: reference.mode }
           : {}),
@@ -556,7 +565,7 @@ export function MediaGenerateForm({
       submissionInFlightRef.current = false;
       setBusy(false);
     }
-  }, [aspectRatio, busy, discussionId, durationSecs, generateAudio, onCreateDiscussion, onDiscussionCreated, onLaunched, prompt, reference, referenceIntentUnresolved, referenceOverLimit, referenceTooNarrow, resolution, retryPending, seed, seedInvalid, selected, t, wantsTransparent]);
+  }, [aspectRatio, busy, discussionId, durationSecs, generateAudio, negative, onCreateDiscussion, onDiscussionCreated, onLaunched, prompt, reference, referenceIntentUnresolved, referenceOverLimit, referenceTooNarrow, resolution, retryPending, seed, seedInvalid, selected, t, wantsTransparent]);
 
   if (slots.length === 0) {
     return (
@@ -662,6 +671,19 @@ export function MediaGenerateForm({
             data-testid="media-generate-transparent"
           />
           <span>{t('disc.media.transparentBackground')}</span>
+        </label>
+      )}
+
+      {offersNegative && (
+        <label className="media-generate-field">
+          <span>{t('disc.media.negative')}</span>
+          <textarea
+            value={negativeText}
+            onChange={event => setNegativeText(event.target.value)}
+            rows={2}
+            placeholder={t('disc.media.negativePlaceholder')}
+            data-testid="media-generate-negative"
+          />
         </label>
       )}
 

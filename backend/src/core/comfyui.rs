@@ -273,6 +273,21 @@ impl ComfyFamily {
         }
     }
 
+    /// What this workflow avoids unless told otherwise. `None`: it runs without
+    /// guidance, so a text to avoid would change nothing.
+    pub fn default_negative(self) -> Option<&'static str> {
+        match self {
+            Self::FluxSchnell | Self::Flux2Klein4b => None,
+            Self::Sdxl => Some(SDXL_NEGATIVE),
+            Self::Wan21T2v | Self::Wan21Vace => Some(WAN_NEGATIVE),
+        }
+    }
+
+    /// Whether a text to avoid changes the result: it takes guidance above 1.
+    pub fn takes_negative(self, settings: &ResolvedGenSettings) -> bool {
+        self.default_negative().is_some() && settings.cfg > 1.0
+    }
+
     /// The family defaults with the user's overrides on top.
     pub fn settings(self, overrides: &ComfyGenSettings) -> ResolvedGenSettings {
         let defaults = self.defaults();
@@ -391,6 +406,14 @@ pub fn seed_for(job_id: &str) -> u64 {
         & 0x0000_ffff_ffff_ffff
 }
 
+fn negative_text(params: &MediaParams, family: ComfyFamily) -> &str {
+    params
+        .negative_prompt
+        .as_deref()
+        .or(family.default_negative())
+        .unwrap_or_default()
+}
+
 /// The text-to-image workflow (ComfyUI API format) for a checkpoint of a
 /// known family, with the settings to run it with.
 pub fn image_workflow(
@@ -402,16 +425,17 @@ pub fn image_workflow(
     settings: &ResolvedGenSettings,
 ) -> Result<Value> {
     let (width, height) = size_for(IMAGE_SIZES, params.aspect_ratio.as_deref())?;
-    let (latent, negative) = match family {
+    let latent = match family {
         ComfyFamily::Flux2Klein4b => {
             return super::comfyui_klein::workflow(checkpoint, prompt, params, seed, settings, &[]);
         }
-        ComfyFamily::FluxSchnell => ("EmptySD3LatentImage", ""),
-        ComfyFamily::Sdxl => ("EmptyLatentImage", SDXL_NEGATIVE),
+        ComfyFamily::FluxSchnell => "EmptySD3LatentImage",
+        ComfyFamily::Sdxl => "EmptyLatentImage",
         ComfyFamily::Wan21T2v | ComfyFamily::Wan21Vace => {
             bail!("{checkpoint} is a video model, not an image one")
         }
     };
+    let negative = negative_text(params, family);
     Ok(json!({
         "1": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": checkpoint}},
         "2": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["1", 1], "text": prompt}},
@@ -437,12 +461,13 @@ pub fn video_workflow(
 ) -> Result<Value> {
     let (width, height) = size_for(VIDEO_SIZES, params.aspect_ratio.as_deref())?;
     let length = video_frames(params.duration_secs)?;
+    let negative = negative_text(params, ComfyFamily::Wan21T2v);
     Ok(json!({
         "1": {"class_type": "UNETLoader", "inputs": {"unet_name": diffusion_model, "weight_dtype": "default"}},
         "2": {"class_type": "CLIPLoader", "inputs": {"clip_name": companions.text_encoder, "type": "wan"}},
         "3": {"class_type": "VAELoader", "inputs": {"vae_name": companions.vae}},
         "4": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["2", 0], "text": prompt}},
-        "5": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["2", 0], "text": WAN_NEGATIVE}},
+        "5": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["2", 0], "text": negative}},
         "6": {"class_type": "EmptyHunyuanLatentVideo", "inputs": {"width": width, "height": height, "length": length, "batch_size": 1}},
         "7": {"class_type": "ModelSamplingSD3", "inputs": {"model": ["1", 0], "shift": 8.0}},
         "8": {"class_type": "KSampler", "inputs": {
@@ -583,6 +608,51 @@ mod tests {
             aspect_ratio: aspect.map(str::to_string),
             duration_secs: duration,
             ..Default::default()
+        }
+    }
+
+    #[test]
+    fn the_text_to_avoid_replaces_the_default_and_empty_is_not_absent() {
+        let companions = WanCompanions {
+            text_encoder: "t5".into(),
+            vae: "vae".into(),
+        };
+        for (asked, image, video) in [
+            (None, SDXL_NEGATIVE, WAN_NEGATIVE),
+            (Some(""), "", ""),
+            (Some("seams"), "seams", "seams"),
+        ] {
+            let params = MediaParams {
+                negative_prompt: asked.map(str::to_string),
+                ..MediaParams::default()
+            };
+            let sdxl = ComfyFamily::Sdxl;
+            let graph = image_workflow(sdxl, "x", "p", &params, 1, &sdxl.defaults()).unwrap();
+            assert_eq!(graph["3"]["inputs"]["text"], image);
+            let wan = ComfyFamily::Wan21T2v.defaults();
+            let graph = video_workflow("w", &companions, "p", &params, 1, &wan).unwrap();
+            assert_eq!(graph["5"]["inputs"]["text"], video);
+        }
+    }
+
+    #[test]
+    fn a_text_to_avoid_needs_guidance_to_change_anything() {
+        for family in [
+            ComfyFamily::FluxSchnell,
+            ComfyFamily::Flux2Klein4b,
+            ComfyFamily::Sdxl,
+            ComfyFamily::Wan21Vace,
+        ] {
+            let guided = ResolvedGenSettings {
+                cfg: 5.0,
+                ..family.defaults()
+            };
+            assert_eq!(
+                family.takes_negative(&guided),
+                family.default_negative().is_some()
+            );
+            let unguided = ResolvedGenSettings { cfg: 1.0, ..guided };
+            assert!(!family.takes_negative(&unguided));
         }
     }
 

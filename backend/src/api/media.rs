@@ -108,6 +108,9 @@ pub struct GenerateMediaRequest {
     /// The same seed, prompt, model and settings give the same local picture.
     #[serde(default)]
     pub seed: Option<u64>,
+    /// What the result must avoid. Empty avoids nothing; absent keeps the default.
+    #[serde(default)]
+    pub negative_prompt: Option<String>,
     /// Images of THIS discussion to generate from, in the order they should
     /// reach the provider. Ids, never paths or URLs: the caller — browser or
     /// agent — never learns where a file lives, and cannot point the
@@ -157,6 +160,8 @@ pub struct MediaJobSettings {
     transparent_background: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     seed: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    negative_prompt: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -401,6 +406,10 @@ pub async fn generate(
         generate_audio: req.generate_audio,
         transparent_background: req.transparent_background,
         seed: req.seed,
+        negative_prompt: req
+            .negative_prompt
+            .as_deref()
+            .map(|text| text.trim().to_string()),
         output_format: output_format.map(str::to_string),
         reference_asset_ids: references
             .as_ref()
@@ -940,6 +949,7 @@ pub async fn get_job(
                 generate_audio: job.params.generate_audio,
                 transparent_background: job.params.transparent_background,
                 seed: job.params.seed,
+                negative_prompt: job.params.negative_prompt,
             },
             prompt: job.prompt,
             recipe: job.recipe,
@@ -1769,6 +1779,7 @@ mod tests {
             generate_audio: None,
             transparent_background: None,
             seed: None,
+            negative_prompt: None,
             png_by_name: false,
         }
     }
@@ -2257,7 +2268,10 @@ async fn refuse_unadvertised_params(
         req.aspect_ratio.as_deref(),
     ) {
         Some(refusal) => return Err(refusal),
-        None => refuse_unusable_seed(model, req.seed, capabilities)?,
+        None => {
+            refuse_unusable_seed(model, req.seed, capabilities)?;
+            refuse_ignored_negative(model, req.negative_prompt.as_deref(), capabilities)?;
+        }
     }
     if !req.transparent_background {
         return Ok(None);
@@ -2307,6 +2321,21 @@ fn refuse_unusable_seed(
              billed: remove it, or retry once its catalogue answers"
         )),
     }
+}
+
+/// A text to avoid that would change nothing is refused, not dropped.
+fn refuse_ignored_negative(
+    model: &str,
+    negative: Option<&str>,
+    capabilities: &crate::agents::media_capabilities::MediaModelCapabilities,
+) -> Result<(), String> {
+    if negative.is_none() || capabilities.negative_prompt == Some(true) {
+        return Ok(());
+    }
+    Err(format!(
+        "model '{model}' on this connection has no use for `negative_prompt`: say what you want \
+         in `prompt`, or choose a model whose `negative_prompt` is true in model_list"
+    ))
 }
 
 /// Whether Kronn can send a source image to this connection at all.

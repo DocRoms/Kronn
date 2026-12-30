@@ -17,6 +17,7 @@ export function MediaRecipeLine({ recipe, t }: { recipe: MediaRecipe | null | un
   return (
     <p className="disc-media-recipe" data-testid="media-recipe">
       {parts.map(part => <span key={part}>{part}</span>)}
+      {recipe?.negative_prompt && <span>{t('disc.media.recipe.negative', recipe.negative_prompt)}</span>}
     </p>
   );
 }

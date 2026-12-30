@@ -38,6 +38,7 @@ pub fn resolve(
         generate_audio: None,
         transparent_background: None,
         seed: None,
+        negative_prompt: None,
         png_by_name: false,
     });
     let mut support = caps
@@ -80,6 +81,10 @@ pub fn resolve(
     }
     // The local workflows always take one; a provider's word counts only when
     // Kronn can send it.
+    if !local {
+        // No adapter sends one yet: it would be dropped, and the result billed.
+        caps.negative_prompt = Some(false);
+    }
     if local {
         caps.seed = Some(true);
     } else if !crate::agents::media_codec::codec_for(connection.origin_preset).carries_seed() {
