@@ -8,7 +8,7 @@ import { newTabClickProps } from '../lib/newTabNavigation';
 import { discussionPath } from '../lib/routes';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ChevronLeft, ChevronRight, Download, ExternalLink, FileText, Image as ImageIcon, Loader2, MessageSquare, Scissors, Sparkles, Trash2, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Download, ExternalLink, FileText, Image as ImageIcon, Grid2x2, Loader2, MessageSquare, Scissors, Sparkles, Trash2, X } from 'lucide-react';
 import type { ContextFile } from '../types/generated';
 import { discussions as discussionsApi, media, type ExternalApiConnectionView, type MediaModality, type MediaReferenceMode } from '../lib/api';
 import { localizedRefusal } from '../lib/userError';
@@ -353,6 +353,7 @@ export function MessageAttachments({
   const [urls, setUrls] = useState<Record<string, string>>({});
   const [failedIds, setFailedIds] = useState<Set<string>>(() => new Set());
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [tiled, setTiled] = useState(false);
   // Two steps on purpose: this removes bytes from disk, and the control sits
   // next to "close". `error` is kept apart from the confirmation so a failure
   // stays on screen instead of being wiped by the next render.
@@ -697,6 +698,19 @@ export function MessageAttachments({
                   ))}
                 </>
               )}
+              {selectedFile.ai_generation?.recipe?.seamless && (
+                <button
+                  type="button"
+                  className="disc-image-lightbox-action"
+                  aria-pressed={tiled}
+                  onClick={() => setTiled(value => !value)}
+                  aria-label={t('disc.media.showTiled')}
+                  title={t('disc.media.showTiled')}
+                  data-testid="lightbox-tile-toggle"
+                >
+                  <Grid2x2 size={18} />
+                </button>
+              )}
               {onDeleted && (confirmingDelete ? (
                 <button
                   type="button"
@@ -787,6 +801,13 @@ export function MessageAttachments({
                         : <span className="disc-image-lightbox-empty" data-testid="lightbox-loading">
                             <Loader2 size={20} className="spin" />
                           </span>
+                    : tiled && selectedFile.ai_generation?.recipe?.seamless
+                    // Side by side with itself: the only honest look at a seam.
+                    ? <div className="disc-image-lightbox-tiles" data-testid="lightbox-tiles">
+                        {[0, 1, 2, 3].map(tile => (
+                          <img key={tile} src={urls[selectedFile.id]} alt={tile ? '' : selectedFile.filename} />
+                        ))}
+                      </div>
                     : <img src={urls[selectedFile.id]} alt={selectedFile.filename} />}
                 </div>
                 <AiGenerationDetails file={selectedFile} t={t} />

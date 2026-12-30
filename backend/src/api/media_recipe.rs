@@ -19,6 +19,7 @@ pub async fn resolve(
         model: model.to_string(),
         seed: params.seed,
         negative_prompt: params.negative_prompt.clone(),
+        seamless: params.seamless.then_some(true),
         ..MediaRecipe::default()
     };
     if connection_id != comfyui::CONNECTION_ID {

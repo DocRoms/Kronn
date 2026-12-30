@@ -1067,3 +1067,100 @@ async fn a_billed_model_runs_only_once_a_person_allowed_it() {
     let (_, again) = post_json(app, "/api/media/generate", ask).await;
     assert_eq!(again["success"], false, "{again}");
 }
+
+/// KT-2756 — a texture that repeats is made by a workflow that wraps the edges, or
+/// refused with the models that can: a model that only blurs the seam is not one.
+#[tokio::test]
+async fn a_seamless_texture_is_wrapped_or_refused_with_the_models_that_can() {
+    let state = test_state();
+    seed_media_connection(&state, Some("any"), None).await;
+    let server = MockServer::start().await;
+    for (folder, files) in [
+        (
+            "checkpoints",
+            json!([
+                "RealVisXL_V5.0_fp16.safetensors",
+                "flux1-schnell-fp8.safetensors"
+            ]),
+        ),
+        ("diffusion_models", json!([])),
+    ] {
+        Mock::given(path(format!("/models/{folder}")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(files))
+            .mount(&server)
+            .await;
+    }
+    Mock::given(path("/system_stats"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"system": {"comfyui_version": "0.42.1"}})),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(path("/prompt"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"prompt_id": "p-1"})))
+        .mount(&server)
+        .await;
+    state.config.write().await.comfyui = kronn::models::ComfyUiConfig {
+        endpoint: Some(server.uri()),
+        image_model: Some("RealVisXL_V5.0_fp16.safetensors".into()),
+        ..Default::default()
+    };
+    let app = build_router_with_auth(state.clone(), false);
+    let ask = |connection: &str, model: Value| {
+        post_json(
+            app.clone(),
+            "/api/media/generate",
+            json!({"connection_id": connection, "modality": "image", "prompt": "bone",
+                   "discussion_id": "disc-media", "model": model, "seamless": true}),
+        )
+    };
+    let flux = json!("flux1-schnell-fp8.safetensors");
+    for connection in ["local:comfyui", "conn-media"] {
+        let (_, refused) = ask(connection, Value::Null).await;
+        let error = refused["error"].as_str().unwrap();
+        assert!(
+            error.contains("cannot make a seamless texture")
+                && error.contains("flux1-schnell-fp8.safetensors")
+                && !error.contains("can, on connection local:comfyui: RealVis"),
+            "{error}"
+        );
+    }
+    // The nodes came with a later ComfyUI: named, never installed.
+    let (_, old) = ask("local:comfyui", flux.clone()).await;
+    let error = old["error"].as_str().unwrap();
+    assert!(
+        error.contains("SeamlessTiling, SeamlessTilingVAE"),
+        "{error}"
+    );
+
+    for node in ["SeamlessTiling", "SeamlessTilingVAE"] {
+        Mock::given(path(format!("/object_info/{node}")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({node: {}})))
+            .mount(&server)
+            .await;
+    }
+    let (_, answer) = ask("local:comfyui", flux).await;
+    assert_eq!(answer["success"], true, "{answer}");
+    kronn::agents::media_runner::tick(&state, &reqwest::Client::new())
+        .await
+        .unwrap();
+    let sent = server.received_requests().await.unwrap();
+    let prompts: Vec<_> = sent
+        .iter()
+        .filter(|request| request.url.path() == "/prompt")
+        .collect();
+    assert_eq!(prompts.len(), 1, "a refusal sends nothing");
+    let graph = serde_json::from_slice::<Value>(&prompts[0].body).unwrap()["prompt"].clone();
+    assert_eq!(graph["seamless_model"]["inputs"]["tile_x"], true);
+    let (_, shown) = get_json(
+        app.clone(),
+        &format!(
+            "/api/media/jobs/{}",
+            answer["data"]["job_id"].as_str().unwrap()
+        ),
+    )
+    .await;
+    assert_eq!(shown["data"]["recipe"]["seamless"], true);
+    assert_eq!(shown["data"]["requested"]["seamless"], true);
+}

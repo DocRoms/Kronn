@@ -288,6 +288,13 @@ adapter sends one, and a local workflow uses it only with guidance above 1, so t
 FLUX workflows refuse it. Absent, the workflow keeps its own text; empty, it avoids
 nothing. [src: file: backend/src/core/comfyui.rs#takes_negative]
 
+`seamless` asks for a texture whose edges continue into each other, on both axes. A
+source says in its capabilities whether it can; the others refuse it and name the
+models that can. In ComfyUI it takes two of its own nodes, which only some models read:
+the two FLUX workflows are wrapped by them, while SDXL ignores one and only blurs the
+seam with the other, so it refuses. A ComfyUI without these nodes is told so, and
+nothing is installed. [src: file: backend/src/core/comfyui.rs#make_seamless]
+
 ## Chaining a clip into the next one
 
 A reference is always a picture, so continuing a clip means passing that clip's

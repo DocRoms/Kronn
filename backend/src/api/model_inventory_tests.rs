@@ -695,7 +695,7 @@ async fn an_image_question_says_what_each_model_accepts_and_what_it_cost() {
             "source_images": ["reference"],
             "max_input_references": 3,
             "seed": false,
-            "negative_prompt": false,
+            "negative_prompt": false, "seamless": false,
             "usable": false,
             "observed_cost": {"usd": 0.25, "per": "image", "samples": 1}
         })
@@ -706,14 +706,14 @@ async fn an_image_question_says_what_each_model_accepts_and_what_it_cost() {
     assert_eq!(
         serde_json::to_value(&sketcher.media).unwrap(),
         serde_json::json!({"limits_known": true, "transparent_background": false,
-            "negative_prompt": false, "usable": false})
+            "negative_prompt": false, "seamless": false, "usable": false})
     );
     // The same name elsewhere, with no catalogue: unknown, and no borrowed cost.
     let elsewhere = row("SILENT", "painter");
     assert_eq!(elsewhere.state, ModelState::Untried);
     assert_eq!(
         serde_json::to_value(&elsewhere.media).unwrap(),
-        serde_json::json!({"limits_known": false, "negative_prompt": false, "usable": false})
+        serde_json::json!({"limits_known": false, "negative_prompt": false, "seamless": false, "usable": false})
     );
 }
 

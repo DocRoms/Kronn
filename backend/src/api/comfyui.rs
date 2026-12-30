@@ -324,6 +324,32 @@ pub fn reference_family(
         .filter(|family| family.modality() == modality)
 }
 
+/// Those of `nodes` this ComfyUI does not have.
+async fn missing_nodes(base: &str, nodes: &[&'static str]) -> Vec<&'static str> {
+    let checks = futures::future::join_all(nodes.iter().map(|node| {
+        let url = format!("{base}/object_info/{node}");
+        async move {
+            let response = client(PROBE_TIMEOUT)
+                .get(url)
+                .send()
+                .await
+                .ok()?
+                .error_for_status()
+                .ok()?
+                .json::<Value>()
+                .await
+                .ok()?;
+            response.get(*node).map(|_| ())
+        }
+    }))
+    .await;
+    nodes
+        .iter()
+        .zip(checks)
+        .filter_map(|(node, found)| found.is_none().then_some(*node))
+        .collect()
+}
+
 /// The settings a model runs with: the overrides are tuned for the model in the
 /// slot, so another one keeps the defaults of its workflow.
 pub fn overrides_for(
@@ -373,7 +399,7 @@ pub async fn reference_capabilities(
     let folder = family
         .map(crate::core::comfyui::folder_of)
         .unwrap_or(IMAGE_FOLDER);
-    let (maximum, required, mut blocker): (u32, &[&str], Option<String>) = match family {
+    let (maximum, required, mut blocker): (u32, &[&'static str], Option<String>) = match family {
         Some(ComfyFamily::Sdxl) => (1, &["LoadImage", "VAEEncode"], None),
         Some(ComfyFamily::FluxSchnell) => (MULTI_REFERENCE_LIMIT, &["LoadImage", "StyleModelLoader", "CLIPVisionLoader", "CLIPVisionEncode", "StyleModelApply"], None),
         Some(ComfyFamily::Flux2Klein4b) => (comfyui_klein::REFERENCE_LIMIT, comfyui_klein::REQUIRED_NODES, None),
@@ -382,29 +408,7 @@ pub async fn reference_capabilities(
     };
     let base = base_url(config);
     if maximum > 0 {
-        let checks = futures::future::join_all(required.iter().map(|node| {
-            let url = format!("{base}/object_info/{node}");
-            let node = node.to_string();
-            async move {
-                let response = client(PROBE_TIMEOUT)
-                    .get(url)
-                    .send()
-                    .await
-                    .ok()?
-                    .error_for_status()
-                    .ok()?
-                    .json::<Value>()
-                    .await
-                    .ok()?;
-                response.get(&node).map(|_| ())
-            }
-        }))
-        .await;
-        let missing: Vec<_> = required
-            .iter()
-            .zip(checks)
-            .filter_map(|(node, found)| found.is_none().then_some(*node))
-            .collect();
+        let missing = missing_nodes(&base, required).await;
         if !missing.is_empty() {
             blocker = Some(format!("ComfyUI is unavailable or required nodes are missing: {}. Start or update ComfyUI, then check again.",missing.join(", ")));
         } else if !list_folder(&base, folder)
@@ -478,6 +482,18 @@ pub async fn reference_capabilities(
     let overrides = overrides_for(config, model, modality);
     result.negative_prompt =
         family.map(|family| family.takes_negative(&family.settings(&overrides)));
+    if family.is_some_and(ComfyFamily::takes_seamless) {
+        let missing = missing_nodes(&base, crate::core::comfyui::SEAMLESS_NODES).await;
+        result.seamless = Some(missing.is_empty());
+        result.seamless_blocker = (!missing.is_empty()).then(|| {
+            format!(
+                "ComfyUI is unavailable or too old for it: {} not found",
+                missing.join(", ")
+            )
+        });
+    } else {
+        result.seamless = Some(false);
+    }
     result.max_input_references = Some(if blocker.is_none() { maximum } else { 0 });
     result.reference_support = Some(MediaReferenceSupport {
         workflow: crate::core::comfyui_references::workflow_id(family).map(str::to_string),
@@ -1411,6 +1427,8 @@ pub fn capabilities(
         transparent_background: None,
         seed: Some(true),
         negative_prompt: None,
+        seamless: None,
+        seamless_blocker: None,
         png_by_name: false,
     }
 }

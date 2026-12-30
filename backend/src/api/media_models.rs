@@ -97,6 +97,53 @@ pub async fn choose(
     ))
 }
 
+/// Why `model` cannot make a texture that repeats, with the models that can.
+/// Never a picture with a seam in place of the one asked for.
+pub async fn seamless_refusal(
+    state: &AppState,
+    connection: &ExternalApiConnection,
+    model: &str,
+    capabilities: &crate::agents::media_capabilities::MediaModelCapabilities,
+) -> Option<String> {
+    if capabilities.seamless == Some(true) {
+        return None;
+    }
+    if let Some(blocker) = &capabilities.seamless_blocker {
+        return Some(format!(
+            "model '{model}' could make a seamless texture, but {blocker}"
+        ));
+    }
+    let config = state.config.read().await.comfyui.clone();
+    let mut able = Vec::new();
+    if crate::api::comfyui::local_connection(&config).is_some() {
+        let base = crate::api::comfyui::base_url(&config);
+        able = crate::api::comfyui::installed_models(&base, &config)
+            .await
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|installed| {
+                installed
+                    .family
+                    .is_some_and(|family| family.takes_seamless())
+            })
+            .map(|installed| installed.file)
+            .collect();
+    }
+    let able = if able.is_empty() {
+        "No installed model can: ComfyUI needs a FLUX one.".to_string()
+    } else {
+        format!(
+            "Models that can, on connection {}: {}.",
+            crate::core::comfyui::CONNECTION_ID,
+            able.join(", ")
+        )
+    };
+    Some(format!(
+        "model '{model}' on {} cannot make a seamless texture: its edges would not match. {able}",
+        connection.display_name
+    ))
+}
+
 /// Whether this source runs `model`, without a word when it does not: used to find
 /// the source of a model named alone.
 pub async fn runs(

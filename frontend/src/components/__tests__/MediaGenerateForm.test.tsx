@@ -254,7 +254,7 @@ describe('MediaGenerateForm', () => {
   it('sends the text to avoid only where it works, and only when written', async () => {
     mediaApi.capabilities.mockResolvedValue({
       model: 'm',
-      capabilities: { durations_secs: [], resolutions: [], aspect_ratios: ['1:1'], generate_audio: null, negative_prompt: true },
+      capabilities: { durations_secs: [], resolutions: [], aspect_ratios: ['1:1'], generate_audio: null, negative_prompt: true, seamless: true },
     });
     mediaApi.generate.mockResolvedValue({ job_id: 'j', model: 'm' });
     render(
@@ -268,11 +268,13 @@ describe('MediaGenerateForm', () => {
     fireEvent.click(submit);
     await waitFor(() => expect(mediaApi.generate).toHaveBeenCalledTimes(1));
     expect(mediaApi.generate.mock.calls[0]?.[0]).not.toHaveProperty('negative_prompt');
+    expect(mediaApi.generate.mock.calls[0]?.[0]).not.toHaveProperty('seamless');
+    fireEvent.click(screen.getByTestId('media-generate-seamless'));
     fireEvent.change(screen.getByPlaceholderText('disc.media.promptPlaceholder'), { target: { value: 'a tile' } });
     fireEvent.change(field, { target: { value: ' seams ' } });
     fireEvent.click(submit);
     await waitFor(() => expect(mediaApi.generate).toHaveBeenCalledTimes(2));
-    expect(mediaApi.generate.mock.calls[1]?.[0]).toMatchObject({ negative_prompt: 'seams' });
+    expect(mediaApi.generate.mock.calls[1]?.[0]).toMatchObject({ negative_prompt: 'seams', seamless: true });
   });
 
   describe('seed', () => {

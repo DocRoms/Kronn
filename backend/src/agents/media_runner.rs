@@ -771,6 +771,7 @@ async fn fall_back_if_refused(
         || stored.params.model.is_some()
         || stored.params.seed.is_some()
         || stored.params.negative_prompt.is_some()
+        || stored.params.seamless
         || !(settled_failed || stored.status == MediaJobStatus::Running)
     {
         return Ok(false);

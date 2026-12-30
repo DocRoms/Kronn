@@ -4205,6 +4205,7 @@ export interface GenerateMediaBody {
   transparent_background?: boolean;
   seed?: number;
   negative_prompt?: string;
+  seamless?: boolean;
 }
 
 export interface GeneratedMediaJob {
@@ -4229,6 +4230,7 @@ export interface MediaJobSettings {
   transparent_background?: boolean;
   seed?: number;
   negative_prompt?: string;
+  seamless?: boolean;
 }
 
 export interface MediaJobView {

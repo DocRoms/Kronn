@@ -90,6 +90,14 @@ pub struct MediaModelCapabilities {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub negative_prompt: Option<bool>,
+    /// Whether a texture that continues across its edges can be asked for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub seamless: Option<bool>,
+    /// What the source lacks to make one, when its model could.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub seamless_blocker: Option<String>,
     /// Whether PNG can be asked for by name: some models answer in JPEG, which
     /// has no transparency, unless told.
     #[serde(skip)]
@@ -144,6 +152,8 @@ pub(crate) fn video_capabilities(entry: &Value) -> MediaModelCapabilities {
         transparent_background: None,
         seed: entry.get("seed").and_then(Value::as_bool),
         negative_prompt: None,
+        seamless: None,
+        seamless_blocker: None,
         png_by_name: false,
     }
 }
@@ -189,6 +199,8 @@ pub(crate) fn image_capabilities(entry: &Value) -> MediaModelCapabilities {
         // Listed as `{"type": "boolean"}`: named means accepted.
         seed: parameters.map(|parameters| parameters.get("seed").is_some()),
         negative_prompt: None,
+        seamless: None,
+        seamless_blocker: None,
         png_by_name,
     }
 }

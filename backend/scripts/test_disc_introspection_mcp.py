@@ -1534,6 +1534,20 @@ class TaskExecPrincipalSurfaceTests(unittest.TestCase):
         self.assertEqual([body.get("model") for body in sent], [None, "a", "b"])
         self.assertEqual(len({body["idempotency_key"] for body in sent}), 3)
 
+    def test_media_seamless_is_sent_only_when_asked(self):
+        self.mod._set_current_disc_id("d-media")
+        with mock.patch.object(
+            self.mod, "_http", return_value={"success": True, "data": {"job_id": "j"}}
+        ) as http:
+            for seamless in (None, False, True):
+                self.mod.call_media_generate(
+                    {"modality": "image", "prompt": "a tile", "seamless": seamless}
+                )
+        sent = _bodies_for(http, "/api/media/generate")
+        self.assertEqual([body.get("seamless") for body in sent], [None, None, True])
+        self.assertEqual(sent[0]["idempotency_key"], sent[1]["idempotency_key"])
+        self.assertNotEqual(sent[1]["idempotency_key"], sent[2]["idempotency_key"])
+
     def test_media_text_to_avoid_keeps_an_empty_one(self):
         self.mod._set_current_disc_id("d-media")
         with mock.patch.object(

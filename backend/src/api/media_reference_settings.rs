@@ -39,6 +39,8 @@ pub fn resolve(
         transparent_background: None,
         seed: None,
         negative_prompt: None,
+        seamless: None,
+        seamless_blocker: None,
         png_by_name: false,
     });
     let mut support = caps
@@ -84,6 +86,7 @@ pub fn resolve(
     if !local {
         // No adapter sends one yet: it would be dropped, and the result billed.
         caps.negative_prompt = Some(false);
+        caps.seamless = Some(false);
     }
     if local {
         caps.seed = Some(true);
