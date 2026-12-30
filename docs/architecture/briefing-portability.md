@@ -28,8 +28,8 @@ therefore carries its briefing and options without the original database.
 When closed project answers are absent or unreadable, the project-doc hook
 keeps an existing generated `project.md`; a newly installed template still
 gets its default fields filled. The report exposes `kept_without_answers`.
-[src: file: backend/src/api/audit/full.rs:934-939#sync_briefing_file]
-[src: file: backend/src/api/audit/full.rs:1051-1063#fill_project_doc_for_audit]
+[src: file: backend/src/api/audit/full.rs:940-945#sync_briefing_file]
+[src: file: backend/src/api/audit/full.rs:1057-1069#fill_project_doc_for_audit]
 [src: file: backend/src/api/audit/project_doc.rs#ProjectDocReport]
 [src: file: backend/src/api/audit/project_doc.rs#fill_project_doc_for_audit]
 [src: file: backend/src/api/audit/project_doc.rs#write_project_page]

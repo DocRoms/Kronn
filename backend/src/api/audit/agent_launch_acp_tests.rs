@@ -390,6 +390,7 @@ fn launch_with(
                 axum::extract::State(state),
                 axum::extract::Path(id),
                 axum::Json(LaunchAuditRequest {
+                    model: None,
                     agent,
                     connection_id: None,
                     tier: None,
@@ -420,6 +421,7 @@ fn launch_with(
                     axum::extract::State(state),
                     axum::extract::Path(id),
                     axum::Json(PartialAuditRequest {
+                        model: None,
                         agent,
                         connection_id: None,
                         tier: None,
@@ -2114,6 +2116,7 @@ async fn a_resume_with_no_source_change_does_not_warn_that_the_sources_changed()
         axum::extract::State(state.clone()),
         axum::extract::Path("proj-fp".to_string()),
         axum::Json(LaunchAuditRequest {
+            model: None,
             agent: AgentType::OpenCode,
             connection_id: None,
             tier: None,

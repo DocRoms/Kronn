@@ -1296,6 +1296,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "349_workflow_edits_before",
         include_str!("sql/349_workflow_edits_before.sql"),
     ),
+    (
+        "350_audit_requested_model",
+        include_str!("sql/350_audit_requested_model.sql"),
+    ),
 ];
 
 /// Copy `config.toml` to `config.toml.backup.enc` (owner-only), encrypted whole

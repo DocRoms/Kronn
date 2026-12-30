@@ -29,6 +29,7 @@ async fn resume(state: &AppState, run_id: &str, redo_steps: Option<Vec<u32>>) ->
         axum::extract::State(state.clone()),
         axum::extract::Path(PROJECT_ID.to_string()),
         axum::Json(crate::models::LaunchAuditRequest {
+            model: None,
             agent: AgentType::ClaudeCode,
             connection_id: None,
             tier: None,

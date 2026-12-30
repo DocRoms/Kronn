@@ -257,7 +257,7 @@ The current spawn audit found these distinct Kronn-owned paths:
 | Explicit discussion summary | User-triggered summary path. [src: file: backend/src/api/disc_introspection.rs#generate_summary_on_demand] |
 | Workflow Agent helper | Normal attempts, retries, structured-output repair, current Ollama quality escalation, multi-agent review turns, and rollback Agent steps. [src: file: backend/src/workflows/steps.rs:648-950#run_agent_with_timeout@use] [src: file: backend/src/workflows/steps.rs#run_multi_agent_debate] [src: file: backend/src/workflows/runner.rs:4779-4880#execute_step_until] |
 | Full audit | Reasoning-tier filesystem audit. [src: file: backend/src/api/audit/full.rs:292-345#audit_tier] [src: file: backend/src/api/audit/full.rs:1934-1948#start] |
-| Drift audit | Reasoning-tier partial audit. [src: file: backend/src/api/audit/drift.rs:496-519#audit_tier] [src: file: backend/src/api/audit/drift.rs:1228-1238#start] |
+| Drift audit | Reasoning-tier partial audit. [src: file: backend/src/api/audit/drift.rs:498-521#audit_tier] [src: file: backend/src/api/audit/drift.rs:1245-1255#start] |
 
 Audits still refuse Vibe, which has no file tools Kronn can scope to the
 project; every HTTP provider is admitted since KT-924 and KT-980, a `Custom`

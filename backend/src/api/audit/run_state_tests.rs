@@ -417,6 +417,7 @@ async fn a_run_started_elsewhere_shows_from_the_repository_and_follows_a_rebase(
             .unwrap()
             .with_timezone(&chrono::Utc);
         let mut run = crate::models::AuditRun {
+            requested_model: None,
             id: id.into(),
             project_id: "p1".into(),
             kind: "Full".into(),

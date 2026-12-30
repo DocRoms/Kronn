@@ -155,6 +155,7 @@ async fn prompt_of(kind: Kind, linked: bool) -> (String, tempfile::TempDir) {
                 axum::extract::State(state.clone()),
                 axum::extract::Path(PROJECT_ID.to_string()),
                 axum::Json(LaunchAuditRequest {
+                    model: None,
                     agent: AgentType::ClaudeCode,
                     connection_id: None,
                     tier: None,

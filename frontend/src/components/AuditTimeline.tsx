@@ -118,7 +118,9 @@ export interface AuditTimelineProps {
   modelTiers: ModelTiersConfig | null | undefined;
   /** Named external API connection of the selected HTTP agent, if any. */
   selectedConnectionId: string | null;
-  onSelect: (agent: AgentType, tier: ModelTier, connectionId: string | null) => void;
+  /** The exact model chosen instead of the tier's. */
+  selectedModel?: string | null;
+  onSelect: (agent: AgentType, tier: ModelTier, connectionId: string | null, model: string | null) => void;
   briefingDone: boolean;
   onBriefingSaved: () => void;
   /** KT-999 — linked repos edited from the briefing form. */
@@ -141,7 +143,7 @@ export interface AuditTimelineProps {
   liveTotalTokens: number | null;
   /** Who runs the live audit, as the server reports it: shown and frozen in
    *  the agent panel, whichever client launched the audit. */
-  liveAuditor?: { agent: AgentType; tier: ModelTier; connectionId: string | null } | null;
+  liveAuditor?: { agent: AgentType; tier: ModelTier; connectionId: string | null; model?: string | null } | null;
   /** An older conversational briefing still open: resume it instead. */
   onResumeBriefingDiscussion: (() => void) | null;
   onCancel: () => void;
@@ -477,7 +479,7 @@ export function AuditTimeline(props: AuditTimelineProps) {
   const consolidationRedone = consolidationIndex !== undefined && redo.has(consolidationIndex)
     && [...redo].some(i => i !== consolidationIndex);
 
-  const { choices: agentChoices, connections } = useAuditAgentChoices(props.agents);
+  const { targets: agentTargets, connections } = useAuditAgentChoices(props.agents);
 
   // While an audit runs, the panel shows the agent that runs it and cannot
   // change: launching again would start a second audit on the same docs.
@@ -489,7 +491,7 @@ export function AuditTimeline(props: AuditTimelineProps) {
   const selectedTier: ModelTier | null = locked ? live?.tier ?? null : props.selectedTier;
   const selectedConnectionId = locked ? live?.connectionId ?? null : props.selectedConnectionId;
   const selectedConnection = connections.find(c => c.id === selectedConnectionId) ?? null;
-  const tierModel = (tier: ModelTier) => auditTierModel(tier, selected, selectedConnection, props.modelTiers);
+  const selectedModel = (locked ? live?.model : props.selectedModel) ?? null;
 
   const completedLocalRun = stepsLoaded && !loadFailed && latestRunStatus === 'Completed';
   const validated = auditStatus === 'Validated' && completedLocalRun;
@@ -564,8 +566,10 @@ export function AuditTimeline(props: AuditTimelineProps) {
   const auditedAgentLine = selected && selectedTier && (
     [
       selectedConnection?.display_name ?? AGENT_LABELS[selected] ?? selected,
-      `${MODEL_TIER_ICONS[selectedTier]} ${t(`disc.tier.${selectedTier}`)}`,
-      tierModel(selectedTier),
+      ...(selectedModel ? [selectedModel] : [
+        `${MODEL_TIER_ICONS[selectedTier]} ${t(`disc.tier.${selectedTier}`)}`,
+        auditTierModel(selectedTier, selected, selectedConnection, props.modelTiers),
+      ]),
     ].filter(Boolean).join(' · ')
   );
   const stepTotal = partialRun ? total : props.liveTotal;
@@ -595,7 +599,7 @@ export function AuditTimeline(props: AuditTimelineProps) {
   const briefingShown = !auditActive && !props.onResumeBriefingDiscussion && (briefingOpen ?? briefingFirst);
   const showSteps = stepsOpen ?? (auditActive || failed.length > 0);
   const canRelaunchFull = !auditActive && (runPending || audited) && !!props.onRelaunchFull;
-  const agentUsable = agentChoices.some(g => g.items.some(i => i.usable));
+  const agentUsable = agentTargets.length > 0;
 
   // The audit is done and only waits for a person: that comes before a check.
   const nextValidation = ((): 'open' | 'confirm' | null => {
@@ -809,17 +813,18 @@ export function AuditTimeline(props: AuditTimelineProps) {
         ) : (
           <>
             <AuditAgentPicker
-              choices={agentChoices}
-              line={auditedAgentLine || null}
+              targets={agentTargets}
               selected={selected}
               selectedTier={selectedTier ?? props.selectedTier}
               connectionId={selectedConnectionId}
-              tierModel={tierModel}
+              connectionLabel={selectedConnection?.display_name}
+              model={selectedModel}
+              modelTiers={props.modelTiers}
               onSelect={props.onSelect}
             />
             {props.selectionFromRun && selected && selectedTier && (
               <p className="audit-tl-hint" data-testid="audit-timeline-selection-from-run">
-                {t('auditTimeline.agent.fromRun', `${MODEL_TIER_ICONS[selectedTier]} ${t(`disc.tier.${selectedTier}`)}`)}
+                {t('auditTimeline.agent.fromRun', selectedModel ?? `${MODEL_TIER_ICONS[selectedTier]} ${t(`disc.tier.${selectedTier}`)}`)}
               </p>
             )}
             {props.selectionFromRun && props.selectionConnectionGone && selected && (

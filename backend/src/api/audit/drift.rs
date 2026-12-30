@@ -454,6 +454,7 @@ pub(crate) async fn partial_audit_opened(
         req.agent,
         req.tier,
         req.connection_id,
+        req.model,
         None,
         req.accept_unverified_agents.unwrap_or(false),
         opener,
@@ -472,6 +473,7 @@ pub(crate) async fn run_partial_pipeline(
     agent_type: AgentType,
     tier: Option<crate::models::ModelTier>,
     connection_id: Option<String>,
+    model: Option<String>,
     revalidation: Option<super::revalidate::RevalidationRun>,
     accept_unverified_agents: bool,
     opener: Option<crate::db::trust::TrustOrigin>,
@@ -517,6 +519,20 @@ pub(crate) async fn run_partial_pipeline(
     };
 
     let audit_tier = tier.unwrap_or(crate::models::ModelTier::Reasoning);
+    let model = match model
+        .as_deref()
+        .map(crate::models::setup::normalize_exact_model)
+        .transpose()
+    {
+        Ok(model) => model,
+        Err(error) => {
+            let msg = serde_json::json!({ "error": error });
+            let stream: SseStream = Box::pin(futures::stream::once(async move {
+                Ok::<_, Infallible>(Event::default().event("error").data(msg.to_string()))
+            }));
+            return Sse::new(stream);
+        }
+    };
     if !super::agent_can_audit(&agent_type) {
         let msg = serde_json::json!({
             "error": super::audit_refusal_message(&agent_type)
@@ -536,7 +552,7 @@ pub(crate) async fn run_partial_pipeline(
     )
     .await
     {
-        Ok(launcher) => launcher,
+        Ok(launcher) => launcher.with_model(model.clone()),
         Err(error) => {
             let msg = serde_json::json!({ "error": error });
             let stream: SseStream = Box::pin(futures::stream::once(async move {
@@ -776,6 +792,7 @@ pub(crate) async fn run_partial_pipeline(
                 agent_type.clone(),
                 audit_tier,
                 agent_launcher.connection_id(),
+                model.clone(),
             );
         }
 

@@ -68,7 +68,7 @@ disk lacks room or the copy fails, boot stops before any migration with a
 message saying so. `KRONN_MIGRATION_BACKUP=0` upgrades without a backup; use
 it only after taking a copy by hand. `[src: file: backend/src/db/migrations.rs#backup_before_migration]`
 The copy is taken only when a migration is pending, after the WAL is folded in
-and pinned. `[src: file: backend/src/db/migrations.rs:1745-1755#has_pending]`
+and pinned. `[src: file: backend/src/db/migrations.rs:1749-1759#has_pending]`
 
 ## Run retention and compaction
 

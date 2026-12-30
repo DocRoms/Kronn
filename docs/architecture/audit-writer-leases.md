@@ -54,7 +54,7 @@ skip accepted commits pending integration.
 [src: file: backend/src/api/audit/full.rs:275-277#audit_launch_refusal]
 [src: file: backend/src/api/audit/full.rs:427-448#audit_launch_refusal]
 [src: file: backend/src/api/audit/drift.rs:309-311#audit_launch_refusal]
-[src: file: backend/src/api/audit/drift.rs:563-589#audit_launch_refusal]
+[src: file: backend/src/api/audit/drift.rs:579-605#audit_launch_refusal]
 [src: file: backend/src/api/audit/revalidate.rs:768-770#audit_launch_refusal]
 [src: file: backend/src/api/audit/revalidate.rs:851-856#audit_launch_refusal]
 [src: file: frontend/src/hooks/useTemplateMergeOffer.ts#useTemplateMergeOffer]

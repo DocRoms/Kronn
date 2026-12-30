@@ -170,6 +170,7 @@ async fn run_security(state: &AppState) -> String {
         axum::extract::State(state.clone()),
         axum::extract::Path(PROJECT_ID.to_string()),
         axum::Json(crate::models::LaunchAuditRequest {
+            model: None,
             agent: AgentType::ClaudeCode,
             connection_id: None,
             tier: None,

@@ -41,6 +41,7 @@ fn fresh_conn() -> Connection {
                 tier TEXT,
                 connection_id TEXT,
                 documentary_notes TEXT,
+                requested_model TEXT,
                 agent_pgid INTEGER,
                 agent_started_marker TEXT
             );

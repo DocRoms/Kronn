@@ -343,6 +343,11 @@ pub async fn full_audit_opened(
             ));
         }
     }
+    // An exact model belongs to the connection it was chosen on.
+    let audit_model = match launch_model(&req, resumed_run.as_ref()) {
+        Ok(model) => model.filter(|_| connection_note.is_none()),
+        Err(error) => return sse_error(error),
+    };
     let agent_type = req.agent;
     if !super::agent_can_audit(&agent_type) {
         return sse_error(super::audit_refusal_message(&agent_type));
@@ -358,7 +363,7 @@ pub async fn full_audit_opened(
     )
     .await
     {
-        Ok(launcher) => launcher,
+        Ok(launcher) => launcher.with_model(audit_model.clone()),
         Err(error) => return sse_error(error),
     };
     let audit_connection_id = agent_launcher.connection_id();
@@ -691,6 +696,7 @@ pub async fn full_audit_opened(
             let pid = project_id.clone();
             let agent_name = agent_label.clone();
             let connection = audit_connection_id.clone();
+            let requested_model = audit_model.clone();
             let opener = opener.clone();
             let inherited_reads = fetch_tracker.saved();
             db.with_conn(move |conn| {
@@ -700,7 +706,7 @@ pub async fn full_audit_opened(
                 )?;
                 // With the row: a run stopped before its first step is resumable too.
                 crate::db::audit_runs::set_run_fetches(&tx, &run_id, &inherited_reads)?;
-                crate::db::audit_runs::set_run_launch(&tx, &run_id, audit_tier, connection.as_deref())?;
+                crate::db::audit_runs::set_run_launch(&tx, &run_id, audit_tier, connection.as_deref(), requested_model.as_deref())?;
                 if let Some(opener) = &opener {
                     crate::db::trust::record_opener(
                         &tx, crate::db::trust::Opened::Audit(&run_id), opener,
@@ -857,7 +863,7 @@ pub async fn full_audit_opened(
         // even when the SSE client (browser tab) went away.
         if let Ok(mut t) = audit_tracker.lock() {
             t.start_progress(&project_id, total_steps as u32, "full_audit");
-            t.set_auditor(&project_id, agent_type.clone(), audit_tier, audit_connection_id.clone());
+            t.set_auditor(&project_id, agent_type.clone(), audit_tier, audit_connection_id.clone(), audit_model.clone());
             // Phase 1 starts here; advance_step will update to "auditing"
             // once the assembled step chain begins. The intermediate installing
             // phase is visible by checking step_index == 0.
@@ -3739,7 +3745,7 @@ pub async fn full_audit_opened(
             ],
             directive_ids: vec![],
             tier: audit_tier,
-            model: None,
+            model: audit_model.clone(),
             pin_first_message: true,
             archived: false,
             pinned: false,
@@ -4500,6 +4506,22 @@ pub(crate) fn launch_footing(
     }
     let from_run = inherited.is_some();
     (tier, inherited, from_run)
+}
+
+/// The exact model a launch runs on: the request's own, else the one of the run
+/// it resumes. A request naming a tier, an agent or a connection of its own has
+/// made its choice: it never inherits a model picked for another one.
+pub(crate) fn launch_model(
+    req: &crate::models::LaunchAuditRequest,
+    resumed: Option<&crate::models::AuditRun>,
+) -> Result<Option<String>, String> {
+    if let Some(model) = req.model.as_deref() {
+        return crate::models::setup::normalize_exact_model(model).map(Some);
+    }
+    Ok(resumed
+        .filter(|run| req.tier.is_none() && run.agent_type == format!("{:?}", req.agent))
+        .filter(|run| req.connection_id.is_none() || req.connection_id == run.connection_id)
+        .and_then(|run| run.requested_model.clone()))
 }
 
 pub(crate) fn resolve_resume_row(
@@ -5872,6 +5894,30 @@ mod resume_resolution_tests {
             super::launch_footing(&other_conn, Some(&http)).1.as_deref(),
             Some("conn-b")
         );
+    }
+
+    #[test]
+    fn a_resume_keeps_the_exact_model_only_when_it_names_nothing_of_its_own() {
+        let mut http = run("Full", "Interrupted", "p1", 4);
+        http.agent_type = "LiteLlm".into();
+        http.connection_id = Some("conn-a".into());
+        http.requested_model = Some("lab/exact".into());
+        let model = |req: &crate::models::LaunchAuditRequest| super::launch_model(req, Some(&http));
+        let kept = Ok(Some("lab/exact".to_string()));
+        assert_eq!(model(&request("LiteLlm", None, None)), kept);
+        assert_eq!(model(&request("LiteLlm", None, Some("conn-a"))), kept);
+        for other in [
+            request("LiteLlm", Some("economy"), None),
+            request("LiteLlm", None, Some("conn-b")),
+            request("ClaudeCode", None, None),
+        ] {
+            assert_eq!(model(&other), Ok(None));
+        }
+        let mut named = request("LiteLlm", Some("economy"), None);
+        named.model = Some(" lab/other ".into());
+        assert_eq!(model(&named), Ok(Some("lab/other".into())));
+        named.model = Some("-c".into());
+        assert!(model(&named).is_err());
     }
 
     #[test]

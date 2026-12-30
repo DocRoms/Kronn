@@ -172,6 +172,7 @@ async fn launch_full(
         axum::extract::State(state.clone()),
         axum::extract::Path(PROJECT_ID.to_string()),
         axum::Json(crate::models::LaunchAuditRequest {
+            model: None,
             agent: AgentType::ClaudeCode,
             connection_id: None,
             tier: None,
@@ -1221,6 +1222,7 @@ async fn a_launch_that_would_ignore_a_resumable_run_is_refused_unless_fresh() {
         axum::extract::State(fx.state.clone()),
         axum::extract::Path(PROJECT_ID.to_string()),
         axum::Json(crate::models::PartialAuditRequest {
+            model: None,
             agent: AgentType::ClaudeCode,
             connection_id: None,
             tier: None,
@@ -1410,6 +1412,7 @@ async fn a_full_audit_goes_on_after_the_session_that_launched_it_is_closed() {
         axum::extract::State(state.clone()),
         axum::extract::Path(PROJECT_ID.to_string()),
         axum::Json(crate::models::LaunchAuditRequest {
+            model: None,
             agent: AgentType::ClaudeCode,
             connection_id: None,
             tier: None,
@@ -1695,6 +1698,7 @@ async fn a_reaudit_keeps_human_td_decisions_and_a_refresh_says_it_is_single_agen
         axum::extract::State(fx.state.clone()),
         axum::extract::Path(PROJECT_ID.to_string()),
         axum::Json(crate::models::PartialAuditRequest {
+            model: None,
             agent: AgentType::ClaudeCode,
             connection_id: None,
             tier: None,
@@ -1766,6 +1770,7 @@ async fn a_partial_refresh_hands_back_and_records_the_advice_like_full() {
         axum::extract::State(state.clone()),
         axum::extract::Path(PROJECT_ID.to_string()),
         axum::Json(crate::models::PartialAuditRequest {
+            model: None,
             agent: AgentType::ClaudeCode,
             connection_id: None,
             tier: None,
@@ -2102,6 +2107,7 @@ async fn partial_refresh(state: &AppState, steps: Vec<usize>) -> String {
         axum::extract::State(state.clone()),
         axum::extract::Path(PROJECT_ID.to_string()),
         axum::Json(crate::models::PartialAuditRequest {
+            model: None,
             agent: AgentType::ClaudeCode,
             connection_id: None,
             tier: None,
@@ -2616,6 +2622,7 @@ async fn the_validation_room_of_an_agent_s_audit_is_held_to_its_level() {
             axum::extract::State(state.clone()),
             axum::extract::Path(PROJECT_ID.to_string()),
             axum::Json(crate::models::LaunchAuditRequest {
+                model: None,
                 agent: AgentType::ClaudeCode,
                 connection_id: None,
                 tier: None,

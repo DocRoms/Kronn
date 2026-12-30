@@ -139,6 +139,8 @@ pub struct AuditAgentLauncher {
         crate::models::ExternalApiConnection,
         crate::agents::runner::ExternalHttpRuntime,
     )>,
+    /// The exact model the user picked, instead of the tier's (KT-2753).
+    model: Option<String>,
     /// The models every step of the run reported serving (KT-997).
     provenance: crate::agents::provenance::AgentProvenanceCapture,
     /// The run this launcher serves, once its row exists (KT-1324): the
@@ -187,6 +189,7 @@ impl AuditAgentLauncher {
             full_access,
             opener: None,
             connection: None,
+            model: None,
             provenance: Default::default(),
             run_id: std::sync::OnceLock::new(),
             project_id: std::sync::OnceLock::new(),
@@ -282,6 +285,22 @@ impl AuditAgentLauncher {
         Ok(launcher)
     }
 
+    /// Run every step on this exact model; `None` keeps the tier's.
+    pub(super) fn with_model(mut self, model: Option<String>) -> Self {
+        self.model = model;
+        self
+    }
+
+    /// The model asked for over the agent's own tier settings: the user's exact
+    /// one, else the one the named connection gives the tier.
+    fn model_override(&self, tier: ModelTier) -> Option<String> {
+        self.model.clone().or_else(|| {
+            self.connection.as_ref().and_then(|(connection, _)| {
+                crate::http_transport::connection_tier_model(connection, tier)
+            })
+        })
+    }
+
     /// The connection a validation discussion must keep using after the audit.
     pub(super) fn connection_id(&self) -> Option<String> {
         self.connection
@@ -292,10 +311,8 @@ impl AuditAgentLauncher {
     /// The model a step asks its provider for, as [`Self::start`] resolves it.
     /// `None`: the agent's own default.
     pub(super) fn step_model(&self, agent: &AgentType, tier: ModelTier) -> Option<String> {
-        let connection = self.connection.as_ref().and_then(|(connection, _)| {
-            crate::http_transport::connection_tier_model(connection, tier)
-        });
-        runner::effective_model_flag(connection.as_deref(), agent, tier, Some(&self.model_tiers))
+        let model = self.model_override(tier);
+        runner::effective_model_flag(model.as_deref(), agent, tier, Some(&self.model_tiers))
     }
 
     /// The run's model as recorded on `audit_runs.model`: observed by any of its
@@ -309,9 +326,7 @@ impl AuditAgentLauncher {
         if !observed.is_empty() {
             return run_model_label(&observed, None);
         }
-        let configured = match self.connection.as_ref().and_then(|(connection, _)| {
-            crate::http_transport::connection_tier_model(connection, tier)
-        }) {
+        let configured = match self.model_override(tier) {
             Some(model) => Some(model),
             None => runner::configured_model_flag(agent, tier, Some(&self.model_tiers)),
         };
@@ -479,6 +494,7 @@ impl AuditAgentLauncher {
                 access: access.as_ref(),
                 tier,
                 model_tiers: Some(&self.model_tiers),
+                model_override: self.model.as_deref(),
                 // A CLI agent reaches the project through its own filesystem;
                 // native tools stay absent rather than inherited by omission.
                 tools: None,
@@ -495,9 +511,7 @@ impl AuditAgentLauncher {
         // The resolved path, not the stored one: inside a container the stored
         // host path does not exist, and the runner reads the project's docs from it.
         let resolved = project_path.to_string_lossy();
-        let connection_model = self.connection.as_ref().and_then(|(connection, _)| {
-            crate::http_transport::connection_tier_model(connection, tier)
-        });
+        let model = self.model_override(tier);
         runner::start_agent_with_config(AgentStartConfig {
             provenance: Some(self.provenance.clone()),
             activity,
@@ -516,7 +530,7 @@ impl AuditAgentLauncher {
             ollama_context_overrides: Some(&http.ollama_context_overrides),
             http_request_timeout: Some(http.request_timeout),
             external_http: self.connection.as_ref().map(|(_, runtime)| runtime),
-            model_override: connection_model.as_deref(),
+            model_override: model.as_deref(),
             cancel_token: cancel,
             ..AgentStartConfig::new(agent_type, &resolved, prompt, tokens, registered)
         })

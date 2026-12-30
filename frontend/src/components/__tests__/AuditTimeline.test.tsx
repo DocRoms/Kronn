@@ -1,5 +1,6 @@
 // KT-977 — the audit tab as a timeline.
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { pickAuditTier } from '../../test/auditAgentPicker';
 import { render, screen, fireEvent, act, waitFor, within } from '@testing-library/react';
 import type { ReactElement } from 'react';
 import fr from '../../lib/i18n/locales/fr';
@@ -297,13 +298,13 @@ describe('AuditTimeline', () => {
     expect(await screen.findByText(fr['auditTimeline.audit.consolidationNote']!)).toBeInTheDocument();
   });
 
-  it('groups agents and warns for an HTTP agent, a local model and a lower tier', async () => {
+  it('offers the shared agent list and warns for an HTTP agent, a local model and a lower tier', async () => {
     const p = props();
     const { rerender } = wrap(<AuditTimeline {...p} />);
     expect(screen.queryByTestId('audit-timeline-agent-warning')).toBeNull();
 
-    fireEvent.click(screen.getByRole('button', { name: /^LiteLLM/ }));
-    expect(p.onSelect).toHaveBeenCalledWith('LiteLlm', 'reasoning', null);
+    pickAuditTier('LiteLLM', 'reasoning');
+    expect(p.onSelect).toHaveBeenCalledWith('LiteLlm', 'reasoning', null, null);
 
     rerender(<I18nProvider><AuditTimeline {...props({ selectedAgent: 'LiteLlm' })} /></I18nProvider>);
     const httpWarning = screen.getByTestId('audit-timeline-agent-warning');
@@ -314,7 +315,7 @@ describe('AuditTimeline', () => {
     const warning = screen.getByTestId('audit-timeline-agent-warning');
     expect(warning.querySelectorAll('p')).toHaveLength(2);
     fireEvent.click(warning.querySelector('button')!);
-    expect(local.onSelect).toHaveBeenCalledWith('Ollama', 'reasoning', null);
+    expect(local.onSelect).toHaveBeenCalledWith('Ollama', 'reasoning', null, null);
   });
 
   it('lists named connections as HTTP agents and selects one with its id (KT-980)', async () => {
@@ -325,8 +326,10 @@ describe('AuditTimeline', () => {
     }] as never);
     const p = props();
     const { rerender } = wrap(<AuditTimeline {...p} />);
-    fireEvent.click(await screen.findByRole('button', { name: /^OpenRouter perso/ }));
-    expect(p.onSelect).toHaveBeenCalledWith('Custom', 'reasoning', 'conn-or');
+    await waitFor(() => expect(externalApi.list).toHaveBeenCalled());
+    await act(async () => {});
+    pickAuditTier('OpenRouter perso', 'reasoning');
+    expect(p.onSelect).toHaveBeenCalledWith('Custom', 'reasoning', 'conn-or', null);
 
     rerender(<I18nProvider><AuditTimeline {...props({ selectedAgent: 'Custom', selectedConnectionId: 'conn-or' })} /></I18nProvider>);
     expect(await screen.findByText('or/reasoning')).toBeInTheDocument();

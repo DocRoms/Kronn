@@ -60,7 +60,7 @@
 .audit-tl-progress { height: 6px; border-radius: var(--kr-radius-pill); background: var(--kr-bg-elevated); overflow: hidden; }
 .audit-tl-progress > div { height: 100%; background: var(--kr-accent); }
 
-/* What opens on demand: the agent, the notes, the history. */
+/* What opens on demand: the notes, the history. */
 .audit-tl-fold > summary {
   display: flex;
   align-items: center;
@@ -77,30 +77,7 @@
 .audit-tl-fold-body { display: flex; flex-direction: column; gap: var(--kr-space-3); padding-top: var(--kr-space-2); }
 .audit-tl-fold-body details { font-size: var(--kr-type-sm); color: var(--kr-text-secondary); }
 
-.audit-tl-agent-change { color: var(--kr-accent-text); }
-.audit-tl-agent[open] .audit-tl-agent-change { display: none; }
-.audit-tl-agent-group { display: flex; flex-direction: column; gap: var(--kr-space-2); }
-.audit-tl-agent-group h4 { margin: 0; font-size: var(--kr-type-sm); font-weight: 600; color: var(--kr-text-secondary); }
-.audit-tl-agent-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: var(--kr-space-2); }
-.audit-tl-choice {
-  display: flex;
-  flex-direction: column;
-  gap: var(--kr-space-1);
-  min-height: var(--kr-control-h-lg);
-  padding: var(--kr-space-2) var(--kr-space-3);
-  border: 1px solid var(--kr-border-medium);
-  border-radius: var(--kr-radius-control);
-  background: var(--kr-bg-surface);
-  color: var(--kr-text-secondary);
-  font-size: var(--kr-type-md);
-  text-align: left;
-  cursor: pointer;
-}
-.audit-tl-choice:hover:not(:disabled) { background: var(--kr-bg-hover-strong); }
-.audit-tl-choice.is-on { border-color: var(--kr-accent); background: var(--kr-accent-bg-strong); color: var(--kr-text-primary); }
-.audit-tl-choice:disabled { opacity: 0.45; cursor: not-allowed; }
-.audit-tl-choice-head { display: flex; justify-content: space-between; align-items: center; gap: var(--kr-space-2); font-weight: 600; }
-.audit-tl-choice-hint { font-size: var(--kr-type-sm); color: var(--kr-text-muted); font-weight: 400; overflow-wrap: anywhere; }
+.audit-tl-agent { display: flex; align-items: center; flex-wrap: wrap; gap: var(--kr-space-2); }
 
 /* Briefing, audit, validation. */
 .audit-tl-lines { list-style: none; gap: 0; padding-block: var(--kr-space-2); }
@@ -142,7 +119,7 @@
 .audit-tl-tag.is-failed, .audit-tl-tag.is-todo { background: rgba(var(--kr-error-rgb), 0.14); color: var(--kr-error); }
 .audit-tl-tag.is-warned { background: rgba(var(--kr-warning-rgb), 0.13); color: var(--kr-warning); }
 .audit-tl-tag.is-accepted { color: var(--kr-success); }
-.audit-tl-tag.is-running, .audit-tl-tag.is-reco { background: var(--kr-accent-bg-strong); color: var(--kr-accent-text); }
+.audit-tl-tag.is-running { background: var(--kr-accent-bg-strong); color: var(--kr-accent-text); }
 
 /* The steps. */
 .audit-tl-group { border-top: 1px solid var(--kr-border); }

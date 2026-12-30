@@ -1535,6 +1535,10 @@ agent?: AgentType, tier?: ModelTier,
  */
 connection_id?: string,
 /**
+ * The exact model chosen for the run, instead of its tier's.
+ */
+model?: string,
+/**
  * The running step's latest actions, for users who think a long step is
  * stuck. In memory only, already sanitized and bounded.
  */
@@ -1682,7 +1686,11 @@ tier?: string,
 /**
  * KT-1320 — the named API connection the run's HTTP agent used, if any.
  */
-connection_id?: string, };
+connection_id?: string,
+/**
+ * KT-2753 — the exact model chosen for the run; absent when it used its tier's.
+ */
+requested_model?: string, };
 
 /**
  * An audit run's tokens and cost per phase and in total (KT-1084).
@@ -6966,6 +6974,10 @@ validation_max_timeout_secs?: number, };
 
 export type LaunchAuditRequest = { agent: AgentType,
 /**
+ * The exact model to run on, instead of the tier's (KT-2753).
+ */
+model?: string,
+/**
  * KT-980 — the named external API connection an HTTP agent uses. Required
  * for a `Custom` agent; for LiteLLM or NVIDIA it picks one of several.
  */
@@ -8910,6 +8922,10 @@ next_path: string, max_pages?: number | null, } | { "type": "LinkHeader", page_s
 has_more_path: string, max_pages?: number | null, };
 
 export type PartialAuditRequest = { agent: AgentType,
+/**
+ * The exact model to run on, instead of the tier's (KT-2753).
+ */
+model?: string,
 /**
  * KT-980 — the named external API connection an HTTP agent uses. Required
  * for a `Custom` agent; for LiteLLM or NVIDIA it picks one of several.
@@ -11392,6 +11408,10 @@ export type RetryAgentDispatchResponse = { dispatch_id: string, trigger_message_
 export type RetryConfig = { max_retries: number, backoff: string, };
 
 export type RevalidateAuditRequest = { agent: AgentType,
+/**
+ * The exact model to run on, instead of the tier's (KT-2753).
+ */
+model?: string,
 /**
  * Apply only deterministic citation repairs, even when agent work remains.
  * Omitted or false preserves the existing combined reverification flow.

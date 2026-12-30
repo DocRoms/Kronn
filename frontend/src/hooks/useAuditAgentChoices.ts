@@ -1,28 +1,14 @@
 import { useEffect, useMemo, useState } from 'react';
 import { externalApi, type ExternalApiConnectionView } from '../lib/api';
 import { canRunAudit } from '../lib/agentCapabilities';
-import { connectionAgent } from '../lib/auditLaunchChoice';
-import { AGENT_LABELS, isUsable } from '../lib/constants';
+import { externalAgentTargets } from '../lib/externalAgentIdentity';
+import type { AgentSwitchTarget } from '../components/AgentSwitchPicker';
 import type { AgentDetection, AgentType, ModelTier, ModelTiersConfig } from '../types/generated';
 
 const LOCAL_AGENTS = new Set<AgentType>(['Ollama']);
 const HTTP_AGENTS = new Set<AgentType>(['LiteLlm', 'Nvidia', 'Custom']);
 
 export type AuditAgentKind = 'cli' | 'http' | 'local';
-
-export interface AuditAgentChoice {
-  key: string;
-  agent: AgentType;
-  label: string;
-  usable: boolean;
-  kind: AuditAgentKind;
-  connection: ExternalApiConnectionView | null;
-}
-
-export interface AuditAgentGroup {
-  kind: AuditAgentKind;
-  items: AuditAgentChoice[];
-}
 
 const TIER_KEY: Partial<Record<AgentType, keyof ModelTiersConfig>> = {
   ClaudeCode: 'claude_code', Codex: 'codex', OpenCode: 'open_code', GeminiCli: 'gemini_cli',
@@ -57,25 +43,16 @@ export function useAuditAgentChoices(agents: AgentDetection[]) {
     return () => { alive = false; };
   }, []);
 
-  const choices = useMemo<AuditAgentGroup[]>(() => {
+  const targets = useMemo<AgentSwitchTarget[]>(() => {
+    const named = externalAgentTargets(connections)
+      .map(({ agent, connectionId, label, modelTiers }) => ({ agent, connectionId, label, modelTiers }));
     // A named connection replaces the bare provider slot of the same preset.
-    const connected = new Set(connections.map(c => connectionAgent(c)));
-    const detected: AuditAgentChoice[] = agents
-      .filter(a => canRunAudit(a) || (!isUsable(a) && auditAgentKind(a.agent_type) === 'cli' && a.agent_type !== 'Vibe'))
-      .filter(a => !(HTTP_AGENTS.has(a.agent_type) && connected.has(a.agent_type)))
-      .map(a => ({
-        key: a.agent_type, agent: a.agent_type, label: AGENT_LABELS[a.agent_type] ?? a.name,
-        usable: canRunAudit(a), kind: auditAgentKind(a.agent_type), connection: null,
-      }));
-    const named: AuditAgentChoice[] = connections.map(c => ({
-      key: `conn:${c.id}`, agent: connectionAgent(c), label: c.display_name,
-      usable: !!c.endpoint, kind: 'http', connection: c,
-    }));
-    const all = [...detected, ...named];
-    return (['cli', 'http', 'local'] as const)
-      .map(kind => ({ kind, items: all.filter(e => e.kind === kind) }))
-      .filter(g => g.items.length > 0);
+    const connected = new Set(named.map(target => target.agent));
+    const detected = agents
+      .filter(agent => canRunAudit(agent) && !(HTTP_AGENTS.has(agent.agent_type) && connected.has(agent.agent_type)))
+      .map(agent => ({ agent: agent.agent_type }));
+    return [...detected, ...named];
   }, [agents, connections]);
 
-  return { choices, connections };
+  return { targets, connections };
 }

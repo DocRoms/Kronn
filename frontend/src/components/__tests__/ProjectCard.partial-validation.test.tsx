@@ -9,6 +9,7 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, act, fireEvent, screen, within } from '@testing-library/react';
+import { pickAuditTier } from '../../test/auditAgentPicker';
 import { buildApiMock } from '../../test/apiMock';
 
 vi.mock('../../lib/api', () => buildApiMock());
@@ -338,8 +339,7 @@ describe('ProjectCard — full audit step_error visibility', () => {
     // The briefing is saved (KT-1192 gate): the tracker tip, meant for before it, is gone.
     expect(screen.queryByTestId('audit-tracker-prerequisite')).toBeNull();
     expect(container.querySelector('select')).toBeNull();
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /^Codex/ })); });
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /disc\.tier\.economy/ })); });
+    pickAuditTier('Codex', 'economy');
     const btn = await screen.findByText(/audit.startFullAudit/);
     await act(async () => { fireEvent.click(btn); await Promise.resolve(); });
     expect(captured).not.toBeNull();

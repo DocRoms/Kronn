@@ -107,6 +107,7 @@ impl AuditTracker {
                 agent: None,
                 tier: None,
                 connection_id: None,
+                model: None,
                 recent_activity: None,
                 step_breakdown: None,
             },
@@ -120,11 +121,13 @@ impl AuditTracker {
         agent: crate::models::AgentType,
         tier: crate::models::ModelTier,
         connection_id: Option<String>,
+        model: Option<String>,
     ) {
         if let Some(entry) = self.progress.get_mut(project_id) {
             entry.agent = Some(agent);
             entry.tier = Some(tier);
             entry.connection_id = connection_id;
+            entry.model = model;
         }
     }
 

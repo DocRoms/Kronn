@@ -231,6 +231,7 @@ async fn a_partial_refresh_of_a_dot_ai_project_rewrites_its_section_there() {
         axum::extract::State(h.state.clone()),
         axum::extract::Path(PROJECT_ID.to_string()),
         axum::Json(crate::models::PartialAuditRequest {
+            model: None,
             agent: AgentType::ClaudeCode,
             connection_id: None,
             tier: None,
@@ -322,6 +323,7 @@ async fn a_revalidation_of_a_dot_ai_project_finds_and_fixes_its_citations_there(
         axum::extract::State(h.state.clone()),
         axum::extract::Path(PROJECT_ID.to_string()),
         axum::Json(crate::models::RevalidateAuditRequest {
+            model: None,
             deterministic_only: None,
             accept_unverified_agents: None,
             agent: AgentType::ClaudeCode,
@@ -423,6 +425,7 @@ async fn provenance_citations_td_review_and_step_8_follow_a_dot_ai_root() {
         axum::extract::State(h.state.clone()),
         axum::extract::Path(PROJECT_ID.to_string()),
         axum::Json(crate::models::PartialAuditRequest {
+            model: None,
             agent: AgentType::ClaudeCode,
             connection_id: None,
             tier: None,
@@ -767,6 +770,7 @@ async fn launch_route_fresh(h: &Harness, bridge: bool, fresh: Option<bool>) -> S
         axum::extract::Path(PROJECT_ID.to_string()),
         caller,
         axum::Json(crate::models::LaunchAuditRequest {
+            model: None,
             agent: AgentType::ClaudeCode,
             connection_id: None,
             tier: None,
@@ -938,6 +942,7 @@ async fn an_ai_folder_is_migrated_first_or_refused_as_human_docs() {
         axum::extract::State(h.state.clone()),
         axum::extract::Path(PROJECT_ID.to_string()),
         axum::Json(crate::models::PartialAuditRequest {
+            model: None,
             agent: AgentType::ClaudeCode,
             connection_id: None,
             tier: None,
@@ -1664,6 +1669,7 @@ async fn partial_and_revalidation_wait_for_the_choice_on_human_docs() {
         axum::extract::State(h.state.clone()),
         axum::extract::Path(PROJECT_ID.to_string()),
         axum::Json(crate::models::PartialAuditRequest {
+            model: None,
             agent: AgentType::ClaudeCode,
             connection_id: None,
             tier: None,
@@ -1677,6 +1683,7 @@ async fn partial_and_revalidation_wait_for_the_choice_on_human_docs() {
         axum::extract::State(h.state.clone()),
         axum::extract::Path(PROJECT_ID.to_string()),
         axum::Json(crate::models::RevalidateAuditRequest {
+            model: None,
             deterministic_only: Some(true),
             accept_unverified_agents: None,
             agent: AgentType::ClaudeCode,
