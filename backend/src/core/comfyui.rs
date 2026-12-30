@@ -533,6 +533,31 @@ pub enum HistoryState {
     Failed(String),
 }
 
+/// How long ComfyUI worked on a job, from its own marks: the wait in its queue is
+/// not counted. `None` when a version does not date them.
+pub fn execution_ms(entry: &Value) -> Option<u64> {
+    let mark = |name: &str| {
+        entry["status"]["messages"]
+            .as_array()?
+            .iter()
+            .find(|message| message[0].as_str() == Some(name))?[1]["timestamp"]
+            .as_u64()
+    };
+    mark("execution_success")?.checked_sub(mark("execution_start")?)
+}
+
+/// What ComfyUI's errors start with when it is ComfyUI itself that is gone, not
+/// one generation that failed.
+const DOWN: [&str; 3] = [
+    "ComfyUI does not answer at",
+    "ComfyUI is not reachable at",
+    "ComfyUI stopped answering at",
+];
+
+pub fn is_down(error: &str) -> bool {
+    DOWN.iter().any(|start| error.starts_with(start))
+}
+
 /// Reads `/history/<prompt_id>`: `{}` while the job runs, then one entry with
 /// `status` and `outputs`.
 pub fn parse_history(prompt_id: &str, body: &str) -> Result<HistoryState> {

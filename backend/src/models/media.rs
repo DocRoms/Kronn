@@ -328,6 +328,10 @@ pub struct MediaRecipe {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub workflow: Option<crate::core::comfyui::ComfyFamily>,
+    /// How long the source worked on it. Absent until it is done.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
+    pub took_ms: Option<u64>,
 }
 
 /// Cost of one generation, as the provider declared it.

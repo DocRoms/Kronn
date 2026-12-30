@@ -85,3 +85,10 @@ export function mediaRunDetails(result: unknown): MediaRunDetails | null {
       ? { referenceMode } : {}),
   };
 }
+
+const ANCHOR = 'kronn-media-anchor:';
+
+/** KT-2757 — the batch a message stands for, if it stands for one. */
+export function mediaBatchOf(sourceMessageId: string | null | undefined): string | null {
+  return sourceMessageId?.startsWith(`${ANCHOR}mbatch-`) ? sourceMessageId.slice(ANCHOR.length) : null;
+}

@@ -2425,9 +2425,19 @@ pub fn build_router_with_auth(state: AppState, enable_auth: bool) -> Router {
             get(api::discussion_weight::get_one),
         )
         // ── Media generation (image / video) ──
-        .route("/api/media/generate", post(api::media::generate))
-        .route("/api/media/jobs/{id}", get(api::media::get_job))
-        .route("/api/media/jobs/{id}/cancel", post(api::media::cancel_job))
+        .route(
+            "/api/media/generate",
+            post(api::media_batch::generate_route),
+        )
+        .route("/api/media/jobs/{id}", get(api::media_batch::read_route))
+        .route(
+            "/api/media/jobs/{id}/cancel",
+            post(api::media_batch::cancel_route),
+        )
+        .route(
+            "/api/media/local-limit",
+            get(api::media_batch::get_local_limit).put(api::media_batch::set_local_limit),
+        )
         .route("/api/media/costs", get(api::media::spend))
         .route("/api/media/estimate", get(api::media::estimate))
         .route(

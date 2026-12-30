@@ -122,7 +122,9 @@ async fn submit(
             // Stamped BEFORE the billable request leaves, and committed, so a
             // crash in flight cannot look like "never submitted".
             mark_attempt(db, &job.id, now).await?;
+            let sent = std::time::Instant::now();
             let text = send_json(ctx.client, &url, ctx.api_key, &body).await?;
+            let took_ms = Some(sent.elapsed().as_millis() as u64);
             let response = match ctx.codec.parse_image_response(&text) {
                 Ok(response) => response,
                 Err(e) => {
@@ -143,8 +145,11 @@ async fn submit(
                 ctx,
                 job,
                 bytes,
-                response.cost,
-                response.generation_id.as_deref(),
+                Delivered {
+                    cost: response.cost,
+                    generation_id: response.generation_id,
+                    took_ms,
+                },
                 now,
             )
             .await?;
@@ -240,6 +245,7 @@ async fn poll(
             urls,
             cost,
             generation_id,
+            took_ms,
         }) => {
             let download = urls
                 .first()
@@ -250,7 +256,17 @@ async fn poll(
             // and the credential travels only where that policy vouches for.
             let cleared = validate_asset_url(&download, ctx.base, &ctx.codec.asset_host_policy())?;
             let bytes = download_asset(&cleared, ctx.api_key, DOWNLOAD_PUBLIC).await?;
-            persist(db, ctx, job, bytes, cost, generation_id.as_deref(), now).await?;
+            // A source that does not say is timed from the moment it was asked.
+            let took_ms = took_ms.or_else(|| {
+                let since = Utc::now() - job.submit_attempted_at?;
+                u64::try_from(since.num_milliseconds()).ok()
+            });
+            let delivered = Delivered {
+                cost,
+                generation_id,
+                took_ms,
+            };
+            persist(db, ctx, job, bytes, delivered, now).await?;
             Ok(MediaJobStatus::Completed)
         }
         Ok(MediaPollState::Failed { message }) => {
@@ -267,14 +283,20 @@ async fn poll(
     }
 }
 
+/// What the source said about a finished generation, besides its file.
+struct Delivered {
+    cost: Option<MediaCost>,
+    generation_id: Option<String>,
+    took_ms: Option<u64>,
+}
+
 /// Stores the asset as a context file and settles the job.
 async fn persist(
     db: &Database,
     ctx: MediaContext<'_>,
     job: &MediaJob,
     bytes: Vec<u8>,
-    cost: Option<MediaCost>,
-    generation_id: Option<&str>,
+    delivered: Delivered,
     now: DateTime<Utc>,
 ) -> Result<()> {
     let discussion_id = job
@@ -305,7 +327,6 @@ async fn persist(
 
     let job_id = job.id.clone();
     let anchor = job.message_id.clone();
-    let generation_id = generation_id.map(str::to_string);
     let rendered_for_db = rendered.clone();
     let file_id_for_db = file_id.clone();
     db.with_conn(move |conn| {
@@ -336,8 +357,9 @@ async fn persist(
             Completion {
                 context_file_id: &file_id_for_db,
                 rendered: &rendered_for_db,
-                cost,
-                generation_id: generation_id.as_deref(),
+                cost: delivered.cost,
+                generation_id: delivered.generation_id.as_deref(),
+                took_ms: delivered.took_ms,
             },
             now,
         )?;
@@ -610,6 +632,8 @@ pub async fn tick(state: &crate::AppState, client: &reqwest::Client) -> Result<(
         }
     }
 
+    crate::api::media_batch::hold_back(state, now).await?;
+
     let due = state
         .db
         .with_read_conn(move |conn| crate::db::media_jobs::due(conn, now, BATCH))
@@ -666,7 +690,7 @@ pub async fn tick(state: &crate::AppState, client: &reqwest::Client) -> Result<(
     for result in futures::future::join_all(advances).await {
         result?;
     }
-    Ok(())
+    crate::api::media_batch::close_finished(state).await
 }
 
 /// KT-1706 — whether `reason` is a refusal that came BEFORE the source accepted
@@ -1802,9 +1826,20 @@ mod tests {
             api_key: "sk-test",
             client: &client,
         };
-        persist(&db, ctx, &job, b"png-bytes".to_vec(), None, None, now)
-            .await
-            .expect("persist");
+        persist(
+            &db,
+            ctx,
+            &job,
+            b"png-bytes".to_vec(),
+            Delivered {
+                cost: None,
+                generation_id: None,
+                took_ms: None,
+            },
+            now,
+        )
+        .await
+        .expect("persist");
 
         let disk_path: String = db
             .with_read_conn(|conn| {

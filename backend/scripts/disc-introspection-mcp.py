@@ -2434,11 +2434,12 @@ TOOLS = [
         "name": "media_generate",
         "description": (
             "Generate image/video on a configured media source; returns "
-            "`{job_id, status, model}`. No model named: the slot's; missing slots "
-            "return setup guidance. Billed per second/picture; audio adds cost. "
+            "`{job_id, status, model}`. Several: ONE call with `prompts`, one id "
+            "and one contact sheet. No model named: the slot's. "
+            "Billed per second/picture; audio adds cost. "
             "Use the shortest useful clip. Default `wait: false` delivers a "
-            "context file to all discussion agents; use `true` only if needed now. "
-            "Envelope, chaining and cost: tool_manual."
+            "context file to the discussion; `true` only if needed now. "
+            "Chaining, cost: tool_manual."
         ),
         "inputSchema": {
             "type": "object",
@@ -2456,10 +2457,12 @@ TOOLS = [
                     "enum": ["image", "video"],
                 },
                 "prompt": {"type": "string"},
-                "discussion_id": {
+                "prompts": {"type": "array", "items": {"type": "string"}},
+                "resume_batch": {
                     "type": "string",
-                    "description": "Asset's discussion. Default: bound one.",
+                    "description": "Batch id: only what is missing.",
                 },
+                "discussion_id": {"type": "string"},
                 "duration_secs": {
                     "type": "integer",
                     "description": "Video only; from its `capabilities`.",
@@ -2472,10 +2475,9 @@ TOOLS = [
                 "generate_audio": {
                     "type": "boolean",
                     "description": (
-                        "Video only, DEFAULTS TO TRUE even when omitted. A "
-                        "soundtrack costs more per second and can get the clip "
-                        "refused for audio copyright. Pass `false` unless "
-                        "sound is wanted."
+                        "Video only, DEFAULTS TO TRUE. A soundtrack costs more "
+                        "and can get the clip refused for copyright. Pass "
+                        "`false` unless sound is wanted."
                     ),
                 },
                 "transparent_background": {"type": "boolean", "description": "Images."},
@@ -2510,23 +2512,21 @@ TOOLS = [
                     "description": "Wait for delivery. Default false.",
                 },
             },
-            "required": ["modality", "prompt"],
+            "required": ["modality"],
         },
     },
     {
         "name": "media_job_status",
         "description": (
-            "State of one media generation: `{id, modality, status, model, "
+            "State of one media generation, or of a batch by its id: `{id, modality, status, model, "
             "context_file_id?, width?, height?, duration_ms?, cost_usd?, "
             "is_byok?, last_error?, attempts, recipe?}`.\n\n"
-            "Absent fields mean NOT MEASURED YET, never zero: a running job "
-            "has no cost and no dimensions because nothing was billed or "
-            "produced. Dimensions come from the produced file, not the "
+            "Absent fields mean NOT MEASURED YET, never zero. Dimensions come from the produced file, not the "
             "request — providers do not honour the requested geometry."
         ),
         "inputSchema": {
             "type": "object",
-            "properties": {"job_id": {"type": "string", "description": "Job id (from `media_generate`)."}},
+            "properties": {"job_id": {"type": "string", "description": "Job or batch id."}},
             "required": ["job_id"],
         },
     },
@@ -10160,7 +10160,7 @@ def _derived_media_key(body):
     # Only when asked: the key of every other request stays what it was.
     if body.get("transparent_background") is True:
         digest.update(b"\0transparent_background")
-    for field in ("seed", "negative_prompt", "model", "seamless"):
+    for field in ("seed", "negative_prompt", "model", "seamless", "prompts"):
         if body.get(field) is not None:
             digest.update(f"\0{field}={json.dumps(body[field])}".encode())
     return digest.hexdigest()
@@ -10169,17 +10169,35 @@ def _derived_media_key(body):
 def call_media_generate(args):
     """Queue an image/video generation, optionally waiting for delivery.
 
-    The model is never taken from the caller: the backend resolves it from the
-    connection's configured slot, so an agent cannot dispatch — and bill — a
-    model the human did not choose.
+    The backend decides which model may run: the slot's, or a named one a person
+    made usable, so an agent cannot dispatch — and bill — a model nobody chose.
 
     `wait` defaults to false because a video takes ~100 s and the asset lands
     in the discussion by itself. Waiting is for the case where the media must
     appear in the answer being written right now.
     """
-    for field in ("modality", "prompt"):
-        if not args.get(field):
-            raise RuntimeError(f"media_generate: missing required '{field}'")
+    if args.get("resume_batch"):
+        # Everything else comes from the batch itself.
+        body = {
+            "modality": args.get("modality") or "image",
+            "resume_batch": args["resume_batch"],
+            "discussion_id": args.get("discussion_id") or _disc_id(),
+        }
+        _attribute_launch(body)
+        return _follow_media(args, _unwrap(_http("POST", "/api/media/generate", body)))
+    if not args.get("modality"):
+        raise RuntimeError("media_generate: missing required 'modality'")
+    prompts = args.get("prompts")
+    if prompts is not None and (
+        not isinstance(prompts, list)
+        or not prompts
+        or not all(isinstance(text, str) and text.strip() for text in prompts)
+    ):
+        raise RuntimeError("media_generate: 'prompts' must be a list of texts, one per result")
+    if prompts and args.get("prompt"):
+        raise RuntimeError("media_generate: give either 'prompt' or 'prompts', not both")
+    if not prompts and not args.get("prompt"):
+        raise RuntimeError("media_generate: missing required 'prompt' (or a list in 'prompts')")
     modality = args["modality"]
     if modality not in ("image", "video"):
         raise RuntimeError("media_generate: modality must be 'image' or 'video'")
@@ -10190,8 +10208,8 @@ def call_media_generate(args):
 
     body = {
         "modality": modality,
-        "prompt": args["prompt"],
         "discussion_id": discussion_id,
+        **({"prompts": prompts} if prompts else {"prompt": args["prompt"]}),
     }
     # Omit an absent connection so the server can select the sole eligible provider.
     # Ambiguous providers are returned to the caller instead of selected here.
@@ -10264,20 +10282,24 @@ def call_media_generate(args):
     body["idempotency_key"] = args.get("idempotency_key") or _derived_media_key(body)
 
     _attribute_launch(body)
-    queued = _unwrap(_http("POST", "/api/media/generate", body))
+    return _follow_media(args, _unwrap(_http("POST", "/api/media/generate", body)))
+
+
+def _follow_media(args, queued):
+    """The launch as answered, or its end when the caller asked to wait."""
     if not args.get("wait"):
         return queued
 
     # Waiting path. The ceiling matches the server-side deadline so this can
-    # never outlive the job it is watching.
-    job_id = queued.get("job_id")
+    # never outlive the job it is watching; a long batch goes on after it.
+    job_id = queued.get("batch_id") or queued.get("job_id")
     deadline = time.time() + 20 * 60
     delay = 5
     while time.time() < deadline:
         time.sleep(delay)
         delay = min(delay + 5, 30)
         state = _unwrap(_http("GET", f"/api/media/jobs/{job_id}"))
-        if state.get("status") in ("completed", "failed", "cancelled", "timed_out"):
+        if state.get("status") in ("completed", "failed", "cancelled", "timed_out", "incomplete"):
             return state
     # Timed out on OUR side only: the job keeps running and will still deliver.
     return {**queued, "waited": False, "note": "still running; poll media_job_status"}
@@ -12353,6 +12375,19 @@ TOOL_MANUALS["media_generate"] = (
     "reference_support.blocker. A missing Kronn adapter is not a model's "
     "incapability. It is slow: about a minute for an image, around ten "
     "for two seconds of video, so prefer `wake_when_ready` over `wait`.\n\n"
+    "Several at once. Pass `prompts`, a list, in place of `prompt`: one result per "
+    "text, all with the same options, in one call. The answer is a batch: one "
+    "`batch_id`, and `items` in the order of your texts, each with its `job_id` and "
+    "`seed`. With a `seed`, the texts take that one, then the next numbers. "
+    "`media_job_status` takes the batch id and gives the exact count. When everything "
+    "settled, the discussion holds `contact_sheet_file_id`, one picture that shows them "
+    "all with their numbers, textures repeated 2 x 2: look at it before opening the "
+    "others. If the source breaks on the way, the rest is not sent (`not_sent`). "
+    "Never ask for the whole list again: `resume_batch` with the batch id redoes only "
+    "what is missing, same texts and seeds, once the user wants it. To redo one "
+    "result, ask for its text alone, with another `seed` or with the same one and a "
+    "changed word. One request may start a limited number of generations: a list over "
+    "it is refused whole, with the number left.\n\n"
     "Parameters come from the model, not from habit. `agent_list({detail: true})` returns one "
     "entry per configured media slot, each carrying the `capabilities` the "
     "provider advertises: `durations_secs`, `resolutions`, `aspect_ratios`, "

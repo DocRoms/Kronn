@@ -184,8 +184,8 @@ without a reload.
   launch variable names), an earlier step's generation by job id or `artifact_path`, or a
   picture file inside the project (read through directory fds, never through a link, and judged
   a picture by its first bytes). Any discussion of the same project is a source, shared rooms
-  included — to be revisited with KT-1235 (multi-account). Beside the six generations of the
-  request guard, a run is capped at 12 (`KRONN_WORKFLOW_MEDIA_JOBS_PER_RUN`, at most 100), and a
+  included — to be revisited with KT-1235 (multi-account). Beside the limits of one request
+  (6 billed, 24 local by default), a run is capped at 12 (`KRONN_WORKFLOW_MEDIA_JOBS_PER_RUN`, at most 100), and a
   dry-run Test generates nothing. See
   [HTTP agent capabilities](http-agent-capabilities.md).
 * **The connection is optional (KT-686).** A generation names one, or names
@@ -294,6 +294,35 @@ models that can. In ComfyUI it takes two of its own nodes, which only some model
 the two FLUX workflows are wrapped by them, while SDXL ignores one and only blurs the
 seam with the other, so it refuses. A ComfyUI without these nodes is told so, and
 nothing is installed. [src: file: backend/src/core/comfyui.rs#make_seamless]
+
+## Several at once: one batch
+
+`prompts`, in place of `prompt`, asks for one result per text with the same options.
+The batch is written in one transaction: the limit is checked, then its message, its
+row in `media_batches` and all its jobs, or nothing. Each job is an ordinary one, with
+the next seed. [src: file: backend/src/api/media_batch.rs#launch]
+
+* **Same call, same batch.** The id comes from the discussion and the key. A call sent
+  again after a lost answer is answered before any check, even if a job failed since.
+  Two identical texts are two results.
+* **A few at a time.** Two jobs of a batch are with the source at once, in order, so
+  Stop and a failure leave the rest unsent and free.
+  [src: file: backend/src/db/media_jobs.rs#due]
+* **A broken source is not fed.** When ComfyUI stops answering, or two results in a row
+  fail, the rest is marked `not sent`. One bad picture alone stops nothing.
+  [src: file: backend/src/db/media_batches.rs#hold_back]
+* **One end.** The worker's loop closes a batch: contact sheet, then notice, then the
+  mark. Neither two results landing together nor a restart gives a second notice.
+  [src: file: backend/src/api/media_batch.rs#close_finished]
+* **Resume.** `resume_batch` asks again what is missing, never inside the request that
+  started it. On a billed source it leaves out what may already be billed: a job sent
+  without an answer. A result cancelled alone stays cancelled.
+  [src: file: backend/src/api/media_batch.rs#resume]
+
+An agent's limits are reserved in the transaction that writes the jobs. A native agent
+is counted by human request. A command-line agent's requests cannot be told apart, so
+what it has unfinished in the discussion is counted instead.
+[src: file: backend/src/api/media_request_guard.rs#reserve]
 
 ## Chaining a clip into the next one
 

@@ -1804,6 +1804,12 @@ pub async fn stop_agent(
                 &transaction,
                 &cancel_id,
             )?;
+            // KT-2757 — the rest of its batches is not sent.
+            let unsent_media = crate::db::media_batches::stop_discussion(
+                &transaction,
+                &cancel_id,
+                chrono::Utc::now(),
+            )?;
             let still_awaiting =
                 crate::db::agent_dispatch::has_active_for_discussion(&transaction, &cancel_id)?;
             crate::db::discussions::set_awaiting_agent(&transaction, &cancel_id, still_awaiting)?;
@@ -1824,14 +1830,26 @@ pub async fn stop_agent(
                 resume_job_ids,
                 batch_run,
                 cleared_wakes,
+                unsent_media,
             ))
         })
         .await;
-    let (active_dispatch_id, cancelled_jobs, resume_job_ids, batch_run, cleared_wakes) =
-        cancelled_job.unwrap_or_else(|error| {
-            tracing::error!("Failed to cancel durable dispatch for {id}: {error}");
-            (None, 0, Vec::new(), None, 0)
-        });
+    let (
+        active_dispatch_id,
+        cancelled_jobs,
+        resume_job_ids,
+        batch_run,
+        cleared_wakes,
+        unsent_media,
+    ) = cancelled_job.unwrap_or_else(|error| {
+        tracing::error!("Failed to cancel durable dispatch for {id}: {error}");
+        (None, 0, Vec::new(), None, 0, Vec::new())
+    });
+    for job in unsent_media {
+        if let Err(error) = crate::api::shared_runs::publish_media_job(&state, &job).await {
+            tracing::warn!(%job, "media run publication failed: {error}");
+        }
+    }
     let cancelled_dispatch_process = active_dispatch_id.is_some_and(|dispatch_id| {
         let token = state
             .cancel_registry

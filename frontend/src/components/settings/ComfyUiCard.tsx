@@ -2,7 +2,7 @@ import { settingsRefusal } from '../../lib/userError';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useT } from '../../lib/I18nContext';
 import { AlertTriangle, Download, ExternalLink, Loader2, RefreshCw, Save, X } from 'lucide-react';
-import { comfyui, type ComfyUiPullProgress } from '../../lib/api';
+import { comfyui, type ComfyUiPullProgress, media } from '../../lib/api';
 import type { ComfyFamily, ComfyGenSettings, ComfyUiModel, ComfyUiStatus, ComfyUiSuggestion, MediaModality } from '../../types/generated';
 import { NotInCatalogField } from '../NotInCatalogField';
 import { SearchableSelect } from '../SearchableSelect';
@@ -191,6 +191,17 @@ export function ComfyUiCard({ t, modelsBlock }: ComfyUiCardProps) {
   const [draft, setDraft] = useState<SettingsDraft | null>(null);
   const [savingSettings, setSavingSettings] = useState(false);
   const [settingsError, setSettingsError] = useState<string | null>(null);
+  // KT-2757 — how much one request may ask of this machine: Kronn's own setting, so
+  // it is there whether ComfyUI answers or not.
+  const [savedLimit, setSavedLimit] = useState<number | null>(null);
+  const [limit, setLimit] = useState<string | null>(null);
+  useEffect(() => {
+    let active = true;
+    media.localLimit()
+      .then(next => { if (active) setSavedLimit(next.limit); })
+      .catch(() => { /* the field stays out of reach until it is read */ });
+    return () => { active = false; };
+  }, []);
   const shown = draft ?? (status ? settingsDraft(status) : null);
   const editSlot = (modality: MediaModality, field: keyof SlotDraft, value: string) => {
     if (!shown) return;
@@ -207,6 +218,10 @@ export function ComfyUiCard({ t, modelsBlock }: ComfyUiCardProps) {
         image_settings: slotSettings(shown.image),
         video_settings: slotSettings(shown.video),
       });
+      if (limit !== null && Number(limit) !== savedLimit) {
+        setSavedLimit((await media.setLocalLimit(Number(limit))).limit);
+      }
+      setLimit(null);
       setDraft(null);
       announceChange();
       await refresh();
@@ -215,7 +230,7 @@ export function ComfyUiCard({ t, modelsBlock }: ComfyUiCardProps) {
     } finally {
       setSavingSettings(false);
     }
-  }, [shown, refresh]);
+  }, [shown, refresh, limit, savedLimit]);
 
   const [savingFamily, setSavingFamily] = useState<string | null>(null);
   const pickFamily = useCallback(async (model: ComfyUiModel, family: ComfyFamily | null) => {
@@ -455,6 +470,19 @@ export function ComfyUiCard({ t, modelsBlock }: ComfyUiCardProps) {
                     />
                   </div>
                   <p className="set-ollama-context-hint">{t('comfyui.settings.installDirHint')}</p>
+                  <div className="set-ollama-context-editor">
+                    <label htmlFor="comfyui-local-limit">{t('comfyui.settings.localLimit')}</label>
+                    <input
+                      id="comfyui-local-limit"
+                      type="number"
+                      min={1}
+                      max={200}
+                      value={limit ?? savedLimit ?? ''}
+                      disabled={savingSettings || savedLimit === null}
+                      onChange={event => setLimit(event.target.value)}
+                    />
+                  </div>
+                  <p className="set-ollama-context-hint">{t('comfyui.settings.localLimitHint')}</p>
                 </div>
                 {SLOTS.map(({ modality, icon }) => {
                   const family = slotFamily(status, modality);
@@ -539,7 +567,7 @@ export function ComfyUiCard({ t, modelsBlock }: ComfyUiCardProps) {
               <Button
                 variant="primary"
                 size="sm"
-                disabled={savingSettings || draft === null}
+                disabled={savingSettings || (draft === null && limit === null)}
                 onClick={() => void saveSettings()}
                 data-testid="comfyui-settings-save"
                 icon={savingSettings ? <Loader2 size={11} className="spin" /> : <Save size={11} />}

@@ -21,6 +21,10 @@ pub struct AppConfig {
     pub media_reference_limits: Vec<crate::models::MediaReferenceLimit>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub media_allowed_models: Vec<crate::models::MediaAllowedModel>,
+    /// Local generations one human request may start; absent, the default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub media_local_limit: Option<u32>,
     /// Output language used by agents when they write their replies.
     /// Separate from `ui_language` below which controls the Kronn UI locale.
     #[serde(default = "default_language")]

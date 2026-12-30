@@ -22,10 +22,98 @@ use crate::db::agent_dispatch::DispatchStatus;
 use crate::db::media_jobs::MediaJob;
 use crate::models::{MediaJobStatus, MediaModality};
 
-/// Jobs one human request may launch, notifications included. Room for a
-/// picture, a clip built on it and a few variations; far short of the ten
+/// Jobs one human request may launch on a billed source, notifications included.
+/// Room for a picture, a clip built on it and a few variations; far short of the ten
 /// generations one sentence once produced. Asking again is a new request.
 pub const MAX_JOBS_PER_REQUEST: usize = 6;
+
+/// The same on the local source, where a person may set another number: it costs
+/// time, not money.
+pub const DEFAULT_LOCAL_JOBS: usize = 24;
+pub const MAX_LOCAL_JOBS: usize = 200;
+
+/// Whose generations count against the limits.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Requester {
+    /// An agent answering a human request, by its root.
+    Request(String),
+    /// A command-line agent. Its human types in a terminal Kronn does not see, so
+    /// one request cannot be told from the next: what it has unfinished in the room
+    /// is counted instead.
+    Room,
+}
+
+/// A limit, told apart from a failed write.
+#[derive(Debug)]
+pub struct LimitReached(String);
+
+impl std::fmt::Display for LimitReached {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for LimitReached {}
+
+/// How many local generations one request may start here.
+pub async fn local_limit(state: &crate::AppState) -> usize {
+    state
+        .config
+        .read()
+        .await
+        .media_local_limit
+        .map_or(DEFAULT_LOCAL_JOBS, |limit| {
+            (limit as usize).clamp(1, MAX_LOCAL_JOBS)
+        })
+}
+
+/// Takes the place of `count` new jobs, or fails with [`LimitReached`]. Called in
+/// the transaction that writes them: two calls at once cannot both take the last one.
+pub fn reserve(
+    conn: &Connection,
+    requester: &Requester,
+    discussion_id: &str,
+    connection_id: &str,
+    count: usize,
+    local_limit: usize,
+) -> Result<()> {
+    let local = connection_id == crate::core::comfyui::CONNECTION_ID;
+    let (limit, source) = if local {
+        (local_limit, "local")
+    } else {
+        (MAX_JOBS_PER_REQUEST, "billed")
+    };
+    let (scope, value) = match requester {
+        Requester::Request(root) => ("request_root_id = ?1", root.as_str()),
+        Requester::Room => (
+            "discussion_id = ?1 AND status IN ('pending','running')",
+            discussion_id,
+        ),
+    };
+    let taken: i64 = conn.query_row(
+        &format!("SELECT COUNT(*) FROM media_jobs WHERE {scope} AND (connection_id = ?2) = ?3"),
+        rusqlite::params![value, crate::core::comfyui::CONNECTION_ID, local],
+        |row| row.get(0),
+    )?;
+    let taken = taken as usize;
+    if taken + count <= limit {
+        return Ok(());
+    }
+    let left = limit.saturating_sub(taken);
+    Err(LimitReached(match requester {
+        Requester::Request(_) => format!(
+            "this request already started {taken} generations on a {source} source and asks for \
+             {count} more; {limit} is the most one request may start there, so {left} remain. \
+             Present what was produced and ask the user before generating more."
+        ),
+        Requester::Room => format!(
+            "this discussion has {taken} {source} generations unfinished and this call asks for \
+             {count} more; {limit} is the most at once, so {left} may start now. Send fewer, or \
+             wait for the others."
+        ),
+    })
+    .into())
+}
 
 /// Id prefix of the message a durable resume (a media wake included) posts.
 /// It is what tells a notification turn from a human one.
@@ -77,11 +165,12 @@ fn media_prompt_root(
     Ok(conn
         .query_row(
             "SELECT j.request_root_id FROM messages m
-         JOIN media_jobs j ON j.id = substr(m.source_msg_id, length('kronn-media-anchor:') + 1)
+         JOIN media_jobs j ON substr(m.source_msg_id, length('kronn-media-anchor:') + 1)
+              IN (j.id, j.batch_id)
          WHERE m.id = ?1 AND (?2 IS NULL OR m.discussion_id = ?2)
-           AND m.source_msg_id = 'kronn-media-anchor:' || j.id
+           AND m.source_msg_id LIKE 'kronn-media-anchor:%'
            AND j.message_id = m.id AND j.discussion_id = m.discussion_id
-           AND j.request_root_id IS NOT NULL",
+           AND j.request_root_id IS NOT NULL LIMIT 1",
             rusqlite::params![message_id, room],
             |row| row.get(0),
         )
@@ -207,14 +296,6 @@ pub fn authorize(conn: &Connection, caller: &Caller<'_>, ask: &Ask<'_>) -> Resul
              references on your own; a new generation needs a new request from the user, \
              who can also approve another provider.",
             failure_detail(broken)
-        )));
-    }
-
-    if prior.len() >= MAX_JOBS_PER_REQUEST {
-        return Ok(Verdict::Refuse(format!(
-            "this request already started {} generations, the most one request may start. \
-             Present what was produced and ask the user before generating more.",
-            prior.len()
         )));
     }
 
@@ -505,39 +586,51 @@ mod tests {
     fn one_request_cannot_start_a_cascade_of_jobs() {
         let conn = database();
         let root = human_request(&conn, 1);
-        let caller = Caller {
-            dispatch_id: Some(&root),
-            message_id: Some("u1"),
+        let requester = Requester::Request(root.clone());
+        let ask = |requester: &Requester, connection: &str, count| {
+            reserve(&conn, requester, "d1", connection, count, 8).map_err(|error| {
+                assert!(error.is::<LimitReached>());
+                error.to_string()
+            })
         };
-        for n in 0..MAX_JOBS_PER_REQUEST {
-            assert!(matches!(
-                authorize(&conn, &caller, &ask(&[], Some("local:comfyui"))).unwrap(),
-                Verdict::Allow { .. }
-            ));
+        for n in 0..5 {
             job(
                 &conn,
-                &format!("j{n}"),
+                &format!("p{n}"),
+                &root,
+                "paid",
+                MediaJobStatus::Completed,
+                &[],
+            );
+            job(
+                &conn,
+                &format!("l{n}"),
                 &root,
                 "local:comfyui",
                 MediaJobStatus::Completed,
                 &[],
             );
         }
-        let reason = refused(authorize(&conn, &caller, &ask(&[], Some("local:comfyui"))).unwrap());
-        assert!(reason.contains("most one request may start"), "{reason}");
+        // Each kind of source has its own limit, and a list is taken whole or not at all.
+        assert_eq!(ask(&requester, "paid", 1), Ok(()));
+        let reason = ask(&requester, "paid", 2).unwrap_err();
+        assert!(reason.contains("so 1 remain"), "{reason}");
+        assert_eq!(ask(&requester, "local:comfyui", 3), Ok(()));
+        assert!(ask(&requester, "local:comfyui", 4)
+            .unwrap_err()
+            .contains("8 is the most"));
 
         // The human asking again is a new request with a fresh allowance.
-        let next = human_request(&conn, 2);
-        let verdict = authorize(
-            &conn,
-            &Caller {
-                dispatch_id: Some(&next),
-                message_id: Some("u2"),
-            },
-            &ask(&[], Some("local:comfyui")),
+        let next = Requester::Request(human_request(&conn, 2));
+        assert_eq!(ask(&next, "paid", MAX_JOBS_PER_REQUEST), Ok(()));
+        // A command-line agent is held by what it has unfinished, never for good.
+        assert_eq!(ask(&Requester::Room, "paid", MAX_JOBS_PER_REQUEST), Ok(()));
+        conn.execute(
+            "UPDATE media_jobs SET status = 'running' WHERE id = 'p0'",
+            [],
         )
         .unwrap();
-        assert!(matches!(verdict, Verdict::Allow { .. }));
+        assert!(ask(&Requester::Room, "paid", MAX_JOBS_PER_REQUEST).is_err());
     }
 
     #[test]

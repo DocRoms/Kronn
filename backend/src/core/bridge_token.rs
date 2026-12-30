@@ -2553,7 +2553,8 @@ pub fn canonical(
         Kind::MediaJob => {
             let found: Option<(Option<String>, Option<String>)> = conn
                 .query_row(
-                    "SELECT discussion_id, project_id FROM media_jobs WHERE id = ?1",
+                    "SELECT discussion_id, project_id FROM media_jobs WHERE id = ?1
+                     UNION ALL SELECT discussion_id, NULL FROM media_batches WHERE id = ?1",
                     [id],
                     |row| Ok((row.get(0)?, row.get(1)?)),
                 )

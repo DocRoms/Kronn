@@ -256,12 +256,19 @@ pub fn get(conn: &Connection, id: &str) -> Result<Option<MediaJob>> {
     Ok(conn.query_row(&sql, params![id], row_to_job).optional()?)
 }
 
-/// Jobs whose time has come, oldest first so nothing starves.
+/// Jobs whose time has come, oldest first so nothing starves. A batch sends its
+/// jobs in order, a few at a time.
 pub fn due(conn: &Connection, now: DateTime<Utc>, limit: u32) -> Result<Vec<MediaJob>> {
     let sql = format!(
         "SELECT {COLUMNS} FROM media_jobs
          WHERE status = 'pending' AND scheduled_at <= ?1
-         ORDER BY scheduled_at ASC LIMIT ?2"
+           AND (batch_id IS NULL OR (
+               SELECT COUNT(*) FROM media_jobs earlier
+               WHERE earlier.batch_id = media_jobs.batch_id
+                 AND earlier.batch_index < media_jobs.batch_index
+                 AND earlier.status IN ('pending','running')) < {in_flight})
+         ORDER BY scheduled_at ASC, batch_index ASC LIMIT ?2",
+        in_flight = super::media_batches::IN_FLIGHT,
     );
     let mut stmt = conn.prepare(&sql)?;
     let rows = stmt.query_map(params![now.to_rfc3339(), limit], row_to_job)?;
@@ -330,6 +337,8 @@ pub struct Completion<'a> {
     pub rendered: &'a MediaRendered,
     pub cost: Option<MediaCost>,
     pub generation_id: Option<&'a str>,
+    /// How long the source worked on it, kept with the recipe.
+    pub took_ms: Option<u64>,
 }
 
 pub fn complete(
@@ -343,6 +352,8 @@ pub fn complete(
          SET status = 'completed', context_file_id = ?2, rendered_width = ?3,
              rendered_height = ?4, rendered_duration_ms = ?5, cost_usd = ?6,
              is_byok = ?7, provider_generation_id = COALESCE(?8, provider_generation_id),
+             recipe_json = CASE WHEN recipe_json IS NOT NULL AND ?10 IS NOT NULL
+                 THEN json_set(recipe_json, '$.took_ms', ?10) ELSE recipe_json END,
              last_error = NULL, completed_at = ?9, updated_at = ?9
          WHERE id = ?1",
         params![
@@ -355,6 +366,7 @@ pub fn complete(
             outcome.cost.map(|c| i64::from(c.is_byok)).unwrap_or(0),
             outcome.generation_id,
             now.to_rfc3339(),
+            outcome.took_ms.map(|v| v as i64),
         ],
     )?;
     Ok(())
@@ -583,6 +595,7 @@ mod tests {
                     },
                     cost: cost.map(|(cost_usd, is_byok)| MediaCost { cost_usd, is_byok }),
                     generation_id: None,
+                    took_ms: None,
                 },
                 at,
             )
@@ -663,12 +676,14 @@ mod tests {
 
     const MIGRATION_179: &str = include_str!("sql/179_media_job_wake.sql");
     const MIGRATION_351: &str = include_str!("sql/351_media_recipe.sql");
+    const MIGRATION_352: &str = include_str!("sql/352_media_batches.sql");
 
     fn db() -> Connection {
         let conn = db_at_155();
         conn.execute_batch(MIGRATION_157).unwrap();
         conn.execute_batch(MIGRATION_179).unwrap();
         conn.execute_batch(MIGRATION_351).unwrap();
+        conn.execute_batch(MIGRATION_352).unwrap();
         conn
     }
 
@@ -886,6 +901,7 @@ mod tests {
                     is_byok: false,
                 }),
                 generation_id: Some("gen-1"),
+                took_ms: None,
             },
             now(),
         )
@@ -920,6 +936,7 @@ mod tests {
                     is_byok: false,
                 }),
                 generation_id: Some("gen-vid-1"),
+                took_ms: None,
             },
             now(),
         )
@@ -951,6 +968,7 @@ mod tests {
                     is_byok: false,
                 }),
                 generation_id: None,
+                took_ms: None,
             },
             now(),
         )

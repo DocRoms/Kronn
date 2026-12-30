@@ -4,10 +4,10 @@
 //! end-to-end test possible, and it is the same surface the UI and the MCP
 //! tool will call.
 //!
-//! A request never carries a model name. The model comes from the connection's
-//! configured slot, so a caller cannot dispatch an arbitrary — and arbitrarily
-//! priced — model, and a missing slot is refused with a message that says what
-//! to configure.
+//! The model comes from the connection's configured slot, or is one the caller
+//! names among those that may run ([`super::media_models`]): never an arbitrary —
+//! and arbitrarily priced — one. A missing slot is refused with a message that says
+//! what to configure.
 
 use axum::{
     extract::{Path, Query, State},
@@ -18,6 +18,7 @@ use rusqlite::OptionalExtension;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use super::media_request_guard::{local_limit, LimitReached, Requester};
 use crate::agents::media_worker::DEFAULT_DEADLINE;
 use crate::db::media_jobs::{self, NewMediaJob};
 use crate::models::{
@@ -85,7 +86,14 @@ pub struct GenerateMediaRequest {
     #[serde(default)]
     pub expected_model: Option<String>,
     pub modality: MediaModality,
+    #[serde(default)]
     pub prompt: String,
+    /// Several texts in place of `prompt`: one picture each ([`super::media_batch`]).
+    #[serde(default)]
+    pub prompts: Vec<String>,
+    /// The batch whose missing results are asked again; everything else comes from it.
+    #[serde(default)]
+    pub resume_batch: Option<String>,
     /// Discussion the asset gets attached to. When absent, one is created with
     /// the prompt as its first message: the asset is a context file and a
     /// context file belongs to a discussion, so there must always be one — and
@@ -200,33 +208,58 @@ pub struct MediaJobView {
     pub attempts: u32,
 }
 
-pub async fn generate(
-    State(state): State<AppState>,
-    bridge: Option<axum::Extension<crate::core::bridge_token::BridgeCaller>>,
-    Json(req): Json<GenerateMediaRequest>,
-) -> Json<ApiResponse<GenerateMediaResponse>> {
-    let prompt = req.prompt.trim().to_string();
-    if prompt.is_empty() {
-        return Json(ApiResponse::err_coded(
-            ApiErrorCode::MediaPrompt,
-            "prompt is required".to_string(),
-        ));
-    }
+/// A generation that passed every check, before anything is written.
+pub(super) struct Prepared {
+    pub connection: crate::models::ExternalApiConnection,
+    pub model: String,
+    pub params: MediaParams,
+    /// How long one job may take.
+    pub budget: std::time::Duration,
+}
 
+/// Why a generation is refused, whatever the answer it is told in.
+pub(super) struct Refusal(Box<ApiResponse<()>>);
+
+impl Refusal {
+    pub(super) fn into_response<T: Serialize>(self) -> ApiResponse<T> {
+        let ApiResponse {
+            error,
+            error_code,
+            error_params,
+            ..
+        } = *self.0;
+        ApiResponse {
+            error_code,
+            error_params,
+            ..ApiResponse::err(error.unwrap_or_default())
+        }
+    }
+}
+
+fn refusal(response: ApiResponse<()>) -> Refusal {
+    Refusal(Box::new(response))
+}
+
+/// Every check a generation passes before anything durable is written, the prompt
+/// apart: the source, the model, the source pictures and the options.
+pub(super) async fn prepare(
+    state: &AppState,
+    req: &GenerateMediaRequest,
+) -> Result<Prepared, Refusal> {
     if let Some(duration) = req.duration_secs {
         if duration == 0 || duration > MAX_DURATION_SECS {
-            return Json(
+            return Err(refusal(
                 ApiResponse::err_coded(
                     ApiErrorCode::MediaDuration,
                     format!("duration must be between 1 and {MAX_DURATION_SECS} seconds"),
                 )
                 .with_error_params([("max".into(), MAX_DURATION_SECS.to_string())].into()),
-            );
+            ));
         }
     }
     if let Some(resolution) = req.resolution.as_deref() {
         if !ALLOWED_RESOLUTIONS.contains(&resolution) {
-            return Json(
+            return Err(refusal(
                 ApiResponse::err_coded(
                     ApiErrorCode::MediaResolution,
                     format!(
@@ -235,7 +268,7 @@ pub async fn generate(
                     ),
                 )
                 .with_error_params([("choices".into(), ALLOWED_RESOLUTIONS.join(", "))].into()),
-            );
+            ));
         }
     }
 
@@ -280,14 +313,14 @@ pub async fn generate(
     let (connection, all_connections) = match resolved {
         Ok((Some(ConnectionReference::Found(connection)), all)) => (*connection, all),
         Ok((Some(ConnectionReference::Missing), all)) => {
-            return Json(ApiResponse::err_coded(
+            return Err(refusal(ApiResponse::err_coded(
                 ApiErrorCode::MediaConnection,
                 format!(
                     "unknown connection `{}`. {}",
                     named.unwrap_or_default(),
                     usable_connections(&all, req.modality)
                 ),
-            ))
+            )))
         }
         Ok((Some(ConnectionReference::Ambiguous(candidates)), _)) => {
             let ids = candidates
@@ -295,13 +328,13 @@ pub async fn generate(
                 .map(|candidate| format!("`{}` ({})", candidate.id, candidate.display_name))
                 .collect::<Vec<_>>()
                 .join(", ");
-            return Json(ApiResponse::err_coded(
+            return Err(refusal(ApiResponse::err_coded(
                 ApiErrorCode::MediaConnection,
                 format!(
                     "`{}` names several connections; pass one of their ids: {ids}",
                     named.unwrap_or_default()
                 ),
-            ));
+            )));
         }
         // Select only an unambiguous provider, as for name-based resolution.
         Ok((None, all)) => {
@@ -309,7 +342,7 @@ pub async fn generate(
             for connection in &all {
                 let serves = match asked_model.as_deref() {
                     Some(model) => {
-                        super::media_models::runs(&state, connection, req.modality, model).await
+                        super::media_models::runs(state, connection, req.modality, model).await
                     }
                     None => media_slot(connection, req.modality).is_some(),
                 };
@@ -321,48 +354,49 @@ pub async fn generate(
             match (candidates.next().cloned(), candidates.next()) {
                 (Some(only), None) => (only, all),
                 (Some(_), Some(_)) => {
-                    return Json(ApiResponse::err_coded(
+                    return Err(refusal(ApiResponse::err_coded(
                         ApiErrorCode::MediaConnection,
                         format!(
                             "several connections can generate a {}; name the one to use. {}",
                             req.modality.as_str(),
                             usable_connections(&all, req.modality)
                         ),
-                    ))
+                    )))
                 }
                 _ => {
                     let unknown = asked_model
                         .map(|model| format!("No source may run the model '{model}'. "))
                         .unwrap_or_default();
-                    return Json(ApiResponse::err_coded(
+                    return Err(refusal(ApiResponse::err_coded(
                         ApiErrorCode::MediaConnection,
                         format!("{unknown}{}", usable_connections(&all, req.modality)),
-                    ));
+                    )));
                 }
             }
         }
         Err(e) => {
-            return Json(ApiResponse::err_coded(
+            return Err(refusal(ApiResponse::err_coded(
                 ApiErrorCode::MediaConnectionRead,
                 format!("failed to read connection: {e}"),
-            ))
+            )))
         }
     };
 
     // The slot decides, unless the caller names a model that may run here.
-    let chosen = match super::media_models::choose(
-        &state,
-        &connection,
-        req.modality,
-        asked_model.as_deref(),
-    )
-    .await
-    {
-        Ok(chosen) => chosen,
-        Err(message) => return Json(ApiResponse::err_coded(ApiErrorCode::MediaOptions, message)),
-    };
+    let chosen =
+        match super::media_models::choose(state, &connection, req.modality, asked_model.as_deref())
+            .await
+        {
+            Ok(chosen) => chosen,
+            Err(message) => {
+                return Err(refusal(ApiResponse::err_coded(
+                    ApiErrorCode::MediaOptions,
+                    message,
+                )))
+            }
+        };
     let Some(model) = chosen else {
-        return Json(ApiResponse::err_coded(
+        return Err(refusal(ApiResponse::err_coded(
             ApiErrorCode::MediaConnection,
             format!(
                 "connection '{}' has no {} model configured. {}",
@@ -370,7 +404,7 @@ pub async fn generate(
                 req.modality.as_str(),
                 usable_connections(&all_connections, req.modality)
             ),
-        ));
+        )));
     };
 
     if req
@@ -378,10 +412,10 @@ pub async fn generate(
         .as_deref()
         .is_some_and(|expected| expected != model)
     {
-        return Json(ApiResponse::err_coded(
+        return Err(refusal(ApiResponse::err_coded(
             ApiErrorCode::MediaModelChanged,
             "the configured model changed; reload its capabilities before generating",
-        ));
+        )));
     }
 
     // A source image is validated BEFORE anything durable is written and long
@@ -392,13 +426,13 @@ pub async fn generate(
     // there.
     // One generation reads the catalogue once, whichever check needs it first.
     let resolved = tokio::sync::OnceCell::new();
-    let references = match resolve_references(&state, &req, &connection, &model, &resolved).await {
+    let references = match resolve_references(state, req, &connection, &model, &resolved).await {
         Ok(references) => references,
         Err(message) => {
-            return Json(ApiResponse::err_coded(
+            return Err(refusal(ApiResponse::err_coded(
                 ApiErrorCode::MediaReferences,
                 message,
-            ))
+            )))
         }
     };
 
@@ -407,40 +441,21 @@ pub async fn generate(
     // provider. An agent asking for a 15 s clip on a model that stops at 12 s
     // spent a whole turn learning what Kronn already knew.
     let output_format =
-        match refuse_unadvertised_params(&state, &connection, &model, &req, &resolved).await {
+        match refuse_unadvertised_params(state, &connection, &model, req, &resolved).await {
             Ok(output_format) => output_format,
             Err(message) => {
-                return Json(ApiResponse::err_coded(ApiErrorCode::MediaOptions, message))
+                return Err(refusal(ApiResponse::err_coded(
+                    ApiErrorCode::MediaOptions,
+                    message,
+                )))
             }
         };
 
-    // Every non-DB validation has passed. From here on, the discussion (when
-    // one has to be created), its anchor message and the job itself are
-    // written in ONE transaction: a rejected request or a mid-write DB failure
-    // must never leave an orphan prompt message with no job behind it
-    // (KT-549 blocker #1).
-    let idempotency_key = req.idempotency_key.as_deref().map(str::trim);
-    if idempotency_key
-        .map(|key| !(8..=200).contains(&key.len()))
-        .unwrap_or(false)
-    {
-        return Json(ApiResponse::err_coded(
-            ApiErrorCode::MediaRequestKey,
-            "idempotency_key must contain between 8 and 200 bytes".to_string(),
-        ));
-    }
-
-    let now = Utc::now();
     let budget = if crate::api::comfyui::is_local(&connection) {
         crate::agents::media_worker::LOCAL_DEADLINE
     } else {
         DEFAULT_DEADLINE
     };
-    let deadline =
-        now + chrono::Duration::from_std(budget).unwrap_or(chrono::Duration::minutes(20));
-    let job_id = idempotency_key
-        .map(|key| idempotent_job_id(&connection.id, key))
-        .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
     let params = MediaParams {
         model: asked_model,
         duration_secs: req.duration_secs,
@@ -467,6 +482,69 @@ pub async fn generate(
             .and_then(|(_, _, context)| context.clone()),
         fallback_from: Vec::new(),
     };
+    Ok(Prepared {
+        connection,
+        model,
+        params,
+        budget,
+    })
+}
+
+pub async fn generate(
+    State(state): State<AppState>,
+    bridge: Option<axum::Extension<crate::core::bridge_token::BridgeCaller>>,
+    Json(req): Json<GenerateMediaRequest>,
+) -> Json<ApiResponse<GenerateMediaResponse>> {
+    generate_for(state, bridge, req, None).await
+}
+
+/// `requester` is the agent the limits apply to; a person has none.
+pub async fn generate_for(
+    state: AppState,
+    bridge: Option<axum::Extension<crate::core::bridge_token::BridgeCaller>>,
+    req: GenerateMediaRequest,
+    requester: Option<Requester>,
+) -> Json<ApiResponse<GenerateMediaResponse>> {
+    let prompt = req.prompt.trim().to_string();
+    if prompt.is_empty() {
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::MediaPrompt,
+            "prompt is required".to_string(),
+        ));
+    }
+
+    let Prepared {
+        connection,
+        model,
+        params,
+        budget,
+    } = match prepare(&state, &req).await {
+        Ok(prepared) => prepared,
+        Err(refused) => return Json(refused.into_response()),
+    };
+
+    // Every non-DB validation has passed. From here on, the discussion (when
+    // one has to be created), its anchor message and the job itself are
+    // written in ONE transaction: a rejected request or a mid-write DB failure
+    // must never leave an orphan prompt message with no job behind it
+    // (KT-549 blocker #1).
+    let idempotency_key = req.idempotency_key.as_deref().map(str::trim);
+    if idempotency_key
+        .map(|key| !(8..=200).contains(&key.len()))
+        .unwrap_or(false)
+    {
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::MediaRequestKey,
+            "idempotency_key must contain between 8 and 200 bytes".to_string(),
+        ));
+    }
+
+    let now = Utc::now();
+    let deadline =
+        now + chrono::Duration::from_std(budget).unwrap_or(chrono::Duration::minutes(20));
+    let job_id = idempotency_key
+        .map(|key| idempotent_job_id(&connection.id, key))
+        .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
     if idempotency_key.is_some() {
         let existing_lookup = job_id.clone();
         match state
@@ -519,6 +597,8 @@ pub async fn generate(
         new_discussion_project: bridge.and_then(|caller| caller.0.project),
         scheduled_at: now,
         deadline_at: deadline,
+        requester,
+        local_limit: local_limit(&state).await,
     };
     let requested_discussion_id = req.discussion_id.clone();
     let discussion_created = requested_discussion_id.is_none();
@@ -528,6 +608,12 @@ pub async fn generate(
         .await
     {
         Ok(result) => result,
+        Err(e) if e.is::<LimitReached>() => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::MediaOptions,
+                e.to_string(),
+            ))
+        }
         Err(e) => {
             // Two identical requests can race after both observed no row. The
             // deterministic primary key lets only one transaction commit; the
@@ -699,7 +785,7 @@ fn idempotent_response(
 /// Builds the message a media launch anchors to when it names no message of
 /// its own: the prompt becomes its content, so the transcript slot explains
 /// itself instead of showing a bare card with no context.
-fn build_prompt_message(
+pub(super) fn build_prompt_message(
     prompt: &str,
     now: chrono::DateTime<Utc>,
     reply_to_message_id: Option<String>,
@@ -756,6 +842,9 @@ struct MediaLaunchWrite {
     opener: Option<crate::db::trust::TrustOrigin>,
     scheduled_at: chrono::DateTime<Utc>,
     deadline_at: chrono::DateTime<Utc>,
+    /// The agent whose limits are checked in the same transaction as the write.
+    requester: Option<Requester>,
+    local_limit: usize,
 }
 
 /// The write side of `generate`: creates (if needed) the discussion and its
@@ -828,6 +917,16 @@ fn write_media_launch(
         }
     };
 
+    if let Some(requester) = &launch.requester {
+        super::media_request_guard::reserve(
+            &transaction,
+            requester,
+            &discussion_id,
+            &launch.connection_id,
+            1,
+            launch.local_limit,
+        )?;
+    }
     media_jobs::insert(
         &transaction,
         NewMediaJob {
@@ -847,6 +946,9 @@ fn write_media_launch(
     )?;
     if let Some(recipe) = &launch.recipe {
         media_jobs::set_recipe(&transaction, &launch.job_id, recipe)?;
+    }
+    if let Some(Requester::Request(root)) = &launch.requester {
+        media_jobs::set_request_root(&transaction, &launch.job_id, root)?;
     }
 
     if let Some(pk) = crate::db::discussion_sessions::launch_owner(
@@ -1564,6 +1666,8 @@ mod tests {
             opener: None,
             scheduled_at: now,
             deadline_at: now + chrono::Duration::minutes(20),
+            requester: None,
+            local_limit: 24,
         }
     }
 

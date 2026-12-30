@@ -780,6 +780,10 @@ export function buildApiMock(overrides: PartialDeep<DefaultMock> = {}): DefaultM
       costs: resolve({ entries: [], image_total_usd: 0, video_total_usd: 0, total_usd: 0 }),
       // No past generation means no estimate — never a fabricated zero.
       estimate: resolve({ model: '', estimated_usd: null, samples: 0 }),
+      localLimit: resolve({ limit: 24 }),
+      setLocalLimit: resolve({ limit: 24 }),
+      batch: resolve(null),
+      resumeBatch: resolve(null),
     },
     externalApi: {
       // KT-339 — unified External API connections. Empty list = the neutral
