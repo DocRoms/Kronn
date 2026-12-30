@@ -239,6 +239,9 @@ pub struct MediaParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub negative_prompt: Option<String>,
+    /// A texture that continues across its own edges, on both axes.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub seamless: bool,
     /// Asked by name only when the model's catalogue lists it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -295,6 +298,10 @@ pub struct MediaRecipe {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub negative_prompt: Option<String>,
+    /// `true` when the picture was made to repeat; absent otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub seamless: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub steps: Option<u32>,

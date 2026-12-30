@@ -2481,6 +2481,7 @@ TOOLS = [
                 "transparent_background": {"type": "boolean", "description": "Images."},
                 "seed": {"type": "integer"},
                 "negative_prompt": {"type": "string"},
+                "seamless": {"type": "boolean"},
                 "reference_asset_ids": {
                     "type": "array",
                     "items": {"type": "string"},
@@ -10159,7 +10160,7 @@ def _derived_media_key(body):
     # Only when asked: the key of every other request stays what it was.
     if body.get("transparent_background") is True:
         digest.update(b"\0transparent_background")
-    for field in ("seed", "negative_prompt", "model"):
+    for field in ("seed", "negative_prompt", "model", "seamless"):
         if body.get(field) is not None:
             digest.update(f"\0{field}={json.dumps(body[field])}".encode())
     return digest.hexdigest()
@@ -10247,6 +10248,8 @@ def call_media_generate(args):
     # An empty text is a choice (avoid nothing), so only absence is skipped.
     if args.get("negative_prompt") is not None:
         body["negative_prompt"] = args["negative_prompt"]
+    if args.get("seamless") is True:
+        body["seamless"] = True
     if modality == "video":
         audio = args.get("generate_audio")
         body["generate_audio"] = True if audio is None else bool(audio)
@@ -12371,6 +12374,11 @@ TOOL_MANUALS["media_generate"] = (
     "is there even when you chose none, so a good picture can be made again. A "
     "seed with another prompt can change the whole picture: to change one detail, "
     "also pass the picture as a reference.\n\n"
+    "Seamless. `seamless: true` makes a texture whose edges continue into each "
+    "other, on both axes, for a model whose `seamless` is true in `model_list`; "
+    "another one is refused with the models that can. Describe a flat surface that "
+    "fills the frame. Check the picture shifted by half: a number measured on its "
+    "edges can look good on a visible seam.\n\n"
     "Model. Without `model`, the one in the slot runs. Another runs when "
     "`model_list` shows its row `usable: true`: any ComfyUI file Kronn has a "
     "workflow for, or a billed model a person allowed. A model that may not run "

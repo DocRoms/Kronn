@@ -163,6 +163,8 @@ export function MediaGenerateForm({
   const [seedText, setSeedText] = useState(askedSeed === undefined ? '' : String(askedSeed));
   const askedNegative = retry?.requested?.negative_prompt;
   const [negativeText, setNegativeText] = useState(askedNegative ?? '');
+  const askedSeamless = retry?.requested?.seamless === true;
+  const [seamless, setSeamless] = useState(askedSeamless);
   // A viewer handoff is an explicit request to generate FROM a picture.  Keep
   // the capability request's lifecycle separately from its value: `null` can
   // mean either a provider that advertised no envelope or a request that has
@@ -295,6 +297,9 @@ export function MediaGenerateForm({
   // form dropping it in silence.
   const offersTransparent = !isVideo && (capabilities?.transparent_background === true || askedTransparent);
   const wantsTransparent = offersTransparent && transparentBackground;
+
+  const offersSeamless = capabilities?.seamless === true || askedSeamless;
+  const wantsSeamless = offersSeamless && seamless;
 
   const offersSeed = capabilities?.seed === true || askedSeed !== undefined;
   const typedSeed = offersSeed ? seedText.trim() : '';
@@ -558,6 +563,7 @@ export function MediaGenerateForm({
       transparent: wantsTransparent,
       seed: seed ?? null,
       negative: negative ?? null,
+      seamless: wantsSeamless,
       reference: reference ? `${reference.assetIds.join(',')}:${reference.mode}` : null,
     });
     if (pendingLaunchRef.current?.signature !== signature) {
@@ -578,6 +584,7 @@ export function MediaGenerateForm({
           ? { duration_secs: durationSecs, resolution, generate_audio: generateAudio }
           : {}),
         ...(wantsTransparent ? { transparent_background: true } : {}),
+        ...(wantsSeamless ? { seamless: true } : {}),
         ...(seed === undefined ? {} : { seed }),
         ...(negative === undefined ? {} : { negative_prompt: negative }),
         ...(reference
@@ -595,7 +602,7 @@ export function MediaGenerateForm({
       submissionInFlightRef.current = false;
       setBusy(false);
     }
-  }, [aspectRatio, busy, discussionId, durationSecs, generateAudio, negative, onCreateDiscussion, onDiscussionCreated, onLaunched, prompt, reference, referenceIntentUnresolved, referenceOverLimit, referenceTooNarrow, resolution, retryPending, seed, seedInvalid, selected, t, wantsTransparent]);
+  }, [aspectRatio, busy, discussionId, durationSecs, generateAudio, negative, onCreateDiscussion, onDiscussionCreated, onLaunched, prompt, reference, referenceIntentUnresolved, referenceOverLimit, referenceTooNarrow, resolution, retryPending, seed, seedInvalid, selected, t, wantsSeamless, wantsTransparent]);
 
   if (slots.length === 0) {
     return (
@@ -717,6 +724,18 @@ export function MediaGenerateForm({
             data-testid="media-generate-transparent"
           />
           <span>{t('disc.media.transparentBackground')}</span>
+        </label>
+      )}
+
+      {offersSeamless && (
+        <label className="media-generate-check">
+          <input
+            type="checkbox"
+            checked={seamless}
+            onChange={event => setSeamless(event.target.checked)}
+            data-testid="media-generate-seamless"
+          />
+          <span>{t('disc.media.seamless')}</span>
         </label>
       )}
 

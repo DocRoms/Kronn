@@ -115,6 +115,9 @@ pub struct GenerateMediaRequest {
     /// What the result must avoid. Empty avoids nothing; absent keeps the default.
     #[serde(default)]
     pub negative_prompt: Option<String>,
+    /// A texture that continues across its own edges.
+    #[serde(default)]
+    pub seamless: bool,
     /// Images of THIS discussion to generate from, in the order they should
     /// reach the provider. Ids, never paths or URLs: the caller — browser or
     /// agent — never learns where a file lives, and cannot point the
@@ -169,6 +172,8 @@ pub struct MediaJobSettings {
     seed: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     negative_prompt: Option<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    seamless: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -444,6 +449,7 @@ pub async fn generate(
         generate_audio: req.generate_audio,
         transparent_background: req.transparent_background,
         seed: req.seed,
+        seamless: req.seamless,
         negative_prompt: req
             .negative_prompt
             .as_deref()
@@ -989,6 +995,7 @@ pub async fn get_job(
                 transparent_background: job.params.transparent_background,
                 seed: job.params.seed,
                 negative_prompt: job.params.negative_prompt,
+                seamless: job.params.seamless,
             },
             prompt: job.prompt,
             recipe: job.recipe,
@@ -1822,6 +1829,8 @@ mod tests {
             transparent_background: None,
             seed: None,
             negative_prompt: None,
+            seamless: None,
+            seamless_blocker: None,
             png_by_name: false,
         }
     }
@@ -2329,6 +2338,14 @@ async fn refuse_unadvertised_params(
         None => {
             refuse_unusable_seed(model, req.seed, capabilities)?;
             refuse_ignored_negative(model, req.negative_prompt.as_deref(), capabilities)?;
+            if req.seamless {
+                if let Some(refusal) =
+                    super::media_models::seamless_refusal(state, connection, model, capabilities)
+                        .await
+                {
+                    return Err(refusal);
+                }
+            }
         }
     }
     if !req.transparent_background {

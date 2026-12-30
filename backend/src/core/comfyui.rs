@@ -283,6 +283,13 @@ impl ComfyFamily {
         }
     }
 
+    /// Whether ComfyUI can make this model's picture continue across its edges.
+    /// Checked on real pictures: the SDXL model ignores the option, and its
+    /// decoder only blurs the seam.
+    pub fn takes_seamless(self) -> bool {
+        matches!(self, Self::FluxSchnell | Self::Flux2Klein4b)
+    }
+
     /// Whether a text to avoid changes the result: it takes guidance above 1.
     pub fn takes_negative(self, settings: &ResolvedGenSettings) -> bool {
         self.default_negative().is_some() && settings.cfg > 1.0
@@ -404,6 +411,34 @@ pub fn seed_for(job_id: &str) -> u64 {
             (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
         })
         & 0x0000_ffff_ffff_ffff
+}
+
+/// The nodes that make a picture continue across its edges. Part of ComfyUI, but
+/// not of its older versions.
+pub const SEAMLESS_NODES: &[&str] = &["SeamlessTiling", "SeamlessTilingVAE"];
+
+/// Makes an image workflow wrap around both axes: whatever read the model or the
+/// VAE now reads it through the node that wraps it.
+pub fn make_seamless(graph: &mut Value, family: ComfyFamily) -> Result<()> {
+    let (model, vae) = match family {
+        ComfyFamily::FluxSchnell => (json!(["1", 0]), json!(["1", 2])),
+        ComfyFamily::Flux2Klein4b => (json!(["model", 0]), json!(["vae", 0])),
+        _ => bail!("this workflow cannot make a seamless picture"),
+    };
+    for node in graph.as_object_mut().into_iter().flatten() {
+        for (_, input) in node.1["inputs"].as_object_mut().into_iter().flatten() {
+            if *input == model {
+                *input = json!(["seamless_model", 0]);
+            } else if *input == vae {
+                *input = json!(["seamless_vae", 0]);
+            }
+        }
+    }
+    graph["seamless_model"] = json!({"class_type": "SeamlessTiling",
+        "inputs": {"model": model, "tile_x": true, "tile_y": true}});
+    graph["seamless_vae"] = json!({"class_type": "SeamlessTilingVAE",
+        "inputs": {"vae": vae, "tile_x": true, "tile_y": true}});
+    Ok(())
 }
 
 fn negative_text(params: &MediaParams, family: ComfyFamily) -> &str {
@@ -633,6 +668,49 @@ mod tests {
             let graph = video_workflow("w", &companions, "p", &params, 1, &wan).unwrap();
             assert_eq!(graph["5"]["inputs"]["text"], video);
         }
+    }
+
+    #[test]
+    fn a_seamless_workflow_reads_the_model_and_the_vae_only_through_the_wrap() {
+        for (family, model, vae, sampler, decoder) in [
+            (ComfyFamily::FluxSchnell, ["1", "0"], ["1", "2"], "5", "6"),
+            (
+                ComfyFamily::Flux2Klein4b,
+                ["model", "0"],
+                ["vae", "0"],
+                "guider",
+                "decode",
+            ),
+        ] {
+            let link = |[id, slot]: [&str; 2]| json!([id, slot.parse::<u32>().unwrap()]);
+            let mut graph = image_workflow(
+                family,
+                "m",
+                "p",
+                &MediaParams::default(),
+                1,
+                &family.defaults(),
+            )
+            .unwrap();
+            make_seamless(&mut graph, family).unwrap();
+            assert_eq!(
+                graph[sampler]["inputs"]["model"],
+                json!(["seamless_model", 0])
+            );
+            assert_eq!(graph[decoder]["inputs"]["vae"], json!(["seamless_vae", 0]));
+            for (id, node) in graph.as_object().unwrap() {
+                let direct = node["inputs"]
+                    .as_object()
+                    .unwrap()
+                    .values()
+                    .any(|input| *input == link(model) || *input == link(vae));
+                assert_eq!(direct, id.starts_with("seamless_"), "{id}");
+            }
+        }
+        let sdxl = ComfyFamily::Sdxl;
+        let mut graph =
+            image_workflow(sdxl, "m", "p", &MediaParams::default(), 1, &sdxl.defaults()).unwrap();
+        assert!(make_seamless(&mut graph, sdxl).is_err());
     }
 
     #[test]

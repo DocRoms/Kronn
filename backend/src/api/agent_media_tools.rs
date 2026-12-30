@@ -209,6 +209,7 @@ impl KronnToolExecutor {
                 .get("generate_audio")
                 .and_then(serde_json::Value::as_bool),
             transparent_background: call.arguments["transparent_background"] == true,
+            seamless: call.arguments["seamless"] == true,
             seed,
             // Empty is a choice ("avoid nothing"), so it is not read as absent.
             negative_prompt: call.arguments["negative_prompt"]

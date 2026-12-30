@@ -30590,6 +30590,8 @@ pub mod tests {
                 transparent_background: None,
                 seed: None,
                 negative_prompt: None,
+                seamless: None,
+                seamless_blocker: None,
                 png_by_name: false,
             },
         }

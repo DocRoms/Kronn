@@ -810,7 +810,7 @@ impl MediaCodec for ComfyUiMediaCodec {
                 "{model} has no image workflow yet: choose which one runs it in the ComfyUI card"
             )
         })?;
-        let workflow = crate::core::comfyui_references::image_workflow(
+        let mut workflow = crate::core::comfyui_references::image_workflow(
             family,
             model,
             prompt,
@@ -822,6 +822,9 @@ impl MediaCodec for ComfyUiMediaCodec {
                 denoise: self.denoise,
             },
         )?;
+        if params.seamless {
+            crate::core::comfyui::make_seamless(&mut workflow, family)?;
+        }
         Ok(Self::submission(workflow))
     }
     fn video_body(

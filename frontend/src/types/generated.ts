@@ -8084,7 +8084,15 @@ seed?: boolean,
 /**
  * Whether the caller may say what the result must avoid.
  */
-negative_prompt?: boolean, };
+negative_prompt?: boolean,
+/**
+ * Whether a texture that continues across its edges can be asked for.
+ */
+seamless?: boolean,
+/**
+ * What the source lacks to make one, when its model could.
+ */
+seamless_blocker?: string, };
 
 /**
  * Generation parameters as REQUESTED. The provider may honour them loosely,
@@ -8104,6 +8112,10 @@ seed?: number,
  * source's own default.
  */
 negative_prompt?: string,
+/**
+ * A texture that continues across its own edges, on both axes.
+ */
+seamless?: boolean,
 /**
  * Asked by name only when the model's catalogue lists it.
  */
@@ -8142,7 +8154,11 @@ export type MediaPhase = "submitting" | "polling" | "downloading" | "persisting"
  * changed while it waits does not change it, and so that it can be made again.
  * A field is absent when the source does not let Kronn choose it.
  */
-export type MediaRecipe = { model: string, seed?: number, negative_prompt?: string, steps?: number, cfg?: number, sampler?: string, scheduler?: string,
+export type MediaRecipe = { model: string, seed?: number, negative_prompt?: string,
+/**
+ * `true` when the picture was made to repeat; absent otherwise.
+ */
+seamless?: boolean, steps?: number, cfg?: number, sampler?: string, scheduler?: string,
 /**
  * How much of a source image is redrawn, for a workflow that has it.
  */
