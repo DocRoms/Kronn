@@ -7125,7 +7125,7 @@ class QuickExecMcpTests(unittest.TestCase):
             self.mod, "_http", return_value={"success": True, "data": [self.existing]}
         ) as http:
             out = self.mod.call_qe_list({})
-        http.assert_called_once_with("GET", "/api/quick-execs")
+        http.assert_any_call("GET", "/api/quick-execs")
         self.assertEqual(out["quick_execs"][0]["command"], "aws")
         self.assertEqual(out["quick_execs"][0]["variables"][0]["name"], "region")
         self.assertNotIn("in_other_projects", out)
@@ -7149,6 +7149,46 @@ class QuickExecMcpTests(unittest.TestCase):
             self.assertEqual(ids({"all_projects": True}), ["mine", "shared", "theirs"])
             with self.assertRaises(RuntimeError):
                 self.mod.call_qe_list({"all_projects": True, "project_id": "proj-2"})
+
+    def test_without_a_discussion_the_working_folder_names_the_project(self):
+        self.mod._CURRENT_DISC_META_CACHE.update({"checked": True, "value": None})
+        with tempfile.TemporaryDirectory() as root:
+            root = os.path.realpath(root)
+            inner = os.path.join(root, "app")
+            os.makedirs(os.path.join(inner, "src"))
+            os.makedirs(os.path.join(root, "app-two"))
+            saved = [dict(self.existing, id=qe, project_id=qe) for qe in ("outer", "inner")]
+            projects = [{"id": "outer", "path": root}, {"id": "inner", "path": inner},
+                        {"id": "gone", "path": None}]
+
+            def http(_method, path):
+                return {"success": True, "data": projects if path == "/api/projects" else saved}
+
+            for folder, expected in ((os.path.join(inner, "src"), ["inner"]),
+                                     (os.path.join(root, "app-two"), ["outer"]),
+                                     (os.path.dirname(root), ["outer", "inner"])):
+                with mock.patch.object(self.mod, "_restore_room_binding"), mock.patch.object(
+                    self.mod, "_http", side_effect=http
+                ), mock.patch.object(self.mod.os, "getcwd", return_value=folder):
+                    rows = self.mod.call_qe_list({})["quick_execs"]
+                self.assertEqual([row["id"] for row in rows], expected)
+
+    def test_a_scoped_launch_never_lists_the_projects(self):
+        with mock.patch.dict(os.environ, {"KRONN_BRIDGE_TOKEN": "t"}), mock.patch.object(
+            self.mod, "_http"
+        ) as http:
+            self.assertIsNone(self.mod._working_folder_project_id())
+        http.assert_not_called()
+
+    def test_an_answer_without_a_project_says_so(self):
+        with mock.patch.dict(os.environ, {"KRONN_BRIDGE_TOKEN": "t"}), mock.patch.object(
+            self.mod, "_restore_room_binding"
+        ), mock.patch.object(self.mod, "_current_project_id", return_value=None), mock.patch.object(
+            self.mod, "_http", return_value={"success": True, "data": []}
+        ):
+            self.assertIn("No project identified", self.mod.call_qe_list({})["note"])
+            self.assertNotIn("note", self.mod.call_qe_list({"all_projects": True}))
+            self.assertNotIn("note", self.mod.call_qe_list({"project_id": "p"}))
 
     def test_a_repeated_command_is_named_before_the_client_cut(self):
         for onboarded in (True, False):

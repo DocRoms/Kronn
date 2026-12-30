@@ -8780,6 +8780,24 @@ def call_qa_list(_args):
     return out
 
 
+def _working_folder_project_id():
+    """KT-2749: the deepest registered project holding this session's folder. A
+    scoped launch has its own project and may not list the others."""
+    if os.environ.get("KRONN_BRIDGE_TOKEN"):
+        return None
+    try:
+        here = os.path.realpath(os.getcwd())
+        projects = _unwrap(_http("GET", "/api/projects")) or []
+    except (OSError, RuntimeError):
+        return None
+    holding = []
+    for project in projects:
+        root = os.path.realpath(project["path"]) if project.get("path") else None
+        if root and (here == root or here.startswith(root.rstrip(os.sep) + os.sep)):
+            holding.append((len(root), project.get("id")))
+    return max(holding)[1] if holding else None
+
+
 def call_qe_list(args):
     """KT-2743: this project's Quick Execs and the shared ones, unless asked for all."""
     data = _unwrap(_http("GET", "/api/quick-execs")) or []
@@ -8789,7 +8807,7 @@ def call_qe_list(args):
             raise RuntimeError("qe_list: use project_id or all_projects, not both")
     else:
         _restore_room_binding()
-        project_id = project_id or _current_project_id()
+        project_id = project_id or _current_project_id() or _working_folder_project_id()
     shown = data
     if project_id:
         shown = [item for item in data if item.get("project_id") in (None, "", project_id)]
@@ -8811,6 +8829,8 @@ def call_qe_list(args):
     if len(data) > len(shown):
         out["in_other_projects"] = len(data) - len(shown)
         out["note"] = "qe_list({all_projects: true}) lists them too."
+    elif not project_id and not args.get("all_projects"):
+        out["note"] = "No project identified: these are all the Quick Execs this session may see. Pass project_id for one project."
     return out
 
 

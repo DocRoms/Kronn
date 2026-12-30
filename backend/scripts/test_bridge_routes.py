@@ -16,6 +16,9 @@ _HERE = Path(__file__).resolve().parent
 _SCRIPT = _HERE / "disc-introspection-mcp.py"
 _RUST_LIST = _HERE.parent / "src" / "core" / "bridge_token.rs"
 
+# Calls the bridge makes only without a token (KT-2749): not granted to a launch.
+_WITHOUT_TOKEN = {("GET", "/api/projects")}
+
 _HTTP_HELPERS = {"_http", "_http_transport_retry", "_http_text"}
 
 
@@ -121,7 +124,7 @@ def positive_list():
 
 class BridgeRouteListTests(unittest.TestCase):
     def setUp(self):
-        self.calls = bridge_calls()
+        self.calls = bridge_calls() - _WITHOUT_TOKEN
         self.granted = positive_list()
 
     def test_the_extractor_sees_the_bridge_s_calls(self):
