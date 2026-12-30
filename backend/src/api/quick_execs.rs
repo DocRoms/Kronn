@@ -1852,12 +1852,12 @@ fn awaiting_approval_notice(item: &QuickExec) -> Option<String> {
         format!(
             "Action rapide CLI « {} » enregistrée, inactive : une ligne écrite par un agent ne tourne \
              pas tant qu'un humain ne l'a pas activée, quels que soient ses arguments \
-             (bouton « Activer » de sa carte d'activation dans la room de l'agent, panneau \
-             « En attente d'activation », ou Automatisation → Actions rapides CLI). Continuez votre \
+             (bouton « Activer » de sa page dans Kronn, /workflows/qe/{}, ou panneau \
+             « En attente d'activation »). Donnez ce lien à l'utilisateur. Continuez votre \
              travail (Artifact, workflow) : référencez-la normalement et dites à l'utilisateur \
              qu'elle attend son activation. Ne lui demandez pas de la réécrire à la main. Un agent \
              ne peut pas l'activer.",
-            item.name
+            item.name, item.id
         )
     })
 }

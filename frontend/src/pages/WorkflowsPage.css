@@ -8260,43 +8260,20 @@
  * rendering one wrapping chip per argument. */
 .qe-card[data-detail='true'] {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  grid-template-areas:
-    'identity actions'
-    'command meta';
-  align-items: center;
-  gap: var(--kr-sp-2) var(--kr-sp-5);
-}
-
-.qe-card[data-detail='true'] > .qp-card-header {
-  grid-area: identity;
-  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--kr-sp-2);
 }
 
 .qe-card[data-detail='true'] > .qe-command-preview {
   display: block;
-  grid-area: command;
   min-width: 0;
   margin: 0;
   overflow: hidden;
 }
 
-.qe-card[data-detail='true'] > .qp-card-meta {
-  grid-area: meta;
-  flex-wrap: nowrap;
-  justify-content: flex-end;
-  white-space: nowrap;
-}
-
-.qe-card[data-detail='true'] > .qp-card-footer {
-  grid-area: actions;
-  justify-content: flex-end;
-}
-
-.qe-card[data-detail='true'] > .qp-launch-form,
-.qe-card[data-detail='true'] > .wf-apicall-success,
-.qe-card[data-detail='true'] > .wf-apicall-error {
-  grid-column: 1 / -1;
+/* The card already has its own padding. */
+.qe-card > .qe-pending-activation {
+  margin: var(--kr-sp-3) 0;
 }
 
 .qe-card[data-detail='true'] .qe-command-line {
@@ -8305,21 +8282,6 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-@media (max-width: 700px) {
-  .qe-card[data-detail='true'] {
-    grid-template-columns: minmax(0, 1fr) auto;
-    grid-template-areas:
-      'identity actions'
-      'command command'
-      'meta meta';
-  }
-
-  .qe-card[data-detail='true'] > .qp-card-meta {
-    justify-content: flex-start;
-    overflow-x: auto;
-  }
 }
 
 .qe-run-form {
@@ -8652,16 +8614,6 @@
   color: var(--kr-text-primary);
 }
 .wf-unmodelled-block .wf-unmodelled-approval { margin: 0; }
-.qe-pending {
-  margin: var(--kr-sp-1) 0;
-  padding: var(--kr-sp-1) var(--kr-sp-2);
-  border-left: 3px solid var(--kr-warning);
-  border-radius: var(--kr-r-sm);
-  background: rgba(var(--kr-warning-rgb), 0.1);
-  color: var(--kr-text-secondary);
-  font-size: var(--kr-fs-sm);
-}
-.qe-pending strong { color: var(--kr-warning); }
 
 /* KT-1449 — shadow runs: settings card, run badges, comparison */
 .wf-shadow-entry[data-active="true"] { color: var(--kr-accent); border-color: var(--kr-accent-border); background: var(--kr-accent-bg); }
