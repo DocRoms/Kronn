@@ -358,6 +358,8 @@ import type {
   CatalogModelEntry,
   DeleteManualModelRequest,
   DiscSearchScope,
+  MediaBatchView,
+  MediaLocalLimit,
   MediaFramePosition,
   MediaReferenceMode,
   MediaModelCapabilities,
@@ -4298,6 +4300,12 @@ export const media = {
   generate: (body: GenerateMediaBody) =>
     api<GeneratedMediaJob>('POST', '/media/generate', body),
   job: (id: string) => api<MediaJobView>('GET', `/media/jobs/${id}`),
+  batch: (id: string) => api<MediaBatchView>('GET', `/media/jobs/${id}`),
+  resumeBatch: ({ batch_id, modality, discussion_id }: MediaBatchView) =>
+    api<MediaBatchView>('POST', '/media/generate', { resume_batch: batch_id, modality, discussion_id }),
+  /** How many local generations one human request may start. */
+  localLimit: () => api<MediaLocalLimit>('GET', '/media/local-limit'),
+  setLocalLimit: (limit: number) => api<MediaLocalLimit>('PUT', '/media/local-limit', { limit }),
   cancel: (id: string) => api<null>('POST', `/media/jobs/${id}/cancel`),
   costs: () => api<MediaSpend>('GET', '/media/costs'),
   estimate: (connectionId: string, modality: MediaModality, durationSecs?: number, model?: string) => {

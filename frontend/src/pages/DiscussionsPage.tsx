@@ -52,6 +52,8 @@ import type { ExecutionDecision } from '../components/ExecutionDecisionBar';
 import { DiscussionSettingsPanel } from '../components/DiscussionSettingsPanel';
 import { DiscussionNotesPanel } from '../components/DiscussionNotesPanel';
 import { DiscussionAssetsPanel } from '../components/DiscussionAssetsPanel';
+import { InlineMediaBatch } from '../components/InlineMediaBatch';
+import { mediaBatchOf } from '../lib/mediaRunResult';
 import { InlineMediaJob } from '../components/InlineMediaJob';
 import { BatchComparePanel } from '../components/BatchComparePanel';
 import { TestModeModal } from '../components/TestModeModal';
@@ -4337,6 +4339,16 @@ export function DiscussionsPage({
           if (supersededCards.has(msg.id)) {
             // KT-1695 — one activation card per Quick Exec: the latest stays.
             return <Fragment key={msg.id}>{separator}{pending}</Fragment>;
+          }
+          const mediaBatch = mediaBatchOf(msg.source_msg_id);
+          if (mediaBatch) {
+            return (
+              <Fragment key={msg.id}>
+                {separator}
+                <InlineMediaBatch batchId={mediaBatch} messageId={msg.id} onOpenAsset={openMediaAsset} />
+                {pending}
+              </Fragment>
+            );
           }
           const mediaRun = mediaJobsByMessage[msg.id];
           const isDedicatedMediaAnchor = mediaRun

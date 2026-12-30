@@ -135,7 +135,28 @@ async fn wake_media_requester(
         return Ok(());
     };
 
-    let parsed: serde_json::Value = serde_json::from_str(&payload)?;
+    wake_requester(
+        state,
+        &discussion_id,
+        &payload,
+        media_wake_reason(job),
+        // The job id, so a republish cannot enqueue a second wake for one
+        // generation even if the claim above were ever bypassed.
+        format!("media-wake:{}", job.id),
+    )
+    .await
+}
+
+/// Schedules the turn that tells an agent its generations settled. `payload` is what
+/// was stored when it asked to be told.
+pub(super) async fn wake_requester(
+    state: &AppState,
+    discussion_id: &str,
+    payload: &str,
+    reason: String,
+    dedupe_key: String,
+) -> anyhow::Result<()> {
+    let parsed: serde_json::Value = serde_json::from_str(payload)?;
     let agent_type: crate::models::AgentType =
         serde_json::from_value(parsed["agent_type"].clone())?;
     let source_dispatch_job_id = parsed["source_dispatch_job_id"]
@@ -154,17 +175,15 @@ async fn wake_media_requester(
             })
             .await?;
         if stopped {
-            tracing::info!(job = %job.id, "media wake dropped: the turn that asked for it was stopped");
+            tracing::info!(wake = %dedupe_key, "media wake dropped: the turn that asked for it was stopped");
             return Ok(());
         }
     }
 
-    let reason = media_wake_reason(job);
-
     crate::api::agent_jobs::schedule_media_wake(
         state,
         crate::api::agent_jobs::NativeAgentJobCaller {
-            discussion_id: &discussion_id,
+            discussion_id,
             agent_type: &agent_type,
             source_dispatch_job_id: source_dispatch_job_id.as_deref(),
             workspace_root: None,
@@ -174,9 +193,7 @@ async fn wake_media_requester(
             // already happened.
             delay_seconds: 1,
             reason,
-            // The job id, so a republish cannot enqueue a second wake for one
-            // generation even if the claim above were ever bypassed.
-            dedupe_key: format!("media-wake:{}", job.id),
+            dedupe_key,
             task_execution_id: None,
         },
     )
@@ -445,6 +462,7 @@ mod tests {
                         rendered: &MediaRendered::default(),
                         cost: None,
                         generation_id: None,
+                        took_ms: None,
                     },
                     now,
                 )?;

@@ -1043,6 +1043,10 @@ export type AppConfig = { server: ServerConfig, tokens: TokensConfig, scan: Scan
  */
 comfyui?: ComfyUiConfig, media_reference_limits?: Array<MediaReferenceLimit>, media_allowed_models?: Array<MediaAllowedModel>,
 /**
+ * Local generations one human request may start; absent, the default.
+ */
+media_local_limit?: number,
+/**
  * Output language used by agents when they write their replies.
  * Separate from `ui_language` below which controls the Kronn UI locale.
  */
@@ -8015,6 +8019,36 @@ export type McpTransport = { "Stdio": { command: string, args: Array<string>, } 
  */
 export type MediaAllowedModel = { connection_id: string, modality: MediaModality, model: string, };
 
+export type MediaBatchItem = {
+/**
+ * From 1, the number written on the contact sheet.
+ */
+index: number, job_id: string, prompt: string, status: MediaJobStatus, connection_id: string, model: string, seed?: number,
+/**
+ * How long the source worked on it.
+ */
+took_ms?: number, context_file_id?: string, cost_usd?: number, last_error?: string, };
+
+export type MediaBatchStatus = "running" | "completed" | "incomplete";
+
+export type MediaBatchView = { batch_id: string, discussion_id: string, message_id: string, modality: MediaModality, status: MediaBatchStatus, total: number, done: number,
+/**
+ * Tried and not produced.
+ */
+failed: number,
+/**
+ * Never sent: stopped, cancelled, or held back because the source broke.
+ */
+not_sent: number,
+/**
+ * How many a resume would ask again. The others may already be billed.
+ */
+resumable: number,
+/**
+ * One picture that shows them all, once settled.
+ */
+contact_sheet_file_id?: string, items: Array<MediaBatchItem>, };
+
 /**
  * Cost of one generation, as the provider declared it.
  */
@@ -8037,6 +8071,12 @@ is_byok: boolean, };
 export type MediaFramePosition = "first_frame" | "last_frame";
 
 export type MediaJobStatus = "pending" | "running" | "completed" | "failed" | "cancelled" | "timed_out";
+
+export type MediaLocalLimit = {
+/**
+ * Local generations one human request may start.
+ */
+limit: number, };
 
 /**
  * What the model outputs. The execution family is the same for both, so this
@@ -8166,7 +8206,11 @@ denoise?: number, width?: number, height?: number,
 /**
  * The local workflow that runs the model.
  */
-workflow?: ComfyFamily, };
+workflow?: ComfyFamily,
+/**
+ * How long the source worked on it. Absent until it is done.
+ */
+took_ms?: number, };
 
 /**
  * An operator limit belongs to an exact serving model, not to a mutable slot.

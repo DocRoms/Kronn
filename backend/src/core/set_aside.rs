@@ -308,6 +308,7 @@ fn non_secret_shape(path: &[&str]) -> Option<Shape> {
             Text
         }
         ["media_allowed_models", "[]", "connection_id" | "modality" | "model"] => Text,
+        ["media_local_limit"] => Number,
         ["media_reference_limits", "[]", "endpoint"] => Url,
         ["media_reference_limits", "[]", "max_input_references"] => Number,
         ["agents", agent, field] if AGENTS.contains(agent) => match *field {
@@ -1316,6 +1317,7 @@ mod tests {
             modality: MediaModality::Image,
             model: "m".into(),
         }];
+        cfg.media_local_limit = Some(24);
         cfg.tokens.disabled_overrides = vec!["anthropic".into()];
         cfg.tokens.keys = vec![ApiKey {
             id: "a".into(),

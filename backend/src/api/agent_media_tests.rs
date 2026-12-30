@@ -433,6 +433,7 @@ async fn a_step_waits_for_the_job_and_finds_the_asset_in_the_run_artifacts() {
                             rendered: &Default::default(),
                             cost: None,
                             generation_id: None,
+                            took_ms: None,
                         },
                         chrono::Utc::now(),
                     )
@@ -736,6 +737,52 @@ async fn a_dry_run_step_starts_no_generation_and_opens_no_room() {
     assert!(error_of(&outcome).contains("dry run"), "{outcome:?}");
     assert_eq!(queued(&state).await, 0);
     assert_eq!(media_rooms(&state).await, 0);
+}
+
+/// KT-2757 — a list is one call, taken whole or refused whole.
+#[tokio::test]
+async fn a_step_asks_for_a_list_in_one_call_within_the_same_limits() {
+    let state = state_with_run(one_connection()).await;
+    let executor = in_step(&state, "a");
+    let list = |count: usize| {
+        let texts: Vec<String> = (0..count).map(|n| format!("take {n}")).collect();
+        json!({"modality": "video", "prompts": texts})
+    };
+    let ceiling = crate::api::media_request_guard::MAX_JOBS_PER_REQUEST;
+    let over = run(executor.as_ref(), "media_generate", list(ceiling + 1)).await;
+    assert!(error_of(&over).contains("6 is the most"), "{over:?}");
+    let run_over = run(executor.as_ref(), "media_generate", list(13)).await;
+    assert!(
+        error_of(&run_over).contains("12 is the most one run"),
+        "{run_over:?}"
+    );
+    assert_eq!(queued(&state).await, 0);
+
+    let asked = run(executor.as_ref(), "media_generate", list(3)).await;
+    assert!(asked.ok, "{}", asked.content);
+    let again = run(executor.as_ref(), "media_generate", list(3)).await;
+    let batch = asked.content["batch_id"].clone();
+    assert!(batch.is_string(), "{}", asked.content);
+    assert_eq!(again.content["batch_id"], batch);
+    assert_eq!(queued(&state).await, 3);
+    let read = run(
+        executor.as_ref(),
+        "media_job_status",
+        json!({"job_id": batch}),
+    )
+    .await;
+    assert!(read.ok, "{}", read.content);
+    assert_eq!(read.content["settled"], false, "{}", read.content);
+    assert_eq!(read.content["items"].as_array().unwrap().len(), 3);
+
+    for wrong in [
+        json!({"modality": "video", "prompts": ["a"], "prompt": "b"}),
+        json!({"modality": "video", "prompts": ["a", 3]}),
+        json!({"modality": "video"}),
+    ] {
+        assert!(!run(executor.as_ref(), "media_generate", wrong).await.ok);
+    }
+    assert_eq!(queued(&state).await, 3);
 }
 
 #[tokio::test]
@@ -1255,6 +1302,7 @@ async fn complete_with_picture(state: &AppState, job: &str, file: &str) {
                     rendered: &Default::default(),
                     cost: None,
                     generation_id: None,
+                    took_ms: None,
                 },
                 chrono::Utc::now(),
             )

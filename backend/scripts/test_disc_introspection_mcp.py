@@ -1534,6 +1534,35 @@ class TaskExecPrincipalSurfaceTests(unittest.TestCase):
         self.assertEqual([body.get("model") for body in sent], [None, "a", "b"])
         self.assertEqual(len({body["idempotency_key"] for body in sent}), 3)
 
+    def test_media_list_is_one_call_and_waits_on_the_batch(self):
+        self.mod._set_current_disc_id("d-media")
+        batch = {"batch_id": "mbatch-a", "status": "running", "items": []}
+        answers = {
+            "POST": {"success": True, "data": batch},
+            "GET": {"success": True, "data": {**batch, "status": "incomplete"}},
+        }
+        with mock.patch.object(
+            self.mod, "_http", side_effect=lambda method, *_a, **_k: answers[method]
+        ) as http, mock.patch.object(self.mod.time, "sleep"):
+            ask = {"modality": "image", "prompts": ["a", "b"]}
+            self.assertEqual(self.mod.call_media_generate(ask)["batch_id"], "mbatch-a")
+            self.mod.call_media_generate({**ask, "prompts": ["a", "c"]})
+            waited = self.mod.call_media_generate({**ask, "wait": True})
+            self.mod.call_media_generate({"resume_batch": "mbatch-a"})
+            for wrong in ([], "a", ["a", ""], ["a", 3]):
+                with self.assertRaises(RuntimeError):
+                    self.mod.call_media_generate({"modality": "image", "prompts": wrong})
+            with self.assertRaises(RuntimeError):
+                self.mod.call_media_generate({**ask, "prompt": "c"})
+        self.assertEqual(waited["status"], "incomplete")
+        self.assertIn(mock.call("GET", "/api/media/jobs/mbatch-a"), http.call_args_list)
+        first, other, _, resumed = _bodies_for(http, "/api/media/generate")
+        self.assertEqual(first["prompts"], ["a", "b"])
+        self.assertNotIn("prompt", first)
+        self.assertNotEqual(first["idempotency_key"], other["idempotency_key"])
+        self.assertEqual(resumed["resume_batch"], "mbatch-a")
+        self.assertEqual(resumed["discussion_id"], "d-media")
+
     def test_media_seamless_is_sent_only_when_asked(self):
         self.mod._set_current_disc_id("d-media")
         with mock.patch.object(

@@ -10,6 +10,7 @@ pub mod external_api_connections;
 pub mod github_connections;
 pub mod legacy_shadow;
 pub mod mcps;
+pub mod media_batches;
 pub mod media_jobs;
 pub use kronn_models::db::message_usage;
 pub mod migrations;

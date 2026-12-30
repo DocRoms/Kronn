@@ -3,10 +3,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildApiMock } from '../../../test/apiMock';
 import type { ComfyUiStatus } from '../../../types/generated';
 
-const { status, setSlots, pull, setSettings, setModelFamily } = vi.hoisted(() => ({
+const { status, setSlots, pull, setSettings, setModelFamily, setLocalLimit } = vi.hoisted(() => ({
+  setLocalLimit: vi.fn(),
   status: vi.fn(), setSlots: vi.fn(), pull: vi.fn(), setSettings: vi.fn(), setModelFamily: vi.fn(),
 }));
 vi.mock('../../../lib/api', () => buildApiMock({
+  media: { localLimit: (() => Promise.resolve({ limit: 24 })) as never, setLocalLimit: setLocalLimit as never },
   comfyui: {
     status: status as never, setSlots: setSlots as never, pull: pull as never,
     setSettings: setSettings as never, setModelFamily: setModelFamily as never,
@@ -65,6 +67,19 @@ describe('ComfyUiCard (KT-1381)', () => {
     fireEvent.blur(screen.getByTestId('comfyui-slot-video'));
     fireEvent.focus(screen.getByTestId('comfyui-scheduler-image'));
     expect(screen.getByRole('option', { name: 'flux2' })).toBeInTheDocument();
+  });
+
+  it('saves how many local generations one request may start (KT-2757)', async () => {
+    status.mockResolvedValue(online());
+    setSettings.mockResolvedValue({});
+    setLocalLimit.mockResolvedValue({ limit: 40 });
+    await act(async () => { render(<ComfyUiCard t={t} />); });
+    const field = screen.getByLabelText('comfyui.settings.localLimit');
+    expect(field).toHaveValue(24);
+    fireEvent.change(field, { target: { value: '40' } });
+    await act(async () => { fireEvent.click(screen.getByText('comfyui.settings.save')); });
+    expect(setLocalLimit).toHaveBeenCalledWith(40);
+    expect(field).toHaveValue(40);
   });
 
   it('offers the install command and the first-launch step when ComfyUI is not found', async () => {

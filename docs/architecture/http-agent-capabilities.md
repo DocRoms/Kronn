@@ -149,7 +149,7 @@ the asset goes:
   and blocks until the job settles; an unsettled answer says `settled: false` and not to generate
   again. A video that outlasts the cap is not lost: the worker keeps going, the step calls again.
 - **The billing guard.** The request the guard counts is the run and the step
-  (`workflow-step:<run> · <step>`): at most six generations per step, no retry once one failed, no
+  (`workflow-step:<run> · <step>`): at most six billed and 24 local generations per step, no retry once one failed, no
   switch of connection or loss of references. A step that runs more than once in a run (a retry,
   a loop) shares that budget on purpose. On top of it a run may start at most 12 generations in
   all (`KRONN_WORKFLOW_MEDIA_JOBS_PER_RUN` changes it; a value above 100 is lowered to 100 and an

@@ -61,6 +61,8 @@ pub enum MediaPollState {
         urls: Vec<String>,
         cost: Option<MediaCost>,
         generation_id: Option<String>,
+        /// How long the source says it worked, waiting in its queue left out.
+        took_ms: Option<u64>,
     },
     Failed {
         /// Bounded, actionable message. Never a raw payload.
@@ -430,6 +432,7 @@ impl MediaCodec for OpenRouterMediaCodec {
                     urls,
                     cost,
                     generation_id,
+                    took_ms: None,
                 })
             }
             "failed" | "cancelled" | "error" => Ok(MediaPollState::Failed {
@@ -624,6 +627,7 @@ impl MediaCodec for NvidiaMediaCodec {
                     urls,
                     cost,
                     generation_id: value.get("id").and_then(Value::as_str).map(str::to_string),
+                    took_ms: None,
                 })
             }
             "failed" | "cancelled" | "error" => Ok(MediaPollState::Failed {
@@ -925,6 +929,7 @@ impl MediaCodec for ComfyUiMediaCodec {
                     urls: vec![view_url(&self.base, file)?],
                     cost: None,
                     generation_id: Some(prompt_id.clone()),
+                    took_ms: crate::core::comfyui::execution_ms(&value[prompt_id.as_str()]),
                 })
             }
         }
@@ -1196,6 +1201,7 @@ mod tests {
             urls,
             cost,
             generation_id,
+            ..
         } = comfy(true).parse_poll_response(done).unwrap()
         else {
             panic!("a finished job");
@@ -1296,6 +1302,7 @@ mod tests {
                 urls,
                 cost,
                 generation_id,
+                ..
             } => {
                 assert_eq!(urls.len(), 1);
                 assert!(urls[0].ends_with("/content?index=0"));
@@ -1442,6 +1449,7 @@ mod tests {
                 urls,
                 cost,
                 generation_id,
+                ..
             } => {
                 assert_eq!(urls.len(), 1);
                 assert_eq!(cost.unwrap().cost_usd, 0.02);

@@ -1164,3 +1164,400 @@ async fn a_seamless_texture_is_wrapped_or_refused_with_the_models_that_can() {
     assert_eq!(shown["data"]["recipe"]["seamless"], true);
     assert_eq!(shown["data"]["requested"]["seamless"], true);
 }
+
+/// KT-2757 — a ComfyUI that draws, can be told to fail one text, and dies when it
+/// is dropped.
+struct FakeComfy {
+    server: MockServer,
+    /// The seed and the text of each graph it was sent.
+    sent: std::sync::Arc<std::sync::Mutex<Vec<(u64, String)>>>,
+}
+
+impl FakeComfy {
+    async fn start(listener: std::net::TcpListener, fails: &'static str) -> Self {
+        let server = MockServer::builder().listener(listener).start().await;
+        let sent = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        for (folder, files) in [
+            ("checkpoints", json!(["flux1-schnell-fp8.safetensors"])),
+            ("diffusion_models", json!([])),
+        ] {
+            Mock::given(path(format!("/models/{folder}")))
+                .respond_with(ResponseTemplate::new(200).set_body_json(files))
+                .mount(&server)
+                .await;
+        }
+        Mock::given(path("/system_stats"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({"system": {"comfyui_version": "0.42.1"}})),
+            )
+            .mount(&server)
+            .await;
+        let texts = sent.clone();
+        Mock::given(path("/prompt"))
+            .respond_with(move |request: &wiremock::Request| {
+                let graph =
+                    serde_json::from_slice::<Value>(&request.body).unwrap()["prompt"].clone();
+                let inputs = || {
+                    graph
+                        .as_object()
+                        .unwrap()
+                        .values()
+                        .map(|node| &node["inputs"])
+                };
+                let seed = inputs().find_map(|node| node["seed"].as_u64()).unwrap();
+                let text = inputs()
+                    .filter_map(|node| node["text"].as_str())
+                    .find(|text| !text.is_empty())
+                    .unwrap();
+                let mut sent = texts.lock().unwrap();
+                sent.push((seed, text.to_string()));
+                let kind = if !fails.is_empty() && text.contains(fails) {
+                    "bad"
+                } else {
+                    "ok"
+                };
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({"prompt_id": format!("{kind}-{seed}-{}", sent.len())}))
+            })
+            .mount(&server)
+            .await;
+        Mock::given(wiremock::matchers::path_regex("^/history/"))
+            .respond_with(|request: &wiremock::Request| {
+                let id = request.url.path().rsplit('/').next().unwrap().to_string();
+                let answer = if id.starts_with("bad") {
+                    json!({"outputs": {}, "status": {"status_str": "error", "completed": false,
+                        "messages": [["execution_error", {"exception_message": "bad texture"}]]}})
+                } else {
+                    json!({"outputs": {"7": {"images": [{"filename": format!("{id}.png"), "subfolder": "", "type": "output"}]}},
+                        "status": {"status_str": "success", "completed": true, "messages": [
+                            ["execution_start", {"timestamp": 1000}], ["execution_success", {"timestamp": 4500}]]}})
+                };
+                ResponseTemplate::new(200).set_body_json(json!({ id: answer }))
+            })
+            .mount(&server)
+            .await;
+        let mut picture = std::io::Cursor::new(Vec::new());
+        image::RgbImage::from_pixel(8, 8, image::Rgb([200, 30, 30]))
+            .write_to(&mut picture, image::ImageFormat::Png)
+            .unwrap();
+        Mock::given(path("/view"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(picture.into_inner()))
+            .mount(&server)
+            .await;
+        Self { server, sent }
+    }
+
+    fn sent(&self) -> Vec<(u64, String)> {
+        self.sent.lock().unwrap().clone()
+    }
+}
+
+async fn batch_room(fails: &'static str) -> (AppState, Router, FakeComfy) {
+    let state = test_state();
+    seed_media_connection(&state, Some("any"), None).await;
+    let comfy = FakeComfy::start(std::net::TcpListener::bind("127.0.0.1:0").unwrap(), fails).await;
+    state.config.write().await.comfyui = kronn::models::ComfyUiConfig {
+        endpoint: Some(comfy.server.uri()),
+        image_model: Some("flux1-schnell-fp8.safetensors".into()),
+        ..Default::default()
+    };
+    let app = build_router_with_auth(state.clone(), false);
+    (state, app, comfy)
+}
+
+/// One turn of the worker, with every wait elapsed.
+async fn batch_tick(state: &AppState) {
+    state
+        .db
+        .with_conn(|conn| {
+            conn.execute(
+                "UPDATE media_jobs SET scheduled_at = '2026-01-01T00:00:00+00:00'",
+                [],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    kronn::agents::media_runner::tick(state, &reqwest::Client::new())
+        .await
+        .unwrap();
+}
+
+/// How many times the agent of the room was called back.
+async fn batch_notices(state: &AppState) -> i64 {
+    state
+        .db
+        .with_read_conn(|conn| {
+            Ok(conn.query_row(
+                "SELECT COUNT(*) FROM agent_resume_jobs WHERE dedupe_key LIKE '%media-wake:mbatch-%'",
+                [],
+                |row| row.get(0),
+            )?)
+        })
+        .await
+        .unwrap()
+}
+
+fn batch_request(texts: Value, key: &str) -> kronn::api::media::GenerateMediaRequest {
+    serde_json::from_value(json!({
+        "connection_id": "local:comfyui", "modality": "image", "prompts": texts,
+        "discussion_id": "disc-media", "seed": 100, "idempotency_key": key,
+    }))
+    .unwrap()
+}
+
+/// What the native agent of the room passes: its request and the notice it wants.
+fn by_the_agent(root: &str) -> kronn::api::media_batch::Launcher {
+    kronn::api::media_batch::Launcher {
+        requester: Some(kronn::api::media_request_guard::Requester::Request(
+            root.into(),
+        )),
+        wake: Some(json!({"agent_type": "Ollama", "source_dispatch_job_id": null}).to_string()),
+        pinned_connection: None,
+    }
+}
+
+async fn batch_state(app: &Router, id: &str) -> Value {
+    get_json(app.clone(), &format!("/api/media/jobs/{id}"))
+        .await
+        .1["data"]
+        .clone()
+}
+
+#[tokio::test]
+async fn twelve_texts_make_twelve_pictures_one_sheet_and_one_notice() {
+    let (state, app, comfy) = batch_room("").await;
+    // Two of the texts are the same: still two pictures.
+    let texts: Vec<String> = (0..12).map(|n| format!("bone {}", n.min(10))).collect();
+    let ask = || batch_request(json!(texts), "twelve-textures");
+    let first = kronn::api::media_batch::launch(&state, ask(), by_the_agent("r1")).await;
+    let id = first.data.expect("a batch").batch_id;
+    for _ in 0..40 {
+        batch_tick(&state).await;
+    }
+    let done = batch_state(&app, &id).await;
+    assert_eq!(done["status"], "completed", "{done}");
+    assert_eq!(
+        (done["done"].clone(), done["total"].clone()),
+        (json!(12), json!(12))
+    );
+    let expected: Vec<_> = texts
+        .iter()
+        .cloned()
+        .zip(100u64..)
+        .map(|(t, s)| (s, t))
+        .collect();
+    assert_eq!(comfy.sent(), expected, "in order, each with the next seed");
+    for (at, item) in done["items"].as_array().unwrap().iter().enumerate() {
+        assert_eq!(item["index"], at + 1);
+        assert_eq!(item["seed"], 100 + at as u64);
+        assert_eq!(item["took_ms"], 3500);
+    }
+    assert_eq!(batch_notices(&state).await, 1);
+
+    let sheet = done["contact_sheet_file_id"]
+        .as_str()
+        .expect("a sheet")
+        .to_string();
+    let file = state
+        .db
+        .with_read_conn(move |conn| Ok(kronn::db::discussions::get_context_file(conn, &sheet)?))
+        .await
+        .unwrap()
+        .unwrap();
+    let drawn = image::open(file.disk_path.unwrap()).unwrap();
+    assert!(drawn.width() > drawn.height(), "four columns, three rows");
+
+    // The same call after a lost answer: the same batch, nothing sent again.
+    let again = kronn::api::media_batch::launch(&state, ask(), by_the_agent("r1")).await;
+    assert_eq!(again.data.unwrap().batch_id, id);
+    batch_tick(&state).await;
+    assert_eq!(comfy.sent().len(), 12);
+    assert_eq!(batch_notices(&state).await, 1);
+    let other = batch_request(json!(["another"]), "twelve-textures");
+    let refused = kronn::api::media_batch::launch(&state, other, by_the_agent("r1")).await;
+    assert!(refused.error.unwrap().contains("different media request"));
+}
+
+#[tokio::test]
+async fn one_bad_picture_does_not_stop_the_others_nor_restart_on_its_own() {
+    let (state, app, comfy) = batch_room("cursed").await;
+    let ask = || batch_request(json!(["a", "cursed", "b", "c"]), "one-is-bad");
+    let id = kronn::api::media_batch::launch(&state, ask(), by_the_agent("r1"))
+        .await
+        .data
+        .unwrap()
+        .batch_id;
+    for _ in 0..20 {
+        batch_tick(&state).await;
+    }
+    let done = batch_state(&app, &id).await;
+    assert_eq!(done["status"], "incomplete", "{done}");
+    assert_eq!(
+        (done["done"].clone(), done["failed"].clone()),
+        (json!(3), json!(1))
+    );
+    assert!(done["items"][1]["last_error"]
+        .as_str()
+        .unwrap()
+        .contains("bad texture"));
+    assert_eq!(batch_notices(&state).await, 1);
+
+    // Neither the same list nor a resume starts anything in the same request.
+    let again = kronn::api::media_batch::launch(&state, ask(), by_the_agent("r1")).await;
+    assert_eq!(again.data.unwrap().batch_id, id);
+    let same = kronn::api::media_batch::resume(&state, &id, by_the_agent("r1")).await;
+    assert!(same.error.unwrap().contains("report it to the user"));
+    batch_tick(&state).await;
+    assert_eq!(comfy.sent().len(), 4);
+
+    // From another discussion, a batch does not exist.
+    let (_, elsewhere) = post_json(
+        app.clone(),
+        "/api/media/generate",
+        json!({"modality": "image", "resume_batch": id, "discussion_id": "other"}),
+    )
+    .await;
+    assert_eq!(elsewhere["success"], false, "{elsewhere}");
+}
+
+/// What happened to the agent that asked for twelve textures: the computer's
+/// graphics process died after the seventh.
+#[tokio::test]
+async fn a_batch_whose_source_died_is_finished_later_with_the_same_seeds() {
+    let (state, app, comfy) = batch_room("").await;
+    let texts: Vec<String> = (0..12).map(|n| format!("bone {n}")).collect();
+    let ask = batch_request(json!(texts), "dies-on-the-way");
+    let id = kronn::api::media_batch::launch(&state, ask, by_the_agent("r1"))
+        .await
+        .data
+        .unwrap()
+        .batch_id;
+    for _ in 0..40 {
+        if batch_state(&app, &id).await["done"].as_u64().unwrap() >= 7 {
+            break;
+        }
+        batch_tick(&state).await;
+    }
+    let before = batch_state(&app, &id).await["done"].as_u64().unwrap();
+    assert!((7..12).contains(&before), "{before} done");
+    let address = *comfy.server.address();
+    drop(comfy);
+    for _ in 0..30 {
+        batch_tick(&state).await;
+    }
+    let broken = batch_state(&app, &id).await;
+    assert_eq!(broken["status"], "incomplete", "{broken}");
+    assert_eq!(broken["done"], before);
+    assert!(broken["not_sent"].as_u64().unwrap() >= 1, "{broken}");
+    assert_eq!(broken["resumable"], 12 - before);
+    assert_eq!(batch_notices(&state).await, 1);
+    let old_sheet = broken["contact_sheet_file_id"].clone();
+
+    let comfy = FakeComfy::start(std::net::TcpListener::bind(address).unwrap(), "").await;
+    let resumed = kronn::api::media_batch::resume(&state, &id, by_the_agent("r2")).await;
+    assert!(resumed.success, "{:?}", resumed.error);
+    for _ in 0..40 {
+        batch_tick(&state).await;
+    }
+    let done = batch_state(&app, &id).await;
+    assert_eq!(done["status"], "completed", "{done}");
+    let expected: Vec<_> = (before..12)
+        .map(|n| (100 + n, format!("bone {n}")))
+        .collect();
+    assert_eq!(
+        comfy.sent(),
+        expected,
+        "only the missing ones, as first asked"
+    );
+    assert_eq!(batch_notices(&state).await, 2, "one for each round");
+    assert_ne!(done["contact_sheet_file_id"], old_sheet);
+    let sheets: i64 = state
+        .db
+        .with_read_conn(|conn| {
+            Ok(conn.query_row(
+                "SELECT COUNT(*) FROM context_files WHERE filename LIKE 'contact-sheet-%'",
+                [],
+                |row| row.get(0),
+            )?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(sheets, 1, "the old sheet is replaced");
+}
+
+#[tokio::test]
+async fn a_list_over_the_limit_starts_nothing_and_a_person_sets_the_local_one() {
+    let (state, app, _comfy) = batch_room("").await;
+    let texts = |count: usize| json!((0..count).map(|n| format!("t{n}")).collect::<Vec<_>>());
+    let queued = |state: AppState| async move {
+        state
+            .db
+            .with_read_conn(|conn| {
+                Ok(
+                    conn.query_row("SELECT COUNT(*) FROM media_jobs", [], |row| {
+                        row.get::<_, i64>(0)
+                    })?,
+                )
+            })
+            .await
+            .unwrap()
+    };
+    let launch = |count: usize, root: &'static str| {
+        let request = batch_request(texts(count), &format!("limit-{root}-{count}"));
+        let state = state.clone();
+        async move { kronn::api::media_batch::launch(&state, request, by_the_agent(root)).await }
+    };
+    let over = launch(25, "r1").await;
+    assert!(over.error.unwrap().contains("24 is the most"));
+    assert_eq!(queued(state.clone()).await, 0);
+    assert!(launch(20, "r1").await.success);
+    assert!(launch(5, "r1").await.error.unwrap().contains("4 remain"));
+    assert_eq!(queued(state.clone()).await, 20);
+
+    let by_an_agent = axum::http::Request::builder()
+        .method("PUT")
+        .uri("/api/media/local-limit")
+        .header("content-type", "application/json")
+        .header("x-kronn-agent", "1")
+        .body(axum::body::Body::from(json!({"limit": 90}).to_string()))
+        .unwrap();
+    let answer = tower::ServiceExt::oneshot(app.clone(), by_an_agent)
+        .await
+        .unwrap();
+    let body = axum::body::to_bytes(answer.into_body(), 10_000)
+        .await
+        .unwrap();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&body).unwrap()["success"],
+        false
+    );
+    let (_, set) = put_json_root(app.clone(), "/api/media/local-limit", json!({"limit": 30})).await;
+    assert_eq!(set["success"], true, "{set}");
+    assert!(launch(25, "r2").await.success);
+}
+
+#[tokio::test]
+async fn stop_sends_nothing_more_and_drops_the_notice() {
+    let (state, app, comfy) = batch_room("").await;
+    let ask = batch_request(json!(["a", "b", "c", "d", "e"]), "stopped-batch");
+    let id = kronn::api::media_batch::launch(&state, ask, by_the_agent("r1"))
+        .await
+        .data
+        .unwrap()
+        .batch_id;
+    batch_tick(&state).await;
+    let sent = comfy.sent().len();
+    assert_eq!(sent, 2, "a few at a time");
+    let (_, stopped) = post_json(app.clone(), "/api/discussions/disc-media/stop", json!({})).await;
+    assert_eq!(stopped["success"], true, "{stopped}");
+    for _ in 0..10 {
+        batch_tick(&state).await;
+    }
+    let done = batch_state(&app, &id).await;
+    assert_eq!(done["not_sent"], 3, "{done}");
+    assert_eq!(done["done"], 2, "what was drawing is kept");
+    assert_eq!(comfy.sent().len(), sent);
+    assert_eq!(batch_notices(&state).await, 0);
+}

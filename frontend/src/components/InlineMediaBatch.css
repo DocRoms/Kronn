@@ -1,0 +1,48 @@
+.media-batch-progress { width: 100%; }
+
+.media-batch-sheet {
+  display: block;
+  width: 100%;
+  margin: 8px 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: zoom-in;
+}
+.media-batch-sheet img {
+  display: block;
+  width: 100%;
+  max-height: 520px;
+  object-fit: contain;
+  border-radius: var(--kr-r-md);
+  background: var(--kr-bg-subtle);
+}
+
+.media-batch-list {
+  max-height: 260px;
+  margin: 8px 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+  font-size: var(--kr-fs-xs);
+}
+.media-batch-list li {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 3px 0;
+}
+.media-batch-number {
+  flex: 0 0 2ch;
+  color: var(--kr-text-muted);
+  text-align: right;
+}
+.media-batch-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.media-batch-detail { flex: 0 0 auto; color: var(--kr-text-muted); }
+.media-batch-list li:is([data-status='failed'], [data-status='timed_out']) .media-batch-detail { color: var(--kr-error); }

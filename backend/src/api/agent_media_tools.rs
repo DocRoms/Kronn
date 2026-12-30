@@ -75,6 +75,42 @@ fn optional_seed(value: &serde_json::Value) -> Result<Option<u64>, String> {
     }
 }
 
+/// The texts of a list, each one picture. An entry that is not a text is refused:
+/// dropping it would shift the numbers of those after it.
+fn named_prompts(call: &ToolCall) -> Result<Vec<String>, String> {
+    let Some(value) = call
+        .arguments
+        .get("prompts")
+        .filter(|value| !value.is_null())
+    else {
+        return Ok(Vec::new());
+    };
+    let texts: Option<Vec<String>> = value.as_array().and_then(|entries| {
+        entries
+            .iter()
+            .map(|entry| entry.as_str().map(str::to_string))
+            .collect()
+    });
+    texts
+        .filter(|texts| !texts.is_empty())
+        .ok_or_else(|| "`prompts` must be a list of texts, one per result".to_string())
+}
+
+fn batch_outcome(
+    call: &ToolCall,
+    answer: crate::models::ApiResponse<crate::api::media_batch::MediaBatchView>,
+) -> ToolOutcome {
+    let succeeded = answer.success;
+    match serde_json::to_value(answer) {
+        Ok(content) => ToolOutcome {
+            call: call.clone(),
+            content,
+            ok: succeeded,
+        },
+        Err(error) => fail(call, error.to_string()),
+    }
+}
+
 impl KronnToolExecutor {
     pub(super) async fn generate_media(&self, call: &ToolCall, origin: MediaOrigin) -> ToolOutcome {
         let wake_requested = call
@@ -91,8 +127,22 @@ impl KronnToolExecutor {
         }
         // Let the media handler resolve an absent connection or report ambiguous providers.
         let connection_id = required_string(call, "connection_id");
-        let Some(prompt) = required_string(call, "prompt") else {
-            return fail(call, "missing required field `prompt`");
+        let resumed = required_string(call, "resume_batch");
+        let prompts = match named_prompts(call) {
+            Ok(prompts) => prompts,
+            Err(refusal) => return fail(call, refusal),
+        };
+        let prompt = match required_string(call, "prompt") {
+            Some(_) if !prompts.is_empty() => {
+                return fail(call, "give either `prompt` or `prompts`, not both")
+            }
+            None if prompts.is_empty() && resumed.is_none() => {
+                return fail(
+                    call,
+                    "missing required field `prompt` (or a list in `prompts`)",
+                )
+            }
+            prompt => prompt.unwrap_or_default(),
         };
         let modality = match call
             .arguments
@@ -124,45 +174,7 @@ impl KronnToolExecutor {
         // KT-1481 — bounded per human request: no cascade after a
         // notification, no retry of a refusal, no silent provider
         // switch or loss of references (KT-1420), nothing after Stop.
-        let named_connection = match connection_id.as_deref() {
-            Some(named) => {
-                crate::api::media_request_guard::resolve_connection_id(&self.state, named).await
-            }
-            None => None,
-        };
-        let verdict = {
-            let dispatch_id = origin.dispatch_id.clone();
-            let message_id = origin.message_id.clone();
-            let references = references.clone();
-            self.state
-                .db
-                .with_read_conn(move |conn| {
-                    crate::api::media_request_guard::authorize(
-                        conn,
-                        &crate::api::media_request_guard::Caller {
-                            dispatch_id: dispatch_id.as_deref(),
-                            message_id: message_id.as_deref(),
-                        },
-                        &crate::api::media_request_guard::Ask {
-                            modality,
-                            references: &references,
-                            connection_id: named_connection.as_deref(),
-                        },
-                    )
-                })
-                .await
-        };
-        let (request_root, connection_id) = match verdict {
-            Ok(crate::api::media_request_guard::Verdict::Allow {
-                root,
-                pinned_connection,
-            }) => (root, pinned_connection.or(connection_id)),
-            Ok(crate::api::media_request_guard::Verdict::Refuse(reason)) => {
-                return fail(call, reason)
-            }
-            Err(error) => return fail(call, format!("could not check this generation: {error}")),
-        };
-        let request = crate::api::media::GenerateMediaRequest {
+        let mut request = crate::api::media::GenerateMediaRequest {
             session_credential: None,
             // Derived from the request when the agent gives none.
             // Without this the server falls back to a random id, so two
@@ -181,11 +193,13 @@ impl KronnToolExecutor {
                         derived_media_idempotency_key(&origin.key_scope, &call.arguments)
                     }),
             ),
-            connection_id,
+            connection_id: connection_id.clone(),
             model: required_string(call, "model"),
             expected_model: required_string(call, "expected_model"),
             modality,
             prompt,
+            prompts,
+            resume_batch: None,
             // The asset belongs to the room the agent is answering in.
             discussion_id: origin.discussion_id.clone(),
             message_id: None,
@@ -236,12 +250,82 @@ impl KronnToolExecutor {
                 _ => None,
             },
         };
-        let response = crate::api::media::generate(
-            axum::extract::State(self.state.clone()),
-            None,
-            axum::Json(request),
-        )
-        .await;
+        // Read before the guard: a batch one of whose jobs failed is still the
+        // answer to the call that started it.
+        if !request.prompts.is_empty() {
+            if let Some(answer) = crate::api::media_batch::replayed(&self.state, &request).await {
+                return batch_outcome(call, answer);
+            }
+        }
+        let named_connection = match connection_id.as_deref() {
+            Some(named) => {
+                crate::api::media_request_guard::resolve_connection_id(&self.state, named).await
+            }
+            None => None,
+        };
+        let verdict = {
+            let dispatch_id = origin.dispatch_id.clone();
+            let message_id = origin.message_id.clone();
+            let references = references.clone();
+            self.state
+                .db
+                .with_read_conn(move |conn| {
+                    crate::api::media_request_guard::authorize(
+                        conn,
+                        &crate::api::media_request_guard::Caller {
+                            dispatch_id: dispatch_id.as_deref(),
+                            message_id: message_id.as_deref(),
+                        },
+                        &crate::api::media_request_guard::Ask {
+                            modality,
+                            references: &references,
+                            connection_id: named_connection.as_deref(),
+                        },
+                    )
+                })
+                .await
+        };
+        let (request_root, connection_id) = match verdict {
+            Ok(crate::api::media_request_guard::Verdict::Allow {
+                root,
+                pinned_connection,
+            }) => (root, pinned_connection.or(connection_id)),
+            Ok(crate::api::media_request_guard::Verdict::Refuse(reason)) => {
+                return fail(call, reason)
+            }
+            Err(error) => return fail(call, format!("could not check this generation: {error}")),
+        };
+        let wake = wake_requested.then(|| {
+            serde_json::json!({
+                "agent_type": origin.wake_agent,
+                "source_dispatch_job_id": origin.dispatch_id,
+            })
+            .to_string()
+        });
+        let requester = request_root
+            .clone()
+            .map(crate::api::media_request_guard::Requester::Request);
+        if resumed.is_some() || !request.prompts.is_empty() {
+            let launcher = crate::api::media_batch::Launcher {
+                requester,
+                wake,
+                pinned_connection: Some(connection_id).flatten(),
+            };
+            let answer = match resumed {
+                Some(id) => {
+                    let room = origin.discussion_id.as_deref();
+                    match crate::api::media_batch::other_room(&self.state, &id, room).await {
+                        Some(refused) => refused,
+                        None => crate::api::media_batch::resume(&self.state, &id, launcher).await,
+                    }
+                }
+                None => crate::api::media_batch::launch(&self.state, request, launcher).await,
+            };
+            return batch_outcome(call, answer);
+        }
+        request.connection_id = connection_id;
+        let response =
+            crate::api::media::generate_for(self.state.clone(), None, request, requester).await;
 
         // The job now belongs to the human request that asked for it, so
         // the next notification of this chain counts against the same one.
@@ -260,13 +344,8 @@ impl KronnToolExecutor {
         // Recorded AFTER the job exists, and only when asked. Writing it
         // into the generation request would carry caller identity into
         // the body sent to the provider.
-        if let (true, Some(wake_agent)) = (wake_requested, origin.wake_agent.as_ref()) {
+        if let Some(payload) = wake {
             if let Some(job_id) = response.0.data.as_ref().map(|queued| queued.job_id.clone()) {
-                let payload = serde_json::json!({
-                    "agent_type": wake_agent,
-                    "source_dispatch_job_id": origin.dispatch_id,
-                })
-                .to_string();
                 let job = job_id.clone();
                 if let Err(error) = self
                     .state
@@ -311,7 +390,7 @@ impl KronnToolExecutor {
         let Some(job_id) = required_string(call, "job_id") else {
             return fail(call, "missing required field `job_id`");
         };
-        let response = crate::api::media::get_job(
+        let response = crate::api::media_batch::read_route(
             axum::extract::State(self.state.clone()),
             axum::extract::Path(job_id),
         )
@@ -400,11 +479,12 @@ impl KronnToolExecutor {
             Err(error) => return fail(call, format!("could not check this generation: {error}")),
         };
         let cap = run_cap();
-        if run_total >= cap {
+        let count = named_prompts(call).map_or(1, |prompts| prompts.len().max(1));
+        if run_total + count > cap {
             return fail(
                 call,
                 format!(
-                    "this workflow run already started {run_total} generations, the most one run may start ({cap}; {RUN_CAP_ENV} raises it). Use what was produced"
+                    "this workflow run already started {run_total} generations and this call asks for {count}: {cap} is the most one run may start ({RUN_CAP_ENV} raises it). Use what was produced, or ask for fewer"
                 ),
             );
         }
@@ -517,7 +597,10 @@ impl KronnToolExecutor {
             let status = outcome.content["data"]["status"]
                 .as_str()
                 .and_then(|status| serde_json::from_value::<MediaJobStatus>(json!(status)).ok());
-            let settled = status.is_some_and(MediaJobStatus::is_terminal);
+            let settled = match outcome.content["data"]["batch_id"].is_string() {
+                true => outcome.content["data"]["status"] != "running",
+                false => status.is_some_and(MediaJobStatus::is_terminal),
+            };
             if settled || !outcome.ok || started.elapsed().as_secs() >= wait {
                 break outcome;
             }
@@ -527,17 +610,33 @@ impl KronnToolExecutor {
         if !outcome.ok {
             return outcome;
         }
-        let settled = outcome.content["status"]
-            .as_str()
-            .and_then(|status| serde_json::from_value::<MediaJobStatus>(json!(status)).ok())
-            .is_some_and(MediaJobStatus::is_terminal);
+        let batch = outcome.content["batch_id"].is_string();
+        let settled = match batch {
+            true => outcome.content["status"] != "running",
+            false => outcome.content["status"]
+                .as_str()
+                .and_then(|status| serde_json::from_value::<MediaJobStatus>(json!(status)).ok())
+                .is_some_and(MediaJobStatus::is_terminal),
+        };
         outcome.content["settled"] = json!(settled);
         if !settled {
             outcome.content["note"] = json!(
                 "still generating: call media_job_status again with `wait_secs` (up to 300). Do not start the generation again."
             );
         }
-        if outcome.content["status"] == "completed" {
+        if batch {
+            for at in 0..outcome.content["items"].as_array().map_or(0, Vec::len) {
+                let item = &outcome.content["items"][at];
+                let (Some(job), Some(file)) = (
+                    item["job_id"].as_str().map(str::to_string),
+                    item["context_file_id"].as_str().map(str::to_string),
+                ) else {
+                    continue;
+                };
+                let asset = self.run_asset(run_id, &job, &file).await;
+                outcome.content["items"][at]["asset"] = asset;
+            }
+        } else if outcome.content["status"] == "completed" {
             if let Some(file) = outcome.content["context_file_id"]
                 .as_str()
                 .map(str::to_string)
