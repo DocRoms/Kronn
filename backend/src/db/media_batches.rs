@@ -15,6 +15,8 @@ pub const IN_FLIGHT: u32 = 2;
 
 /// How a job that was never sent says so.
 pub const NOT_SENT: &str = "not sent: ";
+/// Why the rest of a batch was held back, after [`NOT_SENT`].
+pub const SOURCE_STOPPED: &str = "the source stopped working";
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct MediaBatch {
@@ -270,7 +272,7 @@ pub fn hold_back(
             conn,
             &ids,
             MediaJobStatus::Failed,
-            &format!("the source stopped working ({})", last[0].1),
+            &format!("{SOURCE_STOPPED} ({})", last[0].1),
             now,
         )?;
         held.extend(ids);
@@ -278,12 +280,20 @@ pub fn hold_back(
     Ok(held)
 }
 
+/// A job of a batch asked again.
+pub struct Again {
+    pub job: String,
+    pub deadline: DateTime<Utc>,
+    /// Its source accepted it and never said it failed: ask what became of it.
+    pub follow: bool,
+}
+
 /// Opens the next round of a batch: `jobs` go back to the queue with the prompt,
 /// options and seed they had, each with its own deadline.
 pub fn reopen(
     conn: &Connection,
     id: &str,
-    jobs: &[(String, DateTime<Utc>)],
+    jobs: &[Again],
     request_root_id: Option<&str>,
     wake_agent_json: Option<&str>,
     now: DateTime<Utc>,
@@ -297,10 +307,18 @@ pub fn reopen(
     if !opened {
         return Ok(false);
     }
-    for (job, deadline) in jobs {
+    for Again {
+        job,
+        deadline,
+        follow,
+    } in jobs
+    {
         conn.execute(
+            // What a source accepted keeps its handle, and is followed instead of sent.
             "UPDATE media_jobs SET status = 'pending', last_error = NULL, attempts = 0,
-                 submit_attempted_at = NULL, provider_job_id = NULL, started_at = NULL,
+                 submit_attempted_at = CASE WHEN ?6 THEN submit_attempted_at END,
+                 provider_job_id = CASE WHEN ?6 THEN provider_job_id END,
+                 source_failed = 0, started_at = NULL,
                  completed_at = NULL, scheduled_at = ?3, updated_at = ?3, deadline_at = ?4,
                  request_root_id = COALESCE(?5, request_root_id)
              WHERE id = ?1 AND batch_id = ?2 AND status IN ('failed','cancelled','timed_out')",
@@ -309,7 +327,8 @@ pub fn reopen(
                 id,
                 now.to_rfc3339(),
                 deadline.to_rfc3339(),
-                request_root_id
+                request_root_id,
+                follow
             ],
         )?;
     }

@@ -37,6 +37,8 @@ export type MediaRunDetails = {
   model?: string;
   /** What it ran with, seed included. Absent on an older generation. */
   recipe?: MediaRecipe;
+  /** The sources it was asked on first and that could not serve it. */
+  movedFrom?: string[];
   /** The pictures this generation started from, when it did. Ordered as the
    *  caller chose them: providers weigh references by position. */
   referenceAssetIds: string[];
@@ -72,6 +74,8 @@ export function mediaRunDetails(result: unknown): MediaRunDetails | null {
     ...(typeof raw['asset_id'] === 'string' && raw['asset_id'] ? { assetId: raw['asset_id'] } : {}),
     ...(typeof raw['model'] === 'string' && raw['model'] ? { model: raw['model'] } : {}),
     ...(raw['recipe'] && typeof raw['recipe'] === 'object' ? { recipe: raw['recipe'] as MediaRecipe } : {}),
+    ...(Array.isArray(raw['moved_from']) && raw['moved_from'].length
+      ? { movedFrom: raw['moved_from'].filter((id): id is string => typeof id === 'string') } : {}),
     // Both forms are read: runs published before a generation could start
     // from several pictures still name their source.
     referenceAssetIds: Array.isArray(raw['reference_asset_ids'])

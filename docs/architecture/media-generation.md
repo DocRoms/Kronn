@@ -174,7 +174,7 @@ without a reload.
 * Agents: `media_generate` and `media_job_status`, by two independent routes —
   CLI agents through the `kronn-internal` MCP bridge, HTTP agents through the
   native orchestration catalogue
-  [src: file: backend/src/api/agent_tools.rs:1413-1449#media_generate]. The bridge route came
+  [src: file: backend/src/api/agent_tools.rs:1455-1496#media_generate]. The bridge route came
   first; the native one closed the half of the fleet that could not reach it.
 * A workflow Agent step on an HTTP or local agent has the same two tools since 0.15.3, through
   the same handler. Its asset lands in a room opened for the run (linked to it) and, when the
@@ -315,14 +315,40 @@ the next seed. [src: file: backend/src/api/media_batch.rs#launch]
   mark. Neither two results landing together nor a restart gives a second notice.
   [src: file: backend/src/api/media_batch.rs#close_finished]
 * **Resume.** `resume_batch` asks again what is missing, never inside the request that
-  started it. On a billed source it leaves out what may already be billed: a job sent
-  without an answer. A result cancelled alone stays cancelled.
+  started it. On a billed source, a job it accepted without ever saying it failed keeps
+  its id there and is followed again, not sent: `source_failed` tells the two apart. A
+  job sent without an answer is left out. A result cancelled alone stays cancelled.
   [src: file: backend/src/api/media_batch.rs#resume]
 
 An agent's limits are reserved in the transaction that writes the jobs. A native agent
 is counted by human request. A command-line agent's requests cannot be told apart, so
 what it has unfinished in the discussion is counted instead.
 [src: file: backend/src/api/media_request_guard.rs#reserve]
+
+## When the source cannot answer: fallback, then a person
+
+Only a refusal that came before the source accepted the job is handed over: a
+generation it may be producing is never sent twice. An error while asking how it goes
+(a rate limit, a refused key) is noted and asked again: only a status saying the
+generation failed ends it.
+[src: file: backend/src/agents/media_runner.rs#hand_over]
+
+* **A configured fallback** is followed, billed or not, when it takes everything that
+  was asked: seed, text to avoid, seamless, source pictures, and the model when the
+  caller named one. The checks are those of a new request on that source. What it lacks
+  is written in the job's error. A transparent background always stays.
+  [src: file: backend/src/api/media_offer.rs#taken_over]
+* **The billed limit applies again** when a job moves: a list of 24 free pictures does
+  not become a bill of 24. Without a request to count against, as from a command line,
+  everything asked in the room within the same hour counts, finished or not.
+  [src: file: backend/src/api/media_request_guard.rs#within_limits]
+* **Otherwise a person is asked**, once per job or per batch, with each source that
+  could do it, its model and a price taken from past generations, or none. The answer
+  route refuses agents, and declining changes nothing. It names that very question: an
+  old screen cannot accept a newer one.
+  [src: file: backend/src/api/media_offer.rs#answer]
+
+`moved_from` lists the sources that could not serve it, next to the one that did.
 
 ## Chaining a clip into the next one
 

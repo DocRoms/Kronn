@@ -39,6 +39,8 @@ pub struct MediaJob {
     pub rendered: MediaRendered,
     pub cost: Option<MediaCost>,
     pub last_error: Option<String>,
+    /// The source itself said the generation failed, as opposed to Kronn losing it.
+    pub source_failed: bool,
     pub attempts: u32,
     pub scheduled_at: DateTime<Utc>,
     pub deadline_at: DateTime<Utc>,
@@ -61,7 +63,7 @@ pub struct NewMediaJob<'a> {
 const COLUMNS: &str = "id, modality, status, connection_id, model, prompt, params_json, recipe_json,
     discussion_id, message_id, project_id, submit_attempted_at, provider_job_id, provider_generation_id,
     context_file_id, rendered_width, rendered_height, rendered_duration_ms,
-    cost_usd, is_byok, last_error, attempts, scheduled_at, deadline_at";
+    cost_usd, is_byok, last_error, source_failed, attempts, scheduled_at, deadline_at";
 
 fn row_to_job(row: &rusqlite::Row) -> rusqlite::Result<MediaJob> {
     let modality: String = row.get("modality")?;
@@ -119,6 +121,7 @@ fn row_to_job(row: &rusqlite::Row) -> rusqlite::Result<MediaJob> {
             is_byok: row.get::<_, i64>("is_byok").unwrap_or(0) != 0,
         }),
         last_error: row.get("last_error")?,
+        source_failed: row.get("source_failed")?,
         attempts: row.get::<_, i64>("attempts")? as u32,
         scheduled_at: parse_dt(&row.get::<_, String>("scheduled_at")?),
         deadline_at: parse_dt(&row.get::<_, String>("deadline_at")?),
@@ -178,6 +181,15 @@ pub fn set_wake_request(conn: &Connection, job_id: &str, payload: &str) -> Resul
         rusqlite::params![job_id, payload],
     )?;
     Ok(())
+}
+
+/// Who is to be woken, read without claiming it.
+pub fn wake_request(conn: &Connection, job_id: &str) -> Result<Option<String>> {
+    Ok(conn.query_row(
+        "SELECT wake_agent_json FROM media_jobs WHERE id = ?1",
+        [job_id],
+        |row| row.get(0),
+    )?)
 }
 
 /// Claims the wake, so exactly one caller fires it.
@@ -369,6 +381,16 @@ pub fn complete(
             outcome.took_ms.map(|v| v as i64),
         ],
     )?;
+    // A size the source decided is only known from the file it made.
+    if let (Some(width), Some(height)) = (outcome.rendered.width, outcome.rendered.height) {
+        conn.execute(
+            "UPDATE media_jobs
+             SET recipe_json = json_set(recipe_json, '$.width', ?2, '$.height', ?3)
+             WHERE id = ?1 AND recipe_json IS NOT NULL
+               AND json_extract(recipe_json, '$.width') IS NULL",
+            params![id, i64::from(width), i64::from(height)],
+        )?;
+    }
     Ok(())
 }
 
@@ -383,6 +405,16 @@ pub fn fail(
         "UPDATE media_jobs SET status = ?2, last_error = ?3, completed_at = ?4, updated_at = ?4
          WHERE id = ?1",
         params![id, status.as_str(), error, now.to_rfc3339()],
+    )?;
+    Ok(())
+}
+
+/// The source said the generation failed: nothing is left to follow there.
+pub fn fail_at_source(conn: &Connection, id: &str, error: &str, now: DateTime<Utc>) -> Result<()> {
+    fail(conn, id, MediaJobStatus::Failed, error, now)?;
+    conn.execute(
+        "UPDATE media_jobs SET source_failed = 1 WHERE id = ?1",
+        [id],
     )?;
     Ok(())
 }
@@ -418,6 +450,36 @@ pub fn retarget(
             params_json,
             note,
             now.to_rfc3339()
+        ],
+    )?;
+    Ok(changed == 1)
+}
+
+/// A person sends a job that failed to another source. Unlike [`retarget`], which acts
+/// alone, this may follow a submission: they were told what it costs.
+pub fn restart_elsewhere(
+    conn: &Connection,
+    id: &str,
+    connection_id: &str,
+    model: &str,
+    params: &MediaParams,
+    deadline: DateTime<Utc>,
+    now: DateTime<Utc>,
+) -> Result<bool> {
+    let changed = conn.execute(
+        "UPDATE media_jobs
+         SET connection_id = ?2, model = ?3, params_json = ?4, recipe_json = NULL,
+             last_error = NULL, status = 'pending', scheduled_at = ?5, updated_at = ?5,
+             deadline_at = ?6, submit_attempted_at = NULL, provider_job_id = NULL,
+             started_at = NULL, completed_at = NULL, attempts = 0, source_failed = 0
+         WHERE id = ?1 AND status IN ('failed','cancelled','timed_out')",
+        params![
+            id,
+            connection_id,
+            model,
+            serde_json::to_string(params)?,
+            now.to_rfc3339(),
+            deadline.to_rfc3339()
         ],
     )?;
     Ok(changed == 1)
@@ -467,7 +529,8 @@ pub fn reclaim_orphans(conn: &Connection, now: DateTime<Utc>) -> Result<usize> {
 pub fn expire_overdue(conn: &Connection, now: DateTime<Utc>) -> Result<Vec<String>> {
     let mut stmt = conn.prepare(
         "UPDATE media_jobs
-         SET status = 'timed_out', last_error = 'deadline exceeded',
+         SET status = 'timed_out',
+             last_error = 'deadline exceeded' || COALESCE(' (' || last_error || ')', ''),
              completed_at = ?1, updated_at = ?1
          WHERE status IN ('pending','running') AND deadline_at <= ?1
          RETURNING id",

@@ -863,6 +863,12 @@ revision?: number, selected_option_ids?: Array<string>, item_answers?: Array<Dis
 
 export type AnswerDiscussionQuestionsRequest = { answers: Array<DiscussionQuestionBatchAnswer>, };
 
+export type AnswerMediaOffer = {
+/**
+ * The source to pay, among those offered. Absent: none, and nothing is spent.
+ */
+connection_id?: string, };
+
 export type AnsweredDiscussionQuestions = { questions: Array<DiscussionQuestion>, errors: Array<DiscussionQuestionBatchError>, };
 
 /**
@@ -8023,7 +8029,11 @@ export type MediaBatchItem = {
 /**
  * From 1, the number written on the contact sheet.
  */
-index: number, job_id: string, prompt: string, status: MediaJobStatus, connection_id: string, model: string, seed?: number,
+index: number, job_id: string, prompt: string, status: MediaJobStatus, connection_id: string,
+/**
+ * The sources it was asked on first and that could not serve it.
+ */
+moved_from?: Array<string>, model: string, seed?: number,
 /**
  * How long the source worked on it.
  */
@@ -8044,6 +8054,10 @@ not_sent: number,
  * How many a resume would ask again. The others may already be billed.
  */
 resumable: number,
+/**
+ * The other sources a person is asked to choose from, with their price.
+ */
+paid_offer?: MediaOffer,
 /**
  * One picture that shows them all, once settled.
  */
@@ -8133,6 +8147,29 @@ seamless?: boolean,
  * What the source lacks to make one, when its model could.
  */
 seamless_blocker?: string, };
+
+/**
+ * A question waiting for a person.
+ */
+export type MediaOffer = {
+/**
+ * What an answer names: this very question, not a later one about the same results.
+ */
+id: string,
+/**
+ * How many results are missing.
+ */
+count: number, options: Array<MediaPaidOption>, };
+
+/**
+ * One source a person may choose.
+ */
+export type MediaPaidOption = { connection_id: string, connection_name: string, model: string,
+/**
+ * For everything that is missing, from what the same model cost before. Absent
+ * when it never ran here: no price is made up.
+ */
+estimated_usd?: number, };
 
 /**
  * Generation parameters as REQUESTED. The provider may honour them loosely,
@@ -8260,7 +8297,11 @@ reference_asset_id?: string | null, reference_mode?: MediaReferenceMode | null,
 /**
  * The model that ran, so a failed bubble says what failed (KT-1214).
  */
-model?: string | null, recipe?: MediaRecipe, };
+model?: string | null, recipe?: MediaRecipe,
+/**
+ * The sources it was asked on first and that could not serve it.
+ */
+moved_from?: Array<string>, };
 
 export type MergeBase = "local" | "remote";
 

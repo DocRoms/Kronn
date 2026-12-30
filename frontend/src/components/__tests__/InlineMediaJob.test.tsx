@@ -12,10 +12,11 @@ import { fireEvent, render, screen, cleanup, waitFor } from '@testing-library/re
 
 const runsGet = vi.fn();
 const jobGet = vi.fn();
+const offerGet = vi.fn();
 const contextFileBlob = vi.fn();
 
 vi.mock('../../lib/api', () => ({
-  media: { job: (...a: unknown[]) => jobGet(...a) },
+  media: { job: (...a: unknown[]) => jobGet(...a), offer: (...a: unknown[]) => offerGet(...a) },
   runsApi: { get: (...a: unknown[]) => runsGet(...a), list: vi.fn() },
   discussions: { contextFileBlob: (...a: unknown[]) => contextFileBlob(...a) },
   getApiBase: () => 'http://localhost',
@@ -60,6 +61,7 @@ function mediaRun(overrides: Partial<SharedRun> = {}): SharedRun {
 let originalObserver: typeof IntersectionObserver | undefined;
 
 beforeEach(() => {
+  offerGet.mockResolvedValue(null);
   originalObserver = globalThis.IntersectionObserver;
   (globalThis as unknown as { IntersectionObserver: unknown }).IntersectionObserver =
     MockIntersectionObserver;
@@ -108,6 +110,20 @@ describe('InlineMediaJob', () => {
     const card = screen.getByTestId('run-status-card');
     expect(card.getAttribute('data-status')).toBe('failed');
     expect(card.textContent).toContain('connection refused');
+  });
+
+  // KT-2758 — the question is under the failure it is about; a result made elsewhere says so.
+  it('asks whether another source is paid, and says which one made a moved result', async () => {
+    offerGet.mockResolvedValue({ id: 'o', count: 1, options: [{ connection_id: 'b', connection_name: 'Beta', model: 'm-b' }] });
+    renderJob(mediaRun({ status: 'failed', diagnostic: 'ComfyUI does not answer' }));
+    expect(await screen.findByRole('button', { name: /offer.accept/ })).toBeInTheDocument();
+    cleanup();
+    offerGet.mockClear();
+    renderJob(mediaRun({ status: 'success', result: {
+      schema_version: 1, modality: 'image', phase: 'persisting', model: 'm-b', moved_from: ['local:comfyui'],
+    } }));
+    expect(screen.getByText(/disc.media.moved/)).toBeInTheDocument();
+    expect(offerGet).not.toHaveBeenCalled();
   });
 
   // KT-1214 — a failure says which model failed and offers the way out.

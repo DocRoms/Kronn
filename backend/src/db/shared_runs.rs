@@ -418,6 +418,7 @@ pub fn media_run(job: &crate::db::media_jobs::MediaJob) -> SharedRun {
     result.reference_mode = job.params.reference_mode;
     result.model = Some(job.model.clone());
     result.recipe = job.recipe.clone();
+    result.moved_from = job.params.fallback_from.clone();
 
     let now = Utc::now();
     SharedRun {

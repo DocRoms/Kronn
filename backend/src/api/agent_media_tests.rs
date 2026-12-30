@@ -832,6 +832,10 @@ async fn a_step_stops_at_the_request_ceiling_and_a_run_at_its_total() {
     );
     assert_eq!(queued(&state).await, 2 * ceiling as i64);
     assert_eq!(media_rooms(&state).await, 2, "a refusal left a room behind");
+    // The same call sent again starts nothing, so no limit stands in its way.
+    let again = run(second.as_ref(), "media_generate", clip("take 0")).await;
+    assert!(again.ok, "{}", again.content);
+    assert_eq!(queued(&state).await, 2 * ceiling as i64);
 }
 
 #[tokio::test]

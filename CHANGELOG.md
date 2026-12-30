@@ -18,10 +18,12 @@ Release notes for 0.9.3 and earlier are available in the
 - Media: a generation can name its model, in the form or with `media_generate({model})`: any ComfyUI model Kronn has a workflow for, or a billed model you allowed on the connection's card. `model_list` says which ones are `usable`. A model that may not run is refused, never replaced. (KT-2755)
 - Media: `media_generate({seamless: true})` and the form make a texture that repeats without a seam, with the FLUX models of ComfyUI. A model that would only blur the seam is refused, with those that can. The viewer shows the texture next to itself. (KT-2756)
 - Media: `media_generate({prompts: [...]})` asks for several results in one call: one id to follow, one contact sheet with their numbers, one notice at the end with the exact count. If ComfyUI stops on the way, the rest is not sent, and `resume_batch`, or the button in the discussion, redoes only what is missing, with the same texts and seeds. (KT-2757)
+- Media: when the source of a generation cannot answer and no fallback takes it over, the discussion asks you whether to pay another one, with its model and its price from your past generations. Refusing costs nothing, and an agent can never answer. (KT-2758)
 - Media: the recipe of a generation says how long it took. (KT-2757)
 
 ### Changed
 
+- Media: a fallback you configured now also takes generations with a seed, a text to avoid, a seamless texture or source pictures, when it accepts them all; otherwise the error names what it lacks. The result says which source it was asked on and which one made it. (KT-2758)
 - ComfyUI: a generation keeps the settings of the moment it was asked for; changing them while it waits no longer changes it. (KT-2727)
 - Media: one request may start 24 local generations, a number you set in the ComfyUI card. A billed source keeps its limit of 6. Command-line agents are now held to the same numbers, counted on what they have unfinished in the discussion. (KT-2757)
 

@@ -7,7 +7,7 @@ use std::sync::Arc;
 use chrono::{DateTime, Duration, Utc};
 use tokio::sync::RwLock;
 
-use super::fall_back_if_refused;
+use super::{hand_over, Handover};
 use crate::core::comfyui::CONNECTION_ID as COMFYUI;
 use crate::core::connection_fallback::set_row;
 use crate::db::media_jobs::{self, MediaJob, NewMediaJob};
@@ -48,6 +48,18 @@ fn connection(id: &str, image: Option<&str>, video: Option<&str>) -> ExternalApi
         decision_model: None,
         tools_enabled: None,
     }
+}
+
+async fn fall_back_if_refused(
+    state: &crate::AppState,
+    job: &MediaJob,
+    refusal: Option<&str>,
+    now: DateTime<Utc>,
+) -> anyhow::Result<bool> {
+    Ok(matches!(
+        hand_over(state, job, refusal, now).await?,
+        Handover::Moved
+    ))
 }
 
 async fn state() -> crate::AppState {
@@ -492,4 +504,187 @@ async fn without_a_row_nothing_moves() {
     assert!(!fall_back_if_refused(&state, &job, Some(RATE_LIMIT), now())
         .await
         .unwrap());
+}
+
+/// KT-2758 — a fallback takes everything that was asked, or is not used, and the
+/// error says which option it lacks.
+#[tokio::test]
+async fn a_fallback_is_used_only_when_it_takes_every_option() {
+    let with_seed = || MediaParams {
+        seed: Some(7),
+        ..Default::default()
+    };
+    let named = || MediaParams {
+        model: Some("first-model".into()),
+        ..Default::default()
+    };
+    let with_sound = || MediaParams {
+        generate_audio: Some(true),
+        ..Default::default()
+    };
+    for (params, lacks) in [
+        (with_sound(), "make sound"),
+        (with_seed(), "seed"),
+        (named(), "not the first-model asked for"),
+    ] {
+        let state = state().await;
+        with_connections(&state).await;
+        // Closed on purpose: its catalogue cannot be read, so nothing says it takes a seed.
+        state
+            .db
+            .with_conn(|conn| {
+                conn.execute(
+                    "UPDATE external_api_connections SET endpoint = 'http://127.0.0.1:1'",
+                    [],
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        set_fallback(&state, "conn-a", FallbackMode::Image, to("conn-b")).await;
+        let job = seed(&state, "conn-a", MediaModality::Image, params, None).await;
+        let Handover::Stays(refusals) = hand_over(&state, &job, Some(RATE_LIMIT), now())
+            .await
+            .unwrap()
+        else {
+            panic!("moved without {lacks}");
+        };
+        assert!(
+            refusals[0].starts_with("conn-b: ") && refusals[0].contains(lacks),
+            "{refusals:?}"
+        );
+    }
+
+    // ComfyUI takes a seed: the job moves with it.
+    let state = state().await;
+    with_connections(&state).await;
+    state.config.write().await.comfyui.image_model = Some("sd_xl_base_1.0.safetensors".into());
+    set_fallback(&state, "conn-a", FallbackMode::Image, to(COMFYUI)).await;
+    let job = seed(&state, "conn-a", MediaModality::Image, with_seed(), None).await;
+    let handover = hand_over(&state, &job, Some(RATE_LIMIT), now())
+        .await
+        .unwrap();
+    if let Handover::Stays(refusals) = handover {
+        panic!("{refusals:?}");
+    }
+    let moved = stored(&state).await;
+    assert_eq!(moved.connection_id, COMFYUI);
+    assert_eq!(moved.params.seed, Some(7));
+    assert_eq!(moved.recipe.unwrap().seed, Some(7));
+}
+
+/// KT-2758 — a free list does not become a bill of the same length on its own.
+#[tokio::test]
+async fn a_fallback_stops_at_the_limit_of_a_billed_source() {
+    let state = state().await;
+    with_connections(&state).await;
+    set_fallback(&state, COMFYUI, FallbackMode::Image, to("conn-b")).await;
+    let job = seed(
+        &state,
+        COMFYUI,
+        MediaModality::Image,
+        MediaParams::default(),
+        None,
+    )
+    .await;
+    let limit = crate::api::media_request_guard::MAX_JOBS_PER_REQUEST;
+    state
+        .db
+        .with_conn(move |conn| {
+            for n in 0..limit {
+                let id = format!("paid-{n}");
+                media_jobs::insert(
+                    conn,
+                    NewMediaJob {
+                        id: &id,
+                        modality: MediaModality::Image,
+                        connection_id: "conn-b",
+                        model: "b-img",
+                        prompt: "p",
+                        params: &MediaParams::default(),
+                        discussion_id: None,
+                        message_id: None,
+                        project_id: None,
+                        scheduled_at: now(),
+                        deadline_at: now(),
+                    },
+                    now(),
+                )?;
+                media_jobs::set_request_root(conn, &id, "r1")?;
+            }
+            media_jobs::set_request_root(conn, "job-1", "r1")
+        })
+        .await
+        .unwrap();
+    let down = "ComfyUI does not answer at http://127.0.0.1:8188: start it";
+    let Handover::Stays(refusals) = hand_over(&state, &job, Some(down), now()).await.unwrap()
+    else {
+        panic!("over the limit");
+    };
+    assert!(
+        refusals[0].contains("the most one request may start"),
+        "{refusals:?}"
+    );
+    assert_eq!(stored(&state).await.connection_id, COMFYUI);
+}
+
+/// KT-2758 — a command line's request has no root, and jobs move two by two: counting
+/// only what is unfinished, 24 free pictures became 24 bills.
+#[tokio::test]
+async fn a_long_free_list_never_turns_into_as_many_bills_wave_after_wave() {
+    let state = state().await;
+    with_connections(&state).await;
+    set_fallback(&state, COMFYUI, FallbackMode::Image, to("conn-b")).await;
+    let down = "ComfyUI does not answer at http://127.0.0.1:8188: start it";
+    let mut billed = 0;
+    for at in 0..24 {
+        let id = format!("free-{at}");
+        let job = state
+            .db
+            .with_conn(move |conn| {
+                media_jobs::insert(
+                    conn,
+                    NewMediaJob {
+                        id: &id,
+                        modality: MediaModality::Image,
+                        connection_id: COMFYUI,
+                        model: "local",
+                        prompt: "p",
+                        params: &MediaParams::default(),
+                        discussion_id: None,
+                        message_id: None,
+                        project_id: None,
+                        scheduled_at: now(),
+                        deadline_at: now() + Duration::minutes(20),
+                    },
+                    now(),
+                )?;
+                media_jobs::claim(conn, &id, now())?;
+                media_jobs::get(conn, &id)
+            })
+            .await
+            .unwrap()
+            .expect("job");
+        let handover = hand_over(&state, &job, Some(down), now()).await.unwrap();
+        if matches!(handover, Handover::Moved) {
+            billed += 1;
+        }
+        // Settled before the next one moves: nothing is left unfinished to count.
+        let settled = job.id.clone();
+        state
+            .db
+            .with_conn(move |conn| {
+                conn.execute(
+                    "UPDATE media_jobs SET status = 'completed' WHERE id = ?1",
+                    [settled],
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+    }
+    assert_eq!(
+        billed,
+        crate::api::media_request_guard::MAX_JOBS_PER_REQUEST
+    );
 }

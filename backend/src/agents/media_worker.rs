@@ -97,6 +97,7 @@ mod tests {
             rendered: MediaRendered::default(),
             cost: None,
             last_error: None,
+            source_failed: false,
             attempts: 1,
             scheduled_at: now(),
             deadline_at: deadline,

@@ -135,14 +135,33 @@ async fn wake_media_requester(
         return Ok(());
     };
 
+    let owner = job.id.clone();
+    let (asked, accepted) = state
+        .db
+        .with_read_conn(move |conn| {
+            Ok((
+                super::media_offer::open(conn, &owner)?.is_some(),
+                super::media_offer::accepted(conn, &owner)?,
+            ))
+        })
+        .await?;
+    let mut reason = media_wake_reason(job);
+    if asked {
+        reason.push_str(super::media_offer::ASKED);
+    }
     wake_requester(
         state,
         &discussion_id,
         &payload,
-        media_wake_reason(job),
+        reason,
         // The job id, so a republish cannot enqueue a second wake for one
-        // generation even if the claim above were ever bypassed.
-        format!("media-wake:{}", job.id),
+        // generation even if the claim above were ever bypassed. A person sending it
+        // to another source starts it anew.
+        format!(
+            "media-wake:{}{}",
+            job.id,
+            if accepted { ":paid" } else { "" }
+        ),
     )
     .await
 }

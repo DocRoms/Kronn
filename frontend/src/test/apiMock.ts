@@ -783,6 +783,8 @@ export function buildApiMock(overrides: PartialDeep<DefaultMock> = {}): DefaultM
       localLimit: resolve({ limit: 24 }),
       setLocalLimit: resolve({ limit: 24 }),
       batch: resolve(null),
+      answerOffer: resolve(true),
+      offer: resolve(null),
       resumeBatch: resolve(null),
     },
     externalApi: {

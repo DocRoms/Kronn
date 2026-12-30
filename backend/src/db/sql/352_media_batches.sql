@@ -24,3 +24,6 @@ ALTER TABLE media_jobs ADD COLUMN batch_id TEXT;
 ALTER TABLE media_jobs ADD COLUMN batch_index INTEGER;
 CREATE INDEX IF NOT EXISTS idx_media_jobs_batch ON media_jobs(batch_id, batch_index)
     WHERE batch_id IS NOT NULL;
+-- The source itself said this generation failed. Without it, one it accepted may still
+-- be billed: it is followed again, never sent again.
+ALTER TABLE media_jobs ADD COLUMN source_failed INTEGER NOT NULL DEFAULT 0;
