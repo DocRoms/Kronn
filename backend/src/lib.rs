@@ -382,6 +382,8 @@ pub async fn resolve_key_and_credentials(
     database: &Arc<Database>,
     env_auth_token: Option<String>,
 ) -> anyhow::Result<()> {
+    // Every step below needs the key; macOS can ask for a password at each read.
+    let _once = crate::core::keyvault::SingleKeychainRead::begin();
     resolve_key_and_credentials_in_mode(
         config,
         database,
