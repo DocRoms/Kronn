@@ -30588,6 +30588,7 @@ pub mod tests {
                 reference_support: None,
                 generate_audio: None,
                 transparent_background: None,
+                seed: None,
                 png_by_name: false,
             },
         }

@@ -768,6 +768,7 @@ async fn fall_back_if_refused(
         .is_some_and(|handle| !handle.is_empty())
         || !stored.params.reference_ids().is_empty()
         || stored.params.transparent_background
+        || stored.params.seed.is_some()
         || !(settled_failed || stored.status == MediaJobStatus::Running)
     {
         return Ok(false);
@@ -797,10 +798,31 @@ async fn fall_back_if_refused(
             );
             let (id, connection, model_for_db) =
                 (stored.id.clone(), target.connection.clone(), model.clone());
+            let recipe = crate::api::media_recipe::resolve(
+                state,
+                &target.connection,
+                stored.modality,
+                &model,
+                &params,
+                &stored.id,
+            )
+            .await;
             let moved = state
                 .db
                 .with_conn(move |conn| {
-                    media_jobs::retarget(conn, &id, &connection, &model_for_db, &params, &note, now)
+                    let moved = media_jobs::retarget(
+                        conn,
+                        &id,
+                        &connection,
+                        &model_for_db,
+                        &params,
+                        &note,
+                        now,
+                    )?;
+                    if moved {
+                        media_jobs::set_recipe(conn, &id, &recipe)?;
+                    }
+                    Ok(moved)
                 })
                 .await?;
             if moved {
@@ -917,6 +939,14 @@ async fn advance_claimed(
             "this connection's provider does not accept a source image".into(),
         ));
     }
+    if job.params.seed.is_some()
+        && !codec.carries_seed()
+        && job.provider_job_id.as_deref().is_none_or(str::is_empty)
+    {
+        return Err(AdvanceFailure::Permanent(
+            "Kronn cannot send this connection's provider a seed".into(),
+        ));
+    }
     if job.params.transparent_background
         && !codec.carries_transparency()
         && job.provider_job_id.as_deref().is_none_or(str::is_empty)
@@ -1002,8 +1032,15 @@ async fn advance_local_comfyui(
             }
         }
     }
-    // The workflow and its settings, read when the job is submitted: the
-    // user's choice for this file and their overrides for this slot.
+    // The recipe fixed when the job was accepted wins over the settings of now.
+    // An older job has none: its workflow and settings are read at submission.
+    let recipe = job.recipe.clone().unwrap_or_default();
+    if let Some(family) = recipe.workflow {
+        let folder = crate::core::comfyui::folder_of(family);
+        config
+            .model_families
+            .insert(format!("{folder}/{}", job.model), family);
+    }
     let (image_family, settings) = match job.modality {
         MediaModality::Image => {
             // Saved with the slot, so a failing header read cannot make a
@@ -1090,15 +1127,26 @@ async fn advance_local_comfyui(
     } else {
         Vec::new()
     };
+    let settings = crate::core::comfyui::ResolvedGenSettings {
+        steps: recipe.steps.unwrap_or(settings.steps),
+        cfg: recipe.cfg.unwrap_or(settings.cfg),
+        sampler: recipe.sampler.unwrap_or(settings.sampler),
+        scheduler: recipe.scheduler.unwrap_or(settings.scheduler),
+    };
     let codec = crate::agents::media_codec::ComfyUiMediaCodec {
         base: base.clone(),
-        seed: crate::core::comfyui::seed_for(&job.id),
+        seed: recipe
+            .seed
+            .unwrap_or_else(|| crate::core::comfyui::seed_for(&job.id)),
         image_family,
         settings,
         video_companions,
         video_family,
         source_images,
-        denoise: config.image_settings.denoise.unwrap_or(0.55),
+        denoise: recipe
+            .denoise
+            .or(config.image_settings.denoise)
+            .unwrap_or(crate::core::comfyui::DEFAULT_DENOISE),
     };
     let ctx = MediaContext {
         codec: &codec,

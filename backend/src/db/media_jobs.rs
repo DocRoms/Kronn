@@ -13,7 +13,9 @@ use anyhow::Result;
 use chrono::{DateTime, Utc};
 use rusqlite::{params, Connection, OptionalExtension};
 
-use crate::models::{MediaCost, MediaJobStatus, MediaModality, MediaParams, MediaRendered};
+use crate::models::{
+    MediaCost, MediaJobStatus, MediaModality, MediaParams, MediaRecipe, MediaRendered,
+};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct MediaJob {
@@ -24,6 +26,7 @@ pub struct MediaJob {
     pub model: String,
     pub prompt: String,
     pub params: MediaParams,
+    pub recipe: Option<MediaRecipe>,
     pub discussion_id: Option<String>,
     pub message_id: Option<String>,
     pub project_id: Option<String>,
@@ -55,7 +58,7 @@ pub struct NewMediaJob<'a> {
     pub deadline_at: DateTime<Utc>,
 }
 
-const COLUMNS: &str = "id, modality, status, connection_id, model, prompt, params_json,
+const COLUMNS: &str = "id, modality, status, connection_id, model, prompt, params_json, recipe_json,
     discussion_id, message_id, project_id, submit_attempted_at, provider_job_id, provider_generation_id,
     context_file_id, rendered_width, rendered_height, rendered_duration_ms,
     cost_usd, is_byok, last_error, attempts, scheduled_at, deadline_at";
@@ -64,6 +67,7 @@ fn row_to_job(row: &rusqlite::Row) -> rusqlite::Result<MediaJob> {
     let modality: String = row.get("modality")?;
     let status: String = row.get("status")?;
     let params: Option<String> = row.get("params_json")?;
+    let recipe: Option<String> = row.get("recipe_json")?;
     let cost_usd: Option<f64> = row.get("cost_usd")?;
     Ok(MediaJob {
         id: row.get("id")?,
@@ -88,6 +92,7 @@ fn row_to_job(row: &rusqlite::Row) -> rusqlite::Result<MediaJob> {
         params: params
             .and_then(|raw| serde_json::from_str(&raw).ok())
             .unwrap_or_default(),
+        recipe: recipe.and_then(|raw| serde_json::from_str(&raw).ok()),
         discussion_id: row.get("discussion_id")?,
         message_id: row.get("message_id")?,
         project_id: row.get("project_id")?,
@@ -148,6 +153,16 @@ pub fn insert(conn: &Connection, job: NewMediaJob<'_>, now: DateTime<Utc>) -> Re
             job.deadline_at.to_rfc3339(),
             now.to_rfc3339(),
         ],
+    )?;
+    Ok(())
+}
+
+/// Fixes what a job runs with. Written with the job, then only when a refused
+/// job moves to another source.
+pub fn set_recipe(conn: &Connection, id: &str, recipe: &MediaRecipe) -> Result<()> {
+    conn.execute(
+        "UPDATE media_jobs SET recipe_json = ?2 WHERE id = ?1",
+        params![id, serde_json::to_string(recipe)?],
     )?;
     Ok(())
 }
@@ -379,6 +394,7 @@ pub fn retarget(
     let changed = conn.execute(
         "UPDATE media_jobs
          SET connection_id = ?2, model = ?3, params_json = ?4, last_error = ?5,
+             recipe_json = NULL,
              status = 'pending', scheduled_at = ?6, submit_attempted_at = NULL,
              completed_at = NULL, attempts = 0, updated_at = ?6
          WHERE id = ?1 AND status IN ('running', 'failed')
@@ -646,11 +662,13 @@ mod tests {
     }
 
     const MIGRATION_179: &str = include_str!("sql/179_media_job_wake.sql");
+    const MIGRATION_351: &str = include_str!("sql/351_media_recipe.sql");
 
     fn db() -> Connection {
         let conn = db_at_155();
         conn.execute_batch(MIGRATION_157).unwrap();
         conn.execute_batch(MIGRATION_179).unwrap();
+        conn.execute_batch(MIGRATION_351).unwrap();
         conn
     }
 

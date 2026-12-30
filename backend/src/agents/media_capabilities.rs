@@ -82,6 +82,10 @@ pub struct MediaModelCapabilities {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub transparent_background: Option<bool>,
+    /// Whether the caller may choose the seed. `None` when nothing says so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub seed: Option<bool>,
     /// Whether PNG can be asked for by name: some models answer in JPEG, which
     /// has no transparency, unless told.
     #[serde(skip)]
@@ -134,6 +138,7 @@ pub(crate) fn video_capabilities(entry: &Value) -> MediaModelCapabilities {
         reference_support: None,
         generate_audio: entry.get("generate_audio").and_then(Value::as_bool),
         transparent_background: None,
+        seed: entry.get("seed").and_then(Value::as_bool),
         png_by_name: false,
     }
 }
@@ -176,6 +181,8 @@ pub(crate) fn image_capabilities(entry: &Value) -> MediaModelCapabilities {
                 .any(|value| value == "transparent")
                 && (formats.is_empty() || png_by_name),
         ),
+        // Listed as `{"type": "boolean"}`: named means accepted.
+        seed: parameters.map(|parameters| parameters.get("seed").is_some()),
         png_by_name,
     }
 }

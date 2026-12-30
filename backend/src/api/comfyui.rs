@@ -1370,6 +1370,7 @@ pub fn capabilities(
         reference_support: None,
         generate_audio: Some(false),
         transparent_background: None,
+        seed: Some(true),
         png_by_name: false,
     }
 }

@@ -57,6 +57,24 @@ pub(super) struct StepMedia {
     pub dry_run: bool,
 }
 
+/// A seed that is not a whole number is refused, never dropped: the caller would
+/// believe the picture can be made again.
+fn optional_seed(value: &serde_json::Value) -> Result<Option<u64>, String> {
+    match value {
+        serde_json::Value::Null => Ok(None),
+        value => value
+            .as_u64()
+            .filter(|seed| *seed <= crate::models::MAX_MEDIA_SEED)
+            .map(Some)
+            .ok_or_else(|| {
+                format!(
+                    "`seed` must be a whole number between 0 and {}",
+                    crate::models::MAX_MEDIA_SEED
+                )
+            }),
+    }
+}
+
 impl KronnToolExecutor {
     pub(super) async fn generate_media(&self, call: &ToolCall, origin: MediaOrigin) -> ToolOutcome {
         let wake_requested = call
@@ -94,6 +112,10 @@ impl KronnToolExecutor {
                     ),
                 )
             }
+        };
+        let seed = match optional_seed(&call.arguments["seed"]) {
+            Ok(seed) => seed,
+            Err(refusal) => return fail(call, refusal),
         };
         let references: Vec<String> = origin
             .references
@@ -186,6 +208,7 @@ impl KronnToolExecutor {
                 .get("generate_audio")
                 .and_then(serde_json::Value::as_bool),
             transparent_background: call.arguments["transparent_background"] == true,
+            seed,
             // Hardcoded to None until 0.13.0, which is why an agent
             // could generate an image and a video but never join them.
             reference_asset_ids: call

@@ -37,6 +37,7 @@ pub fn resolve(
         reference_support: None,
         generate_audio: None,
         transparent_background: None,
+        seed: None,
         png_by_name: false,
     });
     let mut support = caps
@@ -76,6 +77,13 @@ pub fn resolve(
                 .carries_transparency())
     {
         caps.transparent_background = Some(false);
+    }
+    // The local workflows always take one; a provider's word counts only when
+    // Kronn can send it.
+    if local {
+        caps.seed = Some(true);
+    } else if !crate::agents::media_codec::codec_for(connection.origin_preset).carries_seed() {
+        caps.seed = Some(false);
     }
     if !local {
         let codec = crate::agents::media_codec::codec_for(connection.origin_preset);

@@ -52,6 +52,7 @@
 }
 
 .media-generate-field select,
+.media-generate-field input,
 .media-generate-field textarea {
   width: 100%;
   padding: 5px 6px;

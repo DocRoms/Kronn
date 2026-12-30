@@ -11,6 +11,14 @@ Release notes for 0.9.3 and earlier are available in the
 
 ## [Unreleased]
 
+### Added
+
+- Media: `media_generate({seed})` and the generation form take a seed. On ComfyUI the same seed, prompt, model and settings give the same picture. The library, the bubble and `media_job_status` show what a generation really ran with, seed included even when nobody chose one. A source that takes no seed refuses it before anything is billed. (KT-2727)
+
+### Changed
+
+- ComfyUI: a generation keeps the settings of the moment it was asked for; changing them while it waits no longer changes it. (KT-2727)
+
 ## [0.15.5] - 2026-12-30
 
 ### Added

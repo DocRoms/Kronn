@@ -417,6 +417,7 @@ pub fn media_run(job: &crate::db::media_jobs::MediaJob) -> SharedRun {
     result.reference_asset_ids = job.params.reference_ids();
     result.reference_mode = job.params.reference_mode;
     result.model = Some(job.model.clone());
+    result.recipe = job.recipe.clone();
 
     let now = Utc::now();
     SharedRun {

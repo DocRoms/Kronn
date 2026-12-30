@@ -217,6 +217,10 @@ pub struct MediaParams {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[ts(optional, as = "Option<bool>")]
     pub transparent_background: bool,
+    /// Chosen by the caller. The seed really used is in the recipe.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
+    pub seed: Option<u64>,
     /// Asked by name only when the model's catalogue lists it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -254,6 +258,48 @@ impl MediaParams {
         }
         self.reference_asset_id.clone().into_iter().collect()
     }
+}
+
+/// Largest seed a caller may choose: 48 bits, exact in a browser's numbers and
+/// the range Kronn draws its own seeds from.
+pub const MAX_MEDIA_SEED: u64 = (1 << 48) - 1;
+
+/// What a generation runs with, fixed when it is accepted, so that a setting
+/// changed while it waits does not change it, and so that it can be made again.
+/// A field is absent when the source does not let Kronn choose it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct MediaRecipe {
+    pub model: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
+    pub seed: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub steps: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub cfg: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub sampler: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub scheduler: Option<String>,
+    /// How much of a source image is redrawn, for a workflow that has it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub denoise: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub width: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub height: Option<u32>,
+    /// The local workflow that runs the model.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub workflow: Option<crate::core::comfyui::ComfyFamily>,
 }
 
 /// Cost of one generation, as the provider declared it.
@@ -332,6 +378,9 @@ pub struct MediaRunResult {
     /// The model that ran, so a failed bubble says what failed (KT-1214).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub recipe: Option<MediaRecipe>,
 }
 
 pub const MEDIA_RUN_RESULT_SCHEMA_VERSION: u32 = 1;
@@ -355,6 +404,7 @@ impl MediaRunResult {
             reference_asset_id: None,
             reference_mode: None,
             model: None,
+            recipe: None,
         }
     }
 }

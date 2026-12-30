@@ -1508,6 +1508,19 @@ class TaskExecPrincipalSurfaceTests(unittest.TestCase):
         self.assertNotEqual(by_id, self.mod._derived_media_key({**body, "prompt": "q"}))
         self.assertNotEqual(by_id, self.mod._derived_media_key({**body, "discussion_id": "disc-2"}))
 
+    def test_media_seed_is_sent_as_given_and_never_dropped(self):
+        self.mod._set_current_disc_id("d-media")
+        ask = {"modality": "image", "prompt": "a tile"}
+        with mock.patch.object(self.mod, "_http", return_value={"success": True, "data": {"job_id": "j"}}) as http:
+            for seed in (None, 0, 7):
+                self.mod.call_media_generate({**ask, "seed": seed})
+            for wrong in ("7", 1.5, -1, True, 2**48):
+                with self.assertRaises(RuntimeError):
+                    self.mod.call_media_generate({**ask, "seed": wrong})
+        sent = _bodies_for(http, "/api/media/generate")
+        self.assertEqual([body.get("seed") for body in sent], [None, 0, 7])
+        self.assertEqual(len({body["idempotency_key"] for body in sent}), 3)
+
     def test_media_manual_says_where_the_connection_id_comes_from(self):
         manual = self.mod.TOOL_MANUALS["media_generate"]
         self.assertIn("`media_connection_id`", manual)

@@ -259,6 +259,24 @@ catalogue of AGENT models, with provenance and tier assignment. These envelopes
 are per provider model and volatile — a max duration changes without notice —
 and persisting them would make a stale row authoritative over the provider.
 
+## The recipe: what a generation ran with
+
+`MediaRecipe` (model, seed, steps, guidance, sampler, size) is resolved once, when
+the generation is accepted, and stored with the job in the same transaction. The
+worker runs that recipe, so a setting changed while the job waits does not change
+it; only a refused job that moves to a fallback gets a new one. The job view, the
+run result and the library file all carry it.
+[src: file: backend/src/api/media_recipe.rs#resolve]
+
+`requested.seed` is what the caller chose; `recipe.seed` is what ran. On ComfyUI the
+second always exists, so a good picture can be made again. A provider that draws its
+own seed leaves it absent: Kronn never invents one.
+
+A seed is refused before billing unless the source is known to take it
+(`capabilities.seed`). Unlike a duration, silence is not left to the provider: a seed
+it ignores returns a billed picture that cannot be made again.
+[src: file: backend/src/api/media.rs#refuse_unusable_seed]
+
 ## Chaining a clip into the next one
 
 A reference is always a picture, so continuing a clip means passing that clip's

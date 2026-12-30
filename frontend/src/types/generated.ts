@@ -3459,7 +3459,11 @@ cost_usd: number | null,
  * Billed on the user's own provider key rather than through the
  * connection's credit.
  */
-is_byok: boolean, };
+is_byok: boolean,
+/**
+ * What it ran with, to make it again. Absent on an older generation.
+ */
+recipe?: MediaRecipe, };
 
 /**
  * A `context_files` row as exported. The bytes are a separate, optional ZIP
@@ -8067,13 +8071,21 @@ generate_audio: boolean | null,
  * Images only. `None` when no catalogue describes the model; one that
  * describes it without a word about transparency means no.
  */
-transparent_background?: boolean, };
+transparent_background?: boolean,
+/**
+ * Whether the caller may choose the seed. `None` when nothing says so.
+ */
+seed?: boolean, };
 
 /**
  * Generation parameters as REQUESTED. The provider may honour them loosely,
  * so nothing downstream may treat these as describing the output.
  */
 export type MediaParams = { duration_secs?: number | null, resolution?: string | null, aspect_ratio?: string | null, generate_audio?: boolean | null, transparent_background?: boolean,
+/**
+ * Chosen by the caller. The seed really used is in the recipe.
+ */
+seed?: number,
 /**
  * Asked by name only when the model's catalogue lists it.
  */
@@ -8106,6 +8118,21 @@ fallback_from?: Array<string>, };
  * Coarse provider phase, for progress reporting.
  */
 export type MediaPhase = "submitting" | "polling" | "downloading" | "persisting";
+
+/**
+ * What a generation runs with, fixed when it is accepted, so that a setting
+ * changed while it waits does not change it, and so that it can be made again.
+ * A field is absent when the source does not let Kronn choose it.
+ */
+export type MediaRecipe = { model: string, seed?: number, steps?: number, cfg?: number, sampler?: string, scheduler?: string,
+/**
+ * How much of a source image is redrawn, for a workflow that has it.
+ */
+denoise?: number, width?: number, height?: number,
+/**
+ * The local workflow that runs the model.
+ */
+workflow?: ComfyFamily, };
 
 /**
  * An operator limit belongs to an exact serving model, not to a mutable slot.
@@ -8155,7 +8182,7 @@ reference_asset_id?: string | null, reference_mode?: MediaReferenceMode | null,
 /**
  * The model that ran, so a failed bubble says what failed (KT-1214).
  */
-model?: string | null, };
+model?: string | null, recipe?: MediaRecipe, };
 
 export type MergeBase = "local" | "remote";
 

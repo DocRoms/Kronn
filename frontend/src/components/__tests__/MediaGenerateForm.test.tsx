@@ -233,6 +233,54 @@ describe('MediaGenerateForm', () => {
     });
   });
 
+  describe('seed', () => {
+    const show = (seed: boolean, requested?: { seed: number }) => {
+      mediaApi.capabilities.mockResolvedValue({
+        model: 'm',
+        capabilities: { durations_secs: [], resolutions: [], aspect_ratios: ['1:1'], generate_audio: null, seed },
+      });
+      mediaApi.generate.mockResolvedValue({ job_id: 'j', model: 'm' });
+      render(
+        <MediaGenerateForm
+          discussionId="d-1" connections={[{ ...connection(), video_model: null }]} t={t}
+          retry={{ slotKey: 'conn-1:image', prompt: 'a tile', modality: 'image', ...(requested ? { requested } : {}) }}
+        />,
+      );
+      return screen.getByRole('button', { name: /disc\.media\.generate/ });
+    };
+
+    it('sends what is typed, zero included, and nothing when left empty', async () => {
+      const submit = show(true);
+      const field = await screen.findByTestId('media-generate-seed');
+      fireEvent.click(submit);
+      await waitFor(() => expect(mediaApi.generate).toHaveBeenCalledTimes(1));
+      expect(mediaApi.generate.mock.calls[0]?.[0]).not.toHaveProperty('seed');
+      fireEvent.change(screen.getByPlaceholderText('disc.media.promptPlaceholder'), { target: { value: 'a tile' } });
+      fireEvent.change(field, { target: { value: '0' } });
+      fireEvent.click(submit);
+      await waitFor(() => expect(mediaApi.generate).toHaveBeenCalledTimes(2));
+      expect(mediaApi.generate.mock.calls[1]?.[0]).toMatchObject({ seed: 0 });
+    });
+
+    it.each(['-1', '1.5', 'fox', String(2 ** 48)])('refuses %s before sending', async typed => {
+      const submit = show(true);
+      fireEvent.change(await screen.findByTestId('media-generate-seed'), { target: { value: typed } });
+      expect(screen.getByRole('alert')).toHaveTextContent('disc.media.seedInvalid');
+      expect(submit).toBeDisabled();
+    });
+
+    it('is offered only by a model that takes one', async () => {
+      const submit = show(false);
+      await waitFor(() => expect(submit).toBeEnabled());
+      expect(screen.queryByTestId('media-generate-seed')).not.toBeInTheDocument();
+    });
+
+    it('is kept by a retry, for the server to refuse', async () => {
+      show(false, { seed: 42 });
+      expect(await screen.findByTestId('media-generate-seed')).toHaveValue('42');
+    });
+  });
+
   it('requires a new choice if the same connection now uses a different model', () => {
     render(
       <MediaGenerateForm

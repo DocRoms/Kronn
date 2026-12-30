@@ -349,10 +349,7 @@ pub const VIDEO_SIZES: &[(&str, u32, u32)] =
 pub const VIDEO_DURATIONS_SECS: &[u32] = &[2, 3, 4, 5];
 pub const VIDEO_FPS: u32 = 16;
 
-pub(super) fn size_for(
-    table: &[(&str, u32, u32)],
-    aspect_ratio: Option<&str>,
-) -> Result<(u32, u32)> {
+pub fn size_for(table: &[(&str, u32, u32)], aspect_ratio: Option<&str>) -> Result<(u32, u32)> {
     let wanted = aspect_ratio.map(str::trim).unwrap_or(table[0].0);
     table
         .iter()
@@ -379,6 +376,9 @@ pub(crate) fn video_frames(duration_secs: Option<u32>) -> Result<u32> {
     let frames = secs * VIDEO_FPS;
     Ok(frames.div_ceil(4) * 4 + 1)
 }
+
+/// How much of a source image an SDXL job redraws when nothing is configured.
+pub const DEFAULT_DENOISE: f32 = 0.55;
 
 /// A stable seed per job, so a resumed job renders the same picture.
 pub fn seed_for(job_id: &str) -> u64 {

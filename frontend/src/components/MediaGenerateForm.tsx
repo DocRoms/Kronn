@@ -25,6 +25,9 @@ import { usePlural } from './settings/usePlural';
 /** The local ComfyUI media source (KT-1381). */
 const LOCAL_COMFYUI_ID = 'local:comfyui';
 
+/** The backend's `MAX_MEDIA_SEED`. */
+const MAX_SEED = 2 ** 48 - 1;
+
 type T = (key: string, ...args: (string | number)[]) => string;
 
 // Fallbacks, used ONLY when the provider advertises nothing — NVIDIA serves no
@@ -149,6 +152,8 @@ export function MediaGenerateForm({
   const [generateAudio, setGenerateAudio] = useState(retry?.requested?.generate_audio ?? true);
   const askedTransparent = retry?.requested?.transparent_background === true;
   const [transparentBackground, setTransparentBackground] = useState(askedTransparent);
+  const askedSeed = retry?.requested?.seed;
+  const [seedText, setSeedText] = useState(askedSeed === undefined ? '' : String(askedSeed));
   // A viewer handoff is an explicit request to generate FROM a picture.  Keep
   // the capability request's lifecycle separately from its value: `null` can
   // mean either a provider that advertised no envelope or a request that has
@@ -259,6 +264,11 @@ export function MediaGenerateForm({
   // form dropping it in silence.
   const offersTransparent = !isVideo && (capabilities?.transparent_background === true || askedTransparent);
   const wantsTransparent = offersTransparent && transparentBackground;
+
+  const offersSeed = capabilities?.seed === true || askedSeed !== undefined;
+  const typedSeed = offersSeed ? seedText.trim() : '';
+  const seed = /^\d+$/.test(typedSeed) && Number(typedSeed) <= MAX_SEED ? Number(typedSeed) : undefined;
+  const seedInvalid = typedSeed !== '' && seed === undefined;
 
   // Only what this model advertises. 15 of the 28 video models take both a
   // first and a last frame, 9 only a first, and 4 none at all — so an empty
@@ -486,7 +496,7 @@ export function MediaGenerateForm({
   }, [initialReferenceKey]);
 
   const submit = useCallback(async () => {
-    if (!selected || retryPending || !prompt.trim() || busy || referenceTooNarrow || referenceIntentUnresolved || referenceOverLimit || submissionInFlightRef.current) return;
+    if (!selected || retryPending || !prompt.trim() || busy || seedInvalid || referenceTooNarrow || referenceIntentUnresolved || referenceOverLimit || submissionInFlightRef.current) return;
     submissionInFlightRef.current = true;
     setBusy(true);
     setError(null);
@@ -509,6 +519,7 @@ export function MediaGenerateForm({
       resolution: selected.modality === 'video' ? resolution : null,
       generateAudio: selected.modality === 'video' ? generateAudio : null,
       transparent: wantsTransparent,
+      seed: seed ?? null,
       reference: reference ? `${reference.assetIds.join(',')}:${reference.mode}` : null,
     });
     if (pendingLaunchRef.current?.signature !== signature) {
@@ -529,6 +540,7 @@ export function MediaGenerateForm({
           ? { duration_secs: durationSecs, resolution, generate_audio: generateAudio }
           : {}),
         ...(wantsTransparent ? { transparent_background: true } : {}),
+        ...(seed === undefined ? {} : { seed }),
         ...(reference
           ? { reference_asset_ids: reference.assetIds, reference_mode: reference.mode }
           : {}),
@@ -544,7 +556,7 @@ export function MediaGenerateForm({
       submissionInFlightRef.current = false;
       setBusy(false);
     }
-  }, [aspectRatio, busy, discussionId, durationSecs, generateAudio, onCreateDiscussion, onDiscussionCreated, onLaunched, prompt, reference, referenceIntentUnresolved, referenceOverLimit, referenceTooNarrow, resolution, retryPending, selected, t, wantsTransparent]);
+  }, [aspectRatio, busy, discussionId, durationSecs, generateAudio, onCreateDiscussion, onDiscussionCreated, onLaunched, prompt, reference, referenceIntentUnresolved, referenceOverLimit, referenceTooNarrow, resolution, retryPending, seed, seedInvalid, selected, t, wantsTransparent]);
 
   if (slots.length === 0) {
     return (
@@ -650,6 +662,24 @@ export function MediaGenerateForm({
             data-testid="media-generate-transparent"
           />
           <span>{t('disc.media.transparentBackground')}</span>
+        </label>
+      )}
+
+      {offersSeed && (
+        <label className="media-generate-field">
+          <span>{t('disc.media.seed')}</span>
+          <input
+            type="text"
+            inputMode="numeric"
+            value={seedText}
+            onChange={event => setSeedText(event.target.value)}
+            placeholder={t('disc.media.seedPlaceholder')}
+            aria-invalid={seedInvalid}
+            data-testid="media-generate-seed"
+          />
+          {seedInvalid && (
+            <span className="media-generate-reference-warning" role="alert">{t('disc.media.seedInvalid', MAX_SEED)}</span>
+          )}
         </label>
       )}
 
@@ -835,7 +865,7 @@ export function MediaGenerateForm({
         </p>
       )}
 
-      <button type="submit" className="btn btn-sm" disabled={!selected || retryPending || busy || !prompt.trim() || referenceTooNarrow || referenceIntentUnresolved || referenceOverLimit}>
+      <button type="submit" className="btn btn-sm" disabled={!selected || retryPending || busy || seedInvalid || !prompt.trim() || referenceTooNarrow || referenceIntentUnresolved || referenceOverLimit}>
         {busy
           ? <Loader2 size={13} aria-hidden="true" className="spin" />
           : <Sparkles size={13} aria-hidden="true" />}
