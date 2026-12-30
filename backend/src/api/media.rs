@@ -105,6 +105,9 @@ pub struct GenerateMediaRequest {
     /// Images only.
     #[serde(default)]
     pub transparent_background: bool,
+    /// The same seed, prompt, model and settings give the same local picture.
+    #[serde(default)]
+    pub seed: Option<u64>,
     /// Images of THIS discussion to generate from, in the order they should
     /// reach the provider. Ids, never paths or URLs: the caller — browser or
     /// agent — never learns where a file lives, and cannot point the
@@ -152,11 +155,17 @@ pub struct MediaJobSettings {
     generate_audio: Option<bool>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     transparent_background: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    seed: Option<u64>,
 }
 
 #[derive(Debug, Serialize)]
 pub struct MediaJobView {
     pub requested: MediaJobSettings,
+    pub prompt: String,
+    /// What it really runs with, seed included. Absent on an older job.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub recipe: Option<crate::models::MediaRecipe>,
     pub id: String,
     pub modality: MediaModality,
     pub status: MediaJobStatus,
@@ -391,6 +400,7 @@ pub async fn generate(
         aspect_ratio: req.aspect_ratio.clone(),
         generate_audio: req.generate_audio,
         transparent_background: req.transparent_background,
+        seed: req.seed,
         output_format: output_format.map(str::to_string),
         reference_asset_ids: references
             .as_ref()
@@ -432,7 +442,17 @@ pub async fn generate(
             }
         }
     }
+    let recipe = super::media_recipe::resolve(
+        &state,
+        &connection.id,
+        req.modality,
+        &model,
+        &params,
+        &job_id,
+    )
+    .await;
     let launch = MediaLaunchWrite {
+        recipe: Some(recipe),
         session_credential: req.session_credential,
         job_id: job_id.clone(),
         modality: req.modality,
@@ -667,6 +687,7 @@ fn build_prompt_message(
 /// Everything about a launch that was already resolved (connection, model)
 /// before `generate` allows a single write.
 struct MediaLaunchWrite {
+    recipe: Option<crate::models::MediaRecipe>,
     session_credential: Option<crate::db::discussion_sessions::SessionCredential>,
     job_id: String,
     modality: MediaModality,
@@ -771,6 +792,9 @@ fn write_media_launch(
         },
         launch.scheduled_at,
     )?;
+    if let Some(recipe) = &launch.recipe {
+        media_jobs::set_recipe(&transaction, &launch.job_id, recipe)?;
+    }
 
     if let Some(pk) = crate::db::discussion_sessions::launch_owner(
         &transaction,
@@ -915,7 +939,10 @@ pub async fn get_job(
                 aspect_ratio: job.params.aspect_ratio,
                 generate_audio: job.params.generate_audio,
                 transparent_background: job.params.transparent_background,
+                seed: job.params.seed,
             },
+            prompt: job.prompt,
+            recipe: job.recipe,
             id: job.id,
             modality: job.modality,
             status: job.status,
@@ -1465,6 +1492,7 @@ mod tests {
 
     fn launch(job_id: &str, prompt: &str, now: chrono::DateTime<Utc>) -> MediaLaunchWrite {
         MediaLaunchWrite {
+            recipe: None,
             session_credential: None,
             job_id: job_id.to_string(),
             modality: MediaModality::Image,
@@ -1740,6 +1768,7 @@ mod tests {
             reference_support: None,
             generate_audio: None,
             transparent_background: None,
+            seed: None,
             png_by_name: false,
         }
     }
@@ -2228,8 +2257,10 @@ async fn refuse_unadvertised_params(
         req.aspect_ratio.as_deref(),
     ) {
         Some(refusal) => return Err(refusal),
-        None if !req.transparent_background => return Ok(None),
-        None => {}
+        None => refuse_unusable_seed(model, req.seed, capabilities)?,
+    }
+    if !req.transparent_background {
+        return Ok(None);
     }
     if req.modality != MediaModality::Image {
         return Err("a transparent background applies to an image, not to a video".into());
@@ -2249,6 +2280,33 @@ async fn refuse_unadvertised_params(
         ));
     }
     Ok(capabilities.png_by_name.then_some("png"))
+}
+
+/// A seed a source would ignore is refused before it is billed: the caller asked
+/// for a picture it can make again. Silence is not a yes here.
+fn refuse_unusable_seed(
+    model: &str,
+    seed: Option<u64>,
+    capabilities: &crate::agents::media_capabilities::MediaModelCapabilities,
+) -> Result<(), String> {
+    let Some(seed) = seed else { return Ok(()) };
+    if seed > crate::models::MAX_MEDIA_SEED {
+        return Err(format!(
+            "seed must be between 0 and {}",
+            crate::models::MAX_MEDIA_SEED
+        ));
+    }
+    match capabilities.seed {
+        Some(true) => Ok(()),
+        Some(false) => Err(format!(
+            "model '{model}' on this connection takes no seed: remove it, or choose a model \
+             whose `seed` is true in model_list"
+        )),
+        None => Err(format!(
+            "nothing says whether model '{model}' takes a seed, and one it ignores would be \
+             billed: remove it, or retry once its catalogue answers"
+        )),
+    }
 }
 
 /// Whether Kronn can send a source image to this connection at all.

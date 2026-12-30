@@ -2036,6 +2036,10 @@ pub struct ContextFileAiGeneration {
     /// Billed on the user's own provider key rather than through the
     /// connection's credit.
     pub is_byok: bool,
+    /// What it ran with, to make it again. Absent on an older generation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub recipe: Option<MediaRecipe>,
 }
 
 /// A file uploaded as context for a discussion.

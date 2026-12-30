@@ -101,6 +101,12 @@ pub trait MediaCodec: Send + Sync {
         false
     }
 
+    /// Whether Kronn can send this provider a seed. `false` until its request is
+    /// known: the seed would be ignored, and the result billed.
+    fn carries_seed(&self) -> bool {
+        false
+    }
+
     /// Whether an image is a submit → poll job like a video. ComfyUI queues
     /// every workflow; the HTTP providers answer images in one call.
     fn image_is_async(&self) -> bool {
@@ -215,6 +221,10 @@ fn bounded(message: &str) -> String {
 pub struct OpenRouterMediaCodec;
 
 impl MediaCodec for OpenRouterMediaCodec {
+    fn carries_seed(&self) -> bool {
+        true
+    }
+
     fn carries_transparency(&self) -> bool {
         true
     }
@@ -260,6 +270,9 @@ impl MediaCodec for OpenRouterMediaCodec {
         }
         if params.transparent_background {
             body["background"] = json!("transparent");
+        }
+        if let Some(seed) = params.seed {
+            body["seed"] = json!(seed);
         }
         if let Some(format) = &params.output_format {
             body["output_format"] = json!(format);
@@ -309,6 +322,9 @@ impl MediaCodec for OpenRouterMediaCodec {
         }
         if let Some(audio) = params.generate_audio {
             body["generate_audio"] = json!(audio);
+        }
+        if let Some(seed) = params.seed {
+            body["seed"] = json!(seed);
         }
         if let Some(reference) = reference {
             // `frame_images` is the documented shape, and `frame_type` is what
@@ -954,6 +970,23 @@ mod tests {
         );
         assert!(!LiteLlmMediaCodec.carries_transparency());
         assert!(!NvidiaMediaCodec.carries_transparency());
+    }
+
+    #[test]
+    fn a_chosen_seed_is_sent_zero_included_and_never_invented() {
+        for seed in [None, Some(0), Some(crate::models::MAX_MEDIA_SEED)] {
+            let params = MediaParams {
+                seed,
+                ..MediaParams::default()
+            };
+            let image = OpenRouterMediaCodec.image_body("m", "a fox", &params, &[]);
+            let video = OpenRouterMediaCodec.video_body("m", "a fox", &params, None);
+            for body in [image.unwrap(), video.unwrap()] {
+                assert_eq!(body.get("seed").and_then(Value::as_u64), seed);
+            }
+        }
+        assert!(!LiteLlmMediaCodec.carries_seed());
+        assert!(!NvidiaMediaCodec.carries_seed());
     }
 
     // Captured from a real generation on bytedance/seedance-2.0-mini.

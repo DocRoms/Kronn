@@ -86,6 +86,7 @@ mod tests {
             model: "m".into(),
             prompt: "p".into(),
             params: MediaParams::default(),
+            recipe: None,
             discussion_id: None,
             message_id: None,
             project_id: None,

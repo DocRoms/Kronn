@@ -4199,6 +4199,7 @@ export interface GenerateMediaBody {
   aspect_ratio?: string;
   generate_audio?: boolean;
   transparent_background?: boolean;
+  seed?: number;
 }
 
 export interface GeneratedMediaJob {
@@ -4220,6 +4221,7 @@ export interface MediaJobSettings {
   resolution?: string | null;
   generate_audio?: boolean | null;
   transparent_background?: boolean;
+  seed?: number;
 }
 
 export interface MediaJobView {

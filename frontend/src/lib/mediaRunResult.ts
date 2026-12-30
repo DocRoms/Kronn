@@ -1,4 +1,5 @@
 import type { MediaJobSettings, MediaReferenceMode } from './api';
+import type { MediaRecipe } from '../types/generated';
 
 // Reads the media fields a run carries, defensively.
 //
@@ -34,6 +35,8 @@ export type MediaRunDetails = {
   assetId?: string;
   /** The model that ran, when the run says so. */
   model?: string;
+  /** What it ran with, seed included. Absent on an older generation. */
+  recipe?: MediaRecipe;
   /** The pictures this generation started from, when it did. Ordered as the
    *  caller chose them: providers weigh references by position. */
   referenceAssetIds: string[];
@@ -68,6 +71,7 @@ export function mediaRunDetails(result: unknown): MediaRunDetails | null {
     ...(durationMs === undefined ? {} : { durationMs }),
     ...(typeof raw['asset_id'] === 'string' && raw['asset_id'] ? { assetId: raw['asset_id'] } : {}),
     ...(typeof raw['model'] === 'string' && raw['model'] ? { model: raw['model'] } : {}),
+    ...(raw['recipe'] && typeof raw['recipe'] === 'object' ? { recipe: raw['recipe'] as MediaRecipe } : {}),
     // Both forms are read: runs published before a generation could start
     // from several pictures still name their source.
     referenceAssetIds: Array.isArray(raw['reference_asset_ids'])

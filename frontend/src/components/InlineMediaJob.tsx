@@ -8,6 +8,7 @@ import { useEffect, useState } from 'react';
 import { ExternalLink, Image as ImageIcon, RotateCcw, Sparkles } from 'lucide-react';
 import { RunStatusCard } from './RunStatusCard';
 import { Message } from './Message';
+import { MediaRecipeLine } from './MediaRecipeLine';
 import { useT } from '../lib/I18nContext';
 import { useAsyncGuard } from '../hooks/useAsyncGuard';
 import { mediaRunDetails, type MediaRetry } from '../lib/mediaRunResult';
@@ -139,6 +140,7 @@ export function InlineMediaJob({
               : <img src={previewUrl} alt={prompt} />}
           </div>
         )}
+        <MediaRecipeLine recipe={details?.recipe} t={t} />
         {FAILED_STATUSES.has(run.status) && (
           // The card already states why; this says with what, and offers the
           // way out: the Creator, prefilled, where another source can be chosen.

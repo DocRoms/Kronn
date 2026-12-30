@@ -18,6 +18,7 @@ import { extractLastFrame, LastFrameError, lastFrameFilename } from '../lib/last
 import { MediaPlayer } from './MediaPlayer';
 import { TextAttachmentPreview } from './TextAttachmentPreview';
 import { CopyAssetButton } from './CopyAssetButton';
+import { MediaRecipeLine } from './MediaRecipeLine';
 import { useT } from '../lib/I18nContext';
 
 type T = (key: string, ...args: (string | number)[]) => string;
@@ -66,6 +67,7 @@ function AiGenerationDetails({ file, t }: { file: ContextFile; t: T }) {
         <strong>{t('disc.assets.aiPrompt')}</strong>
         <span>{file.ai_generation.prompt}</span>
       </p>
+      <MediaRecipeLine recipe={file.ai_generation.recipe} t={t} />
     </div>
   );
 }

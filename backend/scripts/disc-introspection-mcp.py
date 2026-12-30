@@ -2454,9 +2454,8 @@ TOOLS = [
                 "modality": {
                     "type": "string",
                     "enum": ["image", "video"],
-                    "description": "What to produce.",
                 },
-                "prompt": {"type": "string", "description": "What to generate."},
+                "prompt": {"type": "string"},
                 "discussion_id": {
                     "type": "string",
                     "description": "Asset's discussion. Default: bound one.",
@@ -2480,6 +2479,7 @@ TOOLS = [
                     ),
                 },
                 "transparent_background": {"type": "boolean", "description": "Images."},
+                "seed": {"type": "integer"},
                 "reference_asset_ids": {
                     "type": "array",
                     "items": {"type": "string"},
@@ -2516,7 +2516,7 @@ TOOLS = [
         "description": (
             "State of one media generation: `{id, modality, status, model, "
             "context_file_id?, width?, height?, duration_ms?, cost_usd?, "
-            "is_byok?, last_error?, attempts}`.\n\n"
+            "is_byok?, last_error?, attempts, recipe?}`.\n\n"
             "Absent fields mean NOT MEASURED YET, never zero: a running job "
             "has no cost and no dimensions because nothing was billed or "
             "produced. Dimensions come from the produced file, not the "
@@ -10158,6 +10158,8 @@ def _derived_media_key(body):
     # Only when asked: the key of every other request stays what it was.
     if body.get("transparent_background") is True:
         digest.update(b"\0transparent_background")
+    if body.get("seed") is not None:
+        digest.update(b"\0seed=%d" % body["seed"])
     return digest.hexdigest()
 
 
@@ -10234,6 +10236,12 @@ def call_media_generate(args):
         if modality != "image":
             raise RuntimeError("media_generate: transparent_background applies to an image only")
         body["transparent_background"] = True
+    seed = args.get("seed")
+    if seed is not None:
+        # Never dropped: the caller would believe the picture can be made again.
+        if isinstance(seed, bool) or not isinstance(seed, int) or not 0 <= seed < 2**48:
+            raise RuntimeError("media_generate: seed must be a whole number between 0 and 2^48 - 1")
+        body["seed"] = seed
     if modality == "video":
         audio = args.get("generate_audio")
         body["generate_audio"] = True if audio is None else bool(audio)
@@ -12350,6 +12358,14 @@ TOOL_MANUALS["media_generate"] = (
     "`type: \"image\"` says which models announce it; a model whose catalogue "
     "does not is refused before anything is billed. Without a readable catalogue "
     "the provider decides. Such a request never moves to a fallback source.\n\n"
+    "Seed. `seed` is a whole number. The same seed, prompt, model and settings "
+    "give the same picture on ComfyUI, and one close to it elsewhere. A source "
+    "that takes no seed refuses it before anything is billed: `model_list` with "
+    "`type` says `seed: true` where it works. `media_job_status` gives `recipe`, "
+    "what the generation really ran with: model, seed, steps, size. ComfyUI's seed "
+    "is there even when you chose none, so a good picture can be made again. A "
+    "seed with another prompt can change the whole picture: to change one detail, "
+    "also pass the picture as a reference.\n\n"
     "References. Order matters: providers weigh reference images by position. "
     "Images and videos accept multiple visual references when their effective "
     "`max_input_references` permits it; unknown is not zero. Explicitly pass "

@@ -1,0 +1,162 @@
+//! What a generation runs with, resolved once (KT-2727): when it is accepted, and
+//! again only when a refused job moves to another source.
+
+use crate::core::comfyui::{self, ComfyFamily, ComfyGenSettings, IMAGE_SIZES, VIDEO_SIZES};
+use crate::models::{MediaModality, MediaParams, MediaRecipe};
+use crate::AppState;
+
+/// The recipe of `job_id` on `connection_id`. A provider that keeps its settings
+/// to itself leaves only the model and the seed the caller chose.
+pub async fn resolve(
+    state: &AppState,
+    connection_id: &str,
+    modality: MediaModality,
+    model: &str,
+    params: &MediaParams,
+    job_id: &str,
+) -> MediaRecipe {
+    let named = MediaRecipe {
+        model: model.to_string(),
+        seed: params.seed,
+        ..MediaRecipe::default()
+    };
+    if connection_id != comfyui::CONNECTION_ID {
+        return named;
+    }
+    let seed = Some(params.seed.unwrap_or_else(|| comfyui::seed_for(job_id)));
+    let config = state.config.read().await.comfyui.clone();
+    // Accepted with source images: the workflow checked then is the one that runs.
+    let context = params.comfyui_reference_context.as_ref();
+    let family = match (context, modality) {
+        (Some(context), _) => Some(context.family),
+        (None, MediaModality::Image) => {
+            match crate::api::comfyui::reference_family(&config, model, modality) {
+                Some(family) => Some(family),
+                None => {
+                    let base = crate::api::comfyui::base_url(&config);
+                    crate::api::comfyui::model_family(&base, &config, comfyui::IMAGE_FOLDER, model)
+                        .await
+                }
+            }
+        }
+        (None, MediaModality::Video) => Some(
+            crate::api::comfyui::reference_family(&config, model, modality)
+                .unwrap_or(ComfyFamily::Wan21T2v),
+        ),
+    };
+    let Some(family) = family else {
+        // Unknown workflow: the job fails with what to choose, as before.
+        return MediaRecipe { seed, ..named };
+    };
+    let overrides = context.map_or(
+        match modality {
+            MediaModality::Image => &config.image_settings,
+            MediaModality::Video => &config.video_settings,
+        },
+        |context| &context.settings,
+    );
+    local(family, overrides, params, MediaRecipe { seed, ..named })
+}
+
+fn local(
+    family: ComfyFamily,
+    overrides: &ComfyGenSettings,
+    params: &MediaParams,
+    named: MediaRecipe,
+) -> MediaRecipe {
+    let settings = family.settings(overrides);
+    let sizes = match family.modality() {
+        MediaModality::Image => IMAGE_SIZES,
+        MediaModality::Video => VIDEO_SIZES,
+    };
+    let size = comfyui::size_for(sizes, params.aspect_ratio.as_deref()).ok();
+    let redraws = family == ComfyFamily::Sdxl && !params.reference_ids().is_empty();
+    MediaRecipe {
+        steps: Some(settings.steps),
+        cfg: Some(settings.cfg),
+        sampler: Some(settings.sampler),
+        scheduler: Some(settings.scheduler),
+        denoise: redraws.then(|| overrides.denoise.unwrap_or(comfyui::DEFAULT_DENOISE)),
+        width: size.map(|(width, _)| width),
+        height: size.map(|(_, height)| height),
+        workflow: Some(family),
+        ..named
+    }
+}
+
+#[cfg(all(test, feature = "full-tests"))]
+mod tests {
+    use super::*;
+
+    fn params(seed: Option<u64>) -> MediaParams {
+        MediaParams {
+            seed,
+            aspect_ratio: Some("16:9".into()),
+            ..MediaParams::default()
+        }
+    }
+
+    async fn state(overrides: ComfyGenSettings) -> AppState {
+        let db = std::sync::Arc::new(crate::db::Database::open_in_memory().unwrap());
+        let mut config = crate::core::config::default_config();
+        config.comfyui.image_settings = overrides;
+        let config = std::sync::Arc::new(tokio::sync::RwLock::new(config));
+        AppState::new_defaults(config, db, crate::DEFAULT_MAX_CONCURRENT_AGENTS)
+    }
+
+    #[tokio::test]
+    async fn a_local_recipe_holds_everything_the_workflow_runs_with() {
+        let state = state(ComfyGenSettings {
+            steps: Some(12),
+            ..ComfyGenSettings::default()
+        })
+        .await;
+        let model = "RealVisXL_V5.0_fp16.safetensors";
+        let recipe = |seed| {
+            let state = state.clone();
+            async move {
+                resolve(
+                    &state,
+                    comfyui::CONNECTION_ID,
+                    MediaModality::Image,
+                    model,
+                    &params(seed),
+                    "job-1",
+                )
+                .await
+            }
+        };
+        let chosen = recipe(Some(0)).await;
+        assert_eq!(chosen.seed, Some(0), "zero is a seed, not an absence");
+        assert_eq!((chosen.steps, chosen.cfg), (Some(12), Some(5.0)));
+        assert_eq!((chosen.width, chosen.height), (Some(1344), Some(768)));
+        assert_eq!(chosen.workflow, Some(ComfyFamily::Sdxl));
+        assert_eq!(chosen.denoise, None, "no source image to redraw");
+        assert_eq!(
+            recipe(None).await.seed,
+            Some(comfyui::seed_for("job-1")),
+            "a seed nobody chose is still told"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_provider_recipe_never_invents_a_seed() {
+        let state = state(ComfyGenSettings::default()).await;
+        let recipe = resolve(
+            &state,
+            "conn-a",
+            MediaModality::Image,
+            "m",
+            &params(None),
+            "job-1",
+        )
+        .await;
+        assert_eq!(
+            recipe,
+            MediaRecipe {
+                model: "m".into(),
+                ..MediaRecipe::default()
+            }
+        );
+    }
+}

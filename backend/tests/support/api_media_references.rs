@@ -666,3 +666,193 @@ async fn media_references_are_sniffed_and_capped_together() {
         0
     );
 }
+
+/// KT-2727 — a chosen seed submits the same picture twice, whatever the settings
+/// became while the second one waited, and the recipe is read back with the job
+/// and with the file.
+#[tokio::test]
+async fn a_chosen_seed_submits_the_same_local_picture_twice_and_is_read_back() {
+    let state = test_state();
+    seed_media_connection(&state, None, None).await;
+    let server = MockServer::start().await;
+    Mock::given(path("/system_stats"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"system": {"comfyui_version": "0.42.1"}})),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(path("/prompt"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"prompt_id": "p-1"})))
+        .mount(&server)
+        .await;
+    let config = |steps: Option<u32>| {
+        let mut config = kronn::models::ComfyUiConfig {
+            endpoint: Some(server.uri()),
+            image_model: Some("RealVisXL_V5.0_fp16.safetensors".into()),
+            ..Default::default()
+        };
+        config.image_settings.steps = steps;
+        config
+    };
+    let app = build_router_with_auth(state.clone(), false);
+    let mut jobs = Vec::new();
+    for seed in [json!(42), json!(42), json!(null)] {
+        state.config.write().await.comfyui = config(Some(7));
+        let (_, answer) = post_json(
+            app.clone(),
+            "/api/media/generate",
+            json!({"connection_id": "local:comfyui", "modality": "image", "prompt": "a tile",
+                   "discussion_id": "disc-media", "aspect_ratio": "1:1", "seed": seed}),
+        )
+        .await;
+        assert_eq!(answer["success"], true, "{answer}");
+        jobs.push(answer["data"]["job_id"].as_str().unwrap().to_owned());
+        // Changed while the job waits: it must not change the job.
+        state.config.write().await.comfyui = config(Some(33));
+        kronn::agents::media_runner::tick(&state, &reqwest::Client::new())
+            .await
+            .unwrap();
+    }
+    let sent: Vec<serde_json::Value> = server
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .filter(|request| request.url.path() == "/prompt")
+        .map(|request| serde_json::from_slice(&request.body).unwrap())
+        .collect();
+    assert_eq!(sent.len(), 3);
+    assert_eq!(sent[0], sent[1]);
+    let sampler = &sent[0]["prompt"]["5"]["inputs"];
+    assert_eq!(
+        (&sampler["seed"], &sampler["steps"]),
+        (&json!(42), &json!(7))
+    );
+
+    let (_, chosen) = get_json(app.clone(), &format!("/api/media/jobs/{}", jobs[0])).await;
+    assert_eq!(chosen["data"]["prompt"], "a tile");
+    assert_eq!(chosen["data"]["requested"]["seed"], 42);
+    let recipe = &chosen["data"]["recipe"];
+    assert_eq!(
+        (
+            &recipe["seed"],
+            &recipe["steps"],
+            &recipe["width"],
+            &recipe["workflow"]
+        ),
+        (&json!(42), &json!(7), &json!(1024), &json!("sdxl"))
+    );
+    // Nobody chose this one: it is told all the same, and it is the one sent.
+    let (_, drawn) = get_json(app, &format!("/api/media/jobs/{}", jobs[2])).await;
+    assert!(drawn["data"]["requested"].get("seed").is_none());
+    assert_eq!(
+        drawn["data"]["recipe"]["seed"],
+        sent[2]["prompt"]["5"]["inputs"]["seed"]
+    );
+
+    let job = jobs[0].clone();
+    let file = state
+        .db
+        .with_conn(move |conn| {
+            conn.execute(
+                "INSERT INTO context_files (id, discussion_id, filename, mime_type)
+                 VALUES ('made', 'disc-media', 'tile.png', 'image/png')",
+                [],
+            )?;
+            conn.execute(
+                "UPDATE media_jobs SET context_file_id = 'made', status = 'completed'
+                 WHERE id = ?1",
+                [job],
+            )?;
+            Ok(kronn::db::discussions::get_context_file(conn, "made")?)
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    let made = file.ai_generation.unwrap();
+    assert_eq!(made.prompt, "a tile");
+    assert_eq!(made.recipe.unwrap().seed, Some(42));
+}
+
+/// KT-2727 — a source that would ignore the seed says so before any job exists.
+#[tokio::test]
+async fn a_source_without_a_seed_refuses_it_before_a_job_exists() {
+    let server = MockServer::builder().start().await;
+    kronn::api::media::clear_capability_cache();
+    Mock::given(path("/v1/images/models"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"data": [
+            {"id": "seeded", "supported_parameters": {"seed": {"type": "boolean"}}},
+            {"id": "plain", "supported_parameters": {"n": {"type": "range", "max": 1}}},
+            {"id": "silent"}
+        ]})))
+        .mount(&server)
+        .await;
+    for (model, preset, seed, expected) in [
+        ("seeded", "open_router", json!(0), None),
+        (
+            "seeded",
+            "open_router",
+            json!(1u64 << 48),
+            Some("between 0 and"),
+        ),
+        ("plain", "open_router", json!(1), Some("takes no seed")),
+        (
+            "silent",
+            "open_router",
+            json!(1),
+            Some("nothing says whether"),
+        ),
+        (
+            "absent",
+            "open_router",
+            json!(1),
+            Some("nothing says whether"),
+        ),
+        ("seeded", "nvidia", json!(1), Some("takes no seed")),
+    ] {
+        let state = test_state();
+        seed_media_connection(&state, Some(model), None).await;
+        let base = server.uri();
+        state
+            .db
+            .with_conn(move |conn| {
+                conn.execute(
+                    "UPDATE external_api_connections SET endpoint = ?1, origin_preset = ?2
+                     WHERE id = 'conn-media'",
+                    [base.as_str(), preset],
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let (_, answer) = post_json(
+            build_router_with_auth(state.clone(), false),
+            "/api/media/generate",
+            json!({"connection_id": "conn-media", "modality": "image", "prompt": "a tile",
+                   "discussion_id": "disc-media", "seed": seed}),
+        )
+        .await;
+        let jobs: i64 = state
+            .db
+            .with_read_conn(|conn| {
+                Ok(conn.query_row("SELECT COUNT(*) FROM media_jobs", [], |row| row.get(0))?)
+            })
+            .await
+            .unwrap();
+        match expected {
+            None => assert_eq!(
+                (answer["success"].as_bool(), jobs),
+                (Some(true), 1),
+                "{answer}"
+            ),
+            Some(reason) => {
+                assert!(
+                    answer["error"].as_str().unwrap().contains(reason),
+                    "{answer}"
+                );
+                assert_eq!(jobs, 0, "{model} {preset}");
+            }
+        }
+    }
+}

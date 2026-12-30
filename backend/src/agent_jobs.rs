@@ -27,6 +27,7 @@ pub mod api {
     pub use kronn_workflow_steps::api::{live_pages, step_artifacts};
     pub mod agent_jobs;
     pub mod media;
+    pub mod media_recipe;
     pub mod media_reference_settings;
     pub mod media_request_guard;
     pub mod shared_runs;

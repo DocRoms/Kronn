@@ -1300,6 +1300,7 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "350_audit_requested_model",
         include_str!("sql/350_audit_requested_model.sql"),
     ),
+    ("351_media_recipe", include_str!("sql/351_media_recipe.sql")),
 ];
 
 /// Copy `config.toml` to `config.toml.backup.enc` (owner-only), encrypted whole

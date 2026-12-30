@@ -39,6 +39,8 @@ pub struct MediaFacts {
     pub generate_audio: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub transparent_background: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub seed: Option<bool>,
     /// Why no source image works, when Kronn or ComfyUI is the reason.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source_images_blocker: Option<String>,
@@ -150,6 +152,7 @@ pub(super) fn facts(
         source_images,
         generate_audio: capabilities.generate_audio,
         transparent_background: capabilities.transparent_background,
+        seed: capabilities.seed,
         source_images_blocker: capabilities
             .reference_support
             .and_then(|support| support.blocker)

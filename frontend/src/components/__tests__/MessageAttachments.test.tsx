@@ -110,6 +110,7 @@ describe('MessageAttachments', () => {
         duration_ms: null,
         cost_usd: null,
         is_byok: false,
+        recipe: { model: 'provider/image-model-v2', seed: 0, steps: 30, width: 1024, height: 768 },
       },
     });
     render(
@@ -128,6 +129,10 @@ describe('MessageAttachments', () => {
     expect(provenance).toHaveTextContent('A lighthouse above a calm sea at dawn');
     expect(provenance).toHaveTextContent('disc.assets.aiModel');
     expect(provenance).toHaveTextContent('disc.assets.aiPrompt');
+    // Zero is a seed like another; what the source did not give is not shown.
+    expect(screen.getByTestId('media-recipe').textContent).toBe(
+      'disc.media.recipe.seed:0disc.media.recipe.steps:301024 × 768',
+    );
   });
 
   it('never infers AI provenance for an ordinary upload', async () => {
