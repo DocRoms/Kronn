@@ -821,6 +821,7 @@ pub(crate) async fn revalidate_audit_opened(
             req.agent,
             req.tier,
             req.connection_id,
+            req.model,
             Some(run),
             req.accept_unverified_agents.unwrap_or(false),
             opener,

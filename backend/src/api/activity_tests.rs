@@ -157,6 +157,7 @@ fn seed_workflow(conn: &Connection) {
 
 fn audit(project: &str, phase: &str, last_tool_minutes_ago: Option<i64>) -> AuditProgress {
     AuditProgress {
+        model: None,
         project_id: project.into(),
         phase: phase.into(),
         step_index: 3,

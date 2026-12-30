@@ -165,7 +165,7 @@
         "沙盒": 3
       },
       "settings": {
-        "配置": 172
+        "配置": 171
       },
       "task": {
         "规划": 16
@@ -1388,7 +1388,6 @@
       "auditTimeline.activity.category.Think": ["9193c813","term:task:规划"],
       "auditTimeline.activity.empty": ["57bf67ca","term:agent:智能体"],
       "auditTimeline.activity.label": ["5dd82aff","term:agent:智能体"],
-      "auditTimeline.agent.notConfigured": ["530a4f9a","term:settings:配置"],
       "auditTimeline.agent.warnHttp": ["78931de6","term:agent:智能体"],
       "auditTimeline.agent.warnTier": ["efdbf9ee","term:agent:智能体"],
       "auditTimeline.agent.why": ["fade542f","term:agent:智能体"],

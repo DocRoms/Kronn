@@ -33,6 +33,8 @@ export interface RevalidateAuditProps {
   agent: AgentType;
   tier: ModelTier;
   connectionId: string | null;
+  /** The exact model chosen instead of the tier's. */
+  model?: string | null;
   toast: (msg: string, type: 'success' | 'error' | 'warning' | 'info') => void;
   onRefetch: () => void;
   onRefetchDrift: (projectId: string) => void;
@@ -59,7 +61,7 @@ export interface RevalidateAuditProps {
  * the backend recomputes what is left from the fingerprints.
  */
 export function RevalidateAudit({
-  project, auditActive, agent, tier, connectionId, toast, gateLaunch,
+  project, auditActive, agent, tier, connectionId, model, toast, gateLaunch,
   onRefetch, onRefetchDrift, onOpenDiscussion,
   open: controlledOpen, onOpenChange, hideTrigger = false,
   drift, reconfirmCount = null, docStateGap = null,
@@ -165,7 +167,7 @@ export function RevalidateAudit({
     setPhase({ kind: 'running', step: 0, total: plan?.agent_steps.length ?? 0, file: '' });
     try {
       await projectsApi.revalidateAuditStream(project.id, {
-        agent, tier, ...(connectionId == null ? {} : { connection_id: connectionId }),
+        agent, tier, ...(connectionId == null ? {} : { connection_id: connectionId }), ...(model ? { model } : {}),
         ...(deterministicOnly ? { deterministic_only: true } : {}),
         // KT-1324 — the human's word that no agent of a previous run is alive.
         ...(acceptUnverifiedAgents ? { accept_unverified_agents: true } : {}),
@@ -182,7 +184,7 @@ export function RevalidateAudit({
     } catch (e) {
       settled({ kind: 'error', message: String(e instanceof Error ? e.message : e), retry: 'run' });
     }
-  }, [agent, tier, connectionId, plan, project.id, settled, toast]);
+  }, [agent, tier, connectionId, model, plan, project.id, settled, toast]);
 
   const launch = useCallback(async (deterministicOnly = false, acceptUnverifiedAgents = false) => {
     if (gateLaunch) await gateLaunch(() => void runAudit(deterministicOnly, acceptUnverifiedAgents));

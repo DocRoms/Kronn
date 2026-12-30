@@ -116,6 +116,7 @@ async fn partial_step_8_prompt(setting: bool, env: bool) -> String {
         axum::extract::State(h.state.clone()),
         axum::extract::Path(PROJECT_ID.to_string()),
         axum::Json(crate::models::PartialAuditRequest {
+            model: None,
             agent: AgentType::ClaudeCode,
             connection_id: None,
             tier: None,

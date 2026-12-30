@@ -163,6 +163,7 @@ impl Validated {
             axum::extract::State(self.h.state.clone()),
             axum::extract::Path(PROJECT_ID.to_string()),
             axum::Json(crate::models::RevalidateAuditRequest {
+                model: None,
                 deterministic_only: None,
                 accept_unverified_agents: None,
                 agent: AgentType::ClaudeCode,
@@ -181,6 +182,7 @@ impl Validated {
             axum::extract::State(self.h.state.clone()),
             axum::extract::Path(PROJECT_ID.to_string()),
             axum::Json(crate::models::RevalidateAuditRequest {
+                model: None,
                 deterministic_only: None,
                 accept_unverified_agents: Some(true),
                 agent: AgentType::ClaudeCode,
@@ -202,6 +204,7 @@ impl Validated {
             axum::extract::State(self.h.state.clone()),
             axum::extract::Path(PROJECT_ID.to_string()),
             axum::Json(crate::models::PartialAuditRequest {
+                model: None,
                 agent: AgentType::ClaudeCode,
                 connection_id: None,
                 tier: None,
@@ -716,6 +719,7 @@ async fn revalidating_before_any_fingerprint_is_refused_with_a_reason() {
         axum::extract::State(h.state.clone()),
         axum::extract::Path(PROJECT_ID.to_string()),
         axum::Json(crate::models::RevalidateAuditRequest {
+            model: None,
             deterministic_only: None,
             accept_unverified_agents: None,
             agent: AgentType::ClaudeCode,
@@ -968,6 +972,7 @@ async fn a_deterministic_revalidation_waits_for_the_agents_a_previous_run_left()
                     axum::extract::State(state),
                     axum::extract::Path(PROJECT_ID.to_string()),
                     axum::Json(crate::models::RevalidateAuditRequest {
+                        model: None,
                         deterministic_only: Some(true),
                         accept_unverified_agents: accept,
                         agent: AgentType::ClaudeCode,
@@ -1174,6 +1179,7 @@ async fn deterministic_revalidation_refuses_with_docs_busy_and_reanchors_nothing
                 axum::extract::State(fx.h.state.clone()),
                 axum::extract::Path(PROJECT_ID.to_string()),
                 axum::Json(crate::models::RevalidateAuditRequest {
+                    model: None,
                     deterministic_only: Some(true),
                     accept_unverified_agents: None,
                     agent: AgentType::ClaudeCode,

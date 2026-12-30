@@ -1493,6 +1493,7 @@ export const projects = {
       agent_type?: string;
       tier?: string;
       connection_id?: string;
+      requested_model?: string;
       /** KT-1199 — the run is the one a colleague committed in the
        *  repository, not a row of this instance: the launch adopts it. */
       from_repository?: boolean;
@@ -1762,7 +1763,7 @@ export const projects = {
   /** Stream a partial re-audit for stale sections via SSE */
   partialAuditStream: async (
     id: string,
-    req: { agent: AgentType; tier?: ModelTier; steps: number[]; connection_id?: string; accept_unverified_agents?: boolean },
+    req: { agent: AgentType; tier?: ModelTier; steps: number[]; connection_id?: string; model?: string; accept_unverified_agents?: boolean },
     handlers: {
       onStepStart: (step: number, total: number, file: string) => void;
       onChunk: (text: string, step: number) => void;

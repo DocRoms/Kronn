@@ -3823,12 +3823,14 @@ mod audit_tracker_tests {
             crate::models::AgentType::Custom,
             crate::models::ModelTier::Reasoning,
             Some("conn-openrouter".into()),
+            Some("lab/exact".into()),
         );
         t.set_tool_activity("p-who", "read_file · package.json".into(), 7);
         let shown = serde_json::to_value(t.get_progress("p-who").unwrap()).unwrap();
         assert_eq!(shown["agent"], "Custom");
         assert_eq!(shown["tier"], "reasoning");
         assert_eq!(shown["connection_id"], "conn-openrouter");
+        assert_eq!(shown["model"], "lab/exact");
         assert_eq!(shown["current_tool"], "read_file · package.json");
         assert_eq!(shown["current_tool_call_count"], 7);
     }

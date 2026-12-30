@@ -164,6 +164,7 @@ async fn full_resume_repairs_coverage_with_bounded_feedback_and_preserves_prior_
                 axum::extract::State(state.clone()),
                 axum::extract::Path(PROJECT_ID.into()),
                 axum::Json(crate::models::LaunchAuditRequest {
+                    model: None,
                     agent: AgentType::LiteLlm,
                     connection_id: None,
                     tier: Some(ModelTier::Reasoning),

@@ -15,6 +15,7 @@ Release notes for 0.9.3 and earlier are available in the
 
 ### Added
 
+- Audit tab: the agent is chosen in the picker used everywhere else, with its search and its models. An audit can now run on an exact model, and a retry or a resume keeps it. (KT-2753)
 - Audit tab: when validated docs were edited outside Kronn, « Show the differences » opens them before the docs are approved, and the differences panel follows the light theme. (KT-1497)
 - The bell keeps a finished audit under « Waiting for you » until it is validated: the row counts the questions to answer and opens the validation discussion, then the Audit tab. (KT-2724)
 - Activity: resume a rate-limited discussion reply, workflow, worker or audit

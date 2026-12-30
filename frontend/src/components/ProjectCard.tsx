@@ -451,7 +451,7 @@ export function ProjectCard({
   // ── Audit state ──
   const [auditActive, setAuditActive] = useState(false);
   // Who runs the live audit, from the server: whichever client launched it.
-  const [auditAuditor, setAuditAuditor] = useState<{ agent: AgentType; tier: ModelTier; connectionId: string | null } | null>(null);
+  const [auditAuditor, setAuditAuditor] = useState<{ agent: AgentType; tier: ModelTier; connectionId: string | null; model: string | null } | null>(null);
   // 0.8.4 (#298) — bump on every audit completion so the recap panel
   // refetches the latest run + per-step metrics without manual reload.
   const [auditCompletedTick, setAuditCompletedTick] = useState(0);
@@ -504,6 +504,8 @@ export function ProjectCard({
   const [auditPickTouched, setAuditPickTouched] = useState(false);
   // KT-980 — the named external API connection picked for an HTTP agent.
   const [auditConnectionId, setAuditConnectionId] = useState<string | null>(null);
+  // The exact model picked instead of the tier's.
+  const [auditModelChoice, setAuditModelChoice] = useState<string | null>(null);
   // The named connections the picker lists (the panel loads the same list).
   // Loading and failed are told apart from an empty list: a run's connection is
   // only known to be deleted once the list loaded without it.
@@ -707,7 +709,7 @@ export function ProjectCard({
   const {
     choice: launchChoice, fromRun: launchFromRun, connectionGone: launchConnectionGone,
   } = effectiveLaunchChoice(
-    { agent: pickedAuditAgent, tier: auditTierChoice, connectionId: auditConnectionId },
+    { agent: pickedAuditAgent, tier: auditTierChoice, connectionId: auditConnectionId, model: auditModelChoice },
     auditPickTouched,
     runChoice,
   );
@@ -716,6 +718,7 @@ export function ProjectCard({
   const selectedAuditAgent = launchChoice.agent;
   const selectedAuditTier = launchChoice.tier;
   const selectedAuditConnectionId = launchChoice.connectionId;
+  const selectedAuditModel = launchChoice.model;
 
   // ── Computed ──
   const validationInProgress = headerTimeline?.latest?.status === 'Completed'
@@ -1008,6 +1011,7 @@ export function ProjectCard({
         // deleted since); any other launch sends the connection the panel shows.
         ...(!(onRun && launchFromRun) && selectedAuditConnectionId != null
           ? { connection_id: selectedAuditConnectionId } : {}),
+        ...(selectedAuditModel ? { model: selectedAuditModel } : {}),
       }, {
         onTemplateInstalled: () => {},
         // 0.8.3 TD #274 — backend-authoritative wallclock for the
@@ -1156,7 +1160,7 @@ export function ProjectCard({
     } finally {
       setAuditAbortController(null);
     }
-  }, [selectedAuditAgent, selectedAuditTier, selectedAuditConnectionId, launchFromRun, proj.id, t, toast, onRefetch, onRefetchDiscussions, onAutoRunDiscussion, resumableAudit]);
+  }, [selectedAuditAgent, selectedAuditTier, selectedAuditConnectionId, selectedAuditModel, launchFromRun, proj.id, t, toast, onRefetch, onRefetchDiscussions, onAutoRunDiscussion, resumableAudit]);
 
   const launchPartialAudit = useCallback(async (steps: number[], acceptUnverifiedAgents = false) => {
     if (auditActiveRef.current) return;
@@ -1178,6 +1182,7 @@ export function ProjectCard({
       await projectsApi.partialAuditStream(proj.id, {
         agent: selectedAuditAgent, tier: selectedAuditTier, steps,
         ...(selectedAuditConnectionId != null ? { connection_id: selectedAuditConnectionId } : {}),
+        ...(selectedAuditModel ? { model: selectedAuditModel } : {}),
         ...(acceptUnverifiedAgents ? { accept_unverified_agents: true } : {}),
       }, {
         onStepStart: (step, total, file) => {
@@ -1272,7 +1277,7 @@ export function ProjectCard({
     } finally {
       setAuditAbortController(null);
     }
-  }, [selectedAuditAgent, selectedAuditTier, selectedAuditConnectionId, proj.id, t, tp, toast, onRefetch, onRefetchDrift, onRefetchDiscussions, onOpenDiscussion]);
+  }, [selectedAuditAgent, selectedAuditTier, selectedAuditConnectionId, selectedAuditModel, proj.id, t, tp, toast, onRefetch, onRefetchDrift, onRefetchDiscussions, onOpenDiscussion]);
 
   const startPartialAudit = useCallback(async (steps: number[], acceptUnverifiedAgents = false) => {
     await gateTemplateLaunch(() => void launchPartialAudit(steps, acceptUnverifiedAgents));
@@ -1350,9 +1355,9 @@ export function ProjectCard({
           setAuditTotalSteps(p.total_steps);
           setAuditCurrentFile(p.current_file ?? '');
           if (p.agent && p.tier) {
-            const auditor = { agent: p.agent, tier: p.tier, connectionId: p.connection_id ?? null };
+            const auditor = { agent: p.agent, tier: p.tier, connectionId: p.connection_id ?? null, model: p.model ?? null };
             setAuditAuditor(prev => (prev && prev.agent === auditor.agent && prev.tier === auditor.tier
-              && prev.connectionId === auditor.connectionId ? prev : auditor));
+              && prev.connectionId === auditor.connectionId && prev.model === auditor.model ? prev : auditor));
           }
           // 0.8.2 TD #233 — surface elapsed for the live counter. Parse
           // once per poll; the per-second tick effect drives re-render.
@@ -2011,6 +2016,7 @@ export function ProjectCard({
         agent={selectedAuditAgent}
         tier={selectedAuditTier}
         connectionId={selectedAuditConnectionId}
+        model={selectedAuditModel}
         toast={toast}
         onRefetch={() => { onRefetch(); setDocStateReload(value => value + 1); }}
         onRefetchDrift={(projectId) => { onRefetchDrift(projectId); setDocStateReload(value => value + 1); }}
@@ -2887,13 +2893,15 @@ export function ProjectCard({
                     selectedTier={selectedAuditTier}
                     modelTiers={modelTiers}
                     selectedConnectionId={selectedAuditConnectionId}
+                    selectedModel={selectedAuditModel}
                     selectionFromRun={launchFromRun}
                     selectionConnectionGone={launchConnectionGone}
-                    onSelect={(agent, tier, connectionId) => {
+                    onSelect={(agent, tier, connectionId, model) => {
                       setAuditPickTouched(true);
                       setAuditAgentChoice(agent);
                       setAuditTierChoice(tier);
                       setAuditConnectionId(connectionId);
+                      setAuditModelChoice(model);
                     }}
                     briefingDone={briefingDone}
                     onBriefingSaved={onRefetch}

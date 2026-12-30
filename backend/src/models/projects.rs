@@ -1282,6 +1282,10 @@ pub struct AuditProgress {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub connection_id: Option<String>,
+    /// The exact model chosen for the run, instead of its tier's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub model: Option<String>,
     /// The running step's latest actions, for users who think a long step is
     /// stuck. In memory only, already sanitized and bounded.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1436,6 +1440,10 @@ pub struct AuditRun {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub connection_id: Option<String>,
+    /// KT-2753 — the exact model chosen for the run; absent when it used its tier's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub requested_model: Option<String>,
 }
 
 /// 0.8.4 (#298) — Per-step metrics for the post-audit recap panel.
@@ -1914,6 +1922,10 @@ impl AuditKind {
 #[ts(export)]
 pub struct LaunchAuditRequest {
     pub agent: AgentType,
+    /// The exact model to run on, instead of the tier's (KT-2753).
+    #[serde(default)]
+    #[ts(optional)]
+    pub model: Option<String>,
     /// KT-980 — the named external API connection an HTTP agent uses. Required
     /// for a `Custom` agent; for LiteLLM or NVIDIA it picks one of several.
     #[serde(default)]
@@ -2398,6 +2410,10 @@ pub struct TdTalkStart {
 #[ts(export)]
 pub struct RevalidateAuditRequest {
     pub agent: AgentType,
+    /// The exact model to run on, instead of the tier's (KT-2753).
+    #[serde(default)]
+    #[ts(optional)]
+    pub model: Option<String>,
     /// Apply only deterministic citation repairs, even when agent work remains.
     /// Omitted or false preserves the existing combined reverification flow.
     #[serde(default)]
@@ -2418,6 +2434,10 @@ pub struct RevalidateAuditRequest {
 #[ts(export)]
 pub struct PartialAuditRequest {
     pub agent: AgentType,
+    /// The exact model to run on, instead of the tier's (KT-2753).
+    #[serde(default)]
+    #[ts(optional)]
+    pub model: Option<String>,
     /// KT-980 — the named external API connection an HTTP agent uses. Required
     /// for a `Custom` agent; for LiteLLM or NVIDIA it picks one of several.
     #[serde(default)]

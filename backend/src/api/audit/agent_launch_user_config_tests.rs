@@ -338,6 +338,7 @@ async fn pipeline_arguments(pipeline: &str) -> Vec<String> {
             axum::extract::State(state.clone()),
             axum::extract::Path(PROJECT_ID.to_string()),
             axum::Json(crate::models::LaunchAuditRequest {
+                model: None,
                 agent: AgentType::ClaudeCode,
                 connection_id: None,
                 tier: None,
@@ -369,6 +370,7 @@ async fn pipeline_arguments(pipeline: &str) -> Vec<String> {
             axum::extract::State(state.clone()),
             axum::extract::Path(PROJECT_ID.to_string()),
             axum::Json(crate::models::PartialAuditRequest {
+                model: None,
                 agent: AgentType::ClaudeCode,
                 connection_id: None,
                 tier: None,

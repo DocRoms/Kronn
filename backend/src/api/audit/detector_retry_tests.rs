@@ -223,6 +223,7 @@ async fn detector_gate_retries_with_feedback_and_skips_generated_files() {
                 axum::extract::State(state.clone()),
                 axum::extract::Path(PROJECT_ID.into()),
                 axum::Json(crate::models::LaunchAuditRequest {
+                    model: None,
                     agent: AgentType::LiteLlm,
                     connection_id: None,
                     tier: Some(ModelTier::Reasoning),
@@ -343,6 +344,7 @@ async fn partial_refresh_detector_gate_retries_with_feedback() {
                 axum::extract::State(state.clone()),
                 axum::extract::Path(PROJECT_ID.into()),
                 axum::Json(crate::models::PartialAuditRequest {
+                    model: None,
                     agent: AgentType::LiteLlm,
                     connection_id: None,
                     tier: Some(ModelTier::Reasoning),
@@ -419,6 +421,7 @@ async fn refresh_the_tech_debt_index(state: &AppState, project: &std::path::Path
             axum::extract::State(state.clone()),
             axum::extract::Path(PROJECT_ID.into()),
             axum::Json(crate::models::PartialAuditRequest {
+                model: None,
                 agent: AgentType::LiteLlm,
                 connection_id: None,
                 tier: Some(ModelTier::Reasoning),

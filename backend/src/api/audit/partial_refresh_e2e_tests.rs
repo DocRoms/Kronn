@@ -139,6 +139,7 @@ async fn an_unvalidated_project_re_verified_unchanged_can_be_validated() {
         axum::extract::State(fx.state.clone()),
         axum::extract::Path(PROJECT_ID.to_string()),
         axum::Json(crate::models::PartialAuditRequest {
+            model: None,
             agent: AgentType::ClaudeCode,
             connection_id: None,
             tier: None,
@@ -475,6 +476,7 @@ async fn full_and_partial_launches_record_who_opened_and_who_validated() {
         axum::extract::State(state.clone()),
         axum::extract::Path(PROJECT_ID.to_string()),
         axum::Json(crate::models::PartialAuditRequest {
+            model: None,
             agent: AgentType::ClaudeCode,
             connection_id: None,
             tier: None,
@@ -532,6 +534,7 @@ async fn a_refresh_of_a_section_whose_source_tree_is_unchanged_launches_no_agent
             axum::extract::State(fx.state.clone()),
             axum::extract::Path(PROJECT_ID.to_string()),
             axum::Json(crate::models::PartialAuditRequest {
+                model: None,
                 agent: AgentType::ClaudeCode,
                 connection_id: None,
                 tier: None,

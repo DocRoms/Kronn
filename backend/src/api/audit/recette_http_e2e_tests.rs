@@ -306,6 +306,7 @@ async fn launch_http_full(
         axum::extract::State(state.clone()),
         axum::extract::Path(PROJECT_ID.to_string()),
         axum::Json(crate::models::LaunchAuditRequest {
+            model: None,
             agent: AgentType::LiteLlm,
             connection_id: None,
             tier: Some(ModelTier::Reasoning),

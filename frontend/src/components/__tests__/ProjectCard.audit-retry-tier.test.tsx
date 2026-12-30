@@ -4,6 +4,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { openAuditSteps } from '../../test/auditSteps';
+import { auditAgentTrigger, openAuditAgentPicker, pickAuditTier } from '../../test/auditAgentPicker';
 import { buildApiMock } from '../../test/apiMock';
 
 vi.mock('../../lib/api', () => buildApiMock());
@@ -127,11 +128,9 @@ describe('ProjectCard — KT-1320 a retry runs on the tier of the run it continu
     const { container } = renderCard();
     await openAuditSteps(container);
     await screen.findByTestId('audit-timeline-selection-from-run');
-    const tiers = Array.from(container.querySelectorAll<HTMLElement>('.audit-tl-tier'));
-    expect(tiers).toHaveLength(3);
-    // Panel order: reasoning, default, economy; the run's economy is the lit one.
-    expect(tiers[2]).toHaveAttribute('aria-pressed', 'true');
-    fireEvent.click(tiers[0]);
+    const rows = openAuditAgentPicker('Claude Code');
+    expect(rows.querySelector('[data-tier="economy"]')).toHaveAttribute('data-current', 'true');
+    fireEvent.click(rows.querySelector('[data-tier="reasoning"]')!);
     await waitFor(() => expect(screen.queryByTestId('audit-timeline-selection-from-run')).toBeNull());
     await act(async () => { fireEvent.click(await screen.findByTestId('audit-timeline-step-retry-3')); });
     await waitFor(() => expect(launches()).toHaveLength(1));
@@ -155,13 +154,9 @@ describe('ProjectCard — KT-1320 a retry runs on the tier of the run it continu
     const { container } = renderCard();
     await openAuditSteps(container);
     expect(await screen.findByTestId('audit-timeline-selection-from-run')).toHaveTextContent('disc.tier.economy');
-    // The panel lights the named connection and the run's tier, not a detected agent.
-    await waitFor(() => {
-      const lit = Array.from(container.querySelectorAll<HTMLElement>('.audit-tl-choice[aria-pressed="true"]'));
-      expect(lit.map(b => b.textContent)).toEqual([
-        expect.stringContaining('Named gateway'), expect.stringContaining('disc.tier.economy'),
-      ]);
-    });
+    // The panel shows the named connection and the model of the run's tier, not a detected agent.
+    await waitFor(() => expect(auditAgentTrigger()).toHaveTextContent('Named gateway'));
+    expect(auditAgentTrigger()).toHaveTextContent('cheap');
     await act(async () => { fireEvent.click(await screen.findByTestId('audit-timeline-step-retry-3')); });
     await waitFor(() => expect(launches()).toHaveLength(1));
     // The connection itself is the server's to inherit on a resume.
@@ -175,11 +170,28 @@ describe('ProjectCard — KT-1320 a retry runs on the tier of the run it continu
     const { container } = renderCard();
     await openAuditSteps(container);
     await screen.findByTestId('audit-timeline-selection-from-run');
-    fireEvent.click(container.querySelectorAll<HTMLElement>('.audit-tl-tier')[0]);
+    await waitFor(() => expect(auditAgentTrigger()).toHaveTextContent('Named gateway'));
+    pickAuditTier('Named gateway', 'reasoning');
     await waitFor(() => expect(screen.queryByTestId('audit-timeline-selection-from-run')).toBeNull());
     await act(async () => { fireEvent.click(await screen.findByTestId('audit-timeline-step-retry-3')); });
     await waitFor(() => expect(launches()).toHaveLength(1));
     expect(launches()[0]).toMatchObject({ agent: 'Custom', tier: 'reasoning', connection_id: 'named-1' });
+  });
+
+  it("the exact model of the run is shown and sent again, until a level is picked (KT-2753)", async () => {
+    vi.mocked(projectsApi.auditResumable).mockResolvedValue({ ...RESUMABLE, requested_model: 'claude-exact' });
+    const { container } = renderCard();
+    await openAuditSteps(container);
+    expect(await screen.findByTestId('audit-timeline-selection-from-run')).toHaveTextContent('claude-exact');
+    await act(async () => { fireEvent.click(await screen.findByTestId('audit-timeline-step-retry-3')); });
+    await waitFor(() => expect(launches()).toHaveLength(1));
+    expect(launches()[0]).toMatchObject({ resume_run_id: 'run-x', tier: 'economy', model: 'claude-exact' });
+    pickAuditTier('Claude Code', 'reasoning');
+    await waitFor(() => expect(auditAgentTrigger()).not.toHaveTextContent('claude-exact'));
+    await act(async () => { fireEvent.click(await screen.findByTestId('audit-timeline-step-retry-3')); });
+    await waitFor(() => expect(launches()).toHaveLength(2));
+    expect(launches()[1]).toMatchObject({ tier: 'reasoning' });
+    expect(launches()[1].model).toBeUndefined();
   });
 
   it("a run that kept no tier leaves the picker's choice", async () => {
@@ -225,7 +237,7 @@ describe('ProjectCard — KT-1320 a retry runs on the tier of the run it continu
     const { container } = renderCard();
     await openAuditSteps(container);
     await screen.findByTestId('audit-timeline-selection-from-run');
-    fireEvent.click(container.querySelectorAll<HTMLElement>('.audit-tl-tier')[0]);
+    pickAuditTier('Claude Code', 'reasoning');
     await waitFor(() => expect(screen.queryByTestId('audit-timeline-selection-from-run')).toBeNull());
     // The retry ends interrupted again, as another run: the picker starts over from its tier.
     vi.mocked(projectsApi.auditResumable).mockResolvedValue({ ...RESUMABLE, id: 'run-y', tier: 'default' });

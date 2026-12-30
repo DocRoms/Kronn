@@ -428,6 +428,7 @@ async fn http_resume_repairs_an_auxiliary_document_from_a_previously_successful_
             axum::extract::State(state.clone()),
             axum::extract::Path(PROJECT_ID.into()),
             axum::Json(crate::models::LaunchAuditRequest {
+                model: None,
                 agent: AgentType::LiteLlm,
                 connection_id: None,
                 tier: Some(ModelTier::Reasoning),
@@ -616,6 +617,7 @@ async fn an_http_agent_cannot_cite_a_page_it_never_read() {
         axum::extract::State(state.clone()),
         axum::extract::Path(PROJECT_ID.into()),
         axum::Json(crate::models::LaunchAuditRequest {
+            model: None,
             agent: AgentType::LiteLlm,
             connection_id: None,
             tier: Some(ModelTier::Reasoning),
@@ -744,6 +746,7 @@ async fn assert_http_failure_is_persisted(after_write: bool) {
         axum::extract::State(state.clone()),
         axum::extract::Path(PROJECT_ID.into()),
         axum::Json(crate::models::LaunchAuditRequest {
+            model: None,
             agent: AgentType::LiteLlm,
             connection_id: None,
             tier: Some(ModelTier::Reasoning),
@@ -1100,6 +1103,16 @@ async fn partial_audit_stream(
     agent: AgentType,
     connection: Option<&str>,
 ) -> String {
+    partial_audit_stream_on(state, project, agent, connection, None).await
+}
+
+async fn partial_audit_stream_on(
+    state: &AppState,
+    project: &Path,
+    agent: AgentType,
+    connection: Option<&str>,
+    model: Option<&str>,
+) -> String {
     use axum::response::IntoResponse;
     let path = project.to_string_lossy().into_owned();
     let project_id = format!("proj-partial-{}", uuid::Uuid::new_v4());
@@ -1129,6 +1142,7 @@ async fn partial_audit_stream(
         axum::extract::State(state.clone()),
         axum::extract::Path(project_id.clone()),
         axum::Json(crate::models::PartialAuditRequest {
+            model: model.map(str::to_string),
             agent,
             connection_id: connection.map(str::to_string),
             tier: None,
@@ -1270,6 +1284,28 @@ async fn a_named_connection_audit_calls_that_connection_with_its_tier_model() {
     );
     let sent: serde_json::Value = serde_json::from_slice(&requests[0].body).unwrap();
     assert_eq!(sent["model"], "or/reasoning", "{sent}");
+
+    // KT-2753 — an exact model replaces the tier's on that same connection.
+    let exact = tempfile::tempdir().unwrap();
+    let on = Some("conn-or");
+    partial_audit_stream_on(
+        &state,
+        exact.path(),
+        AgentType::Custom,
+        on,
+        Some("or/exact"),
+    )
+    .await;
+    let requests = server.received_requests().await.expect("requests");
+    let last: serde_json::Value = serde_json::from_slice(&requests.last().unwrap().body).unwrap();
+    assert_eq!(last["model"], "or/exact", "{last}");
+    // One the agent would read as an option is refused before anything runs.
+    let other = tempfile::tempdir().unwrap();
+    let refused =
+        partial_audit_stream_on(&state, other.path(), AgentType::Custom, on, Some("--yolo")).await;
+    assert!(refused.contains("must not start with '-'"), "{refused}");
+    let after = server.received_requests().await.expect("requests").len();
+    assert_eq!(after, requests.len(), "a refused model calls nobody");
 }
 
 // ── KT-926 — what an audit prompt says about OTHER repos ─────────────────────
@@ -1366,6 +1402,7 @@ async fn step_prompts_of(pipeline: &str, linked: bool) -> Vec<String> {
             axum::extract::State(state.clone()),
             axum::extract::Path(PROJECT_ID.to_string()),
             axum::Json(crate::models::LaunchAuditRequest {
+                model: None,
                 agent: AgentType::ClaudeCode,
                 connection_id: None,
                 tier: None,
@@ -1385,6 +1422,7 @@ async fn step_prompts_of(pipeline: &str, linked: bool) -> Vec<String> {
             axum::extract::State(state.clone()),
             axum::extract::Path(PROJECT_ID.to_string()),
             axum::Json(crate::models::PartialAuditRequest {
+                model: None,
                 agent: AgentType::ClaudeCode,
                 connection_id: None,
                 tier: None,
@@ -1677,6 +1715,7 @@ async fn a_resume_reruns_only_the_failed_step_and_the_partial_run_is_still_valid
         axum::extract::State(state.clone()),
         axum::extract::Path(PROJECT_ID.to_string()),
         axum::Json(crate::models::LaunchAuditRequest {
+            model: None,
             agent: AgentType::ClaudeCode,
             connection_id: None,
             tier: None,
@@ -1829,6 +1868,7 @@ async fn a_resume_that_loses_only_the_founding_step_gets_no_validation() {
         axum::extract::State(state.clone()),
         axum::extract::Path(PROJECT_ID.to_string()),
         axum::Json(crate::models::LaunchAuditRequest {
+            model: None,
             agent: AgentType::ClaudeCode,
             connection_id: None,
             tier: None,
@@ -2322,6 +2362,10 @@ async fn a_resume_whose_connection_was_deleted_reaches_the_default_provider_on_t
     let run = latest_run(&state).await;
     assert_eq!(run.tier.as_deref(), Some("economy"));
     assert_eq!(run.connection_id, None);
+    assert_eq!(
+        run.requested_model, None,
+        "a model of the deleted connection goes with it"
+    );
 }
 
 #[cfg(unix)]
@@ -2373,7 +2417,13 @@ async fn seed_run_on_a_deleted_connection(state: &AppState, project: &Path, agen
             use crate::db::audit_runs as runs;
             let started = chrono::Utc::now() - chrono::Duration::hours(1);
             runs::insert_running(conn, "run-gone", PROJECT_ID, "Full", agent, started)?;
-            runs::set_run_launch(conn, "run-gone", ModelTier::Economy, Some("deleted-conn"))?;
+            runs::set_run_launch(
+                conn,
+                "run-gone",
+                ModelTier::Economy,
+                Some("deleted-conn"),
+                Some("gone/exact"),
+            )?;
             for step in 1..=total {
                 let label = format!("docs/step-{step}.md");
                 runs::insert_audit_step_start(conn, "run-gone", step, &label, started)?;
@@ -2411,6 +2461,7 @@ async fn resume_run_gone(
         axum::extract::State(state.clone()),
         axum::extract::Path(PROJECT_ID.to_string()),
         axum::Json(crate::models::LaunchAuditRequest {
+            model: None,
             agent,
             connection_id: requested_connection.map(str::to_string),
             tier: None,
@@ -2458,6 +2509,7 @@ async fn a_full_audit_under_disk_pressure_is_refused_before_it_creates_anything(
         axum::extract::State(state.clone()),
         axum::extract::Path(PROJECT_ID.to_string()),
         axum::Json(crate::models::LaunchAuditRequest {
+            model: None,
             agent: AgentType::ClaudeCode,
             connection_id: None,
             tier: None,

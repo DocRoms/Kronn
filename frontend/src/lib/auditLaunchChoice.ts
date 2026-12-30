@@ -13,12 +13,15 @@ export interface RunLaunch {
   agent_type?: string;
   tier?: string | null;
   connection_id?: string | null;
+  requested_model?: string | null;
 }
 
 export interface AuditLaunchChoice {
   agent: AgentType;
   tier: ModelTier;
   connectionId: string | null;
+  /** The exact model chosen instead of the tier's; null when the tier decides. */
+  model: string | null;
 }
 
 /** HTTP providers a named connection stands for (by its origin preset). */
@@ -65,9 +68,11 @@ export function runLaunchChoice(
   const agent = AGENT_TYPES.find(candidate => candidate === run.agent_type);
   if (!tier || !agent) return null;
   const wanted = run.connection_id ?? null;
-  if (wanted === null) return { agent, tier, connectionId: null, connectionGone: false };
+  const model = run.requested_model ?? null;
+  if (wanted === null) return { agent, tier, connectionId: null, model, connectionGone: false };
   const gone = connections.status === 'ready' && !connections.list.some(c => c.id === wanted);
-  return { agent, tier, connectionId: gone ? null : wanted, connectionGone: gone };
+  // An exact model goes with the connection it was chosen on.
+  return { agent, tier, connectionId: gone ? null : wanted, model: gone ? null : model, connectionGone: gone };
 }
 
 /**
