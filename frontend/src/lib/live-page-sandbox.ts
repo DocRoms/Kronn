@@ -3,6 +3,7 @@ import { MAX_LIVE_PAGE_EMBED_REPORTS, MAX_LIVE_PAGE_EMBED_URL_CHARS } from './li
 import { legacyHashToPath } from './legacyRoutes';
 import { navigateAppTab } from './live-page-navigation';
 import { LIVE_PAGE_GATE_DECISIONS, MAX_LIVE_PAGE_GATE_COMMENT, type LivePageGateRequest } from './live-page-runs';
+import { PAGE_FILES_RUNTIME } from './live-page-files-runtime';
 import { isAppPath } from './routes';
 
 export const LIVE_PAGE_CSP = [
@@ -35,6 +36,16 @@ const LIVE_PAGE_EXPORT_TIMEOUT_MS = 30_000;
 const MAX_RENDERED_PAGE_HTML_CHARS = 16 * 1024 * 1024;
 const MAX_RENDERED_PAGE_IMAGE_CHARS = 48 * 1024 * 1024;
 
+/** A file of the Artifact could not be read: a document with holes is not made. */
+export class PageFileUnread extends Error {
+  readonly path: string;
+
+  constructor(path: string) {
+    super(`The file could not be read: ${path}`);
+    this.path = path;
+  }
+}
+
 export interface RenderedPageExport {
   html: string;
   pageImages: string[];
@@ -49,6 +60,8 @@ interface LivePageExportResponse {
   viewport_width?: number;
   content_height?: number;
   error?: string;
+  /** The file the export could not read. */
+  file?: unknown;
 }
 
 /** The only preferences a Page may ask the host to remember: display-only
@@ -560,6 +573,7 @@ export function buildSandboxDocument(
     };
     // Pages render their rows from data, often after this runs: re-mark
     // whenever rows appear or change their binding, never on our own marks.
+    ${PAGE_FILES_RUNTIME}
     new MutationObserver(()=>{
       if(actionStates.size)markActions();
       // Redrawn rows take the open collapse with them: reopen it under the new row.
@@ -570,6 +584,8 @@ export function buildSandboxDocument(
     Object.defineProperty(window,'KronnRuns',{configurable:false,get:()=>runs.slice()});
     const materializedRoot=()=>{
       const root=document.documentElement.cloneNode(true);
+      // Pictures are paired with their copies before a canvas becomes one more.
+      const frozen=pageFiles.freeze(root);
       const sourceCanvases=document.querySelectorAll('canvas');
       root.querySelectorAll('canvas').forEach((canvas,index)=>{
         const source=sourceCanvases[index];
@@ -588,10 +604,11 @@ export function buildSandboxDocument(
       });
       root.querySelectorAll('script').forEach(script=>script.remove());
       root.setAttribute('xmlns','http://www.w3.org/1999/xhtml');
-      return root;
+      return frozen.then(()=>root);
     };
-    const renderedExport=()=>{
-      const root=materializedRoot();
+    const renderedExport=async()=>{
+      await pageFiles.all();
+      const root=await materializedRoot();
       const width=Math.max(1,Math.ceil(document.documentElement.scrollWidth,document.body?document.body.scrollWidth:0,innerWidth));
       const totalHeight=Math.max(1,Math.ceil(document.documentElement.scrollHeight,document.body?document.body.scrollHeight:0,innerHeight));
       return {html:'<!doctype html>'+root.outerHTML,viewport_width:width,content_height:totalHeight};
@@ -863,12 +880,12 @@ export function buildSandboxDocument(
         return;
       }
       if(message.type!=='kronn:page-export-request'||typeof message.request_id!=='string')return;
-      const reply=()=>{
+      const reply=async()=>{
         try{
-          const rendered=renderedExport();
+          const rendered=await renderedExport();
           parent.postMessage({type:'kronn:page-export',version:1,channel_id:channel,request_id:message.request_id,...rendered},'*');
         }catch(error){
-          parent.postMessage({type:'kronn:page-export',version:1,channel_id:channel,request_id:message.request_id,error:String(error)},'*');
+          parent.postMessage({type:'kronn:page-export',version:1,channel_id:channel,request_id:message.request_id,error:String(error),file:error&&error.path},'*');
         }
       };
       if(typeof requestAnimationFrame==='function')requestAnimationFrame(()=>requestAnimationFrame(reply));
@@ -1096,7 +1113,8 @@ export function requestRenderedPageHtml(
         || message.request_id !== requestId
       ) return;
       if (message.error) {
-        fail(message.error);
+        cleanup();
+        reject(typeof message.file === 'string' ? new PageFileUnread(message.file) : new Error(message.error));
         return;
       }
       if (typeof message.html !== 'string' || !message.html.trim()) {

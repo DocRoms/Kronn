@@ -3612,6 +3612,13 @@ export const pages = {
   revisions: (id: string) => api<LivePageRevisionSummary[]>('GET', `/pages/${encodeURIComponent(id)}/revisions`),
   revision: (id: string, revisionId: string) =>
     api<LivePageRevision>('GET', `/pages/${encodeURIComponent(id)}/revisions/${encodeURIComponent(revisionId)}`),
+  /** A file of one revision, or a library file its page may name (`kronn-asset:<id>`). */
+  file: async (id: string, revisionId: string, path: string): Promise<Blob> => {
+    const query = new URLSearchParams({ path, revision: revisionId });
+    const res = await fetch(`${_apiBase}/api/pages/${encodeURIComponent(id)}/files?${query}`, { headers: { ...authHeaders() } });
+    if (!res.ok) throw Object.assign(new Error(`Failed to load the file (${res.status})`), { status: res.status });
+    return res.blob();
+  },
   workflows: (id: string) => api<LivePageWorkflowLink[]>('GET', `/pages/${encodeURIComponent(id)}/workflows`),
   resources: (id: string) => api<LivePageResource[]>('GET', `/pages/${encodeURIComponent(id)}/resources`),
   publications: (id: string) => api<LivePagePublication[]>('GET', `/pages/${encodeURIComponent(id)}/publications`),

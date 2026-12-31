@@ -25,11 +25,9 @@ import { Button } from '../components/ui/Button';
 import { IconButton } from '../components/ui/IconButton';
 import { StatusBadge } from '../components/ui/StatusBadge';
 import {
-  buildSandboxDocument,
-  hostTheme,
-  hostThemeTokens,
   createLivePageOpenLinkRelay,
   type LivePageEmbedPlacement,
+  PageFileUnread,
   requestRenderedPageHtml,
   runtimeData,
 } from '../lib/live-page-sandbox';
@@ -52,6 +50,8 @@ import { DisabledWorkflowsReview } from '../components/workflows/DisabledWorkflo
 import { LivePageResources } from '../components/LivePageResources';
 import { DefaultTodoOffer } from '../components/DefaultTodoOffer';
 import { LivePageEmbedOverlay } from '../components/LivePageEmbedOverlay';
+import { LivePageFileNotice } from '../components/LivePageFileNotice';
+import { useLivePageDocument } from '../hooks/useLivePageDocument';
 import { LivePageGateConfirm } from '../components/LivePageGateConfirm';
 import type { RunStatusCardModel } from '../lib/runStatusCardModel';
 import { CollectionSidebarFooter } from '../components/CollectionSidebarFooter';
@@ -791,8 +791,10 @@ export function PagesPage({
       let rendered: Awaited<ReturnType<typeof requestRenderedPageHtml>>;
       try {
         rendered = await requestRenderedPageHtml(frame, bridgeChannel);
-      } catch {
-        throw new Error(t('pages.exportPreviewUnavailable'));
+      } catch (cause) {
+        throw new Error(cause instanceof PageFileUnread
+          ? t('pages.files.exportUnread', cause.path)
+          : t('pages.exportPreviewUnavailable'), { cause });
       }
       const filename = `${detail.slug}.${format}`;
       const result = format === 'pdf'
@@ -1212,10 +1214,8 @@ export function PagesPage({
       default: return t('pages.mosaic.layout.auto');
     }
   }, [t]);
-  const document = useMemo(
-    () => revisionHtml ? buildSandboxDocument(revisionHtml, bridgeChannel, hostTheme(), hostThemeTokens()) : '',
-    [bridgeChannel, revisionHtml],
-  );
+  const pageDocument = useLivePageDocument(iframeRef, bridgeChannel, detail);
+  const document = pageDocument.document;
   const publishToFrame = useCallback(() => {
     if (!detail) return;
     const target = iframeRef.current?.contentWindow ?? null;
@@ -1732,6 +1732,7 @@ export function PagesPage({
                   onLoad={onFrameLoad}
                   data-testid="live-page-frame"
                 />
+                <LivePageFileNotice page={pageDocument} />
                 <LivePageEmbedOverlay frameRef={iframeRef} embeds={pageEmbeds} />
                 <LivePageGateConfirm {...gateConfirm} />
                 <LivePageActionOverlay

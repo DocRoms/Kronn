@@ -2,9 +2,6 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type { LivePageDetail } from '../types/generated';
 import { pages as pagesApi } from '../lib/api';
 import {
-  buildSandboxDocument,
-  hostTheme,
-  hostThemeTokens,
   createLivePageOpenLinkRelay,
   type LivePageEmbedPlacement,
   runtimeData,
@@ -24,6 +21,8 @@ import { useLivePageRuns } from '../hooks/useLivePageRuns';
 import type { LivePageGateRequest } from '../lib/live-page-runs';
 import { LivePageActionOverlay } from '../components/LivePageActionOverlay';
 import { LivePageEmbedOverlay } from '../components/LivePageEmbedOverlay';
+import { LivePageFileNotice } from '../components/LivePageFileNotice';
+import { useLivePageDocument } from '../hooks/useLivePageDocument';
 import { LivePageGateConfirm } from '../components/LivePageGateConfirm';
 import { useT } from '../lib/I18nContext';
 import { userError } from '../lib/userError';
@@ -122,10 +121,8 @@ export function StandaloneLivePage({ pageId, params }: { pageId: string; params?
     return () => { document.title = previousTitle; };
   }, [detail]);
 
-  const sandboxDocument = useMemo(
-    () => detail ? buildSandboxDocument(detail.revision.html, bridgeChannel, hostTheme(), hostThemeTokens()) : '',
-    [bridgeChannel, detail],
-  );
+  const pageDocument = useLivePageDocument(iframeRef, bridgeChannel, detail);
+  const sandboxDocument = pageDocument.document;
   const actionSkin = useMemo(() => extractActionSkin(detail?.revision.html ?? ''), [detail]);
   const publishToFrame = useCallback(() => {
     if (!detail) return;
@@ -210,6 +207,7 @@ export function StandaloneLivePage({ pageId, params }: { pageId: string; params?
           onLoad={onFrameLoad}
           data-testid="standalone-live-page-frame"
         />
+        <LivePageFileNotice page={pageDocument} />
         <LivePageEmbedOverlay frameRef={iframeRef} embeds={pageEmbeds} />
         <LivePageGateConfirm {...gateConfirm} />
         <LivePageActionOverlay

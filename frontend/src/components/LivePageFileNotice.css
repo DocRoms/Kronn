@@ -1,0 +1,26 @@
+.live-page-file-notice {
+  position: absolute;
+  z-index: 4;
+  inset-inline: var(--kr-sp-3);
+  bottom: var(--kr-sp-3);
+  display: flex;
+  align-items: flex-start;
+  gap: var(--kr-sp-3);
+  padding: var(--kr-sp-3) var(--kr-sp-4);
+  border: 1px solid var(--kr-border-medium);
+  border-radius: var(--kr-r-md);
+  background: var(--kr-bg-raised);
+  color: var(--kr-text-primary);
+  font: 500 var(--kr-fs-sm) var(--kr-font-sans);
+}
+
+.live-page-file-notice ul {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: 30vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}

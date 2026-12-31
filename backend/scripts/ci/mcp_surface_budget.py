@@ -224,7 +224,7 @@ BRIDGE = "backend/scripts/disc-introspection-mcp.py"
 # KT-2078: `asset_find`, `asset_add` and `asset_export`, paid for by argument texts that
 # repeated their own name or their tool's description. KT-2729: the two tools of saved
 # ComfyUI workflows, paid for the same way.
-CATALOGUE_MAX_BYTES = 82_322
+CATALOGUE_MAX_BYTES = 82_303
 
 # Per-declaration ceiling. The five heaviest tools were 29% of the catalogue for
 # 6% of the tools; their descriptions had grown into manuals. A per-tool cap is

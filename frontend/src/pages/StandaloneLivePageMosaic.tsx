@@ -4,9 +4,6 @@ import { pages as pagesApi } from '../lib/api';
 import { useLivePageRuns } from '../hooks/useLivePageRuns';
 import type { LivePageGateRequest } from '../lib/live-page-runs';
 import {
-  buildSandboxDocument,
-  hostTheme,
-  hostThemeTokens,
   createLivePageOpenLinkRelay,
   type LivePageEmbedPlacement,
   runtimeData,
@@ -23,6 +20,8 @@ import {
 } from '../hooks/useLivePageActions';
 import { LivePageActionOverlay } from '../components/LivePageActionOverlay';
 import { LivePageEmbedOverlay } from '../components/LivePageEmbedOverlay';
+import { LivePageFileNotice } from '../components/LivePageFileNotice';
+import { useLivePageDocument } from '../hooks/useLivePageDocument';
 import { LivePageGateConfirm } from '../components/LivePageGateConfirm';
 import { artifactRowLabel } from '../lib/stepArtifacts';
 import { useT } from '../lib/I18nContext';
@@ -70,10 +69,8 @@ function MosaicLivePageFrame({ pageId, link }: { pageId: string; link?: StepArti
     return () => { active = false; };
   }, [pageId, reloadPageActions]);
 
-  const sandboxDocument = useMemo(
-    () => detail ? buildSandboxDocument(detail.revision.html, bridgeChannel, hostTheme(), hostThemeTokens()) : '',
-    [bridgeChannel, detail],
-  );
+  const pageDocument = useLivePageDocument(iframeRef, bridgeChannel, detail);
+  const sandboxDocument = pageDocument.document;
   const actionSkin = useMemo(() => extractActionSkin(detail?.revision.html ?? ''), [detail]);
   const publishToFrame = useCallback(() => {
     if (!detail) return;
@@ -161,6 +158,7 @@ function MosaicLivePageFrame({ pageId, link }: { pageId: string; link?: StepArti
         onLoad={onFrameLoad}
         data-testid="standalone-live-page-mosaic-frame"
       />
+      <LivePageFileNotice page={pageDocument} />
       <LivePageEmbedOverlay frameRef={iframeRef} embeds={pageEmbeds} />
       <LivePageGateConfirm {...gateConfirm} />
       <LivePageActionOverlay
