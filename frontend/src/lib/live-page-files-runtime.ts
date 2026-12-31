@@ -1,13 +1,18 @@
+import { SRCSET_PARTS } from './live-page-files';
+
 /**
  * KT-2075 — the part of a page's files that lives in its frame, placed inside the bridge
  * (which defines `channel`). The frame cannot reach the network: it names a file, the host
- * reads it and hands over the bytes. Pictures wait until they come near the screen.
+ * reads it and hands over the bytes. They wait until they come near the screen. Video and
+ * sound are asked for only when the page may play them (KT-2062).
  */
-export const PAGE_FILES_RUNTIME = `const pageFiles=(()=>{
+export const pageFilesRuntime = (media: boolean) => `const pageFiles=(()=>{
     const self=Math.random().toString(36).slice(2)+Date.now().toString(36);
     const waits=new Map(),asked=new Map(),blobs=new Map(),own=new Set(),held=new WeakMap(),pending=new Set();
     const nativeFetch=window.fetch;
     const setAttr=Element.prototype.setAttribute;
+    // What the page asked for and never had, for the export to say.
+    const missing=new Set();
     let seq=0;
     const LIBRARY=/^kronn-asset:/i;
     const isRef=value=>{const text=String(value).trim();return LIBRARY.test(text)||(text!==''&&!/^(?:[a-z][a-z0-9+.-]*:|\\/\\/|[#?])/i.test(text));};
@@ -38,6 +43,7 @@ export const PAGE_FILES_RUNTIME = `const pageFiles=(()=>{
       const wait=waits.get(message.request_id);
       if(!wait)return;
       waits.delete(message.request_id);
+      if(message.code==='not_found')missing.add(wait.name);
       if(!(message.blob instanceof Blob)){wait.reject(refusal(message.code==='not_found'?'not_found':'unreadable',wait.name));return;}
       const url=makeUrl(message.blob);
       own.add(url);
@@ -45,20 +51,26 @@ export const PAGE_FILES_RUNTIME = `const pageFiles=(()=>{
       wait.resolve(Object.freeze({url,blob:message.blob}));
     });
     const address=ref=>{const at=ref.indexOf('#');return file(at<0?ref:ref.slice(0,at)).then(got=>got.url+(at<0?'':ref.slice(at)));};
-    const candidates=value=>value.split(/,\\s+/).map(part=>part.trim()).filter(Boolean);
+    const candidates=value=>Array.from(value.matchAll(new RegExp(${JSON.stringify(SRCSET_PARTS)},'g')),part=>part[2]?part[1]+' '+part[2]:part[1]);
     const resolved=(name,ref)=>name!=='srcset'?address(ref):Promise.all(candidates(ref).map(part=>{
       const at=part.search(/\\s/);
       const source=at<0?part:part.slice(0,at);
       return isRef(source)?address(source).then(url=>url+(at<0?'':part.slice(at))):part;
     })).then(parts=>parts.join(', '));
-    const namesOf=element=>element.tagName==='IMG'||(element.tagName==='SOURCE'&&element.parentElement&&element.parentElement.tagName==='PICTURE')?['src','srcset']
-      :element.tagName==='image'?['href','xlink:href']:null;
+    const plays=${media};
+    const isMedia=element=>element.tagName==='VIDEO'||element.tagName==='AUDIO';
+    const namesOf=element=>{
+      if(element.tagName==='IMG')return ['src','srcset'];
+      if(element.tagName==='image')return ['href','xlink:href'];
+      if(isMedia(element))return plays?['src','poster']:['poster'];
+      const parent=element.tagName==='SOURCE'?element.parentElement:null;
+      return parent&&parent.tagName==='PICTURE'?['src','srcset']:parent&&isMedia(parent)&&plays?['src']:null;
+    };
+    const ALL='img,source,image,video,audio';
     const marker=name=>'data-kronn-'+(name==='xlink:href'?'href':name);
-    const load=element=>{
+    const load=(element,only)=>{
       const mine=held.get(element);
-      pending.delete(element);
-      if(near)near.unobserve(element);
-      return mine?Promise.all(Object.keys(mine).map(name=>{
+      return mine?Promise.all(Object.keys(mine).filter(name=>!only||name===only).map(name=>{
         const entry=mine[name];
         if(entry.work)return entry.work;
         const put=value=>{
@@ -72,18 +84,27 @@ export const PAGE_FILES_RUNTIME = `const pageFiles=(()=>{
         return entry.work;
       })):Promise.resolve();
     };
-    const siblings=element=>element.parentElement&&element.parentElement.tagName==='PICTURE'?Array.from(element.parentElement.querySelectorAll('source')).filter(source=>held.has(source)):[];
-    const arrive=element=>{siblings(element).forEach(load);load(element);};
-    const near=typeof IntersectionObserver==='function'?new IntersectionObserver(entries=>entries.forEach(entry=>{if(entry.isIntersecting)arrive(entry.target);}),{rootMargin:'1000px'}):null;
+    const sourcesOf=element=>{
+      const holder=isMedia(element)?element:element.parentElement&&element.parentElement.tagName==='PICTURE'?element.parentElement:null;
+      return holder?Array.from(holder.querySelectorAll('source')).filter(source=>held.has(source)):[];
+    };
+    /** Everything an element shows or plays. A player that gave up on its empty sources tries again. */
+    const arrive=element=>{
+      pending.delete(element);
+      if(near)near.unobserve(element);
+      const sources=sourcesOf(element);
+      const late=sources.some(source=>held.get(source).src&&held.get(source).src.done===null);
+      return Promise.all(sources.map(source=>load(source)).concat(load(element))).then(()=>{if(late&&isMedia(element))element.load();});
+    };
+    const anchorOf=element=>element.tagName!=='SOURCE'?element:isMedia(element.parentElement)?element.parentElement:element.parentElement.querySelector('img')||element;
+    // Without a named root, a sandboxed frame ignores the margin.
+    const near=typeof IntersectionObserver==='function'?new IntersectionObserver(entries=>entries.forEach(entry=>{if(entry.isIntersecting)arrive(entry.target).catch(()=>{});}),{root:document,rootMargin:'1000px'}):null;
     // What is not laid out never comes near: a picture kept to be drawn on a canvas, a closed panel.
-    const schedule=element=>{
-      if(!near||!element.isConnected||element.getAttribute('loading')==='eager')return void load(element);
+    const schedule=part=>{
+      const element=anchorOf(part);
+      if(isMedia(element)&&element.preload==='none'&&!element.controls&&!element.autoplay)return void load(element,'poster');
+      if(!near||!element.isConnected||element.tagName==='SOURCE'||element.getAttribute('loading')==='eager'){arrive(element).catch(()=>{});return;}
       pending.add(element);
-      if(element.tagName==='SOURCE'){
-        const image=element.parentElement.querySelector('img');
-        if(image)near.observe(image);else load(element);
-        return;
-      }
       near.observe(element);
       if(document.readyState==='complete')unseen();
     };
@@ -92,7 +113,7 @@ export const PAGE_FILES_RUNTIME = `const pageFiles=(()=>{
       if(sweeping)return;
       sweeping=true;
       setTimeout(()=>{sweeping=false;pending.forEach(element=>{
-        if(element.tagName!=='SOURCE'&&(!element.isConnected||element.getClientRects().length===0))arrive(element);
+        if(!element.isConnected||element.getClientRects().length===0)arrive(element).catch(()=>{});
       });},0);
     };
     addEventListener('load',unseen);
@@ -133,16 +154,27 @@ export const PAGE_FILES_RUNTIME = `const pageFiles=(()=>{
       record.addedNodes.forEach(node=>{
         if(node.nodeType!==1)return;
         look(node);
-        node.querySelectorAll('img,picture>source,image').forEach(look);
+        node.querySelectorAll(ALL).forEach(look);
       });
-    })).observe(document,{childList:true,subtree:true,attributes:true,attributeFilter:['src','srcset','href','xlink:href']});
+    })).observe(document,{childList:true,subtree:true,attributes:true,attributeFilter:['src','srcset','href','xlink:href','poster']});
     // new Image().src='…' is outside the document, where no observer sees it.
-    const native=Object.getOwnPropertyDescriptor(HTMLImageElement.prototype,'src');
-    if(native&&native.set)Object.defineProperty(HTMLImageElement.prototype,'src',{configurable:true,enumerable:true,
-      get(){const mine=held.get(this);return mine&&mine.src&&mine.src.done===null?mine.src.ref:native.get.call(this);},
-      set(value){const text=String(value);if(isRef(text))take(this,'src',text);else{release(this,'src');native.set.call(this,text);}}});
+    const watchSrc=type=>{
+      const native=type&&Object.getOwnPropertyDescriptor(type.prototype,'src');
+      if(native&&native.set)Object.defineProperty(type.prototype,'src',{configurable:true,enumerable:true,
+        get(){const mine=held.get(this);return mine&&mine.src&&mine.src.done===null?mine.src.ref:native.get.call(this);},
+        set(value){const text=String(value);if(isRef(text))take(this,'src',text);else{release(this,'src');native.set.call(this,text);}}});
+    };
+    watchSrc(window.HTMLImageElement);
+    if(plays){
+      watchSrc(window.HTMLMediaElement);
+      const play=HTMLMediaElement.prototype.play;
+      HTMLMediaElement.prototype.play=function(){return held.has(this)||sourcesOf(this).length?arrive(this).then(()=>play.call(this)):play.call(this);};
+      const Sound=function(source){const sound=document.createElement('audio');sound.preload='auto';if(source!==undefined)sound.src=source;return sound;};
+      Sound.prototype=HTMLAudioElement.prototype;
+      window.Audio=Sound;
+    }
     const decode=HTMLImageElement.prototype.decode;
-    if(decode)HTMLImageElement.prototype.decode=function(){return held.has(this)?load(this).then(()=>decode.call(this)):decode.call(this);};
+    if(decode)HTMLImageElement.prototype.decode=function(){return held.has(this)?arrive(this).then(()=>decode.call(this)):decode.call(this);};
     // Loaders name files through fetch(): a page's own file is answered here, anything else stays refused.
     const reference=input=>{
       const url=typeof input==='string'?input:input&&(input.href||input.url);
@@ -160,16 +192,52 @@ export const PAGE_FILES_RUNTIME = `const pageFiles=(()=>{
     Object.defineProperty(window,'kronn',{configurable:true,writable:true,enumerable:true,value:Object.freeze({file})});
     const asData=blob=>new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=()=>reject(reader.error);reader.readAsDataURL(blob);});
     return {
-      /** Every picture still waiting, on screen or not. */
+      missing:()=>Array.from(missing),
+      /** Every picture still waiting, on screen or not; a video gives its poster only. */
       all(){
         const loads=[];
-        document.querySelectorAll('img,picture>source,image').forEach(element=>{look(element);if(held.has(element))loads.push(load(element));});
-        return Promise.all(loads).then(()=>Promise.all(Array.from(document.images).map(image=>held.has(image)&&decode?decode.call(image).catch(()=>{}):null)));
+        document.querySelectorAll(ALL).forEach(element=>{
+          look(element);
+          if(!held.has(element)||(element.tagName==='SOURCE'&&isMedia(element.parentElement)))return;
+          loads.push(isMedia(element)?load(element,'poster'):load(element));
+        });
+        return Promise.all(loads).then(()=>Promise.all(Array.from(document.images).map(image=>{
+          const mine=held.get(image);
+          const entry=mine&&(mine.src||mine.srcset);
+          return entry&&decode&&entry.done&&entry.done!==entry.ref?decode.call(image).catch(()=>{throw refusal('unreadable',entry.ref);}):null;
+        })));
       },
       /** Puts the bytes in a copy of the document: a blob: address means nothing outside the frame. */
       freeze(root){
+        const swaps=[];
         const copies=root.querySelectorAll('img,image');
         const work=[];
+        // Paper plays nothing: a video leaves the picture it shows now.
+        const films=root.querySelectorAll('video');
+        document.querySelectorAll('video').forEach((film,index)=>{
+          const copy=films[index];
+          const box=film.getBoundingClientRect();
+          const still=document.createElement('img');
+          still.className=film.className;
+          still.style.cssText=film.style.cssText;
+          still.alt=film.getAttribute('aria-label')||film.title||'';
+          if(box.width>0)still.style.width=box.width+'px';
+          if(box.height>0)still.style.height=box.height+'px';
+          still.style.objectFit=still.style.objectFit||'contain';
+          let shown='';
+          const poster=film.getAttribute('poster')||'';
+          if(film.readyState>=2&&film.videoWidth>0&&(film.currentTime>0||!poster)){
+            try{
+              const frame=document.createElement('canvas');
+              frame.width=film.videoWidth;frame.height=film.videoHeight;
+              frame.getContext('2d').drawImage(film,0,0);
+              shown=frame.toDataURL('image/png');
+            }catch(_error){}
+          }
+          still.src=shown||poster;
+          if(copy)swaps.push([copy,still]);
+          if(!shown&&blobs.has(poster))work.push(asData(blobs.get(poster)).then(data=>setAttr.call(still,'src',data)));
+        });
         document.querySelectorAll('img,image').forEach((element,index)=>{
           const copy=copies[index];
           if(!copy)return;
@@ -182,7 +250,8 @@ export const PAGE_FILES_RUNTIME = `const pageFiles=(()=>{
           if(copy.parentElement&&copy.parentElement.tagName==='PICTURE')copy.parentElement.querySelectorAll('source').forEach(source=>source.remove());
           work.push(asData(blob).then(data=>setAttr.call(copy,element.tagName==='IMG'?'src':'href',data+(at<0?'':url.slice(at)))));
         });
-        root.querySelectorAll('[data-kronn-src],[data-kronn-srcset],[data-kronn-href]').forEach(copy=>['src','srcset','href'].forEach(name=>copy.removeAttribute('data-kronn-'+name)));
+        swaps.forEach(([copy,still])=>copy.replaceWith(still));
+        root.querySelectorAll('[data-kronn-src],[data-kronn-srcset],[data-kronn-href],[data-kronn-poster]').forEach(copy=>['src','srcset','href','poster'].forEach(name=>copy.removeAttribute('data-kronn-'+name)));
         return Promise.all(work);
       },
     };

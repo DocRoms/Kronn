@@ -57,6 +57,7 @@ export class PageFiles {
   private readonly known: Map<string, LivePageFile>;
   private readonly blobs = new Map<string, Promise<Blob>>();
   private readonly read: ReadPageFile;
+  private readonly encoded = new Map<string, Promise<string>>();
   private styled = 0;
 
   constructor(files: readonly LivePageFile[], read: ReadPageFile) {
@@ -68,6 +69,14 @@ export class PageFiles {
   find(reference: string, from = '') {
     const named = pageFilePath(reference, from);
     return named && (this.known.has(named.path) || named.path.startsWith('kronn-asset:')) ? named : null;
+  }
+
+  /** The same, saying which file of the page is not there. */
+  named(reference: string, from = '') {
+    const found = this.find(reference, from);
+    const local = found ? null : pageFilePath(reference, from);
+    if (local) this.problem({ kind: 'missing', path: local.path });
+    return found;
   }
 
   problem(problem: PageFileProblem) {
@@ -90,43 +99,56 @@ export class PageFiles {
     return (await this.blob(path))?.text() ?? null;
   }
 
-  /** A style with its own files inside it, each counted every time it appears. */
+  /** Counts what a style is about to carry; over the limit it is said, and left out. */
+  private room(path: string, encoded: number, size: number): boolean {
+    if (this.styled + encoded > MAX_STYLE_ASSETS) {
+      this.problem({ kind: 'styles_too_large', path, size });
+      return false;
+    }
+    this.styled += encoded;
+    return true;
+  }
+
+  private data(path: string, blob: Blob): Promise<string> {
+    let encoded = this.encoded.get(path);
+    if (!encoded) this.encoded.set(path, encoded = dataUrl(blob));
+    return encoded;
+  }
+
+  /** A style with its own files inside it, each counted every time it appears, before it is made. */
   async style(css: string, from: string, within: readonly string[] = []): Promise<string> {
-    const parts = [...css.matchAll(CSS_PARTS)];
-    const loaded = await Promise.all(parts.map(async ([, imported, importedText, , url]) => {
-      const reference = imported ?? importedText;
-      if (reference !== undefined) {
-        const named = this.find(unquoted(reference), from);
-        if (!named || within.includes(named.path)) return null;
-        const text = await this.text(named.path);
-        return text === null ? null : this.style(text, named.path, [...within, named.path]);
-      }
-      if (url === undefined) return null;
-      const named = this.find(unquoted(url), from);
-      if (!named) return null;
-      const known = this.known.get(named.path);
-      if (known && known.size_bytes > MAX_STYLE_ASSETS) return { named, size: known.size_bytes, data: null };
-      const blob = await this.blob(named.path);
-      return blob && { named, size: blob.size, data: await dataUrl(blob) };
-    }));
     let out = '';
     let at = 0;
-    parts.forEach((part, index) => {
-      const got = loaded[index];
-      if (got === null || got === undefined) return;
-      out += css.slice(at, part.index);
+    for (const part of css.matchAll(CSS_PARTS)) {
+      const imported = part[1] ?? part[2];
+      const reference = imported ?? part[4];
+      if (reference === undefined) continue;
+      const named = this.named(unquoted(reference), from);
+      if (!named) continue;
+      const text = imported === undefined
+        ? await this.inStyle(named)
+        : await this.importedText(named.path, part[3] ?? '', within);
+      if (text === null) continue;
+      out += css.slice(at, part.index) + text;
       at = part.index + part[0].length;
-      if (typeof got === 'string') {
-        out += importedStyle(got, part[3] ?? '');
-      } else if (got.data === null || this.styled + got.data.length > MAX_STYLE_ASSETS) {
-        this.problem({ kind: 'styles_too_large', path: got.named.path, size: got.size });
-        out += part[0];
-      } else {
-        this.styled += got.data.length;
-        out += `url("${got.data}${got.named.suffix.replace(/["\\\n]/g, '')}")`;
-      }
-    });
+    }
     return out + css.slice(at);
+  }
+
+  private async importedText(path: string, condition: string, within: readonly string[]): Promise<string | null> {
+    if (within.includes(path)) return null;
+    const text = await this.text(path);
+    if (text === null || !this.room(path, text.length, text.length)) return null;
+    return importedStyle(await this.style(text, path, [...within, path]), condition);
+  }
+
+  private async inStyle({ path, suffix }: { path: string; suffix: string }): Promise<string | null> {
+    const announced = this.known.get(path)?.size_bytes ?? 0;
+    // Never read when its size alone is too much.
+    if (announced > MAX_STYLE_ASSETS) this.problem({ kind: 'styles_too_large', path, size: announced });
+    const blob = announced > MAX_STYLE_ASSETS ? null : await this.blob(path);
+    if (!blob || !this.room(path, 4 * Math.ceil(blob.size / 3) + blob.type.length + 13, blob.size)) return null;
+    return `url("${await this.data(path, blob)}${suffix.replace(/["\\\n]/g, '')}")`;
   }
 }
 
@@ -157,35 +179,28 @@ function setScript(script: Element, text: string, path: string) {
     JSON.stringify(source).replaceAll('<', '\\u003c')};document.currentScript.after(s)})()`;
 }
 
+/** An address and its size: an address may hold a comma, a size may touch the next one. */
+export const SRCSET_PARTS = String.raw`(\S*[^\s,])(?:\s+([^\s,]+))?\s*(?:,|$)`;
+
 const XLINK = 'http://www.w3.org/1999/xlink';
 
 /** Sets a picture aside for the frame, which asks for it when it is needed. */
 function hold(element: Element, name: string, files: PageFiles) {
   const value = element.getAttribute(name);
   if (!value) return;
-  const references = name === 'srcset' ? value.split(/,\s+/).map(each => each.trim().split(/\s+/)[0] ?? '') : [value];
-  const local = references.filter(reference => pageFilePath(reference));
-  for (const reference of local) {
-    if (!files.find(reference)) files.problem({ kind: 'missing', path: pageFilePath(reference)!.path });
-  }
-  if (!local.some(reference => files.find(reference))) return;
+  const references = name === 'srcset' ? [...value.matchAll(new RegExp(SRCSET_PARTS, 'g'))].map(part => part[1] ?? '') : [value];
+  if (!references.map(reference => files.named(reference)).some(Boolean)) return;
   element.setAttribute(`data-kronn-${name === 'xlink:href' ? 'href' : name}`, value);
   if (name === 'xlink:href') element.removeAttributeNS(XLINK, 'href');
   element.removeAttribute(name);
 }
 
 /** The document of a page with its styles and scripts in place, in the order of the HTML. */
-export async function assemblePage(html: string, files: PageFiles): Promise<string> {
+export async function assemblePage(html: string, files: PageFiles, media = false): Promise<string> {
   const page = new DOMParser().parseFromString(html, 'text/html');
   const later: Element[] = [];
   const work: Promise<void>[] = [];
-  const named = (element: Element, name: string) => {
-    const reference = element.getAttribute(name) ?? '';
-    const local = pageFilePath(reference);
-    const found = files.find(reference);
-    if (local && !found) files.problem({ kind: 'missing', path: local.path });
-    return found;
-  };
+  const named = (element: Element, name: string) => files.named(element.getAttribute(name) ?? '');
   for (const script of page.querySelectorAll('script[src]')) {
     const file = named(script, 'src');
     if (!file) continue;
@@ -214,9 +229,10 @@ export async function assemblePage(html: string, files: PageFiles): Promise<stri
   for (const element of page.querySelectorAll('[style*="url("]')) {
     work.push(files.style(element.getAttribute('style') ?? '', '').then(text => { element.setAttribute('style', text); }));
   }
-  for (const element of page.querySelectorAll('img, picture > source')) {
-    hold(element, 'src', files);
-    hold(element, 'srcset', files);
+  for (const element of page.querySelectorAll('img, source, video, audio')) {
+    // A page that may not play keeps the address it wrote: its player says error, and does not wait.
+    const played = element.closest('video, audio') !== null;
+    for (const name of played && !media ? ['poster'] : ['src', 'srcset', 'poster']) hold(element, name, files);
   }
   for (const element of page.querySelectorAll('svg image')) {
     hold(element, element.hasAttribute('href') ? 'href' : 'xlink:href', files);

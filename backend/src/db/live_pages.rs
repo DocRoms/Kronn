@@ -166,8 +166,8 @@ pub fn create_live_page_in_transaction(
     )?;
     tx.execute(
         "INSERT INTO live_page_revisions (
-             id, page_id, revision, html, created_by_agent, created_at
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+             id, page_id, revision, html, created_by_agent, created_at, media
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
         params![
             revision.id,
             revision.page_id,
@@ -175,6 +175,7 @@ pub fn create_live_page_in_transaction(
             revision.html,
             revision.created_by_agent,
             revision.created_at.to_rfc3339(),
+            revision.media,
         ],
     )?;
     super::page_files::name_all(tx, &revision.id, &revision.files)?;
@@ -534,7 +535,7 @@ pub fn get_live_page_revision(
     };
     let found = conn
         .query_row(
-            "SELECT id, page_id, revision, html, created_by_agent, created_at
+            "SELECT id, page_id, revision, html, created_by_agent, created_at, media
                FROM live_page_revisions WHERE page_id = ?1 AND id = ?2",
             [canonical_page_id.as_str(), revision_id],
             map_revision,
@@ -608,6 +609,7 @@ pub fn update_live_page_html_in(
 pub struct RevisionEdit<'a> {
     pub html: Option<&'a str>,
     pub files: &'a [crate::models::LivePageFileChange],
+    pub media: Option<bool>,
     pub agent: Option<&'a str>,
     /// Refused when this is no longer the current revision.
     pub base: Option<&'a str>,
@@ -665,10 +667,13 @@ pub fn save_revision_in(
         created_by_agent: edit.agent.map(str::to_string),
         created_at: now,
         files: Vec::new(),
+        media: edit
+            .media
+            .unwrap_or_else(|| source.as_ref().is_some_and(|source| source.media)),
     };
     tx.execute(
-        "INSERT INTO live_page_revisions (id, page_id, revision, html, created_by_agent, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        "INSERT INTO live_page_revisions (id, page_id, revision, html, created_by_agent, created_at, media)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
         params![
             revision.id,
             revision.page_id,
@@ -676,6 +681,7 @@ pub fn save_revision_in(
             revision.html,
             revision.created_by_agent,
             revision.created_at.to_rfc3339(),
+            revision.media,
         ],
     )?;
     revision.files = super::page_files::carry(
@@ -723,7 +729,7 @@ pub fn get_live_page_definition(
         return Ok(None);
     };
     let revision = conn.query_row(
-        "SELECT id, page_id, revision, html, created_by_agent, created_at
+        "SELECT id, page_id, revision, html, created_by_agent, created_at, media
            FROM live_page_revisions WHERE id = ?1",
         [&page.current_revision_id],
         map_revision,
@@ -746,7 +752,7 @@ pub fn get_live_page(conn: &Connection, page_id: &str) -> Result<Option<LivePage
         return Ok(None);
     };
     let revision = conn.query_row(
-        "SELECT id, page_id, revision, html, created_by_agent, created_at
+        "SELECT id, page_id, revision, html, created_by_agent, created_at, media
            FROM live_page_revisions WHERE id = ?1",
         [&page.current_revision_id],
         map_revision,
@@ -1354,6 +1360,7 @@ fn map_revision(row: &Row<'_>) -> rusqlite::Result<LivePageRevision> {
         created_by_agent: row.get(4)?,
         created_at: parse_datetime_sql(row.get(5)?)?,
         files: Vec::new(),
+        media: row.get(6)?,
     })
 }
 
@@ -1514,6 +1521,7 @@ pub mod tests {
             created_by_agent: Some("Codex".into()),
             created_at: now,
             files: Vec::new(),
+            media: false,
         };
         create_live_page(
             conn,
@@ -1602,6 +1610,7 @@ pub mod tests {
                 created_by_agent: None,
                 created_at: now,
                 files: Vec::new(),
+                media: false,
             },
             &[CreateLivePageDataset {
                 name: "summary".into(),
@@ -2048,6 +2057,7 @@ pub mod tests {
             created_by_agent: None,
             created_at: now,
             files: Vec::new(),
+            media: false,
         };
         create_live_page(conn, &page, &revision, &[], None).unwrap();
         page
@@ -2520,6 +2530,7 @@ pub mod tests {
             created_by_agent: None,
             created_at: now,
             files: Vec::new(),
+            media: false,
         };
         let error = create_live_page(&conn, &page, &revision, &[new_dataset(Some(heavy()))], None)
             .unwrap_err()

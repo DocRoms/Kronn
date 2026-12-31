@@ -53,6 +53,10 @@ pub struct ArtifactBundlePage {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(optional, as = "Option<Vec<ArtifactBundleFile>>")]
     pub files: Vec<ArtifactBundleFile>,
+    /// It may play video and sound. Omitted when it may not.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub media: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]

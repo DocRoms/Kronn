@@ -19,8 +19,8 @@ use crate::{models::*, AppState};
 
 pub const BUNDLE_KIND: &str = "kronn.artifact";
 /// 2 adds bundled custom skills and workflow refs (KT-1446, KT-1448);
-/// version 1 bundles still import. 3 adds the files of a page (KT-2521), and is written
-/// only when there are some: an older Kronn would drop them without a word.
+/// version 1 bundles still import. 3 adds the files of a page (KT-2521) and its
+/// right to play media (KT-2062), and is written only when there are some: an older Kronn would drop them without a word.
 pub const BUNDLE_VERSION: u32 = 3;
 const VERSION_WITHOUT_FILES: u32 = 2;
 pub const MIN_BUNDLE_VERSION: u32 = 1;
@@ -178,6 +178,7 @@ fn read_page(conn: &Connection, id: &str, with_data: bool) -> Result<ArtifactBun
         created_by_agent: revision.created_by_agent,
         datasets,
         files: read_files(&revision.files)?,
+        media: revision.media,
     })
 }
 
@@ -488,12 +489,12 @@ pub(crate) fn export_bundle_masked(
     let connection_plugins =
         crate::core::connection_import::connection_plugins(conn, &workflows, &quick_apis)?;
     let referenced_artifacts: Vec<_> = pages.into_values().collect();
-    let has_files = std::iter::once(&artifact)
+    let needs_latest = std::iter::once(&artifact)
         .chain(&referenced_artifacts)
-        .any(|page| !page.files.is_empty());
+        .any(|page| page.media || !page.files.is_empty());
     let bundle = ArtifactBundle {
         kind: BUNDLE_KIND.into(),
-        version: if has_files {
+        version: if needs_latest {
             BUNDLE_VERSION
         } else {
             VERSION_WITHOUT_FILES
@@ -713,8 +714,7 @@ mod tests {
                 .collect(),
             created_by_agent: None,
             created_at: now,
-files: Vec::new(),
-        };
+files: Vec::new(), media: false, };
         let tx = conn.unchecked_transaction()?;
         crate::db::live_pages::create_live_page_in_transaction(&tx, &page, &revision, &[], None)?;
         tx.commit()?;
@@ -1468,8 +1468,7 @@ files: Vec::new(),
                     html: r#"<script type="application/kronn-action" data-action-id="go">{"kind":"workflow","target_id":"wf-src"}</script>"#.into(),
                     created_by_agent: None,
                     created_at: now,
-files: Vec::new(),
-                };
+files: Vec::new(), media: false, };
                 let tx = conn.unchecked_transaction()?;
                 crate::db::live_pages::create_live_page_in_transaction(&tx, &page, &revision, &[], None)?;
                 tx.commit()?;
@@ -1589,8 +1588,7 @@ files: Vec::new(),
                         html: html.into(),
                         created_by_agent: None,
                         created_at: now,
-files: Vec::new(),
-                    };
+files: Vec::new(), media: false, };
                     let summary = crate::models::CreateLivePageDataset {
                         name: "summary".into(),
                         kind: crate::models::LivePageDatasetKind::Snapshot,
@@ -1736,6 +1734,7 @@ files: Vec::new(),
             created_by_agent: None,
             created_at: now,
             files: Vec::new(),
+            media: false,
         };
         crate::db::live_pages::create_live_page(&conn, &page, &revision, &[], None).unwrap();
         let publish = r#"[{"name":"p","step_type":{"type":"PublishPageData"},"page_publish":{"page_id":"board-old","writes":[]}}]"#;
@@ -1845,6 +1844,7 @@ files: Vec::new(),
             created_by_agent: None,
             created_at: now,
             files: Vec::new(),
+            media: false,
         };
         let dataset = |name: &str, kind, initial| crate::models::CreateLivePageDataset {
             name: name.into(),

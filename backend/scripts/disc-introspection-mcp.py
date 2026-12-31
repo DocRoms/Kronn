@@ -1630,11 +1630,12 @@ TOOLS = [
         "inputSchema": {
             "type": "object",
             "properties": {
-                "title": {"type": "string", "description": "1-200 chars."},
+                "title": {"type": "string"},
                 "slug": {"type": "string", "description": "ASCII slug."},
                 "project_id": {"type": "string"},
                 "discussion_id": {"type": "string", "description": "Origin room."},
-                "html": {"type": "string", "description": "Self-contained HTML."},
+                "html": {"type": "string"},
+                "media": {"type": "boolean"},
                 "datasets": {
                     "type": "array",
                     "description": "For a standalone summary always send an empty array []. Name datasets only for PublishPageData.",
@@ -1668,6 +1669,7 @@ TOOLS = [
                 "page_id": {"type": "string", "description": "Id or slug."},
                 "html": {"type": "string"},
                 "files": {"type": "array", "items": {"type": "object"}},
+                "media": {"type": "boolean"},
                 "base_revision_id": {"type": "string"},
                 "slug": {"type": "string"},
             },
@@ -9036,7 +9038,7 @@ def call_page_create(args):
         "html": html,
         "datasets": [_unwrap_dataset_json_text(dataset) for dataset in datasets],
     }
-    for field in ("slug", "project_id", "discussion_id"):
+    for field in ("slug", "project_id", "discussion_id", "media"):
         if field in args:
             body[field] = args[field]
     if not body.get("discussion_id"):
@@ -9114,7 +9116,10 @@ def call_page_update_html(args):
     files = args.get("files") or []
     if not isinstance(files, list) or not all(isinstance(each, dict) for each in files):
         raise RuntimeError("page_update_html: 'files' is a list of changes, one per file")
-    if html is None and slug is None and not files:
+    media = args.get("media")
+    if media is not None and not isinstance(media, bool):
+        raise RuntimeError("page_update_html: 'media' is true or false")
+    if html is None and slug is None and not files and media is None:
         raise RuntimeError("page_update_html: missing 'html' or 'files' (or 'slug' to rename)")
     # Provided HTML is checked before any write, so a rename never lands alone
     # because of HTML the server would refuse anyway.
@@ -9128,13 +9133,15 @@ def call_page_update_html(args):
         result = _unwrap(_http("PATCH", f"/api/pages/{encoded}", {"slug": slug}))
         # Address the page by its id from here, whatever selector was given.
         encoded = urllib.parse.quote(result.get("id") or slug.strip(), safe="")
-    if html is not None or files:
+    if html is not None or files or media is not None:
         actor = _agent_type_for_session()
         body = {"created_by_agent": None if actor == "Unknown" else actor}
         if html is not None:
             body["html"] = html
         if files:
             body["files"] = [_page_file_change(each) for each in files]
+        if media is not None:
+            body["media"] = media
         if args.get("base_revision_id"):
             body["base_revision_id"] = args["base_revision_id"]
         try:
@@ -12560,7 +12567,9 @@ TOOL_MANUALS = {
         "\"index.html\", replace: [{old: \"<h1>One</h1>\", new: \"<h1>Two</h1>\"}]}, {path: "
         "\"css/style.css\", content: \"h1{color:navy}\"}, {path: \"img/wall.webp\", asset_id: "
         "\"<library id>\"}]}`. Files not named are kept, also when you send `html` alone. `index.html` "
-        "is the page itself and the only HTML file. Prefer `replace` to sending a long text again. "
+        "is the page itself and the only HTML file. `media: true` lets the Artifact play video and "
+        "sound, from its files or from `data:` URIs; it stays so until `media: false`, and the "
+        "person sees it. Ask for it only when something plays. Prefer `replace` to sending a long text again. "
         "`base_revision_id` is `current_revision_id` of page_get: the save is refused if someone "
         "saved since. `page_get({page_id, path})` reads one text file.\n\n"
         "Keep each action block's "

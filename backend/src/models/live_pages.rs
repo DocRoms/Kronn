@@ -38,6 +38,10 @@ pub struct LivePageRevision {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(as = "Option<Vec<LivePageFile>>", optional)]
     pub files: Vec<LivePageFile>,
+    /// It may play video and sound, from its own files or from its text. Absent: no.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub media: bool,
 }
 
 /// A file of a revision; its content is read on its own.
@@ -311,6 +315,10 @@ pub struct CreateLivePageRequest {
     pub source_message_id: Option<String>,
     #[serde(default)]
     pub datasets: Vec<CreateLivePageDataset>,
+    /// Lets it play video and sound.
+    #[serde(default)]
+    #[ts(as = "Option<bool>", optional)]
+    pub media: bool,
 }
 
 #[derive(Debug, Clone, Deserialize, TS)]
@@ -345,6 +353,10 @@ pub struct UpdateLivePageHtmlRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub from_revision_id: Option<String>,
+    /// Whether it may play video and sound. Left out: as before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub media: Option<bool>,
     pub created_by_agent: Option<String>,
     /// The HTML revision this edit started from. When given and no longer
     /// the Page's current one, the save is refused instead of overwriting.

@@ -60,6 +60,8 @@ const HTML = `<!doctype html><html><head>
 <img id="near" src="img/red.png" alt="">
 <img id="hidden" src="img/blue.png" alt="" hidden>
 <img id="absent" src="img/absent.png" alt="" onerror="window.absentSaid=true">
+<div style="height:900px"></div>
+<img id="soon" src="img/red.png" alt="">
 <div style="height:6000px"></div>
 <picture><source srcset="img/blue.png 1x, img/red.png 2x"><img id="far" src="img/red.png" alt=""></picture>
 </body></html>`;
@@ -115,6 +117,8 @@ test.describe('Artifact made of files', () => {
     const loaded = (selector: string) => frame.locator(selector).evaluate((image: HTMLImageElement) => image.naturalWidth);
     await expect.poll(() => loaded('#near')).toBe(8);
     await expect.poll(() => loaded('#hidden')).toBe(8);
+    // Just below the screen: there before the reader arrives.
+    await expect.poll(() => loaded('#soon')).toBe(8);
     // Six screens below: not asked for yet, until the reader comes near.
     expect(await loaded('#far')).toBe(0);
     await frame.locator('#far').scrollIntoViewIfNeeded();
@@ -172,5 +176,68 @@ test.describe('Artifact made of files', () => {
     }
     expect(html).not.toMatch(/(?:src|href)="blob:/);
     expect(page_images.length).toBeGreaterThan(1);
+  });
+
+  test('plays sound and video only when its revision may', async ({ page }) => {
+    await page.goto('/');
+    // A one second film, made by the browser itself.
+    const film = Buffer.from(await page.evaluate(async () => {
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 32;
+      const paint = canvas.getContext('2d')!;
+      const recorder = new MediaRecorder(canvas.captureStream(20), { mimeType: 'video/webm;codecs=vp8' });
+      const parts: Blob[] = [];
+      recorder.ondataavailable = event => parts.push(event.data);
+      const ended = new Promise(resolve => { recorder.onstop = resolve; });
+      recorder.start();
+      const timer = setInterval(() => { paint.fillStyle = '#0f0'; paint.fillRect(0, 0, 32, 32); }, 40);
+      await new Promise(resolve => { setTimeout(resolve, 900); });
+      clearInterval(timer);
+      recorder.stop();
+      await ended;
+      return Array.from(new Uint8Array(await new Blob(parts).arrayBuffer()));
+    }));
+    const tone = Buffer.alloc(44 + 8000);
+    tone.write('RIFF', 0); tone.writeUInt32LE(36 + 8000, 4); tone.write('WAVEfmt ', 8); tone.writeUInt32LE(16, 16);
+    tone.writeUInt16LE(1, 20); tone.writeUInt16LE(1, 22); tone.writeUInt32LE(8000, 24); tone.writeUInt32LE(8000, 28);
+    tone.writeUInt16LE(1, 32); tone.writeUInt16LE(8, 34); tone.write('data', 36); tone.writeUInt32LE(8000, 40); tone.fill(128, 44);
+    const add = async (name: string, mimeType: string, buffer: Buffer) => {
+      const added = await page.request.post('/api/assets', { multipart: { file: { name, mimeType, buffer } } });
+      const answer = (await added.json()) as { error?: string; data: { asset: { id: string } } };
+      expect(answer.error ?? '').toBe('');
+      return answer.data.asset.id;
+    };
+    const [webm, wav, poster] = [await add('film.webm', 'video/webm', film), await add('tone.wav', 'audio/wav', tone), await picture(page.request, 'p.png', png(9, 9, 9))];
+    const created = await page.request.post('/api/pages', { data: { title: `E2E media ${Date.now()}`, html: '<h1>Empty</h1>' } });
+    const { data } = (await created.json()) as { data: { id: string } };
+    const first = await save(page.request, data.id, {
+      media: true,
+      html: '<!doctype html><video id="film" src="film.webm" poster="p.png" muted controls></video>'
+        + '<audio id="listed"><source src="tone.wav" type="audio/wav"></audio>',
+      files: [{ path: 'film.webm', asset_id: webm }, { path: 'tone.wav', asset_id: wav }, { path: 'p.png', asset_id: poster }],
+    });
+    const play = () => frameOf(page).locator('body').evaluate(async () => {
+      const said = (sound: HTMLMediaElement) => {
+        sound.muted = true;
+        // With only <source> elements, a browser never settles a play it cannot do.
+        const never = new Promise<string>(resolve => { setTimeout(() => resolve('refused'), 1500); });
+        return Promise.race([sound.play().then(() => 'plays', () => 'refused'), never]);
+      };
+      return [
+        await said(document.querySelector<HTMLVideoElement>('#film')!),
+        await said(document.querySelector<HTMLAudioElement>('#listed')!),
+        await said(new Audio('tone.wav')),
+      ];
+    });
+    await page.goto(`/standalone/pages/${data.id}`);
+    await expect(frameOf(page).locator('#film')).toHaveAttribute('poster', /^blob:/);
+    expect(await play()).toEqual(['plays', 'plays', 'plays']);
+    await page.goto(`/pages/${data.id}`);
+    await expect(page.getByText(/^(?:Video and sound|Vidéo et son)$/)).toBeVisible();
+
+    await save(page.request, data.id, { media: false, base_revision_id: first.id });
+    await page.goto(`/standalone/pages/${data.id}`);
+    await expect(frameOf(page).locator('#film')).toHaveAttribute('poster', /^blob:/);
+    expect(await play()).toEqual(['refused', 'refused', 'refused']);
   });
 });

@@ -4,7 +4,7 @@ import {
   Activity, Archive, CheckCircle2, ChevronDown, ChevronRight,
   Braces, Clock3, Copy, Database, Download, ExternalLink, FileCode2, FileDown, FlaskConical, Folder, GitCompare,
   History, Info, LayoutGrid, Loader2, MessageSquare, Pencil, Play, RefreshCw,
-  PanelsTopLeft, RotateCcw, Save, Star, Table2, Trash2, Upload, Workflow, X,
+  PanelsTopLeft, RotateCcw, Save, Star, Table2, Trash2, Upload, Volume2, Workflow, X,
 } from 'lucide-react';
 import type {
   LivePage, LivePageDatasetKind, LivePageDatasetUsage, LivePageDetail, LivePageDiscussionLink, LivePagePublication,
@@ -307,7 +307,7 @@ export function PagesPage({
     setSidePanel(null);
   }, [sidePanel]);
   const [exportBusy, setExportBusy] = useState<'pdf' | 'docx' | 'json' | null>(null);
-  const [exportResult, setExportResult] = useState<{ url: string; filename: string } | null>(null);
+  const [exportResult, setExportResult] = useState<{ url: string; filename: string; missing: string[] } | null>(null);
   const [importOpen, setImportOpen] = useState(false);
   const [exportNotice, setExportNotice] = useState<{ pageId: string; text: string } | null>(null);
   const closeImport = useCallback(() => setImportOpen(false), []);
@@ -781,13 +781,17 @@ export function PagesPage({
     if (detail) void readConflictingHtml(detail.id);
   }, [detail, readConflictingHtml]);
 
+  const pageDocument = useLivePageDocument(iframeRef, bridgeChannel, detail);
+
   const exportPage = useCallback(async (format: 'pdf' | 'docx') => {
     if (!detail) return;
     setExportBusy(format);
     setExportResult(null);
     try {
       const frame = iframeRef.current;
-      if (!frame) throw new Error(t('pages.exportPreviewUnavailable'));
+      if (!frame || pageDocument.loading) throw new Error(t('pages.exportPreviewUnavailable'));
+      const unread = pageDocument.problems.find(problem => problem.kind === 'unreadable');
+      if (unread) throw new Error(t('pages.files.exportUnread', unread.path));
       let rendered: Awaited<ReturnType<typeof requestRenderedPageHtml>>;
       try {
         rendered = await requestRenderedPageHtml(frame, bridgeChannel);
@@ -800,14 +804,15 @@ export function PagesPage({
       const result = format === 'pdf'
         ? await docsApi.generatePdf({ discussion_id: detail.id, html: rendered.html, page_images: rendered.pageImages, filename, page_size: 'A4' })
         : await docsApi.generateDocx({ discussion_id: detail.id, html: rendered.html, page_images: rendered.pageImages, filename });
-      setExportResult({ url: result.download_url, filename: result.path.split('/').pop() ?? filename });
+      const missing = [...new Set([...pageDocument.problems.map(problem => problem.path), ...rendered.missing])];
+      setExportResult({ url: result.download_url, filename: result.path.split('/').pop() ?? filename, missing });
       setError(null);
     } catch (cause) {
       setError(refusalWithFallback(cause, t));
     } finally {
       setExportBusy(null);
     }
-  }, [bridgeChannel, detail, t]);
+  }, [bridgeChannel, detail, pageDocument, t]);
 
   const selectedDataset = detail?.datasets.find(dataset => dataset.id === selectedDatasetId) ?? null;
   const selectedDatasetAllRecords = useMemo(
@@ -1214,7 +1219,6 @@ export function PagesPage({
       default: return t('pages.mosaic.layout.auto');
     }
   }, [t]);
-  const pageDocument = useLivePageDocument(iframeRef, bridgeChannel, detail);
   const document = pageDocument.document;
   const publishToFrame = useCallback(() => {
     if (!detail) return;
@@ -1492,6 +1496,9 @@ export function PagesPage({
                     </StatusBadge>
                   </span>
                 )}
+                {detail.revision.media && (
+                  <StatusBadge tone="neutral" icon={<Volume2 />} title={t('pages.mediaHint')}>{t('pages.media')}</StatusBadge>
+                )}
                 {detail.archived && <StatusBadge tone="neutral" icon={<Archive />}>{t('pages.archived')}</StatusBadge>}
               </>}
               description={(
@@ -1532,6 +1539,9 @@ export function PagesPage({
                       {exportBusy === 'docx' ? <Loader2 size={13} className="spin" /> : <FileDown size={13} />} DOCX
                     </button>
                     {exportResult && <a href={exportResult.url} download={exportResult.filename} target="_blank" rel="noopener noreferrer"><ExternalLink size={12} />{exportResult.filename}</a>}
+                    {exportResult && exportResult.missing.length > 0 && (
+                      <p role="status">{t('pages.files.exportMissing', exportResult.missing.join(', '))}</p>
+                    )}
                   </div>
                 </details>,
               ]}

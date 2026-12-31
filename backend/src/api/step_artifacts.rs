@@ -239,6 +239,7 @@ pub fn ensure(
         created_by_agent: None,
         created_at: now,
         files: Vec::new(),
+        media: false,
     };
     crate::db::live_pages::create_live_page_in_transaction(tx, &page, &revision, &[], None)?;
     step_artifacts::link(

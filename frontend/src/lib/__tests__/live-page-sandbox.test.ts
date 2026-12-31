@@ -64,6 +64,14 @@ describe('Live Page sandbox', () => {
     expect(data.datasets['ticket_images'].current).toEqual({ '10001': thumbnail });
   });
 
+  it('lets a page play what is in its frame only when asked, and nothing else', () => {
+    const [closed, open] = [false, true].map(media => buildSandboxDocument('<p>', 'c', null, null, media)
+      .match(/http-equiv="Content-Security-Policy" content="([^"]+)"/)![1]!.split('; '));
+    expect(closed).toContain("media-src 'none'");
+    expect(open!.filter(directive => !closed!.includes(directive))).toEqual(['media-src data: blob:']);
+    expect(open).toHaveLength(closed!.length);
+  });
+
   it('adds view parameters to the runtime data only when the surface has some', () => {
     expect(runtimeData(detail).page).not.toHaveProperty('params');
     const params = { tv: '1' };
@@ -790,7 +798,7 @@ describe('Live Page sandbox', () => {
 
     await expect(result).resolves.toEqual({
       html: '<html><body><p>Rendered 1240</p></body></html>',
-      pageImages: ['data:image/png;base64,cGFnZQ=='],
+      pageImages: ['data:image/png;base64,cGFnZQ=='], missing: [],
     });
     expect(capture).toHaveBeenCalledWith(
       '<html><body><p>Rendered 1240</p></body></html>',
