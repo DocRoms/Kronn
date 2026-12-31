@@ -26,6 +26,7 @@ pub mod agents {
     pub use kronn_runtime::agents::*;
 }
 pub mod core {
+    pub mod asset_store;
     pub use kronn_conversation_store::core::execution_variables;
     pub use kronn_conversation_store::core::peer_names;
     pub use kronn_git::core::*;
@@ -52,6 +53,7 @@ pub mod core {
 }
 pub mod db {
     pub use kronn_conversation_store::db::*;
+    pub mod assets;
     pub mod discussion_scope_grants;
     pub mod live_pages;
     pub mod project_skill_references;

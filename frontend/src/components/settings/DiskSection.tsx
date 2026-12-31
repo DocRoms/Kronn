@@ -12,6 +12,7 @@ import { config as configApi, diskApi } from '../../lib/api';
 import type { DiskEntry, DiskReport, DiskState } from '../../lib/api';
 import { useFormatBytes } from '../../hooks/useFormatBytes';
 import type { ToastFn } from '../../hooks/useToast';
+import { AssetLimitsSetting } from './AssetLimitsSetting';
 import { DiskInventory } from './DiskInventory';
 import { DiskBackups, DiskDatabase } from './DiskDatabase';
 import { usePlural } from './usePlural';
@@ -335,6 +336,7 @@ export function DiskSection({ toast, t }: DiskSectionProps) {
           </>
         )}
       </div>
+      <AssetLimitsSetting toast={toast} t={t} />
       {report?.database && <DiskDatabase database={report.database} busy={busy} reload={load} toast={toast} t={t} />}
       {report?.backups && <DiskBackups backups={report.backups} busy={busy} setBusy={setBusy} reload={load} toast={toast} t={t} />}
     </div>

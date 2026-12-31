@@ -418,7 +418,7 @@ the user, outside the vault sandbox, with its output returned to the model.
     Win32 drops them: `env.exe.` is `env`)
     [src: file: backend/src/core/argv_roles.rs#UNMODELLED_LAUNCHERS]
     [src: file: backend/src/core/argv_roles.rs#is_wrapper_or_launcher]
-    [src: file: backend/src/models/setup.rs:813-816#trim_end_matches]. The
+    [src: file: backend/src/models/setup.rs:817-820#trim_end_matches]. The
     dynamic loaders are matched by name family (`ld-linux-x86-64.so.2`,
     `ld-musl-x86_64.so.1`) [src: file: backend/src/core/argv_roles.rs#LAUNCHER_FAMILIES].
     qemu's user-mode emulators (`qemu-x86_64 cmd`, `qemu-aarch64-static cmd`)
@@ -439,7 +439,7 @@ the user, outside the vault sandbox, with its output returned to the model.
     including the repository import, which now runs the whole create
     validation [src: file: backend/src/api/projects/resources.rs:2328#validate_saved],
     and a backup restore, which leaves out and names a line a create refuses
-    [src: file: backend/src/api/setup.rs:3273#validate_saved],
+    [src: file: backend/src/api/setup.rs:3366#validate_saved],
     and to a workflow's Exec command, setup command, allowlist entries and
     inline CollectApiData source commands, which all pass the allowlist rule
     [src: file: backend/src/api/workflows.rs:388#wrapper_command_refusal].

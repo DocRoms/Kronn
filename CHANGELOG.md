@@ -20,6 +20,9 @@ Release notes for 0.9.3 and earlier are available in the
 - Media: `media_generate({prompts: [...]})` asks for several results in one call: one id to follow, one contact sheet with their numbers, one notice at the end with the exact count. If ComfyUI stops on the way, the rest is not sent, and `resume_batch`, or the button in the discussion, redoes only what is missing, with the same texts and seeds. (KT-2757)
 - Media: when the source of a generation cannot answer and no fallback takes it over, the discussion asks you whether to pay another one, with its model and its price from your past generations. Refusing costs nothing, and an agent can never answer. (KT-2758)
 - Media: the recipe of a generation says how long it took. (KT-2757)
+- Files: a library keeps every picture and video Kronn generates, with its prompt and recipe, and the files you or your agents add, per project or in General. It outlives the discussion that made them. (KT-2074)
+- Files: Settings › System › Disk sets the largest file, the size of each space and the disk space to leave free. A full library refuses a new file and never removes one. (KT-2074)
+- Backup: the full export holds the library, whatever its size, and an import checks every file before it changes anything. (KT-2074)
 
 ### Changed
 
@@ -29,6 +32,7 @@ Release notes for 0.9.3 and earlier are available in the
 
 ### Fixed
 
+- Backup: a full archive larger than 512 MB can be restored, and exporting or importing one no longer holds it in memory. (KT-2074)
 - Two sentences no longer contradict the screen: the review of disabled workflows, and the discussion search when messages match. (KT-2759)
 
 ## [0.15.5] - 2026-12-30

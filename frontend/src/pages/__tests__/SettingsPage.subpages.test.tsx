@@ -65,9 +65,9 @@ const FOLD_BUTTONS: Record<string, number> = {
  * Fields added after the base page, in the section that holds them (KT-2117: the rate-limit wait;
  * KT-2142: the scheduled runs' last runs and age, and the stored size of a step output;
  * PR #680: the agents' personal-settings switch; KT-2569: the period of a linked PR's CI;
- * KT-2757: how many local generations one request may start).
+ * KT-2757: how many local generations one request may start; KT-2074: the library's limits).
  */
-const ADDED_FIELDS: Record<string, number> = { 'settings-workers': 4, 'settings-database': 3, 'settings-sourcing': 1, 'settings-media': 1 };
+const ADDED_FIELDS: Record<string, number> = { 'settings-workers': 4, 'settings-database': 3, 'settings-sourcing': 1, 'settings-media': 1, 'settings-disk': 3 };
 
 /**
  * KT-2103: the per-agent access switch became a read-only level line with a link to the
@@ -87,6 +87,8 @@ const CONTROL_CHANGES: Record<string, ControlCount> = {
   // « Consignes des agents ». The card keeps its help and the MCP accordion,
   // and its filters and three accordions became one link per kind.
   'settings-capabilities': { buttons: -11, fields: 0, links: 3 },
+  // KT-2074: the library's limits are saved together.
+  'settings-disk': { buttons: 1, fields: 0, links: 0 },
 };
 
 /** The sections of each sub-page, as the owner validated the grouping on 2026-11-21. */

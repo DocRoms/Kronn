@@ -1065,10 +1065,10 @@ worker's own environment predates the setting), and on a warmed lane a filtered
 `cargo test --lib` is well inside any cap. These are single observations under
 load, not a performance guarantee.
 
-[src: file: backend/src/models/setup.rs:160-174#bash_max_timeout_min]
+[src: file: backend/src/models/setup.rs:164-178#bash_max_timeout_min]
 [src: file: backend/src/models/setup.rs#effective_bash_timeouts_ms]
 [src: file: backend/src/core/task_worker_env.rs#apply_bash_timeouts]
-[src: file: backend/src/agents/runner.rs:17585#apply_bash_timeouts]
+[src: file: backend/src/agents/runner.rs:17606#apply_bash_timeouts]
 [src: file: backend/src/core/worktree.rs:6786-6787#set_bash_timeouts]
 [src: file: backend/src/core/process_env.rs:340-341#BASH_DEFAULT_TIMEOUT_MS]
 [src: file: backend/src/api/orchestration.rs:11553-11563]

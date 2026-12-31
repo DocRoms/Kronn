@@ -62,6 +62,14 @@ class NginxBodyLimitsTest(unittest.TestCase):
         self.assertEqual(len(found), 1)
         self.assertIn("/api/docs/pdf", found[0])
 
+    def test_a_route_without_a_limit_needs_a_location_without_one(self):
+        lib = LIB.replace("DefaultBodyLimit::max(512 * 1024 * 1024)", "DefaultBodyLimit::disable()")
+        found = nginx_body_limits.violations(lib, CONF_OK)
+        self.assertEqual(len(found), 1)
+        self.assertIn("/api/config/import", found[0])
+        conf = CONF_OK.replace("client_max_body_size 512m;", "client_max_body_size 0;")
+        self.assertEqual(nginx_body_limits.violations(lib, conf), [])
+
     def test_unset_server_cap_falls_back_to_the_nginx_default(self):
         server, exact = nginx_body_limits.nginx_limits("server { listen 80; }")
         self.assertEqual((server, exact), (1024**2, {}))

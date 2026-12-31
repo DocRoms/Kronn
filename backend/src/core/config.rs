@@ -1150,6 +1150,7 @@ pub fn default_config() -> AppConfig {
         media_reference_limits: Vec::new(),
         media_allowed_models: Vec::new(),
         media_local_limit: None,
+        asset_limits: None,
         agents: AgentsConfig {
             claude_code: AgentConfig {
                 concurrency: None,

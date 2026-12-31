@@ -1,0 +1,802 @@
+//! The library's routes (KT-2074). Every one of them goes through [`Caller`]: what it
+//! may read and where it may write are decided there and nowhere else.
+
+use std::io::SeekFrom;
+
+use axum::body::Body;
+use axum::extract::{Multipart, Path, Query, State};
+use axum::http::{header, HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::{Extension, Json};
+use chrono::Utc;
+use rusqlite::{Connection, OptionalExtension};
+use serde::Deserialize;
+use tokio::io::{AsyncReadExt, AsyncSeekExt};
+use ts_rs::TS;
+
+use crate::core::asset_store::{self, AssetRefusal, Incoming, Received};
+use crate::core::bridge_token::{AgentMark, BridgeCaller, ReadScope};
+use crate::db::assets::{self, AssetFilter, NewAsset, Origin, Viewer};
+use crate::models::{
+    ApiErrorCode, ApiResponse, Asset, AssetAdded, AssetLimits, AssetPage, AssetSourceKind,
+    AssetUsage,
+};
+use crate::AppState;
+
+type Bridge = Option<Extension<BridgeCaller>>;
+type Scope = Option<Extension<ReadScope>>;
+type Refused<T> = ApiResponse<T>;
+
+/// Who calls, as far as the library is concerned.
+#[derive(Clone)]
+pub struct Caller {
+    bridge: Option<BridgeCaller>,
+    scope: Option<ReadScope>,
+    marker: AgentMark,
+}
+
+impl Caller {
+    pub fn new(bridge: Bridge, scope: Scope, marker: AgentMark) -> Self {
+        Self {
+            bridge: bridge.map(|Extension(caller)| caller),
+            scope: scope.map(|Extension(scope)| scope),
+            marker,
+        }
+    }
+
+    fn is_agent(&self) -> bool {
+        self.bridge.is_some() || self.marker.is_some()
+    }
+
+    fn reads_project(&self, project: &str) -> bool {
+        match (&self.bridge, &self.scope) {
+            (None, _) => true,
+            (Some(caller), _) if caller.full_access => true,
+            (Some(caller), scope) => {
+                caller.project.as_deref() == Some(project)
+                    || scope.as_ref().is_some_and(|s| s.reach.reads(project))
+            }
+        }
+    }
+
+    /// General is read by everyone.
+    fn reads(&self, asset: &Asset) -> bool {
+        asset
+            .project_id
+            .as_deref()
+            .is_none_or(|project| self.reads_project(project))
+    }
+
+    fn viewer(&self, asked: Option<&str>) -> Viewer {
+        match &self.bridge {
+            None => Viewer::Owner,
+            Some(caller) if caller.full_access => Viewer::Owner,
+            Some(caller) => Viewer::Agent {
+                projects: caller
+                    .project
+                    .iter()
+                    .map(String::as_str)
+                    .chain(asked)
+                    .filter(|project| self.reads_project(project))
+                    .map(str::to_string)
+                    .collect(),
+                discussions: caller.own_discussions.clone(),
+            },
+        }
+    }
+
+    /// A content already in General keeps what other discussions said of it to themselves.
+    fn sees_added(&self, mut added: AssetAdded) -> AssetAdded {
+        let viewer = self.viewer(added.asset.project_id.as_deref());
+        assets::redact(&mut added.asset, &viewer);
+        added
+    }
+
+    /// Where this caller's files go: an agent's own project, or General when it has none.
+    /// A person, and an agent at full access, name the space.
+    fn space(&self, conn: &Connection, asked: Option<&str>) -> anyhow::Result<Option<String>> {
+        let asked = asked.map(str::trim).filter(|project| !project.is_empty());
+        let own = match (&self.bridge, &self.marker) {
+            (Some(caller), _) => caller.project.clone(),
+            (None, Some(Extension(marker))) => match &marker.discussion_id {
+                Some(discussion) => assets::project_of_discussion(conn, discussion)?,
+                None => None,
+            },
+            (None, None) => None,
+        };
+        let free = self.bridge.as_ref().is_none_or(|c| c.full_access);
+        match asked {
+            None => Ok(own),
+            Some(project) if own.as_deref() == Some(project) => Ok(own),
+            Some(project) if free => {
+                let known = conn
+                    .query_row(
+                        "SELECT 1 FROM projects WHERE id = ?1",
+                        [project],
+                        |_| Ok(()),
+                    )
+                    .optional()?;
+                anyhow::ensure!(known.is_some(), OutOfReach);
+                Ok(Some(project.to_string()))
+            }
+            Some(_) => anyhow::bail!(OutOfReach),
+        }
+    }
+
+    fn writes(&self, asset: &Asset) -> bool {
+        match &self.bridge {
+            None => true,
+            Some(caller) => caller.full_access || caller.project == asset.project_id,
+        }
+    }
+
+    fn name(&self) -> String {
+        match &self.bridge {
+            Some(caller) => caller
+                .agent
+                .as_ref()
+                .map_or_else(|| "agent".into(), |agent| format!("{:?}", agent.agent_type)),
+            None if self.marker.is_some() => "agent".into(),
+            None => "user".into(),
+        }
+    }
+}
+
+#[derive(Debug)]
+struct OutOfReach;
+
+impl std::fmt::Display for OutOfReach {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("that project is not one this caller may write in")
+    }
+}
+
+impl std::error::Error for OutOfReach {}
+
+/// A refusal of the store as the interface can say it, or an internal failure.
+pub fn refusal<T: serde::Serialize>(error: &anyhow::Error) -> Refused<T> {
+    let text = error.to_string();
+    let with = |code: ApiErrorCode, params: &[(&str, String)]| {
+        ApiResponse::err_coded(code, text.clone()).with_error_params(
+            params
+                .iter()
+                .map(|(key, value)| (key.to_string(), value.clone()))
+                .collect(),
+        )
+    };
+    match error.downcast_ref::<AssetRefusal>() {
+        Some(AssetRefusal::Empty) => with(ApiErrorCode::AssetInvalid, &[]),
+        Some(AssetRefusal::FileTooLarge { limit_mb }) => with(
+            ApiErrorCode::AssetTooLarge,
+            &[("limit", limit_mb.to_string())],
+        ),
+        Some(AssetRefusal::SpaceFull { used_mb, limit_mb }) => with(
+            ApiErrorCode::AssetSpaceFull,
+            &[
+                ("used", used_mb.to_string()),
+                ("limit", limit_mb.to_string()),
+            ],
+        ),
+        Some(AssetRefusal::DiskFull { min_free_mb }) => with(
+            ApiErrorCode::AssetDiskFull,
+            &[("free", min_free_mb.to_string())],
+        ),
+        None if error.downcast_ref::<OutOfReach>().is_some() => {
+            with(ApiErrorCode::AssetMissing, &[])
+        }
+        None => {
+            tracing::warn!(target: "kronn::assets", "library request failed: {error:#}");
+            with(ApiErrorCode::AssetFailed, &[])
+        }
+    }
+}
+
+/// Another project's file answers like one that does not exist.
+fn missing<T: serde::Serialize>() -> Refused<T> {
+    ApiResponse::err_coded(ApiErrorCode::AssetMissing, "no such file in the library")
+}
+
+fn person_only<T: serde::Serialize>(what: &str) -> Refused<T> {
+    ApiResponse::err_coded(
+        ApiErrorCode::AssetPersonOnly,
+        format!("only a person {what}"),
+    )
+}
+
+pub async fn limits(state: &AppState) -> AssetLimits {
+    state.config.read().await.asset_limits.unwrap_or_default()
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct ListQuery {
+    /// A project id, or `general`. Absent: everything this caller reads.
+    space: Option<String>,
+    q: Option<String>,
+    #[serde(rename = "type")]
+    media_type: Option<String>,
+    source: Option<String>,
+    tag: Option<String>,
+    min_size: Option<u64>,
+    max_size: Option<u64>,
+    limit: Option<usize>,
+    cursor: Option<String>,
+}
+
+/// GET /api/assets
+pub async fn list(
+    State(state): State<AppState>,
+    bridge: Bridge,
+    scope: Scope,
+    marker: AgentMark,
+    Query(query): Query<ListQuery>,
+) -> Json<ApiResponse<AssetPage>> {
+    let caller = Caller::new(bridge, scope, marker);
+    let asked = query
+        .space
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let project = asked.filter(|space| *space != "general");
+    let spaces = match (asked, project) {
+        (_, Some(project)) if !caller.reads_project(project) => return Json(missing()),
+        (_, Some(project)) => Some(vec![Some(project.to_string())]),
+        (Some(_), None) => Some(vec![None]),
+        (None, None) => match &caller.bridge {
+            Some(bridge) if !bridge.full_access => {
+                let own = bridge.project.clone().map(Some);
+                Some(own.into_iter().chain([None]).collect())
+            }
+            _ => None,
+        },
+    };
+    let source = match query.source.as_deref().filter(|source| !source.is_empty()) {
+        None => None,
+        Some(source) => match AssetSourceKind::parse(source) {
+            Some(kind) => Some(kind),
+            None => {
+                return Json(ApiResponse::err_coded(
+                    ApiErrorCode::AssetInvalid,
+                    format!("unknown source « {source} »"),
+                ))
+            }
+        },
+    };
+    let viewer = caller.viewer(project);
+    let filter = AssetFilter {
+        spaces,
+        query: query.q,
+        media_type: query.media_type,
+        source,
+        tag: query.tag,
+        min_size: query.min_size,
+        max_size: query.max_size,
+        limit: query.limit.unwrap_or(50),
+        cursor: query.cursor,
+    };
+    let found = state
+        .db
+        .with_read_conn(move |conn| assets::list(conn, &filter, &viewer))
+        .await;
+    Json(match found {
+        Ok(page) => ApiResponse::ok(page),
+        Err(error) => refusal(&error),
+    })
+}
+
+/// The file, when this caller may read it.
+pub async fn readable(
+    state: &AppState,
+    caller: &Caller,
+    id: &str,
+) -> anyhow::Result<Option<Asset>> {
+    let id = id.to_string();
+    let found = state
+        .db
+        .with_read_conn(move |conn| assets::get(conn, &id))
+        .await?;
+    Ok(found.filter(|asset| caller.reads(asset)).map(|mut asset| {
+        let viewer = caller.viewer(asset.project_id.as_deref());
+        assets::redact(&mut asset, &viewer);
+        asset
+    }))
+}
+
+/// GET /api/assets/{id}
+pub async fn read(
+    State(state): State<AppState>,
+    bridge: Bridge,
+    scope: Scope,
+    marker: AgentMark,
+    Path(id): Path<String>,
+) -> Json<ApiResponse<Asset>> {
+    let caller = Caller::new(bridge, scope, marker);
+    Json(match readable(&state, &caller, &id).await {
+        Ok(Some(asset)) => ApiResponse::ok(asset),
+        Ok(None) => missing(),
+        Err(error) => refusal(&error),
+    })
+}
+
+/// One byte range, `None` for the whole file, `Err` when it asks past its end. Several
+/// ranges, or a header that is not one, get the whole file, as RFC 9110 allows.
+fn asked_range(headers: &HeaderMap, size: u64) -> Result<Option<(u64, u64)>, ()> {
+    let Some((from, to)) = headers
+        .get(header::RANGE)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.trim().strip_prefix("bytes="))
+        .filter(|value| !value.contains(','))
+        .and_then(|value| value.split_once('-'))
+    else {
+        return Ok(None);
+    };
+    let number = |text: &str| text.trim().parse::<u64>().ok();
+    let (first, last) = match (from.trim().is_empty(), number(from), number(to)) {
+        // The last bytes.
+        (true, _, Some(0)) => return Err(()),
+        (true, _, Some(count)) => (size.saturating_sub(count), size.saturating_sub(1)),
+        (false, Some(first), last) if to.trim().is_empty() || last.is_some() => {
+            (first, last.unwrap_or(u64::MAX).min(size.saturating_sub(1)))
+        }
+        _ => return Ok(None),
+    };
+    if first >= size {
+        return Err(());
+    }
+    // A backwards range is not one.
+    Ok((first <= last).then_some((first, last)))
+}
+
+/// GET /api/assets/{id}/content
+pub async fn content(
+    State(state): State<AppState>,
+    bridge: Bridge,
+    scope: Scope,
+    marker: AgentMark,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+) -> Response {
+    let caller = Caller::new(bridge, scope, marker);
+    let asset = match readable(&state, &caller, &id).await {
+        Ok(Some(asset)) => asset,
+        Ok(None) => return (StatusCode::NOT_FOUND, "no such file").into_response(),
+        Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    };
+    match serve(&asset, &headers).await {
+        Ok(response) => response,
+        Err(error) => {
+            tracing::warn!(target: "kronn::assets", asset = %asset.id, "content unreadable: {error:#}");
+            (StatusCode::NOT_FOUND, "the file is missing on disk").into_response()
+        }
+    }
+}
+
+async fn serve(asset: &Asset, headers: &HeaderMap) -> anyhow::Result<Response> {
+    let shown = asset_store::shown_in_place(&asset.media_type);
+    let etag = format!("\"{}\"", asset.sha256);
+    let mut response = Response::builder()
+        .header(header::CONTENT_TYPE, &asset.media_type)
+        .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
+        // Opened on its own, it runs nothing and loads nothing.
+        .header(
+            header::CONTENT_SECURITY_POLICY,
+            "default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'; sandbox",
+        )
+        .header(
+            header::CONTENT_DISPOSITION,
+            if shown {
+                crate::api::attachment::inline(&asset.name)
+            } else {
+                crate::api::attachment::attachment(&asset.name)
+            },
+        )
+        .header(header::ACCEPT_RANGES, "bytes")
+        // The bytes of an id never change; the right to read them may, so no shared
+        // cache keeps them.
+        .header(header::CACHE_CONTROL, "private, max-age=31536000, immutable")
+        .header(header::ETAG, &etag);
+    let known = headers
+        .get(header::IF_NONE_MATCH)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value.contains(&etag));
+    if known {
+        return Ok(response
+            .status(StatusCode::NOT_MODIFIED)
+            .body(Body::empty())?);
+    }
+    let mut file =
+        tokio::fs::File::open(asset_store::path_of(&asset_store::root()?, &asset.sha256)?).await?;
+    let size = file.metadata().await?.len();
+    let (first, count) = match asked_range(headers, size) {
+        Err(()) => {
+            return Ok(response
+                .status(StatusCode::RANGE_NOT_SATISFIABLE)
+                .header(header::CONTENT_RANGE, format!("bytes */{size}"))
+                .body(Body::empty())?)
+        }
+        Ok(None) => (0, size),
+        Ok(Some((first, last))) => {
+            response = response.status(StatusCode::PARTIAL_CONTENT).header(
+                header::CONTENT_RANGE,
+                format!("bytes {first}-{last}/{size}"),
+            );
+            (first, last - first + 1)
+        }
+    };
+    file.seek(SeekFrom::Start(first)).await?;
+    Ok(response
+        .header(header::CONTENT_LENGTH, count)
+        .body(Body::from_stream(tokio_util::io::ReaderStream::new(
+            file.take(count),
+        )))?)
+}
+
+/// POST /api/assets — multipart: `project_id` and `tags` (comma separated) before `file`,
+/// which goes to disk as it comes.
+pub async fn upload(
+    State(state): State<AppState>,
+    bridge: Bridge,
+    scope: Scope,
+    marker: AgentMark,
+    mut multipart: Multipart,
+) -> Json<ApiResponse<AssetAdded>> {
+    let caller = Caller::new(bridge, scope, marker);
+    let bad = |text: String| Json(ApiResponse::err_coded(ApiErrorCode::AssetInvalid, text));
+    let (mut project, mut tags) = (None, Vec::new());
+    loop {
+        let mut field = match multipart.next_field().await {
+            Ok(Some(field)) => field,
+            Ok(None) => return bad("no file in the request".into()),
+            Err(error) => return bad(format!("unreadable upload: {error}")),
+        };
+        let field_name = field.name().unwrap_or_default().to_string();
+        if field_name != "file" {
+            let Ok(text) = field.text().await else {
+                return bad(format!("unreadable field « {field_name} »"));
+            };
+            match field_name.as_str() {
+                "project_id" => project = Some(text),
+                "tags" => tags = text.split(',').map(str::to_string).collect(),
+                _ => {}
+            }
+            continue;
+        }
+        let name = field.file_name().unwrap_or("file").to_string();
+        let received = async {
+            // Asked before a byte is received.
+            let asked = project.clone();
+            let space = {
+                let caller = caller.clone();
+                state
+                    .db
+                    .with_read_conn(move |conn| caller.space(conn, asked.as_deref()))
+                    .await?
+            };
+            let mut incoming = Incoming::open(&asset_store::root()?, limits(&state).await)?;
+            while let Some(chunk) = field.chunk().await? {
+                incoming =
+                    tokio::task::spawn_blocking(move || incoming.write(&chunk).map(|()| incoming))
+                        .await??;
+            }
+            let received = tokio::task::spawn_blocking(move || incoming.finish()).await??;
+            anyhow::Ok((space, received))
+        }
+        .await;
+        let (space, received) = match received {
+            Ok(done) => done,
+            Err(error) => return Json(refusal(&error)),
+        };
+        let kind = if caller.is_agent() {
+            AssetSourceKind::Agent
+        } else {
+            AssetSourceKind::Upload
+        };
+        let mut origin = Origin::new(kind, "");
+        origin.discussion_id = caller
+            .bridge
+            .as_ref()
+            .and_then(|bridge| bridge.launch_discussion().map(str::to_string));
+        let new = NewAsset {
+            project_id: space,
+            declared_type: declared_type(&name),
+            name,
+            tags,
+            creator: caller.name(),
+            origin,
+        };
+        let kept = state
+            .db
+            .with_conn(move |conn| assets::add(conn, &received, &new, Utc::now()))
+            .await;
+        return Json(match kept {
+            Ok(added) => ApiResponse::ok(caller.sees_added(added)),
+            Err(error) => refusal(&error),
+        });
+    }
+}
+
+/// The type a file name suggests; an unknown extension suggests none.
+pub fn declared_type(name: &str) -> Option<String> {
+    let found = crate::core::context_files::mime_from_extension(name);
+    let lower = name.to_ascii_lowercase();
+    let text = [".txt", ".md", ".log"]
+        .iter()
+        .any(|end| lower.ends_with(end));
+    (found != "text/plain" || text).then(|| found.to_string())
+}
+
+/// Copy a discussion's file into the library, with what is known of its generation. The
+/// discussion keeps its own.
+pub async fn keep_discussion_file(
+    state: &AppState,
+    file_id: &str,
+    space: Option<String>,
+    name: Option<String>,
+    tags: Vec<String>,
+    creator: String,
+) -> anyhow::Result<Option<AssetAdded>> {
+    let id = file_id.to_string();
+    let found = state
+        .db
+        .with_read_conn(move |conn| assets::discussion_file(conn, &id))
+        .await?;
+    let Some(file) = found else {
+        return Ok(None);
+    };
+    let limits = limits(state).await;
+    let path = file.disk_path;
+    let received = tokio::task::spawn_blocking(move || {
+        let mut reader = std::fs::File::open(&path)?;
+        Received::from_reader(&asset_store::root()?, limits, &mut reader)
+    })
+    .await??;
+    let name = name
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or(file.name);
+    let new = NewAsset {
+        project_id: space,
+        declared_type: declared_type(&name),
+        name,
+        tags,
+        creator,
+        origin: file.origin,
+    };
+    state
+        .db
+        .with_conn(move |conn| assets::add(conn, &received, &new, Utc::now()))
+        .await
+        .map(Some)
+}
+
+#[derive(Debug, Deserialize, TS)]
+#[ts(export)]
+pub struct AssetFromFile {
+    /// A file of a discussion: an upload, a generated picture or video.
+    pub context_file_id: String,
+    #[serde(default)]
+    #[ts(optional)]
+    pub project_id: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub name: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub tags: Option<Vec<String>>,
+}
+
+/// POST /api/assets/from-file — the gate has checked that the caller reads this file.
+pub async fn from_file(
+    State(state): State<AppState>,
+    bridge: Bridge,
+    scope: Scope,
+    marker: AgentMark,
+    Json(asked): Json<AssetFromFile>,
+) -> Json<ApiResponse<AssetAdded>> {
+    let caller = Caller::new(bridge, scope, marker);
+    let creator = caller.name();
+    let (project, file) = (asked.project_id.clone(), asked.context_file_id.clone());
+    let (person, asking) = (!caller.is_agent(), caller.clone());
+    let space = state
+        .db
+        .with_read_conn(move |conn| match project {
+            // A person who names no space keeps it where the discussion is.
+            None if person => assets::project_of_file(conn, &file),
+            project => asking.space(conn, project.as_deref()),
+        })
+        .await;
+    let kept = match space {
+        Ok(space) => {
+            keep_discussion_file(
+                &state,
+                &asked.context_file_id,
+                space,
+                asked.name,
+                asked.tags.unwrap_or_default(),
+                creator,
+            )
+            .await
+        }
+        Err(error) => Err(error),
+    };
+    Json(match kept {
+        Ok(Some(added)) => ApiResponse::ok(caller.sees_added(added)),
+        Ok(None) => missing(),
+        Err(error) => refusal(&error),
+    })
+}
+
+#[derive(Debug, Deserialize, TS)]
+#[ts(export)]
+pub struct AssetChange {
+    #[serde(default)]
+    #[ts(optional)]
+    pub name: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub tags: Option<Vec<String>>,
+}
+
+/// PATCH /api/assets/{id}
+pub async fn update(
+    State(state): State<AppState>,
+    bridge: Bridge,
+    scope: Scope,
+    marker: AgentMark,
+    Path(id): Path<String>,
+    Json(change): Json<AssetChange>,
+) -> Json<ApiResponse<Asset>> {
+    let caller = Caller::new(bridge, scope, marker);
+    match readable(&state, &caller, &id).await {
+        Ok(Some(asset)) if caller.writes(&asset) => {}
+        Ok(_) => return Json(missing()),
+        Err(error) => return Json(refusal(&error)),
+    }
+    let changed = state
+        .db
+        .with_conn(move |conn| {
+            assets::update(
+                conn,
+                &id,
+                change.name.as_deref(),
+                change.tags.as_deref(),
+                Utc::now(),
+            )
+        })
+        .await;
+    Json(match changed {
+        Ok(Some(mut asset)) => {
+            let project = asset.project_id.clone();
+            assets::redact(&mut asset, &caller.viewer(project.as_deref()));
+            ApiResponse::ok(asset)
+        }
+        Ok(None) => missing(),
+        Err(error) => refusal(&error),
+    })
+}
+
+#[derive(Debug, Deserialize, TS)]
+#[ts(export)]
+pub struct AssetCopy {
+    /// The space to copy to; `null`: General.
+    pub project_id: Option<String>,
+}
+
+/// POST /api/assets/{id}/copy
+pub async fn copy(
+    State(state): State<AppState>,
+    bridge: Bridge,
+    scope: Scope,
+    marker: AgentMark,
+    Path(id): Path<String>,
+    Json(asked): Json<AssetCopy>,
+) -> Json<ApiResponse<AssetAdded>> {
+    let caller = Caller::new(bridge, scope, marker);
+    if caller.is_agent() {
+        return Json(person_only("copies a file to another space of the library"));
+    }
+    let limits = limits(&state).await;
+    let copied = state
+        .db
+        .with_conn(move |conn| {
+            let space = caller.space(conn, asked.project_id.as_deref())?;
+            assets::copy_to(conn, &id, space.as_deref(), "user", limits, Utc::now())
+        })
+        .await;
+    Json(match copied {
+        Ok(Some(added)) => ApiResponse::ok(added),
+        Ok(None) => missing(),
+        Err(error) => refusal(&error),
+    })
+}
+
+/// DELETE /api/assets/{id}
+pub async fn delete(
+    State(state): State<AppState>,
+    bridge: Bridge,
+    scope: Scope,
+    marker: AgentMark,
+    Path(id): Path<String>,
+) -> Json<ApiResponse<()>> {
+    if Caller::new(bridge, scope, marker).is_agent() {
+        return Json(person_only("removes a file from the library"));
+    }
+    let deleted = state
+        .db
+        .with_conn(move |conn| assets::delete(conn, &asset_store::root()?, &id))
+        .await;
+    Json(match deleted {
+        Ok(true) => ApiResponse::ok(()),
+        Ok(false) => missing(),
+        Err(error) => refusal(&error),
+    })
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct UsageQuery {
+    project_id: Option<String>,
+}
+
+/// GET /api/assets/usage — what one space holds, General when none is named.
+pub async fn usage(
+    State(state): State<AppState>,
+    Query(query): Query<UsageQuery>,
+) -> Json<ApiResponse<AssetUsage>> {
+    let limits = limits(&state).await;
+    let project = query.project_id.filter(|project| !project.is_empty());
+    let used = state
+        .db
+        .with_read_conn(move |conn| assets::usage(conn, project.as_deref(), limits))
+        .await;
+    Json(match used {
+        Ok(usage) => ApiResponse::ok(usage),
+        Err(error) => refusal(&error),
+    })
+}
+
+/// GET /api/assets/limits
+pub async fn get_limits(State(state): State<AppState>) -> Json<ApiResponse<AssetLimits>> {
+    Json(ApiResponse::ok(limits(&state).await))
+}
+
+/// PUT /api/assets/limits — applies at once. A limit under what a space holds removes
+/// nothing: it only refuses what would come next.
+pub async fn set_limits(
+    State(state): State<AppState>,
+    bridge: Bridge,
+    marker: AgentMark,
+    Json(asked): Json<AssetLimits>,
+) -> Json<ApiResponse<AssetLimits>> {
+    if bridge.is_some() || marker.is_some() {
+        return Json(person_only("sets the limits of the library"));
+    }
+    if asked.file_mb == 0 || asked.scope_mb < asked.file_mb {
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::AssetInvalid,
+            "a file must fit in a space: the first limit is at least 1 MB and at most the second",
+        ));
+    }
+    let mut config = state.config.write().await;
+    let mut next = config.clone();
+    next.asset_limits = Some(asked);
+    if let Err(error) = crate::core::config::save(&next).await {
+        return Json(refusal(&error.context("the limits were not saved")));
+    }
+    *config = next;
+    Json(ApiResponse::ok(asked))
+}
+
+/// Remove what a crash left between a file and its row. Run once at start.
+pub async fn sweep(state: &AppState) -> anyhow::Result<usize> {
+    let root = asset_store::root()?;
+    let looked = root.clone();
+    let old = tokio::task::spawn_blocking(move || {
+        asset_store::old_files(&looked, asset_store::ORPHAN_AGE)
+    })
+    .await?;
+    if old.is_empty() {
+        return Ok(0);
+    }
+    state
+        .db
+        .with_conn(move |conn| assets::sweep(conn, &root, &old))
+        .await
+}

@@ -240,7 +240,7 @@ definitions and import identities, and refuses stale decisions. All resources,
 datasets, points, origin mappings and the library activation commit in one
 SQLite transaction; an error rolls everything back. Origin mappings identify
 earlier imported copies without overwriting their source or local definitions.
-[src: file: backend/src/lib.rs:1336-1356#artifact_portability]
+[src: file: backend/src/lib.rs:1339-1359#artifact_portability]
 [src: file: backend/src/api/artifact_portability/import.rs:1801-1803#preview_digest]
 [src: file: backend/src/db/sql/188_artifact_import_origins.sql:4-9#artifact_import_origins]
 
@@ -1253,8 +1253,8 @@ Agents learn this contract where they write Artifact HTML: the MCP manuals of
 `data-kronn-action-state`, what the card shows), `page_update_html` adds that a
 block's reference must stay stable across revisions since it ties a button to
 its past launches, and the `workflow-architect` skill carries the same rules.
-`[src: file: backend/scripts/disc-introspection-mcp.py:11258-11309#_PAGE_HTML_CONTRACT]`
-`[src: file: backend/scripts/disc-introspection-mcp.py:11916#page_update_html]`
+`[src: file: backend/scripts/disc-introspection-mcp.py:11641-11692#_PAGE_HTML_CONTRACT]`
+`[src: file: backend/scripts/disc-introspection-mcp.py:12299#page_update_html]`
 `[src: file: backend/src/skills/workflow-architect.md:406-413#data-kronn-action-state]`
 Active and terminal execution rendering delegates to the common
 `RunStatusCard` contract used by Discussions. A Quick Prompt result records
@@ -1382,7 +1382,7 @@ Allowed sites. One global list per Kronn, `embed_allowed_origins` in
 `POST /api/config/embed-origins` with `{add, remove}`; each origin is
 normalized (lowercase host, default port dropped, IDN as punycode) and a
 malformed one rejects the whole change.
-[src: file: backend/src/models/setup.rs:81-87#embed_allowed_origins]
+[src: file: backend/src/models/setup.rs:85-91#embed_allowed_origins]
 [src: file: backend/src/core/embed_origins.rs#normalize_origin]
 [src: file: backend/src/api/live_pages.rs#change_embed_origins]
 The UI is Configuration → Artifacts → External content (Allowed sites): type an
@@ -1472,7 +1472,7 @@ redirects included.
 [src: file: backend/src/api/live_pages.rs#document_frame_policy]
 [src: file: frontend/vite-frame-policy.ts#framePolicyMiddleware]
 [src: file: frontend/src/lib/served-frame-policy.ts#parseServedFrameSources]
-[src: file: .docker/nginx.conf:206-207#auth_request]
+[src: file: .docker/nginx.conf:224-225#auth_request]
 
 Bridge. The injected script finds every `[data-kronn-embed]` (including ones
 page scripts render or change later, via a MutationObserver), and posts one

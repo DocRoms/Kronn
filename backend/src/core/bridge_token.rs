@@ -401,6 +401,8 @@ pub enum Kind {
     Proposal,
     MediaJob,
     AuditRun,
+    /// A file of the library (KT-2074), of one project or of General.
+    Asset,
     /// A skill, global or of one project (`project_id`); `custom-x@N` is
     /// checked as `custom-x`.
     Skill,
@@ -766,6 +768,10 @@ pub const BRIDGE_ROUTES: &[BridgeRoute] = &[
     ),
     r("GET", "/api/pages/{id}/workflows", Read, &[("id", G)]),
     r("GET", "/api/pages/{id}/discussions", Read, &[("id", G)]),
+    r("GET", "/api/assets", Read, &[]),
+    r("POST", "/api/assets", Write, &[]),
+    r("POST", "/api/assets/from-file", Write, &[]),
+    r("GET", "/api/assets/{id}", Read, &[("id", Kind::Asset)]),
     r("POST", "/api/media/generate", Effect, &[]),
     r(
         "GET",
@@ -1072,6 +1078,7 @@ const FULL_ACCESS_PROJECT_ROUTES: &[&str] = &[
     "/api/quick-apis",
     "/api/quick-execs",
     "/api/pages",
+    "/api/assets/from-file",
     "/api/workflows/{id}",
     "/api/quick-prompts/{id}",
     "/api/skills/{id}",
@@ -2387,6 +2394,7 @@ pub fn residence(
         Kind::QuickApi => project_of("SELECT project_id FROM quick_apis WHERE id = ?1"),
         Kind::QuickExec => project_of("SELECT project_id FROM quick_execs WHERE id = ?1"),
         Kind::Page => project_of("SELECT project_id FROM live_pages WHERE id = ?1"),
+        Kind::Asset => project_of("SELECT project_id FROM assets WHERE id = ?1"),
         Kind::Skill => {
             let base = crate::core::skill_versions::split_pin(id).map_or(id, |(base, _)| base);
             Ok(
@@ -2934,8 +2942,10 @@ pub const SESSION_KEYED_ROUTES: &[(&str, &str)] = &[
 
 /// Whether every bridge-token response is scoped after the handler ran: yes,
 /// whatever the verb.
-pub fn scopes_response(_route: &BridgeRoute) -> bool {
-    true
+pub fn scopes_response(route: &BridgeRoute) -> bool {
+    // The bytes of one file the gate has just admitted: they name nothing, and may be
+    // larger than what is held in memory.
+    route.pattern != "/api/assets/{id}/export"
 }
 
 /// The kind of the `id` field of a response's root object and list entries,
@@ -2953,6 +2963,7 @@ fn returned_kind(pattern: &str) -> Option<Kind> {
         "/api/planning/tasks" | "/api/planning/tasks/{id}" => Kind::Task,
         "/api/workflows/{id}/runs" | "/api/workflows/{id}/runs/{run_id}" => Kind::Run,
         "/api/pages" | "/api/pages/{id}" => Kind::Page,
+        "/api/assets" | "/api/assets/{id}" => Kind::Asset,
         _ => return None,
     })
 }

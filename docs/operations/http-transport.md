@@ -38,8 +38,8 @@ counters through `AgentProcess`, which Full and partial audits consume. Each
 provider response contributes once, even when a stream repeats cumulative usage
 frames. Unreported usage stays unknown. Sums cover reported values only; they
 are not an independent billing reconciliation.
-[src: file: backend/src/agents/runner.rs:10897-10908#cached_prompt_tokens]
-[src: file: backend/src/agents/runner.rs:2324-2331#reported_usage_counters] [src: file: backend/src/agents/runner.rs:12581-12603#task_usage]
+[src: file: backend/src/agents/runner.rs:10918-10929#cached_prompt_tokens]
+[src: file: backend/src/agents/runner.rs:2324-2331#reported_usage_counters] [src: file: backend/src/agents/runner.rs:12602-12624#task_usage]
 A cost the provider reports itself (OpenRouter's `usage.cost`, requested with
 `usage.include` on OpenRouter only; Claude Code's `total_cost_usd`) is summed
 per response as integer micro-USD and exposed by `reported_cost_usd_micros`;
@@ -73,7 +73,7 @@ are not clamped on this wire, and discussion round caps still follow the
 advertised window (KT-998).
 [src: file: backend/src/agents/runner.rs#HOSTED_STEP_CTX_BUDGET]
 [src: file: backend/src/agents/runner.rs#HOSTED_AUDIT_STEP_INPUT_BUDGET]
-[src: file: backend/src/agents/runner.rs:14881-14896#audit_budget_spent]
+[src: file: backend/src/agents/runner.rs:14902-14917#audit_budget_spent]
 
 Full audits check changed documents against the final documentary gate during
 each step. Comma-bundled file references (including a repeated `file:` prefix)

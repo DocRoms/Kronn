@@ -148,7 +148,7 @@ that lists no models keeps its own default: there is nothing to match. A
 session that lists models without the chosen one used to be left on OpenCode's
 own default while every screen showed the chosen model; the launch is now
 refused, naming the model, before any prompt is sent.
-[src: file: backend/src/agents/runner.rs:7164-7218#offers_model_catalogue]
+[src: file: backend/src/agents/runner.rs:7185-7239#offers_model_catalogue]
 [src: file: backend/src/acp.rs#offers_model_catalogue]
 [src: file: backend/src/acp.rs#select_model]
 
@@ -238,8 +238,8 @@ adapter supports thread resume. Claude supports resume on both routes. Effort
 is transmitted on every supported fresh/resumed invocation; this feature does
 not add resume to the direct Codex runner. Delegated task workers take the
 same route as ordinary turns, with their isolated worker arguments.
-[src: file: backend/src/agents/runner.rs:16259-16299#reasoning_effort]
-[src: file: backend/src/agents/runner.rs:16391-16422#model_reasoning_effort]
+[src: file: backend/src/agents/runner.rs:16280-16320#reasoning_effort]
+[src: file: backend/src/agents/runner.rs:16412-16443#model_reasoning_effort]
 [src: file: backend/src/acp/claude_adapter.rs:399-412#reasoning_effort]
 [src: file: backend/src/acp/codex_adapter.rs:688-717#model_reasoning_effort]
 [src: file: backend/src/agents/runner.rs#adapter_task_worker_args]

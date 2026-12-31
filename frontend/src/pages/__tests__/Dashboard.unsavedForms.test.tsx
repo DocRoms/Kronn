@@ -68,8 +68,8 @@ const create = (label: string, root: string) => async () => {
     if (!option) throw new Error(`no ${label}`);
     return option;
   }));
-  // Each form is loaded on demand.
-  await waitFor(() => expect(document.querySelector(root)).not.toBeNull());
+  // Each form is loaded on demand: the first load takes seconds on a busy machine.
+  await waitFor(() => expect(document.querySelector(root)).not.toBeNull(), { timeout: 10_000 });
   await settle();
 };
 const firstText = (root: string) => () => document.querySelector<HTMLElement>(`${root} input:not([type="checkbox"]):not([type="color"]):not([maxlength="8"]):not(:disabled), ${root} textarea`)!;

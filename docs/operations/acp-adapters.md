@@ -50,7 +50,7 @@ the permissive container marker from workers.
 [src: file: backend/src/agents/runner.rs#adapter_task_worker_args]
 [src: file: backend/src/agents/runner.rs#task_worker_route_policy]
 [src: file: backend/src/agents/runner.rs:5780#acp_resume_id]
-[src: file: backend/src/agents/runner.rs:17538-17548#CLAUDE_CODE_BUBBLEWRAP]
+[src: file: backend/src/agents/runner.rs:17559-17569#CLAUDE_CODE_BUBBLEWRAP]
 [src: file: backend/tests/adapter_worker_policy.rs:349-488#worker]
 
 Each adapter permits one active prompt at a time; sequential turns still resume
@@ -62,8 +62,8 @@ redacted runner diagnostic as prompt failures, never as a clean success.
 [src: file: backend/src/acp/adapter_process.rs#AdapterTurn]
 [src: file: backend/src/acp/adapter_process.rs#install]
 [src: file: backend/src/acp/adapter_process.rs#cancel]
-[src: file: backend/src/agents/runner.rs:7519-7550#acp_failure_diagnostic@use]
-[src: file: backend/src/agents/runner.rs:7525-7550#acp_failure_diagnostic@use]
+[src: file: backend/src/agents/runner.rs:7540-7571#acp_failure_diagnostic@use]
+[src: file: backend/src/agents/runner.rs:7546-7571#acp_failure_diagnostic@use]
 
 Claude Code deletes a conversation's transcript after 30 days by default, and
 `--resume` of a deleted one fails the turn ("No conversation found with session
@@ -423,8 +423,8 @@ workflow Agent step is launched with. Undeclared, the argv is unchanged.
   server. [src: file: backend/src/agents/runner.rs#declared_mcp_servers]
 - The bridge, given `--step-tools=`, lists and dispatches only those tools
   and sends no catalogue instructions on `initialize` (only the decision-card bullet when `disc_append` is declared).
-  [src: file: backend/scripts/disc-introspection-mcp.py:6431-6567#_declared_step_tools@use]
-  [src: file: backend/scripts/disc-introspection-mcp.py:6431-6567#_declared_step_tools@use]
+  [src: file: backend/scripts/disc-introspection-mcp.py:6482-6618#_declared_step_tools@use]
+  [src: file: backend/scripts/disc-introspection-mcp.py:6482-6618#_declared_step_tools@use]
   [src: file: backend/scripts/disc-introspection-mcp.py#_declared_step_tools]
 - The direct CLI fallback (`KRONN_ACP_ADAPTER_*=0`) refuses a declared step
   rather than launch it with every tool.

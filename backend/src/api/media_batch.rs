@@ -71,6 +71,9 @@ pub struct MediaBatchItem {
     pub context_file_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
+    pub library: Option<crate::models::LibraryPlace>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub cost_usd: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -252,6 +255,7 @@ fn view_of(
                 seed: job.recipe.as_ref().and_then(|recipe| recipe.seed),
                 took_ms: job.recipe.as_ref().and_then(|recipe| recipe.took_ms),
                 context_file_id: job.context_file_id,
+                library: None,
                 cost_usd: job.cost.map(|cost| cost.cost_usd),
                 last_error: job.last_error,
             })
@@ -263,11 +267,14 @@ fn load(conn: &Connection, id: &str) -> anyhow::Result<Option<(MediaBatch, Media
     let Some(batch) = media_batches::get(conn, id)? else {
         return Ok(None);
     };
-    let view = view_of(
+    let mut view = view_of(
         &batch,
         media_batches::items(conn, id)?,
         super::media_offer::open(conn, id)?,
     );
+    for item in &mut view.items {
+        item.library = crate::db::assets::place_of_job(conn, &item.job_id)?;
+    }
     Ok(Some((batch, view)))
 }
 

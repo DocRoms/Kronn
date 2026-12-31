@@ -1,0 +1,847 @@
+//! The rows of the library (KT-2074), and the only code that moves its files in or out.
+//! Everything here runs on the write connection, one closure at a time: an add and a
+//! delete of the same content never cross.
+
+use std::path::Path;
+
+use anyhow::Result;
+use chrono::{DateTime, Utc};
+use rusqlite::{params, params_from_iter, types::Value, Connection, OptionalExtension, Row};
+
+use crate::core::asset_store::{self, AssetRefusal, Received};
+use crate::models::{
+    Asset, AssetAdded, AssetLimits, AssetPage, AssetSource, AssetSourceKind, AssetUsage,
+    LibraryPlace,
+};
+
+const UNKNOWN_TYPE: &str = "application/octet-stream";
+const MAX_NAME_CHARS: usize = 200;
+pub const MAX_TAGS: usize = 30;
+const MAX_TAG_CHARS: usize = 60;
+pub const MAX_PAGE: usize = 200;
+
+/// Where a file comes from, as the caller knows it.
+#[derive(Debug, Clone)]
+pub struct Origin {
+    pub kind: AssetSourceKind,
+    pub source_id: String,
+    pub discussion_id: Option<String>,
+    pub prompt: Option<String>,
+    pub recipe_json: Option<String>,
+}
+
+impl Origin {
+    pub fn new(kind: AssetSourceKind, source_id: &str) -> Self {
+        Self {
+            kind,
+            source_id: source_id.to_string(),
+            discussion_id: None,
+            prompt: None,
+            recipe_json: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct NewAsset {
+    /// `None`: General.
+    pub project_id: Option<String>,
+    pub name: String,
+    /// The type the name suggests; kept only when the bytes do not say.
+    pub declared_type: Option<String>,
+    pub tags: Vec<String>,
+    pub creator: String,
+    pub origin: Origin,
+}
+
+/// Who reads. An agent sees where a file of its projects came from; for any other it
+/// sees neither the discussion, nor the prompt, nor the recipe.
+#[derive(Debug, Clone)]
+pub enum Viewer {
+    Owner,
+    Agent {
+        projects: Vec<String>,
+        discussions: Vec<String>,
+    },
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct AssetFilter {
+    /// The spaces to look in (`None` inside: General). Empty: nowhere.
+    pub spaces: Option<Vec<Option<String>>>,
+    /// Words of the name, a tag or the prompt.
+    pub query: Option<String>,
+    /// `image`, or `image/png`.
+    pub media_type: Option<String>,
+    pub source: Option<AssetSourceKind>,
+    pub tag: Option<String>,
+    pub min_size: Option<u64>,
+    pub max_size: Option<u64>,
+    pub limit: usize,
+    pub cursor: Option<String>,
+}
+
+/// A name for people: one line, no path, no control character.
+pub fn clean_name(name: &str) -> String {
+    let last = name.rsplit(['/', '\\']).next().unwrap_or_default();
+    let kept: String = last
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(MAX_NAME_CHARS)
+        .collect();
+    let kept = kept.trim();
+    if kept.is_empty() { "file" } else { kept }.to_string()
+}
+
+pub fn clean_tags(tags: &[String]) -> Vec<String> {
+    let mut kept: Vec<String> = Vec::new();
+    for tag in tags {
+        let tag: String = tag
+            .trim()
+            .to_lowercase()
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(MAX_TAG_CHARS)
+            .collect();
+        if !tag.is_empty() && !kept.contains(&tag) && kept.len() < MAX_TAGS {
+            kept.push(tag);
+        }
+    }
+    kept
+}
+
+fn media_type(received: &Received, declared: Option<&str>) -> String {
+    match (received.recognised, declared) {
+        (Some(proved), _) => proved,
+        // It says it is a picture, its bytes do not.
+        (None, Some(said)) if asset_store::shown_in_place(said) => UNKNOWN_TYPE,
+        (None, Some(said)) => said,
+        (None, None) => UNKNOWN_TYPE,
+    }
+    .to_string()
+}
+
+fn find_id(conn: &Connection, project: Option<&str>, sha256: &str) -> Result<Option<String>> {
+    Ok(conn
+        .query_row(
+            "SELECT id FROM assets WHERE project_id IS ?1 AND sha256 = ?2",
+            params![project, sha256],
+            |row| row.get(0),
+        )
+        .optional()?)
+}
+
+/// Refuse what would take a space over its limit. Nothing is ever removed to make room.
+fn check_room(
+    conn: &Connection,
+    project: Option<&str>,
+    more: u64,
+    limits: AssetLimits,
+) -> Result<()> {
+    let used = usage(conn, project, limits)?.bytes;
+    if used + more > limits.scope_bytes() {
+        return Err(AssetRefusal::SpaceFull {
+            used_mb: used / AssetLimits::MB,
+            limit_mb: limits.scope_mb,
+        }
+        .into());
+    }
+    Ok(())
+}
+
+/// The same origin is kept once: asking twice adds nothing.
+fn add_source(
+    conn: &Connection,
+    asset_id: &str,
+    origin: &Origin,
+    creator: &str,
+    now: &str,
+) -> Result<()> {
+    conn.execute(
+        "INSERT INTO asset_sources
+             (asset_id, kind, source_id, discussion_id, prompt, recipe_json, creator, created_at)
+         SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8
+         WHERE NOT EXISTS (SELECT 1 FROM asset_sources
+             WHERE asset_id = ?1 AND kind = ?2 AND source_id = ?3)",
+        params![
+            asset_id,
+            origin.kind.as_str(),
+            origin.source_id,
+            origin.discussion_id,
+            origin.prompt,
+            origin.recipe_json,
+            creator,
+            now
+        ],
+    )?;
+    let made_to_tile = origin
+        .recipe_json
+        .as_deref()
+        .and_then(|recipe| serde_json::from_str::<serde_json::Value>(recipe).ok())
+        .is_some_and(|recipe| recipe["seamless"] == true);
+    if made_to_tile {
+        tiles(conn, asset_id)?;
+    }
+    Ok(())
+}
+
+fn tiles(conn: &Connection, asset_id: &str) -> Result<()> {
+    conn.execute("UPDATE assets SET seamless = 1 WHERE id = ?1", [asset_id])?;
+    Ok(())
+}
+
+fn add_tags(conn: &Connection, asset_id: &str, tags: &[String]) -> Result<()> {
+    for tag in clean_tags(tags) {
+        conn.execute(
+            "INSERT OR IGNORE INTO asset_tags (asset_id, tag)
+             SELECT ?1, ?2 WHERE (SELECT COUNT(*) FROM asset_tags WHERE asset_id = ?1) < ?3",
+            params![asset_id, tag, MAX_TAGS as i64],
+        )?;
+    }
+    Ok(())
+}
+
+/// A row for content this space does not hold yet. Its bytes are already in place.
+fn insert_row(
+    conn: &Connection,
+    new: &NewAsset,
+    sha256: &str,
+    media_type: &str,
+    size: u64,
+    now: &str,
+) -> Result<String> {
+    let id = uuid::Uuid::new_v4().to_string();
+    conn.execute(
+        "INSERT INTO assets
+             (id, project_id, sha256, media_type, size, name, creator, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8)",
+        params![
+            id,
+            new.project_id,
+            sha256,
+            media_type,
+            size as i64,
+            clean_name(&new.name),
+            new.creator,
+            now
+        ],
+    )?;
+    Ok(id)
+}
+
+/// Put a received file in a space. The same content there already gains an origin and
+/// the new tags; its name and its size on the limit do not change.
+pub fn add(
+    conn: &Connection,
+    received: &Received,
+    new: &NewAsset,
+    now: DateTime<Utc>,
+) -> Result<AssetAdded> {
+    let now = now.to_rfc3339();
+    let project = new.project_id.as_deref();
+    let tx = conn.unchecked_transaction()?;
+    let known = find_id(&tx, project, &received.sha256)?;
+    if known.is_none() {
+        check_room(&tx, project, received.size, received.limits)?;
+    }
+    // Before the row: a crash in between leaves a file the sweep removes, never a row
+    // without its bytes.
+    received.place()?;
+    let already_there = known.is_some();
+    let id = match known {
+        Some(id) => id,
+        None => {
+            let kind = media_type(received, new.declared_type.as_deref());
+            insert_row(&tx, new, &received.sha256, &kind, received.size, &now)?
+        }
+    };
+    add_source(&tx, &id, &new.origin, &new.creator, &now)?;
+    add_tags(&tx, &id, &new.tags)?;
+    tx.commit()?;
+    let asset = get(conn, &id)?.ok_or_else(|| anyhow::anyhow!("the file was not kept"))?;
+    Ok(AssetAdded {
+        asset,
+        already_there,
+    })
+}
+
+/// Copy a file into another space: a row, no byte. The copy says it is one, and not
+/// which discussion or prompt the original came from.
+pub fn copy_to(
+    conn: &Connection,
+    id: &str,
+    project: Option<&str>,
+    creator: &str,
+    limits: AssetLimits,
+    now: DateTime<Utc>,
+) -> Result<Option<AssetAdded>> {
+    let Some(from) = get(conn, id)? else {
+        return Ok(None);
+    };
+    if from.project_id.as_deref() == project {
+        return Ok(Some(AssetAdded {
+            asset: from,
+            already_there: true,
+        }));
+    }
+    let now = now.to_rfc3339();
+    let tx = conn.unchecked_transaction()?;
+    let known = find_id(&tx, project, &from.sha256)?;
+    let already_there = known.is_some();
+    let new = NewAsset {
+        project_id: project.map(str::to_string),
+        name: from.name.clone(),
+        declared_type: None,
+        tags: from.tags.clone(),
+        creator: creator.to_string(),
+        origin: Origin::new(AssetSourceKind::Copy, id),
+    };
+    let copied = match known {
+        Some(id) => id,
+        None => {
+            check_room(&tx, project, from.size, limits)?;
+            insert_row(&tx, &new, &from.sha256, &from.media_type, from.size, &now)?
+        }
+    };
+    add_source(&tx, &copied, &new.origin, creator, &now)?;
+    if from.seamless {
+        tiles(&tx, &copied)?;
+    }
+    add_tags(&tx, &copied, &new.tags)?;
+    tx.commit()?;
+    Ok(get(conn, &copied)?.map(|asset| AssetAdded {
+        asset,
+        already_there,
+    }))
+}
+
+/// Every row, for a whole-Kronn archive.
+pub fn all(conn: &Connection) -> Result<Vec<Asset>> {
+    whole(conn, "SELECT * FROM assets ORDER BY created_at, id", &[])
+}
+
+fn whole(conn: &Connection, sql: &str, values: &[&str]) -> Result<Vec<Asset>> {
+    let mut assets = conn
+        .prepare(sql)?
+        .query_map(params_from_iter(values), row_to_asset)?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for asset in &mut assets {
+        complete(conn, asset)?;
+    }
+    Ok(assets)
+}
+
+/// The files of projects an import is about to delete and insert again, taken out so
+/// that they do not follow the deleted rows to General. [`put_back`] returns them.
+pub fn set_aside(conn: &Connection, projects: &[String]) -> Result<Vec<Asset>> {
+    let mut aside = Vec::new();
+    for project in projects {
+        aside.extend(whole(
+            conn,
+            "SELECT * FROM assets WHERE project_id = ?1",
+            &[project],
+        )?);
+        conn.execute("DELETE FROM assets WHERE project_id = ?1", [project])?;
+    }
+    Ok(aside)
+}
+
+pub fn put_back(conn: &Connection, assets: &[Asset]) -> Result<()> {
+    for asset in assets {
+        put_whole(conn, asset, &asset.media_type)?;
+    }
+    Ok(())
+}
+
+/// Add an archive's library to this one, in one transaction. A file this library holds
+/// keeps its name and gains the archive's origins and tags; nothing is removed.
+pub fn restore(
+    conn: &Connection,
+    assets: &[Asset],
+    files: &std::collections::HashMap<String, Received>,
+) -> Result<usize> {
+    let tx = conn.unchecked_transaction()?;
+    for asset in assets {
+        let received = files
+            .get(&asset.sha256)
+            .ok_or_else(|| anyhow::anyhow!("no bytes for {}", asset.sha256))?;
+        received.place()?;
+        // The bytes decide here too: an archive is a file like another.
+        let kind = media_type(received, Some(&asset.media_type));
+        put_whole(&tx, asset, &kind)?;
+    }
+    tx.commit()?;
+    Ok(assets.len())
+}
+
+/// A row with its dates, origins and tags. Without its project, it is in General.
+fn put_whole(conn: &Connection, asset: &Asset, media_type: &str) -> Result<()> {
+    let one = |sql: &str, id: &str| -> Result<bool> {
+        Ok(conn.query_row(sql, [id], |_| Ok(())).optional()?.is_some())
+    };
+    let project = match asset.project_id.as_deref() {
+        Some(id) if one("SELECT 1 FROM projects WHERE id = ?1", id)? => Some(id),
+        _ => None,
+    };
+    let now = Utc::now().to_rfc3339();
+    let date = |text: &str| match DateTime::parse_from_rfc3339(text) {
+        Ok(_) => text.to_string(),
+        Err(_) => now.clone(),
+    };
+    let id = match find_id(conn, project, &asset.sha256)? {
+        Some(id) => id,
+        None => {
+            let free = uuid::Uuid::parse_str(&asset.id).is_ok()
+                && !one("SELECT 1 FROM assets WHERE id = ?1", &asset.id)?;
+            let id = if free {
+                asset.id.clone()
+            } else {
+                uuid::Uuid::new_v4().to_string()
+            };
+            conn.execute(
+                "INSERT INTO assets
+                     (id, project_id, sha256, media_type, size, name, creator, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                params![
+                    id,
+                    project,
+                    asset.sha256,
+                    media_type,
+                    asset.size as i64,
+                    clean_name(&asset.name),
+                    asset.creator,
+                    date(&asset.created_at),
+                    date(&asset.updated_at)
+                ],
+            )?;
+            id
+        }
+    };
+    if asset.seamless {
+        tiles(conn, &id)?;
+    }
+    for source in &asset.sources {
+        let origin = Origin {
+            kind: source.kind,
+            source_id: source.source_id.clone().unwrap_or_default(),
+            discussion_id: source.discussion_id.clone(),
+            prompt: source.prompt.clone(),
+            recipe_json: source.recipe_json.clone(),
+        };
+        add_source(
+            conn,
+            &id,
+            &origin,
+            &source.creator,
+            &date(&source.created_at),
+        )?;
+    }
+    add_tags(conn, &id, &asset.tags)
+}
+
+fn row_to_asset(row: &Row<'_>) -> rusqlite::Result<Asset> {
+    Ok(Asset {
+        id: row.get("id")?,
+        project_id: row.get("project_id")?,
+        name: row.get("name")?,
+        media_type: row.get("media_type")?,
+        size: row.get::<_, i64>("size")?.max(0) as u64,
+        sha256: row.get("sha256")?,
+        tags: Vec::new(),
+        sources: Vec::new(),
+        seamless: row.get("seamless")?,
+        creator: row.get("creator")?,
+        created_at: row.get("created_at")?,
+        updated_at: row.get("updated_at")?,
+    })
+}
+
+fn complete(conn: &Connection, asset: &mut Asset) -> Result<()> {
+    asset.tags = conn
+        .prepare_cached("SELECT tag FROM asset_tags WHERE asset_id = ?1 ORDER BY tag")?
+        .query_map([&asset.id], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut statement = conn.prepare_cached(
+        "SELECT kind, source_id, discussion_id, prompt, recipe_json, creator, created_at
+         FROM asset_sources WHERE asset_id = ?1 ORDER BY id",
+    )?;
+    let sources = statement
+        .query_map([&asset.id], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                AssetSource {
+                    kind: AssetSourceKind::Upload,
+                    source_id: Some(row.get::<_, String>(1)?).filter(|id| !id.is_empty()),
+                    discussion_id: row.get(2)?,
+                    prompt: row.get(3)?,
+                    recipe_json: row.get(4)?,
+                    creator: row.get(5)?,
+                    created_at: row.get(6)?,
+                },
+            ))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    asset.sources = sources
+        .into_iter()
+        .filter_map(|(kind, source)| {
+            Some(AssetSource {
+                kind: AssetSourceKind::parse(&kind)?,
+                ..source
+            })
+        })
+        .collect();
+    Ok(())
+}
+
+pub fn get(conn: &Connection, id: &str) -> Result<Option<Asset>> {
+    let found = conn
+        .query_row("SELECT * FROM assets WHERE id = ?1", [id], row_to_asset)
+        .optional()?;
+    let Some(mut asset) = found else {
+        return Ok(None);
+    };
+    complete(conn, &mut asset)?;
+    Ok(Some(asset))
+}
+
+/// Keep of each origin what this reader may know.
+pub fn redact(asset: &mut Asset, viewer: &Viewer) {
+    let Viewer::Agent {
+        projects,
+        discussions,
+    } = viewer
+    else {
+        return;
+    };
+    if asset
+        .project_id
+        .as_ref()
+        .is_some_and(|project| projects.contains(project))
+    {
+        return;
+    }
+    for source in &mut asset.sources {
+        let own = source
+            .discussion_id
+            .as_ref()
+            .is_some_and(|discussion| discussions.contains(discussion));
+        if !own {
+            source.source_id = None;
+            source.discussion_id = None;
+            source.prompt = None;
+            source.recipe_json = None;
+        }
+    }
+}
+
+fn like(text: &str) -> String {
+    let escaped = text
+        .replace('\\', "\\\\")
+        .replace('%', "\\%")
+        .replace('_', "\\_");
+    format!("%{escaped}%")
+}
+
+/// `(?, ?)`, or a list no value is in.
+fn marks(count: usize) -> String {
+    if count == 0 {
+        "(NULL)".into()
+    } else {
+        format!("({})", vec!["?"; count].join(","))
+    }
+}
+
+/// Newest first. A prompt the reader may not see is not searched either.
+pub fn list(conn: &Connection, filter: &AssetFilter, viewer: &Viewer) -> Result<AssetPage> {
+    let mut sql = String::from("SELECT a.* FROM assets a WHERE 1 = 1");
+    let mut values: Vec<Value> = Vec::new();
+    let text = |value: &str| Value::Text(value.to_string());
+    if let Some(spaces) = &filter.spaces {
+        let named: Vec<&String> = spaces.iter().flatten().collect();
+        let general = spaces.iter().any(Option::is_none);
+        sql.push_str(&format!(
+            " AND (a.project_id IN {}{})",
+            marks(named.len()),
+            if general {
+                " OR a.project_id IS NULL"
+            } else {
+                ""
+            }
+        ));
+        values.extend(named.into_iter().map(|id| text(id)));
+    }
+    if let Some(kind) = filter.media_type.as_deref().filter(|kind| !kind.is_empty()) {
+        if kind.contains('/') {
+            sql.push_str(" AND a.media_type = ?");
+            values.push(text(kind));
+        } else {
+            sql.push_str(" AND a.media_type LIKE ? ESCAPE '\\'");
+            values.push(text(&like(&format!("{kind}/"))[1..]));
+        }
+    }
+    if let Some(source) = filter.source {
+        sql.push_str(
+            " AND EXISTS (SELECT 1 FROM asset_sources s WHERE s.asset_id = a.id AND s.kind = ?)",
+        );
+        values.push(text(source.as_str()));
+    }
+    if let Some(tag) = filter.tag.as_deref().filter(|tag| !tag.trim().is_empty()) {
+        sql.push_str(
+            " AND EXISTS (SELECT 1 FROM asset_tags t WHERE t.asset_id = a.id AND t.tag = ?)",
+        );
+        values.push(text(&tag.trim().to_lowercase()));
+    }
+    if let Some(min) = filter.min_size {
+        sql.push_str(" AND a.size >= ?");
+        values.push(Value::Integer(i64::try_from(min).unwrap_or(i64::MAX)));
+    }
+    if let Some(max) = filter.max_size {
+        sql.push_str(" AND a.size <= ?");
+        values.push(Value::Integer(i64::try_from(max).unwrap_or(i64::MAX)));
+    }
+    for word in filter
+        .query
+        .as_deref()
+        .unwrap_or_default()
+        .split_whitespace()
+    {
+        let word = like(word);
+        sql.push_str(
+            " AND (a.name LIKE ? ESCAPE '\\'
+              OR EXISTS (SELECT 1 FROM asset_tags t
+                  WHERE t.asset_id = a.id AND t.tag LIKE ? ESCAPE '\\')
+              OR EXISTS (SELECT 1 FROM asset_sources s
+                  WHERE s.asset_id = a.id AND s.prompt LIKE ? ESCAPE '\\'",
+        );
+        values.extend([text(&word), text(&word), text(&word)]);
+        if let Viewer::Agent {
+            projects,
+            discussions,
+        } = viewer
+        {
+            sql.push_str(&format!(
+                " AND (a.project_id IN {} OR s.discussion_id IN {})",
+                marks(projects.len()),
+                marks(discussions.len())
+            ));
+            values.extend(projects.iter().chain(discussions).map(|id| text(id)));
+        }
+        sql.push_str("))");
+    }
+    if let Some((at, id)) = filter.cursor.as_deref().and_then(|c| c.split_once('|')) {
+        sql.push_str(" AND (a.created_at < ? OR (a.created_at = ? AND a.id > ?))");
+        values.extend([text(at), text(at), text(id)]);
+    }
+    let limit = filter.limit.clamp(1, MAX_PAGE);
+    sql.push_str(" ORDER BY a.created_at DESC, a.id LIMIT ?");
+    values.push(Value::Integer(limit as i64 + 1));
+    let mut assets = conn
+        .prepare(&sql)?
+        .query_map(params_from_iter(values), row_to_asset)?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let more = assets.len() > limit;
+    assets.truncate(limit);
+    for asset in &mut assets {
+        complete(conn, asset)?;
+        redact(asset, viewer);
+    }
+    let next_cursor = assets
+        .last()
+        .filter(|_| more)
+        .map(|last| format!("{}|{}", last.created_at, last.id));
+    Ok(AssetPage {
+        assets,
+        next_cursor,
+    })
+}
+
+/// Rename and, when given, replace the tags.
+pub fn update(
+    conn: &Connection,
+    id: &str,
+    name: Option<&str>,
+    tags: Option<&[String]>,
+    now: DateTime<Utc>,
+) -> Result<Option<Asset>> {
+    let tx = conn.unchecked_transaction()?;
+    let changed = tx.execute(
+        "UPDATE assets SET name = COALESCE(?2, name), updated_at = ?3 WHERE id = ?1",
+        params![id, name.map(clean_name), now.to_rfc3339()],
+    )?;
+    if changed > 0 {
+        if let Some(tags) = tags {
+            tx.execute("DELETE FROM asset_tags WHERE asset_id = ?1", [id])?;
+            add_tags(&tx, id, tags)?;
+        }
+    }
+    tx.commit()?;
+    get(conn, id)
+}
+
+fn is_named(conn: &Connection, sha256: &str) -> Result<bool> {
+    Ok(conn
+        .query_row("SELECT 1 FROM assets WHERE sha256 = ?1", [sha256], |_| {
+            Ok(())
+        })
+        .optional()?
+        .is_some())
+}
+
+/// Remove the bytes no space names any more.
+fn drop_unnamed(conn: &Connection, root: &Path, sha256: &str) -> Result<bool> {
+    if is_named(conn, sha256)? {
+        return Ok(false);
+    }
+    Ok(std::fs::remove_file(asset_store::path_of(root, sha256)?).is_ok())
+}
+
+pub fn delete(conn: &Connection, root: &Path, id: &str) -> Result<bool> {
+    let sha256: Option<String> = conn
+        .query_row("SELECT sha256 FROM assets WHERE id = ?1", [id], |row| {
+            row.get(0)
+        })
+        .optional()?;
+    let Some(sha256) = sha256 else {
+        return Ok(false);
+    };
+    conn.execute("DELETE FROM assets WHERE id = ?1", [id])?;
+    drop_unnamed(conn, root, &sha256)?;
+    Ok(true)
+}
+
+/// Remove, among old files, those no row names (a crash between a file and its row).
+pub fn sweep(conn: &Connection, root: &Path, old: &[String]) -> Result<usize> {
+    let mut removed = 0;
+    for sha256 in old {
+        removed += usize::from(drop_unnamed(conn, root, sha256)?);
+    }
+    Ok(removed)
+}
+
+/// Where the result of a generation is, `None` while nothing was tried.
+pub fn place_of_job(conn: &Connection, job_id: &str) -> Result<Option<LibraryPlace>> {
+    let id: Option<String> = conn
+        .query_row(
+            "SELECT asset_id FROM asset_sources WHERE kind = 'media_job' AND source_id = ?1
+             ORDER BY id LIMIT 1",
+            [job_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if id.is_some() {
+        return Ok(Some(LibraryPlace { id, error: None }));
+    }
+    let error: Option<String> = conn
+        .query_row(
+            "SELECT library_error FROM media_jobs WHERE id = ?1",
+            [job_id],
+            |row| row.get(0),
+        )
+        .optional()?
+        .flatten();
+    Ok(error.map(|error| LibraryPlace {
+        id: None,
+        error: Some(error),
+    }))
+}
+
+pub fn note_job_error(conn: &Connection, job_id: &str, error: &str) -> Result<()> {
+    conn.execute(
+        "UPDATE media_jobs SET library_error = ?2 WHERE id = ?1",
+        params![job_id, error],
+    )?;
+    Ok(())
+}
+
+pub fn project_of_discussion(conn: &Connection, discussion_id: &str) -> Result<Option<String>> {
+    Ok(conn
+        .query_row(
+            "SELECT project_id FROM discussions WHERE id = ?1",
+            [discussion_id],
+            |row| row.get(0),
+        )
+        .optional()?
+        .flatten())
+}
+
+pub fn project_of_file(conn: &Connection, file_id: &str) -> Result<Option<String>> {
+    Ok(conn
+        .query_row(
+            "SELECT d.project_id FROM context_files f JOIN discussions d ON d.id = f.discussion_id
+             WHERE f.id = ?1",
+            [file_id],
+            |row| row.get(0),
+        )
+        .optional()?
+        .flatten())
+}
+
+/// A discussion's file, ready to be copied into the library.
+pub struct DiscussionFile {
+    pub name: String,
+    pub disk_path: String,
+    pub origin: Origin,
+}
+
+/// `None` when there is no such file, or none with bytes on disk. A generated one says
+/// what it was asked with, a frame which clip it was taken from.
+pub fn discussion_file(conn: &Connection, file_id: &str) -> Result<Option<DiscussionFile>> {
+    let found = conn
+        .query_row(
+            "SELECT f.filename, f.disk_path, f.discussion_id, f.extracted_from_asset_id,
+                    j.id, j.prompt, j.recipe_json
+             FROM context_files f LEFT JOIN media_jobs j ON j.context_file_id = f.id
+             WHERE f.id = ?1 AND f.disk_path IS NOT NULL",
+            [file_id],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                    row.get::<_, Option<String>>(3)?,
+                    row.get::<_, Option<String>>(4)?,
+                    row.get::<_, Option<String>>(5)?,
+                    row.get::<_, Option<String>>(6)?,
+                ))
+            },
+        )
+        .optional()?;
+    Ok(found.map(
+        |(name, disk_path, discussion_id, clip, job, prompt, recipe_json)| {
+            let (kind, source_id) = match (job, clip) {
+                (Some(job), _) => (AssetSourceKind::MediaJob, job),
+                (None, Some(clip)) => (AssetSourceKind::Extraction, clip),
+                (None, None) => (AssetSourceKind::DiscussionFile, file_id.to_string()),
+            };
+            DiscussionFile {
+                name,
+                disk_path,
+                origin: Origin {
+                    kind,
+                    source_id,
+                    discussion_id,
+                    prompt,
+                    recipe_json,
+                },
+            }
+        },
+    ))
+}
+
+pub fn usage(conn: &Connection, project: Option<&str>, limits: AssetLimits) -> Result<AssetUsage> {
+    let (files, bytes) = conn.query_row(
+        "SELECT COUNT(*), COALESCE(SUM(size), 0) FROM assets WHERE project_id IS ?1",
+        params![project],
+        |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
+    )?;
+    Ok(AssetUsage {
+        project_id: project.map(str::to_string),
+        files: files.max(0) as u64,
+        bytes: bytes.max(0) as u64,
+        limits,
+    })
+}
+
+#[cfg(all(test, feature = "full-tests"))]
+#[path = "assets_test.rs"]
+mod assets_test;

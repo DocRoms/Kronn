@@ -2913,18 +2913,33 @@ pub(crate) async fn export_data(State(state): State<AppState>) -> Response {
         .filter_map(|record| Some((record.id.clone(), record.disk_path.clone()?)))
         .collect();
     // The blobs are read from disk: off the async workers.
+    let limits = crate::api::assets::limits(&state).await;
+    let assets = match state.db.with_read_conn(crate::db::assets::all).await {
+        Ok(assets) => assets,
+        Err(e) => {
+            return (StatusCode::INTERNAL_SERVER_ERROR, format!("DB error: {e}")).into_response()
+        }
+    };
     let zipped = tokio::task::spawn_blocking(move || {
-        build_export_zip(&data_json, &config_toml, recovery_code.as_deref(), &blobs)
+        export_to_disk(
+            &data_json,
+            &config_toml,
+            recovery_code.as_deref(),
+            &blobs,
+            assets,
+            limits,
+        )
     })
     .await
     .unwrap_or_else(|e| Err(format!("ZIP task failed: {e}")));
-    let bytes = match zipped {
-        Ok(b) => b,
+    let (archive, size, missing_files) = match zipped {
+        Ok(done) => done,
         Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, e).into_response(),
     };
     let mut response = Response::builder()
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, "application/zip")
+        .header(header::CONTENT_LENGTH, size)
         .header(
             header::CONTENT_DISPOSITION,
             "attachment; filename=\"kronn-export.zip\"",
@@ -2937,11 +2952,12 @@ pub(crate) async fn export_data(State(state): State<AppState>) -> Response {
     let warnings: Vec<&str> = export_warning
         .into_iter()
         .chain((locked_rows > 0).then_some("locked-secrets-not-exported"))
+        .chain((missing_files > 0).then_some("library-files-missing"))
         .collect();
     if !warnings.is_empty() {
         response = response.header("X-Kronn-Export-Warning", warnings.join(","));
     }
-    response.body(Body::from(bytes)).unwrap()
+    response.body(archive).unwrap()
 }
 
 /// The recovery code to bundle (only a blob verified for the key in use) and,
@@ -2972,19 +2988,90 @@ fn export_recovery_code(
     }
 }
 
-/// Assemble the export ZIP: data.json + config.toml (+ recovery.key when the
-/// user configured a recovery passphrase, + one `context-files/<id>` entry per
-/// `(id, disk path)` of `context_blobs`). Factored out of the handler so the
-/// archive layout is unit-testable.
+/// The archive, written to a private file and streamed from it: a library of several GB
+/// never sits in memory. The file goes with the response.
+fn export_to_disk(
+    data_json: &str,
+    config_toml: &str,
+    recovery_code: Option<&str>,
+    context_blobs: &[(String, String)],
+    assets: Vec<crate::models::Asset>,
+    limits: crate::models::AssetLimits,
+) -> Result<(Body, u64, usize), String> {
+    use crate::core::asset_store;
+    let failed = |e: &dyn std::fmt::Display| format!("Export failed: {e}");
+    let root = asset_store::root().map_err(|e| failed(&e))?;
+    let library = crate::api::library_archive::LibraryExport::new(&root, assets);
+    let attached: u64 = context_blobs
+        .iter()
+        .filter_map(|(_, path)| std::fs::metadata(path).ok())
+        .map(|meta| meta.len())
+        .sum();
+    asset_store::check_space(
+        &root,
+        library.bytes() + attached + data_json.len() as u64,
+        limits,
+    )
+    .map_err(|e| failed(&e))?;
+    let (waiting, file) = asset_store::WaitingFile::create(&root).map_err(|e| failed(&e))?;
+    write_export_zip(
+        std::io::BufWriter::new(&file),
+        data_json,
+        config_toml,
+        recovery_code,
+        context_blobs,
+        Some((&root, &library)),
+    )?;
+    let size = file.metadata().map_err(|e| failed(&e))?.len();
+    let reader = waiting.reader().map_err(|e| failed(&e))?;
+    let chunks = futures::StreamExt::map(
+        tokio_util::io::ReaderStream::with_capacity(tokio::fs::File::from_std(reader), 256 * 1024),
+        move |chunk| {
+            // Held until the last byte is sent, then removed.
+            let _held = &waiting;
+            chunk
+        },
+    );
+    Ok((Body::from_stream(chunks), size, library.missing))
+}
+
+/// [`write_export_zip`] in memory, without a library.
+#[cfg(test)]
 fn build_export_zip(
     data_json: &str,
     config_toml: &str,
     recovery_code: Option<&str>,
     context_blobs: &[(String, String)],
 ) -> Result<Vec<u8>, String> {
-    let mut buf = std::io::Cursor::new(Vec::new());
+    let mut out = std::io::Cursor::new(Vec::new());
+    write_export_zip(
+        &mut out,
+        data_json,
+        config_toml,
+        recovery_code,
+        context_blobs,
+        None,
+    )?;
+    Ok(out.into_inner())
+}
+
+/// Assemble the export ZIP: data.json + config.toml (+ recovery.key when the
+/// user configured a recovery passphrase, + one `context-files/<id>` entry per
+/// `(id, disk path)` of `context_blobs`, + the library). Factored out of the handler so the
+/// archive layout is unit-testable.
+fn write_export_zip<W: std::io::Write + std::io::Seek>(
+    out: W,
+    data_json: &str,
+    config_toml: &str,
+    recovery_code: Option<&str>,
+    context_blobs: &[(String, String)],
+    library: Option<(
+        &std::path::Path,
+        &crate::api::library_archive::LibraryExport,
+    )>,
+) -> Result<(), String> {
     {
-        let mut zip = zip::ZipWriter::new(&mut buf);
+        let mut zip = zip::ZipWriter::new(out);
         let options = zip::write::SimpleFileOptions::default()
             .compression_method(zip::CompressionMethod::Deflated);
 
@@ -3021,10 +3108,16 @@ fn build_export_zip(
             .map_err(|e| format!("ZIP write error: {}", e))?;
         }
 
-        zip.finish()
+        if let Some((root, library)) = library {
+            library.write(root, &mut zip)?;
+        }
+
+        let mut out = zip
+            .finish()
             .map_err(|e| format!("ZIP finish error: {}", e))?;
+        std::io::Write::flush(&mut out).map_err(|e| format!("ZIP write error: {}", e))?;
     }
-    Ok(buf.into_inner())
+    Ok(())
 }
 
 /// Keep a recovery blob carried by an imported backup: it wraps the SOURCE
@@ -3384,6 +3477,10 @@ pub async fn do_import_db(
         .with_conn(move |conn| {
             let tx = conn.unchecked_transaction()?;
             let github = crate::db::github_connections::snapshot_rows(&tx)?;
+            // The library is added to, never replaced: a project that comes back keeps
+            // its files.
+            let coming_back: Vec<String> = projects.iter().map(|p| p.id.clone()).collect();
+            let library = crate::db::assets::set_aside(&tx, &coming_back)?;
             if !stmts.is_empty() {
                 tx.execute_batch(&format!("{};", stmts.join("; ")))?;
             }
@@ -3393,6 +3490,7 @@ pub async fn do_import_db(
             for p in &projects {
                 crate::db::projects::insert_project(&tx, p).map_err(|e| fail("project", e))?;
             }
+            crate::db::assets::put_back(&tx, &library).map_err(|e| fail("library", e))?;
             let dropped_github = crate::db::github_connections::restore_rows(&tx, &github)?;
             for d in &discussions {
                 if let Err(e) = crate::db::discussions::insert_discussion(&tx, d) {
@@ -3700,8 +3798,8 @@ type ExtractedArchive = (DbExport, Option<AppConfig>, Option<String>, ContextBlo
 /// within `ZIP_CAP_CONTEXT_BLOBS_TOTAL`, and only entries a `has_blob` row of
 /// data.json names are read at all. Going over either cap is a hard error:
 /// silently dropping bytes would hand back a restore that looks complete.
-fn read_context_blobs(
-    archive: &mut zip::ZipArchive<std::io::Cursor<&[u8]>>,
+fn read_context_blobs<R: std::io::Read + std::io::Seek>(
+    archive: &mut zip::ZipArchive<R>,
     data: &DbExport,
     per_file_cap: u64,
     total_cap: u64,
@@ -3744,10 +3842,16 @@ fn read_context_blobs(
     Ok(blobs)
 }
 
+#[cfg(test)]
 fn extract_zip(file_bytes: &[u8]) -> Result<ExtractedArchive, String> {
     let cursor = std::io::Cursor::new(file_bytes);
     let mut archive = zip::ZipArchive::new(cursor).map_err(|e| format!("Invalid ZIP: {}", e))?;
+    extract_archive(&mut archive)
+}
 
+fn extract_archive<R: std::io::Read + std::io::Seek>(
+    archive: &mut zip::ZipArchive<R>,
+) -> Result<ExtractedArchive, String> {
     // Read data.json (required)
     let data: DbExport = {
         let mut f = archive
@@ -3778,7 +3882,7 @@ fn extract_zip(file_bytes: &[u8]) -> Result<ExtractedArchive, String> {
     };
 
     let context_blobs = read_context_blobs(
-        &mut archive,
+        archive,
         &data,
         ZIP_CAP_CONTEXT_BLOB,
         ZIP_CAP_CONTEXT_BLOBS_TOTAL,
@@ -3787,14 +3891,51 @@ fn extract_zip(file_bytes: &[u8]) -> Result<ExtractedArchive, String> {
     Ok((data, imported_config, recovery_code, context_blobs))
 }
 
+/// The upload, received on disk: an archive may hold several GB of library.
+async fn receive_upload(
+    limits: crate::models::AssetLimits,
+    mut field: axum::extract::multipart::Field<'_>,
+) -> anyhow::Result<crate::core::asset_store::Received> {
+    use crate::core::asset_store::{root, Incoming};
+    // Only the disk bounds it, as it bounds what the archive restores.
+    let limits = crate::models::AssetLimits {
+        file_mb: u32::MAX,
+        ..limits
+    };
+    let mut incoming = Incoming::open(&root()?, limits)?;
+    while let Some(chunk) = field.chunk().await? {
+        incoming.write(&chunk)?;
+    }
+    incoming.finish()
+}
+
+type FullArchive = (ExtractedArchive, crate::api::library_archive::LibraryImport);
+
+/// Everything is read and checked here, before anything changes.
+fn open_archive(
+    upload: &crate::core::asset_store::Received,
+    limits: crate::models::AssetLimits,
+) -> Result<FullArchive, String> {
+    let file = upload
+        .reader()
+        .map_err(|e| format!("Failed to read upload: {e}"))?;
+    let mut archive = zip::ZipArchive::new(std::io::BufReader::new(file))
+        .map_err(|e| format!("Invalid ZIP: {e}"))?;
+    let extracted = extract_archive(&mut archive)?;
+    let root = crate::core::asset_store::root().map_err(|e| e.to_string())?;
+    let library = crate::api::library_archive::read(&mut archive, &root, limits)?;
+    Ok((extracted, library))
+}
+
 /// POST /api/config/import — accepts ZIP (multipart) or JSON (legacy)
 pub(crate) async fn import_data(
     State(state): State<AppState>,
     mut multipart: Multipart,
 ) -> Json<ApiResponse<ImportResult>> {
     // Read the uploaded file
-    let file_bytes = match multipart.next_field().await {
-        Ok(Some(field)) => match field.bytes().await {
+    let limits = crate::api::assets::limits(&state).await;
+    let upload = match multipart.next_field().await {
+        Ok(Some(field)) => match receive_upload(limits, field).await {
             Ok(b) => b,
             Err(e) => {
                 return Json(ApiResponse::err_coded(
@@ -3818,15 +3959,18 @@ pub(crate) async fn import_data(
     };
 
     // Detect format: ZIP (starts with PK\x03\x04) or JSON legacy
-    let is_zip = file_bytes.len() >= 4
-        && file_bytes[0] == b'P'
-        && file_bytes[1] == b'K'
-        && file_bytes[2] == 0x03
-        && file_bytes[3] == 0x04;
+    let mut head = [0u8; 4];
+    let is_zip = upload
+        .reader()
+        .and_then(|mut file| std::io::Read::read_exact(&mut file, &mut head))
+        .is_ok()
+        && head == *b"PK\x03\x04";
 
     if is_zip {
-        // Extract ZIP (sync — no await needed, avoids Send issues with zip reader)
-        let (data, imported_config, recovery_code, context_blobs) = match extract_zip(&file_bytes) {
+        let opened = tokio::task::spawn_blocking(move || open_archive(&upload, limits))
+            .await
+            .unwrap_or_else(|e| Err(format!("Import aborted, nothing was changed: {e}")));
+        let ((data, imported_config, recovery_code, context_blobs), library) = match opened {
             Ok(r) => r,
             Err(e) => return Json(ApiResponse::err_coded(ApiErrorCode::SetupArchive, e)),
         };
@@ -3836,6 +3980,21 @@ pub(crate) async fn import_data(
             Ok(r) => r,
             Err(e) => return Json(ApiResponse::err_coded(ApiErrorCode::SetupImport, e)),
         };
+
+        // After the projects it belongs to.
+        if !library.assets.is_empty() {
+            let restored = state
+                .db
+                .with_conn(move |conn| {
+                    crate::db::assets::restore(conn, &library.assets, &library.files)
+                })
+                .await;
+            if let Err(e) = restored {
+                result.warnings.push(format!(
+                    "The files of the library were not restored: {e}. Import this archive again"
+                ));
+            }
+        }
 
         // Merge config if present
         if let Some(cfg) = imported_config {
@@ -3856,7 +4015,16 @@ pub(crate) async fn import_data(
         Json(ApiResponse::ok(result))
     } else {
         // Legacy JSON import (v2 compat)
-        let data: DbExport = match serde_json::from_slice(&file_bytes) {
+        let read = upload
+            .reader()
+            .map_err(serde_json::Error::io)
+            .and_then(|file| {
+                serde_json::from_reader(std::io::Read::take(
+                    std::io::BufReader::new(file),
+                    ZIP_CAP_DATA_JSON,
+                ))
+            });
+        let data: DbExport = match read {
             Ok(d) => d,
             Err(e) => {
                 return Json(ApiResponse::err_coded(

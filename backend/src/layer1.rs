@@ -18,6 +18,7 @@
 
 pub mod api {
     pub use kronn_agents::api::*;
+    pub mod assets;
     pub mod comfyui;
     pub mod discover;
     pub mod discussion_important;

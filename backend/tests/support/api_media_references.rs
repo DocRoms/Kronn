@@ -1356,6 +1356,7 @@ async fn twelve_texts_make_twelve_pictures_one_sheet_and_one_notice() {
         assert_eq!(item["index"], at + 1);
         assert_eq!(item["seed"], 100 + at as u64);
         assert_eq!(item["took_ms"], 3500);
+        assert!(item["library"]["id"].is_string(), "{item}");
     }
     assert_eq!(batch_notices(&state).await, 1);
 
@@ -1469,11 +1470,10 @@ async fn a_batch_whose_source_died_is_finished_later_with_the_same_seeds() {
     let expected: Vec<_> = (before..12)
         .map(|n| (100 + n, format!("bone {n}")))
         .collect();
-    assert_eq!(
-        comfy.sent(),
-        expected,
-        "only the missing ones, as first asked"
-    );
+    // Two go at once: either may arrive first.
+    let mut sent = comfy.sent();
+    sent.sort_unstable();
+    assert_eq!(sent, expected, "only the missing ones, as first asked");
     assert_eq!(batch_notices(&state).await, 2, "one for each round");
     assert_ne!(done["contact_sheet_file_id"], old_sheet);
     let sheets: i64 = state

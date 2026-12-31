@@ -207,6 +207,8 @@ pub struct MediaJobView {
     /// Message the finished asset hangs from.
     pub message_id: Option<String>,
     pub context_file_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub library: Option<crate::models::LibraryPlace>,
     pub width: Option<u32>,
     pub height: Option<u32>,
     pub duration_ms: Option<u64>,
@@ -1099,11 +1101,16 @@ pub async fn get_job(
             let Some(job) = media_jobs::get(conn, &lookup)? else {
                 return Ok(None);
             };
-            Ok(Some((job, super::media_offer::open(conn, &lookup)?)))
+            let library = crate::db::assets::place_of_job(conn, &lookup)?;
+            Ok(Some((
+                job,
+                super::media_offer::open(conn, &lookup)?,
+                library,
+            )))
         })
         .await
     {
-        Ok(Some((job, paid_offer))) => Json(ApiResponse::ok(MediaJobView {
+        Ok(Some((job, paid_offer, library))) => Json(ApiResponse::ok(MediaJobView {
             requested: MediaJobSettings {
                 model: job.params.model,
                 duration_secs: job.params.duration_secs,
@@ -1127,6 +1134,7 @@ pub async fn get_job(
             moved_from: job.params.fallback_from,
             paid_offer,
             context_file_id: job.context_file_id,
+            library,
             width: job.rendered.width,
             height: job.rendered.height,
             duration_ms: job.rendered.duration_ms,

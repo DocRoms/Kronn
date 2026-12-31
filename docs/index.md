@@ -172,6 +172,8 @@ This folder is the project's living knowledge base, shared by humans and AI agen
   advertises instead of discovering its limits from a refusal. See
   [HTTP-agent capabilities](architecture/http-agent-capabilities.md) and
   [media generation](architecture/media-generation.md).
+- The library keeps every generated or added file, per project and in General, and agents
+  export them to their project. See [file library](architecture/file-library.md).
 - See the concise [`CHANGELOG.md`](../CHANGELOG.md) for 0.13.0 and
   [`releases/`](releases/) for older release history, including the 0.12.0
   collection-sidebar contract, named external connections and the project

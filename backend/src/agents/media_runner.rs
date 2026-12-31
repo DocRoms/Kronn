@@ -603,6 +603,11 @@ pub async fn run_loop(state: crate::AppState) {
         Ok(count) => tracing::info!(count, "media jobs reclaimed after restart"),
         Err(e) => tracing::warn!(error = %e, "media job reclaim failed"),
     }
+    match crate::api::assets::sweep(&state).await {
+        Ok(0) => {}
+        Ok(count) => tracing::info!(count, "library files no row names removed"),
+        Err(e) => tracing::warn!(error = %e, "library sweep failed"),
+    }
 
     let client = match reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(10))
@@ -697,6 +702,9 @@ pub async fn tick(state: &crate::AppState, client: &reqwest::Client) -> Result<(
                 tracing::warn!(job = %job.id, error = %e, "no other source could be offered");
             }
         }
+        if outcome.is_ok() {
+            keep_in_library(state, &job.id).await;
+        }
         // Published from the STORED job after every durable transition — the
         // advance may have written a handle, a cost or an error the local copy
         // does not carry. Going through the single point guarantees the
@@ -710,6 +718,57 @@ pub async fn tick(state: &crate::AppState, client: &reqwest::Client) -> Result<(
         result?;
     }
     crate::api::media_batch::close_finished(state, refused_before_acceptance).await
+}
+
+/// KT-2074: a finished generation also goes to the library of its discussion's project,
+/// or to General. A library that refuses it takes nothing away from the discussion: the
+/// reason is kept, and the file can be added again without paying twice.
+async fn keep_in_library(state: &crate::AppState, job_id: &str) {
+    let lookup = job_id.to_string();
+    let read = state
+        .db
+        .with_read_conn(move |conn| {
+            let Some(file) = media_jobs::get(conn, &lookup)?
+                .filter(|job| job.status == MediaJobStatus::Completed)
+                .and_then(|job| job.context_file_id)
+            else {
+                return Ok(None);
+            };
+            let project = crate::db::assets::project_of_file(conn, &file)?;
+            Ok(Some((file, project)))
+        })
+        .await;
+    let kept = match read {
+        Ok(None) => return,
+        Ok(Some((file, project))) => {
+            crate::api::assets::keep_discussion_file(
+                state,
+                &file,
+                project,
+                None,
+                Vec::new(),
+                "media".into(),
+            )
+            .await
+        }
+        Err(error) => Err(error),
+    };
+    let error = match kept {
+        Ok(Some(_)) => return,
+        Ok(None) => "its file is no longer on disk".to_string(),
+        Err(error) => {
+            tracing::warn!(job = %job_id, error = %error, "generation not added to the library");
+            error.to_string()
+        }
+    };
+    let id = job_id.to_string();
+    let noted = state
+        .db
+        .with_conn(move |conn| crate::db::assets::note_job_error(conn, &id, &error))
+        .await;
+    if let Err(error) = noted {
+        tracing::warn!(job = %job_id, error = %error, "library refusal not recorded");
+    }
 }
 
 /// KT-1706 — whether `reason` is a refusal that came BEFORE the source accepted
