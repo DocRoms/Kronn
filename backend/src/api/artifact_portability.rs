@@ -19,8 +19,10 @@ use crate::{models::*, AppState};
 
 pub const BUNDLE_KIND: &str = "kronn.artifact";
 /// 2 adds bundled custom skills and workflow refs (KT-1446, KT-1448);
-/// version 1 bundles still import.
-pub const BUNDLE_VERSION: u32 = 2;
+/// version 1 bundles still import. 3 adds the files of a page (KT-2521), and is written
+/// only when there are some: an older Kronn would drop them without a word.
+pub const BUNDLE_VERSION: u32 = 3;
+const VERSION_WITHOUT_FILES: u32 = 2;
 pub const MIN_BUNDLE_VERSION: u32 = 1;
 /// Holds a Page at its 24 MiB HTML guard plus its datasets (#252).
 pub const MAX_BUNDLE_BYTES: usize = crate::core::repository_bundles::MAX_BUNDLE_BYTES;
@@ -94,7 +96,15 @@ fn read_page(conn: &Connection, id: &str, with_data: bool) -> Result<ArtifactBun
                 WHERE d.page_id = p.id), 0) ELSE 0 END
          FROM live_pages p JOIN live_page_revisions r ON r.id = p.current_revision_id
          WHERE p.id = ?1", rusqlite::params![&page_id, with_data], |row| row.get(0)).optional()?;
-    let estimated = estimated.ok_or_else(|| anyhow!("Artifact not found: {id}"))?;
+    let weight: i64 = conn.query_row(
+        "SELECT COALESCE(SUM(size_bytes), 0) FROM live_page_revision_files
+         WHERE revision_id = (SELECT current_revision_id FROM live_pages WHERE id = ?1)",
+        [&page_id],
+        |row| row.get(0),
+    )?;
+    let estimated = estimated
+        .map(|html_and_data| html_and_data + weight / 3 * 4)
+        .ok_or_else(|| anyhow!("Artifact not found: {id}"))?;
     if estimated > MAX_BUNDLE_BYTES as i64 {
         bail!("Artifact exceeds the 64 MiB bundle limit");
     }
@@ -167,7 +177,27 @@ fn read_page(conn: &Connection, id: &str, with_data: bool) -> Result<ArtifactBun
         html: revision.html,
         created_by_agent: revision.created_by_agent,
         datasets,
+        files: read_files(&revision.files)?,
     })
+}
+
+fn read_files(files: &[LivePageFile]) -> Result<Vec<ArtifactBundleFile>> {
+    use base64::Engine as _;
+    if files.is_empty() {
+        return Ok(Vec::new());
+    }
+    let root = crate::core::asset_store::root()?;
+    files
+        .iter()
+        .map(|file| {
+            let bytes = std::fs::read(crate::core::asset_store::path_of(&root, &file.sha256)?)
+                .with_context(|| format!("The file '{}' is missing on disk", file.path))?;
+            Ok(ArtifactBundleFile {
+                path: file.path.clone(),
+                base64: base64::engine::general_purpose::STANDARD.encode(bytes),
+            })
+        })
+        .collect()
 }
 
 #[cfg(all(test, feature = "full-tests"))]
@@ -457,12 +487,20 @@ pub(crate) fn export_bundle_masked(
     // KT-2203 — the plugin of each config the steps name travels with them.
     let connection_plugins =
         crate::core::connection_import::connection_plugins(conn, &workflows, &quick_apis)?;
+    let referenced_artifacts: Vec<_> = pages.into_values().collect();
+    let has_files = std::iter::once(&artifact)
+        .chain(&referenced_artifacts)
+        .any(|page| !page.files.is_empty());
     let bundle = ArtifactBundle {
         kind: BUNDLE_KIND.into(),
-        version: BUNDLE_VERSION,
+        version: if has_files {
+            BUNDLE_VERSION
+        } else {
+            VERSION_WITHOUT_FILES
+        },
         exported_at: Utc::now(),
         artifact,
-        referenced_artifacts: pages.into_values().collect(),
+        referenced_artifacts,
         referenced_workflows: workflows,
         referenced_quick_prompts: quick_prompts,
         referenced_quick_apis: quick_apis,
@@ -675,6 +713,7 @@ mod tests {
                 .collect(),
             created_by_agent: None,
             created_at: now,
+files: Vec::new(),
         };
         let tx = conn.unchecked_transaction()?;
         crate::db::live_pages::create_live_page_in_transaction(&tx, &page, &revision, &[], None)?;
@@ -1429,6 +1468,7 @@ mod tests {
                     html: r#"<script type="application/kronn-action" data-action-id="go">{"kind":"workflow","target_id":"wf-src"}</script>"#.into(),
                     created_by_agent: None,
                     created_at: now,
+files: Vec::new(),
                 };
                 let tx = conn.unchecked_transaction()?;
                 crate::db::live_pages::create_live_page_in_transaction(&tx, &page, &revision, &[], None)?;
@@ -1549,6 +1589,7 @@ mod tests {
                         html: html.into(),
                         created_by_agent: None,
                         created_at: now,
+files: Vec::new(),
                     };
                     let summary = crate::models::CreateLivePageDataset {
                         name: "summary".into(),
@@ -1694,6 +1735,7 @@ mod tests {
             html: "<p>board</p>".into(),
             created_by_agent: None,
             created_at: now,
+            files: Vec::new(),
         };
         crate::db::live_pages::create_live_page(&conn, &page, &revision, &[], None).unwrap();
         let publish = r#"[{"name":"p","step_type":{"type":"PublishPageData"},"page_publish":{"page_id":"board-old","writes":[]}}]"#;
@@ -1802,6 +1844,7 @@ mod tests {
             html: "<p>board</p>".into(),
             created_by_agent: None,
             created_at: now,
+            files: Vec::new(),
         };
         let dataset = |name: &str, kind, initial| crate::models::CreateLivePageDataset {
             name: name.into(),

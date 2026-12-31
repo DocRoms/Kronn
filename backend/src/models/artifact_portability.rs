@@ -49,6 +49,18 @@ pub struct ArtifactBundlePage {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(optional, as = "Option<Vec<String>>")]
     pub embed_origins: Vec<String>,
+    /// The files beside the HTML. Omitted when empty, like the origins above.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<ArtifactBundleFile>>")]
+    pub files: Vec<ArtifactBundleFile>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ArtifactBundleFile {
+    pub path: String,
+    /// The bytes, in base64. Their type is found again where they arrive.
+    pub base64: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]

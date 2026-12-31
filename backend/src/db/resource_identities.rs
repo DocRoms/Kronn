@@ -638,6 +638,7 @@ pub mod tests {
             html: "<h1>x</h1>".into(),
             created_by_agent: None,
             created_at: now,
+            files: Vec::new(),
         };
         crate::db::live_pages::create_live_page(conn, &page, &revision, &[], None).unwrap();
     }

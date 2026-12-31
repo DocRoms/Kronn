@@ -282,7 +282,22 @@ fn validate_page(page: &ArtifactBundlePage) -> Result<()> {
         }
     }
     action_dependencies(&page.html)?;
+    // Nothing is written yet: a preview says the same as the import.
+    crate::db::page_files::check_named(&decoded(&page.files)?)?;
     Ok(())
+}
+
+fn decoded(files: &[ArtifactBundleFile]) -> Result<Vec<(String, Vec<u8>)>> {
+    use base64::Engine as _;
+    files
+        .iter()
+        .map(|file| {
+            let bytes = base64::engine::general_purpose::STANDARD
+                .decode(&file.base64)
+                .with_context(|| format!("The file '{}' is not valid base64", file.path))?;
+            Ok((file.path.clone(), bytes))
+        })
+        .collect()
 }
 
 fn parse_resources(request: &ArtifactImportRequest) -> Result<(Vec<Resource>, BundledFiles)> {
@@ -1416,6 +1431,14 @@ fn create_imported_page(
         html: exported.html,
         created_by_agent: exported.created_by_agent,
         created_at: now,
+        files: if exported.files.is_empty() {
+            Vec::new()
+        } else {
+            crate::db::page_files::receive(
+                &crate::core::asset_store::root()?,
+                &decoded(&exported.files)?,
+            )?
+        },
     };
     let datasets: Vec<_> = exported
         .datasets
@@ -1988,6 +2011,7 @@ mod tests {
     #[test]
     fn import_accepts_the_same_page_html_as_create_and_update() {
         let page = |html: String| ArtifactBundlePage {
+            files: Vec::new(),
             id: "page-1".into(),
             title: "Heavy".into(),
             slug: "heavy".into(),
@@ -2019,6 +2043,7 @@ mod tests {
             dedupe_key: None,
         };
         let page = |points| ArtifactBundlePage {
+            files: Vec::new(),
             id: "page-1".into(),
             title: "Series".into(),
             slug: "series".into(),
@@ -2117,5 +2142,122 @@ mod tests {
             None
         )
         .is_err());
+    }
+}
+
+#[cfg(all(test, feature = "full-tests"))]
+mod page_files_tests {
+    use super::*;
+    use crate::db::live_pages::{save_revision_in, RevisionEdit};
+
+    fn asked(content: String) -> ArtifactImportRequest {
+        serde_json::from_value(json!({ "content": content })).unwrap()
+    }
+
+    async fn imported(state: &AppState, content: String) -> ApiResponse<ArtifactImportResult> {
+        let mut request = asked(content);
+        let Json(seen) = preview(State(state.clone()), Json(request.clone())).await;
+        assert!(seen.success, "{:?}", seen.error);
+        request.preview_digest = seen.data.map(|seen| seen.digest);
+        import(State(state.clone()), None, None, Json(request))
+            .await
+            .0
+    }
+
+    /// KT-2521 — a page leaves with its files and comes back with the same bytes; one
+    /// without files is written as before.
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn a_page_travels_with_its_files() {
+        let data = tempfile::tempdir().unwrap();
+        crate::core::child_env::set_var("KRONN_DATA_DIR", data.path());
+        let state = AppState::new_defaults(
+            std::sync::Arc::new(tokio::sync::RwLock::new(
+                crate::core::config::default_config(),
+            )),
+            std::sync::Arc::new(crate::db::Database::open_in_memory().unwrap()),
+            crate::DEFAULT_MAX_CONCURRENT_AGENTS,
+        );
+        let page = |files: Value, version: u32| {
+            json!({
+                "kind": BUNDLE_KIND, "version": version, "exported_at": Utc::now(),
+                "artifact": {
+                    "id": "page-1", "title": "Files", "slug": "files",
+                    "html": "<h1>Files</h1>", "created_by_agent": null, "datasets": [],
+                    "files": files,
+                },
+            })
+            .to_string()
+        };
+        // cHt9 is « p{} ».
+        for (files, why) in [
+            (json!([{"path": "../a.css", "base64": "cHt9"}]), "'..'"),
+            (json!([{"path": "a.css", "base64": "?"}]), "base64"),
+            (
+                json!([{"path": "a.png", "base64": "cHt9"}]),
+                "does not hold",
+            ),
+        ] {
+            let Json(refused) = import(
+                State(state.clone()),
+                None,
+                None,
+                Json(asked(page(files, 3))),
+            )
+            .await;
+            let error = refused.error.unwrap_or_default();
+            assert!(error.contains(why), "{error} / {why}");
+        }
+        let bare = imported(&state, page(json!([]), 2)).await;
+        assert!(bare.success, "{:?}", bare.error);
+        let exported = state
+            .db
+            .with_conn(|conn| {
+                let id: String =
+                    conn.query_row("SELECT id FROM live_pages", [], |row| row.get(0))?;
+                let before = export_bundle(conn, &id)?;
+                assert_eq!(before.version, VERSION_WITHOUT_FILES);
+                assert!(!serde_json::to_string(&before)?.contains("\"files\":"));
+                let root = crate::core::asset_store::root()?;
+                let store = crate::db::page_files::Store {
+                    root: &root,
+                    limits: AssetLimits {
+                        min_free_mb: 0,
+                        ..Default::default()
+                    },
+                };
+                let files = [LivePageFileChange {
+                    path: "css/a.css".into(),
+                    content: Some("p{}".into()),
+                    ..Default::default()
+                }];
+                let edit = RevisionEdit {
+                    files: &files,
+                    ..Default::default()
+                };
+                save_revision_in(conn, &id, &edit, Some(store))?;
+                let bundle = export_bundle(conn, &id)?;
+                crate::db::page_files::delete_page(conn, &root, &id)?;
+                Ok(bundle)
+            })
+            .await
+            .unwrap();
+        assert_eq!(exported.version, BUNDLE_VERSION);
+        let content = serde_json::to_string(&exported).unwrap();
+        let back = imported(&state, content).await;
+        assert!(back.success, "{:?}", back.error);
+        let text = state
+            .db
+            .with_conn(|conn| {
+                let id: String =
+                    conn.query_row("SELECT id FROM live_pages", [], |row| row.get(0))?;
+                let detail = crate::db::live_pages::get_live_page(conn, &id)?.unwrap();
+                let file = &detail.revision.files[0];
+                assert_eq!(file.path, "css/a.css");
+                crate::db::page_files::text_of(&crate::core::asset_store::root()?, file)
+            })
+            .await
+            .unwrap();
+        assert_eq!(text, "p{}");
     }
 }

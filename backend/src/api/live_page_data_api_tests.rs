@@ -580,7 +580,9 @@ async fn save_html(
         State(state.clone()),
         Path("board".into()),
         Json(UpdateLivePageHtmlRequest {
-            html: html.into(),
+            html: Some(html.into()),
+            files: vec![],
+            from_revision_id: None,
             created_by_agent: None,
             base_revision_id: base.map(str::to_owned),
         }),

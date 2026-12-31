@@ -1606,13 +1606,13 @@ TOOLS = [
         "name": "page_get",
         "description": (
             "Read before editing or linking. "
-            "HTML revision, "
-            "datasets, retained points, linked workflows and discussions."
+            "HTML revision, files, datasets, points, workflows, discussions."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
                 "page_id": {"type": "string", "description": "Id or slug."},
+                "path": {"type": "string"},
             },
             "required": ["page_id"],
         },
@@ -1658,16 +1658,17 @@ TOOLS = [
     {
         "name": "page_update_html",
         "description": (
-            "page_get first. Full HTML creates an immutable revision. "
-            "Keeps datasets and history. Rename via slug. "
-            "HTTP(S) links need target=\"_blank\" for Kronn's relay. "
-            "Actions in tool_manual."
+            "page_get first. New immutable revision: whole html, or files to "
+            "change a part. Rename via slug. "
+            "HTTP(S) links need target=\"_blank\" for Kronn's relay. Read tool_manual."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
                 "page_id": {"type": "string", "description": "Id or slug."},
                 "html": {"type": "string"},
+                "files": {"type": "array", "items": {"type": "object"}},
+                "base_revision_id": {"type": "string"},
                 "slug": {"type": "string"},
             },
             "required": ["page_id"],
@@ -2127,7 +2128,7 @@ TOOLS = [
             "Create a CUSTOM profile/persona. Required: `name`, `role`, `avatar`, "
             "`color`, `category` (Technical/Business/Meta), `persona_prompt`. "
             "Optional: `persona_name`, `default_engine`. Bindable via an Agent "
-            "step's `profile_ids`. Returns the created profile incl id."
+            "step's `profile_ids`."
         ),
         "inputSchema": {
             "type": "object",
@@ -2146,7 +2147,7 @@ TOOLS = [
     },
     {
         "name": "profile_update",
-        "description": "Patch a custom profile (load-merge-write; builtins rejected).",
+        "description": "Patch a custom profile (not a builtin).",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -2178,7 +2179,7 @@ TOOLS = [
             "Create a CUSTOM directive. Required: `name`, `description`, `icon`, "
             "`category` (Output/Language), `content`. Optional: `conflicts` (list "
             "of directive ids it's mutually exclusive with). Bindable via an Agent "
-            "step's `directive_ids`. Returns the created directive incl id."
+            "step's `directive_ids`."
         ),
         "inputSchema": {
             "type": "object",
@@ -2195,7 +2196,7 @@ TOOLS = [
     },
     {
         "name": "directive_update",
-        "description": "Patch a custom directive (load-merge-write; builtins rejected).",
+        "description": "Patch a custom directive (not a builtin).",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -8963,6 +8964,8 @@ def _page_selector(args, tool_name):
 def call_page_get(args):
     """Full Page definition plus its workflow and discussion links."""
     encoded = _page_selector(args, "page_get")
+    if args.get("path") is not None:
+        return _page_file(encoded, args["path"])
     detail = _unwrap(_http("GET", f"/api/pages/{encoded}"))
     workflows = _unwrap(_http("GET", f"/api/pages/{encoded}/workflows")) or []
     discussions = _unwrap(_http("GET", f"/api/pages/{encoded}/discussions")) or []
@@ -8970,6 +8973,28 @@ def call_page_get(args):
     result["workflows"] = workflows
     result["discussions"] = discussions
     return result
+
+
+def _page_file(encoded, path):
+    """The text of one file of a page."""
+    if not isinstance(path, str) or not path.strip():
+        raise RuntimeError("page_get: 'path' is the path of a file of this Artifact")
+    request = urllib.request.Request(
+        f"{_backend_url()}/api/pages/{encoded}/files?{urllib.parse.urlencode({'path': path})}"
+    )
+    _authorize(request)
+    try:
+        with urllib.request.urlopen(request, timeout=60) as answer:
+            kind, raw = answer.headers.get("Content-Type") or "", answer.read()
+    except urllib.error.HTTPError as error:
+        with error:
+            if error.code == 404:
+                raise RuntimeError(f"page_get: no file '{path}' in this Artifact") from None
+            raise _http_error(error.code, error.read().decode("utf-8", errors="replace"))
+    try:
+        return {"path": path, "content": raw.decode("utf-8")}
+    except UnicodeDecodeError:
+        raise RuntimeError(f"page_get: '{path}' is not text ({kind}, {len(raw)} bytes)") from None
 
 
 _AUTO_PAGE_CREATES = {}
@@ -9055,6 +9080,30 @@ def call_page_create(args):
 _PAGE_HTML_MAX_BYTES = 24 * 1024 * 1024  # PAGE_HTML_SAFETY_BYTES of PUT /api/pages/{id}/html
 
 
+def _page_file_change(change):
+    """One change of a file. `from_path` names a file of the working folder: its text goes
+    in the revision, anything else goes through the library, as its bytes are checked there."""
+    if "from_path" not in change:
+        return change
+    others = sorted(set(change) - {"path", "from_path"})
+    if others:
+        raise RuntimeError(f"page_update_html: with `from_path`, leave out {', '.join(others)}")
+    source = change["from_path"]
+    with _opened_file("page_update_html", source) as (handle, _name, size):
+        if size > _PAGE_HTML_MAX_BYTES:
+            text = None
+        else:
+            try:
+                text = handle.read(size + 1).decode("utf-8")
+            except UnicodeDecodeError:
+                text = None
+    kept = {"path": change.get("path") or source}
+    if text is not None and "\0" not in text:
+        return {**kept, "content": text}
+    added = call_asset_add({"path": source})
+    return {**kept, "asset_id": added["asset"]["id"]}
+
+
 def call_page_update_html(args):
     """New HTML revision for a Page, and/or a new slug (the old one keeps resolving)."""
     encoded = _page_selector(args, "page_update_html")
@@ -9062,8 +9111,11 @@ def call_page_update_html(args):
     slug = args.get("slug")
     if slug is not None and not isinstance(slug, str):
         raise RuntimeError("page_update_html: 'slug' must be a string")
-    if html is None and slug is None:
-        raise RuntimeError("page_update_html: missing required 'html' (or 'slug' to rename)")
+    files = args.get("files") or []
+    if not isinstance(files, list) or not all(isinstance(each, dict) for each in files):
+        raise RuntimeError("page_update_html: 'files' is a list of changes, one per file")
+    if html is None and slug is None and not files:
+        raise RuntimeError("page_update_html: missing 'html' or 'files' (or 'slug' to rename)")
     # Provided HTML is checked before any write, so a rename never lands alone
     # because of HTML the server would refuse anyway.
     if html is not None:
@@ -9076,12 +9128,15 @@ def call_page_update_html(args):
         result = _unwrap(_http("PATCH", f"/api/pages/{encoded}", {"slug": slug}))
         # Address the page by its id from here, whatever selector was given.
         encoded = urllib.parse.quote(result.get("id") or slug.strip(), safe="")
-    if html is not None:
+    if html is not None or files:
         actor = _agent_type_for_session()
-        body = {
-            "html": html,
-            "created_by_agent": None if actor == "Unknown" else actor,
-        }
+        body = {"created_by_agent": None if actor == "Unknown" else actor}
+        if html is not None:
+            body["html"] = html
+        if files:
+            body["files"] = [_page_file_change(each) for each in files]
+        if args.get("base_revision_id"):
+            body["base_revision_id"] = args["base_revision_id"]
         try:
             return _unwrap(_http("PUT", f"/api/pages/{encoded}/html", body))
         except Exception as error:
@@ -12496,7 +12551,19 @@ TOOL_MANUALS = {
         "`slug` renames the Artifact, alone or with `html`: lowercase ASCII letters, digits and "
         "single '-', unique across every project. The former slug keeps opening the Artifact and "
         "stays reserved for it, so existing links, workflow steps and calls still work.\n\n"
-        "The new revision replaces the whole document. Keep each action block's "
+        "`html` replaces the whole document. `files` changes a part of the Artifact, all together "
+        "or not at all, in one new revision. Each entry has a `path` and exactly one of: `content` "
+        "(the whole text), `replace` (`[{old, new}]`, each `old` found exactly once in the present "
+        "text), `asset_id` (a file of the library, of the Artifact's project or of General: picture, "
+        "sound, font, model), `from_path` (a file of your working folder, read here: nothing to paste; "
+        "a text goes in the revision, anything else also enters the library), `delete: true`. Example: `{page_id, base_revision_id, files: [{path: "
+        "\"index.html\", replace: [{old: \"<h1>One</h1>\", new: \"<h1>Two</h1>\"}]}, {path: "
+        "\"css/style.css\", content: \"h1{color:navy}\"}, {path: \"img/wall.webp\", asset_id: "
+        "\"<library id>\"}]}`. Files not named are kept, also when you send `html` alone. `index.html` "
+        "is the page itself and the only HTML file. Prefer `replace` to sending a long text again. "
+        "`base_revision_id` is `current_revision_id` of page_get: the save is refused if someone "
+        "saved since. `page_get({page_id, path})` reads one text file.\n\n"
+        "Keep each action block's "
         "`data-action-id` and its button's `data-kronn-action` unchanged across "
         "revisions: the reference is what ties a button to its past launches. A block "
         "removed from the HTML keeps its launches as history, marked as coming from an "

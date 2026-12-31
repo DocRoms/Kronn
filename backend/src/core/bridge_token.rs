@@ -769,6 +769,7 @@ pub const BRIDGE_ROUTES: &[BridgeRoute] = &[
         Write,
         &[("id", G)],
     ),
+    r("GET", "/api/pages/{id}/files", Read, &[("id", G)]),
     r("GET", "/api/pages/{id}/workflows", Read, &[("id", G)]),
     r("GET", "/api/pages/{id}/discussions", Read, &[("id", G)]),
     r("GET", "/api/assets", Read, &[]),

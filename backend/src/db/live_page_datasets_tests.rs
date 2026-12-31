@@ -37,6 +37,7 @@ fn page(conn: &Connection) {
         html: HTML.into(),
         created_by_agent: None,
         created_at: now,
+        files: Vec::new(),
     };
     let dataset = |name: &str, kind| CreateLivePageDataset {
         name: name.into(),

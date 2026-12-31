@@ -1,4 +1,4 @@
-// KT-2074 — the three limits of the library, in MB. They apply at once, remove nothing,
+// KT-2074 — the limits of the library and of the files of an Artifact, in MB. They apply at once, remove nothing,
 // and only a person can change them.
 import { useEffect, useState } from 'react';
 import { assets as assetsApi } from '../../lib/api';
@@ -15,6 +15,8 @@ interface Props {
 const FIELDS: { key: keyof AssetLimits; label: string; min: number }[] = [
   { key: 'file_mb', label: 'settings.library.file', min: 1 },
   { key: 'scope_mb', label: 'settings.library.space', min: 1 },
+  { key: 'page_file_mb', label: 'settings.library.pageFile', min: 1 },
+  { key: 'page_mb', label: 'settings.library.page', min: 1 },
   { key: 'min_free_mb', label: 'settings.library.free', min: 0 },
 ];
 
@@ -24,6 +26,7 @@ export function AssetLimitsSetting({ toast, t }: Props) {
 
   const show = (limits: AssetLimits) => setDraft({
     file_mb: String(limits.file_mb), scope_mb: String(limits.scope_mb), min_free_mb: String(limits.min_free_mb),
+    page_file_mb: String(limits.page_file_mb), page_mb: String(limits.page_mb),
   });
 
   useEffect(() => {
@@ -37,14 +40,18 @@ export function AssetLimitsSetting({ toast, t }: Props) {
   const save = async () => {
     if (!draft) return;
     const number = (key: keyof AssetLimits) => Number(draft[key] || 'none');
-    const [file, space, free] = [number('file_mb'), number('scope_mb'), number('min_free_mb')] as const;
-    if ([file, space, free].some(value => !Number.isInteger(value) || value < 0) || file < 1 || space < file) {
+    const asked: AssetLimits = {
+      file_mb: number('file_mb'), scope_mb: number('scope_mb'), min_free_mb: number('min_free_mb'),
+      page_file_mb: number('page_file_mb'), page_mb: number('page_mb'),
+    };
+    const whole = FIELDS.every(({ key, min }) => Number.isInteger(asked[key]) && asked[key] >= min);
+    if (!whole || asked.scope_mb < asked.file_mb || asked.page_mb < asked.page_file_mb) {
       toast(t('settings.library.invalid'), 'error');
       return;
     }
     setSaving(true);
     try {
-      show(await assetsApi.setLimits({ file_mb: file, scope_mb: space, min_free_mb: free }));
+      show(await assetsApi.setLimits(asked));
       toast(t('settings.library.saved'), 'success');
     } catch (cause) {
       toast(refusalWithFallback(cause), 'error');

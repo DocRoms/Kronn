@@ -5,6 +5,8 @@ fn limits() -> AssetLimits {
         file_mb: 1,
         scope_mb: 2,
         min_free_mb: 0,
+        page_file_mb: 1,
+        page_mb: 2,
     }
 }
 

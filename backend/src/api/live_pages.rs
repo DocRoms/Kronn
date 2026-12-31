@@ -360,7 +360,9 @@ pub async fn delete(
 ) -> Json<ApiResponse<()>> {
     match state
         .db
-        .with_conn(move |conn| crate::db::live_pages::delete_live_page(conn, &id))
+        .with_conn(move |conn| {
+            crate::db::page_files::delete_page(conn, &crate::core::asset_store::root()?, &id)
+        })
         .await
     {
         Ok(true) => Json(ApiResponse::ok(())),
@@ -470,30 +472,48 @@ async fn save_html(
     Path(id): Path<String>,
     Json(request): Json<UpdateLivePageHtmlRequest>,
 ) -> (ApiResponse<LivePageRevision>, Option<HtmlConflict>) {
-    if let Err(message) = validate_page_html(&request.html) {
-        return (
+    let refused = |message: String| {
+        (
             ApiResponse::err_coded(ApiErrorCode::Validation, message),
             None,
-        );
+        )
+    };
+    if request.html.is_none() && request.files.is_empty() && request.from_revision_id.is_none() {
+        return refused("nothing to change: give `html`, `files` or `from_revision_id`".into());
     }
-    let notice = page_html_weight_notice(request.html.len());
-    let html = request.html;
-    let actor = request.created_by_agent;
-    let base = request.base_revision_id;
+    if let Some(Err(message)) = request.html.as_deref().map(validate_page_html) {
+        return refused(message);
+    }
+    let limits = state.config.read().await.asset_limits.unwrap_or_default();
     match state
         .db
         .with_conn(move |conn| {
-            crate::db::live_pages::update_live_page_html_from(
-                conn,
-                &id,
-                &html,
-                actor.as_deref(),
-                base.as_deref(),
-            )
+            let root = crate::core::asset_store::root()?;
+            let store = crate::db::page_files::Store {
+                root: &root,
+                limits,
+            };
+            let edit = crate::db::live_pages::RevisionEdit {
+                html: request.html.as_deref(),
+                files: &request.files,
+                agent: request.created_by_agent.as_deref(),
+                base: request.base_revision_id.as_deref(),
+                from: request.from_revision_id.as_deref(),
+            };
+            let tx = conn.unchecked_transaction()?;
+            let saved = crate::db::live_pages::save_revision_in(&tx, &id, &edit, Some(store))?;
+            tx.commit()?;
+            Ok(saved)
         })
         .await
     {
-        Ok(revision) => (ApiResponse::ok(revision).with_notice(notice), None),
+        Ok(revision) => {
+            let notice = page_html_weight_notice(revision.html.len());
+            (ApiResponse::ok(revision).with_notice(notice), None)
+        }
+        Err(error) if error.is::<crate::db::page_files::PageFileRefusal>() => {
+            refused(error.to_string())
+        }
         Err(error) if error.to_string().contains("Artifact not found") => (
             ApiResponse::err_coded(ApiErrorCode::NotFound, "Artifact not found"),
             None,
@@ -596,6 +616,7 @@ pub async fn create(
         html: request.html,
         created_by_agent: request.created_by_agent,
         created_at: now,
+        files: Vec::new(),
     };
     let mut page_for_insert = page.clone();
     let revision_for_insert = revision.clone();

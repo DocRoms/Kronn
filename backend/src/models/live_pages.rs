@@ -30,9 +30,57 @@ pub struct LivePageRevision {
     pub id: String,
     pub page_id: String,
     pub revision: u64,
+    /// Its `index.html`.
     pub html: String,
     pub created_by_agent: Option<String>,
     pub created_at: DateTime<Utc>,
+    /// The files beside `index.html`, by path. Absent: none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<LivePageFile>>", optional)]
+    pub files: Vec<LivePageFile>,
+}
+
+/// A file of a revision; its content is read on its own.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct LivePageFile {
+    pub path: String,
+    pub media_type: String,
+    #[ts(type = "number")]
+    pub size_bytes: u64,
+    pub sha256: String,
+}
+
+/// One change to the files of an Artifact: exactly one of `content`, `replace`, `asset_id`
+/// and `delete`. `index.html` takes the first two.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+#[ts(export)]
+pub struct LivePageFileChange {
+    pub path: String,
+    /// The whole text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub content: Option<String>,
+    /// Pieces of the text it holds now; each `old` is found exactly once.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub replace: Option<Vec<TextReplacement>>,
+    /// A file of the library: this Artifact's project, or General.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub asset_id: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub delete: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+#[ts(export)]
+pub struct TextReplacement {
+    pub old: String,
+    pub new: String,
 }
 
 /// A revision in the history list, without its HTML: the list stays small
@@ -285,7 +333,18 @@ pub struct LinkLivePageDiscussionRequest {
 #[derive(Debug, Clone, Deserialize, TS)]
 #[ts(export)]
 pub struct UpdateLivePageHtmlRequest {
-    pub html: String,
+    /// Left out: the one of the revision it starts from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub html: Option<String>,
+    /// Files left out are kept.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<LivePageFileChange>>", optional)]
+    pub files: Vec<LivePageFileChange>,
+    /// Start from this older revision, its files included, to restore it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub from_revision_id: Option<String>,
     pub created_by_agent: Option<String>,
     /// The HTML revision this edit started from. When given and no longer
     /// the Page's current one, the save is refused instead of overwriting.

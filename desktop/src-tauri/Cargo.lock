@@ -2669,6 +2669,7 @@ version = "0.15.5"
 dependencies = [
  "anyhow",
  "axum",
+ "base64 0.23.1",
  "chrono",
  "inventory",
  "kronn-audit",
@@ -3305,6 +3306,7 @@ dependencies = [
  "tokio",
  "toml",
  "tracing",
+ "unicode-normalization",
  "uuid",
 ]
 

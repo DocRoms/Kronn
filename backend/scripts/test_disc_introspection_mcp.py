@@ -8951,6 +8951,54 @@ class LivePageToolTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "html"):
             self.mod.call_page_update_html({"page_id": "old", "html": "   "})
 
+    def test_a_page_takes_files_from_the_working_folder(self):
+        with tempfile.TemporaryDirectory() as folder:
+            os.makedirs(os.path.join(folder, "js"))
+            with open(os.path.join(folder, "js", "game.js"), "w", encoding="utf-8") as text:
+                text.write("let é = 1;")
+            with open(os.path.join(folder, "wall.webp"), "wb") as picture:
+                picture.write(b"RIFF\xff\x00\x00\x00WEBP")
+            with mock.patch.object(self.mod, "_agent_type_for_session", return_value="Codex"), \
+                 mock.patch.object(self.mod, "_working_folder", return_value=os.path.realpath(folder)), \
+                 mock.patch.object(self.mod, "call_asset_add", return_value={"asset": {"id": "a-1"}}) as added, \
+                 mock.patch.object(self.mod, "_http", return_value=self._env({"revision": 3})) as http:
+                self.mod.call_page_update_html({"page_id": "p", "files": [
+                    {"path": "js/game.js", "from_path": "js/game.js"},
+                    {"path": "img/wall.webp", "from_path": "wall.webp"}]})
+                self.assertEqual(http.call_args.args[2]["files"], [
+                    {"path": "js/game.js", "content": "let é = 1;"},
+                    {"path": "img/wall.webp", "asset_id": "a-1"}])
+                added.assert_called_once_with({"path": "wall.webp"})
+                http.reset_mock()
+                for wrong in ({"path": "x.js", "from_path": "../x.js"},
+                              {"path": "x.js", "from_path": "js/none.js"},
+                              {"path": "x.js", "from_path": "js/game.js", "content": "y"}):
+                    with self.assertRaisesRegex(RuntimeError, "page_update_html"):
+                        self.mod.call_page_update_html({"page_id": "p", "files": [wrong]})
+                http.assert_not_called()
+
+    def test_a_part_of_a_page_is_changed_and_read_by_path(self):
+        files = [{"path": "a.css", "replace": [{"old": "red", "new": "blue"}]}]
+        with mock.patch.object(self.mod, "_agent_type_for_session", return_value="Codex"), \
+             mock.patch.object(self.mod, "_http", return_value=self._env({"revision": 3})) as http:
+            self.mod.call_page_update_html({"page_id": "p", "files": files, "base_revision_id": "r2"})
+        http.assert_called_once_with("PUT", "/api/pages/p/html", {
+            "created_by_agent": "Codex", "files": files, "base_revision_id": "r2"})
+        with self.assertRaisesRegex(RuntimeError, "files"):
+            self.mod.call_page_update_html({"page_id": "p", "files": ["a.css"]})
+
+        def answer(raw):
+            reply = mock.MagicMock()
+            reply.__enter__.return_value.read.return_value = raw
+            reply.__enter__.return_value.headers = {"Content-Type": "image/png"}
+            return mock.patch.object(self.mod.urllib.request, "urlopen", return_value=reply)
+        with answer("é{}".encode()) as opened:
+            read = self.mod.call_page_get({"page_id": "p", "path": "css/a b.css"})
+        self.assertEqual(read, {"path": "css/a b.css", "content": "é{}"})
+        self.assertTrue(opened.call_args.args[0].full_url.endswith("/api/pages/p/files?path=css%2Fa+b.css"))
+        with answer(b"\x89PNG\xff"), self.assertRaisesRegex(RuntimeError, "not text"):
+            self.mod.call_page_get({"page_id": "p", "path": "a.png"})
+
     def test_page_update_html_needs_html_or_slug(self):
         with self.assertRaisesRegex(RuntimeError, "html.*slug"):
             self.mod.call_page_update_html({"page_id": "p"})

@@ -177,6 +177,7 @@ pub fn create_live_page_in_transaction(
             revision.created_at.to_rfc3339(),
         ],
     )?;
+    super::page_files::name_all(tx, &revision.id, &revision.files)?;
     for dataset in datasets {
         validate_dataset_name(&dataset.name)?;
         let max_points = dataset.max_points.unwrap_or(50_000);
@@ -531,14 +532,15 @@ pub fn get_live_page_revision(
     let Some(canonical_page_id) = resolve_live_page_id(conn, page_id)? else {
         return Ok(None);
     };
-    Ok(conn
+    let found = conn
         .query_row(
             "SELECT id, page_id, revision, html, created_by_agent, created_at
                FROM live_page_revisions WHERE page_id = ?1 AND id = ?2",
             [canonical_page_id.as_str(), revision_id],
             map_revision,
         )
-        .optional()?)
+        .optional()?;
+    found.map(|revision| whole(conn, revision)).transpose()
 }
 
 pub fn update_live_page_html(
@@ -584,7 +586,7 @@ pub fn update_live_page_html_from(
     Ok(revision)
 }
 
-/// [`update_live_page_html_from`] inside the caller's transaction.
+/// [`update_live_page_html_from`] inside the caller's transaction. The files are kept.
 pub fn update_live_page_html_in(
     tx: &Connection,
     page_id: &str,
@@ -592,32 +594,77 @@ pub fn update_live_page_html_in(
     created_by_agent: Option<&str>,
     base_revision_id: Option<&str>,
 ) -> Result<LivePageRevision> {
+    let edit = RevisionEdit {
+        html: Some(html),
+        agent: created_by_agent,
+        base: base_revision_id,
+        ..Default::default()
+    };
+    save_revision_in(tx, page_id, &edit, None)
+}
+
+/// What a new revision changes. The rest comes from `from`, else from the current one.
+#[derive(Default)]
+pub struct RevisionEdit<'a> {
+    pub html: Option<&'a str>,
+    pub files: &'a [crate::models::LivePageFileChange],
+    pub agent: Option<&'a str>,
+    /// Refused when this is no longer the current revision.
+    pub base: Option<&'a str>,
+    /// An older revision to restore.
+    pub from: Option<&'a str>,
+}
+
+/// Its HTML, its files and its number are written together, or nothing is. `store` is
+/// needed as soon as a file changes.
+pub fn save_revision_in(
+    tx: &Connection,
+    page_id: &str,
+    edit: &RevisionEdit<'_>,
+    store: Option<super::page_files::Store<'_>>,
+) -> Result<LivePageRevision> {
     let canonical_page_id =
         resolve_live_page_id(tx, page_id)?.ok_or_else(|| anyhow!("Artifact not found"))?;
-    if let Some(base) = base_revision_id {
-        // The column is nullable: no revision is a state, never the base.
-        let current: Option<String> = tx.query_row(
-            "SELECT current_revision_id FROM live_pages WHERE id = ?1",
-            [&canonical_page_id],
-            |row| row.get(0),
-        )?;
-        if current.as_deref() != Some(base) {
-            return Err(HtmlRevisionConflict(current).into());
-        }
+    // The column is nullable: no revision is a state, never the base.
+    let (current, project): (Option<String>, Option<String>) = tx.query_row(
+        "SELECT current_revision_id, project_id FROM live_pages WHERE id = ?1",
+        [&canonical_page_id],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    if edit.base.is_some() && current.as_deref() != edit.base {
+        return Err(HtmlRevisionConflict(current).into());
     }
+    let source = match edit.from {
+        Some(from) => {
+            let known = get_live_page_revision(tx, &canonical_page_id, from)?;
+            Some(known.ok_or_else(|| {
+                super::page_files::PageFileRefusal("this revision is not of this Artifact".into())
+            })?)
+        }
+        None => match &current {
+            Some(current) => get_live_page_revision(tx, &canonical_page_id, current)?,
+            None => None,
+        },
+    };
+    let html = super::page_files::edited_index(
+        edit.html,
+        source.as_ref().map(|source| source.html.as_str()),
+        edit.files,
+    )?;
     let next_revision: i64 = tx.query_row(
         "SELECT COALESCE(MAX(revision), 0) + 1 FROM live_page_revisions WHERE page_id = ?1",
         [&canonical_page_id],
         |row| row.get(0),
     )?;
     let now = Utc::now();
-    let revision = LivePageRevision {
+    let mut revision = LivePageRevision {
         id: Uuid::new_v4().to_string(),
         page_id: canonical_page_id.clone(),
         revision: u64::try_from(next_revision).context("Negative Artifact revision")?,
-        html: html.to_string(),
-        created_by_agent: created_by_agent.map(str::to_string),
+        html,
+        created_by_agent: edit.agent.map(str::to_string),
         created_at: now,
+        files: Vec::new(),
     };
     tx.execute(
         "INSERT INTO live_page_revisions (id, page_id, revision, html, created_by_agent, created_at)
@@ -630,6 +677,14 @@ pub fn update_live_page_html_in(
             revision.created_by_agent,
             revision.created_at.to_rfc3339(),
         ],
+    )?;
+    revision.files = super::page_files::carry(
+        tx,
+        store,
+        project.as_deref(),
+        source.map(|source| source.files).unwrap_or_default(),
+        &revision.id,
+        edit.files,
     )?;
     tx.execute(
         "UPDATE live_pages SET current_revision_id = ?2, updated_at = ?3 WHERE id = ?1",
@@ -673,6 +728,7 @@ pub fn get_live_page_definition(
         [&page.current_revision_id],
         map_revision,
     )?;
+    let revision = whole(conn, revision)?;
     let mut stmt = conn.prepare(
         "SELECT id, page_id, name, kind, NULL, schema_json,
                 max_points, max_age_days, updated_at
@@ -695,6 +751,7 @@ pub fn get_live_page(conn: &Connection, page_id: &str) -> Result<Option<LivePage
         [&page.current_revision_id],
         map_revision,
     )?;
+    let revision = whole(conn, revision)?;
 
     let views = dataset_views(conn, &page.id, None)?;
     let slug_aliases = list_live_page_slug_aliases(conn, &page.id)?;
@@ -1281,6 +1338,12 @@ fn map_page(row: &Row<'_>) -> rusqlite::Result<LivePage> {
     })
 }
 
+/// The revision with the files it names.
+fn whole(conn: &Connection, mut revision: LivePageRevision) -> Result<LivePageRevision> {
+    revision.files = super::page_files::list(conn, &revision.id)?;
+    Ok(revision)
+}
+
 fn map_revision(row: &Row<'_>) -> rusqlite::Result<LivePageRevision> {
     Ok(LivePageRevision {
         id: row.get(0)?,
@@ -1290,6 +1353,7 @@ fn map_revision(row: &Row<'_>) -> rusqlite::Result<LivePageRevision> {
         html: row.get(3)?,
         created_by_agent: row.get(4)?,
         created_at: parse_datetime_sql(row.get(5)?)?,
+        files: Vec::new(),
     })
 }
 
@@ -1449,6 +1513,7 @@ pub mod tests {
             html: "<!doctype html><h1>Adobe</h1>".into(),
             created_by_agent: Some("Codex".into()),
             created_at: now,
+            files: Vec::new(),
         };
         create_live_page(
             conn,
@@ -1536,6 +1601,7 @@ pub mod tests {
                 html: "<!doctype html><h1>Squatter</h1>".into(),
                 created_by_agent: None,
                 created_at: now,
+                files: Vec::new(),
             },
             &[CreateLivePageDataset {
                 name: "summary".into(),
@@ -1981,6 +2047,7 @@ pub mod tests {
             html: "<!doctype html><h1>Bare</h1>".into(),
             created_by_agent: None,
             created_at: now,
+            files: Vec::new(),
         };
         create_live_page(conn, &page, &revision, &[], None).unwrap();
         page
@@ -2452,6 +2519,7 @@ pub mod tests {
             html: "<!doctype html>".into(),
             created_by_agent: None,
             created_at: now,
+            files: Vec::new(),
         };
         let error = create_live_page(&conn, &page, &revision, &[new_dataset(Some(heavy()))], None)
             .unwrap_err()

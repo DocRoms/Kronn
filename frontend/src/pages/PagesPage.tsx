@@ -62,6 +62,7 @@ import type { CollectionSection } from '../components/CollectionSection';
 import { useToast } from '../hooks/useToast';
 import { getProjectGroup, SMART_SECTIONS_MIN_ITEMS } from '../lib/constants';
 import { HtmlCodeEditor, HtmlRevisionDiff } from '../components/HtmlCodeEditor';
+import { RevisionFiles, filesDiffer } from '../components/RevisionFiles';
 import { useT } from '../lib/I18nContext';
 import { useAsyncGuard } from '../hooks/useAsyncGuard';
 import { useConfirm } from '../components/ui/useConfirm';
@@ -280,6 +281,8 @@ export function PagesPage({
   // whether the HTML to compare with has reached the view.
   const [htmlConflict, setHtmlConflict] = useState<HtmlConflict | null>(null);
   const [comparisonRevisionId, setComparisonRevisionId] = useState<string | null>(null);
+  // The older revision the draft was restored from: its files come back with its HTML.
+  const [draftFrom, setDraftFrom] = useState<LivePageRevision | null>(null);
   const [savingHtml, setSavingHtml] = useState(false);
   const [workflowRuns, setWorkflowRuns] = useState<Record<string, WorkflowRun>>({});
   const [skippedWorkflowIds, setSkippedWorkflowIds] = useState<Set<string>>(() => new Set());
@@ -703,12 +706,16 @@ export function PagesPage({
 
   // `base` is the HTML revision the draft started from: the server refuses
   // the save when the Page has another one by then, whoever saved it.
-  const persistHtml = useAsyncGuard(async (pageId: string, html: string, base: string | null) => {
+  const persistHtml = useAsyncGuard(async (pageId: string, html: string, base: string | null, from: string | null) => {
     setSavingHtml(true);
     try {
       let saved: LivePageRevision;
       try {
-        saved = await pagesApi.updateHtml(pageId, { html, created_by_agent: null, ...(base == null ? {} : { base_revision_id: base }) });
+        saved = await pagesApi.updateHtml(pageId, {
+          html, created_by_agent: null,
+          ...(base == null ? {} : { base_revision_id: base }),
+          ...(from == null ? {} : { from_revision_id: from }),
+        });
       } catch (cause) {
         if (!(cause instanceof ApiRequestError) || cause.code !== 'conflict') throw cause;
         if (selectedIdRef.current !== pageId) return;
@@ -737,6 +744,7 @@ export function PagesPage({
   const toggleHtmlEditor = useCallback(() => {
     setComparisonRevisionId(null);
     setHtmlConflict(null);
+    setDraftFrom(null);
     if (editingHtml || !detail) {
       setEditingHtml(false);
       return;
@@ -749,8 +757,8 @@ export function PagesPage({
   const saveHtml = useCallback(() => {
     if (!detail || !htmlDraft.trim()) return;
     // The server compares the base with the Page's HTML: it alone knows.
-    void persistHtml(detail.id, htmlDraft, draftBaseRef.current);
-  }, [detail, htmlDraft, persistHtml]);
+    void persistHtml(detail.id, htmlDraft, draftBaseRef.current, draftFrom?.id ?? null);
+  }, [detail, draftFrom, htmlDraft, persistHtml]);
 
   const overwriteHtml = useCallback(() => {
     if (!detail || !htmlDraft.trim() || htmlConflict?.read !== 'ready') return;
@@ -758,13 +766,14 @@ export function PagesPage({
     const base = htmlConflict.current ?? detail.revision.id;
     draftBaseRef.current = base;
     setHtmlConflict(null);
-    void persistHtml(detail.id, htmlDraft, base);
-  }, [detail, htmlConflict, htmlDraft, persistHtml]);
+    void persistHtml(detail.id, htmlDraft, base, draftFrom?.id ?? null);
+  }, [detail, draftFrom, htmlConflict, htmlDraft, persistHtml]);
 
   const reloadHtmlDraft = useCallback(() => {
     if (!detail || htmlConflict?.read !== 'ready') return;
     setHtmlDraft(detail.revision.html);
     draftBaseRef.current = detail.revision.id;
+    setDraftFrom(null);
     setHtmlConflict(null);
   }, [detail, htmlConflict]);
 
@@ -1656,6 +1665,7 @@ export function PagesPage({
                         disabled={comparisonLoading}
                         onClick={() => {
                           setHtmlDraft(comparisonRevision.html);
+                          setDraftFrom(comparisonRevision);
                           setComparisonRevisionId(null);
                         }}
                       >
@@ -1680,9 +1690,13 @@ export function PagesPage({
                     <button type="button" className="live-pages-restore-revision" onClick={overwriteHtml} disabled={savingHtml || htmlConflict.read !== 'ready'}>{t('pages.htmlOverwrite')}</button>
                   </div>
                 )}
+                {draftFrom && filesDiffer(draftFrom.files, detail.revision.files).length > 0 && (
+                  <p className="live-pages-revision-files" role="status">{t('pages.files.restored', draftFrom.revision)}</p>
+                )}
                 {comparisonRevision ? (
                   <div className="live-pages-editor-comparison">
                     <div><GitCompare size={14} />{t('pages.revisionComparison')}</div>
+                    <RevisionFiles older={comparisonRevision.files} now={detail.revision.files} revision={comparisonRevision.revision} />
                     <HtmlRevisionDiff
                       previous={comparisonRevision.html}
                       current={htmlDraft}

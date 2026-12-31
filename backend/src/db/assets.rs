@@ -1070,15 +1070,18 @@ pub fn update(
 
 fn is_named(conn: &Connection, sha256: &str) -> Result<bool> {
     Ok(conn
-        .query_row("SELECT 1 FROM assets WHERE sha256 = ?1", [sha256], |_| {
-            Ok(())
-        })
+        .query_row(
+            "SELECT 1 FROM assets WHERE sha256 = ?1
+             UNION ALL SELECT 1 FROM live_page_revision_files WHERE sha256 = ?1 LIMIT 1",
+            [sha256],
+            |_| Ok(()),
+        )
         .optional()?
         .is_some())
 }
 
-/// Remove the bytes no space names any more.
-fn drop_unnamed(conn: &Connection, root: &Path, sha256: &str) -> Result<bool> {
+/// Remove the bytes neither a space nor an Artifact names any more.
+pub(crate) fn drop_unnamed(conn: &Connection, root: &Path, sha256: &str) -> Result<bool> {
     if is_named(conn, sha256)? {
         return Ok(false);
     }

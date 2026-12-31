@@ -7848,6 +7848,7 @@ async fn import_workflow_written(
             html: exported_page.html,
             created_by_agent: exported_page.created_by_agent,
             created_at: now,
+            files: Vec::new(),
         };
         pages_to_insert.push((page, revision, datasets));
     }
