@@ -286,6 +286,20 @@ async fn bring_back(
         .db
         .with_read_conn(move |conn| crate::db::media_workflows::outputs(conn, &lookup))
         .await?;
+    // Ten models of one workflow are told apart by their picture.
+    let made_from = match job.params.reference_ids().as_slice() {
+        [only] => {
+            let only = only.clone();
+            state
+                .db
+                .with_read_conn(move |conn| {
+                    Ok(crate::db::discussions::get_context_file(conn, &only)?)
+                })
+                .await?
+                .map(|file| file.filename)
+        }
+        _ => None,
+    };
     let dirs =
         crate::core::context_files::discussion_attachment_dirs(&state.db, &discussion_id).await;
     let mut first = match here.first() {
@@ -304,7 +318,12 @@ async fn bring_back(
             first = probe_rendered(&bytes, file.kind);
         }
         let file_id = uuid::Uuid::new_v4().to_string();
-        let filename = graphs::file_name(&file.name, &file.file.filename, &file_id);
+        let filename = graphs::file_name(
+            made_from.as_deref(),
+            &file.name,
+            &file.file.filename,
+            &file_id,
+        );
         let mime = crate::core::asset_store::recognise(&bytes)
             .unwrap_or_else(|| crate::core::context_files::mime_from_extension(&filename));
         let disk_path = crate::core::context_files::save_file_to_dir_or_disk(

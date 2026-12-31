@@ -31221,7 +31221,7 @@ async fn media_generate_queues_a_job_using_the_configured_model() {
     assert_eq!(job["success"], true);
     assert_eq!(job["data"]["modality"], "video");
     assert_eq!(job["data"]["status"], "pending");
-    assert_eq!(job["data"]["attempts"], 0);
+    assert_eq!(job["data"]["checks"], 0);
     assert_eq!(
         job["data"]["requested"],
         serde_json::json!({

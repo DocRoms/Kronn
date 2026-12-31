@@ -94,7 +94,7 @@ without the programmatic API consumed by typescript-eslint, the official
 side-by-side arrangement keeps `@typescript/typescript6` aliased as the
 `typescript` package and exposes its `tsc6` binary through
 `typecheck:legacy`. Both compiler paths are explicit CI gates.
-[src: file: frontend/package.json:11-13#tsc6] [src: file: frontend/package.json:59#native] [src: file: frontend/package.json:67#typescript]
+[src: file: frontend/package.json:11-13#tsc6] [src: file: frontend/package.json:61#native] [src: file: frontend/package.json:69#typescript]
 [src: file: .github/workflows/ci-test.yml:734-741#typecheck] [src: url:
 https://devblogs.microsoft.com/typescript/announcing-typescript-7-0/]
 

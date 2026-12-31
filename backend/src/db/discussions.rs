@@ -5093,7 +5093,7 @@ const CONTEXT_FILE_SELECT: &str =
     "SELECT cf.id, cf.discussion_id, cf.filename, cf.mime_type, cf.original_size,
             cf.extracted_size, cf.disk_path, cf.message_id, cf.created_at,
             mj.model, mj.prompt, cf.extracted_from_asset_id,
-            mj.rendered_duration_ms, mj.cost_usd, mj.is_byok, mj.recipe_json
+            mj.rendered_duration_ms, mj.cost_usd, mj.is_byok, mj.recipe_json, mj.connection_id
      FROM context_files cf
      LEFT JOIN media_jobs mj ON mj.id = (
          SELECT source.id FROM media_jobs source
@@ -5175,6 +5175,7 @@ fn map_context_file_row(row: &rusqlite::Row) -> rusqlite::Result<crate::models::
     let ai_cost_usd: Option<f64> = row.get(13)?;
     let ai_is_byok: Option<i64> = row.get(14)?;
     let ai_recipe: Option<String> = row.get(15)?;
+    let ai_connection: Option<String> = row.get(16)?;
     Ok(crate::models::ContextFile {
         id: row.get(0)?,
         discussion_id: row.get(1)?,
@@ -5200,6 +5201,7 @@ fn map_context_file_row(row: &rusqlite::Row) -> rusqlite::Result<crate::models::
                 cost_usd: ai_cost_usd,
                 is_byok: ai_is_byok.unwrap_or(0) != 0,
                 recipe: ai_recipe.and_then(|raw| serde_json::from_str(&raw).ok()),
+                connection_id: ai_connection,
             }
         }),
         extracted_from_asset_id: row.get(11)?,

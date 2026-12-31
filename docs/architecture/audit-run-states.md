@@ -239,7 +239,7 @@ this degrades and continues.
   run is resumable, it says so and offers "Retry". Every launch button stays
   disabled until it knows. A step retried alone never falls back to a whole
   audit when its run is no longer resumable.
-  [src: file: frontend/src/components/ProjectCard.tsx:569-578#resumableUnknown] [src: file: frontend/src/components/ProjectCard.tsx:947-953#retrySteps] [src: file: frontend/src/components/AuditTimeline.tsx#launchBlocked]
+  [src: file: frontend/src/components/ProjectCard.tsx:574-583#resumableUnknown] [src: file: frontend/src/components/ProjectCard.tsx:952-958#retrySteps] [src: file: frontend/src/components/AuditTimeline.tsx#launchBlocked]
 
 ## Every error carries its action (KT-1169)
 
@@ -257,7 +257,7 @@ this degrades and continues.
 | Verify-docs dialog | A stale-sections refresh failed. | The stale section stays counted in the tab's headline. “Update affected steps” retries the partial run; “Verified, unchanged” settles it without an agent. Both remain unavailable while a resumable run takes priority. |
 | Toasts during a run | A step failed or warned. | Informational: the run ends with that step's "Retry this step" and "Accept as it stands". |
 
-- Launch error banner. [src: file: frontend/src/components/AuditTimeline.tsx:706-732#launchError] [src: file: frontend/src/components/ProjectCard.tsx:1120-1143#setAuditLaunchError] [src: file: frontend/src/components/ProjectCard.tsx:494#auditLaunchError]
+- Launch error banner. [src: file: frontend/src/components/AuditTimeline.tsx:706-732#launchError] [src: file: frontend/src/components/ProjectCard.tsx:1125-1148#setAuditLaunchError] [src: file: frontend/src/components/ProjectCard.tsx:499#auditLaunchError]
 - Unknown resumable state, unreadable timeline. [src: file: frontend/src/components/AuditTimeline.tsx:729-738#resumableUnknown] [src: file: frontend/src/components/AuditTimeline.tsx:740-750#loadFailed]
 - Refused acceptance. [src: file: frontend/src/components/AuditTimeline.tsx:502-534#setAcceptError] [src: file: frontend/src/components/AuditTimeline.tsx:1153-1157#acceptError]
 - Validation prerequisites and linked actions. [src: file: frontend/src/components/AuditTimeline.tsx:1237-1280#completedLocalRun@use]
@@ -268,7 +268,7 @@ this degrades and continues.
 
 “Verify docs” is the single entry point in the project header, the audit
 timeline and a stale document's viewer. It has no lifecycle of its own.
-[src: file: frontend/src/components/ProjectCard.tsx:1846-1857#project-audit-primary]
+[src: file: frontend/src/components/ProjectCard.tsx:1852-1863#project-audit-primary]
 [src: file: frontend/src/components/AuditTimeline.tsx:774-800#onVerifyDocs]
 [src: file: frontend/src/components/AiDocViewer.tsx:527-536#onOpenDocState]
 
@@ -386,7 +386,7 @@ The compact header exposes only the honest status, its primary next action and
 the doc-state summary. One “Details” disclosure contains secondary metadata and
 actions. Three pre-audit cases override the legacy `TemplateInstalled` label:
 [src: file: frontend/src/components/ProjectCard.tsx#humanDocsDetected]
-[src: file: frontend/src/components/ProjectCard.tsx:1852-1865#project-audit-details]
+[src: file: frontend/src/components/ProjectCard.tsx:1858-1871#project-audit-details]
 
 - a human-owned docs folder asks the user to choose where Kronn writes;
 - a cancelled first run names its cancellation date and offers a relaunch;
@@ -419,7 +419,7 @@ The validation line never reads "running" while an audit runs. It derives its
 action from the latest local run of any kind and that run's `latest_validation`;
 an older completed Full or Partial run cannot authorize Validate after a newer
 specialized run. Discussion-title guesses never authorize Validate.
-[src: file: frontend/src/components/ProjectCard.tsx:626-632#latest]
+[src: file: frontend/src/components/ProjectCard.tsx:631-637#latest]
 [src: file: frontend/src/components/AuditTimeline.tsx#latestRun]
 [src: file: frontend/src/components/AuditTimeline.tsx:521#linkedValidation]
 
@@ -430,7 +430,7 @@ specialized run. Discussion-title guesses never authorize Validate.
 - Validation line waits for the run. [src: file: frontend/src/components/AuditTimeline.tsx:1237-1261#runPending@use]
 - Confirmation before a fresh full audit. [src: file: frontend/src/components/AuditTimeline.tsx:1356-1395#confirmRelaunch]
 - Orphaned lease banner. [src: file: frontend/src/components/AuditTimeline.tsx:698-708#leaseOrphaned]
-- Cancel pending. [src: file: frontend/src/components/AuditTimeline.tsx:683-685#cancelPending] [src: file: frontend/src/components/ProjectCard.tsx:492#cancelPending]
+- Cancel pending. [src: file: frontend/src/components/AuditTimeline.tsx:683-685#cancelPending] [src: file: frontend/src/components/ProjectCard.tsx:497#cancelPending]
 
 ## Validation and document trust (KT-1206)
 

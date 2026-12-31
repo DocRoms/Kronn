@@ -2616,7 +2616,7 @@ TOOLS = [
         "description": (
             "State of one media generation, or of a batch by its id: `{id, modality, status, model, "
             "context_file_id?, width?, height?, duration_ms?, cost_usd?, "
-            "is_byok?, last_error?, attempts, recipe?}`.\n\n"
+            "is_byok?, last_error?, checks, recipe?}`.\n\n"
             "Absent fields mean NOT MEASURED YET, never zero. Dimensions come from the produced file, not the "
             "request — providers do not honour the requested geometry."
         ),
@@ -12857,7 +12857,7 @@ TOOL_MANUALS["media_workflow_get"] = (
     "target bring a number back within one node's own limits. field is the key as the "
     "graph writes it, dots included (sign_mode.fill). An output: {name, node, kind: "
     "image|video|file, default}. needs says what no check sees: a module, a memory size, "
-    "a machine. endpoint: only when it runs on another ComfyUI than the one in Settings. "
+    "a machine. endpoint: only when it runs on another ComfyUI than the one in Settings; \"\" removes it. "
     "A draft runs nothing: tell the user to read and approve it in Settings › Agents and "
     "models, ComfyUI card. missing names the nodes and files the server lacks; an empty "
     "list does not prove the workflow works."
@@ -12867,7 +12867,7 @@ TOOL_MANUALS["asset_find"] = (
     "The library keeps the files Kronn made or was given: each generation enters it "
     "by itself with its prompt and recipe (`library.id` in media_job_status). You read "
     "your project's files and General's; you add to your project, or to General when you "
-    "have none. Search first: a picture already made costs nothing. `sources` says where "
+    "have none. Search first: a picture already made costs nothing. `description` is what a person wrote; `sources` says where "
     "a file comes from. Next page: pass `next_cursor` as `cursor`. A person deletes, "
     "copies to another project and sets the limits; a full library refuses new files and "
     "removes none. Use a file in a project: asset_export. Limits: Settings › System › Disk."
@@ -12888,7 +12888,9 @@ TOOL_MANUALS["asset_export"] = (
     "1 to 100 for WebP and JPEG (85 when converting); WebP at 100 loses nothing. JPEG puts "
     "white behind transparency. A picture generated with `seamless` still tiles after a "
     "resize. Example: {asset_id, path: \"public/textures/wall.webp\", width: 512, "
-    "quality: 80}. A launch that may not edit files is refused."
+    "quality: 80}. A launch that may not edit files is refused. The library notes where the "
+    "file was written; `history` in the answer says that it could not: the file is there, do "
+    "not export it again."
 )
 TOOL_MANUALS["room_scope"] = (
     "A room has one primary project: its working directory, where what it creates "

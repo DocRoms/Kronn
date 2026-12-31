@@ -236,7 +236,8 @@ pub struct MediaJobView {
     pub cost_usd: Option<f64>,
     pub is_byok: Option<bool>,
     pub last_error: Option<String>,
-    pub attempts: u32,
+    /// Times Kronn asked the source where it is, not failed tries.
+    pub checks: u32,
 }
 
 /// A generation that passed every check, before anything is written.
@@ -1256,7 +1257,7 @@ pub async fn get_job(
             cost_usd: job.cost.map(|c| c.cost_usd),
             is_byok: job.cost.map(|c| c.is_byok),
             last_error: job.last_error,
-            attempts: job.attempts,
+            checks: job.attempts,
         })),
         Ok(None) => Json(ApiResponse::err_coded(
             ApiErrorCode::MediaJobMissing,

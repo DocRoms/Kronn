@@ -1421,7 +1421,11 @@ cli_session?: number,
 /**
  * When it was made, when that is known; `created_at` is when it was added.
  */
-made_at?: string, creator: string, created_at: string, };
+made_at?: string,
+/**
+ * Which file of its generation it is: one may make several.
+ */
+file_id?: string, creator: string, created_at: string, };
 
 /**
  * How a file came into the library.
@@ -3605,7 +3609,11 @@ is_byok: boolean,
 /**
  * What it ran with, to make it again. Absent on an older generation.
  */
-recipe?: MediaRecipe, };
+recipe?: MediaRecipe,
+/**
+ * The source that made it, to offer it again.
+ */
+connection_id?: string, };
 
 /**
  * A `context_files` row as exported. The bytes are a separate, optional ZIP
@@ -15790,7 +15798,12 @@ configured: string | null,
 /**
  * Every model that may run, the slot's included.
  */
-models: Array<string>, };
+models: Array<string>,
+/**
+ * For a picture, the local ComfyUI models that make a texture that repeats,
+ * whatever the source asked about.
+ */
+seamless: Array<string>, };
 
 /**
  * A ranked usage entry (for top N lists)

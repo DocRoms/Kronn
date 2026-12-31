@@ -345,16 +345,24 @@ fn a_refused_graph_says_which_node_and_why() {
 #[test]
 fn a_result_keeps_its_extension_and_nothing_else_of_its_name() {
     assert_eq!(
-        file_name("light", "3d/x_0001.GLB", "0123456789"),
+        file_name(None, "light", "3d/x_0001.GLB", "0123456789"),
         "light-01234567.glb"
     );
     assert_eq!(
-        file_name("light", "../../x.sh;rm", "0123456789"),
+        file_name(None, "light", "../../x.sh;rm", "0123456789"),
         "light-01234567.bin"
     );
     assert_eq!(
-        file_name("light", "none", "0123456789"),
+        file_name(None, "light", "none", "0123456789"),
         "light-01234567.bin"
+    );
+    assert_eq!(
+        file_name(Some("../Épée n°2.png"), "light", "x.glb", "0123456789"),
+        "Épée-n-2-light-01234567.glb"
+    );
+    assert_eq!(
+        file_name(Some("...png"), "light", "x.glb", "0123456789"),
+        "light-01234567.glb"
     );
 }
 
