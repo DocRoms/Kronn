@@ -687,6 +687,7 @@ describe('localizedRefusal (KT-2270)', () => {
     ['asset_too_large', 'Server detail', { limit: '250' }, '250'],
     ['asset_space_full', 'Server detail', { used: '41', limit: '250' }, '250'],
     ['asset_disk_full', 'Server detail', { free: '2000' }, '2000'],
+    ['asset_read_only', 'Server detail', {}, null],
     ['asset_person_only', 'Server detail', {}, null],
     ['asset_failed', 'Server detail', {}, null],
     ['doc_file_read', 'Server detail', {}, null],

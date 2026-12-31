@@ -221,6 +221,8 @@ impl KronnToolExecutor {
                 .chain(self.step_room_id())
                 .collect(),
             room_grant_discussions: disc.filter(|_| is_room_agent).into_iter().collect(),
+            // Its own file tools write for it, never the bridge.
+            writes_files: false,
             task_execution_id: None,
             workflow_run_id: run,
             project_id: self.project_id.clone(),

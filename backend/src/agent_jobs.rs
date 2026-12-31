@@ -26,6 +26,7 @@ pub mod api {
     pub use kronn_l1::api::*;
     pub use kronn_workflow_steps::api::{live_pages, step_artifacts};
     pub mod agent_jobs;
+    pub mod asset_export;
     pub mod media;
     pub mod media_batch;
     pub mod media_models;
@@ -37,6 +38,7 @@ pub mod api {
 }
 pub mod core {
     pub mod contact_sheet;
+    pub mod picture_export;
     pub use kronn_l1::core::*;
     pub use kronn_task_journal::core::orchestration_messages;
     pub use kronn_workflow_steps::core::{

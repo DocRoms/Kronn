@@ -6318,6 +6318,26 @@ pub async fn pump_stdout<R: tokio::io::AsyncRead + Unpin>(
     }
 }
 
+/// Whether this launch edits the files of the place it works in. A launch with projects
+/// it may only read, an audit, or one with no edit tool does not (KT-2728).
+fn launch_writes_files(config: &AgentStartConfig<'_>) -> bool {
+    use crate::core::access::{Confinement, Reason, RootMode};
+    if config.task_worker_context.is_some() {
+        return true;
+    }
+    if !config.read_only_repos.is_empty() || !config.read_only_dirs.is_empty() {
+        return false;
+    }
+    match config.access {
+        None => config.full_access,
+        Some(access) => match access.confinement {
+            Confinement::None => !access.reasons.contains(&Reason::ReadPolicy),
+            Confinement::Restricted | Confinement::AuditForced => false,
+            _ => access.roots.iter().any(|root| root.mode == RootMode::Own),
+        },
+    }
+}
+
 /// Mint the launch's bridge token, bound to its own discussions, its task
 /// execution and its workflow run, else to its project, else to nothing (a
 /// token that reads catalogues only).
@@ -6368,6 +6388,7 @@ fn mint_launch_bridge_token(
         };
     crate::core::bridge_token::mint(crate::core::bridge_token::BridgeScope {
         discussion_ids,
+        writes_files: launch_writes_files(config),
         room_grant_discussions,
         task_execution_id: config
             .task_worker_context

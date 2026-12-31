@@ -48,6 +48,9 @@ pub struct BridgeScope {
     /// widen the token. Empty for workflow steps and task workers, which post
     /// in rooms without being their agent, and never the discussions it adopts.
     pub room_grant_discussions: Vec<String>,
+    /// Whether this launch edits files where it works. The bridge is outside the
+    /// agent's sandbox: it asks this before it writes one for it.
+    pub writes_files: bool,
 }
 
 impl BridgeScope {
@@ -772,6 +775,12 @@ pub const BRIDGE_ROUTES: &[BridgeRoute] = &[
     r("POST", "/api/assets", Write, &[]),
     r("POST", "/api/assets/from-file", Write, &[]),
     r("GET", "/api/assets/{id}", Read, &[("id", Kind::Asset)]),
+    r(
+        "POST",
+        "/api/assets/{id}/export",
+        Read,
+        &[("id", Kind::Asset)],
+    ),
     r("POST", "/api/media/generate", Effect, &[]),
     r(
         "GET",
