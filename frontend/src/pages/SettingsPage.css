@@ -3899,6 +3899,19 @@
   line-height: 1.45;
 }
 
+.set-menu-pages {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: var(--kr-space-4);
+  padding: var(--kr-space-4);
+}
+
+.set-menu-page {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--kr-space-2);
+}
+
 /* KT-1878 / KT-1987 — the link to the Design system sub-page, under the
    appearance hint. Here, not in the gallery's stylesheet: Settings no longer
    loads the gallery. */

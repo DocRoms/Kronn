@@ -159,6 +159,7 @@ entry is an arrival like any other.
   `[src: file: frontend/src/lib/newTabNavigation.ts#newTabClickProps]`
   `[src: file: frontend/src/lib/newTabNavigation.ts#NESTED_CONTROL]`
   `[src: file: frontend/src/components/CollectionShell.tsx:435-440]`
+- **Menu (KT-2767)** — `MENU_PAGES` lists the buttons once, for the bar and for Settings › You › Interface; a hidden page keeps its address, and shows its button while it is open. `[src: file: frontend/src/lib/menuPages.ts#MENU_PAGES]`
 - **Serving** — a reload on a deep address needs the server to answer it with
   `index.html`: nginx does under Docker, the embedded desktop server does
   through `frontend_spa_service`. Unknown `/api/…` and `/assets/…` paths stay

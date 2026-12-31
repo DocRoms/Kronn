@@ -202,8 +202,8 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionDef[] = [
   },
   {
     id: 'settings-appearance', page: 'you', title: 'config.preferences',
-    fields: ['config.appearance', 'config.themeLabel', 'config.layoutDensity', 'config.languages', 'config.uiLanguage', 'config.outputLanguage'],
-    anchors: ['settings-languages'],
+    fields: ['config.appearance', 'config.themeLabel', 'config.layoutDensity', 'config.menu', 'nav.projects', 'nav.discussions', 'nav.planning', 'nav.workflows', 'nav.pages', 'nav.library', 'nav.mcps', 'nav.config', 'config.languages', 'config.uiLanguage', 'config.outputLanguage'],
+    anchors: ['settings-languages', 'settings-menu'],
   },
   { id: 'settings-voice', page: 'you', title: 'settings.voice', fields: ['settings.sttLabel', 'settings.ttsLabel'] },
   { id: 'settings-user-context', page: 'you', title: 'userContext.title', fields: ['userContext.newNameAria'] },

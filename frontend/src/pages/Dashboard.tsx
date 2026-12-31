@@ -1,4 +1,5 @@
 import './Dashboard.css';
+import { MENU_PAGES, useHiddenPages } from '../lib/menuPages';
 import { runningWorkflowRuns, useSharedActivity } from '../lib/activityShared';
 import { isPlainLeftClick } from '../lib/newTabNavigation';
 import { useState, useCallback, useRef, useEffect, useMemo } from 'react';
@@ -43,14 +44,7 @@ import { useKronnNavigate } from '../hooks/useKronnNavigate';
 import { PRELOADED_ROUTES } from '../routes/lazyRoutes';
 import { ActivityBell } from '../components/activity/ActivityBell';
 import { openActivityLink } from '../lib/activity';
-import {
-  Folder, FolderOpen, Puzzle,
-  Search, Zap, Settings,
-  Loader2,
-  MessageSquare, X,
-  Rocket, Check, Workflow, FileText, ListTodo,
-  Images,
-} from 'lucide-react';
+import { Check, FileText, Folder, FolderOpen, Loader2, Puzzle, Rocket, Search, X, Zap } from 'lucide-react';
 import { safeSetItem } from '../lib/safeStorage';
 
 interface DashboardProps {
@@ -111,17 +105,8 @@ export function Dashboard({ onReset }: DashboardProps) {
   }, [nav]);
   const page: DashboardPage = pathToPage(pathname) ?? DEFAULT_PAGE;
   const mainRef = useRef<HTMLElement>(null);
-  const navigation: [DashboardPage, typeof Folder, string][] = [
-    ['projects', Folder, t('nav.projects')],
-    ['discussions', MessageSquare, t('nav.discussions')],
-    ['planning', ListTodo, t('nav.planning')],
-    ['workflows', Workflow, t('nav.workflows')],
-    ['pages', FileText, t('nav.pages')],
-    ['library', Images, t('nav.library')],
-    ['mcps', Puzzle, t('nav.mcps')],
-    ['settings', Settings, t('nav.config')],
-  ];
-  const pageTitle = navigation.find(([id]) => id === page)?.[2];
+  const hiddenPages = useHiddenPages();
+  const pageTitle = t(MENU_PAGES.find(({ id }) => id === page)?.label ?? 'nav.projects');
   // Cross-page prefill for discussion creation (e.g. "validate audit" from Projects)
   const [discPrefill, setDiscPrefill] = useState<DiscussionPrefill | null>(null);
   // Unseen message tracking (persisted in localStorage, computed in Dashboard)
@@ -823,8 +808,11 @@ export function Dashboard({ onReset }: DashboardProps) {
           )}
         </div>
         <div className="dash-nav-tabs" data-mobile={isMobile}>
-        {navigation.map(([id, Icon, label]) => {
+        {MENU_PAGES.map(({ id, icon: Icon, label: labelKey }) => {
           if (id === 'pages' && !pagesCapability?.activated) return null;
+          // The page being read keeps its button: a link or the tour may open a hidden one.
+          if (hiddenPages.includes(id) && page !== id) return null;
+          const label = t(labelKey);
           // A link to the page's address: a plain click stays in the app,
           // Ctrl/Cmd/Shift-click, a middle click or the context menu open
           // the page in a new tab or window, as the browser does for links.
