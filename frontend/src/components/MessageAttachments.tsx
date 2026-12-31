@@ -13,9 +13,11 @@ import type { ContextFile } from '../types/generated';
 import { discussions as discussionsApi, media, type ExternalApiConnectionView, type MediaModality, type MediaReferenceMode } from '../lib/api';
 import { localizedRefusal } from '../lib/userError';
 import { triggerDownload } from '../lib/downloadBlob';
-import { isImageFile, isVideoFile, isTextAttachment, isPreviewableAttachment } from '../lib/mediaKind';
+import { isImageFile, isModelFile, isVideoFile, isTextAttachment, isPreviewableAttachment } from '../lib/mediaKind';
 import { extractLastFrame, LastFrameError, lastFrameFilename } from '../lib/lastFrame';
 import { MediaPlayer } from './MediaPlayer';
+import { ModelPreview, ModelStill } from './ModelPreview';
+import { STILL_BYTES, VIEW_BYTES } from '../lib/glb';
 import { TextAttachmentPreview } from './TextAttachmentPreview';
 import { CopyAssetButton } from './CopyAssetButton';
 import { MediaRecipeLine } from './MediaRecipeLine';
@@ -130,6 +132,7 @@ function AttachmentThumb({ file, url, failed, t, onOpen, onPrepareMedia, variant
   const { locale } = useT();
   const isImage = isImageFile(file);
   const isVideo = isVideoFile(file);
+  const isModel = isModelFile(file);
   const meta = `${file.filename} (${formatKb(file.original_size)})`;
   const messageId = file.message_id;
   const videoThumbRef = useRef<HTMLButtonElement | null>(null);
@@ -159,7 +162,7 @@ function AttachmentThumb({ file, url, failed, t, onOpen, onPrepareMedia, variant
   // An image thumbnail is the whole file: download it only as it nears the
   // viewport, not for every image of a long transcript at once.
   useEffect(() => {
-    if (!isImage || url || failed || !onPrepareMedia) return;
+    if (!(isImage || (isModel && file.original_size <= STILL_BYTES)) || url || failed || !onPrepareMedia) return;
     const node = imageThumbRef.current;
     if (!node || typeof IntersectionObserver === 'undefined') {
       onPrepareMedia();
@@ -172,7 +175,7 @@ function AttachmentThumb({ file, url, failed, t, onOpen, onPrepareMedia, variant
     }, { rootMargin: '600px' });
     observer.observe(node);
     return () => observer.disconnect();
-  }, [failed, isImage, onPrepareMedia, url]);
+  }, [failed, file.original_size, isImage, isModel, onPrepareMedia, url]);
 
   const downloadFile = async () => {
     if (downloading || !file.disk_path) return;
@@ -201,6 +204,20 @@ function AttachmentThumb({ file, url, failed, t, onOpen, onPrepareMedia, variant
         {url
           ? <img src={url} alt={file.filename} loading="lazy" />
           : <span className="disc-attach-thumb-loading" aria-hidden="true"><ImageIcon size={14} /></span>}
+      </button>
+  ) : isModel && !failed ? (
+      <button
+        ref={imageThumbRef}
+        type="button"
+        className="disc-attach-thumb disc-attach-thumb--model"
+        onClick={onOpen}
+        title={meta}
+        aria-label={t('disc.attachmentModel', file.filename)}
+      >
+        <ModelStill url={url ?? null} />
+        {variant === 'message' && (
+          <span className="disc-attach-model-name">{file.filename} · {formatKb(file.original_size)}</span>
+        )}
       </button>
   ) : isVideo && !failed ? (
     // A video gets a real, openable thumbnail — no <video> here, so a row that
@@ -249,7 +266,7 @@ function AttachmentThumb({ file, url, failed, t, onOpen, onPrepareMedia, variant
       <span className="disc-attach-chip-name">{file.filename}</span>
     </span>
   );
-  const preview = file.ai_generation && (isImage || isVideo) ? (
+  const preview = file.ai_generation && (isImage || isVideo || isModel) ? (
     <span className="disc-attach-generated">
       {previewContent}
       <AiGeneratedBadge t={t} />
@@ -486,6 +503,7 @@ export function MessageAttachments({
 
   const loadMediaUrl = useCallback((file: ContextFile) => {
     if (objectUrlsRef.current.has(file.id) || inFlightRef.current.has(file.id)) return;
+    if (isModelFile(file) && file.original_size > VIEW_BYTES) return;
     const generation = generationRef.current;
     inFlightRef.current.add(file.id);
     discussionsApi.contextFileBlob(discussionId, file.id)
@@ -567,7 +585,7 @@ export function MessageAttachments({
   // Load selected media outside the visible grid too (for example an image
   // reached from a text attachment). Cached thumbnails do not refetch.
   useEffect(() => {
-    if (!selectedFile || (!isVideoFile(selectedFile) && !isImageFile(selectedFile))) return;
+    if (!selectedFile || isTextAttachment(selectedFile)) return;
     loadMediaUrl(selectedFile);
   }, [loadMediaUrl, selectedFile]);
 
@@ -638,7 +656,7 @@ export function MessageAttachments({
               <span className="disc-image-lightbox-count">
                 {selectedIndex + 1} / {carouselFiles.length}
               </span>
-              {!isTextAttachment(selectedFile) && <a
+              {!isTextAttachment(selectedFile) && !isModelFile(selectedFile) && <a
                 className="disc-image-lightbox-action"
                 href={urls[selectedFile.id]}
                 target="_blank"
@@ -648,12 +666,12 @@ export function MessageAttachments({
               >
                 <ExternalLink size={17} />
               </a>}
-              <CopyAssetButton
+              {!isModelFile(selectedFile) && <CopyAssetButton
                 key={selectedFile.id}
                 file={selectedFile}
                 kind={isTextAttachment(selectedFile) ? 'text' : isVideoFile(selectedFile) ? 'video' : 'image'}
                 t={t}
-              />
+              />}
               {onExtracted && isVideoFile(selectedFile) && urls[selectedFile.id] && (
                 // Offered only once the bytes are here: without them there is
                 // nothing to decode, and the button would promise a frame it
@@ -787,6 +805,14 @@ export function MessageAttachments({
                 <div className="disc-image-lightbox-media-frame">
                   {isTextAttachment(selectedFile)
                     ? <TextAttachmentPreview key={`${discussionId}:${selectedFile.id}`} file={selectedFile} t={t} />
+                    : isModelFile(selectedFile)
+                    ? <ModelPreview
+                        key={selectedFile.id}
+                        url={urls[selectedFile.id] ?? null}
+                        name={selectedFile.filename}
+                        failed={failedIds.has(selectedFile.id)}
+                        problem={selectedFile.original_size > VIEW_BYTES ? 'tooLarge' : undefined}
+                      />
                     : isVideoFile(selectedFile)
                     ? urls[selectedFile.id]
                       ? <MediaPlayer

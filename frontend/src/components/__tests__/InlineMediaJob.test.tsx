@@ -8,7 +8,7 @@
  * the result in the same spot.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { fireEvent, render, screen, cleanup, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, cleanup, waitFor } from '@testing-library/react';
 
 const runsGet = vi.fn();
 const jobGet = vi.fn();
@@ -37,7 +37,7 @@ class MockIntersectionObserver {
 
 const { InlineMediaJob } = await import('../InlineMediaJob');
 import { ApiRequestError } from '../../lib/apiRequestError';
-import type { SharedRun } from '../../types/generated';
+import type { ContextFile, SharedRun } from '../../types/generated';
 
 function mediaRun(overrides: Partial<SharedRun> = {}): SharedRun {
   return {
@@ -88,6 +88,43 @@ describe('InlineMediaJob', () => {
       onOpenAsset={onOpenAsset}
     />,
   );
+
+  const made = (file: Partial<ContextFile>) => {
+    jobGet.mockResolvedValue({ outputs: [] });
+    contextFileBlob.mockResolvedValue(new Blob(['x']));
+    let arrive = () => {};
+    (globalThis as unknown as { IntersectionObserver: unknown }).IntersectionObserver = class {
+      constructor(callback: (entries: { isIntersecting: boolean }[]) => void) { arrive = () => callback([{ isIntersecting: true }]); }
+      observe() {}
+      disconnect() {}
+    };
+    render(
+      <InlineMediaJob
+        discussionId="disc-1" messageId="message-1" prompt="A can" onOpenAsset={vi.fn()}
+        run={mediaRun({ status: 'success', result: { schema_version: 1, modality: 'file', model: 'workflow:any', asset_id: 'asset-1' } })}
+        file={{ id: 'asset-1', disk_path: '/x', filename: 'can', mime_type: 'model/gltf-binary', original_size: 10, ...file } as ContextFile}
+      />,
+    );
+    return () => act(() => arrive());
+  };
+
+  it('shows the 3D model a saved workflow made, read once it comes near the screen', async () => {
+    const arrive = made({});
+    await screen.findByTestId('media-bubble-open-asset');
+    expect(contextFileBlob).not.toHaveBeenCalled();
+    arrive();
+    expect(await screen.findByTestId('media-bubble-preview')).toBeInTheDocument();
+    expect(document.querySelector('.model-still')).not.toBeNull();
+    expect(contextFileBlob).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([{ mime_type: 'audio/flac' }, { original_size: 900_000_000 }])('never reads a file it would not show: %j', async file => {
+    const arrive = made(file);
+    expect(await screen.findByTestId('media-bubble-open-asset')).toBeInTheDocument();
+    arrive();
+    expect(contextFileBlob).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('media-bubble-preview')).toBeNull();
+  });
 
   it('renders a queued job without any fabricated progress', () => {
     renderJob(mediaRun({ status: 'queued' }));

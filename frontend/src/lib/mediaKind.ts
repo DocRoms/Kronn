@@ -4,9 +4,9 @@
 // AND videos in one sequence, so a boolean "is it an image" no longer answers
 // the question being asked.
 
-import type { ContextFile } from '../types/generated';
+import type { Asset, ContextFile } from '../types/generated';
 
-export type MediaKind = 'image' | 'video' | 'other';
+export type MediaKind = 'image' | 'video' | 'model' | 'other';
 
 const IMAGE_EXTENSIONS = /\.(?:png|jpe?g|gif|webp|svg|bmp|tiff?|ico|avif)$/i;
 const VIDEO_EXTENSIONS = /\.(?:mp4|webm|mov|m4v|ogv)$/i;
@@ -21,6 +21,7 @@ export function mediaKind(file: ContextFile): MediaKind {
   if (!file.disk_path) return 'other';
   if (file.mime_type.startsWith('image/') || IMAGE_EXTENSIONS.test(file.filename)) return 'image';
   if (file.mime_type.startsWith('video/') || VIDEO_EXTENSIONS.test(file.filename)) return 'video';
+  if (file.mime_type === 'model/gltf-binary' || /\.glb$/i.test(file.filename)) return 'model';
   return 'other';
 }
 
@@ -58,4 +59,20 @@ export function isImageFile(file: ContextFile): boolean {
 
 export function isVideoFile(file: ContextFile): boolean {
   return mediaKind(file) === 'video';
+}
+
+export function isModelFile(file: ContextFile): boolean {
+  return mediaKind(file) === 'model';
+}
+
+/** The same question for a file of the library, whose type was read from its bytes. */
+export type AssetKind = 'image' | 'video' | 'audio' | 'model' | 'file';
+
+export function assetKind(asset: Pick<Asset, 'media_type'>): AssetKind {
+  const type = asset.media_type;
+  if (type.startsWith('image/')) return 'image';
+  if (type.startsWith('video/')) return 'video';
+  if (type.startsWith('audio/')) return 'audio';
+  if (type.startsWith('model/')) return 'model';
+  return 'file';
 }

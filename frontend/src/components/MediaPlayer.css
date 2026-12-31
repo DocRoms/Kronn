@@ -107,6 +107,18 @@
   border-color: var(--kr-accent, currentColor);
 }
 
+.disc-attach-thumb--model {
+  display: flex; flex-direction: column; width: 220px; height: 170px; padding: 0; overflow: hidden;
+  border: 1px solid var(--kr-border-medium); border-radius: var(--kr-radius-control);
+  background: var(--kr-bg-elevated); color: var(--kr-text-primary); font: inherit; cursor: pointer;
+}
+.disc-attach-thumb--model:hover,
+.disc-attach-thumb--model:focus-visible { border-color: var(--kr-accent); }
+.disc-attach-model-name {
+  flex: none; align-self: stretch; padding: var(--kr-space-1) var(--kr-space-2); overflow: hidden;
+  font-size: var(--kr-type-sm); text-align: start; text-overflow: ellipsis; white-space: nowrap;
+}
+
 .disc-attach-video-badge {
   position: relative;
   z-index: 1;

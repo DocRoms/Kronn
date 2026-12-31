@@ -2,19 +2,11 @@ import { useEffect, useRef, useState } from 'react';
 import { Box, FileText, ImageOff, Music } from 'lucide-react';
 import { assets as assetsApi } from '../../lib/api';
 import { MediaPlayer } from '../MediaPlayer';
+import { ModelPreview, ModelStill } from '../ModelPreview';
+import { STILL_BYTES, VIEW_BYTES } from '../../lib/glb';
 import { useT } from '../../lib/I18nContext';
+import { assetKind } from '../../lib/mediaKind';
 import type { Asset } from '../../types/generated';
-
-export type AssetKind = 'image' | 'video' | 'audio' | 'model' | 'file';
-
-export function assetKind(asset: Pick<Asset, 'media_type'>): AssetKind {
-  const type = asset.media_type;
-  if (type.startsWith('image/')) return 'image';
-  if (type.startsWith('video/')) return 'video';
-  if (type.startsWith('audio/')) return 'audio';
-  if (type.startsWith('model/')) return 'model';
-  return 'file';
-}
 
 /** The file's bytes as an object URL. A plain `src` cannot carry the auth header. */
 function useAssetUrl(id: string, wanted: boolean): { url: string | null; failed: boolean } {
@@ -53,13 +45,14 @@ export function AssetThumb({ asset }: { asset: Asset }) {
     watch.observe(frame.current);
     return () => watch.disconnect();
   }, [near]);
-  const shown = kind === 'image' || kind === 'video';
+  const shown = kind === 'image' || kind === 'video' || (kind === 'model' && asset.size <= STILL_BYTES);
   const { url, failed } = useAssetUrl(asset.id, near && shown);
   const Icon = ICONS[kind];
   return (
     <span className="asset-thumb" ref={frame} data-kind={kind} data-loading={shown && !url && !failed || undefined}>
       {url && kind === 'image' && <img src={url} alt="" />}
       {url && kind === 'video' && <video src={url} muted preload="metadata" />}
+      {kind === 'model' && shown && !failed && <ModelStill url={url} />}
       {(!shown || failed) && <Icon size={32} aria-hidden="true" />}
     </span>
   );
@@ -69,13 +62,14 @@ export function AssetThumb({ asset }: { asset: Asset }) {
 export function AssetPreview({ asset, unavailable }: { asset: Asset; unavailable: string }) {
   const { t } = useT();
   const kind = assetKind(asset);
-  const shown = kind === 'image' || kind === 'video' || kind === 'audio';
-  const { url, failed } = useAssetUrl(asset.id, shown);
+  const shown = kind !== 'file';
+  const { url, failed } = useAssetUrl(asset.id, shown && !(kind === 'model' && asset.size > VIEW_BYTES));
   if (failed) return <p className="asset-preview-none" role="status">{unavailable}</p>;
   if (!shown) {
     const Icon = ICONS[kind];
     return <div className="asset-preview"><Icon size={48} aria-hidden="true" /></div>;
   }
+  if (kind === 'model') return <div className="asset-preview"><ModelPreview url={url} name={asset.name} problem={asset.size > VIEW_BYTES ? 'tooLarge' : undefined} /></div>;
   return (
     <div className="asset-preview" aria-busy={!url || undefined}>
       {url && kind === 'image' && <img src={url} alt={asset.description || asset.name} />}
