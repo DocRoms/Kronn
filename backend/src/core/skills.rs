@@ -90,6 +90,10 @@ const BUILTIN_SKILLS: &[BuiltinSkill] = &[
         content: include_str!("../skills/mobile.md"),
     },
     BuiltinSkill {
+        id: "media-architect",
+        content: include_str!("../skills/media-architect.md"),
+    },
+    BuiltinSkill {
         id: "workflow-architect",
         content: include_str!("../skills/workflow-architect.md"),
     },

@@ -27,6 +27,7 @@ Release notes for 0.9.3 and earlier are available in the
 - Agents: `asset_export` writes a file of the library in the project, in WebP, PNG or JPEG, at the size asked. An existing file is kept unless its replacement is asked, and a path outside the working folder is refused. (KT-2728)
 - Media: bring your own ComfyUI workflow, for 3D, sound or any model Kronn has no workflow for. Import the file or take a past run in Settings › Agents and models: Kronn proposes its inputs and outputs and names the nodes and files ComfyUI lacks. Agents find it with `media_workflow_get`, prepare one with `media_workflow_save`, and run it with `media_generate`. Nothing runs before you approve it, and a changed workflow or address asks again. (KT-2729)
 - Files: the Assets page, and an Assets tab in each project, show the library: search, filters, preview, description, tags, copy, download and deletion. A file says when and how it was made, in which discussion and by which command-line session. Generations older than the library can be added in one click. (KT-2079)
+- Agents: the « Media Architect » guide says how to go from a need to a picture, a texture, a video, a sound or a 3D model in the project: search first, choose the way, prepare the picture, have it approved before a long or billed run, check, file. Every agent reads it by section with `tool_manual`. A saved ComfyUI workflow says when its current version last succeeded and how long it took. (KT-2764)
 - Files: a file says which discussions and spaces hold it, and where agents exported it in your projects. A deletion says first what remains. (KT-2077)
 - Files: a 3D model (GLB) shows a picture and its number of triangles in the discussion and in the library. A click opens a view to turn and zoom, with the mouse, by touch or with the keyboard. Nothing outside the file is loaded. (KT-2762)
 
@@ -40,6 +41,7 @@ Release notes for 0.9.3 and earlier are available in the
 
 ### Fixed
 
+- Discussions and Assets: a thumbnail loads just before it scrolls into view, no longer once it is on screen. (KT-2765)
 - Backup: a full archive larger than 512 MB can be restored, and exporting or importing one no longer holds it in memory. (KT-2074)
 - Media: a command-line agent is told when what it asked for is done, with the exact count, and its request no longer reaches the joined agents as a message of the user. (KT-2760)
 - Two sentences no longer contradict the screen: the review of disabled workflows, and the discussion search when messages match. (KT-2759)

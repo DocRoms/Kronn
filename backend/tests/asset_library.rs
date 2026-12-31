@@ -351,6 +351,54 @@ async fn a_general_file_does_not_tell_an_agent_which_room_made_it() {
         assert_eq!(source["discussion_id"].is_string(), own, "{asset}");
     }
     assert_eq!(kronn.names(agent.value(), "?q=castle").await, ["f-1"]);
+    // From a terminal joined to another project's room, a file stays with its own room.
+    let auth = format!("Bearer {OPERATOR}");
+    let headers = [
+        ("authorization", auth.as_str()),
+        ("content-type", "application/json"),
+        ("x-kronn-agent", "1"),
+        ("x-kronn-discussion", "room-2"),
+    ];
+    let body = json!({"context_file_id": "f-1"}).to_string().into_bytes();
+    let route = "/api/assets/from-file";
+    let kept = read(kronn.send("POST", route, &headers, body).await)
+        .await
+        .1;
+    assert_eq!(kept["data"]["asset"]["project_id"], "p1", "{kept}");
+    assert_eq!(kept["data"]["already_there"], true, "{kept}");
+    // A chosen name replaces the one of the file, and stays.
+    for (asked, kept) in [
+        ("Hidden castle", "Hidden castle"),
+        ("Else", "Hidden castle"),
+    ] {
+        let body = json!({"context_file_id": "f-1", "name": asked});
+        let route = "/api/assets/from-file";
+        let named = kronn.json("POST", route, agent.value(), Some(body)).await;
+        assert_eq!(named["data"]["already_there"], true, "{named}");
+        assert_eq!(named["data"]["asset"]["name"], kept, "{named}");
+    }
+    // The same content as another file, whose name is by chance the chosen one.
+    let twin = disk.path().join("twin").to_string_lossy().into_owned();
+    std::fs::write(&twin, "made in f-1").unwrap();
+    kronn
+        .state
+        .db
+        .with_conn(move |conn| {
+            conn.execute(
+                "INSERT INTO context_files(id, discussion_id, filename, mime_type,
+                     original_size, disk_path)
+                 VALUES ('twin', 'room-1', 'Hidden castle', 'image/png', 3, ?1)",
+                [&twin],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let body = json!({"context_file_id": "twin", "name": "Else"});
+    let route = "/api/assets/from-file";
+    let same = kronn.json("POST", route, agent.value(), Some(body)).await;
+    assert_eq!(same["data"]["already_there"], true, "{same}");
+    assert_eq!(same["data"]["asset"]["name"], "Hidden castle", "{same}");
 
     // The room is deleted: the library keeps its file, for the agents of the project too.
     kronn
@@ -362,7 +410,10 @@ async fn a_general_file_does_not_tell_an_agent_which_room_made_it() {
         })
         .await
         .unwrap();
-    assert_eq!(kronn.names(agent.value(), "?q=castle").await, ["f-1"]);
+    assert_eq!(
+        kronn.names(agent.value(), "?q=castle").await,
+        ["Hidden castle"]
+    );
 
     // An agent does not take a file out of a room it cannot read.
     let stranger = agent_of("room-2");

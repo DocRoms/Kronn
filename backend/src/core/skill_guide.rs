@@ -6,6 +6,10 @@ use serde_json::{json, Value};
 
 /// The built-in skill every agent loads before composing a workflow or a Page.
 pub const WORKFLOW_GUIDE: &str = "workflow-architect";
+/// The one read before a picture, a sound, a video or a 3D model that matters.
+pub const MEDIA_GUIDE: &str = "media-architect";
+/// What `tool_manual` reads by section.
+pub const GUIDES: [&str; 2] = [WORKFLOW_GUIDE, MEDIA_GUIDE];
 
 struct Heading<'a> {
     level: usize,

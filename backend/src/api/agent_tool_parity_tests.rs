@@ -3,6 +3,7 @@
 //! here until it is listed below with the decision that keeps it so: adding a
 //! capability to one audience is never an accident.
 use super::*;
+use crate::core::skill_guide::{MEDIA_GUIDE, WORKFLOW_GUIDE};
 use std::collections::BTreeSet;
 
 const SESSION: &str = "CLI session plumbing: an HTTP agent's turn is its own message, with no joined session, lease or peer";
@@ -239,8 +240,77 @@ fn both_audiences_load_the_workflow_guide_through_tool_manual() {
         .contains("Projects accessible"));
     let script = include_str!("../../scripts/disc-introspection-mcp.py");
     assert!(script.contains("WORKFLOW_GUIDE = \"workflow-architect\""));
-    assert!(script.contains("/api/skills/{WORKFLOW_GUIDE}/guide"));
+    assert!(script.contains("/api/skills/{name}/guide"));
     assert!(crate::core::bridge_token::route_for("GET", "/api/skills/{id}/guide").is_some());
+}
+
+/// KT-2764: the media guide answers on both sides, the media tools name it, and it stays
+/// true of any machine: no model, no brand of model, no node.
+#[test]
+fn both_audiences_load_the_media_guide_and_it_names_no_model() {
+    let opening = tool_manual(Some(MEDIA_GUIDE), None);
+    let titles: Vec<&str> = opening["contents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|entry| entry["section"].as_str())
+        .collect();
+    let mut whole = opening.to_string();
+    for title in &titles {
+        let section = tool_manual(Some(MEDIA_GUIDE), Some(title));
+        let content = section["content"].as_str().unwrap_or_default();
+        assert!(content.len() > 100, "{title}: {section}");
+        whole.push_str(content);
+    }
+    for title in ["Choose the way", "Have it approved", "Check the result"] {
+        assert!(titles.contains(&title), "{titles:?}");
+    }
+    // Every example of a tool both sides have names arguments the native one takes. An
+    // asset or an attachment is not native yet: the guide says what to do without it.
+    let native = full_discussion_catalogue();
+    let mut examples = 0;
+    for (at, _) in whole.match_indices("({") {
+        let name = whole[..at]
+            .rsplit(|letter: char| !letter.is_ascii_lowercase() && letter != '_')
+            .next()
+            .unwrap();
+        if name.starts_with("asset_") || name.starts_with("disc_") {
+            continue;
+        }
+        let tool = native
+            .iter()
+            .find(|tool| tool["function"]["name"] == name)
+            .unwrap_or_else(|| panic!("no native tool {name}"));
+        let given = whole[at + 2..].split('}').next().unwrap();
+        for argument in given.split(", ") {
+            let argument = argument.split(':').next().unwrap();
+            assert!(
+                tool["function"]["parameters"]["properties"][argument].is_object(),
+                "{name}({given})"
+            );
+        }
+        examples += 1;
+    }
+    assert!(examples > 5, "{examples}");
+    let whole = whole.to_lowercase();
+    for name in [
+        "flux", "qwen", "trellis", "hunyuan", "ltx", "wan", "sdxl", "veo", "gemini", "blender",
+        "ksampler",
+    ] {
+        assert!(
+            !whole
+                .split(|letter: char| !letter.is_alphanumeric())
+                .any(|word| word == name),
+            "the guide names {name}"
+        );
+    }
+    let script = include_str!("../../scripts/disc-introspection-mcp.py");
+    assert!(script.contains("MEDIA_GUIDE = \"media-architect\""));
+    for name in ["media_generate", "media_workflow_get", "tool_manual"] {
+        let tool = native.iter().find(|tool| tool["function"]["name"] == name);
+        let said = tool.unwrap()["function"]["description"].as_str().unwrap();
+        assert!(said.contains(MEDIA_GUIDE), "{said}");
+    }
 }
 
 /// Versions, shadow runs and refs (KT-1434/1447/1448/1449): both audiences

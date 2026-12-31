@@ -178,8 +178,8 @@ TOOLS = [
     {
         "name": "tool_manual",
         "description": (
-            "A tool's contract, `signals`, or `workflow-architect` (by `section`): "
-            "read it before building a workflow or Artifact."
+            "A tool's contract, `signals`, or a guide by `section`: `workflow-architect` "
+            "before a workflow or Artifact, `media-architect` before media."
         ),
         "inputSchema": {
             "type": "object",
@@ -942,7 +942,7 @@ TOOLS = [
         "inputSchema": {"type": "object", "properties": {
             "type": {"type": "string", "enum": ["chat", "agentic", "vision", "decision", "image", "video", "file"]},
             "free": {"type": "boolean"}, "local": {"type": "boolean"},
-            "usable": {"type": "boolean", "description": "Only models that answered."},
+            "usable": {"type": "boolean", "description": "Answered; media: can start."},
             "query": {"type": "string"}, "limit": {"type": "integer"},
             "offset": {"type": "integer"}, "refresh": {"type": "boolean"},
         }, "required": []},
@@ -2430,16 +2430,16 @@ TOOLS = [
             "workflow (media_workflow_get: 3D, sound…) → `job_id` or `batch_id`. Several: ONE call with `prompts`, one id "
             "and one contact sheet. No model named: the slot's. "
             "Billed per second/picture; audio adds cost. "
-            "Use the shortest useful clip. Default `wait: false` delivers a "
-            "context file to the discussion; `true` only if needed now. "
-            "Chaining, cost: tool_manual."
+            "Use the shortest useful clip. The file arrives in "
+            "the discussion by itself. "
+            "Guide: media-architect."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
                 "connection_id": {
                     "type": "string",
-                    "description": "Optional, from `agent_list`; omitted, the only one.",
+                    "description": "From `agent_list`, if several run `model`.",
                 },
                 "model": {
                     "type": "string",
@@ -2514,7 +2514,7 @@ TOOLS = [
         "description": (
             "ComfyUI workflows the user saved (3D, sound, any model). No argument: the "
             "list. `id`: one, and what its ComfyUI lacks. `graph` "
-            "or `prompt_id`: read one before saving it. Run: media_generate."
+            "or `prompt_id`: read one before saving it. Run: media_generate. Guide: media-architect."
         ),
         "inputSchema": {
             "type": "object",
@@ -2575,7 +2575,7 @@ TOOLS = [
         "name": "asset_add",
         "description": (
             "Keep a file in the library: `path`, in your working folder, or "
-            "`context_file_id`, from this discussion. The same content is kept once. "
+            "`context_file_id`, from a discussion. The same content is kept once. "
             "Generations are already there."
         ),
         "inputSchema": {
@@ -10266,7 +10266,8 @@ def _derived_media_key(body):
         "seed", "negative_prompt", "model", "seamless", "prompts", "inputs", "outputs"
     ):
         if body.get(field) is not None:
-            digest.update(f"\0{field}={json.dumps(body[field])}".encode())
+            # The order of a list matters, the one of an object's names does not.
+            digest.update(f"\0{field}={json.dumps(body[field], sort_keys=True)}".encode())
     return digest.hexdigest()
 
 
@@ -10853,7 +10854,7 @@ def _read_media(answer):
     read = {**answer, "items": items}
     if any((item.get("library") or {}).get("id") for item in items):
         read["to_disk"] = ("asset_export({asset_id: <library.id of an item>, path: \"<folder>/\"}) "
-                           "writes its file in your working folder")
+                           "writes its file in your working folder, if that is this project's")
     return read
 
 
@@ -11795,7 +11796,7 @@ def call_kronn_intro(_args):
             "En cas de quota, un agent de repli configuré peut intervenir. Je vérifie les "
             "effets déjà produits et les conditions de `workflow_resume_run` avant toute relance.\n"
             "\n"
-            "## Images et vidéos en local\n"
+            "## Images, sons, vidéos et modèles 3D\n"
             "« Génère les textures de mon jeu sur cette machine. » "
             "Je vérifie avec `agent_list` que `local:comfyui` "
             "propose le média demandé. Je sélectionne cette connexion "
@@ -11803,6 +11804,10 @@ def call_kronn_intro(_args):
             "via `media_job_status`. Le modèle que tu as choisi "
             "tourne en local dans ComfyUI. Si la connexion "
             "manque, je te le signale. Un service distant peut recevoir tes données et facturer la génération.\n"
+            "« Fais-moi ce coffre en 3D. » La 3D et le son passent par les workflows ComfyUI "
+            "que tu as enregistrés : `media_workflow_get` les liste. Je cherche d’abord avec "
+            "`asset_find` si le fichier existe déjà, et je te montre l’image avant un calcul long. "
+            "La méthode complète : `tool_manual({tool: \"media-architect\"})`.\n"
             "\n"
             "## Rendus enrichis\n"
             "Dans une discussion, `mermaid` affiche un diagramme, "
@@ -11992,16 +11997,18 @@ TOOL_MANUALS = {
         "`observed_cost`, the average really billed here per image or per second, with its "
         "`samples` (absent: never billed, not free). A field left out is one the source does "
         "not give; `limits_known: false` means nothing is known, not that nothing works. "
-        "`media_generate` uses the model with the `image` or `video` role: for another one, "
-        "ask the human to choose it in Settings.\n\n"
-        "`usable: true` keeps `answered` rows only: a past reply, not a right to delegate. `query` searches source and model names. `left_out_unknown` counts the rows a "
+        "`media.usable: true` means `media_generate` takes this row as `model`: every ComfyUI file "
+        "Kronn has a workflow for, the workflows the user saved, the model of a slot, and those a "
+        "person allowed on the connection's card in Settings. Without `model`, the slot's runs.\n\n"
+        "`usable: true` keeps what can run: with `type` `image`, `video` or `file`, the rows whose "
+        "`media.usable` is true; else the `answered` ones, a past reply and not a right to delegate. `query` searches source and model names. `left_out_unknown` counts the rows a "
         "filter removed because their source does not say: widen the filter to see them. "
         "If `total` exceeds `shown`, filter, raise `limit` (default 10, maximum 200) or read the next page with `offset`. "
         "`refresh: true` first reads the lists older than ten minutes again, for up to a minute (`refresh_incomplete`: some were not read in time); no model is called. "
         "`connection_problems` dates HTTP failures even with `usable: true`: `unreachable` blocks the models, `unverified` only means no answer in time. `old_model_lists` "
         "names the sources whose last refresh failed or that had none in 24h: the connection may still work. `unread_sources` could not be read.\n\n"
         "Examples: a free local helper is `model_list({free: true, local: true, "
-        "type: \"chat\"})`; a way to make a picture is `model_list({type: \"image\"})`, then "
+        "type: \"chat\"})`; a way to make a picture is `model_list({type: \"image\", usable: true})`, then "
         "`media_generate` with the `connection_id` of `agent_list`. To open a discussion on an exact model: `disc_create({title: \"…\", agent: \"ClaudeCode\", model: \"<id>\"})`. For a review, pass an `http:` or `agent:ollama` row to `review_request`. To delegate a task, the "
         "worker comes from `agent_list`."
     ),
@@ -12864,6 +12871,7 @@ TOOL_MANUALS["media_workflow_get"] = (
 )
 TOOL_MANUALS["media_workflow_save"] = TOOL_MANUALS["media_workflow_get"]
 TOOL_MANUALS["asset_find"] = (
+    "Pictures, sounds, videos and 3D models: how to make one is in tool_manual media-architect. "
     "The library keeps the files Kronn made or was given: each generation enters it "
     "by itself with its prompt and recipe (`library.id` in media_job_status). You read "
     "your project's files and General's; you add to your project, or to General when you "
@@ -12875,10 +12883,14 @@ TOOL_MANUALS["asset_find"] = (
 TOOL_MANUALS["asset_add"] = (
     "`path` is in the worktree your session declared with disc_workspace_set, else in the "
     "folder you work in; hidden names and links are refused. `context_file_id` is an attachment "
-    "or a generation of this discussion. `already_there: true` means "
-    "the same content was in the library: its tags grew, its name did not change."
+    "or a generation of any discussion you may read, joined or not. From a terminal, the file goes "
+    "to the library of that discussion's project. `already_there: true` means "
+    "the same content was in the library: its tags grew, and `name` replaced an automatic name "
+    "only, never one somebody chose."
 )
 TOOL_MANUALS["asset_export"] = (
+    "`asset_id` is the id of the library (`library.id` in media_job_status, or asset_find), "
+    "not the `context_file_id` of the discussion. "
     "Writes pictures, sounds, videos, GLB models and PDF files. `path` is in the "
     "worktree your session declared with disc_workspace_set, else in the folder you work "
     "in; missing folders are created, "
@@ -12994,7 +13006,8 @@ TOOL_MANUALS["task_assign"] = (
 )
 TOOL_MANUALS["media_generate"] = (
     "Which connection. `connection_id` is OPTIONAL: leave it out and Kronn uses "
-    "the only connection configured for the modality you asked for. Never ask a "
+    "the only connection that may run the `model` you name or, without `model`, the "
+    "only one with a slot for the modality. Never ask a "
     "human for it. When several can serve it, the refusal names them and you "
     "retry with one. To name one yourself, take `media_connection_id` from an "
     "`agent_list` entry whose `media` has that modality — `agent_list` answers in "
@@ -13006,7 +13019,12 @@ TOOL_MANUALS["media_generate"] = (
     "workflow and installed dependencies: with `detail: true`, read max_input_references and "
     "reference_support.blocker. A missing Kronn adapter is not a model's "
     "incapability. It is slow: about a minute for an image, around ten "
-    "for two seconds of video, so prefer `wake_when_ready` over `wait`.\n\n"
+    "for two seconds of video, so leave `wait` out: a session joined to the discussion gets "
+    "one message when it ends.\n\n"
+    "Which id. A source picture is named by its `context_file_id`, the file of the "
+    "discussion; `asset_export` takes `library.id`, the file of the library. "
+    "The method, from the need to the file in the project: "
+    "`tool_manual({tool: \"media-architect\"})`.\n\n"
     "Several at once. Pass `prompts`, a list, in place of `prompt`: one result per "
     "text, all with the same options, in one call. The answer is a batch: one "
     "`batch_id`, and `items` in the order of your texts, each with its `job_id` and "
@@ -13015,7 +13033,7 @@ TOOL_MANUALS["media_generate"] = (
     "settled, the discussion holds `contact_sheet_file_id`, one picture that shows them "
     "all with their numbers, textures repeated 2 x 2: look at it before opening the "
     "others. If the source breaks on the way, the rest is not sent (`not_sent`). "
-    "Never ask for the whole list again: `resume_batch` with the batch id redoes only "
+    "Once you have a `batch_id`, never send the list again: `resume_batch` with it redoes only "
     "what is missing, same texts and seeds, once the user wants it. To redo one "
     "result, ask for its text alone, with another `seed` or with the same one and a "
     "changed word. One request may start a limited number of generations: a list over "
@@ -13085,13 +13103,18 @@ TOOL_MANUALS["media_generate"] = (
     "context file. Not to be confused with `reference_mode: \"last_frame\"`, "
     "which asks the NEW clip to end on the picture you supply.\n\n"
     "Cost. Video is billed per second and image per picture, audio included "
-    "unless `generate_audio: false`. Nothing here is free to retry: reuse the "
-    "same `idempotency_key` for a retry of a generation you already asked for."
+    "unless `generate_audio: false`. Nothing here is free to retry. To "
+    "retry a call that did not answer, send exactly the same one: the same tool, discussion and options "
+    "return the same job, billed once, a failed one too. It is so for a list in `prompts` too, as long "
+    "as the slot has not moved to another connection meanwhile. To run a failed one again, change the `seed` or a word."
 )
 
 
-# The built-in skill every agent reads before composing a workflow or a Page.
+# The built-in skills read by section: before composing a workflow or a Page, and
+# before making a picture, a sound, a video or a 3D model that matters.
 WORKFLOW_GUIDE = "workflow-architect"
+MEDIA_GUIDE = "media-architect"
+GUIDES = (WORKFLOW_GUIDE, MEDIA_GUIDE)
 
 
 def call_tool_manual(args):
@@ -13099,18 +13122,19 @@ def call_tool_manual(args):
     name = (args or {}).get("tool")
     if not isinstance(name, str) or not name.strip():
         return {
-            "available": sorted([*TOOL_MANUALS, "signals", WORKFLOW_GUIDE]),
+            "available": sorted([*TOOL_MANUALS, "signals", *GUIDES]),
             "hint": (
-                "Pass `tool` to read one of these. workflow-architect is the guide "
-                "to read before building a workflow or an Artifact, by `section`."
+                "Pass `tool` to read one of these. Two guides are read by `section`: "
+                "workflow-architect before building a workflow or an Artifact, "
+                "media-architect before making pictures, sounds, videos or 3D."
             ),
         }
     name = name.strip()
-    if name == WORKFLOW_GUIDE:
+    if name in GUIDES:
         # One guide for every agent, read in parts: contents, then sections.
         section = (args or {}).get("section")
         query = f"?section={urllib.parse.quote(section)}" if isinstance(section, str) and section.strip() else ""
-        return {"tool": name, **_unwrap(_http("GET", f"/api/skills/{WORKFLOW_GUIDE}/guide{query}"))}
+        return {"tool": name, **_unwrap(_http("GET", f"/api/skills/{name}/guide{query}"))}
     if name == "signals":
         return {"tool": name, "catalogue": _unwrap(_http("GET", "/api/signals/catalog"))}
     manual = TOOL_MANUALS.get(name)
@@ -13119,7 +13143,7 @@ def call_tool_manual(args):
         # the name is one hop from the right one.
         return {
             "error": f"No manual for {name!r}.",
-            "available": sorted([*TOOL_MANUALS, "signals", WORKFLOW_GUIDE]),
+            "available": sorted([*TOOL_MANUALS, "signals", *GUIDES]),
             "hint": (
                 "Only tools whose description points at `tool_manual` have one. "
                 "For everything else the description IS the whole contract."

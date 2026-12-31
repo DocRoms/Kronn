@@ -586,6 +586,31 @@ pub fn observed_unit_cost(
         .and_then(|made| made.unit_cost))
 }
 
+/// The last run of this very version of a saved workflow that succeeded. Another
+/// version, or another address, proves nothing about this one.
+pub fn last_graph_success(
+    conn: &Connection,
+    model: &str,
+    digest: &str,
+) -> Result<Option<crate::models::GraphSuccess>> {
+    let found = conn
+        .query_row(
+            "SELECT completed_at, json_extract(recipe_json, '$.took_ms') FROM media_jobs
+             WHERE model = ?1 AND status = 'completed' AND completed_at IS NOT NULL
+               AND json_extract(params_json, '$.graph.digest') = ?2
+             ORDER BY completed_at DESC LIMIT 1",
+            params![model, digest],
+            |row| {
+                Ok(crate::models::GraphSuccess {
+                    at: row.get(0)?,
+                    took_ms: row.get::<_, Option<i64>>(1)?.map(|ms| ms as u64),
+                })
+            },
+        )
+        .optional()?;
+    Ok(found)
+}
+
 /// What one model of one connection already made here.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MediaHistory {
@@ -620,11 +645,7 @@ pub fn history(conn: &Connection) -> Result<Vec<MediaHistory>> {
         Ok(MediaHistory {
             connection_id: row.get(0)?,
             model: row.get(1)?,
-            modality: if modality == "video" {
-                MediaModality::Video
-            } else {
-                MediaModality::Image
-            },
+            modality: MediaModality::parse(&modality).unwrap_or(MediaModality::Image),
             last_success_at: last
                 .and_then(|at| DateTime::parse_from_rfc3339(&at).ok())
                 .map(|at| at.with_timezone(&Utc)),

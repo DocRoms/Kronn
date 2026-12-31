@@ -4,7 +4,7 @@ Kronn can send an image or video request to [local ComfyUI](#local-comfyui-kt-13
 or to a configured HTTP connection such as LiteLLM, NVIDIA or OpenRouter.
 The text agent and the media model can run in different places. For a local
 request from an agent, [select the connection explicitly](../operations/mcp-servers/kronn-internal.md#request-an-image-or-video-on-the-local-machine).
-[src: file: backend/scripts/disc-introspection-mcp.py:11500-11520]
+[src: file: backend/scripts/disc-introspection-mcp.py:11501-11521]
 
 A workflow of your own, for 3D, sound or another model, is described in
 [saved ComfyUI workflows](comfyui-workflows.md).
@@ -526,7 +526,7 @@ make the film, in what order, and plays them through.
   fetching the following clip while the current one plays. A clip that cannot
   be loaded is announced with a button to skip it. No file is produced:
   cutting and exporting a single video are separate work.
-  [src: file: frontend/src/components/VideoSequenceEditor.tsx#SequencePlayer] [src: file: frontend/src/components/VideoSequenceEditor.tsx:522-526#clipUnavailable]
+  [src: file: frontend/src/components/VideoSequenceEditor.tsx#SequencePlayer] [src: file: frontend/src/components/VideoSequenceEditor.tsx:523-527#clipUnavailable]
 
 ## Local ComfyUI (KT-1381)
 

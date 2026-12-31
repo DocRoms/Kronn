@@ -715,6 +715,20 @@ async fn an_image_question_says_what_each_model_accepts_and_what_it_cost() {
         serde_json::to_value(&elsewhere.media).unwrap(),
         serde_json::json!({"limits_known": false, "negative_prompt": false, "seamless": false, "usable": false})
     );
+
+    // KT-2764: « usable » is what can start, not what once answered.
+    state.config.write().await.media_allowed_models = vec![crate::models::MediaAllowedModel {
+        connection_id: "full".into(),
+        modality: crate::models::MediaModality::Image,
+        model: "sketcher".into(),
+    }];
+    let names = |found: ModelInventory| -> Vec<String> {
+        found.models.into_iter().map(|row| row.model).collect()
+    };
+    let can = ask(serde_json::json!({"type": "image", "usable": true})).await;
+    assert_eq!(names(can), ["sketcher"]);
+    let cannot = ask(serde_json::json!({"type": "image", "usable": false, "query": "full"})).await;
+    assert!(names(cannot).contains(&"painter".to_string()));
 }
 
 /// KT-2710 — "none" only when `media_generate` would refuse, never when nobody says.
@@ -840,4 +854,50 @@ async fn a_comfyui_file_known_by_its_header_keeps_its_workflow() {
     let media = rows[0].media.as_ref().unwrap();
     assert_eq!(media.source_images, Some(vec!["reference"]), "{media:?}");
     assert_eq!(media.max_input_references, Some(1));
+}
+
+/// KT-2764 — the row and both filters agree about a model that is allowed and blocked.
+#[tokio::test]
+async fn a_blocked_media_model_is_not_usable_in_its_row_nor_in_the_filter() {
+    let mut config = crate::core::config::default_config();
+    config.media_allowed_models = vec![crate::models::MediaAllowedModel {
+        connection_id: "one".into(),
+        modality: crate::models::MediaModality::Image,
+        model: "painter".into(),
+    }];
+    let mut connection = connection("one");
+    connection.endpoint = Some("http://127.0.0.1:1".into());
+    let connections = [connection];
+    let none = HashMap::new();
+    let open = row(
+        &source(ModelLocation::Remote, &none),
+        &entry("http:one", "painter", &["image"]),
+    );
+    let mut blocked = open.clone();
+    blocked.state = ModelState::Blocked;
+    let state = AppState::new_defaults(
+        std::sync::Arc::new(tokio::sync::RwLock::new(config.clone())),
+        std::sync::Arc::new(crate::db::Database::open_in_memory().unwrap()),
+        crate::DEFAULT_MAX_CONCURRENT_AGENTS,
+    );
+    for (row, usable) in [(open, true), (blocked, false)] {
+        for asked in [true, false] {
+            let query = ModelQuery {
+                kind: Some("image".into()),
+                usable: Some(asked),
+                ..Default::default()
+            };
+            let mut rows = vec![row.clone()];
+            assert!(media_facts::keep_usable(
+                &config,
+                &mut rows,
+                &query,
+                &connections
+            ));
+            assert_eq!(rows.len() == 1, asked == usable, "{usable} {asked}");
+        }
+        let mut rows = [row];
+        media_facts::describe(&state, &config, &mut rows, Some("image"), &connections, &[]).await;
+        assert_eq!(rows[0].media.as_ref().unwrap().usable, usable);
+    }
 }

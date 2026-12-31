@@ -368,10 +368,18 @@ fn saved_row(saved: &crate::api::media_workflows::GraphSummary) -> ModelRow {
         } else {
             ModelCostHint::Unknown
         },
-        state: ModelState::Untried,
+        state: if saved.last_success.is_some() {
+            ModelState::Answered
+        } else {
+            ModelState::Untried
+        },
         reason: None,
         blocked_until: None,
-        last_answered_at: None,
+        last_answered_at: saved
+            .last_success
+            .as_ref()
+            .and_then(|made| chrono::DateTime::parse_from_rfc3339(&made.at).ok())
+            .map(|at| at.with_timezone(&Utc)),
         roles: Vec::new(),
         reasoning_modes: Vec::new(),
         workflow: Some(saved.description.clone()).filter(|text| !text.is_empty()),
@@ -386,7 +394,7 @@ pub fn query_schema() -> serde_json::Value {
         "type": {"type": "string", "enum": MODEL_TYPES},
         "free": {"type": "boolean"},
         "local": {"type": "boolean"},
-        "usable": {"type": "boolean", "description": "Only `answered`."},
+        "usable": {"type": "boolean", "description": "Media: can start; else answered."},
         "query": {"type": "string"},
         "limit": {"type": "integer"},
         "offset": {"type": "integer"},
@@ -863,7 +871,11 @@ pub async fn read(
     old_model_lists.sort();
     media_facts::apply_history(&mut rows, &made);
     let connection_problems = apply_connectivity(&mut rows, &observations, Utc::now());
-    let mut inventory = match select(rows, query) {
+    let mut left = query.clone();
+    if media_facts::keep_usable(&config, &mut rows, query, &connections) {
+        left.usable = None;
+    }
+    let mut inventory = match select(rows, &left) {
         Ok(inventory) => inventory,
         Err(refusal) => return Ok(Err(refusal)),
     };
