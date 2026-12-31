@@ -8,6 +8,7 @@ export const DiscussionsRoute = lazyPage(() => import('./DiscussionsRoute').then
 export const PlanningRoute = lazyPage(() => import('./PlanningRoute').then(m => m.PlanningRoute));
 export const WorkflowsRoute = lazyPage(() => import('./WorkflowsRoute').then(m => m.WorkflowsRoute));
 export const PagesRoute = lazyPage(() => import('./PagesRoute').then(m => m.PagesRoute));
+export const LibraryRoute = lazyPage(() => import('./LibraryRoute').then(m => m.LibraryRoute));
 export const PluginsRoute = lazyPage(() => import('./PluginsRoute').then(m => m.PluginsRoute));
 export const SettingsRoute = lazyPage(() => import('./SettingsRoute').then(m => m.SettingsRoute));
 
@@ -17,7 +18,7 @@ export const SettingsRoute = lazyPage(() => import('./SettingsRoute').then(m => 
 export const DesignSystemRoute = lazyPage(() => import('./DesignSystemRoute').then(m => m.DesignSystemRoute));
 
 export const PRELOADED_ROUTES = [
-  ProjectsRoute, DiscussionsRoute, PlanningRoute, WorkflowsRoute, PagesRoute, PluginsRoute, SettingsRoute,
+  ProjectsRoute, DiscussionsRoute, PlanningRoute, WorkflowsRoute, PagesRoute, LibraryRoute, PluginsRoute, SettingsRoute,
 ];
 
 // The dashboard shell and the whole-window views: one chunk each, fetched

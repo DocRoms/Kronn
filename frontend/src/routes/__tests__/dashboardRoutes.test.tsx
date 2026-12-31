@@ -144,6 +144,7 @@ describe('dashboard route table', () => {
     ['/planning', 'planning'],
     ['/workflows', 'workflows'],
     ['/pages', 'pages'],
+    ['/library', 'library'],
     ['/plugins', 'mcps'],
     // KT-1923 — `/config` alone opens the first sub-page of Settings.
     ['/config', 'settings', '/config/you'],

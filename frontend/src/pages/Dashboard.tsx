@@ -49,6 +49,7 @@ import {
   Loader2,
   MessageSquare, X,
   Rocket, Check, Workflow, FileText, ListTodo,
+  Images,
 } from 'lucide-react';
 import { safeSetItem } from '../lib/safeStorage';
 
@@ -116,6 +117,7 @@ export function Dashboard({ onReset }: DashboardProps) {
     ['planning', ListTodo, t('nav.planning')],
     ['workflows', Workflow, t('nav.workflows')],
     ['pages', FileText, t('nav.pages')],
+    ['library', Images, t('nav.library')],
     ['mcps', Puzzle, t('nav.mcps')],
     ['settings', Settings, t('nav.config')],
   ];

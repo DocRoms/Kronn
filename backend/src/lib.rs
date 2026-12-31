@@ -2452,6 +2452,11 @@ pub fn build_router_with_auth(state: AppState, enable_auth: bool) -> Router {
                 .delete(api::assets::delete),
         )
         .route("/api/assets/{id}/content", get(api::assets::content))
+        .route("/api/assets/{id}/details", get(api::assets::details))
+        .route(
+            "/api/assets/older",
+            get(api::assets::older).post(api::assets::import_older),
+        )
         .route("/api/assets/{id}/copy", post(api::assets::copy))
         .route(
             "/api/assets/{id}/export",
