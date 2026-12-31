@@ -2449,6 +2449,10 @@ pub fn build_router_with_auth(state: AppState, enable_auth: bool) -> Router {
         )
         .route("/api/assets/{id}/content", get(api::assets::content))
         .route("/api/assets/{id}/copy", post(api::assets::copy))
+        .route(
+            "/api/assets/{id}/export",
+            post(api::asset_export::export_route),
+        )
         // ── Media generation (image / video) ──
         .route(
             "/api/media/generate",

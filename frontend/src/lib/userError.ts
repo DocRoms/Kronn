@@ -591,6 +591,7 @@ const CODED_REFUSALS: Readonly<Record<string, readonly CodedSentence[]>> = {
   asset_too_large: [{ key: 'refusal.assetTooLarge', params: ['limit'] }],
   asset_space_full: [{ key: 'refusal.assetSpaceFull', params: ['used', 'limit'] }],
   asset_disk_full: [{ key: 'refusal.assetDiskFull', params: ['free'] }],
+  asset_read_only: [{ key: 'refusal.assetReadOnly', params: [] }],
   asset_person_only: [{ key: 'refusal.assetPersonOnly', params: [] }],
   asset_failed: [{ key: 'refusal.assetFailed', params: [] }],
   doc_file_read: [{ key: 'refusal.docFileRead', params: [] }],

@@ -10742,6 +10742,7 @@ const zh: TranslationDict = {
   "refusal.assetSpaceFull": "此资料库已满：已使用 {0} MB，共 {1} MB。未删除任何内容。",
   "refusal.assetDiskFull": "磁盘可用空间将低于 {0} MB。请释放空间，或在“设置 › 系统 › 磁盘”中更改此限制。",
   "refusal.assetPersonOnly": "只有用户本人才能在资料库中执行此操作。",
+  "refusal.assetReadOnly": "此代理无权在项目中写入文件。",
   "refusal.assetFailed": "资料库无法完成此操作。请重试。",
   "refusal.docFileRead": "请打开项目文档中可读取的文件或根目录下的 README。",
   "refusal.sourcePath": "请选择项目内支持的路径。",

@@ -527,6 +527,82 @@ async fn a_full_export_holds_the_library_and_an_import_never_empties_it() {
     assert_eq!(kronn.json("GET", path, OPERATOR, None).await, before);
 }
 
+#[tokio::test]
+async fn a_file_leaves_for_a_project_only_through_a_launch_that_writes_there() {
+    let kronn = kronn().await;
+    let mut picture = std::io::Cursor::new(Vec::new());
+    image::RgbImage::from_pixel(64, 32, image::Rgb([90, 120, 30]))
+        .write_to(&mut picture, image::ImageFormat::Png)
+        .unwrap();
+    let picture = picture.into_inner();
+    let wall = id(&kronn
+        .upload(OPERATOR, Some("p1"), "wall.png", &picture)
+        .await);
+    let page = b"<script>export</script>";
+    let page = id(&kronn.upload(OPERATOR, Some("p1"), "a.html", page).await);
+    let theirs = id(&kronn
+        .upload(OPERATOR, Some("p2"), "two.png", &picture)
+        .await);
+    let writer = |room: &str| {
+        mint(BridgeScope {
+            discussion_ids: vec![room.into()],
+            writes_files: true,
+            ..Default::default()
+        })
+        .unwrap()
+    };
+    let export = async |bearer: &str, asset: &str, asked: Value| {
+        let auth = format!("Bearer {bearer}");
+        let headers = [
+            ("authorization", auth.as_str()),
+            ("content-type", "application/json"),
+        ];
+        let path = format!("/api/assets/{asset}/export");
+        kronn
+            .send("POST", &path, &headers, asked.to_string().into_bytes())
+            .await
+    };
+    let agent = writer("room-1");
+    let whole = export(agent.value(), &wall, json!({})).await;
+    assert_eq!(whole.status(), 200);
+    assert_eq!(whole.headers()["content-type"], "image/png");
+    let bytes = whole.into_body().collect().await.unwrap().to_bytes();
+    assert_eq!(&bytes[..], &picture[..]);
+
+    let asked = json!({"format": "webp", "width": 16});
+    let small = export(agent.value(), &wall, asked).await;
+    assert_eq!(small.headers()["content-type"], "image/webp");
+    assert_eq!(small.headers()["x-kronn-width"], "16");
+    assert_eq!(small.headers()["x-kronn-height"], "8");
+    assert_eq!(small.headers()["x-kronn-quality"], "85");
+    let announced = small.headers()["content-length"].clone();
+    let bytes = small.into_body().collect().await.unwrap().to_bytes();
+    assert_eq!(announced.to_str().unwrap(), bytes.len().to_string());
+    assert_eq!(&bytes[8..12], b"WEBP");
+
+    let reader = agent_of("room-1");
+    let (status, answer) = read(export(reader.value(), &wall, json!({})).await).await;
+    assert_eq!(
+        (status, &answer["error_code"]),
+        (403, &json!("asset_read_only"))
+    );
+    for (asset, asked) in [
+        (&page, json!({})),
+        (&wall, json!({"format": "exe"})),
+        (&wall, json!({"width": 0})),
+        (&wall, json!({"quality": 101})),
+        (&theirs, json!({})),
+    ] {
+        let (status, answer) = read(export(agent.value(), asset, asked.clone()).await).await;
+        assert!(status >= 400, "{asked}: {answer}");
+        assert_eq!(answer["success"], false, "{asked}: {answer}");
+    }
+    let gone = asset_path(&kronn, &wall).await;
+    std::fs::remove_file(gone).unwrap();
+    let (status, _) = read(export(agent.value(), &wall, json!({})).await).await;
+    assert_eq!(status, 500);
+}
+
 async fn asset_path(kronn: &Kronn, asset: &str) -> std::path::PathBuf {
     let path = format!("/api/assets/{asset}");
     let found = kronn.json("GET", &path, OPERATOR, None).await;

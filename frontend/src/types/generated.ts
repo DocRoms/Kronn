@@ -5987,6 +5987,24 @@ export type ExecutionRecoveryAction = "resume_provisioning" | "resume_worker" | 
 
 export type ExecutionTimeoutKind = "activity" | "total_duration" | "review_wait" | "human_wait" | "queue_wait";
 
+export type ExportAssetRequest = {
+/**
+ * `webp`, `png` or `jpeg`. Absent: the file as it is, unless a size is asked.
+ */
+format?: string | null,
+/**
+ * Pixels. With both, the picture fits inside; its proportions are kept.
+ */
+width?: number | null, height?: number | null,
+/**
+ * 1 to 100, 85 by default; WebP at 100 loses nothing.
+ */
+quality?: number | null,
+/**
+ * Absent: what the generation was asked.
+ */
+seamless?: boolean | null, };
+
 /**
  * One masked value of an export, by its place: never the value.
  */
