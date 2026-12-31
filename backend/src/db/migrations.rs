@@ -1309,6 +1309,7 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "353_media_paid_offers",
         include_str!("sql/353_media_paid_offers.sql"),
     ),
+    ("354_assets", include_str!("sql/354_assets.sql")),
 ];
 
 /// Copy `config.toml` to `config.toml.backup.enc` (owner-only), encrypted whole

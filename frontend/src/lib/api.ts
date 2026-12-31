@@ -360,6 +360,7 @@ import type {
   DiscSearchScope,
   MediaBatchView,
   MediaOffer,
+  AssetLimits,
   MediaLocalLimit,
   MediaFramePosition,
   MediaReferenceMode,
@@ -4846,6 +4847,11 @@ export interface DiskPurgeResult {
 
 /** What Kronn keeps on the disk, and the purge. Without `paths` the purge takes
  *  orphans only; named `paths` are deleted only with `confirm`. */
+export const assets = {
+  limits: () => api<AssetLimits>('GET', '/assets/limits'),
+  setLimits: (limits: AssetLimits) => api<AssetLimits>('PUT', '/assets/limits', limits),
+};
+
 export const diskApi = {
   worktrees: (projectId: string) =>
     api<DiskWorktrees>('GET', '/maintenance/disk/worktrees?project_id=' + encodeURIComponent(projectId)),

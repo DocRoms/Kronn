@@ -77,6 +77,7 @@ export const API_NAMESPACES = [
   'telemetry',
   // KT-243 — shared RunStatusCard/SharedRun read model.
   'runsApi',
+  'assets',
   'diskApi',
   'modelCatalogApi',
   'trust',
@@ -145,6 +146,7 @@ interface DefaultMock {
   publicationCredentials: Record<string, AnyFn>;
   telemetry: Record<string, AnyFn>;
   runsApi: Record<string, AnyFn>;
+  assets: Record<string, AnyFn>;
   diskApi: Record<string, AnyFn>;
   modelCatalogApi: Record<string, AnyFn>;
   trust: Record<string, AnyFn>;
@@ -945,6 +947,10 @@ export function buildApiMock(overrides: PartialDeep<DefaultMock> = {}): DefaultM
     runsApi: {
       list: resolve([]),
       get: resolve(null),
+    },
+    assets: {
+      limits: resolve({ file_mb: 250, scope_mb: 5000, min_free_mb: 2000 }),
+      setLimits: resolve({ file_mb: 250, scope_mb: 5000, min_free_mb: 2000 }),
     },
     diskApi: {
       report: resolve(null),

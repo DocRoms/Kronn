@@ -725,10 +725,15 @@ pub async fn get_context_file_content(
     } else {
         derived.to_string()
     };
-    (
+    // A page or an SVG opened on its own runs nothing here.
+    let active = ["html", "svg", "xml"]
+        .iter()
+        .any(|kind| content_type.contains(kind));
+    let mut response = (
         StatusCode::OK,
         [
             (header::CONTENT_TYPE, content_type),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
             // Inline so <img>/blob can render it, under the plain name an export gets.
             (
                 header::CONTENT_DISPOSITION,
@@ -738,7 +743,16 @@ pub async fn get_context_file_content(
         ],
         bytes,
     )
-        .into_response()
+        .into_response();
+    if active {
+        response.headers_mut().insert(
+            header::CONTENT_SECURITY_POLICY,
+            axum::http::HeaderValue::from_static(
+                "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:",
+            ),
+        );
+    }
+    response
 }
 
 /// DELETE /api/discussions/:id/context-files/:file_id

@@ -14,6 +14,7 @@ pub mod agent_jobs;
 pub mod agent_run;
 pub mod agents;
 pub mod artifact_portability;
+pub mod assets;
 pub mod bundle;
 pub mod comfyui;
 pub mod compare;
@@ -52,6 +53,7 @@ pub use agent_jobs::*;
 pub use agent_run::*;
 pub use agents::*;
 pub use artifact_portability::*;
+pub use assets::*;
 pub use bundle::*;
 pub use comfyui::*;
 pub use compare::*;
@@ -763,6 +765,13 @@ pub enum ApiErrorCode {
     MediaJobMissing,
     MediaJobRead,
     MediaEstimate,
+    AssetMissing,
+    AssetInvalid,
+    AssetTooLarge,
+    AssetSpaceFull,
+    AssetDiskFull,
+    AssetPersonOnly,
+    AssetFailed,
     DocFileRead,
     SourcePath,
     SourceFolder,
@@ -1575,6 +1584,13 @@ impl ApiErrorCode {
             ApiErrorCode::MediaJobMissing => "media_job_missing",
             ApiErrorCode::MediaJobRead => "media_job_read",
             ApiErrorCode::MediaEstimate => "media_estimate",
+            ApiErrorCode::AssetMissing => "asset_missing",
+            ApiErrorCode::AssetInvalid => "asset_invalid",
+            ApiErrorCode::AssetTooLarge => "asset_too_large",
+            ApiErrorCode::AssetSpaceFull => "asset_space_full",
+            ApiErrorCode::AssetDiskFull => "asset_disk_full",
+            ApiErrorCode::AssetPersonOnly => "asset_person_only",
+            ApiErrorCode::AssetFailed => "asset_failed",
             ApiErrorCode::DocFileRead => "doc_file_read",
             ApiErrorCode::SourcePath => "source_path",
             ApiErrorCode::SourceFolder => "source_folder",

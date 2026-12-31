@@ -27,4 +27,10 @@ describe('exportAndDownload', () => {
     expect(toast).toHaveBeenCalledWith('config.exportNoRecoveryWarning', 'error');
     expect(toast).toHaveBeenCalledWith('config.exportLockedSecretsWarning', 'error');
   });
+
+  it('says when files of the library are not in the archive', async () => {
+    const toast = vi.fn();
+    await exportAndDownload(async () => ({ blob: new Blob(['z']), warning: 'library-files-missing' }), toast, t);
+    expect(toast).toHaveBeenCalledWith('config.exportLibraryWarning', 'error');
+  });
 });

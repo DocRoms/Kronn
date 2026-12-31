@@ -21,6 +21,9 @@ use crate::AppState;
 pub struct DiscWorkspaceQuery {
     pub source_agent: String,
     pub source_session_id: String,
+    /// A folder to place: is it in the discussion's project?
+    #[serde(default)]
+    pub folder: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, TS)]
@@ -39,6 +42,11 @@ pub struct DiscWorkspaceState {
     pub disc_id: String,
     pub session_pk: i64,
     pub current: Option<DiscussionWorkspace>,
+    /// Whether the `folder` asked about is in this discussion's project. Absent when it
+    /// was not asked, or when the folder is in no repository Kronn can read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub folder_in_project: Option<bool>,
     pub workspaces: Vec<DiscussionWorkspace>,
 }
 
@@ -279,6 +287,29 @@ fn validate_workspace(
     })
 }
 
+fn folder_in_project(roots: Vec<PathBuf>, folder: &str) -> Option<bool> {
+    let resolve = |path: &str| {
+        crate::core::scanner::resolve_host_path(path)
+            .canonicalize()
+            .ok()
+    };
+    let folder = resolve(folder)?;
+    let roots: Vec<PathBuf> = roots
+        .iter()
+        .filter_map(|root| resolve(&root.to_string_lossy()))
+        .collect();
+    // A project need not be a repository.
+    if roots.iter().any(|root| folder.starts_with(root)) {
+        return Some(true);
+    }
+    let common = git_common_dir(&folder).ok()?;
+    Some(
+        roots
+            .iter()
+            .any(|root| git_common_dir(root).is_ok_and(|own| own == common)),
+    )
+}
+
 async fn session_context(
     state: &AppState,
     source_agent: String,
@@ -315,7 +346,7 @@ pub async fn disc_workspace_get(
             Ok(identity) => identity,
             Err(error) => return Json(ApiResponse::err_coded(ApiErrorCode::Validation, error)),
         };
-    let (session, _) = match session_context(&state, source_agent, source_session_id).await {
+    let (session, project) = match session_context(&state, source_agent, source_session_id).await {
         Ok(context) => context,
         Err(error) => {
             return Json(ApiResponse::err_coded(
@@ -326,6 +357,16 @@ pub async fn disc_workspace_get(
     };
     let disc_id = session.disc_id.clone();
     let session_pk = session.id;
+    let folder_in_project = match query.folder {
+        Some(folder) => {
+            let roots = local_repo_roots(&project);
+            tokio::task::spawn_blocking(move || folder_in_project(roots, &folder))
+                .await
+                .ok()
+                .flatten()
+        }
+        None => None,
+    };
     let query_disc_id = disc_id.clone();
     let result = state
         .db
@@ -340,6 +381,7 @@ pub async fn disc_workspace_get(
                 disc_id: query_disc_id,
                 session_pk,
                 current,
+                folder_in_project,
                 workspaces,
             })
         })

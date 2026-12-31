@@ -57,6 +57,7 @@ export function settingsApiMock() {
       exportData: vi.fn(), importData: vi.fn(),
       discoverKeys: vi.fn().mockResolvedValue({ discovered: [], imported_count: 0 }),
     },
+    assets: { limits: vi.fn().mockResolvedValue({ file_mb: 250, scope_mb: 5000, min_free_mb: 2000 }), setLimits: vi.fn() },
     media: { localLimit: vi.fn().mockResolvedValue({ limit: 24 }), setLocalLimit: vi.fn().mockResolvedValue({ limit: 24 }) },
     comfyui: {
       status: vi.fn().mockResolvedValue({

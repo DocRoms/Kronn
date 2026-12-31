@@ -309,6 +309,7 @@ fn non_secret_shape(path: &[&str]) -> Option<Shape> {
         }
         ["media_allowed_models", "[]", "connection_id" | "modality" | "model"] => Text,
         ["media_local_limit"] => Number,
+        ["asset_limits", "file_mb" | "scope_mb" | "min_free_mb"] => Number,
         ["media_reference_limits", "[]", "endpoint"] => Url,
         ["media_reference_limits", "[]", "max_input_references"] => Number,
         ["agents", agent, field] if AGENTS.contains(agent) => match *field {
@@ -1318,6 +1319,7 @@ mod tests {
             model: "m".into(),
         }];
         cfg.media_local_limit = Some(24);
+        cfg.asset_limits = Some(crate::models::AssetLimits::default());
         cfg.tokens.disabled_overrides = vec!["anthropic".into()];
         cfg.tokens.keys = vec![ApiKey {
             id: "a".into(),

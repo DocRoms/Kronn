@@ -23940,6 +23940,25 @@ async fn disc_workspace_declaration_round_trips_through_http_and_rejects_other_r
         declared["data"]["workspace"]["id"]
     );
     assert_eq!(compact["data"]["workspaces"].as_array().unwrap().len(), 1);
+    assert!(compact["data"].get("folder_in_project").is_none());
+
+    // Where a CLI works: the project's checkout or one of its worktrees, another
+    // repository, or no repository at all.
+    let plain = tempfile::tempdir().unwrap();
+    for (folder, expected) in [
+        (repo.as_path(), serde_json::json!(true)),
+        (worktree.as_path(), serde_json::json!(true)),
+        (unrelated.as_path(), serde_json::json!(false)),
+        (plain.path(), serde_json::Value::Null),
+    ] {
+        let folder = folder.display();
+        let asked = format!(
+            "/api/disc/workspace?source_agent=Codex&source_session_id=workspace-http-session&folder={folder}"
+        );
+        let (_, placed) = get_json(app.clone(), &asked).await;
+        assert_eq!(placed["success"], true, "{placed}");
+        assert_eq!(placed["data"]["folder_in_project"], expected, "{folder}");
+    }
 
     let (_, room_list) = get_json(
         app.clone(),

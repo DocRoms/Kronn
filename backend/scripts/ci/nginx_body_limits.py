@@ -10,6 +10,7 @@ gets a 413 from the gateway in Docker, before the backend sees the request.
 
 from __future__ import annotations
 
+import math
 import pathlib
 import re
 import sys
@@ -19,7 +20,7 @@ LIB_RS = ROOT / "backend" / "src" / "lib.rs"
 NGINX_CONF = ROOT / ".docker" / "nginx.conf"
 
 _ROUTE_RE = re.compile(r'\.route\(\s*"([^"]+)"(.*?)(?=\.route\(|\Z)', re.S)
-_LIMIT_RE = re.compile(r"DefaultBodyLimit::max\(([^)]*)\)")
+_LIMIT_RE = re.compile(r"DefaultBodyLimit::(?:max\(([^)]*)\)|disable\(\))")
 _SIZE_RE = re.compile(r"client_max_body_size\s+(\d+)([kKmMgG]?)\s*;")
 _UNITS = {"": 1, "k": 1024, "m": 1024**2, "g": 1024**3}
 
@@ -31,23 +32,24 @@ def _eval_product(expr: str) -> int:
     return value
 
 
-def axum_limits(source: str) -> dict[str, int]:
-    """Route path -> body limit in bytes, for routes that set one."""
-    limits: dict[str, int] = {}
+def axum_limits(source: str) -> dict[str, float]:
+    """Route path -> body limit in bytes (infinite when disabled), for routes that set one."""
+    limits: dict[str, float] = {}
     for path, body in _ROUTE_RE.findall(source):
         match = _LIMIT_RE.search(body)
         if match:
-            limits[path] = _eval_product(match.group(1))
+            limits[path] = _eval_product(match.group(1)) if match.group(1) else math.inf
     return limits
 
 
-def _size(match: re.Match[str]) -> int:
-    return int(match.group(1)) * _UNITS[match.group(2).lower()]
+def _size(match: re.Match[str]) -> float:
+    # nginx reads 0 as no limit.
+    return int(match.group(1)) * _UNITS[match.group(2).lower()] or math.inf
 
 
-def nginx_limits(conf: str) -> tuple[int, dict[str, int]]:
+def nginx_limits(conf: str) -> tuple[float, dict[str, float]]:
     """(server-level cap, exact location path -> cap), in bytes."""
-    exact: dict[str, int] = {}
+    exact: dict[str, float] = {}
     conf = re.sub(r"#[^\n]*", "", conf)
     for match in re.finditer(r"location\s*=\s*(\S+)\s*\{([^}]*)\}", conf):
         size = _SIZE_RE.search(match.group(2))

@@ -40,6 +40,7 @@ pub mod api {
     pub mod human_credentials;
     pub mod id_resolver;
     pub mod learnings;
+    pub mod library_archive;
     pub mod live_page_actions;
     pub mod maintenance;
     pub mod model_catalog;
@@ -1010,8 +1011,10 @@ async fn bridge_gate(
         .as_deref()
         .is_some_and(|mime| mime == "application/json" || mime.ends_with("+json"));
     // A body the gate cannot read is not a way around its checks: only the
-    // context-file upload is multipart.
-    let multipart_upload = pattern == "/api/discussions/{id}/context-files";
+    // context-file and library uploads are multipart; the library's handler decides
+    // the space itself.
+    let multipart_upload = pattern == "/api/discussions/{id}/context-files"
+        || (pattern == "/api/assets" && method == "POST");
     if !is_json && content_type.is_some() && !multipart_upload && method != "GET" {
         return bridge_refusal(
             StatusCode::UNSUPPORTED_MEDIA_TYPE,
@@ -1701,12 +1704,12 @@ pub fn build_router_with_auth(state: AppState, enable_auth: bool) -> Router {
         // Whole-DB restore: exports routinely exceed axum's ~2 MB default body
         // limit (a few hundred discussions ≈ 2 MB ZIP). Without this, any
         // non-trivial export fails the upload with "Error parsing
-        // multipart/form-data request" before the data is ever read. 512 MB
-        // headroom — this is a trusted localhost admin op.
+        // multipart/form-data request" before the data is ever read. No fixed limit:
+        // the archive holds the library too, is received on disk, and stops at the
+        // free space people asked to keep.
         .route(
             "/api/config/import",
-            post(api::setup::import_data)
-                .layer(axum::extract::DefaultBodyLimit::max(512 * 1024 * 1024)),
+            post(api::setup::import_data).layer(axum::extract::DefaultBodyLimit::disable()),
         )
         // ── Planning / discussion plans ──
         .route(
@@ -2424,6 +2427,28 @@ pub fn build_router_with_auth(state: AppState, enable_auth: bool) -> Router {
             "/api/discussion-weights/{id}",
             get(api::discussion_weight::get_one),
         )
+        // ── Library (KT-2074) ──
+        .route(
+            "/api/assets",
+            get(api::assets::list)
+                .post(api::assets::upload)
+                // Its own limit, set by a person, is checked as the file comes.
+                .layer(axum::extract::DefaultBodyLimit::disable()),
+        )
+        .route("/api/assets/from-file", post(api::assets::from_file))
+        .route("/api/assets/usage", get(api::assets::usage))
+        .route(
+            "/api/assets/limits",
+            get(api::assets::get_limits).put(api::assets::set_limits),
+        )
+        .route(
+            "/api/assets/{id}",
+            get(api::assets::read)
+                .patch(api::assets::update)
+                .delete(api::assets::delete),
+        )
+        .route("/api/assets/{id}/content", get(api::assets::content))
+        .route("/api/assets/{id}/copy", post(api::assets::copy))
         // ── Media generation (image / video) ──
         .route(
             "/api/media/generate",

@@ -25,6 +25,10 @@ pub struct AppConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub media_local_limit: Option<u32>,
+    /// The library's limits; absent, the defaults.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub asset_limits: Option<crate::models::AssetLimits>,
     /// Output language used by agents when they write their replies.
     /// Separate from `ui_language` below which controls the Kronn UI locale.
     #[serde(default = "default_language")]

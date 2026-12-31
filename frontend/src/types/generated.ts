@@ -1053,6 +1053,10 @@ comfyui?: ComfyUiConfig, media_reference_limits?: Array<MediaReferenceLimit>, me
  */
 media_local_limit?: number,
 /**
+ * The library's limits; absent, the defaults.
+ */
+asset_limits?: AssetLimits,
+/**
  * Output language used by agents when they write their replies.
  * Separate from `ui_language` below which controls the Kronn UI locale.
  */
@@ -1300,6 +1304,78 @@ path: string,
  * informational only, the engine doesn't enforce a format.
  */
 format?: string | null, };
+
+export type Asset = { id: string,
+/**
+ * `None`: the General space.
+ */
+project_id: string | null, name: string, media_type: string, size: number, sha256: string, tags: Array<string>, sources: Array<AssetSource>,
+/**
+ * Made to repeat without a seam: a resize keeps it so.
+ */
+seamless: boolean, creator: string, created_at: string, updated_at: string, };
+
+/**
+ * What adding a file gave: `already_there` when this space held the same content.
+ */
+export type AssetAdded = { asset: Asset, already_there: boolean, };
+
+export type AssetChange = { name?: string, tags?: Array<string>, };
+
+export type AssetCopy = {
+/**
+ * The space to copy to; `null`: General.
+ */
+project_id?: string | null, };
+
+export type AssetFromFile = {
+/**
+ * A file of a discussion: an upload, a generated picture or video.
+ */
+context_file_id: string, project_id?: string, name?: string, tags?: Array<string>, };
+
+/**
+ * The three limits of the library, set by a person in Settings.
+ */
+export type AssetLimits = {
+/**
+ * Largest file, in MB.
+ */
+file_mb: number,
+/**
+ * Everything one project, or General, may hold, in MB.
+ */
+scope_mb: number,
+/**
+ * Disk space always left free, in MB.
+ */
+min_free_mb: number, };
+
+export type AssetPage = { assets: Array<Asset>,
+/**
+ * Pass it back as `cursor` for the next page.
+ */
+next_cursor?: string, };
+
+/**
+ * One origin of a file. The discussion, the prompt and the recipe are left out for
+ * a caller that may not read that discussion.
+ */
+export type AssetSource = { kind: AssetSourceKind, source_id?: string, discussion_id?: string, prompt?: string,
+/**
+ * What the generation was made with, as JSON.
+ */
+recipe_json?: string, creator: string, created_at: string, };
+
+/**
+ * How a file came into the library.
+ */
+export type AssetSourceKind = "upload" | "media_job" | "discussion_file" | "extraction" | "workflow_step" | "agent" | "copy";
+
+/**
+ * What one space holds, next to its limits.
+ */
+export type AssetUsage = { project_id: string | null, files: number, bytes: number, limits: AssetLimits, };
 
 /**
  * KT-154 — `assignee: None` means "the acting agent itself": the server
@@ -4557,13 +4633,22 @@ action: string, backup_ref?: string | null, };
 
 export type DiscWorkspaceHistoryLeaseResponse = { acquired: boolean, advisory: boolean, lease: WorkspaceHistoryLease | null, blocker: DiscWorkspaceBlocker | null, };
 
-export type DiscWorkspaceQuery = { source_agent: string, source_session_id: string, };
+export type DiscWorkspaceQuery = { source_agent: string, source_session_id: string,
+/**
+ * A folder to place: is it in the discussion's project?
+ */
+folder?: string | null, };
 
 export type DiscWorkspaceSetRequest = { source_agent: string, source_session_id: string, workspace_path: string, task_ref?: string | null, };
 
 export type DiscWorkspaceSetResponse = { workspace: DiscussionWorkspace, blockers: Array<DiscWorkspaceBlocker>, };
 
-export type DiscWorkspaceState = { disc_id: string, session_pk: number, current: DiscussionWorkspace | null, workspaces: Array<DiscussionWorkspace>, };
+export type DiscWorkspaceState = { disc_id: string, session_pk: number, current: DiscussionWorkspace | null,
+/**
+ * Whether the `folder` asked about is in this discussion's project. Absent when it
+ * was not asked, or when the folder is in no repository Kronn can read.
+ */
+folder_in_project?: boolean, workspaces: Array<DiscussionWorkspace>, };
 
 export type DiscoverKeysResponse = { discovered: Array<DiscoveredKey>, imported_count: number, };
 
@@ -7130,6 +7215,15 @@ export type LearningStatus = "pending" | "validated" | "rejected" | "stale" | "p
 export type LeftOutProject = { project_id: string, name: string, };
 
 /**
+ * Where a finished generation is in the library, or why it is not there.
+ */
+export type LibraryPlace = { id?: string,
+/**
+ * Its file stays in the discussion and can be added again.
+ */
+error?: string, };
+
+/**
  * POST /api/trust/quick-exec-blocks/lift — a human lifts one block.
  */
 export type LiftQuickExecBinaryBlockRequest = { project_id: string, binary: string,
@@ -8037,7 +8131,7 @@ moved_from?: Array<string>, model: string, seed?: number,
 /**
  * How long the source worked on it.
  */
-took_ms?: number, context_file_id?: string, cost_usd?: number, last_error?: string, };
+took_ms?: number, context_file_id?: string, library?: LibraryPlace, cost_usd?: number, last_error?: string, };
 
 export type MediaBatchStatus = "running" | "completed" | "incomplete";
 

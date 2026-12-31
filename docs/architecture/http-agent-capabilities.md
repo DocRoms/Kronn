@@ -366,7 +366,7 @@ rest of the discussion, or keep the partial answer.
 * **In a discussion, the round ceiling is no longer a failure.** The round's calls are
   refused, the model answers with what it has, and the question follows. A workflow step or
   a worker still fails with its reason: there is no one there to answer.
-  [src: file: backend/src/agents/runner.rs:13370-13485#ask_on_ceiling]
+  [src: file: backend/src/agents/runner.rs:13391-13506#ask_on_ceiling]
   [src: file: backend/src/api/discussions/ceilings.rs#ceiling_question]
 
 ## Saved Quick Prompt generation settings (KT-670)
@@ -390,7 +390,7 @@ context fitting; an explicit thinking request removes Kronn's older Qwen
 round trips, rather than defining a total run budget. The provider may refuse
 a setting its selected model does not support. Kronn does not retry by dropping
 the saved control. [src: file: backend/src/agents/generation_settings.rs#apply_http]
-[src: file: backend/src/agents/runner.rs:12093#apply_http]
+[src: file: backend/src/agents/runner.rs:12114#apply_http]
 [src: url: https://docs.ollama.com/api/chat]
 [src: url: https://docs.ollama.com/capabilities/thinking]
 [src: url: https://docs.litellm.ai/docs/completion/input]
@@ -652,7 +652,7 @@ undergo the existing clamping. This protects a protocol contract;
 it does not establish model authoring quality. The measured attempts and their
 execution checks are recorded in
 [`native-workflow-2026-09-22.md`](../research/native-workflow-2026-09-22.md).
-[src: file: backend/src/agents/runner.rs:9499-9516#workflow_step_schema]
+[src: file: backend/src/agents/runner.rs:9520-9537#workflow_step_schema]
 [src: file: backend/src/agents/runner_test_tests_up.rs#authoring_schemas_survive_clamping_when_tool_history_fills_the_window]
 
 ### Further capabilities

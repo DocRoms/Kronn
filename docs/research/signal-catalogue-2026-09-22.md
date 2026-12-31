@@ -10,7 +10,7 @@ prompt style.
 [src: file: backend/src/api/signal_catalog.rs#catalogue]
 [src: file: backend/src/api/signal_catalog.rs#get]
 [src: file: backend/src/api/agent_tools.rs:5784-5786#signals]
-[src: file: backend/scripts/disc-introspection-mcp.py:12478-12479#signals]
+[src: file: backend/scripts/disc-introspection-mcp.py:12888-12889#signals]
 [src: file: docs/research/signal-catalogue-2026-09-22.json:579#decision]
 [src: file: docs/research/signal-catalogue-2026-09-22.json:275-339]
 [src: file: docs/research/signal-catalogue-2026-09-22.json:24-72]
@@ -116,7 +116,7 @@ within its existing budget. No net workflow-token or latency improvement is clai
 [src: file: docs/research/signal-catalogue-2026-09-22.json:91#first_prompt_tokens]
 [src: file: docs/research/signal-catalogue-2026-09-22.json:326#first_prompt_tokens]
 [src: file: docs/research/signal-catalogue-2026-09-22.json:370#first_prompt_tokens]
-[src: file: backend/scripts/ci/mcp_surface_budget.py:224#CATALOGUE_MAX_BYTES]
+[src: file: backend/scripts/ci/mcp_surface_budget.py:226#CATALOGUE_MAX_BYTES]
 
 ## Functional checks and limits
 

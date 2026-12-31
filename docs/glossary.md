@@ -26,7 +26,7 @@ French « vous », plurals), are in `frontend/src/lib/i18n/glossary.json`; see
 
 **DbInfo** — Response from `GET /api/config/db-info`: database file size and record counts per table.
 
-**DbExport** — Full JSON dump of all database tables, retrieved via `GET /api/config/export` and restored via `POST /api/config/import`.
+**DbExport** — Full JSON dump of all database tables, in the archive retrieved via `GET /api/config/export` and restored via `POST /api/config/import`.
 
 **ServerConfig** — Backend server configuration: `host`, `port`, `domain` (for CORS), `auth_token` (opt-in Bearer auth), `auth_enabled` (distinguishes user-set from auto-generated token), `max_concurrent_agents` (aggregate local-agent pool, 1–20, default 5), `agent_stall_timeout` (1–60 min, default 5).
 
@@ -92,7 +92,7 @@ French « vous », plurals), are in `frontend/src/lib/i18n/glossary.json`; see
 
 **customized_contexts** — `Vec<String>` of `"slug:projectId"` pairs in `McpOverview` where the context file has been customized (not default template). Used by frontend to color FileText icons.
 
-**AgentType** — Enum: `ClaudeCode`, `Codex`, `OpenCode`, `Vibe`, `GeminiCli`, `Kiro`, `CopilotCli`, `Ollama`, `LiteLlm`, `Nvidia`, `Custom`. Determines which CLI/HTTP runtime to spawn. `DeepSeek` planned. Kiro uses `--trust-all-tools` (mandatory in `--no-interactive` mode, but not passed to a task worker) and `--wrap never` for clean output. `[src: file: backend/src/models/setup.rs:2519-2559#AgentType]` `[src: file: backend/src/agents/runner.rs:16556-16565#Kiro]`
+**AgentType** — Enum: `ClaudeCode`, `Codex`, `OpenCode`, `Vibe`, `GeminiCli`, `Kiro`, `CopilotCli`, `Ollama`, `LiteLlm`, `Nvidia`, `Custom`. Determines which CLI/HTTP runtime to spawn. `DeepSeek` planned. Kiro uses `--trust-all-tools` (mandatory in `--no-interactive` mode, but not passed to a task worker) and `--wrap never` for clean output. `[src: file: backend/src/models/setup.rs:2519-2559#AgentType]` `[src: file: backend/src/agents/runner.rs:16577-16586#Kiro]`
 
 **scan_depth** — Configurable depth for git repository scanning (2–10, default 4). Stored in `ScanConfig.scan_depth` in config.toml. Adjustable via UI slider in Config page. API: `GET/POST /api/config/scan-depth`.
 

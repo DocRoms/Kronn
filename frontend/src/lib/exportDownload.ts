@@ -10,6 +10,7 @@ const WARNINGS: Record<string, string> = {
   'key-locked': 'config.exportKeyLockedWarning',
   'recovery-not-bundled': 'config.exportRecoveryWarning',
   'locked-secrets-not-exported': 'config.exportLockedSecretsWarning',
+  'library-files-missing': 'config.exportLibraryWarning',
 };
 
 export async function exportAndDownload(

@@ -1,0 +1,660 @@
+//! KT-2074 — the library through the production router: who reads what, how a file is
+//! served, and what the limits refuse.
+
+use std::{net::SocketAddr, sync::Arc};
+
+use axum::{body::Body, extract::ConnectInfo, http::Request, response::Response, Router};
+use http_body_util::BodyExt;
+use kronn::core::bridge_token::{mint, BridgeScope, BridgeTokenGuard, AGENT_MARKER_HEADER};
+use kronn::{build_router_with_auth, AppState, DEFAULT_MAX_CONCURRENT_AGENTS};
+use serde_json::{json, Value};
+use tokio::sync::RwLock;
+use tower::ServiceExt;
+
+const OPERATOR: &str = "library-operator";
+const PNG: &[u8] = b"\x89PNG\r\n\x1a\n";
+
+struct Kronn {
+    app: Router,
+    state: AppState,
+}
+
+/// Two projects, a room in each, and one outside any project.
+/// The limits are saved in the config: never in the one of whoever runs the tests.
+fn own_config() {
+    static HOME: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
+    HOME.get_or_init(|| {
+        let home = tempfile::tempdir().unwrap();
+        kronn::core::child_env::set_var("KRONN_DATA_DIR", home.path());
+        home
+    });
+}
+
+async fn kronn() -> Kronn {
+    own_config();
+    let db = Arc::new(kronn::db::Database::open_in_memory().unwrap());
+    db.with_conn(|conn| {
+        conn.execute_batch(
+            "INSERT INTO projects(id, name, path, created_at, updated_at)
+                 VALUES ('p1','p1','/x/p1','',''), ('p2','p2','/x/p2','','');
+             INSERT INTO discussions(id, title, project_id, created_at, updated_at)
+                 VALUES ('room-1','r1','p1','',''), ('room-1b','r1b','p1','',''),
+                        ('room-2','r2','p2','',''), ('room-g','rg',NULL,'','');",
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let mut config = kronn::core::config::default_config();
+    config.server.auth_enabled = true;
+    config.server.auth_strict_localhost = false;
+    config.server.auth_token = Some(OPERATOR.into());
+    let state = AppState::new_defaults(
+        Arc::new(RwLock::new(config)),
+        db,
+        DEFAULT_MAX_CONCURRENT_AGENTS,
+    );
+    Kronn {
+        app: build_router_with_auth(state.clone(), true),
+        state,
+    }
+}
+
+fn agent_of(room: &str) -> BridgeTokenGuard {
+    mint(BridgeScope {
+        discussion_ids: vec![room.into()],
+        ..Default::default()
+    })
+    .unwrap()
+}
+
+fn multipart(project: Option<&str>, name: &str, bytes: &[u8]) -> (String, Vec<u8>) {
+    let mut body = Vec::new();
+    if let Some(project) = project {
+        body.extend_from_slice(
+            format!(
+                "--XX\r\nContent-Disposition: form-data; name=\"project_id\"\r\n\r\n{project}\r\n"
+            )
+            .as_bytes(),
+        );
+    }
+    body.extend_from_slice(
+        format!(
+            "--XX\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{name}\"\r\n\r\n"
+        )
+        .as_bytes(),
+    );
+    body.extend_from_slice(bytes);
+    body.extend_from_slice(b"\r\n--XX--\r\n");
+    ("multipart/form-data; boundary=XX".into(), body)
+}
+
+impl Kronn {
+    async fn send(
+        &self,
+        method: &str,
+        path: &str,
+        headers: &[(&str, &str)],
+        body: Vec<u8>,
+    ) -> Response {
+        let mut request = Request::builder().method(method).uri(path);
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
+        let mut request = request.body(Body::from(body)).unwrap();
+        request
+            .extensions_mut()
+            .insert(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 40404))));
+        self.app.clone().oneshot(request).await.unwrap()
+    }
+
+    async fn json(&self, method: &str, path: &str, bearer: &str, body: Option<Value>) -> Value {
+        let auth = format!("Bearer {bearer}");
+        let headers = [
+            ("authorization", auth.as_str()),
+            ("content-type", "application/json"),
+        ];
+        let body = body.map(|b| b.to_string().into_bytes()).unwrap_or_default();
+        let response = self.send(method, path, &headers, body).await;
+        read(response).await.1
+    }
+
+    async fn upload(&self, bearer: &str, project: Option<&str>, name: &str, bytes: &[u8]) -> Value {
+        let (kind, body) = multipart(project, name, bytes);
+        let auth = format!("Bearer {bearer}");
+        let headers = [
+            ("authorization", auth.as_str()),
+            ("content-type", kind.as_str()),
+        ];
+        read(self.send("POST", "/api/assets", &headers, body).await)
+            .await
+            .1
+    }
+
+    async fn names(&self, bearer: &str, query: &str) -> Vec<String> {
+        let page = self
+            .json("GET", &format!("/api/assets{query}"), bearer, None)
+            .await;
+        let mut names: Vec<String> = page["data"]["assets"]
+            .as_array()
+            .unwrap_or_else(|| panic!("no list: {page}"))
+            .iter()
+            .map(|asset| asset["name"].as_str().unwrap().to_string())
+            .collect();
+        names.sort();
+        names
+    }
+}
+
+async fn read(response: Response) -> (u16, Value) {
+    let status = response.status().as_u16();
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    let value = serde_json::from_slice(&bytes)
+        .unwrap_or_else(|_| json!(String::from_utf8_lossy(&bytes).into_owned()));
+    (status, value)
+}
+
+fn id(added: &Value) -> String {
+    added["data"]["asset"]["id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("not added: {added}"))
+        .to_string()
+}
+
+#[tokio::test]
+async fn an_agent_reads_its_project_and_general_and_writes_only_its_own_space() {
+    let kronn = kronn().await;
+    for (project, name) in [(Some("p1"), "one"), (Some("p2"), "two"), (None, "general")] {
+        let bytes = format!("reads-{name}");
+        id(&kronn
+            .upload(OPERATOR, project, name, bytes.as_bytes())
+            .await);
+    }
+    let agent = agent_of("room-1");
+    let token = agent.value();
+    assert_eq!(kronn.names(token, "").await, ["general", "one"]);
+    assert_eq!(kronn.names(token, "?space=general").await, ["general"]);
+    assert_eq!(kronn.names(OPERATOR, "").await, ["general", "one", "two"]);
+
+    // Another project's file answers like one that does not exist.
+    let theirs = kronn
+        .json("GET", "/api/assets?space=p2", OPERATOR, None)
+        .await;
+    let theirs = theirs["data"]["assets"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    for (method, path, body) in [
+        ("GET", format!("/api/assets/{theirs}"), None),
+        (
+            "PATCH",
+            format!("/api/assets/{theirs}"),
+            Some(json!({"name": "x"})),
+        ),
+        ("GET", "/api/assets?space=p2".into(), None),
+    ] {
+        let answer = kronn.json(method, &path, token, body).await;
+        assert_eq!(answer["success"], false, "{method} {path}: {answer}");
+        assert!(!answer.to_string().contains("two"), "{answer}");
+    }
+
+    // Its files go to its project, whatever it names.
+    let mine = kronn.upload(token, None, "mine", b"writes-mine").await;
+    assert_eq!(mine["data"]["asset"]["project_id"], "p1", "{mine}");
+    assert_eq!(mine["data"]["asset"]["sources"][0]["kind"], "agent");
+    let elsewhere = kronn
+        .upload(token, Some("p2"), "x", b"writes-elsewhere")
+        .await;
+    assert_eq!(elsewhere["success"], false, "{elsewhere}");
+    let loose = agent_of("room-g");
+    let kept = kronn
+        .upload(loose.value(), None, "g", b"writes-general")
+        .await;
+    assert_eq!(kept["data"]["asset"]["project_id"], Value::Null, "{kept}");
+
+    // It adds, and renames, removes, copies or resizes nothing.
+    let own = id(&mine);
+    for (method, path, body) in [
+        (
+            "PATCH",
+            format!("/api/assets/{own}"),
+            Some(json!({"name": "x"})),
+        ),
+        ("DELETE", format!("/api/assets/{own}"), None),
+        (
+            "POST",
+            format!("/api/assets/{own}/copy"),
+            Some(json!({"project_id": null})),
+        ),
+        (
+            "PUT",
+            "/api/assets/limits".into(),
+            Some(json!({"file_mb": 1, "scope_mb": 1, "min_free_mb": 0})),
+        ),
+    ] {
+        let answer = kronn.json(method, &path, token, body).await;
+        assert_ne!(answer["success"], true, "{method} {path}: {answer}");
+    }
+    assert!(kronn.names(token, "").await.contains(&"mine".to_string()));
+}
+
+#[tokio::test]
+async fn an_agent_without_a_token_does_not_set_the_limits_nor_delete() {
+    let kronn = kronn().await;
+    let kept = id(&kronn.upload(OPERATOR, None, "kept", b"marker-kept").await);
+    let auth = format!("Bearer {OPERATOR}");
+    let headers = [
+        ("authorization", auth.as_str()),
+        ("content-type", "application/json"),
+        (AGENT_MARKER_HEADER, "1"),
+    ];
+    let limits = json!({"file_mb": 1, "scope_mb": 1, "min_free_mb": 0}).to_string();
+    for (method, path, body) in [
+        ("PUT", "/api/assets/limits".to_string(), limits.into_bytes()),
+        ("DELETE", format!("/api/assets/{kept}"), Vec::new()),
+    ] {
+        let (_, answer) = read(kronn.send(method, &path, &headers, body).await).await;
+        assert_eq!(
+            answer["error_code"], "asset_person_only",
+            "{method}: {answer}"
+        );
+    }
+    assert!(kronn.state.config.read().await.asset_limits.is_none());
+}
+
+#[tokio::test]
+async fn a_general_file_does_not_tell_an_agent_which_room_made_it() {
+    let kronn = kronn().await;
+    let disk = tempfile::tempdir().unwrap();
+    for (file, room, project) in [("f-g", "room-g", "general"), ("f-1", "room-1b", "p1")] {
+        let path = disk.path().join(file);
+        std::fs::write(&path, format!("made in {file}")).unwrap();
+        let (file, room) = (file.to_string(), room.to_string());
+        let path = path.to_string_lossy().into_owned();
+        kronn
+            .state
+            .db
+            .with_conn(move |conn| {
+                conn.execute(
+                    "INSERT INTO context_files(id, discussion_id, filename, mime_type,
+                         original_size, disk_path) VALUES (?1, ?2, ?1, 'image/png', 3, ?3)",
+                    [&file, &room, &path],
+                )?;
+                conn.execute(
+                    "INSERT INTO media_jobs(id, modality, status, connection_id, model, prompt,
+                         discussion_id, context_file_id, scheduled_at, deadline_at, created_at,
+                         updated_at)
+                     VALUES ('job-' || ?1, 'image', 'completed', 'c', 'm', 'a hidden castle',
+                         ?2, ?1, '', '', '', '')",
+                    [&file, &room],
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let file = if room_of(project).is_some() {
+            "f-1"
+        } else {
+            "f-g"
+        };
+        let added = kronn
+            .json(
+                "POST",
+                "/api/assets/from-file",
+                OPERATOR,
+                Some(json!({"context_file_id": file})),
+            )
+            .await;
+        let source = &added["data"]["asset"]["sources"][0];
+        assert_eq!(source["kind"], "media_job", "{added}");
+        assert_eq!(source["prompt"], "a hidden castle");
+        // The space of its discussion when none is named.
+        assert_eq!(
+            added["data"]["asset"]["project_id"].as_str(),
+            room_of(project)
+        );
+    }
+    let agent = agent_of("room-1");
+    let page = kronn.json("GET", "/api/assets", agent.value(), None).await;
+    let assets = page["data"]["assets"].as_array().expect("list");
+    assert_eq!(assets.len(), 2, "{page}");
+    for asset in assets {
+        let source = &asset["sources"][0];
+        let own = asset["project_id"] == "p1";
+        assert_eq!(source["prompt"].is_string(), own, "{asset}");
+        assert_eq!(source["discussion_id"].is_string(), own, "{asset}");
+    }
+    assert_eq!(kronn.names(agent.value(), "?q=castle").await, ["f-1"]);
+
+    // The room is deleted: the library keeps its file, for the agents of the project too.
+    kronn
+        .state
+        .db
+        .with_conn(|conn| {
+            conn.execute("DELETE FROM discussions WHERE id = 'room-1b'", [])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert_eq!(kronn.names(agent.value(), "?q=castle").await, ["f-1"]);
+
+    // An agent does not take a file out of a room it cannot read.
+    let stranger = agent_of("room-2");
+    let taken = kronn
+        .json(
+            "POST",
+            "/api/assets/from-file",
+            stranger.value(),
+            Some(json!({"context_file_id": "f-g"})),
+        )
+        .await;
+    assert_ne!(taken["success"], true, "{taken}");
+}
+
+fn room_of(space: &str) -> Option<&str> {
+    (space != "general").then_some(space)
+}
+
+#[tokio::test]
+async fn what_could_run_in_a_browser_is_downloaded_and_a_range_is_served() {
+    let kronn = kronn().await;
+    let auth = format!("Bearer {OPERATOR}");
+    let content = |id: String, extra: Vec<(&'static str, String)>| {
+        let kronn = &kronn;
+        let auth = auth.clone();
+        async move {
+            let mut headers = vec![("authorization", auth.as_str())];
+            headers.extend(extra.iter().map(|(name, value)| (*name, value.as_str())));
+            kronn
+                .send(
+                    "GET",
+                    &format!("/api/assets/{id}/content"),
+                    &headers,
+                    Vec::new(),
+                )
+                .await
+        }
+    };
+    for (name, bytes, kind, place) in [
+        (
+            "a.svg",
+            &b"<svg onload='x'/>"[..],
+            "image/svg+xml",
+            "attachment",
+        ),
+        ("a.html", b"<script>1</script>", "text/html", "attachment"),
+        (
+            "fake.png",
+            b"<script>2</script>",
+            "application/octet-stream",
+            "attachment",
+        ),
+        ("real.html", PNG, "image/png", "inline"),
+    ] {
+        let kept = id(&kronn.upload(OPERATOR, None, name, bytes).await);
+        let response = content(kept, vec![]).await;
+        let header = |name: &str| response.headers()[name].to_str().unwrap().to_string();
+        assert_eq!(header("content-type"), kind, "{name}");
+        assert!(header("content-disposition").starts_with(place), "{name}");
+        assert_eq!(header("x-content-type-options"), "nosniff");
+        assert!(header("content-security-policy").contains("sandbox"));
+        assert!(header("cache-control").starts_with("private"));
+        let served = response.into_body().collect().await.unwrap().to_bytes();
+        assert_eq!(&served[..], bytes, "{name}");
+    }
+
+    let kept = id(&kronn.upload(OPERATOR, None, "ten", b"0123456789").await);
+    for (asked, status, answer, range) in [
+        ("bytes=2-4", 206, "234", "bytes 2-4/10"),
+        ("bytes=7-", 206, "789", "bytes 7-9/10"),
+        ("bytes=-2", 206, "89", "bytes 8-9/10"),
+        ("bytes=5-99", 206, "56789", "bytes 5-9/10"),
+        ("bytes=10-", 416, "", "bytes */10"),
+        ("bytes=-0", 416, "", "bytes */10"),
+        ("bytes=4-2", 200, "0123456789", ""),
+        ("bytes=0-1,3-4", 200, "0123456789", ""),
+        ("pages=1", 200, "0123456789", ""),
+    ] {
+        let response = content(kept.clone(), vec![("range", asked.to_string())]).await;
+        assert_eq!(response.status().as_u16(), status, "{asked}");
+        let given = response
+            .headers()
+            .get("content-range")
+            .map_or("", |value| value.to_str().unwrap())
+            .to_string();
+        assert_eq!(given, range, "{asked}");
+        let served = response.into_body().collect().await.unwrap().to_bytes();
+        assert_eq!(&served[..], answer.as_bytes(), "{asked}");
+    }
+    let etag = content(kept.clone(), vec![]).await.headers()["etag"]
+        .to_str()
+        .unwrap()
+        .to_string();
+    let known = content(kept, vec![("if-none-match", etag)]).await;
+    assert_eq!(known.status().as_u16(), 304);
+}
+
+#[tokio::test]
+async fn the_limits_are_a_person_s_and_apply_at_once() {
+    let kronn = kronn().await;
+    let big = vec![7u8; 1_200_000];
+    id(&kronn.upload(OPERATOR, Some("p1"), "before", &big).await);
+    let set = |limits: Value| kronn.json("PUT", "/api/assets/limits", OPERATOR, Some(limits));
+    let wrong = set(json!({"file_mb": 5, "scope_mb": 1, "min_free_mb": 0})).await;
+    assert_eq!(wrong["error_code"], "asset_invalid", "{wrong}");
+    let small = set(json!({"file_mb": 1, "scope_mb": 1, "min_free_mb": 0})).await;
+    assert_eq!(small["success"], true, "{small}");
+    let refused = kronn
+        .upload(OPERATOR, Some("p2"), "after", &[8u8; 1_200_000])
+        .await;
+    assert_eq!(refused["error_code"], "asset_too_large", "{refused}");
+    assert_eq!(refused["error_params"]["limit"], "1");
+    // Already over its new limit: it keeps what it has, and takes nothing more.
+    let full = kronn
+        .upload(OPERATOR, Some("p1"), "after", b"limits-one-more")
+        .await;
+    assert_eq!(full["error_code"], "asset_space_full", "{full}");
+    assert_eq!(kronn.names(OPERATOR, "?space=p1").await, ["before"]);
+    let used = kronn
+        .json("GET", "/api/assets/usage?project_id=p1", OPERATOR, None)
+        .await;
+    assert_eq!(used["data"]["bytes"], 1_200_000, "{used}");
+    assert_eq!(used["data"]["limits"]["scope_mb"], 1);
+}
+
+#[tokio::test]
+async fn a_full_export_holds_the_library_and_an_import_never_empties_it() {
+    let kronn = kronn().await;
+    let png = [PNG, b"exported"].concat();
+    let in_project = kronn.upload(OPERATOR, Some("p1"), "wall.png", &png).await;
+    let general = kronn.upload(OPERATOR, None, "wall.png", &png).await;
+    let auth = format!("Bearer {OPERATOR}");
+    let headers = [("authorization", auth.as_str())];
+    let export = kronn
+        .send("GET", "/api/config/export", &headers, vec![])
+        .await;
+    assert_eq!(export.status(), 200);
+    let announced: usize = export.headers()["content-length"]
+        .to_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    let archive = export.into_body().collect().await.unwrap().to_bytes();
+    assert_eq!(announced, archive.len());
+    assert!(archive.windows(png.len()).any(|bytes| bytes == png));
+
+    let restore = async |archive: &[u8]| {
+        let (kind, body) = multipart(None, "kronn-export.zip", archive);
+        let headers = [
+            ("authorization", auth.as_str()),
+            ("content-type", kind.as_str()),
+        ];
+        let answer = kronn
+            .send("POST", "/api/config/import", &headers, body)
+            .await;
+        read(answer).await.1
+    };
+    // Added after the backup, deleted after it, and still the same rows.
+    let later = kronn
+        .upload(OPERATOR, Some("p1"), "later.png", &[PNG, b"later"].concat())
+        .await;
+    let path = format!("/api/assets/{}", id(&general));
+    kronn.json("DELETE", &path, OPERATOR, None).await;
+    let restored = restore(&archive).await;
+    assert_eq!(restored["success"], true, "{restored}");
+    for (added, project) in [
+        (&in_project, json!("p1")),
+        (&later, json!("p1")),
+        (&general, Value::Null),
+    ] {
+        let path = format!("/api/assets/{}", id(added));
+        let found = kronn.json("GET", &path, OPERATOR, None).await;
+        assert_eq!(found["data"]["project_id"], project, "{found}");
+        assert_eq!(found["data"]["name"], added["data"]["asset"]["name"]);
+    }
+
+    // The picture is damaged in the archive: nothing changes, projects included.
+    let mut damaged = archive.to_vec();
+    let at = damaged
+        .windows(png.len())
+        .position(|bytes| bytes == png)
+        .unwrap();
+    damaged[at + PNG.len()] ^= 1;
+    let path = "/api/projects/p1";
+    let before = kronn.json("GET", path, OPERATOR, None).await;
+    let refused = restore(&damaged).await;
+    assert_eq!(refused["error_code"], "setup_archive", "{refused}");
+    assert_eq!(kronn.json("GET", path, OPERATOR, None).await, before);
+}
+
+async fn asset_path(kronn: &Kronn, asset: &str) -> std::path::PathBuf {
+    let path = format!("/api/assets/{asset}");
+    let found = kronn.json("GET", &path, OPERATOR, None).await;
+    let hash = found["data"]["sha256"].as_str().unwrap();
+    let root = kronn::core::asset_store::root().unwrap();
+    kronn::core::asset_store::path_of(&root, hash).unwrap()
+}
+
+/// The last space that held a content lets it go while another one takes it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_content_deleted_here_while_it_arrives_there_is_never_lost() {
+    let kronn = kronn().await;
+    for round in 0..20 {
+        let bytes = [PNG, format!("round {round}").as_bytes()].concat();
+        let first = id(&kronn.upload(OPERATOR, Some("p1"), "a.png", &bytes).await);
+        let path = format!("/api/assets/{first}");
+        let (gone, second) = tokio::join!(
+            kronn.json("DELETE", &path, OPERATOR, None),
+            kronn.upload(OPERATOR, Some("p2"), "b.png", &bytes)
+        );
+        assert_eq!(gone["success"], true, "{gone}");
+        let kept = asset_path(&kronn, &id(&second)).await;
+        assert_eq!(std::fs::read(kept).unwrap(), bytes, "round {round}");
+    }
+}
+
+#[tokio::test]
+async fn a_page_attached_to_a_discussion_runs_nothing_when_opened_alone() {
+    let kronn = kronn().await;
+    let disk = tempfile::tempdir().unwrap();
+    let auth = format!("Bearer {OPERATOR}");
+    for (file, kind, contained) in [
+        ("c-html", "text/html", true),
+        ("c-svg", "image/svg+xml", true),
+        ("c-png", "image/png", false),
+    ] {
+        let path = disk.path().join(file);
+        std::fs::write(&path, b"<svg/>").unwrap();
+        let path = path.to_string_lossy().into_owned();
+        kronn
+            .state
+            .db
+            .with_conn(move |conn| {
+                conn.execute(
+                    "INSERT INTO context_files(id, discussion_id, filename, mime_type,
+                         original_size, disk_path) VALUES (?1, 'room-1', ?1, ?2, 6, ?3)",
+                    [file, kind, &path],
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let path = format!("/api/discussions/room-1/context-files/{file}/content");
+        let headers = [("authorization", auth.as_str())];
+        let served = kronn.send("GET", &path, &headers, vec![]).await;
+        assert_eq!(served.status(), 200, "{file}");
+        assert_eq!(served.headers()["x-content-type-options"], "nosniff");
+        let policy = served.headers().get("content-security-policy");
+        assert_eq!(policy.is_some(), contained, "{file}: {policy:?}");
+    }
+}
+
+#[tokio::test]
+async fn adding_a_content_general_holds_tells_nothing_of_who_made_it() {
+    let kronn = kronn().await;
+    let disk = tempfile::tempdir().unwrap();
+    kronn
+        .state
+        .db
+        .with_conn(|conn| {
+            conn.execute(
+                "INSERT INTO discussions(id, title, project_id, created_at, updated_at)
+                 VALUES ('room-g2', 'rg2', NULL, '', '')",
+                [],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    for (file, room) in [("g-one", "room-g"), ("g-two", "room-g2")] {
+        let path = disk.path().join(file);
+        std::fs::write(&path, b"one content for two rooms").unwrap();
+        let path = path.to_string_lossy().into_owned();
+        kronn
+            .state
+            .db
+            .with_conn(move |conn| {
+                conn.execute(
+                    "INSERT INTO context_files(id, discussion_id, filename, mime_type,
+                         original_size, disk_path) VALUES (?1, ?2, ?1, 'image/png', 25, ?3)",
+                    [file, room, &path],
+                )?;
+                conn.execute(
+                    "INSERT INTO media_jobs(id, modality, status, connection_id, model, prompt,
+                         discussion_id, context_file_id, recipe_json, scheduled_at, deadline_at,
+                         created_at, updated_at)
+                     VALUES ('job-' || ?1, 'image', 'completed', 'c', 'm', 'words of ' || ?1,
+                         ?2, ?1, '{\"seed\":\"of ' || ?1 || '\"}', '', '', '', '')",
+                    [file, room],
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+    }
+    let add = async |room: &str, file: &str| {
+        let agent = agent_of(room);
+        let asked = json!({"context_file_id": file});
+        let path = "/api/assets/from-file";
+        kronn.json("POST", path, agent.value(), Some(asked)).await
+    };
+    let first = add("room-g", "g-one").await.to_string();
+    assert!(first.contains("words of g-one"), "{first}");
+    let second = add("room-g2", "g-two").await;
+    assert_eq!(second["data"]["already_there"], true, "{second}");
+    let sent = kronn
+        .upload(
+            agent_of("room-g2").value(),
+            None,
+            "x",
+            b"one content for two rooms",
+        )
+        .await;
+    for answer in [second.to_string(), sent.to_string()] {
+        assert!(answer.contains("words of g-two"), "{answer}");
+        // The name is everyone's in General; the words, the recipe and the job are not.
+        assert!(!answer.contains("of g-one"), "{answer}");
+        assert!(!answer.contains("job-g-one"), "{answer}");
+        assert!(!answer.contains("\"room-g\""), "{answer}");
+    }
+}
