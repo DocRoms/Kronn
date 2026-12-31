@@ -935,14 +935,28 @@ pub fn finished(
     })
 }
 
-/// The name a result takes in the discussion: its output's, with ComfyUI's extension.
-pub fn file_name(output: &str, made: &str, id: &str) -> String {
+/// The name a result takes in the discussion: the picture's it was made from, its
+/// output's, and ComfyUI's extension.
+pub fn file_name(from: Option<&str>, output: &str, made: &str, id: &str) -> String {
+    let stem: String = from
+        .map(|name| name.rsplit_once('.').map_or(name, |(stem, _)| stem))
+        .unwrap_or_default()
+        .chars()
+        .map(|c| if c.is_alphanumeric() { c } else { '-' })
+        .take(40)
+        .collect();
+    let stem = stem.trim_matches('-');
+    let from = if stem.is_empty() {
+        String::new()
+    } else {
+        format!("{stem}-")
+    };
     let extension = made
         .rsplit_once('.')
         .map(|(_, extension)| extension.to_ascii_lowercase())
         .filter(|e| (1..=8).contains(&e.len()) && e.bytes().all(|b| b.is_ascii_alphanumeric()))
         .unwrap_or_else(|| "bin".into());
-    format!("{output}-{}.{extension}", &id[..id.len().min(8)])
+    format!("{from}{output}-{}.{extension}", &id[..id.len().min(8)])
 }
 
 /// The first seed of a run, which names it as a whole.

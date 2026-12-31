@@ -26,18 +26,24 @@ Release notes for 0.9.3 and earlier are available in the
 - Agents: `asset_find` searches the files of the project and of General, and `asset_add` keeps a new one. (KT-2078)
 - Agents: `asset_export` writes a file of the library in the project, in WebP, PNG or JPEG, at the size asked. An existing file is kept unless its replacement is asked, and a path outside the working folder is refused. (KT-2728)
 - Media: bring your own ComfyUI workflow, for 3D, sound or any model Kronn has no workflow for. Import the file or take a past run in Settings › Agents and models: Kronn proposes its inputs and outputs and names the nodes and files ComfyUI lacks. Agents find it with `media_workflow_get`, prepare one with `media_workflow_save`, and run it with `media_generate`. Nothing runs before you approve it, and a changed workflow or address asks again. (KT-2729)
+- Files: the Assets page, and an Assets tab in each project, show the library: search, filters, preview, description, tags, copy, download and deletion. A file says when and how it was made, in which discussion and by which command-line session. Generations older than the library can be added in one click. (KT-2079)
+- Files: a file says which discussions and spaces hold it, and where agents exported it in your projects. A deletion says first what remains. (KT-2077)
+- Files: a 3D model (GLB) shows a picture and its number of triangles in the discussion and in the library. A click opens a view to turn and zoom, with the mouse, by touch or with the keyboard. Nothing outside the file is loaded. (KT-2762)
 
 ### Changed
 
 - Media: a fallback you configured now also takes generations with a seed, a text to avoid, a seamless texture or source pictures, when it accepts them all; otherwise the error names what it lacks. The result says which source it was asked on and which one made it. (KT-2758)
 - ComfyUI: a generation keeps the settings of the moment it was asked for; changing them while it waits no longer changes it. (KT-2727)
 - Media: one request may start 24 local generations, a number you set in the ComfyUI card. A billed source keeps its limit of 6. Command-line agents are now held to the same numbers, counted on what they have unfinished in the discussion. (KT-2757)
+- Media: the generation form keeps the source and the model of the discussion's last generation, and otherwise opens on one that costs nothing. The seamless texture stays visible on a model that cannot make it, with a button for those that can. (KT-2763)
+- Media: a result of your own ComfyUI workflow takes the name of the picture it was made from. `media_job_status` says `checks` where it said `attempts`: it counts the times Kronn asked, not failures. (KT-2763)
 
 ### Fixed
 
 - Backup: a full archive larger than 512 MB can be restored, and exporting or importing one no longer holds it in memory. (KT-2074)
 - Media: a command-line agent is told when what it asked for is done, with the exact count, and its request no longer reaches the joined agents as a message of the user. (KT-2760)
 - Two sentences no longer contradict the screen: the review of disabled workflows, and the discussion search when messages match. (KT-2759)
+- Media: in the model list of the generation form, the search icon no longer covers the name. (KT-2763)
 
 ## [0.15.5] - 2026-12-30
 

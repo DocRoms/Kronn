@@ -251,6 +251,111 @@ describe('MediaGenerateForm', () => {
     expect(mediaApi.generate.mock.calls[0]?.[0]).not.toHaveProperty('expected_model');
   });
 
+  describe('what it opens on', () => {
+    const local = connection({ id: 'local:comfyui', display_name: 'ComfyUI', image_model: 'photo.safetensors', video_model: null });
+    const active = () => document.querySelector('[data-active="true"].media-generate-slot')?.getAttribute('data-testid');
+    const last = { connectionId: 'conn-1', modality: 'image' as const, model: 'other' };
+
+    it('takes a source that costs nothing over a billed one', async () => {
+      render(<MediaGenerateForm discussionId="d-1" connections={[connection(), local]} t={t} />);
+      await waitFor(() => expect(active()).toBe('media-slot-local:comfyui:image'));
+    });
+
+    it('keeps the source and the model of the last generation', async () => {
+      mediaApi.usableModels.mockResolvedValue({ configured: 'slot', models: ['slot', 'other'], seamless: [] });
+      render(<MediaGenerateForm discussionId="d-1" connections={[local, connection()]} lastGeneration={last} t={t} />);
+      expect(active()).toBe('media-slot-conn-1:image');
+      fireEvent.change(screen.getByPlaceholderText('disc.media.promptPlaceholder'), { target: { value: 'a wall' } });
+      await screen.findByTestId('media-generate-model');
+      fireEvent.click(screen.getByRole('button', { name: 'disc.media.generate' }));
+      await waitFor(() => expect(mediaApi.generate).toHaveBeenCalledWith(expect.objectContaining({ connection_id: 'conn-1', model: 'other' })));
+    });
+
+    it('does not name again a model that was removed', async () => {
+      mediaApi.usableModels.mockResolvedValue({ configured: 'slot', models: ['slot', 'third'], seamless: [] });
+      render(<MediaGenerateForm discussionId="d-1" connections={[connection({ image_model: 'slot' })]} lastGeneration={last} t={t} />);
+      await waitFor(() => expect(mediaApi.capabilities).toHaveBeenLastCalledWith('conn-1', 'image', undefined));
+    });
+
+    it('stays where someone works when another generation ends', async () => {
+      const { rerender } = render(<MediaGenerateForm discussionId="d-1" connections={[local, connection()]} t={t} />);
+      fireEvent.focus(screen.getByPlaceholderText('disc.media.promptPlaceholder'));
+      rerender(<MediaGenerateForm discussionId="d-1" connections={[local, connection()]} lastGeneration={last} t={t} />);
+      expect(active()).toBe('media-slot-local:comfyui:image');
+    });
+
+    it('shows the seamless option a model lacks, and switches to one that has it', async () => {
+      mediaApi.usableModels.mockResolvedValue({ configured: 'photo.safetensors', models: ['photo.safetensors', 'flux'], seamless: ['flux'] });
+      mediaApi.capabilities.mockImplementation(async (_id: string, _kind: string, model?: string) => ({
+        model: model ?? 'x', capabilities: { seamless: model === 'flux' },
+      }));
+      render(<MediaGenerateForm discussionId="d-1" connections={[connection(), local]} t={t} />);
+      fireEvent.click(await screen.findByRole('button', { name: 'disc.media.seamlessSwitch:flux' }));
+      expect(await screen.findByTestId('media-generate-seamless')).toBeChecked();
+      expect(screen.queryByTestId('media-generate-seamless-unavailable')).toBeNull();
+    });
+
+    it('never sends a switch to seamless without it while the new model is being read', async () => {
+      mediaApi.usableModels.mockResolvedValue({ configured: 'photo.safetensors', models: ['photo.safetensors', 'flux'], seamless: ['flux'] });
+      let answer: () => void = () => {};
+      mediaApi.capabilities.mockImplementation((_id: string, _kind: string, model?: string) => (model === 'flux'
+        ? new Promise(resolve => { answer = () => resolve({ model, capabilities: { seamless: true } }); })
+        : Promise.resolve({ model: 'x', capabilities: { seamless: false } })));
+      render(<MediaGenerateForm discussionId="d-1" connections={[local]} t={t} />);
+      fireEvent.change(screen.getByPlaceholderText('disc.media.promptPlaceholder'), { target: { value: 'a wall' } });
+      fireEvent.click(await screen.findByRole('button', { name: 'disc.media.seamlessSwitch:flux' }));
+      const send = () => screen.getByRole('button', { name: 'disc.media.generate' });
+      expect(await screen.findByText('disc.media.seamlessPending')).toBeInTheDocument();
+      expect(send()).toBeDisabled();
+      // Giving it up is a choice of its own.
+      fireEvent.click(screen.getByTestId('media-generate-seamless'));
+      expect(send()).toBeEnabled();
+      fireEvent.click(screen.queryByTestId('media-generate-seamless') ?? send());
+      await act(async () => answer());
+    });
+
+    it.each([{ seamless: false }, null])('still asks for a choice when the new model answers %j', async capabilities => {
+      mediaApi.usableModels.mockResolvedValue({ configured: 'photo.safetensors', models: ['photo.safetensors', 'flux'], seamless: ['flux'] });
+      mediaApi.capabilities.mockImplementation(async (_id: string, _kind: string, model?: string) => ({ model: 'x', capabilities: model === 'flux' ? capabilities : { seamless: false } }));
+      render(<MediaGenerateForm discussionId="d-1" connections={[local]} t={t} />);
+      fireEvent.change(screen.getByPlaceholderText('disc.media.promptPlaceholder'), { target: { value: 'a wall' } });
+      fireEvent.click(await screen.findByRole('button', { name: 'disc.media.seamlessSwitch:flux' }));
+      expect(await screen.findByText('disc.media.seamlessUncheck')).toBeInTheDocument();
+      expect(screen.getByTestId('media-generate-seamless')).toBeChecked();
+      expect(screen.getByRole('button', { name: 'disc.media.generate' })).toBeDisabled();
+      fireEvent.click(screen.getByTestId('media-generate-seamless'));
+      expect(screen.getByRole('button', { name: 'disc.media.generate' })).toBeEnabled();
+    });
+
+    it('sends it once the model is known to make it', async () => {
+      mediaApi.usableModels.mockResolvedValue({ configured: 'photo.safetensors', models: ['photo.safetensors', 'flux'], seamless: ['flux'] });
+      mediaApi.capabilities.mockImplementation(async (_id: string, _kind: string, model?: string) => ({ model: 'x', capabilities: { seamless: model === 'flux' } }));
+      render(<MediaGenerateForm discussionId="d-1" connections={[local]} t={t} />);
+      fireEvent.change(screen.getByPlaceholderText('disc.media.promptPlaceholder'), { target: { value: 'a wall' } });
+      fireEvent.click(await screen.findByRole('button', { name: 'disc.media.seamlessSwitch:flux' }));
+      await waitFor(() => expect(screen.getByRole('button', { name: 'disc.media.generate' })).toBeEnabled());
+      fireEvent.click(screen.getByRole('button', { name: 'disc.media.generate' }));
+      await waitFor(() => expect(mediaApi.generate).toHaveBeenCalledWith(expect.objectContaining({ model: 'flux', seamless: true })));
+    });
+
+    it('keeps the option in sight with a reason when no local model can', async () => {
+      mediaApi.capabilities.mockResolvedValue({ model: 'x', capabilities: null });
+      render(<MediaGenerateForm discussionId="d-1" connections={[connection()]} t={t} />);
+      expect(await screen.findByText('disc.media.seamlessNowhere')).toBeInTheDocument();
+      fireEvent.click(screen.getByTestId('media-slot-conn-1:video'));
+      await waitFor(() => expect(screen.queryByText('disc.media.seamlessNowhere')).toBeNull());
+    });
+
+    it('drops a removed model even when someone enters the form before the list arrives', async () => {
+      let answer: () => void = () => {};
+      mediaApi.usableModels.mockReturnValue(new Promise(resolve => { answer = () => resolve({ configured: 'slot', models: ['slot'], seamless: [] }); }));
+      render(<MediaGenerateForm discussionId="d-1" connections={[connection({ image_model: 'slot' })]} lastGeneration={last} t={t} />);
+      fireEvent.focus(screen.getByPlaceholderText('disc.media.promptPlaceholder'));
+      await act(async () => answer());
+      await waitFor(() => expect(mediaApi.capabilities).toHaveBeenLastCalledWith('conn-1', 'image', undefined));
+    });
+  });
+
   it('sends the text to avoid only where it works, and only when written', async () => {
     mediaApi.capabilities.mockResolvedValue({
       model: 'm',

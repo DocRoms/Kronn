@@ -2075,6 +2075,10 @@ pub struct ContextFileAiGeneration {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub recipe: Option<MediaRecipe>,
+    /// The source that made it, to offer it again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub connection_id: Option<String>,
 }
 
 /// A file uploaded as context for a discussion.

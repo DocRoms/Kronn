@@ -131,6 +131,17 @@ export function DiscussionAssetsPanel({
   const editorAvailable = videos.length >= 2;
   const activeTab: AssetTab = tab === 'editor' && !editorAvailable ? 'all' : tab;
 
+  const lastGeneration = useMemo(() => {
+    const made = files
+      .filter(file => file.ai_generation?.connection_id && (isImage(file) || isVideo(file)))
+      .sort((left, right) => left.created_at.localeCompare(right.created_at)).at(-1);
+    return made?.ai_generation?.connection_id ? {
+      connectionId: made.ai_generation.connection_id,
+      modality: isVideo(made) ? 'video' as const : 'image' as const,
+      model: made.ai_generation.model,
+    } : undefined;
+  }, [files]);
+
   const counts = useMemo(() => ({
     all: files.length,
     images: files.filter(isImage).length,
@@ -235,6 +246,7 @@ export function DiscussionAssetsPanel({
                may start from, so the launcher gets the inventory it stands in
                rather than a separate picker of its own. */
             images={files.filter(isImage)}
+            lastGeneration={lastGeneration}
             t={t}
             {...(onMediaLaunched === undefined ? {} : { onLaunched: onMediaLaunched })}
             {...(onAssetExtracted === undefined ? {} : { onImageAttached: onAssetExtracted })}

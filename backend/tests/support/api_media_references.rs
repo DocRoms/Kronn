@@ -1010,6 +1010,11 @@ async fn a_named_local_model_runs_instead_of_the_slot_one() {
         2,
         "{usable}"
     );
+    assert_eq!(
+        usable["data"]["seamless"],
+        json!(["flux1-schnell-fp8.safetensors"]),
+        "{usable}"
+    );
 }
 
 /// KT-2755 — on a billed source, only a person widens what may run.

@@ -97,6 +97,26 @@ pub async fn choose(
     ))
 }
 
+/// The installed ComfyUI models that make a texture that repeats.
+async fn seamless_models(state: &AppState) -> Vec<String> {
+    let config = state.config.read().await.comfyui.clone();
+    if crate::api::comfyui::local_connection(&config).is_none() {
+        return Vec::new();
+    }
+    let base = crate::api::comfyui::base_url(&config);
+    crate::api::comfyui::installed_models(&base, &config)
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|installed| {
+            installed
+                .family
+                .is_some_and(|family| family.takes_seamless())
+        })
+        .map(|installed| installed.file)
+        .collect()
+}
+
 /// Why `model` cannot make a texture that repeats, with the models that can.
 /// Never a picture with a seam in place of the one asked for.
 pub async fn seamless_refusal(
@@ -113,22 +133,7 @@ pub async fn seamless_refusal(
             "model '{model}' could make a seamless texture, but {blocker}"
         ));
     }
-    let config = state.config.read().await.comfyui.clone();
-    let mut able = Vec::new();
-    if crate::api::comfyui::local_connection(&config).is_some() {
-        let base = crate::api::comfyui::base_url(&config);
-        able = crate::api::comfyui::installed_models(&base, &config)
-            .await
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|installed| {
-                installed
-                    .family
-                    .is_some_and(|family| family.takes_seamless())
-            })
-            .map(|installed| installed.file)
-            .collect();
-    }
+    let able = seamless_models(state).await;
     let able = if able.is_empty() {
         "No installed model can: ComfyUI needs a FLUX one.".to_string()
     } else {
@@ -171,6 +176,10 @@ pub struct UsableMediaModels {
     pub configured: Option<String>,
     /// Every model that may run, the slot's included.
     pub models: Vec<String>,
+    /// For a picture, the local ComfyUI models that make a texture that repeats,
+    /// whatever the source asked about.
+    #[serde(default)]
+    pub seamless: Vec<String>,
 }
 
 async fn source(
@@ -200,7 +209,17 @@ pub async fn list(
     };
     let configured = configured_media_model(&connection, query.modality);
     match usable(&state, &connection, query.modality).await {
-        Ok(models) => Json(ApiResponse::ok(UsableMediaModels { configured, models })),
+        Ok(models) => {
+            let seamless = match query.modality {
+                MediaModality::Image => seamless_models(&state).await,
+                _ => Vec::new(),
+            };
+            Json(ApiResponse::ok(UsableMediaModels {
+                configured,
+                models,
+                seamless,
+            }))
+        }
         Err(message) => Json(ApiResponse::err_coded(ApiErrorCode::MediaOptions, message)),
     }
 }

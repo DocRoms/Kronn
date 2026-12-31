@@ -113,6 +113,7 @@ export function MediaGenerateForm({
   initialSlotKey,
   initialReference,
   retry,
+  lastGeneration,
 }: {
   /** Existing room, or a creator used by the New discussion media entry. */
   discussionId?: string;
@@ -137,6 +138,8 @@ export function MediaGenerateForm({
   initialReference?: { assetId: string; mode: MediaReferenceMode } | null;
   /** Restore the original generation without silently changing its provider. */
   retry?: MediaRetry;
+  /** The source and the model of this discussion's last generation. */
+  lastGeneration?: { connectionId: string; modality: MediaModality; model: string } | undefined;
 }) {
   const tp = usePlural(t);
   const slots = useMemo(() => slotsOf(connections), [connections]);
@@ -145,7 +148,7 @@ export function MediaGenerateForm({
   const [namedModels, setNamedModels] = useState<Record<string, string>>(() => (
     retry?.slotKey && retry.requested?.model ? { [retry.slotKey]: retry.requested.model } : {}
   ));
-  const [usable, setUsable] = useState<{ key: string; models: string[] }>({ key: '', models: [] });
+  const [usable, setUsable] = useState<{ key: string; models: string[]; seamless: string[] }>({ key: '', models: [], seamless: [] });
   const [prompt, setPrompt] = useState(retry?.prompt ?? '');
   // What the operator picked, which the model in front of them may not accept.
   // `null` means "never chose", so the model's own default applies.
@@ -165,6 +168,7 @@ export function MediaGenerateForm({
   const [negativeText, setNegativeText] = useState(askedNegative ?? '');
   const askedSeamless = retry?.requested?.seamless === true;
   const [seamless, setSeamless] = useState(askedSeamless);
+  const [held, setHeld] = useState<{ last: typeof lastGeneration } | null>(null);
   // A viewer handoff is an explicit request to generate FROM a picture.  Keep
   // the capability request's lifecycle separately from its value: `null` can
   // mean either a provider that advertised no envelope or a request that has
@@ -217,12 +221,27 @@ export function MediaGenerateForm({
   // back to the first slot in the same pass, where an effect repaired it one
   // render late and made the form flicker through an invalid state.
   // A retry must never switch from a missing local model to a paid source.
+  const last = held ? held.last : lastGeneration;
+  const lastKey = last && `${last.connectionId}:${last.modality}`;
   const slot = slots.find(slot => slot.key === selectedKey)
     ?? slots.find(slot => slot.key === (retry?.slotKey ?? initialSlotKey)
       && (!retry?.model || !!retry.requested?.model || slot.model === retry.model))
-    ?? (retry?.slotKey ? null : slots.find(slot => slot.modality === retry?.modality) ?? slots[0] ?? null);
+    ?? (retry?.slotKey ? null : slots.find(slot => slot.modality === retry?.modality))
+    // The last one used here, else one that costs nothing.
+    ?? (retry?.slotKey ? null : slots.find(slot => slot.key === lastKey)
+      ?? slots.find(slot => slot.connectionId === LOCAL_COMFYUI_ID) ?? slots[0] ?? null);
   const activeKey = slot?.key ?? '';
-  const namedModel = namedModels[activeKey];
+  // A model removed since is not proposed again.
+  const lastModel = !retry && lastKey === activeKey
+    && (usable.key !== activeKey || usable.models.includes(last?.model ?? '')) ? last?.model : undefined;
+  const namedModel = namedModels[activeKey] ?? lastModel;
+  // Once someone works in the form, a generation that ends does not move it.
+  const holdChoice = () => {
+    if (held) return;
+    // Its model is still checked against those that may run, once they are read.
+    setHeld({ last: lastGeneration });
+    if (!selectedKey && slot) setSelectedKey(slot.key);
+  };
   const selected = useMemo<Slot | null>(
     () => (slot && namedModel && namedModel !== slot.model ? { ...slot, model: namedModel, named: true } : slot),
     [slot, namedModel],
@@ -240,8 +259,8 @@ export function MediaGenerateForm({
     if (!slot) return;
     let cancelled = false;
     media.usableModels(slot.connectionId, slot.modality)
-      .then(result => { if (!cancelled) setUsable({ key: slot.key, models: result.models }); })
-      .catch(() => { if (!cancelled) setUsable({ key: slot.key, models: [] }); });
+      .then(result => { if (!cancelled) setUsable({ key: slot.key, models: result.models, seamless: result.seamless ?? [] }); })
+      .catch(() => { if (!cancelled) setUsable({ key: slot.key, models: [], seamless: [] }); });
     return () => { cancelled = true; };
   }, [slot]);
   const modelOptions = useMemo<SearchableSelectOption[]>(() => {
@@ -300,6 +319,13 @@ export function MediaGenerateForm({
 
   const offersSeamless = capabilities?.seamless === true || askedSeamless;
   const wantsSeamless = offersSeamless && seamless;
+  const localImageKey = `${LOCAL_COMFYUI_ID}:image`;
+  // Asked for, and this model is not known to do it: never sent without it in silence.
+  const seamlessUnmet = seamless && !isVideo && !offersSeamless;
+  const lacksSeamless = !!selected && !isVideo && !offersSeamless && capabilitiesResolvedForSelected && usable.key === activeKey;
+  const seamlessModels = lacksSeamless && slots.some(slot => slot.key === localImageKey)
+    ? usable.seamless.filter(model => model !== selected?.model || activeKey !== localImageKey) : [];
+  const seamlessBlocker = offersSeamless ? undefined : capabilities?.seamless_blocker;
 
   const offersSeed = capabilities?.seed === true || askedSeed !== undefined;
   const typedSeed = offersSeed ? seedText.trim() : '';
@@ -538,7 +564,7 @@ export function MediaGenerateForm({
   }, [initialReferenceKey]);
 
   const submit = useCallback(async () => {
-    if (!selected || retryPending || !prompt.trim() || busy || seedInvalid || referenceTooNarrow || referenceIntentUnresolved || referenceOverLimit || submissionInFlightRef.current) return;
+    if (!selected || retryPending || seamlessUnmet || !prompt.trim() || busy || seedInvalid || referenceTooNarrow || referenceIntentUnresolved || referenceOverLimit || submissionInFlightRef.current) return;
     submissionInFlightRef.current = true;
     setBusy(true);
     setError(null);
@@ -602,7 +628,7 @@ export function MediaGenerateForm({
       submissionInFlightRef.current = false;
       setBusy(false);
     }
-  }, [aspectRatio, busy, discussionId, durationSecs, generateAudio, negative, onCreateDiscussion, onDiscussionCreated, onLaunched, prompt, reference, referenceIntentUnresolved, referenceOverLimit, referenceTooNarrow, resolution, retryPending, seed, seedInvalid, selected, t, wantsSeamless, wantsTransparent]);
+  }, [aspectRatio, busy, discussionId, durationSecs, generateAudio, negative, onCreateDiscussion, onDiscussionCreated, onLaunched, prompt, reference, referenceIntentUnresolved, referenceOverLimit, referenceTooNarrow, resolution, retryPending, seed, seedInvalid, selected, t, wantsSeamless, wantsTransparent, seamlessUnmet]);
 
   if (slots.length === 0) {
     return (
@@ -618,6 +644,7 @@ export function MediaGenerateForm({
       className="media-generate-form"
       data-testid="media-generate-form"
       tabIndex={-1}
+      onFocusCapture={holdChoice}
       onSubmit={event => {
         event.preventDefault();
         void submit();
@@ -727,7 +754,7 @@ export function MediaGenerateForm({
         </label>
       )}
 
-      {offersSeamless && (
+      {(offersSeamless || seamlessUnmet) && (
         <label className="media-generate-check">
           <input
             type="checkbox"
@@ -737,6 +764,40 @@ export function MediaGenerateForm({
           />
           <span>{t('disc.media.seamless')}</span>
         </label>
+      )}
+
+      {seamlessUnmet && (
+        <p className="media-generate-model" role="status">
+          {t(capabilitiesResolvedForSelected || capabilityResult.status === 'error' ? 'disc.media.seamlessUncheck' : 'disc.media.seamlessPending')}
+        </p>
+      )}
+
+      {lacksSeamless && (
+        <div className="media-generate-unavailable" data-testid="media-generate-seamless-unavailable">
+          {!seamlessUnmet && (
+            <label className="media-generate-check">
+              <input type="checkbox" checked={false} disabled readOnly />
+              <span>{t('disc.media.seamless')}</span>
+            </label>
+          )}
+          {seamlessBlocker
+            ? <p>{seamlessBlocker}</p>
+            : <p>{t(seamlessModels.length ? 'disc.media.seamlessElsewhere' : 'disc.media.seamlessNowhere')}</p>}
+          {!seamlessBlocker && seamlessModels.map(model => (
+            <button
+              key={model}
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => {
+                setSelectedKey(localImageKey);
+                setNamedModels(current => ({ ...current, [localImageKey]: model }));
+                setSeamless(true);
+              }}
+            >
+              {t('disc.media.seamlessSwitch', model)}
+            </button>
+          ))}
+        </div>
       )}
 
       {offersNegative && (
@@ -952,7 +1013,7 @@ export function MediaGenerateForm({
         </p>
       )}
 
-      <button type="submit" className="btn btn-sm" disabled={!selected || retryPending || busy || seedInvalid || !prompt.trim() || referenceTooNarrow || referenceIntentUnresolved || referenceOverLimit}>
+      <button type="submit" className="btn btn-sm" disabled={!selected || retryPending || seamlessUnmet || busy || seedInvalid || !prompt.trim() || referenceTooNarrow || referenceIntentUnresolved || referenceOverLimit}>
         {busy
           ? <Loader2 size={13} aria-hidden="true" className="spin" />
           : <Sparkles size={13} aria-hidden="true" />}
