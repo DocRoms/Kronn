@@ -22,6 +22,7 @@ import { TextAttachmentPreview } from './TextAttachmentPreview';
 import { CopyAssetButton } from './CopyAssetButton';
 import { MediaRecipeLine } from './MediaRecipeLine';
 import { useT } from '../lib/I18nContext';
+import { scrollRoot } from '../lib/scrollRoot';
 
 type T = (key: string, ...args: (string | number)[]) => string;
 const EMPTY_GENERATION_CONNECTIONS: ExternalApiConnectionView[] = [];
@@ -154,7 +155,7 @@ function AttachmentThumb({ file, url, failed, t, onOpen, onPrepareMedia, variant
       if (!entries.some(entry => entry.isIntersecting)) return;
       observer.disconnect();
       onPrepareMedia();
-    }, { rootMargin: '160px' });
+    }, { root: scrollRoot(node), rootMargin: '160px' });
     observer.observe(node);
     return () => observer.disconnect();
   }, [failed, isVideo, onPrepareMedia, url, variant]);
@@ -172,7 +173,7 @@ function AttachmentThumb({ file, url, failed, t, onOpen, onPrepareMedia, variant
       if (!entries.some(entry => entry.isIntersecting)) return;
       observer.disconnect();
       onPrepareMedia();
-    }, { rootMargin: '600px' });
+    }, { root: scrollRoot(node), rootMargin: '600px' });
     observer.observe(node);
     return () => observer.disconnect();
   }, [failed, file.original_size, isImage, isModel, onPrepareMedia, url]);

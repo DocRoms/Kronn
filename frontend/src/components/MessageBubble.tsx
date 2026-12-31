@@ -2442,7 +2442,7 @@ export const MarkdownContent = memo(({
       entries => {
         if (entries.some(entry => entry.isIntersecting)) upgrade();
       },
-      { rootMargin: '1200px 0px' },
+      { root: host?.closest('.disc-messages') ?? null, rootMargin: '1200px 0px' },
     );
     if (host) observer.observe(host);
     const cancelIdle = queueMarkdownUpgrade(upgrade);

@@ -12,6 +12,7 @@ import {
   type Gap, type Slot, type Zone,
 } from '../lib/videoSequence';
 import { usePlural } from './settings/usePlural';
+import { scrollRoot } from '../lib/scrollRoot';
 
 type T = (key: string, ...args: (string | number)[]) => string;
 
@@ -95,7 +96,7 @@ function ClipThumb({
       if (!entries.some(entry => entry.isIntersecting)) return;
       observer.disconnect();
       load(clip);
-    }, { rootMargin: '120px' });
+    }, { root: scrollRoot(node), rootMargin: '120px' });
     observer.observe(node);
     return () => observer.disconnect();
   }, [clip, load, url]);
