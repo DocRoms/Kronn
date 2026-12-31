@@ -332,6 +332,7 @@ pub fn bundle(conn: &Connection, language: &str) -> Result<String> {
         version: crate::api::artifact_portability::BUNDLE_VERSION,
         exported_at: now,
         artifact: ArtifactBundlePage {
+            files: Vec::new(),
             id: "kronn-todo".into(),
             title: t.title.into(),
             slug: t.slug.into(),

@@ -212,6 +212,20 @@ pub struct AssetLimits {
     pub scope_mb: u32,
     /// Disk space always left free, in MB.
     pub min_free_mb: u32,
+    /// Largest file of an Artifact, in MB.
+    #[serde(default = "default_page_file_mb")]
+    pub page_file_mb: u32,
+    /// Everything one revision of an Artifact may hold, in MB.
+    #[serde(default = "default_page_mb")]
+    pub page_mb: u32,
+}
+
+fn default_page_file_mb() -> u32 {
+    AssetLimits::default().page_file_mb
+}
+
+fn default_page_mb() -> u32 {
+    AssetLimits::default().page_mb
 }
 
 impl Default for AssetLimits {
@@ -220,6 +234,8 @@ impl Default for AssetLimits {
             file_mb: 250,
             scope_mb: 5_000,
             min_free_mb: 2_000,
+            page_file_mb: 50,
+            page_mb: 200,
         }
     }
 }
@@ -229,6 +245,9 @@ impl AssetLimits {
 
     pub fn file_bytes(self) -> u64 {
         u64::from(self.file_mb) * Self::MB
+    }
+    pub fn page_bytes(self) -> u64 {
+        u64::from(self.page_mb) * Self::MB
     }
     pub fn scope_bytes(self) -> u64 {
         u64::from(self.scope_mb) * Self::MB

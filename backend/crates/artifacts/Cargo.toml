@@ -20,6 +20,7 @@ full-tests = []
 test-support = ["kronn-l1/test-support", "kronn-audit/test-support", "kronn-federation/test-support", "kronn-lanes/test-support", "kronn-portability/test-support", "kronn-l2/test-support"]
 
 [dependencies]
+base64 = { workspace = true }
 kronn-l1 = { path = "../l1", default-features = false }
 kronn-audit = { path = "../audit", default-features = false }
 kronn-federation = { path = "../federation", default-features = false }

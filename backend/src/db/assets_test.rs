@@ -10,6 +10,8 @@ const LIMITS: AssetLimits = AssetLimits {
     file_mb: 2,
     scope_mb: 3,
     min_free_mb: 0,
+    page_file_mb: 50,
+    page_mb: 200,
 };
 
 impl Library {

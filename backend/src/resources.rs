@@ -42,6 +42,7 @@ pub mod core {
     pub mod directives;
     pub mod instruction_save;
     pub mod native_files;
+    pub mod page_files;
     pub mod profiles;
     pub mod repository_resources;
     pub mod repository_skills;
@@ -56,6 +57,7 @@ pub mod db {
     pub mod assets;
     pub mod discussion_scope_grants;
     pub mod live_pages;
+    pub mod page_files;
     pub mod project_skill_references;
     pub mod quick_apis;
     pub mod quick_execs;

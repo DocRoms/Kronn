@@ -26,7 +26,7 @@ pub mod agents {
 pub mod api {
     pub use kronn_agent_jobs::api::{
         agent_jobs, asset_export, media, media_batch, media_models, media_offer, media_recipe,
-        media_reference_settings, media_request_guard, media_workflows, shared_runs,
+        media_reference_settings, media_request_guard, media_workflows, page_files, shared_runs,
     };
     pub use kronn_audit::api::ai_docs;
     pub use kronn_federation::api::{contacts, federation, ws};

@@ -808,7 +808,7 @@ pub async fn content(
         Ok(None) => return (StatusCode::NOT_FOUND, "no such file").into_response(),
         Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     };
-    match serve(&asset, &headers).await {
+    match serve_content(&asset.name, &asset.media_type, &asset.sha256, &headers).await {
         Ok(response) => response,
         Err(error) => {
             tracing::warn!(target: "kronn::assets", asset = %asset.id, "content unreadable: {error:#}");
@@ -817,11 +817,17 @@ pub async fn content(
     }
 }
 
-async fn serve(asset: &Asset, headers: &HeaderMap) -> anyhow::Result<Response> {
-    let shown = asset_store::shown_in_place(&asset.media_type);
-    let etag = format!("\"{}\"", asset.sha256);
+/// The bytes of one content of the store, never run by who opens them.
+pub async fn serve_content(
+    name: &str,
+    media_type: &str,
+    sha256: &str,
+    headers: &HeaderMap,
+) -> anyhow::Result<Response> {
+    let shown = asset_store::shown_in_place(media_type);
+    let etag = format!("\"{sha256}\"");
     let mut response = Response::builder()
-        .header(header::CONTENT_TYPE, &asset.media_type)
+        .header(header::CONTENT_TYPE, media_type)
         .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
         // Opened on its own, it runs nothing and loads nothing.
         .header(
@@ -831,9 +837,9 @@ async fn serve(asset: &Asset, headers: &HeaderMap) -> anyhow::Result<Response> {
         .header(
             header::CONTENT_DISPOSITION,
             if shown {
-                crate::api::attachment::inline(&asset.name)
+                crate::api::attachment::inline(name)
             } else {
-                crate::api::attachment::attachment(&asset.name)
+                crate::api::attachment::attachment(name)
             },
         )
         .header(header::ACCEPT_RANGES, "bytes")
@@ -851,7 +857,7 @@ async fn serve(asset: &Asset, headers: &HeaderMap) -> anyhow::Result<Response> {
             .body(Body::empty())?);
     }
     let mut file =
-        tokio::fs::File::open(asset_store::path_of(&asset_store::root()?, &asset.sha256)?).await?;
+        tokio::fs::File::open(asset_store::path_of(&asset_store::root()?, sha256)?).await?;
     let size = file.metadata().await?.len();
     let (first, count) = match asked_range(headers, size) {
         Err(()) => {
@@ -1364,6 +1370,12 @@ pub async fn set_limits(
         return Json(ApiResponse::err_coded(
             ApiErrorCode::AssetInvalid,
             "a file must fit in a space: the first limit is at least 1 MB and at most the second",
+        ));
+    }
+    if asked.page_file_mb == 0 || asked.page_mb < asked.page_file_mb {
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::AssetInvalid,
+            "a file must fit in an Artifact: its limit is at least 1 MB and at most the Artifact's",
         ));
     }
     let mut config = state.config.write().await;

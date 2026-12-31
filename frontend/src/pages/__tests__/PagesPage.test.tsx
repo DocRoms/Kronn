@@ -259,6 +259,28 @@ describe('PagesPage', () => {
     expect(screen.getByRole('button', { name: /pages.restoreRevision:0/ })).toBeEnabled();
   });
 
+  it('restores an older revision with its files', async () => {
+    const file = (path: string, sha256: string) => ({ path, sha256, media_type: 'text/css', size_bytes: 3 });
+    const older = { ...legacyRevision, files: [file('a.css', 'one'), file('old.css', 'x')] };
+    vi.mocked(pagesApi.get).mockResolvedValue({ ...detail, revision: { ...detail.revision, files: [file('a.css', 'two')] } });
+    vi.mocked(pagesApi.revisions).mockResolvedValue([detail.revision, older].map(summarize));
+    vi.mocked(pagesApi.revision).mockResolvedValue(older);
+    vi.mocked(pagesApi.updateHtml).mockResolvedValue({ ...older, id: 'rev-3' });
+    render(<PagesPage />);
+    await screen.findByTestId('live-page-frame');
+    headerAction('pages.editHtml');
+    fireEvent.change(screen.getByLabelText('pages.compareRevision'), { target: { value: older.id } });
+    const files = await screen.findByRole('region', { name: 'pages.files.title' });
+    expect(files).toHaveTextContent('a.css pages.files.changed');
+    expect(files).toHaveTextContent('old.css pages.files.removed');
+    fireEvent.click(screen.getByRole('button', { name: /pages.restoreRevision/ }));
+    expect(screen.getByText(/pages.files.restored/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'pages.saveRevision' }));
+    await waitFor(() => expect(pagesApi.updateHtml).toHaveBeenCalledWith(detail.id, {
+      html: older.html, created_by_agent: null, base_revision_id: detail.revision.id, from_revision_id: older.id,
+    }));
+  });
+
   it('clears the pick when its revision cannot be loaded', async () => {
     vi.mocked(pagesApi.revisions).mockResolvedValue([detail.revision, legacyRevision, archivedRevision].map(summarize));
     vi.mocked(pagesApi.revision).mockImplementation(async (_id, revisionId) => {

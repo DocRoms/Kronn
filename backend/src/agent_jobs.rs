@@ -35,6 +35,7 @@ pub mod api {
     pub mod media_reference_settings;
     pub mod media_request_guard;
     pub mod media_workflows;
+    pub mod page_files;
     pub mod shared_runs;
 }
 pub mod core {

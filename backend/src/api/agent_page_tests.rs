@@ -297,6 +297,38 @@ async fn native_page_revisions_and_dataset_conflicts_preserve_history() {
     );
 }
 
+/// KT-2521 — a part is changed without sending the rest again, and read by its path.
+#[tokio::test]
+async fn native_page_files_are_changed_and_read_one_by_one() {
+    let data = tempfile::tempdir().unwrap();
+    crate::core::child_env::set_var("KRONN_DATA_DIR", data.path());
+    let state = super::super::quick_prompt_tests::state_with_prompts().await;
+    let executor = KronnToolExecutor::new(state, Some("general".into()));
+    let created = call(&executor, "page_create", page()).await;
+    let id = created.content["id"].as_str().unwrap().to_owned();
+    let save = async |files: Value, base: Option<&str>| {
+        let asked = json!({"page_id": id, "files": files, "base_revision_id": base});
+        call(&executor, "page_update_html", asked).await
+    };
+    let first = save(json!([{"path": "a.css", "content": "p{color:red}"}]), None).await;
+    assert!(first.ok, "{}", first.content);
+    let base = first.content["id"].as_str().unwrap();
+    let blue = json!([{"path": "a.css", "replace": [{"old": "red", "new": "blue"}]}]);
+    assert!(save(blue.clone(), Some(base)).await.ok);
+    let late = save(blue, Some(base)).await;
+    assert!(!late.ok, "someone saved since: {}", late.content);
+    assert!(!save(json!([{"path": "a.css", "text": "x"}]), None).await.ok);
+
+    let read =
+        async |path: &str| call(&executor, "page_get", json!({"page_id": id, "path": path})).await;
+    assert_eq!(read("a.css").await.content["content"], "p{color:blue}");
+    let index = read("index.html").await;
+    assert_eq!(index.content["content"], page()["html"]);
+    assert!(!read("b.css").await.ok);
+    let whole = call(&executor, "page_get", json!({"page_id": id})).await;
+    assert_eq!(whole.content["revision"]["files"][0]["path"], "a.css");
+}
+
 #[tokio::test]
 async fn native_page_html_uses_shared_inert_action_ingestion() {
     let state = super::super::quick_prompt_tests::state_with_prompts().await;

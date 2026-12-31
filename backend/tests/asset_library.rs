@@ -978,3 +978,106 @@ async fn a_file_says_where_it_is_and_where_it_was_written() {
     assert_eq!(seen["success"], false, "{seen}");
     assert_eq!(seen["data"], json!(null));
 }
+
+#[tokio::test]
+async fn a_page_serves_its_own_files_and_the_library_files_it_may_name() {
+    let kronn = kronn().await;
+    let one = id(&kronn.upload(OPERATOR, Some("p1"), "wall.png", PNG).await);
+    let other = id(&kronn
+        .upload(OPERATOR, Some("p2"), "secret.txt", b"of-p2")
+        .await);
+    let general = id(&kronn
+        .upload(OPERATOR, None, "note.txt", b"of-general")
+        .await);
+    let page = kronn
+        .json(
+            "POST",
+            "/api/pages",
+            OPERATOR,
+            Some(json!({"title": "Game", "project_id": "p1", "html": "<h1>One</h1>"})),
+        )
+        .await;
+    let page = page["data"]["id"].as_str().expect("page").to_string();
+    let save = |body: Value| {
+        let path = format!("/api/pages/{page}/html");
+        let kronn = &kronn;
+        async move {
+            let saved = kronn.json("PUT", &path, OPERATOR, Some(body)).await;
+            saved["data"]["id"]
+                .as_str()
+                .unwrap_or_else(|| panic!("{saved}"))
+                .to_string()
+        }
+    };
+    let first = save(json!({"files": [
+        {"path": "css/a.css", "content": "h1{color:red}"},
+        {"path": "img/wall.png", "asset_id": one},
+    ]}))
+    .await;
+    let second = save(json!({"files": [
+        {"path": "css/a.css", "replace": [{"old": "red", "new": "blue"}]},
+        {"path": "img/wall.png", "delete": true},
+    ]}))
+    .await;
+    // Its original may leave the library: the page keeps its copy.
+    kronn
+        .json("DELETE", &format!("/api/assets/{one}"), OPERATOR, None)
+        .await;
+
+    let auth = format!("Bearer {OPERATOR}");
+    let get = |query: String| {
+        let path = format!("/api/pages/{page}/files?{query}");
+        let (kronn, auth) = (&kronn, auth.as_str());
+        async move {
+            let response = kronn
+                .send("GET", &path, &[("authorization", auth)], Vec::new())
+                .await;
+            let header = |name: &str| {
+                response
+                    .headers()
+                    .get(name)
+                    .and_then(|value| value.to_str().ok())
+                    .unwrap_or_default()
+                    .to_string()
+            };
+            let told = (
+                response.status().as_u16(),
+                header("content-type"),
+                header("cache-control"),
+                header("content-security-policy"),
+                header("x-content-type-options"),
+            );
+            let body = response.into_body().collect().await.unwrap().to_bytes();
+            (told, body)
+        }
+    };
+    let (now, text) = get("path=css/a.css".into()).await;
+    assert_eq!((now.0, &text[..]), (200, &b"h1{color:blue}"[..]));
+    assert!(now.1.starts_with("text/css"), "{now:?}");
+    assert_eq!(now.2, "private, no-cache", "the next revision changes it");
+    assert!(now.3.contains("sandbox"), "{now:?}");
+    assert_eq!(now.4, "nosniff");
+    let (then, text) = get(format!("path=css/a.css&revision={first}")).await;
+    assert_eq!((then.0, &text[..]), (200, &b"h1{color:red}"[..]));
+    assert!(then.2.contains("immutable"), "{then:?}");
+    let (picture, bytes) = get(format!("path=img/wall.png&revision={first}")).await;
+    assert_eq!(
+        (picture.0, picture.1.as_str(), &bytes[..]),
+        (200, "image/png", PNG)
+    );
+    // The page itself is only ever given as text.
+    let (index, _) = get("path=index.html".into()).await;
+    assert!(index.1.starts_with("text/plain"), "{index:?}");
+    let (shared, text) = get(format!("path=kronn-asset:{general}")).await;
+    assert_eq!((shared.0, &text[..]), (200, &b"of-general"[..]));
+    for wrong in [
+        format!("path=img/wall.png&revision={second}"),
+        "path=css/none.css".into(),
+        "path=../css/a.css".into(),
+        "path=css/a.css&revision=another".into(),
+        format!("path=kronn-asset:{other}"),
+        "path=kronn-asset:none".into(),
+    ] {
+        assert_eq!(get(wrong.clone()).await.0 .0, 404, "{wrong}");
+    }
+}

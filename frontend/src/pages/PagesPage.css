@@ -227,6 +227,8 @@ a.live-pages-refresh-row:hover { background: var(--kr-bg-hover); }
 .live-pages-html-diff .hljs-literal { color: #d19a66; }
 .live-pages-editor-comparison { display: flex; flex: 1; min-height: 0; flex-direction: column; }
 .live-pages-editor-comparison > div:first-child { display: flex; align-items: center; gap: 6px; padding: 7px 12px; border-bottom: 1px solid var(--kr-border-subtle); color: var(--kr-text-muted); font-size: 11px; }
+.live-pages-revision-files { margin: 0; padding: var(--kr-space-2) var(--kr-space-4); border-bottom: 1px solid var(--kr-border-subtle); color: var(--kr-text-secondary); font-size: var(--kr-type-sm); }
+.live-pages-revision-files ul { margin: var(--kr-space-1) 0 0; padding: 0; list-style: none; }
 .live-pages-revision-comparison { display: flex; flex: 1; min-height: 0; flex-direction: column; }
 .live-pages-revision-view-toggle { display: inline-flex; align-self: flex-start; gap: 2px; padding: 5px 8px; border-bottom: 1px solid var(--kr-border-subtle); }
 .live-pages-revision-view-toggle button { min-height: 26px; padding: 0 8px; border: 1px solid var(--kr-border-medium); border-radius: 5px; background: var(--kr-bg-surface); color: var(--kr-text-muted); font-size: 11px; cursor: pointer; }

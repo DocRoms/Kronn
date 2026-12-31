@@ -1318,6 +1318,7 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "356_asset_details",
         include_str!("sql/356_asset_details.sql"),
     ),
+    ("357_page_files", include_str!("sql/357_page_files.sql")),
 ];
 
 /// Copy `config.toml` to `config.toml.backup.enc` (owner-only), encrypted whole

@@ -2616,6 +2616,7 @@ pub(crate) async fn workflow_portability_fixture() -> (AppState, Value) {
                 html: "<h1>Portable</h1>".into(),
                 created_by_agent: Some("Codex".into()),
                 created_at: now,
+                files: Vec::new(),
             };
             kronn::db::live_pages::create_live_page(
                 connection,
@@ -36846,6 +36847,7 @@ async fn refs_fixture(state: &AppState, project_path: &str) {
                 html: "<p>board</p>".into(),
                 created_by_agent: None,
                 created_at: now,
+files: Vec::new(),
             };
             kronn::db::live_pages::create_live_page(conn, &page, &revision, &[], None)?;
             conn.execute(
@@ -37658,6 +37660,7 @@ mod kt2206_pasted_ids {
             ),
             created_by_agent: None,
             created_at: now,
+            files: Vec::new(),
         };
         state
             .db
@@ -37905,6 +37908,7 @@ mod kt2206_pasted_ids {
                 ),
                 created_by_agent: None,
                 created_at: now,
+                files: Vec::new(),
             },
         )
     }

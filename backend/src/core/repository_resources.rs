@@ -3057,6 +3057,7 @@ mod tests {
         api.api_body = Some(serde_json::json!({"token": "golden-body-token-1234"}));
 
         let artifact = ArtifactBundlePage {
+            files: Vec::new(),
             id: "page-golden".into(),
             title: "Dashboard".into(),
             slug: "dashboard".into(),

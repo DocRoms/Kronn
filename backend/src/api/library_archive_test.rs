@@ -8,6 +8,8 @@ const LIMITS: AssetLimits = AssetLimits {
     file_mb: 250,
     scope_mb: 5000,
     min_free_mb: 0,
+    page_file_mb: 50,
+    page_mb: 200,
 };
 
 /// A library with one picture in a project and in General, and another in General.

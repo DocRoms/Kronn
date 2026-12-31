@@ -1153,6 +1153,12 @@ export type ArtifactBundleDataset = { name: string, kind: LivePageDatasetKind,
  */
 has_current: boolean, current: any, schema: any, max_points: number, max_age_days: number | null, updated_at: string, points: Array<ArtifactBundlePoint>, };
 
+export type ArtifactBundleFile = { path: string,
+/**
+ * The bytes, in base64. Their type is found again where they arrive.
+ */
+base64: string, };
+
 export type ArtifactBundlePage = { id: string, title: string, slug: string, html: string, created_by_agent: string | null, datasets: Array<ArtifactBundleDataset>,
 /**
  * Origins of the third-party content the HTML embeds (`data-kronn-embed`).
@@ -1161,7 +1167,11 @@ export type ArtifactBundlePage = { id: string, title: string, slug: string, html
  * Omitted when empty, so Artifacts without embeds keep their exact bytes
  * (and the approval fingerprints of repository resources built on them).
  */
-embed_origins?: Array<string>, };
+embed_origins?: Array<string>,
+/**
+ * The files beside the HTML. Omitted when empty, like the origins above.
+ */
+files?: Array<ArtifactBundleFile>, };
 
 export type ArtifactBundlePoint = { observed_at: string, payload: any, dedupe_key: string | null, };
 
@@ -1388,7 +1398,15 @@ scope_mb: number,
 /**
  * Disk space always left free, in MB.
  */
-min_free_mb: number, };
+min_free_mb: number,
+/**
+ * Largest file of an Artifact, in MB.
+ */
+page_file_mb: number,
+/**
+ * Everything one revision of an Artifact may hold, in MB.
+ */
+page_mb: number, };
 
 export type AssetNotDeleted = { id: string, name: string, reason: string, };
 
@@ -7834,6 +7852,29 @@ export type LivePageDiscussionLink = { discussion_id: string, title: string, rel
 export type LivePageDiscussionRelation = "created_from" | "attached";
 
 /**
+ * A file of a revision; its content is read on its own.
+ */
+export type LivePageFile = { path: string, media_type: string, size_bytes: number, sha256: string, };
+
+/**
+ * One change to the files of an Artifact: exactly one of `content`, `replace`, `asset_id`
+ * and `delete`. `index.html` takes the first two.
+ */
+export type LivePageFileChange = { path: string,
+/**
+ * The whole text.
+ */
+content?: string,
+/**
+ * Pieces of the text it holds now; each `old` is found exactly once.
+ */
+replace?: Array<TextReplacement>,
+/**
+ * A file of the library: this Artifact's project, or General.
+ */
+asset_id?: string, delete?: boolean, };
+
+/**
  * One data refresh that changed a dataset, recorded in the Page publication
  * ledger; a refresh that changed nothing is not recorded.
  * Workflow fields remain optional because Pages may also be published
@@ -7875,7 +7916,15 @@ normal: string | null,
  */
 shadows: Array<LivePageResourceShadow>, };
 
-export type LivePageRevision = { id: string, page_id: string, revision: number, html: string, created_by_agent: string | null, created_at: string, };
+export type LivePageRevision = { id: string, page_id: string, revision: number,
+/**
+ * Its `index.html`.
+ */
+html: string, created_by_agent: string | null, created_at: string,
+/**
+ * The files beside `index.html`, by path. Absent: none.
+ */
+files?: Array<LivePageFile>, };
 
 /**
  * A revision in the history list, without its HTML: the list stays small
@@ -15115,6 +15164,8 @@ export type TestsExecuted = { executed: boolean,
  */
 which: Array<string>, };
 
+export type TextReplacement = { old: string, new: string, };
+
 /**
  * A move the audit suggests. Never applied.
  */
@@ -15700,7 +15751,19 @@ export type UpdateLivePageDatasetRequest = { max_points?: number, max_age_days?:
 
 export type UpdateLivePageDatasetResult = { dataset: LivePageDataset, points_removed: number, data_revision: number, };
 
-export type UpdateLivePageHtmlRequest = { html: string, created_by_agent?: string | null,
+export type UpdateLivePageHtmlRequest = {
+/**
+ * Left out: the one of the revision it starts from.
+ */
+html?: string,
+/**
+ * Files left out are kept.
+ */
+files?: Array<LivePageFileChange>,
+/**
+ * Start from this older revision, its files included, to restore it.
+ */
+from_revision_id?: string, created_by_agent?: string | null,
 /**
  * The HTML revision this edit started from. When given and no longer
  * the Page's current one, the save is refused instead of overwriting.
