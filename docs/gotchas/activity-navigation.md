@@ -9,8 +9,8 @@ activity panel. Tour anchors stay on the navigation tabs. The bell sets
 `aria-controls` only while its panel exists. See
 [ui-structure.md](../architecture/ui-structure.md) § Attention center for what the
 panel lists.
-[src: file: frontend/src/pages/Dashboard.tsx:832-844#data-tour-id]
-[src: file: frontend/src/pages/Dashboard.tsx:900#ActivityBell]
+[src: file: frontend/src/pages/Dashboard.tsx:820-832#data-tour-id]
+[src: file: frontend/src/pages/Dashboard.tsx:888#ActivityBell]
 [src: file: frontend/src/components/activity/ActivityBell.tsx:158#aria-controls]
 
 ## One side panel, not a popover (KT-2247)
@@ -32,7 +32,7 @@ Below 640 px the panel is full screen and has no pin.
 [src: file: frontend/src/components/activity/ActivityPanel.tsx#onPointerDown]
 [src: file: frontend/src/components/SidePanelShell.tsx:69#landmark]
 [src: file: frontend/src/components/activity/ActivityBell.tsx#ACTIVITY_PINNED_KEY]
-[src: file: frontend/src/lib/uiPreferences.ts:56-57#activityPanelPinned]
+[src: file: frontend/src/lib/uiPreferences.ts:58-59#activityPanelPinned]
 
 Actions use a synchronous per-action ref guard as well as the disabled UI.
 Failures show a localized alert on the row, permit an explicit retry and refresh

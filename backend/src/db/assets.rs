@@ -10,8 +10,9 @@ use rusqlite::{params, params_from_iter, types::Value, Connection, OptionalExten
 
 use crate::core::asset_store::{self, AssetRefusal, Received};
 use crate::models::{
-    Asset, AssetAdded, AssetExport, AssetInDiscussion, AssetLimits, AssetOrigin, AssetPage,
-    AssetSource, AssetSourceKind, AssetUsage, LibraryPlace,
+    Asset, AssetAdded, AssetExport, AssetInDiscussion, AssetLimits, AssetNotDeleted, AssetOrigin,
+    AssetPage, AssetSelectionFacts, AssetSort, AssetSource, AssetSourceKind, AssetTagCount,
+    AssetUsage, AssetUse, AssetsDeleted, LibraryPlace,
 };
 
 const UNKNOWN_TYPE: &str = "application/octet-stream";
@@ -85,9 +86,25 @@ pub struct AssetFilter {
     pub tag: Option<String>,
     pub min_size: Option<u64>,
     pub max_size: Option<u64>,
+    /// Added during the last days.
+    pub since_days: Option<u32>,
+    pub used: Option<AssetUse>,
+    pub sort: AssetSort,
     pub limit: usize,
+    /// The next files after a page, in the default order only.
     pub cursor: Option<String>,
+    /// A numbered page, from 1. It wins over `cursor`.
+    pub page: Option<usize>,
 }
+
+/// An attachment of a discussion holds this file: by its content, or as what it came from
+/// when that attachment was never compared.
+const IN_DISCUSSION: &str = "(EXISTS (SELECT 1 FROM context_files f
+         JOIN discussions d ON d.id = f.discussion_id
+             WHERE f.original_size = a.size AND f.sha256 = a.sha256)
+     OR EXISTS (SELECT 1 FROM asset_sources s JOIN context_files f ON f.id = s.file_id
+         JOIN discussions d ON d.id = f.discussion_id WHERE s.asset_id = a.id))";
+const EXPORTED: &str = "EXISTS (SELECT 1 FROM asset_exports e WHERE e.asset_id = a.id)";
 
 /// A name for people: one line, no path, no control character.
 pub fn clean_name(name: &str) -> String {
@@ -814,9 +831,9 @@ fn marks(count: usize) -> String {
     }
 }
 
-/// Newest first. A prompt the reader may not see is not searched either.
+/// Newest first unless asked otherwise. A prompt the reader may not see is not searched either.
 pub fn list(conn: &Connection, filter: &AssetFilter, viewer: &Viewer) -> Result<AssetPage> {
-    let mut sql = String::from("SELECT a.* FROM assets a WHERE 1 = 1");
+    let mut sql = String::from(" FROM assets a WHERE 1 = 1");
     let mut values: Vec<Value> = Vec::new();
     let text = |value: &str| Value::Text(value.to_string());
     if let Some(spaces) = &filter.spaces {
@@ -891,15 +908,47 @@ pub fn list(conn: &Connection, filter: &AssetFilter, viewer: &Viewer) -> Result<
         }
         sql.push_str("))");
     }
-    if let Some((at, id)) = filter.cursor.as_deref().and_then(|c| c.split_once('|')) {
+    if let Some(days) = filter.since_days {
+        sql.push_str(" AND julianday(a.created_at) >= julianday('now', ?)");
+        values.push(Value::Text(format!("-{days} days")));
+    }
+    match filter.used {
+        None => {}
+        Some(AssetUse::Discussion) => sql.push_str(&format!(" AND {IN_DISCUSSION}")),
+        Some(AssetUse::Exported) => sql.push_str(&format!(" AND {EXPORTED}")),
+        Some(AssetUse::None) => {
+            sql.push_str(&format!(" AND NOT {IN_DISCUSSION} AND NOT {EXPORTED}"));
+        }
+    }
+    let total: i64 = conn.query_row(
+        &format!("SELECT COUNT(*){sql}"),
+        params_from_iter(values.iter()),
+        |row| row.get(0),
+    )?;
+    let total = total as usize;
+    let limit = filter.limit.clamp(1, MAX_PAGE);
+    let page = filter
+        .page
+        .map(|page| page.clamp(1, total.div_ceil(limit).max(1)));
+    let by_cursor = page.is_none() && filter.sort == AssetSort::Newest;
+    if by_cursor && let Some((at, id)) = filter.cursor.as_deref().and_then(|c| c.split_once('|')) {
         sql.push_str(" AND (a.created_at < ? OR (a.created_at = ? AND a.id > ?))");
         values.extend([text(at), text(at), text(id)]);
     }
-    let limit = filter.limit.clamp(1, MAX_PAGE);
-    sql.push_str(" ORDER BY a.created_at DESC, a.id LIMIT ?");
+    sql.push_str(match filter.sort {
+        AssetSort::Newest => " ORDER BY a.created_at DESC, a.id",
+        AssetSort::Oldest => " ORDER BY a.created_at, a.id",
+        AssetSort::Name => " ORDER BY a.name COLLATE NOCASE, a.id",
+        AssetSort::Largest => " ORDER BY a.size DESC, a.id",
+        AssetSort::Smallest => " ORDER BY a.size, a.id",
+    });
+    sql.push_str(" LIMIT ? OFFSET ?");
     values.push(Value::Integer(limit as i64 + 1));
+    values.push(Value::Integer(
+        (page.unwrap_or(1).saturating_sub(1) * limit) as i64,
+    ));
     let mut assets = conn
-        .prepare(&sql)?
+        .prepare(&format!("SELECT a.*{sql}"))?
         .query_map(params_from_iter(values), row_to_asset)?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let more = assets.len() > limit;
@@ -910,12 +959,83 @@ pub fn list(conn: &Connection, filter: &AssetFilter, viewer: &Viewer) -> Result<
     }
     let next_cursor = assets
         .last()
-        .filter(|_| more)
+        .filter(|_| more && by_cursor)
         .map(|last| format!("{}|{}", last.created_at, last.id));
     Ok(AssetPage {
         assets,
         next_cursor,
+        total: total as u64,
+        page: page.unwrap_or(1),
     })
+}
+
+/// The tags of a space, or of every one, the most used first.
+pub fn tags(conn: &Connection, space: Option<Option<&str>>) -> Result<Vec<AssetTagCount>> {
+    let mut statement = conn.prepare(
+        "SELECT t.tag, COUNT(*) FROM asset_tags t JOIN assets a ON a.id = t.asset_id
+         WHERE ?1 OR a.project_id IS ?2 GROUP BY t.tag ORDER BY COUNT(*) DESC, t.tag",
+    )?;
+    let found = statement
+        .query_map(params![space.is_none(), space.flatten()], |row| {
+            Ok(AssetTagCount {
+                tag: row.get(0)?,
+                files: row.get::<_, i64>(1)? as u64,
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(found)
+}
+
+/// What a person is told before deleting these files.
+pub fn selection_facts(conn: &Connection, ids: &[String]) -> Result<AssetSelectionFacts> {
+    let mut facts = conn.query_row(
+        &format!(
+            "SELECT COALESCE(SUM(a.size), 0), COALESCE(SUM({IN_DISCUSSION}), 0),
+                 COALESCE(SUM({EXPORTED}), 0),
+                 COALESCE(SUM(EXISTS (SELECT 1 FROM assets o
+                     WHERE o.sha256 = a.sha256 AND o.id NOT IN {marks})), 0)
+             FROM assets a WHERE a.id IN {marks}",
+            marks = marks(ids.len())
+        ),
+        params_from_iter(ids.iter().chain(ids)),
+        |row| {
+            let number = |index| row.get::<_, i64>(index).map(|value| value as u64);
+            Ok(AssetSelectionFacts {
+                ids: Vec::new(),
+                bytes: number(0)?,
+                in_discussions: number(1)?,
+                exported: number(2)?,
+                other_spaces: number(3)?,
+            })
+        },
+    )?;
+    let mut held = conn.prepare("SELECT 1 FROM assets WHERE id = ?1")?;
+    for id in ids {
+        if held.exists([id])? {
+            facts.ids.push(id.clone());
+        }
+    }
+    Ok(facts)
+}
+
+/// Each file apart: one that cannot be deleted does not keep the others.
+pub fn delete_all(conn: &Connection, root: &Path, ids: &[String]) -> AssetsDeleted {
+    let mut done = AssetsDeleted::default();
+    for id in ids {
+        match delete(conn, root, id) {
+            Ok(true) => done.deleted.push(id.clone()),
+            Ok(false) => done.gone.push(id.clone()),
+            Err(error) => {
+                let name = get(conn, id).ok().flatten().map(|asset| asset.name);
+                done.failed.push(AssetNotDeleted {
+                    id: id.clone(),
+                    name: name.unwrap_or_else(|| id.clone()),
+                    reason: error.to_string(),
+                });
+            }
+        }
+    }
+    done
 }
 
 /// Change what is given: the name, the description, the whole list of tags.

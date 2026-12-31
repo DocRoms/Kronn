@@ -1,5 +1,5 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter } from 'react-router';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter, useLocation, useNavigate } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { assets as api } from '../../../lib/api';
 import type { Asset, AssetDetails } from '../../../types/generated';
@@ -8,7 +8,7 @@ import { AssetLibrary } from '../AssetLibrary';
 vi.mock('../../../lib/api', () => ({
   assets: {
     list: vi.fn(), details: vi.fn(), usage: vi.fn(), update: vi.fn(), copy: vi.fn(), remove: vi.fn(),
-    older: vi.fn(), importOlder: vi.fn(), content: vi.fn(), upload: vi.fn(),
+    older: vi.fn(), tags: vi.fn(), selection: vi.fn(), removeAll: vi.fn(), importOlder: vi.fn(), content: vi.fn(), upload: vi.fn(),
   },
 }));
 vi.mock('../../../lib/I18nContext', () => {
@@ -46,7 +46,9 @@ const openFirst = async () => {
 describe('AssetLibrary', () => {
   beforeEach(() => {
     vi.resetAllMocks();
-    vi.mocked(api.list).mockResolvedValue({ assets: [asset()] });
+    vi.mocked(api.list).mockResolvedValue({ assets: [asset()], total: 1, page: 1 });
+    vi.mocked(api.tags).mockResolvedValue([{ tag: 'stone', files: 4 }]);
+    sessionStorage.clear();
     vi.mocked(api.usage).mockResolvedValue({
       project_id: 'p1', files: 1, bytes: 2_000, limits: { file_mb: 1, scope_mb: 5, min_free_mb: 1 },
     });
@@ -159,16 +161,16 @@ describe('AssetLibrary', () => {
 
   it('acts on nothing of the space it left until the new one answers', async () => {
     vi.mocked(api.older).mockResolvedValue({ files: 3, bytes: 9_000, missing: 0 });
-    vi.mocked(api.list).mockResolvedValue({ assets: [asset()], next_cursor: 'next' });
+    vi.mocked(api.list).mockResolvedValue({ assets: [asset()], total: 90, page: 1 });
     show();
     await screen.findByRole('button', { name: 'assets.older.action 3' });
-    expect(screen.getByRole('button', { name: 'assets.more' })).toBeInTheDocument();
+    expect(screen.getByRole('navigation', { name: 'assets.pages' })).toBeInTheDocument();
     let answer: (value: { files: number; bytes: number; missing: number }) => void = () => {};
     vi.mocked(api.older).mockReturnValue(new Promise(resolve => { answer = resolve; }));
     vi.mocked(api.list).mockReturnValue(new Promise(() => {}));
     fireEvent.change(screen.getByLabelText('assets.space'), { target: { value: 'p2' } });
     await waitFor(() => expect(screen.queryByRole('button', { name: /assets\.older\.action/ })).toBeNull());
-    expect(screen.queryByRole('button', { name: 'assets.more' })).toBeNull();
+    expect(screen.queryByRole('navigation', { name: 'assets.pages' })).toBeNull();
     expect(screen.queryByRole('button', { name: /wall\.png/ })).toBeNull();
     answer({ files: 1, bytes: 10, missing: 0 });
     expect(await screen.findByRole('button', { name: 'assets.older.action 1' })).toBeInTheDocument();
@@ -184,5 +186,169 @@ describe('AssetLibrary', () => {
     vi.mocked(api.details).mockResolvedValue(details());
     fireEvent.click(within(panel).getByRole('button', { name: 'assets.retry', hidden: true }));
     await waitFor(() => expect(within(panel).queryByText(/assets\.placesUnfinished/)).toBeNull(), { timeout: 2_000 });
+  });
+
+  const Address = () => <output data-testid="address">{useLocation().search}</output>;
+  const showPage = (address = '/library') => render(
+    <MemoryRouter initialEntries={[address]}><AssetLibrary projects={projects} toast={toast} /><Address /></MemoryRouter>,
+  );
+  const two = () => vi.mocked(api.list).mockResolvedValue({ assets: [asset(), asset({ id: 'a2', name: 'door.png' })], total: 100, page: 2 });
+
+  it('reads its filters and its page in the address, and writes them there', async () => {
+    two();
+    showPage('/library?type=image&page=2');
+    await screen.findByRole('button', { name: /wall\.png/ });
+    expect(api.list).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'image', page: '2', limit: '48' }));
+    expect(screen.getByRole('button', { name: 'ui.pagination.page 2' })).toHaveAttribute('aria-current', 'page');
+    fireEvent.click(screen.getByRole('button', { name: 'ui.pagination.next' }));
+    await waitFor(() => expect(screen.getByTestId('address')).toHaveTextContent('?type=image&page=3'));
+    fireEvent.change(screen.getByLabelText('assets.tag'), { target: { value: 'stone' } });
+    await waitFor(() => expect(screen.getByTestId('address')).toHaveTextContent('?type=image&tag=stone'));
+    fireEvent.click(screen.getByRole('button', { name: 'assets.clearFilters' }));
+    await waitFor(() => expect(screen.getByTestId('address')).toBeEmptyDOMElement());
+  });
+
+  it('comes back to the page it was left on when the address is bare', async () => {
+    two();
+    const first = showPage('/library?page=2&sort=name');
+    await screen.findByRole('button', { name: /wall\.png/ });
+    first.unmount();
+    showPage();
+    await waitFor(() => expect(screen.getByTestId('address')).toHaveTextContent('?page=2&sort=name'));
+  });
+
+  it('keeps the page of a project out of the address of the project', async () => {
+    two();
+    render(<MemoryRouter><AssetLibrary projectId="p1" projects={projects} toast={toast} /><Address /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', { name: 'ui.pagination.next' }));
+    await waitFor(() => expect(api.list).toHaveBeenLastCalledWith(expect.objectContaining({ space: 'p1', page: '3' })));
+    expect(screen.getByTestId('address')).toBeEmptyDOMElement();
+  });
+
+  it('deletes several files at once, says where they still are, and names the one that stays', async () => {
+    two();
+    vi.mocked(api.selection).mockResolvedValue({ ids: ['a1', 'a2'], bytes: 4_000, in_discussions: 1, exported: 0, other_spaces: 0 });
+    vi.mocked(api.removeAll).mockResolvedValue({ deleted: ['a1'], gone: [], failed: [{ id: 'a2', name: 'door.png', reason: 'locked' }] });
+    showPage();
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'assets.many.select wall.png' }));
+    expect(screen.getByRole('checkbox', { name: 'assets.many.selected 1' })).toBePartiallyChecked();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'assets.many.selected 1' }));
+    fireEvent.click(screen.getByRole('button', { name: 'assets.many.delete 2' }));
+    expect(await screen.findByText(/assets\.many\.inDiscussions 1/)).toBeInTheDocument();
+    expect(api.removeAll).not.toHaveBeenCalled();
+    const buttons = screen.getAllByRole('button', { name: 'assets.many.delete 2', hidden: true });
+    fireEvent.click(buttons[buttons.length - 1]!);
+    await waitFor(() => expect(api.removeAll).toHaveBeenCalledWith(['a1', 'a2']));
+    await waitFor(() => expect(toast).toHaveBeenCalledWith('assets.many.failed door.png (locked)', 'error'));
+    expect(screen.getByRole('checkbox', { name: 'assets.many.select door.png' })).toBeChecked();
+    expect(screen.getByRole('checkbox', { name: 'assets.many.select wall.png' })).not.toBeChecked();
+  });
+
+  it('forgets the selection when the question changes, not when the page does', async () => {
+    two();
+    showPage();
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'assets.many.select wall.png' }));
+    fireEvent.click(screen.getByRole('button', { name: 'ui.pagination.next' }));
+    expect(screen.getByRole('button', { name: 'assets.many.delete 1' })).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('assets.used'), { target: { value: 'none' } });
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'assets.many.delete 1' })).toBeNull());
+  });
+
+  it('forgets the selection when the browser goes back to another space', async () => {
+    two();
+    const Back = () => { const go = useNavigate(); return <button type="button" onClick={() => void go(-1)}>back</button>; };
+    render(
+      <MemoryRouter initialEntries={['/library?space=p1', '/library?space=p2']} initialIndex={1}>
+        <AssetLibrary projects={projects} toast={toast} /><Back />
+      </MemoryRouter>,
+    );
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'assets.many.select wall.png' }));
+    expect(screen.getByRole('button', { name: 'assets.many.delete 1' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'back' }));
+    await waitFor(() => expect(api.list).toHaveBeenLastCalledWith(expect.objectContaining({ space: 'p1' })));
+    expect(await screen.findByRole('checkbox', { name: 'assets.many.select wall.png' })).not.toBeChecked();
+    expect(screen.queryByRole('button', { name: /assets\.many\.delete/ })).toBeNull();
+  });
+
+  it.each(['before the question', 'during the deletion'])('leaves another space alone when the answer comes late, %s', async moment => {
+    two();
+    const early = moment === 'before the question';
+    let answer: () => void = () => {};
+    const facts = { ids: ['a1'], bytes: 2_000, in_discussions: 0, exported: 0, other_spaces: 0 };
+    if (early) {
+      vi.mocked(api.selection).mockReturnValueOnce(new Promise(done => { answer = () => done(facts); }));
+    } else {
+      vi.mocked(api.selection).mockResolvedValueOnce({ ...facts, ids: ['a1', 'a2'] });
+      vi.mocked(api.removeAll).mockReturnValueOnce(new Promise(done => {
+        answer = () => done({ deleted: ['a1'], gone: [], failed: [{ id: 'a2', name: 'x', reason: 'busy' }] });
+      }));
+    }
+    vi.mocked(api.removeAll).mockClear();
+    const Back = () => { const go = useNavigate(); return <button type="button" onClick={() => void go(-1)}>back</button>; };
+    render(
+      <MemoryRouter initialEntries={['/library?space=p1', '/library?space=p2']} initialIndex={1}>
+        <AssetLibrary projects={projects} toast={toast} /><Back />
+      </MemoryRouter>,
+    );
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'assets.many.selectPage' }));
+    fireEvent.click(screen.getByRole('button', { name: 'assets.many.delete 2' }));
+    if (!early) {
+      await screen.findByText('assets.many.title 2');
+      const buttons = screen.getAllByRole('button', { name: 'assets.many.delete 2', hidden: true });
+      fireEvent.click(buttons[buttons.length - 1]!);
+      await waitFor(() => expect(api.removeAll).toHaveBeenCalledTimes(1));
+    }
+    fireEvent.click(screen.getByRole('button', { name: 'back', hidden: true }));
+    await waitFor(() => expect(api.list).toHaveBeenLastCalledWith(expect.objectContaining({ space: 'p1' })));
+    await act(async () => { answer(); });
+    await waitFor(() => expect(screen.getByRole('checkbox', { name: 'assets.many.selectPage' })).toBeEnabled());
+    expect(screen.queryByText(/assets\.many\.title/)).toBeNull();
+    expect(screen.queryByRole('button', { name: /assets\.many\.delete/ })).toBeNull();
+    expect(api.removeAll).toHaveBeenCalledTimes(early ? 0 : 1);
+  });
+
+  it('selects nothing in the answer to an earlier question', async () => {
+    two();
+    showPage('/library?space=p1');
+    await screen.findByRole('checkbox', { name: 'assets.many.select wall.png' });
+    vi.mocked(api.list).mockRejectedValue(new Error('off'));
+    fireEvent.change(screen.getByLabelText('assets.type'), { target: { value: 'image' } });
+    await screen.findByRole('alert');
+    expect(screen.getByRole('checkbox', { name: 'assets.many.select wall.png' })).toBeDisabled();
+    expect(screen.getByRole('checkbox', { name: 'assets.many.selectPage' })).toBeDisabled();
+  });
+
+  it('asks only about the files that are still there', async () => {
+    two();
+    vi.mocked(api.selection).mockResolvedValueOnce({ ids: ['a2'], bytes: 2_000, in_discussions: 0, exported: 0, other_spaces: 0 });
+    showPage();
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'assets.many.selectPage' }));
+    fireEvent.click(screen.getByRole('button', { name: 'assets.many.delete 2' }));
+    expect(await screen.findByText('assets.many.title 1')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'ui.confirm.cancel' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'assets.many.delete 1' })).toBeEnabled());
+    vi.mocked(api.selection).mockResolvedValue({ ids: [], bytes: 0, in_discussions: 0, exported: 0, other_spaces: 0 });
+    fireEvent.click(screen.getByRole('button', { name: 'assets.many.delete 1' }));
+    await waitFor(() => expect(toast).toHaveBeenCalledWith('assets.many.allGone', 'info'));
+    expect(api.removeAll).not.toHaveBeenCalled();
+  });
+
+  it('takes a file deleted on its own out of the selection', async () => {
+    two();
+    showPage();
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'assets.many.selectPage' }));
+    const panel = await openFirst();
+    fireEvent.click(await within(panel).findByRole('button', { name: 'assets.delete' }));
+    await screen.findByText('assets.deleteTitle wall.png');
+    const buttons = screen.getAllByRole('button', { name: 'assets.delete', hidden: true });
+    fireEvent.click(buttons[buttons.length - 1]!);
+    expect(await screen.findByRole('button', { name: 'assets.many.delete 1' })).toBeInTheDocument();
+  });
+
+  it('searches once the typing pauses', async () => {
+    showPage();
+    fireEvent.change(await screen.findByRole('searchbox'), { target: { value: 'wall ' } });
+    await waitFor(() => expect(screen.getByTestId('address')).toHaveTextContent('?q=wall'));
+    expect(screen.getByRole('searchbox')).toHaveValue('wall');
   });
 });

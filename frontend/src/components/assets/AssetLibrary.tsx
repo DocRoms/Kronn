@@ -1,21 +1,27 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Download, FolderInput, ImagePlus, Images, Trash2, Upload } from 'lucide-react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Download, FolderInput, ImagePlus, Images, Trash2, Upload, X } from 'lucide-react';
 import { assets as assetsApi } from '../../lib/api';
 import { triggerDownload } from '../../lib/downloadBlob';
 import { formatRelativeTime } from '../../lib/relativeTime';
 import { discussionPath } from '../../lib/routes';
 import { userError } from '../../lib/userError';
+import { useAssetSearch } from '../../hooks/useAssetSearch';
 import { useKronnNavigate } from '../../hooks/useKronnNavigate';
 import { useFormatBytes } from '../../hooks/useFormatBytes';
 import { useT } from '../../lib/I18nContext';
-import type { Asset, AssetDetails, AssetSourceKind, AssetUsage, MediaRecipe, OlderGenerations } from '../../types/generated';
+import type {
+  Asset, AssetDetails, AssetPage, AssetSort, AssetSourceKind, AssetTagCount, AssetUsage, AssetUse, MediaRecipe, OlderGenerations,
+} from '../../types/generated';
 import { AppLink } from '../AppLink';
+import { FilterFold } from '../FilterFold';
 import { MediaRecipeLine } from '../MediaRecipeLine';
 import { Button } from '../ui/Button';
 import { Drawer } from '../ui/Drawer';
 import { EmptyState } from '../ui/EmptyState';
 import { Field } from '../ui/Field';
+import { ListHeader } from '../ui/ListHeader';
 import { LoadingState } from '../ui/LoadingState';
+import { Pagination } from '../ui/Pagination';
 import { SearchField } from '../ui/SearchField';
 import { Select } from '../ui/Select';
 import { useConfirm } from '../ui/useConfirm';
@@ -33,51 +39,84 @@ export interface AssetLibraryProps {
   toast: (message: string, type: 'success' | 'error' | 'warning' | 'info') => void;
 }
 
-/** KT-2079 — the files of the library: every space, or the one of a project. */
-interface Filter { space: string; q: string; type: string; source: string; tag: string }
+const AGES = ['1', '7', '30', '365'] as const;
+const USES: AssetUse[] = ['discussion', 'exported', 'none'];
+const SORTS: AssetSort[] = ['newest', 'oldest', 'name', 'largest', 'smallest'];
+const PAGE_SIZES = [24, 48, 96, 192];
+const PAGE_SIZE = 48;
+/** As many as the server deletes in one request. */
+const MAX_SELECTION = 1_000;
+const NOTHING: ReadonlySet<string> = new Set();
+/** The filters behind the « Filters » button of a phone; the search stays outside. */
+const FILTERS = ['space', 'type', 'tag', 'source', 'since_days', 'used'] as const;
 
+/** KT-2079 — the files of the library: every space, or the one of a project. */
 export function AssetLibrary({ projectId, projects, toast }: AssetLibraryProps) {
   const { t, tp, locale } = useT();
   const bytes = useFormatBytes();
   const { confirm, dialog } = useConfirm();
-  const [picked, setPicked] = useState('');
-  const space = projectId ?? picked;
+  const { params, text: asked, change } = useAssetSearch(projectId);
+  const value = (name: string) => params.get(name) ?? '';
+  const space = projectId ?? value('space');
   // What a write goes to: with no space picked, General.
   const target = space && space !== GENERAL ? space : null;
-  const [query, setQuery] = useState('');
-  const [asked, setAsked] = useState('');
-  const [type, setType] = useState('');
-  const [source, setSource] = useState('');
-  const [tag, setTag] = useState('');
-  const [page, setPage] = useState<{ filter: Filter; files: Asset[]; cursor: string | undefined } | null>(null);
-  const [failedFilter, setFailedFilter] = useState<Filter | null>(null);
-  const [facts, setFacts] = useState<{ space: string; usage: AssetUsage | null; older: OlderGenerations | null } | null>(null);
+  const sort = value('sort') || 'newest';
+  const pageSize = PAGE_SIZES.find(size => String(size) === value('size')) ?? PAGE_SIZE;
+  const [found, setFound] = useState<{ asked: string; space: string; page: AssetPage } | null>(null);
+  const [failedAsk, setFailedAsk] = useState<string | null>(null);
+  const [facts, setFacts] = useState<{ space: string; usage: AssetUsage | null; older: OlderGenerations | null; tags: AssetTagCount[] } | null>(null);
+  // A selection belongs to one question: a filter, or the browser's own way back, ends it.
+  // Files that are no longer listed are never deleted unseen.
+  const question = [space, value('q'), ...FILTERS.map(name => value(name))].join('\n');
+  const [selection, setSelection] = useState({ question, ids: NOTHING });
+  if (selection.question !== question) setSelection({ question, ids: NOTHING });
+  const selected = selection.question === question ? selection.ids : NOTHING;
+  const setSelected = useCallback((next: (known: ReadonlySet<string>) => ReadonlySet<string>) => (
+    setSelection(known => ({ ...known, ids: next(known.ids) }))
+  ), []);
+  // The selection on screen now, for an answer that comes back later.
+  const latest = useRef(selection);
+  useLayoutEffect(() => { latest.current = selection; }, [selection]);
   const [busy, setBusy] = useState(false);
   const [openId, setOpenId] = useState<string | null>(null);
   const [round, setRound] = useState(0);
   const picker = useRef<HTMLInputElement>(null);
-  const filtered = !!(asked || type || source || tag);
+  const top = useRef<HTMLElement>(null);
+  const active = FILTERS.filter(name => value(name)).length;
+  const filtered = active > 0 || !!value('q');
 
+  // What is typed goes to the address once the typing pauses; a cleared address empties the field.
+  const [typed, setTyped] = useState({ text: value('q'), from: value('q') });
+  if (typed.from !== value('q')) setTyped({ text: value('q'), from: value('q') });
+  const query = typed.text;
   useEffect(() => {
-    const wait = setTimeout(() => setAsked(query.trim()), 250);
+    if (query.trim() === typed.from) return;
+    const wait = setTimeout(() => {
+      change({ q: query.trim() }, { replace: true });
+    }, 250);
     return () => clearTimeout(wait);
-  }, [query]);
+  }, [query, typed.from, change]);
 
-  const filter = useMemo<Filter>(() => ({ space, q: asked, type, source, tag }), [space, asked, type, source, tag]);
+  const filter = useMemo(() => {
+    const own = new URLSearchParams(asked);
+    const get = (name: string) => own.get(name) ?? '';
+    return {
+      space, q: get('q'), type: get('type'), source: get('source'), tag: get('tag'), since_days: get('since_days'),
+      used: get('used'), sort: get('sort'), page: get('page') || '1', limit: String(pageSize),
+    };
+  }, [asked, space, pageSize]);
   // An answer to an earlier question never replaces the current one.
-  const latest = useRef(filter);
   useEffect(() => {
-    latest.current = filter;
     let gone = false;
     assetsApi.list(filter)
       .then(page => {
         if (gone) return;
-        setPage({ filter, files: page.assets, cursor: page.next_cursor });
-        setFailedFilter(null);
+        setFound({ asked, space, page });
+        setFailedAsk(null);
       })
-      .catch(() => { if (!gone) setFailedFilter(filter); });
+      .catch(() => { if (!gone) setFailedAsk(asked); });
     return () => { gone = true; };
-  }, [filter, round]);
+  }, [filter, asked, space, round]);
 
   useEffect(() => {
     let gone = false;
@@ -85,33 +124,86 @@ export function AssetLibrary({ projectId, projects, toast }: AssetLibraryProps) 
     void Promise.all([
       space ? assetsApi.usage(target).catch(none) : null,
       assetsApi.older(space || null).catch(none),
-    ]).then(([used, found]) => {
+      assetsApi.tags(space).catch((): AssetTagCount[] => []),
+    ]).then(([used, older, tags]) => {
       if (gone) return;
-      setFacts({ space, usage: used, older: found });
+      setFacts({ space, usage: used, older, tags });
     });
     return () => { gone = true; };
   }, [space, target, round]);
 
   // What another space answered is neither shown nor acted on in this one.
-  const files = page && page.filter.space === space ? page.files : null;
-  const cursor = page?.filter === filter ? page.cursor : undefined;
-  const failed = failedFilter === filter;
-  const { usage, older } = facts?.space === space ? facts : { usage: null, older: null };
+  const shown = found?.space === space ? found.page : null;
+  const files = shown?.assets ?? null;
+  const waiting = !!found && found.asked !== asked;
+  const failed = failedAsk === asked;
+  const { usage, older, tags } = facts?.space === space ? facts : { usage: null, older: null, tags: [] };
 
   const again = () => setRound(value => value + 1);
-  const clear = () => { setQuery(''); setAsked(''); setType(''); setSource(''); setTag(''); };
+  const clear = () => change({ q: '', ...Object.fromEntries(FILTERS.map(name => [name, ''])) });
+  const goTo = (page: number) => {
+    change({ page: page > 1 ? String(page) : '' });
+    top.current?.scrollIntoView?.({ block: 'start' });
+  };
+  const pick = (id: string, on: boolean) => setSelected(known => {
+    const next = new Set(known);
+    if (on && next.size < MAX_SELECTION) next.add(id); else next.delete(id);
+    return next;
+  });
+  const onPage = files?.filter(file => selected.has(file.id)).length ?? 0;
+  const pickPage = (on: boolean) => setSelected(known => {
+    const next = new Set(known);
+    for (const file of files ?? []) {
+      if (!on) next.delete(file.id);
+      else if (next.size < MAX_SELECTION) next.add(file.id);
+    }
+    return next;
+  });
   const spaceName = useCallback((id: string | null) => (
     id === null ? t('assets.general') : projects.find(project => project.id === id)?.name ?? t('assets.unknownProject')
   ), [projects, t]);
 
-  const more = async () => {
+  const removeSelected = async () => {
+    // One selection from the first request to the last: if it changes on the way, nothing is
+    // asked, deleted or selected in its place.
+    let own = selection;
+    setBusy(true);
     try {
-      const page = await assetsApi.list({ ...filter, ...(cursor ? { cursor } : {}) });
-      if (latest.current !== filter) return;
-      setPage(known => (known?.filter === filter
-        ? { filter, files: [...known.files, ...page.assets], cursor: page.next_cursor } : known));
+      const known = await assetsApi.selection([...own.ids]);
+      if (latest.current !== own) return;
+      const { ids } = known;
+      // Deleted from another tab since: only what is left is asked about.
+      if (ids.length < own.ids.size) {
+        own = { question: own.question, ids: new Set(ids) };
+        setSelection(own);
+        again();
+      }
+      if (!ids.length) {
+        toast(t('assets.many.allGone'), 'info');
+        return;
+      }
+      const elsewhere = [
+        known.in_discussions ? tp('assets.many.inDiscussions', known.in_discussions) : '',
+        known.exported ? tp('assets.many.exported', known.exported) : '',
+        known.other_spaces ? tp('assets.many.otherSpaces', known.other_spaces) : '',
+      ].filter(Boolean);
+      const yes = await confirm({
+        title: tp('assets.many.title', ids.length),
+        message: [t('assets.many.body', bytes(known.bytes)), ...elsewhere].join(' '),
+        confirmLabel: tp('assets.many.delete', ids.length), tone: 'danger',
+      });
+      if (!yes || latest.current !== own) return;
+      const done = await assetsApi.removeAll(ids);
+      setSelection(now => (now === own ? { question: now.question, ids: new Set(done.failed.map(file => file.id)) } : now));
+      if (done.deleted.length) toast(tp('assets.many.deleted', done.deleted.length), 'success');
+      if (done.failed.length) {
+        toast(t('assets.many.failed', done.failed.map(file => `${file.name} (${file.reason})`).join(', ')), 'error');
+      }
+      again();
     } catch (error) {
       toast(userError(error), 'error');
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -157,44 +249,53 @@ export function AssetLibrary({ projectId, projects, toast }: AssetLibraryProps) 
     }
   };
 
+  const add = (
+    <Button variant="primary" icon={<Upload size={14} />} disabled={busy} onClick={() => picker.current?.click()}>
+      {t('assets.add')}
+    </Button>
+  );
+  const choice = (name: (typeof FILTERS)[number], label: string, all: string, options: { value: string; label: string }[]) => (
+    <Select
+      aria-label={t(label)}
+      data-active={value(name) ? true : undefined}
+      value={value(name)}
+      onChange={next => change({ [name]: next })}
+      options={[{ value: '', label: t(all) }, ...options]}
+    />
+  );
+  const tagOptions = tags.map(found => ({ value: found.tag, label: `#${found.tag} (${found.files})` }));
+  // A tag of the address that no file has any more still shows as the filter it is.
+  if (value('tag') && !tags.some(found => found.tag === value('tag'))) {
+    tagOptions.unshift({ value: value('tag'), label: `#${value('tag')}` });
+  }
+
   return (
-    <section className="asset-library" aria-label={t('assets.title')}>
+    <section ref={top} className="asset-library" aria-label={t('assets.title')} aria-busy={waiting || undefined}>
+      <input ref={picker} type="file" multiple hidden onChange={event => void upload(event.target.files)} data-testid="asset-upload" />
+      {!projectId && <ListHeader title={t('assets.title')} description={t('assets.pageHint')} actions={add} />}
       <div className="asset-library-bar">
-        <SearchField label={t('assets.search')} placeholder={t('assets.search')} value={query} onChange={setQuery} />
-        {!projectId && (
-          <Select
-            aria-label={t('assets.space')}
-            value={picked}
-            onChange={setPicked}
-            options={[
-              { value: '', label: t('assets.allSpaces') },
-              { value: GENERAL, label: t('assets.general') },
-              ...projects.map(project => ({ value: project.id, label: project.name })),
-            ]}
-          />
-        )}
-        <Select
-          aria-label={t('assets.type')}
-          value={type}
-          onChange={setType}
-          options={[{ value: '', label: t('assets.allTypes') }, ...TYPES.map(value => ({ value, label: t(`assets.type.${value}`) }))]}
+        <SearchField
+          label={t('assets.search')}
+          placeholder={t('assets.search')}
+          value={query}
+          onChange={text => setTyped(known => ({ ...known, text }))}
         />
-        <Select
-          aria-label={t('assets.source')}
-          value={source}
-          onChange={setSource}
-          options={[{ value: '', label: t('assets.allSources') }, ...SOURCES.map(value => ({ value, label: t(`assets.source.${value}`) }))]}
-        />
-        <input ref={picker} type="file" multiple hidden onChange={event => void upload(event.target.files)} data-testid="asset-upload" />
-        <Button variant="primary" icon={<Upload size={14} />} disabled={busy} onClick={() => picker.current?.click()}>
-          {t('assets.add')}
-        </Button>
+        {projectId && add}
       </div>
-      {tag && (
-        <button type="button" className="asset-tag" data-active onClick={() => setTag('')} aria-label={t('assets.clearTag', tag)}>
-          #{tag} ×
-        </button>
-      )}
+      <div className="asset-library-filters">
+        <FilterFold label={t('assets.filters')} activeCount={active}>
+          {!projectId && choice('space', 'assets.space', 'assets.allSpaces', [
+            { value: GENERAL, label: t('assets.general') },
+            ...projects.map(project => ({ value: project.id, label: project.name })),
+          ])}
+          {choice('type', 'assets.type', 'assets.allTypes', TYPES.map(value => ({ value, label: t(`assets.type.${value}`) })))}
+          {choice('tag', 'assets.tag', 'assets.allTags', tagOptions)}
+          {choice('source', 'assets.source', 'assets.allSources', SOURCES.map(value => ({ value, label: t(`assets.source.${value}`) })))}
+          {choice('since_days', 'assets.since', 'assets.anyDate', AGES.map(value => ({ value, label: t(`assets.since.${value}`) })))}
+          {choice('used', 'assets.used', 'assets.anyUse', USES.map(value => ({ value, label: t(`assets.used.${value}`) })))}
+          {filtered && <Button variant="ghost" icon={<X size={14} />} onClick={clear}>{t('assets.clearFilters')}</Button>}
+        </FilterFold>
+      </div>
       {usage && (
         <p className="asset-library-usage">
           {tp('assets.usage', usage.files, bytes(usage.bytes), bytes(usage.limits.scope_mb * 1_000_000))}
@@ -226,24 +327,72 @@ export function AssetLibrary({ projectId, projects, toast }: AssetLibraryProps) 
             action={{ label: t('assets.add'), onClick: () => picker.current?.click(), primary: false }}
           />
         ))}
-      {!!files?.length && (
-        <ul className="asset-grid">
-          {files.map(asset => (
-            <li key={asset.id}>
-              <button type="button" className="asset-tile" onClick={() => setOpenId(asset.id)}>
-                <AssetThumb asset={asset} />
-                <span className="asset-tile-name" title={asset.name}>{asset.name}</span>
-                <span className="asset-tile-meta">
-                  {!space && <span>{spaceName(asset.project_id)}</span>}
-                  <span>{bytes(asset.size)}</span>
-                  <span>{formatRelativeTime(asset.created_at, locale)}</span>
-                </span>
-              </button>
-            </li>
-          ))}
-        </ul>
+      {!!files?.length && shown && (
+        <>
+          <div className="asset-library-selection" data-active={selected.size > 0 || undefined}>
+            <label className="asset-check">
+              <input
+                type="checkbox"
+                disabled={waiting || busy}
+                checked={onPage === files.length}
+                ref={box => { if (box) box.indeterminate = onPage > 0 && onPage < files.length; }}
+                onChange={event => pickPage(event.target.checked)}
+              />
+              <span>{selected.size ? tp('assets.many.selected', selected.size) : t('assets.many.selectPage')}</span>
+            </label>
+            {selected.size > 0 && (
+              <>
+                <Button size="sm" variant="danger" icon={<Trash2 size={14} />} disabled={busy || waiting} onClick={() => void removeSelected()}>
+                  {tp('assets.many.delete', selected.size)}
+                </Button>
+                <Button size="sm" variant="ghost" disabled={busy} onClick={() => setSelected(() => NOTHING)}>{t('assets.many.clear')}</Button>
+                {selected.size >= MAX_SELECTION && <span role="status">{t('assets.many.limit', MAX_SELECTION)}</span>}
+              </>
+            )}
+            <span className="asset-library-count">{tp('assets.count', shown.total)}</span>
+            <Select
+              size="sm"
+              aria-label={t('assets.sort')}
+              value={sort}
+              onChange={next => change({ sort: next === 'newest' ? '' : next })}
+              options={SORTS.map(value => ({ value, label: t(`assets.sort.${value}`) }))}
+            />
+          </div>
+          <ul className="asset-grid">
+            {files.map(asset => (
+              <li key={asset.id} data-selected={selected.has(asset.id) || undefined}>
+                <button type="button" className="asset-tile" onClick={() => setOpenId(asset.id)}>
+                  <AssetThumb asset={asset} />
+                  <span className="asset-tile-name" title={asset.name}>{asset.name}</span>
+                  <span className="asset-tile-meta">
+                    {!space && <span>{spaceName(asset.project_id)}</span>}
+                    <span>{bytes(asset.size)}</span>
+                    <span>{formatRelativeTime(asset.created_at, locale)}</span>
+                  </span>
+                </button>
+                <label className="asset-check asset-tile-check">
+                  <input
+                    type="checkbox"
+                    aria-label={t('assets.many.select', asset.name)}
+                    disabled={waiting || busy || (selected.size >= MAX_SELECTION && !selected.has(asset.id))}
+                    checked={selected.has(asset.id)}
+                    onChange={event => pick(asset.id, event.target.checked)}
+                  />
+                </label>
+              </li>
+            ))}
+          </ul>
+          <Pagination
+            label={t('assets.pages')}
+            page={shown.page}
+            pageSize={pageSize}
+            total={shown.total}
+            onPage={goTo}
+            pageSizes={PAGE_SIZES}
+            onPageSize={size => change({ size: size === PAGE_SIZE ? '' : String(size) })}
+          />
+        </>
       )}
-      {cursor && <Button className="asset-library-more" onClick={() => void more()}>{t('assets.more')}</Button>}
       {openId && (
         <AssetDetail
           key={openId}
@@ -252,9 +401,12 @@ export function AssetLibrary({ projectId, projects, toast }: AssetLibraryProps) 
           spaceName={spaceName}
           toast={toast}
           confirm={confirm}
-          onTag={value => { setOpenId(null); setTag(value); }}
-          onChanged={asset => setPage(known => known && { ...known, files: known.files.map(file => (file.id === asset.id ? asset : file)) })}
+          onTag={tag => { setOpenId(null); change({ tag }); }}
+          onChanged={asset => setFound(known => known && {
+            ...known, page: { ...known.page, assets: known.page.assets.map(file => (file.id === asset.id ? asset : file)) },
+          })}
           onReload={again}
+          onRemoved={() => pick(openId, false)}
           onClose={() => setOpenId(null)}
         />
       )}
@@ -277,7 +429,7 @@ function recipeOf(json: string | undefined): MediaRecipe | null {
   }
 }
 
-function AssetDetail({ id, projects, spaceName, toast, confirm, onTag, onChanged, onReload, onClose }: {
+function AssetDetail({ id, projects, spaceName, toast, confirm, onTag, onChanged, onReload, onRemoved, onClose }: {
   id: string;
   projects: AssetLibraryProps['projects'];
   spaceName: (id: string | null) => string;
@@ -286,6 +438,7 @@ function AssetDetail({ id, projects, spaceName, toast, confirm, onTag, onChanged
   onTag: (tag: string) => void;
   onChanged: (asset: Asset) => void;
   onReload: () => void;
+  onRemoved: () => void;
   onClose: () => void;
 }) {
   const { t, tp, locale } = useT();
@@ -357,6 +510,7 @@ function AssetDetail({ id, projects, spaceName, toast, confirm, onTag, onChanged
     await run(async () => {
       await assetsApi.remove(id);
       toast(t('assets.deleted'), 'success');
+      onRemoved();
       onReload();
       onClose();
     });

@@ -2441,6 +2441,9 @@ pub fn build_router_with_auth(state: AppState, enable_auth: bool) -> Router {
         )
         .route("/api/assets/from-file", post(api::assets::from_file))
         .route("/api/assets/usage", get(api::assets::usage))
+        .route("/api/assets/tags", get(api::assets::tags))
+        .route("/api/assets/selection", post(api::assets::selection_facts))
+        .route("/api/assets/delete", post(api::assets::delete_all))
         .route(
             "/api/assets/limits",
             get(api::assets::get_limits).put(api::assets::set_limits),

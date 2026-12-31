@@ -120,6 +120,86 @@ pub struct AssetPage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub next_cursor: Option<String>,
+    /// How many files answer the question, all pages together.
+    #[serde(default)]
+    #[ts(type = "number")]
+    pub total: u64,
+    /// The page given, from 1: the last one when a later one was asked for.
+    #[serde(default)]
+    #[ts(type = "number")]
+    pub page: usize,
+}
+
+/// The order of the files of the library.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "snake_case")]
+pub enum AssetSort {
+    #[default]
+    Newest,
+    Oldest,
+    Name,
+    Largest,
+    Smallest,
+}
+
+/// Where a file is found outside the library.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "snake_case")]
+pub enum AssetUse {
+    Discussion,
+    Exported,
+    /// Neither in a discussion nor exported.
+    None,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct AssetTagCount {
+    pub tag: String,
+    #[ts(type = "number")]
+    pub files: u64,
+}
+
+/// Several files at once.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct AssetSelection {
+    pub ids: Vec<String>,
+}
+
+/// What deleting a selection removes, and how many of its files are found elsewhere.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct AssetSelectionFacts {
+    /// Those still in the library, in the order asked.
+    pub ids: Vec<String>,
+    #[ts(type = "number")]
+    pub bytes: u64,
+    #[ts(type = "number")]
+    pub in_discussions: u64,
+    #[ts(type = "number")]
+    pub exported: u64,
+    #[ts(type = "number")]
+    pub other_spaces: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct AssetNotDeleted {
+    pub id: String,
+    pub name: String,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct AssetsDeleted {
+    pub deleted: Vec<String>,
+    /// Already removed by another request.
+    pub gone: Vec<String>,
+    pub failed: Vec<AssetNotDeleted>,
 }
 
 /// The three limits of the library, set by a person in Settings.

@@ -20,6 +20,17 @@ discussion. `Caller` in `api/assets.rs` takes every one of these decisions.
 ## The screen
 
 The **Assets** page shows every space, and the **Assets** tab of a project shows its own.
+Both have numbered pages, never a "show more": `GET /api/assets?page=` gives the page, the
+total and, past the end, the last page. Filters, order and page live in the address of the
+page; a project keeps its own in memory, since the address is the project's. Both come back
+where they were left during the session.
+`[src: file: frontend/src/hooks/useAssetSearch.ts#useAssetSearch]`
+Agents page with `cursor`, which stays right while files are added.
+
+Several files are deleted by one request, each apart: one that fails stays selected and is
+named. The question before says how many are in a discussion, exported or in another space.
+`[src: file: backend/src/db/assets.rs#delete_all]`
+
 Search reads names, descriptions, tags and prompts. The panel of a file says:
 
 - **where it comes from**: when it was made and when it was added, the prompt, the model and
