@@ -892,6 +892,43 @@ pub(super) fn build_prompt_message(
     (message_id, message)
 }
 
+/// The command-line session of this room that asks: the author of the request, and who
+/// is told of its end. `None` for a person, a native agent or a session of another room.
+pub(super) fn asking_session(
+    conn: &rusqlite::Connection,
+    credential: Option<&crate::db::discussion_sessions::SessionCredential>,
+    room: &str,
+) -> anyhow::Result<Option<i64>> {
+    crate::db::discussion_sessions::launch_owner(conn, credential, Some(room))
+}
+
+/// Writes the request in the room under who asked. As a message of the user, it would
+/// wake every joined session, the one that asked included.
+pub(super) fn insert_prompt_message(
+    conn: &rusqlite::Connection,
+    room: &str,
+    mut message: crate::models::DiscussionMessage,
+    session: Option<i64>,
+) -> anyhow::Result<()> {
+    if let Some(session) = session {
+        if let Some((_, agent_type)) =
+            crate::db::discussion_sessions::still_in_room(conn, session, room)?
+        {
+            message.role = crate::models::MessageRole::Agent;
+            message.agent_type = Some(crate::db::discussions::parse_agent_type(&agent_type)?);
+        }
+    }
+    crate::db::discussions::insert_message_with_targets_and_dispatches_within_tx(
+        conn,
+        room,
+        &message,
+        &[],
+        &[],
+        session,
+    )?;
+    Ok(())
+}
+
 /// Everything about a launch that was already resolved (connection, model)
 /// before `generate` allows a single write.
 struct MediaLaunchWrite {
@@ -929,6 +966,7 @@ fn write_media_launch(
 ) -> anyhow::Result<(String, String)> {
     let transaction = conn.unchecked_transaction()?;
 
+    let mut session = None;
     let (discussion_id, project_id, anchor) = match existing_discussion {
         Some(discussion_id) => {
             let project_id = transaction
@@ -961,7 +999,12 @@ fn write_media_launch(
                 launch.source_message_id.clone(),
                 &launch.job_id,
             );
-            crate::db::discussions::insert_message(&transaction, &discussion_id, &message)?;
+            session = asking_session(
+                &transaction,
+                launch.session_credential.as_ref(),
+                &discussion_id,
+            )?;
+            insert_prompt_message(&transaction, &discussion_id, message, session)?;
             (discussion_id, project_id, anchor)
         }
         None => {
@@ -1018,6 +1061,13 @@ fn write_media_launch(
     }
     if let Some(Requester::Request(root)) = &launch.requester {
         media_jobs::set_request_root(&transaction, &launch.job_id, root)?;
+    }
+    if let Some(session) = session {
+        media_jobs::set_wake_request(
+            &transaction,
+            &launch.job_id,
+            &crate::api::shared_runs::cli_wake(session),
+        )?;
     }
 
     if let Some(pk) = crate::db::discussion_sessions::launch_owner(

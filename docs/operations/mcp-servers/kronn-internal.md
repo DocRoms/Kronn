@@ -308,7 +308,10 @@ folder. It waits for the user's approval. Rules:
 For example, to generate road textures for a game, use `agent_list({detail: true})` to
 check the requested modality and reference support on `local:comfyui`.
 If available, explicitly pass its `media_connection_id` to `media_generate`
-and follow the job with `media_job_status`. The operator chooses the
+and follow the job with `media_job_status`. From a joined session, no polling
+is needed: `disc_wait_for_peer` returns one message when everything settled.
+The status of a batch leaves out the texts, which the caller wrote, and says
+how `asset_export` writes a file in the project. The operator chooses the
 model in [ComfyUI settings](../../architecture/media-generation.md#local-comfyui-kt-1381).
 If the local connection is missing, report that requirement. A remote
 provider can receive inputs and charge for generation. Check the other

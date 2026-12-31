@@ -315,6 +315,7 @@ impl KronnToolExecutor {
                 requester,
                 wake,
                 pinned_connection: Some(connection_id).flatten(),
+                session: None,
             };
             let answer = match resumed {
                 Some(id) => {
@@ -430,7 +431,18 @@ impl KronnToolExecutor {
         )
         .await;
         match serde_json::to_value(response.0) {
-            Ok(value) => ok(call, value),
+            Ok(mut value) => {
+                // The caller wrote the texts of a batch, and its items keep their order.
+                let items = value["data"]
+                    .get_mut("items")
+                    .and_then(serde_json::Value::as_array_mut);
+                for item in items.into_iter().flatten() {
+                    if let Some(item) = item.as_object_mut() {
+                        item.remove("prompt");
+                    }
+                }
+                ok(call, value)
+            }
             Err(error) => fail(call, error.to_string()),
         }
     }

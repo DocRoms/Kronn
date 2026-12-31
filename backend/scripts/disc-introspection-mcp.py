@@ -10834,10 +10834,24 @@ def call_media_workflow_save(args):
     return _without_graphs(_said_once(written, saved=True))
 
 
+def _read_media(answer):
+    """A batch without its texts: the caller wrote them, items keep their order.
+    Says how a finished file reaches the disk, which no id shows."""
+    if not isinstance(answer, dict) or not isinstance(answer.get("items"), list):
+        return answer
+    items = [{key: value for key, value in item.items() if key != "prompt"}
+             for item in answer["items"]]
+    read = {**answer, "items": items}
+    if any((item.get("library") or {}).get("id") for item in items):
+        read["to_disk"] = ("asset_export({asset_id: <library.id of an item>, path: \"<folder>/\"}) "
+                           "writes its file in your working folder")
+    return read
+
+
 def _follow_media(args, queued):
     """The launch as answered, or its end when the caller asked to wait."""
     if not args.get("wait"):
-        return queued
+        return _read_media(queued)
 
     # Waiting path. The ceiling matches the server-side deadline so this can
     # never outlive the job it is watching; a long batch goes on after it.
@@ -10849,9 +10863,9 @@ def _follow_media(args, queued):
         delay = min(delay + 5, 30)
         state = _unwrap(_http("GET", f"/api/media/jobs/{job_id}"))
         if state.get("status") in ("completed", "failed", "cancelled", "timed_out", "incomplete"):
-            return state
+            return _read_media(state)
     # Timed out on OUR side only: the job keeps running and will still deliver.
-    return {**queued, "waited": False, "note": "still running; poll media_job_status"}
+    return {**_read_media(queued), "waited": False, "note": "still running; poll media_job_status"}
 
 
 def call_media_job_status(args):
@@ -10859,7 +10873,7 @@ def call_media_job_status(args):
     job_id = args.get("job_id")
     if not job_id:
         raise RuntimeError("media_job_status: missing required 'job_id'")
-    return _unwrap(_http("GET", f"/api/media/jobs/{job_id}"))
+    return _read_media(_unwrap(_http("GET", f"/api/media/jobs/{job_id}")))
 
 
 def call_workflow_trigger(args):
@@ -13188,7 +13202,8 @@ def _stale_notice(name, args, *, success):
                 return {"reload": "unavailable", "action": _RECONNECT_BRIDGE}
         status = _schedule_bridge_reload()["status"]
     if status == "scheduled":
-        action = "Reload scheduled after this receipt. Do not repeat a completed write."
+        action = ("Reload scheduled after this receipt. Do not repeat a completed write. If a tool "
+                  "still shows its former fields afterwards, reconnect kronn-internal.")
     elif status == "failed":
         action = _RECONNECT_BRIDGE
     else:

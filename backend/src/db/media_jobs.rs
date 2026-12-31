@@ -192,6 +192,18 @@ pub fn wake_request(conn: &Connection, job_id: &str) -> Result<Option<String>> {
     )?)
 }
 
+/// Settled generations whose command-line session is still to be told: the message could
+/// not be written, or Kronn stopped before writing it.
+pub fn sessions_to_tell(conn: &Connection) -> Result<Vec<String>> {
+    let mut query = conn.prepare(
+        "SELECT id FROM media_jobs
+         WHERE wake_agent_json IS NOT NULL AND status NOT IN ('pending', 'running')
+           AND json_extract(wake_agent_json, '$.cli_session_id') IS NOT NULL",
+    )?;
+    let ids = query.query_map([], |row| row.get(0))?;
+    Ok(ids.collect::<rusqlite::Result<_>>()?)
+}
+
 /// Claims the wake, so exactly one caller fires it.
 ///
 /// `publish_media_job` runs on every state change and can run twice for one
@@ -220,11 +232,13 @@ pub fn take_wake_request(conn: &Connection, job_id: &str) -> Result<Option<Strin
 
 /// Drops every wake still armed in a discussion. Stop calls this: a generation
 /// that settles after the human pressed Stop must not call the agent back, and
-/// the column is durable, so the guarantee holds across a backend restart.
+/// the column is durable, so the guarantee holds across a backend restart. A
+/// command-line session is not what Stop stops: it is still told.
 pub fn clear_wake_requests_for_discussion(conn: &Connection, discussion_id: &str) -> Result<usize> {
     Ok(conn.execute(
         "UPDATE media_jobs SET wake_agent_json = NULL
-          WHERE discussion_id = ?1 AND wake_agent_json IS NOT NULL",
+          WHERE discussion_id = ?1 AND wake_agent_json IS NOT NULL
+            AND json_extract(wake_agent_json, '$.cli_session_id') IS NULL",
         [discussion_id],
     )?)
 }

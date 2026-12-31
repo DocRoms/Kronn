@@ -1534,6 +1534,20 @@ class TaskExecPrincipalSurfaceTests(unittest.TestCase):
         self.assertEqual([body.get("model") for body in sent], [None, "a", "b"])
         self.assertEqual(len({body["idempotency_key"] for body in sent}), 3)
 
+    def test_a_batch_status_drops_the_texts_and_says_how_to_get_a_file(self):
+        item = {"index": 1, "prompt": "a long text", "seed": 7}
+        kept = {**item, "library": {"id": "asset-1"}}
+        for items, on_disk in (([item], False), ([item, kept], True)):
+            batch = {"batch_id": "mbatch-a", "done": len(items), "items": items}
+            with mock.patch.object(self.mod, "_http", return_value={"success": True, "data": batch}):
+                read = self.mod.call_media_job_status({"job_id": "mbatch-a"})
+            self.assertEqual([i["seed"] for i in read["items"]], [7] * len(items))
+            self.assertFalse(any("prompt" in i for i in read["items"]))
+            self.assertEqual("asset_export" in read.get("to_disk", ""), on_disk)
+        single = {"job_id": "job-1", "prompt": "kept", "status": "completed"}
+        with mock.patch.object(self.mod, "_http", return_value={"success": True, "data": single}):
+            self.assertEqual(self.mod.call_media_job_status({"job_id": "job-1"}), single)
+
     def test_media_list_is_one_call_and_waits_on_the_batch(self):
         self.mod._set_current_disc_id("d-media")
         batch = {"batch_id": "mbatch-a", "status": "running", "items": []}

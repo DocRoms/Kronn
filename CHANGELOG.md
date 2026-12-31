@@ -36,6 +36,7 @@ Release notes for 0.9.3 and earlier are available in the
 ### Fixed
 
 - Backup: a full archive larger than 512 MB can be restored, and exporting or importing one no longer holds it in memory. (KT-2074)
+- Media: a command-line agent is told when what it asked for is done, with the exact count, and its request no longer reaches the joined agents as a message of the user. (KT-2760)
 - Two sentences no longer contradict the screen: the review of disabled workflows, and the discussion search when messages match. (KT-2759)
 
 ## [0.15.5] - 2026-12-30
