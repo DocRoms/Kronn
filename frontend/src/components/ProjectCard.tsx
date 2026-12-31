@@ -42,6 +42,7 @@ import {
   Code2, GitBranch, Package, ListTodo,
   CircleHelp, History, RotateCcw, Info,
   Container,
+  Images,
 } from 'lucide-react';
 import { CopyIdPill } from './CopyIdPill';
 import { Button } from './ui/Button';
@@ -57,6 +58,7 @@ import { ProjectGitPanel } from './ProjectGitPanel';
 import { ProjectTasksPanel } from './ProjectTasksPanel';
 import { ContextHelp } from './ContextHelp';
 import { ProjectDockerPanel } from './ProjectDockerPanel';
+import { AssetLibrary } from './assets/AssetLibrary';
 import { ProjectGitBlock } from './project/ProjectGitBlock';
 import { ProjectDependenciesBlock } from './project/ProjectDependenciesBlock';
 import { ProjectGithubRow } from './project/ProjectGithubRow';
@@ -89,7 +91,7 @@ interface FullAuditOptions {
 
 const PROJECT_DETAIL_VIEWS = PROJECT_VIEWS;
 /** KT-1899 — the tabs whose own main action is the screen's one solid button. */
-const TABS_WITH_OWN_PRIMARY: ReadonlySet<ProjectDetailView> = new Set(['discussions', 'tasks', 'audit', 'docker']);
+const TABS_WITH_OWN_PRIMARY: ReadonlySet<ProjectDetailView> = new Set(['discussions', 'tasks', 'audit', 'docker', 'assets']);
 const PROJECT_DETAIL_VIEW_STORAGE_KEY = 'kronn:projectDetailView';
 
 function readProjectDetailView(): ProjectDetailView {
@@ -117,6 +119,8 @@ const HEADER_STATUS_TONES: Record<string, StatusTone> = {
 
 export interface ProjectCardProps {
   project: Project;
+  /** Every project, where a file of this one can be copied. */
+  projects?: Project[];
   dockerRunning?: boolean;
   onDockerRunningChange?: (projectId: string, running: boolean) => void;
   detailMode?: boolean;
@@ -158,6 +162,7 @@ export function ProjectCard({
   externalAuditLive = false,
   detailMode = false,
   project: proj,
+  projects: allProjects = [],
   dockerRunning = false,
   onDockerRunningChange,
   isOpen,
@@ -1798,6 +1803,7 @@ export function ProjectCard({
               ['code', t('projects.master.tab.code'), Code2, undefined],
               ['docker', t('projects.master.tab.docker'), Container, undefined],
               ['git', t('projects.master.tab.git'), GitBranch, undefined],
+              ['assets', t('projects.master.tab.assets'), Images, undefined],
               ['resources', t('projects.master.tab.resources'), Package, resourcesAttentionCount > 0 ? resourcesAttentionCount : undefined],
             ] as const).map(([view, label, Icon, count]) => (
               <button
@@ -2551,6 +2557,11 @@ export function ProjectCard({
                   onRefetch();
                 }}
               />
+            </section>
+          )}
+          {detailMode && detailView === 'assets' && (
+            <section className="project-detail-section" data-project-view="assets">
+              <AssetLibrary projectId={proj.id} projects={allProjects} toast={toast} />
             </section>
           )}
           {detailMode && detailView === 'resources' && (

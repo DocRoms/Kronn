@@ -7,7 +7,7 @@ import {
 import { HomeRedirect } from './HomeRedirect';
 import { RouteShell } from './RouteShell';
 import {
-  DesignSystemRoute, DiscussionsRoute, PagesRoute, PlanningRoute, PluginsRoute, ProjectsRoute, SettingsRoute, WorkflowsRoute,
+  DesignSystemRoute, DiscussionsRoute, LibraryRoute, PagesRoute, PlanningRoute, PluginsRoute, ProjectsRoute, SettingsRoute, WorkflowsRoute,
 } from './lazyRoutes';
 
 // The shell is keyed by page: every route renders at the same outlet position,
@@ -42,6 +42,7 @@ export const dashboardRoutes: RouteObject[] = [
   pageRoute('workflows', 'Workflows', <WorkflowsRoute />, '/profiles/:profileId?'),
   pageRoute('workflows', 'Workflows', <WorkflowsRoute />, '/directives/:directiveId?'),
   pageRoute('pages', 'Artifacts', <PagesRoute />, '/:pageId?'),
+  pageRoute('library', 'Assets', <LibraryRoute />),
   pageRoute('mcps', 'Plugins', <PluginsRoute />, '/:configId?'),
   pageRoute('settings', 'Settings', <SettingsRoute />),
   pageRoute('settings', 'Settings', <SettingsRoute />, EMBED_SETTINGS_SEGMENT),

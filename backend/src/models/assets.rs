@@ -64,6 +64,14 @@ pub struct AssetSource {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub recipe_json: Option<String>,
+    /// The command-line session that asked for it or added it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
+    pub cli_session: Option<i64>,
+    /// When it was made, when that is known; `created_at` is when it was added.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub made_at: Option<String>,
     pub creator: String,
     pub created_at: String,
 }
@@ -75,6 +83,9 @@ pub struct Asset {
     /// `None`: the General space.
     pub project_id: Option<String>,
     pub name: String,
+    /// What it is, in the words of a person or an agent.
+    #[serde(default)]
+    pub description: String,
     pub media_type: String,
     #[ts(type = "number")]
     pub size: u64,
@@ -166,4 +177,48 @@ pub struct AssetUsage {
     #[ts(type = "number")]
     pub bytes: u64,
     pub limits: AssetLimits,
+}
+
+/// One origin, with the names a person knows its discussion and its session by.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct AssetOrigin {
+    pub source: AssetSource,
+    /// Absent when the discussion was deleted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub discussion_title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub session_agent: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct AssetDetails {
+    pub asset: Asset,
+    pub origins: Vec<AssetOrigin>,
+}
+
+/// Generations the library does not hold: made before it existed, or refused by it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct OlderGenerations {
+    #[ts(type = "number")]
+    pub files: u64,
+    /// At most: a content that is there twice is stored once.
+    #[ts(type = "number")]
+    pub bytes: u64,
+    /// Known, but no longer on the disk.
+    #[ts(type = "number")]
+    pub missing: u64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct OlderImport {
+    #[ts(type = "number")]
+    pub added: u64,
+    #[ts(type = "number")]
+    pub refused: u64,
 }

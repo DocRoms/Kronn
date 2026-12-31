@@ -15,6 +15,7 @@ export type DashboardPage =
   | 'planning'
   | 'workflows'
   | 'pages'
+  | 'library'
   | 'mcps'
   | 'settings';
 
@@ -26,6 +27,8 @@ export const PAGE_PATHS: Record<DashboardPage, string> = {
   planning: '/planning',
   workflows: '/workflows',
   pages: '/pages',
+  // Not `/assets`: the built interface keeps its own files there.
+  library: '/library',
   mcps: '/plugins',
   settings: '/config',
 };
@@ -33,10 +36,10 @@ export const PAGE_PATHS: Record<DashboardPage, string> = {
 const PAGE_BY_PATH = Object.entries(PAGE_PATHS) as [DashboardPage, string][];
 
 /** The views of a project's workspace. */
-export type ProjectView = 'overview' | 'discussions' | 'tasks' | 'audit' | 'docs' | 'code' | 'docker' | 'git' | 'resources';
+export type ProjectView = 'overview' | 'discussions' | 'tasks' | 'audit' | 'docs' | 'code' | 'docker' | 'git' | 'assets' | 'resources';
 
 export const PROJECT_VIEWS: readonly ProjectView[] = [
-  'overview', 'discussions', 'tasks', 'audit', 'docs', 'code', 'docker', 'git', 'resources',
+  'overview', 'discussions', 'tasks', 'audit', 'docs', 'code', 'docker', 'git', 'assets', 'resources',
 ];
 
 /**

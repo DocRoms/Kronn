@@ -72,7 +72,7 @@ describe('the app bar on a phone', () => {
 
   it('makes every tab, the bell and help a 44px target', () => {
     const tab = rule('.dash-nav-tabs .dash-nav-btn[data-mobile="true"]');
-    expect(tab.get('flex')).toBe('1 0 44px');
+    expect(tab.get('flex')).toBe('1 1 44px');
     expect(tab.get('min-height')).toBe('44px');
     for (const selector of ['.dash-nav > .dash-nav-btn', '.dash-nav-activity-btn']) {
       expect(rule(selector).get('min-width'), selector).toBe('44px');
@@ -80,9 +80,12 @@ describe('the app bar on a phone', () => {
     }
   });
 
-  it('fits the seven tabs at 44px in a 320px window', () => {
-    const [, inline] = rule('.dash-nav').get('padding')!.split(/\s+/);
-    expect(7 * 44 + 2 * px(inline)).toBeLessThanOrEqual(320);
+  it('fits the eight tabs at 44px in a 360px window, and all of them in a narrower one', () => {
+    const [block, inline = block] = rule('.dash-nav').get('padding')!.split(/\s+/);
+    expect(8 * 44 + 2 * px(inline!)).toBeLessThanOrEqual(360);
+    const tab = rule('.dash-nav-tabs .dash-nav-btn[data-mobile="true"]');
+    expect(tab.get('min-width')).toBe('0');
+    expect(tab.get('padding-inline')).toBe('0');
   });
 });
 

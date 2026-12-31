@@ -17,9 +17,10 @@ use ts_rs::TS;
 use crate::core::asset_store::{self, AssetRefusal, Incoming, Received};
 use crate::core::bridge_token::{AgentMark, BridgeCaller, ReadScope};
 use crate::db::assets::{self, AssetFilter, NewAsset, Origin, Viewer};
+use crate::db::discussion_sessions::{self, SessionCredential};
 use crate::models::{
-    ApiErrorCode, ApiResponse, Asset, AssetAdded, AssetLimits, AssetPage, AssetSourceKind,
-    AssetUsage,
+    ApiErrorCode, ApiResponse, Asset, AssetAdded, AssetDetails, AssetLimits, AssetPage,
+    AssetSourceKind, AssetUsage, OlderGenerations, OlderImport,
 };
 use crate::AppState;
 
@@ -208,6 +209,38 @@ impl Caller {
     }
 }
 
+/// Who brings a file in. A joined command line proves its session with the credential
+/// it holds; without it the file is still added, by an agent nobody can name.
+fn sign(
+    conn: &Connection,
+    caller: &Caller,
+    credential: Option<&SessionCredential>,
+    creator: &mut String,
+    origin: &mut Origin,
+) -> anyhow::Result<()> {
+    let session = match credential {
+        Some(credential) if caller.is_agent() => {
+            discussion_sessions::launch_owner(conn, Some(credential), None)?
+        }
+        _ => None,
+    };
+    let Some(session) = session else {
+        return Ok(());
+    };
+    let (agent, room): (String, String) = conn.query_row(
+        "SELECT agent_type, disc_id FROM discussion_sessions WHERE id = ?1",
+        [session],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    *creator = agent;
+    // What a generation says of itself is not replaced by who kept its file.
+    if origin.kind != AssetSourceKind::MediaJob {
+        origin.cli_session = Some(session);
+        origin.discussion_id.get_or_insert(room);
+    }
+    Ok(())
+}
+
 #[derive(Debug)]
 struct OutOfReach;
 
@@ -389,6 +422,129 @@ pub async fn read(
     })
 }
 
+/// GET /api/assets/{id}/details — the file, and where each of its origins is.
+pub async fn details(
+    State(state): State<AppState>,
+    bridge: Bridge,
+    scope: Scope,
+    marker: AgentMark,
+    Path(id): Path<String>,
+) -> Json<ApiResponse<AssetDetails>> {
+    let caller = Caller::new(bridge, scope, marker);
+    let asset = match readable(&state, &caller, &id).await {
+        Ok(Some(asset)) => asset,
+        Ok(None) => return Json(missing()),
+        Err(error) => return Json(refusal(&error)),
+    };
+    let found = state
+        .db
+        .with_read_conn(move |conn| {
+            let origins = assets::origins(conn, &asset)?;
+            Ok(AssetDetails { asset, origins })
+        })
+        .await;
+    Json(match found {
+        Ok(details) => ApiResponse::ok(details),
+        Err(error) => refusal(&error),
+    })
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct OlderQuery {
+    /// A project id, or `general`. Absent: every space.
+    space: Option<String>,
+}
+
+async fn older_files(
+    state: &AppState,
+    query: OlderQuery,
+) -> anyhow::Result<(Vec<assets::OlderFile>, OlderGenerations)> {
+    let space = query.space.filter(|space| !space.is_empty());
+    let known = state
+        .db
+        .with_read_conn(move |conn| {
+            let space = space.as_deref();
+            assets::older(
+                conn,
+                space.map(|space| (space != "general").then_some(space)),
+            )
+        })
+        .await?;
+    Ok(tokio::task::spawn_blocking(move || {
+        let mut found = OlderGenerations::default();
+        let mut there = Vec::new();
+        for file in known {
+            match std::fs::metadata(&file.disk_path) {
+                Ok(details) if details.is_file() => {
+                    found.files += 1;
+                    found.bytes += details.len();
+                    there.push(file);
+                }
+                _ => found.missing += 1,
+            }
+        }
+        (there, found)
+    })
+    .await?)
+}
+
+/// GET /api/assets/older
+pub async fn older(
+    State(state): State<AppState>,
+    bridge: Bridge,
+    scope: Scope,
+    marker: AgentMark,
+    Query(query): Query<OlderQuery>,
+) -> Json<ApiResponse<OlderGenerations>> {
+    if Caller::new(bridge, scope, marker).is_agent() {
+        return Json(person_only("brings older generations into the library"));
+    }
+    Json(match older_files(&state, query).await {
+        Ok((_, found)) => ApiResponse::ok(found),
+        Err(error) => refusal(&error),
+    })
+}
+
+/// POST /api/assets/older — each goes to the space of its discussion; the discussion keeps
+/// its own. A full space refuses the rest of its files, not those of the others.
+pub async fn import_older(
+    State(state): State<AppState>,
+    bridge: Bridge,
+    scope: Scope,
+    marker: AgentMark,
+    Json(asked): Json<OlderQuery>,
+) -> Json<ApiResponse<OlderImport>> {
+    let caller = Caller::new(bridge, scope, marker);
+    if caller.is_agent() {
+        return Json(person_only("brings older generations into the library"));
+    }
+    let files = match older_files(&state, asked).await {
+        Ok((files, _)) => files,
+        Err(error) => return Json(refusal(&error)),
+    };
+    let mut done = OlderImport::default();
+    for file in files {
+        let kept = keep_discussion_file(
+            &state,
+            &file.file_id,
+            file.project_id,
+            None,
+            Vec::new(),
+            "media".into(),
+        )
+        .await;
+        match kept {
+            Ok(Some(_)) => done.added += 1,
+            Ok(None) => done.refused += 1,
+            Err(error) => {
+                tracing::warn!(target: "kronn::assets", file = %file.file_id, "older generation not added: {error:#}");
+                done.refused += 1;
+            }
+        }
+    }
+    Json(ApiResponse::ok(done))
+}
+
 /// One byte range, `None` for the whole file, `Err` when it asks past its end. Several
 /// ranges, or a header that is not one, get the whole file, as RFC 9110 allows.
 fn asked_range(headers: &HeaderMap, size: u64) -> Result<Option<(u64, u64)>, ()> {
@@ -514,6 +670,7 @@ pub async fn upload(
     let caller = Caller::new(bridge, scope, marker);
     let bad = |text: String| Json(ApiResponse::err_coded(ApiErrorCode::AssetInvalid, text));
     let (mut project, mut tags) = (None, Vec::new());
+    let mut credential: Option<SessionCredential> = None;
     loop {
         let mut field = match multipart.next_field().await {
             Ok(Some(field)) => field,
@@ -528,6 +685,7 @@ pub async fn upload(
             match field_name.as_str() {
                 "project_id" => project = Some(text),
                 "tags" => tags = text.split(',').map(str::to_string).collect(),
+                "session_credential" => credential = serde_json::from_value(text.into()).ok(),
                 _ => {}
             }
             continue;
@@ -567,7 +725,7 @@ pub async fn upload(
             .bridge
             .as_ref()
             .and_then(|bridge| bridge.launch_discussion().map(str::to_string));
-        let new = NewAsset {
+        let mut new = NewAsset {
             project_id: space,
             declared_type: declared_type(&name),
             name,
@@ -575,9 +733,14 @@ pub async fn upload(
             creator: caller.name(),
             origin,
         };
+        let asking = caller.clone();
         let kept = state
             .db
-            .with_conn(move |conn| assets::add(conn, &received, &new, Utc::now()))
+            .with_conn(move |conn| {
+                let proof = credential.as_ref();
+                sign(conn, &asking, proof, &mut new.creator, &mut new.origin)?;
+                assets::add(conn, &received, &new, Utc::now())
+            })
             .await;
         return Json(match kept {
             Ok(added) => ApiResponse::ok(caller.sees_added(added)),
@@ -606,6 +769,18 @@ pub async fn keep_discussion_file(
     tags: Vec<String>,
     creator: String,
 ) -> anyhow::Result<Option<AssetAdded>> {
+    keep_signed(state, file_id, space, name, tags, creator, None).await
+}
+
+async fn keep_signed(
+    state: &AppState,
+    file_id: &str,
+    space: Option<String>,
+    name: Option<String>,
+    tags: Vec<String>,
+    creator: String,
+    signed: Option<(Caller, SessionCredential)>,
+) -> anyhow::Result<Option<AssetAdded>> {
     let id = file_id.to_string();
     let found = state
         .db
@@ -624,7 +799,7 @@ pub async fn keep_discussion_file(
     let name = name
         .filter(|name| !name.trim().is_empty())
         .unwrap_or(file.name);
-    let new = NewAsset {
+    let mut new = NewAsset {
         project_id: space,
         declared_type: declared_type(&name),
         name,
@@ -634,7 +809,12 @@ pub async fn keep_discussion_file(
     };
     state
         .db
-        .with_conn(move |conn| assets::add(conn, &received, &new, Utc::now()))
+        .with_conn(move |conn| {
+            if let Some((caller, proof)) = &signed {
+                sign(conn, caller, Some(proof), &mut new.creator, &mut new.origin)?;
+            }
+            assets::add(conn, &received, &new, Utc::now())
+        })
         .await
         .map(Some)
 }
@@ -653,6 +833,10 @@ pub struct AssetFromFile {
     #[serde(default)]
     #[ts(optional)]
     pub tags: Option<Vec<String>>,
+    /// Attached by the bridge, never by a model.
+    #[serde(default)]
+    #[ts(skip)]
+    pub session_credential: Option<SessionCredential>,
 }
 
 /// POST /api/assets/from-file — the gate has checked that the caller reads this file.
@@ -677,13 +861,17 @@ pub async fn from_file(
         .await;
     let kept = match space {
         Ok(space) => {
-            keep_discussion_file(
+            let signed = asked
+                .session_credential
+                .map(|proof| (caller.clone(), proof));
+            keep_signed(
                 &state,
                 &asked.context_file_id,
                 space,
                 asked.name,
                 asked.tags.unwrap_or_default(),
                 creator,
+                signed,
             )
             .await
         }
@@ -702,6 +890,9 @@ pub struct AssetChange {
     #[serde(default)]
     #[ts(optional)]
     pub name: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub description: Option<String>,
     #[serde(default)]
     #[ts(optional)]
     pub tags: Option<Vec<String>>,
@@ -729,6 +920,7 @@ pub async fn update(
                 conn,
                 &id,
                 change.name.as_deref(),
+                change.description.as_deref(),
                 change.tags.as_deref(),
                 Utc::now(),
             )

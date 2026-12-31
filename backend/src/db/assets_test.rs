@@ -375,3 +375,137 @@ fn names_and_tags_are_cleaned() {
     let tags: Vec<String> = ["A", " a ", "", "b"].map(String::from).into();
     assert_eq!(clean_tags(&tags), ["a", "b"]);
 }
+
+#[test]
+fn two_sessions_that_add_the_same_file_are_two_origins() {
+    let library = Library::new();
+    let by = |session: i64| Origin {
+        discussion_id: Some("d".into()),
+        cli_session: Some(session),
+        ..Origin::new(AssetSourceKind::Agent, "")
+    };
+    for session in [1, 2, 2] {
+        library
+            .add_from(b"same", Some("p1"), "a.bin", by(session))
+            .unwrap();
+    }
+    let page = list(
+        &library.conn,
+        &AssetFilter {
+            limit: 5,
+            ..Default::default()
+        },
+        &Viewer::Owner,
+    )
+    .unwrap();
+    let sessions: Vec<_> = page.assets[0]
+        .sources
+        .iter()
+        .map(|source| source.cli_session)
+        .collect();
+    assert_eq!(sessions, [Some(1), Some(2)]);
+    let mut seen = page.assets[0].clone();
+    redact(&mut seen, &agent("p2", "other"));
+    assert!(seen
+        .sources
+        .iter()
+        .all(|source| source.cli_session.is_none()));
+}
+
+#[test]
+fn a_description_is_kept_searched_and_copied() {
+    let library = Library::new();
+    let asset = library.add(b"wall", Some("p1"), "x.bin");
+    let said = "Mur nord\u{7}\nde la fosse";
+    let changed = update(&library.conn, &asset.id, None, Some(said), None, Utc::now())
+        .unwrap()
+        .unwrap();
+    assert_eq!(changed.description, "Mur nord\nde la fosse");
+    assert_eq!(
+        (changed.name, changed.tags),
+        (asset.name.clone(), asset.tags.clone())
+    );
+    let found = library.names(
+        AssetFilter {
+            query: Some("fosse".into()),
+            limit: 5,
+            ..Default::default()
+        },
+        &Viewer::Owner,
+    );
+    assert_eq!(found, ["x.bin"]);
+    let copy = copy_to(&library.conn, &asset.id, None, "user", LIMITS, Utc::now())
+        .unwrap()
+        .unwrap();
+    assert_eq!(copy.asset.description, "Mur nord\nde la fosse");
+}
+
+#[test]
+fn only_what_is_nowhere_in_the_library_is_an_older_generation() {
+    let library = Library::new();
+    library
+        .conn
+        .execute_batch(
+            "INSERT INTO discussions (id, title, project_id, created_at, updated_at)
+             VALUES ('d', 'Room', 'p1', '', ''), ('g', 'General room', NULL, '', '');
+             UPDATE _migrations SET applied_at = '2026-06-01 00:00:00' WHERE name = '354_assets';",
+        )
+        .unwrap();
+    for (job, room, made, error) in [
+        ("old", "d", "2026-05-01T00:00:00+00:00", None),
+        ("old-general", "g", "2026-05-02T00:00:00+00:00", None),
+        ("held", "d", "2026-05-03T00:00:00+00:00", None),
+        ("removed", "d", "2026-07-01T00:00:00+00:00", None),
+        ("refused", "d", "2026-07-02T00:00:00+00:00", Some("full")),
+    ] {
+        library
+            .conn
+            .execute(
+                "INSERT INTO context_files (id, discussion_id, filename, disk_path)
+                 VALUES (?1, ?2, ?1, '/x/' || ?1)",
+                params![job, room],
+            )
+            .unwrap();
+        library
+            .conn
+            .execute(
+                "INSERT INTO media_jobs (id, modality, connection_id, model, prompt, status,
+                     scheduled_at, deadline_at, created_at, updated_at, completed_at,
+                     context_file_id, library_error)
+                 VALUES (?1, 'image', 'c', 'm', 'p', 'completed', ?2, ?2, ?2, ?2, ?2, ?1, ?3)",
+                params![job, made, error],
+            )
+            .unwrap();
+    }
+    library
+        .add_from(b"held", Some("p1"), "held", made_from("held", "d", "p"))
+        .unwrap();
+    let ids = |space| -> Vec<String> {
+        older(&library.conn, space)
+            .unwrap()
+            .into_iter()
+            .map(|file| file.file_id)
+            .collect()
+    };
+    assert_eq!(ids(None), ["old", "old-general", "refused"]);
+    assert_eq!(ids(Some(None)), ["old-general"]);
+    assert_eq!(ids(Some(Some("p1"))), ["old", "refused"]);
+}
+
+#[test]
+fn a_generation_brought_in_late_keeps_its_own_date() {
+    let library = Library::new();
+    let origin = Origin {
+        made_at: Some("2026-05-01T10:00:00+00:00".into()),
+        ..made_from("job", "gone", "a wall")
+    };
+    let asset = library
+        .add_from(b"late", Some("p1"), "late", origin)
+        .unwrap()
+        .asset;
+    assert_eq!(asset.created_at, "2026-05-01T10:00:00+00:00");
+    assert_ne!(asset.sources[0].created_at, asset.created_at);
+    let named = origins(&library.conn, &asset).unwrap();
+    assert_eq!(named[0].discussion_title, None);
+    assert_eq!(named[0].source.discussion_id.as_deref(), Some("gone"));
+}

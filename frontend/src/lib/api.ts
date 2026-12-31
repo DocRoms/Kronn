@@ -360,7 +360,7 @@ import type {
   DiscSearchScope,
   MediaBatchView,
   MediaOffer,
-  AssetLimits,
+  Asset, AssetAdded, AssetChange, AssetDetails, AssetLimits, AssetPage, AssetUsage, OlderGenerations, OlderImport,
   MediaLocalLimit,
   MediaFramePosition,
   MediaJobOutput,
@@ -4865,6 +4865,40 @@ export interface DiskPurgeResult {
 export const assets = {
   limits: () => api<AssetLimits>('GET', '/assets/limits'),
   setLimits: (limits: AssetLimits) => api<AssetLimits>('PUT', '/assets/limits', limits),
+  /** `space`: a project id, `general`, or nothing for every space. */
+  list: (asked: { space?: string; q?: string; type?: string; source?: string; tag?: string; cursor?: string } = {}) => {
+    const query = new URLSearchParams();
+    for (const [key, value] of Object.entries(asked)) if (value) query.set(key, value);
+    const search = query.toString();
+    return api<AssetPage>('GET', `/assets${search ? `?${search}` : ''}`);
+  },
+  details: (id: string) => api<AssetDetails>('GET', `/assets/${encodeURIComponent(id)}/details`),
+  usage: (projectId?: string | null) =>
+    api<AssetUsage>('GET', `/assets/usage${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ''}`),
+  update: (id: string, change: AssetChange) => api<Asset>('PATCH', `/assets/${encodeURIComponent(id)}`, change),
+  copy: (id: string, projectId: string | null) =>
+    api<AssetAdded>('POST', `/assets/${encodeURIComponent(id)}/copy`, { project_id: projectId }),
+  remove: (id: string) => api<void>('DELETE', `/assets/${encodeURIComponent(id)}`),
+  /** The generations of discussions the library does not hold yet, and bringing them in. */
+  older: (space: string | null) =>
+    api<OlderGenerations>('GET', `/assets/older${space ? `?space=${encodeURIComponent(space)}` : ''}`),
+  importOlder: (space: string | null) => api<OlderImport>('POST', '/assets/older', { space }),
+  content: async (id: string): Promise<Blob> => {
+    const res = await fetch(`${_apiBase}/api/assets/${encodeURIComponent(id)}/content`, { headers: { ...authHeaders() } });
+    if (!res.ok) throw new Error(`Failed to load the file (${res.status})`);
+    return res.blob();
+  },
+  upload: async (file: File, projectId: string | null): Promise<AssetAdded> => {
+    const form = new FormData();
+    // Before the file: the server decides where it goes without reading it first.
+    if (projectId) form.append('project_id', projectId);
+    form.append('file', file);
+    const res = await fetch(`${_apiBase}/api/assets`, { method: 'POST', headers: { ...authHeaders() }, body: form });
+    const json = await res.json().catch(() => /* not JSON: the status is reported below */ null);
+    if (!json) throw new Error(`Upload failed (HTTP ${res.status})`);
+    if (!json.success) throw new ApiRequestError(json.error ?? 'Upload failed', json.error_code, json);
+    return json.data;
+  },
 };
 
 export const diskApi = {

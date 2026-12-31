@@ -10393,9 +10393,12 @@ def call_asset_add(args):
         body = {"context_file_id": context_file_id, "tags": tags}
         if args.get("name"):
             body["name"] = args["name"]
+        _attribute_launch(body)
         return _unwrap(_http("POST", "/api/assets/from-file", body))
     with _opened_file("asset_add", path) as (handle, name, size):
-        fields = [("tags", ",".join(tags))] if tags else []
+        fields = {"tags": ",".join(tags)} if tags else {}
+        _attribute_launch(fields)
+        fields = list(fields.items())
         body = _Multipart(fields, args.get("name") or name, handle, size)
         req = urllib.request.Request(
             f"{_backend_url()}/api/assets", method="POST", data=body

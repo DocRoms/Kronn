@@ -10,14 +10,15 @@ use rusqlite::{params, params_from_iter, types::Value, Connection, OptionalExten
 
 use crate::core::asset_store::{self, AssetRefusal, Received};
 use crate::models::{
-    Asset, AssetAdded, AssetLimits, AssetPage, AssetSource, AssetSourceKind, AssetUsage,
-    LibraryPlace,
+    Asset, AssetAdded, AssetLimits, AssetOrigin, AssetPage, AssetSource, AssetSourceKind,
+    AssetUsage, LibraryPlace,
 };
 
 const UNKNOWN_TYPE: &str = "application/octet-stream";
 const MAX_NAME_CHARS: usize = 200;
 pub const MAX_TAGS: usize = 30;
 const MAX_TAG_CHARS: usize = 60;
+const MAX_DESCRIPTION_CHARS: usize = 2_000;
 pub const MAX_PAGE: usize = 200;
 
 /// Where a file comes from, as the caller knows it.
@@ -28,6 +29,8 @@ pub struct Origin {
     pub discussion_id: Option<String>,
     pub prompt: Option<String>,
     pub recipe_json: Option<String>,
+    pub cli_session: Option<i64>,
+    pub made_at: Option<String>,
 }
 
 impl Origin {
@@ -38,6 +41,8 @@ impl Origin {
             discussion_id: None,
             prompt: None,
             recipe_json: None,
+            cli_session: None,
+            made_at: None,
         }
     }
 }
@@ -91,6 +96,15 @@ pub fn clean_name(name: &str) -> String {
         .collect();
     let kept = kept.trim();
     if kept.is_empty() { "file" } else { kept }.to_string()
+}
+
+fn clean_description(text: &str) -> String {
+    let kept: String = text
+        .chars()
+        .filter(|c| !c.is_control() || *c == '\n')
+        .take(MAX_DESCRIPTION_CHARS)
+        .collect();
+    kept.trim().to_string()
 }
 
 pub fn clean_tags(tags: &[String]) -> Vec<String> {
@@ -149,7 +163,8 @@ fn check_room(
     Ok(())
 }
 
-/// The same origin is kept once: asking twice adds nothing.
+/// The same origin is kept once: asking twice adds nothing. Two sessions that bring the
+/// same content are two origins.
 fn add_source(
     conn: &Connection,
     asset_id: &str,
@@ -159,10 +174,13 @@ fn add_source(
 ) -> Result<()> {
     conn.execute(
         "INSERT INTO asset_sources
-             (asset_id, kind, source_id, discussion_id, prompt, recipe_json, creator, created_at)
-         SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8
+             (asset_id, kind, source_id, discussion_id, prompt, recipe_json, creator, created_at,
+              cli_session, made_at)
+         SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10
          WHERE NOT EXISTS (SELECT 1 FROM asset_sources
-             WHERE asset_id = ?1 AND kind = ?2 AND source_id = ?3)",
+             WHERE asset_id = ?1 AND kind = ?2 AND source_id = ?3
+               AND (source_id <> '' OR (discussion_id IS ?4 AND cli_session IS ?9
+                                        AND creator = ?7)))",
         params![
             asset_id,
             origin.kind.as_str(),
@@ -171,7 +189,9 @@ fn add_source(
             origin.prompt,
             origin.recipe_json,
             creator,
-            now
+            now,
+            origin.cli_session,
+            origin.made_at
         ],
     )?;
     let made_to_tile = origin
@@ -182,6 +202,15 @@ fn add_source(
     if made_to_tile {
         tiles(conn, asset_id)?;
     }
+    Ok(())
+}
+
+/// A description already written is never replaced by an incoming one.
+fn describe_if_empty(conn: &Connection, asset_id: &str, text: &str) -> Result<()> {
+    conn.execute(
+        "UPDATE assets SET description = ?2 WHERE id = ?1 AND description = ''",
+        params![asset_id, clean_description(text)],
+    )?;
     Ok(())
 }
 
@@ -252,7 +281,16 @@ pub fn add(
         Some(id) => id,
         None => {
             let kind = media_type(received, new.declared_type.as_deref());
-            insert_row(&tx, new, &received.sha256, &kind, received.size, &now)?
+            // A generation is as old as its making, however late it is brought in.
+            let made = new
+                .origin
+                .made_at
+                .as_deref()
+                .filter(|_| new.origin.kind == AssetSourceKind::MediaJob)
+                .and_then(|made| DateTime::parse_from_rfc3339(made).ok())
+                .map(|made| made.with_timezone(&Utc).to_rfc3339());
+            let born = made.as_deref().unwrap_or(&now);
+            insert_row(&tx, new, &received.sha256, &kind, received.size, born)?
         }
     };
     add_source(&tx, &id, &new.origin, &new.creator, &now)?;
@@ -308,6 +346,7 @@ pub fn copy_to(
         tiles(&tx, &copied)?;
     }
     add_tags(&tx, &copied, &new.tags)?;
+    describe_if_empty(&tx, &copied, &from.description)?;
     tx.commit()?;
     Ok(get(conn, &copied)?.map(|asset| AssetAdded {
         asset,
@@ -420,6 +459,7 @@ fn put_whole(conn: &Connection, asset: &Asset, media_type: &str) -> Result<()> {
     if asset.seamless {
         tiles(conn, &id)?;
     }
+    describe_if_empty(conn, &id, &asset.description)?;
     for source in &asset.sources {
         let origin = Origin {
             kind: source.kind,
@@ -427,6 +467,8 @@ fn put_whole(conn: &Connection, asset: &Asset, media_type: &str) -> Result<()> {
             discussion_id: source.discussion_id.clone(),
             prompt: source.prompt.clone(),
             recipe_json: source.recipe_json.clone(),
+            cli_session: source.cli_session,
+            made_at: source.made_at.clone(),
         };
         add_source(
             conn,
@@ -444,6 +486,7 @@ fn row_to_asset(row: &Row<'_>) -> rusqlite::Result<Asset> {
         id: row.get("id")?,
         project_id: row.get("project_id")?,
         name: row.get("name")?,
+        description: row.get("description")?,
         media_type: row.get("media_type")?,
         size: row.get::<_, i64>("size")?.max(0) as u64,
         sha256: row.get("sha256")?,
@@ -462,7 +505,8 @@ fn complete(conn: &Connection, asset: &mut Asset) -> Result<()> {
         .query_map([&asset.id], |row| row.get(0))?
         .collect::<rusqlite::Result<_>>()?;
     let mut statement = conn.prepare_cached(
-        "SELECT kind, source_id, discussion_id, prompt, recipe_json, creator, created_at
+        "SELECT kind, source_id, discussion_id, prompt, recipe_json, creator, created_at,
+                cli_session, made_at
          FROM asset_sources WHERE asset_id = ?1 ORDER BY id",
     )?;
     let sources = statement
@@ -477,6 +521,8 @@ fn complete(conn: &Connection, asset: &mut Asset) -> Result<()> {
                     recipe_json: row.get(4)?,
                     creator: row.get(5)?,
                     created_at: row.get(6)?,
+                    cli_session: row.get(7)?,
+                    made_at: row.get(8)?,
                 },
             ))
         })?
@@ -502,6 +548,70 @@ pub fn get(conn: &Connection, id: &str) -> Result<Option<Asset>> {
     };
     complete(conn, &mut asset)?;
     Ok(Some(asset))
+}
+
+/// The origins of a file, named. Run on what [`redact`] left.
+pub fn origins(conn: &Connection, asset: &Asset) -> Result<Vec<AssetOrigin>> {
+    let name = |sql: &str, id: &dyn rusqlite::ToSql| -> Result<Option<String>> {
+        Ok(conn.query_row(sql, [id], |row| row.get(0)).optional()?)
+    };
+    asset
+        .sources
+        .iter()
+        .map(|source| {
+            Ok(AssetOrigin {
+                discussion_title: match &source.discussion_id {
+                    Some(id) => name("SELECT title FROM discussions WHERE id = ?1", id)?,
+                    None => None,
+                },
+                session_agent: match &source.cli_session {
+                    Some(id) => name(
+                        "SELECT agent_type FROM discussion_sessions WHERE id = ?1",
+                        id,
+                    )?,
+                    None => None,
+                },
+                source: source.clone(),
+            })
+        })
+        .collect()
+}
+
+/// A generated file that is only in its discussion.
+pub struct OlderFile {
+    pub file_id: String,
+    pub project_id: Option<String>,
+    pub disk_path: String,
+}
+
+/// Oldest first. `space`: `None` for all, `Some(None)` for General. A generation someone
+/// removed from the library is not offered again.
+pub fn older(conn: &Connection, space: Option<Option<&str>>) -> Result<Vec<OlderFile>> {
+    let mut statement = conn.prepare(
+        "SELECT f.id, d.project_id, f.disk_path
+         FROM (SELECT id AS job, context_file_id AS file FROM media_jobs
+               UNION SELECT job_id, context_file_id FROM media_job_outputs) made
+         JOIN media_jobs j ON j.id = made.job
+         JOIN context_files f ON f.id = made.file
+         JOIN discussions d ON d.id = f.discussion_id
+         WHERE j.status = 'completed' AND f.disk_path IS NOT NULL
+           AND (?1 OR d.project_id IS ?2)
+           AND (j.library_error IS NOT NULL OR j.completed_at <
+               (SELECT applied_at FROM _migrations WHERE name = '354_assets'))
+           AND NOT EXISTS (SELECT 1 FROM asset_sources s
+               WHERE s.kind = 'media_job' AND s.source_id = j.id)
+         GROUP BY f.id ORDER BY MIN(j.completed_at), f.id",
+    )?;
+    let files = statement
+        .query_map(params![space.is_none(), space.flatten()], |row| {
+            Ok(OlderFile {
+                file_id: row.get(0)?,
+                project_id: row.get(1)?,
+                disk_path: row.get(2)?,
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(files)
 }
 
 /// Keep of each origin what this reader may know.
@@ -530,6 +640,7 @@ pub fn redact(asset: &mut Asset, viewer: &Viewer) {
             source.discussion_id = None;
             source.prompt = None;
             source.recipe_json = None;
+            source.cli_session = None;
         }
     }
 }
@@ -607,13 +718,13 @@ pub fn list(conn: &Connection, filter: &AssetFilter, viewer: &Viewer) -> Result<
     {
         let word = like(word);
         sql.push_str(
-            " AND (a.name LIKE ? ESCAPE '\\'
+            " AND (a.name LIKE ? ESCAPE '\\' OR a.description LIKE ? ESCAPE '\\'
               OR EXISTS (SELECT 1 FROM asset_tags t
                   WHERE t.asset_id = a.id AND t.tag LIKE ? ESCAPE '\\')
               OR EXISTS (SELECT 1 FROM asset_sources s
                   WHERE s.asset_id = a.id AND s.prompt LIKE ? ESCAPE '\\'",
         );
-        values.extend([text(&word), text(&word), text(&word)]);
+        values.extend([text(&word), text(&word), text(&word), text(&word)]);
         if let Viewer::Agent {
             projects,
             discussions,
@@ -655,18 +766,25 @@ pub fn list(conn: &Connection, filter: &AssetFilter, viewer: &Viewer) -> Result<
     })
 }
 
-/// Rename and, when given, replace the tags.
+/// Change what is given: the name, the description, the whole list of tags.
 pub fn update(
     conn: &Connection,
     id: &str,
     name: Option<&str>,
+    description: Option<&str>,
     tags: Option<&[String]>,
     now: DateTime<Utc>,
 ) -> Result<Option<Asset>> {
     let tx = conn.unchecked_transaction()?;
     let changed = tx.execute(
-        "UPDATE assets SET name = COALESCE(?2, name), updated_at = ?3 WHERE id = ?1",
-        params![id, name.map(clean_name), now.to_rfc3339()],
+        "UPDATE assets SET name = COALESCE(?2, name),
+             description = COALESCE(?4, description), updated_at = ?3 WHERE id = ?1",
+        params![
+            id,
+            name.map(clean_name),
+            now.to_rfc3339(),
+            description.map(clean_description)
+        ],
     )?;
     if changed > 0 {
         if let Some(tags) = tags {
@@ -789,8 +907,11 @@ pub fn discussion_file(conn: &Connection, file_id: &str) -> Result<Option<Discus
     let found = conn
         .query_row(
             "SELECT f.filename, f.disk_path, f.discussion_id, f.extracted_from_asset_id,
-                    j.id, j.prompt, j.recipe_json
-             FROM context_files f LEFT JOIN media_jobs j ON j.context_file_id = f.id
+                    j.id, j.prompt, j.recipe_json, j.launch_cli_session_id,
+                    COALESCE(j.completed_at, f.created_at)
+             FROM context_files f LEFT JOIN media_jobs j ON j.id = COALESCE(
+                 (SELECT id FROM media_jobs WHERE context_file_id = f.id LIMIT 1),
+                 (SELECT job_id FROM media_job_outputs WHERE context_file_id = f.id LIMIT 1))
              WHERE f.id = ?1 AND f.disk_path IS NOT NULL",
             [file_id],
             |row| {
@@ -802,12 +923,14 @@ pub fn discussion_file(conn: &Connection, file_id: &str) -> Result<Option<Discus
                     row.get::<_, Option<String>>(4)?,
                     row.get::<_, Option<String>>(5)?,
                     row.get::<_, Option<String>>(6)?,
+                    row.get::<_, Option<i64>>(7)?,
+                    row.get::<_, Option<String>>(8)?,
                 ))
             },
         )
         .optional()?;
     Ok(found.map(
-        |(name, disk_path, discussion_id, clip, job, prompt, recipe_json)| {
+        |(name, disk_path, discussion_id, clip, job, prompt, recipe_json, cli_session, made_at)| {
             let (kind, source_id) = match (job, clip) {
                 (Some(job), _) => (AssetSourceKind::MediaJob, job),
                 (None, Some(clip)) => (AssetSourceKind::Extraction, clip),
@@ -822,6 +945,8 @@ pub fn discussion_file(conn: &Connection, file_id: &str) -> Result<Option<Discus
                     discussion_id,
                     prompt,
                     recipe_json,
+                    cli_session,
+                    made_at,
                 },
             }
         },

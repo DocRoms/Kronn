@@ -329,6 +329,7 @@ describe('Dashboard navigation', () => {
       'nav-planning',
       'nav-workflows',
       'nav-pages',
+      'nav-library',
       'nav-mcps',
       'nav-settings',
     ]);

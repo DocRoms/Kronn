@@ -760,3 +760,56 @@ async fn adding_a_content_general_holds_tells_nothing_of_who_made_it() {
         assert!(!answer.contains("\"room-g\""), "{answer}");
     }
 }
+
+#[tokio::test]
+async fn a_file_a_joined_command_line_adds_says_which_session_brought_it() {
+    let kronn = kronn().await;
+    let room: String = kronn
+        .state
+        .db
+        .with_conn(|conn| {
+            let room: String =
+                conn.query_row("SELECT id FROM discussions LIMIT 1", [], |row| row.get(0))?;
+            conn.execute(
+                "INSERT INTO discussion_sessions
+                     (id, disc_id, agent_type, session_id, role, status, joined_at, resume_token_hash)
+                 VALUES (77, ?1, 'ClaudeCode', 's', 'peer', 'active', '2026-01-01', ?2)",
+                rusqlite::params![room, ""],
+            )?;
+            let real = {
+                use sha2::Digest;
+                let digest = sha2::Sha256::digest(b"proof");
+                digest.iter().map(|b| format!("{b:02x}")).collect::<String>()
+            };
+            conn.execute(
+                "UPDATE discussion_sessions SET resume_token_hash = ?1 WHERE id = 77",
+                [real],
+            )?;
+            Ok(room)
+        })
+        .await
+        .unwrap();
+    let auth = format!("Bearer {OPERATOR}");
+    for (proof, session, creator) in [
+        ("proof", json!(77), "ClaudeCode"),
+        ("forged", Value::Null, "agent"),
+    ] {
+        let mut body = format!(
+            "--XX\r\nContent-Disposition: form-data; name=\"session_credential\"\r\n\r\n{proof}\r\n"
+        )
+        .into_bytes();
+        body.extend(multipart(None, proof, proof.as_bytes()).1);
+        let headers = [
+            ("authorization", auth.as_str()),
+            ("content-type", "multipart/form-data; boundary=XX"),
+            (AGENT_MARKER_HEADER, "1"),
+        ];
+        let (_, added) = read(kronn.send("POST", "/api/assets", &headers, body).await).await;
+        let source = &added["data"]["asset"]["sources"][0];
+        assert_eq!(source["cli_session"], session, "{added}");
+        assert_eq!(source["creator"], creator, "{added}");
+        if proof == "proof" {
+            assert_eq!(source["discussion_id"], json!(room), "{added}");
+        }
+    }
+}

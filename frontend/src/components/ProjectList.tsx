@@ -531,6 +531,7 @@ export function ProjectList({
                   key={selectedProject.id}
                   detailMode
                   project={selectedProject}
+                  projects={projects}
                   dockerRunning={dockerRunningIds.has(selectedProject.id)}
                   onDockerRunningChange={handleDockerRunningChange}
                   externalAuditLive={activeAudits.some(audit => audit.project_id === selectedProject.id)}

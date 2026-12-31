@@ -1315,7 +1315,11 @@ export type Asset = { id: string,
 /**
  * `None`: the General space.
  */
-project_id: string | null, name: string, media_type: string, size: number, sha256: string, tags: Array<string>, sources: Array<AssetSource>,
+project_id: string | null, name: string,
+/**
+ * What it is, in the words of a person or an agent.
+ */
+description: string, media_type: string, size: number, sha256: string, tags: Array<string>, sources: Array<AssetSource>,
 /**
  * Made to repeat without a seam: a resize keeps it so.
  */
@@ -1326,13 +1330,15 @@ seamless: boolean, creator: string, created_at: string, updated_at: string, };
  */
 export type AssetAdded = { asset: Asset, already_there: boolean, };
 
-export type AssetChange = { name?: string, tags?: Array<string>, };
+export type AssetChange = { name?: string, description?: string, tags?: Array<string>, };
 
 export type AssetCopy = {
 /**
  * The space to copy to; `null`: General.
  */
 project_id?: string | null, };
+
+export type AssetDetails = { asset: Asset, origins: Array<AssetOrigin>, };
 
 export type AssetFromFile = {
 /**
@@ -1357,6 +1363,15 @@ scope_mb: number,
  */
 min_free_mb: number, };
 
+/**
+ * One origin, with the names a person knows its discussion and its session by.
+ */
+export type AssetOrigin = { source: AssetSource,
+/**
+ * Absent when the discussion was deleted.
+ */
+discussion_title?: string, session_agent?: string, };
+
 export type AssetPage = { assets: Array<Asset>,
 /**
  * Pass it back as `cursor` for the next page.
@@ -1371,7 +1386,15 @@ export type AssetSource = { kind: AssetSourceKind, source_id?: string, discussio
 /**
  * What the generation was made with, as JSON.
  */
-recipe_json?: string, creator: string, created_at: string, };
+recipe_json?: string,
+/**
+ * The command-line session that asked for it or added it.
+ */
+cli_session?: number,
+/**
+ * When it was made, when that is known; `created_at` is when it was added.
+ */
+made_at?: string, creator: string, created_at: string, };
 
 /**
  * How a file came into the library.
@@ -9146,6 +9169,21 @@ traffic_tokens: number | null,
  * gap.
  */
 billable_tokens: number | null, };
+
+/**
+ * Generations the library does not hold: made before it existed, or refused by it.
+ */
+export type OlderGenerations = { files: number,
+/**
+ * At most: a content that is there twice is stored once.
+ */
+bytes: number,
+/**
+ * Known, but no longer on the disk.
+ */
+missing: number, };
+
+export type OlderImport = { added: number, refused: number, };
 
 export type OllamaHealthResponse = {
 /**

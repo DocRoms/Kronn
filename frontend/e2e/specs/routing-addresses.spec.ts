@@ -279,7 +279,7 @@ test.describe('phone discussion navigation', () => {
 
       await page.goto('/discussions');
       await expect(drawer).toBeVisible();
-      await expect(page.locator('.dash-nav-tabs a')).toHaveCount(7);
+      await expect(page.locator('.dash-nav-tabs a')).toHaveCount(8);
       const tabs = page.locator('.dash-nav a, .dash-nav button');
       await expect.poll(() => tabs.evaluateAll(items => items.every(item => {
         const rect = item.getBoundingClientRect();

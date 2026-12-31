@@ -956,6 +956,16 @@ export function buildApiMock(overrides: PartialDeep<DefaultMock> = {}): DefaultM
     assets: {
       limits: resolve({ file_mb: 250, scope_mb: 5000, min_free_mb: 2000 }),
       setLimits: resolve({ file_mb: 250, scope_mb: 5000, min_free_mb: 2000 }),
+      list: resolve({ assets: [] }),
+      details: resolve(null),
+      usage: resolve({ project_id: null, files: 0, bytes: 0, limits: { file_mb: 250, scope_mb: 5000, min_free_mb: 2000 } }),
+      update: resolve(null),
+      copy: resolve(null),
+      remove: resolve(undefined),
+      older: resolve({ files: 0, bytes: 0, missing: 0 }),
+      importOlder: resolve({ added: 0, refused: 0 }),
+      content: resolve(new Blob()),
+      upload: resolve(null),
     },
     diskApi: {
       report: resolve(null),

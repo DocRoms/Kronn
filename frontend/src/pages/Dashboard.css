@@ -172,12 +172,12 @@
 
 /* KT-2394 — a phone's bar has no room for every tab beside the bell and help:
    those share a first row with the brand, the tabs a second one, and every
-   target is at least 44px wide and tall, whatever the pointer. */
+   target is at least 44px wide and tall from 360px, whatever the pointer. */
 @media (max-width: 639px) {
   .dash-nav {
     flex-wrap: wrap;
-    /* Seven 44px tabs fit a 320px screen beside these sides. */
-    padding: var(--kr-sp-2) var(--kr-sp-3);
+    /* Eight 44px tabs fit a 360px screen beside these sides. */
+    padding: var(--kr-sp-2);
   }
 
   .dash-nav-spacer[data-mobile="true"] {
@@ -191,7 +191,10 @@
   }
 
   .dash-nav-tabs .dash-nav-btn[data-mobile="true"] {
-    flex: 1 0 44px;
+    /* On a narrower screen they get a little thinner: none is left outside. */
+    flex: 1 1 44px;
+    min-width: 0;
+    padding-inline: 0;
     min-height: 44px;
     justify-content: center;
   }
@@ -3335,6 +3338,7 @@ button.dash-badge-tech-debt {
 .project-detail-card .dash-card-body[data-detail-mode='true'][data-detail-view='code'] .project-detail-section[data-project-view='code'],
 .project-detail-card .dash-card-body[data-detail-mode='true'][data-detail-view='docker'] .project-detail-section[data-project-view='docker'],
 .project-detail-card .dash-card-body[data-detail-mode='true'][data-detail-view='git'] .project-detail-section[data-project-view='git'],
+.project-detail-card .dash-card-body[data-detail-mode='true'][data-detail-view='assets'] .project-detail-section[data-project-view='assets'],
 .project-detail-card .dash-card-body[data-detail-mode='true'][data-detail-view='resources'] .project-repository-resources[data-project-view='resources'] {
   display: block;
 }
