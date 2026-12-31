@@ -20,7 +20,8 @@ use crate::db::assets::{self, AssetFilter, NewAsset, Origin, Viewer};
 use crate::db::discussion_sessions::{self, SessionCredential};
 use crate::models::{
     ApiErrorCode, ApiResponse, Asset, AssetAdded, AssetDetails, AssetExport, AssetLimits,
-    AssetPage, AssetSourceKind, AssetUsage, OlderGenerations, OlderImport,
+    AssetPage, AssetSelection, AssetSelectionFacts, AssetSort, AssetSourceKind, AssetTagCount,
+    AssetUsage, AssetUse, AssetsDeleted, OlderGenerations, OlderImport,
 };
 use crate::AppState;
 
@@ -335,8 +336,12 @@ pub struct ListQuery {
     tag: Option<String>,
     min_size: Option<u64>,
     max_size: Option<u64>,
+    since_days: Option<u32>,
+    used: Option<AssetUse>,
+    sort: Option<AssetSort>,
     limit: Option<usize>,
     cursor: Option<String>,
+    page: Option<usize>,
 }
 
 /// GET /api/assets
@@ -348,6 +353,9 @@ pub async fn list(
     Query(query): Query<ListQuery>,
 ) -> Json<ApiResponse<AssetPage>> {
     let caller = Caller::new(bridge, scope, marker);
+    if query.used.is_some() && caller.is_agent() {
+        return Json(person_only("sees where the files of the library are used"));
+    }
     let asked = query
         .space
         .as_deref()
@@ -393,8 +401,12 @@ pub async fn list(
         tag: query.tag,
         min_size: query.min_size,
         max_size: query.max_size,
+        since_days: query.since_days,
+        used: query.used,
+        sort: query.sort.unwrap_or_default(),
         limit: query.limit.unwrap_or(50),
         cursor: query.cursor,
+        page: query.page,
     };
     let found = state
         .db
@@ -1211,6 +1223,101 @@ pub async fn delete(
     Json(match deleted {
         Ok(true) => ApiResponse::ok(()),
         Ok(false) => missing(),
+        Err(error) => refusal(&error),
+    })
+}
+
+/// More than a screen shows, less than a mistake could ask for.
+const MAX_SELECTION: usize = 1_000;
+
+fn selection(
+    caller: &Caller,
+    asked: AssetSelection,
+) -> Result<Vec<String>, (ApiErrorCode, String)> {
+    if caller.is_agent() {
+        return Err((
+            ApiErrorCode::AssetPersonOnly,
+            "only a person removes files from the library".into(),
+        ));
+    }
+    let mut ids = asked.ids;
+    ids.sort();
+    ids.dedup();
+    if ids.is_empty() || ids.len() > MAX_SELECTION {
+        return Err((
+            ApiErrorCode::AssetInvalid,
+            format!("select between 1 and {MAX_SELECTION} files"),
+        ));
+    }
+    Ok(ids)
+}
+
+/// POST /api/assets/selection — what these files weigh and where else they are found.
+pub async fn selection_facts(
+    State(state): State<AppState>,
+    caller: Caller,
+    Json(asked): Json<AssetSelection>,
+) -> Json<ApiResponse<AssetSelectionFacts>> {
+    let ids = match selection(&caller, asked) {
+        Ok(ids) => ids,
+        Err((code, why)) => return Json(ApiResponse::err_coded(code, why)),
+    };
+    let facts = state
+        .db
+        .with_read_conn(move |conn| assets::selection_facts(conn, &ids))
+        .await;
+    Json(match facts {
+        Ok(facts) => ApiResponse::ok(facts),
+        Err(error) => refusal(&error),
+    })
+}
+
+/// POST /api/assets/delete — several files; one that stays does not keep the others.
+pub async fn delete_all(
+    State(state): State<AppState>,
+    caller: Caller,
+    Json(asked): Json<AssetSelection>,
+) -> Json<ApiResponse<AssetsDeleted>> {
+    let ids = match selection(&caller, asked) {
+        Ok(ids) => ids,
+        Err((code, why)) => return Json(ApiResponse::err_coded(code, why)),
+    };
+    let done = state
+        .db
+        .with_conn(move |conn| Ok(assets::delete_all(conn, &asset_store::root()?, &ids)))
+        .await;
+    Json(match done {
+        Ok(done) => ApiResponse::ok(done),
+        Err(error) => refusal(&error),
+    })
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct TagsQuery {
+    space: Option<String>,
+}
+
+/// GET /api/assets/tags — those of one space, or of every one when none is named.
+pub async fn tags(
+    State(state): State<AppState>,
+    caller: Caller,
+    Query(query): Query<TagsQuery>,
+) -> Json<ApiResponse<Vec<AssetTagCount>>> {
+    if caller.is_agent() {
+        return Json(person_only("lists the tags of every project"));
+    }
+    let space = query.space.filter(|space| !space.is_empty());
+    let found = state
+        .db
+        .with_read_conn(move |conn| {
+            let space = space
+                .as_deref()
+                .map(|space| Some(space).filter(|space| *space != "general"));
+            assets::tags(conn, space)
+        })
+        .await;
+    Json(match found {
+        Ok(tags) => ApiResponse::ok(tags),
         Err(error) => refusal(&error),
     })
 }

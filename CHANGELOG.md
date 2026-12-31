@@ -30,6 +30,7 @@ Release notes for 0.9.3 and earlier are available in the
 - Agents: the « Media Architect » guide says how to go from a need to a picture, a texture, a video, a sound or a 3D model in the project: search first, choose the way, prepare the picture, have it approved before a long or billed run, check, file. Every agent reads it by section with `tool_manual`. A saved ComfyUI workflow says when its current version last succeeded and how long it took. (KT-2764)
 - Files: a file says which discussions and spaces hold it, and where agents exported it in your projects. A deletion says first what remains. (KT-2077)
 - Files: a 3D model (GLB) shows a picture and its number of triangles in the discussion and in the library. A click opens a view to turn and zoom, with the mouse, by touch or with the keyboard. Nothing outside the file is loaded. (KT-2762)
+- Files: the Assets page has numbered pages and says how many files there are. It filters by project, type, tag, origin, date and use, sorts, and keeps its place when you come back. Several files can be selected and deleted together. (KT-2766)
 
 ### Changed
 

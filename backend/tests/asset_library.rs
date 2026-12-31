@@ -257,6 +257,18 @@ async fn an_agent_reads_its_project_and_general_and_writes_only_its_own_space() 
             "/api/assets/limits".into(),
             Some(json!({"file_mb": 1, "scope_mb": 1, "min_free_mb": 0})),
         ),
+        (
+            "POST",
+            "/api/assets/delete".into(),
+            Some(json!({"ids": [own]})),
+        ),
+        (
+            "POST",
+            "/api/assets/selection".into(),
+            Some(json!({"ids": [own]})),
+        ),
+        ("GET", "/api/assets/tags".into(), None),
+        ("GET", "/api/assets?used=none".into(), None),
     ] {
         let answer = kronn.json(method, &path, token, body).await;
         assert_ne!(answer["success"], true, "{method} {path}: {answer}");
@@ -275,9 +287,18 @@ async fn an_agent_without_a_token_does_not_set_the_limits_nor_delete() {
         (AGENT_MARKER_HEADER, "1"),
     ];
     let limits = json!({"file_mb": 1, "scope_mb": 1, "min_free_mb": 0}).to_string();
+    let several = json!({"ids": [kept]}).to_string();
     for (method, path, body) in [
         ("PUT", "/api/assets/limits".to_string(), limits.into_bytes()),
         ("DELETE", format!("/api/assets/{kept}"), Vec::new()),
+        (
+            "POST",
+            "/api/assets/delete".into(),
+            several.clone().into_bytes(),
+        ),
+        ("POST", "/api/assets/selection".into(), several.into_bytes()),
+        ("GET", "/api/assets/tags".into(), Vec::new()),
+        ("GET", "/api/assets?used=none".into(), Vec::new()),
     ] {
         let (_, answer) = read(kronn.send(method, &path, &headers, body).await).await;
         assert_eq!(

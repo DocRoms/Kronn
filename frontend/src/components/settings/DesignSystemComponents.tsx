@@ -28,6 +28,7 @@ import { IconButton } from '../ui/IconButton';
 import { LoadingState, Skeleton } from '../ui/LoadingState';
 import { Menu, type MenuItem } from '../ui/Menu';
 import { Notice } from '../ui/Notice';
+import { Pagination } from '../ui/Pagination';
 import { SearchField } from '../ui/SearchField';
 import { Select, type SelectOption } from '../ui/Select';
 import { StatusBadge } from '../ui/StatusBadge';
@@ -166,6 +167,14 @@ function SearchFieldDemo({ t }: { t: T }) {
         <SearchField label={t('designSystem.demo.search')} showLabel size="sm" value={sm} onChange={setSm} />
       </Row>
     </>
+  );
+}
+
+function PaginationDemo({ t }: { t: T }) {
+  const [page, setPage] = useState(3);
+  const [size, setSize] = useState(50);
+  return (
+    <Pagination label={t('designSystem.demo.search')} page={page} pageSize={size} total={312} onPage={setPage} onPageSize={next => { setSize(next); setPage(1); }} />
   );
 }
 
@@ -1334,6 +1343,7 @@ const DEMOS: Record<string, (props: { t: T }) => ReactNode> = {
   statusBadge: StatusBadgeDemo,
   tabs: TabsDemo,
   searchField: SearchFieldDemo,
+  pagination: PaginationDemo,
   tooltip: TooltipDemo,
   dialog: DialogDemo,
   drawer: DrawerDemo,

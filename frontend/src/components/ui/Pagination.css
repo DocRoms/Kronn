@@ -1,0 +1,80 @@
+/* KT-2766 — Pagination. */
+
+.ui-pagination {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--kr-space-2) var(--kr-space-4);
+  color: var(--kr-text-secondary);
+  font-size: var(--kr-type-md);
+}
+
+.ui-pagination-range {
+  font-variant-numeric: tabular-nums;
+}
+
+.ui-pagination-pages {
+  display: flex;
+  align-items: center;
+  gap: var(--kr-space-1);
+}
+
+.ui-pagination-page {
+  min-width: var(--kr-control-h-md);
+  min-height: var(--kr-control-h-md);
+  padding: 0 var(--kr-space-2);
+  border: 1px solid transparent;
+  border-radius: var(--kr-radius-control);
+  background: none;
+  color: var(--kr-text-primary);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.ui-pagination-page:hover {
+  background: var(--kr-bg-hover);
+}
+
+.ui-pagination-page:focus-visible {
+  outline: 2px solid var(--kr-accent);
+  outline-offset: 2px;
+}
+
+.ui-pagination-page[aria-current] {
+  border-color: var(--kr-accent-border);
+  background: var(--kr-accent-bg);
+  font-weight: var(--kr-weight-medium);
+  cursor: default;
+}
+
+.ui-pagination-gap {
+  min-width: var(--kr-space-4);
+  text-align: center;
+}
+
+.ui-pagination-short {
+  display: none;
+  padding: 0 var(--kr-space-2);
+  color: var(--kr-text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 639px) {
+  .ui-pagination-page,
+  .ui-pagination-gap {
+    display: none;
+  }
+
+  .ui-pagination-short {
+    display: inline;
+  }
+}
+
+@media (pointer: coarse) {
+  .ui-pagination-page {
+    min-width: var(--kr-control-h-touch);
+    min-height: var(--kr-control-h-touch);
+  }
+}

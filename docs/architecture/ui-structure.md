@@ -69,7 +69,7 @@ entry is an arrival like any other.
 `[src: file: frontend/src/lib/routes.ts#settingsRedirectPath]`
 `[src: file: frontend/src/lib/revealWhenSettled.ts#revealWhenSettled]`
 `[src: file: frontend/src/lib/legacyRoutes.ts:11-49]`
-`[src: file: frontend/src/App.tsx:185-188#legacyHashToPath]`
+`[src: file: frontend/src/App.tsx:186-189#legacyHashToPath]`
 
 - **Route table** — `App` is the root route (setup gate, legacy redirect)
   and renders its outlet: the dashboard layout around its pages, or a
@@ -78,8 +78,8 @@ entry is an arrival like any other.
   `[src: file: frontend/src/router.tsx:13-17]`
   `[src: file: frontend/src/routes/appRoutes.tsx:14-31]`
   `[src: file: frontend/src/routes/dashboardRoutes.tsx#dashboardRoutes]`
-  `[src: file: frontend/src/App.tsx:213-216#Outlet]`
-  `[src: file: frontend/src/pages/Dashboard.tsx:1381-1384#Outlet]`
+  `[src: file: frontend/src/App.tsx:215-218#Outlet]`
+  `[src: file: frontend/src/pages/Dashboard.tsx:1369-1372#Outlet]`
 - **Paths** — spelled out once, in `lib/routes.ts`. Components navigate with
   `useKronnNavigate()`, never with a literal path.
   `[src: file: frontend/src/lib/routes.ts:1-8]`
@@ -180,8 +180,8 @@ Enter focuses the main landmark without changing the address. While a
 list has no selection, its translated navigation label gives screen readers
 a level-one heading. Opening an object hides that fallback and exposes the
 object title as the page heading. Settings supplies its own heading.
-[src: file: frontend/src/pages/Dashboard.tsx:787-796#dash-skip]
-[src: file: frontend/src/pages/Dashboard.tsx:1379-1381#dashboard-content]
+[src: file: frontend/src/pages/Dashboard.tsx:772-781#dash-skip]
+[src: file: frontend/src/pages/Dashboard.tsx:1367-1369#dashboard-content]
 [src: file: frontend/src/pages/Dashboard.css:773-775#dash-fallback-title]
 
 Dashboard tabs (current / planned):
@@ -209,7 +209,7 @@ the owner**: its badge counts the rows in « Vous attend » only. Its accessible
 name states the counts. It owns its polling (3 s while something moves, 15 s idle,
 once more on open and when the tab returns), so a refresh re-renders the bell and
 its panel, not the dashboard.
-[src: file: frontend/src/pages/Dashboard.tsx:900#ActivityBell]
+[src: file: frontend/src/pages/Dashboard.tsx:888#ActivityBell]
 [src: file: frontend/src/components/activity/ActivityBell.tsx#ActivityBell]
 [src: file: frontend/src/components/activity/ActivityBell.tsx:78#waitingOnOwnerCount]
 [src: file: frontend/src/components/activity/ActivityBell.css:14-44#data-running]

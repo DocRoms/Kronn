@@ -66,7 +66,7 @@ describe('components/ui stylesheets', () => {
     expect(CSS.map(c => c.file).sort()).toEqual([
       'AgentIdentity.css', 'Button.css', 'CardHeader.css', 'ConfirmDialog.css', 'CopyButton.css', 'DetailHeader.css', 'Dialog.css',
       'DiffViewer.css', 'Drawer.css', 'DrawerHeader.css', 'EmptyState.css', 'Field.css', 'FormFooter.css', 'IconButton.css',
-      'KeyValueList.css', 'ListHeader.css', 'LoadingState.css', 'LogViewer.css', 'Menu.css', 'Notice.css', 'ProgressBar.css',
+      'KeyValueList.css', 'ListHeader.css', 'LoadingState.css', 'LogViewer.css', 'Menu.css', 'Notice.css', 'Pagination.css', 'ProgressBar.css',
       'SearchField.css', 'SectionHeader.css', 'Select.css', 'StatTile.css', 'StatusBadge.css', 'Switch.css',
       'TabHeader.css', 'Table.css', 'Tabs.css', 'ThreadCard.css', 'Tooltip.css', 'headerFrame.css', 'overlay.css',
       'visuallyHidden.css',
@@ -185,7 +185,7 @@ describe('components/ui stylesheets', () => {
     expect(components.sort()).toEqual([
       'AgentIdentity.tsx', 'Button.tsx', 'CardHeader.tsx', 'ConfirmDialog.tsx', 'CopyButton.tsx', 'DetailHeader.tsx', 'Dialog.tsx',
       'DiffViewer.tsx', 'Drawer.tsx', 'DrawerHeader.tsx', 'EmptyState.tsx', 'Field.tsx', 'FormFooter.tsx', 'IconButton.tsx',
-      'KeyValueList.tsx', 'ListHeader.tsx', 'LoadingState.tsx', 'LogViewer.tsx', 'Menu.tsx', 'Notice.tsx', 'ProgressBar.tsx',
+      'KeyValueList.tsx', 'ListHeader.tsx', 'LoadingState.tsx', 'LogViewer.tsx', 'Menu.tsx', 'Notice.tsx', 'Pagination.tsx', 'ProgressBar.tsx',
       'SearchField.tsx', 'SectionHeader.tsx', 'Select.tsx', 'StatTile.tsx', 'StatusBadge.tsx', 'Switch.tsx',
       'TabHeader.tsx', 'Table.tsx', 'Tabs.tsx', 'ThreadCard.tsx', 'Tooltip.tsx',
     ]);

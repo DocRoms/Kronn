@@ -1390,6 +1390,8 @@ scope_mb: number,
  */
 min_free_mb: number, };
 
+export type AssetNotDeleted = { id: string, name: string, reason: string, };
+
 /**
  * One origin, with the names a person knows its discussion and its session by.
  */
@@ -1403,7 +1405,34 @@ export type AssetPage = { assets: Array<Asset>,
 /**
  * Pass it back as `cursor` for the next page.
  */
-next_cursor?: string, };
+next_cursor?: string,
+/**
+ * How many files answer the question, all pages together.
+ */
+total: number,
+/**
+ * The page given, from 1: the last one when a later one was asked for.
+ */
+page: number, };
+
+/**
+ * Several files at once.
+ */
+export type AssetSelection = { ids: Array<string>, };
+
+/**
+ * What deleting a selection removes, and how many of its files are found elsewhere.
+ */
+export type AssetSelectionFacts = {
+/**
+ * Those still in the library, in the order asked.
+ */
+ids: Array<string>, bytes: number, in_discussions: number, exported: number, other_spaces: number, };
+
+/**
+ * The order of the files of the library.
+ */
+export type AssetSort = "newest" | "oldest" | "name" | "largest" | "smallest";
 
 /**
  * One origin of a file. The discussion, the prompt and the recipe are left out for
@@ -1432,10 +1461,23 @@ file_id?: string, creator: string, created_at: string, };
  */
 export type AssetSourceKind = "upload" | "media_job" | "discussion_file" | "extraction" | "workflow_step" | "agent" | "copy";
 
+export type AssetTagCount = { tag: string, files: number, };
+
 /**
  * What one space holds, next to its limits.
  */
 export type AssetUsage = { project_id: string | null, files: number, bytes: number, limits: AssetLimits, };
+
+/**
+ * Where a file is found outside the library.
+ */
+export type AssetUse = "discussion" | "exported" | "none";
+
+export type AssetsDeleted = { deleted: Array<string>,
+/**
+ * Already removed by another request.
+ */
+gone: Array<string>, failed: Array<AssetNotDeleted>, };
 
 /**
  * KT-154 — `assignee: None` means "the acting agent itself": the server

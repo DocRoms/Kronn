@@ -705,3 +705,86 @@ fn a_place_written_twice_is_one_line_named_by_the_closest_project() {
         [(name("p2"), 2, 20), (None, 1, 10), (name("p1"), 1, 10)]
     );
 }
+
+#[test]
+fn numbered_pages_are_counted_ordered_and_filtered_by_age_and_use() {
+    let library = Library::new();
+    let owner = Viewer::Owner;
+    library.add(b"aa", Some("p1"), "Beta");
+    library.add(b"bbbb", None, "alpha");
+    library.add(b"c", None, "gamma");
+    let page = |page: usize, sort: AssetSort| {
+        let filter = AssetFilter {
+            limit: 2,
+            page: Some(page),
+            sort,
+            ..Default::default()
+        };
+        let found = list(&library.conn, &filter, &owner).unwrap();
+        assert!(found.next_cursor.is_none());
+        assert_eq!(found.total, 3);
+        let names: Vec<_> = found.assets.into_iter().map(|asset| asset.name).collect();
+        (found.page, names)
+    };
+    assert_eq!(
+        page(1, AssetSort::Name),
+        (1, vec!["alpha".into(), "Beta".into()])
+    );
+    assert_eq!(page(2, AssetSort::Name), (2, vec!["gamma".into()]));
+    // Past the end, as after the last files of a page were deleted: the last page.
+    assert_eq!(page(9, AssetSort::Largest), (2, vec!["gamma".into()]));
+    assert_eq!(page(1, AssetSort::Smallest).1, ["gamma", "Beta"]);
+
+    let id = |name: &str| -> String {
+        let sql = "SELECT id FROM assets WHERE name = ?1";
+        library
+            .conn
+            .query_row(sql, [name], |row| row.get(0))
+            .unwrap()
+    };
+    library
+        .conn
+        .execute(
+            "UPDATE assets SET created_at = '2020-01-01T00:00:00+00:00' WHERE name = 'gamma'",
+            [],
+        )
+        .unwrap();
+    library
+        .conn
+        .execute(
+            "INSERT INTO asset_exports (asset_id, folder, path, media_type, size_bytes, creator, exported_at)
+             VALUES (?1, '/x', 'a.png', 'image/png', 1, 'me', '2026-01-01')",
+            [id("alpha")],
+        )
+        .unwrap();
+    let named = |filter| library.names(filter, &owner);
+    let recent = AssetFilter {
+        since_days: Some(7),
+        ..Default::default()
+    };
+    assert_eq!(named(recent), ["Beta", "alpha"]);
+    let used = |used| AssetFilter {
+        used: Some(used),
+        ..Default::default()
+    };
+    assert_eq!(named(used(AssetUse::Exported)), ["alpha"]);
+    assert_eq!(named(used(AssetUse::None)), ["Beta", "gamma"]);
+    assert!(named(used(AssetUse::Discussion)).is_empty());
+
+    let tags = |space| crate::db::assets::tags(&library.conn, space).unwrap();
+    assert_eq!(tags(None)[0].files, 3);
+    assert_eq!(tags(Some(None))[0].files, 2);
+
+    let ids = [id("alpha"), id("Beta"), "gone".to_string()];
+    let facts = selection_facts(&library.conn, &ids).unwrap();
+    assert_eq!(
+        (facts.ids, facts.bytes, facts.exported),
+        (ids[..2].to_vec(), 6, 1)
+    );
+    let done = delete_all(&library.conn, library.dir.path(), &ids);
+    assert_eq!(
+        (done.deleted.len(), done.gone.len(), done.failed.len()),
+        (2, 1, 0)
+    );
+    assert_eq!(named(AssetFilter::default()), ["gamma"]);
+}

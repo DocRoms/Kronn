@@ -360,7 +360,7 @@ import type {
   DiscSearchScope,
   MediaBatchView,
   MediaOffer,
-  Asset, AssetAdded, AssetChange, AssetDetails, AssetLimits, AssetPage, AssetUsage, OlderGenerations, OlderImport,
+  Asset, AssetAdded, AssetChange, AssetDetails, AssetLimits, AssetPage, AssetSelectionFacts, AssetTagCount, AssetsDeleted, AssetUsage, OlderGenerations, OlderImport,
   MediaLocalLimit,
   MediaFramePosition,
   MediaJobOutput,
@@ -4866,7 +4866,10 @@ export const assets = {
   limits: () => api<AssetLimits>('GET', '/assets/limits'),
   setLimits: (limits: AssetLimits) => api<AssetLimits>('PUT', '/assets/limits', limits),
   /** `space`: a project id, `general`, or nothing for every space. */
-  list: (asked: { space?: string; q?: string; type?: string; source?: string; tag?: string; cursor?: string } = {}) => {
+  list: (asked: {
+    space?: string; q?: string; type?: string; source?: string; tag?: string;
+    since_days?: string; used?: string; sort?: string; page?: string; limit?: string;
+  } = {}) => {
     const query = new URLSearchParams();
     for (const [key, value] of Object.entries(asked)) if (value) query.set(key, value);
     const search = query.toString();
@@ -4879,6 +4882,10 @@ export const assets = {
   copy: (id: string, projectId: string | null) =>
     api<AssetAdded>('POST', `/assets/${encodeURIComponent(id)}/copy`, { project_id: projectId }),
   remove: (id: string) => api<void>('DELETE', `/assets/${encodeURIComponent(id)}`),
+  tags: (space: string) => api<AssetTagCount[]>('GET', `/assets/tags${space ? `?space=${encodeURIComponent(space)}` : ''}`),
+  /** What several files weigh and where else they are found, asked before deleting them. */
+  selection: (ids: string[]) => api<AssetSelectionFacts>('POST', '/assets/selection', { ids }),
+  removeAll: (ids: string[]) => api<AssetsDeleted>('POST', '/assets/delete', { ids }),
   /** The generations of discussions the library does not hold yet, and bringing them in. */
   older: (space: string | null) =>
     api<OlderGenerations>('GET', `/assets/older${space ? `?space=${encodeURIComponent(space)}` : ''}`),
