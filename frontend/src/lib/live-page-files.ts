@@ -245,3 +245,14 @@ export async function assemblePage(html: string, files: PageFiles, media = false
 
 /** Nothing in a style may end its element. */
 const closedStyle = (css: string) => css.replace(/<\/(?=style)/gi, '<\\/');
+
+/** The files that differ between an older revision and the present one (KT-2521). */
+export function filesDiffer(older: LivePageFile[] = [], now: LivePageFile[] = []) {
+  const present = new Map(now.map(file => [file.path, file.sha256]));
+  const before = new Map(older.map(file => [file.path, file.sha256]));
+  return [...new Set([...before.keys(), ...present.keys()])].sort().flatMap(path => {
+    if (before.get(path) === present.get(path)) return [];
+    const state = !before.has(path) ? 'added' as const : present.has(path) ? 'changed' as const : 'removed' as const;
+    return [{ path, state }];
+  });
+}

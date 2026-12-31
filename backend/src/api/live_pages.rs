@@ -62,6 +62,26 @@ pub(crate) fn page_html_weight_notice(bytes: usize) -> Option<String> {
     }
 }
 
+/// Base64 files above this in one write of data are accepted, and said (#893).
+const EMBEDDED_DATA_NOTICE_BYTES: usize = 1024 * 1024;
+
+pub(crate) fn embedded_data_notice<'a>(
+    values: impl IntoIterator<Item = &'a serde_json::Value>,
+) -> Option<String> {
+    let bytes: usize = values
+        .into_iter()
+        .map(crate::core::page_split::embedded)
+        .sum();
+    (bytes > EMBEDDED_DATA_NOTICE_BYTES).then(|| {
+        format!(
+            "This data holds {} of files in base64, sent whole at each opening of the Artifact. \
+             Put them in the library (asset_add) and store `kronn-asset:<id>` instead: a picture, a \
+             sound or a video names it in `src`.",
+            format_megabytes(bytes)
+        )
+    })
+}
+
 /// Binary megabytes, as the Pages UI prints them.
 fn format_megabytes(bytes: usize) -> String {
     format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
@@ -506,6 +526,8 @@ async fn save_html(
                 agent: request.created_by_agent.as_deref(),
                 base: request.base_revision_id.as_deref(),
                 from: request.from_revision_id.as_deref(),
+                made: &[],
+                whole: None,
             };
             let tx = conn.unchecked_transaction()?;
             let saved = crate::db::live_pages::save_revision_in(&tx, &id, &edit, Some(store))?;
@@ -538,6 +560,60 @@ async fn save_html(
                 None,
             ),
         },
+    }
+}
+
+/// POST /api/pages/{id}/split — what is heavy in the HTML and the data of an Artifact goes to
+/// files; without `apply`, only what would move is answered.
+pub async fn split(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(request): Json<crate::models::SplitLivePageRequest>,
+) -> Json<ApiResponse<crate::models::LivePageSplit>> {
+    let limits = state.config.read().await.asset_limits.unwrap_or_default();
+    let done = state
+        .db
+        .with_conn(move |conn| {
+            let split = crate::db::page_split::split_page(
+                conn,
+                &crate::core::asset_store::root()?,
+                limits,
+                &id,
+                request.seen.as_deref(),
+                request.created_by_agent.as_deref(),
+                crate::db::page_split::Mode {
+                    apply: request.apply,
+                    data: request.data.unwrap_or(false),
+                },
+            )?;
+            let page = crate::db::live_pages::get_live_page_summary(conn, &id)?;
+            Ok((split, page))
+        })
+        .await;
+    match done {
+        Ok((split, page)) => {
+            let data_moved = split.datasets.iter().any(|dataset| dataset.files > 0);
+            if let Some(page) = page.filter(|_| split.revision.is_some() && data_moved) {
+                let _ = state
+                    .ws_broadcast
+                    .send(crate::models::WsMessage::LivePageDataChanged {
+                        page_id: page.id,
+                        data_revision: page.data_revision,
+                    });
+            }
+            Json(ApiResponse::ok(split))
+        }
+        Err(error) => {
+            let code = if error.to_string() == "Artifact not found" {
+                ApiErrorCode::NotFound
+            } else if error.is::<crate::db::live_pages::HtmlRevisionConflict>() {
+                ApiErrorCode::Conflict
+            } else {
+                // The limits and the disk space, in words.
+                ApiErrorCode::Validation
+            };
+            Json(ApiResponse::err_coded(code, error.to_string()))
+        }
     }
 }
 
@@ -615,7 +691,14 @@ pub async fn create(
         archived: false,
         html_size_bytes: request.html.len() as u64,
     };
-    let notice = page_html_weight_notice(request.html.len());
+    let notice = page_html_weight_notice(request.html.len()).or_else(|| {
+        embedded_data_notice(
+            request
+                .datasets
+                .iter()
+                .filter_map(|data| data.initial.as_ref()),
+        )
+    });
     let revision = LivePageRevision {
         id: revision_id,
         page_id: page_id.clone(),
@@ -715,6 +798,7 @@ pub async fn add_dataset(
     Path(id): Path<String>,
     Json(dataset): Json<CreateLivePageDataset>,
 ) -> Json<ApiResponse<LivePageDataset>> {
+    let notice = embedded_data_notice(&dataset.initial);
     let revision = |conn: &rusqlite::Connection, page_id: &str| {
         crate::db::live_pages::get_live_page_summary(conn, page_id)
             .map(|page| page.map(|page| page.data_revision))
@@ -739,7 +823,7 @@ pub async fn add_dataset(
                         data_revision,
                     });
             }
-            Json(ApiResponse::ok(dataset))
+            Json(ApiResponse::ok(dataset).with_notice(notice))
         }
         Err(error) if error.to_string().contains("Artifact not found") => Json(
             ApiResponse::err_coded(ApiErrorCode::NotFound, "Artifact not found"),
@@ -897,6 +981,7 @@ pub async fn publish(
     Path(id): Path<String>,
     Json(request): Json<PublishLivePageRequest>,
 ) -> Json<ApiResponse<crate::models::PublishLivePageResult>> {
+    let notice = embedded_data_notice(request.writes.iter().map(|write| &write.value));
     let result = state
         .db
         .with_conn(move |conn| crate::db::live_pages::publish_live_page(conn, &id, &request))
@@ -904,7 +989,7 @@ pub async fn publish(
     match result {
         Ok(publication) => {
             announce_page_data_changed(&state, &publication);
-            Json(ApiResponse::ok(publication))
+            Json(ApiResponse::ok(publication).with_notice(notice))
         }
         Err(error) => {
             let message = error.to_string();

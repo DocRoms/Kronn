@@ -4,7 +4,7 @@ import { join, resolve } from 'node:path';
 
 const SRC = resolve(__dirname, '../..');
 /** The script injected in an Artifact's frame: each step is best effort there, and the page has nobody to tell. */
-const EMBEDDED = new Set(['lib/live-page-sandbox.ts']);
+const EMBEDDED = new Set(['lib/live-page-sandbox.ts', 'lib/live-page-files-runtime.ts']);
 const EMPTY = [/\bcatch\s*(?:\([^)]*\))?\s*\{\s*\}/g, /\.catch\(\s*\(?[^)=]*\)?\s*=>\s*(?:\{\s*\}|undefined|null|void 0|\[\])\s*,?\s*\)/g];
 
 /** The 1-based lines where an error is caught and dropped without a word. */

@@ -287,6 +287,14 @@ fn validate_page(page: &ArtifactBundlePage) -> Result<()> {
     Ok(())
 }
 
+/// The files of an exported page, checked, then put in the store.
+pub fn receive_files(files: &[ArtifactBundleFile]) -> Result<Vec<crate::models::LivePageFile>> {
+    if files.is_empty() {
+        return Ok(Vec::new());
+    }
+    crate::db::page_files::receive(&crate::core::asset_store::root()?, &decoded(files)?)
+}
+
 fn decoded(files: &[ArtifactBundleFile]) -> Result<Vec<(String, Vec<u8>)>> {
     use base64::Engine as _;
     files
@@ -1431,14 +1439,7 @@ fn create_imported_page(
         html: exported.html,
         created_by_agent: exported.created_by_agent,
         created_at: now,
-        files: if exported.files.is_empty() {
-            Vec::new()
-        } else {
-            crate::db::page_files::receive(
-                &crate::core::asset_store::root()?,
-                &decoded(&exported.files)?,
-            )?
-        },
+        files: receive_files(&exported.files)?,
         media: exported.media,
     };
     let datasets: Vec<_> = exported

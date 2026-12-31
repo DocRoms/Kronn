@@ -8902,6 +8902,21 @@ class LivePageToolTests(unittest.TestCase):
             },
         )
 
+    def test_page_update_html_splits_a_heavy_page_alone_in_its_call(self):
+        with mock.patch.object(self.mod, "_agent_type_for_session", return_value="Codex"), \
+             mock.patch.object(self.mod, "_http", return_value=self._env({"files": []})) as http:
+            for split, apply, data in [("preview", False, False), ("apply", True, False), ("apply_data", True, True)]:
+                self.mod.call_page_update_html({"page_id": "p/1", "split": split})
+                self.assertEqual(http.call_args.args, ("POST", "/api/pages/p%2F1/split", {
+                    "apply": apply, "data": data, "created_by_agent": "Codex"}))
+            self.mod.call_page_update_html({"page_id": "p", "split": "apply", "base_revision_id": "r1:4"})
+            self.assertEqual(http.call_args.args[2]["seen"], "r1:4")
+            http.reset_mock()
+            for wrong in ({"split": "yes"}, {"split": "apply", "html": "<p>x</p>"}):
+                with self.assertRaisesRegex(RuntimeError, "alone in its call"):
+                    self.mod.call_page_update_html({"page_id": "p", **wrong})
+            http.assert_not_called()
+
     def test_page_update_html_renames_the_slug_without_a_revision(self):
         page = {"id": "page-1", "title": "T", "slug": "team-front",
                 "slug_aliases": ["team-v2"], "project_id": None, "updated_at": "x",
@@ -8960,21 +8975,37 @@ class LivePageToolTests(unittest.TestCase):
                 picture.write(b"RIFF\xff\x00\x00\x00WEBP")
             with mock.patch.object(self.mod, "_agent_type_for_session", return_value="Codex"), \
                  mock.patch.object(self.mod, "_working_folder", return_value=os.path.realpath(folder)), \
-                 mock.patch.object(self.mod, "call_asset_add", return_value={"asset": {"id": "a-1"}}) as added, \
                  mock.patch.object(self.mod, "_http", return_value=self._env({"revision": 3})) as http:
                 self.mod.call_page_update_html({"page_id": "p", "files": [
                     {"path": "js/game.js", "from_path": "js/game.js"},
                     {"path": "img/wall.webp", "from_path": "wall.webp"}]})
                 self.assertEqual(http.call_args.args[2]["files"], [
                     {"path": "js/game.js", "content": "let é = 1;"},
-                    {"path": "img/wall.webp", "asset_id": "a-1"}])
-                added.assert_called_once_with({"path": "wall.webp"})
+                    {"path": "img/wall.webp", "base64": "UklGRv8AAABXRUJQ"}])
                 http.reset_mock()
                 for wrong in ({"path": "x.js", "from_path": "../x.js"},
                               {"path": "x.js", "from_path": "js/none.js"},
                               {"path": "x.js", "from_path": "js/game.js", "content": "y"}):
                     with self.assertRaisesRegex(RuntimeError, "page_update_html"):
-                        self.mod.call_page_update_html({"page_id": "p", "files": [wrong]})
+                        self.mod.call_page_update_html({"page_id": "p", "slug": "new", "files": [
+                            {"path": "img/wall.webp", "from_path": "wall.webp"}, wrong]})
+                http.assert_not_called()
+
+    def test_a_page_too_heavy_for_one_call_is_refused_before_any_write(self):
+        with tempfile.TemporaryDirectory() as folder:
+            for name in ("a.js", "b.js"):
+                with open(os.path.join(folder, name), "w", encoding="utf-8") as text:
+                    text.write("x" * 32)
+            both = [{"path": name, "from_path": name} for name in ("a.js", "b.js")]
+            pasted = [{"path": "c.js", "content": "\x01" * 60}]
+            for limit, value, files in (("_PAGE_FILES_MAX_BYTES", 40, both),
+                                        ("_PAGE_REQUEST_MAX_BYTES", 300, pasted)):
+                with mock.patch.object(self.mod, "_agent_type_for_session", return_value="Codex"), \
+                     mock.patch.object(self.mod, "_working_folder", return_value=os.path.realpath(folder)), \
+                     mock.patch.object(self.mod, limit, value), \
+                     mock.patch.object(self.mod, "_http") as http, \
+                     self.assertRaisesRegex(RuntimeError, "too large for one call"):
+                    self.mod.call_page_update_html({"page_id": "p", "slug": "new", "files": files})
                 http.assert_not_called()
 
     def test_a_part_of_a_page_is_changed_and_read_by_path(self):

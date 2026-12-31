@@ -32,6 +32,11 @@ Release notes for 0.9.3 and earlier are available in the
 - Files: a 3D model (GLB) shows a picture and its number of triangles in the discussion and in the library. A click opens a view to turn and zoom, with the mouse, by touch or with the keyboard. Nothing outside the file is loaded. (KT-2762)
 - Files: the Assets page has numbered pages and says how many files there are. It filters by project, type, tag, origin, date and use, sorts, and keeps its place when you come back. Several files can be selected and deleted together. (KT-2766)
 - Interface: Settings › You › Interface chooses the buttons of the menu. A new installation starts without Planning and Assets; yours keeps its menu. A page left out still opens from its links. (KT-2767)
+- Artifacts: an Artifact can be made of files: styles, scripts, data, pictures, fonts, sounds, 3D models. Each revision keeps its own, an unchanged file is stored once, and restoring or exporting an Artifact brings them along. Agents change one file or one passage without sending the whole page, and a change made on an outdated revision is refused. The limits are in Settings › System › Disk. (KT-2521)
+- Artifacts: a page names its files as any site does (`<img src>`, `<link>`, `<script>`, `fetch`) or with `kronn.file(path)`, still without any network access. Pictures load when they come near the screen, and the page says which file is missing or unreadable. (KT-2075)
+- Artifacts: a page can play video and sound when its author allows it, revision by revision; its header says so. (KT-2062)
+- Artifacts: « Split into files » in the menu of an old, heavy page shows what would move, then makes a new revision that looks the same. Agents have it too. (KT-2076)
+- Artifacts: data written with more than 1 MB of files in base64 is accepted, with a notice that says to put them in the library. (#893)
 
 ### Changed
 

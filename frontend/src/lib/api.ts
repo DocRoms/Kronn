@@ -297,6 +297,7 @@ import type {
   LivePageDetail,
   LivePageDiscussionLink,
   LivePagePublication,
+  LivePageSplit, SplitLivePageRequest,
   LivePageRevision,
   LivePageRevisionSummary,
   LivePageWorkflowLink, LivePageResource, PromoteShadowRequest, StepShadowComparison,
@@ -3638,6 +3639,9 @@ export const pages = {
     api<void>('DELETE', `/pages/${encodeURIComponent(id)}/discussions/${encodeURIComponent(discussionId)}`),
   updateHtml: (id: string, request: UpdateLivePageHtmlRequest) =>
     api<LivePageRevision>('PUT', `/pages/${encodeURIComponent(id)}/html`, request),
+  /** What is heavy in the HTML and the data goes to files; without `apply`, only said. */
+  split: (id: string, request: SplitLivePageRequest) =>
+    api<LivePageSplit>('POST', `/pages/${encodeURIComponent(id)}/split`, request),
   datasetUsage: (id: string) =>
     api<LivePageDatasetUsage[]>('GET', `/pages/${encodeURIComponent(id)}/dataset-usage`),
   deleteDataset: (id: string, name: string, force = false) =>

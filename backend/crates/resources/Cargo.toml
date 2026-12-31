@@ -20,6 +20,7 @@ full-tests = []
 test-support = ["dep:tempfile", "kronn-runtime/test-support", "kronn-conversation-store/test-support", "kronn-access/test-support", "kronn-git/test-support"]
 
 [dependencies]
+base64 = { workspace = true }
 tempfile = { workspace = true, optional = true }
 kronn-runtime = { path = "../runtime", default-features = false }
 kronn-conversation-store = { path = "../conversation-store", default-features = false }

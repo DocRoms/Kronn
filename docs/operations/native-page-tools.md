@@ -29,6 +29,9 @@ and another project's executor or token is refused under any of its slugs.
 argument (slug type, non-blank HTML, 1,000,000-byte UTF-8 limit) is checked
 before the first write, the rename runs first, and if the HTML revision then
 fails the error names the Artifact id and the slug it was already renamed to.
+`files`, `media` and `split` of `page_update_html`, and `path` of `page_get`, behave
+as in the MCP tools, without `from_path`: see
+[Files of an Artifact](../architecture/live-pages.md#files-of-an-artifact).
 `page_get` hides workflow and discussion links outside that scope.
 Creation inherits missing bindings from the current executor, refuses a
 project or origin discussion outside its scope, and derives revision

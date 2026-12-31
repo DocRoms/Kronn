@@ -1919,6 +1919,7 @@ fn imported_artifact(
 ) -> anyhow::Result<String> {
     let exported: ArtifactBundlePage = serde::Deserialize::deserialize(&document.resource)?;
     crate::api::live_pages::validate_page_html(&exported.html).map_err(anyhow::Error::msg)?;
+    let files = crate::api::artifact_portability::receive_files(&exported.files)?;
     let page_id = existing_id
         .map(str::to_string)
         .unwrap_or_else(|| Uuid::new_v4().to_string());
@@ -1955,12 +1956,14 @@ fn imported_artifact(
                 archived: Some(false),
             },
         )?;
-        crate::db::live_pages::update_live_page_html(
-            conn,
-            &page_id,
-            &exported.html,
-            exported.created_by_agent.as_deref(),
-        )?;
+        let edit = crate::db::live_pages::RevisionEdit {
+            html: Some(&exported.html),
+            whole: Some(files),
+            media: Some(exported.media),
+            agent: exported.created_by_agent.as_deref(),
+            ..Default::default()
+        };
+        crate::db::live_pages::save_revision_in(conn, &page_id, &edit, None)?;
         crate::db::live_pages::clear_live_page_datasets(conn, &page_id)?;
         for dataset in &datasets {
             crate::db::live_pages::add_live_page_dataset(conn, &page_id, dataset)?;
@@ -1992,8 +1995,8 @@ fn imported_artifact(
             html: exported.html,
             created_by_agent: exported.created_by_agent,
             created_at: document.updated_at,
-            files: Vec::new(),
-            media: false,
+            files,
+            media: exported.media,
         };
         crate::db::live_pages::create_live_page(conn, &page, &revision, &datasets, None)?;
     }
@@ -2995,6 +2998,64 @@ mod tests {
         );
         assert!(discover_repository_skills(tmp.path()).contains_key("triage"));
     }
+    /// KT-2521: the repository decides the whole page, its files and its right to play too.
+    #[test]
+    fn an_artifact_of_the_repository_comes_with_its_files() {
+        let data = tempfile::tempdir().unwrap();
+        crate::core::child_env::set_var("KRONN_DATA_DIR", data.path());
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        crate::db::migrations::run(&conn).unwrap();
+        conn.execute_batch(
+            "INSERT INTO projects (id, name, path, created_at, updated_at)
+               VALUES ('p1', 'one', '/one', '', '')",
+        )
+        .unwrap();
+        let page = |css: &str, more: &[&str], media: bool| {
+            let file =
+                |path: &str, base64: &str| serde_json::json!({ "path": path, "base64": base64 });
+            let files: Vec<_> = std::iter::once(file("a.css", css))
+                .chain(more.iter().map(|path| file(path, "bGV0IGEgPSAxOw==")))
+                .collect();
+            crate::core::repository_resources::RepositoryDocument {
+                schema_version: 1,
+                kind: ProjectRepositoryResourceKind::Artifact,
+                slug: "game".into(),
+                updated_at: Utc::now(),
+                requires: Vec::new(),
+                resource: serde_json::json!({
+                    "id": "source", "title": "Game", "slug": "game", "html": "<h1>Game</h1>",
+                    "created_by_agent": null, "datasets": [], "files": files, "media": media,
+                }),
+                redacted_fields: Vec::new(),
+            }
+        };
+        let shown = |id: &str| {
+            let revision = crate::db::live_pages::get_live_page(&conn, id)
+                .unwrap()
+                .unwrap()
+                .revision;
+            let root = crate::core::asset_store::root().unwrap();
+            let css = crate::db::page_files::text_of(&root, &revision.files[0]).unwrap();
+            (css, revision.files.len(), revision.media)
+        };
+        let id = imported_artifact(
+            &conn,
+            &page("cHtjb2xvcjpyZWR9", &["b.js"], true),
+            "p1",
+            None,
+        );
+        let id = id.unwrap();
+        assert_eq!(shown(&id), ("p{color:red}".into(), 2, true));
+        imported_artifact(
+            &conn,
+            &page("cHtjb2xvcjpibHVlfQ==", &[], false),
+            "p1",
+            Some(&id),
+        )
+        .unwrap();
+        assert_eq!(shown(&id), ("p{color:blue}".into(), 1, false));
+    }
+
     use chrono::TimeZone;
 
     #[test]

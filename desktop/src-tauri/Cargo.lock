@@ -3289,6 +3289,7 @@ name = "kronn-resources"
 version = "0.15.5"
 dependencies = [
  "anyhow",
+ "base64 0.23.1",
  "chrono",
  "chrono-tz",
  "inventory",

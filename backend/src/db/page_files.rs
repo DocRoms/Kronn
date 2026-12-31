@@ -6,6 +6,7 @@
 use std::path::Path;
 
 use anyhow::Result;
+use base64::Engine as _;
 use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::core::asset_store::{self, Received};
@@ -40,15 +41,17 @@ pub fn list(conn: &Connection, revision_id: &str) -> rusqlite::Result<Vec<LivePa
         "SELECT path, media_type, size_bytes, sha256 FROM live_page_revision_files
          WHERE revision_id = ?1 ORDER BY path",
     )?
-    .query_map([revision_id], |row| {
-        Ok(LivePageFile {
-            path: row.get(0)?,
-            media_type: row.get(1)?,
-            size_bytes: row.get::<_, i64>(2)?.max(0) as u64,
-            sha256: row.get(3)?,
-        })
-    })?
+    .query_map([revision_id], file_row)?
     .collect()
+}
+
+fn file_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<LivePageFile> {
+    Ok(LivePageFile {
+        path: row.get(0)?,
+        media_type: row.get(1)?,
+        size_bytes: row.get::<_, i64>(2)?.max(0) as u64,
+        sha256: row.get(3)?,
+    })
 }
 
 /// What `change` asks, once it asks one thing only.
@@ -56,6 +59,7 @@ enum Asked<'a> {
     Text(&'a str),
     Replace(&'a [TextReplacement]),
     Asset(&'a str),
+    Bytes(&'a str),
     Delete,
 }
 
@@ -64,11 +68,12 @@ fn asked(change: &LivePageFileChange) -> Result<Asked<'_>> {
     all.extend(change.content.as_deref().map(Asked::Text));
     all.extend(change.replace.as_deref().map(Asked::Replace));
     all.extend(change.asset_id.as_deref().map(Asked::Asset));
+    all.extend(change.base64.as_deref().map(Asked::Bytes));
     all.extend(change.delete.then_some(Asked::Delete));
     match (all.pop(), all.is_empty()) {
         (Some(one), true) => Ok(one),
         _ => refuse(format!(
-            "'{}': give exactly one of `content`, `replace`, `asset_id` and `delete`",
+            "'{}': give exactly one of `content`, `replace`, `asset_id`, `base64` and `delete`",
             change.path
         )),
     }
@@ -117,7 +122,7 @@ pub fn edited_index(
         html = match asked(change)? {
             Asked::Text(text) => text.to_string(),
             Asked::Replace(pieces) => replaced(INDEX, &html, pieces)?,
-            Asked::Asset(_) | Asked::Delete => {
+            Asked::Asset(_) | Asked::Bytes(_) | Asked::Delete => {
                 return refuse("index.html takes `content` or `replace` only")
             }
         };
@@ -142,6 +147,7 @@ pub fn carry(
     before: Vec<LivePageFile>,
     revision_id: &str,
     changes: &[LivePageFileChange],
+    made: &[crate::core::page_split::Part],
 ) -> Result<Vec<LivePageFile>> {
     let mut files = before;
     for change in changes.iter().filter(|change| !is_index(change)) {
@@ -170,11 +176,25 @@ pub fn carry(
                 )?
             }
             Asked::Asset(id) => from_library(tx, &store, project, &path, id)?,
+            Asked::Bytes(text) => {
+                let bytes = base64::engine::general_purpose::STANDARD
+                    .decode(text)
+                    .map_err(|_| PageFileRefusal(format!("'{path}' is not valid base64")))?;
+                put(&store, &path, &bytes)?
+            }
         };
         match at {
             Some(at) => files[at] = file,
             None => files.push(file),
         }
+    }
+    for part in made {
+        let Some(store) = store else {
+            return refuse("the files of this Artifact cannot be written here");
+        };
+        let file = put(&store, &part.path, &part.bytes)?;
+        files.retain(|known| known.path != file.path);
+        files.push(file);
     }
     check_whole(&files, store.map(|store| store.limits))?;
     files.sort_by(|a, b| a.path.cmp(&b.path));
@@ -377,20 +397,25 @@ pub fn find(
     let Some(page_id) = super::live_pages::resolve_live_page_id(conn, page_ref)? else {
         return Ok(None);
     };
-    let shown: Option<(String, String)> = conn
+    let shown: Option<String> = conn
         .query_row(
-            "SELECT r.id, r.html FROM live_page_revisions r
+            "SELECT r.id FROM live_page_revisions r
              JOIN live_pages p ON p.id = r.page_id
              WHERE p.id = ?1 AND r.id = COALESCE(?2, p.current_revision_id)",
             params![page_id, revision_id],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| row.get(0),
         )
         .optional()?;
-    let Some((revision, html)) = shown else {
+    let Some(revision) = shown else {
         return Ok(None);
     };
     let path = path.trim().trim_start_matches("./");
     if path.eq_ignore_ascii_case(INDEX) {
+        let html = conn.query_row(
+            "SELECT html FROM live_page_revisions WHERE id = ?1",
+            [&revision],
+            |row| row.get(0),
+        )?;
         return Ok(Some(Found::Index(html)));
     }
     if let Some(id) = path.strip_prefix(LIBRARY) {
@@ -399,9 +424,13 @@ pub fn find(
     let Ok(path) = rules::clean_path(path) else {
         return Ok(None);
     };
-    Ok(list(conn, &revision)?
-        .into_iter()
-        .find(|file| file.path == path)
+    Ok(conn
+        .prepare_cached(
+            "SELECT path, media_type, size_bytes, sha256 FROM live_page_revision_files
+             WHERE revision_id = ?1 AND path = ?2",
+        )?
+        .query_row([&revision, &path], file_row)
+        .optional()?
         .map(Found::File))
 }
 

@@ -74,6 +74,10 @@ pub struct LivePageFileChange {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub asset_id: Option<String>,
+    /// The bytes of a file that is not text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub base64: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[ts(as = "Option<bool>", optional)]
     pub delete: bool,
@@ -363,6 +367,74 @@ pub struct UpdateLivePageHtmlRequest {
     #[serde(default)]
     #[ts(optional)]
     pub base_revision_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, TS)]
+#[ts(export)]
+#[serde(deny_unknown_fields)]
+pub struct SplitLivePageRequest {
+    /// Without it, only what would move is said.
+    #[serde(default)]
+    pub apply: bool,
+    /// The files its data holds move too. Data has no revision: the earlier one is not kept.
+    #[serde(default)]
+    #[ts(optional)]
+    pub data: Option<bool>,
+    /// The `seen` of the preview, needed to apply: refused when the page changed since, or
+    /// its data when they move.
+    #[serde(default)]
+    #[ts(optional)]
+    pub seen: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub created_by_agent: Option<String>,
+}
+
+/// What moves out of an Artifact, before and after.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct LivePageSplit {
+    /// What was looked at: to send back with `apply`.
+    pub seen: String,
+    #[ts(type = "number")]
+    pub html_before: u64,
+    #[ts(type = "number")]
+    pub html_after: u64,
+    /// Files of the Artifact made from its HTML.
+    pub files: Vec<LivePageSplitFile>,
+    /// Seen without `apply`; with it, only when `data` was asked.
+    pub datasets: Vec<LivePageDatasetSplit>,
+    /// The new revision. Absent: nothing was saved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub revision: Option<LivePageRevision>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct LivePageSplitFile {
+    pub path: String,
+    #[ts(type = "number")]
+    pub size_bytes: u64,
+    /// What a script still carries in base64: only its author can make it read a file.
+    #[ts(type = "number")]
+    pub raw_base64_bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct LivePageDatasetSplit {
+    pub name: String,
+    /// Files moved to the library; the data names each `kronn-asset:<id>`.
+    pub files: u32,
+    #[ts(type = "number")]
+    pub bytes_before: u64,
+    #[ts(type = "number")]
+    pub bytes_after: u64,
+    /// Files in base64 left in place: they do not say what they are, and the page's own
+    /// code reads them. They move once that code reads a file.
+    #[ts(type = "number")]
+    pub raw_base64_bytes: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]

@@ -42,11 +42,11 @@ pub(super) fn declarations() -> Vec<Value> {
             "slug":{"type":"string","description":"Optional ASCII slug."},
             "project_id":{"type":"string","description":"Default: the current scope."},
             "discussion_id":{"type":"string","description":"Default: the current room."},
-            "html":{"type":"string","description":concat!("Complete self-contained HTML. ", dataset_view!())},
+            "html":{"type":"string","description":concat!("Complete HTML. ", dataset_view!())},
             "media":{"type":"boolean"},
             "datasets":{"type":"array","description":"For a standalone summary always send an empty array []. Declare named datasets only for data updates via PublishPageData.","items":{"type":"object","properties":dataset,"required":["name","kind"]}}
         }), json!(["title","html","datasets"])),
-        ("page_update_html", "page_get first. New immutable revision; datasets and history stay. Whole html, or files to change a part. slug renames. HTTP(S) links need target=\"_blank\" for Kronn's relay. Read tool_manual.", json!({"page_id":selector,"html":{"type":"string","description":concat!("Complete HTML document. ", dataset_view!())},"files":{"type":"array","items":{"type":"object"}},"media":{"type":"boolean"},"base_revision_id":{"type":"string"},"slug":{"type":"string"}}), json!(["page_id"])),
+        ("page_update_html", "page_get first. New revision; datasets and history stay. Whole html, or files for a part. slug renames. HTTP(S) links need target=\"_blank\" for Kronn's relay. Read tool_manual.", json!({"page_id":selector,"html":{"type":"string","description":dataset_view!()},"files":{"type":"array","items":{"type":"object"}},"media":{"type":"boolean"},"split":{"type":"string"},"base_revision_id":{"type":"string"},"slug":{"type":"string"}}), json!(["page_id"])),
         ("page_add_dataset", concat!("Attach a dataset so PublishPageData can write to it. Idempotent on name+kind; reusing a name with another kind conflicts. ", dataset_view!()), add_dataset, json!(["page_id","name","kind"]))
     ].into_iter().map(|(name,description,properties,required)| json!({"type":"function","function":{"name":name,"description":description,"parameters":{"type":"object","properties":properties,"required":required}}})).collect()
 }
@@ -136,6 +136,46 @@ fn page_edit_of(arguments: &Value) -> Result<(), &'static str> {
 const OUT_OF_SCOPE: &str = "Artifact is not available in this scope; use page_list";
 
 impl KronnToolExecutor {
+    async fn split_page(&self, call: &ToolCall, id: String, scope: Option<String>) -> ToolOutcome {
+        let text = |name: &str| call.arguments[name].as_str();
+        let alone = call.arguments.as_object().is_some_and(|given| {
+            given.iter().all(|(name, value)| {
+                value.is_null()
+                    || matches!(
+                        name.as_str(),
+                        "page_id" | "id" | "split" | "base_revision_id"
+                    )
+            })
+        });
+        let (apply, data) = match text("split") {
+            Some("apply") if alone => (true, false),
+            Some("apply_data") if alone => (true, true),
+            Some("preview") if alone => (false, false),
+            _ => {
+                return fail(
+                    call,
+                    "page_update_html: 'split' is 'preview', 'apply' or 'apply_data', alone in its call",
+                )
+            }
+        };
+        let id = match self.page_in_scope(id, scope).await {
+            Ok(id) => id,
+            Err(error) => return fail(call, error),
+        };
+        let request = crate::models::SplitLivePageRequest {
+            apply,
+            data: Some(data),
+            seen: text("base_revision_id").map(str::to_string),
+            created_by_agent: self
+                .actor_type
+                .as_ref()
+                .map(crate::db::discussions::format_agent_type),
+        };
+        let Json(response) =
+            live_pages::split(State(self.state.clone()), Path(id), Json(request)).await;
+        unwrap_api_noticed(call, response)
+    }
+
     /// The text of one file of a page.
     async fn page_file(&self, call: &ToolCall, id: String) -> ToolOutcome {
         use crate::db::page_files::{self, Found};
@@ -333,6 +373,9 @@ impl KronnToolExecutor {
                     Ok(id) => id,
                     Err(error) => return fail(call, error),
                 };
+                if call.name == "page_update_html" && !call.arguments["split"].is_null() {
+                    return self.split_page(call, id, scope).await;
+                }
                 // Every argument is checked before the first write.
                 let edit = if call.name == "page_update_html" {
                     match page_edit(&call.arguments) {
@@ -488,7 +531,7 @@ impl KronnToolExecutor {
                         };
                         let Json(response) =
                             live_pages::add_dataset(state, Path(id), Json(dataset)).await;
-                        unwrap_api(call, response.success, response.data, response.error)
+                        unwrap_api_noticed(call, response)
                     }
                 }
             }
@@ -510,4 +553,4 @@ macro_rules! artifact_manual {
 
 pub(super) const CREATE_MANUAL: &str = artifact_manual!("Before composing, read the workflow guide: tool_manual({tool: \"workflow-architect\"}), then the sections you need. Artifact HTML is a complete self-contained document rendered without network access. Declare snapshot, time_series or collection datasets; an empty array creates standalone HTML. initial values support mock design; max_points and max_age_days bound retention. Missing project/discussion bindings inherit the current scope; explicit bindings follow the MCP contract. Artifacts are shared destinations. Use the returned id in PublishPageData.page_publish.page_id. Read data from window.KronnPageData and the kronn:page-data CustomEvent, whose detail is the same object: each declared dataset is `datasets.<name>`: `current` holds a snapshot or collection value, `points` the time-series observations as `{observed_at, value}`. Inline action buttons follow the page_update_html manual.");
 
-pub(super) const UPDATE_MANUAL: &str = artifact_manual!("Replace the whole HTML document with html, or change a part with files; datasets and publication history survive. files is a list, applied all together or not at all, in one new revision. Each entry has a path and exactly one of: content (the whole text), replace ([{old, new}], each old found exactly once in the present text), asset_id (a file of the library of the Artifact's project or of General: pictures, sounds, fonts, models), delete: true. Example: {page_id, base_revision_id, files: [{path: \"index.html\", replace: [{old: \"<h1>One</h1>\", new: \"<h1>Two</h1>\"}]}, {path: \"css/style.css\", content: \"h1{color:navy}\"}, {path: \"img/wall.webp\", asset_id: \"<library id>\"}]}. Files not named are kept, also when you send html alone. index.html is the page itself and the only HTML file. media: true lets the Artifact play video and sound, from its files or from data: URIs; it stays so until media: false, and the person sees it. Ask for it only when something plays. Prefer replace to sending a long text again. base_revision_id is current_revision_id of page_get: the save is refused if someone saved since. page_get({page_id, path}) reads one text file. Keep stable data-action-id and data-kronn-action references across revisions to preserve launch history. An inline action pairs a visible data-kronn-action=\"stable-ref\" element with an inert <script type=\"application/kronn-action\" data-action-id=\"stable-ref\"> JSON block. References are 1–256 URL-safe [A-Za-z0-9._~-] characters. JSON: {kind,target_id,project_id?,values?}; kind is quick_prompt, quick_api, quick_exec or workflow. Discover real target ids first. Artifact values may use provenance dynamic_binding and source_ref <page.title>, <page.dataset.summary.owner> or <page.dataset.tickets.find(key).id>. data-kronn-bindings is a JSON selector map keyed by variable name, one button per row sharing one block. A user_input value with source_ref starts from the row and stays editable. Never embed secrets or resolved environment values. The sandbox emits intentions; only the native card's explicit human launch executes them. Style data-kronn-action-state (launching, running, succeeded, failed, preflight_failed); data-kronn-action-launch identifies the latest launch. A running row cannot launch twice; clicking it reopens its run. Other clicks offer a fresh attempt with prior history available. A Quick Prompt succeeds once its agent answers. To dress the native card, add one <script type=\"application/json\" kronn-action-skin> block of tokens (colours, radius, border-width, font) with optional light and dark overrides; Kronn drops any token that fails contrast and never lets the Page change a label or the Launch button.");
+pub(super) const UPDATE_MANUAL: &str = artifact_manual!("Replace the whole HTML document with html, or change a part with files; datasets and publication history survive. files is a list, applied all together or not at all, in one new revision. Each entry has a path and exactly one of: content (the whole text), replace ([{old, new}], each old found exactly once in the present text), asset_id (a file of the library of the Artifact's project or of General: pictures, sounds, fonts, models), delete: true. Example: {page_id, base_revision_id, files: [{path: \"index.html\", replace: [{old: \"<h1>One</h1>\", new: \"<h1>Two</h1>\"}]}, {path: \"css/style.css\", content: \"h1{color:navy}\"}, {path: \"img/wall.webp\", asset_id: \"<library id>\"}]}. Files not named are kept, also when you send html alone. index.html is the page itself and the only HTML file. split: \"preview\" says what is heavy in an old single-file Artifact (styles, scripts, pictures in base64) and split: \"apply\" moves the HTML's to files, in a new revision that looks the same, with the preview's `seen` as base_revision_id; \"apply_data\" moves those of its datasets too, which has no way back: first check that the page's code uses them only as the src of a picture, a sound or a video; alone in its call. media: true lets the Artifact play video and sound, from its files or from data: URIs; it stays so until media: false, and the person sees it. Ask for it only when something plays. Prefer replace to sending a long text again. base_revision_id is current_revision_id of page_get: the save is refused if someone saved since. page_get({page_id, path}) reads one text file. Keep stable data-action-id and data-kronn-action references across revisions to preserve launch history. An inline action pairs a visible data-kronn-action=\"stable-ref\" element with an inert <script type=\"application/kronn-action\" data-action-id=\"stable-ref\"> JSON block. References are 1–256 URL-safe [A-Za-z0-9._~-] characters. JSON: {kind,target_id,project_id?,values?}; kind is quick_prompt, quick_api, quick_exec or workflow. Discover real target ids first. Artifact values may use provenance dynamic_binding and source_ref <page.title>, <page.dataset.summary.owner> or <page.dataset.tickets.find(key).id>. data-kronn-bindings is a JSON selector map keyed by variable name, one button per row sharing one block. A user_input value with source_ref starts from the row and stays editable. Never embed secrets or resolved environment values. The sandbox emits intentions; only the native card's explicit human launch executes them. Style data-kronn-action-state (launching, running, succeeded, failed, preflight_failed); data-kronn-action-launch identifies the latest launch. A running row cannot launch twice; clicking it reopens its run. Other clicks offer a fresh attempt with prior history available. A Quick Prompt succeeds once its agent answers. To dress the native card, add one <script type=\"application/json\" kronn-action-skin> block of tokens (colours, radius, border-width, font) with optional light and dark overrides; Kronn drops any token that fails contrast and never lets the Page change a label or the Launch button.");
