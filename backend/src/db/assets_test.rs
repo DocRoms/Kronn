@@ -478,7 +478,15 @@ fn only_what_is_nowhere_in_the_library_is_an_older_generation() {
             .unwrap();
     }
     library
-        .add_from(b"held", Some("p1"), "held", made_from("held", "d", "p"))
+        .add_from(
+            b"held",
+            Some("p1"),
+            "held",
+            Origin {
+                file_id: Some("held".into()),
+                ..made_from("held", "d", "p")
+            },
+        )
         .unwrap();
     let ids = |space| -> Vec<String> {
         older(&library.conn, space)
@@ -490,6 +498,104 @@ fn only_what_is_nowhere_in_the_library_is_an_older_generation() {
     assert_eq!(ids(None), ["old", "old-general", "refused"]);
     assert_eq!(ids(Some(None)), ["old-general"]);
     assert_eq!(ids(Some(Some("p1"))), ["old", "refused"]);
+}
+
+#[test]
+fn each_file_of_a_generation_is_offered_until_it_is_kept_or_removed() {
+    let library = Library::new();
+    let conn = &library.conn;
+    // Made in the morning, the library installed at noon: dates written two ways.
+    conn.execute_batch(
+        "INSERT INTO discussions (id, title, project_id, created_at, updated_at)
+         VALUES ('d', 'Room', 'p1', '', '');
+         UPDATE _migrations SET applied_at = '2026-12-30 12:00:00' WHERE name = '354_assets';
+         INSERT INTO context_files (id, discussion_id, filename, disk_path)
+         VALUES ('light', 'd', 'light', '/x/light'), ('full', 'd', 'full', '/x/full'),
+                ('later', 'd', 'later', '/x/later');
+         INSERT INTO media_jobs (id, modality, connection_id, model, prompt, status, scheduled_at,
+             deadline_at, created_at, updated_at, completed_at, context_file_id)
+         VALUES ('two', 'image', 'c', 'm', 'p', 'completed', '', '', '', '',
+                 '2026-12-30T09:00:00+00:00', 'light'),
+                ('one', 'image', 'c', 'm', 'p', 'completed', '', '', '', '',
+                 '2026-12-30T13:00:00+00:00', 'later');
+         INSERT INTO media_job_outputs (job_id, position, name, kind, context_file_id)
+         VALUES ('two', 0, 'light', 'file', 'light'), ('two', 1, 'full', 'file', 'full');",
+    )
+    .unwrap();
+    let offered = || -> Vec<String> {
+        let files = older(conn, None).unwrap();
+        files.into_iter().map(|file| file.file_id).collect()
+    };
+    let keep = |file: &str| {
+        let origin = discussion_file(conn, file).unwrap().unwrap().origin;
+        library.add_from(file.as_bytes(), Some("p1"), file, origin)
+    };
+    assert_eq!(offered(), ["full", "light"]);
+    let light = keep("light").unwrap().asset;
+    assert_eq!(offered(), ["full"]);
+    let full = keep("full").unwrap().asset;
+    assert!(offered().is_empty());
+    assert!(keep("full").unwrap().already_there);
+    assert_eq!(get(conn, &full.id).unwrap().unwrap().sources.len(), 1);
+    // Removed on purpose, even though it is older than the library.
+    assert!(delete(conn, library.dir.path(), &light.id).unwrap());
+    assert!(offered().is_empty());
+}
+
+#[test]
+fn a_file_that_does_not_say_which_one_it_is_is_told_by_its_content() {
+    let library = Library::new();
+    let conn = &library.conn;
+    conn.execute_batch(
+        "INSERT INTO discussions (id, title, project_id, created_at, updated_at)
+         VALUES ('d', 'Room', 'p1', '', '');
+         INSERT INTO context_files (id, discussion_id, filename, disk_path)
+         VALUES ('a', 'd', 'a', '/x/a'), ('b', 'd', 'b', '/x/b');
+         INSERT INTO media_jobs (id, modality, connection_id, model, prompt, status, scheduled_at,
+             deadline_at, created_at, updated_at, completed_at, context_file_id, library_error)
+         VALUES ('two', 'image', 'c', 'm', 'p', 'completed', '', '', '', '',
+                 '2026-12-30T09:00:00+00:00', 'a', 'full');
+         INSERT INTO media_job_outputs (job_id, position, name, kind, context_file_id)
+         VALUES ('two', 0, 'a', 'file', 'a'), ('two', 1, 'b', 'file', 'b');",
+    )
+    .unwrap();
+    // The second one was kept, before the library wrote which.
+    let kept = library
+        .add_from(b"second", Some("p1"), "b", made_from("two", "d", "p"))
+        .unwrap()
+        .asset;
+    let offered = || -> Vec<(String, bool)> {
+        let files = older(conn, None).unwrap();
+        files
+            .into_iter()
+            .map(|file| (file.file_id, file.maybe_of.is_some()))
+            .collect()
+    };
+    assert_eq!(offered(), [("a".into(), true), ("b".into(), true)]);
+    assert!(!settle(conn, "two", "a", "another content").unwrap());
+    assert!(settle(conn, "two", "b", &kept.sha256).unwrap());
+    assert_eq!(offered(), [("a".into(), false)]);
+
+    // An import takes the project out and puts it back: nothing is forgotten.
+    let export = AssetExport {
+        project_name: None,
+        folder: "/code".into(),
+        path: "b.glb".into(),
+        media_type: "model/gltf-binary".into(),
+        size: 6,
+        width: None,
+        height: None,
+        creator: "ClaudeCode".into(),
+        cli_session: None,
+        times: 1,
+        exported_at: "2026-12-31T00:00:00+00:00".into(),
+    };
+    note_export(conn, &kept.id, &export).unwrap();
+    note_export(conn, &kept.id, &export).unwrap();
+    let aside = set_aside(conn, &["p1".into()]).unwrap();
+    put_back(conn, &aside).unwrap();
+    assert_eq!(offered(), [("a".into(), false)]);
+    assert_eq!(exports(conn, &kept.id).unwrap()[0].times, 2);
 }
 
 #[test]
@@ -508,4 +614,94 @@ fn a_generation_brought_in_late_keeps_its_own_date() {
     let named = origins(&library.conn, &asset).unwrap();
     assert_eq!(named[0].discussion_title, None);
     assert_eq!(named[0].source.discussion_id.as_deref(), Some("gone"));
+}
+
+#[test]
+fn a_file_says_which_discussions_and_spaces_hold_it() {
+    let library = Library::new();
+    let conn = &library.conn;
+    conn.execute_batch(
+        "INSERT INTO discussions (id, title, project_id, created_at, updated_at)
+         VALUES ('d1', 'One', 'p1', '', ''), ('d2', 'Two', NULL, '', '');
+         INSERT INTO context_files (id, discussion_id, filename, original_size, disk_path) VALUES
+             ('same-1', 'd1', 'a', 4, '/a'), ('same-1b', 'd1', 'b', 4, '/b'),
+             ('same-2', 'd2', 'c', 4, '/c'), ('other', 'd2', 'd', 4, '/d'),
+             ('longer', 'd2', 'e', 5, '/e'), ('text', 'd2', 'f', 4, NULL);",
+    )
+    .unwrap();
+    let asset = library
+        .add_from(b"wall", Some("p1"), "wall", made_from("job", "d1", "p"))
+        .unwrap()
+        .asset;
+    copy_to(conn, &asset.id, None, "user", LIMITS, Utc::now()).unwrap();
+    let mut asked: Vec<String> = to_compare(conn, &asset)
+        .unwrap()
+        .into_iter()
+        .map(|(id, _)| id)
+        .collect();
+    asked.sort();
+    assert_eq!(asked, ["other", "same-1", "same-1b", "same-2"]);
+    let hash = |id: &str| (id.to_string(), asset.sha256.clone());
+    let mut hashes = vec![hash("same-1"), hash("same-1b"), hash("same-2")];
+    hashes.push(("other".into(), "not it".into()));
+    note_hashes(conn, &hashes).unwrap();
+    assert!(to_compare(conn, &asset).unwrap().is_empty());
+    let titles = || -> Vec<String> {
+        let found = discussions_with(conn, &asset.sha256).unwrap();
+        let mut titles: Vec<String> = found.into_iter().map(|place| place.title).collect();
+        titles.sort();
+        titles
+    };
+    assert_eq!(titles(), ["One", "Two"]);
+    conn.execute("DELETE FROM discussions WHERE id = 'd1'", [])
+        .unwrap();
+    assert_eq!(titles(), ["Two"]);
+    assert_eq!(other_spaces(conn, &asset).unwrap(), [None]);
+}
+
+#[test]
+fn a_place_written_twice_is_one_line_named_by_the_closest_project() {
+    let library = Library::new();
+    let conn = &library.conn;
+    conn.execute_batch(
+        "UPDATE projects SET path = '/code/site' WHERE id = 'p1';
+         UPDATE projects SET path = '/code/site/game' WHERE id = 'p2';",
+    )
+    .unwrap();
+    let asset = library.add(b"wall", Some("p1"), "wall");
+    let write = |folder: &str, path: &str, size: u64, at: &str| {
+        let export = AssetExport {
+            project_name: None,
+            folder: folder.into(),
+            path: path.into(),
+            media_type: "image/webp".into(),
+            size,
+            width: Some(512),
+            height: None,
+            creator: "ClaudeCode".into(),
+            cli_session: Some(524),
+            times: 1,
+            exported_at: at.into(),
+        };
+        note_export(conn, &asset.id, &export).unwrap();
+    };
+    write("/code/site/game", "a.webp", 10, "2026-01-01");
+    write("/code/site/.kronn/w", "a.webp", 10, "2026-01-02");
+    write("/code/site-two", "a.webp", 10, "2026-01-03");
+    write("/code/site/game", "a.webp", 20, "2026-01-04");
+    let names: Vec<(Option<String>, u32, u64)> = exports(conn, &asset.id)
+        .unwrap()
+        .into_iter()
+        .map(|export| (export.project_name, export.times, export.size))
+        .collect();
+    let name = |id: &str| -> Option<String> {
+        conn.query_row("SELECT name FROM projects WHERE id = ?1", [id], |row| {
+            row.get(0)
+        })
+        .ok()
+    };
+    assert_eq!(
+        names,
+        [(name("p2"), 2, 20), (None, 1, 10), (name("p1"), 1, 10)]
+    );
 }

@@ -19,8 +19,8 @@ use crate::core::bridge_token::{AgentMark, BridgeCaller, ReadScope};
 use crate::db::assets::{self, AssetFilter, NewAsset, Origin, Viewer};
 use crate::db::discussion_sessions::{self, SessionCredential};
 use crate::models::{
-    ApiErrorCode, ApiResponse, Asset, AssetAdded, AssetDetails, AssetLimits, AssetPage,
-    AssetSourceKind, AssetUsage, OlderGenerations, OlderImport,
+    ApiErrorCode, ApiResponse, Asset, AssetAdded, AssetDetails, AssetExport, AssetLimits,
+    AssetPage, AssetSourceKind, AssetUsage, OlderGenerations, OlderImport,
 };
 use crate::AppState;
 
@@ -209,15 +209,20 @@ impl Caller {
     }
 }
 
-/// Who brings a file in. A joined command line proves its session with the credential
-/// it holds; without it the file is still added, by an agent nobody can name.
-fn sign(
+/// Whether this launch may write files: what is exported is asked for to be written.
+pub fn launch_writes(scope: &Scope) -> bool {
+    scope
+        .as_ref()
+        .is_some_and(|Extension(scope)| scope.grant.scope.writes_files)
+}
+
+/// The session a joined command line proves with the credential it holds, with its agent
+/// and its discussion.
+fn proven(
     conn: &Connection,
     caller: &Caller,
     credential: Option<&SessionCredential>,
-    creator: &mut String,
-    origin: &mut Origin,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<Option<(i64, String, String)>> {
     let session = match credential {
         Some(credential) if caller.is_agent() => {
             discussion_sessions::launch_owner(conn, Some(credential), None)?
@@ -225,13 +230,26 @@ fn sign(
         _ => None,
     };
     let Some(session) = session else {
+        return Ok(None);
+    };
+    Ok(Some(conn.query_row(
+        "SELECT id, agent_type, disc_id FROM discussion_sessions WHERE id = ?1",
+        [session],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    )?))
+}
+
+/// Who brings a file in. Without a proof it is still added, by an agent nobody can name.
+fn sign(
+    conn: &Connection,
+    caller: &Caller,
+    credential: Option<&SessionCredential>,
+    creator: &mut String,
+    origin: &mut Origin,
+) -> anyhow::Result<()> {
+    let Some((session, agent, room)) = proven(conn, caller, credential)? else {
         return Ok(());
     };
-    let (agent, room): (String, String) = conn.query_row(
-        "SELECT agent_type, disc_id FROM discussion_sessions WHERE id = ?1",
-        [session],
-        |row| Ok((row.get(0)?, row.get(1)?)),
-    )?;
     *creator = agent;
     // What a generation says of itself is not replaced by who kept its file.
     if origin.kind != AssetSourceKind::MediaJob {
@@ -436,15 +454,179 @@ pub async fn details(
         Ok(None) => return Json(missing()),
         Err(error) => return Json(refusal(&error)),
     };
+    // The rest names discussions and folders this caller may not know.
+    let whole = matches!(caller.viewer(None), Viewer::Owner);
+    let checking = match compare(&state, &asset, whole).await {
+        Ok(checking) => checking,
+        Err(error) => return Json(refusal(&error)),
+    };
     let found = state
         .db
         .with_read_conn(move |conn| {
             let origins = assets::origins(conn, &asset)?;
-            Ok(AssetDetails { asset, origins })
+            let (discussions, spaces, exports) = if whole {
+                (
+                    assets::discussions_with(conn, &asset.sha256)?,
+                    assets::other_spaces(conn, &asset)?,
+                    assets::exports(conn, &asset.id)?,
+                )
+            } else {
+                Default::default()
+            };
+            Ok(AssetDetails {
+                asset,
+                origins,
+                discussions,
+                checking,
+                spaces,
+                exports,
+            })
         })
         .await;
     Json(match found {
         Ok(details) => ApiResponse::ok(details),
+        Err(error) => refusal(&error),
+    })
+}
+
+/// What one request reads of the attachments that may be this file. A larger file is
+/// read alone.
+const COMPARED_BYTES: u64 = 256 * 1_000_000;
+
+/// Read the attachments of the same size that were never compared. `true`: some remain.
+async fn compare(state: &AppState, asset: &Asset, whole: bool) -> anyhow::Result<bool> {
+    if !whole {
+        return Ok(false);
+    }
+    let (wanted, size) = (asset.clone(), asset.size);
+    let files = state
+        .db
+        .with_read_conn(move |conn| assets::to_compare(conn, &wanted))
+        .await?;
+    if files.is_empty() {
+        return Ok(false);
+    }
+    let (hashes, remain) =
+        tokio::task::spawn_blocking(move || compare_files(files, size, COMPARED_BYTES)).await?;
+    state
+        .db
+        .with_conn(move |conn| assets::note_hashes(conn, &hashes))
+        .await?;
+    Ok(remain)
+}
+
+/// The hashes taken within `budget` bytes, and whether files remain. Each one tried is
+/// settled, so that the next request goes on instead of starting again.
+fn compare_files(
+    files: Vec<(String, String)>,
+    size: u64,
+    budget: u64,
+) -> (Vec<(String, String)>, bool) {
+    let (mut hashes, mut read) = (Vec::new(), 0u64);
+    for (file, path) in files {
+        let path = std::path::Path::new(&path);
+        // One that is gone costs nothing, and is looked for again another time.
+        if !path.is_file() {
+            continue;
+        }
+        if read > 0 && read.saturating_add(size) > budget {
+            return (hashes, true);
+        }
+        read = read.saturating_add(size.max(1));
+        let hash = asset_store::hash_of(path, size).ok().flatten();
+        hashes.push((file, hash.unwrap_or_default()));
+    }
+    (hashes, false)
+}
+
+/// A place as the bridge writes it: `a/b.webp`, under the folder it names.
+fn is_place(folder: &str, path: &str) -> bool {
+    let drive = |text: &str| text.as_bytes().get(1) == Some(&b':');
+    let rooted = matches!(folder.as_bytes(), [letter, b':', b'\\' | b'/', ..] if letter.is_ascii_alphabetic());
+    (folder.starts_with('/') || folder.starts_with("\\\\") || rooted)
+        && !path.contains('\\')
+        && !drive(path)
+        && path.split('/').all(|part| !matches!(part, "" | "." | ".."))
+}
+
+/// What the writer of an exported file says of it.
+#[derive(Deserialize)]
+pub struct AssetWritten {
+    folder: String,
+    path: String,
+    size: u64,
+    media_type: String,
+    #[serde(default)]
+    width: Option<u32>,
+    #[serde(default)]
+    height: Option<u32>,
+    #[serde(default)]
+    session_credential: Option<SessionCredential>,
+}
+
+/// POST /api/assets/{id}/exported — the file is written; keep where.
+pub async fn exported(
+    State(state): State<AppState>,
+    bridge: Bridge,
+    scope: Scope,
+    marker: AgentMark,
+    Path(id): Path<String>,
+    Json(written): Json<AssetWritten>,
+) -> Json<ApiResponse<()>> {
+    if bridge.is_some() && !launch_writes(&scope) {
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::AssetReadOnly,
+            "this launch may not write files in the project",
+        ));
+    }
+    let shown =
+        |text: &str| !text.is_empty() && text.len() <= 4_096 && !text.chars().any(char::is_control);
+    if !(shown(&written.folder)
+        && shown(&written.path)
+        && shown(&written.media_type)
+        && is_place(&written.folder, &written.path)
+        && i64::try_from(written.size).is_ok())
+    {
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::AssetInvalid,
+            "folder, path and media_type are the ones of the written file",
+        ));
+    }
+    let caller = Caller::new(bridge, scope, marker);
+    match readable(&state, &caller, &id).await {
+        Ok(Some(_)) => {}
+        Ok(None) => return Json(missing()),
+        Err(error) => return Json(refusal(&error)),
+    }
+    let kept = state
+        .db
+        .with_conn(move |conn| {
+            let session = proven(conn, &caller, written.session_credential.as_ref())?;
+            let (creator, cli_session) = match session {
+                Some((session, agent, _)) => (agent, Some(session)),
+                None => (caller.name(), None),
+            };
+            assets::note_export(
+                conn,
+                &id,
+                &AssetExport {
+                    project_name: None,
+                    folder: written.folder,
+                    path: written.path,
+                    media_type: written.media_type,
+                    size: written.size,
+                    width: written.width,
+                    height: written.height,
+                    creator,
+                    cli_session,
+                    times: 1,
+                    exported_at: Utc::now().to_rfc3339(),
+                },
+            )
+        })
+        .await;
+    Json(match kept {
+        Ok(()) => ApiResponse::ok(()),
         Err(error) => refusal(&error),
     })
 }
@@ -470,22 +652,47 @@ async fn older_files(
             )
         })
         .await?;
-    Ok(tokio::task::spawn_blocking(move || {
-        let mut found = OlderGenerations::default();
-        let mut there = Vec::new();
+    let (there, missing) = tokio::task::spawn_blocking(move || {
+        let (mut there, mut missing) = (Vec::new(), 0);
         for file in known {
-            match std::fs::metadata(&file.disk_path) {
-                Ok(details) if details.is_file() => {
-                    found.files += 1;
-                    found.bytes += details.len();
-                    there.push(file);
+            let size = match std::fs::metadata(&file.disk_path) {
+                Ok(details) if details.is_file() => details.len(),
+                _ => {
+                    missing += 1;
+                    continue;
                 }
-                _ => found.missing += 1,
-            }
+            };
+            let content = file.maybe_of.as_ref().and_then(|_| {
+                asset_store::hash_of(std::path::Path::new(&file.disk_path), size)
+                    .ok()
+                    .flatten()
+            });
+            there.push((file, size, content));
         }
-        (there, found)
+        (there, missing)
     })
-    .await?)
+    .await?;
+    state
+        .db
+        .with_conn(move |conn| {
+            let mut found = OlderGenerations {
+                missing,
+                ..Default::default()
+            };
+            let mut offered = Vec::new();
+            for (file, size, content) in there {
+                if let (Some(job), Some(content)) = (&file.maybe_of, &content) {
+                    if assets::settle(conn, job, &file.file_id, content)? {
+                        continue;
+                    }
+                }
+                found.files += 1;
+                found.bytes += size;
+                offered.push(file);
+            }
+            Ok((offered, found))
+        })
+        .await
 }
 
 /// GET /api/assets/older
@@ -1063,4 +1270,62 @@ pub async fn sweep(state: &AppState) -> anyhow::Result<usize> {
         .db
         .with_conn(move |conn| assets::sweep(conn, &root, &old))
         .await
+}
+
+#[cfg(all(test, feature = "full-tests"))]
+mod tests {
+    use super::{compare_files, is_place};
+
+    #[test]
+    fn a_request_reads_within_its_budget_and_the_next_one_goes_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = |name: &str, bytes: &[u8]| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, bytes).unwrap();
+            (name.to_string(), path.to_str().unwrap().to_string())
+        };
+        let gone = ("gone".to_string(), "/nowhere/file".to_string());
+        let files = vec![
+            gone,
+            file("a", b"wall"),
+            file("b", b"wall"),
+            file("c", b"longer"),
+        ];
+        let names = |hashes: &[(String, String)]| -> Vec<String> {
+            hashes.iter().map(|(name, _)| name.clone()).collect()
+        };
+        let (hashes, remain) = compare_files(files.clone(), 4, 7);
+        assert_eq!((names(&hashes), remain), (vec!["a".to_string()], true));
+        assert_eq!(hashes[0].1.len(), 64);
+        // Larger than the budget: read alone, never put off for ever.
+        let (hashes, remain) = compare_files(files[2..].to_vec(), 4, 3);
+        assert_eq!((names(&hashes), remain), (vec!["b".to_string()], true));
+        // Not the size announced: settled, and never the same content.
+        let (hashes, remain) = compare_files(files[3..].to_vec(), 4, 7);
+        assert_eq!((hashes[0].1.as_str(), remain), ("", false));
+    }
+
+    #[test]
+    fn a_place_is_a_path_under_an_absolute_folder() {
+        for (folder, path) in [
+            ("/code", "a/b.webp"),
+            ("C:\\code", "b.webp"),
+            ("/", "..b/c"),
+        ] {
+            assert!(is_place(folder, path), "{folder} {path}");
+        }
+        for (folder, path) in [
+            ("code", "b.webp"),
+            ("C:code", "b.webp"),
+            ("/code", "/etc/b"),
+            ("/code", "../b"),
+            ("/code", "a/../../b"),
+            ("/code", "a//b"),
+            ("/code", "./b"),
+            ("/code", "a\\..\\b"),
+            ("/code", "C:b"),
+        ] {
+            assert!(!is_place(folder, path), "{folder} {path}");
+        }
+    }
 }

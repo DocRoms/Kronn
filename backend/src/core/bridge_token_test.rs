@@ -1278,6 +1278,8 @@ fn every_session_keyed_request_is_reviewed() {
         ("McpQpRunRequest", "launch attribution only, no rights or target from the credential"),
         ("McpQpBatchRunRequest", "launch attribution only, no rights or target from the credential"),
         ("McpTriggerWorkflowRequest", "launch attribution only, no rights or target from the credential"),
+        ("AssetFromFile", "origin of the file only, no rights or target from the credential"),
+        ("AssetWritten", "origin of the export only, no rights or target from the credential"),
         ("GenerateMediaRequest", "launch attribution only, no rights or target from the credential"),
         ("DiscLinkRequest", "/api/disc/link"),
         ("DiscTransferSessionRequest", "/api/disc/transfer-session"),

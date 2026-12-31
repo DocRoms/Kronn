@@ -781,6 +781,13 @@ pub const BRIDGE_ROUTES: &[BridgeRoute] = &[
         Read,
         &[("id", Kind::Asset)],
     ),
+    // The handler asks for a launch that writes files, as the export does.
+    r(
+        "POST",
+        "/api/assets/{id}/exported",
+        Read,
+        &[("id", Kind::Asset)],
+    ),
     r("POST", "/api/media/generate", Effect, &[]),
     // KT-2729: the handlers show a draft to its own space only, and save nothing but one.
     r("GET", "/api/media/workflows", Read, &[]),

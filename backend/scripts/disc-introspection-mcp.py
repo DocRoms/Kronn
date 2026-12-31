@@ -10570,6 +10570,12 @@ def call_asset_export(args):
         for applied in ("width", "height", "quality"):
             if answer.headers.get(f"X-Kronn-{applied}"):
                 result[applied] = int(answer.headers[f"X-Kronn-{applied}"])
+    receipt = dict(result)
+    _attribute_launch(receipt)
+    try:
+        _unwrap(_http("POST", f"/api/assets/{asset_id}/exported", receipt, timeout=20))
+    except Exception as error:  # The file is written: never ask for it again.
+        result["history"] = f"the file is written, but the library did not note where: {error}"
     return result
 
 

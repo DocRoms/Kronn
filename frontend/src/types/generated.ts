@@ -1338,13 +1338,40 @@ export type AssetCopy = {
  */
 project_id?: string | null, };
 
-export type AssetDetails = { asset: Asset, origins: Array<AssetOrigin>, };
+export type AssetDetails = { asset: Asset, origins: Array<AssetOrigin>,
+/**
+ * The discussions that hold the same content.
+ */
+discussions: Array<AssetInDiscussion>,
+/**
+ * Attachments remain to be compared: ask again for the rest.
+ */
+checking: boolean,
+/**
+ * The other spaces that hold it; `null` is General.
+ */
+spaces: Array<string | null>,
+/**
+ * The latest first.
+ */
+exports: Array<AssetExport>, };
+
+/**
+ * Where the file was written in a project. It may have moved since.
+ */
+export type AssetExport = {
+/**
+ * Absent when the folder is in no known project.
+ */
+project_name?: string, folder: string, path: string, media_type: string, size: number, width?: number, height?: number, creator: string, cli_session?: number, times: number, exported_at: string, };
 
 export type AssetFromFile = {
 /**
  * A file of a discussion: an upload, a generated picture or video.
  */
 context_file_id: string, project_id?: string, name?: string, tags?: Array<string>, };
+
+export type AssetInDiscussion = { discussion_id: string, title: string, };
 
 /**
  * The three limits of the library, set by a person in Settings.

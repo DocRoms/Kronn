@@ -93,10 +93,7 @@ pub async fn export_route(
     Json(request): Json<ExportAssetRequest>,
 ) -> Response {
     // It is asked for to be written: a launch that edits no file gets no file.
-    let writes = scope
-        .as_ref()
-        .is_some_and(|Extension(scope)| scope.grant.scope.writes_files);
-    if bridge.is_some() && !writes {
+    if bridge.is_some() && !assets::launch_writes(&scope) {
         return refused(
             StatusCode::FORBIDDEN,
             ApiErrorCode::AssetReadOnly,

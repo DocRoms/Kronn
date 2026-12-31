@@ -813,3 +813,96 @@ async fn a_file_a_joined_command_line_adds_says_which_session_brought_it() {
         }
     }
 }
+
+#[tokio::test]
+async fn a_file_says_where_it_is_and_where_it_was_written() {
+    let kronn = kronn().await;
+    let folder = tempfile::tempdir().unwrap();
+    let held = folder.path().join("held.png");
+    std::fs::write(&held, b"wall").unwrap();
+    let (held, gone) = (
+        held.to_str().unwrap().to_string(),
+        folder.path().join("gone").to_str().unwrap().to_string(),
+    );
+    kronn
+        .state
+        .db
+        .with_conn(move |conn| {
+            conn.execute(
+                "INSERT INTO context_files (id, discussion_id, filename, original_size, disk_path)
+                 VALUES ('held', 'room-1', 'a', 4, ?1), ('gone', 'room-2', 'b', 4, ?2)",
+                [held, gone],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let wall = id(&kronn
+        .upload(OPERATOR, Some("p1"), "wall.png", b"wall")
+        .await);
+    let details = async || {
+        let path = format!("/api/assets/{wall}/details");
+        kronn.json("GET", &path, OPERATOR, None).await["data"].clone()
+    };
+    let before = details().await;
+    let rooms: Vec<&str> = before["discussions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|place| place["discussion_id"].as_str().unwrap())
+        .collect();
+    assert_eq!(rooms, ["room-1"], "{before}");
+    assert_eq!(
+        (&before["checking"], &before["exports"]),
+        (&json!(false), &json!([]))
+    );
+
+    let writer = mint(BridgeScope {
+        discussion_ids: vec!["room-1".into()],
+        writes_files: true,
+        ..Default::default()
+    })
+    .unwrap();
+    let written = json!({
+        "folder": "/code/site", "path": "public/wall.webp", "size": 12, "media_type": "image/webp",
+        "width": 512, "height": 256, "quality": 80,
+    });
+    let path = format!("/api/assets/{wall}/exported");
+    let reader = agent_of("room-1");
+    let refused = kronn
+        .json("POST", &path, reader.value(), Some(written.clone()))
+        .await;
+    assert_eq!(refused["error_code"], "asset_read_only", "{refused}");
+    let mut hidden = written.clone();
+    hidden["path"] = json!("a\nb");
+    let refused = kronn
+        .json("POST", &path, writer.value(), Some(hidden))
+        .await;
+    assert_eq!(refused["error_code"], "asset_invalid", "{refused}");
+    for _ in 0..2 {
+        let kept = kronn
+            .json("POST", &path, writer.value(), Some(written.clone()))
+            .await;
+        assert_eq!(kept["success"], true, "{kept}");
+    }
+    for (field, value) in [
+        ("path", json!("../wall.webp")),
+        ("folder", json!("site")),
+        ("size", json!(u64::MAX)),
+    ] {
+        let mut wrong = written.clone();
+        wrong[field] = value;
+        let refused = kronn.json("POST", &path, writer.value(), Some(wrong)).await;
+        assert_eq!(refused["error_code"], "asset_invalid", "{refused}");
+    }
+    let after = details().await;
+    assert_eq!(after["exports"].as_array().unwrap().len(), 1, "{after}");
+    assert_eq!(after["exports"][0]["path"], "public/wall.webp");
+    assert_eq!(after["exports"][0]["times"], 2);
+
+    // Rooms and folders are for a person: a launch does not open this sheet at all.
+    let path = format!("/api/assets/{wall}/details");
+    let seen = kronn.json("GET", &path, writer.value(), None).await;
+    assert_eq!(seen["success"], false, "{seen}");
+    assert_eq!(seen["data"], json!(null));
+}

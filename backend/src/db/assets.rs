@@ -10,8 +10,8 @@ use rusqlite::{params, params_from_iter, types::Value, Connection, OptionalExten
 
 use crate::core::asset_store::{self, AssetRefusal, Received};
 use crate::models::{
-    Asset, AssetAdded, AssetLimits, AssetOrigin, AssetPage, AssetSource, AssetSourceKind,
-    AssetUsage, LibraryPlace,
+    Asset, AssetAdded, AssetExport, AssetInDiscussion, AssetLimits, AssetOrigin, AssetPage,
+    AssetSource, AssetSourceKind, AssetUsage, LibraryPlace,
 };
 
 const UNKNOWN_TYPE: &str = "application/octet-stream";
@@ -31,6 +31,8 @@ pub struct Origin {
     pub recipe_json: Option<String>,
     pub cli_session: Option<i64>,
     pub made_at: Option<String>,
+    /// The file of the discussion it is, for a generation that makes several.
+    pub file_id: Option<String>,
 }
 
 impl Origin {
@@ -43,6 +45,7 @@ impl Origin {
             recipe_json: None,
             cli_session: None,
             made_at: None,
+            file_id: None,
         }
     }
 }
@@ -175,10 +178,11 @@ fn add_source(
     conn.execute(
         "INSERT INTO asset_sources
              (asset_id, kind, source_id, discussion_id, prompt, recipe_json, creator, created_at,
-              cli_session, made_at)
-         SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10
+              cli_session, made_at, file_id)
+         SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11
          WHERE NOT EXISTS (SELECT 1 FROM asset_sources
              WHERE asset_id = ?1 AND kind = ?2 AND source_id = ?3
+               AND (file_id IS NULL OR ?11 IS NULL OR file_id = ?11)
                AND (source_id <> '' OR (discussion_id IS ?4 AND cli_session IS ?9
                                         AND creator = ?7)))",
         params![
@@ -191,7 +195,8 @@ fn add_source(
             creator,
             now,
             origin.cli_session,
-            origin.made_at
+            origin.made_at,
+            origin.file_id
         ],
     )?;
     let made_to_tile = origin
@@ -372,22 +377,29 @@ fn whole(conn: &Connection, sql: &str, values: &[&str]) -> Result<Vec<Asset>> {
 
 /// The files of projects an import is about to delete and insert again, taken out so
 /// that they do not follow the deleted rows to General. [`put_back`] returns them.
-pub fn set_aside(conn: &Connection, projects: &[String]) -> Result<Vec<Asset>> {
+pub fn set_aside(conn: &Connection, projects: &[String]) -> Result<Vec<(Asset, Vec<AssetExport>)>> {
     let mut aside = Vec::new();
     for project in projects {
-        aside.extend(whole(
+        let found = whole(
             conn,
             "SELECT * FROM assets WHERE project_id = ?1",
             &[project],
-        )?);
+        )?;
+        for asset in found {
+            let written = exports(conn, &asset.id)?;
+            aside.push((asset, written));
+        }
         conn.execute("DELETE FROM assets WHERE project_id = ?1", [project])?;
     }
     Ok(aside)
 }
 
-pub fn put_back(conn: &Connection, assets: &[Asset]) -> Result<()> {
-    for asset in assets {
-        put_whole(conn, asset, &asset.media_type)?;
+pub fn put_back(conn: &Connection, assets: &[(Asset, Vec<AssetExport>)]) -> Result<()> {
+    for (asset, written) in assets {
+        let id = put_whole(conn, asset, &asset.media_type)?;
+        for export in written {
+            note_export(conn, &id, export)?;
+        }
     }
     Ok(())
 }
@@ -414,7 +426,7 @@ pub fn restore(
 }
 
 /// A row with its dates, origins and tags. Without its project, it is in General.
-fn put_whole(conn: &Connection, asset: &Asset, media_type: &str) -> Result<()> {
+fn put_whole(conn: &Connection, asset: &Asset, media_type: &str) -> Result<String> {
     let one = |sql: &str, id: &str| -> Result<bool> {
         Ok(conn.query_row(sql, [id], |_| Ok(())).optional()?.is_some())
     };
@@ -469,6 +481,7 @@ fn put_whole(conn: &Connection, asset: &Asset, media_type: &str) -> Result<()> {
             recipe_json: source.recipe_json.clone(),
             cli_session: source.cli_session,
             made_at: source.made_at.clone(),
+            file_id: source.file_id.clone(),
         };
         add_source(
             conn,
@@ -478,7 +491,8 @@ fn put_whole(conn: &Connection, asset: &Asset, media_type: &str) -> Result<()> {
             &date(&source.created_at),
         )?;
     }
-    add_tags(conn, &id, &asset.tags)
+    add_tags(conn, &id, &asset.tags)?;
+    Ok(id)
 }
 
 fn row_to_asset(row: &Row<'_>) -> rusqlite::Result<Asset> {
@@ -506,7 +520,7 @@ fn complete(conn: &Connection, asset: &mut Asset) -> Result<()> {
         .collect::<rusqlite::Result<_>>()?;
     let mut statement = conn.prepare_cached(
         "SELECT kind, source_id, discussion_id, prompt, recipe_json, creator, created_at,
-                cli_session, made_at
+                cli_session, made_at, file_id
          FROM asset_sources WHERE asset_id = ?1 ORDER BY id",
     )?;
     let sources = statement
@@ -523,6 +537,7 @@ fn complete(conn: &Connection, asset: &mut Asset) -> Result<()> {
                     created_at: row.get(6)?,
                     cli_session: row.get(7)?,
                     made_at: row.get(8)?,
+                    file_id: row.get(9)?,
                 },
             ))
         })?
@@ -577,18 +592,151 @@ pub fn origins(conn: &Connection, asset: &Asset) -> Result<Vec<AssetOrigin>> {
         .collect()
 }
 
+/// Attachments that may hold this content and were never compared: `(id, disk_path)`.
+pub fn to_compare(conn: &Connection, asset: &Asset) -> Result<Vec<(String, String)>> {
+    let mut statement = conn.prepare(
+        "SELECT id, disk_path FROM context_files
+         WHERE original_size = ?1 AND sha256 IS NULL AND disk_path IS NOT NULL
+         ORDER BY created_at DESC, id",
+    )?;
+    let files = statement
+        .query_map([asset.size as i64], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(files)
+}
+
+pub fn note_hashes(conn: &Connection, hashes: &[(String, String)]) -> Result<()> {
+    let tx = conn.unchecked_transaction()?;
+    for (file, sha256) in hashes {
+        tx.execute(
+            "UPDATE context_files SET sha256 = ?2 WHERE id = ?1",
+            [file, sha256],
+        )?;
+    }
+    Ok(tx.commit()?)
+}
+
+/// The discussions that hold this content, the latest first.
+pub fn discussions_with(conn: &Connection, sha256: &str) -> Result<Vec<AssetInDiscussion>> {
+    let mut statement = conn.prepare(
+        "SELECT d.id, d.title FROM context_files f JOIN discussions d ON d.id = f.discussion_id
+         WHERE f.sha256 = ?1 GROUP BY d.id ORDER BY MAX(f.created_at) DESC, d.id",
+    )?;
+    let found = statement
+        .query_map([sha256], |row| {
+            Ok(AssetInDiscussion {
+                discussion_id: row.get(0)?,
+                title: row.get(1)?,
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(found)
+}
+
+pub fn other_spaces(conn: &Connection, asset: &Asset) -> Result<Vec<Option<String>>> {
+    let mut statement = conn.prepare(
+        "SELECT project_id FROM assets WHERE sha256 = ?1 AND id <> ?2 ORDER BY project_id",
+    )?;
+    let found = statement
+        .query_map([&asset.sha256, &asset.id], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(found)
+}
+
+/// The same place written again updates its line and counts one more.
+pub fn note_export(conn: &Connection, asset_id: &str, export: &AssetExport) -> Result<()> {
+    conn.execute(
+        "INSERT INTO asset_exports (asset_id, folder, path, media_type, size_bytes, width,
+             height, creator, cli_session, exported_at, times)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+         ON CONFLICT (asset_id, folder, path) DO UPDATE SET
+             media_type = excluded.media_type, size_bytes = excluded.size_bytes,
+             width = excluded.width, height = excluded.height, creator = excluded.creator,
+             cli_session = excluded.cli_session, exported_at = excluded.exported_at,
+             times = times + excluded.times",
+        params![
+            asset_id,
+            export.folder,
+            export.path,
+            export.media_type,
+            i64::try_from(export.size)?,
+            export.width,
+            export.height,
+            export.creator,
+            export.cli_session,
+            export.exported_at,
+            export.times,
+        ],
+    )?;
+    Ok(())
+}
+
+pub fn exports(conn: &Connection, asset_id: &str) -> Result<Vec<AssetExport>> {
+    let projects: Vec<(String, String)> = conn
+        .prepare("SELECT name, path FROM projects")?
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    // A checkout may be inside its project; the closest one names it.
+    let project_of = |folder: &str| {
+        projects
+            .iter()
+            .filter(|(_, path)| !path.is_empty() && Path::new(folder).starts_with(path))
+            .max_by_key(|(_, path)| path.len())
+            .map(|(name, _)| name.clone())
+    };
+    let mut statement = conn.prepare(
+        "SELECT folder, path, media_type, size_bytes, width, height, creator, cli_session,
+                times, exported_at
+         FROM asset_exports WHERE asset_id = ?1 ORDER BY exported_at DESC, folder, path",
+    )?;
+    let found = statement
+        .query_map([asset_id], |row| {
+            let folder: String = row.get(0)?;
+            Ok(AssetExport {
+                project_name: project_of(&folder),
+                folder,
+                path: row.get(1)?,
+                media_type: row.get(2)?,
+                size: row.get::<_, i64>(3)?.max(0) as u64,
+                width: row.get(4)?,
+                height: row.get(5)?,
+                creator: row.get(6)?,
+                cli_session: row.get(7)?,
+                times: row.get(8)?,
+                exported_at: row.get(9)?,
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(found)
+}
+
 /// A generated file that is only in its discussion.
 pub struct OlderFile {
     pub file_id: String,
     pub project_id: Option<String>,
     pub disk_path: String,
+    /// The generation has a file in the library that does not say which one it is: this
+    /// one may be it, and only its content tells.
+    pub maybe_of: Option<String>,
+}
+
+/// Whether the library holds this file of `job` without saying so. It says it from now on.
+pub fn settle(conn: &Connection, job: &str, file: &str, sha256: &str) -> Result<bool> {
+    Ok(conn.execute(
+        "UPDATE asset_sources SET file_id = ?2
+         WHERE kind = 'media_job' AND source_id = ?1 AND file_id IS NULL
+           AND asset_id IN (SELECT id FROM assets WHERE sha256 = ?3)",
+        [job, file, sha256],
+    )? > 0)
 }
 
 /// Oldest first. `space`: `None` for all, `Some(None)` for General. A generation someone
 /// removed from the library is not offered again.
 pub fn older(conn: &Connection, space: Option<Option<&str>>) -> Result<Vec<OlderFile>> {
     let mut statement = conn.prepare(
-        "SELECT f.id, d.project_id, f.disk_path
+        "SELECT f.id, d.project_id, f.disk_path,
+                (SELECT s.source_id FROM asset_sources s
+                 WHERE s.kind = 'media_job' AND s.source_id = j.id AND s.file_id IS NULL LIMIT 1)
          FROM (SELECT id AS job, context_file_id AS file FROM media_jobs
                UNION SELECT job_id, context_file_id FROM media_job_outputs) made
          JOIN media_jobs j ON j.id = made.job
@@ -596,10 +744,12 @@ pub fn older(conn: &Connection, space: Option<Option<&str>>) -> Result<Vec<Older
          JOIN discussions d ON d.id = f.discussion_id
          WHERE j.status = 'completed' AND f.disk_path IS NOT NULL
            AND (?1 OR d.project_id IS ?2)
-           AND (j.library_error IS NOT NULL OR j.completed_at <
-               (SELECT applied_at FROM _migrations WHERE name = '354_assets'))
+           AND f.library_removed = 0
+           AND (j.library_error IS NOT NULL OR julianday(j.completed_at) < julianday(
+               (SELECT applied_at FROM _migrations WHERE name = '354_assets')))
            AND NOT EXISTS (SELECT 1 FROM asset_sources s
-               WHERE s.kind = 'media_job' AND s.source_id = j.id)
+               WHERE s.kind = 'media_job' AND s.source_id = j.id
+                 AND s.file_id = f.id)
          GROUP BY f.id ORDER BY MIN(j.completed_at), f.id",
     )?;
     let files = statement
@@ -608,6 +758,7 @@ pub fn older(conn: &Connection, space: Option<Option<&str>>) -> Result<Vec<Older
                 file_id: row.get(0)?,
                 project_id: row.get(1)?,
                 disk_path: row.get(2)?,
+                maybe_of: row.get(3)?,
             })
         })?
         .collect::<rusqlite::Result<_>>()?;
@@ -641,6 +792,7 @@ pub fn redact(asset: &mut Asset, viewer: &Viewer) {
             source.prompt = None;
             source.recipe_json = None;
             source.cli_session = None;
+            source.file_id = None;
         }
     }
 }
@@ -822,6 +974,11 @@ pub fn delete(conn: &Connection, root: &Path, id: &str) -> Result<bool> {
     let Some(sha256) = sha256 else {
         return Ok(false);
     };
+    conn.execute(
+        "UPDATE context_files SET library_removed = 1 WHERE id IN
+             (SELECT file_id FROM asset_sources WHERE asset_id = ?1)",
+        [id],
+    )?;
     conn.execute("DELETE FROM assets WHERE id = ?1", [id])?;
     drop_unnamed(conn, root, &sha256)?;
     Ok(true)
@@ -947,6 +1104,7 @@ pub fn discussion_file(conn: &Connection, file_id: &str) -> Result<Option<Discus
                     recipe_json,
                     cli_session,
                     made_at,
+                    file_id: Some(file_id.to_string()),
                 },
             }
         },
