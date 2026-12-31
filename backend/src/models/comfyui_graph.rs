@@ -161,6 +161,17 @@ pub struct GraphRun {
     pub outputs: Vec<GraphOutput>,
 }
 
+/// The last success of the version that runs, where it runs.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct GraphSuccess {
+    pub at: String,
+    /// How long the source worked. Absent: it did not say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
+    pub took_ms: Option<u64>,
+}
+
 /// One file a job made.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]

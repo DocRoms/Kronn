@@ -18,8 +18,8 @@ use crate::core::comfyui_graph as graphs;
 use crate::db::media_workflows::{self as store, Origin, StoredGraph};
 use crate::models::{
     ApiErrorCode, ApiResponse, GraphDefinition, GraphInput, GraphInputKind, GraphMissing,
-    GraphOutput, GraphRun, MediaModality, MediaParams, MediaReferenceMode, SavedGraph,
-    GRAPH_MODEL_PREFIX,
+    GraphOutput, GraphRun, GraphSuccess, MediaModality, MediaParams, MediaReferenceMode,
+    SavedGraph, GRAPH_MODEL_PREFIX,
 };
 use crate::AppState;
 
@@ -109,6 +109,10 @@ pub struct GraphSummary {
     pub inputs: Vec<GraphInput>,
     pub outputs: Vec<GraphOutput>,
     pub updated_at: String,
+    /// Absent: the version that runs never succeeded here.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub last_success: Option<GraphSuccess>,
 }
 
 #[derive(Debug, Clone, Serialize, TS)]
@@ -144,7 +148,25 @@ async fn detail(
         stored.draft = None;
         stored.draft_by = None;
     }
-    let state_now = match (runnable(state, &stored).await, &stored.approved) {
+    let runs = runnable(state, &stored).await;
+    let last_success = match &runs {
+        Some(runs) => {
+            let model = format!("{GRAPH_MODEL_PREFIX}{}", stored.id);
+            let digest = runs.digest.clone();
+            state
+                .db
+                .with_read_conn(move |conn| {
+                    crate::db::media_jobs::last_graph_success(conn, &model, &digest)
+                })
+                .await
+                .unwrap_or_else(|error| {
+                    tracing::warn!("the last run of a saved workflow could not be read: {error}");
+                    None
+                })
+        }
+        None => None,
+    };
+    let state_now = match (&runs, &stored.approved) {
         (Some(_), _) => GraphState::Ready,
         (None, Some(_)) => GraphState::AddressChanged,
         (None, None) => GraphState::Draft,
@@ -165,6 +187,7 @@ async fn detail(
             inputs: shown.definition.inputs.clone(),
             outputs: shown.definition.outputs.clone(),
             updated_at: stored.updated_at,
+            last_success,
         },
         approved: stored.approved,
         draft: stored.draft,

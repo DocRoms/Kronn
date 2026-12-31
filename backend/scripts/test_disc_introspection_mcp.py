@@ -1506,6 +1506,11 @@ class TaskExecPrincipalSurfaceTests(unittest.TestCase):
         by_alias = self.mod._derived_media_key({**body, "connection_id": "openrouter"})
         self.assertEqual(by_id, by_alias)
         self.assertNotEqual(by_id, self.mod._derived_media_key({**body, "prompt": "q"}))
+        inputs = [{"image": "f", "seed": 32}, {"seed": 32, "image": "f"}]
+        one, other = (self.mod._derived_media_key({**body, "inputs": each}) for each in inputs)
+        self.assertEqual(one, other)
+        listed = [self.mod._derived_media_key({**body, "outputs": each}) for each in (["a", "b"], ["b", "a"])]
+        self.assertNotEqual(*listed)
         self.assertNotEqual(by_id, self.mod._derived_media_key({**body, "discussion_id": "disc-2"}))
 
     def test_media_seed_is_sent_as_given_and_never_dropped(self):
@@ -16790,6 +16795,37 @@ class WorkflowGuideThroughToolManualTests(unittest.TestCase):
             self.mod.call_tool_manual({"tool": "workflow-architect"})
         http.assert_called_once_with("GET", "/api/skills/workflow-architect/guide")
 
+    def test_the_media_guide_is_read_the_same_way_and_the_media_tools_name_it(self):
+        self.assertIn("media-architect", self.mod.call_tool_manual({})["available"])
+        with mock.patch.object(self.mod, "_http", return_value={"success": True, "data": {"content": "## File it"}}) as http:
+            self.mod.call_tool_manual({"tool": "media-architect", "section": "File it"})
+        http.assert_called_once_with("GET", "/api/skills/media-architect/guide?section=File%20it")
+        described = {item["name"]: item["description"] for item in self.mod.TOOLS}
+        for tool in ("media_generate", "media_workflow_get", "tool_manual"):
+            self.assertIn("media-architect", described[tool], tool)
+
+    def test_a_media_manual_names_no_argument_its_tool_does_not_take(self):
+        declared = {
+            item["name"]: set(item["inputSchema"].get("properties", {})) for item in self.mod.TOOLS
+        }
+        required = {item["name"]: item["inputSchema"].get("required", []) for item in self.mod.TOOLS}
+        # Refused without one of its two bodies, which a schema cannot say.
+        required["disc_append"] = ["content", "wait_for_reply"]
+        tools = ("media_generate", "media_workflow_get", "asset_find", "asset_add", "asset_export")
+        for tool in tools:
+            for argument in ("wake_when_ready", "idempotency_key"):
+                self.assertNotIn(argument, declared[tool])
+                self.assertNotIn(argument, self.mod.TOOL_MANUALS[tool], tool)
+        guide = Path(__file__).parent.parent / "src" / "skills" / "media-architect.md"
+        texts = [guide.read_text(encoding="utf-8"), *(self.mod.TOOL_MANUALS[tool] for tool in tools)]
+        calls = re.findall(r"\b([a-z]+(?:_[a-z]+)+)\(\{([^}]*)", " ".join(texts))
+        self.assertGreater(len(calls), 8)
+        for tool, given in calls:
+            for argument in re.findall(r"(?:^|, )([a-z_]+)(?=:|,|$)", given):
+                self.assertIn(argument, declared[tool], f"{tool}({given})")
+            for argument in required[tool]:
+                self.assertIn(argument, given, f"{tool}({given})")
+
     def test_the_room_scope_manual_names_the_workflow_scope(self):
         manual = self.mod.TOOL_MANUALS["room_scope"]
         self.assertIn("full_access_projects", manual)
@@ -16822,8 +16858,9 @@ class GuidedTourTests(unittest.TestCase):
 
     def test_tour_explains_local_selection_and_human_decisions(self):
         guide = self.guide
-        local = guide.split("## Images et vidéos en local", 1)[1].split("##", 1)[0]
+        local = guide.split("## Images, sons, vidéos et modèles 3D", 1)[1].split("##", 1)[0]
         self.assertRegex(local, r"agent_list.*local:comfyui.*media_generate.*media_job_status")
+        self.assertRegex(local, r"media_workflow_get.*asset_find.*media-architect")
         self.assertIn("Dans l’interface, tu ajoutes les shadows", guide)
         self.assertIn("Par défaut, seul le résultat principal continue", guide)
         self.assertIn("Une sortie tronquée est un aperçu", guide)

@@ -3740,7 +3740,7 @@ fn a_collection_note_offers_paths_that_work_when_the_tool_can_take_an_extract() 
             })
             .collect(),
     );
-    let mut body = discussion_body(32_768);
+    let (mut body, window) = discussion_body_sized_to_catalogue(0);
     push_api_call_round(
         &mut body,
         "c1",
@@ -3748,7 +3748,7 @@ fn a_collection_note_offers_paths_that_work_when_the_tool_can_take_an_extract() 
         response.clone(),
     );
 
-    clamp_ollama_tool_results(&mut body, 32_768);
+    clamp_ollama_tool_results(&mut body, window);
 
     let trimmed = last_tool_content(&body);
     let (_, note) = trimmed

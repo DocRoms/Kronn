@@ -533,6 +533,30 @@ async fn one_picture_gives_two_models_with_their_recipe_and_a_cut_download_is_ta
         kept.iter().all(|(name, _)| name.ends_with(".glb")),
         "{kept:?}"
     );
+
+    // Tried and good: this version, not the one approved after it.
+    let listed = |route: &'static str| kronn.done("GET", route, OPERATOR, json!({}));
+    let seen = listed("/api/media/workflows").await;
+    assert!(seen[0]["last_success"]["at"].is_string(), "{seen}");
+    let state = |seen: &Value| {
+        let rows = seen["models"].as_array().unwrap();
+        let row = rows
+            .iter()
+            .find(|row| row["model"] == "workflow:stone-mesh");
+        row.unwrap()["state"].clone()
+    };
+    assert_eq!(state(&listed("/api/models").await), "answered");
+    let mut changed = graph();
+    changed["3"]["inputs"]["steps"] = json!(20);
+    let changed = json!({"id": "stone-mesh", "graph": changed});
+    let detail = kronn
+        .done("POST", "/api/media/workflows", agent.value(), changed)
+        .await;
+    assert!(detail["summary"]["last_success"].is_object(), "{detail}");
+    kronn.approve(&detail).await;
+    let seen = listed("/api/media/workflows").await;
+    assert!(seen[0]["last_success"].is_null(), "{seen}");
+    assert_eq!(state(&listed("/api/models").await), "untried");
     drop(kronn.files);
 }
 

@@ -6711,6 +6711,15 @@ outputs: Array<GraphOutput>, };
 export type GraphState = "ready" | "draft" | "address_changed";
 
 /**
+ * The last success of the version that runs, where it runs.
+ */
+export type GraphSuccess = { at: string,
+/**
+ * How long the source worked. Absent: it did not say.
+ */
+took_ms?: number, };
+
+/**
  * A saved workflow, as a list shows it.
  */
 export type GraphSummary = { id: string,
@@ -6721,7 +6730,11 @@ model: string, name: string, description: string, needs: string, state: GraphSta
 /**
  * A change waits for a person's approval; the approved version still runs.
  */
-has_draft: boolean, address: string, inputs: Array<GraphInput>, outputs: Array<GraphOutput>, updated_at: string, };
+has_draft: boolean, address: string, inputs: Array<GraphInput>, outputs: Array<GraphOutput>, updated_at: string,
+/**
+ * Absent: the version that runs never succeeded here.
+ */
+last_success?: GraphSuccess, };
 
 /**
  * One field of one node that an input fills.

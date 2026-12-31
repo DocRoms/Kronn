@@ -11,7 +11,7 @@ use super::{ModelRow, ModelState};
 use crate::agents::media_capabilities::MediaModelCapabilities;
 use crate::core::comfyui::ComfyFamily;
 use crate::db::media_jobs::MediaHistory;
-use crate::models::{AppConfig, ExternalApiConnection, MediaModality};
+use crate::models::{AppConfig, ExternalApiConnection, MediaModality, GRAPH_MODEL_PREFIX};
 use crate::AppState;
 
 /// A local file asks ComfyUI for its nodes: a few at a time.
@@ -75,9 +75,13 @@ fn makes(row: &ModelRow, modality: MediaModality) -> bool {
     row.types.iter().any(|kind| kind == modality.as_str())
 }
 
-/// A model that generated here answered: it is no longer `untried`.
+/// A model that generated here answered: it is no longer `untried`. A saved workflow is
+/// left out: an earlier version of it may have made these, and its row already knows.
 pub(super) fn apply_history(rows: &mut [ModelRow], history: &[MediaHistory]) {
     for made in history {
+        if made.model.starts_with(GRAPH_MODEL_PREFIX) {
+            continue;
+        }
         let Some(at) = made.last_success_at else {
             continue;
         };
@@ -173,9 +177,9 @@ pub(super) fn facts(
 }
 
 /// A saved ComfyUI workflow: `media_workflow_get` says what it takes.
-fn saved_workflow() -> MediaFacts {
+fn saved_workflow(usable: bool) -> MediaFacts {
     MediaFacts {
-        usable: true,
+        usable,
         limits_known: false,
         durations_secs: Vec::new(),
         resolutions: Vec::new(),
@@ -213,6 +217,61 @@ async fn describe_local(
     crate::api::comfyui::reference_capabilities(&comfyui, &row.model, modality).await
 }
 
+/// Whether `media_generate` can start this row now: a ComfyUI file Kronn has a workflow
+/// for, the model of a slot, or one a person allowed, unless something blocks it.
+fn startable(
+    config: &AppConfig,
+    remote: Option<&ExternalApiConnection>,
+    row: &ModelRow,
+    modality: MediaModality,
+) -> bool {
+    if row.state == ModelState::Blocked {
+        return false;
+    }
+    let Some(connection) = remote else {
+        return row.workflow.is_some() || row.model.starts_with(GRAPH_MODEL_PREFIX);
+    };
+    crate::api::media::configured_media_model(connection, modality)
+        .is_some_and(|slot| slot == row.model)
+        || crate::api::media_models::allowed_besides_slot(
+            &config.media_allowed_models,
+            &connection.id,
+            modality,
+        )
+        .any(|model| model == row.model)
+}
+
+fn asked_modality(kind: Option<&str>) -> Option<MediaModality> {
+    MediaModality::parse(kind?)
+}
+
+/// `usable` asked of pictures, videos or files: what can start now. A past answer says
+/// little there, as a model nobody allows any more once answered.
+pub(super) fn keep_usable(
+    config: &AppConfig,
+    rows: &mut Vec<ModelRow>,
+    query: &super::ModelQuery,
+    connections: &[ExternalApiConnection],
+) -> bool {
+    let (Some(asked), Some(modality)) = (query.usable, asked_modality(query.kind.as_deref()))
+    else {
+        return false;
+    };
+    rows.retain(|row| {
+        if !makes(row, modality) {
+            return true;
+        }
+        let remote = connections
+            .iter()
+            .find(|connection| target_of(&connection.id) == row.target);
+        let known =
+            remote.is_some() || row.target == target_of(crate::core::comfyui::CONNECTION_ID);
+        let can = known && startable(config, remote, row, modality);
+        can == asked
+    });
+    true
+}
+
 /// Fill the page with the envelope `media_generate` checks for each model. Each
 /// catalogue is read once for the page, whatever it names.
 pub(super) async fn describe(
@@ -223,11 +282,8 @@ pub(super) async fn describe(
     connections: &[ExternalApiConnection],
     history: &[MediaHistory],
 ) {
-    let modality = match kind {
-        Some("image") => MediaModality::Image,
-        Some("video") => MediaModality::Video,
-        Some("file") => MediaModality::File,
-        _ => return,
+    let Some(modality) = asked_modality(kind) else {
+        return;
     };
     let mut remote = Vec::new();
     for connection in connections {
@@ -252,7 +308,8 @@ pub(super) async fn describe(
         let local = &local;
         reads.push(async move {
             if row.model.starts_with(crate::models::GRAPH_MODEL_PREFIX) {
-                return makes(row, modality).then(saved_workflow);
+                return makes(row, modality)
+                    .then(|| saved_workflow(startable(config, None, row, modality)));
             }
             let (connection, advertised) = match source {
                 _ if !makes(row, modality) => return None,
@@ -274,18 +331,7 @@ pub(super) async fn describe(
                 &config.media_reference_limits,
             );
             let cost = observed_cost(history, row, modality);
-            let usable = if is_local {
-                row.workflow.is_some()
-            } else {
-                crate::api::media::configured_media_model(connection, modality)
-                    .is_some_and(|slot| slot == row.model)
-                    || crate::api::media_models::allowed_besides_slot(
-                        &config.media_allowed_models,
-                        &connection.id,
-                        modality,
-                    )
-                    .any(|model| model == row.model)
-            };
+            let usable = startable(config, (!is_local).then_some(connection), row, modality);
             Some(facts(connection, resolved, known, cost, usable))
         });
     }

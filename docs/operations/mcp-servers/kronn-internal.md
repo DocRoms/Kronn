@@ -37,7 +37,7 @@ and is told to hand the blocker to its principal. The card is also named in the
 `disc_append` description, the `disc_join` next steps, the native discussion
 prompt and the project `docs/AGENTS.md` template. The Python test
 `test_decision_card_survives_the_2048_char_client_cut` pins the cut.
-`[src: file: backend/scripts/disc-introspection-mcp.py:11824-11831#HUMAN_DECISION_CARD_BULLET]`
+`[src: file: backend/scripts/disc-introspection-mcp.py:11829-11836#HUMAN_DECISION_CARD_BULLET]`
 
 The stable `key` is unique within the room. Repeating it preserves one immutable
 card, not a second card or a silent change behind an already-open human form.
@@ -282,7 +282,7 @@ bounded return to the implementation step. For a planning worker,
 `task_exec_launch` has a separate opt-in list, `quota_fallback_agents`.
 Without it the execution waits for the provider's announced reset.
 [src: file: backend/src/workflows/agent_fallback_step_tests.rs:1-2]
-[src: file: backend/scripts/disc-introspection-mcp.py:10767-10772]
+[src: file: backend/scripts/disc-introspection-mcp.py:10768-10773]
 
 ### Reuse a file of the library, or put it in the project
 
@@ -291,6 +291,14 @@ a result already made costs nothing. `asset_export` writes one where the agent w
 instance `{asset_id, path: "public/textures/wall.webp", width: 512}`. `asset_add` keeps a
 local file or an attachment. Rules: [file library](../../architecture/file-library.md).
 [src: file: backend/scripts/disc-introspection-mcp.py#call_asset_export]
+
+### Make a picture, a texture, a clip, a sound or a 3D model that matters
+
+Read the Media Architect guide by section: `tool_manual({tool: "media-architect"})` gives its
+contents, `section` one part. It goes from the need to the file in the project: search the
+library, choose a model or a saved workflow, prepare the picture, have it approved before a
+long or billed run, check, file. Agents launched by Kronn read the same text.
+[src: file: backend/src/skills/media-architect.md:12-26]
 
 ### Run or save a ComfyUI workflow
 
@@ -317,7 +325,7 @@ If the local connection is missing, report that requirement. A remote
 provider can receive inputs and charge for generation. Check the other
 workflow steps too before describing the entire workflow as offline.
 [src: file: backend/scripts/disc-introspection-mcp.py#call_media_generate]
-[src: file: backend/scripts/disc-introspection-mcp.py:11500-11520]
+[src: file: backend/scripts/disc-introspection-mcp.py:11501-11521]
 [src: file: backend/scripts/disc-introspection-mcp.py#call_media_job_status]
 
 ## What it does
@@ -1104,7 +1112,7 @@ reports one precise manual reconnect/recovery action instead.
 `[src: file: backend/scripts/disc-introspection-mcp.py#_perform_scheduled_bridge_reload]`
 `[src: file: backend/scripts/disc-introspection-mcp.py#_restore_reload_handoff]`
 `[src: file: backend/scripts/disc-introspection-mcp.py#_close_inherited_reload_artifact]`
-`[src: file: backend/scripts/disc-introspection-mcp.py:14749-14762#list_changed]`
+`[src: file: backend/scripts/disc-introspection-mcp.py:14773-14786#list_changed]`
 `[src: file: backend/scripts/test_disc_introspection_mcp.py#test_reload_is_not_deferred_by_a_detached_full_audit]`
 
 The replacement process restores the room and durable read cursor through the
@@ -1114,7 +1122,7 @@ recovery; every orchestration mutation stays fail-closed until the fresh bridge
 is ready.
 `[src: file: backend/scripts/disc-introspection-mcp.py#_attempt_resume]`
 `[src: file: backend/scripts/disc-introspection-mcp.py#_bridge_freshness]`
-`[src: file: backend/scripts/disc-introspection-mcp.py:13148-13159#_GUARDED_ORCHESTRATION_TOOLS]`
+`[src: file: backend/scripts/disc-introspection-mcp.py:13172-13183#_GUARDED_ORCHESTRATION_TOOLS]`
 
 The first transition to this fingerprinted bridge cannot be self-protected by a
 process that loaded the preceding schema. After upgrading to 0.11.0, reconnect
@@ -1319,15 +1327,15 @@ The MCP `initialize` instructions expose this contract before any room tool is
 called, and `disc_join` repeats it in the room protocol. The full document and
 diagram examples remain on demand in the Kronn Docs skill so the permanent MCP
 catalogue does not pay for a long manual.
-`[src: file: backend/scripts/disc-introspection-mcp.py:14510-14516#first_contact]`
+`[src: file: backend/scripts/disc-introspection-mcp.py:14534-14540#first_contact]`
 `[src: file: frontend/src/components/MermaidDiagram.tsx#validRoots]`
 `[src: file: backend/src/api/disc_prompts.rs:484-489#rich_output_notice]`
 `[src: file: backend/src/api/disc_invite.rs#join_next_steps]`
-`[src: file: backend/scripts/disc-introspection-mcp.py:14309-14459#initialize]`
+`[src: file: backend/scripts/disc-introspection-mcp.py:14333-14483#initialize]`
 `[src: file: backend/scripts/disc-introspection-mcp.py:4909-4925#MAX_DISC_APPEND_ATTACHMENTS] [src: file: backend/scripts/disc-introspection-mcp.py:54#MAX_DISC_APPEND_ATTACHMENTS]`
 `[src: file: backend/scripts/disc-introspection-mcp.py#_attach_files_to_appended_message]`
 `[src: file: frontend/src/components/MessageAttachments.tsx#AttachmentThumb]`
-`[src: file: frontend/src/components/DiscussionAssetsPanel.tsx#filteredFiles] [src: file: frontend/src/components/DiscussionAssetsPanel.tsx:271-287#disc-assets-filters] [src: file: frontend/src/pages/DiscussionsPage.tsx:5860-5872#assets]`
+`[src: file: frontend/src/components/DiscussionAssetsPanel.tsx#filteredFiles] [src: file: frontend/src/components/DiscussionAssetsPanel.tsx:271-287#disc-assets-filters] [src: file: frontend/src/pages/DiscussionsPage.tsx:5861-5873#assets]`
 
 Agent-library catalogs deliberately stay compact:
 `skills_list` / `profiles_list` / `directives_list` omit their potentially long
@@ -1499,7 +1507,7 @@ backend refuses, before creating the run, an unknown or non-Agent step, an
 agent that is not installed and enabled, and tools or a budget the agent cannot
 apply. A bridge token passes the field through; the workflow it names is still
 scope-checked. Details: `tool_manual({tool: "workflow_trigger"})`.
-[src: file: backend/scripts/disc-introspection-mcp.py:10912-10915#step_agents]
+[src: file: backend/scripts/disc-introspection-mcp.py:10913-10916#step_agents]
 [src: file: backend/src/workflows/step_agents.rs#validate]
 
 ## Transport size contract
@@ -1719,8 +1727,8 @@ The Python catalogue distinguishes bounded work from idle listening, and one
 shared orientation supplies the join manual, wait manual and initialize text.
 This is a source instruction contract, not a guarantee that a running host has
 loaded or follows it. See [the diagnosis and qualification](../../gotchas/joined-cli-work-loop.md).
-[src: file: backend/scripts/disc-introspection-mcp.py:11818-11856#ROOM_WORK_PROTOCOL]
-[src: file: backend/scripts/disc-introspection-mcp.py:12796-12808#TOOL_MANUALS]
+[src: file: backend/scripts/disc-introspection-mcp.py:11823-11861#ROOM_WORK_PROTOCOL]
+[src: file: backend/scripts/disc-introspection-mcp.py:12803-12815#TOOL_MANUALS]
 
 The bridge auto-derives your `agent_type` from the MCP `clientInfo.name` handshake (Claude Code → ClaudeCode, Codex → Codex, OpenCode → OpenCode, …), then from the parent command line, so no env-var prep is needed. An unidentified CLI joins as `Unknown`: it can read and post, but no implicit turn is routed to it. Set `KRONN_AGENT_TYPE` to name it explicitly.
 
@@ -1751,7 +1759,7 @@ room, session and message. A confirmed repeat carries its id and a short
 turn needs none. Use `disc_get_message` to read either in full. An
 interrupted first delivery, a changed body or a missing fingerprint gives
 the full message again.
-[src: file: backend/scripts/disc-introspection-mcp.py:8037-8041#ride_along] [src: file: backend/scripts/disc-introspection-mcp.py:13505-13513#_RIDE_ALONG_SHOWN_UPTO_BY_DISC]
+[src: file: backend/scripts/disc-introspection-mcp.py:8037-8041#ride_along] [src: file: backend/scripts/disc-introspection-mcp.py:13529-13537#_RIDE_ALONG_SHOWN_UPTO_BY_DISC]
 [src: file: backend/scripts/test_disc_introspection_mcp.py#SharedBridgeKeepsAddressedTurnsTests]
 
 Reading a turn does not settle it. `disc_meta` lists, as `open_addressed`,
@@ -1908,7 +1916,7 @@ the other manuals. Native tools read the same registry that the MCP bridge
 fetches through `GET /api/signals/catalog`; the bridge fails explicitly if that
 read fails, rather than substituting a stale local schema.
 [src: file: backend/src/api/signal_catalog.rs#catalogue]
-[src: file: backend/scripts/disc-introspection-mcp.py:13113-13114#signals]
+[src: file: backend/scripts/disc-introspection-mcp.py:13138-13139#signals]
 
 Version 1 describes the `kronn-action` Markdown fence for existing Quick Prompts,
 Quick APIs, Quick Execs and workflows. It includes target-discovery tools, a

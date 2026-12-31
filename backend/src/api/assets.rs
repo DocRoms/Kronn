@@ -1003,9 +1003,12 @@ async fn keep_signed(
         Received::from_reader(&asset_store::root()?, limits, &mut reader)
     })
     .await??;
-    let name = name
-        .filter(|name| !name.trim().is_empty())
-        .unwrap_or(file.name);
+    let given = name.filter(|name| !name.trim().is_empty());
+    // The name this file gave its own entry. Another file with the same content proves
+    // nothing about where the present name comes from.
+    let automatic = given.is_some().then(|| assets::clean_name(&file.name));
+    let own = file_id.to_string();
+    let name = given.unwrap_or(file.name);
     let mut new = NewAsset {
         project_id: space,
         declared_type: declared_type(&name),
@@ -1020,7 +1023,18 @@ async fn keep_signed(
             if let Some((caller, proof)) = &signed {
                 sign(conn, caller, Some(proof), &mut new.creator, &mut new.origin)?;
             }
-            assets::add(conn, &received, &new, Utc::now())
+            let mut added = assets::add(conn, &received, &new, Utc::now())?;
+            let first = added.asset.sources.first();
+            let made_it = first.is_some_and(|source| source.file_id.as_ref() == Some(&own));
+            if added.already_there && made_it && automatic.as_deref() == Some(&added.asset.name) {
+                let id = added.asset.id.clone();
+                if let Some(named) =
+                    assets::update(conn, &id, Some(&new.name), None, None, Utc::now())?
+                {
+                    added.asset = named;
+                }
+            }
+            Ok(added)
         })
         .await
         .map(Some)
@@ -1057,12 +1071,12 @@ pub async fn from_file(
     let caller = Caller::new(bridge, scope, marker);
     let creator = caller.name();
     let (project, file) = (asked.project_id.clone(), asked.context_file_id.clone());
-    let (person, asking) = (!caller.is_agent(), caller.clone());
+    let (free, asking) = (caller.bridge.is_none(), caller.clone());
     let space = state
         .db
         .with_read_conn(move |conn| match project {
-            // A person who names no space keeps it where the discussion is.
-            None if person => assets::project_of_file(conn, &file),
+            // Named by nobody, it stays where its discussion is. A launch has one project.
+            None if free => assets::project_of_file(conn, &file),
             project => asking.space(conn, project.as_deref()),
         })
         .await;

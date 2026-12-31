@@ -65,5 +65,11 @@ workflow has no fallback, no paid offer and no batch: `prompts` is refused.
 `media_workflow_get`, `media_workflow_save` and `media_generate`, for command-line agents
 and for agents run over HTTP or Ollama. Ready workflows are rows of `model_list`, by what
 they make (`image`, `video`, `file`).
+A ready workflow carries `last_success` when the version that would run already succeeded
+at this address: `at`, and `took_ms` when ComfyUI said how long it worked. Its row is then
+`answered`. A success of an earlier version proves nothing and leaves it `untried`.
+[src: file: backend/src/db/media_jobs.rs#last_graph_success]
+The method, from the need to the file in the project, is the Media Architect guide:
+`tool_manual({tool: "media-architect"})`.
 [src: file: backend/scripts/disc-introspection-mcp.py#call_media_workflow_get]
 [src: file: backend/src/api/media_workflows.rs#native_tool]
