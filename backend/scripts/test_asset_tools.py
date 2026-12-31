@@ -222,6 +222,19 @@ class AssetToolsTest(unittest.TestCase):
         self.declares({"success": True, "data": {"current": None, "folder_in_project": False}})
         with self.assertRaisesRegex(RuntimeError, "another repository.*discussion of its project.*disc_workspace_set"):
             self.export("three.png")
+        # A guest names a graph of its own folder, and nothing else leaves it.
+        node = {"1": {"class_type": "SaveGLB", "inputs": {}}}
+        (self.project / "mesh.json").write_text(json.dumps(node), encoding="utf-8")
+        (self.project / "package.json").write_text('{"name": "site"}', encoding="utf-8")
+        self.mod.call_media_workflow_save({"name": "Mesh", "graph": "mesh.json"})
+        self.assertEqual(json.loads(self.server.seen[-1][2]), {"name": "Mesh", "graph": node})
+        sent = len(self.server.seen)
+        for path in ("package.json", str(self.outside / "mesh.json"), ".env"):
+            with self.assertRaises(RuntimeError, msg=path):
+                self.mod.call_media_workflow_save({"name": "Mesh", "graph": path})
+        self.assertEqual(len(self.server.seen), sent)
+        for name in ("mesh.json", "package.json"):
+            (self.project / name).unlink()
         self.declares({"success": False, "error": "no session", "error_code": "not_found"})
         self.assertEqual(self.export("two.png")["folder"], str(self.project))
 

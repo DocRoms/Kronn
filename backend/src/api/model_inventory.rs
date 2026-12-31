@@ -34,7 +34,9 @@ const REFRESH_BUDGET: std::time::Duration = std::time::Duration::from_secs(60);
 /// for would call every idle source old.
 const OLD_LIST: chrono::TimeDelta = chrono::TimeDelta::days(1);
 /// What a model can be asked for. `agentic` is a model that calls tools.
-pub const MODEL_TYPES: [&str; 6] = ["chat", "agentic", "vision", "decision", "image", "video"];
+pub const MODEL_TYPES: [&str; 7] = [
+    "chat", "agentic", "vision", "decision", "image", "video", "file",
+];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -333,6 +335,46 @@ fn comfy_row(
             .collect(),
         reasoning_modes: Vec::new(),
         workflow: model.family.map(word),
+        privacy_note: None,
+        media: None,
+    }
+}
+
+/// A ComfyUI workflow the user saved and approved, listed even when its server is off:
+/// it may run on another one than the usual.
+fn saved_row(saved: &crate::api::media_workflows::GraphSummary) -> ModelRow {
+    let mut types: Vec<String> = Vec::new();
+    for output in &saved.outputs {
+        let kind = output.kind.as_str().to_string();
+        if !types.contains(&kind) {
+            types.push(kind);
+        }
+    }
+    let local = on_this_machine(&saved.address);
+    ModelRow {
+        source: format!("ComfyUI · {}", saved.name),
+        target: "comfyui".into(),
+        model: saved.model.clone(),
+        types,
+        types_assumed: false,
+        tool_use: Some(false),
+        location: if local {
+            ModelLocation::Local
+        } else {
+            ModelLocation::Remote
+        },
+        cost: if local {
+            ModelCostHint::Free
+        } else {
+            ModelCostHint::Unknown
+        },
+        state: ModelState::Untried,
+        reason: None,
+        blocked_until: None,
+        last_answered_at: None,
+        roles: Vec::new(),
+        reasoning_modes: Vec::new(),
+        workflow: Some(saved.description.clone()).filter(|text| !text.is_empty()),
         privacy_note: None,
         media: None,
     }
@@ -798,6 +840,9 @@ pub async fn read(
             }
         }
     }
+
+    let saved = crate::api::media_workflows::ready(state).await?;
+    rows.extend(saved.iter().map(saved_row));
 
     let fresh = |target: &str| {
         logs.iter().any(|log| {

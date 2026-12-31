@@ -491,6 +491,10 @@ pub async fn launch(
     launcher: Launcher,
 ) -> ApiResponse<MediaBatchView> {
     let options = |message: String| refuse(ApiErrorCode::MediaOptions, message);
+    let saved = |model: &str| model.trim().starts_with(crate::models::GRAPH_MODEL_PREFIX);
+    if req.model.as_deref().is_some_and(saved) {
+        return options("a saved workflow makes one result per call, without `prompts`".into());
+    }
     if !req.prompt.trim().is_empty() {
         return options("give either `prompt` or `prompts`, not both".into());
     }
@@ -956,6 +960,7 @@ pub async fn generate_route(
     State(state): State<AppState>,
     headers: HeaderMap,
     bridge: Option<axum::Extension<crate::core::bridge_token::BridgeCaller>>,
+    caller: super::assets::Caller,
     Json(req): Json<GenerateMediaRequest>,
 ) -> Json<ApiResponse<Launched>> {
     let by_agent = bridge.is_some()
@@ -974,7 +979,9 @@ pub async fn generate_route(
         lift(resume(&state, id, launcher(requester)).await, batched)
     } else if req.prompts.is_empty() {
         lift(
-            media::generate_for(state, bridge, req, requester).await.0,
+            media::generate_for(state, bridge, caller, req, requester)
+                .await
+                .0,
             Launched::One,
         )
     } else {

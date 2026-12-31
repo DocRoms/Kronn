@@ -125,7 +125,7 @@ this degrades and continues.
   refuses any bridge caller. It is refused when the target is missing, empty
   or still holds template placeholders. It is also refused when the run is not
   the latest `Interrupted` run, or while the audit lease is held.
-  [src: file: backend/src/lib.rs:2081-2086#accept_audit_step] [src: file: backend/src/api/audit/accept.rs:137-145#BridgeCaller] [src: file: backend/src/api/audit/accept.rs#check_target] [src: file: backend/src/api/audit/accept.rs:188-201#latest] [src: file: backend/src/api/audit/accept.rs:307-309#DocsWriteLease]
+  [src: file: backend/src/lib.rs:2085-2090#accept_audit_step] [src: file: backend/src/api/audit/accept.rs:137-145#BridgeCaller] [src: file: backend/src/api/audit/accept.rs#check_target] [src: file: backend/src/api/audit/accept.rs:188-201#latest] [src: file: backend/src/api/audit/accept.rs:307-309#DocsWriteLease]
 - Once no failed step is left, the resume runs no agent step and only
   finalizes the run. It goes to `Completed`, writes its validation discussion,
   which lists the accepted steps apart, and makes the project validatable.
@@ -378,7 +378,7 @@ sections.
   no agent and writes no doc. It is a human action only: the route is not on
   the bridge list, and the handler refuses any bridge caller. It takes the
   audit lease.
-  [src: file: backend/src/lib.rs:1977-1980#acknowledge_drift] [src: file: backend/src/api/audit/drift.rs:114-124#bridge] [src: file: backend/src/api/audit/drift.rs:126-130#DocsWriteLease] [src: file: backend/src/core/docs_write.rs:25-29#try_acquire_lease] [src: file: backend/src/core/checksums.rs#acknowledge_sections]
+  [src: file: backend/src/lib.rs:1981-1984#acknowledge_drift] [src: file: backend/src/api/audit/drift.rs:114-124#bridge] [src: file: backend/src/api/audit/drift.rs:126-130#DocsWriteLease] [src: file: backend/src/core/docs_write.rs:25-29#try_acquire_lease] [src: file: backend/src/core/checksums.rs#acknowledge_sections]
 
 ## The action offered in each state
 
@@ -707,7 +707,7 @@ not assign them an audit step.
 [src: file: backend/src/core/template_manifest.rs#check]
 [src: file: backend/src/api/audit/helpers.rs:126-132#template_update]
 [src: file: frontend/src/components/TemplateUpdateNotice.tsx:34-40#installTemplate]
-[src: file: backend/scripts/disc-introspection-mcp.py:2835-2843#audit_prepare]
+[src: file: backend/scripts/disc-introspection-mcp.py:2878-2886#audit_prepare]
 
 A rename requires a unique match between a removed recorded template hash and
 an added upstream file. The move keeps the project's bytes; an occupied target

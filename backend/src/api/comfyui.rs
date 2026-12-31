@@ -171,7 +171,10 @@ pub async fn release_local_job(state: &AppState, job_id: &str) {
     else {
         return;
     };
-    let base = base_url(&state.config.read().await.comfyui);
+    let base = match &job.params.graph {
+        Some(run) => run.address.clone(),
+        None => base_url(&state.config.read().await.comfyui),
+    };
     let note = match abandon_prompt(&base, handle).await {
         Ok(Abandoned::Cancelled | Abandoned::Gone) => return,
         Ok(Abandoned::LeftRunning) => {
@@ -360,6 +363,7 @@ pub fn overrides_for(
     let (in_slot, settings) = match modality {
         MediaModality::Image => (&config.image_model, &config.image_settings),
         MediaModality::Video => (&config.video_model, &config.video_settings),
+        MediaModality::File => return Default::default(),
     };
     if slot(in_slot).as_deref() == Some(model) {
         settings.clone()
@@ -1142,7 +1146,7 @@ async fn slot_family(
     }
     let folder = match modality {
         MediaModality::Image => IMAGE_FOLDER,
-        MediaModality::Video => VIDEO_FOLDER,
+        MediaModality::Video | MediaModality::File => VIDEO_FOLDER,
     };
     match model_family(base, config, folder, file).await {
         Some(family) if family.modality() == modality => Ok(family),
@@ -1362,6 +1366,7 @@ fn is_other_type(config: &ComfyUiConfig, model: &str, slot: MediaModality) -> bo
     let other = match slot {
         MediaModality::Image => MediaModality::Video,
         MediaModality::Video => MediaModality::Image,
+        MediaModality::File => return false,
     };
     reference_family(config, model, other).is_some()
 }
@@ -1409,16 +1414,17 @@ pub fn capabilities(
         model: model.to_string(),
         modality,
         durations_secs: match modality {
-            MediaModality::Image => Vec::new(),
+            MediaModality::Image | MediaModality::File => Vec::new(),
             MediaModality::Video => VIDEO_DURATIONS_SECS.to_vec(),
         },
         resolutions: match modality {
-            MediaModality::Image => Vec::new(),
+            MediaModality::Image | MediaModality::File => Vec::new(),
             MediaModality::Video => vec!["480p".to_string()],
         },
         aspect_ratios: match modality {
             MediaModality::Image => ratios(IMAGE_SIZES),
             MediaModality::Video => ratios(VIDEO_SIZES),
+            MediaModality::File => Vec::new(),
         },
         frame_positions: Vec::new(),
         max_input_references: Some(0),

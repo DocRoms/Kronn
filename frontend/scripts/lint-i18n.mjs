@@ -204,7 +204,7 @@ for (const k of ref) {
 // its template is exempt without a listing.
 const PLAIN_COUNT_ALLOWLIST = [
   ['the {0} is a name, a path or a program, not a count (the heuristic matched a word ending in "s")', [
-    'serverReason.fullAccessRequired', 'serverReason.modelNotChat', 'pages.datasetSizeTitle', 'briefing.existingLegacyExists',
+    'comfyui.workflows.unreachable', 'serverReason.fullAccessRequired', 'serverReason.modelNotChat', 'pages.datasetSizeTitle', 'briefing.existingLegacyExists',
     'disc.participantDetails', 'disc.participantStateDetails', 'disc.delegationExplain', 'disc.delegationOrchestrate',
     'pages.embed.reloadPendingDetail', 'exec.unmodelledApprove', 'exec.approvalNeeded', 'exec.approvalGiven',
     'qeActivation.title', 'qeActivation.hint', 'qeActivation.receives', 'qeActivation.receivesCode',

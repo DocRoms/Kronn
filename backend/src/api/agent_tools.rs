@@ -518,8 +518,13 @@ pub const TOOL_FAMILIES: &[(&str, &str, &[&str])] = &[
     ),
     (
         "media",
-        "make an image or a video: `media_generate`, `media_job_status` (the connection comes from `agent_list`, in the core)",
-        &["media_generate", "media_job_status"],
+        "make an image, a video or, with a ComfyUI workflow the user saved, a 3D model or a sound: `media_generate`, `media_job_status`, `media_workflow_get`, `media_workflow_save` (the connection comes from `agent_list`, in the core)",
+        &[
+            "media_generate",
+            "media_job_status",
+            "media_workflow_get",
+            "media_workflow_save",
+        ],
     ),
     (
         "delegation",
@@ -1329,7 +1334,15 @@ fn derived_media_idempotency_key(discussion_id: &str, arguments: &Value) -> Stri
     if arguments["transparent_background"] == true {
         digest.update(b"\0transparent_background");
     }
-    for field in ["seed", "negative_prompt", "model", "seamless", "prompts"] {
+    for field in [
+        "seed",
+        "negative_prompt",
+        "model",
+        "seamless",
+        "prompts",
+        "inputs",
+        "outputs",
+    ] {
         if let Some(value) = arguments
             .get(field)
             .filter(|value| !value.is_null() && **value != false)
@@ -1400,13 +1413,13 @@ fn orchestration_tool_catalogue() -> Vec<Value> {
     );
     let worker_scope_schema = json!({
         "type": "object",
-        "description": "Optional mechanical scope for a tiny HTTP worker mutation. Kronn validates the closed shape in the pinned worktree and obtains a fresh CAS receipt there.",
+        "description": "Optional, for a tiny HTTP worker edit. prelocalized_edit needs start_line and end_line, prelocalized_insert_after needs anchor_line.",
         "properties": {
             "mode": {"type": "string", "enum": ["prelocalized_edit", "prelocalized_insert_after"]},
             "path": {"type": "string", "minLength": 1},
-            "start_line": {"type": "integer", "minimum": 1, "description": "Required only for prelocalized_edit."},
-            "end_line": {"type": "integer", "minimum": 1, "description": "Required only for prelocalized_edit."},
-            "anchor_line": {"type": "integer", "minimum": 1, "description": "Required only for prelocalized_insert_after."}
+            "start_line": {"type": "integer", "minimum": 1},
+            "end_line": {"type": "integer", "minimum": 1},
+            "anchor_line": {"type": "integer", "minimum": 1}
         },
         "required": ["mode", "path"],
         "additionalProperties": false
@@ -1454,14 +1467,16 @@ fn orchestration_tool_catalogue() -> Vec<Value> {
         ),
         tool(
             "media_generate",
-            "Generate an image or a video on a configured media source; returns a job_id. Omit `connection_id`: Kronn picks it or names the candidates; never ask a human. Take duration, resolution and ratio from its `capabilities` (`agent_list({detail: true})`). Billed: keep a clip short. The asset lands here by itself. A video can start from a picture (`reference_asset_ids`): tool_manual media_generate.",
+            "Generate an image or a video, or run a ComfyUI workflow the user saved; returns a job_id. Omit `connection_id`: Kronn picks it or names the candidates; never ask a human. Take duration, resolution and ratio from its `capabilities` (`agent_list({detail: true})`). Billed: keep a clip short. The asset lands here by itself. A video can start from a picture (`reference_asset_ids`): tool_manual media_generate.",
             json!({
                 "connection_id": {"type": "string"},
-                "model": {"type":"string", "description":"A model_list row with usable: true. Default: the slot's."},
+                "model": {"type":"string", "description":"A model_list row with usable: true, or `workflow:<id>` of media_workflow_get. Default: the slot's."},
+                "inputs": {"type": "object", "description": "Of a saved workflow, by name."},
+                "outputs": {"type": "array", "items": {"type": "string"}},
                 "modality": {"type": "string", "enum": ["image", "video"]},
                 "prompt": {"type": "string"},
-                "prompts": {"type": "array", "items": {"type": "string"}, "description": "Several results in ONE call, never one call each: one per text, one notice, one contact sheet."},
-                "resume_batch": {"type": "string", "description": "A batch id: redo what is missing, when the user asks."},
+                "prompts": {"type": "array", "items": {"type": "string"}, "description": "Several results in ONE call, never one call each."},
+                "resume_batch": {"type": "string", "description": "A batch id: redo what is missing."},
                 "duration_secs": {"type": "integer"},
                 "resolution": {"type": "string"},
                 "aspect_ratio": {"type": "string"},
@@ -1473,23 +1488,52 @@ fn orchestration_tool_catalogue() -> Vec<Value> {
                 "reference_asset_ids": {
                     "type": "array",
                     "items": {"type": "string"},
-                    "description": "Ordered image file ids of this room; several need reference mode."
+                    "description": "Image file ids of this room."
                 },
                 "wake_when_ready": {
                     "type": "boolean",
-                    "description": "Wake this room when it settles, success or failure."
+                    "description": "Wake you when it settles, success or failure."
                 },
                 "reference_mode": {
                     "type": "string",
                     "enum": ["first_frame", "last_frame", "reference"],
-                    "description": "Default for a video: first_frame."
+                    "description": "Default: first_frame."
                 },
                 "idempotency_key": {
                     "type": "string",
-                    "description": "The SAME value is a retry, billed once; a new one buys another take. Default: derived from the request."
+                    "description": "Same value: a retry, billed once. Default: derived from the request."
                 }
             }),
-            json!(["modality"]),
+            json!([]),
+        ),
+        tool(
+            "media_workflow_get",
+            "ComfyUI workflows the user saved: 3D, sound, any model. No argument: the list, with inputs and outputs. `id`: one, and what its ComfyUI lacks. `graph` or `prompt_id` (a past run): read one before saving it. Run one: media_generate with its `model`.",
+            json!({
+                "id": {"type": "string"},
+                "graph": {"type": "object"},
+                "prompt_id": {"type": "string"},
+                "endpoint": {"type": "string"},
+                "full": {"type": "boolean"}
+            }),
+            json!([]),
+        ),
+        tool(
+            "media_workflow_save",
+            "Save a ComfyUI workflow, or change one (`id`): what you leave out is kept, or proposed from the graph. The user approves it before it runs. Read tool_manual media_workflow_get first.",
+            json!({
+                "id": {"type": "string"},
+                "name": {"type": "string"},
+                "description": {"type": "string"},
+                "needs": {"type": "string"},
+                "graph": {"type": "object"},
+                "prompt_id": {"type": "string"},
+                "inputs": {"type": "array", "items": {"type": "object"}},
+                "outputs": {"type": "array", "items": {"type": "object"}},
+                "endpoint": {"type": "string"},
+                "timeout_secs": {"type": "integer"}
+            }),
+            json!([]),
         ),
         tool(
             "media_job_status",
@@ -1505,9 +1549,9 @@ fn orchestration_tool_catalogue() -> Vec<Value> {
                 "worker": {"type": "object", "description": "Typed MessageTarget: kind, agent_type, optional exact cli_session_id and tier."},
                 "worker_scope_intent": {"type": "string", "enum": ["generic", "scoped"], "description": "scoped requires worker_scope; generic forbids it."},
                 "worker_scope": worker_scope_schema,
-                "validations": validations_schema("Optional: the gates you will launch with. A command that could never run (shell syntax, a binary off the allowlist) makes launchable false, with the form that runs."),
-                "base_rev": {"type": "string", "description": "Optional: the integration branch you will launch with. One checked out in the owner's checkout or in a worktree Kronn does not own makes launchable false. Absent: the room's declared one."},
-                "create_from": {"type": "string", "description": "Optional: create missing base_rev from this local branch in the room project, with a code grant or at Full access."},
+                "validations": validations_schema("The gates you will launch with. A command that could never run makes launchable false, with the form that runs."),
+                "base_rev": {"type": "string", "description": "The integration branch you will launch with; one checked out outside Kronn makes launchable false. Absent: the room's declared one."},
+                "create_from": {"type": "string", "description": "Create a missing base_rev from this local branch, with a code grant or at Full access."},
                 "max_review_rounds": max_review_rounds_schema()
             }),
             json!(["task_reference", "worker", "worker_scope_intent"]),
@@ -1521,9 +1565,9 @@ fn orchestration_tool_catalogue() -> Vec<Value> {
                 "worker_scope_intent": {"type": "string", "enum": ["generic", "scoped"], "description": "Must exactly match the preflighted scope intent."},
                 "worker_scope": {"type": "object", "description": "As preflighted."},
                 "base_rev": {"type": "string", "description": "Branch the task starts from and merges back into. Defaults to the room's integration branch. If neither is set, launch fails (no fallback to `main`). Refused if checked out in the owner's checkout."},
-                "create_from": {"type": "string", "description": "As preflighted: creates base_rev from this local branch when it does not exist."},
+                "create_from": {"type": "string", "description": "As preflighted."},
                 "idempotency_key": {"type": "string"},
-                "validations": validations_schema("Principal-owned mechanical gates run on the candidate before integration. Never read from the worker's own manifest. Refused at launch when a command could never run."),
+                "validations": {"type": "array", "items": {"type": "object"}, "description": "As preflighted: principal-owned gates run on the candidate before integration, never read from the worker's own manifest."},
                 "max_review_rounds": max_review_rounds_schema(),
                 "quota_fallback_agents": {"type": "array", "items": {"type": "string"}}
             }),
@@ -1587,7 +1631,7 @@ fn orchestration_tool_catalogue() -> Vec<Value> {
             json!({
                 "task_execution_id": {"type": "string"},
                 "worker": {"type": "object", "description": "Typed MessageTarget, as agent_list gives it: kind, agent_type, optional exact cli_session_id and tier."},
-                "validations": validations_schema("The COMPLETE new set of gates (it replaces, never merges); [] removes every gate."),
+                "validations": {"type": "array", "items": {"type": "object"}, "description": "The COMPLETE new set of gates, items as in task_exec_prepare; it replaces, never merges. [] removes every gate."},
                 "extend_review_rounds": {"type": ["integer", "string"], "description": "Rounds to add, or \"unlimited\"."},
                 "reason": {"type": "string"}
             }),
@@ -2113,6 +2157,15 @@ impl ToolExecutor for KronnToolExecutor {
                     && matches!(call.name.as_str(), "media_generate" | "media_job_status") =>
             {
                 return self.workflow_media_tool(call).await
+            }
+            ToolDispatch::Orchestration
+                if self.workflow_run_id.is_some()
+                    && matches!(
+                        call.name.as_str(),
+                        "media_workflow_get" | "media_workflow_save"
+                    ) =>
+            {
+                return self.media_workflow_tool(call, None).await
             }
             ToolDispatch::Orchestration => return self.execute_orchestration_tool(call).await,
             ToolDispatch::Resume => return self.execute_agent_resume_tool(call).await,
@@ -3188,6 +3241,10 @@ impl KronnToolExecutor {
                 .await
             }
             "media_job_status" => self.read_media_job(call).await,
+            "media_workflow_get" | "media_workflow_save" => {
+                self.media_workflow_tool(call, Some(discussion_id.clone()))
+                    .await
+            }
             "task_exec_prepare" => {
                 if let Some(refusal) = unknown_argument_refusal(call) {
                     return fail(call, refusal);
@@ -5554,7 +5611,10 @@ pub const REVIEW_REQUEST_MANUAL: &str = "Start: review_request({head: \"<commit 
 
 /// What the declaration of `media_generate` leaves out: every local model would
 /// otherwise carry it on every turn.
-pub const MEDIA_GENERATE_MANUAL: &str = "Several at once: prompts, a list, in place of prompt gives one result per text with the same options. The answer holds one batch_id, and items in the order of your texts with their job_id and seed; with a seed, the texts take that one, then the next numbers. media_job_status takes the batch id and gives the exact count. Once all settled, contact_sheet_file_id is one picture that shows them all with their numbers, textures repeated 2 x 2: look at it first. wake_when_ready wakes you once for the whole batch. If the source breaks on the way, the rest is not sent (not_sent). Never ask for the whole list again: resume_batch redoes only what is missing, same texts and seeds, in a later request, when the user wants it. To redo one result, ask for its text alone, with another seed or with the same one and a changed word. One request may start a limited number of generations: a longer list is refused whole, with the number left. When its source is down, a generation moves to the fallback the user configured, only if that one accepts every option asked for; moved_from says where it was asked first. Otherwise it fails, and paid_offer means Kronn is asking the user whether to pay another source: only they can answer, so tell them and do not generate elsewhere yourself. Without model, the configured slot decides; a modality with no slot and no model is refused. model names another one whose model_list row says usable: true; one that may not run is refused with those that may, never replaced, and the settings tuned for the slot stay with its own model. connection_id is only needed when several connections serve the modality. A video can start from a picture of this room: generate it first, then pass its context file id in reference_asset_ids, when capabilities.frame_positions of agent_list({detail: true}) lists first_frame or last_frame. reference_mode first_frame or last_frame pins ONE exact picture in a video; reference uses one or more sources, up to the effective max_input_references, and must be named for several. max_input_references only governs reference mode, and null there means unknown, never no. reference_support.blocker names what Kronn or ComfyUI lacks, not a limit of the model. To continue an earlier clip, ask the human to keep its LAST IMAGE from the Assets carousel, then use first_frame. transparent_background: true asks for a PNG image with no background; a model whose catalogue does not announce it is refused before billing; without a readable catalogue the provider decides. seed: a whole number; the same seed, prompt, model and settings give the same picture on ComfyUI, and close to it elsewhere. A source that takes no seed refuses it before billing. media_job_status gives the recipe really used, seed included, even when you chose none. A seed with another prompt can change the whole picture: to change one detail, also pass the picture in reference_asset_ids. negative_prompt: what the result must avoid, for a model whose negative_prompt is true in model_list; it replaces the default text of the workflow, and an empty string avoids nothing. seamless: true makes a texture whose edges continue into each other, on both axes, for a model whose seamless is true in model_list; another one is refused with the models that can. Describe a flat surface that fills the frame, and look at the picture shifted by half before using it: a number on its edges can look good on a visible seam. Billed: video per second, image per picture. Poll media_job_status only when you need the asset inside this very answer; wake_when_ready tells you when it settles, success or failure: use it when the result drives your next step. Without it the asset still arrives, but you are not told.";
+pub const MEDIA_GENERATE_MANUAL: &str = "Several at once: prompts, a list, in place of prompt gives one result per text with the same options. The answer holds one batch_id, and items in the order of your texts with their job_id and seed; with a seed, the texts take that one, then the next numbers. media_job_status takes the batch id and gives the exact count. Once all settled, contact_sheet_file_id is one picture that shows them all with their numbers, textures repeated 2 x 2: look at it first. wake_when_ready wakes you once for the whole batch. If the source breaks on the way, the rest is not sent (not_sent). Never ask for the whole list again: resume_batch redoes only what is missing, same texts and seeds, in a later request, when the user wants it. To redo one result, ask for its text alone, with another seed or with the same one and a changed word. One request may start a limited number of generations: a longer list is refused whole, with the number left. When its source is down, a generation moves to the fallback the user configured, only if that one accepts every option asked for; moved_from says where it was asked first. Otherwise it fails, and paid_offer means Kronn is asking the user whether to pay another source: only they can answer, so tell them and do not generate elsewhere yourself. Without model, the configured slot decides; a modality with no slot and no model is refused. model names another one whose model_list row says usable: true; one that may not run is refused with those that may, never replaced, and the settings tuned for the slot stay with its own model. connection_id is only needed when several connections serve the modality. A video can start from a picture of this room: generate it first, then pass its context file id in reference_asset_ids, when capabilities.frame_positions of agent_list({detail: true}) lists first_frame or last_frame. reference_mode first_frame or last_frame pins ONE exact picture in a video; reference uses one or more sources, up to the effective max_input_references, and must be named for several. max_input_references only governs reference mode, and null there means unknown, never no. reference_support.blocker names what Kronn or ComfyUI lacks, not a limit of the model. To continue an earlier clip, ask the human to keep its LAST IMAGE from the Assets carousel, then use first_frame. transparent_background: true asks for a PNG image with no background; a model whose catalogue does not announce it is refused before billing; without a readable catalogue the provider decides. seed: a whole number; the same seed, prompt, model and settings give the same picture on ComfyUI, and close to it elsewhere. A source that takes no seed refuses it before billing. media_job_status gives the recipe really used, seed included, even when you chose none. A seed with another prompt can change the whole picture: to change one detail, also pass the picture in reference_asset_ids. negative_prompt: what the result must avoid, for a model whose negative_prompt is true in model_list; it replaces the default text of the workflow, and an empty string avoids nothing. seamless: true makes a texture whose edges continue into each other, on both axes, for a model whose seamless is true in model_list; another one is refused with the models that can. Describe a flat surface that fills the frame, and look at the picture shifted by half before using it: a number on its edges can look good on a visible seam. Billed: video per second, image per picture. Poll media_job_status only when you need the asset inside this very answer; wake_when_ready tells you when it settles, success or failure: use it when the result drives your next step. Without it the asset still arrives, but you are not told. Saved workflows: model: \"workflow:<id>\" runs a ComfyUI workflow the user saved (3D, sound, their own models), with inputs and outputs of its own and no modality; media_workflow_get lists them.";
+
+/// Shared by the two tools of saved ComfyUI workflows (KT-2729).
+pub const MEDIA_WORKFLOW_MANUAL: &str = "A saved workflow is the user's own ComfyUI graph with the inputs and outputs it declares. state: ready runs; draft waits for a first approval; address_changed waits for a new one, as the ComfyUI it was approved for is no longer the one used. has_draft: a change waits, and the approved version still runs. Run: media_generate({model: \"workflow:<id>\", inputs: {<name>: <value>}, outputs: [<name>]}). modality is not needed. inputs: text, integer, number, boolean, choice, seed, or image (the id of a picture of this discussion). An input with a default may be left out; a seed left out is drawn and written in the recipe. outputs left out: those marked default; name one only when the user wants it, as another may take far longer. prompt, seed and reference_asset_ids also work when a single input can take them. Every other option belongs to Kronn's own workflows and is refused. media_job_status lists every file in outputs, in the declared order, with its context_file_id. Save: read the graph first with media_workflow_get({graph}) or ({prompt_id}), correct the inputs and outputs it proposes, then media_workflow_save({name, description, prompt_id, inputs, outputs}). At an endpoint nobody approved yet, Kronn reads nothing: save the graph itself with its inputs and outputs, prompt_id is refused. description says what it makes and when to use it. graph is ComfyUI's API format (Export (API)), not the editor's; full: true reads it back. An input: {name, kind, default?, min?, max?, choices?, targets: [{node, field, offset?, min?, max?}]}: one input may feed several nodes; offset keeps the gap between seeds; min and max of a target bring a number back within one node's own limits. field is the key as the graph writes it, dots included (sign_mode.fill). An output: {name, node, kind: image|video|file, default}. needs says what no check sees: a module, a memory size, a machine. endpoint: only when it runs on another ComfyUI than the one in Settings. A draft runs nothing: tell the user to read and approve it in Settings › Agents and models, ComfyUI card. missing names the nodes and files the server lacks; an empty list does not prove the workflow works.";
 
 pub const AGENT_RUN_MANUAL: &str = "Ask: agent_run({target: \"agent:ollama\", model: \"<id>\", prompt: \"...\"}) with a target and model of model_list; no model means the one its owner chose. The agent answers in its own discussion of this project, never above your access level, and does not see this discussion: put what it needs in the prompt. The call waits up to 90 s (wait_secs), then follow with agent_run({run_id}); add prompt to ask more once it answered. state: queued, running, review, blocked, succeeded or stopped; outcome tells a failure from a cancellation; next_call is ready to send, or null when nothing more runs. cost is what the catalogue says before the run; cost_usd and tokens come with the answer when the provider gives them. idempotency_key makes a repeated call safe. Work on code: agent_run({mode: \"code\", target, model?, task_reference: \"KT-1\", base_rev?, validations?}) launches a worker on a ready task with the checks of task_exec_launch, then review it as usual. base_rev is the branch that receives the work: one no checkout holds, never the branch its owner works on; leave it out when the room declares one. An asked agent and a worker cannot start others. Five questions at once per discussion.";
 
@@ -5565,6 +5625,8 @@ fn tool_manual(name: Option<&str>, section: Option<&str>) -> Value {
         ("review_request", REVIEW_REQUEST_MANUAL),
         ("agent_run", AGENT_RUN_MANUAL),
         ("media_generate", MEDIA_GENERATE_MANUAL),
+        ("media_workflow_get", MEDIA_WORKFLOW_MANUAL),
+        ("media_workflow_save", MEDIA_WORKFLOW_MANUAL),
         ("git_commit", "Use only if declared for this turn. In a Full access room, commit explicitly named files in one repository per call. Use git_status to select its root. A task worker commits only in its managed worktree. Standard and Trusted rooms can never commit via this tool, even with a code grant. Report what remains uncommitted. A human can commit it or choose Full access for a new turn. Never create a ticket or launch a worker to bypass the restriction."),
         ("page_create", page_tools::CREATE_MANUAL),
         ("page_update_html", page_tools::UPDATE_MANUAL),
@@ -6678,6 +6740,8 @@ mod tests {
                 "review_request",
                 "agent_run",
                 "media_generate",
+                "media_workflow_get",
+                "media_workflow_save",
                 "media_job_status",
                 "task_exec_prepare",
                 "task_exec_launch",
@@ -8079,10 +8143,15 @@ mod tests {
         let declarations = declarations_for_family("media");
         assert_eq!(
             names(&declarations),
-            ["media_generate", "media_job_status"]
-                .into_iter()
-                .map(str::to_string)
-                .collect()
+            [
+                "media_generate",
+                "media_job_status",
+                "media_workflow_get",
+                "media_workflow_save",
+            ]
+            .into_iter()
+            .map(str::to_string)
+            .collect()
         );
         assert!(declarations_for_family("nope").is_empty());
         let summary = first_sentence(

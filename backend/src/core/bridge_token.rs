@@ -782,6 +782,11 @@ pub const BRIDGE_ROUTES: &[BridgeRoute] = &[
         &[("id", Kind::Asset)],
     ),
     r("POST", "/api/media/generate", Effect, &[]),
+    // KT-2729: the handlers show a draft to its own space only, and save nothing but one.
+    r("GET", "/api/media/workflows", Read, &[]),
+    r("GET", "/api/media/workflows/{id}", Read, &[]),
+    r("POST", "/api/media/workflows", Write, &[]),
+    r("POST", "/api/media/workflows/inspect", Read, &[]),
     r(
         "GET",
         "/api/media/jobs/{id}",
@@ -1522,6 +1527,8 @@ const PLAIN_ID_KEYS: &[&str] = &[
     "ticket_ref",
     // Option ids of a question card.
     "recommended_option_ids",
+    // A past run of the user's ComfyUI.
+    "prompt_id",
 ];
 
 /// Containers whose objects carry their own `id` (a step, a DoD item, an
@@ -1549,6 +1556,8 @@ const OWN_CONTAINERS: &[&str] = &[
 const OPAQUE_KEYS: &[&str] = &[
     "api_body",
     "body",
+    // A ComfyUI graph: its nodes name their own fields.
+    "graph",
     "json_data_payload",
     "data",
     "envelope",
@@ -1580,6 +1589,8 @@ const USER_KEYED_KEYS: &[&str] = &[
     "sub_workflow_variables",
     "step_agents",
     "state",
+    // Values of a saved ComfyUI workflow; its launch checks the pictures they name.
+    "inputs",
 ];
 
 /// Keys naming what a write acts on rather than what it references.

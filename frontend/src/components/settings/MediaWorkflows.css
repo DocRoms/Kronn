@@ -1,0 +1,23 @@
+.set-media-workflows { display: grid; gap: var(--kr-sp-3); margin-top: var(--kr-sp-4); }
+.set-media-workflows-head { display: flex; flex-wrap: wrap; align-items: start; justify-content: space-between; gap: var(--kr-sp-3); }
+.set-media-workflows-list { display: grid; gap: var(--kr-sp-2); margin: 0; padding: 0; list-style: none; }
+.set-media-workflows-list > li {
+  display: flex; align-items: center; gap: var(--kr-sp-2);
+  padding: var(--kr-sp-3); border: 1px solid var(--kr-border); border-radius: var(--kr-r-md);
+}
+.set-media-workflows-name { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: var(--kr-sp-2); overflow-wrap: anywhere; }
+.set-media-workflows-name > p { flex-basis: 100%; margin: 0; }
+.set-media-workflow-form { display: grid; gap: var(--kr-sp-4); }
+.set-media-workflow-form fieldset { display: grid; gap: var(--kr-sp-2); margin: 0; padding: 0; border: 0; min-width: 0; }
+.set-media-workflow-form legend { padding: 0; font-weight: 600; }
+.set-media-workflow-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; align-items: end; gap: var(--kr-sp-2);
+  padding: var(--kr-sp-3); border: 1px solid var(--kr-border); border-radius: var(--kr-r-md);
+}
+.set-media-workflow-row > code { grid-column: 1 / -1; overflow-wrap: anywhere; }
+.set-media-workflow-form pre { max-height: 240px; overflow: auto; }
+.set-media-workflow-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--kr-sp-2); }
+@media (max-width: 639px) {
+  .set-media-workflow-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .set-media-workflow-row > .ui-field { grid-column: 1 / -1; }
+}

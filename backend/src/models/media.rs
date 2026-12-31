@@ -74,6 +74,8 @@ pub struct ComfyReferenceContext {
 pub enum MediaModality {
     Image,
     Video,
+    /// Anything else a ComfyUI workflow of the user makes: a 3D model, a sound, a text.
+    File,
 }
 
 impl MediaModality {
@@ -81,6 +83,7 @@ impl MediaModality {
         match self {
             Self::Image => "image",
             Self::Video => "video",
+            Self::File => "file",
         }
     }
 
@@ -88,6 +91,7 @@ impl MediaModality {
         match value {
             "image" => Some(Self::Image),
             "video" => Some(Self::Video),
+            "file" => Some(Self::File),
             _ => None,
         }
     }
@@ -263,6 +267,10 @@ pub struct MediaParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub comfyui_reference_context: Option<ComfyReferenceContext>,
+    /// What a saved workflow was asked, a seed nobody chose left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub graph: Option<super::GraphRun>,
     /// KT-1706 — the sources (ComfyUI, connection ids) this generation was already
     /// handed over from because they could not serve it, so a fallback never
     /// comes back to one of them. Written by the runner only.
@@ -328,6 +336,10 @@ pub struct MediaRecipe {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub workflow: Option<crate::core::comfyui::ComfyFamily>,
+    /// What a saved workflow runs with, its seeds included.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub graph: Option<super::GraphRun>,
     /// How long the source worked on it. Absent until it is done.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional, type = "number")]

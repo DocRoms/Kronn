@@ -12,6 +12,7 @@ pub mod legacy_shadow;
 pub mod mcps;
 pub mod media_batches;
 pub mod media_jobs;
+pub mod media_workflows;
 pub use kronn_models::db::message_usage;
 pub mod migrations;
 pub mod projects;

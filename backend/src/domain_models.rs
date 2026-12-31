@@ -62,6 +62,7 @@ pub mod core {
     }
     pub mod anti_halluc;
     pub mod comfyui;
+    pub mod comfyui_graph;
     pub mod comfyui_klein;
     pub mod host_paths;
     pub mod launch_context;

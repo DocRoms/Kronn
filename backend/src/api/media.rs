@@ -85,7 +85,15 @@ pub struct GenerateMediaRequest {
     /// Optimistic guard from a previously displayed slot, never a model override.
     #[serde(default)]
     pub expected_model: Option<String>,
+    /// Needed, but for a saved workflow, which says what it makes.
+    #[serde(default = "not_said")]
     pub modality: MediaModality,
+    /// What a saved workflow (`model: "workflow:<id>"`) is given, by input name.
+    #[serde(default)]
+    pub inputs: Option<serde_json::Map<String, serde_json::Value>>,
+    /// The outputs of a saved workflow to make, instead of its default ones.
+    #[serde(default)]
+    pub outputs: Option<Vec<String>>,
     #[serde(default)]
     pub prompt: String,
     /// Several texts in place of `prompt`: one picture each ([`super::media_batch`]).
@@ -141,6 +149,11 @@ pub struct GenerateMediaRequest {
     pub reference_mode: Option<MediaReferenceMode>,
 }
 
+/// No model makes a `file`: only a saved workflow does, and it says so itself.
+fn not_said() -> MediaModality {
+    MediaModality::File
+}
+
 #[derive(Debug, Serialize)]
 pub struct GenerateMediaResponse {
     pub job_id: String,
@@ -182,6 +195,11 @@ pub struct MediaJobSettings {
     negative_prompt: Option<String>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     seamless: bool,
+    /// Of a saved workflow, a seed nobody chose left out.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    inputs: Option<std::collections::BTreeMap<String, serde_json::Value>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    outputs: Option<Vec<String>>,
 }
 
 #[derive(Debug, Serialize)]
@@ -207,6 +225,9 @@ pub struct MediaJobView {
     /// Message the finished asset hangs from.
     pub message_id: Option<String>,
     pub context_file_id: Option<String>,
+    /// Every file of a saved workflow, the first one being `context_file_id`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub outputs: Vec<crate::models::MediaJobOutput>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub library: Option<crate::models::LibraryPlace>,
     pub width: Option<u32>,
@@ -250,6 +271,18 @@ pub(super) async fn prepare(
     state: &AppState,
     req: &GenerateMediaRequest,
 ) -> Result<Prepared, Refusal> {
+    if req.modality == MediaModality::File {
+        return Err(refusal(ApiResponse::err_coded(
+            ApiErrorCode::MediaOptions,
+            "`modality` is needed: image or video",
+        )));
+    }
+    if req.inputs.is_some() || req.outputs.is_some() {
+        return Err(refusal(ApiResponse::err_coded(
+            ApiErrorCode::MediaOptions,
+            "`inputs` and `outputs` go with a saved workflow: name it as `model`, `workflow:<id>`",
+        )));
+    }
     if let Some(duration) = req.duration_secs {
         if duration == 0 || duration > MAX_DURATION_SECS {
             return Err(refusal(
@@ -484,6 +517,7 @@ pub(super) async fn prepare(
         comfyui_reference_context: references
             .as_ref()
             .and_then(|(_, _, context)| context.clone()),
+        graph: None,
         fallback_from: Vec::new(),
     };
     Ok(Prepared {
@@ -499,30 +533,51 @@ pub async fn generate(
     bridge: Option<axum::Extension<crate::core::bridge_token::BridgeCaller>>,
     Json(req): Json<GenerateMediaRequest>,
 ) -> Json<ApiResponse<GenerateMediaResponse>> {
-    generate_for(state, bridge, req, None).await
+    let caller = super::assets::Caller::person();
+    generate_for(state, bridge, caller, req, None).await
 }
 
-/// `requester` is the agent the limits apply to; a person has none.
+/// `requester` is the agent the limits apply to; a person has none. `caller` is whose
+/// drafts may be named.
 pub async fn generate_for(
     state: AppState,
     bridge: Option<axum::Extension<crate::core::bridge_token::BridgeCaller>>,
-    req: GenerateMediaRequest,
+    caller: super::assets::Caller,
+    mut req: GenerateMediaRequest,
     requester: Option<Requester>,
 ) -> Json<ApiResponse<GenerateMediaResponse>> {
+    let graph = req
+        .model
+        .as_deref()
+        .map(str::trim)
+        .filter(|model| model.starts_with(crate::models::GRAPH_MODEL_PREFIX))
+        .map(str::to_string);
+    let prepared = match graph {
+        Some(model) => match super::media_workflows::prepare(&state, &caller, &req, &model).await {
+            Ok(launch) => {
+                req.modality = launch.modality;
+                req.prompt = launch.prompt;
+                Ok(launch.prepared)
+            }
+            Err(message) => {
+                return Json(ApiResponse::err_coded(ApiErrorCode::MediaOptions, message))
+            }
+        },
+        None if req.prompt.trim().is_empty() => {
+            return Json(ApiResponse::err_coded(
+                ApiErrorCode::MediaPrompt,
+                "prompt is required".to_string(),
+            ));
+        }
+        None => prepare(&state, &req).await,
+    };
     let prompt = req.prompt.trim().to_string();
-    if prompt.is_empty() {
-        return Json(ApiResponse::err_coded(
-            ApiErrorCode::MediaPrompt,
-            "prompt is required".to_string(),
-        ));
-    }
-
     let Prepared {
         connection,
         model,
         params,
         budget,
-    } = match prepare(&state, &req).await {
+    } = match prepared {
         Ok(prepared) => prepared,
         Err(refused) => return Json(refused.into_response()),
     };
@@ -682,6 +737,7 @@ fn media_slot(
     match modality {
         MediaModality::Image => connection.image_model.clone(),
         MediaModality::Video => connection.video_model.clone(),
+        MediaModality::File => None,
     }
     .filter(|model| !model.trim().is_empty())
 }
@@ -1106,11 +1162,12 @@ pub async fn get_job(
                 job,
                 super::media_offer::open(conn, &lookup)?,
                 library,
+                crate::db::media_workflows::outputs(conn, &lookup)?,
             )))
         })
         .await
     {
-        Ok(Some((job, paid_offer, library))) => Json(ApiResponse::ok(MediaJobView {
+        Ok(Some((job, paid_offer, library, outputs))) => Json(ApiResponse::ok(MediaJobView {
             requested: MediaJobSettings {
                 model: job.params.model,
                 duration_secs: job.params.duration_secs,
@@ -1121,6 +1178,13 @@ pub async fn get_job(
                 seed: job.params.seed,
                 negative_prompt: job.params.negative_prompt,
                 seamless: job.params.seamless,
+                outputs: job.params.graph.as_ref().map(|run| {
+                    run.outputs
+                        .iter()
+                        .map(|output| output.name.clone())
+                        .collect()
+                }),
+                inputs: job.params.graph.map(|run| run.inputs),
             },
             prompt: job.prompt,
             recipe: job.recipe,
@@ -1134,6 +1198,7 @@ pub async fn get_job(
             moved_from: job.params.fallback_from,
             paid_offer,
             context_file_id: job.context_file_id,
+            outputs,
             library,
             width: job.rendered.width,
             height: job.rendered.height,
@@ -1334,7 +1399,7 @@ pub async fn estimate(
                 // Per-second unit: a duration is required to scale it, and
                 // guessing one would misprice the request.
                 MediaModality::Video => query.duration_secs.map(|secs| unit * f64::from(secs)),
-                MediaModality::Image => Some(unit),
+                MediaModality::Image | MediaModality::File => Some(unit),
             };
             (estimate, samples)
         }
@@ -2323,6 +2388,7 @@ pub fn configured_media_model(
     match modality {
         MediaModality::Image => connection.image_model.as_ref(),
         MediaModality::Video => connection.video_model.as_ref(),
+        MediaModality::File => None,
     }
     .map(|model| model.trim().to_string())
     .filter(|model| !model.is_empty())
@@ -2409,6 +2475,7 @@ async fn fetch_catalogue(
     let path = match modality {
         MediaModality::Image => "/v1/images/models",
         MediaModality::Video => "/v1/videos/models",
+        MediaModality::File => return None,
     };
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(6))
@@ -2468,6 +2535,8 @@ pub(super) async fn accepts(
         model: Some(model.to_string()),
         expected_model: None,
         modality: job.modality,
+        inputs: None,
+        outputs: None,
         prompt: job.prompt.clone(),
         prompts: Vec::new(),
         resume_batch: None,
@@ -2747,123 +2816,16 @@ async fn resolve_references(
     };
     let discussion_id = discussion_id.to_string();
 
-    // KT-1418 — an HTTP agent only ever sees an attached image's filename, so a
-    // reference that is not a context file id is also tried as the exact
-    // filename of an image of THIS discussion. The room's own list is the only
-    // thing consulted, so membership is unchanged; zero or several matches are
-    // the same refusal as an unknown id, and it lists what can be used.
     let mut resolved_ids: Vec<String> = Vec::new();
     let mut total_bytes: u64 = 0;
     for asset_id in &asset_ids {
-        let lookup = asset_id.clone();
-        let found = state
-            .db
-            .with_read_conn(move |conn| {
-                Ok(crate::db::discussions::get_context_file(conn, &lookup)?)
-            })
-            .await
-            .map_err(|e| format!("failed to read the source image: {e}"))?;
-        let file = match found {
-            Some(file) => file,
-            None => {
-                let room = discussion_id.clone();
-                let siblings = state
-                    .db
-                    .with_read_conn(move |conn| {
-                        Ok(crate::db::discussions::list_context_files(conn, &room)?)
-                    })
-                    .await
-                    .map_err(|e| format!("failed to read the source image: {e}"))?;
-                let mut named = siblings.iter().filter(|file| {
-                    file.filename == *asset_id && file.mime_type.starts_with("image/")
-                });
-                match (named.next(), named.next()) {
-                    (Some(file), None) => file.clone(),
-                    _ => return Err(unknown_reference_error(asset_id, &siblings)),
-                }
-            }
-        };
-        let first_use = !resolved_ids.contains(&file.id);
-        if first_use {
-            resolved_ids.push(file.id.clone());
-        }
-
-        // Membership is the security boundary: an id is guessable, a room is
-        // not shared. Same message for "absent" and "elsewhere" would leak
-        // which ids exist, so both say what the caller can act on without
-        // confirming the existence of another room's file.
-        if file.discussion_id != discussion_id {
-            return Err("the reference asset does not belong to this discussion".to_string());
-        }
-        if file.disk_path.is_none() {
-            return Err(
-                "the reference asset has no stored file — only an uploaded image can be used"
-                    .to_string(),
-            );
-        }
-        if !file.mime_type.starts_with("image/") {
-            // A caller handing over a clip is trying to continue it, and the
-            // refusal is the one place that reaches it at that exact moment.
-            // Kronn cannot cut the frame itself — these clips are H.264 High
-            // and the decoder available here reads nine frames of ninety-seven
-            // (KT-550) — but the viewer can, so the refusal names who to ask.
-            if file.mime_type.starts_with("video/") {
-                return Err(
-                    "a reference is a picture, and this asset is a clip. To chain this clip into \
-                     the next one, its LAST IMAGE is what goes here — ask the human to open the \
-                     clip in the discussion's Assets carousel and keep that image; Kronn cannot \
-                     cut it out server-side. What they keep lands in this room as an ordinary \
-                     context file whose id you pass in `reference_asset_ids`."
-                        .to_string(),
-                );
-            }
-            return Err(format!(
-                "the reference asset is not an image ({})",
-                file.mime_type
-            ));
-        }
-        let metadata = tokio::fs::metadata(file.disk_path.as_deref().expect("validated above"))
-            .await
-            .map_err(|_| {
-                format!("reference asset '{asset_id}' has no readable stored file; upload it again")
-            })?;
-        if !metadata.is_file() || metadata.len() == 0 {
-            return Err(format!(
-                "reference asset '{asset_id}' has no readable stored image; upload it again"
-            ));
-        }
-        if metadata.len() > MAX_REFERENCE_BYTES {
-            return Err(format!(
-                "reference asset '{asset_id}' exceeds the source-image size limit"
-            ));
-        }
-        let head = read_head(file.disk_path.as_deref().expect("validated above"))
-            .await
-            .map_err(|_| {
-                format!("reference asset '{asset_id}' has no readable stored file; upload it again")
-            })?;
-        if sniff_reference_image(&head).is_none() {
-            return Err(format!(
-                "reference asset '{asset_id}' is not a PNG, JPEG, WebP or GIF image"
-            ));
-        }
-        if first_use {
-            total_bytes += metadata.len();
-            if total_bytes > MAX_REFERENCE_TOTAL_BYTES {
-                return Err(format!(
-                    "the source images exceed {} MB together; send fewer or smaller ones",
-                    MAX_REFERENCE_TOTAL_BYTES / (1024 * 1024)
-                ));
-            }
-        }
-        if file.original_size > MAX_REFERENCE_BYTES {
-            return Err(format!(
-                "the reference image is too large ({} MB); the ceiling is {} MB",
-                file.original_size / (1024 * 1024),
-                MAX_REFERENCE_BYTES / (1024 * 1024)
-            ));
+        let file = source_picture(state, &discussion_id, asset_id).await?;
+        if !resolved_ids.contains(&file.id) {
+            total_bytes += file.original_size;
+            resolved_ids.push(file.id);
         }
     }
+    within_source_size(total_bytes)?;
 
     let mut reference_context = None;
     // All callers use the same effective envelope. An unknown visual-reference
@@ -2943,6 +2905,125 @@ async fn resolve_references(
     }
 
     Ok(Some((resolved_ids, mode, reference_context)))
+}
+
+/// A picture of this discussion a generation may start from.
+///
+/// KT-1418 — an HTTP agent only ever sees an attached image's filename, so a reference
+/// that is not a context file id is also tried as the exact filename of an image of THIS
+/// discussion. Zero or several matches are the same refusal as an unknown id, and it lists
+/// what can be used.
+pub(super) async fn source_picture(
+    state: &AppState,
+    discussion_id: &str,
+    asset_id: &str,
+) -> Result<crate::models::ContextFile, String> {
+    let lookup = asset_id.to_string();
+    let found = state
+        .db
+        .with_read_conn(move |conn| Ok(crate::db::discussions::get_context_file(conn, &lookup)?))
+        .await
+        .map_err(|e| format!("failed to read the source image: {e}"))?;
+    let file = match found {
+        Some(file) => file,
+        None => {
+            let room = discussion_id.to_string();
+            let siblings = state
+                .db
+                .with_read_conn(move |conn| {
+                    Ok(crate::db::discussions::list_context_files(conn, &room)?)
+                })
+                .await
+                .map_err(|e| format!("failed to read the source image: {e}"))?;
+            let mut named = siblings
+                .iter()
+                .filter(|file| file.filename == asset_id && file.mime_type.starts_with("image/"));
+            match (named.next(), named.next()) {
+                (Some(file), None) => file.clone(),
+                _ => return Err(unknown_reference_error(asset_id, &siblings)),
+            }
+        }
+    };
+    // Membership is the security boundary: an id is guessable, a room is
+    // not shared. Same message for "absent" and "elsewhere" would leak
+    // which ids exist, so both say what the caller can act on without
+    // confirming the existence of another room's file.
+    if file.discussion_id != discussion_id {
+        return Err("the reference asset does not belong to this discussion".to_string());
+    }
+    if file.disk_path.is_none() {
+        return Err(
+            "the reference asset has no stored file — only an uploaded image can be used"
+                .to_string(),
+        );
+    }
+    if !file.mime_type.starts_with("image/") {
+        // A caller handing over a clip is trying to continue it, and the
+        // refusal is the one place that reaches it at that exact moment.
+        // Kronn cannot cut the frame itself — these clips are H.264 High
+        // and the decoder available here reads nine frames of ninety-seven
+        // (KT-550) — but the viewer can, so the refusal names who to ask.
+        if file.mime_type.starts_with("video/") {
+            return Err(
+                "a reference is a picture, and this asset is a clip. To chain this clip into \
+                 the next one, its LAST IMAGE is what goes here — ask the human to open the \
+                 clip in the discussion's Assets carousel and keep that image; Kronn cannot \
+                 cut it out server-side. What they keep lands in this room as an ordinary \
+                 context file whose id you pass in `reference_asset_ids`."
+                    .to_string(),
+            );
+        }
+        return Err(format!(
+            "the reference asset is not an image ({})",
+            file.mime_type
+        ));
+    }
+    let metadata = tokio::fs::metadata(file.disk_path.as_deref().expect("validated above"))
+        .await
+        .map_err(|_| {
+            format!("reference asset '{asset_id}' has no readable stored file; upload it again")
+        })?;
+    if !metadata.is_file() || metadata.len() == 0 {
+        return Err(format!(
+            "reference asset '{asset_id}' has no readable stored image; upload it again"
+        ));
+    }
+    if metadata.len() > MAX_REFERENCE_BYTES {
+        return Err(format!(
+            "reference asset '{asset_id}' exceeds the source-image size limit"
+        ));
+    }
+    let head = read_head(file.disk_path.as_deref().expect("validated above"))
+        .await
+        .map_err(|_| {
+            format!("reference asset '{asset_id}' has no readable stored file; upload it again")
+        })?;
+    if sniff_reference_image(&head).is_none() {
+        return Err(format!(
+            "reference asset '{asset_id}' is not a PNG, JPEG, WebP or GIF image"
+        ));
+    }
+    if file.original_size > MAX_REFERENCE_BYTES {
+        return Err(format!(
+            "the reference image is too large ({} MB); the ceiling is {} MB",
+            file.original_size / (1024 * 1024),
+            MAX_REFERENCE_BYTES / (1024 * 1024)
+        ));
+    }
+    Ok(crate::models::ContextFile {
+        original_size: metadata.len(),
+        ..file
+    })
+}
+
+pub(super) fn within_source_size(total: u64) -> Result<(), String> {
+    if total > MAX_REFERENCE_TOTAL_BYTES {
+        return Err(format!(
+            "the source images exceed {} MB together; send fewer or smaller ones",
+            MAX_REFERENCE_TOTAL_BYTES / (1024 * 1024)
+        ));
+    }
+    Ok(())
 }
 
 /// The refusal for a reference that is neither a context file id nor the exact

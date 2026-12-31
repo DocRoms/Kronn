@@ -96,7 +96,7 @@ Spec: [`agents-md-format-v1.md`](conventions/agents-md-format-v1.md). **Honest b
 | **Ollama local models** (offload, `num_ctx`, quality escalation) | `docs/operations/ollama-local-models.md` |
 | **ACP adapters / agent transport toggles** | `docs/operations/acp-adapters.md`, `docs/operations/agents-v2-matrix.md`, `docs/design/adr-003-acp-control-plane.md` |
 | **HTTP model providers** (LiteLLM / NVIDIA / Custom) | `docs/operations/http-transport.md`, `docs/design/adr-004-http-transport.md` |
-| **Media** (billable), **file library** | `docs/architecture/media-generation.md`, `file-library.md` |
+| **Media** (billable), files | `docs/architecture/media-generation.md`, `file-library.md`, `comfyui-workflows.md` |
 | Token cost | `docs/operations/token-economy-0.9.6.md` |
 | Disk full / `target/wt-*` / purge | `docs/operations/disk-usage.md` |
 | Fix known issue | `docs/inconsistencies-tech-debt.md` |

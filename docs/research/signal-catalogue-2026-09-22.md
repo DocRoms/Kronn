@@ -9,8 +9,8 @@ cells also failed, so this is not evidence of general reliability for either
 prompt style.
 [src: file: backend/src/api/signal_catalog.rs#catalogue]
 [src: file: backend/src/api/signal_catalog.rs#get]
-[src: file: backend/src/api/agent_tools.rs:5784-5786#signals]
-[src: file: backend/scripts/disc-introspection-mcp.py:12899-12900#signals]
+[src: file: backend/src/api/agent_tools.rs:5846-5848#signals]
+[src: file: backend/scripts/disc-introspection-mcp.py:13102-13103#signals]
 [src: file: docs/research/signal-catalogue-2026-09-22.json:579#decision]
 [src: file: docs/research/signal-catalogue-2026-09-22.json:275-339]
 [src: file: docs/research/signal-catalogue-2026-09-22.json:24-72]
@@ -116,7 +116,7 @@ within its existing budget. No net workflow-token or latency improvement is clai
 [src: file: docs/research/signal-catalogue-2026-09-22.json:91#first_prompt_tokens]
 [src: file: docs/research/signal-catalogue-2026-09-22.json:326#first_prompt_tokens]
 [src: file: docs/research/signal-catalogue-2026-09-22.json:370#first_prompt_tokens]
-[src: file: backend/scripts/ci/mcp_surface_budget.py:226#CATALOGUE_MAX_BYTES]
+[src: file: backend/scripts/ci/mcp_surface_budget.py:227#CATALOGUE_MAX_BYTES]
 
 ## Functional checks and limits
 

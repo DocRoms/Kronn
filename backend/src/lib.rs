@@ -1189,6 +1189,10 @@ pub(crate) fn is_destructive(method: &axum::http::Method, path: &str) -> bool {
         || (method != axum::http::Method::GET && path.ends_with("/lane-seeds"))
         // KT-1492: a trust level decides what agents are granted without asking.
         || (method != axum::http::Method::GET && path.starts_with("/api/trust"))
+        // KT-2729: a graph a person approves runs on their machine, and reading one may
+        // call the address it names.
+        || (path.starts_with("/api/media/workflows")
+            && (method != axum::http::Method::GET || path.ends_with("/history")))
         // KT-2333: a plugin's scope and launch decide where its secret goes.
         || mcp_route_is_gated(method, path)
 }
@@ -2466,6 +2470,26 @@ pub fn build_router_with_auth(state: AppState, enable_auth: bool) -> Router {
         .route(
             "/api/media/local-limit",
             get(api::media_batch::get_local_limit).put(api::media_batch::set_local_limit),
+        )
+        .route(
+            "/api/media/workflows",
+            get(api::media_workflows::list).post(api::media_workflows::save),
+        )
+        .route(
+            "/api/media/workflows/inspect",
+            post(api::media_workflows::inspect),
+        )
+        .route(
+            "/api/media/workflows/history",
+            get(api::media_workflows::history),
+        )
+        .route(
+            "/api/media/workflows/{id}",
+            get(api::media_workflows::read).delete(api::media_workflows::delete),
+        )
+        .route(
+            "/api/media/workflows/{id}/approve",
+            post(api::media_workflows::approve),
         )
         .route("/api/media/offers/{id}", post(api::media_offer::answer))
         .route("/api/media/costs", get(api::media::spend))

@@ -940,7 +940,7 @@ TOOLS = [
             "cost, location, whether it answered. Read before choosing a model."
         ),
         "inputSchema": {"type": "object", "properties": {
-            "type": {"type": "string", "enum": ["chat", "agentic", "vision", "decision", "image", "video"]},
+            "type": {"type": "string", "enum": ["chat", "agentic", "vision", "decision", "image", "video", "file"]},
             "free": {"type": "boolean"}, "local": {"type": "boolean"},
             "usable": {"type": "boolean", "description": "Only models that answered."},
             "query": {"type": "string"}, "limit": {"type": "integer"},
@@ -1770,7 +1770,7 @@ TOOLS = [
         "inputSchema": {
             "type": "object",
             "properties": {
-                "name": {"type": "string", "description": "Workflow name (1-200 chars)."},
+                "name": {"type": "string"},
                 "trigger": {
                     "type": "object",
                     "description": "Tagged Manual/Cron/Tracker trigger.",
@@ -1779,14 +1779,14 @@ TOOLS = [
                     "type": "array",
                     "description": "1-20 typed steps; fields in workflow_step_schema.",
                 },
-                "project_id": {"type": "string", "description": "Optional Kronn project id to bind the workflow to."},
+                "project_id": {"type": "string"},
                 "variables": {"type": "array", "description": "PromptVariable declarations; fields and sources in tool_manual. Store references, never values."},
-                "guards": {"type": "object", "description": "Execution limits."},
-                "on_failure": {"type": "array", "description": "Rollback steps."},
-                "exec_allowlist": {"type": "array", "items": {"type": "string"}, "description": "Allowed Exec binaries."},
-                "artifacts": {"type": "object", "description": "Artifact declarations."},
+                "guards": {"type": "object"},
+                "on_failure": {"type": "array"},
+                "exec_allowlist": {"type": "array", "items": {"type": "string"}},
+                "artifacts": {"type": "object"},
                 "concurrency_limit": {"type": "integer", "description": "Max concurrent runs; scheduled default is 1."},
-                "safety": {"type": "object", "description": "Optional WorkflowSafety overrides."},
+                "safety": {"type": "object"},
                 "actions": {"type": "array", "description": "Legacy slot."},
                 "workspace_config": {"type": "object", "description": "Direct or Isolated."},
                 "refs": {"type": "object", "description": "`{name:{kind,id}}`; steps read `{{refs.<name>}}`."},
@@ -1807,15 +1807,15 @@ TOOLS = [
             "properties": {
                 "name": {"type": "string"},
                 "prompt_template": {"type": "string", "description": "The template body. Use `{{var}}` for required variables."},
-                "agent": {"type": "string", "description": "Default agent: `ClaudeCode` / `Codex` / `Vibe` / `GeminiCli` / `Kiro` / `CopilotCli` / `Ollama` / `Custom`."},
+                "agent": {"type": "string", "description": "As in `agent_list`; default agent."},
                 "variables": {"type": "array", "description": "PromptVariable declarations; fields and sources in tool_manual. Store references, never values."},
-                "description": {"type": "string", "description": "One line, ~120 chars."},
-                "icon": {"type": "string", "description": "One emoji."},
+                "description": {"type": "string"},
+                "icon": {"type": "string"},
                 "tier": {"type": "string"},
-                "project_id": {"type": "string", "description": "Optional Kronn project id to bind the QP to."},
-                "skill_ids": {"type": "array", "items": {"type": "string"}, "description": "Optional skill bindings."},
-                "profile_ids": {"type": "array", "items": {"type": "string"}, "description": "Optional profile bindings."},
-                "directive_ids": {"type": "array", "items": {"type": "string"}, "description": "Optional directive bindings."},
+                "project_id": {"type": "string"},
+                "skill_ids": {"type": "array", "items": {"type": "string"}},
+                "profile_ids": {"type": "array", "items": {"type": "string"}},
+                "directive_ids": {"type": "array", "items": {"type": "string"}},
             },
             "required": ["name", "prompt_template", "agent"],
         },
@@ -1880,7 +1880,7 @@ TOOLS = [
         "inputSchema": {
             "type": "object",
             "properties": {
-                "workflow_id": {"type": "string", "description": "Workflow id to patch."},
+                "workflow_id": {"type": "string"},
                 "name": {"type": "string"},
                 "trigger": {"type": "object", "description": "e.g. `{ \"type\": \"Manual\" }`."},
                 "steps": {"type": "array", "description": "Full replacement steps array (1-20). Fetch + edit via `workflow_get` first."},
@@ -2134,7 +2134,7 @@ TOOLS = [
             "properties": {
                 "name": {"type": "string"},
                 "role": {"type": "string"},
-                "avatar": {"type": "string", "description": "Emoji/avatar token."},
+                "avatar": {"type": "string"},
                 "color": {"type": "string", "description": "Hex or token, e.g. #6C5CE7."},
                 "category": {"type": "string", "enum": ["Technical", "Business", "Meta"]},
                 "persona_prompt": {"type": "string"},
@@ -2245,9 +2245,9 @@ TOOLS = [
         "inputSchema": {
             "type": "object",
             "properties": {
-                "name": {"type": "string", "description": "QA name, 1-200 chars."},
-                "api_plugin_slug": {"type": "string", "description": "Plugin slug from `mcp_list` (e.g. `mcp-atlassian`, `api-resend`, `api-custom-foo`)."},
-                "api_config_id": {"type": "string", "description": "Plugin config id from `mcp_list.configs[].config_id`."},
+                "name": {"type": "string"},
+                "api_plugin_slug": {"type": "string", "description": "From `mcp_list`."},
+                "api_config_id": {"type": "string"},
                 "api_endpoint_path": {"type": "string", "description": "Declared endpoint path; may carry `{{var}}` or `{path_param}` segments."},
                 "api_method": {"type": "string"},
                 "api_query": {"type": "object", "description": "Values may carry `{{var}}` or `{{time.now|…}}`."},
@@ -2256,17 +2256,17 @@ TOOLS = [
                 "api_body": {"description": "JSON body; string leaves may carry `{{var}}`."},
                 "api_extract": {"type": "object", "description": "JSONPath extract spec; shape in tool_manual."},
                 "api_pagination": {"type": "object", "description": "Pagination spec; shape in tool_manual."},
-                "api_timeout_ms": {"type": "integer", "description": "Per-call timeout in ms."},
-                "api_max_retries": {"type": "integer", "description": "Retries on transient HTTP errors."},
+                "api_timeout_ms": {"type": "integer"},
+                "api_max_retries": {"type": "integer"},
                 "variables": {
                     "type": "array",
                     "description": "PromptVariable declarations; sources in tool_manual. Store references, never values.",
                 },
-                "description": {"type": "string", "description": "One-line description for the QA card."},
-                "icon": {"type": "string", "description": "Single-emoji prefix."},
+                "description": {"type": "string"},
+                "icon": {"type": "string"},
                 "project_id": {"type": "string"},
                 "profile_ids": {"type": "array", "items": {"type": "string"}},
-                "directive_ids": {"type": "array", "items": {"type": "string"}, "description": "Optional directive bindings."},
+                "directive_ids": {"type": "array", "items": {"type": "string"}},
             },
             "required": ["name", "api_plugin_slug", "api_config_id", "api_endpoint_path"],
         },
@@ -2325,12 +2325,12 @@ TOOLS = [
         "inputSchema": {
             "type": "object",
             "properties": {
-                "qa_id": {"type": "string", "description": "Quick API id (from `qa_list`)."},
+                "qa_id": {"type": "string"},
                 # Every QA field can be patched. None required beyond qa_id.
                 "name": {"type": "string"},
                 "icon": {"type": "string"},
                 "description": {"type": "string"},
-                "api_plugin_slug": {"type": "string", "description": "Re-target to a different plugin (rare)."},
+                "api_plugin_slug": {"type": "string"},
                 "api_config_id": {"type": "string"},
                 "api_endpoint_path": {"type": "string"},
                 "api_method": {"type": "string"},
@@ -2345,7 +2345,7 @@ TOOLS = [
                 "variables": {"type": "array", "description": "As in `qa_create_draft`."},
                 "profile_ids": {"type": "array", "items": {"type": "string"}},
                 "directive_ids": {"type": "array", "items": {"type": "string"}},
-                "project_id": {"type": "string", "description": "Re-bind to a different project."},
+                "project_id": {"type": "string"},
             },
             "required": ["qa_id"],
         },
@@ -2373,15 +2373,15 @@ TOOLS = [
             "properties": {
                 "project_id": {
                     "type": "string",
-                    "description": "Explicit project scope. Rarely needed: the server resolves it. Rules in `tool_manual`.",
+                    "description": "Rarely needed: the server resolves it.",
                 },
                 "api_plugin_slug": {
                     "type": "string",
-                    "description": "Plugin slug from `mcp_list.servers_with_api[].id`. Pass this + `api_config_id`, or `quick_api_id`.",
+                    "description": "`mcp_list.servers_with_api[].id`.",
                 },
                 "api_config_id": {
                     "type": "string",
-                    "description": "Credential set id from `mcp_list.configs[].config_id`. Required when using `api_plugin_slug`.",
+                    "description": "`mcp_list.configs[].config_id`, with `api_plugin_slug`.",
                 },
                 "quick_api_id": {
                     "type": "string",
@@ -2426,8 +2426,8 @@ TOOLS = [
     {
         "name": "media_generate",
         "description": (
-            "Generate image/video on a configured media source → "
-            "`job_id` or `batch_id`. Several: ONE call with `prompts`, one id "
+            "Generate image/video on a configured media source, or run a saved ComfyUI "
+            "workflow (media_workflow_get: 3D, sound…) → `job_id` or `batch_id`. Several: ONE call with `prompts`, one id "
             "and one contact sheet. No model named: the slot's. "
             "Billed per second/picture; audio adds cost. "
             "Use the shortest useful clip. Default `wait: false` delivers a "
@@ -2443,8 +2443,10 @@ TOOLS = [
                 },
                 "model": {
                     "type": "string",
-                    "description": "Another than the slot's: `usable` in model_list.",
+                    "description": "Another than the slot's: `usable` in model_list, or `workflow:<id>`.",
                 },
+                "inputs": {"type": "object", "description": "Of a saved workflow, by name."},
+                "outputs": {"type": "array", "items": {"type": "string"}},
                 "modality": {
                     "type": "string",
                     "enum": ["image", "video"],
@@ -2452,13 +2454,12 @@ TOOLS = [
                 "prompt": {"type": "string"},
                 "prompts": {"type": "array", "items": {"type": "string"}},
                 "resume_batch": {
-                    "type": "string",
-                    "description": "Batch id: only what is missing.",
+                    "type": "string", "description": "Batch id."
                 },
                 "discussion_id": {"type": "string"},
                 "duration_secs": {
                     "type": "integer",
-                    "description": "Video only; from its `capabilities`.",
+                    "description": "From its `capabilities`.",
                 },
                 "resolution": {
                     "type": "string",
@@ -2496,7 +2497,7 @@ TOOLS = [
                     "type": "string",
                     "enum": ["first_frame", "last_frame", "reference"],
                     "description": (
-                        "First/last frame: video only, one image. `reference`: "
+                        "First/last frame: video, one image. `reference`: "
                         "image/video, up to agent_list's `max_input_references`."
                     ),
                 },
@@ -2505,7 +2506,49 @@ TOOLS = [
                     "description": "Wait for delivery. Default false.",
                 },
             },
-            "required": ["modality"],
+            "required": [],
+        },
+    },
+    {
+        "name": "media_workflow_get",
+        "description": (
+            "ComfyUI workflows the user saved (3D, sound, any model). No argument: the "
+            "list. `id`: one, and what its ComfyUI lacks. `graph` "
+            "or `prompt_id`: read one before saving it. Run: media_generate."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "id": {"type": "string"},
+                "graph": {"type": ["object", "string"], "description": "API format, or its file."},
+                "prompt_id": {"type": "string", "description": "A past ComfyUI run."},
+                "endpoint": {"type": "string"},
+                "full": {"type": "boolean", "description": "With the graph."},
+            },
+            "required": [],
+        },
+    },
+    {
+        "name": "media_workflow_save",
+        "description": (
+            "Save a ComfyUI workflow, or change one (`id`). A draft: the user approves it "
+            "before it runs. Left out: kept or proposed. See tool_manual."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "id": {"type": "string"},
+                "name": {"type": "string"},
+                "description": {"type": "string", "description": "What it makes, when."},
+                "needs": {"type": "string"},
+                "graph": {"type": ["object", "string"]},
+                "prompt_id": {"type": "string"},
+                "inputs": {"type": "array", "items": {"type": "object"}},
+                "outputs": {"type": "array", "items": {"type": "object"}},
+                "endpoint": {"type": "string"},
+                "timeout_secs": {"type": "integer"},
+            },
+            "required": [],
         },
     },
     {
@@ -10219,7 +10262,9 @@ def _derived_media_key(body):
     # Only when asked: the key of every other request stays what it was.
     if body.get("transparent_background") is True:
         digest.update(b"\0transparent_background")
-    for field in ("seed", "negative_prompt", "model", "seamless", "prompts"):
+    for field in (
+        "seed", "negative_prompt", "model", "seamless", "prompts", "inputs", "outputs"
+    ):
         if body.get(field) is not None:
             digest.update(f"\0{field}={json.dumps(body[field])}".encode())
     return digest.hexdigest()
@@ -10239,11 +10284,11 @@ def call_asset_find(args):
     return _unwrap(_http("GET", f"/api/assets?{urllib.parse.urlencode(query)}"))
 
 
-def _working_folder(tool):
+def _working_folder(tool, guest=False):
     """The worktree this joined session declared, else the client's own folder.
 
     A declared one that is gone is an error: writing in the client's folder instead
-    would change another copy of the project.
+    would change another copy of the project. `guest`: only read, from any repository.
     """
     here = os.path.realpath(os.getcwd())
     try:
@@ -10259,7 +10304,7 @@ def _working_folder(tool):
     state = _unwrap(answer) or {}
     declared = state.get("current")
     if not declared:
-        if state.get("folder_in_project") is False:
+        if state.get("folder_in_project") is False and not guest:
             raise RuntimeError(
                 f"{tool}: you work in {here}, another repository than this discussion's project: ask from "
                 "a discussion of its project. For this one, declare your worktree with disc_workspace_set."
@@ -10274,7 +10319,7 @@ def _working_folder(tool):
     return os.path.realpath(path)
 
 
-def _in_working_folder(tool, raw):
+def _in_working_folder(tool, raw, guest=False):
     """`(root, parts)` of a path inside the working folder.
 
     Nothing outside it is reached, and no hidden name: that is where tools keep what
@@ -10283,7 +10328,7 @@ def _in_working_folder(tool, raw):
     if not isinstance(raw, str) or not raw.strip():
         raise RuntimeError(f"{tool}: `path` is a path in your working folder")
     raw = raw.strip()
-    root = _working_folder(tool)
+    root = _working_folder(tool, guest)
     path = os.path.normpath(os.path.join(root, raw))
     if os.path.isabs(raw) and path != root and not path.startswith(root + os.sep):
         # What the client calls its folder may go through a link (/tmp on macOS).
@@ -10349,34 +10394,41 @@ def call_asset_add(args):
         if args.get("name"):
             body["name"] = args["name"]
         return _unwrap(_http("POST", "/api/assets/from-file", body))
-    root, parts = _in_working_folder("asset_add", path)
+    with _opened_file("asset_add", path) as (handle, name, size):
+        fields = [("tags", ",".join(tags))] if tags else []
+        body = _Multipart(fields, args.get("name") or name, handle, size)
+        req = urllib.request.Request(
+            f"{_backend_url()}/api/assets", method="POST", data=body
+        )
+        req.add_header("Content-Type", f"multipart/form-data; boundary={body.boundary}")
+        req.add_header("Content-Length", str(len(body)))
+        _authorize(req)
+        try:
+            with urllib.request.urlopen(req, timeout=600) as resp:
+                return _unwrap(json.load(resp))
+        except urllib.error.HTTPError as error:
+            with error:
+                raise _http_error(error.code, error.read().decode("utf-8", errors="replace"))
+
+
+@contextlib.contextmanager
+def _opened_file(tool, path, guest=False):
+    """`(handle, name, size)` of a file of the working folder, reached without a link."""
+    root, parts = _in_working_folder(tool, path, guest)
     if not parts:
-        raise RuntimeError("asset_add: `path` is a folder")
-    folder = _open_folder("asset_add", root, parts[:-1], create=False)
+        raise RuntimeError(f"{tool}: {path} is a folder")
+    folder = _open_folder(tool, root, parts[:-1], create=False)
     try:
         flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
         try:
             descriptor = os.open(folder.at(parts[-1]), flags | getattr(os, "O_NONBLOCK", 0), **folder.where)
         except OSError as error:
-            raise RuntimeError(f"asset_add: {path}: {error.strerror}") from None
+            raise RuntimeError(f"{tool}: {path}: {error.strerror}") from None
         with os.fdopen(descriptor, "rb") as handle:
             details = os.fstat(handle.fileno())
             if not stat.S_ISREG(details.st_mode):
-                raise RuntimeError(f"asset_add: {path} is not a file")
-            fields = [("tags", ",".join(tags))] if tags else []
-            body = _Multipart(fields, args.get("name") or parts[-1], handle, details.st_size)
-            req = urllib.request.Request(
-                f"{_backend_url()}/api/assets", method="POST", data=body
-            )
-            req.add_header("Content-Type", f"multipart/form-data; boundary={body.boundary}")
-            req.add_header("Content-Length", str(len(body)))
-            _authorize(req)
-            try:
-                with urllib.request.urlopen(req, timeout=600) as resp:
-                    return _unwrap(json.load(resp))
-            except urllib.error.HTTPError as error:
-                with error:
-                    raise _http_error(error.code, error.read().decode("utf-8", errors="replace"))
+                raise RuntimeError(f"{tool}: {path} is not a file")
+            yield handle, parts[-1], details.st_size
     finally:
         folder.close()
 
@@ -10579,6 +10631,8 @@ def call_media_generate(args):
         }
         _attribute_launch(body)
         return _follow_media(args, _unwrap(_http("POST", "/api/media/generate", body)))
+    if str(args.get("model") or "").startswith("workflow:"):
+        return _run_saved_workflow(args)
     if not args.get("modality"):
         raise RuntimeError("media_generate: missing required 'modality'")
     prompts = args.get("prompts")
@@ -10677,6 +10731,107 @@ def call_media_generate(args):
 
     _attribute_launch(body)
     return _follow_media(args, _unwrap(_http("POST", "/api/media/generate", body)))
+
+
+def _run_saved_workflow(args):
+    """A saved workflow says itself what it makes and takes: the server checks the rest."""
+    body = {"discussion_id": args.get("discussion_id") or _disc_id()}
+    for key, value in args.items():
+        if key not in ("wait", "discussion_id", "reference_asset_id") and value is not None:
+            body[key] = value
+    if args.get("reference_asset_id"):
+        named = body.get("reference_asset_ids") or []
+        body["reference_asset_ids"] = [args["reference_asset_id"], *named]
+    body["idempotency_key"] = args.get("idempotency_key") or _derived_media_key(body)
+    _attribute_launch(body)
+    return _follow_media(args, _unwrap(_http("POST", "/api/media/generate", body)))
+
+
+def _without_graphs(value):
+    """A graph weighs tens of thousands of tokens an agent rarely needs."""
+    if isinstance(value, list):
+        return [_without_graphs(item) for item in value]
+    if not isinstance(value, dict):
+        return value
+    return {
+        key: f"{len(item)} nodes; `full: true` shows them"
+        if key == "graph" and isinstance(item, dict) else _without_graphs(item)
+        for key, item in value.items()
+    }
+
+
+_GRAPH_MAX_BYTES = 2 * 1024 * 1024
+
+
+def _with_graph_read(tool, asked):
+    """`graph` may be the path of its JSON file: copying a graph by hand invites errors."""
+    graph = asked.get("graph")
+    if not isinstance(graph, str):
+        return asked
+    if not graph.lstrip().startswith("{"):
+        path = graph
+        with _opened_file(tool, path, guest=True) as (handle, _, _size):
+            raw = handle.read(_GRAPH_MAX_BYTES + 1)
+        if len(raw) > _GRAPH_MAX_BYTES:
+            raise RuntimeError(f"{tool}: {path} is over 2 MiB, too large for a workflow")
+        graph = raw.decode("utf-8-sig", errors="replace")
+    else:
+        path = "`graph`"
+    try:
+        graph = json.loads(graph)
+    except ValueError as error:
+        raise RuntimeError(f"{tool}: {path} is not JSON: {error}") from None
+    # Checked here too: another JSON file named by mistake is never sent.
+    if not isinstance(graph, dict) or not graph or not all(
+        isinstance(node, dict) and isinstance(node.get("class_type"), str)
+        and isinstance(node.get("inputs"), dict) for node in graph.values()
+    ):
+        raise RuntimeError(f"{tool}: {path} is not in ComfyUI's API format: use « Export (API) »")
+    return {**asked, "graph": graph}
+
+
+def _said_once(detail, saved=False):
+    """Inputs and outputs of the versions shown, not of the summary too. A save that wrote
+    a draft answers without the approved version it left alone."""
+    if not isinstance(detail, dict) or not isinstance(detail.get("summary"), dict):
+        return detail
+    if detail.get("draft") or detail.get("approved"):
+        summary = {key: value for key, value in detail["summary"].items()
+                   if key not in ("inputs", "outputs")}
+        detail = {**detail, "summary": summary}
+    if saved and detail.get("draft"):
+        detail = {key: value for key, value in detail.items() if key != "approved"}
+    return detail
+
+
+def call_media_workflow_get(args):
+    _reject_unknown_args("media_workflow_get", args)
+    _restore_room_binding()
+    asked = {key: args[key] for key in ("id", "graph", "prompt_id", "endpoint")
+             if args.get(key) is not None}
+    if not asked:
+        answer = _unwrap(_http("GET", "/api/media/workflows"))
+    elif set(asked) == {"id"}:
+        workflow = urllib.parse.quote(str(asked["id"]), safe="")
+        answer = _said_once(_unwrap(_http("GET", f"/api/media/workflows/{workflow}")))
+        try:
+            check = _unwrap(_http("POST", "/api/media/workflows/inspect", asked))
+            answer["check"] = {key: check.get(key) for key in ("missing", "unreachable")}
+        except RuntimeError as refused:
+            answer["check"] = {"not_checked": str(refused)}
+    else:
+        asked = _with_graph_read("media_workflow_get", asked)
+        answer = _unwrap(_http("POST", "/api/media/workflows/inspect", asked))
+    return answer if args.get("full") else _without_graphs(answer)
+
+
+def call_media_workflow_save(args):
+    _reject_unknown_args("media_workflow_save", args)
+    _restore_room_binding(to_write=True)
+    body = {key: value for key, value in args.items() if value is not None}
+    body = _with_graph_read("media_workflow_save", body)
+    written = _unwrap(_http("POST", "/api/media/workflows", body))
+    return _without_graphs(_said_once(written, saved=True))
 
 
 def _follow_media(args, queued):
@@ -12654,6 +12809,37 @@ TOOL_MANUALS["task_update"] = _DOD_LIMITS + (
     "task leaves the board when it is done, or when a human removes the tag. The "
     "50-tag cap counts the kept tags."
 )
+TOOL_MANUALS["media_workflow_get"] = (
+    "A saved workflow is the user's own ComfyUI graph with the inputs and outputs it "
+    "declares. state: ready runs; draft waits for a first approval; address_changed waits "
+    "for a new one, as the ComfyUI it was approved for is no longer the one used. "
+    "has_draft: a change waits, and the approved version still runs. Run: "
+    "media_generate({model: \"workflow:<id>\", inputs: {<name>: <value>}, outputs: "
+    "[<name>]}). modality is not needed. inputs: text, integer, number, boolean, choice, "
+    "seed, or image (the id of a picture of this discussion). An input with a default may "
+    "be left out; a seed left out is drawn and written in the recipe. outputs left out: "
+    "those marked default; name one only when the user wants it, as another may take far "
+    "longer. prompt, seed and reference_asset_ids also work when a single input can take "
+    "them. Every other option belongs to Kronn's own workflows and is refused. "
+    "media_job_status lists every file in outputs, in the declared order, with its "
+    "context_file_id. Save: read the graph first with media_workflow_get({graph}) or "
+    "({prompt_id}), correct the inputs and outputs it proposes, then "
+    "media_workflow_save({name, description, prompt_id, inputs, outputs}). graph is "
+    "ComfyUI's API format (Export (API)), not the editor's: the object, or the path of its "
+    ".json file in your working folder, which spares you copying it. At an endpoint nobody "
+    "approved yet, Kronn reads nothing: save the graph itself with its inputs and outputs, "
+    "prompt_id is refused. An input: {name, kind, "
+    "default?, min?, max?, choices?, targets: [{node, field, offset?, min?, max?}]}: one "
+    "input may feed several nodes; offset keeps the gap between seeds; min and max of a "
+    "target bring a number back within one node's own limits. field is the key as the "
+    "graph writes it, dots included (sign_mode.fill). An output: {name, node, kind: "
+    "image|video|file, default}. needs says what no check sees: a module, a memory size, "
+    "a machine. endpoint: only when it runs on another ComfyUI than the one in Settings. "
+    "A draft runs nothing: tell the user to read and approve it in Settings › Agents and "
+    "models, ComfyUI card. missing names the nodes and files the server lacks; an empty "
+    "list does not prove the workflow works."
+)
+TOOL_MANUALS["media_workflow_save"] = TOOL_MANUALS["media_workflow_get"]
 TOOL_MANUALS["asset_find"] = (
     "The library keeps the files Kronn made or was given: each generation enters it "
     "by itself with its prompt and recipe (`library.id` in media_job_status). You read "
@@ -12840,6 +13026,9 @@ TOOL_MANUALS["media_generate"] = (
     "Otherwise the job fails, and `paid_offer` means Kronn is asking the user whether "
     "to pay another source. Only they can answer: tell them, and do not generate "
     "elsewhere yourself.\n\n"
+    "Saved workflows. `model: \"workflow:<id>\"` runs a ComfyUI workflow the user saved: "
+    "3D, sound, their own models. It has its own `inputs` and `outputs`, which "
+    "`media_workflow_get` lists, and needs no `modality`.\n\n"
     "Model. Without `model`, the one in the slot runs. Another runs when "
     "`model_list` shows its row `usable: true`: any ComfyUI file Kronn has a "
     "workflow for, or a billed model a person allowed. A model that may not run "
@@ -13596,6 +13785,8 @@ DISPATCH = {
     # to cut mobile token cost ~80% (cf. [[project_mcp_remote_control_0_8_6]]).
     "media_generate": call_media_generate,
     "media_job_status": call_media_job_status,
+    "media_workflow_get": call_media_workflow_get,
+    "media_workflow_save": call_media_workflow_save,
     "asset_find": call_asset_find,
     "asset_add": call_asset_add,
     "asset_export": call_asset_export,

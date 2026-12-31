@@ -94,7 +94,7 @@ tool only reads that endpoint. The 11 MCP budget tests and 637 bridge tests
 passed then (both test files hold more tests today). Backend checks included 113
 workflow-filtered regressions, 6 clamping regressions, and all-target Clippy
 with warnings denied.
-[src: file: backend/scripts/ci/mcp_surface_budget.py:226#CATALOGUE_MAX_BYTES]
+[src: file: backend/scripts/ci/mcp_surface_budget.py:227#CATALOGUE_MAX_BYTES]
 [src: file: backend/scripts/ci/test_mcp_surface_budget.py#McpSurfaceBudgetTests]
 [src: file: backend/scripts/disc-introspection-mcp.py#call_workflow_step_schema]
 [src: file: backend/scripts/test_disc_introspection_mcp.py#test_step_schema_reads_the_shared_backend_contract]

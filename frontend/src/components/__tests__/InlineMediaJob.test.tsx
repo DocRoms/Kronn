@@ -295,4 +295,23 @@ describe('InlineMediaJob', () => {
     expect(screen.getByTestId('run-status-card')).toHaveAttribute('data-status', 'success');
     expect(screen.queryByTestId('media-bubble-open-asset')).toBeNull();
   });
+
+  it('gives each file of a saved workflow, without a broken picture nor the Creator (KT-2729)', async () => {
+    const outputs = [{ name: 'light', kind: 'file', context_file_id: 'f1' }, { name: 'full', kind: 'file', context_file_id: 'f2' }];
+    jobGet.mockResolvedValue({ id: 'job-1', outputs });
+    const onOpenAsset = vi.fn();
+    contextFileBlob.mockClear();
+    const result = { schema_version: 1, modality: 'file', phase: 'persisting', asset_id: 'f1', model: 'workflow:mesh' };
+    const { container } = render(
+      <InlineMediaJob
+        discussionId="disc-1" messageId="msg-1" prompt="A well"
+        run={mediaRun({ status: 'success', result })} onOpenAsset={onOpenAsset} onRetry={vi.fn()}
+      />,
+    );
+    fireEvent.click(await screen.findByRole('button', { name: 'full' }));
+    expect(onOpenAsset).toHaveBeenCalledWith('f2');
+    expect(container.querySelector('img')).toBeNull();
+    expect(contextFileBlob).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('media-bubble-open-asset')).toBeNull();
+  });
 });

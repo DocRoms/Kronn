@@ -1,7 +1,8 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { settingsRefusal } from '../../lib/userError';
 import { media } from '../../lib/api';
-import type { MediaModality, MediaModelCapabilities } from '../../types/generated';
+import type { MediaModelCapabilities } from '../../types/generated';
+import type { MediaModality } from '../../lib/api';
 import { Button } from '../ui/Button';
 import { usePlural } from './usePlural';
 

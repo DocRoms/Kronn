@@ -3,13 +3,15 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useT } from '../../lib/I18nContext';
 import { AlertTriangle, Download, ExternalLink, Loader2, RefreshCw, Save, X } from 'lucide-react';
 import { comfyui, type ComfyUiPullProgress, media } from '../../lib/api';
-import type { ComfyFamily, ComfyGenSettings, ComfyUiModel, ComfyUiStatus, ComfyUiSuggestion, MediaModality } from '../../types/generated';
+import type { ComfyFamily, ComfyGenSettings, ComfyUiModel, ComfyUiStatus, ComfyUiSuggestion } from '../../types/generated';
+import type { MediaModality } from '../../lib/api';
 import { NotInCatalogField } from '../NotInCatalogField';
 import { SearchableSelect } from '../SearchableSelect';
 import { comfyUiSlotOptions } from '../../lib/comfyUi';
 import { notInCatalogLabel } from '../../lib/modelCatalogSelection';
 import { withOptionalField } from '../../lib/withOptionalField';
 import { MediaReferenceSettings } from './MediaReferenceSettings';
+import { MediaWorkflows } from './MediaWorkflows';
 import { Button } from '../ui/Button';
 import { IconButton } from '../ui/IconButton';
 import { CardHeader } from '../ui/CardHeader';
@@ -441,6 +443,8 @@ export function ComfyUiCard({ t, modelsBlock }: ComfyUiCardProps) {
               </div>
             </div>
           )}
+
+          <MediaWorkflows t={t} />
 
           {shown && (
             <details className="set-ollama-context-section" data-testid="comfyui-settings">

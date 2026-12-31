@@ -17,7 +17,7 @@ import { mediaRunDetails, type MediaRetry } from '../lib/mediaRunResult';
 import { sharedRunStatusCardModel } from '../lib/runStatusCardModel';
 import { isLocalizedRefusal, localizedRefusal } from '../lib/userError';
 import { discussions as discussionsApi, media } from '../lib/api';
-import type { MediaOffer, SharedRun } from '../types/generated';
+import type { MediaJobOutput, MediaOffer, SharedRun } from '../types/generated';
 
 const FAILED_STATUSES = new Set<SharedRun['status']>(['failed', 'timeout', 'preflight_failed']);
 
@@ -40,7 +40,9 @@ export function InlineMediaJob({
   const { t } = useT();
   const details = mediaRunDetails(run.result);
   const assetId = details?.assetId;
-  const modality = details?.modality;
+  const modality = details?.modality === 'file' ? undefined : details?.modality;
+  // The Creator cannot fill a saved workflow: an agent runs it again.
+  const saved = !!details?.model?.startsWith('workflow:');
   const source = details?.referenceAssetIds.length && details.referenceMode
     ? { assetIds: details.referenceAssetIds, mode: details.referenceMode }
     : null;
@@ -83,12 +85,23 @@ export function InlineMediaJob({
       .catch(() => undefined);
     return () => { active = false; setOffer(null); };
   }, [failed, run.id]);
+  const [files, setFiles] = useState<MediaJobOutput[]>([]);
+  const made = saved && run.status === 'success';
+  useEffect(() => {
+    if (!made) return;
+    let active = true;
+    media.job(run.id)
+      .then(job => { if (active) setFiles(job.outputs ?? []); })
+      // The first file keeps its own button.
+      .catch(() => undefined);
+    return () => { active = false; setFiles([]); };
+  }, [made, run.id]);
   // The produced file, shown where it was asked for. `<img src>` cannot carry
   // the auth header, so the bytes come through the API and live as an object
   // URL for as long as this bubble is mounted.
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   useEffect(() => {
-    if (!assetId) return;
+    if (!assetId || !modality) return;
     let objectUrl: string | null = null;
     let cancelled = false;
     discussionsApi.contextFileBlob(discussionId, assetId)
@@ -106,7 +119,7 @@ export function InlineMediaJob({
       setPreviewUrl(null);
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [assetId, discussionId]);
+  }, [assetId, discussionId, modality]);
 
   return (
     <Message
@@ -170,7 +183,7 @@ export function InlineMediaJob({
               </p>
             )}
             {retryError && <p role="alert">{retryError}</p>}
-            {onRetry && modality && (
+            {onRetry && modality && !saved && (
               <button
                 type="button"
                 className="btn btn-sm disc-media-msg-open"
@@ -186,7 +199,22 @@ export function InlineMediaJob({
             )}
           </div>
         )}
-        {run.status === 'success' && assetId && (
+        {files.length > 1 && (
+          <p className="disc-media-msg-source" data-testid="media-bubble-files">
+            <span>{t('comfyui.workflows.outputs')}</span>
+            {files.map(file => (
+              <button
+                key={file.name}
+                type="button"
+                className="disc-media-msg-source-open"
+                onClick={() => onOpenAsset(file.context_file_id)}
+              >
+                {file.name}
+              </button>
+            ))}
+          </p>
+        )}
+        {run.status === 'success' && assetId && files.length < 2 && (
           <button
             type="button"
             className="btn btn-sm disc-media-msg-open"
