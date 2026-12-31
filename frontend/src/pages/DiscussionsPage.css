@@ -2172,6 +2172,8 @@ button.disc-contact-open {
 /* The produced media, shown where it was asked for. Height-capped so a
    portrait clip cannot push the rest of the transcript off-screen. */
 .disc-media-msg-preview { margin-top: 10px; }
+/* The room of a 3D still, so that the thread does not move when it comes. */
+.disc-media-msg-waiting { min-height: 382px; }
 .disc-media-msg-preview img,
 .disc-media-msg-preview video {
   display: block;

@@ -4,20 +4,23 @@
 // next to a run card made one generation look like two unrelated messages and
 // made the card disappear on success. The root stays stable for every state;
 // the completed asset opens through the canonical Assets viewer.
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ExternalLink, Image as ImageIcon, RotateCcw, Sparkles } from 'lucide-react';
 import { RunStatusCard } from './RunStatusCard';
 import { Message } from './Message';
+import { ModelPreview } from './ModelPreview';
 import { MediaMovedNote } from './MediaMovedNote';
 import { MediaPaidOffer } from './MediaPaidOffer';
 import { MediaRecipeLine } from './MediaRecipeLine';
 import { useT } from '../lib/I18nContext';
 import { useAsyncGuard } from '../hooks/useAsyncGuard';
 import { mediaRunDetails, type MediaRetry } from '../lib/mediaRunResult';
+import { VIEW_BYTES } from '../lib/glb';
+import { mediaKind } from '../lib/mediaKind';
 import { sharedRunStatusCardModel } from '../lib/runStatusCardModel';
 import { isLocalizedRefusal, localizedRefusal } from '../lib/userError';
 import { discussions as discussionsApi, media } from '../lib/api';
-import type { MediaJobOutput, MediaOffer, SharedRun } from '../types/generated';
+import type { ContextFile, MediaJobOutput, MediaOffer, SharedRun } from '../types/generated';
 
 const FAILED_STATUSES = new Set<SharedRun['status']>(['failed', 'timeout', 'preflight_failed']);
 
@@ -26,6 +29,7 @@ export function InlineMediaJob({
   messageId,
   prompt,
   run,
+  file,
   onOpenAsset,
   onRetry,
 }: {
@@ -33,6 +37,8 @@ export function InlineMediaJob({
   messageId: string;
   prompt: string;
   run: SharedRun;
+  /** The produced file, once the discussion lists it: its type and size say what to show. */
+  file?: ContextFile | undefined;
   onOpenAsset: (assetId: string) => void;
   /** KT-1214 — reopen the Creator with this prompt and modality. */
   onRetry?: (retry: MediaRetry) => void;
@@ -99,9 +105,24 @@ export function InlineMediaJob({
   // The produced file, shown where it was asked for. `<img src>` cannot carry
   // the auth header, so the bytes come through the API and live as an object
   // URL for as long as this bubble is mounted.
-  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  // A saved workflow may make anything: a sound or a file too large keeps its button.
+  const kind = modality ?? (file && file.original_size <= VIEW_BYTES ? mediaKind(file) : 'other');
+  const mark = useRef<HTMLDivElement>(null);
+  const [near, setNear] = useState(false);
+  const waits = !modality && kind !== 'other' && !near;
   useEffect(() => {
-    if (!assetId || !modality) return;
+    if (!waits || !mark.current) return;
+    // The margin counts from the thread that scrolls, not from the window around it.
+    const watch = new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting)) setNear(true);
+    }, { root: mark.current.closest('.disc-messages'), rootMargin: '600px' });
+    watch.observe(mark.current);
+    return () => watch.disconnect();
+  }, [waits]);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [lost, setLost] = useState(false);
+  useEffect(() => {
+    if (!assetId || kind === 'other' || waits) return;
     let objectUrl: string | null = null;
     let cancelled = false;
     discussionsApi.contextFileBlob(discussionId, assetId)
@@ -113,13 +134,13 @@ export function InlineMediaJob({
       // The bubble keeps its "open the media" button, which reaches the same
       // asset through the viewer: a preview that failed to load is a missing
       // convenience, never a lost result.
-      .catch(() => { if (!cancelled) setPreviewUrl(null); });
+      .catch(() => { if (!cancelled) setLost(true); });
     return () => {
       cancelled = true;
       setPreviewUrl(null);
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [assetId, discussionId, modality]);
+  }, [assetId, discussionId, kind, waits]);
 
   return (
     <Message
@@ -159,11 +180,12 @@ export function InlineMediaJob({
             ))}
           </p>
         )}
+        {!modality && kind !== 'other' && !previewUrl && !lost && <div ref={mark} className="disc-media-msg-waiting" />}
         {previewUrl && (
           <div className="disc-media-msg-preview" data-testid="media-bubble-preview">
-            {modality === 'video'
-              ? <video src={previewUrl} controls aria-label={t('disc.media.playerLabel', prompt)} />
-              : <img src={previewUrl} alt={prompt} />}
+            {kind === 'model' && <ModelPreview url={previewUrl} name={prompt} />}
+            {kind === 'video' && <video src={previewUrl} controls aria-label={t('disc.media.playerLabel', prompt)} />}
+            {kind === 'image' && <img src={previewUrl} alt={prompt} />}
           </div>
         )}
         <MediaRecipeLine recipe={details?.recipe} t={t} />

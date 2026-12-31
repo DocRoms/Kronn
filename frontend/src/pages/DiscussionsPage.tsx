@@ -53,7 +53,7 @@ import { DiscussionSettingsPanel } from '../components/DiscussionSettingsPanel';
 import { DiscussionNotesPanel } from '../components/DiscussionNotesPanel';
 import { DiscussionAssetsPanel } from '../components/DiscussionAssetsPanel';
 import { InlineMediaBatch } from '../components/InlineMediaBatch';
-import { mediaBatchOf } from '../lib/mediaRunResult';
+import { mediaBatchOf, mediaRunDetails } from '../lib/mediaRunResult';
 import { InlineMediaJob } from '../components/InlineMediaJob';
 import { BatchComparePanel } from '../components/BatchComparePanel';
 import { TestModeModal } from '../components/TestModeModal';
@@ -4362,6 +4362,7 @@ export function DiscussionsPage({
                   messageId={msg.id}
                   prompt={msg.content}
                   run={mediaRun}
+                  file={activeContextFiles.find(file => file.id === mediaRunDetails(mediaRun.result)?.assetId)}
                   onOpenAsset={openMediaAsset}
                   onRetry={retryMediaGeneration}
                 />
