@@ -241,13 +241,19 @@ pub async fn list(
         (_, Some(project)) if !caller.reads_project(project) => return Json(missing()),
         (_, Some(project)) => Some(vec![Some(project.to_string())]),
         (Some(_), None) => Some(vec![None]),
-        (None, None) => match &caller.bridge {
-            Some(bridge) if !bridge.full_access => {
-                let own = bridge.project.clone().map(Some);
-                Some(own.into_iter().chain([None]).collect())
+        // An agent searches its project and General, whatever else it may name in `space`.
+        (None, None) if caller.is_agent() => {
+            let agent = caller.clone();
+            let own = state
+                .db
+                .with_read_conn(move |conn| agent.space(conn, None))
+                .await;
+            match own {
+                Ok(own) => Some(own.map(Some).into_iter().chain([None]).collect()),
+                Err(error) => return Json(refusal(&error)),
             }
-            _ => None,
-        },
+        }
+        (None, None) => None,
     };
     let source = match query.source.as_deref().filter(|source| !source.is_empty()) {
         None => None,

@@ -176,6 +176,32 @@ async fn an_agent_reads_its_project_and_general_and_writes_only_its_own_space() 
     assert_eq!(kronn.names(token, "?space=general").await, ["general"]);
     assert_eq!(kronn.names(OPERATOR, "").await, ["general", "one", "two"]);
 
+    // One a person started from their terminal may name any space, and searches its own.
+    for (room, query, expected) in [
+        ("room-1", "", vec!["general", "one"]),
+        ("room-g", "", vec!["general"]),
+        ("room-1", "?space=p2", vec!["two"]),
+    ] {
+        let auth = format!("Bearer {OPERATOR}");
+        let headers = [
+            ("authorization", auth.as_str()),
+            ("x-kronn-agent", "1"),
+            ("x-kronn-discussion", room),
+        ];
+        let path = format!("/api/assets{query}");
+        let page = read(kronn.send("GET", &path, &headers, vec![]).await)
+            .await
+            .1;
+        let mut names: Vec<_> = page["data"]["assets"]
+            .as_array()
+            .unwrap_or_else(|| panic!("no list: {page}"))
+            .iter()
+            .map(|asset| asset["name"].as_str().unwrap())
+            .collect();
+        names.sort();
+        assert_eq!(names, expected, "{room} {query}");
+    }
+
     // Another project's file answers like one that does not exist.
     let theirs = kronn
         .json("GET", "/api/assets?space=p2", OPERATOR, None)

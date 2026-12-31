@@ -23,6 +23,7 @@ Release notes for 0.9.3 and earlier are available in the
 - Files: a library keeps every picture and video Kronn generates, with its prompt and recipe, and the files you or your agents add, per project or in General. It outlives the discussion that made them. (KT-2074)
 - Files: Settings › System › Disk sets the largest file, the size of each space and the disk space to leave free. A full library refuses a new file and never removes one. (KT-2074)
 - Backup: the full export holds the library, whatever its size, and an import checks every file before it changes anything. (KT-2074)
+- Agents: `asset_find` searches the files of the project and of General, and `asset_add` keeps a new one. (KT-2078)
 - Agents: `asset_export` writes a file of the library in the project, in WebP, PNG or JPEG, at the size asked. An existing file is kept unless its replacement is asked, and a path outside the working folder is refused. (KT-2728)
 
 ### Changed

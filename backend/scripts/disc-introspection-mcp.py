@@ -850,10 +850,9 @@ TOOLS = [
         "description": (
             "Release YOUR OWN session binding on a disc. Every argument is "
             "optional: bare, `disc_unlink({})` releases this CLI session's link "
-            "on the bound disc. ⚠ It does NOT detach the other agents — a shared "
-            "room holds one binding per joined session, and releasing them all is "
-            "a human action from the Kronn UI, not an agent one. The append-only "
-            "history chain is preserved either way."
+            "on the bound disc. ⚠ It does NOT detach the other agents: a shared "
+            "room holds one binding per joined session, and only a human releases "
+            "them all, from the Kronn UI. The history is kept."
         ),
         "inputSchema": {
             "type": "object",
@@ -1806,13 +1805,13 @@ TOOLS = [
         "inputSchema": {
             "type": "object",
             "properties": {
-                "name": {"type": "string", "description": "QP name (1-200 chars, displayed on the QP card)."},
+                "name": {"type": "string"},
                 "prompt_template": {"type": "string", "description": "The template body. Use `{{var}}` for required variables."},
                 "agent": {"type": "string", "description": "Default agent: `ClaudeCode` / `Codex` / `Vibe` / `GeminiCli` / `Kiro` / `CopilotCli` / `Ollama` / `Custom`."},
                 "variables": {"type": "array", "description": "PromptVariable declarations; fields and sources in tool_manual. Store references, never values."},
-                "description": {"type": "string", "description": "Optional one-line description (~120 chars max) shown on the QP card."},
-                "icon": {"type": "string", "description": "Optional single-emoji prefix shown on the QP card (e.g. `⚡` / `🔍` / `📝`)."},
-                "tier": {"type": "string", "description": "Default model tier: `default` / `economy` / `reasoning`."},
+                "description": {"type": "string", "description": "One line, ~120 chars."},
+                "icon": {"type": "string", "description": "One emoji."},
+                "tier": {"type": "string"},
                 "project_id": {"type": "string", "description": "Optional Kronn project id to bind the QP to."},
                 "skill_ids": {"type": "array", "items": {"type": "string"}, "description": "Optional skill bindings."},
                 "profile_ids": {"type": "array", "items": {"type": "string"}, "description": "Optional profile bindings."},
@@ -1939,11 +1938,8 @@ TOOLS = [
     {
         "name": "qp_update",
         "description": (
-            "Patch an existing Quick Prompt IN PLACE (by id). Loads the "
-            "current QP, applies your patch field-by-field, saves the "
-            "merged result — tweak just `prompt_template` or `agent` "
-            "without resetting the rest. Use this to iterate a QP "
-            "(e.g. v2 → v2.1) instead of creating an orphan copy. "
+            "Patch an existing Quick Prompt IN PLACE (by id): omitted fields "
+            "keep their value. Iterate with it instead of creating a copy. "
             "Same field shapes as `qp_create_draft`."
         ),
         "inputSchema": {
@@ -2253,10 +2249,10 @@ TOOLS = [
                 "api_plugin_slug": {"type": "string", "description": "Plugin slug from `mcp_list` (e.g. `mcp-atlassian`, `api-resend`, `api-custom-foo`)."},
                 "api_config_id": {"type": "string", "description": "Plugin config id from `mcp_list.configs[].config_id`."},
                 "api_endpoint_path": {"type": "string", "description": "Declared endpoint path; may carry `{{var}}` or `{path_param}` segments."},
-                "api_method": {"type": "string", "description": "Method override; defaults to the endpoint's declared one."},
-                "api_query": {"type": "object", "description": "Query parameters; values may carry `{{var}}` or `{{time.now|…}}`."},
-                "api_path_params": {"type": "object", "description": "Substitutions for `{name}` segments of the path."},
-                "api_headers": {"type": "object", "description": "Extra headers. NEVER pass auth — Kronn injects it."},
+                "api_method": {"type": "string"},
+                "api_query": {"type": "object", "description": "Values may carry `{{var}}` or `{{time.now|…}}`."},
+                "api_path_params": {"type": "object"},
+                "api_headers": {"type": "object", "description": "NEVER auth: Kronn injects it."},
                 "api_body": {"description": "JSON body; string leaves may carry `{{var}}`."},
                 "api_extract": {"type": "object", "description": "JSONPath extract spec; shape in tool_manual."},
                 "api_pagination": {"type": "object", "description": "Pagination spec; shape in tool_manual."},
@@ -2268,8 +2264,8 @@ TOOLS = [
                 },
                 "description": {"type": "string", "description": "One-line description for the QA card."},
                 "icon": {"type": "string", "description": "Single-emoji prefix."},
-                "project_id": {"type": "string", "description": "Project id to bind to; inherited from the disc when absent."},
-                "profile_ids": {"type": "array", "items": {"type": "string"}, "description": "Optional profile bindings (used when QA result feeds an agent)."},
+                "project_id": {"type": "string"},
+                "profile_ids": {"type": "array", "items": {"type": "string"}},
                 "directive_ids": {"type": "array", "items": {"type": "string"}, "description": "Optional directive bindings."},
             },
             "required": ["name", "api_plugin_slug", "api_config_id", "api_endpoint_path"],
@@ -2342,7 +2338,7 @@ TOOLS = [
                 "api_path_params": {"type": "object"},
                 "api_headers": {"type": "object"},
                 "api_body": {"description": "Replace the body JSON."},
-                "api_extract": {"type": "object", "description": "Replace the extract spec (the most common patch)."},
+                "api_extract": {"type": "object"},
                 "api_pagination": {"type": "object"},
                 "api_timeout_ms": {"type": "integer"},
                 "api_max_retries": {"type": "integer"},
@@ -2389,7 +2385,6 @@ TOOLS = [
                 },
                 "quick_api_id": {
                     "type": "string",
-                    "description": "A saved Quick API id (from `qa_list`), instead of `api_plugin_slug` + `api_config_id`.",
                 },
                 "endpoint_path": {
                     "type": "string",
@@ -2397,7 +2392,6 @@ TOOLS = [
                 },
                 "method": {
                     "type": "string",
-                    "description": "Method override; defaults to the spec's. Uppercase: `GET | POST | PUT | PATCH | DELETE`.",
                 },
                 "path_params": {
                     "type": "object",
@@ -2405,14 +2399,13 @@ TOOLS = [
                 },
                 "query": {
                     "type": "object",
-                    "description": "Query-string parameters. Values are percent-encoded after substitution.",
                 },
                 "headers": {
                     "type": "object",
-                    "description": "Extra request headers. NEVER pass auth headers here — Kronn injects them per the plugin spec.",
+                    "description": "NEVER auth: Kronn injects it.",
                 },
                 "body": {
-                    "description": "JSON body for POST/PUT/PATCH. Pass a JSON object/array directly (not a serialized string).",
+                    "description": "An object or array, not a serialized string.",
                 },
                 "extract": {
                     "type": "object",
@@ -2433,8 +2426,8 @@ TOOLS = [
     {
         "name": "media_generate",
         "description": (
-            "Generate image/video on a configured media source; returns "
-            "`{job_id, status, model}`. Several: ONE call with `prompts`, one id "
+            "Generate image/video on a configured media source → "
+            "`job_id` or `batch_id`. Several: ONE call with `prompts`, one id "
             "and one contact sheet. No model named: the slot's. "
             "Billed per second/picture; audio adds cost. "
             "Use the shortest useful clip. Default `wait: false` delivers a "
@@ -2513,6 +2506,66 @@ TOOLS = [
                 },
             },
             "required": ["modality"],
+        },
+    },
+    {
+        "name": "asset_find",
+        "description": (
+            "Files of the library: this project's and General's, newest first. "
+            "Look here before generating again."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "q": {"type": "string", "description": "Words of the name, tags or prompt."},
+                "asset_id": {"type": "string"},
+                "space": {"type": "string", "description": "Project id or `general`."},
+                "type": {"type": "string", "description": "`image`, `video/mp4`…"},
+                "tag": {"type": "string"},
+                "limit": {"type": "integer"},
+                "cursor": {"type": "string"},
+            },
+            "required": [],
+        },
+    },
+    {
+        "name": "asset_add",
+        "description": (
+            "Keep a file in the library: `path`, in your working folder, or "
+            "`context_file_id`, from this discussion. The same content is kept once. "
+            "Generations are already there."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "path": {"type": "string"},
+                "context_file_id": {"type": "string"},
+                "name": {"type": "string"},
+                "tags": {"type": "array", "items": {"type": "string"}},
+            },
+            "required": [],
+        },
+    },
+    {
+        "name": "asset_export",
+        "description": (
+            "Write a library file in your working folder, converted if asked "
+            "(tool_manual). An existing file is kept unless `overwrite`."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "asset_id": {"type": "string"},
+                "path": {
+                    "type": "string",
+                    "description": "File, or folder ending with `/`. `.webp`, `.png`, `.jpg` converts.",
+                },
+                "width": {"type": "integer"},
+                "height": {"type": "integer"},
+                "quality": {"type": "integer"},
+                "overwrite": {"type": "boolean"},
+            },
+            "required": ["asset_id", "path"],
         },
     },
     {
@@ -2601,7 +2654,6 @@ TOOLS = [
                 },
                 "agent": {
                     "type": "string",
-                    "description": "Optional agent override. Defaults to the QP's declared agent.",
                 },
                 "project_id": {
                     "type": "string",
@@ -2609,7 +2661,6 @@ TOOLS = [
                 },
                 "title": {
                     "type": "string",
-                    "description": "Optional disc title. Defaults to `<qp_name> — MCP run`.",
                 },
                 "workspace_mode": {"type": "string", "enum": ["Direct", "Isolated"]},
                 "base_branch": {"type": "string", "description": "Isolated only."},
@@ -2778,7 +2829,7 @@ TOOLS = [
                 },
                 "confidence": {
                     "type": "number",
-                    "description": "Optional self-confidence 0.0–1.0 (a haircut is applied server-side).",
+                    "description": "0.0–1.0.",
                 },
                 "project_id": {"type": "string", "description": "Auto-inherited."},
                 "discussion_id": {"type": "string", "description": "Auto-inherited."},
@@ -9968,18 +10019,26 @@ def call_qa_create_draft(args):
     return _unwrap(_http("POST", "/api/quick-apis", body))
 
 
-def _restore_room_binding():
-    """Re-attach the room before a save that may post an activation card.
+def _restore_room_binding(to_write=False):
+    """Re-attach the room before a call whose answer depends on it: a save that may post
+    an activation card, a file of the library, a saved workflow.
 
     `_authorize` only reads the binding already held, and after an MCP reconnect
     that is empty until `_disc_id()` resumes it. A save with an explicit
     `project_id` never resolves the room on its own, so its first request would
     go out without `X-Kronn-Discussion` and the server would have no room to post
-    the card in. Best effort: with no room to restore the save still goes out."""
+    the card in. Best effort: with no room to restore the save still goes out.
+    `to_write`: a room that exists and does not come back stops the call, as what
+    it writes would land outside its project."""
     try:
         _disc_id()
     except RuntimeError:
-        pass
+        if to_write and _read_binding():
+            raise RuntimeError(
+                "this session's discussion could not be restored, so nothing was written: it "
+                "would land outside its project. Call again in a moment; if it lasts, join the "
+                "discussion again with disc_join, or leave it with disc_leave."
+            ) from None
 
 
 def call_qe_create_draft(args):
@@ -10164,6 +10223,341 @@ def _derived_media_key(body):
         if body.get(field) is not None:
             digest.update(f"\0{field}={json.dumps(body[field])}".encode())
     return digest.hexdigest()
+
+
+def call_asset_find(args):
+    _restore_room_binding()
+    if args.get("asset_id"):
+        asset_id = urllib.parse.quote(str(args["asset_id"]), safe="")
+        return _unwrap(_http("GET", f"/api/assets/{asset_id}"))
+    query = {
+        key: args[key]
+        for key in ("q", "space", "type", "tag", "limit", "cursor")
+        if args.get(key) not in (None, "")
+    }
+    query.setdefault("limit", 20)
+    return _unwrap(_http("GET", f"/api/assets?{urllib.parse.urlencode(query)}"))
+
+
+def _working_folder(tool):
+    """The worktree this joined session declared, else the client's own folder.
+
+    A declared one that is gone is an error: writing in the client's folder instead
+    would change another copy of the project.
+    """
+    here = os.path.realpath(os.getcwd())
+    try:
+        agent, session = _workspace_identity({}, tool)
+    except RuntimeError:
+        return here
+    query = urllib.parse.urlencode({
+        "source_agent": agent, "source_session_id": session, "folder": here,
+    })
+    answer = _http("GET", f"/api/disc/workspace?{query}")
+    if isinstance(answer, dict) and answer.get("error_code") == "not_found":
+        return here  # Joined no discussion: it declared nothing.
+    state = _unwrap(answer) or {}
+    declared = state.get("current")
+    if not declared:
+        if state.get("folder_in_project") is False:
+            raise RuntimeError(
+                f"{tool}: you work in {here}, another repository than this discussion's project: ask from "
+                "a discussion of its project. For this one, declare your worktree with disc_workspace_set."
+            )
+        return here
+    path = declared.get("workspace_path") or ""
+    if not os.path.isdir(path):
+        raise RuntimeError(
+            f"{tool}: the worktree this session declared is gone ({path}). Declare the "
+            "one you work in with disc_workspace_set."
+        )
+    return os.path.realpath(path)
+
+
+def _in_working_folder(tool, raw):
+    """`(root, parts)` of a path inside the working folder.
+
+    Nothing outside it is reached, and no hidden name: that is where tools keep what
+    they run and what is secret.
+    """
+    if not isinstance(raw, str) or not raw.strip():
+        raise RuntimeError(f"{tool}: `path` is a path in your working folder")
+    raw = raw.strip()
+    root = _working_folder(tool)
+    path = os.path.normpath(os.path.join(root, raw))
+    if os.path.isabs(raw) and path != root and not path.startswith(root + os.sep):
+        # What the client calls its folder may go through a link (/tmp on macOS).
+        path = os.path.join(os.path.realpath(os.path.dirname(path)), os.path.basename(path))
+    home = os.path.realpath(os.path.expanduser("~"))
+    # A client started from the home folder or the disk itself works in no project.
+    if root not in (home, os.path.dirname(root)) and (path == root or path.startswith(root + os.sep)):
+        parts = [] if path == root else os.path.relpath(path, root).split(os.sep)
+        if any(part.startswith(".") for part in parts):
+            raise RuntimeError(f"{tool}: hidden files and folders are not used: {raw}")
+        return root, parts
+    raise RuntimeError(
+        f"{tool}: {raw} is outside your working folder ({root}). A joined session "
+        "declares another worktree with disc_workspace_set."
+    )
+
+
+_ASSET_CHUNK = 1024 * 1024
+
+
+class _Multipart:
+    """One file and a few fields, read from the disk as they are sent."""
+
+    def __init__(self, fields, filename, handle, size):
+        self.boundary = f"----kronn-mcp-{secrets.token_hex(16)}"
+        safe = "".join(c for c in filename if c not in '"\r\n\\') or "file"
+        head = "".join(
+            f'--{self.boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n'
+            for name, value in fields
+        ) + (
+            f'--{self.boundary}\r\nContent-Disposition: form-data; name="file"; '
+            f'filename="{safe}"\r\nContent-Type: application/octet-stream\r\n\r\n'
+        )
+        self.head = head.encode("utf-8")
+        self.tail = f"\r\n--{self.boundary}--\r\n".encode("ascii")
+        self.handle, self.size = handle, size
+
+    def __len__(self):
+        return len(self.head) + self.size + len(self.tail)
+
+    def __iter__(self):
+        yield self.head
+        left = self.size
+        while left:
+            chunk = self.handle.read(min(left, _ASSET_CHUNK))
+            if not chunk:
+                raise RuntimeError("asset_add: the file changed while it was read")
+            left -= len(chunk)
+            yield chunk
+        yield self.tail
+
+
+def call_asset_add(args):
+    _restore_room_binding(to_write=True)
+    path, context_file_id = args.get("path"), args.get("context_file_id")
+    if bool(path) == bool(context_file_id):
+        raise RuntimeError("asset_add: give `path` or `context_file_id`, one of them")
+    tags = args.get("tags") or []
+    if not isinstance(tags, list) or not all(isinstance(tag, str) for tag in tags):
+        raise RuntimeError("asset_add: `tags` is a list of words")
+    if context_file_id:
+        body = {"context_file_id": context_file_id, "tags": tags}
+        if args.get("name"):
+            body["name"] = args["name"]
+        return _unwrap(_http("POST", "/api/assets/from-file", body))
+    root, parts = _in_working_folder("asset_add", path)
+    if not parts:
+        raise RuntimeError("asset_add: `path` is a folder")
+    folder = _open_folder("asset_add", root, parts[:-1], create=False)
+    try:
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+        try:
+            descriptor = os.open(folder.at(parts[-1]), flags | getattr(os, "O_NONBLOCK", 0), **folder.where)
+        except OSError as error:
+            raise RuntimeError(f"asset_add: {path}: {error.strerror}") from None
+        with os.fdopen(descriptor, "rb") as handle:
+            details = os.fstat(handle.fileno())
+            if not stat.S_ISREG(details.st_mode):
+                raise RuntimeError(f"asset_add: {path} is not a file")
+            fields = [("tags", ",".join(tags))] if tags else []
+            body = _Multipart(fields, args.get("name") or parts[-1], handle, details.st_size)
+            req = urllib.request.Request(
+                f"{_backend_url()}/api/assets", method="POST", data=body
+            )
+            req.add_header("Content-Type", f"multipart/form-data; boundary={body.boundary}")
+            req.add_header("Content-Length", str(len(body)))
+            _authorize(req)
+            try:
+                with urllib.request.urlopen(req, timeout=600) as resp:
+                    return _unwrap(json.load(resp))
+            except urllib.error.HTTPError as error:
+                with error:
+                    raise _http_error(error.code, error.read().decode("utf-8", errors="replace"))
+    finally:
+        folder.close()
+
+
+class _Folder:
+    """A folder reached without following a link, held open where the system can."""
+
+    def __init__(self, path, descriptor=None):
+        self.path, self.descriptor = path, descriptor
+        self.where = {} if descriptor is None else {"dir_fd": descriptor}
+
+    def at(self, name):
+        return name if self.descriptor is not None else os.path.join(self.path, name)
+
+    def close(self):
+        if self.descriptor is not None:
+            os.close(self.descriptor)
+            self.descriptor = None
+
+
+def _open_folder(tool, root, parts, create):
+    held = os.open in os.supports_dir_fd and hasattr(os, "O_DIRECTORY")
+    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+    folder = _Folder(root, os.open(root, flags) if held else None)
+    for part in parts:
+        path = os.path.join(folder.path, part)
+        try:
+            if create:
+                try:
+                    os.mkdir(folder.at(part), 0o755, **folder.where)
+                except FileExistsError:
+                    pass
+            details = os.stat(folder.at(part), follow_symlinks=False, **folder.where)
+            if not stat.S_ISDIR(details.st_mode):
+                raise RuntimeError(f"{tool}: {path} is a link or a file, not a folder")
+            below = None
+            if held:
+                below = os.open(
+                    part, flags | os.O_NOFOLLOW, dir_fd=folder.descriptor
+                )
+        except OSError as error:
+            folder.close()
+            raise RuntimeError(f"{tool}: {path}: {error.strerror}") from None
+        except RuntimeError:
+            folder.close()
+            raise
+        folder.close()
+        folder = _Folder(path, below)
+    return folder
+
+
+_ASSET_SUFFIXES = {
+    "image/png": (".png",),
+    "image/jpeg": (".jpg", ".jpeg"),
+    "image/webp": (".webp",),
+    "image/gif": (".gif",),
+    "image/avif": (".avif",),
+    "video/mp4": (".mp4", ".m4v"),
+    "video/quicktime": (".mov",),
+    "video/webm": (".webm",),
+    "audio/wav": (".wav",),
+    "audio/mp4": (".m4a",),
+    "audio/ogg": (".ogg", ".oga", ".opus"),
+    "audio/flac": (".flac",),
+    "audio/mpeg": (".mp3",),
+    "model/gltf-binary": (".glb",),
+    "application/pdf": (".pdf",),
+}
+_ASSET_FORMATS = {".webp": "webp", ".png": "png", ".jpg": "jpeg", ".jpeg": "jpeg"}
+
+
+def _exported_name(asset, parts, folder):
+    """The file's name, whose extension always says what the bytes are."""
+    own = _ASSET_SUFFIXES.get(asset.get("media_type"), ())
+    if folder:
+        stem = os.path.splitext(asset.get("name") or "")[0]
+        stem = re.sub(r"[^\w-]+", "-", stem).strip("-_") or "file"
+        return stem + (own[0] if own else ""), None
+    suffix = os.path.splitext(parts[-1])[1].lower()
+    if suffix in own:
+        return parts[-1], None
+    if suffix in _ASSET_FORMATS and str(asset.get("media_type")).startswith("image/"):
+        return parts[-1], _ASSET_FORMATS[suffix]
+    expected = ", ".join(own) or "the file's own"
+    raise RuntimeError(
+        f"asset_export: this file is {asset.get('media_type')}: end `path` with {expected}"
+        + (", or .webp, .png, .jpg to convert it" if "image/" in str(asset.get("media_type")) else "")
+    )
+
+
+def call_asset_export(args):
+    _restore_room_binding()
+    raw = args.get("path")
+    root, parts = _in_working_folder("asset_export", raw)
+    asset_id = urllib.parse.quote(str(args.get("asset_id") or ""), safe="")
+    if not asset_id:
+        raise RuntimeError("asset_export: missing required 'asset_id'")
+    asset = _unwrap(_http("GET", f"/api/assets/{asset_id}"))
+    into = str(raw).strip().endswith(("/", os.sep)) or os.path.isdir(os.path.join(root, *parts))
+    name, wanted = _exported_name(asset, parts, into)
+    folders = parts if into else parts[:-1]
+    overwrite = args.get("overwrite") is True
+    body = {key: args[key] for key in ("width", "height", "quality") if args.get(key) is not None}
+    if wanted:
+        body["format"] = wanted
+    request = urllib.request.Request(
+        f"{_backend_url()}/api/assets/{asset_id}/export",
+        method="POST",
+        data=json.dumps(body).encode(),
+    )
+    request.add_header("Content-Type", "application/json")
+    _authorize(request)
+    target = os.path.join(root, *folders, name)
+    if os.path.lexists(target) and not overwrite:
+        raise RuntimeError(
+            f"asset_export: {target} exists and was kept. Pass `overwrite: true` to replace it."
+        )
+    try:
+        answer = urllib.request.urlopen(request, timeout=600)
+    except urllib.error.HTTPError as error:
+        with error:
+            raise _http_error(error.code, error.read().decode("utf-8", errors="replace"))
+    with answer:
+        folder = _open_folder("asset_export", root, folders, create=True)
+        try:
+            size = _write_new_file(folder, name, answer, overwrite, target)
+        finally:
+            folder.close()
+        result = {
+            "path": "/".join([*folders, name]),
+            "folder": root,
+            "size": size,
+            "media_type": answer.headers.get("Content-Type"),
+        }
+        # What was really applied, not what was asked.
+        for applied in ("width", "height", "quality"):
+            if answer.headers.get(f"X-Kronn-{applied}"):
+                result[applied] = int(answer.headers[f"X-Kronn-{applied}"])
+    return result
+
+
+def _write_new_file(folder, name, source, overwrite, target):
+    """Written aside, then named: a reader never sees half of it, nor a lost file."""
+    aside = f".kronn-{secrets.token_hex(8)}.tmp"
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
+    try:
+        descriptor = os.open(folder.at(aside), flags, 0o644, **folder.where)
+        try:
+            size = 0
+            with os.fdopen(descriptor, "wb") as handle:
+                while True:
+                    chunk = source.read(_ASSET_CHUNK)
+                    if not chunk:
+                        break
+                    handle.write(chunk)
+                    size += len(chunk)
+            announced = source.headers.get("Content-Length")
+            if announced is not None and int(announced) != size:
+                raise RuntimeError("asset_export: the file came incomplete. Nothing was written")
+            names = (folder.at(aside), folder.at(name))
+            both = {} if folder.descriptor is None else {
+                "src_dir_fd": folder.descriptor, "dst_dir_fd": folder.descriptor,
+            }
+            if overwrite:
+                os.replace(*names, **both)
+            elif os.name == "nt":
+                os.rename(*names)  # Refuses an existing name there.
+            else:
+                os.link(*names, **both)
+            return size
+        finally:
+            try:
+                os.unlink(folder.at(aside), **folder.where)
+            except FileNotFoundError:
+                pass
+    except FileExistsError:
+        raise RuntimeError(
+            f"asset_export: {target} exists and was kept. Pass `overwrite: true` to replace it."
+        ) from None
+    except OSError as error:
+        raise RuntimeError(f"asset_export: {target}: {error.strerror}") from None
 
 
 def call_media_generate(args):
@@ -12260,6 +12654,33 @@ TOOL_MANUALS["task_update"] = _DOD_LIMITS + (
     "task leaves the board when it is done, or when a human removes the tag. The "
     "50-tag cap counts the kept tags."
 )
+TOOL_MANUALS["asset_find"] = (
+    "The library keeps the files Kronn made or was given: each generation enters it "
+    "by itself with its prompt and recipe (`library.id` in media_job_status). You read "
+    "your project's files and General's; you add to your project, or to General when you "
+    "have none. Search first: a picture already made costs nothing. `sources` says where "
+    "a file comes from. Next page: pass `next_cursor` as `cursor`. A person deletes, "
+    "copies to another project and sets the limits; a full library refuses new files and "
+    "removes none. Use a file in a project: asset_export. Limits: Settings › System › Disk."
+)
+TOOL_MANUALS["asset_add"] = (
+    "`path` is in the worktree your session declared with disc_workspace_set, else in the "
+    "folder you work in; hidden names and links are refused. `context_file_id` is an attachment "
+    "or a generation of this discussion. `already_there: true` means "
+    "the same content was in the library: its tags grew, its name did not change."
+)
+TOOL_MANUALS["asset_export"] = (
+    "Writes pictures, sounds, videos, GLB models and PDF files. `path` is in the "
+    "worktree your session declared with disc_workspace_set, else in the folder you work "
+    "in; missing folders are created, "
+    "links and hidden names refused. The extension always matches the content: end a "
+    "picture's path with .webp, .png or .jpg to convert it. `width` and `height` are the "
+    "box it fits in, proportions kept, never cropped; one alone sets the other. `quality`: "
+    "1 to 100 for WebP and JPEG (85 when converting); WebP at 100 loses nothing. JPEG puts "
+    "white behind transparency. A picture generated with `seamless` still tiles after a "
+    "resize. Example: {asset_id, path: \"public/textures/wall.webp\", width: 512, "
+    "quality: 80}. A launch that may not edit files is refused."
+)
 TOOL_MANUALS["room_scope"] = (
     "A room has one primary project: its working directory, where what it creates "
     "lands, and, below Accès complet, the only project whose API configs and credentials "
@@ -13175,6 +13596,9 @@ DISPATCH = {
     # to cut mobile token cost ~80% (cf. [[project_mcp_remote_control_0_8_6]]).
     "media_generate": call_media_generate,
     "media_job_status": call_media_job_status,
+    "asset_find": call_asset_find,
+    "asset_add": call_asset_add,
+    "asset_export": call_asset_export,
     "workflow_trigger": call_workflow_trigger,
     "workflow_run_status": call_workflow_run_status,
     "qp_run": call_qp_run,

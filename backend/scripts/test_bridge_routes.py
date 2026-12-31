@@ -80,6 +80,13 @@ def bridge_calls():
             continue
         func = node.func
         name = func.id if isinstance(func, ast.Name) else getattr(func, "attr", None)
+        if name == "Request" and node.args:
+            # A file sent or received in pieces, beside the helpers.
+            sent = {word.arg: _flatten(word.value) for word in node.keywords}
+            path = _flatten(node.args[0])
+            if sent.get("method") and path and _normalize(path).startswith("/api/"):
+                calls.add((sent["method"], _normalize(path)))
+            continue
         if name not in _HTTP_HELPERS or len(node.args) < 2:
             continue
         method = _flatten(node.args[0])
