@@ -656,6 +656,7 @@ pub async fn tick(state: &crate::AppState, client: &reqwest::Client) -> Result<(
         }
     }
 
+    crate::api::shared_runs::tell_waiting_sessions(state).await?;
     crate::api::media_batch::hold_back(state, now).await?;
 
     let due = state

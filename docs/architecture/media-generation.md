@@ -317,6 +317,11 @@ the next seed. [src: file: backend/src/api/media_batch.rs#launch]
 * **One end.** The worker's loop closes a batch: contact sheet, then notice, then the
   mark. Neither two results landing together nor a restart gives a second notice.
   [src: file: backend/src/api/media_batch.rs#close_finished]
+* **A command-line agent is told too.** Its request is written under its own session, so
+  no joined agent takes it for a turn of the user. The end, of a batch or of a single
+  generation, is one message addressed to that session, which its wait returns. Stop does
+  not drop it. A session that left the discussion is not told: the results are there.
+  [src: file: backend/src/api/shared_runs.rs#tell_cli_session]
 * **Resume.** `resume_batch` asks again what is missing, never inside the request that
   started it. On a billed source, a job it accepted without ever saying it failed keeps
   its id there and is followed again, not sent: `source_failed` tells the two apart. A

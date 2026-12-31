@@ -1737,6 +1737,26 @@ pub fn launch_owner(
     )
 }
 
+/// Where a session that asked for something in `room` is now: its own row, or the
+/// one it came back with. `None` when it left the room.
+pub fn still_in_room(
+    conn: &Connection,
+    session_pk: i64,
+    room: &str,
+) -> Result<Option<(i64, String)>> {
+    Ok(conn
+        .query_row(
+            "SELECT now.id, now.agent_type FROM discussion_sessions asked
+               JOIN discussion_sessions now
+                 ON now.agent_type = asked.agent_type AND now.session_id = asked.session_id
+              WHERE asked.id = ?1 AND now.disc_id = ?2 AND now.status != 'left'
+              ORDER BY now.id DESC LIMIT 1",
+            params![session_pk, room],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?)
+}
+
 /// Authenticate a caller by the resume credential it holds, and nothing else.
 ///
 /// KT-619 — possession IS the identity here. The caller declares no session id,

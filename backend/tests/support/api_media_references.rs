@@ -1315,6 +1315,7 @@ fn by_the_agent(root: &str) -> kronn::api::media_batch::Launcher {
         )),
         wake: Some(json!({"agent_type": "Ollama", "source_dispatch_job_id": null}).to_string()),
         pinned_connection: None,
+        session: None,
     }
 }
 
@@ -1563,6 +1564,171 @@ async fn stop_sends_nothing_more_and_drops_the_notice() {
     assert_eq!(done["done"], 2, "what was drawing is kept");
     assert_eq!(comfy.sent().len(), sent);
     assert_eq!(batch_notices(&state).await, 0);
+}
+
+/// What one joined session's wait returns, without waiting.
+async fn heard_by(app: &Router, session: &str, since: i64) -> Vec<Value> {
+    let uri = format!(
+        "/api/discussions/disc-media/wait?since_sort_order={since}&timeout_secs=1\
+         &exclude_agent_type=ClaudeCode&session_id={session}"
+    );
+    let (_, heard) = get_json(app.clone(), &uri).await;
+    let told = heard["data"]["messages"]
+        .as_array()
+        .expect("messages")
+        .clone();
+    told.into_iter()
+        .filter(|m| m["awareness"] != true)
+        .collect()
+}
+
+/// A room without a native agent, where `other` and `asks` joined from a terminal.
+/// Returns the proof `asks` sends with its requests.
+async fn two_sessions(state: &AppState) -> String {
+    state
+        .db
+        .with_conn(|conn| {
+            conn.execute(
+                "UPDATE discussions SET no_agent = 1 WHERE id = 'disc-media'",
+                [],
+            )?;
+            let join = |session| {
+                kronn::db::discussion_sessions::join_disc_session_resumable(
+                    conn,
+                    "disc-media",
+                    "ClaudeCode",
+                    session,
+                )
+            };
+            join("other")?;
+            Ok(join("asks")?.resume_token)
+        })
+        .await
+        .unwrap()
+}
+
+async fn ask_from_a_terminal(app: &Router, proof: &str, mut body: Value) -> Value {
+    body["session_credential"] = json!(proof);
+    body["modality"] = json!("image");
+    body["discussion_id"] = json!("disc-media");
+    if body.get("resume_batch").is_none() {
+        body["connection_id"] = json!("local:comfyui");
+    }
+    let (_, answer) = post_json(app.clone(), "/api/media/generate", body).await;
+    assert_eq!(answer["success"], true, "{answer}");
+    answer["data"].clone()
+}
+
+/// KT-2760 — two command-line agents share the room. One asks: it hears once that all
+/// is settled, and neither takes the request for a turn of the user.
+#[tokio::test]
+async fn the_session_that_asked_is_told_the_end_once_and_nobody_else() {
+    let (state, app, _comfy) = batch_room("").await;
+    let proof = two_sessions(&state).await;
+    let list = json!({"prompts": ["a", "b", "c"], "idempotency_key": "three-of-them"});
+    let batch = ask_from_a_terminal(&app, &proof, list).await;
+    let batch = batch["batch_id"].as_str().expect("a batch").to_string();
+    for session in ["asks", "other"] {
+        assert_eq!(heard_by(&app, session, 0).await, Vec::<Value>::new());
+    }
+    let (role, author): (String, String) = state
+        .db
+        .with_read_conn(|conn| {
+            Ok(conn.query_row(
+                "SELECT m.role, m.agent_type FROM messages m
+                   JOIN message_cli_authors a ON a.message_id = m.id
+                  WHERE m.source_msg_id LIKE 'kronn-media-anchor:%'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )?)
+        })
+        .await
+        .unwrap();
+    assert_eq!((role.as_str(), author.as_str()), ("Agent", "ClaudeCode"));
+
+    // Stop is for the agents Kronn runs: this session still learns of the end.
+    let (_, stopped) = post_json(app.clone(), "/api/discussions/disc-media/stop", json!({})).await;
+    assert_eq!(stopped["success"], true, "{stopped}");
+    for _ in 0..10 {
+        batch_tick(&state).await;
+    }
+    let told = heard_by(&app, "asks", 0).await;
+    assert_eq!(told.len(), 1, "{told:?}");
+    let text = told[0]["content"].as_str().unwrap();
+    assert!(text.starts_with("3 of the 3 images"), "{text}");
+    assert!(text.contains(&batch), "{text}");
+    assert_eq!(told[0]["no_reply_expected"], true);
+    assert_eq!(heard_by(&app, "other", 0).await, Vec::<Value>::new());
+
+    // One picture alone is told the same way.
+    let since = told[0]["sort_order"].as_i64().unwrap();
+    let one = json!({"prompt": "a gate", "idempotency_key": "a-single-one"});
+    let one = ask_from_a_terminal(&app, &proof, one).await;
+    let one = one["job_id"].as_str().expect("a job").to_string();
+    for _ in 0..5 {
+        batch_tick(&state).await;
+    }
+    let told = heard_by(&app, "asks", since).await;
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(told[0]["content"].as_str().unwrap().contains(&one));
+    assert_eq!(heard_by(&app, "other", since).await, Vec::<Value>::new());
+    assert_eq!(batch_notices(&state).await, 0, "no native agent is started");
+}
+
+/// The notice could not be written: it is written later, once.
+#[tokio::test]
+async fn a_session_whose_notice_failed_is_told_at_a_later_turn() {
+    let (state, app, _comfy) = batch_room("").await;
+    let proof = two_sessions(&state).await;
+    let sql = |text: &'static str| {
+        let db = state.db.clone();
+        async move {
+            db.with_conn(move |conn| Ok(conn.execute_batch(text)?))
+                .await
+                .unwrap()
+        }
+    };
+    sql("CREATE TRIGGER full_disk BEFORE INSERT ON message_no_reply
+         BEGIN SELECT RAISE(ABORT, 'disk full'); END;")
+    .await;
+    let list = json!({"prompts": ["a", "b"], "idempotency_key": "two-of-them"});
+    ask_from_a_terminal(&app, &proof, list).await;
+    let one = json!({"prompt": "a gate", "idempotency_key": "a-single-one"});
+    ask_from_a_terminal(&app, &proof, one).await;
+    for _ in 0..10 {
+        batch_tick(&state).await;
+    }
+    assert_eq!(heard_by(&app, "asks", 0).await, Vec::<Value>::new());
+    sql("DROP TRIGGER full_disk;").await;
+    for _ in 0..3 {
+        batch_tick(&state).await;
+    }
+    let told = heard_by(&app, "asks", 0).await;
+    assert_eq!(
+        told.len(),
+        2,
+        "one for the batch, one for the picture: {told:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_session_that_resumes_a_batch_is_told_its_new_end() {
+    let (state, app, _comfy) = batch_room("cursed").await;
+    let proof = two_sessions(&state).await;
+    let list = json!({"prompts": ["a", "cursed"], "idempotency_key": "one-is-cursed"});
+    let batch = ask_from_a_terminal(&app, &proof, list).await["batch_id"].clone();
+    let mut since = 0;
+    for round in 1..=2 {
+        for _ in 0..10 {
+            batch_tick(&state).await;
+        }
+        let told = heard_by(&app, "asks", since).await;
+        assert_eq!(told.len(), 1, "round {round}: {told:?}");
+        let text = told[0]["content"].as_str().unwrap();
+        assert!(text.contains("1 of the 2 images"), "{text}");
+        since = told[0]["sort_order"].as_i64().unwrap();
+        ask_from_a_terminal(&app, &proof, json!({"resume_batch": batch})).await;
+    }
 }
 
 /// KT-2758 — ComfyUI is down and no fallback is set: another source is paid only once

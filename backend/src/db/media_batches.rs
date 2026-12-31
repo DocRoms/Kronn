@@ -206,7 +206,8 @@ pub fn stop_discussion(
     )?;
     conn.execute(
         "UPDATE media_batches SET wake_agent_json = NULL
-         WHERE discussion_id = ?1 AND wake_agent_json IS NOT NULL",
+         WHERE discussion_id = ?1 AND wake_agent_json IS NOT NULL
+           AND json_extract(wake_agent_json, '$.cli_session_id') IS NULL",
         [discussion_id],
     )?;
     Ok(ids)

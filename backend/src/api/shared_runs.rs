@@ -126,10 +126,17 @@ async fn wake_media_requester(
     };
     let job_id = job.id.clone();
     // Claimed, not read: `publish_media_job` runs on every state change and can
-    // run twice for one settle.
+    // run twice for one settle. A session's request goes only once its message is
+    // written, whose id already allows one.
     let Some(payload) = state
         .db
-        .with_conn(move |conn| crate::db::media_jobs::take_wake_request(conn, &job_id))
+        .with_conn(move |conn| {
+            let asked = crate::db::media_jobs::wake_request(conn, &job_id)?;
+            match asked.as_deref().and_then(asking_cli) {
+                Some(_) => Ok(asked),
+                None => crate::db::media_jobs::take_wake_request(conn, &job_id),
+            }
+        })
         .await?
     else {
         return Ok(());
@@ -163,7 +170,88 @@ async fn wake_media_requester(
             if accepted { ":paid" } else { "" }
         ),
     )
-    .await
+    .await?;
+    if asking_cli(&payload).is_some() {
+        let job_id = job.id.clone();
+        state
+            .db
+            .with_conn(move |conn| crate::db::media_jobs::take_wake_request(conn, &job_id))
+            .await?;
+    }
+    Ok(())
+}
+
+/// Tells the sessions an earlier attempt could not.
+pub async fn tell_waiting_sessions(state: &AppState) -> anyhow::Result<()> {
+    let ids = state
+        .db
+        .with_read_conn(crate::db::media_jobs::sessions_to_tell)
+        .await?;
+    for id in ids {
+        let lookup = id.clone();
+        let job = state
+            .db
+            .with_read_conn(move |conn| crate::db::media_jobs::get(conn, &lookup))
+            .await?;
+        if let Some(job) = job {
+            if let Err(error) = wake_media_requester(state, &job).await {
+                tracing::warn!(job = %id, "the session could not be told yet: {error}");
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The command-line session a stored request names.
+pub(super) fn asking_cli(payload: &str) -> Option<i64> {
+    serde_json::from_str::<serde_json::Value>(payload).ok()?["cli_session_id"].as_i64()
+}
+
+/// What is stored to tell a joined command-line session, which no scheduler can start.
+pub(super) fn cli_wake(session_pk: i64) -> String {
+    serde_json::json!({ "cli_session_id": session_pk }).to_string()
+}
+
+/// One message addressed to the session: its open wait returns it, a closed one finds
+/// it later. It owes no answer. Nothing is written once the session left the room.
+async fn tell_cli_session(
+    state: &AppState,
+    discussion_id: &str,
+    session: i64,
+    text: String,
+    dedupe_key: String,
+) -> anyhow::Result<()> {
+    let room = discussion_id.to_string();
+    state
+        .db
+        .with_conn(move |conn| {
+            let transaction = conn.unchecked_transaction()?;
+            let known: bool = transaction.query_row(
+                "SELECT EXISTS(SELECT 1 FROM messages WHERE id = ?1)",
+                [&dedupe_key],
+                |row| row.get(0),
+            )?;
+            let present =
+                crate::db::discussion_sessions::still_in_room(&transaction, session, &room)?;
+            let Some((session, agent_type)) = present.filter(|_| !known) else {
+                return Ok(());
+            };
+            let target = crate::models::MessageTarget::cli(
+                crate::db::discussions::parse_agent_type(&agent_type)?,
+                session,
+            );
+            let message =
+                crate::core::orchestration_messages::orchestrator_message(dedupe_key.clone(), text);
+            crate::db::discussions::insert_message(&transaction, &room, &message)?;
+            crate::db::discussions::replace_message_targets(&transaction, &dedupe_key, &[target])?;
+            transaction.execute(
+                "INSERT OR IGNORE INTO message_no_reply (message_id) VALUES (?1)",
+                [&dedupe_key],
+            )?;
+            transaction.commit()?;
+            Ok(())
+        })
+        .await
 }
 
 /// Schedules the turn that tells an agent its generations settled. `payload` is what
@@ -176,6 +264,9 @@ pub(super) async fn wake_requester(
     dedupe_key: String,
 ) -> anyhow::Result<()> {
     let parsed: serde_json::Value = serde_json::from_str(payload)?;
+    if let Some(session) = asking_cli(payload) {
+        return tell_cli_session(state, discussion_id, session, reason, dedupe_key).await;
+    }
     let agent_type: crate::models::AgentType =
         serde_json::from_value(parsed["agent_type"].clone())?;
     let source_dispatch_job_id = parsed["source_dispatch_job_id"]

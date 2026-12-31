@@ -33,6 +33,8 @@ pub struct Launcher {
     pub wake: Option<String>,
     /// The source this request already uses, when the call names none.
     pub pinned_connection: Option<String>,
+    /// Proves which command-line session resumes a batch, to tell it the end.
+    pub session: Option<crate::db::discussion_sessions::SessionCredential>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
@@ -413,7 +415,13 @@ fn write(conn: &Connection, batch: Write, now: DateTime<Utc>) -> anyhow::Result<
         .join("\n");
     let (message_id, message) =
         media::build_prompt_message(&text, now, batch.source_message_id.clone(), &batch.id);
-    crate::db::discussions::insert_message(&transaction, &batch.discussion_id, &message)?;
+    let session = media::asking_session(
+        &transaction,
+        batch.session_credential.as_ref(),
+        &batch.discussion_id,
+    )?;
+    media::insert_prompt_message(&transaction, &batch.discussion_id, message, session)?;
+    let told = session.map(super::shared_runs::cli_wake);
     media_batches::insert(
         &transaction,
         NewMediaBatch {
@@ -424,7 +432,7 @@ fn write(conn: &Connection, batch: Write, now: DateTime<Utc>) -> anyhow::Result<
             request_json: &batch.request_json,
             request_root_id: root,
             total: batch.items.len() as u32,
-            wake_agent_json: batch.launcher.wake.as_deref(),
+            wake_agent_json: batch.launcher.wake.as_deref().or(told.as_deref()),
         },
         now,
     )?;
@@ -707,12 +715,18 @@ pub async fn resume(state: &AppState, id: &str, launcher: Launcher) -> ApiRespon
                 Some(Requester::Request(root)) => Some(root.as_str()),
                 _ => None,
             };
+            let told = media::asking_session(
+                &transaction,
+                launcher.session.as_ref(),
+                &batch.discussion_id,
+            )?
+            .map(super::shared_runs::cli_wake);
             media_batches::reopen(
                 &transaction,
                 &id_owned,
                 &jobs,
                 root,
-                launcher.wake.as_deref(),
+                launcher.wake.as_deref().or(told.as_deref()),
                 now,
             )?;
             transaction.commit()?;
@@ -802,6 +816,10 @@ pub async fn close_finished(
             {
                 // The results are in the room either way.
                 tracing::warn!(batch = %id, "media wake could not be scheduled: {error}");
+                // A session is told by one message: the batch stays open until it is written.
+                if super::shared_runs::asking_cli(payload).is_some() {
+                    continue;
+                }
             }
         }
         let round = batch.round;
@@ -976,7 +994,11 @@ pub async fn generate_route(
         if let Some(refused) = other_room(&state, id, req.discussion_id.as_deref()).await {
             return Json(lift(refused, batched));
         }
-        lift(resume(&state, id, launcher(requester)).await, batched)
+        let launcher = Launcher {
+            session: req.session_credential.clone(),
+            ..launcher(requester)
+        };
+        lift(resume(&state, id, launcher).await, batched)
     } else if req.prompts.is_empty() {
         lift(
             media::generate_for(state, bridge, caller, req, requester)
