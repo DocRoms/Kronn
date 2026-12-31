@@ -21,6 +21,7 @@ import { sharedRunStatusCardModel } from '../lib/runStatusCardModel';
 import { isLocalizedRefusal, localizedRefusal } from '../lib/userError';
 import { discussions as discussionsApi, media } from '../lib/api';
 import type { ContextFile, MediaJobOutput, MediaOffer, SharedRun } from '../types/generated';
+import { scrollRoot } from '../lib/scrollRoot';
 
 const FAILED_STATUSES = new Set<SharedRun['status']>(['failed', 'timeout', 'preflight_failed']);
 
@@ -115,7 +116,7 @@ export function InlineMediaJob({
     // The margin counts from the thread that scrolls, not from the window around it.
     const watch = new IntersectionObserver(entries => {
       if (entries.some(entry => entry.isIntersecting)) setNear(true);
-    }, { root: mark.current.closest('.disc-messages'), rootMargin: '600px' });
+    }, { root: scrollRoot(mark.current), rootMargin: '600px' });
     watch.observe(mark.current);
     return () => watch.disconnect();
   }, [waits]);

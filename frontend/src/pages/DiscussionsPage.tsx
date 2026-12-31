@@ -4354,6 +4354,7 @@ export function DiscussionsPage({
           const isDedicatedMediaAnchor = mediaRun
             && msg.source_msg_id === `kronn-media-anchor:${mediaRun.id}`;
           if (isDedicatedMediaAnchor) {
+            const madeId = mediaRunDetails(mediaRun.result)?.assetId;
             return (
               <Fragment key={msg.id}>
                 {separator}
@@ -4362,7 +4363,7 @@ export function DiscussionsPage({
                   messageId={msg.id}
                   prompt={msg.content}
                   run={mediaRun}
-                  file={activeContextFiles.find(file => file.id === mediaRunDetails(mediaRun.result)?.assetId)}
+                  file={activeContextFiles.find(file => file.id === madeId)}
                   onOpenAsset={openMediaAsset}
                   onRetry={retryMediaGeneration}
                 />

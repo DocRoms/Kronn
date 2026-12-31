@@ -7,6 +7,7 @@ import { STILL_BYTES, VIEW_BYTES } from '../../lib/glb';
 import { useT } from '../../lib/I18nContext';
 import { assetKind } from '../../lib/mediaKind';
 import type { Asset } from '../../types/generated';
+import { scrollRoot } from '../../lib/scrollRoot';
 
 /** The file's bytes as an object URL. A plain `src` cannot carry the auth header. */
 function useAssetUrl(id: string, wanted: boolean): { url: string | null; failed: boolean } {
@@ -41,7 +42,7 @@ export function AssetThumb({ asset }: { asset: Asset }) {
     if (near || !frame.current) return;
     const watch = new IntersectionObserver(entries => {
       if (entries.some(entry => entry.isIntersecting)) setNear(true);
-    }, { rootMargin: '300px' });
+    }, { root: scrollRoot(frame.current), rootMargin: '300px' });
     watch.observe(frame.current);
     return () => watch.disconnect();
   }, [near]);
