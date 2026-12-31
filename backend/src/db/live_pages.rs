@@ -609,6 +609,10 @@ pub fn update_live_page_html_in(
 pub struct RevisionEdit<'a> {
     pub html: Option<&'a str>,
     pub files: &'a [crate::models::LivePageFileChange],
+    /// Files taken out of its own HTML.
+    pub made: &'a [crate::core::page_split::Part],
+    /// All its files, received already, instead of those of the source.
+    pub whole: Option<Vec<crate::models::LivePageFile>>,
     pub media: Option<bool>,
     pub agent: Option<&'a str>,
     /// Refused when this is no longer the current revision.
@@ -688,9 +692,13 @@ pub fn save_revision_in(
         tx,
         store,
         project.as_deref(),
-        source.map(|source| source.files).unwrap_or_default(),
+        edit.whole
+            .clone()
+            .or(source.map(|source| source.files))
+            .unwrap_or_default(),
         &revision.id,
         edit.files,
+        edit.made,
     )?;
     tx.execute(
         "UPDATE live_pages SET current_revision_id = ?2, updated_at = ?3 WHERE id = ?1",

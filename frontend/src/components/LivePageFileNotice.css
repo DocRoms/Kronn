@@ -4,7 +4,7 @@
   inset-inline: var(--kr-sp-3);
   bottom: var(--kr-sp-3);
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: var(--kr-sp-3);
   padding: var(--kr-sp-3) var(--kr-sp-4);
   border: 1px solid var(--kr-border-medium);

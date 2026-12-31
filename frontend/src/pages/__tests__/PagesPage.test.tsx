@@ -67,7 +67,7 @@ vi.mock('../../lib/api', () => ({
     list: vi.fn(), get: vi.fn(), data: vi.fn(), revisions: vi.fn(), revision: vi.fn(), workflows: vi.fn(), publications: vi.fn(), discussions: vi.fn(),
     actions: vi.fn(), actionLaunches: vi.fn(() => Promise.resolve([])), getAction: vi.fn(), cancelAction: vi.fn(), launchAction: vi.fn(),
     actionTrusts: vi.fn(() => Promise.resolve([])),
-    update: vi.fn(), delete: vi.fn(), updateHtml: vi.fn(),
+    update: vi.fn(), delete: vi.fn(), updateHtml: vi.fn(), split: vi.fn(),
     datasetUsage: vi.fn(() => Promise.resolve([])), resources: vi.fn(() => Promise.resolve([])), deleteDataset: vi.fn(), updateDataset: vi.fn(), publish: vi.fn(),
     exportArtifact: vi.fn(), previewImport: vi.fn(), importArtifact: vi.fn(),
     defaultTodo: vi.fn(() => Promise.resolve({ state: 'installed', page_id: null, workflow_ids: [], own_page_id: null, update_available: false })),
@@ -2727,6 +2727,42 @@ describe('PagesPage — popover dismiss (KT-463)', () => {
       expect(sync).toHaveTextContent('pages.syncAction');
     });
 
+    it('splits a heavy page once its preview is agreed, on the revision that was seen (KT-2076)', async () => {
+      const seen = {
+        seen: 'r1:4', html_before: 9000, html_after: 900, files: [{ path: 'js/a1.js', size_bytes: 8000, raw_base64_bytes: 0 }],
+        datasets: [{ name: 'tracks', files: 2, bytes_before: 7000, bytes_after: 70, raw_base64_bytes: 5000 }],
+      };
+      vi.mocked(pagesApi.split).mockResolvedValueOnce(seen).mockResolvedValueOnce({ ...seen, revision: detail.revision });
+      render(<PagesPage />);
+      await screen.findByTestId('live-page-frame');
+      headerAction('pages.split.action');
+      const dialog = await screen.findByRole('alertdialog');
+      expect(dialog).toHaveTextContent('js/a1.js');
+      expect(dialog).toHaveTextContent('pages.split.raw');
+      expect(pagesApi.split).toHaveBeenCalledTimes(1);
+      fireEvent.click(within(dialog).getByRole('checkbox'));
+      fireEvent.click(within(dialog).getByRole('button', { name: 'pages.split.confirm' }));
+      await waitFor(() => expect(pagesApi.split).toHaveBeenLastCalledWith(detail.id, {
+        apply: true, data: true, seen: 'r1:4',
+      }));
+    });
+
+    it('asks nothing more when only the data of a page can move (KT-2076)', async () => {
+      const seen = {
+        seen: 'r1:4', html_before: 90, html_after: 90, files: [],
+        datasets: [{ name: 'tracks', files: 2, bytes_before: 7000, bytes_after: 70, raw_base64_bytes: 0 }],
+      };
+      vi.mocked(pagesApi.split).mockResolvedValueOnce(seen).mockResolvedValueOnce({ ...seen, revision: detail.revision });
+      render(<PagesPage />);
+      await screen.findByTestId('live-page-frame');
+      headerAction('pages.split.action');
+      const dialog = await screen.findByRole('alertdialog');
+      expect(dialog).toHaveTextContent('pages.split.onlyData');
+      expect(within(dialog).queryByRole('checkbox')).toBeNull();
+      fireEvent.click(within(dialog).getByRole('button', { name: 'pages.split.confirm' }));
+      await waitFor(() => expect(pagesApi.split).toHaveBeenLastCalledWith(detail.id, { apply: true, data: true, seen: 'r1:4' }));
+    });
+
     it('ends the « … » menu with Delete; every former header action stays reachable (KT-1898)', async () => {
       render(<PagesPage />);
       await screen.findByTestId('live-page-frame');
@@ -2734,9 +2770,9 @@ describe('PagesPage — popover dismiss (KT-463)', () => {
       expect(screen.getByRole('button', { name: 'pages.favorite' })).toHaveAttribute('aria-pressed', 'false');
       fireEvent.click(screen.getByTestId('live-page-header-menu'));
       const items = within(screen.getByRole('menu')).getAllByRole('menuitem');
-      expect(items.map(item => item.textContent)).toEqual(['pages.editHtml', 'pages.rename', 'pages.archive', 'pages.delete']);
-      expect(items[3]).toHaveAttribute('data-destructive', 'true');
-      fireEvent.click(items[3]);
+      expect(items.map(item => item.textContent)).toEqual(['pages.editHtml', 'pages.split.action', 'pages.rename', 'pages.archive', 'pages.delete']);
+      expect(items[4]).toHaveAttribute('data-destructive', 'true');
+      fireEvent.click(items[4]);
       // KT-1895 — a ConfirmDialog naming the Artifact still guards it.
       const dialog = await screen.findByRole('alertdialog', { name: 'pages.bulk.deleteTitle:1' });
       expect(dialog).toHaveAccessibleDescription('collection.confirm.itemName:Adobe Signals\ncollection.confirm.irreversible');

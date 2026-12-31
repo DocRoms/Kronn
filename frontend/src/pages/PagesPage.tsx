@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { discussionPath, livePagePath, workflowPath } from '../lib/routes';
 import {
   Activity, Archive, CheckCircle2, ChevronDown, ChevronRight,
-  Braces, Clock3, Copy, Database, Download, ExternalLink, FileCode2, FileDown, FlaskConical, Folder, GitCompare,
+  Braces, Clock3, Copy, Database, Download, ExternalLink, FileCode2, Files, FileDown, FlaskConical, Folder, GitCompare,
   History, Info, LayoutGrid, Loader2, MessageSquare, Pencil, Play, RefreshCw,
   PanelsTopLeft, RotateCcw, Save, Star, Table2, Trash2, Upload, Volume2, Workflow, X,
 } from 'lucide-react';
@@ -62,10 +62,12 @@ import type { CollectionSection } from '../components/CollectionSection';
 import { useToast } from '../hooks/useToast';
 import { getProjectGroup, SMART_SECTIONS_MIN_ITEMS } from '../lib/constants';
 import { HtmlCodeEditor, HtmlRevisionDiff } from '../components/HtmlCodeEditor';
-import { RevisionFiles, filesDiffer } from '../components/RevisionFiles';
+import { RevisionFiles } from '../components/RevisionFiles';
+import { filesDiffer } from '../lib/live-page-files';
 import { useT } from '../lib/I18nContext';
 import { useAsyncGuard } from '../hooks/useAsyncGuard';
 import { useConfirm } from '../components/ui/useConfirm';
+import { ArtifactSplitPreview } from '../components/ArtifactSplitPreview';
 import { useIsMobile } from '../hooks/useMediaQuery';
 import { usePersistentSidebarOpen } from '../hooks/usePersistentSidebarOpen';
 import {
@@ -413,6 +415,10 @@ export function PagesPage({
   const showDetail = useCallback((next: LivePageDetail) => {
     if (detailRef.current?.id !== next.id) closeEditors();
     putDetail(next);
+    // The list shows its weight too, which a new revision changes.
+    setPages(current => current.some(item => item.id === next.id && item.html_size_bytes !== next.html_size_bytes)
+      ? current.map(item => item.id === next.id ? { ...item, html_size_bytes: next.html_size_bytes } : item)
+      : current);
   }, [closeEditors, putDetail]);
 
   // `incremental` is for the timer: an action the user took reads the whole Page.
@@ -942,6 +948,36 @@ export function PagesPage({
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : t('pages.bulk.error'));
       return false;
+    }
+  });
+
+  // KT-2076 — seen first, then done on the revision that was looked at.
+  const splitIntoFiles = useAsyncGuard(async (target: { id: string; title: string }) => {
+    try {
+      const seen = await pagesApi.split(target.id, { apply: false });
+      const moves = seen.files.length > 0 || seen.datasets.some(dataset => dataset.files > 0);
+      if (!moves && seen.datasets.length === 0) {
+        toast(t('pages.split.nothing'), 'info');
+        return;
+      }
+      // With nothing else to move, agreeing is asking for it.
+      const onlyData = seen.files.length === 0;
+      let data = onlyData;
+      const agreed = await confirm({
+        title: t('pages.split.title', target.title),
+        message: t(!moves ? 'pages.split.onlyRaw' : onlyData ? 'pages.split.onlyData' : 'pages.split.message'),
+        body: <ArtifactSplitPreview split={seen} onData={move => { data = move; }} />,
+        confirmLabel: t(moves ? 'pages.split.confirm' : 'pages.split.understood'),
+        tone: 'primary',
+      });
+      if (!agreed || !moves) return;
+      const done = await pagesApi.split(target.id, { apply: true, data, seen: seen.seen });
+      toast(t(done.revision ? 'pages.split.done' : 'pages.split.nothing'), done.revision ? 'success' : 'info');
+      if (selectedIdRef.current !== target.id) return;
+      await loadDetail(target.id);
+      setError(null);
+    } catch (cause) {
+      setError(refusalWithFallback(cause, t, userError(cause)));
     }
   });
 
@@ -1561,6 +1597,12 @@ export function PagesPage({
                     icon: editingHtml ? <X size={14} /> : <FileCode2 size={14} />,
                     onSelect: toggleHtmlEditor,
                   },
+                  ...(editingHtml ? [] : [{
+                    id: 'split',
+                    label: t('pages.split.action'),
+                    icon: <Files size={14} />,
+                    onSelect: () => { void splitIntoFiles(detail); },
+                  }]),
                   { id: 'rename', label: t('pages.rename'), icon: <Pencil size={14} />, onSelect: startTitleEdit },
                   {
                     id: detail.archived ? 'restore' : 'archive',

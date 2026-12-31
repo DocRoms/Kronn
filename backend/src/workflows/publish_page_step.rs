@@ -58,6 +58,9 @@ pub async fn publish_request(
         .as_ref()
         .is_some_and(|config| super::run_scope::is_literal(&config.page_id));
     let run_project = run_project.map(str::to_owned);
+    let heavy = crate::api::live_pages::embedded_data_notice(
+        request.writes.iter().map(|write| &write.value),
+    );
     let db = state.db.clone();
     let page_for_db = page_id.clone();
     let result = match db
@@ -94,7 +97,7 @@ pub async fn publish_request(
         result.changed_datasets.len(),
         result.unchanged_datasets.len(),
         result.points_added
-    );
+    ) + &heavy.map_or(String::new(), |notice| format!(". {notice}"));
     let payload = match serde_json::to_value(&result) {
         Ok(value) => value,
         Err(error) => return fail(step, started, error),

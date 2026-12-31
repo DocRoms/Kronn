@@ -68,7 +68,7 @@ disk lacks room or the copy fails, boot stops before any migration with a
 message saying so. `KRONN_MIGRATION_BACKUP=0` upgrades without a backup; use
 it only after taking a copy by hand. `[src: file: backend/src/db/migrations.rs#backup_before_migration]`
 The copy is taken only when a migration is pending, after the WAL is folded in
-and pinned. `[src: file: backend/src/db/migrations.rs:1784-1794#has_pending]`
+and pinned. `[src: file: backend/src/db/migrations.rs:1786-1796#has_pending]`
 
 ## Run retention and compaction
 
@@ -244,7 +244,7 @@ previews cannot be expanded. The MCP tool `workflow_run_get` also applies
 its own 1,500-character display budget and uses the same preview fields.
 [src: file: backend/src/state/recent_run_outputs.rs#MAX_BYTES]
 [src: file: backend/src/workflows/run_effect.rs#record]
-[src: file: backend/scripts/disc-introspection-mcp.py:9684-9703#output_truncated]
+[src: file: backend/scripts/disc-introspection-mcp.py:9770-9789#output_truncated]
 
 ### Measured on a generated base
 

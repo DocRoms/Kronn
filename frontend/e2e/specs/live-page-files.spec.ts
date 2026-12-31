@@ -178,6 +178,45 @@ test.describe('Artifact made of files', () => {
     expect(page_images.length).toBeGreaterThan(1);
   });
 
+  test('a heavy page split into files looks and works the same', async ({ page }) => {
+    const heavy = `data:image/png;base64,${Buffer.concat([png(0, 128, 0), Buffer.alloc(6000)]).toString('base64')}`;
+    const padding = 'x'.repeat(5000);
+    const created = await page.request.post('/api/pages', { data: {
+      title: `E2E split ${Date.now()}`,
+      html: `<!doctype html><style>#title{color:rgb(4,5,6)}body{background:url(${heavy})}/*${padding}*/</style>`
+        + `<h1 id="title">Heavy</h1><img id="shown" src="${heavy}" alt=""><img id="data" alt="">`
+        + `<script>addEventListener('kronn:page-data',event=>{document.getElementById('data').src=event.detail.datasets.cover.current.picture});`
+        + `document.getElementById('title').dataset.ran='yes';/*${padding}*/</script>`,
+      datasets: [{ name: 'cover', kind: 'snapshot', initial: { picture: heavy } }],
+    } });
+    const { data } = (await created.json()) as { data: { id: string } };
+    const looks = async () => {
+      await page.goto(`/standalone/pages/${data.id}`);
+      const frame = frameOf(page);
+      await expect(frame.locator('#title')).toHaveCSS('color', 'rgb(4, 5, 6)');
+      await expect(frame.locator('#title')).toHaveAttribute('data-ran', 'yes');
+      await expect(frame.locator('body')).toHaveCSS('background-image', /^url\("data:image\/png/);
+      for (const id of ['#shown', '#data']) {
+        await expect.poll(() => frame.locator(id).evaluate((image: HTMLImageElement) => image.naturalWidth), id).toBe(8);
+      }
+    };
+    await looks();
+    await page.goto(`/pages/${data.id}`);
+    await page.getByTestId('live-page-header-menu').click();
+    await page.getByRole('menuitem', { name: /Split into files|Découper en fichiers/ }).click();
+    const dialog = page.getByRole('alertdialog');
+    await expect(dialog.getByText(/^style-/)).toBeVisible();
+    await dialog.getByRole('checkbox').check();
+    if (process.env.SPLIT_SHOT) await page.screenshot({ path: process.env.SPLIT_SHOT });
+    await dialog.getByRole('button', { name: /^(?:Split into files|Découper en fichiers)$/ }).click();
+    await expect(dialog).toBeHidden();
+    await expect.poll(async () => {
+      const read = (await (await page.request.get(`/api/pages/${data.id}`)).json()) as { data: { revision: { revision: number; html: string } } };
+      return [read.data.revision.revision, read.data.revision.html.length < 1000];
+    }).toEqual([2, true]);
+    await looks();
+  });
+
   test('plays sound and video only when its revision may', async ({ page }) => {
     await page.goto('/');
     // A one second film, made by the browser itself.

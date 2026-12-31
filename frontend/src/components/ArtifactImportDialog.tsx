@@ -15,8 +15,9 @@ import './ArtifactImportDialog.css';
 import { isStrongDeclined } from '../lib/strongConfirm';
 
 const MAX_BYTES = 64 * 1024 * 1024;
-// Version 2 adds bundled custom skills and workflow refs; 1 still imports.
-const BUNDLE_VERSIONS = [1, 2];
+// Version 2 adds bundled custom skills and workflow refs, 3 the files of the Artifact; the
+// older ones still import.
+const BUNDLE_VERSIONS = [1, 2, 3];
 
 /** One imported resource, as its choice and its name are keyed. */
 const entryKey = (entry: Pick<ArtifactImportEntry, 'kind' | 'source_id'>) => `${entry.kind}:${entry.source_id}`;

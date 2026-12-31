@@ -37,7 +37,7 @@ and is told to hand the blocker to its principal. The card is also named in the
 `disc_append` description, the `disc_join` next steps, the native discussion
 prompt and the project `docs/AGENTS.md` template. The Python test
 `test_decision_card_survives_the_2048_char_client_cut` pins the cut.
-`[src: file: backend/scripts/disc-introspection-mcp.py:11829-11836#HUMAN_DECISION_CARD_BULLET]`
+`[src: file: backend/scripts/disc-introspection-mcp.py:11915-11922#HUMAN_DECISION_CARD_BULLET]`
 
 The stable `key` is unique within the room. Repeating it preserves one immutable
 card, not a second card or a silent change behind an already-open human form.
@@ -176,7 +176,7 @@ as a message that says it is not a decision, and the question stays pending.
 card silently (see above).
 In the card, a checked option can be clicked again to take it back.
 Discussion list items expose `pending_question_count`, including pagination.
-`[src: file: backend/src/lib.rs:3086-3101#decline]`
+`[src: file: backend/src/lib.rs:3091-3106#decline]`
 `[src: file: backend/src/db/discussion_questions.rs#publish_human_resolution]`
 `[src: file: backend/src/db/discussion_questions.rs:215-246#pending_question_count]`
 `[src: file: backend/src/api/discussions/crud.rs:22-88#with_pending_counts]`
@@ -239,7 +239,7 @@ still be available. Read their descriptions and schemas.
 [src: file: backend/scripts/disc-introspection-mcp.py#call_task_exec_prepare]
 [src: file: backend/scripts/disc-introspection-mcp.py#call_workflow_validate]
 [src: file: backend/scripts/disc-introspection-mcp.py#call_page_create]
-[src: file: backend/scripts/disc-introspection-mcp.py:2552-2607]
+[src: file: backend/scripts/disc-introspection-mcp.py:2557-2612]
 [src: file: backend/scripts/disc-introspection-mcp.py#call_workflow_run_get]
 [src: file: backend/scripts/disc-introspection-mcp.py#call_workflow_resume_run]
 
@@ -282,7 +282,7 @@ bounded return to the implementation step. For a planning worker,
 `task_exec_launch` has a separate opt-in list, `quota_fallback_agents`.
 Without it the execution waits for the provider's announced reset.
 [src: file: backend/src/workflows/agent_fallback_step_tests.rs:1-2]
-[src: file: backend/scripts/disc-introspection-mcp.py:10768-10773]
+[src: file: backend/scripts/disc-introspection-mcp.py:10854-10859]
 
 ### Reuse a file of the library, or put it in the project
 
@@ -325,7 +325,7 @@ If the local connection is missing, report that requirement. A remote
 provider can receive inputs and charge for generation. Check the other
 workflow steps too before describing the entire workflow as offline.
 [src: file: backend/scripts/disc-introspection-mcp.py#call_media_generate]
-[src: file: backend/scripts/disc-introspection-mcp.py:11501-11521]
+[src: file: backend/scripts/disc-introspection-mcp.py:11587-11607]
 [src: file: backend/scripts/disc-introspection-mcp.py#call_media_job_status]
 
 ## What it does
@@ -434,7 +434,7 @@ thread again: ask before renaming a room you did not open.
    wait are delivered before a later wait follows the proven return; the
    origin's own acknowledged cursor is restored rather than replacing it with
    the child's cursor.
-   `[src: file: backend/scripts/disc-introspection-mcp.py:3923-3959#_durable_session_id@use]`
+   `[src: file: backend/scripts/disc-introspection-mcp.py:3928-3964#_durable_session_id@use]`
    `[src: file: backend/scripts/disc-introspection-mcp.py#call_disc_find_by_session]`
    `[src: file: backend/src/db/cli_worker_bindings.rs#resume_after_orchestrator_return]`
    `[src: file: backend/scripts/disc-introspection-mcp.py#call_disc_link]`
@@ -500,7 +500,7 @@ thread again: ask before renaming a room you did not open.
    `task_assign` with `start: true` takes a free task and starts it in one
    step, and `task_create` with `external: true` also creates its ticket in the
    tracker of the project's profile (KT-2695).
-   `[src: file: backend/scripts/disc-introspection-mcp.py:5579-5616#_assignee_arg@use]`
+   `[src: file: backend/scripts/disc-introspection-mcp.py:5584-5621#_assignee_arg@use]`
    `[src: file: backend/src/db/planning.rs#actor_assignee]`
    `proposal_list` and `proposal_get` expose the human validation inbox as
    read-only context; no MCP tool can accept or reject a proposal.
@@ -1112,7 +1112,7 @@ reports one precise manual reconnect/recovery action instead.
 `[src: file: backend/scripts/disc-introspection-mcp.py#_perform_scheduled_bridge_reload]`
 `[src: file: backend/scripts/disc-introspection-mcp.py#_restore_reload_handoff]`
 `[src: file: backend/scripts/disc-introspection-mcp.py#_close_inherited_reload_artifact]`
-`[src: file: backend/scripts/disc-introspection-mcp.py:14773-14786#list_changed]`
+`[src: file: backend/scripts/disc-introspection-mcp.py:14879-14892#list_changed]`
 `[src: file: backend/scripts/test_disc_introspection_mcp.py#test_reload_is_not_deferred_by_a_detached_full_audit]`
 
 The replacement process restores the room and durable read cursor through the
@@ -1122,7 +1122,7 @@ recovery; every orchestration mutation stays fail-closed until the fresh bridge
 is ready.
 `[src: file: backend/scripts/disc-introspection-mcp.py#_attempt_resume]`
 `[src: file: backend/scripts/disc-introspection-mcp.py#_bridge_freshness]`
-`[src: file: backend/scripts/disc-introspection-mcp.py:13172-13183#_GUARDED_ORCHESTRATION_TOOLS]`
+`[src: file: backend/scripts/disc-introspection-mcp.py:13278-13289#_GUARDED_ORCHESTRATION_TOOLS]`
 
 The first transition to this fingerprinted bridge cannot be self-protected by a
 process that loaded the preceding schema. After upgrading to 0.11.0, reconnect
@@ -1213,7 +1213,7 @@ source_binding_session_id are required`), not silently with a stale or wrong
 attach. If `task_exec_accept_worker_offer` refuses this way, reconnect the
 `kronn-internal` MCP server for that session before retrying.
 `[src: file: backend/src/api/orchestration.rs:27735-27736#source_binding_session_id]`
-`[src: file: backend/scripts/disc-introspection-mcp.py:7233-7258#source_binding_session_id]`
+`[src: file: backend/scripts/disc-introspection-mcp.py:7238-7263#source_binding_session_id]`
 
 `task_exec_reassign(reason)` persists the reason and includes it verbatim in
 the replacement worker's handoff message. From `AwaitingReview` it first
@@ -1327,12 +1327,12 @@ The MCP `initialize` instructions expose this contract before any room tool is
 called, and `disc_join` repeats it in the room protocol. The full document and
 diagram examples remain on demand in the Kronn Docs skill so the permanent MCP
 catalogue does not pay for a long manual.
-`[src: file: backend/scripts/disc-introspection-mcp.py:14534-14540#first_contact]`
+`[src: file: backend/scripts/disc-introspection-mcp.py:14640-14646#first_contact]`
 `[src: file: frontend/src/components/MermaidDiagram.tsx#validRoots]`
 `[src: file: backend/src/api/disc_prompts.rs:484-489#rich_output_notice]`
 `[src: file: backend/src/api/disc_invite.rs#join_next_steps]`
-`[src: file: backend/scripts/disc-introspection-mcp.py:14333-14483#initialize]`
-`[src: file: backend/scripts/disc-introspection-mcp.py:4909-4925#MAX_DISC_APPEND_ATTACHMENTS] [src: file: backend/scripts/disc-introspection-mcp.py:54#MAX_DISC_APPEND_ATTACHMENTS]`
+`[src: file: backend/scripts/disc-introspection-mcp.py:14439-14589#initialize]`
+`[src: file: backend/scripts/disc-introspection-mcp.py:4914-4930#MAX_DISC_APPEND_ATTACHMENTS] [src: file: backend/scripts/disc-introspection-mcp.py:55#MAX_DISC_APPEND_ATTACHMENTS]`
 `[src: file: backend/scripts/disc-introspection-mcp.py#_attach_files_to_appended_message]`
 `[src: file: frontend/src/components/MessageAttachments.tsx#AttachmentThumb]`
 `[src: file: frontend/src/components/DiscussionAssetsPanel.tsx#filteredFiles] [src: file: frontend/src/components/DiscussionAssetsPanel.tsx:271-287#disc-assets-filters] [src: file: frontend/src/pages/DiscussionsPage.tsx:5861-5873#assets]`
@@ -1398,7 +1398,7 @@ alongside compact step metadata while still truncating long step outputs.
 Missing/null provenance stays absent for historical runs; an explicit empty
 attempt list is preserved. The bridge does not look up today's model settings
 or infer attempts from output text.
-[src: file: backend/scripts/disc-introspection-mcp.py:9727-9730#agent_provenance]
+[src: file: backend/scripts/disc-introspection-mcp.py:9813-9816#agent_provenance]
 
 A recorded arbitration answer does not by itself restart its originating
 workflow: without a declared `resume`, no follow-up run is launched. When
@@ -1481,7 +1481,7 @@ known refusal, not a guaranteed run: report the real outcome from
 `workflow_run_get`. The bridge forwards the backend's verdict and never
 re-derives it.
 [src: file: backend/src/workflows/readiness.rs#assess] [src: file: backend/src/workflows/readiness.rs#collection_failure] [src: file: backend/src/workflows/readiness.rs#visit]
-[src: file: backend/scripts/disc-introspection-mcp.py:4830-4848#kronn_readiness] [src: file: backend/scripts/disc-introspection-mcp.py#call_workflow_validate]
+[src: file: backend/scripts/disc-introspection-mcp.py:4835-4853#kronn_readiness] [src: file: backend/scripts/disc-introspection-mcp.py#call_workflow_validate]
 
 ## Run a foreach child on one item
 
@@ -1507,7 +1507,7 @@ backend refuses, before creating the run, an unknown or non-Agent step, an
 agent that is not installed and enabled, and tools or a budget the agent cannot
 apply. A bridge token passes the field through; the workflow it names is still
 scope-checked. Details: `tool_manual({tool: "workflow_trigger"})`.
-[src: file: backend/scripts/disc-introspection-mcp.py:10913-10916#step_agents]
+[src: file: backend/scripts/disc-introspection-mcp.py:10999-11002#step_agents]
 [src: file: backend/src/workflows/step_agents.rs#validate]
 
 ## Transport size contract
@@ -1727,8 +1727,8 @@ The Python catalogue distinguishes bounded work from idle listening, and one
 shared orientation supplies the join manual, wait manual and initialize text.
 This is a source instruction contract, not a guarantee that a running host has
 loaded or follows it. See [the diagnosis and qualification](../../gotchas/joined-cli-work-loop.md).
-[src: file: backend/scripts/disc-introspection-mcp.py:11823-11861#ROOM_WORK_PROTOCOL]
-[src: file: backend/scripts/disc-introspection-mcp.py:12803-12815#TOOL_MANUALS]
+[src: file: backend/scripts/disc-introspection-mcp.py:11909-11947#ROOM_WORK_PROTOCOL]
+[src: file: backend/scripts/disc-introspection-mcp.py:12909-12921#TOOL_MANUALS]
 
 The bridge auto-derives your `agent_type` from the MCP `clientInfo.name` handshake (Claude Code → ClaudeCode, Codex → Codex, OpenCode → OpenCode, …), then from the parent command line, so no env-var prep is needed. An unidentified CLI joins as `Unknown`: it can read and post, but no implicit turn is routed to it. Set `KRONN_AGENT_TYPE` to name it explicitly.
 
@@ -1759,7 +1759,7 @@ room, session and message. A confirmed repeat carries its id and a short
 turn needs none. Use `disc_get_message` to read either in full. An
 interrupted first delivery, a changed body or a missing fingerprint gives
 the full message again.
-[src: file: backend/scripts/disc-introspection-mcp.py:8037-8041#ride_along] [src: file: backend/scripts/disc-introspection-mcp.py:13529-13537#_RIDE_ALONG_SHOWN_UPTO_BY_DISC]
+[src: file: backend/scripts/disc-introspection-mcp.py:8042-8046#ride_along] [src: file: backend/scripts/disc-introspection-mcp.py:13635-13643#_RIDE_ALONG_SHOWN_UPTO_BY_DISC]
 [src: file: backend/scripts/test_disc_introspection_mcp.py#SharedBridgeKeepsAddressedTurnsTests]
 
 Reading a turn does not settle it. `disc_meta` lists, as `open_addressed`,
@@ -1787,7 +1787,7 @@ the newest ten, oldest first, with their `total`; each item gives the
 `message_id`, the author's role and provider and a 160-character excerpt,
 and `disc_get_message` reads the whole turn.
 [src: file: backend/src/api/disc_invite.rs#open_addressed_turns] [src: file: backend/src/api/disc_introspection.rs#DiscussionMetaReply]
-[src: file: backend/scripts/disc-introspection-mcp.py:5135-5142#open_addressed]
+[src: file: backend/scripts/disc-introspection-mcp.py:5140-5147#open_addressed]
 [src: file: backend/src/api/disc_turns.rs#settle_turns] [src: file: backend/src/api/disc_turns.rs#OWED_TURNS]
 [src: file: backend/src/api/disc_invite.rs#disc_meta_lists_the_turns_a_cli_has_not_closed]
 `withheld_by_routing` separately reports how many newer peer turns were omitted
@@ -1802,7 +1802,7 @@ mention/target, `disc_append` routes the reply to that identity automatically;
 an explicit target still takes precedence. Revision events use their own
 durable event id and retain the revised transcript id separately in
 `target_message_id`.
-[src: file: backend/scripts/disc-introspection-mcp.py#_ack_pending_read_cursors] [src: file: backend/scripts/disc-introspection-mcp.py:8029-8065#delivered_message_ids]
+[src: file: backend/scripts/disc-introspection-mcp.py#_ack_pending_read_cursors] [src: file: backend/scripts/disc-introspection-mcp.py:8034-8070#delivered_message_ids]
 [src: file: backend/scripts/test_disc_introspection_mcp.py#test_wait_without_explicit_cursor_uses_and_advances_durable_read_cursor]
 [src: file: backend/src/api/disc_invite.rs#WaitForPeerMessage] [src: file: backend/src/api/disc_invite.rs:1669-1677#withheld_by_routing]
 
@@ -1916,7 +1916,7 @@ the other manuals. Native tools read the same registry that the MCP bridge
 fetches through `GET /api/signals/catalog`; the bridge fails explicitly if that
 read fails, rather than substituting a stale local schema.
 [src: file: backend/src/api/signal_catalog.rs#catalogue]
-[src: file: backend/scripts/disc-introspection-mcp.py:13138-13139#signals]
+[src: file: backend/scripts/disc-introspection-mcp.py:13244-13245#signals]
 
 Version 1 describes the `kronn-action` Markdown fence for existing Quick Prompts,
 Quick APIs, Quick Execs and workflows. It includes target-discovery tools, a

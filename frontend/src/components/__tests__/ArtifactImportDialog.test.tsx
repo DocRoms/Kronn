@@ -334,7 +334,7 @@ describe('ArtifactImportDialog', () => {
 
   it.each([
     ['wrong kind', JSON.stringify({ kind: 'kronn.workflow', version: 1 }), undefined, 'pages.import.invalidFile'],
-    ['future version', JSON.stringify({ kind: 'kronn.artifact', version: 3 }), undefined, 'pages.import.invalidFile'],
+    ['future version', JSON.stringify({ kind: 'kronn.artifact', version: 4 }), undefined, 'pages.import.invalidFile'],
     ['oversized file', content, 64 * 1024 * 1024 + 1, 'pages.import.tooLarge'],
   ])('rejects %s before a backend preview', async (_case, text, size, error) => {
     render(<ArtifactImportDialog onClose={vi.fn()} onImported={vi.fn()} />);

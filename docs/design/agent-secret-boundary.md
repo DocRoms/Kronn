@@ -437,7 +437,7 @@ the user, outside the vault sandbox, with its output returned to the model.
     It applies to a Quick Exec command on create, update and every import
     [src: file: backend/src/core/quick_exec_rules.rs#quick_exec_command_refusal],
     including the repository import, which now runs the whole create
-    validation [src: file: backend/src/api/projects/resources.rs:2328#validate_saved],
+    validation [src: file: backend/src/api/projects/resources.rs:2333#validate_saved],
     and a backup restore, which leaves out and names a line a create refuses
     [src: file: backend/src/api/setup.rs:3373#validate_saved],
     and to a workflow's Exec command, setup command, allowlist entries and
@@ -929,7 +929,7 @@ the user, outside the vault sandbox, with its output returned to the model.
   stored row with the same execution) is judged again, so a human's static line
   re-imported as one handing run values to a program Kronn does not model
   becomes the agent's (round 7)
-  [src: file: backend/src/api/projects/resources.rs:2310#imported_mark].
+  [src: file: backend/src/api/projects/resources.rs:2315#imported_mark].
 - Use an in-process save to approve. `create_as_by` and `update_as_by` carry no
   channel for the human's strong proof, so a save there never approves a line;
   the test-only `create_as_in` stands for an HTTP save that took the proof.

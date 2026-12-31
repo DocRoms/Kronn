@@ -1,7 +1,7 @@
 //! Artifact portability: a bounded, versioned graph of content and automation
 //! definitions. Export and preview are read-only; import never starts a run.
 mod import;
-pub use import::{import, preview};
+pub use import::{import, preview, receive_files};
 pub use import::{import_shipped_in_transaction, remap_shipped_workflow_actions};
 
 use std::collections::{BTreeMap, BTreeSet};

@@ -514,6 +514,7 @@ export function buildApiMock(overrides: PartialDeep<DefaultMock> = {}): DefaultM
       revisions: resolve([]),
       create: resolve({}),
       updateHtml: resolve({}),
+      split: resolve({ seen: '', html_before: 0, html_after: 0, files: [], datasets: [] }),
       delete: resolve(undefined),
       update: resolve(undefined),
       nativeAgentMode: resolve({ disabled: false }),
@@ -649,6 +650,7 @@ export function buildApiMock(overrides: PartialDeep<DefaultMock> = {}): DefaultM
       create: resolve({}),
       update: resolve({}),
       updateHtml: resolve({}),
+      split: resolve({ seen: '', html_before: 0, html_after: 0, files: [], datasets: [] }),
       publish: resolve({}),
     },
 

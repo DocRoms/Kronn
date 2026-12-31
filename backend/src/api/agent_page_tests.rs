@@ -330,6 +330,36 @@ async fn native_page_files_are_changed_and_read_one_by_one() {
 }
 
 #[tokio::test]
+async fn a_heavy_page_is_split_by_an_agent_and_heavy_data_is_said() {
+    let state = super::super::quick_prompt_tests::state_with_prompts().await;
+    let executor = KronnToolExecutor::new(state, Some("general".into()));
+    let mut heavy = page();
+    heavy["html"] = json!(format!("<script>go();//{}</script>", "y".repeat(5000)));
+    let created = call(&executor, "page_create", heavy).await;
+    let id = created.content["id"].as_str().unwrap().to_owned();
+    let split = async |arguments: Value| {
+        let mut asked = arguments;
+        asked["page_id"] = json!(id);
+        call(&executor, "page_update_html", asked).await
+    };
+    let seen = split(json!({"split": "preview"})).await;
+    let path = seen.content["files"][0]["path"].as_str().unwrap();
+    assert!(path.starts_with("js/"), "{}", seen.content);
+    assert!(seen.content["revision"].is_null());
+    for wrong in [
+        json!({"split": "apply", "html": "x"}),
+        json!({"split": "yes"}),
+    ] {
+        let refused = split(wrong).await;
+        assert!(!refused.ok, "{}", refused.content);
+    }
+    let picture = format!("data:image/png;base64,{}", "A".repeat(1_100_000));
+    let asked = json!({"page_id": id, "name": "d", "kind": "snapshot", "initial": {"a": picture}});
+    let added = call(&executor, "page_add_dataset", asked).await;
+    assert!(added.ok && added.content.to_string().contains("asset_add"));
+}
+
+#[tokio::test]
 async fn native_page_html_uses_shared_inert_action_ingestion() {
     let state = super::super::quick_prompt_tests::state_with_prompts().await;
     let executor = KronnToolExecutor::new(state.clone(), Some("general".into()));

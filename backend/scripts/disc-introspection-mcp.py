@@ -28,6 +28,7 @@ Desktop builds freeze it together with its runtime; Docker and source
 installations run this script with Python.
 """
 
+import base64
 import contextlib
 import hashlib
 import hmac
@@ -1622,7 +1623,7 @@ TOOLS = [
         "description": (
             "page_list first. Create a sandboxed HTML Artifact with permission. "
             "Inherits room project. Host CLI supports standalone pages. "
-            "Unsure or slug taken? Check page_list and page_get before retry. "
+            "Unsure or slug taken? page_list/page_get before retry. "
             "Use id in PublishPageData. "
             "HTTP(S) links need target=\"_blank\" for Kronn's relay. "
             "Data, actions: tool_manual."
@@ -1659,8 +1660,8 @@ TOOLS = [
     {
         "name": "page_update_html",
         "description": (
-            "page_get first. New immutable revision: whole html, or files to "
-            "change a part. Rename via slug. "
+            "page_get first. New immutable revision: whole html, or files "
+            "for a part. slug renames. "
             "HTTP(S) links need target=\"_blank\" for Kronn's relay. Read tool_manual."
         ),
         "inputSchema": {
@@ -1670,6 +1671,7 @@ TOOLS = [
                 "html": {"type": "string"},
                 "files": {"type": "array", "items": {"type": "object"}},
                 "media": {"type": "boolean"},
+                "split": {"type": "string"},
                 "base_revision_id": {"type": "string"},
                 "slug": {"type": "string"},
             },
@@ -9082,9 +9084,16 @@ def call_page_create(args):
 _PAGE_HTML_MAX_BYTES = 24 * 1024 * 1024  # PAGE_HTML_SAFETY_BYTES of PUT /api/pages/{id}/html
 
 
-def _page_file_change(change):
-    """One change of a file. `from_path` names a file of the working folder: its text goes
-    in the revision, anything else goes through the library, as its bytes are checked there."""
+# In base64 they stay under the 64 MiB the route takes.
+_PAGE_FILES_MAX_BYTES = 40 * 1024 * 1024
+_PAGE_REQUEST_MAX_BYTES = 64 * 1024 * 1024
+_PAGE_TOO_MUCH = ("page_update_html: this is too large for one call: send the files in several, or add the "
+                  "heavy ones to the library with `asset_add` and give their `asset_id`")
+
+
+def _page_file_change(change, room):
+    """One change of a file. `from_path` names a file of the working folder: its content is
+    sent with the change, so nothing is written when another one is refused."""
     if "from_path" not in change:
         return change
     others = sorted(set(change) - {"path", "from_path"})
@@ -9092,18 +9101,18 @@ def _page_file_change(change):
         raise RuntimeError(f"page_update_html: with `from_path`, leave out {', '.join(others)}")
     source = change["from_path"]
     with _opened_file("page_update_html", source) as (handle, _name, size):
-        if size > _PAGE_HTML_MAX_BYTES:
-            text = None
-        else:
-            try:
-                text = handle.read(size + 1).decode("utf-8")
-            except UnicodeDecodeError:
-                text = None
+        if size > room[0]:
+            raise RuntimeError(_PAGE_TOO_MUCH)
+        data = handle.read(size + 1)
+    room[0] -= len(data)
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        text = None
     kept = {"path": change.get("path") or source}
     if text is not None and "\0" not in text:
         return {**kept, "content": text}
-    added = call_asset_add({"path": source})
-    return {**kept, "asset_id": added["asset"]["id"]}
+    return {**kept, "base64": base64.b64encode(data).decode("ascii")}
 
 
 def call_page_update_html(args):
@@ -9116,6 +9125,15 @@ def call_page_update_html(args):
     files = args.get("files") or []
     if not isinstance(files, list) or not all(isinstance(each, dict) for each in files):
         raise RuntimeError("page_update_html: 'files' is a list of changes, one per file")
+    split = args.get("split")
+    if split is not None:
+        if split not in ("preview", "apply", "apply_data") or set(args) - {"page_id", "id", "split", "base_revision_id"}:
+            raise RuntimeError("page_update_html: 'split' is 'preview', 'apply' or 'apply_data', alone in its call")
+        actor = _agent_type_for_session()
+        body = {"apply": split != "preview", "data": split == "apply_data", "created_by_agent": None if actor == "Unknown" else actor}
+        if args.get("base_revision_id"):
+            body["seen"] = args["base_revision_id"]
+        return _unwrap(_http("POST", f"/api/pages/{encoded}/split", body))
     media = args.get("media")
     if media is not None and not isinstance(media, bool):
         raise RuntimeError("page_update_html: 'media' is true or false")
@@ -9128,22 +9146,28 @@ def call_page_update_html(args):
             raise RuntimeError("page_update_html: missing required 'html'")
         if len(html.encode("utf-8")) > _PAGE_HTML_MAX_BYTES:
             raise RuntimeError("page_update_html: 'html' exceeds the 24 MiB safety guard")
-    result = None
-    if slug is not None:
-        result = _unwrap(_http("PATCH", f"/api/pages/{encoded}", {"slug": slug}))
-        # Address the page by its id from here, whatever selector was given.
-        encoded = urllib.parse.quote(result.get("id") or slug.strip(), safe="")
+    body = None
     if html is not None or files or media is not None:
         actor = _agent_type_for_session()
         body = {"created_by_agent": None if actor == "Unknown" else actor}
         if html is not None:
             body["html"] = html
         if files:
-            body["files"] = [_page_file_change(each) for each in files]
+            # Every file is read, and the whole weighed, before the first write.
+            room = [_PAGE_FILES_MAX_BYTES]
+            body["files"] = [_page_file_change(each, room) for each in files]
         if media is not None:
             body["media"] = media
         if args.get("base_revision_id"):
             body["base_revision_id"] = args["base_revision_id"]
+        if len(json.dumps(body)) > _PAGE_REQUEST_MAX_BYTES:
+            raise RuntimeError(_PAGE_TOO_MUCH)
+    result = None
+    if slug is not None:
+        result = _unwrap(_http("PATCH", f"/api/pages/{encoded}", {"slug": slug}))
+        # Address the page by its id from here, whatever selector was given.
+        encoded = urllib.parse.quote(result.get("id") or slug.strip(), safe="")
+    if body is not None:
         try:
             return _unwrap(_http("PUT", f"/api/pages/{encoded}/html", body))
         except Exception as error:
@@ -12563,11 +12587,17 @@ TOOL_MANUALS = {
         "(the whole text), `replace` (`[{old, new}]`, each `old` found exactly once in the present "
         "text), `asset_id` (a file of the library, of the Artifact's project or of General: picture, "
         "sound, font, model), `from_path` (a file of your working folder, read here: nothing to paste; "
-        "a text goes in the revision, anything else also enters the library), `delete: true`. Example: `{page_id, base_revision_id, files: [{path: "
+        "of any kind), `delete: true`. Example: `{page_id, base_revision_id, files: [{path: "
         "\"index.html\", replace: [{old: \"<h1>One</h1>\", new: \"<h1>Two</h1>\"}]}, {path: "
         "\"css/style.css\", content: \"h1{color:navy}\"}, {path: \"img/wall.webp\", asset_id: "
         "\"<library id>\"}]}`. Files not named are kept, also when you send `html` alone. `index.html` "
-        "is the page itself and the only HTML file. `media: true` lets the Artifact play video and "
+        "is the page itself and the only HTML file. `split: \"preview\"` says what is heavy in "
+        "an old single-file Artifact (styles, scripts, pictures in base64, also in its datasets) and "
+        "`split: \"apply\"` moves the HTML's to files, in a new revision that looks the same, with the "
+        "preview's `seen` as `base_revision_id`; "
+        "`\"apply_data\"` moves those of its datasets too, which has no way back: first check that the "
+        "page's code uses them only as the `src` of a picture, a sound or a video. Alone in its call. `raw_base64_bytes` is what stays in a dataset because the page's own code reads it: "
+        "change that code to read a file. `media: true` lets the Artifact play video and "
         "sound, from its files or from `data:` URIs; it stays so until `media: false`, and the "
         "person sees it. Ask for it only when something plays. Prefer `replace` to sending a long text again. "
         "`base_revision_id` is `current_revision_id` of page_get: the save is refused if someone "

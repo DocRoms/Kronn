@@ -1,0 +1,8 @@
+.artifact-split { display: grid; gap: var(--kr-sp-4); }
+.artifact-split ul { display: grid; gap: var(--kr-sp-1); max-height: 40vh; margin: var(--kr-sp-2) 0 0; padding: 0; overflow-y: auto; list-style: none; }
+.artifact-split li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--kr-sp-1) var(--kr-sp-4); }
+.artifact-split label { display: flex; align-items: flex-start; gap: var(--kr-sp-3); margin-top: var(--kr-sp-3); }
+.artifact-split code { overflow-wrap: anywhere; }
+.artifact-split li span,
+.artifact-split p { color: var(--kr-text-muted); }
+.artifact-split p { margin: 0; }

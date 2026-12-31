@@ -288,12 +288,24 @@ pub fn add(
     new: &NewAsset,
     now: DateTime<Utc>,
 ) -> Result<AssetAdded> {
+    let tx = conn.unchecked_transaction()?;
+    let added = add_in(&tx, received, new, now)?;
+    tx.commit()?;
+    Ok(added)
+}
+
+/// [`add`] inside the caller's transaction.
+pub(super) fn add_in(
+    tx: &Connection,
+    received: &Received,
+    new: &NewAsset,
+    now: DateTime<Utc>,
+) -> Result<AssetAdded> {
     let now = now.to_rfc3339();
     let project = new.project_id.as_deref();
-    let tx = conn.unchecked_transaction()?;
-    let known = find_id(&tx, project, &received.sha256)?;
+    let known = find_id(tx, project, &received.sha256)?;
     if known.is_none() {
-        check_room(&tx, project, received.size, received.limits)?;
+        check_room(tx, project, received.size, received.limits)?;
     }
     // Before the row: a crash in between leaves a file the sweep removes, never a row
     // without its bytes.
@@ -312,13 +324,12 @@ pub fn add(
                 .and_then(|made| DateTime::parse_from_rfc3339(made).ok())
                 .map(|made| made.with_timezone(&Utc).to_rfc3339());
             let born = made.as_deref().unwrap_or(&now);
-            insert_row(&tx, new, &received.sha256, &kind, received.size, born)?
+            insert_row(tx, new, &received.sha256, &kind, received.size, born)?
         }
     };
-    add_source(&tx, &id, &new.origin, &new.creator, &now)?;
-    add_tags(&tx, &id, &new.tags)?;
-    tx.commit()?;
-    let asset = get(conn, &id)?.ok_or_else(|| anyhow::anyhow!("the file was not kept"))?;
+    add_source(tx, &id, &new.origin, &new.creator, &now)?;
+    add_tags(tx, &id, &new.tags)?;
+    let asset = get(tx, &id)?.ok_or_else(|| anyhow::anyhow!("the file was not kept"))?;
     Ok(AssetAdded {
         asset,
         already_there,

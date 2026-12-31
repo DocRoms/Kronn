@@ -7810,6 +7810,17 @@ export type LivePageDatasetKind = "snapshot" | "time_series" | "collection";
 
 export type LivePageDatasetPoint = { id: string, dataset_id: string, observed_at: string, payload: any, workflow_run_id: string | null, };
 
+export type LivePageDatasetSplit = { name: string,
+/**
+ * Files moved to the library; the data names each `kronn-asset:<id>`.
+ */
+files: number, bytes_before: number, bytes_after: number,
+/**
+ * Files in base64 left in place: they do not say what they are, and the page's own
+ * code reads them. They move once that code reads a file.
+ */
+raw_base64_bytes: number, };
+
 /**
  * What reads or writes one dataset: the check made before deleting it.
  */
@@ -7880,7 +7891,11 @@ replace?: Array<TextReplacement>,
 /**
  * A file of the library: this Artifact's project, or General.
  */
-asset_id?: string, delete?: boolean, };
+asset_id?: string,
+/**
+ * The bytes of a file that is not text.
+ */
+base64?: string, delete?: boolean, };
 
 /**
  * One data refresh that changed a dataset, recorded in the Page publication
@@ -7944,6 +7959,33 @@ media?: boolean, };
  * when it is compared (#252).
  */
 export type LivePageRevisionSummary = { id: string, page_id: string, revision: number, html_size_bytes: number, created_by_agent: string | null, created_at: string, };
+
+/**
+ * What moves out of an Artifact, before and after.
+ */
+export type LivePageSplit = {
+/**
+ * What was looked at: to send back with `apply`.
+ */
+seen: string, html_before: number, html_after: number,
+/**
+ * Files of the Artifact made from its HTML.
+ */
+files: Array<LivePageSplitFile>,
+/**
+ * Seen without `apply`; with it, only when `data` was asked.
+ */
+datasets: Array<LivePageDatasetSplit>,
+/**
+ * The new revision. Absent: nothing was saved.
+ */
+revision?: LivePageRevision, };
+
+export type LivePageSplitFile = { path: string, size_bytes: number,
+/**
+ * What a script still carries in base64: only its author can make it read a file.
+ */
+raw_base64_bytes: number, };
 
 /**
  * Live workflow configurations that publish into this Page. A Page is not
@@ -13861,6 +13903,21 @@ export type SourceStatus = "verified" | "not_found" | "out_of_bounds" | "empty_r
  * "audit complete" milestone (`validated_at` in `.kronn.json`).
  */
 export type SourcesState = "unknown" | "clean" | "needs_reverification";
+
+export type SplitLivePageRequest = {
+/**
+ * Without it, only what would move is said.
+ */
+apply?: boolean,
+/**
+ * The files its data holds move too. Data has no revision: the earlier one is not kept.
+ */
+data?: boolean,
+/**
+ * The `seen` of the preview, needed to apply: refused when the page changed since, or
+ * its data when they move.
+ */
+seen?: string, created_by_agent?: string, };
 
 export type StartAgentBackgroundJobRequest = {
 /**
