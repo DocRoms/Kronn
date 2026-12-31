@@ -1,6 +1,7 @@
 import { settingsRefusal } from './lib/userError';
 import { useState, useEffect, useRef, useCallback, useMemo, lazy, Suspense } from 'react';
 import { Navigate, Outlet, useLocation } from 'react-router';
+import { startWithShortMenu } from './lib/menuPages';
 import { setup as setupApi, config as configApi, health as healthApi } from './lib/api';
 import {
   RETRY_DELAY,
@@ -201,6 +202,7 @@ export function App() {
             initialStatus={setupStatus}
             inDocker={inDocker}
             onComplete={() => {
+              startWithShortMenu();
               // Re-fetch status to get fresh state with is_first_run=false
               setupApi.getStatus().then(applySetupStatus).catch(e => console.warn('Setup status refresh failed:', e));
             }}

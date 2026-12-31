@@ -22,6 +22,8 @@ type Values = Record<string, string>;
 
 export const SYNCED_KEYS: readonly string[] = [
   'kronn:theme',
+  // KT-2767 — the pages left out of the menu (`lib/menuPages.ts`).
+  'kronn:menuHidden',
   'kronn:unlockedThemes',
   'kronn:layoutDensity',
   'kronn:tour-progress:v1',

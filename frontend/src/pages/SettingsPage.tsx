@@ -50,6 +50,7 @@ import { TourProgressCta } from '../components/tour/TourProgressCta';
 import { clearTourProgress } from '../components/tour/tourProgress';
 
 import { IdentitySection } from '../components/settings/IdentitySection';
+import { MenuSetting } from '../components/settings/MenuSetting';
 import { RecoverySection } from '../components/settings/RecoverySection';
 import { TrustSection } from '../components/settings/TrustSection';
 import { TrustProofSection } from '../components/settings/TrustProofSection';
@@ -855,6 +856,8 @@ export function SettingsPage({
                 </div>
               </div>
             </section>
+
+            <MenuSetting t={t} />
 
             <section id="settings-languages" className="set-preferences-panel" data-kind="languages">
               <div className="set-preferences-panel-head">
