@@ -244,16 +244,35 @@ pub fn copy_checked(
     to: &mut dyn std::io::Write,
     sha256: &str,
 ) -> std::io::Result<bool> {
+    Ok(copy_hashed(file, to)? == sha256)
+}
+
+fn copy_hashed(
+    file: &mut dyn std::io::Read,
+    to: &mut dyn std::io::Write,
+) -> std::io::Result<String> {
     let mut hash = Sha256::new();
     let mut buffer = vec![0u8; 256 * 1024];
     loop {
-        let read = std::io::Read::read(file, &mut buffer)?;
+        let read = file.read(&mut buffer)?;
         if read == 0 {
-            return Ok(hex(hash) == sha256);
+            return Ok(hex(hash));
         }
         hash.update(&buffer[..read]);
         to.write_all(&buffer[..read])?;
     }
+}
+
+/// The hash of a file that holds `size` bytes, read piece by piece. `None`: it holds
+/// another number of them, and at most one more was read.
+pub fn hash_of(path: &Path, size: u64) -> std::io::Result<Option<String>> {
+    let file = std::fs::File::open(path)?;
+    if file.metadata()?.len() != size {
+        return Ok(None);
+    }
+    let mut bounded = std::io::Read::take(file, size.saturating_add(1));
+    let hash = copy_hashed(&mut bounded, &mut std::io::sink())?;
+    Ok((bounded.limit() == 1).then_some(hash))
 }
 
 fn hex(hash: Sha256) -> String {

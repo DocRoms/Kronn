@@ -34,6 +34,8 @@ export interface AssetLibraryProps {
 }
 
 /** KT-2079 — the files of the library: every space, or the one of a project. */
+interface Filter { space: string; q: string; type: string; source: string; tag: string }
+
 export function AssetLibrary({ projectId, projects, toast }: AssetLibraryProps) {
   const { t, tp, locale } = useT();
   const bytes = useFormatBytes();
@@ -47,11 +49,9 @@ export function AssetLibrary({ projectId, projects, toast }: AssetLibraryProps) 
   const [type, setType] = useState('');
   const [source, setSource] = useState('');
   const [tag, setTag] = useState('');
-  const [files, setFiles] = useState<Asset[] | null>(null);
-  const [cursor, setCursor] = useState<string | undefined>();
-  const [failed, setFailed] = useState(false);
-  const [usage, setUsage] = useState<AssetUsage | null>(null);
-  const [older, setOlder] = useState<OlderGenerations | null>(null);
+  const [page, setPage] = useState<{ filter: Filter; files: Asset[]; cursor: string | undefined } | null>(null);
+  const [failedFilter, setFailedFilter] = useState<Filter | null>(null);
+  const [facts, setFacts] = useState<{ space: string; usage: AssetUsage | null; older: OlderGenerations | null } | null>(null);
   const [busy, setBusy] = useState(false);
   const [openId, setOpenId] = useState<string | null>(null);
   const [round, setRound] = useState(0);
@@ -63,7 +63,7 @@ export function AssetLibrary({ projectId, projects, toast }: AssetLibraryProps) 
     return () => clearTimeout(wait);
   }, [query]);
 
-  const filter = useMemo(() => ({ space, q: asked, type, source, tag }), [space, asked, type, source, tag]);
+  const filter = useMemo<Filter>(() => ({ space, q: asked, type, source, tag }), [space, asked, type, source, tag]);
   // An answer to an earlier question never replaces the current one.
   const latest = useRef(filter);
   useEffect(() => {
@@ -72,11 +72,10 @@ export function AssetLibrary({ projectId, projects, toast }: AssetLibraryProps) 
     assetsApi.list(filter)
       .then(page => {
         if (gone) return;
-        setFiles(page.assets);
-        setCursor(page.next_cursor);
-        setFailed(false);
+        setPage({ filter, files: page.assets, cursor: page.next_cursor });
+        setFailedFilter(null);
       })
-      .catch(() => { if (!gone) setFailed(true); });
+      .catch(() => { if (!gone) setFailedFilter(filter); });
     return () => { gone = true; };
   }, [filter, round]);
 
@@ -88,11 +87,16 @@ export function AssetLibrary({ projectId, projects, toast }: AssetLibraryProps) 
       assetsApi.older(space || null).catch(none),
     ]).then(([used, found]) => {
       if (gone) return;
-      setUsage(used);
-      setOlder(found);
+      setFacts({ space, usage: used, older: found });
     });
     return () => { gone = true; };
   }, [space, target, round]);
+
+  // What another space answered is neither shown nor acted on in this one.
+  const files = page && page.filter.space === space ? page.files : null;
+  const cursor = page?.filter === filter ? page.cursor : undefined;
+  const failed = failedFilter === filter;
+  const { usage, older } = facts?.space === space ? facts : { usage: null, older: null };
 
   const again = () => setRound(value => value + 1);
   const clear = () => { setQuery(''); setAsked(''); setType(''); setSource(''); setTag(''); };
@@ -104,8 +108,8 @@ export function AssetLibrary({ projectId, projects, toast }: AssetLibraryProps) 
     try {
       const page = await assetsApi.list({ ...filter, ...(cursor ? { cursor } : {}) });
       if (latest.current !== filter) return;
-      setFiles(known => [...(known ?? []), ...page.assets]);
-      setCursor(page.next_cursor);
+      setPage(known => (known?.filter === filter
+        ? { filter, files: [...known.files, ...page.assets], cursor: page.next_cursor } : known));
     } catch (error) {
       toast(userError(error), 'error');
     }
@@ -249,7 +253,7 @@ export function AssetLibrary({ projectId, projects, toast }: AssetLibraryProps) 
           toast={toast}
           confirm={confirm}
           onTag={value => { setOpenId(null); setTag(value); }}
-          onChanged={asset => setFiles(known => known?.map(file => (file.id === asset.id ? asset : file)) ?? null)}
+          onChanged={asset => setPage(known => known && { ...known, files: known.files.map(file => (file.id === asset.id ? asset : file)) })}
           onReload={again}
           onClose={() => setOpenId(null)}
         />
@@ -284,10 +288,11 @@ function AssetDetail({ id, projects, spaceName, toast, confirm, onTag, onChanged
   onReload: () => void;
   onClose: () => void;
 }) {
-  const { t, locale } = useT();
+  const { t, tp, locale } = useT();
   const bytes = useFormatBytes();
   const [details, setDetails] = useState<AssetDetails | null>(null);
   const [failed, setFailed] = useState(false);
+  const [stalled, setStalled] = useState(false);
   const [draft, setDraft] = useState<{ name: string; description: string; tags: string } | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -298,6 +303,18 @@ function AssetDetail({ id, projects, spaceName, toast, confirm, onTag, onChanged
       .catch(() => { if (!gone) setFailed(true); });
     return () => { gone = true; };
   }, [id]);
+
+  // The server compares old attachments a part at a time.
+  useEffect(() => {
+    if (!details?.checking || stalled) return;
+    const timer = setTimeout(() => {
+      assetsApi.details(id)
+        .then(found => setDetails(known => known && { ...found, asset: known.asset }))
+        // What is already shown stays right, only incomplete.
+        .catch(() => setStalled(true));
+    }, 500);
+    return () => clearTimeout(timer);
+  }, [details, id, stalled]);
 
   const asset = details?.asset;
   const saved = asset && { name: asset.name, description: asset.description, tags: asset.tags.join(', ') };
@@ -332,8 +349,10 @@ function AssetDetail({ id, projects, spaceName, toast, confirm, onTag, onChanged
     onClose();
   };
   const remove = async () => {
-    if (!asset || !(await confirm({
-      title: t('assets.deleteTitle', asset.name), message: t('assets.deleteBody'), confirmLabel: t('assets.delete'), tone: 'danger',
+    if (!details || !asset || !(await confirm({
+      title: t('assets.deleteTitle', asset.name),
+      message: `${t('assets.deleteBody')} ${t('assets.deleteKeeps', details.discussions.length, details.spaces.length, details.exports.length)}${details.checking ? ` ${t('assets.placesUnfinished')}` : ''}`,
+      confirmLabel: t('assets.delete'), tone: 'danger',
     }))) return;
     await run(async () => {
       await assetsApi.remove(id);
@@ -408,6 +427,42 @@ function AssetDetail({ id, projects, spaceName, toast, confirm, onTag, onChanged
               </li>
             ))}
           </ul>
+          <h3>{t('assets.present')}</h3>
+          <ul className="asset-places">
+            {details.discussions.map(place => (
+              <li key={place.discussion_id}><RoomLink id={place.discussion_id} title={place.title} /></li>
+            ))}
+            {details.spaces.map(other => <li key={other ?? GENERAL}>{t('assets.alsoIn', spaceName(other))}</li>)}
+            {details.checking && !stalled && <li role="status">{t('assets.checking')}</li>}
+            {details.checking && stalled && (
+              <li role="alert">
+                {t('assets.placesUnfinished')}{' '}
+                <Button size="sm" onClick={() => setStalled(false)}>{t('assets.retry')}</Button>
+              </li>
+            )}
+            {!details.checking && !details.discussions.length && !details.spaces.length && <li>{t('assets.presentNone')}</li>}
+          </ul>
+          {details.exports.length > 0 && (
+            <>
+              <h3>{t('assets.exports')}</h3>
+              <p className="asset-detail-hint">{t('assets.exportsHelp')}</p>
+              <ul className="asset-origins">
+                {details.exports.map(made => (
+                  <li key={`${made.folder}/${made.path}`}>
+                    <strong>{made.project_name ?? made.folder}</strong>
+                    <code title={`${made.folder}/${made.path}`}>{made.path}</code>
+                    <span className="asset-tile-meta">
+                      <span>{date(made.exported_at)}</span>
+                      {made.width && made.height && <span>{made.width} × {made.height}</span>}
+                      <span>{bytes(made.size)}</span>
+                      {made.times > 1 && <span>{tp('assets.times', made.times)}</span>}
+                    </span>
+                    {made.cli_session !== undefined && <span>{t('assets.cliSession', made.creator, made.cli_session)}</span>}
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
           <Field label={t('assets.copyTo')}>
             <Select
               value=""

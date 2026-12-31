@@ -31,6 +31,7 @@ const details = (over: Partial<AssetDetails['origins'][0]> = {}): AssetDetails =
     },
     discussion_title: 'Textures', session_agent: 'ClaudeCode', ...over,
   }],
+  discussions: [], checking: false, spaces: [], exports: [],
 });
 const projects = [{ id: 'p1', name: 'Site' }, { id: 'p2', name: 'Game' }];
 const toast = vi.fn();
@@ -88,6 +89,30 @@ describe('AssetLibrary', () => {
     expect(within(panel).queryByRole('link')).toBeNull();
   });
 
+  it('names every place of a file, and what remains when it is deleted', async () => {
+    const first = { ...details(), checking: true, discussions: [{ discussion_id: 'd2', title: 'Level 1' }] };
+    vi.mocked(api.details).mockResolvedValueOnce(first).mockResolvedValue({
+      ...first,
+      checking: false,
+      discussions: [...first.discussions, { discussion_id: 'd3', title: 'Level 2' }],
+      spaces: [null],
+      exports: [{
+        project_name: 'Site', folder: '/code/site', path: 'public/wall.webp', media_type: 'image/webp', size: 900,
+        width: 512, height: 256, creator: 'ClaudeCode', cli_session: 524, times: 2, exported_at: '2026-12-31T10:00:00Z',
+      }],
+    });
+    show('p1');
+    const panel = await openFirst();
+    expect(await within(panel).findByText('assets.checking')).toBeInTheDocument();
+    expect(await within(panel).findByRole('link', { name: 'Level 2' })).toHaveAttribute('href', '/discussions/d3');
+    expect(within(panel).queryByText('assets.checking')).toBeNull();
+    expect(panel).toHaveTextContent('assets.alsoIn assets.general');
+    expect(within(panel).getByText('public/wall.webp')).toHaveAttribute('title', '/code/site/public/wall.webp');
+    expect(panel).toHaveTextContent('assets.times 2');
+    fireEvent.click(within(panel).getByRole('button', { name: 'assets.delete' }));
+    expect(await screen.findByText(/assets\.deleteKeeps 2 1 1/)).toBeInTheDocument();
+  });
+
   it('saves a description, and asks before it loses one', async () => {
     vi.mocked(api.update).mockResolvedValue(asset({ description: 'North wall' }));
     show('p1');
@@ -130,5 +155,34 @@ describe('AssetLibrary', () => {
     show('p1');
     expect(await screen.findByRole('alert')).toHaveTextContent('assets.loadFailed');
     expect(screen.queryByText('assets.empty')).toBeNull();
+  });
+
+  it('acts on nothing of the space it left until the new one answers', async () => {
+    vi.mocked(api.older).mockResolvedValue({ files: 3, bytes: 9_000, missing: 0 });
+    vi.mocked(api.list).mockResolvedValue({ assets: [asset()], next_cursor: 'next' });
+    show();
+    await screen.findByRole('button', { name: 'assets.older.action 3' });
+    expect(screen.getByRole('button', { name: 'assets.more' })).toBeInTheDocument();
+    let answer: (value: { files: number; bytes: number; missing: number }) => void = () => {};
+    vi.mocked(api.older).mockReturnValue(new Promise(resolve => { answer = resolve; }));
+    vi.mocked(api.list).mockReturnValue(new Promise(() => {}));
+    fireEvent.change(screen.getByLabelText('assets.space'), { target: { value: 'p2' } });
+    await waitFor(() => expect(screen.queryByRole('button', { name: /assets\.older\.action/ })).toBeNull());
+    expect(screen.queryByRole('button', { name: 'assets.more' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /wall\.png/ })).toBeNull();
+    answer({ files: 1, bytes: 10, missing: 0 });
+    expect(await screen.findByRole('button', { name: 'assets.older.action 1' })).toBeInTheDocument();
+  });
+
+  it('says that the places are not all known when the search stops, before a deletion too', async () => {
+    vi.mocked(api.details).mockResolvedValueOnce({ ...details(), checking: true }).mockRejectedValueOnce(new Error('off'));
+    show('p1');
+    const panel = await openFirst();
+    expect(await within(panel).findByRole('alert', undefined, { timeout: 2_000 })).toHaveTextContent('assets.placesUnfinished');
+    fireEvent.click(within(panel).getByRole('button', { name: 'assets.delete' }));
+    expect(await screen.findByText(/assets\.deleteKeeps.*assets\.placesUnfinished/)).toBeInTheDocument();
+    vi.mocked(api.details).mockResolvedValue(details());
+    fireEvent.click(within(panel).getByRole('button', { name: 'assets.retry', hidden: true }));
+    await waitFor(() => expect(within(panel).queryByText(/assets\.placesUnfinished/)).toBeNull(), { timeout: 2_000 });
   });
 });

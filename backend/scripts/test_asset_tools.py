@@ -96,14 +96,28 @@ class AssetToolsTest(unittest.TestCase):
         self.assertEqual(done["size"], len(PICTURE))
         self.assertEqual(written.read_bytes(), PICTURE)
         self.assertFalse(os.access(written, os.X_OK))
-        asked = json.loads(self.server.seen[-1][2])
+        asked, told = (json.loads(body) for _, _, body in self.server.seen[-2:])
+        self.assertEqual(told, done)
         self.assertEqual(asked, {"width": 512, "quality": 80, "format": "webp"})
         self.assertEqual(self.files(), ["project/public/textures/wall.webp"])
 
     def test_a_folder_gets_the_asset_s_own_name_and_type(self):
         done = self.export("textures/")
         self.assertEqual(pathlib.Path(done["path"]).name, "Mur-de-pierre.png")
-        self.assertEqual(json.loads(self.server.seen[-1][2]), {})
+        self.assertEqual(json.loads(self.server.seen[-2][2]), {})
+
+    def test_a_written_file_is_never_reported_as_failed(self):
+        real = self.mod._http
+
+        def deaf(method, path, *rest, **more):
+            if path.endswith("/exported"):
+                raise RuntimeError("Kronn is restarting")
+            return real(method, path, *rest, **more)
+
+        with mock.patch.object(self.mod, "_http", deaf):
+            done = self.export("wall.png")
+        self.assertIn("the file is written", done["history"])
+        self.assertEqual((self.project / "wall.png").read_bytes(), PICTURE)
 
     def test_an_existing_file_is_kept_unless_its_replacement_is_asked(self):
         kept = self.project / "wall.png"

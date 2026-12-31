@@ -72,6 +72,10 @@ pub struct AssetSource {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub made_at: Option<String>,
+    /// Which file of its generation it is: one may make several.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub file_id: Option<String>,
     pub creator: String,
     pub created_at: String,
 }
@@ -198,6 +202,48 @@ pub struct AssetOrigin {
 pub struct AssetDetails {
     pub asset: Asset,
     pub origins: Vec<AssetOrigin>,
+    /// The discussions that hold the same content.
+    pub discussions: Vec<AssetInDiscussion>,
+    /// Attachments remain to be compared: ask again for the rest.
+    pub checking: bool,
+    /// The other spaces that hold it; `null` is General.
+    pub spaces: Vec<Option<String>>,
+    /// The latest first.
+    pub exports: Vec<AssetExport>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct AssetInDiscussion {
+    pub discussion_id: String,
+    pub title: String,
+}
+
+/// Where the file was written in a project. It may have moved since.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct AssetExport {
+    /// Absent when the folder is in no known project.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub project_name: Option<String>,
+    pub folder: String,
+    pub path: String,
+    pub media_type: String,
+    #[ts(type = "number")]
+    pub size: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub width: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub height: Option<u32>,
+    pub creator: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
+    pub cli_session: Option<i64>,
+    pub times: u32,
+    pub exported_at: String,
 }
 
 /// Generations the library does not hold: made before it existed, or refused by it.
