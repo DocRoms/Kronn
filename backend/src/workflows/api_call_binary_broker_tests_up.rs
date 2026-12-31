@@ -560,6 +560,7 @@ async fn create_page(state: &crate::AppState) {
                     created_by_agent: None,
                     created_at: now,
                     files: Vec::new(),
+                    media: false,
                 },
                 &[CreateLivePageDataset {
                     name: "ticket_images".into(),

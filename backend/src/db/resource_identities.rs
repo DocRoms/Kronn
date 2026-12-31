@@ -639,6 +639,7 @@ pub mod tests {
             created_by_agent: None,
             created_at: now,
             files: Vec::new(),
+            media: false,
         };
         crate::db::live_pages::create_live_page(conn, &page, &revision, &[], None).unwrap();
     }

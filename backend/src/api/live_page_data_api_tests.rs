@@ -583,6 +583,7 @@ async fn save_html(
             html: Some(html.into()),
             files: vec![],
             from_revision_id: None,
+            media: None,
             created_by_agent: None,
             base_revision_id: base.map(str::to_owned),
         }),

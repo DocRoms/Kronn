@@ -350,6 +350,7 @@ pub fn bundle(conn: &Connection, language: &str) -> Result<String> {
                 points: vec![],
             }],
             embed_origins: vec![],
+            media: false,
         },
         referenced_artifacts: vec![],
         referenced_workflows: workflows(language),

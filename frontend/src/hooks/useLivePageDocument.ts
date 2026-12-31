@@ -10,16 +10,20 @@ interface FileRequest { type?: string; version?: number; channel_id?: string; re
 
 /** Answers the frame's requests for files, for the revision it shows and no other. */
 function servePageFiles(target: () => Window | null | undefined, channelId: string, revision: LivePageRevision): () => void {
+  let serving = true;
   const known = new Set(revision.files?.map(file => file.path));
   const onMessage = (event: MessageEvent<FileRequest>) => {
     const message = event.data;
     const frame = target();
     if (!frame || event.source !== frame || message?.type !== 'kronn:page-file-request' || message.version !== 1
       || message.channel_id !== channelId || typeof message.request_id !== 'string' || typeof message.path !== 'string') return;
-    // The request carries the document's own number: an answer never lands on the next one.
-    const answer = (content: { blob: Blob } | { code: 'not_found' | 'unreadable' }) => frame.postMessage({
-      type: 'kronn:page-file', version: 1, channel_id: channelId, request_id: message.request_id, ...content,
-    }, '*');
+    const answer = (content: { blob: Blob } | { code: 'not_found' | 'unreadable' }) => {
+      // The window outlives its document: what was read for the last revision stays here.
+      if (!serving || target() !== frame) return;
+      frame.postMessage({
+        type: 'kronn:page-file', version: 1, channel_id: channelId, request_id: message.request_id, ...content,
+      }, '*');
+    };
     const path = pageFilePath(message.path)?.path;
     if (!path || !(known.has(path) || path.startsWith('kronn-asset:'))) {
       answer({ code: 'not_found' });
@@ -27,11 +31,14 @@ function servePageFiles(target: () => Window | null | undefined, channelId: stri
     }
     pagesApi.file(revision.page_id, revision.id, path).then(
       blob => answer({ blob }),
-      (cause: unknown) => answer({ code: (cause as { status?: number } | null)?.status === 404 ? 'not_found' : 'unreadable' }),
+      (cause: unknown) => answer({ code: (cause as { status?: number } | null)?.status === 404 && !known.has(path) ? 'not_found' : 'unreadable' }),
     );
   };
   window.addEventListener('message', onMessage);
-  return () => window.removeEventListener('message', onMessage);
+  return () => {
+    serving = false;
+    window.removeEventListener('message', onMessage);
+  };
 }
 
 export interface LivePageDocument {
@@ -66,17 +73,18 @@ export function useLivePageDocument(
     if (!revision || !files) return undefined;
     let current = true;
     const source = new PageFiles(revision.files ?? [], path => pagesApi.file(revision.page_id, revision.id, path));
-    void assemblePage(revision.html, source).then(html => {
+    void assemblePage(revision.html, source, revision.media).then(html => {
       if (current) setAssembled({ key, html, problems: source.problems });
     });
     return () => { current = false; };
   }, [files, key, revision]);
 
   const ready = assembled?.key === key ? assembled : null;
+  const media = revision?.media === true;
   const html = files ? ready?.html : revision?.html;
   const document = useMemo(
-    () => (html ? buildSandboxDocument(html, channelId, hostTheme(), hostThemeTokens()) : ''),
-    [channelId, html],
+    () => (html ? buildSandboxDocument(html, channelId, hostTheme(), hostThemeTokens(), media) : ''),
+    [channelId, html, media],
   );
   return { document, loading: files && !ready, problems: (files && ready?.problems) || NO_PROBLEMS };
 }

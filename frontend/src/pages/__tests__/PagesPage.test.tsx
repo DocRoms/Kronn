@@ -167,7 +167,7 @@ beforeEach(() => {
   vi.mocked(docsApi.generateCsv).mockResolvedValue({ path: '/tmp/adobe-signals-summary.csv', download_url: '/api/docs/file/page-1/adobe-signals-summary.csv', size_bytes: 42 });
   vi.mocked(requestRenderedPageHtml).mockResolvedValue({
     html: '<html><body>Rendered report</body></html>',
-    pageImages: ['data:image/png;base64,cGFnZQ=='],
+    pageImages: ['data:image/png;base64,cGFnZQ=='], missing: [],
   });
   vi.mocked(workflowsApi.triggerStream).mockImplementation(async (_id, _onStart, _onStep, onDone) => {
     onDone({ status: 'Completed' });
@@ -1860,7 +1860,7 @@ describe('PagesPage', () => {
     const renderedHtml = '<html><head><style>.metric{color:red}</style></head><body><strong class="metric">1240</strong></body></html>';
     vi.mocked(requestRenderedPageHtml).mockResolvedValueOnce({
       html: renderedHtml,
-      pageImages: ['data:image/png;base64,cGFnZQ=='],
+      pageImages: ['data:image/png;base64,cGFnZQ=='], missing: [],
     });
     fireEvent.click(screen.getByText('pages.export'));
     fireEvent.click(screen.getByRole('button', { name: 'PDF' }));
@@ -1881,7 +1881,7 @@ describe('PagesPage', () => {
     const renderedHtml = '<html><head><style>body{background:#123}</style></head><body>Rendered report</body></html>';
     vi.mocked(requestRenderedPageHtml).mockResolvedValueOnce({
       html: renderedHtml,
-      pageImages: ['data:image/png;base64,cGFnZQ=='],
+      pageImages: ['data:image/png;base64,cGFnZQ=='], missing: [],
     });
     fireEvent.click(screen.getByRole('button', { name: 'DOCX' }));
     await waitFor(() => expect(docsApi.generateDocx).toHaveBeenCalledWith({

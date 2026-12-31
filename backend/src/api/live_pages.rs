@@ -478,8 +478,14 @@ async fn save_html(
             None,
         )
     };
-    if request.html.is_none() && request.files.is_empty() && request.from_revision_id.is_none() {
-        return refused("nothing to change: give `html`, `files` or `from_revision_id`".into());
+    if request.html.is_none()
+        && request.files.is_empty()
+        && request.from_revision_id.is_none()
+        && request.media.is_none()
+    {
+        return refused(
+            "nothing to change: give `html`, `files`, `media` or `from_revision_id`".into(),
+        );
     }
     if let Some(Err(message)) = request.html.as_deref().map(validate_page_html) {
         return refused(message);
@@ -496,6 +502,7 @@ async fn save_html(
             let edit = crate::db::live_pages::RevisionEdit {
                 html: request.html.as_deref(),
                 files: &request.files,
+                media: request.media,
                 agent: request.created_by_agent.as_deref(),
                 base: request.base_revision_id.as_deref(),
                 from: request.from_revision_id.as_deref(),
@@ -617,6 +624,7 @@ pub async fn create(
         created_by_agent: request.created_by_agent,
         created_at: now,
         files: Vec::new(),
+        media: request.media,
     };
     let mut page_for_insert = page.clone();
     let revision_for_insert = revision.clone();

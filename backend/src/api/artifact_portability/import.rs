@@ -1439,6 +1439,7 @@ fn create_imported_page(
                 &decoded(&exported.files)?,
             )?
         },
+        media: exported.media,
     };
     let datasets: Vec<_> = exported
         .datasets
@@ -2019,6 +2020,7 @@ mod tests {
             created_by_agent: None,
             datasets: Vec::new(),
             embed_origins: Vec::new(),
+            media: false,
         };
         for html in [
             "<h1>Light</h1>".to_string(),
@@ -2061,6 +2063,7 @@ mod tests {
                 points,
             }],
             embed_origins: Vec::new(),
+            media: false,
         };
         let limit = crate::db::live_pages::DEFAULT_MAX_DATASET_WRITE_BYTES;
         assert!(validate_page(&page(vec![point(16)])).is_ok());

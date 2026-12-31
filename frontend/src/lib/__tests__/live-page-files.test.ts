@@ -74,6 +74,36 @@ describe('assemblePage', () => {
     expect(files.problems).toEqual([]);
   });
 
+  it('says which file a style names and does not have', async () => {
+    const { files } = source({ 'a.css': '@import "gone.css";p{background:url(gone.png)}' });
+    await assemblePage('<link rel="stylesheet" href="a.css">', files);
+    expect(files.problems).toEqual([{ kind: 'missing', path: 'gone.css' }, { kind: 'missing', path: 'gone.png' }]);
+  });
+
+  it('makes a repeated picture once, and stops before the limit', async () => {
+    const big = new Blob([new Uint8Array(2 * 1024 * 1024)], { type: 'image/png' });
+    const { files } = source({ 'big.png': big }, { 'big.png': big.size });
+    const made = vi.spyOn(FileReader.prototype, 'readAsDataURL');
+    const html = await assemblePage(`<style>${'a{background:url(big.png)}'.repeat(100)}</style>`, files);
+    expect(html.match(/url\("data:/g)).toHaveLength(2);
+    expect(made).toHaveBeenCalledTimes(1);
+    made.mockRestore();
+  });
+
+  it('bounds styles that import each other many times over', async () => {
+    const level = (next: string) => `@import "${next}";`.repeat(20) + 'x'.repeat(100_000);
+    const { files } = source({ '0.css': level('1.css'), '1.css': level('2.css'), '2.css': level('3.css'), '3.css': 'x'.repeat(100_000) });
+    const html = await assemblePage('<link rel="stylesheet" href="0.css">', files);
+    expect(html.length).toBeLessThan(MAX_STYLE_ASSETS + 200_000);
+    expect(files.problems[0]?.kind).toBe('styles_too_large');
+  });
+
+  it('reads the candidates of a srcset, whatever touches the comma', async () => {
+    const { files } = source({ 'a.png': 'A', 'a,b.png': 'B' });
+    await assemblePage('<img srcset="a.png 1x,a,b.png 2x,c.png 3x, d.png">', files);
+    expect(files.problems.map(problem => problem.path)).toEqual(['c.png', 'd.png']);
+  });
+
   it('stops at an import that comes back to itself', async () => {
     const { files } = source({ 'a.css': '@import "b.css";a{}', 'b.css': '@import "a.css";b{}' });
     expect(await assemblePage('<link rel="stylesheet" href="a.css">', files)).toContain('b{}');

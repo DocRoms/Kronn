@@ -257,3 +257,27 @@ fn a_file_of_the_library_stays_readable_after_its_original_is_deleted() {
     assert!(!bytes.exists());
     assert_eq!(page.count("live_page_revision_files"), 0);
 }
+
+/// KT-2062 — asked once, kept by the revisions that say nothing, and taken back with the
+/// revision that is restored.
+#[test]
+fn the_right_to_play_media_belongs_to_each_revision() {
+    let page = page();
+    let edit = |media, from| {
+        page.edit(RevisionEdit {
+            media,
+            from,
+            ..Default::default()
+        })
+        .unwrap()
+    };
+    let silent = edit(None, None);
+    assert!(!silent.media);
+    assert!(edit(Some(true), None).media);
+    assert!(page.save(Some("<p>x</p>"), vec![]).unwrap().media);
+    assert!(!edit(None, Some(silent.id.as_str())).media);
+    let kept = crate::db::live_pages::list_live_page_revisions(&page.conn, "page").unwrap();
+    assert_eq!(kept.len(), 5);
+    let request = serde_json::json!({"media": "media-src https://a.test"});
+    assert!(serde_json::from_value::<crate::models::UpdateLivePageHtmlRequest>(request).is_err());
+}

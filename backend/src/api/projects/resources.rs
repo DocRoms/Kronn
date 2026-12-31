@@ -1993,6 +1993,7 @@ fn imported_artifact(
             created_by_agent: exported.created_by_agent,
             created_at: document.updated_at,
             files: Vec::new(),
+            media: false,
         };
         crate::db::live_pages::create_live_page(conn, &page, &revision, &datasets, None)?;
     }
@@ -5484,8 +5485,7 @@ mod tests {
                     html: format!("<h1>Dashboard</h1><p>password=hunter2-golden</p>{tag}"),
                     created_by_agent: Some("agent".into()),
                     created_at: timestamp,
-files: Vec::new(),
-                };
+files: Vec::new(), media: false, };
                 crate::db::live_pages::create_live_page(conn, &page, &revision, &[], None)?;
                 Ok::<_, anyhow::Error>(())
             })

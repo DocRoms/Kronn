@@ -2617,6 +2617,7 @@ pub(crate) async fn workflow_portability_fixture() -> (AppState, Value) {
                 created_by_agent: Some("Codex".into()),
                 created_at: now,
                 files: Vec::new(),
+                media: false,
             };
             kronn::db::live_pages::create_live_page(
                 connection,
@@ -36847,8 +36848,7 @@ async fn refs_fixture(state: &AppState, project_path: &str) {
                 html: "<p>board</p>".into(),
                 created_by_agent: None,
                 created_at: now,
-files: Vec::new(),
-            };
+files: Vec::new(), media: false, };
             kronn::db::live_pages::create_live_page(conn, &page, &revision, &[], None)?;
             conn.execute(
                 "INSERT INTO projects (id,name,path,created_at,updated_at) VALUES ('other-project','Other','/nowhere',?1,?1)",
@@ -37661,6 +37661,7 @@ mod kt2206_pasted_ids {
             created_by_agent: None,
             created_at: now,
             files: Vec::new(),
+            media: false,
         };
         state
             .db
@@ -37909,6 +37910,7 @@ mod kt2206_pasted_ids {
                 created_by_agent: None,
                 created_at: now,
                 files: Vec::new(),
+                media: false,
             },
         )
     }

@@ -36,6 +36,7 @@ async fn state_with_page() -> (crate::AppState, TokensConfig, AgentsConfig) {
                     created_by_agent: None,
                     created_at: now,
                     files: Vec::new(),
+                    media: false,
                 },
                 &[crate::models::CreateLivePageDataset {
                     name: "etat".into(),

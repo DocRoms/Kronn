@@ -3079,6 +3079,7 @@ mod tests {
                     dedupe_key: Some("k".into()),
                 }],
             }],
+            media: false,
         };
 
         vec![

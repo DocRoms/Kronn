@@ -3,7 +3,7 @@ import { MAX_LIVE_PAGE_EMBED_REPORTS, MAX_LIVE_PAGE_EMBED_URL_CHARS } from './li
 import { legacyHashToPath } from './legacyRoutes';
 import { navigateAppTab } from './live-page-navigation';
 import { LIVE_PAGE_GATE_DECISIONS, MAX_LIVE_PAGE_GATE_COMMENT, type LivePageGateRequest } from './live-page-runs';
-import { PAGE_FILES_RUNTIME } from './live-page-files-runtime';
+import { pageFilesRuntime } from './live-page-files-runtime';
 import { isAppPath } from './routes';
 
 export const LIVE_PAGE_CSP = [
@@ -18,6 +18,11 @@ export const LIVE_PAGE_CSP = [
   "base-uri 'none'",
   "form-action 'none'",
 ].join('; ');
+
+/** KT-2062 — the one thing a page may ask to loosen: playing what is already in the frame. */
+export function livePageCsp(media: boolean): string {
+  return media ? LIVE_PAGE_CSP.replace("media-src 'none'", 'media-src data: blob:') : LIVE_PAGE_CSP;
+}
 
 export interface LivePageRuntimeData {
   version: 1;
@@ -36,6 +41,10 @@ const LIVE_PAGE_EXPORT_TIMEOUT_MS = 30_000;
 const MAX_RENDERED_PAGE_HTML_CHARS = 16 * 1024 * 1024;
 const MAX_RENDERED_PAGE_IMAGE_CHARS = 48 * 1024 * 1024;
 
+const namesOf = (value: unknown): string[] => (
+  Array.isArray(value) ? value.filter((name): name is string => typeof name === 'string').slice(0, 100) : []
+);
+
 /** A file of the Artifact could not be read: a document with holes is not made. */
 export class PageFileUnread extends Error {
   readonly path: string;
@@ -49,6 +58,8 @@ export class PageFileUnread extends Error {
 export interface RenderedPageExport {
   html: string;
   pageImages: string[];
+  /** Paths the page names and does not have: the export shows the same gap as the screen. */
+  missing: string[];
 }
 
 interface LivePageExportResponse {
@@ -62,6 +73,7 @@ interface LivePageExportResponse {
   error?: string;
   /** The file the export could not read. */
   file?: unknown;
+  missing?: unknown;
 }
 
 /** The only preferences a Page may ask the host to remember: display-only
@@ -416,6 +428,7 @@ export function buildSandboxDocument(
   channelId: string,
   initialTheme?: string | null,
   initialTokens?: Record<string, string> | null,
+  media = false,
 ): string {
   const safeChannel = JSON.stringify(channelId).replaceAll('<', '\\u003c');
   // Set before the Page's own markup parses, so it never paints in the wrong
@@ -428,7 +441,7 @@ export function buildSandboxDocument(
   const palette = tokens.length ? `<style>:root{${tokens.map(([k, v]) => `--kr-${k}:${v}`).join(';')}}</style>` : '';
   // The storage shim comes right after the policy and before any Page markup,
   // so it is in place before the Page's first script reads storage.
-  const head = `<meta http-equiv="Content-Security-Policy" content="${LIVE_PAGE_CSP}">${LIVE_PAGE_STORAGE_SHIM}${theme}${palette}${ACTION_STATE_STYLE}`;
+  const head = `<meta http-equiv="Content-Security-Policy" content="${livePageCsp(media)}">${LIVE_PAGE_STORAGE_SHIM}${theme}${palette}${ACTION_STATE_STYLE}`;
   const bridge = `<script>(()=>{
     const channel=${safeChannel};
     const userActivation=navigator.userActivation;
@@ -573,7 +586,7 @@ export function buildSandboxDocument(
     };
     // Pages render their rows from data, often after this runs: re-mark
     // whenever rows appear or change their binding, never on our own marks.
-    ${PAGE_FILES_RUNTIME}
+    ${pageFilesRuntime(media)}
     new MutationObserver(()=>{
       if(actionStates.size)markActions();
       // Redrawn rows take the open collapse with them: reopen it under the new row.
@@ -611,7 +624,7 @@ export function buildSandboxDocument(
       const root=await materializedRoot();
       const width=Math.max(1,Math.ceil(document.documentElement.scrollWidth,document.body?document.body.scrollWidth:0,innerWidth));
       const totalHeight=Math.max(1,Math.ceil(document.documentElement.scrollHeight,document.body?document.body.scrollHeight:0,innerHeight));
-      return {html:'<!doctype html>'+root.outerHTML,viewport_width:width,content_height:totalHeight};
+      return {html:'<!doctype html>'+root.outerHTML,viewport_width:width,content_height:totalHeight,missing:pageFiles.missing()};
     };
     const relayOpenLink=url=>{
       if(url==null||String(url).trim()==='')return null;
@@ -1138,7 +1151,7 @@ export function requestRenderedPageHtml(
           return;
         }
         cleanup();
-        resolve({ html: renderedHtml, pageImages });
+        resolve({ html: renderedHtml, pageImages, missing: namesOf(message.missing) });
       }).catch(cause => {
         fail(cause instanceof Error ? cause.message : String(cause));
       });

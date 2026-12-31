@@ -1171,7 +1171,11 @@ embed_origins?: Array<string>,
 /**
  * The files beside the HTML. Omitted when empty, like the origins above.
  */
-files?: Array<ArtifactBundleFile>, };
+files?: Array<ArtifactBundleFile>,
+/**
+ * It may play video and sound. Omitted when it may not.
+ */
+media?: boolean, };
 
 export type ArtifactBundlePoint = { observed_at: string, payload: any, dedupe_key: string | null, };
 
@@ -3857,7 +3861,11 @@ discussion_id?: string | null,
 /**
  * Optional source message, which must belong to discussion_id.
  */
-source_message_id?: string, datasets?: Array<CreateLivePageDataset>, };
+source_message_id?: string, datasets?: Array<CreateLivePageDataset>,
+/**
+ * Lets it play video and sound.
+ */
+media?: boolean, };
 
 export type CreateMcpConfigRequest = { server_id: string, label: string, env: Record<string, string>, args_override?: Array<string> | null, is_global: boolean, project_ids: Array<string>,
 /**
@@ -7924,7 +7932,11 @@ html: string, created_by_agent: string | null, created_at: string,
 /**
  * The files beside `index.html`, by path. Absent: none.
  */
-files?: Array<LivePageFile>, };
+files?: Array<LivePageFile>,
+/**
+ * It may play video and sound, from its own files or from its text. Absent: no.
+ */
+media?: boolean, };
 
 /**
  * A revision in the history list, without its HTML: the list stays small
@@ -15763,7 +15775,11 @@ files?: Array<LivePageFileChange>,
 /**
  * Start from this older revision, its files included, to restore it.
  */
-from_revision_id?: string, created_by_agent?: string | null,
+from_revision_id?: string,
+/**
+ * Whether it may play video and sound. Left out: as before.
+ */
+media?: boolean, created_by_agent?: string | null,
 /**
  * The HTML revision this edit started from. When given and no longer
  * the Page's current one, the save is refused instead of overwriting.

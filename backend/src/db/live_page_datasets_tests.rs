@@ -38,6 +38,7 @@ fn page(conn: &Connection) {
         created_by_agent: None,
         created_at: now,
         files: Vec::new(),
+        media: false,
     };
     let dataset = |name: &str, kind| CreateLivePageDataset {
         name: name.into(),
