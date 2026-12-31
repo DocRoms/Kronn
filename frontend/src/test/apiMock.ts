@@ -57,6 +57,7 @@ export const API_NAMESPACES = [
   'stats',
   'ollama',
   'comfyui',
+  'mediaWorkflows',
   'nvidia',
   'externalApi',
   'exportsApi',
@@ -128,6 +129,7 @@ interface DefaultMock {
   stats: Record<string, AnyFn>;
   ollama: Record<string, AnyFn>;
   comfyui: Record<string, AnyFn>;
+  mediaWorkflows: Record<string, AnyFn>;
   nvidia: Record<string, AnyFn>;
   externalApi: Record<string, AnyFn>;
   exportsApi: Record<string, AnyFn>;
@@ -749,6 +751,9 @@ export function buildApiMock(overrides: PartialDeep<DefaultMock> = {}): DefaultM
       getAgentUsage: resolve([]),
     },
 
+    mediaWorkflows: {
+      list: resolve([]), get: resolve(null), save: resolve(null), approve: resolve(null), remove: resolve(undefined), inspect: resolve(null), history: resolve([]),
+    },
     comfyui: {
       status: resolve({ state: 'not_found', endpoint: 'http://127.0.0.1:8188', version: null, models: [], image_model: null, video_model: null, video_blocker: null, install_command: null, download_url: 'https://www.comfy.org/download', suggestions: [], install_dir: '/home/user/ComfyUI-Installs', configured_endpoint: null, configured_install_dir: null, image_settings: {}, video_settings: {}, family_defaults: [], samplers: [], schedulers: [] }),
       setSlots: resolve({}),

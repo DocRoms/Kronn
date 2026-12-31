@@ -26,7 +26,8 @@ export interface MediaRetry {
 }
 
 export type MediaRunDetails = {
-  modality: MediaRunModality;
+  /** `file`: what a saved ComfyUI workflow makes, a 3D model or a sound. */
+  modality: MediaRunModality | 'file';
   costUsd?: number;
   isByok?: boolean;
   width?: number;
@@ -58,7 +59,7 @@ export function mediaRunDetails(result: unknown): MediaRunDetails | null {
   // rather than displaying values it may be misinterpreting.
   if (raw['schema_version'] !== MEDIA_RUN_SCHEMA_VERSION) return null;
   const modality = raw['modality'];
-  if (modality !== 'image' && modality !== 'video') return null;
+  if (modality !== 'image' && modality !== 'video' && modality !== 'file') return null;
   const width = positive(raw['width']);
   const height = positive(raw['height']);
   const durationMs = positive(raw['media_duration_ms']);

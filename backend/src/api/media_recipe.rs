@@ -15,6 +15,23 @@ pub async fn resolve(
     params: &MediaParams,
     job_id: &str,
 ) -> MediaRecipe {
+    if let Some(run) = &params.graph {
+        let mut run = run.clone();
+        let approved = super::media_workflows::approved(state, model).await;
+        let mut seed = None;
+        if let Some(approved) = approved.ok().flatten() {
+            let definition = &approved.version.definition;
+            let drawn = comfyui::seed_for(job_id);
+            crate::core::comfyui_graph::draw_seeds(definition, &mut run.inputs, drawn);
+            seed = crate::core::comfyui_graph::seed_of(definition, &run.inputs);
+        }
+        return MediaRecipe {
+            model: model.to_string(),
+            seed,
+            graph: Some(run),
+            ..MediaRecipe::default()
+        };
+    }
     let named = MediaRecipe {
         model: model.to_string(),
         seed: params.seed,
@@ -41,7 +58,7 @@ pub async fn resolve(
                 }
             }
         }
-        (None, MediaModality::Video) => Some(
+        (None, MediaModality::Video | MediaModality::File) => Some(
             crate::api::comfyui::reference_family(&config, model, modality)
                 .unwrap_or(ComfyFamily::Wan21T2v),
         ),
@@ -66,7 +83,7 @@ fn local(
     let settings = family.settings(overrides);
     let sizes = match family.modality() {
         MediaModality::Image => IMAGE_SIZES,
-        MediaModality::Video => VIDEO_SIZES,
+        MediaModality::Video | MediaModality::File => VIDEO_SIZES,
     };
     let size = comfyui::size_for(sizes, params.aspect_ratio.as_deref()).ok();
     let redraws = family == ComfyFamily::Sdxl && !params.reference_ids().is_empty();

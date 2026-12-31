@@ -222,8 +222,9 @@ BRIDGE = "backend/scripts/disc-introspection-mcp.py"
 # carry them). KT-2682: extra peer ids on one reply. KT-2677: `review_request`,
 # paid for by ids and `variables` described once. KT-2742: shorter wording.
 # KT-2078: `asset_find`, `asset_add` and `asset_export`, paid for by argument texts that
-# repeated their own name or their tool's description.
-CATALOGUE_MAX_BYTES = 82_359
+# repeated their own name or their tool's description. KT-2729: the two tools of saved
+# ComfyUI workflows, paid for the same way.
+CATALOGUE_MAX_BYTES = 82_341
 
 # Per-declaration ceiling. The five heaviest tools were 29% of the catalogue for
 # 6% of the tools; their descriptions had grown into manuals. A per-tool cap is

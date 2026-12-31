@@ -1310,6 +1310,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         include_str!("sql/353_media_paid_offers.sql"),
     ),
     ("354_assets", include_str!("sql/354_assets.sql")),
+    (
+        "355_media_workflows",
+        include_str!("sql/355_media_workflows.sql"),
+    ),
 ];
 
 /// Copy `config.toml` to `config.toml.backup.enc` (owner-only), encrypted whole
@@ -1400,6 +1404,16 @@ fn apply_migration(tx: &rusqlite::Transaction<'_>, name: &str, sql: &str) -> Res
         // Parses the stored UI preferences, which SQL cannot do safely.
         crate::db::collection_favorites::migrate(tx)?;
     }
+    if name == "355_media_workflows" {
+        for table in ["media_jobs", "media_batches"] {
+            widen_check(
+                tx,
+                table,
+                "modality IN ('image','video')",
+                "modality IN ('image','video','file')",
+            )?;
+        }
+    }
     Ok(())
 }
 
@@ -1413,21 +1427,26 @@ pub fn required_free_bytes(live_bytes: u64) -> u64 {
 }
 
 fn ensure_openrouter_preset(tx: &rusqlite::Transaction<'_>) -> Result<()> {
-    const OLD_CHECK: &str = "origin_preset IN ('litellm', 'nvidia', 'other')";
-    const NEW_CHECK: &str = "origin_preset IN ('litellm', 'nvidia', 'open_router', 'other')";
+    widen_check(
+        tx,
+        "external_api_connections",
+        "origin_preset IN ('litellm', 'nvidia', 'other')",
+        "origin_preset IN ('litellm', 'nvidia', 'open_router', 'other')",
+    )
+}
 
+/// Lets a column take one more value than its CHECK did.
+fn widen_check(tx: &rusqlite::Transaction<'_>, table: &str, old: &str, new: &str) -> Result<()> {
     let create_sql: String = tx.query_row(
-        "SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = 'external_api_connections'",
-        [],
+        "SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = ?1",
+        [table],
         |row| row.get(0),
     )?;
-    if create_sql.contains(NEW_CHECK) {
+    if create_sql.contains(new) {
         return Ok(());
     }
-    if !create_sql.contains(OLD_CHECK) {
-        return Err(anyhow::anyhow!(
-            "external_api_connections has an unknown origin_preset constraint"
-        ));
+    if !create_sql.contains(old) {
+        return Err(anyhow::anyhow!("{table} has an unknown constraint: {old}"));
     }
 
     // SQLite cannot ALTER a CHECK constraint. Rebuilding this parent table is
@@ -1436,27 +1455,30 @@ fn ensure_openrouter_preset(tx: &rusqlite::Transaction<'_>) -> Result<()> {
     // stored CREATE statement preserves the table root page, rows, indexes and
     // foreign-key identity. The exact old fragment above is required before we
     // enable writable_schema, so an unexpected schema is never rewritten.
-    let updated_sql = create_sql.replacen(OLD_CHECK, NEW_CHECK, 1);
+    let updated_sql = create_sql.replacen(old, new, 1);
     let schema_version: i64 = tx.pragma_query_value(None, "schema_version", |row| row.get(0))?;
     tx.execute_batch("PRAGMA writable_schema = ON;")?;
     let update_result = tx.execute(
-        "UPDATE sqlite_schema SET sql = ?1 WHERE type = 'table' AND name = 'external_api_connections'",
-        [&updated_sql],
+        "UPDATE sqlite_schema SET sql = ?1 WHERE type = 'table' AND name = ?2",
+        [updated_sql.as_str(), table],
     );
     let reset_result = tx.execute_batch("PRAGMA writable_schema = OFF;");
     let changed = update_result?;
     reset_result?;
     if changed != 1 {
         return Err(anyhow::anyhow!(
-            "external_api_connections schema repair updated {changed} rows"
+            "{table} schema repair updated {changed} rows"
         ));
     }
     tx.pragma_update(None, "schema_version", schema_version + 1)?;
 
-    let integrity: String = tx.query_row("PRAGMA integrity_check", [], |row| row.get(0))?;
+    let integrity: String =
+        tx.query_row(&format!("PRAGMA integrity_check({table})"), [], |row| {
+            row.get(0)
+        })?;
     if integrity != "ok" {
         return Err(anyhow::anyhow!(
-            "database integrity check failed after OpenRouter schema repair: {integrity}"
+            "database integrity check failed after the schema repair of {table}: {integrity}"
         ));
     }
     Ok(())
@@ -4313,7 +4335,10 @@ mod tests {
         conn.execute_batch(foreign).unwrap();
         let tx = conn.unchecked_transaction().unwrap();
         let err = ensure_openrouter_preset(&tx).unwrap_err().to_string();
-        assert!(err.contains("unknown origin_preset constraint"), "{err}");
+        assert!(
+            err.contains("unknown constraint: origin_preset IN"),
+            "{err}"
+        );
         drop(tx);
         let sql: String = conn
             .query_row(

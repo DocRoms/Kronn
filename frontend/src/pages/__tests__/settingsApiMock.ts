@@ -59,6 +59,7 @@ export function settingsApiMock() {
     },
     assets: { limits: vi.fn().mockResolvedValue({ file_mb: 250, scope_mb: 5000, min_free_mb: 2000 }), setLimits: vi.fn() },
     media: { localLimit: vi.fn().mockResolvedValue({ limit: 24 }), setLocalLimit: vi.fn().mockResolvedValue({ limit: 24 }) },
+    mediaWorkflows: { list: vi.fn().mockResolvedValue([]), history: vi.fn().mockResolvedValue([]) },
     comfyui: {
       status: vi.fn().mockResolvedValue({
         state: 'not_found', endpoint: 'http://127.0.0.1:8188', version: null, models: [], image_model: null,

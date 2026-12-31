@@ -225,7 +225,7 @@ The bounds that make that acceptable are not in the tool, they are around it:
   agent cannot direct a generation — or its cost — at a room it is not in.
 - A job is claimed once (`media_jobs` reuses the `agent_resume_jobs` claim), so a retried
   tool call does not buy the asset twice
-  [src: file: docs/architecture/media-generation.md:88-89#agent_resume_jobs].
+  [src: file: docs/architecture/media-generation.md:91-92#agent_resume_jobs].
 - An agent only learns a modality exists when a connection has a model configured for it —
   the worker catalogue lists modalities one per configured model and stays silent otherwise.
   An agent is never told it can produce a video that the request would then refuse.
@@ -283,7 +283,7 @@ So the boundary today is **not** "HTTP agents cannot write". It is:
 > cannot verify their own work.
 
 The one mutating git tool, `git_commit`, has two callers
-`[src: file: backend/src/api/agent_tools.rs:4394-4498#git_commit]`:
+`[src: file: backend/src/api/agent_tools.rs:4451-4555#git_commit]`:
 
 - the active native worker in its managed task worktree;
 - since KT-2400, a room's agent when the room is at Accès complet. The run is offered the tool
@@ -295,7 +295,7 @@ The one mutating git tool, `git_commit`, has two callers
   selection and write access again for each file
   `[src: file: backend/src/api/agent_workspace_tools/roots.rs#resolve_commit]`.
   Reads and edits in another project return the absolute file path for reuse in `files`
-  `[src: file: backend/src/api/agent_tools.rs:4734-4750#outcome]`.
+  `[src: file: backend/src/api/agent_tools.rs:4791-4807#outcome]`.
   A missing or unchanged file reports the repository Kronn checked (KT-2419).
   Git reads each path exactly as checked, never as a pattern, and a gone path is
   the deletion of one tracked file. The commit lands on its current branch, with that project's worker hook policy, and
@@ -421,7 +421,7 @@ setting `KRONN_TIERED_TOOLS=1` starts with the core tools and an index of the
 `pages`, `media`, `delegation`, `edit` and `automations` families. `tools_load` adds a family
 for the remainder of the run. Bounded workers cannot expand their catalogue.
 [src: file: backend/src/api/agent_tools.rs#TOOL_FAMILIES]
-[src: file: backend/src/api/agent_tools.rs:3077-3127#tools_load]
+[src: file: backend/src/api/agent_tools.rs:3130-3180#tools_load]
 
 The native dispatcher now routes `tools_load` correctly. Earlier benchmarks used
 a substitute dispatcher and their claimed savings did not validate this path.

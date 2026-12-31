@@ -200,6 +200,7 @@ vi.mock('../../lib/api', () => ({
     coverage: vi.fn().mockResolvedValue([]),
   },
   measuredRatio: vi.fn(() => null),
+  mediaWorkflows: { list: vi.fn().mockResolvedValue([]) },
   debugApi: {
     getLogs: vi.fn().mockResolvedValue({
       lines: [],

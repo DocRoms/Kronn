@@ -423,8 +423,8 @@ workflow Agent step is launched with. Undeclared, the argv is unchanged.
   server. [src: file: backend/src/agents/runner.rs#declared_mcp_servers]
 - The bridge, given `--step-tools=`, lists and dispatches only those tools
   and sends no catalogue instructions on `initialize` (only the decision-card bullet when `disc_append` is declared).
-  [src: file: backend/scripts/disc-introspection-mcp.py:6482-6618#_declared_step_tools@use]
-  [src: file: backend/scripts/disc-introspection-mcp.py:6482-6618#_declared_step_tools@use]
+  [src: file: backend/scripts/disc-introspection-mcp.py:6525-6661#_declared_step_tools@use]
+  [src: file: backend/scripts/disc-introspection-mcp.py:6525-6661#_declared_step_tools@use]
   [src: file: backend/scripts/disc-introspection-mcp.py#_declared_step_tools]
 - The direct CLI fallback (`KRONN_ACP_ADAPTER_*=0`) refuses a declared step
   rather than launch it with every tool.

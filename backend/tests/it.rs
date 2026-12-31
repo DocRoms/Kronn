@@ -159,6 +159,8 @@ mod kt619_credential_routes;
 mod kt619_worker_grant_boundary;
 #[path = "learnings_api.rs"]
 mod learnings_api;
+#[path = "media_workflows.rs"]
+mod media_workflows;
 #[path = "model_catalog_api.rs"]
 mod model_catalog_api;
 #[path = "model_catalog_migration.rs"]

@@ -9,6 +9,8 @@
 //!   * the asset is downloaded and persisted server-side, so no signed URL is
 //!     ever stored or handed to a browser.
 
+mod graph;
+
 use std::time::Duration;
 
 use anyhow::{anyhow, bail, Result};
@@ -156,7 +158,7 @@ async fn submit(
         modality => {
             let url = match modality {
                 MediaModality::Image => ctx.codec.image_url(ctx.base),
-                MediaModality::Video => ctx.codec.video_submit_url(ctx.base),
+                MediaModality::Video | MediaModality::File => ctx.codec.video_submit_url(ctx.base),
             };
             // Read at execution time from the id the job stored, so a restart
             // resumes with the same source picture instead of a copy that
@@ -176,6 +178,7 @@ async fn submit(
                 }
                 // Every video model advertises a single frame; sending more
                 // would silently drop all but one.
+                MediaModality::File => Err(anyhow!("no model makes this kind of file")),
                 MediaModality::Video => ctx.codec.video_body_with_references(
                     &job.model,
                     &job.prompt,
@@ -310,6 +313,7 @@ async fn persist(
     let (extension, mime) = match job.modality {
         MediaModality::Image => ("png", "image/png"),
         MediaModality::Video => ("mp4", "video/mp4"),
+        MediaModality::File => ("bin", "application/octet-stream"),
     };
     let filename = format!("{}-{}.{}", job.modality.as_str(), &file_id[..8], extension);
     // Dimensions come from the produced file: a "480p 16:9" request came back
@@ -552,6 +556,7 @@ fn probe_rendered(bytes: &[u8], modality: MediaModality) -> MediaRendered {
     match modality {
         MediaModality::Video => crate::core::media_probe::probe_mp4(bytes),
         MediaModality::Image => crate::core::media_probe::probe_image(bytes),
+        MediaModality::File => MediaRendered::default(),
     }
 }
 
@@ -735,21 +740,35 @@ async fn keep_in_library(state: &crate::AppState, job_id: &str) {
                 return Ok(None);
             };
             let project = crate::db::assets::project_of_file(conn, &file)?;
-            Ok(Some((file, project)))
+            let mut files: Vec<String> = crate::db::media_workflows::outputs(conn, &lookup)?
+                .into_iter()
+                .map(|output| output.context_file_id)
+                .collect();
+            if files.is_empty() {
+                files.push(file);
+            }
+            Ok(Some((files, project)))
         })
         .await;
     let kept = match read {
         Ok(None) => return,
-        Ok(Some((file, project))) => {
-            crate::api::assets::keep_discussion_file(
-                state,
-                &file,
-                project,
-                None,
-                Vec::new(),
-                "media".into(),
-            )
-            .await
+        Ok(Some((files, project))) => {
+            let mut last = Ok(None);
+            for file in &files {
+                last = crate::api::assets::keep_discussion_file(
+                    state,
+                    file,
+                    project.clone(),
+                    None,
+                    Vec::new(),
+                    "media".into(),
+                )
+                .await;
+                if !matches!(last, Ok(Some(_))) {
+                    break;
+                }
+            }
+            last
         }
         Err(error) => Err(error),
     };
@@ -820,6 +839,10 @@ async fn hand_over(
     else {
         return stays();
     };
+    // No other source has the user's own graph.
+    if stored.params.graph.is_some() {
+        return stays();
+    }
     let settled_failed = stored.status == MediaJobStatus::Failed;
     if stored
         .provider_job_id
@@ -838,7 +861,9 @@ async fn hand_over(
         return stays();
     }
     let mut refusals = Vec::new();
-    let mode = policy::mode_of(stored.modality);
+    let Some(mode) = policy::mode_of(stored.modality) else {
+        return stays();
+    };
     let agents = state.config.read().await.agents.clone();
     let mut left = stored.params.fallback_from.clone();
     left.push(stored.connection_id.clone());
@@ -977,7 +1002,8 @@ async fn after_failure(state: &crate::AppState, id: &str, refusals: &[String]) -
         &job.connection_id,
         job.last_error.as_deref().unwrap_or_default(),
     );
-    if !batch && refused && !crate::api::media_batch::to_follow(&job) {
+    if !batch && refused && job.params.graph.is_none() && !crate::api::media_batch::to_follow(&job)
+    {
         crate::api::media_offer::propose(state, id, &[job], wake?).await?;
     }
     Ok(())
@@ -1121,6 +1147,10 @@ async fn advance_local_comfyui(
     job: &MediaJob,
     now: DateTime<Utc>,
 ) -> std::result::Result<(), AdvanceFailure> {
+    let recipe_run = job.recipe.as_ref().and_then(|recipe| recipe.graph.as_ref());
+    if let Some(run) = recipe_run.or(job.params.graph.as_ref()) {
+        return graph::advance(state, client, job, run, now).await;
+    }
     let mut config = state.config.read().await.comfyui.clone();
     if let Some(context) = &job.params.comfyui_reference_context {
         // Source images are private: never upload them to a server the
@@ -1140,7 +1170,9 @@ async fn advance_local_comfyui(
             .insert(format!("{folder}/{}", job.model), context.family);
         match job.modality {
             MediaModality::Image => config.image_settings = context.settings.clone(),
-            MediaModality::Video => config.video_settings = context.settings.clone(),
+            MediaModality::Video | MediaModality::File => {
+                config.video_settings = context.settings.clone()
+            }
         }
     }
     let base = crate::api::comfyui::base_url(&config);
@@ -1218,7 +1250,7 @@ async fn advance_local_comfyui(
                 .settings(&config.image_settings);
             (family, settings)
         }
-        MediaModality::Video => (
+        MediaModality::Video | MediaModality::File => (
             None,
             crate::core::comfyui::ComfyFamily::Wan21T2v.settings(&config.video_settings),
         ),

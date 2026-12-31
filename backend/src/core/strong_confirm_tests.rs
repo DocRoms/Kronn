@@ -334,6 +334,11 @@ const OPEN_ON_PURPOSE: &[(&str, &str)] = &[
     // Everyday deletions: a message, a discussion, a task, a workflow, a page, a
     // Quick Prompt / API / Exec, a skill, a profile, a directive, a contact, …
     ("DELETE", "/api/contacts/{id}"),
+    // KT-2729: a draft runs nothing until its approval, which asks for the code.
+    ("POST", "/api/media/workflows"),
+    ("POST", "/api/media/workflows/inspect"),
+    ("GET", "/api/media/workflows/history"),
+    ("DELETE", "/api/media/workflows/{id}"),
     // KT-2371 — a contact leaves a shared discussion: access taken back.
     ("DELETE", "/api/discussions/{id}/share/{contact_id}"),
     ("DELETE", "/api/directives/{id}"),

@@ -134,11 +134,13 @@ impl KronnToolExecutor {
             Ok(prompts) => prompts,
             Err(refusal) => return fail(call, refusal),
         };
+        let saved_workflow = required_string(call, "model")
+            .is_some_and(|model| model.starts_with(crate::models::GRAPH_MODEL_PREFIX));
         let prompt = match required_string(call, "prompt") {
             Some(_) if !prompts.is_empty() => {
                 return fail(call, "give either `prompt` or `prompts`, not both")
             }
-            None if prompts.is_empty() && resumed.is_none() => {
+            None if prompts.is_empty() && resumed.is_none() && !saved_workflow => {
                 return fail(
                     call,
                     "missing required field `prompt` (or a list in `prompts`)",
@@ -153,6 +155,8 @@ impl KronnToolExecutor {
         {
             Some("image") => crate::models::MediaModality::Image,
             Some("video") => crate::models::MediaModality::Video,
+            // It says itself what it makes.
+            _ if saved_workflow => crate::models::MediaModality::File,
             // Named rather than defaulted: generating the wrong modality
             // is a billed mistake the operator did not ask for.
             other => {
@@ -191,6 +195,11 @@ impl KronnToolExecutor {
             model: required_string(call, "model"),
             expected_model: required_string(call, "expected_model"),
             modality,
+            inputs: call.arguments["inputs"].as_object().cloned(),
+            outputs: call.arguments["outputs"].as_array().map(|names| {
+                let names = names.iter().filter_map(serde_json::Value::as_str);
+                names.map(str::to_string).collect()
+            }),
             prompt,
             prompts,
             resume_batch: None,
@@ -320,8 +329,10 @@ impl KronnToolExecutor {
             return batch_outcome(call, answer);
         }
         request.connection_id = connection_id;
+        let caller = self.own_reach(origin.discussion_id.clone()).await;
+        let state = self.state.clone();
         let response =
-            crate::api::media::generate_for(self.state.clone(), None, request, requester).await;
+            crate::api::media::generate_for(state, None, caller, request, requester).await;
 
         // The job now belongs to the human request that asked for it, so
         // the next notification of this chain counts against the same one.
@@ -378,6 +389,33 @@ impl KronnToolExecutor {
                 ok: false,
             },
             Err(error) => fail(call, error.to_string()),
+        }
+    }
+
+    async fn own_reach(&self, discussion: Option<String>) -> crate::api::assets::Caller {
+        crate::api::assets::Caller::native(
+            discussion.unwrap_or_default(),
+            self.effective_project_id().await,
+            self.full_access().await,
+        )
+    }
+
+    /// `media_workflow_get` and `media_workflow_save` (KT-2729).
+    pub(super) async fn media_workflow_tool(
+        &self,
+        call: &ToolCall,
+        discussion: Option<String>,
+    ) -> ToolOutcome {
+        let caller = self.own_reach(discussion).await;
+        let answer = crate::api::media_workflows::native_tool(
+            &self.state,
+            caller,
+            &call.name,
+            call.arguments.clone(),
+        );
+        match answer.await {
+            Ok(content) => ok(call, content),
+            Err(refusal) => fail(call, refusal),
         }
     }
 

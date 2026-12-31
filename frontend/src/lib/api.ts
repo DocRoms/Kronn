@@ -3,7 +3,7 @@ import type { BriefingDetectedDoc, BriefingDocsAnswers, BriefingProjectAnswers, 
 import type { ActivityOverview, WorkerConnectivity, WorkersConfig } from '../types/generated';
 import type { PublishRequest, PublishResult, RoomPublication } from '../types/generated';
 import type { BackupInventory, BackupPurgeItem, CompactNowResult, DatabaseDiskReport, DiskWorktrees, RetentionProgress } from '../types/generated';
-import type { ComfyUiConfig, ComfyUiStatus, ExternalApiConnection, SetComfyUiSlotsRequest, SetComfyUiSettingsRequest, SetComfyUiModelFamilyRequest } from '../types/generated';
+import type { ComfyUiConfig, ApproveGraph, GraphDetail, GraphPastRun, GraphSummary, InspectGraph, InspectedGraph, SaveGraph, ComfyUiStatus, ExternalApiConnection, SetComfyUiSlotsRequest, SetComfyUiSettingsRequest, SetComfyUiModelFamilyRequest } from '../types/generated';
 import type {
   DecideScopeRequest, DiscussionProjectGrant, DiscussionScope, GrantDiscussionProjectRequest, LeftOutProject,
   RevokeDiscussionProjectRequest, RevokeWorkflowScopeRequest, ScopeAccess, SetWorkflowScopeRequest, WorkflowScope,
@@ -363,6 +363,7 @@ import type {
   AssetLimits,
   MediaLocalLimit,
   MediaFramePosition,
+  MediaJobOutput,
   MediaReferenceMode,
   MediaModelCapabilities,
   SetAllowedMediaModels,
@@ -3940,6 +3941,18 @@ export const usage = {
 // ─── Ollama (local LLM) ────────────────────────────────────────────────────
 
 /** KT-1381 — local ComfyUI as a media source (Settings card). */
+/** KT-2729 — the ComfyUI workflows a person brings. Approving one takes a person's code. */
+export const mediaWorkflows = {
+  list: () => api<GraphSummary[]>('GET', '/media/workflows'),
+  get: (id: string) => api<GraphDetail>('GET', `/media/workflows/${encodeURIComponent(id)}`),
+  save: (body: SaveGraph) => api<GraphDetail>('POST', '/media/workflows', body),
+  approve: (id: string, digest: string) =>
+    api<GraphDetail>('POST', `/media/workflows/${encodeURIComponent(id)}/approve`, { digest } satisfies ApproveGraph),
+  remove: (id: string) => api<void>('DELETE', `/media/workflows/${encodeURIComponent(id)}`),
+  inspect: (body: InspectGraph) => api<InspectedGraph>('POST', '/media/workflows/inspect', body),
+  history: () => api<GraphPastRun[]>('GET', '/media/workflows/history'),
+};
+
 export const comfyui = {
   status: () => api<ComfyUiStatus>('GET', '/comfyui/status'),
   setSlots: (body: SetComfyUiSlotsRequest) => api<ComfyUiConfig>('PUT', '/comfyui/slots', body),
@@ -4242,6 +4255,8 @@ export interface MediaJobView {
   /** The other sources a person is asked to choose from. */
   paid_offer?: MediaOffer;
   id: string;
+  /** The files of a saved ComfyUI workflow, in its order. */
+  outputs?: MediaJobOutput[];
   modality: MediaModality;
   status: string;
   model: string;

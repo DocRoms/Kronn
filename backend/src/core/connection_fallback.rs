@@ -21,10 +21,12 @@ pub fn modality_of(mode: FallbackMode) -> Option<MediaModality> {
     }
 }
 
-pub fn mode_of(modality: MediaModality) -> FallbackMode {
+/// `None`: a saved workflow runs nowhere else.
+pub fn mode_of(modality: MediaModality) -> Option<FallbackMode> {
     match modality {
-        MediaModality::Image => FallbackMode::Image,
-        MediaModality::Video => FallbackMode::Video,
+        MediaModality::Image => Some(FallbackMode::Image),
+        MediaModality::Video => Some(FallbackMode::Video),
+        MediaModality::File => None,
     }
 }
 

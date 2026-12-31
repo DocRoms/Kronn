@@ -1060,6 +1060,17 @@ async fn execute_run_stops_an_in_flight_notify_at_the_active_time_deadline() {
             .expect("serve slow local webhook");
     });
 
+    // Paused time jumps when nothing runs: it stays still until the request arrived.
+    let arrived = called.clone();
+    tokio::spawn(async move {
+        let patience = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while !arrived.load(std::sync::atomic::Ordering::SeqCst)
+            && std::time::Instant::now() < patience
+        {
+            tokio::task::yield_now().await;
+        }
+    });
+
     let (state, tokens, agents) = test_state_and_configs();
     let mut workflow = make_workflow_with_artifacts(Default::default());
     workflow.id = "wf-timeout-in-flight-notify".into();

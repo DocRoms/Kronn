@@ -143,6 +143,22 @@ pub struct DbExport {
     /// older archive has none: the local context files are left as they are.
     #[serde(default)]
     pub context_files: Vec<ContextFileRecord>,
+    /// KT-2729 — ComfyUI workflows a person saved. Added to those already here, never
+    /// replaced, and approved again before they run.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<ExportedGraph>>")]
+    pub media_workflows: Vec<ExportedGraph>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ExportedGraph {
+    pub id: String,
+    pub version: crate::models::SavedGraph,
+    /// A change that waited beside the version that ran.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub change: Option<crate::models::SavedGraph>,
 }
 
 /// A `context_files` row as exported. The bytes are a separate, optional ZIP

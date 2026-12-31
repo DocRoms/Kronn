@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import { media } from '../../lib/api';
 import { settingsRefusal } from '../../lib/userError';
-import type { MediaModality } from '../../types/generated';
+import type { MediaModality } from '../../lib/api';
 import { SearchableSelect, type SearchableSelectOption } from '../SearchableSelect';
 
 interface Props {

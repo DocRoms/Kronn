@@ -53,6 +53,7 @@ pub async fn usable_model(
         let slot = match modality {
             MediaModality::Image => config.comfyui.image_model.clone(),
             MediaModality::Video => config.comfyui.video_model.clone(),
+            MediaModality::File => None,
         };
         return explicit.or(slot).filter(|model| !model.trim().is_empty());
     }
@@ -81,6 +82,7 @@ pub async fn usable_model(
     let slot = match modality {
         MediaModality::Image => connection.image_model,
         MediaModality::Video => connection.video_model,
+        MediaModality::File => None,
     };
     explicit.or(slot).filter(|model| !model.trim().is_empty())
 }
@@ -167,7 +169,7 @@ async fn options(state: &AppState, missing: &[MediaJob]) -> anyhow::Result<Vec<M
         let units: Option<f64> = missing
             .iter()
             .map(|job| match modality {
-                MediaModality::Image => Some(1.0),
+                MediaModality::Image | MediaModality::File => Some(1.0),
                 MediaModality::Video => job.params.duration_secs.map(f64::from),
             })
             .sum();

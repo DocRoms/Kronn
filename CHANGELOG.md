@@ -25,6 +25,7 @@ Release notes for 0.9.3 and earlier are available in the
 - Backup: the full export holds the library, whatever its size, and an import checks every file before it changes anything. (KT-2074)
 - Agents: `asset_find` searches the files of the project and of General, and `asset_add` keeps a new one. (KT-2078)
 - Agents: `asset_export` writes a file of the library in the project, in WebP, PNG or JPEG, at the size asked. An existing file is kept unless its replacement is asked, and a path outside the working folder is refused. (KT-2728)
+- Media: bring your own ComfyUI workflow, for 3D, sound or any model Kronn has no workflow for. Import the file or take a past run in Settings › Agents and models: Kronn proposes its inputs and outputs and names the nodes and files ComfyUI lacks. Agents find it with `media_workflow_get`, prepare one with `media_workflow_save`, and run it with `media_generate`. Nothing runs before you approve it, and a changed workflow or address asks again. (KT-2729)
 
 ### Changed
 

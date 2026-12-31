@@ -526,6 +526,8 @@ impl KronnToolExecutor {
                 vec![("id".into(), id("job_id"))],
                 None,
             ),
+            "media_workflow_get" => get("/api/media/workflows", Vec::new(), None),
+            "media_workflow_save" => send("POST", "/api/media/workflows", Vec::new(), json!({})),
             "media_generate" => send(
                 "POST",
                 "/api/media/generate",

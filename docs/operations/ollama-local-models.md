@@ -35,7 +35,7 @@ the execution's principal or its own native worker.
 `[src: file: backend/src/api/agent_tools.rs#worker_room_catalogue]`
 `[src: file: backend/src/api/agent_tools.rs#native_worker_execution_for_trusted_dispatch]`
 `[src: file: backend/src/api/agent_tools.rs#native_worker_execution_for_trusted_dispatch]`
-`[src: file: backend/src/api/agent_tools.rs:3417-3450#task_exec_status]`
+`[src: file: backend/src/api/agent_tools.rs:3474-3507#task_exec_status]`
 `[src: file: backend/src/api/agent_tools.rs#native_execution_for_caller]`
 
 The discussion SSE path resolves this scope from the durable
@@ -636,7 +636,7 @@ can select: a 198 KB answer, the full catalogue and a 32,768-token window ended 
    validation are unchanged.
    Missing required line fields are reported separately from present-but-invalid
    values so the model can correct the shape instead of guessing a new number.
-   [src: file: backend/src/api/agent_tools.rs#count_arg] [src: file: backend/src/api/agent_tools.rs:4600-4643#edit_lines]
+   [src: file: backend/src/api/agent_tools.rs#count_arg] [src: file: backend/src/api/agent_tools.rs:4657-4700#edit_lines]
 5. **Rust edits are structurally atomic** — `write_file`, `edit_file` and
    `edit_lines` parse a proposed `.rs` file in memory before the first durable
    byte. A refusal reports the exact parser position and leaves the prior bytes

@@ -262,7 +262,7 @@ those tokens ahead of the call.
   tokens** in the plugin list header (`POST /api/mcps/check-tokens`). The desktop
   app starts the same scheduler.
   [src: file: backend/src/core/token_checks.rs#spawn_scheduler]
-  [src: file: backend/src/lib.rs:2551-2553#check_token]
+  [src: file: backend/src/lib.rs:2575-2577#check_token]
 - **What it sends.** One authenticated GET to the connection's own provider,
   through the same ApiCall path as any call (SSRF policy, secret injection and
   OAuth / token-exchange refresh included), with the 15 s timeout of the
@@ -333,7 +333,7 @@ those tokens ahead of the call.
   [src: file: backend/src/api/orchestration.rs#task_worker_catalogue]
   [src: file: backend/scripts/disc-introspection-mcp.py#call_agent_list]
   [src: file: backend/src/db/external_api_connections.rs#resolve]
-  [src: file: backend/src/api/media.rs:187-299#ConnectionReference]
+  [src: file: backend/src/api/media.rs:205-332#ConnectionReference]
   [src: file: backend/src/api/media.rs#usable_connections]
 - **Wrong model after an endpoint edit:** test again before selecting tiers;
   model choices are tied to the exact tested endpoint and credential state.

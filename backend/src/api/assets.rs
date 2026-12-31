@@ -35,6 +35,22 @@ pub struct Caller {
     marker: AgentMark,
 }
 
+impl<S: Send + Sync> axum::extract::FromRequestParts<S> for Caller {
+    type Rejection = std::convert::Infallible;
+
+    async fn from_request_parts(
+        parts: &mut axum::http::request::Parts,
+        _: &S,
+    ) -> Result<Self, Self::Rejection> {
+        // Attached by the auth middleware, which reads the headers.
+        Ok(Self {
+            bridge: parts.extensions.get().cloned(),
+            scope: parts.extensions.get().cloned(),
+            marker: parts.extensions.get().cloned().map(Extension),
+        })
+    }
+}
+
 impl Caller {
     pub fn new(bridge: Bridge, scope: Scope, marker: AgentMark) -> Self {
         Self {
@@ -44,8 +60,58 @@ impl Caller {
         }
     }
 
-    fn is_agent(&self) -> bool {
+    pub fn is_agent(&self) -> bool {
         self.bridge.is_some() || self.marker.is_some()
+    }
+
+    /// A person, or an agent a person let act as they would.
+    pub fn is_owner(&self) -> bool {
+        match &self.bridge {
+            Some(caller) => caller.full_access,
+            None => self.marker.is_none(),
+        }
+    }
+
+    pub fn person() -> Self {
+        Self {
+            bridge: None,
+            scope: None,
+            marker: None,
+        }
+    }
+
+    /// A native agent, with what its launch may reach.
+    pub fn native(discussion: String, project: Option<String>, full_access: bool) -> Self {
+        Self {
+            bridge: Some(BridgeCaller {
+                token_id: String::new(),
+                project,
+                own_discussions: vec![discussion.clone()],
+                own_run: None,
+                agent: None,
+                room_agent_of: vec![discussion],
+                own_execution: None,
+                own_sessions: Vec::new(),
+                full_access,
+            }),
+            scope: None,
+            marker: None,
+        }
+    }
+
+    pub fn is_in_discussion(&self, discussion: &str) -> bool {
+        match &self.bridge {
+            Some(caller) => caller.own_discussions.iter().any(|own| own == discussion),
+            None => self.discussion().as_deref() == Some(discussion),
+        }
+    }
+
+    pub fn discussion(&self) -> Option<String> {
+        match (&self.bridge, &self.marker) {
+            (Some(caller), _) => caller.launch_discussion().map(str::to_string),
+            (None, Some(Extension(marker))) => marker.discussion_id.clone(),
+            (None, None) => None,
+        }
     }
 
     fn reads_project(&self, project: &str) -> bool {
@@ -94,7 +160,7 @@ impl Caller {
 
     /// Where this caller's files go: an agent's own project, or General when it has none.
     /// A person, and an agent at full access, name the space.
-    fn space(&self, conn: &Connection, asked: Option<&str>) -> anyhow::Result<Option<String>> {
+    pub fn space(&self, conn: &Connection, asked: Option<&str>) -> anyhow::Result<Option<String>> {
         let asked = asked.map(str::trim).filter(|project| !project.is_empty());
         let own = match (&self.bridge, &self.marker) {
             (Some(caller), _) => caller.project.clone(),
@@ -130,7 +196,7 @@ impl Caller {
         }
     }
 
-    fn name(&self) -> String {
+    pub fn name(&self) -> String {
         match &self.bridge {
             Some(caller) => caller
                 .agent

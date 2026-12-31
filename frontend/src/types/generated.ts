@@ -1096,6 +1096,12 @@ marker?: number, };
 
 export type AppendLintSummary = { fabricated_count: number, unsourced_count: number, note: string, diagnostics: Array<AppendLintDiagnostic>, omitted_count: number, };
 
+export type ApproveGraph = {
+/**
+ * Of the version the person read.
+ */
+digest: string, };
+
 /**
  * Body of `POST /api/mcps/configs/{id}/approve-launch`: the launch the owner
  * was shown, by its digest (KT-2355).
@@ -4012,7 +4018,12 @@ trust_seal?: string,
  * as `context-files/<id>` entries of the ZIP, not inside this JSON. An
  * older archive has none: the local context files are left as they are.
  */
-context_files: Array<ContextFileRecord>, };
+context_files: Array<ContextFileRecord>,
+/**
+ * KT-2729 — ComfyUI workflows a person saved. Added to those already here, never
+ * replaced, and approved again before they run.
+ */
+media_workflows?: Array<ExportedGraph>, };
 
 export type DbInfo = { size_bytes: number, project_count: number, discussion_count: number, message_count: number, mcp_count: number, workflow_count: number, workflow_run_count: number, custom_skill_count: number, custom_profile_count: number, custom_directive_count: number,
 /**
@@ -6146,6 +6157,12 @@ export type ExportPluginBundleRequest = { config_ids: Array<string>, include_val
  */
 export type ExportValueType = "text" | "number" | "boolean";
 
+export type ExportedGraph = { id: string, version: SavedGraph,
+/**
+ * A change that waited beside the version that ran.
+ */
+change?: SavedGraph, };
+
 export type ExportedKind = "page" | "workflow" | "quick_prompt" | "quick_api" | "quick_exec";
 
 /**
@@ -6546,6 +6563,126 @@ expected_fingerprint?: string | null, };
 export type GrantRole = "human" | "orchestrator";
 
 /**
+ * Everything that decides what runs. A person approves it whole.
+ */
+export type GraphDefinition = {
+/**
+ * Its own ComfyUI. Absent: the one of the settings.
+ */
+endpoint?: string, graph: Record<string, unknown>, inputs: Array<GraphInput>, outputs: Array<GraphOutput>,
+/**
+ * How long it may work, the wait in ComfyUI's queue not counted.
+ */
+timeout_secs: number, };
+
+export type GraphDetail = { summary: GraphSummary,
+/**
+ * The version that runs.
+ */
+approved: SavedGraph | null,
+/**
+ * The one that waits.
+ */
+draft: SavedGraph | null, draft_by: string | null,
+/**
+ * What an approval is asked for: the draft, or the approved version at its new address.
+ */
+digest: string, };
+
+export type GraphInput = {
+/**
+ * What a launch calls it: a-z, 0-9 and _.
+ */
+name: string,
+/**
+ * What a person reads.
+ */
+label: string, kind: GraphInputKind,
+/**
+ * Absent: the launch must give it (a seed is drawn).
+ */
+default?: string | number | boolean,
+/**
+ * A number outside is refused.
+ */
+min?: number, max?: number, choices?: Array<string>, targets: Array<GraphTarget>, };
+
+export type GraphInputKind = "text" | "image" | "integer" | "number" | "boolean" | "choice" | "seed";
+
+/**
+ * What a server lacks to run a graph. No field: the node itself.
+ */
+export type GraphMissing = { node: string, class_type: string, field?: string, value?: string, };
+
+export type GraphOutput = { name: string,
+/**
+ * The node that saves the file.
+ */
+node: string, kind: MediaModality,
+/**
+ * Made when the launch names no output.
+ */
+default: boolean, };
+
+/**
+ * One run ComfyUI remembers.
+ */
+export type GraphPastRun = { prompt_id: string, nodes: number,
+/**
+ * The kinds of the nodes that made its files.
+ */
+made_by: Array<string>, succeeded: boolean, at_ms: number | null, };
+
+/**
+ * What a job of a saved workflow runs with, fixed when it is accepted.
+ */
+export type GraphRun = {
+/**
+ * The approved version: another one approved meanwhile does not run in its place.
+ */
+digest: string,
+/**
+ * Where it runs, for as long as it runs.
+ */
+address: string, timeout_secs: number, inputs: Record<string, string | number | boolean>,
+/**
+ * In the declared order.
+ */
+outputs: Array<GraphOutput>, };
+
+export type GraphState = "ready" | "draft" | "address_changed";
+
+/**
+ * A saved workflow, as a list shows it.
+ */
+export type GraphSummary = { id: string,
+/**
+ * What `media_generate` takes as `model`.
+ */
+model: string, name: string, description: string, needs: string, state: GraphState,
+/**
+ * A change waits for a person's approval; the approved version still runs.
+ */
+has_draft: boolean, address: string, inputs: Array<GraphInput>, outputs: Array<GraphOutput>, updated_at: string, };
+
+/**
+ * One field of one node that an input fills.
+ */
+export type GraphTarget = { node: string,
+/**
+ * The key as the graph writes it, dots included.
+ */
+field: string,
+/**
+ * Added to a seed: several samplers of one graph keep the gap between theirs.
+ */
+offset?: number,
+/**
+ * This node's own limits: a number outside is brought back to the nearest one.
+ */
+min?: number, max?: number, };
+
+/**
  * Which guard tripped — surfaced verbatim in the SSE `GuardTriggered`
  * event so the frontend can render the right badge / toast / explainer.
  */
@@ -6848,6 +6985,30 @@ export type InFlightAgentResponse = { message_id: string, content: string, start
  * `source`'s card (« set on <agent>'s card »).
  */
 export type InheritedView = { source: AgentType, link: LinkView, };
+
+export type InspectGraph = {
+/**
+ * A graph in ComfyUI's API format.
+ */
+graph?: Record<string, unknown>,
+/**
+ * Or a run ComfyUI still has in its history.
+ */
+prompt_id?: string,
+/**
+ * Or a saved one, checked again.
+ */
+id?: string, endpoint?: string, };
+
+export type InspectedGraph = { graph: Record<string, unknown>, address: string,
+/**
+ * What it seems to take and make, to correct before saving.
+ */
+inputs: Array<GraphInput>, outputs: Array<GraphOutput>, missing: Array<GraphMissing>,
+/**
+ * Why the server could not be asked; `missing` then says nothing.
+ */
+unreachable?: string, };
 
 export type InstructionFile = { path: string,
 /**
@@ -8196,6 +8357,11 @@ is_byok: boolean, };
  */
 export type MediaFramePosition = "first_frame" | "last_frame";
 
+/**
+ * One file a job made.
+ */
+export type MediaJobOutput = { name: string, kind: MediaModality, context_file_id: string, };
+
 export type MediaJobStatus = "pending" | "running" | "completed" | "failed" | "cancelled" | "timed_out";
 
 export type MediaLocalLimit = {
@@ -8208,7 +8374,7 @@ limit: number, };
  * What the model outputs. The execution family is the same for both, so this
  * belongs to the job and its result — not to a separate run kind.
  */
-export type MediaModality = "image" | "video";
+export type MediaModality = "image" | "video" | "file";
 
 /**
  * The advertised envelope of one model, as the launcher must present it.
@@ -8327,6 +8493,10 @@ reference_asset_id?: string | null,
  */
 reference_mode?: MediaReferenceMode | null, comfyui_reference_context?: ComfyReferenceContext,
 /**
+ * What a saved workflow was asked, a seed nobody chose left out.
+ */
+graph?: GraphRun,
+/**
  * KT-1706 — the sources (ComfyUI, connection ids) this generation was already
  * handed over from because they could not serve it, so a fallback never
  * comes back to one of them. Written by the runner only.
@@ -8356,6 +8526,10 @@ denoise?: number, width?: number, height?: number,
  * The local workflow that runs the model.
  */
 workflow?: ComfyFamily,
+/**
+ * What a saved workflow runs with, its seeds included.
+ */
+graph?: GraphRun,
 /**
  * How long the source worked on it. Absent until it is done.
  */
@@ -12152,6 +12326,24 @@ export type SagaResumeAction = "RebuildCandidate" | "RunValidations" | "ApplyFas
 export type SaveApiKeyRequest = { id?: string | null, name: string, provider: string, value: string, };
 
 /**
+ * What is left out keeps its value on a saved workflow; on a new one, Kronn proposes the
+ * inputs and outputs it reads in the graph.
+ */
+export type SaveGraph = {
+/**
+ * Absent: a new one.
+ */
+id?: string, name?: string, description?: string, needs?: string, graph?: Record<string, unknown>,
+/**
+ * Instead of `graph`: a run ComfyUI still has in its history.
+ */
+prompt_id?: string, inputs?: Array<GraphInput>, outputs?: Array<GraphOutput>,
+/**
+ * Empty: the ComfyUI of the settings.
+ */
+endpoint?: string, timeout_secs?: number, };
+
+/**
  * The saved briefing as the form's answers (KT-1196), read back from
  * `docs/briefing.md` or the DB notes so the form opens pre-filled.
  */
@@ -12160,6 +12352,19 @@ export type SavedBriefing = { purpose: string, team: string, maturity: string, d
  * KT-1193 rules and bans, from their machine copy.
  */
 project_rules: BriefingProjectRules | null, td_to_tasks: boolean, cross_audit_agents: Array<AgentType>, };
+
+/**
+ * One version of a saved workflow.
+ */
+export type SavedGraph = { name: string,
+/**
+ * What it makes and when to use it.
+ */
+description: string,
+/**
+ * What it needs that no check sees: a module, a memory size, a machine.
+ */
+needs: string, definition: GraphDefinition, };
 
 export type ScanConfig = { paths: Array<string>, ignore: Array<string>,
 /**

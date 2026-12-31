@@ -109,6 +109,7 @@ fn observed_cost(
         per: match modality {
             MediaModality::Image => "image",
             MediaModality::Video => "second",
+            MediaModality::File => "file",
         },
         samples,
     })
@@ -125,7 +126,7 @@ fn source_images(
     let refused = match capabilities.modality {
         // An unread catalogue leaves a first or last frame to the provider.
         MediaModality::Video => limits_known,
-        MediaModality::Image => capabilities.max_input_references == Some(0),
+        MediaModality::Image | MediaModality::File => capabilities.max_input_references == Some(0),
     };
     (!modes.is_empty() || !carried || refused).then_some(modes)
 }
@@ -171,6 +172,26 @@ pub(super) fn facts(
     }
 }
 
+/// A saved ComfyUI workflow: `media_workflow_get` says what it takes.
+fn saved_workflow() -> MediaFacts {
+    MediaFacts {
+        usable: true,
+        limits_known: false,
+        durations_secs: Vec::new(),
+        resolutions: Vec::new(),
+        aspect_ratios: Vec::new(),
+        source_images: None,
+        max_input_references: None,
+        generate_audio: None,
+        transparent_background: None,
+        seed: None,
+        negative_prompt: None,
+        seamless: None,
+        source_images_blocker: None,
+        observed_cost: None,
+    }
+}
+
 /// A ComfyUI file, run the way the list recognised it: its header may be the only
 /// place that says what it is.
 async fn describe_local(
@@ -205,6 +226,7 @@ pub(super) async fn describe(
     let modality = match kind {
         Some("image") => MediaModality::Image,
         Some("video") => MediaModality::Video,
+        Some("file") => MediaModality::File,
         _ => return,
     };
     let mut remote = Vec::new();
@@ -229,6 +251,9 @@ pub(super) async fn describe(
         let is_local = row.target == target_of(&local.id);
         let local = &local;
         reads.push(async move {
+            if row.model.starts_with(crate::models::GRAPH_MODEL_PREFIX) {
+                return makes(row, modality).then(saved_workflow);
+            }
             let (connection, advertised) = match source {
                 _ if !makes(row, modality) => return None,
                 Some((connection, read)) => (

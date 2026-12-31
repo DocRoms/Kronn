@@ -7,7 +7,7 @@ revisions and inert action ingestion. Dataset deletion (`page_delete_dataset`, K
 exists on the MCP bridge only; native discussion agents do not get it. See
 [Dataset lifecycle](../architecture/live-pages.md#dataset-lifecycle-kt-1104). The dispatcher returns real stored
 objects, not an HTML preview.
-[src: file: backend/src/api/agent_tools.rs:2195-2197#execute_page_tool]
+[src: file: backend/src/api/agent_tools.rs:2248-2250#execute_page_tool]
 [src: file: backend/src/api/agent_page_tools.rs#execute_page_tool]
 [src: file: backend/scripts/disc-introspection-mcp.py#call_page_delete_dataset]
 
@@ -58,7 +58,7 @@ persisting an action block never launches its automation.
 [src: file: backend/src/api/agent_tools.rs#TOOL_FAMILIES]
 [src: file: backend/src/api/agent_tools.rs#declarations_for_family]
 [src: file: backend/src/api/agent_tools.rs#workflow_tool_catalogue]
-[src: file: backend/src/api/agent_tools.rs:2195-2197#execute_page_tool]
+[src: file: backend/src/api/agent_tools.rs:2248-2250#execute_page_tool]
 [src: file: backend/src/api/agent_tools.rs#workflow_catalogue_is_bounded_and_contains_no_planning_mutation]
 [src: file: backend/src/api/agent_page_tests.rs#native_page_html_uses_shared_inert_action_ingestion]
 [src: file: backend/src/api/agent_page_tests.rs#native_workflow_page_tools_inherit_run_scope_and_execute_all_operations]
@@ -133,4 +133,4 @@ other declaration changes, the Artifact delta does not. These are byte counts, n
 provider token measurements. The bridge
 declarations keep their own byte ceiling (83,910 bytes, `mcp_surface_budget.py`).
 [src: file: backend/src/api/agent_page_tests.rs#native_page_surface_has_a_bounded_measured_cost]
-[src: file: backend/scripts/ci/mcp_surface_budget.py:226#CATALOGUE_MAX_BYTES]
+[src: file: backend/scripts/ci/mcp_surface_budget.py:227#CATALOGUE_MAX_BYTES]

@@ -486,6 +486,15 @@ pub fn restart_elsewhere(
 }
 
 /// Adds what happened after a job settled (its status stays).
+/// Gives a job that has not started its whole time again.
+pub fn set_deadline(conn: &Connection, id: &str, until: DateTime<Utc>) -> Result<()> {
+    conn.execute(
+        "UPDATE media_jobs SET deadline_at = ?2 WHERE id = ?1 AND status = 'running'",
+        params![id, until.to_rfc3339()],
+    )?;
+    Ok(())
+}
+
 pub fn note_error(conn: &Connection, id: &str, note: &str) -> Result<()> {
     conn.execute(
         "UPDATE media_jobs SET last_error = ?2 WHERE id = ?1",
@@ -1158,7 +1167,8 @@ pub fn spend_total(conn: &Connection) -> Result<(f64, f64)> {
         match MediaModality::parse(&modality) {
             Some(MediaModality::Image) => image = total,
             Some(MediaModality::Video) => video = total,
-            None => {}
+            // A saved workflow runs on ComfyUI: nothing is billed.
+            Some(MediaModality::File) | None => {}
         }
     }
     Ok((image, video))

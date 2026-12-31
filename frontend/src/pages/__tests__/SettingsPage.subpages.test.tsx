@@ -80,6 +80,8 @@ const CONTROL_CHANGES: Record<string, ControlCount> = {
   'settings-agent-config': { buttons: -1, fields: 0, links: 1 },
   // Ollama settings remain accessible while the local server is offline.
   'settings-local-models': { buttons: 1, fields: 0, links: 0 },
+  // The button that adds a ComfyUI workflow (KT-2729).
+  'settings-media': { buttons: 1, fields: 0, links: 0 },
   // Annual and all-time usage tabs.
   'settings-usage': { buttons: 2, fields: 0, links: 0 },
   'settings-trust': { buttons: -3, fields: 1, links: 0 },

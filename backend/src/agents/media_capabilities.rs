@@ -220,7 +220,8 @@ pub fn catalogue_capabilities(
             .iter()
             .map(|entry| match modality {
                 MediaModality::Video => video_capabilities(entry),
-                MediaModality::Image => image_capabilities(entry),
+                // No provider catalogue describes a saved workflow.
+                MediaModality::Image | MediaModality::File => image_capabilities(entry),
             })
             .filter(|entry| !entry.model.is_empty())
             .collect(),

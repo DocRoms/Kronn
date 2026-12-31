@@ -2573,6 +2573,12 @@ pub(crate) async fn build_export(state: &AppState) -> Result<DbExport, String> {
         .await
         .map_err(|e| format!("DB error: {}", e))?;
 
+    let media_workflows = state
+        .db
+        .with_read_conn(crate::db::media_workflows::exported)
+        .await
+        .map_err(|e| format!("DB error: {}", e))?;
+
     let mut context_files = state
         .db
         .with_read_conn(crate::db::discussions::list_context_file_records)
@@ -2632,6 +2638,7 @@ pub(crate) async fn build_export(state: &AppState) -> Result<DbExport, String> {
         assistant_conversations,
         api_access_policies: Some(api_access_policies),
         context_files,
+        media_workflows,
     })
 }
 
@@ -3445,6 +3452,7 @@ pub async fn do_import_db(
     // The bytes go to disk first: writing them inside the transaction would
     // hold the write connection for as long as the disk takes (KT-1646).
     let context_files = data.context_files.clone();
+    let media_workflows = data.media_workflows.clone();
     let (mut written, blob_paths, blob_warnings) = {
         let records = context_files.clone();
         tokio::task::spawn_blocking(move || write_context_blobs(&records, &blobs))
@@ -3491,6 +3499,8 @@ pub async fn do_import_db(
                 crate::db::projects::insert_project(&tx, p).map_err(|e| fail("project", e))?;
             }
             crate::db::assets::put_back(&tx, &library).map_err(|e| fail("library", e))?;
+            crate::db::media_workflows::import(&tx, &media_workflows, Utc::now())
+                .map_err(|e| fail("ComfyUI workflow", e))?;
             let dropped_github = crate::db::github_connections::restore_rows(&tx, &github)?;
             for d in &discussions {
                 if let Err(e) = crate::db::discussions::insert_discussion(&tx, d) {
@@ -6231,6 +6241,7 @@ mod tests {
             api_access_policies: None,
             trust_seal: None,
             context_files: vec![],
+            media_workflows: vec![],
         }
     }
 
@@ -6580,6 +6591,7 @@ mod tests {
             quick_execs: vec![],
             learnings: vec![],
             context_files: vec![],
+            media_workflows: vec![],
         };
         let data_json = serde_json::to_string(&data).unwrap();
 
@@ -7579,6 +7591,7 @@ mod tests {
             quick_execs: vec![],
             learnings: vec![],
             context_files: vec![],
+            media_workflows: vec![],
         };
         let data_json = serde_json::to_string(&data).unwrap();
 
