@@ -281,8 +281,8 @@ property of each surface, not of an agent being installed. [src: file: backend/s
 `DiscussionMessage` already persists the actual `agent_type`, `model_tier`, and
 concrete `model`. `StepResult` already has `step_agent` and `step_model`, and
 Run Detail renders them. [src: file: backend/src/models/discussions.rs#DiscussionMessage]
-[src: file: backend/src/models/workflows.rs:2914-2927#step_agent]
-[src: file: frontend/src/components/workflows/RunDetail.tsx:1412#StepModelBadge]
+[src: file: backend/src/models/workflows.rs:2930-2943#step_agent]
+[src: file: frontend/src/components/workflows/RunDetail.tsx:1413#StepModelBadge]
 
 Workflow Agent steps also keep a per-attempt trail (`StepResult.agent_provenance`:
 every retry, repair, escalation and review/author turn, with the requested and
@@ -328,7 +328,7 @@ Required UI:
 Workflow runs persist token totals (`WorkflowRun.tokens_used`) and each Agent
 attempt carries its own `cost_usd`, but there is no run-level cost total. Exact
 cross-provider cost display therefore needs additive persistence of that total,
-not only a frontend estimate. [src: file: backend/src/models/workflows.rs:2432-2441#tokens_used] [src: file: backend/src/models/workflows.rs:2782-2787#cost_usd]
+not only a frontend estimate. [src: file: backend/src/models/workflows.rs:2432-2446#tokens_used] [src: file: backend/src/models/workflows.rs:2787-2792#cost_usd]
 
 The current workflow budget also increments once per logical Agent step, even
 though retry, repair, escalation, or debate can perform more model invocations.

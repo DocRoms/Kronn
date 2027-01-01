@@ -3920,6 +3920,10 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
                 onLoadMoreRuns={loadMoreDetailRuns}
                 liveRun={liveRun?.workflowId === detailWorkflow.id ? liveRun : null}
                 onTrigger={() => handleTrigger(detailWorkflow.id)}
+                onRestored={restored => {
+                  setDetailWorkflow(current => current?.id === restored.id ? restored : current);
+                  void refetch();
+                }}
                 onRefresh={() => openDetail(
                   detailWorkflow.id,
                   undefined,

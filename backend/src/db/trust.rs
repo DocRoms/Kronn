@@ -2170,7 +2170,11 @@ fn take_back(
                 changed = true;
             }
             if changed {
-                crate::db::workflows::update_workflow_as_agent(conn, &workflow)?;
+                crate::db::workflows::update_workflow_as_agent_by(
+                    conn,
+                    &workflow,
+                    &crate::models::WorkflowAuthor::system("trust level"),
+                )?;
             }
         }
         TrustObject::ROOM_SCOPE_GRANT => {

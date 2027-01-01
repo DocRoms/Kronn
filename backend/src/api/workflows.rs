@@ -3379,7 +3379,11 @@ pub async fn approve_exec_steps_by_trust(
             if !changed {
                 return Ok(None);
             }
-            crate::db::workflows::update_workflow_as_agent(&tx, &stored)?;
+            crate::db::workflows::update_workflow_as_agent_by(
+                &tx,
+                &stored,
+                &crate::models::WorkflowAuthor::system("trust level"),
+            )?;
             tx.commit()?;
             Ok(Some(stored))
         })
@@ -3742,6 +3746,7 @@ async fn reenable_reviewed(
                     update.unproved_human,
                     Some(revision),
                     &update.edited_by,
+                    update.restored_from,
                 )? {
                     (Some(true), workflow) => written.push(workflow),
                     _ => return Ok(None),
@@ -4268,6 +4273,7 @@ async fn approve_shown_lines(
                     update.unproved_human,
                     Some(revision),
                     &update.edited_by,
+                    update.restored_from,
                 )?;
                 match saved {
                     (Some(true), workflow) => written.push(workflow),
@@ -4361,7 +4367,14 @@ pub async fn promote_shadow(
             let mut workflow = crate::db::workflows::get_workflow(conn, &id)?
                 .ok_or_else(|| anyhow::anyhow!("Workflow not found"))?;
             crate::workflows::shadow::promote(conn, &mut workflow, &req)?;
-            crate::db::workflows::update_workflow(conn, &workflow)?;
+            crate::db::workflows::update_workflow_by(
+                conn,
+                &workflow,
+                &crate::models::WorkflowAuthor::new(
+                    crate::models::WorkflowAuthorKind::Person,
+                    None,
+                ),
+            )?;
             Ok(workflow)
         })
         .await;
@@ -4527,7 +4540,7 @@ pub(crate) async fn create_as_labeled(
     writer: WorkflowWriter,
     label: Option<String>,
 ) -> Json<ApiResponse<Workflow>> {
-    let Json(response) = create_written(state.clone(), req, writer).await;
+    let Json(response) = create_written(state.clone(), req, writer, label.clone()).await;
     if writer == WorkflowWriter::Agent {
         if let Some(created) = response.data.as_ref().filter(|wf| !wf.enabled) {
             let by = label.unwrap_or_else(|| AN_AGENT.to_string());
@@ -4548,6 +4561,7 @@ async fn create_written(
     state: AppState,
     mut req: CreateWorkflowRequest,
     writer: WorkflowWriter,
+    label: Option<String>,
 ) -> Json<ApiResponse<Workflow>> {
     if writer == WorkflowWriter::Agent {
         if req.enabled == Some(true) {
@@ -4824,9 +4838,10 @@ async fn create_written(
     }
 
     let w = wf.clone();
+    let author = author_of(writer, label.as_deref());
     match state
         .db
-        .with_conn(move |conn| crate::db::workflows::insert_workflow(conn, &w))
+        .with_conn(move |conn| crate::db::workflows::insert_workflow_by(conn, &w, &author))
         .await
     {
         Ok(()) => Json(ApiResponse::ok(wf)),
@@ -5138,6 +5153,18 @@ pub(crate) fn approval_needs_proof(stored: &[WorkflowStep], sent: &[WorkflowStep
     })
 }
 
+/// Adds to `steps` the marks of the revision they come from.
+fn keep_past_marks(steps: &mut [WorkflowStep], past: &[WorkflowStep]) {
+    for step in steps {
+        for (key, identity) in line_identities(step) {
+            if !step.exec_agent_lines.contains(&key) && agent_line_in(past, &key, &identity) {
+                step.exec_agent_lines.push(key);
+                step.exec_agent_written = Some(true);
+            }
+        }
+    }
+}
+
 /// Whether a stored step holds line `key` with exactly `identity`, written by
 /// an agent.
 fn agent_line_in(stored: &[WorkflowStep], key: &str, identity: &serde_json::Value) -> bool {
@@ -5424,7 +5451,7 @@ mod model_id_guard_tests;
 #[path = "workflow_agent_launch_tests.rs"]
 mod agent_launch_tests;
 
-async fn update_written(
+pub(super) async fn update_written(
     state: AppState,
     id: String,
     req: UpdateWorkflowRequest,
@@ -5444,6 +5471,7 @@ async fn update_written(
         was_enabled,
         auto_disable_summary,
         edited_by,
+        restored_from,
     } = match prepare_update(state.clone(), id, req, writer, label, replacement_proven).await {
         Ok(prepared) => prepared,
         Err(refused) => return Json(refused),
@@ -5462,6 +5490,7 @@ async fn update_written(
                 unproved_human,
                 expected_revision,
                 &edited_by,
+                restored_from,
             )
         })
         .await
@@ -5532,6 +5561,15 @@ struct PreparedUpdate {
     auto_disable_summary: Option<(String, String)>,
     /// Who saves it, when an agent does.
     edited_by: String,
+    restored_from: Option<u32>,
+}
+
+pub fn author_of(writer: WorkflowWriter, label: Option<&str>) -> crate::models::WorkflowAuthor {
+    let kind = match writer {
+        WorkflowWriter::Human => crate::models::WorkflowAuthorKind::Person,
+        WorkflowWriter::Agent => crate::models::WorkflowAuthorKind::Agent,
+    };
+    crate::models::WorkflowAuthor::new(kind, label)
 }
 
 /// Every check of a save, and the workflow it would write; nothing is
@@ -5663,12 +5701,23 @@ async fn prepare_update(
             ));
         }
     }
+    let other_stored = [existing.steps.clone(), existing.on_failure.clone()].concat();
+    // A revision's own marks are the server's: a line an agent wrote is still its own, even
+    // where a person typed the same one since.
+    let past: Vec<WorkflowStep> = if req.restored_from.is_some() {
+        let lists = req.steps.iter().chain(&req.on_failure);
+        lists.flatten().cloned().collect()
+    } else {
+        Vec::new()
+    };
     if let Some(steps) = req.steps.as_mut() {
-        mark_line_writers_among(steps, &existing.steps, &existing.on_failure, writer);
+        mark_line_writers_among(steps, &existing.steps, &other_stored, writer);
+        keep_past_marks(steps, &past);
         clear_stale_approvals(steps);
     }
     if let Some(on_failure) = req.on_failure.as_mut() {
-        mark_line_writers_among(on_failure, &existing.on_failure, &existing.steps, writer);
+        mark_line_writers_among(on_failure, &existing.on_failure, &other_stored, writer);
+        keep_past_marks(on_failure, &past);
         clear_stale_approvals(on_failure);
     }
 
@@ -5892,6 +5941,7 @@ async fn prepare_update(
 
     // A human save that proved nothing may only write approvals still stored.
     let unproved_human = writer == WorkflowWriter::Human && !replacement_proven;
+    let replaces = req.restored_from.is_some();
     let refs_changed = req.refs.is_some() || req.project_id.is_some();
     let mut updated = Workflow {
         refs: req.refs.unwrap_or(existing.refs),
@@ -5903,13 +5953,17 @@ async fn prepare_update(
         steps,
         actions: req.actions.unwrap_or(existing.actions),
         safety: req.safety.unwrap_or(existing.safety),
-        workspace_config: req.workspace_config.or(existing.workspace_config),
-        concurrency_limit: req.concurrency_limit.or(existing.concurrency_limit),
+        workspace_config: req
+            .workspace_config
+            .or(existing.workspace_config.filter(|_| !replaces)),
+        concurrency_limit: req
+            .concurrency_limit
+            .or(existing.concurrency_limit.filter(|_| !replaces)),
         concurrency_key: match req.concurrency_key {
             Some(key) => crate::workflows::concurrency::normalize_key(key),
             None => existing.concurrency_key,
         },
-        guards: req.guards.or(existing.guards),
+        guards: req.guards.or(existing.guards.filter(|_| !replaces)),
         artifacts: req.artifacts.unwrap_or(existing.artifacts),
         on_failure,
         exec_allowlist: req.exec_allowlist.unwrap_or(existing.exec_allowlist),
@@ -6022,6 +6076,7 @@ async fn prepare_update(
         was_enabled,
         auto_disable_summary,
         edited_by: label.unwrap_or_else(|| AN_AGENT.to_string()),
+        restored_from: req.restored_from,
     })
 }
 
@@ -6035,6 +6090,7 @@ fn write_prepared(
     unproved_human: bool,
     expected_revision: Option<Vec<rusqlite::types::Value>>,
     edited_by: &str,
+    restored_from: Option<u32>,
 ) -> anyhow::Result<(Option<bool>, Workflow)> {
     // The version kept for the review and the save go together, inside the
     // caller's transaction or not.
@@ -6046,6 +6102,7 @@ fn write_prepared(
         unproved_human,
         expected_revision,
         edited_by,
+        restored_from,
     );
     if written.is_err() {
         conn.execute_batch("ROLLBACK TO write_prepared")?;
@@ -6061,6 +6118,7 @@ fn write_prepared_in(
     unproved_human: bool,
     expected_revision: Option<Vec<rusqlite::types::Value>>,
     edited_by: &str,
+    restored_from: Option<u32>,
 ) -> anyhow::Result<(Option<bool>, Workflow)> {
     // A human turning it on has reviewed it: the record of why Kronn turned
     // it off goes.
@@ -6117,10 +6175,12 @@ fn write_prepared_in(
             }
         }
     }
+    let mut author = author_of(writer, by_agent.then_some(edited_by));
+    author.restored_from = restored_from;
     let saved = if by_agent {
-        crate::db::workflows::update_workflow_as_agent(conn, &w)?
+        crate::db::workflows::update_workflow_as_agent_by(conn, &w, &author)?
     } else {
-        crate::db::workflows::update_workflow(conn, &w)?
+        crate::db::workflows::update_workflow_by(conn, &w, &author)?
     };
     if saved && clear_record {
         crate::db::workflows::clear_auto_disabled(conn, &w.id)?;
@@ -8342,11 +8402,19 @@ async fn import_workflow_written(
                     w.created_at = current.created_at;
                     w.pinned = current.pinned;
                     w.retention = current.retention;
-                    if !crate::db::workflows::update_workflow(conn, &w)? {
+                    if !crate::db::workflows::update_workflow_by(
+                        conn,
+                        &w,
+                        &crate::models::WorkflowAuthor::import(),
+                    )? {
                         anyhow::bail!("The copy to update no longer exists");
                     }
                 } else {
-                    crate::db::workflows::insert_workflow(conn, &w)?;
+                    crate::db::workflows::insert_workflow_by(
+                        conn,
+                        &w,
+                        &crate::models::WorkflowAuthor::import(),
+                    )?;
                 }
                 crate::db::workflows::mark_auto_disabled(
                     conn,
@@ -8701,6 +8769,7 @@ pub async fn create_manual_run_coded(
     }
     let now = Utc::now();
     let run = WorkflowRun {
+        workflow_revision: None,
         outcome: None,
         id: run_id,
         workflow_id: wf.id.clone(),

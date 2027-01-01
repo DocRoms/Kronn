@@ -133,6 +133,16 @@ fn pin_fresh(
         let project_id = run.project_id.as_deref().or(workflow.project_id.as_deref());
         let deps = Deps::gather(tx, workflow, project_id)?;
         deps.store(tx, &run.id)?;
+        // The rows read above are the ones stored now: this is one transaction.
+        for id in deps.workflows.keys() {
+            if let Some(revision) = crate::db::workflow_revisions::current(tx, id)? {
+                rows::insert(tx, &run.id, rows::REVISION, id, &revision)?;
+            }
+        }
+        // The caller read this one before: it may have been saved since.
+        if let Some(revision) = crate::db::workflow_revisions::matching(tx, workflow)? {
+            rows::insert(tx, &run.id, rows::REVISION, &workflow.id, &revision)?;
+        }
         let covered = deps.profiles_of(profiles);
         for (key, snapshot) in &covered {
             rows::insert(
@@ -177,6 +187,15 @@ fn pin_fresh(
         rows::RUN_KIND,
         "",
         &serde_json::to_string(&header)?,
+    )?;
+    let revision = match rows::get(tx, &run.id, rows::REVISION, &workflow.id)? {
+        Some(revision) => Some(revision),
+        // Its parent froze it before revisions existed.
+        None => crate::db::workflow_revisions::matching(tx, workflow)?,
+    };
+    tx.execute(
+        "UPDATE workflow_runs SET workflow_revision_id = ?1 WHERE id = ?2",
+        rusqlite::params![revision, run.id],
     )?;
     Ok(Ok(workflow.clone()))
 }
@@ -1204,6 +1223,27 @@ mod tests {
         assert_eq!(live.prompt_template, "INJECTED prompt");
     }
 
+    /// The runner reads the workflow, then pins it: a save in between is not what runs.
+    #[tokio::test]
+    async fn a_run_names_the_revision_it_froze_and_not_a_later_one() {
+        let db = seeded().await;
+        let named = db
+            .with_conn(|conn| {
+                let frozen = crate::db::workflows::get_workflow(conn, "parent")?.unwrap();
+                let mut saved = frozen.clone();
+                saved.name = "Saved since".into();
+                crate::db::workflows::update_workflow(conn, &saved)?;
+                let late = run("late", "parent");
+                crate::db::workflows::insert_run(conn, &late)?;
+                let pinned = pin_or_load(conn, &frozen, &late)?.expect("pinned");
+                let stored = crate::db::workflows::get_run(conn, "late")?.unwrap();
+                Ok((pinned.name == frozen.name, stored.workflow_revision))
+            })
+            .await
+            .unwrap();
+        assert_eq!(named, (true, Some(1)));
+    }
+
     #[tokio::test]
     async fn a_child_run_inherits_its_parents_pinned_dependencies() {
         let db = seeded().await;
@@ -1251,6 +1291,27 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(step.prompt_template, "APPROVED child");
+
+        let revision = |id: &'static str| {
+            db.with_conn(move |conn| Ok(crate::db::workflows::get_run(conn, id)?.unwrap()))
+        };
+        assert_eq!(revision("run-1").await.unwrap().workflow_revision, Some(1));
+        assert_eq!(
+            revision("child-run").await.unwrap().workflow_revision,
+            Some(1),
+            "the one its parent froze, not the agent's second one"
+        );
+        let past = db
+            .with_conn(|conn| {
+                crate::db::workflow_revisions::list(
+                    conn,
+                    "child",
+                    crate::db::workflow_revisions::Reader::Any,
+                )
+            })
+            .await
+            .unwrap();
+        assert_eq!(past.len(), 2);
     }
 
     #[tokio::test]

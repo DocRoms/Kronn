@@ -4293,6 +4293,7 @@ mod tests {
                 crate::db::workflows::insert_run(
                     conn,
                     &crate::models::WorkflowRun {
+                        workflow_revision: None,
                         outcome: None,
                         id: "batch-stop".into(),
                         workflow_id: "qp:qp-stop".into(),

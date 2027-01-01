@@ -37,6 +37,7 @@ Release notes for 0.9.3 and earlier are available in the
 - Artifacts: a page can play video and sound when its author allows it, revision by revision; its header says so. (KT-2062)
 - Artifacts: « Split into files » in the menu of an old, heavy page shows what would move, then makes a new revision that looks the same. Agents have it too. (KT-2076)
 - Artifacts: data written with more than 1 MB of files in base64 is accepted, with a notice that says to put them in the library. (#893)
+- Workflows: every save is kept as a version, with who made it. The Versions panel of a workflow compares one with the version before it or with the present one, script by script, and puts it back; a run says which version it executed, sub-workflows included. Approvals withdrawn since never come back with an old version. Agents read them with `workflow_get({revision})`. How many are kept is in Settings › System › Database. (KT-2522, #1237)
 
 ### Changed
 

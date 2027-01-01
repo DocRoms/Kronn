@@ -697,6 +697,13 @@ pub const BRIDGE_ROUTES: &[BridgeRoute] = &[
     r("PATCH", "/api/workflows/{id}/step", Write, &[("id", W)]),
     r("GET", "/api/workflows/{id}/export", Read, &[("id", W)]),
     r("GET", "/api/workflows/{id}/readiness", Read, &[("id", W)]),
+    r("GET", "/api/workflows/{id}/revisions", Read, &[("id", W)]),
+    r(
+        "GET",
+        "/api/workflows/{id}/revisions/{revision}",
+        Read,
+        &[("id", W)],
+    ),
     r("GET", "/api/workflows/{id}/runs", Read, &[("id", W)]),
     r(
         "GET",
@@ -3314,7 +3321,10 @@ const REDACTED_RELATION_LISTS: &[&str] = &["discussion_ids", "disc_ids"];
 
 /// Responses a token gets whole or not at all.
 pub fn scoped_whole_or_refused(route: &BridgeRoute) -> bool {
-    route.pattern == "/api/workflows/{id}/export"
+    matches!(
+        route.pattern,
+        "/api/workflows/{id}/export" | "/api/workflows/{id}/revisions/{revision}"
+    )
 }
 
 /// Counts known to pair with a list, besides the `<list>_count`,

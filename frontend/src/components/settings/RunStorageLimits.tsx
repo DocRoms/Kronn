@@ -9,6 +9,7 @@ export interface RunStorageLimitValues {
   keepLastRuns: number;
   scheduledDays: number;
   stepOutputMaxKib: number;
+  revisionsKept: number;
 }
 
 interface Props {
@@ -19,12 +20,13 @@ interface Props {
   onError: (error: unknown) => void;
 }
 
-type Field = 'run_payload_keep_last_runs' | 'run_payload_scheduled_days' | 'run_step_output_max_kib';
+type Field = 'run_payload_keep_last_runs' | 'run_payload_scheduled_days' | 'run_step_output_max_kib' | 'workflow_revisions_kept';
 
 const KEEP_LAST = [10, 25, 50, 100, 200, 0];
 const SCHEDULED_DAYS = [7, 14, 30, 60, 90, 0];
 const STEP_MAX_KIB = [64, 256, 1024, 4096, 0];
-const SUGGESTED = { keepLastRuns: 50, scheduledDays: 30, stepOutputMaxKib: 256 };
+const REVISIONS = [20, 50, 100, 500, 0];
+const SUGGESTED = { keepLastRuns: 50, scheduledDays: 30, stepOutputMaxKib: 256, revisionsKept: 100 };
 
 /** The offered values, plus the stored one when it was set by hand. */
 function withCurrent(options: number[], current: number | undefined): number[] {
@@ -91,6 +93,11 @@ export function RunStorageLimits({ values: current, onChange, t, onError }: Prop
             ? t('config.runStepOutputMax.suggested', formatBytes(value * 1024))
             : formatBytes(value * 1024),
       t('config.runStepOutputMaxHint'))}
+      {select('revisionsKept', 'workflow_revisions_kept', t('config.workflowRevisionsKept'), REVISIONS, value =>
+        value === 0
+          ? t('config.runPayloadNoLimit')
+          : tp(value === SUGGESTED.revisionsKept ? 'config.workflowRevisionsKept.suggested' : 'config.workflowRevisionsKept.versions', value),
+      t('config.workflowRevisionsKeptHint'))}
     </>
   );
 }

@@ -169,7 +169,7 @@ describe('DiskBackups', () => {
 });
 
 describe('RunStorageLimits', () => {
-  const values = { keepLastRuns: 50, scheduledDays: 30, stepOutputMaxKib: 256 };
+  const values = { keepLastRuns: 50, scheduledDays: 30, stepOutputMaxKib: 256, revisionsKept: 100 };
 
   it('saves one bound and rolls it back when the server refuses', async () => {
     const onChange = vi.fn();
@@ -184,7 +184,7 @@ describe('RunStorageLimits', () => {
   });
 
   it('keeps a value set by hand among the options', () => {
-    render(<RunStorageLimits values={{ ...values, scheduledDays: 45 }} onChange={vi.fn()} t={t} onError={vi.fn()} />);
+    render(<RunStorageLimits values={{ ...values, scheduledDays: 45, revisionsKept: 100 }} onChange={vi.fn()} t={t} onError={vi.fn()} />);
     const select = screen.getByTestId('run-storage-run_payload_scheduled_days') as HTMLSelectElement;
     expect(select.value).toBe('45');
     expect(Array.from(select.options).map(option => option.value)).toEqual(['7', '14', '30', '45', '60', '90', '0']);

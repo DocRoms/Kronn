@@ -623,7 +623,8 @@ Discussion principals can call `workflow_list`, `workflow_get`,
 writes are scoped to general workflows plus the current discussion's project.
 Create inherits that project unless an explicit null requests a general draft.
 Update preserves the existing project and all omitted fields; supplied arrays
-replace their stored array. Workers and workflow Agent steps cannot use this
+replace their stored array. `workflow_get({revision})` reads past versions,
+scoped like the present one. Workers and workflow Agent steps cannot use this
 authoring surface. [src: file: backend/src/api/agent_workflow_tools.rs#execute_workflow_tool]
 
 Authoring always leaves the workflow disabled. Updating an enabled workflow
@@ -632,7 +633,7 @@ disabled draft. Neither enabling, triggering nor deletion is exposed here.
 Cron and Tracker drafts default to concurrency 1. The existing workflow HTTP
 handlers validate steps, references, allowlists and stored command bindings.
 [src: file: backend/src/api/agent_workflow_tools.rs#draft_patch]
-[src: file: backend/src/api/agent_workflow_tools.rs:267-269#enabled]
+[src: file: backend/src/api/agent_workflow_tools.rs:298-300#enabled]
 [src: file: backend/src/api/workflows.rs:4576-4643#validate_step_references]
 
 The canonical schema lives in `workflow_step_schema.json`. MCP reads the complete

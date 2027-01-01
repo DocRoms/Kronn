@@ -474,6 +474,7 @@ export function SettingsPage({
         keepLastRuns: cfg.run_payload_keep_last_runs ?? 50,
         scheduledDays: cfg.run_payload_scheduled_days ?? 30,
         stepOutputMaxKib: cfg.run_step_output_max_kib ?? 256,
+        revisionsKept: cfg.workflow_revisions_kept ?? 100,
       });
     }
     return cfg;

@@ -304,6 +304,7 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionDef[] = [
       { label: 'config.runPayloadKeepLast', also: ['config.runPayloadScheduledHint'] },
       'config.runPayloadScheduledDays',
       { label: 'config.runStepOutputMax', also: ['config.runStepOutputMaxHint'] },
+      { label: 'config.workflowRevisionsKept', also: ['config.workflowRevisionsKeptHint'] },
       'config.export', 'config.dbBackup', 'config.import',
     ],
     anchors: ['run-payload-retention'],

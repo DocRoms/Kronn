@@ -1291,6 +1291,7 @@ Kronn keeps every saved version of a custom skill and of a Quick Prompt. An Agen
 - `skill_get({skill_id})` returns a custom skill with its `versions` (`version_index`, `created_at`, `current`; newest first, no body). `skill_get({skill_id: "custom-x@N"})` returns version N whole. Builtin skills have no versions.
 - `qp_get({qp_id})` returns a Quick Prompt with its `versions`; `qp_get({qp_id, version: N})` returns version N whole (template, variables, bindings as saved then). Each save of a Quick Prompt adds a version; v1 is its creation.
 - `workflow_get` returns each step's `shadows` when it has some.
+- Every save of a workflow is a revision. `workflow_get({workflow_id, revision: 0})` lists them, newest first: number, author, what changed (`changed`), how many kept runs executed it. `revision: N` returns that one: its `definition`, where a script or a prompt is `{"file": path}`, and their text in `contents`. A run names its own in `workflow_revision`. Read the last revisions before editing a workflow that stopped working. To go back, save the older text with `workflow_update`; the restore button is a human's.
 - A project's skill or Quick Prompt, and its versions, are read only where that project is in reach (the room's or workflow's project, or a project a human granted). Restoring a skill version or deleting a Quick Prompt version is a human action in its version history; no agent tool does it.
 
 ### Writing a skill

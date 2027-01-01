@@ -15,6 +15,10 @@ pub const RUN_KIND: &str = "run";
 /// Pin kind of a Quick API.
 pub const QUICK_API: &str = "quick_api";
 
+/// The revision of each workflow the run froze (KT-2522): the resource is the workflow, the
+/// content its revision's id.
+pub const REVISION: &str = "workflow_revision";
+
 pub fn has_pin(conn: &Connection, run_id: &str) -> Result<bool> {
     Ok(conn
         .query_row(

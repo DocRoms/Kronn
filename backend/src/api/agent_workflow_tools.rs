@@ -28,10 +28,10 @@ pub(super) fn declarations() -> Vec<Value> {
     editable["workflow_id"] = json!({"type":"string"});
     [
         ("workflow_list", "List accessible workflows, 30 at a time. `query` (name, project, id) avoids a duplicate.", json!({"query":{"type":"string"},"limit":{"type":"integer"},"offset":{"type":"integer"}}), json!([])),
-        ("workflow_get", "Read a whole workflow before editing it; an update keeps omitted fields.", json!({"workflow_id":{"type":"string"}}), json!(["workflow_id"])),
+        ("workflow_get", "Read a workflow before editing it.", json!({"workflow_id":{"type":"string"},"revision":{"type":"integer","description":"Past one; 0 lists"}}), json!(["workflow_id"])),
         ("workflow_step_schema", "Read the authoring contract before authoring: required fields per step type and `authoring_doctrine` (which step type to prefer). Then step_type returns that type's whole contract and example; section returns a shared contract.", json!({"step_type":{"type":"string"},"section":{"type":"string","enum":["template_vars","data_pipeline_contract","authoring_doctrine"]}}), json!([])),
         ("workflow_create_draft", "Save a disabled workflow for human review. Never runs or enables it. Read `authoring_doctrine` (workflow_step_schema) before composing, then tool_manual. Its kronn_readiness says if it can start.", create, json!(["name","trigger","steps"])),
-        ("workflow_update", "Patch a disabled workflow; omitted fields and project stay. An enabled one must first be disabled in the Workflows UI. Read workflow_get before replacing steps, and `authoring_doctrine` (workflow_step_schema) before changing them.", editable, json!(["workflow_id"])),
+        ("workflow_update", "Patch a disabled workflow; omitted fields and project stay. An enabled one must first be disabled in the Workflows UI. Read workflow_get and `authoring_doctrine` (workflow_step_schema) before changing steps.", editable, json!(["workflow_id"])),
     ].into_iter().map(|(name,description,properties,required)| json!({"type":"function","function":{"name":name,"description":description,"parameters":{"type":"object","properties":properties,"required":required}}})).collect()
 }
 
@@ -161,6 +161,26 @@ fn draft_patch(
 }
 
 impl KronnToolExecutor {
+    /// A past revision (KT-2522), or the list for 0. The caller checked the scope.
+    async fn read_workflow_revision(
+        &self,
+        call: &ToolCall,
+        id: String,
+        revision: u32,
+        full: bool,
+    ) -> ToolOutcome {
+        use crate::api::workflow_revisions as revisions;
+        use crate::db::workflow_revisions::Reader;
+        let state = self.state.clone();
+        let reader = if full { Reader::Any } else { Reader::Scoped };
+        if revision == 0 {
+            let Json(found) = revisions::list_as(state, id, reader).await;
+            return unwrap_api(call, found.success, found.data, found.error);
+        }
+        let Json(found) = revisions::get_as(state, id, revision, reader).await;
+        unwrap_api(call, found.success, found.data, found.error)
+    }
+
     pub(super) async fn execute_workflow_tool(&self, call: &ToolCall) -> ToolOutcome {
         if self.worker_room || self.workflow_run_id.is_some() {
             return fail(
@@ -261,6 +281,17 @@ impl KronnToolExecutor {
                         "Workflow is not available in this discussion's scope; use workflow_list",
                     ),
                 };
+                if call.name == "workflow_get" && !call.arguments["revision"].is_null() {
+                    let Some(revision) = call.arguments["revision"]
+                        .as_u64()
+                        .and_then(|revision| u32::try_from(revision).ok())
+                    else {
+                        return fail(call, "revision is a number; 0 lists them");
+                    };
+                    return self
+                        .read_workflow_revision(call, saved.id, revision, full)
+                        .await;
+                }
                 if call.name == "workflow_get" {
                     let mut body = json!(saved);
                     body["kronn_readiness"] = json!(readiness);

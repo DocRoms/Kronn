@@ -10,7 +10,7 @@ import { detailPanelDomId } from './useDetailPanel';
  *  exporting an object breaks Fast Refresh (react/only-export-components). */
 const DETAIL_PANELS = {
   discussion: ['settings', 'access', 'plan', 'assets', 'notes', 'git', 'terminal'],
-  workflow: ['details'],
+  workflow: ['details', 'versions'],
   project: ['properties', 'audits'],
   task: ['activity'],
   artifact: ['sync', 'details'],

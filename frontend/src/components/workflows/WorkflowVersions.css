@@ -1,0 +1,13 @@
+.wf-versions-facts {
+  margin: var(--kr-sp-2) 0 0;
+  color: var(--kr-text-muted);
+  font-size: var(--kr-fs-xs);
+  overflow-wrap: anywhere;
+}
+.wf-versions-compare {
+  display: flex;
+  flex-direction: column;
+  gap: var(--kr-sp-3);
+  min-width: 0;
+  margin: var(--kr-sp-3) 0;
+}

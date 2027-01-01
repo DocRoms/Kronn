@@ -56,6 +56,8 @@ pub struct RetentionDays {
     /// `server.interrupted_worktree_ttl_days`: past it, an Interrupted run
     /// without a worktree is abandoned too (`0` = never).
     pub interrupted_ttl_days: u32,
+    /// Revisions each workflow keeps (`0` = all).
+    pub revisions_kept: u32,
 }
 
 impl RetentionDays {
@@ -67,6 +69,7 @@ impl RetentionDays {
         scheduled_keep_last: 0,
         scheduled_days: 0,
         interrupted_ttl_days: 0,
+        revisions_kept: 0,
     };
 
     pub fn from_config(server: &ServerConfig) -> Self {
@@ -77,6 +80,7 @@ impl RetentionDays {
             scheduled_keep_last: server.run_payload_keep_last_runs,
             scheduled_days: server.run_payload_scheduled_days,
             interrupted_ttl_days: server.interrupted_worktree_ttl_days,
+            revisions_kept: server.workflow_revisions_kept,
         }
     }
 }
@@ -318,6 +322,11 @@ pub async fn run_pass(
         }
     }
     update(|p| p.deleted = report.deleted as u64);
+    // After the runs: a revision is kept for the runs that executed it.
+    if days.revisions_kept > 0 {
+        db.with_conn(move |conn| crate::db::workflow_revisions::prune(conn, days.revisions_kept))
+            .await?;
+    }
     Ok(report)
 }
 

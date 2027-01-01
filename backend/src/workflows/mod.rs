@@ -151,7 +151,13 @@ impl WorkflowEngine {
             let wf_clone = wf.clone();
             let db2 = self.db().clone();
             match db2
-                .with_conn(move |conn| crate::db::workflows::update_workflow(conn, &wf_clone))
+                .with_conn(move |conn| {
+                    crate::db::workflows::update_workflow_by(
+                        conn,
+                        &wf_clone,
+                        &crate::models::WorkflowAuthor::system("repair"),
+                    )
+                })
                 .await
             {
                 Ok(false) => {
@@ -471,6 +477,7 @@ impl WorkflowEngine {
             );
         }
         let mut run = WorkflowRun {
+            workflow_revision: None,
             outcome: None,
             id: run_id,
             workflow_id: wf.id.clone(),
@@ -791,6 +798,7 @@ mod tests {
 
     fn failed_run(id: &str, workflow_id: &str, output: &str, minutes_ago: i64) -> WorkflowRun {
         let mut run = WorkflowRun {
+            workflow_revision: None,
             outcome: None,
             id: id.into(),
             workflow_id: workflow_id.into(),
@@ -1090,6 +1098,7 @@ mod tests {
         let mut wf = scheduled_workflow("wf-tracker-limit", WorkflowTrigger::Manual, 0);
         wf.concurrency_limit = Some(1);
         let mut active = crate::models::WorkflowRun {
+            workflow_revision: None,
             outcome: None,
             id: "run-active".into(),
             workflow_id: wf.id.clone(),
@@ -1496,6 +1505,7 @@ mod tests {
     fn workflow_run_initial_state() {
         let now = Utc::now();
         let run = WorkflowRun {
+            workflow_revision: None,
             outcome: None,
             id: Uuid::new_v4().to_string(),
             workflow_id: "wf-123".into(),
@@ -1549,6 +1559,7 @@ mod tests {
             "issue_number": 42,
         });
         let run = WorkflowRun {
+            workflow_revision: None,
             outcome: None,
             id: "test-id".into(),
             workflow_id: "wf-1".into(),

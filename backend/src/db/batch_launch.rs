@@ -157,6 +157,7 @@ pub fn create_batch_run_with_launch_settings(
         .flatten();
 
     let run = WorkflowRun {
+        workflow_revision: None,
         outcome: None,
         id: run_id.clone(),
         // Batch runs are not tied to a saved Workflow — reuse the QP id as the

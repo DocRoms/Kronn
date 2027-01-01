@@ -585,11 +585,18 @@ impl KronnToolExecutor {
                 only(args, &["name", "kind"]),
             ),
             "workflow_list" => get("/api/workflows", Vec::new(), None),
-            "workflow_get" => get(
-                "/api/workflows/{id}",
-                vec![("id".into(), id("workflow_id"))],
-                None,
-            ),
+            "workflow_get" => {
+                let mut path = vec![("id".into(), id("workflow_id"))];
+                match args["revision"].as_u64() {
+                    None => get("/api/workflows/{id}", path, None),
+                    // The answer is scoped as its own route: a revision's id is no workflow's.
+                    Some(0) => get("/api/workflows/{id}/revisions", path, None),
+                    Some(revision) => {
+                        path.push(("revision".into(), revision.to_string()));
+                        get("/api/workflows/{id}/revisions/{revision}", path, None)
+                    }
+                }
+            }
             _ => None,
         };
         request.map(|request| GateRequest {

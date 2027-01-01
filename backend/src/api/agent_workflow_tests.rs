@@ -57,6 +57,31 @@ async fn workflow_authoring_creates_a_disabled_draft_and_preserves_omitted_field
     let got = call(&executor, "workflow_get", json!({"workflow_id":id})).await;
     assert!(got.ok);
     assert_eq!(got.content, updated.content);
+    let past = call(
+        &executor,
+        "workflow_get",
+        json!({"workflow_id":id,"revision":0}),
+    )
+    .await;
+    assert!(past.ok, "{}", past.content);
+    assert_eq!(past.content[0]["author_kind"], "agent", "{}", past.content);
+    assert_eq!(past.content[0]["changed"], json!(["workflow.json"]));
+    let first = call(
+        &executor,
+        "workflow_get",
+        json!({"workflow_id":id,"revision":1}),
+    )
+    .await;
+    assert!(first.content["definition"]["steps"].is_array());
+    for bad in [json!(-1), json!("1"), json!(9)] {
+        let refused = call(
+            &executor,
+            "workflow_get",
+            json!({"workflow_id":id,"revision":bad}),
+        )
+        .await;
+        assert!(!refused.ok, "{bad}");
+    }
     let cleared = call(
         &executor,
         "workflow_update",
@@ -410,4 +435,50 @@ async fn routed_data_draft_warns_without_blocking_and_update_clears_the_warning(
     assert!(fixed.ok, "{}", fixed.content);
     let warnings = &fixed.content["kronn_readiness"]["warnings"];
     assert!(warnings.is_null() || warnings == &json!([]), "{warnings}");
+}
+
+/// KT-2522: a past version is scoped like the present one, whatever it is asked through.
+#[tokio::test]
+async fn a_past_version_naming_another_projects_workflow_is_refused() {
+    let state = super::super::quick_prompt_tests::state_with_prompts().await;
+    let executor = KronnToolExecutor::new(state.clone(), Some("room-a".into()));
+    let workflow = |id: &str, project: &str, steps: Value| -> crate::models::Workflow {
+        serde_json::from_value(json!({
+            "id": id, "name": id, "project_id": project, "trigger": {"type":"Manual"},
+            "steps": steps, "actions": [], "safety": {}, "enabled": false,
+            "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z"
+        }))
+        .unwrap()
+    };
+    let calls =
+        json!([{"name":"call","step_type":{"type":"SubWorkflow"},"sub_workflow_id":"theirs"}]);
+    let alone =
+        json!([{"name":"seed","step_type":{"type":"JsonData"},"json_data_payload":{"n":1}}]);
+    let versions = [
+        workflow("ours", "a", calls),
+        workflow("ours", "a", alone.clone()),
+    ];
+    let theirs = workflow("theirs", "b", alone);
+    state
+        .db
+        .with_conn(move |conn| {
+            crate::db::workflows::insert_workflow(conn, &theirs)?;
+            crate::db::workflows::insert_workflow(conn, &versions[0])?;
+            crate::db::workflows::update_workflow(conn, &versions[1])
+        })
+        .await
+        .unwrap();
+    let read = |revision: u32| {
+        let arguments = json!({"workflow_id":"ours","revision":revision});
+        call(&executor, "workflow_get", arguments)
+    };
+    assert_eq!(read(0).await.content.as_array().map(Vec::len), Some(2));
+    let second = read(2).await;
+    assert!(second.ok, "{}", second.content);
+    let first = read(1).await;
+    assert!(
+        !first.ok && !first.content.to_string().contains("theirs"),
+        "{}",
+        first.content
+    );
 }

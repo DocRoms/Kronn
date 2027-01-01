@@ -2234,11 +2234,12 @@ fn import_document(
             let local = crate::db::workflows::list_workflows(conn)?;
             crate::api::workflows::validate_imported_sub_workflow_graph(&resource, &local)
                 .map_err(anyhow::Error::msg)?;
+            let author = crate::models::WorkflowAuthor::import();
             if existing_id.is_some() {
-                crate::db::workflows::update_workflow(conn, &resource)?;
+                crate::db::workflows::update_workflow_by(conn, &resource, &author)?;
             } else {
                 resource.created_at = now;
-                crate::db::workflows::insert_workflow(conn, &resource)?;
+                crate::db::workflows::insert_workflow_by(conn, &resource, &author)?;
             }
             crate::db::workflows::mark_auto_disabled(
                 conn,

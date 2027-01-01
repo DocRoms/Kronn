@@ -1398,6 +1398,7 @@ mod tests {
         finished: Option<chrono::DateTime<Utc>>,
     ) -> WorkflowRun {
         WorkflowRun {
+            workflow_revision: None,
             outcome: None,
             id: Uuid::new_v4().to_string(),
             workflow_id: "wf-1".into(),

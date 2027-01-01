@@ -171,6 +171,7 @@ fn project_workflow() -> crate::models::Workflow {
 
 fn workflow_run(id: &str, project: Option<&str>) -> crate::models::WorkflowRun {
     crate::models::WorkflowRun {
+        workflow_revision: None,
         id: id.into(),
         workflow_id: WORKFLOW.into(),
         status: RunStatus::Running,

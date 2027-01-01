@@ -369,6 +369,7 @@ const OPEN_ON_PURPOSE: &[(&str, &str)] = &[
     // KT-1990: the Artifacts a person made from a run's executions.
     ("DELETE", "/api/workflow-runs/{run_id}/step-artifacts"),
     ("DELETE", "/api/workflows/{id}"),
+    ("DELETE", "/api/workflows/{id}/revisions/{revision}"),
     ("DELETE", "/api/workflows/{id}/runs"),
     ("DELETE", "/api/workflows/{id}/runs/{run_id}"),
     ("DELETE", "/api/workflows/{id}/runs/{run_id}/test-worktree"),

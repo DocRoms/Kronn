@@ -301,7 +301,7 @@ needs human intervention offers **Resume**. These rows produce no Recent entry.
 | --- | --- |
 | Discussion or room | A failed target keeps its trigger and the remaining prompt chain. Manual retry addresses only this dispatch. The bell asks before replaying a turn unless its error card explicitly reports zero tool rounds. Archived, superseded and worker-owned turns stay out, and so does a refusal 24 hours after it happened or after its announced reset. [src: file: backend/src/db/agent_dispatch.rs:520#enqueue_retry] [src: file: backend/src/api/activity/quota.rs:128#turns] |
 | Workflow and sub-workflow | The parent resumes its waiting step. The pinned leaf identifies the agent and model. A timer or a provider probe can wake the run. Exhausted retries require a person. [src: file: backend/src/workflows/quota_wait.rs:376#waiting_leaf] [src: file: backend/src/workflows/quota_wait.rs:633#NoResetTime] |
-| Workflow batch | Only a batch refused on every item for quota gives its parent a wait. The bell reads the item target and resumes the parent. A standalone or partial batch has no single-item checkpoint here. Retrying the whole batch would replay successful items. [src: file: backend/src/workflows/batch_step.rs:218#quota_wait_of_batch] [src: file: backend/src/db/batch_launch.rs:436#retry_batch_run] |
+| Workflow batch | Only a batch refused on every item for quota gives its parent a wait. The bell reads the item target and resumes the parent. A standalone or partial batch has no single-item checkpoint here. Retrying the whole batch would replay successful items. [src: file: backend/src/workflows/batch_step.rs:218#quota_wait_of_batch] [src: file: backend/src/db/batch_launch.rs:431-437#retry_batch_run] |
 | Worker waiting briefly | The timer owns one pending dispatch. The operator can advance that same job once. [src: file: backend/src/api/discussions/agent_fallback.rs:729#wait_for_announced_reset] [src: file: backend/src/api/activity/quota.rs:396-399#prepare_worker] |
 | Escalated worker | The reset sweep or a provider probe reassigns the original worker. The operator route checks the current dispatch and derives the selection from the execution. [src: file: backend/src/db/orchestration.rs:3618#executions_past_quota_reset] [src: file: backend/src/api/orchestration.rs:1849#resume_quota_escalation_after_probe] [src: file: backend/src/api/activity/quota.rs:464-465#resume_worker] |
 | Interrupted worker | When no fallback took over, a pending worker recovery resumes the same execution manually. [src: file: backend/src/api/discussions/runtime.rs:1984#worker_refusal_diagnostic] [src: file: backend/src/api/orchestration.rs:21911#resume_execution] |
@@ -455,10 +455,10 @@ long-lived right pane so their internal scroll areas remain stable.
 Automation has no additional page-title band: the selected workflow, Quick
 Prompt, Quick API or Quick Exec header, drawn by `DetailHeader`, is the single
 visible content header.
-`[src: file: frontend/src/components/workflows/WorkflowDetail.tsx:2031#DetailHeader]`
-`[src: file: frontend/src/pages/WorkflowsPage.tsx:4112#DetailHeader]`
-`[src: file: frontend/src/pages/WorkflowsPage.tsx:4624#DetailHeader]`
-`[src: file: frontend/src/pages/WorkflowsPage.tsx:5058#DetailHeader]`
+`[src: file: frontend/src/components/workflows/WorkflowDetail.tsx:2034#DetailHeader]`
+`[src: file: frontend/src/pages/WorkflowsPage.tsx:4116#DetailHeader]`
+`[src: file: frontend/src/pages/WorkflowsPage.tsx:4628#DetailHeader]`
+`[src: file: frontend/src/pages/WorkflowsPage.tsx:5062#DetailHeader]`
 
 The Projects initial loading state keeps the complete master/detail shell
 mounted. The page passes `loadState` to the list shell, which shows its loader
@@ -768,7 +768,7 @@ is about, never a secret. `GET /api/workflows/{id}/runs?state_key=ticketKey&stat
 returns the newest run carrying that entry, whether it was seeded or written by
 a step, without reading any step output.
 `[src: file: backend/src/api/workflows.rs#validate_initial_run_state]`
-`[src: file: backend/src/api/workflows.rs:9772-9786#list_runs_by_state_visible]`
+`[src: file: backend/src/api/workflows.rs:9855-9869#list_runs_by_state_visible]`
 `[src: file: backend/src/db/workflows.rs#list_runs_by_state_visible]`
 
 **6. Rollback / `on_failure`.** `Workflow.on_failure: Vec<WorkflowStep>` — a separate step list that fires **only** when the run terminates with `RunStatus::Failed`. Skipped on `Cancelled`, `StoppedByGuard`, and Gate `reject`. Templates `{{failed_step.name}}` and `{{failed_step.output}}` are exposed inside on_failure prompts. Migration `041_workflow_on_failure.sql`. The wizard rejects `Gate` inside the rollback list (Notify + Agent + ApiCall accepted).

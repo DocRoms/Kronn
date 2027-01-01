@@ -2096,6 +2096,7 @@ fn workflows_pinned_roundtrip() {
 pub fn sample_run(id: &str, workflow_id: &str) -> WorkflowRun {
     let now = Utc::now();
     WorkflowRun {
+        workflow_revision: None,
         outcome: None,
         id: id.into(),
         workflow_id: workflow_id.into(),
@@ -3732,6 +3733,7 @@ fn workflow_runs_delete_all() {
 fn sample_batch_run(id: &str, qp_id: &str, total: u32) -> WorkflowRun {
     let now = Utc::now();
     WorkflowRun {
+        workflow_revision: None,
         outcome: None,
         id: id.into(),
         workflow_id: format!("qp:{}", qp_id),

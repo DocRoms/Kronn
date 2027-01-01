@@ -146,6 +146,8 @@
 }
 
 .ui-diff-text {
+  /* An empty line is still a line. */
+  min-height: 1lh;
   padding-inline-end: var(--kr-space-3);
   white-space: pre-wrap;
   overflow-wrap: anywhere;

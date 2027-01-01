@@ -1325,6 +1325,7 @@ pub(crate) async fn get_server_config(
         run_payload_retention_days: config.server.run_payload_retention_days,
         run_payload_keep_last_runs: config.server.run_payload_keep_last_runs,
         run_payload_scheduled_days: config.server.run_payload_scheduled_days,
+        workflow_revisions_kept: config.server.workflow_revisions_kept,
         run_step_output_max_kib: config.server.run_step_output_max_kib,
         disk_launch_min_free_gib: config.server.disk_launch_min_free_gib,
         disk_sweep_idle_hours: config.server.disk_sweep_idle_hours,
@@ -1434,6 +1435,9 @@ pub(crate) async fn set_server_config(
     }
     if let Some(runs) = req.run_payload_keep_last_runs {
         config.server.run_payload_keep_last_runs = runs;
+    }
+    if let Some(kept) = req.workflow_revisions_kept {
+        config.server.workflow_revisions_kept = kept;
     }
     if let Some(days) = req.run_payload_scheduled_days {
         config.server.run_payload_scheduled_days = days;
@@ -3557,7 +3561,8 @@ pub async fn do_import_db(
                 }
             }
             for (w, disabled_because) in &workflows {
-                if let Err(e) = crate::db::workflows::insert_workflow(&tx, w) {
+                let author = crate::models::WorkflowAuthor::import();
+                if let Err(e) = crate::db::workflows::insert_workflow_by(&tx, w, &author) {
                     tracing::warn!("Import workflow error: {e}");
                     continue;
                 }

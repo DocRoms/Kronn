@@ -492,6 +492,7 @@ async fn insert_workflow_run(state: &crate::AppState, steps: Vec<WorkflowStep>) 
         updated_at: now,
     };
     let run = WorkflowRun {
+        workflow_revision: None,
         outcome: None,
         id: "run-1".into(),
         workflow_id: "wf-team".into(),
