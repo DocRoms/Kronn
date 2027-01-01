@@ -3518,6 +3518,10 @@ pub struct ActiveRunSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub waiting_step: Option<String>,
+    /// Which wait that is: the same Gate reached again is another one (KT-2774).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub wait_id: Option<String>,
 }
 
 /// What a `WaitingQuota` run is parked on.

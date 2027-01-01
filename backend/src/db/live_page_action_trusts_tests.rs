@@ -767,11 +767,9 @@ fn moving_the_page_to_another_project_invalidates_the_approval() {
     assert!(!state(&conn, ACTION).active);
 }
 
-#[test]
-fn a_replaced_quick_api_invalidates_the_approval_through_the_shared_revision() {
-    let conn = connection();
+fn quick_api() -> crate::models::QuickApi {
     let now = Utc::now();
-    let mut api = crate::models::QuickApi {
+    crate::models::QuickApi {
         id: "qa-move".into(),
         pinned: false,
         name: "Move".into(),
@@ -795,7 +793,13 @@ fn a_replaced_quick_api_invalidates_the_approval_through_the_shared_revision() {
         directive_ids: vec![],
         created_at: now,
         updated_at: now,
-    };
+    }
+}
+
+#[test]
+fn a_replaced_quick_api_invalidates_the_approval_through_the_shared_revision() {
+    let conn = connection();
+    let mut api = quick_api();
     crate::db::quick_apis::insert_quick_api(&conn, &api).unwrap();
     let mut workflow = workflow();
     workflow.steps[0].step_type = StepType::ApiCall;
@@ -1030,6 +1034,10 @@ fn an_approval_follows_the_workflows_a_workflow_calls() {
         elsewhere.project_id = Some("proj-b".into());
         let looping = calling("wf-deep", Some((StepType::TriggerWorkflow, "wf-move")));
         let missing = calling("wf-deep", Some((StepType::SubWorkflow, "wf-none")));
+        let computed = calling(
+            "wf-deep",
+            Some((StepType::TriggerWorkflow, "{{vars.child}}")),
+        );
         for (deep, expected) in [
             (agent, Refusal::AgentStep),
             (off, Refusal::WorkflowDisabled),
@@ -1037,11 +1045,31 @@ fn an_approval_follows_the_workflows_a_workflow_calls() {
             (elsewhere, Refusal::CrossProject),
             (looping, Refusal::WorkflowChain),
             (missing, Refusal::TargetMissing),
+            (computed, Refusal::ComputedTarget),
         ] {
             store(&conn, &deep);
             assert_eq!(eligibility(&conn), Some(expected), "{step_type:?}");
         }
     }
+}
+
+/// An API that only a called workflow uses, edited then put back, still counts.
+#[test]
+fn an_api_of_a_called_workflow_edited_then_put_back_withdraws_the_approval() {
+    let conn = connection();
+    setup_calls(&conn, StepType::SubWorkflow);
+    let api = quick_api();
+    crate::db::quick_apis::insert_quick_api(&conn, &api).unwrap();
+    let mut deep = calling("wf-deep", None);
+    deep.steps[0].step_type = StepType::ApiCall;
+    deep.steps[0].quick_api_id = Some(api.id.clone());
+    store(&conn, &deep);
+    approve_current(&conn, ACTION);
+    let mut edited = quick_api();
+    edited.api_endpoint_path = "/other".into();
+    crate::db::quick_apis::update_quick_api(&conn, &edited).unwrap();
+    crate::db::quick_apis::update_quick_api(&conn, &api).unwrap();
+    assert!(!state(&conn, ACTION).active);
 }
 
 #[test]
@@ -1095,6 +1123,11 @@ fn a_started_workflow_runs_only_under_the_approval_of_the_click() {
     store(&conn, &calling("wf-stranger", None));
     let stranger = stored_workflow(&conn, "wf-stranger");
     assert_eq!(admit(&launch, &stranger), Err(Refusal::Changed));
+    // Followed as a part of wf-child, never as a run of its own; nor is the button's own workflow.
+    for part in ["wf-deep", "wf-move"] {
+        let part = stored_workflow(&conn, part);
+        assert_eq!(admit(&launch, &part), Err(Refusal::Changed));
+    }
     assert_eq!(admit("no-launch", &child), Err(Refusal::NotTrusted));
 
     // Approved again since: not the approval of that click.

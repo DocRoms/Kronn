@@ -116,6 +116,7 @@ async fn a_trusted_launch_takes_no_typed_value_nor_agent_choice() {
             bindings: HashMap::from([("ticket".into(), "T-1".into())]),
             step_agents: None,
             trusted: Some(true),
+            approval_id: None,
         }),
     )
     .await;
@@ -537,6 +538,7 @@ async fn an_action_on_a_disabled_workflow_ends_on_the_stable_code() {
             bindings: HashMap::from([("ticket".into(), "T-1".into())]),
             step_agents: None,
             trusted: None,
+            approval_id: None,
         }),
     )
     .await;
@@ -555,6 +557,37 @@ async fn an_action_on_a_disabled_workflow_ends_on_the_stable_code() {
     let code = format!("{}:", crate::api::workflows::WORKFLOW_DISABLED_CODE);
     assert!(diagnostic.starts_with(&code), "{diagnostic}");
     assert_eq!(run_count(&state).await, 0, "nothing ran");
+}
+
+/// KT-2774 — the click that gave an approval never runs under one given after it.
+#[tokio::test]
+async fn a_launch_under_one_approval_refuses_the_next_one() {
+    let (state, fingerprint) = seeded().await;
+    let approve = || async {
+        let request = Json(TrustLivePageActionRequest {
+            fingerprint: fingerprint.clone(),
+        });
+        let path = Path(ACTION.into());
+        let Json(approved) = trust(State(state.clone()), None, None, path, request).await;
+        approved.data.expect("approved").approval_id
+    };
+    let (first, second) = (approve().await, approve().await);
+    assert_ne!(first, second);
+    let run = |approval: String| {
+        let request = LaunchLivePageActionRequest {
+            variables: HashMap::new(),
+            bindings: HashMap::from([("ticket".into(), "T-1".into())]),
+            step_agents: None,
+            trusted: Some(true),
+            approval_id: Some(approval),
+        };
+        launch(State(state.clone()), Path(ACTION.into()), Json(request))
+    };
+    let Json(refused) = run(first).await;
+    let error = refused.error.unwrap_or_default();
+    assert!(error.contains("trusted launch refused: changed"), "{error}");
+    let Json(taken) = run(second).await;
+    assert!(taken.success, "{:?}", taken.error);
 }
 
 // ─── KT-1516 — a launch refused for its concurrency limit says so at once ───
@@ -590,6 +623,7 @@ async fn click(state: &AppState, action_id: &str, row: &str, trusted: bool) -> L
             bindings: HashMap::from([("ticket".into(), row.into())]),
             step_agents: None,
             trusted: trusted.then_some(true),
+            approval_id: None,
         }),
     )
     .await;
@@ -737,6 +771,7 @@ async fn a_launch_whose_result_is_lost_answers_unknown_and_is_not_retried() {
             bindings: HashMap::from([("ticket".into(), "T-1".into())]),
             step_agents: None,
             trusted: None,
+            approval_id: None,
         }),
     )
     .await;
@@ -838,6 +873,7 @@ async fn one_click(state: &AppState) {
             bindings: HashMap::from([("ticket".into(), "T-1".into())]),
             step_agents: None,
             trusted: Some(true),
+            approval_id: None,
         }),
     )
     .await;

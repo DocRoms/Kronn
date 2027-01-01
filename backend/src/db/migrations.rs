@@ -1357,6 +1357,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "368_page_state_version",
         include_str!("sql/368_page_state_version.sql"),
     ),
+    (
+        "369_page_approvals",
+        include_str!("sql/369_page_approvals.sql"),
+    ),
 ];
 
 /// Copy `config.toml` to `config.toml.backup.enc` (owner-only), encrypted whole

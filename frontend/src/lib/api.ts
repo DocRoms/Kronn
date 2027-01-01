@@ -299,6 +299,9 @@ import type {
   LivePage,
   LivePageDataDelta,
   LivePageDatasetRefresh,
+  DecidePageGateRequest,
+  LivePageApproval,
+  PageGateDecision,
   LivePageDetail,
   LivePageDiscussionLink,
   LivePagePublication,
@@ -3658,8 +3661,15 @@ export const pages = {
   state: (id: string, projectId: string | null, action: { op: 'load' } | { op: 'clear'; if_version?: string } | { op: 'save'; json: string; if_version?: string }) =>
     api<{ json: string | null; version: string; limit: number }>('POST', `/pages/${encodeURIComponent(id)}/state`, { project_id: projectId ?? '', ...action }),
   /** KT-2523 — runs the workflow that fills this data, or says who has to agree. */
-  refreshDataset: (id: string, dataset: string, confirmed?: string) => api<LivePageDatasetRefresh>(
-    'POST', `/pages/${encodeURIComponent(id)}/datasets/${encodeURIComponent(dataset)}/refresh`, confirmed ? { confirmed } : {}),
+  refreshDataset: (id: string, dataset: string, confirmed?: string, remember = false) => api<LivePageDatasetRefresh>(
+    'POST', `/pages/${encodeURIComponent(id)}/datasets/${encodeURIComponent(dataset)}/refresh`,
+    confirmed ? { confirmed, remember } : {}),
+  /** KT-2774 — what the page asked of a Gate: decided when a person agreed to it before, or for the card. */
+  decideGate: (id: string, request: DecidePageGateRequest) => api<PageGateDecision>(
+    'POST', `/pages/${encodeURIComponent(id)}/gate-decisions`, request),
+  approvals: (id: string) => api<LivePageApproval[]>('GET', `/pages/${encodeURIComponent(id)}/approvals`),
+  revokeApproval: (id: string, approvalId: string) => api<boolean>(
+    'DELETE', `/pages/${encodeURIComponent(id)}/approvals/${encodeURIComponent(approvalId)}`),
   /** What changed since data revision `since` for a view showing HTML revision `revisionId`. */
   data: (id: string, since: number, revisionId: string) => api<LivePageDataDelta>(
     'GET',

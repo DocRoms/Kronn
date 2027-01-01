@@ -1,6 +1,6 @@
 import { useId, useState } from 'react';
 import { ChevronDown, ShieldCheck, ShieldOff, ShieldAlert } from 'lucide-react';
-import type { LivePageActionTrustState } from '../types/generated';
+import type { LivePageActionTrustState, LivePageApproval } from '../types/generated';
 import { pages as pagesApi } from '../lib/api';
 import { useT } from '../lib/I18nContext';
 import { useAsyncGuard } from '../hooks/useAsyncGuard';
@@ -8,9 +8,18 @@ import { userError } from '../lib/userError';
 import './LivePageTrustedActions.css';
 
 export interface LivePageTrustedActionsProps {
+  pageId: string;
   trusts: LivePageActionTrustState[];
+  /** What else the page does without a card (KT-2774). */
+  approvals: LivePageApproval[];
   onChanged: () => Promise<void> | void;
 }
+
+const ANSWER_KEY: Record<string, string> = {
+  approve: 'livePage.gate.approve',
+  request_changes: 'livePage.gate.requestChanges',
+  reject: 'livePage.gate.reject',
+};
 
 export const TRUSTED_ACTIONS_EXPANDED_KEY = 'kronn:pageTrustedActionsExpanded';
 
@@ -40,7 +49,7 @@ function eligibleRank(state: LivePageActionTrustState): number {
  * The human side of KT-1029: from the Page's details, never from its HTML, a
  * reader lets one action run on a click without its card, or withdraws that.
  */
-export function LivePageTrustedActions({ trusts, onChanged }: LivePageTrustedActionsProps) {
+export function LivePageTrustedActions({ pageId, trusts, approvals, onChanged }: LivePageTrustedActionsProps) {
   const { t, tp } = useT();
   const detailsId = useId();
   const [expanded, setExpanded] = useState(readExpanded);
@@ -70,7 +79,17 @@ export function LivePageTrustedActions({ trusts, onChanged }: LivePageTrustedAct
     await onChanged();
   });
 
-  if (trusts.length === 0) return null;
+  const withdraw = useAsyncGuard(async (approval: LivePageApproval) => {
+    try {
+      await pagesApi.revokeApproval(pageId, approval.id);
+      setError(null);
+    } catch (cause) {
+      setError(userError(cause));
+    }
+    await onChanged();
+  });
+
+  if (trusts.length === 0 && approvals.length === 0) return null;
 
   const eligible = trusts
     .filter(state => state.fingerprint || state.active)
@@ -81,8 +100,9 @@ export function LivePageTrustedActions({ trusts, onChanged }: LivePageTrustedAct
     const reason = state.refusal ?? 'unknown';
     groups.set(reason, [...(groups.get(reason) ?? []), state]);
   }
-  const approved = eligible.filter(state => state.active).length;
-  const pending = eligible.length - approved;
+  const active = eligible.filter(state => state.active).length;
+  const approved = active + approvals.length;
+  const pending = eligible.length - active;
   const ineligible = trusts.length - eligible.length;
   const withdrawn = trusts.filter(state => state.trust?.invalidated_reason).length;
 
@@ -135,7 +155,7 @@ export function LivePageTrustedActions({ trusts, onChanged }: LivePageTrustedAct
     );
   };
 
-  const counts = eligible.length === 0
+  const counts = eligible.length + approvals.length === 0
     ? [tp('pages.trust.summaryNone', ineligible)]
     : [
       t('pages.trust.summaryPending', pending),
@@ -175,6 +195,25 @@ export function LivePageTrustedActions({ trusts, onChanged }: LivePageTrustedAct
           <small className="live-page-trusted-actions__hint">{t('pages.trust.hint')}</small>
           {eligible.length > 0 && (
             <ul data-testid="page-trusted-actions-eligible">{eligible.map(renderRow)}</ul>
+          )}
+          {approvals.length > 0 && (
+            <ul data-testid="page-approvals">
+              {approvals.map(approval => (
+                <li key={approval.id}>
+                  <span className="live-page-trusted-actions__name">{approval.workflow_name}</span>
+                  <small>
+                    {approval.kind === 'refresh'
+                      ? t('pages.trust.refresh', approval.subject)
+                      : t('pages.trust.gate', approval.subject, t(ANSWER_KEY[approval.decision] ?? 'pages.trust.reason.unknown'))}
+                    {approval.project_name && ` · ${approval.project_name}`}
+                  </small>
+                  <span className="live-page-trusted-actions__badge">{t('pages.trust.active')}</span>
+                  <button type="button" onClick={() => void withdraw(approval)}>
+                    <ShieldOff size={12} aria-hidden /> {t('pages.trust.revoke')}
+                  </button>
+                </li>
+              ))}
+            </ul>
           )}
           {[...groups.entries()].map(([reason, states]) => (
             <details

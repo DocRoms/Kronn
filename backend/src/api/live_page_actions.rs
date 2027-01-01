@@ -160,10 +160,16 @@ pub async fn launch(
     let claim_id = action_id.clone();
     let supplied = request.variables;
     let bindings = request.bindings;
+    let approval = request.approval_id;
     let claimed = state
         .db
         .with_conn(move |conn| {
             if trusted {
+                use crate::db::live_page_action_trusts as trusts;
+                let current = trusts::get(conn, &claim_id)?.map(|trust| trust.approval_id);
+                if approval.is_some() && approval != current {
+                    return Err(trusts::LivePageActionTrustRefusal::Changed.into());
+                }
                 crate::db::live_page_actions::claim_trusted_launch(conn, &claim_id, &bindings)
             } else {
                 crate::db::live_page_actions::claim_launch(conn, &claim_id, &supplied, &bindings)

@@ -45,6 +45,7 @@ import { LivePageSlugEditor } from '../components/LivePageSlugEditor';
 import { LivePageDatasetControls, LivePageDatasetUsageLine } from '../components/LivePageDatasetControls';
 import { RunStatusCard } from '../components/RunStatusCard';
 import { LivePageActionOverlay } from '../components/LivePageActionOverlay';
+import { useLivePageApprovals } from '../hooks/useLivePageApprovals';
 import { LivePageTrustedActions } from '../components/LivePageTrustedActions';
 import { DisabledWorkflowsReview } from '../components/workflows/DisabledWorkflowsReview';
 import { LivePageHistory, LivePageHistoryBadge } from '../components/LivePageHistory';
@@ -356,6 +357,7 @@ export function PagesPage({
     activeAction: pageActiveAction,
     selectedAction: pageSelectedAction,
     selectedOffer: pageSelectedOffer,
+    selectedTrust: pageSelectedTrust,
     launches: pageLaunches,
     trusts: pageActionTrusts,
     reloadTrusts: reloadPageActionTrusts,
@@ -1313,9 +1315,10 @@ export function PagesPage({
   // Each button shows how its row's last run went, and keeps up while it runs.
   const publishAllToFrame = useActionStatesInFrame(iframeRef, bridgeChannel, pageLaunches, publishToFrame);
   // A Page that declares <meta name="kronn-runs"> follows its project's runs and Gates live.
-  const { onFrameLoad, decideGate, gateConfirm } = useLivePageRuns(iframeRef, bridgeChannel, detail, publishAllToFrame);
+  const { approvals: pageApprovals, reloadApprovals } = useLivePageApprovals(detail?.id ?? null);
+  const { onFrameLoad, decideGate, gateConfirm } = useLivePageRuns(iframeRef, bridgeChannel, detail, publishAllToFrame, reloadApprovals);
   useLayoutEffect(() => { decideGateRef.current = decideGate; }, [decideGate]);
-  const { refreshData, refreshConfirm, forgetRefresh } = useLivePageRefresh(iframeRef, bridgeChannel, detail);
+  const { refreshData, refreshConfirm, forgetRefresh } = useLivePageRefresh(iframeRef, bridgeChannel, detail, reloadApprovals);
   useLayoutEffect(() => { refreshDataRef.current = refreshData; }, [refreshData]);
   // The Page keeps a collapse of exactly this height open under the row.
   const [actionCardHeight, setActionCardHeight] = useState<number | null>(null);
@@ -1638,7 +1641,12 @@ export function PagesPage({
                 banner={count => tp('pages.disabledWorkflows.banner', count)}
                 onEnabled={() => refreshPageWorkflows(detail.id)}
               />
-              <LivePageTrustedActions trusts={pageActionTrusts} onChanged={reloadPageActionTrusts} />
+              <LivePageTrustedActions
+                pageId={detail.id}
+                trusts={pageActionTrusts}
+                approvals={pageApprovals}
+                onChanged={() => { reloadApprovals(); return reloadPageActionTrusts(); }}
+              />
               <LivePageResources pageId={detail.id} {...(onNavigateWorkflow ? { onNavigateWorkflow } : {})} />
               {linkedDiscussions.length > 0 && (
                 <div className="live-pages-workflows">
@@ -1803,6 +1811,8 @@ export function PagesPage({
                   active={pageActiveAction}
                   action={pageSelectedAction}
                   offer={pageSelectedOffer}
+                  trust={pageSelectedTrust}
+                  onTrusted={reloadPageActionTrusts}
                   skin={actionSkin}
                   onClose={closePageAction}
                   onChanged={handlePageActionChanged}

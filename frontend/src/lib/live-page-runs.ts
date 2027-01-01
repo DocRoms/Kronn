@@ -17,6 +17,8 @@ export interface LivePageRun {
   total_steps: number | null;
   current_step: string | null;
   awaits_decision: boolean;
+  /** Which wait that is, as the list said it; a push does not say it. */
+  wait_id?: string;
   link: string;
 }
 
@@ -56,6 +58,7 @@ export function liveRunFromSummary(summary: ActiveRunSummary): LivePageRun {
     // A waiting run names its Gate: a decision taken from it is pinned to that step.
     current_step: summary.waiting_step ?? null,
     awaits_decision: summary.status === 'WaitingApproval',
+    ...(summary.wait_id === undefined ? {} : { wait_id: summary.wait_id }),
     link: runLink(summary.workflow_id, summary.run_id),
   };
 }

@@ -55,6 +55,8 @@ export function StandaloneLivePage({ pageId, params }: { pageId: string; params?
     activeAction: pageActiveAction,
     selectedAction: pageSelectedAction,
     selectedOffer: pageSelectedOffer,
+    selectedTrust: pageSelectedTrust,
+    reloadTrusts: reloadPageActionTrusts,
     launches: pageLaunches,
     close: closePageAction,
     handleIntent: handlePageActionIntent,
@@ -222,6 +224,8 @@ export function StandaloneLivePage({ pageId, params }: { pageId: string; params?
           active={pageActiveAction}
           action={pageSelectedAction}
           offer={pageSelectedOffer}
+          trust={pageSelectedTrust}
+          onTrusted={reloadPageActionTrusts}
           skin={actionSkin}
           onClose={closePageAction}
           onChanged={handlePageActionChanged}

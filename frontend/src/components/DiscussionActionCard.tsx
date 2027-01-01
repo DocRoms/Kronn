@@ -1,5 +1,5 @@
 import { refusalWithFallback } from '../lib/userError';
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { newTabClickProps } from '../lib/newTabNavigation';
 import { discussionPath, workflowPath } from '../lib/routes';
 import { openInApp } from '../lib/live-page-navigation';
@@ -21,6 +21,7 @@ import { usePendingActivations } from '../hooks/usePendingActivations';
 import { WorkflowStepAgents, type StepAgentChoices } from './WorkflowStepAgents';
 import { DisabledWorkflowsReview } from './workflows/DisabledWorkflowsReview';
 import { actionDiagnosticCode, actionStateLabel, isLaunchOutcomeUnknown } from '../lib/actionDiagnostic';
+import { initialValues, isEditableValue } from '../lib/actionValues';
 import './DiscussionActionCard.css';
 
 interface Props {
@@ -59,21 +60,14 @@ interface KronnActionCardProps<T extends KronnAction> {
   testIdPrefix?: string;
   /** An earlier launch of this card could not be read back (KT-1516). */
   outcomeUnknown?: boolean;
+  /** What the origin adds to an offer, above its buttons (KT-2774). */
+  offerNote?: (values: Record<string, string>) => ReactNode;
 }
 
 const ACTIVE_STATES = new Set<DiscussionAction['state']>(['launching', 'running']);
 const TERMINAL_STATES = new Set<DiscussionAction['state']>([
   'succeeded', 'failed', 'cancelled', 'preflight_failed',
 ]);
-
-/** A `project_env`/`kronn_context` value is only ever editable when its own
- * declaration opted into an audited manual override; it then stays optional
- * — Kronn still resolves it when the launcher leaves the field blank. */
-function isEditableValue(value: DiscussionActionValue): boolean {
-  // KT-2307: what the button does not ask for is told, never typed.
-  return !value.unlisted && (value.provenance === 'user_input' || value.provenance === 'agent_suggestion'
-    || value.allow_manual_override);
-}
 
 /** Only a true human input can ever be *required*; an optional override on a
  * Kronn-resolved value must never block launch when left blank. */
@@ -113,12 +107,6 @@ function promptVariable(
     allow_manual_override: value.allow_manual_override,
     ...(value.control === undefined ? {} : { control: value.control }),
   };
-}
-
-function initialValues(action: KronnAction, prefill?: Record<string, string>): Record<string, string> {
-  return Object.fromEntries(action.values
-    .filter(isEditableValue)
-    .map(value => [value.name, prefill?.[value.name] ?? value.value ?? value.suggested_value ?? '']));
 }
 
 /** A binding as the reader knows it: the Page's label when it gives one. */
@@ -200,6 +188,7 @@ export function KronnActionCard<T extends KronnAction>({
   initiallyExpanded = false,
   testIdPrefix = 'discussion-action',
   outcomeUnknown = false,
+  offerNote,
 }: KronnActionCardProps<T>) {
   const { t, tp } = useT();
   const current = action;
@@ -481,6 +470,8 @@ export function KronnActionCard<T extends KronnAction>({
           disabled={busy}
         />
       )}
+
+      {proposed && offerNote?.(values)}
 
       {open && current.state === 'launching' && !current.shared_run_id && (
         <p className="discussion-action-card__starting" role="status" data-testid="action-card-starting">

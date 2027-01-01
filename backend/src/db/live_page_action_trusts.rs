@@ -53,6 +53,8 @@ pub enum LivePageActionTrustRefusal {
     AgentStep,
     /// Workflows that call one another in a loop, or too many to follow (KT-2308).
     WorkflowChain,
+    /// A step names the workflow it calls with a value of the run.
+    ComputedTarget,
     /// Skills, profiles or directives, which only an agent reads.
     AgentContext,
     /// A Quick Exec data source, which a run does not freeze yet.
@@ -71,7 +73,7 @@ pub enum LivePageActionTrustRefusal {
 }
 
 impl LivePageActionTrustRefusal {
-    fn as_db_str(self) -> &'static str {
+    pub fn as_db_str(self) -> &'static str {
         match self {
             Self::NotWorkflow => "not_workflow",
             Self::NotLaunchable => "not_launchable",
@@ -80,6 +82,7 @@ impl LivePageActionTrustRefusal {
             Self::WorkflowDisabled => "workflow_disabled",
             Self::AgentStep => "agent_step",
             Self::WorkflowChain => "workflow_chain",
+            Self::ComputedTarget => "computed_target",
             Self::AgentContext => "agent_context",
             Self::UnpinnedDependency => "unpinned_dependency",
             Self::UserInput => "user_input",
@@ -100,6 +103,7 @@ impl LivePageActionTrustRefusal {
             "workflow_disabled" => Self::WorkflowDisabled,
             "agent_step" => Self::AgentStep,
             "workflow_chain" => Self::WorkflowChain,
+            "computed_target" => Self::ComputedTarget,
             "agent_context" => Self::AgentContext,
             "unpinned_dependency" => Self::UnpinnedDependency,
             "user_input" => Self::UserInput,
@@ -291,6 +295,10 @@ fn follow_call(
 ) -> Result<std::result::Result<(), LivePageActionTrustRefusal>> {
     use LivePageActionTrustRefusal as Refusal;
     let target = step.sub_workflow_id.as_deref().unwrap_or_default().trim();
+    // What a click runs must be known before it: a reference has become an id here.
+    if target.contains("{{") {
+        return Ok(Err(Refusal::ComputedTarget));
+    }
     followed.calls += 1;
     if path.contains(&target)
         || path.len() > MAX_FOLLOWED_LEVELS
@@ -319,11 +327,7 @@ fn follow_call(
     if child_project.as_ref().map(Option::as_deref) != Some(project_id) {
         return Ok(Err(Refusal::CrossProject));
     }
-    let secret = child
-        .variables
-        .iter()
-        .any(|variable| variable.source == Some(crate::models::PromptVariableSource::ProjectEnv));
-    if secret {
+    if reads_project_env(&child) {
         return Ok(Err(Refusal::SecretValue));
     }
     if !followed.names.contains(&child.name) {
@@ -398,10 +402,12 @@ fn approved_profiles(conn: &Connection, action_id: &str) -> Result<ProfileSnapsh
 }
 
 /// A fingerprint, the stored resources it depends on and the workflows it follows.
-struct Evaluated {
-    fingerprint: String,
+pub(crate) struct Evaluated {
+    pub fingerprint: String,
     dependencies: std::collections::BTreeSet<(&'static str, String)>,
-    also_runs: Vec<String>,
+    /// Those a run may start as runs of their own.
+    triggered: std::collections::BTreeSet<String>,
+    pub also_runs: Vec<String>,
 }
 
 /// As [`evaluate`], against `snapshot` instead of the stored workflow when given:
@@ -444,12 +450,6 @@ fn evaluate_with(
     if foreign_target || action.project_id != page_project {
         return Ok(Err(Refusal::CrossProject));
     }
-    let mut followed = Followed::default();
-    let path = [workflow.id.as_str()];
-    let project_id = action.project_id.as_deref();
-    if let Err(refusal) = follow(conn, workflow, project_id, &path, &mut followed)? {
-        return Ok(Err(refusal));
-    }
     for value in &action.values {
         match value.provenance {
             DiscussionActionValueProvenance::UserInput => return Ok(Err(Refusal::UserInput)),
@@ -470,7 +470,7 @@ fn evaluate_with(
         ProfileView::Fresh(fresh) => fresh.clone(),
         ProfileView::Approved => approved_profiles(conn, &action.id)?,
     };
-    let mut approved = serde_json::json!({
+    let block = serde_json::json!({
         "live_page_id": action.live_page_id,
         "action_ref": action.action_ref,
         "page_project_id": page_project,
@@ -480,38 +480,91 @@ fn evaluate_with(
             "project_id": action.project_id,
             "values": action.values,
         },
-        // `enabled` is outside it and checked live: only a human turns it back on.
-        // The profile values an Exec step may read are part of the revision.
-        "workflow_revision": crate::workflows::run_pins::revision_fingerprint_with_profiles(
-            conn,
-            workflow,
-            action.project_id.as_deref(),
-            &profile_snapshots,
-        )?,
     });
+    fingerprint_with(
+        conn,
+        block,
+        workflow,
+        action.project_id.as_deref(),
+        &profile_snapshots,
+    )
+}
+
+/// The fingerprint of `offer` (what the card says) and of all a click runs for it.
+fn fingerprint_with(
+    conn: &Connection,
+    mut offer: serde_json::Value,
+    workflow: &Workflow,
+    project_id: Option<&str>,
+    profiles: &ProfileSnapshots,
+) -> Result<std::result::Result<Evaluated, LivePageActionTrustRefusal>> {
+    let mut followed = Followed::default();
+    let path = [workflow.id.as_str()];
+    if let Err(refusal) = follow(conn, workflow, project_id, &path, &mut followed)? {
+        return Ok(Err(refusal));
+    }
+    let revision = |workflow: &Workflow| {
+        crate::workflows::run_pins::revision_fingerprint_with_profiles(
+            conn, workflow, project_id, profiles,
+        )
+    };
+    // `enabled` is outside it and checked live: only a human turns it back on.
+    // The profile values an Exec step may read are part of the revision.
+    offer["workflow_revision"] = revision(workflow)?.into();
     // Absent when it starts none, so older approvals stay equal.
     if !followed.triggered.is_empty() {
-        let revisions = followed
-            .triggered
-            .iter()
-            .map(|(id, child)| {
-                let revision = crate::workflows::run_pins::revision_fingerprint_with_profiles(
-                    conn,
-                    child,
-                    project_id,
-                    &profile_snapshots,
-                )?;
-                Ok((id.clone(), revision.into()))
-            })
-            .collect::<Result<serde_json::Map<_, _>>>()?;
-        approved["triggered"] = revisions.into();
+        let revisions = followed.triggered.iter();
+        offer["triggered"] = revisions
+            .map(|(id, child)| Ok((id.clone(), revision(child)?.into())))
+            .collect::<Result<serde_json::Map<_, _>>>()?
+            .into();
     }
-    let digest = Sha256::digest(serde_json::to_vec(&canonical(approved))?);
     Ok(Ok(Evaluated {
-        fingerprint: digest.iter().map(|byte| format!("{byte:02x}")).collect(),
+        fingerprint: digest(offer)?,
         dependencies: followed.dependencies,
+        triggered: followed.triggered.into_keys().collect(),
         also_runs: followed.names,
     }))
+}
+
+pub fn digest(value: serde_json::Value) -> Result<String> {
+    let digest = Sha256::digest(serde_json::to_vec(&canonical(value))?);
+    Ok(digest.iter().map(|byte| format!("{byte:02x}")).collect())
+}
+
+/// KT-2774 — what a person approves when a page may fill `dataset` again without
+/// its card: under the rules of a button, for the workflow that fills it.
+pub(crate) fn evaluate_refresh(
+    conn: &Connection,
+    live_page_id: &str,
+    dataset: &str,
+    workflow: &Workflow,
+    profiles: &ProfileSnapshots,
+) -> Result<std::result::Result<Evaluated, LivePageActionTrustRefusal>> {
+    use LivePageActionTrustRefusal as Refusal;
+    let project = page_project(conn, live_page_id)?;
+    if workflow.project_id.is_some() && workflow.project_id != project {
+        return Ok(Err(Refusal::CrossProject));
+    }
+    if reads_project_env(workflow) {
+        return Ok(Err(Refusal::SecretValue));
+    }
+    if !workflow.enabled {
+        return Ok(Err(Refusal::WorkflowDisabled));
+    }
+    let offer = serde_json::json!({
+        "live_page_id": live_page_id,
+        "page_project_id": project,
+        "dataset": dataset,
+        "target_id": workflow.id,
+    });
+    fingerprint_with(conn, offer, workflow, project.as_deref(), profiles)
+}
+
+fn reads_project_env(workflow: &Workflow) -> bool {
+    let mut variables = workflow.variables.iter();
+    variables
+        .any(|variable| variable.source == Some(crate::models::PromptVariableSource::ProjectEnv))
 }
 
 fn map_trust(row: &rusqlite::Row<'_>) -> rusqlite::Result<LivePageActionTrust> {
@@ -898,11 +951,16 @@ pub fn admit_triggered_run(
         return Ok(Err(Refusal::NotTrusted));
     };
     let current = evaluate_with(conn, &action, None, ProfileView::Fresh(profiles))?;
-    let covered = current.as_ref().is_ok_and(|found| {
-        found
-            .dependencies
-            .contains(&(DEP_WORKFLOW, snapshot.id.clone()))
-    });
+    let covered = match &current {
+        Ok(found) => covers(
+            conn,
+            found,
+            snapshot,
+            action.project_id.as_deref(),
+            profiles,
+        )?,
+        Err(_) => false,
+    };
     let fingerprint = current
         .as_ref()
         .map(|found| &found.fingerprint)
@@ -910,25 +968,27 @@ pub fn admit_triggered_run(
     if !revalidate(conn, &action, &mut trust, fingerprint)? {
         return Ok(Err(trust.invalidated_reason.unwrap_or(Refusal::NotTrusted)));
     }
-    // `snapshot` was read before this transaction.
+    Ok(covered.then_some(()).ok_or(Refusal::Changed))
+}
+
+/// Whether `snapshot`, read before this transaction, is one of the workflows
+/// `approved` starts as runs of their own, as it stands now.
+pub(crate) fn covers(
+    conn: &Connection,
+    approved: &Evaluated,
+    snapshot: &Workflow,
+    project_id: Option<&str>,
+    profiles: &ProfileSnapshots,
+) -> Result<bool> {
+    let Some(stored) = crate::db::workflows::get_workflow(conn, &snapshot.id)? else {
+        return Ok(false);
+    };
     let revision = |workflow: &Workflow| {
         crate::workflows::run_pins::revision_fingerprint_with_profiles(
-            conn,
-            workflow,
-            action.project_id.as_deref(),
-            profiles,
+            conn, workflow, project_id, profiles,
         )
     };
-    let stored = crate::db::workflows::get_workflow(conn, &snapshot.id)?;
-    let same = match stored {
-        Some(stored) => revision(&stored)? == revision(snapshot)?,
-        None => false,
-    };
-    Ok(if covered && same {
-        Ok(())
-    } else {
-        Err(Refusal::Changed)
-    })
+    Ok(approved.triggered.contains(&snapshot.id) && revision(&stored)? == revision(snapshot)?)
 }
 
 fn admit_triggered(
@@ -937,6 +997,12 @@ fn admit_triggered(
     snapshot: &Workflow,
     profiles: &ProfileSnapshots,
 ) -> Result<std::result::Result<(), String>> {
+    if let Some(approval) = launch_id.strip_prefix(super::live_page_approvals::REFRESH_LAUNCH) {
+        let held =
+            super::live_page_approvals::covers_triggered(conn, approval, snapshot, profiles)?;
+        let refusal = LivePageActionTrustRefusal::NotTrusted.to_string();
+        return Ok(held.then_some(()).ok_or(refusal));
+    }
     let admitted = admit_triggered_run(conn, launch_id, snapshot, profiles)?;
     Ok(admitted.map_err(|refusal| refusal.to_string()))
 }

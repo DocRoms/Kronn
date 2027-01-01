@@ -141,7 +141,7 @@
     },
     "zh": {
       "agent": {
-        "智能体": 151
+        "智能体": 150
       },
       "credentials": {
         "凭证": 10
@@ -1682,7 +1682,6 @@
       "pages.import.kind.quick_exec": ["1c1e7f9d","term:quick-action:Quick Execs?"],
       "pages.import.warning.profile": ["fcd096bb","term:settings:配置"],
       "pages.trust.reason.agent_context": ["acd845b7","term:settings:配置"],
-      "pages.trust.reason.agent_step": ["151ed86d","term:agent:智能体"],
       "pages.trust.reason.unpinned_dependency": ["207b5252","term:quick-action:Quick Execs?"],
       "planning.assignee.manage": ["1ea6bfea","term:agent:智能体"],
       "planning.assignee.noCandidates": ["e3a7debe","term:agent:智能体"],

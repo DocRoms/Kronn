@@ -146,7 +146,11 @@ last_activity_at?: string,
  * decision taken from this row pins it (`gate_step`), so a later Gate is
  * never decided in its place.
  */
-waiting_step?: string, };
+waiting_step?: string,
+/**
+ * Which wait that is: the same Gate reached again is another one (KT-2774).
+ */
+wait_id?: string, };
 
 export type ActiveWorkflowStep = { agent_type: AgentType, started_at: string,
 /**
@@ -4351,6 +4355,31 @@ connection_id?: string, };
 export type DecideKind = "noul" | "choice" | "score";
 
 /**
+ * `POST /api/pages/{id}/gate-decisions`: what a page asked with `kronn.gates.decide`.
+ */
+export type DecidePageGateRequest = { run_id: string,
+/**
+ * The Gate the page showed as waiting.
+ */
+gate_step: string,
+/**
+ * The revision of the page that asks.
+ */
+page_revision_id: string,
+/**
+ * The `wait_id` of the run as the page saw it. Without it a person confirms.
+ */
+wait_id?: string, decision: string, comment?: string,
+/**
+ * The `seen` of the card a person has just confirmed.
+ */
+confirmed?: string,
+/**
+ * With `confirmed`: this answer to this Gate needs no card from now on.
+ */
+remember?: boolean, };
+
+/**
  * One typed question. Its answer becomes the signal `<id>_<answer>`.
  */
 export type DecideQuestion = {
@@ -7713,7 +7742,12 @@ step_agents?: { [key in string]: StepAgentOverride },
  * Launch without a card, under the action's human approval (KT-1029).
  * Refused unless that approval matches the action as it stands.
  */
-trusted?: boolean, };
+trusted?: boolean,
+/**
+ * The approval this launch is under, when its card has just given it: another one,
+ * given meanwhile, is not what the person agreed to (KT-2774).
+ */
+approval_id?: string, };
 
 /**
  * The versioned, backward-compatible wire response for a single-task launch —
@@ -8021,7 +8055,7 @@ approval_id: string, approved_at: string, invalidated_at: string | null, invalid
  * Why an action cannot be (or no longer is) trusted. Serialized as a stable
  * code the UI translates.
  */
-export type LivePageActionTrustRefusal = "not_workflow" | "not_launchable" | "stale_source" | "target_missing" | "workflow_disabled" | "agent_step" | "workflow_chain" | "agent_context" | "unpinned_dependency" | "user_input" | "secret_value" | "cross_project" | "changed" | "not_trusted" | "rate_limited";
+export type LivePageActionTrustRefusal = "not_workflow" | "not_launchable" | "stale_source" | "target_missing" | "workflow_disabled" | "agent_step" | "workflow_chain" | "computed_target" | "agent_context" | "unpinned_dependency" | "user_input" | "secret_value" | "cross_project" | "changed" | "not_trusted" | "rate_limited";
 
 /**
  * One current offer of a Page, as the trust panel and the click path read it.
@@ -8040,6 +8074,25 @@ fingerprint: string | null, refusal: LivePageActionTrustRefusal | null, trust: L
  */
 active: boolean, };
 
+export type LivePageApproval = { id: string, kind: LivePageApprovalKind,
+/**
+ * The data of a refresh, the step of a Gate.
+ */
+subject: string,
+/**
+ * The answer of a Gate; empty for a refresh.
+ */
+decision: string, workflow_id: string, workflow_name: string, approved_at: string,
+/**
+ * The project whose runs a Gate's approval covers.
+ */
+project_name?: string, };
+
+/**
+ * What a person let a page do again without its card (KT-2774).
+ */
+export type LivePageApprovalKind = "refresh" | "gate";
+
 /**
  * `GET /api/pages/{id}/data`: what an open view needs to catch up with the
  * Page. `full` carries the whole Page whenever the publication journal cannot
@@ -8054,7 +8107,19 @@ export type LivePageDatasetKind = "snapshot" | "time_series" | "collection";
 
 export type LivePageDatasetPoint = { id: string, dataset_id: string, observed_at: string, payload: any, workflow_run_id: string | null, };
 
-export type LivePageDatasetRefresh = { "state": "launched", run_id: string, } | { "state": "confirm", workflow_name: string, seen: string, } | { "state": "refused", reason: DatasetRefreshRefusal, message: string, };
+export type LivePageDatasetRefresh = { "state": "launched", run_id: string, } | { "state": "confirm", workflow_name: string, seen: string,
+/**
+ * The other workflows it runs, by name.
+ */
+also_runs: Array<string>,
+/**
+ * Whether the card may offer not to ask again (KT-2774).
+ */
+can_remember: boolean,
+/**
+ * Why it may not: a reason of the buttons' approvals.
+ */
+always_asks?: string, } | { "state": "refused", reason: DatasetRefreshRefusal, message: string, };
 
 export type LivePageDatasetSplit = { name: string,
 /**
@@ -9841,6 +9906,16 @@ export type OrchestrationRunStatus = "active" | "completed" | "cancelled" | "fai
 export type PacingRegime = "hot" | "cold";
 
 export type PacingState = { regime: PacingRegime, next_delay_seconds: number, attention_until?: string, };
+
+export type PageGateDecision = { "state": "decided", new_status: RunStatus, } | { "state": "confirm", workflow_name: string,
+/**
+ * The project of the run, for a page that decides in all of them.
+ */
+project_name?: string, seen: string,
+/**
+ * Whether the card may offer not to ask again.
+ */
+can_remember: boolean, };
 
 /**
  * Pagination strategy for an `ApiCall` step. `Auto` covers the three most
@@ -11888,7 +11963,11 @@ export type RefreshLivePageDatasetRequest = {
 /**
  * The `seen` of the card a person has just confirmed.
  */
-confirmed?: string, };
+confirmed?: string,
+/**
+ * KT-2774 — with `confirmed`: the next one needs no card.
+ */
+remember?: boolean, };
 
 export type RefreshModelCatalogRequest = { runtime_target_id: string, agent_type: AgentType, force?: boolean, };
 

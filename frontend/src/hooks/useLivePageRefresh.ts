@@ -1,19 +1,25 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useState } from 'react';
 import { pages as pagesApi } from '../lib/api';
 import { ApiRequestError } from '../lib/apiRequestError';
 import type { LivePageRefreshRequest } from '../lib/live-page-sandbox';
 import type { LivePageDetail } from '../types/generated';
+import { useLivePageAsker, type LivePageAsker as Asker } from './useLivePageAsker';
 
 /** The workflow a page asked to run, until a person agrees in Kronn. */
-interface Held { request: LivePageRefreshRequest; workflow: string; seen: string }
-/** The document that asked. The same page opened again is another visit, and the same visit
- * may reload its frame: neither gets an answer meant for the one before. */
-interface Asker { visit: object; document: string }
+interface Held {
+  request: LivePageRefreshRequest;
+  workflow: string;
+  seen: string;
+  alsoRuns: string[];
+  /** KT-2774 — whether the card may offer not to ask again, or why not. */
+  canRemember: boolean;
+  alwaysAsks?: string;
+}
 type Answer = { ok: true; run_id: string } | { ok: false; code: string; error: string };
 
 export interface LivePageRefreshConfirm {
   pending: Held | null;
-  confirm: () => void;
+  confirm: (remember: boolean) => void;
   cancel: () => void;
 }
 
@@ -26,6 +32,8 @@ export function useLivePageRefresh(
   iframeRef: { readonly current: HTMLIFrameElement | null },
   channelId: string,
   detail: LivePageDetail | null,
+  /** What the page may do without a card may have changed. */
+  onApprovals?: () => void,
 ): {
   refreshData: (request: LivePageRefreshRequest) => void;
   refreshConfirm: LivePageRefreshConfirm;
@@ -33,31 +41,28 @@ export function useLivePageRefresh(
   forgetRefresh: () => void;
 } {
   const pageId = detail?.id ?? null;
-  const shown = detail ? `${detail.id}\u0000${detail.revision.id}` : null;
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const visit = useMemo(() => ({}), [shown]);
-  const visitRef = useRef<object>(visit);
-  useLayoutEffect(() => { visitRef.current = visit; }, [visit]);
-  const asking = useRef<Asker | null>(null);
+  const { visit, begin, waits, finish, forget } = useLivePageAsker(detail);
   const [held, setHeld] = useState<(Held & { asker: Asker }) | null>(null);
   const pending = held && held.asker.visit === visit ? held : null;
 
   const reply = useCallback((request: LivePageRefreshRequest, asker: Asker, answer: Answer) => {
-    if (asking.current !== asker) return;
-    asking.current = null;
-    if (visitRef.current !== asker.visit) return;
+    if (!finish(asker)) return;
     iframeRef.current?.contentWindow?.postMessage({
       type: 'kronn:page-refresh-result', version: 1, channel_id: channelId, request_id: request.requestId, ...answer,
     }, '*');
-  }, [channelId, iframeRef]);
+  }, [channelId, finish, iframeRef]);
 
-  const send = useCallback((request: LivePageRefreshRequest, page: string, asker: Asker, seen?: string) => {
-    pagesApi.refreshDataset(page, request.dataset, seen).then(
+  const send = useCallback((request: LivePageRefreshRequest, page: string, asker: Asker, seen?: string, remember = false) => {
+    pagesApi.refreshDataset(page, request.dataset, seen, remember).then(
       answer => {
+        if (remember || answer.state === 'confirm') onApprovals?.();
         if (answer.state === 'launched') reply(request, asker, { ok: true, run_id: answer.run_id });
         else if (answer.state === 'refused') reply(request, asker, { ok: false, code: answer.reason, error: answer.message });
-        else if (asking.current === asker && visitRef.current === asker.visit) {
-          setHeld({ request, workflow: answer.workflow_name, seen: answer.seen, asker });
+        else if (waits(asker)) {
+          setHeld({
+            request, workflow: answer.workflow_name, seen: answer.seen, alsoRuns: answer.also_runs, asker, canRemember: answer.can_remember,
+            ...(answer.always_asks === undefined ? {} : { alwaysAsks: answer.always_asks }),
+          });
         }
       },
       (cause: unknown) => {
@@ -70,28 +75,26 @@ export function useLivePageRefresh(
         });
       },
     );
-  }, [reply]);
+  }, [onApprovals, reply, waits]);
 
   const refreshData = useCallback((request: LivePageRefreshRequest) => {
-    if (!pageId || !shown) return;
-    const document = request.requestId.slice(0, request.requestId.lastIndexOf('-') + 1);
-    if (asking.current?.visit === visit && asking.current.document === document) {
+    if (!pageId) return;
+    const asker = begin(request.requestId);
+    if (!asker) {
       iframeRef.current?.contentWindow?.postMessage({
         type: 'kronn:page-refresh-result', version: 1, channel_id: channelId, request_id: request.requestId,
         ok: false, code: 'busy', error: 'Another refresh of this page is waiting.',
       }, '*');
       return;
     }
-    const asker = { visit, document };
-    asking.current = asker;
     setHeld(null);
     send(request, pageId, asker);
-  }, [channelId, iframeRef, pageId, send, shown, visit]);
+  }, [begin, channelId, iframeRef, pageId, send]);
 
-  const confirm = useCallback(() => {
+  const confirm = useCallback((remember: boolean) => {
     if (!pending || !pageId) return;
     setHeld(null);
-    send(pending.request, pageId, pending.asker, pending.seen);
+    send(pending.request, pageId, pending.asker, pending.seen, remember);
   }, [pageId, pending, send]);
 
   const cancel = useCallback(() => {
@@ -101,9 +104,9 @@ export function useLivePageRefresh(
   }, [pending, reply]);
 
   const forgetRefresh = useCallback(() => {
-    asking.current = null;
+    forget();
     setHeld(null);
-  }, []);
+  }, [forget]);
 
   return { refreshData, refreshConfirm: { pending, confirm, cancel }, forgetRefresh };
 }

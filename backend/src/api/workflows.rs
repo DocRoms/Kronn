@@ -10614,6 +10614,22 @@ pub async fn decide_run(
     Path((_workflow_id, run_id)): Path<(String, String)>,
     Json(payload): Json<DecideRunRequest>,
 ) -> Json<ApiResponse<DecideRunResponse>> {
+    decide_run_admitted(state, run_id, payload, None).await
+}
+
+/// A last check of a decision, in the transaction that takes it, on the run as
+/// it waits there. An error refuses the decision.
+pub type GateAdmission = Box<
+    dyn FnOnce(&rusqlite::Connection, &WorkflowRun) -> anyhow::Result<Result<(), String>> + Send,
+>;
+
+/// [`decide_run`], for a caller that holds the decision to what a person saw.
+pub async fn decide_run_admitted(
+    state: AppState,
+    run_id: String,
+    payload: DecideRunRequest,
+    admission: Option<GateAdmission>,
+) -> Json<ApiResponse<DecideRunResponse>> {
     use crate::workflows::runner::GateDecision;
 
     let run_id_for_db = run_id.clone();
@@ -10776,23 +10792,39 @@ pub async fn decide_run(
     // concurrent `resume_run`s on the same run. The conditional UPDATE
     // (`… WHERE status = 'WaitingApproval'`) lets exactly ONE caller win.
     // A run that resumes is re-admitted against the concurrency limit in the
-    // same closure as the claim.
+    // same closure as the claim. The wait decided is the one read above: the
+    // same Gate, reached again after changes, is another wait.
+    let gate_changed = "\u{0}gate-changed";
     let claim_run = run.clone();
     let claim_workflow = workflow.clone();
     let claim_status = new_status.clone();
     match state
         .db
         .with_conn(move |conn| {
+            let tx = conn.unchecked_transaction()?;
+            let waiting = crate::db::workflows::get_run(&tx, &claim_run.id)?;
+            let Some(waiting) = waiting.filter(|now| {
+                crate::db::workflows::gate_wait(now) == crate::db::workflows::gate_wait(&claim_run)
+            }) else {
+                return Ok(Ok(false));
+            };
             if claim_status == RunStatus::Running {
                 if let Err(reason) = crate::workflows::concurrency::resume_within_limit(
-                    conn,
+                    &tx,
                     &claim_workflow,
                     &claim_run,
                 )? {
                     return Ok(Err(reason));
                 }
             }
-            crate::db::workflows::claim_waiting_run(conn, &claim_run.id, &claim_status).map(Ok)
+            if let Some(admission) = admission {
+                if let Err(reason) = admission(&tx, &waiting)? {
+                    return Ok(Err(format!("{gate_changed}{reason}")));
+                }
+            }
+            let won = crate::db::workflows::claim_waiting_run(&tx, &claim_run.id, &claim_status)?;
+            tx.commit()?;
+            Ok(Ok(won))
         })
         .await
     {
@@ -10803,7 +10835,12 @@ pub async fn decide_run(
                 "Run was just decided by another caller — decision ignored (no double-resume)",
             ));
         }
-        Ok(Err(reason)) => return Json(ApiResponse::err_coded(ApiErrorCode::RunGateBusy, reason)),
+        Ok(Err(reason)) => {
+            return Json(match reason.strip_prefix(gate_changed) {
+                Some(reason) => ApiResponse::err_coded(ApiErrorCode::Conflict, reason),
+                None => ApiResponse::err_coded(ApiErrorCode::RunGateBusy, reason),
+            })
+        }
         Err(e) => {
             return Json(ApiResponse::err_coded(
                 ApiErrorCode::Internal,

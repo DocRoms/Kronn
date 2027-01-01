@@ -18,7 +18,7 @@ const ask = vi.mocked(pages.refreshDataset);
 const postMessage = vi.fn();
 const frame = { current: { contentWindow: { postMessage } } as unknown as HTMLIFrameElement };
 const shown = (revision: string) => ({ id: 'page-1', revision: { id: revision } }) as LivePageDetail;
-const card = { state: 'confirm' as const, workflow_name: 'Collect', seen: 'print-1' };
+const card = { state: 'confirm' as const, workflow_name: 'Collect', seen: 'print-1', also_runs: [], can_remember: true };
 let refresh: (dataset: string, requestId?: string) => void;
 let forget: () => void;
 
@@ -64,7 +64,7 @@ describe('a page that asks for fresh data', () => {
     vi.advanceTimersByTime(CONFIRM_ARM_MS);
     fireEvent.click(button);
     await settle();
-    expect(ask.mock.calls).toEqual([['page-1', 'score', undefined], ['page-1', 'score', 'print-1']]);
+    expect(ask.mock.calls).toEqual([['page-1', 'score', undefined, false], ['page-1', 'score', 'print-1', false]]);
     expect(answers()[1]).toMatchObject({ request_id: 'r1', ok: true, run_id: 'run-2' });
     expect(screen.queryByRole('alertdialog')).toBeNull();
   });
@@ -135,5 +135,22 @@ describe('a page that asks for fresh data', () => {
     await settle();
     await act(async () => { late({ state: 'launched', run_id: 'run-old' }); await vi.advanceTimersByTimeAsync(0); });
     expect(answers()).toEqual([expect.objectContaining({ request_id: 'refresh-c-1', run_id: 'run-new' })]);
+  });
+
+  it('agrees for good on the card, and says why when it cannot', async () => {
+    ask.mockResolvedValueOnce(card).mockResolvedValueOnce({ state: 'launched', run_id: 'run-3' })
+      .mockResolvedValueOnce({ ...card, can_remember: false, always_asks: 'agent_step' });
+    render(draw());
+    act(() => refresh('score'));
+    await settle();
+    fireEvent.click(screen.getByRole('checkbox', { name: /Ne plus demander/ }));
+    vi.advanceTimersByTime(CONFIRM_ARM_MS);
+    fireEvent.click(screen.getByRole('button', { name: 'Lancer le workflow' }));
+    await settle();
+    expect(ask).toHaveBeenLastCalledWith('page-1', 'score', 'print-1', true);
+    act(() => refresh('score', 'r2'));
+    await settle();
+    expect(screen.queryByRole('checkbox')).toBeNull();
+    expect(screen.getByRole('alertdialog')).toHaveTextContent('fait appel à un agent');
   });
 });

@@ -196,7 +196,7 @@ keep calling the originals.
 [src: file: frontend/src/hooks/useExportFile.tsx#rebuild]
 [src: file: backend/scripts/disc-introspection-mcp.py#call_workflow_clone]
 [src: file: backend/src/api/artifact_portability/import.rs:854-856#approved_quick_exec_ids]
-[src: file: backend/src/api/artifact_portability/import.rs:1367-1369#digest]
+[src: file: backend/src/api/artifact_portability/import.rs:1369-1371#digest]
 [src: file: frontend/src/components/ArtifactImportDialog.tsx:120#setApprovedExecIds]
 
 An export carries no dataset values. A file exported before #273 still does:
@@ -208,7 +208,7 @@ When an Artifact uses such a dataset for a personal default, recollect using the
 recipient's configured connection and reopen the Artifact before checking that
 default; do not infer the viewer from an imported identity snapshot.
 [src: file: backend/src/api/artifact_portability.rs:132-136#has_current]
-[src: file: backend/src/api/artifact_portability/import.rs:1615#initial]
+[src: file: backend/src/api/artifact_portability/import.rs:1629#initial]
 [src: file: frontend/src/lib/live-page-sandbox.ts#runtimeData]
 
 Configured connections, their stored credentials, agent-library entries and
@@ -266,7 +266,7 @@ datasets, points, origin mappings and the library activation commit in one
 SQLite transaction; an error rolls everything back. Origin mappings identify
 earlier imported copies without overwriting their source or local definitions.
 [src: file: backend/src/lib.rs:1364-1373#artifact_portability]
-[src: file: backend/src/api/artifact_portability/import.rs:2153-2164#preview_digest]
+[src: file: backend/src/api/artifact_portability/import.rs:2176-2179#preview_digest]
 [src: file: backend/src/db/sql/188_artifact_import_origins.sql:4-9#artifact_import_origins]
 
 ## Status
@@ -337,7 +337,7 @@ single standalone Artifact, so combining reports does not merge their HTML, CSS 
 JavaScript contexts. Each tile names its Artifact in a one-line caption above
 the frame (KT-1990); before, the title was only the frame's `title` attribute,
 which a reader does not see.
-[src: file: frontend/src/pages/StandaloneLivePageMosaic.tsx:152#standalone-live-page-mosaic-caption]
+[src: file: frontend/src/pages/StandaloneLivePageMosaic.tsx:154#standalone-live-page-mosaic-caption]
 
 An Artifact may also be linked to one or more Discussions. `created_from` records
 the room where an agent authored the Artifact; `attached` is an explicit later
@@ -503,7 +503,7 @@ result and every code, is `core.d.ts`. An operation never throws: it resolves to
 | `data.current`, `data.get(name)` | what the workflows publish |
 | `data.refresh(name)` | runs the workflow that fills it |
 | `runs.current`, `runs.list()` | the unfinished runs, for a page that declares `kronn-runs` |
-| `gates.decide(runId, decision, comment)` | a person confirms it in Kronn |
+| `gates.decide(runId, decision, comment)` | a person confirms it in Kronn, or did once for all |
 | `prefs`, `links.open(url)`, `files.get(path)` | see the sections below |
 | `save.get()`, `save.set(value, {ifVersion})`, `save.clear()` | the shared save |
 | `on('data' \| 'runs' \| 'theme', fn)` | what is known now, then each change; returns the function that stops it |
@@ -518,7 +518,7 @@ on its side, and the server checks the rights: a forged message changes nothing.
 
 **`data.refresh(name)`** looks for the one enabled workflow whose steps publish this
 dataset. None, or several, is a refusal, and so is a workflow that needs values nobody
-gave. When the person already approved a button of this page that runs this workflow, it
+gave. When the person already approved it, or a button of this page that runs this workflow, it
 starts; otherwise Kronn's own card names the workflow and waits. What the card showed is checked
 again when it is confirmed. Only a person's browser can ask.
 [src: file: backend/src/api/page_refresh.rs#refresh]
@@ -706,15 +706,17 @@ from a click handler: the bridge and the host both require a live user
 activation, like links. The request goes through the private port as
 `kronn:page-gate`; the host accepts it only for a run of the Artifact's list
 that waits for a decision. `content="decide"` is written by the Artifact's
-author, so the click only asks: Kronn then draws its own confirmation card,
+author, so the click only asks. Unless the person approved that very answer
+before (see « Approvals given on a card »), Kronn draws its own confirmation card,
 naming the workflow, the Gate's step, the decision and the comment, and only
 that card's button decides; it ignores clicks for 500 ms after the card opens,
 so the second click of a double-click on the Page never confirms. One Gate per gesture: a second request while a
 card is open is refused, Cancel answers the Page with a refusal, and a run
 that has left that Gate when the card is confirmed is refused too. On
 confirmation the host calls
-`POST /api/workflows/{id}/runs/{run}/decide` with `gate_step` set to the step
-the Artifact showed, so a decision never lands on a later Gate. A waiting run
+`POST /api/pages/{id}/gate-decisions` with `gate_step` set to the step
+the Artifact showed, and what the card said (`confirmed`), so a decision never
+lands on a later Gate, nor on a second pass of the same one. A waiting run
 read from `active-runs` takes that step from the list's `waiting_step`, on a
 first read as on a reconnection; a waiting run with no named step is refused
 rather than decided unpinned. The returned
@@ -833,7 +835,7 @@ longer shows any Artifact. In the Artifacts view a publication is followed only 
 the Artifact is shown, and a reload asked for an Artifact the user has since left is
 not made: the first load of the selected Artifact brings it with its panels.
 Whenever the Artifact shown changes, the title and HTML editors close.
-`[src: file: frontend/src/pages/PagesPage.tsx:470-495#loadDetail@use]`
+`[src: file: frontend/src/pages/PagesPage.tsx:473-498#loadDetail@use]`
 
 The HTML draft is taken from the Artifact when the editor opens and only the user
 changes it while the editor is open: a reload or a publication updates the
@@ -859,7 +861,7 @@ wins, as before.
 `[src: file: backend/src/db/live_pages.rs#update_live_page_html_from]`
 `[src: file: backend/src/api/live_pages.rs#update_html_route]`
 `[src: file: frontend/src/pages/PagesPage.tsx#toggleHtmlEditor]`
-`[src: file: frontend/src/pages/PagesPage.tsx:745-773#persistHtml@use]`
+`[src: file: frontend/src/pages/PagesPage.tsx:750-778#persistHtml@use]`
 `[src: file: frontend/src/pages/PagesPage.tsx#readConflictingHtml]`
 
 ## Dressing the action card (`kronn-action-skin`)
@@ -1386,7 +1388,7 @@ fence carries one intention.
 [src: file: frontend/src/lib/live-page-sandbox.ts#ACTION_STATE_STYLE]
 [src: file: frontend/src/hooks/useLivePageActions.ts#handleIntent]
 [src: file: frontend/src/hooks/useLivePageActions.ts#anyInFlight]
-[src: file: frontend/src/components/LivePageActionOverlay.tsx:54#Escape]
+[src: file: frontend/src/components/LivePageActionOverlay.tsx:56#Escape]
 [src: file: frontend/src/components/DiscussionActionCard.tsx#relaunch]
 
 When authoring a local row move after an action succeeds, preserve the row's
@@ -1464,7 +1466,7 @@ block's reference must stay stable across revisions since it ties a button to
 its past launches, and the `workflow-architect` skill carries the same rules.
 `[src: file: backend/scripts/disc-introspection-mcp.py:11937-11988#_PAGE_HTML_CONTRACT]`
 `[src: file: backend/scripts/disc-introspection-mcp.py:12599#page_update_html]`
-`[src: file: backend/src/skills/workflow-architect.md:413-420#data-kronn-action-state]`
+`[src: file: backend/src/skills/workflow-architect.md:424-431#data-kronn-action-state]`
 Active and terminal execution rendering delegates to the common
 `RunStatusCard` contract used by Discussions. A Quick Prompt result records
 both the action's result-discussion anchor and the existing Page-to-discussion
@@ -1534,7 +1536,8 @@ bridge-token list and the handlers refuse a bridge caller.
 - **Workflows it calls (KT-2308).** A `SubWorkflow` or `TriggerWorkflow` step is
   followed, and each workflow reached is held to the same rules, in the
   Artifact's project, with no variable read from the project environment. A loop,
-  more than 5 levels or more than 32 calls is refused (`workflow_chain`). The
+  more than 5 levels or more than 32 calls is refused (`workflow_chain`), and so is a target
+  that a value of the run chooses (`computed_target`). The
   details name them (`also_runs`), and an edit to any of them withdraws the
   approval. A sub-workflow is pinned with the run of the click. A triggered one
   is a run of its own: it is checked in the transaction that inserts it, against
@@ -1567,6 +1570,43 @@ bridge-token list and the handlers refuse a bridge caller.
 [src: file: backend/src/api/workflows.rs#create_manual_run_coded]
 [src: file: backend/src/workflows/run_pins.rs#pin_within_with_profiles]
 [src: file: backend/src/db/live_page_action_trusts.rs#ROW_MIN_INTERVAL_SECS]
+
+#### Approvals given on a card (KT-2774)
+
+The three cards a page opens carry « Do not ask again ». For a button it gives the
+approval above, for the offer as it was ticked, then launches under it: a change
+in between is refused, never launched another way. A value the person changed is
+never remembered. For a refresh and a Gate it writes a row of `live_page_approvals`,
+in the transaction of what the card confirms. The same rules hold: a person only,
+routes absent from the bridge table, nothing in an export.
+[src: file: backend/src/db/live_page_approvals.rs#remember]
+[src: file: backend/src/api/page_gate.rs#decide]
+
+- **Refresh.** One page, one dataset, the workflow that fills it, under the
+  eligibility of a button. It survives a new revision of the page: what runs is the
+  same. The card names the other workflows it runs, and confirms those very
+  definitions. The fingerprint, with fresh repository profiles, is compared in the
+  transaction that inserts the run; 2 s at least separate two launches, the first
+  included. A run that any of them triggers is checked against the same approval.
+  Deleting the data, or a second workflow that fills it, withdraws it.
+  [src: file: backend/src/db/live_page_approvals.rs#refresh_print]
+- **Gate.** One page at its current revision, the project, the workflow at the
+  revision the run executes, one step, one answer. A run of an older revision than
+  the saved workflow asks each time, and so does the approval before a run starts.
+  A decision that carries a comment, so every request for changes, shows its card
+  each time: the text instructs what runs next, and a person reads it first.
+  [src: file: backend/src/db/live_page_approvals.rs#gate_print]
+  A page of no project decides in all of them: an approval covers the runs of one
+  project, which the card and the list name.
+- **Which page, which wait.** The request names the revision of the page that asks
+  and the wait it saw (`wait_id` of `active-runs`). Another one is refused, and
+  without a `wait_id` the card always opens. Every decision, by any route, is held
+  to the wait it read: the number of step results and the start of the last one,
+  read again in the transaction that claims the run.
+  [src: file: backend/src/db/workflows.rs#gate_wait]
+- **End.** What no longer matches is deleted, when it is used or listed, and the card
+  is back. The details list what stands, with « Withdraw ».
+  [src: file: backend/src/db/live_page_approvals.rs#list]
 
 Embed permission (third-party embeds) is a separate mechanism and is not
 affected by action trust.
@@ -1777,9 +1817,9 @@ sites in `not_allowed_embed_origins` with `embed_origins_error`, and the dialog
 says so before opening the Artifact.
 [src: file: frontend/src/components/ArtifactImportDialog.tsx:299#embed_origins]
 [src: file: backend/src/api/artifact_portability/import.rs#origins_to_allow]
-[src: file: backend/src/api/artifact_portability/import.rs:2225-2230#apply_changes]
+[src: file: backend/src/api/artifact_portability/import.rs:2243-2248#apply_changes]
 [src: file: backend/src/core/embed_origins.rs:217-218#MAX_EMBED_ORIGINS@use]
-[src: file: backend/src/api/artifact_portability/import.rs:2246-2250#not_allowed_embed_origins]
+[src: file: backend/src/api/artifact_portability/import.rs:2262-2266#not_allowed_embed_origins]
 
 Security reasoning, in short: the destination Kronn alone decides which sites
 may be framed, and checks every URL at render time, including ones added by

@@ -32,7 +32,8 @@ pub fn trusted_launch_field(launch_id: &str) -> (String, serde_json::Value) {
 /// The trusted launch behind `run_id`, or `None` when a person, a schedule or
 /// anything else started it. A run started by another carries the launch itself:
 /// only a sub-workflow looks at its parent, which outlives it. A parent that is
-/// gone is an error, never a `None`.
+/// gone, a loop of parents or a mark nothing can read is an error, never a `None`:
+/// that is what an ordinary run answers.
 pub fn trusted_launch_behind(
     conn: &rusqlite::Connection,
     run_id: &str,
@@ -40,7 +41,8 @@ pub fn trusted_launch_behind(
     use rusqlite::OptionalExtension;
     let mut seen = std::collections::BTreeSet::new();
     let mut next = Some(run_id.to_string());
-    while let Some(id) = next.take().filter(|id| seen.insert(id.clone())) {
+    while let Some(id) = next.take() {
+        anyhow::ensure!(seen.insert(id.clone()), "run {id} is its own ancestor");
         let (context, parent): (Option<String>, Option<String>) = conn
             .query_row(
                 "SELECT trigger_context, parent_run_id FROM workflow_runs WHERE id = ?1",
@@ -53,7 +55,10 @@ pub fn trusted_launch_behind(
             Some(context) => serde_json::from_str(&context)?,
             None => serde_json::Value::Null,
         };
-        if let Some(launch) = context[TRUSTED_LAUNCH]["id"].as_str() {
+        if let Some(mark) = context.get(TRUSTED_LAUNCH) {
+            let launch = mark["id"].as_str().filter(|launch| !launch.is_empty());
+            let launch =
+                launch.ok_or_else(|| anyhow::anyhow!("run {id} has an unreadable launch"))?;
             return Ok(Some(launch.to_string()));
         }
         next = parent.filter(|parent| !parent.is_empty());

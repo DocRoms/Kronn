@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { X } from 'lucide-react';
-import type { LivePageAction } from '../types/generated';
+import type { LivePageAction, LivePageActionTrustState } from '../types/generated';
 import type { LivePageActiveActionState } from '../hooks/useLivePageActions';
 import { resolveActionSkin, skinThemeFor, type ActionSkin } from '../lib/live-page-action-skin';
 import { actionStateLabel } from '../lib/actionDiagnostic';
@@ -21,13 +21,15 @@ export interface LivePageActionOverlayProps {
   /** The card's measured height, so the Page can reserve exactly that much
    * room under its row. `null` once the card is gone. */
   onHeightChange?: (height: number | null) => void;
+  trust?: LivePageActionTrustState | null;
+  onTrusted?: () => Promise<void> | void;
 }
 
 /**
  * Place the host action card in the row slot reported by the iframe bridge.
  * Updated anchors keep it aligned while the Page scrolls.
  */
-export function LivePageActionOverlay({ active, action, offer, skin, onChanged, onClose, onOpenDiscussion, onHeightChange }: LivePageActionOverlayProps) {
+export function LivePageActionOverlay({ active, action, offer, skin, onChanged, onClose, onOpenDiscussion, onHeightChange, trust, onTrusted }: LivePageActionOverlayProps) {
   const { t } = useT();
   const cardRef = useRef<HTMLDivElement | null>(null);
   const reportHeight = useRef(onHeightChange);
@@ -136,6 +138,8 @@ export function LivePageActionOverlay({ active, action, offer, skin, onChanged, 
         onChanged={handleChanged}
         onOpenDiscussion={onOpenDiscussion}
         outcomeUnknown={outcomeUnknown}
+        trust={trust ?? null}
+        {...(onTrusted ? { onTrusted } : {})}
       />
     </div>
   );

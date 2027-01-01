@@ -238,7 +238,7 @@ not tool calling.
   mosaic: the main execution first, then the shadows in the order they started.
   Each tile names its Artifact above the page.
   [src: file: backend/src/api/step_artifacts.rs#mosaic]
-  [src: file: frontend/src/pages/StandaloneLivePageMosaic.tsx:152#standalone-live-page-mosaic-caption]
+  [src: file: frontend/src/pages/StandaloneLivePageMosaic.tsx:154#standalone-live-page-mosaic-caption]
 - **One Artifact per execution.** The link Artifact ↔ (run, step result,
   execution) is stored in `step_execution_artifacts` (migration 302), unique per
   execution: after a reload the button opens the Artifact already made, never a

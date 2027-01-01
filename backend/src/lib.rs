@@ -47,6 +47,7 @@ pub mod api {
     pub mod model_catalog;
     pub mod openapi;
     pub mod page_archive;
+    pub mod page_gate;
     pub mod page_history;
     pub mod page_refresh;
     pub mod page_state;
@@ -1494,6 +1495,15 @@ pub fn build_router_with_auth(state: AppState, enable_auth: bool) -> Router {
         .route(
             "/api/pages/{id}/datasets/{name}/refresh",
             post(api::page_refresh::refresh),
+        )
+        .route(
+            "/api/pages/{id}/gate-decisions",
+            post(api::page_gate::decide),
+        )
+        .route("/api/pages/{id}/approvals", get(api::page_gate::list))
+        .route(
+            "/api/pages/{id}/approvals/{approval}",
+            delete(api::page_gate::revoke),
         )
         .route(
             "/api/pages/{id}/dataset-usage",

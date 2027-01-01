@@ -102,7 +102,7 @@ describe.each<UILocale>(['fr', 'zh'])('the trusted actions of a Page in %s', loc
       action_id: 'page-action:p:todo-move', action_ref: 'todo-move', target_name: 'Déplacer la carte',
       also_runs: [], fingerprint: 'fp-1', refusal: null, trust: null, active: false,
     };
-    render(<LivePageTrustedActions trusts={[state]} onChanged={vi.fn()} />);
+    render(<LivePageTrustedActions pageId="page-1" approvals={[]} trusts={[state]} onChanged={vi.fn()} />);
     fireEvent.click(screen.getByTestId('page-trusted-actions-toggle'));
     const row = screen.getByTestId('page-trust-todo-move');
     expect(row).toHaveTextContent('Déplacer la carte');

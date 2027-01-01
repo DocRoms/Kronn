@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LivePageActionTrustState } from '../../types/generated';
 
-vi.mock('../../lib/api', () => ({ pages: { trustAction: vi.fn(), revokeActionTrust: vi.fn() } }));
+vi.mock('../../lib/api', () => ({ pages: { trustAction: vi.fn(), revokeActionTrust: vi.fn(), revokeApproval: vi.fn() } }));
 vi.mock('../../lib/I18nContext', () => ({
   useT: () => (<O extends { t: unknown }>(o: O) => ({ ...o, tp: (key: string, count: number, ...args: (string | number)[]) => (o.t as (key: string, ...args: unknown[]) => string)(key, count, ...args) }))({ t: (key: string, ...args: unknown[]) => [key, ...args].join('|') }),
 }));
@@ -35,12 +35,12 @@ beforeEach(() => {
 
 describe('LivePageTrustedActions', () => {
   it('renders nothing for a Page without actions', () => {
-    const { container } = render(<LivePageTrustedActions trusts={[]} onChanged={vi.fn()} />);
+    const { container } = render(<LivePageTrustedActions pageId="page-1" approvals={[]} trusts={[]} onChanged={vi.fn()} />);
     expect(container).toBeEmptyDOMElement();
   });
 
   it('names the other workflows a click also runs', () => {
-    render(<LivePageTrustedActions trusts={[state({ also_runs: ['Publish', 'Notify'] })]} onChanged={vi.fn()} />);
+    render(<LivePageTrustedActions pageId="page-1" approvals={[]} trusts={[state({ also_runs: ['Publish', 'Notify'] })]} onChanged={vi.fn()} />);
     expand();
     expect(screen.getByText('pages.trust.alsoRuns|Publish, Notify')).toBeInTheDocument();
   });
@@ -52,7 +52,7 @@ describe('LivePageTrustedActions', () => {
       ...many(3, { fingerprint: null, refusal: 'cross_project' }),
       ...many(2, { fingerprint: null, refusal: 'agent_step' }),
     ];
-    render(<LivePageTrustedActions trusts={trusts} onChanged={vi.fn()} />);
+    render(<LivePageTrustedActions pageId="page-1" approvals={[]} trusts={trusts} onChanged={vi.fn()} />);
     expect(screen.getByTestId('page-trusted-actions')).toHaveAttribute('data-expanded', 'false');
     expect(screen.getByTestId('page-trusted-actions-counts')).toHaveTextContent(
       'pages.trust.summaryPending|4 · pages.trust.summaryApproved|1 · pages.trust.summaryIneligible|5',
@@ -63,7 +63,7 @@ describe('LivePageTrustedActions', () => {
   });
 
   it('says briefly that nothing is eligible, without an empty list', () => {
-    render(<LivePageTrustedActions trusts={many(3, { fingerprint: null, refusal: 'user_input' })} onChanged={vi.fn()} />);
+    render(<LivePageTrustedActions pageId="page-1" approvals={[]} trusts={many(3, { fingerprint: null, refusal: 'user_input' })} onChanged={vi.fn()} />);
     expect(screen.getByTestId('page-trusted-actions-counts')).toHaveTextContent('pages.trust.summaryNone|3');
     expect(screen.queryByText(/summaryPending/)).toBeNull();
     expand();
@@ -72,13 +72,13 @@ describe('LivePageTrustedActions', () => {
   });
 
   it('expands on Détails and remembers it for this viewer', () => {
-    const { unmount } = render(<LivePageTrustedActions trusts={[state()]} onChanged={vi.fn()} />);
+    const { unmount } = render(<LivePageTrustedActions pageId="page-1" approvals={[]} trusts={[state()]} onChanged={vi.fn()} />);
     expand();
     expect(screen.getByTestId('page-trusted-actions-toggle')).toHaveAttribute('aria-expanded', 'true');
     expect(screen.getByTestId('page-trust-todo-move')).toBeInTheDocument();
     expect(localStorage.getItem(TRUSTED_ACTIONS_EXPANDED_KEY)).toBe('true');
     unmount();
-    render(<LivePageTrustedActions trusts={[state()]} onChanged={vi.fn()} />);
+    render(<LivePageTrustedActions pageId="page-1" approvals={[]} trusts={[state()]} onChanged={vi.fn()} />);
     expect(screen.getByTestId('page-trusted-actions')).toHaveAttribute('data-expanded', 'true');
     expand();
     expect(screen.queryByTestId('page-trust-todo-move')).toBeNull();
@@ -92,7 +92,7 @@ describe('LivePageTrustedActions', () => {
       ...many(3, { fingerprint: null, refusal: 'agent_step' }),
       ...many(1, { fingerprint: null, refusal: 'cross_project' }),
     ];
-    render(<LivePageTrustedActions trusts={trusts} onChanged={vi.fn()} />);
+    render(<LivePageTrustedActions pageId="page-1" approvals={[]} trusts={trusts} onChanged={vi.fn()} />);
     expand();
     const eligible = screen.getByTestId('page-trusted-actions-eligible');
     expect(within(eligible).getAllByRole('listitem').map(item => item.dataset['testid'])).toEqual(['page-trust-ok']);
@@ -111,7 +111,7 @@ describe('LivePageTrustedActions', () => {
 
   it('approves only after a confirmation, with the fingerprint the reader saw', async () => {
     const onChanged = vi.fn();
-    render(<LivePageTrustedActions trusts={[state()]} onChanged={onChanged} />);
+    render(<LivePageTrustedActions pageId="page-1" approvals={[]} trusts={[state()]} onChanged={onChanged} />);
     expand();
     fireEvent.click(screen.getByText(/pages\.trust\.approve/));
     expect(pagesApi.trustAction).not.toHaveBeenCalled();
@@ -123,7 +123,7 @@ describe('LivePageTrustedActions', () => {
   it('runs a double approval click once (useAsyncGuard)', async () => {
     let release: () => void = () => {};
     vi.mocked(pagesApi.trustAction).mockReturnValue(new Promise(resolve => { release = () => resolve({} as never); }));
-    render(<LivePageTrustedActions trusts={[state()]} onChanged={vi.fn()} />);
+    render(<LivePageTrustedActions pageId="page-1" approvals={[]} trusts={[state()]} onChanged={vi.fn()} />);
     expand();
     fireEvent.click(screen.getByText(/pages\.trust\.approve/));
     const confirm = screen.getByText('pages.trust.confirmYes');
@@ -134,21 +134,21 @@ describe('LivePageTrustedActions', () => {
   });
 
   it('withdraws an active approval in one click', async () => {
-    render(<LivePageTrustedActions trusts={[state({ active: true })]} onChanged={vi.fn()} />);
+    render(<LivePageTrustedActions pageId="page-1" approvals={[]} trusts={[state({ active: true })]} onChanged={vi.fn()} />);
     expand();
     fireEvent.click(screen.getByText(/pages\.trust\.revoke/));
     await waitFor(() => expect(pagesApi.revokeActionTrust).toHaveBeenCalledWith('page-action:p:todo-move'));
   });
 
   it('says why an action is not eligible and offers no approval', () => {
-    render(<LivePageTrustedActions trusts={[state({ fingerprint: null, refusal: 'agent_step' })]} onChanged={vi.fn()} />);
+    render(<LivePageTrustedActions pageId="page-1" approvals={[]} trusts={[state({ fingerprint: null, refusal: 'agent_step' })]} onChanged={vi.fn()} />);
     expand();
     expect(screen.getByText('pages.trust.ineligible|pages.trust.reason.agent_step')).toBeInTheDocument();
     expect(screen.queryByText(/pages\.trust\.approve/)).toBeNull();
   });
 
   it('shows a visible notice for an invalidated approval and counts it in the summary', () => {
-    render(<LivePageTrustedActions trusts={[state({
+    render(<LivePageTrustedActions pageId="page-1" approvals={[]} trusts={[state({
       trust: {
         action_id: 'page-action:p:todo-move', live_page_id: 'p', action_ref: 'todo-move', project_id: null,
         target_id: 'wf', fingerprint: 'fp-0', approval_id: 'a-0', approved_at: 'x', invalidated_at: 'y', invalidated_reason: 'changed',
@@ -163,10 +163,28 @@ describe('LivePageTrustedActions', () => {
   it('starts collapsed when storage is unavailable', () => {
     const getItem = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new Error('blocked'); });
     try {
-      render(<LivePageTrustedActions trusts={[state()]} onChanged={vi.fn()} />);
+      render(<LivePageTrustedActions pageId="page-1" approvals={[]} trusts={[state()]} onChanged={vi.fn()} />);
       expect(screen.getByTestId('page-trusted-actions')).toHaveAttribute('data-expanded', 'false');
     } finally {
       getItem.mockRestore();
     }
+  });
+
+  it('lists what else the page does in one click, and withdraws it', async () => {
+    const approval = { workflow_id: 'wf', workflow_name: 'Deploy', approved_at: '2027-01-01T00:00:00Z' };
+    const onChanged = vi.fn();
+    vi.mocked(pagesApi.revokeApproval).mockResolvedValue(true);
+    render(<LivePageTrustedActions pageId="page-1" trusts={[]} onChanged={onChanged} approvals={[
+      { ...approval, id: 'a1', kind: 'refresh', subject: 'score', decision: '' },
+      { ...approval, id: 'a2', kind: 'gate', subject: 'review', decision: 'approve' },
+    ]} />);
+    expect(screen.getByTestId('page-trusted-actions-counts')).toHaveTextContent('pages.trust.summaryApproved|2');
+    expand();
+    const [refresh, gate] = within(screen.getByTestId('page-approvals')).getAllByRole('listitem');
+    expect(refresh).toHaveTextContent('pages.trust.refresh|score');
+    expect(gate).toHaveTextContent('pages.trust.gate|review|livePage.gate.approve');
+    fireEvent.click(within(gate!).getByRole('button'));
+    await waitFor(() => expect(onChanged).toHaveBeenCalled());
+    expect(pagesApi.revokeApproval).toHaveBeenCalledWith('page-1', 'a2');
   });
 });

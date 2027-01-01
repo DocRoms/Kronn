@@ -41,9 +41,44 @@ async fn write(state: &AppState, change: impl FnOnce(&Connection) + Send + 'stat
 }
 
 async fn ask(state: &AppState, name: &str, confirmed: Option<&str>) -> Refresh {
-    let confirmed = confirmed.map(str::to_owned);
-    let answer = answer(state, PAGE.into(), name.into(), confirmed).await;
+    let request = RefreshLivePageDatasetRequest {
+        confirmed: confirmed.map(str::to_owned),
+        remember: false,
+    };
+    let answer = answer(state, PAGE.into(), name.into(), request).await;
     answer.data.unwrap_or_else(|| panic!("{:?}", answer.error))
+}
+
+fn card(seen: String) -> Allowed {
+    Allowed::Card {
+        seen,
+        remember: None,
+    }
+}
+
+/// A person confirms the card and ticks « do not ask again ».
+async fn agree_for_good(state: &AppState) -> Refresh {
+    let confirmed = Some(seen_of(ask(state, "todo", None).await));
+    let request = RefreshLivePageDatasetRequest {
+        confirmed,
+        remember: true,
+    };
+    let answer = answer(state, PAGE.into(), "todo".into(), request).await;
+    answer.data.unwrap_or_else(|| panic!("{:?}", answer.error))
+}
+
+async fn standing(state: &AppState) -> Vec<crate::models::LivePageApproval> {
+    let listed = crate::api::page_gate::list(State(state.clone()), Path(PAGE.into())).await;
+    listed.0.data.expect("listed")
+}
+
+/// As if the last refresh was a while ago.
+async fn later(state: &AppState) {
+    write(state, |conn| {
+        conn.execute("UPDATE live_page_approvals SET used_at = NULL", [])
+            .expect("aged");
+    })
+    .await;
 }
 
 fn reason(refresh: &Refresh) -> Option<DatasetRefreshRefusal> {
@@ -132,13 +167,17 @@ async fn a_step_of_another_type_fills_nothing() {
 #[tokio::test]
 async fn an_edit_between_the_reading_and_the_start_stops_the_run() {
     let state = state(filling("wf-move", false), String::new()).await;
-    let shown = seen_of(ask(&state, "todo", None).await);
     write(&state, move |conn| {
-        let (_, snapshot) = producer(conn, PAGE, "todo").expect("read").expect("one");
-        assert!(admitted(conn, PAGE, "todo", &snapshot, &shown).expect("compared"));
+        let (page, snapshot) = producer(conn, PAGE, "todo").expect("read").expect("one");
+        let shown = seen(&page, "todo", &snapshot, "covered").expect("digest");
+        let holds = |covered: &str| {
+            admitted(conn, PAGE, "todo", &snapshot, covered, &shown).expect("compared")
+        };
+        assert!(holds("covered"));
+        assert!(!holds("what it runs was edited"));
         conn.execute("UPDATE workflows SET name = 'Renamed'", [])
             .expect("edited");
-        assert!(!admitted(conn, PAGE, "todo", &snapshot, &shown).expect("compared"));
+        assert!(!holds("covered"));
     })
     .await;
 }
@@ -178,7 +217,7 @@ async fn a_workflow_edited_after_the_click_does_not_run() {
             .expect("edited");
     })
     .await;
-    let answer = launch(&state, page, read, "todo".into(), seen).await;
+    let answer = launch(&state, page, read, "todo".into(), card(seen)).await;
     assert_eq!(reason(&answer.data.unwrap()), Some(Failed));
     assert_eq!(runs(&state).await, 0);
 }
@@ -236,4 +275,219 @@ async fn an_agent_never_asks_for_a_refresh() {
     )
     .await;
     assert!(!refused.success);
+}
+
+/// KT-2774 — one agreement, then no card, until what it covered changes.
+#[tokio::test]
+async fn an_agreement_for_good_spares_the_next_cards() {
+    let state = state(filling("wf-move", false), String::new()).await;
+    assert!(matches!(
+        agree_for_good(&state).await,
+        Refresh::Launched { .. }
+    ));
+    let listed = standing(&state).await;
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].subject, "todo");
+    assert_eq!(listed[0].workflow_name, "Fill by wf-move");
+    // The first run counts: a page that asks in a loop waits after it too.
+    assert_eq!(reason(&ask(&state, "todo", None).await), Some(Busy));
+    later(&state).await;
+
+    assert!(matches!(
+        ask(&state, "todo", None).await,
+        Refresh::Launched { .. }
+    ));
+    // A page that asks in a loop does not start a run each time.
+    assert_eq!(reason(&ask(&state, "todo", None).await), Some(Busy));
+    assert_eq!(runs(&state).await, 2);
+
+    // A new revision of the page names the same data: still agreed.
+    later(&state).await;
+    write(&state, |conn| {
+        crate::db::live_pages::update_live_page_html(conn, PAGE, "<p>new</p>", None)
+            .expect("another revision");
+    })
+    .await;
+    assert!(matches!(
+        ask(&state, "todo", None).await,
+        Refresh::Launched { .. }
+    ));
+
+    later(&state).await;
+    write(&state, |conn| {
+        let mut edited = filling("wf-move", false);
+        edited.steps[0].name = "edited".into();
+        crate::db::workflows::update_workflow(conn, &edited).expect("edited");
+    })
+    .await;
+    assert!(matches!(
+        ask(&state, "todo", None).await,
+        Refresh::Confirm { .. }
+    ));
+    assert!(standing(&state).await.is_empty());
+    assert_eq!(runs(&state).await, 3);
+}
+
+#[tokio::test]
+async fn an_agreement_for_good_is_withdrawn_by_a_person_only() {
+    use crate::api::page_gate::revoke;
+    let state = state(filling("wf-move", false), String::new()).await;
+    agree_for_good(&state).await;
+    let id = standing(&state).await.remove(0).id;
+    let bridge = Some(Extension(BridgeCaller {
+        token_id: "t".into(),
+        project: None,
+        own_discussions: vec![],
+        own_run: None,
+        agent: None,
+        room_agent_of: Vec::new(),
+        own_execution: None,
+        own_sessions: Vec::new(),
+        full_access: false,
+    }));
+    let path = || Path((PAGE.to_string(), id.clone()));
+    let Json(refused) = revoke(State(state.clone()), bridge, None, path()).await;
+    assert!(!refused.success);
+    assert_eq!(standing(&state).await.len(), 1);
+    let Json(done) = revoke(State(state.clone()), None, None, path()).await;
+    assert_eq!(done.data, Some(true));
+    assert!(matches!(
+        ask(&state, "todo", None).await,
+        Refresh::Confirm { .. }
+    ));
+    for (method, pattern) in [
+        ("GET", "/api/pages/{id}/approvals"),
+        ("DELETE", "/api/pages/{id}/approvals/{approval}"),
+        ("POST", "/api/pages/{id}/gate-decisions"),
+    ] {
+        assert!(crate::core::bridge_token::route_for(method, pattern).is_none());
+    }
+}
+
+/// Two steps: fill the data, then run an agent. The card says it always asks, and why.
+#[tokio::test]
+async fn a_workflow_with_an_agent_always_asks() {
+    let mut workflow = filling("wf-move", false);
+    let mut agent = workflow.steps[0].clone();
+    agent.name = "write".into();
+    agent.step_type = crate::models::StepType::Agent;
+    agent.page_publish = None;
+    workflow.steps.push(agent);
+    let state = state(workflow, String::new()).await;
+    let Refresh::Confirm {
+        can_remember,
+        always_asks,
+        ..
+    } = ask(&state, "todo", None).await
+    else {
+        panic!("no card");
+    };
+    assert!(!can_remember);
+    assert_eq!(always_asks.as_deref(), Some("agent_step"));
+}
+
+/// A workflow that fills the data, then starts « wf-child ».
+async fn starting_a_child() -> AppState {
+    use crate::uptests::db__live_page_action_trusts__tests::tests::calling;
+    let mut root = filling("wf-move", false);
+    let trigger = Some((crate::models::StepType::TriggerWorkflow, "wf-child"));
+    let mut call = calling("x", trigger).steps.remove(0);
+    call.name = "start".into();
+    root.steps.push(call);
+    let state = state(root, String::new()).await;
+    write(&state, |conn| {
+        crate::db::workflows::insert_workflow(conn, &calling("wf-child", None)).expect("a child");
+    })
+    .await;
+    state
+}
+
+/// The card names what it also runs, and is asked again when that changed meanwhile.
+#[tokio::test]
+async fn a_card_is_for_what_the_workflow_starts_too() {
+    let state = starting_a_child().await;
+    let card = ask(&state, "todo", None).await;
+    let Refresh::Confirm { also_runs, .. } = &card else {
+        panic!("no card");
+    };
+    assert_eq!(also_runs.len(), 1);
+    write(&state, |conn| {
+        let child = crate::db::workflows::get_workflow(conn, "wf-child").expect("read");
+        let mut child = child.expect("one");
+        child.steps[0].name = "edited".into();
+        crate::db::workflows::update_workflow(conn, &child).expect("edited");
+    })
+    .await;
+    let request = RefreshLivePageDatasetRequest {
+        confirmed: Some(seen_of(card)),
+        remember: true,
+    };
+    let again = answer(&state, PAGE.into(), "todo".into(), request).await;
+    assert!(matches!(again.data, Some(Refresh::Confirm { .. })));
+    assert_eq!(runs(&state).await, 0);
+    assert!(standing(&state).await.is_empty());
+}
+
+/// Data deleted, or filled by a second workflow: what comes back is asked again.
+#[tokio::test]
+async fn an_agreement_ends_with_its_data_or_its_one_workflow() {
+    let count = |conn: &Connection| -> i64 {
+        let sql = "SELECT COUNT(*) FROM live_page_approvals";
+        conn.query_row(sql, [], |row| row.get(0)).expect("counted")
+    };
+    let first = state(filling("wf-move", false), String::new()).await;
+    agree_for_good(&first).await;
+    write(&first, move |conn| {
+        assert_eq!(count(conn), 1);
+        conn.execute("DELETE FROM live_page_datasets WHERE name = 'todo'", [])
+            .expect("deleted");
+        assert_eq!(count(conn), 0);
+    })
+    .await;
+
+    let second = state(filling("wf-move", false), String::new()).await;
+    agree_for_good(&second).await;
+    write(&second, |conn| {
+        crate::db::workflows::insert_workflow(conn, &filling("wf-other", false)).expect("another");
+    })
+    .await;
+    assert_eq!(
+        reason(&ask(&second, "todo", None).await),
+        Some(MultipleProducers)
+    );
+    write(&second, move |conn| assert_eq!(count(conn), 0)).await;
+}
+
+/// What the agreed run starts is held to the same agreement, from the very first one.
+#[tokio::test]
+async fn what_an_agreed_refresh_starts_stops_with_the_agreement() {
+    use crate::db::live_page_approvals::{covers_triggered, REFRESH_LAUNCH};
+    use crate::uptests::db__live_page_action_trusts__tests::tests::calling;
+    let state = starting_a_child().await;
+    let Refresh::Launched { run_id: first } = agree_for_good(&state).await else {
+        panic!("not launched");
+    };
+    later(&state).await;
+    let Refresh::Launched { run_id } = ask(&state, "todo", None).await else {
+        panic!("a card");
+    };
+    let id = standing(&state).await.remove(0).id;
+    let targets = vec![(calling("wf-child", None), None)];
+    let profiles = crate::core::project_profile::resolve_for(&state.db, targets).await;
+    let profiles = profiles.expect("read");
+    write(&state, move |conn| {
+        for run in [&first, &run_id] {
+            let behind = crate::workflows::trigger_workflow_step::trusted_launch_behind(conn, run);
+            assert_eq!(behind.expect("read"), Some(format!("{REFRESH_LAUNCH}{id}")));
+        }
+        let child = crate::db::workflows::get_workflow(conn, "wf-child")
+            .expect("read")
+            .expect("one");
+        let held = |id: &str| covers_triggered(conn, id, &child, &profiles).expect("compared");
+        assert!(held(&id));
+        conn.execute("DELETE FROM live_page_approvals", [])
+            .expect("withdrawn");
+        assert!(!held(&id));
+    })
+    .await;
 }

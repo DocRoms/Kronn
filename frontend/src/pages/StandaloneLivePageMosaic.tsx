@@ -51,6 +51,8 @@ function MosaicLivePageFrame({ pageId, link }: { pageId: string; link?: StepArti
     activeAction: pageActiveAction,
     selectedAction: pageSelectedAction,
     selectedOffer: pageSelectedOffer,
+    selectedTrust: pageSelectedTrust,
+    reloadTrusts: reloadPageActionTrusts,
     launches: pageLaunches,
     close: closePageAction,
     handleIntent: handlePageActionIntent,
@@ -173,6 +175,8 @@ function MosaicLivePageFrame({ pageId, link }: { pageId: string; link?: StepArti
         active={pageActiveAction}
         action={pageSelectedAction}
         offer={pageSelectedOffer}
+        trust={pageSelectedTrust}
+        onTrusted={reloadPageActionTrusts}
         skin={actionSkin}
         onClose={closePageAction}
         onChanged={handlePageActionChanged}
