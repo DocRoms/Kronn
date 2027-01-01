@@ -895,6 +895,7 @@ export function RunDetail({ run, workflowSteps, shadowSteps, onDelete, onCancel,
         <span className="text-xs text-muted flex-1">
           {new Date(run.started_at).toLocaleString(locale)}
           {run.finished_at && ` \u2014 ${new Date(run.finished_at).toLocaleString(locale)}`}
+          {run.workflow_revision != null && ` \u00b7 ${t('wf.versions.ofRun', run.workflow_revision)}`}
           {run.status === 'WaitingApproval' && (
             <>
               {' \u2014 '}

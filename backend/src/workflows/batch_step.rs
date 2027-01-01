@@ -2022,6 +2022,7 @@ mod tests {
         };
         let run_id = "run-parent-e2e".to_string();
         let parent_run = WorkflowRun {
+            workflow_revision: None,
             outcome: None,
             id: run_id.clone(),
             workflow_id: wf_id.clone(),

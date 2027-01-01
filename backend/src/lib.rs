@@ -2680,6 +2680,18 @@ pub fn build_router_with_auth(state: AppState, enable_auth: bool) -> Router {
             "/api/workflows/{id}/changes",
             get(api::workflow_changes::get),
         )
+        .route(
+            "/api/workflows/{id}/revisions",
+            get(api::workflow_revisions::list),
+        )
+        .route(
+            "/api/workflows/{id}/revisions/{revision}",
+            get(api::workflow_revisions::get).delete(api::workflow_revisions::delete),
+        )
+        .route(
+            "/api/workflows/{id}/revisions/{revision}/restore",
+            post(api::workflow_revisions::restore),
+        )
         // KT-2152 — the review's shown lines approved with one code, then enabled.
         .route(
             "/api/workflows/approve-lines",

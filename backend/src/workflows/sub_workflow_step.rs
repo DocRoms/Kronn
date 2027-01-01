@@ -564,6 +564,7 @@ async fn prepare_child(
         }
     };
     let fresh = WorkflowRun {
+        workflow_revision: None,
         outcome: None,
         id: child_run_id.clone(),
         workflow_id: child_wf.id.clone(),
@@ -1753,6 +1754,7 @@ async fn execute_foreach(
         } else {
             let now = Utc::now();
             let child = WorkflowRun {
+                workflow_revision: None,
                 outcome: None,
                 id: child_id.clone(),
                 workflow_id: child_wf.id.clone(),
@@ -2148,6 +2150,7 @@ mod tests {
             updated_at: chrono::Utc::now(),
         };
         let parent_run = crate::models::WorkflowRun {
+            workflow_revision: None,
             outcome: None,
             id: "parent-run".into(),
             workflow_id: "parent-wf".into(),

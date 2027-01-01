@@ -52,6 +52,9 @@ pub mod core {
     pub mod skill_migration;
     pub mod skill_versions;
     pub mod skills;
+    pub mod workflow_folder;
+    #[cfg(all(test, feature = "full-tests"))]
+    mod workflow_folder_test;
 }
 pub mod db {
     pub use kronn_conversation_store::db::*;
@@ -68,6 +71,9 @@ pub mod db {
     pub mod shared_runs;
     pub mod trust;
     pub mod workflow_edits;
+    pub mod workflow_revisions;
+    #[cfg(all(test, feature = "full-tests"))]
+    mod workflow_revisions_test;
     pub mod workflows;
 }
 pub mod workflows {

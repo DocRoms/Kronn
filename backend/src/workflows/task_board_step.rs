@@ -1234,6 +1234,10 @@ mod tests {
         // Today's readers look for a task's ticket (KT-2695).
         conn.execute_batch(include_str!("../db/sql/347_planning_tickets.sql"))
             .unwrap();
+        // Today's writers keep a revision (KT-2522).
+        let revisions = include_str!("../db/sql/359_workflow_revisions.sql");
+        conn.execute_batch(revisions.split("ALTER TABLE").next().unwrap())
+            .unwrap();
         for id in ["p1", "p2"] {
             crate::db::projects::insert_project(&conn, &project(id)).unwrap();
         }

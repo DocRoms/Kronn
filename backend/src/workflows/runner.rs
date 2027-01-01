@@ -8149,6 +8149,7 @@ mod tests {
 
     fn pending_run(id: &str, workflow_id: &str) -> WorkflowRun {
         WorkflowRun {
+            workflow_revision: None,
             outcome: None,
             id: id.into(),
             workflow_id: workflow_id.into(),

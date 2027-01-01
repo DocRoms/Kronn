@@ -594,10 +594,11 @@ async fn create_bundle_as(
             insert_custom_servers(&tx, custom_servers.iter().map(|(_, server, _)| server))?;
             // Children BEFORE the parent so the parent's substituted
             // `sub_workflow_id` points at an already-inserted row.
+            let author = crate::api::workflows::author_of(writer, None);
             for child in &prepared_children {
-                crate::db::workflows::insert_workflow(&tx, child)?;
+                crate::db::workflows::insert_workflow_by(&tx, child, &author)?;
             }
-            crate::db::workflows::insert_workflow(&tx, &wf_to_insert)?;
+            crate::db::workflows::insert_workflow_by(&tx, &wf_to_insert, &author)?;
             // An agent's bundle lands disabled: say so where a human reviews.
             for workflow in prepared_children
                 .iter()

@@ -366,6 +366,7 @@ fn non_secret_shape(path: &[&str]) -> Option<Shape> {
             | "run_retention_days"
             | "run_payload_retention_days"
             | "run_payload_keep_last_runs"
+            | "workflow_revisions_kept"
             | "run_payload_scheduled_days"
             | "run_step_output_max_kib"
             | "execution_variable_retention_days"

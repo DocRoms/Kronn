@@ -4053,6 +4053,7 @@ mod chain_render_tests {
             crate::db::workflows::insert_run(
                 conn,
                 &crate::models::WorkflowRun {
+                    workflow_revision: None,
                     outcome: None,
                     id: "batch-atomic".into(),
                     workflow_id: "qp:qp-atomic".into(),

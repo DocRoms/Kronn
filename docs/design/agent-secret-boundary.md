@@ -437,9 +437,9 @@ the user, outside the vault sandbox, with its output returned to the model.
     It applies to a Quick Exec command on create, update and every import
     [src: file: backend/src/core/quick_exec_rules.rs#quick_exec_command_refusal],
     including the repository import, which now runs the whole create
-    validation [src: file: backend/src/api/projects/resources.rs:2333#validate_saved],
+    validation [src: file: backend/src/api/projects/resources.rs:2334#validate_saved],
     and a backup restore, which leaves out and names a line a create refuses
-    [src: file: backend/src/api/setup.rs:3373#validate_saved],
+    [src: file: backend/src/api/setup.rs:3377#validate_saved],
     and to a workflow's Exec command, setup command, allowlist entries and
     inline CollectApiData source commands, which all pass the allowlist rule
     [src: file: backend/src/api/workflows.rs:388#wrapper_command_refusal].
@@ -644,7 +644,7 @@ the user, outside the vault sandbox, with its output returned to the model.
     (sandboxed, withdrawn with the level), and a human's unproved save that would write back an
     approval withdrawn since its read (a revoke landing in between) is refused
     as a change since the read; one that sends no such approval is written
-    [src: file: backend/src/api/workflows.rs:5894#unproved_human]. The routes
+    [src: file: backend/src/api/workflows.rs:5943#unproved_human]. The routes
     answer a refusal for want of the proof as a 403
     `strong_confirmation_required`, the answer
     `Strong::require` gives [src: file: backend/src/api/workflows.rs#as_proof_refusal].
@@ -826,7 +826,7 @@ the user, outside the vault sandbox, with its output returned to the model.
   - **A backup restore.** An archive this instance did not seal drops every
     approval and keeps the file's agent mark, as every other import does: a
     static agent line comes back the agent's and waiting, never a human's
-    active line [src: file: backend/src/api/setup.rs:2776#imported_mark]. A
+    active line [src: file: backend/src/api/setup.rs:2780#imported_mark]. A
     sealed archive keeps its approvals, but a level's mark only while this
     instance's journal still holds the grant behind it: the journal is not in
     the backup, and a mark without its grant would never be withdrawn by a
@@ -929,7 +929,7 @@ the user, outside the vault sandbox, with its output returned to the model.
   stored row with the same execution) is judged again, so a human's static line
   re-imported as one handing run values to a program Kronn does not model
   becomes the agent's (round 7)
-  [src: file: backend/src/api/projects/resources.rs:2315#imported_mark].
+  [src: file: backend/src/api/projects/resources.rs:2316#imported_mark].
 - Use an in-process save to approve. `create_as_by` and `update_as_by` carry no
   channel for the human's strong proof, so a save there never approves a line;
   the test-only `create_as_in` stands for an HTTP save that took the proof.

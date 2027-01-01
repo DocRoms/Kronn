@@ -573,7 +573,21 @@ pub fn delete_batch_run_checked<T>(
     }
 }
 
+/// Tests need no author; the build Kronn ships cannot write a workflow without one.
+#[cfg(any(test, feature = "test-support"))]
 pub fn insert_workflow(conn: &Connection, wf: &Workflow) -> Result<()> {
+    insert_workflow_by(conn, wf, &WorkflowAuthor::system("test"))
+}
+
+pub fn insert_workflow_by(conn: &Connection, wf: &Workflow, author: &WorkflowAuthor) -> Result<()> {
+    super::workflow_revisions::recorded(conn, &wf.id, author, || {
+        insert_row(conn, wf)?;
+        Ok(true)
+    })?;
+    Ok(())
+}
+
+fn insert_row(conn: &Connection, wf: &Workflow) -> Result<()> {
     let mut used_step_ids = std::collections::HashSet::new();
     let steps = steps_with_durable_ids(&wf.steps, None, &mut used_step_ids);
     let on_failure = steps_with_durable_ids(&wf.on_failure, None, &mut used_step_ids);
@@ -615,11 +629,26 @@ pub fn insert_workflow(conn: &Connection, wf: &Workflow) -> Result<()> {
     Ok(())
 }
 
+#[cfg(any(test, feature = "test-support"))]
+pub fn update_workflow(conn: &Connection, wf: &Workflow) -> Result<bool> {
+    update_workflow_by(conn, wf, &WorkflowAuthor::system("test"))
+}
+
 /// Returns `false` when the row no longer exists (deleted concurrently) —
 /// a TYPED signal, so callers never string-match the error message.
 /// Reporting success on 0 rows would silently drop the caller's edit.
-pub fn update_workflow(conn: &Connection, wf: &Workflow) -> Result<bool> {
-    write_workflow(conn, wf, false)
+pub fn update_workflow_by(
+    conn: &Connection,
+    wf: &Workflow,
+    author: &WorkflowAuthor,
+) -> Result<bool> {
+    super::workflow_revisions::recorded(conn, &wf.id, author, || write_workflow(conn, wf, false))
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub fn update_workflow_as_agent(conn: &Connection, wf: &Workflow) -> Result<bool> {
+    let agent = WorkflowAuthor::new(crate::models::WorkflowAuthorKind::Agent, Some("test"));
+    update_workflow_as_agent_by(conn, wf, &agent)
 }
 
 /// An agent's write: whatever `wf.enabled` says, a stored `false` stays
@@ -627,8 +656,12 @@ pub fn update_workflow(conn: &Connection, wf: &Workflow) -> Result<bool> {
 /// dependency edited meanwhile) cannot be undone by a stale read (KT-1037).
 /// The stored retention and shadow stay as well: they are human-only
 /// (KT-1100, KT-1449).
-pub fn update_workflow_as_agent(conn: &Connection, wf: &Workflow) -> Result<bool> {
-    write_workflow(conn, wf, true)
+pub fn update_workflow_as_agent_by(
+    conn: &Connection,
+    wf: &Workflow,
+    author: &WorkflowAuthor,
+) -> Result<bool> {
+    super::workflow_revisions::recorded(conn, &wf.id, author, || write_workflow(conn, wf, true))
 }
 
 /// The full-definition write; every column it sets is in `WRITTEN_COLUMNS`.
@@ -768,7 +801,7 @@ pub fn delete_workflow(conn: &Connection, id: &str) -> Result<()> {
         // KT-1990: the Artifacts made from its runs go with the runs.
         crate::db::step_artifacts::delete(conn, crate::db::step_artifacts::RunScope::Workflow(id))?;
         conn.execute("DELETE FROM workflows WHERE id = ?1", params![id])?;
-        Ok(())
+        super::workflow_revisions::forget(conn, id)
     })
 }
 
@@ -3001,6 +3034,7 @@ fn row_to_run(row: &rusqlite::Row) -> WorkflowRun {
         concurrency_key,
         triggered_by_run_id,
         relaunched_from_run_id: row.get(23).unwrap_or(None),
+        workflow_revision: row.get(24).unwrap_or(None),
         // Derived, filled by enrich_parent_provenance.
         relaunched_as_run_id: None,
         project_id,
@@ -3018,7 +3052,8 @@ const WORKFLOW_RUN_COLS: &str = "id, workflow_id, status, trigger_context, step_
     tokens_used, workspace_path, started_at, finished_at, \
     run_type, batch_total, batch_completed, batch_failed, batch_name, parent_run_id, state, \
     produced_branches, batch_no_response, concurrency_key, triggered_by_run_id, project_id, outcome, \
-    shadow_tokens_used, relaunched_from_run_id";
+    shadow_tokens_used, relaunched_from_run_id, \
+    (SELECT revision FROM workflow_revisions WHERE workflow_revisions.id = workflow_revision_id)";
 
 /// Blanks every step's `output` inside SQLite, leaving names, statuses and
 /// timings intact. `output` is the entire weight of the column — measured at

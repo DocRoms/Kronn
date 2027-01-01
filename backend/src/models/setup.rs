@@ -1136,6 +1136,9 @@ pub struct ServerConfig {
     /// upgraded, so a base nobody tuned stays bounded. `0` turns the rule off.
     #[serde(default = "default_run_payload_keep_last_runs")]
     pub run_payload_keep_last_runs: u32,
+    /// KT-2522 - revisions each workflow keeps, besides those a kept run executed (`0` = all).
+    #[serde(default = "default_workflow_revisions_kept")]
+    pub workflow_revisions_kept: u32,
     /// KT-2142 — compact the outputs of scheduled runs finished more than N
     /// days ago, whichever of this and the count rule comes first. `0` = off.
     #[serde(default = "default_run_payload_scheduled_days")]
@@ -1418,6 +1421,10 @@ pub const DEFAULT_RUN_PAYLOAD_SCHEDULED_DAYS: u32 = 30;
 pub const DEFAULT_RUN_STEP_OUTPUT_MAX_KIB: u32 = 256;
 fn default_run_payload_keep_last_runs() -> u32 {
     DEFAULT_RUN_PAYLOAD_KEEP_LAST_RUNS
+}
+pub const DEFAULT_WORKFLOW_REVISIONS_KEPT: u32 = 100;
+fn default_workflow_revisions_kept() -> u32 {
+    DEFAULT_WORKFLOW_REVISIONS_KEPT
 }
 fn default_run_payload_scheduled_days() -> u32 {
     DEFAULT_RUN_PAYLOAD_SCHEDULED_DAYS
@@ -2661,6 +2668,8 @@ pub struct ServerConfigPublic {
     pub run_payload_retention_days: u32,
     /// KT-2142 - last runs of a scheduled workflow that keep their outputs (`0` = off).
     pub run_payload_keep_last_runs: u32,
+    /// KT-2522 - revisions each workflow keeps (`0` = all).
+    pub workflow_revisions_kept: u32,
     /// KT-2142 - days a scheduled run keeps its outputs (`0` = off).
     pub run_payload_scheduled_days: u32,
     /// KT-2142 - KiB of one step output a finished run stores (`0` = no cap).
@@ -2739,6 +2748,9 @@ pub struct UpdateServerConfigRequest {
     /// KT-2142 - `server.run_payload_keep_last_runs`.
     #[serde(default)]
     pub run_payload_keep_last_runs: Option<u32>,
+    /// KT-2522 - `server.workflow_revisions_kept`.
+    #[serde(default)]
+    pub workflow_revisions_kept: Option<u32>,
     /// KT-2142 - `server.run_payload_scheduled_days`.
     #[serde(default)]
     pub run_payload_scheduled_days: Option<u32>,

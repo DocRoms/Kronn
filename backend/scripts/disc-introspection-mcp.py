@@ -1828,9 +1828,8 @@ TOOLS = [
     {
         "name": "workflow_get",
         "description": (
-            "Fetch a workflow's full definition (with step `shadows`), "
-            "the shape `workflow_create_draft`/`workflow_update` accept. Read a "
-            "real workflow here before cloning or patching it."
+            "A workflow's full definition, as `workflow_update` takes it. "
+            "Read it before cloning/patching."
         ),
         "inputSchema": {
             "type": "object",
@@ -1839,6 +1838,7 @@ TOOLS = [
                 "step_name": {"type": "string", "description": "Return this step only."},
                 "step_index": {"type": "integer", "description": "1-based position."},
                 "on_failure": {"type": "boolean", "description": "From the rollback chain."},
+                "revision": {"type": "integer", "description": "A past one as files; 0 lists."},
             },
             "required": ["workflow_id"],
         },
@@ -9713,10 +9713,24 @@ def call_workflow_get(args):
     wid = args.get("workflow_id") or args.get("id")
     if not wid:
         raise RuntimeError("workflow_get: missing required 'workflow_id'")
+    if args.get("revision") is not None:
+        return _workflow_revision(wid, args)
     workflow = _unwrap(_http("GET", f"/api/workflows/{wid}"))
     if "step_name" not in args and "step_index" not in args:
         return workflow
     return _one_workflow_step(workflow, args)
+
+
+def _workflow_revision(wid, args):
+    """KT-2522: the revisions, or the files of one."""
+    revision = args["revision"]
+    if isinstance(revision, bool) or not isinstance(revision, int) or revision < 0:
+        raise RuntimeError("workflow_get: `revision` is a number; 0 lists them")
+    if "step_name" in args or "step_index" in args:
+        raise RuntimeError("workflow_get: `revision` reads a whole workflow, not one step")
+    if revision == 0:
+        return {"workflow_id": wid, "revisions": _unwrap(_http("GET", f"/api/workflows/{wid}/revisions"))}
+    return _unwrap(_http("GET", f"/api/workflows/{wid}/revisions/{revision}"))
 
 
 def _one_workflow_step(workflow, args):

@@ -7786,6 +7786,7 @@ async fn a_keyed_limit_runs_other_tickets_and_refuses_the_same_one() {
     // An in-flight run of EW-1, as a still-running launch would leave it.
     let now = chrono::Utc::now();
     let active = kronn::models::WorkflowRun {
+        workflow_revision: None,
         outcome: None,
         id: "active-ew-1".into(),
         workflow_id: workflow_id.clone(),
@@ -30251,6 +30252,7 @@ Read [docs/AGENTS.md](docs/AGENTS.md) — tiered context loader (load only what 
 
         let run_id = format!("run-{}", uuid::Uuid::new_v4());
         let run = kronn::models::WorkflowRun {
+            workflow_revision: None,
             outcome: None,
             id: run_id.clone(),
             workflow_id: workflow_id.clone(),

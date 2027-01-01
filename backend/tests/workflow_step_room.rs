@@ -195,6 +195,7 @@ fn workflow() -> Workflow {
 
 fn pending_run() -> WorkflowRun {
     WorkflowRun {
+        workflow_revision: None,
         outcome: None,
         id: RUN.into(),
         workflow_id: "wf-793".into(),

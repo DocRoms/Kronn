@@ -241,7 +241,7 @@ datasets, points, origin mappings and the library activation commit in one
 SQLite transaction; an error rolls everything back. Origin mappings identify
 earlier imported copies without overwriting their source or local definitions.
 [src: file: backend/src/lib.rs:1343-1363#artifact_portability]
-[src: file: backend/src/api/artifact_portability/import.rs:1826-1828#preview_digest]
+[src: file: backend/src/api/artifact_portability/import.rs:1830-1832#preview_digest]
 [src: file: backend/src/db/sql/188_artifact_import_origins.sql:4-9#artifact_import_origins]
 
 ## Status
@@ -1312,8 +1312,8 @@ Agents learn this contract where they write Artifact HTML: the MCP manuals of
 `data-kronn-action-state`, what the card shows), `page_update_html` adds that a
 block's reference must stay stable across revisions since it ties a button to
 its past launches, and the `workflow-architect` skill carries the same rules.
-`[src: file: backend/scripts/disc-introspection-mcp.py:11921-11972#_PAGE_HTML_CONTRACT]`
-`[src: file: backend/scripts/disc-introspection-mcp.py:12581#page_update_html]`
+`[src: file: backend/scripts/disc-introspection-mcp.py:11935-11986#_PAGE_HTML_CONTRACT]`
+`[src: file: backend/scripts/disc-introspection-mcp.py:12595#page_update_html]`
 `[src: file: backend/src/skills/workflow-architect.md:406-413#data-kronn-action-state]`
 Active and terminal execution rendering delegates to the common
 `RunStatusCard` contract used by Discussions. A Quick Prompt result records
@@ -1352,7 +1352,7 @@ Quick APIs, Quick Execs, root and child workflows. A late validation or SQL
 failure rolls everything back and preserves existing resources. The Artifact
 creation helper accepts the caller's transaction; starting and committing a
 separate Artifact transaction inside an import would break this guarantee.
-[src: file: backend/src/api/workflows.rs:8369-8371#create_live_page_in_transaction]
+[src: file: backend/src/api/workflows.rs:8439-8441#create_live_page_in_transaction]
 [src: file: backend/src/db/live_pages.rs#create_live_page_in_transaction]
 
 Kronn-bundled declarative charts are the default. Custom JavaScript and D3 are
@@ -1614,9 +1614,9 @@ sites in `not_allowed_embed_origins` with `embed_origins_error`, and the dialog
 says so before opening the Artifact.
 [src: file: frontend/src/components/ArtifactImportDialog.tsx:255#embed_origins]
 [src: file: backend/src/api/artifact_portability/import.rs#origins_to_allow]
-[src: file: backend/src/api/artifact_portability/import.rs:1872-1877#apply_changes]
+[src: file: backend/src/api/artifact_portability/import.rs:1876-1881#apply_changes]
 [src: file: backend/src/core/embed_origins.rs:217-218#MAX_EMBED_ORIGINS@use]
-[src: file: backend/src/api/artifact_portability/import.rs:1893-1897#not_allowed_embed_origins]
+[src: file: backend/src/api/artifact_portability/import.rs:1897-1901#not_allowed_embed_origins]
 
 Security reasoning, in short: the destination Kronn alone decides which sites
 may be framed, and checks every URL at render time, including ones added by

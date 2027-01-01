@@ -1670,7 +1670,11 @@ fn commit_plan(
                     &workflow,
                     &plan.connection_plugins,
                 )?);
-                crate::db::workflows::insert_workflow(tx, &workflow)?;
+                crate::db::workflows::insert_workflow_by(
+                    tx,
+                    &workflow,
+                    &crate::models::WorkflowAuthor::import(),
+                )?;
                 crate::db::workflows::mark_auto_disabled(
                     tx,
                     &workflow.id,

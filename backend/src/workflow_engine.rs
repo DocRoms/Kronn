@@ -44,6 +44,7 @@ pub mod api {
     mod quick_save;
     pub mod run_relaunch;
     pub mod workflow_changes;
+    pub mod workflow_revisions;
     pub mod workflows;
 }
 pub mod core {

@@ -701,7 +701,7 @@ native one) or a joined CLI session.
 `[src: file: frontend/src/components/ParticipantsStrip.tsx#ParticipantsStrip]`
 `[src: file: frontend/src/components/HeaderScrollLine.tsx#HeaderScrollLine]`
 `[src: file: frontend/src/components/ChatHeader.tsx:324-328#DiscussionAccessChip]`
-`[src: file: frontend/src/components/workflows/WorkflowDetail.tsx:2047-2053#WorkflowAccessChip]`
+`[src: file: frontend/src/components/workflows/WorkflowDetail.tsx:2050-2056#WorkflowAccessChip]`
 `[src: file: frontend/src/lib/stripOverflow.ts#measureStripOverflow]`
 `[src: file: frontend/src/lib/stripOverflow.ts#measureChipsOutOfView]`
 `[src: file: frontend/src/components/DiscParticipantsHeader.tsx#participantRole]`

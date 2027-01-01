@@ -2433,6 +2433,11 @@ impl WorkspaceHooks {
 pub struct WorkflowRun {
     pub id: String,
     pub workflow_id: String,
+    /// The number of the revision it executes (KT-2522); `None` for a run older than the
+    /// history, or once a person deleted that revision.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub workflow_revision: Option<u32>,
     pub status: RunStatus,
     #[ts(type = "any")]
     pub trigger_context: Option<serde_json::Value>,
@@ -3188,6 +3193,11 @@ pub struct UpdateWorkflowRequest {
     #[serde(default)]
     #[ts(optional)]
     pub expected_updated_at: Option<DateTime<Utc>>,
+    /// The revision this save puts back: set by the server, never by a request. An absent
+    /// field then clears the stored one.
+    #[serde(skip)]
+    #[ts(skip)]
+    pub restored_from: Option<u32>,
 }
 
 #[derive(Debug, Serialize, Deserialize, TS)]
@@ -4051,4 +4061,79 @@ impl BatchDeleteKept {
             sharers.join(", ")
         )
     }
+}
+
+/// Who made a revision of a workflow (KT-2522).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum WorkflowAuthorKind {
+    Person,
+    Agent,
+    /// An imported file, or an update from a repository.
+    Import,
+    /// Kronn itself: a repair, an approval taken back.
+    System,
+    /// The definition as it was when its history began.
+    Unknown,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkflowAuthor {
+    pub kind: WorkflowAuthorKind,
+    pub name: Option<String>,
+    /// The revision this save puts back.
+    pub restored_from: Option<u32>,
+}
+
+impl WorkflowAuthor {
+    pub fn new(kind: WorkflowAuthorKind, name: Option<&str>) -> Self {
+        let name = name.map(str::trim).filter(|name| !name.is_empty());
+        Self {
+            kind,
+            name: name.map(str::to_string),
+            restored_from: None,
+        }
+    }
+
+    pub fn system(what: &str) -> Self {
+        Self::new(WorkflowAuthorKind::System, Some(what))
+    }
+
+    pub fn import() -> Self {
+        Self::new(WorkflowAuthorKind::Import, None)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct WorkflowRevisionSummary {
+    pub id: String,
+    pub revision: u32,
+    pub author_kind: WorkflowAuthorKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub author: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub restored_from: Option<u32>,
+    pub created_at: DateTime<Utc>,
+    /// The files that differ from the revision kept before it; empty for the oldest one.
+    pub changed: Vec<String>,
+    /// Runs still kept that executed it.
+    pub runs: u32,
+}
+
+/// One revision, its scripts and prompts as text.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct WorkflowRevision {
+    #[serde(flatten)]
+    #[ts(flatten)]
+    pub summary: WorkflowRevisionSummary,
+    /// `workflow.json`, as an object: what an agent may see of it is checked field by field.
+    #[ts(type = "Record<string, unknown>")]
+    pub definition: serde_json::Value,
+    /// Its other files by path, named by `{"file": path}` in the definition.
+    pub contents: std::collections::BTreeMap<String, String>,
 }

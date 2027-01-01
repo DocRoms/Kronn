@@ -34,7 +34,7 @@ import {
   Settings, RefreshCw, AlertTriangle, FlaskConical,
   Layers, GitBranch, MessageSquare, Plug, Send,
   Download, Square, Hand, Terminal, Braces, Sparkles, Zap, Search, Compass,
-  Eye, Pencil, FileText, Database, Shuffle, Clock, Info, Network, CopyPlus,
+  Eye, Pencil, FileText, Database, Shuffle, Clock, Info, Network, CopyPlus, History,
 } from 'lucide-react';
 import { stepCallsModel } from './stepCallsModel';
 import { filterRuns, foldNoOpRuns, groupRunsByParent, isNoOpRun, RUN_PAGE_SIZE, type RunStatusFilter } from '../../lib/runFilters';
@@ -54,6 +54,7 @@ import { CopyIdPill } from '../CopyIdPill';
 import { WorkflowWizard, type WorkflowWizardSection } from './WorkflowWizard';
 import { ShadowStatusButton } from './StepShadowsEditor';
 import { StepTokensBadge } from './StepTokens';
+import { WorkflowVersions } from './WorkflowVersions';
 import { DetailHeader } from '../ui/DetailHeader';
 import { Button } from '../ui/Button';
 import { StatusBadge } from '../ui/StatusBadge';
@@ -288,6 +289,8 @@ export interface WorkflowDetailProps {
   liveRun: LiveRunState | null;
   onTrigger: () => void;
   onRefresh: () => void;
+  /** A past version was put back: shows it without closing the panel. */
+  onRestored?: (workflow: Workflow) => void;
   /** Open the wizard, optionally on one of the workflow's settings. */
   onEdit: (section?: WorkflowWizardSection) => void;
   projects?: Project[];
@@ -1760,7 +1763,7 @@ function SubWorkflowOverview({
   );
 }
 
-export function WorkflowDetail({ workflow, runs, availableAgentTypes, agentChoices, onChangeStepAgent, onChangeStepDecisionModel, onChangeStepShadows, onApplyUnsafeFix, onApproveUnsafeStep, onQuickExecActivated, totalRuns, noOpRunsHidden = 0, showNoOpRuns = false, onToggleNoOpRuns, hasMoreRuns = false, loadingMoreRuns = false, onLoadMoreRuns, liveRun, onTrigger, onRefresh, onEdit, onDeleteRun, onDeleteAllRuns, triggering, agentAccess, onNavigateToBatch, onNavigateToWorkflow, onNavigateToRun, onNavigatePage, focusRunId, onExport, onDuplicate, onDelete, onBack, onClose, onGateDecided, onToggleEnabled, toast, projects = [], configLanguage }: WorkflowDetailProps) {
+export function WorkflowDetail({ workflow, runs, availableAgentTypes, agentChoices, onChangeStepAgent, onChangeStepDecisionModel, onChangeStepShadows, onApplyUnsafeFix, onApproveUnsafeStep, onQuickExecActivated, totalRuns, noOpRunsHidden = 0, showNoOpRuns = false, onToggleNoOpRuns, hasMoreRuns = false, loadingMoreRuns = false, onLoadMoreRuns, liveRun, onTrigger, onRefresh, onRestored = onRefresh, onEdit, onDeleteRun, onDeleteAllRuns, triggering, agentAccess, onNavigateToBatch, onNavigateToWorkflow, onNavigateToRun, onNavigatePage, focusRunId, onExport, onDuplicate, onDelete, onBack, onClose, onGateDecided, onToggleEnabled, toast, projects = [], configLanguage }: WorkflowDetailProps) {
   const { t, tp, locale } = useT();
   const [showRuns, setShowRuns] = useState(true);
   const [isWorkflowIdCopied, setIsWorkflowIdCopied] = useState(false);
@@ -2922,6 +2925,13 @@ export function WorkflowDetail({ workflow, runs, availableAgentTypes, agentChoic
                 toast={panelToast}
                 title={t('access.title')}
               />
+            ),
+          },
+          versions: {
+            label: t('wf.versions.title'),
+            icon: <History size={18} />,
+            render: () => (
+              <WorkflowVersions key={workflow.id} workflowId={workflow.id} savedAt={workflow.updated_at} onRestored={onRestored} />
             ),
           },
         }}

@@ -68,7 +68,7 @@ disk lacks room or the copy fails, boot stops before any migration with a
 message saying so. `KRONN_MIGRATION_BACKUP=0` upgrades without a backup; use
 it only after taking a copy by hand. `[src: file: backend/src/db/migrations.rs#backup_before_migration]`
 The copy is taken only when a migration is pending, after the WAL is folded in
-and pinned. `[src: file: backend/src/db/migrations.rs:1786-1796#has_pending]`
+and pinned. `[src: file: backend/src/db/migrations.rs:1790-1800#has_pending]`
 
 ## Run retention and compaction
 
@@ -97,6 +97,12 @@ was 9.2 GB of a 10 GB base. Two mechanisms keep it bounded.
   the Automations page and Settings → Database show a banner with the database
   size; dismissing it is synced (`kronn:runRetentionBannerDismissed`) and it
   returns once the file passes 2 GB.
+- **Workflow versions (KT-2522).** Each save of a workflow's definition is a row
+  of `workflow_revisions`, its scripts and prompts stored once per content. The
+  same pass keeps the last `server.workflow_revisions_kept` of each workflow
+  (default 100, `0` = all), and any a kept run executed or froze for a
+  sub-workflow. Deleting a workflow deletes them.
+  `[src: file: backend/src/db/workflow_revisions.rs#prune]`
 - **Abandoned runs settled (KT-2142).** Before trimming, an `Interrupted` run
   older than 7 days that nothing can resume is closed as `Failed`, the reason on
   its last step, the way an orphaned quota wait is: a batch, a child whose
@@ -244,7 +250,7 @@ previews cannot be expanded. The MCP tool `workflow_run_get` also applies
 its own 1,500-character display budget and uses the same preview fields.
 [src: file: backend/src/state/recent_run_outputs.rs#MAX_BYTES]
 [src: file: backend/src/workflows/run_effect.rs#record]
-[src: file: backend/scripts/disc-introspection-mcp.py:9770-9789#output_truncated]
+[src: file: backend/scripts/disc-introspection-mcp.py:9784-9803#output_truncated]
 
 ### Measured on a generated base
 

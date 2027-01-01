@@ -12832,6 +12832,10 @@ run_payload_retention_days: number,
  */
 run_payload_keep_last_runs: number,
 /**
+ * KT-2522 - revisions each workflow keeps, besides those a kept run executed (`0` = all).
+ */
+workflow_revisions_kept: number,
+/**
  * KT-2142 — compact the outputs of scheduled runs finished more than N
  * days ago, whichever of this and the count rule comes first. `0` = off.
  */
@@ -13098,6 +13102,10 @@ run_payload_retention_days: number,
  * KT-2142 - last runs of a scheduled workflow that keep their outputs (`0` = off).
  */
 run_payload_keep_last_runs: number,
+/**
+ * KT-2522 - revisions each workflow keeps (`0` = all).
+ */
+workflow_revisions_kept: number,
 /**
  * KT-2142 - days a scheduled run keeps its outputs (`0` = off).
  */
@@ -16751,6 +16759,11 @@ fallbacks?: Array<WorkflowAgentFallback>,
 output_notices?: string, };
 
 /**
+ * Who made a revision of a workflow (KT-2522).
+ */
+export type WorkflowAuthorKind = "person" | "agent" | "import" | "system" | "unknown";
+
+/**
  * One known refusal, with where it is and what lifts it.
  */
 export type WorkflowBlocker = { workflow_id: string, workflow_name: string,
@@ -17019,7 +17032,43 @@ success_days?: number,
  */
 failure_days?: number, };
 
-export type WorkflowRun = { id: string, workflow_id: string, status: RunStatus, trigger_context: any, step_results: Array<StepResult>, tokens_used: number,
+/**
+ * One revision, its scripts and prompts as text.
+ */
+export type WorkflowRevision = {
+/**
+ * `workflow.json`, as an object: what an agent may see of it is checked field by field.
+ */
+definition: Record<string, unknown>,
+/**
+ * Its other files by path, named by `{"file": path}` in the definition.
+ */
+contents: { [key in string]: string }, id: string, revision: number, author_kind: WorkflowAuthorKind, author?: string, restored_from?: number, created_at: string,
+/**
+ * The files that differ from the revision kept before it; empty for the oldest one.
+ */
+changed: Array<string>,
+/**
+ * Runs still kept that executed it.
+ */
+runs: number, };
+
+export type WorkflowRevisionSummary = { id: string, revision: number, author_kind: WorkflowAuthorKind, author?: string, restored_from?: number, created_at: string,
+/**
+ * The files that differ from the revision kept before it; empty for the oldest one.
+ */
+changed: Array<string>,
+/**
+ * Runs still kept that executed it.
+ */
+runs: number, };
+
+export type WorkflowRun = { id: string, workflow_id: string,
+/**
+ * The number of the revision it executes (KT-2522); `None` for a run older than the
+ * history, or once a person deleted that revision.
+ */
+workflow_revision?: number, status: RunStatus, trigger_context: any, step_results: Array<StepResult>, tokens_used: number,
 /**
  * What the run's shadows spent, on top of `tokens_used` (KT-1957).
  */

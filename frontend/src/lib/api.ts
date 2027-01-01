@@ -150,7 +150,7 @@ import type {
   CloneAndRemapResponse,
   DiscoverReposRequest,
   DiscoverReposResponse,
-  Workflow, WorkflowChanges,
+  Workflow, WorkflowChanges, WorkflowRevision, WorkflowRevisionSummary,
   WorkflowStep,
   WorkflowSummary,
   UnsafeExecStep,
@@ -1230,7 +1230,7 @@ export const config = {
       'GET',
       `/discussion-weights?discussion_ids=${encodeURIComponent(discussionIds.join(','))}`,
     ),
-  setServerConfig: (req: { domain?: string; max_concurrent_agents?: number; agent_stall_timeout_min?: number; agent_global_timeout_min?: number; local_agent_global_timeout_min?: number; pseudo?: string; avatar_email?: string; bio?: string; debug_mode?: boolean; discussion_notes_enabled?: boolean; default_model_tier?: 'economy' | 'default' | 'reasoning'; default_summary_strategy?: 'OnDemand' | 'Off'; citation_line_numbers?: boolean; agent_handoffs_enabled?: boolean; agent_handoff_paid_limit?: number; agent_handoff_paid_unlimited?: boolean; agent_handoff_blocked_agents?: AgentType[]; discussion_weight?: DiscussionWeightConfig; execution_variable_retention_days?: number; run_payload_retention_days?: number; run_payload_keep_last_runs?: number; run_payload_scheduled_days?: number; run_step_output_max_kib?: number; disk_launch_min_free_gib?: number; disk_sweep_idle_hours?: number; disk_stalled_build_days?: number; disk_worktree_warn_count?: number; disk_worktree_warn_gib?: number; lane_seeds_copy_enabled?: boolean; lane_seeds_adopt_suggested?: boolean; lane_seeds_strong_confirm?: boolean; strong_code_valid_secs?: number; p2p_enabled?: boolean; frontend_origins?: string[]; timezone?: string }) => api<void>('POST', '/config/server', req),
+  setServerConfig: (req: { domain?: string; max_concurrent_agents?: number; agent_stall_timeout_min?: number; agent_global_timeout_min?: number; local_agent_global_timeout_min?: number; pseudo?: string; avatar_email?: string; bio?: string; debug_mode?: boolean; discussion_notes_enabled?: boolean; default_model_tier?: 'economy' | 'default' | 'reasoning'; default_summary_strategy?: 'OnDemand' | 'Off'; citation_line_numbers?: boolean; agent_handoffs_enabled?: boolean; agent_handoff_paid_limit?: number; agent_handoff_paid_unlimited?: boolean; agent_handoff_blocked_agents?: AgentType[]; discussion_weight?: DiscussionWeightConfig; execution_variable_retention_days?: number; run_payload_retention_days?: number; run_payload_keep_last_runs?: number; workflow_revisions_kept?: number; run_payload_scheduled_days?: number; run_step_output_max_kib?: number; disk_launch_min_free_gib?: number; disk_sweep_idle_hours?: number; disk_stalled_build_days?: number; disk_worktree_warn_count?: number; disk_worktree_warn_gib?: number; lane_seeds_copy_enabled?: boolean; lane_seeds_adopt_suggested?: boolean; lane_seeds_strong_confirm?: boolean; strong_code_valid_secs?: number; p2p_enabled?: boolean; frontend_origins?: string[]; timezone?: string }) => api<void>('POST', '/config/server', req),
   regenerateAuthToken: () => api<string>('POST', '/config/auth-token/regenerate'),
 };
 
@@ -3236,6 +3236,11 @@ export const workflows = {
   reenable: (ids: string[]) => api<Workflow[]>('POST', '/workflows/reenable', { ids }),
   /** KT-2089 — what agents changed since a human last had the workflow running. */
   changes: (id: string) => api<WorkflowChanges>('GET', `/workflows/${id}/changes`),
+  /** KT-2522 — every saved version of a workflow, newest first. */
+  revisions: (id: string) => api<WorkflowRevisionSummary[]>('GET', `/workflows/${id}/revisions`),
+  revision: (id: string, revision: number) => api<WorkflowRevision>('GET', `/workflows/${id}/revisions/${revision}`),
+  restoreRevision: (id: string, revision: number) => api<Workflow>('POST', `/workflows/${id}/revisions/${revision}/restore`),
+  deleteRevision: (id: string, revision: number) => api<void>('DELETE', `/workflows/${id}/revisions/${revision}`),
   /** KT-2089 — enables what `changes` was read for, refused if it changed since. */
   reenableReviewed: (changes: WorkflowChanges) => api<Workflow[]>('POST', '/workflows/reenable', {
     ids: changes.reenable.map(item => item.id),

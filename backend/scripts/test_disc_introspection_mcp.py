@@ -8228,6 +8228,21 @@ class WorkflowQpCrudToolTests(unittest.TestCase):
         self.assertEqual((method, path), ("GET", "/api/workflows/wf-1"))
         self.assertEqual(out["id"], "wf-1")
 
+    def test_workflow_get_reads_past_revisions(self):
+        with mock.patch.object(self.mod, "_http") as http:
+            http.return_value = self._env([{"revision": 2}])
+            out = self.mod.call_workflow_get({"workflow_id": "wf-1", "revision": 0})
+            self.assertEqual(out["revisions"], [{"revision": 2}])
+            self.assertEqual(http.call_args.args[:2], ("GET", "/api/workflows/wf-1/revisions"))
+            self.mod.call_workflow_get({"workflow_id": "wf-1", "revision": 2})
+            self.assertEqual(http.call_args.args[:2], ("GET", "/api/workflows/wf-1/revisions/2"))
+            calls = http.call_count
+            for bad in ({"revision": -1}, {"revision": True}, {"revision": "2"},
+                        {"revision": 1, "step_index": 1}):
+                with self.assertRaises(RuntimeError):
+                    self.mod.call_workflow_get({"workflow_id": "wf-1", **bad})
+            self.assertEqual(http.call_count, calls)
+
     def test_workflow_get_requires_id(self):
         with self.assertRaises(RuntimeError):
             self.mod.call_workflow_get({})
