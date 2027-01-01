@@ -1122,7 +1122,7 @@ recovery; every orchestration mutation stays fail-closed until the fresh bridge
 is ready.
 `[src: file: backend/scripts/disc-introspection-mcp.py#_attempt_resume]`
 `[src: file: backend/scripts/disc-introspection-mcp.py#_bridge_freshness]`
-`[src: file: backend/scripts/disc-introspection-mcp.py:13294-13305#_GUARDED_ORCHESTRATION_TOOLS]`
+`[src: file: backend/scripts/disc-introspection-mcp.py:13296-13307#_GUARDED_ORCHESTRATION_TOOLS]`
 
 The first transition to this fingerprinted bridge cannot be self-protected by a
 process that loaded the preceding schema. After upgrading to 0.11.0, reconnect
@@ -1327,7 +1327,7 @@ The MCP `initialize` instructions expose this contract before any room tool is
 called, and `disc_join` repeats it in the room protocol. The full document and
 diagram examples remain on demand in the Kronn Docs skill so the permanent MCP
 catalogue does not pay for a long manual.
-`[src: file: backend/scripts/disc-introspection-mcp.py:14656-14662#first_contact]`
+`[src: file: backend/scripts/disc-introspection-mcp.py:14658-14664#first_contact]`
 `[src: file: frontend/src/components/MermaidDiagram.tsx#validRoots]`
 `[src: file: backend/src/api/disc_prompts.rs:484-489#rich_output_notice]`
 `[src: file: backend/src/api/disc_invite.rs#join_next_steps]`
@@ -1764,7 +1764,7 @@ room, session and message. A confirmed repeat carries its id and a short
 turn needs none. Use `disc_get_message` to read either in full. An
 interrupted first delivery, a changed body or a missing fingerprint gives
 the full message again.
-[src: file: backend/scripts/disc-introspection-mcp.py:8042-8046#ride_along] [src: file: backend/scripts/disc-introspection-mcp.py:13651-13659#_RIDE_ALONG_SHOWN_UPTO_BY_DISC]
+[src: file: backend/scripts/disc-introspection-mcp.py:8042-8046#ride_along] [src: file: backend/scripts/disc-introspection-mcp.py:13653-13661#_RIDE_ALONG_SHOWN_UPTO_BY_DISC]
 [src: file: backend/scripts/test_disc_introspection_mcp.py#SharedBridgeKeepsAddressedTurnsTests]
 
 Reading a turn does not settle it. `disc_meta` lists, as `open_addressed`,
@@ -1921,7 +1921,7 @@ the other manuals. Native tools read the same registry that the MCP bridge
 fetches through `GET /api/signals/catalog`; the bridge fails explicitly if that
 read fails, rather than substituting a stale local schema.
 [src: file: backend/src/api/signal_catalog.rs#catalogue]
-[src: file: backend/scripts/disc-introspection-mcp.py:13260-13261#signals]
+[src: file: backend/scripts/disc-introspection-mcp.py:13262-13263#signals]
 
 Version 1 describes the `kronn-action` Markdown fence for existing Quick Prompts,
 Quick APIs, Quick Execs and workflows. It includes target-discovery tools, a

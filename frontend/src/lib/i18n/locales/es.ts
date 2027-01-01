@@ -4294,6 +4294,8 @@ const es: TranslationDict = {
   'disc.action.projectEnv': 'Variable de proyecto {0}, resuelta al iniciar',
   'disc.action.projectEnvOverridable': 'Variable de proyecto {0}, sustituible (dejar en blanco para resolución automática)',
   'disc.action.kronnContext': 'Contexto Kronn {0}, resuelto al iniciar',
+  'disc.action.unlistedDefault': 'Valor por defecto: {0}',
+  'disc.action.unlistedEmpty': 'Se deja vacío',
   'disc.action.kronnContextOverridable': 'Contexto Kronn {0}, sustituible (dejar en blanco para resolución automática)',
   'disc.action.restoreSuggestion': 'Restaurar sugerencia',
   'disc.cancelQueuedQP': 'Cancelar Quick Prompt en espera (clic)',

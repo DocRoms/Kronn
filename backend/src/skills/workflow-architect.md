@@ -399,7 +399,11 @@ declared `values` contract as a Discussion `kronn-action`. A Page-only
 `<page.dataset.tickets.find(key).id>`; the CTA's `data-kronn-bindings` contains
 only the row selector keyed by variable name. A `user_input` value with such a
 `source_ref` starts from that row's value (an existing debrief, a draft) and
-stays editable before launch. Never place a resolved value or
+stays editable before launch. When several buttons share one workflow, add
+`"fields": "listed"` to each block so its card asks only for the variables named
+in its `values`: an optional one left out keeps its default and is told on the
+card, a required one the person has to type makes the block invalid when left
+out (one Kronn reads from the project environment or its context does not). Never place a resolved value or
 secret in Artifact HTML. The sandbox proposes an intention only; Kronn renders the
 native preflight card and the human launches it explicitly.
 

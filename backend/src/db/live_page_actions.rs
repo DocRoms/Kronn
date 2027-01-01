@@ -221,6 +221,7 @@ pub fn ingest_page_actions(
                 let values = match discussion_actions::resolved_values(
                     &contract.variables,
                     fence.values,
+                    fence.fields,
                     true,
                 ) {
                     Ok(values) => values,

@@ -70,8 +70,9 @@ const TERMINAL_STATES = new Set<DiscussionAction['state']>([
  * declaration opted into an audited manual override; it then stays optional
  * — Kronn still resolves it when the launcher leaves the field blank. */
 function isEditableValue(value: DiscussionActionValue): boolean {
-  return value.provenance === 'user_input' || value.provenance === 'agent_suggestion'
-    || value.allow_manual_override;
+  // KT-2307: what the button does not ask for is told, never typed.
+  return !value.unlisted && (value.provenance === 'user_input' || value.provenance === 'agent_suggestion'
+    || value.allow_manual_override);
 }
 
 /** Only a true human input can ever be *required*; an optional override on a
@@ -161,18 +162,26 @@ function provenanceLabel(
     return t('disc.action.suggestedBy', value.suggested_by ?? t('disc.action.agent'));
   }
   const reference = value.source_ref ?? value.name;
+  const overridable = value.allow_manual_override && !value.unlisted;
   if (value.provenance === 'project_env') {
-    return value.allow_manual_override
+    return overridable
       ? t('disc.action.projectEnvOverridable', reference)
       : t('disc.action.projectEnv', reference);
   }
   if (value.provenance === 'kronn_context') {
-    return value.allow_manual_override
+    return overridable
       ? t('disc.action.kronnContextOverridable', reference)
       : t('disc.action.kronnContext', reference);
   }
   if (value.provenance === 'dynamic_binding') {
     return t('disc.action.dynamicBinding', binding ? `${reference} → ${binding}` : reference);
+  }
+  if (value.unlisted) {
+    if (!value.value) return t('disc.action.unlistedEmpty');
+    const option = value.control?.type === 'select'
+      ? value.control.options.find(candidate => candidate.value === value.value)
+      : undefined;
+    return t('disc.action.unlistedDefault', option?.label || value.value);
   }
   return null;
 }

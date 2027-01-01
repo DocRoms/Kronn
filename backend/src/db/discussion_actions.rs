@@ -127,6 +127,10 @@ pub struct DiscussionActionValue {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub suggested_value: Option<String>,
+    /// KT-2307 — the button does not ask for it: shown with its default, never a field.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional, as = "Option<bool>")]
+    pub unlisted: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -199,6 +203,19 @@ pub struct ActionFence {
     pub project_id: Option<String>,
     #[serde(default)]
     pub values: Vec<ActionFenceValue>,
+    /// KT-2307 — which variables of the target the card asks for.
+    #[serde(default)]
+    pub fields: ActionFields,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ActionFields {
+    #[default]
+    All,
+    /// Those of `values`. An optional one left out keeps its default, which the card shows
+    /// without a field; a required one is refused.
+    Listed,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -302,6 +319,7 @@ pub(crate) fn target_contract(
 pub(crate) fn resolved_values(
     declarations: &[PromptVariable],
     proposed: Vec<ActionFenceValue>,
+    fields: ActionFields,
     allow_dynamic_binding: bool,
 ) -> Result<Vec<DiscussionActionValue>> {
     let mut proposed = proposed
@@ -312,6 +330,13 @@ pub(crate) fn resolved_values(
     for declaration in declarations {
         let source = declaration.source.clone().unwrap_or_default();
         let proposal = proposed.remove(&declaration.name);
+        let unlisted = fields == ActionFields::Listed && proposal.is_none();
+        if unlisted && declaration.required && source == PromptVariableSource::UserInput {
+            anyhow::bail!(
+                "required target variable `{}` is not listed by this action",
+                declaration.name
+            );
+        }
         let label = if declaration.label.trim().is_empty() {
             declaration.name.clone()
         } else {
@@ -331,6 +356,7 @@ pub(crate) fn resolved_values(
                 source_ref: declaration.source_ref.clone(),
                 suggested_by: None,
                 suggested_value: None,
+                unlisted,
             },
             PromptVariableSource::KronnContext => DiscussionActionValue {
                 name: declaration.name.clone(),
@@ -345,6 +371,7 @@ pub(crate) fn resolved_values(
                 source_ref: declaration.source_ref.clone(),
                 suggested_by: None,
                 suggested_value: None,
+                unlisted,
             },
             PromptVariableSource::UserInput => match proposal {
                 Some(proposal)
@@ -375,6 +402,7 @@ pub(crate) fn resolved_values(
                         source_ref: proposal.source_ref,
                         suggested_by: proposal.suggested_by,
                         suggested_value,
+                        unlisted,
                     }
                 }
                 Some(proposal)
@@ -408,6 +436,7 @@ pub(crate) fn resolved_values(
                         source_ref: Some(source_ref),
                         suggested_by: None,
                         suggested_value: None,
+                        unlisted,
                     }
                 }
                 Some(_) => anyhow::bail!(
@@ -427,6 +456,7 @@ pub(crate) fn resolved_values(
                     source_ref: None,
                     suggested_by: None,
                     suggested_value: None,
+                    unlisted,
                 },
             },
         };
@@ -493,13 +523,14 @@ pub fn ingest_message_actions(
         let mut diagnostic = None;
         let (target_name, target_project, values) = match contract {
             Some(contract) => {
-                let values = match resolved_values(&contract.variables, fence.values, false) {
-                    Ok(values) => values,
-                    Err(error) => {
-                        diagnostic = Some(error.to_string());
-                        Vec::new()
-                    }
-                };
+                let values =
+                    match resolved_values(&contract.variables, fence.values, fence.fields, false) {
+                        Ok(values) => values,
+                        Err(error) => {
+                            diagnostic = Some(error.to_string());
+                            Vec::new()
+                        }
+                    };
                 (contract.name, contract.project_id, values)
             }
             None => {
@@ -1088,6 +1119,78 @@ mod tests {
         let params = action.diagnostic_params.expect("the values");
         assert_eq!(params["turned_off"], "Kiro");
         assert!(params["steps"].contains(r#""position":1"#));
+    }
+
+    fn listed_declarations(required: bool) -> Vec<PromptVariable> {
+        serde_json::from_value(serde_json::json!([
+            {"name": "pages", "label": "Pages", "required": false},
+            {"name": "images", "label": "Images", "required": required},
+            {"name": "soft", "label": "Soft", "required": false, "control": {
+                "type": "select", "default_value": "yes",
+                "options": [{"value": "yes", "label": "Yes"}, {"value": "no", "label": "No"}]}},
+        ]))
+        .unwrap()
+    }
+
+    fn values_of(fence: &str, declared: &[PromptVariable]) -> Result<Vec<DiscussionActionValue>> {
+        let fence: ActionFence = serde_json::from_str(fence)?;
+        resolved_values(declared, fence.values, fence.fields, true)
+    }
+
+    fn listed(fence: &str, required: bool) -> Result<Vec<DiscussionActionValue>> {
+        values_of(fence, &listed_declarations(required))
+    }
+
+    /// KT-2307 — several buttons share one workflow, each asking for its own fields.
+    #[test]
+    fn a_button_asks_only_for_the_variables_it_lists() {
+        let block = |fields: &str| {
+            format!(
+                r#"{{"kind":"workflow","target_id":"w",{fields}"values":[{{"name":"pages","value":"","provenance":"user_input"}}]}}"#
+            )
+        };
+        let values = listed(&block(r#""fields":"listed","#), false).unwrap();
+        let told: Vec<_> = values
+            .iter()
+            .map(|value| (value.name.as_str(), value.unlisted, value.value.as_deref()))
+            .collect();
+        assert_eq!(
+            told,
+            [
+                ("pages", false, Some("")),
+                ("images", true, None),
+                ("soft", true, Some("yes"))
+            ]
+        );
+
+        for fields in ["", r#""fields":"all","#] {
+            let values = listed(&block(fields), true).unwrap();
+            assert!(values.iter().all(|value| !value.unlisted), "{fields}");
+            let stored = serde_json::to_string(&values).unwrap();
+            assert!(!stored.contains("unlisted"), "{stored}");
+        }
+
+        let refused = listed(&block(r#""fields":"listed","#), true).unwrap_err();
+        assert!(refused.to_string().contains("`images`"), "{refused}");
+        assert!(listed(&block(r#""fields":"some","#), false).is_err());
+    }
+
+    /// Nobody types what Kronn reads itself: leaving it out hides no input.
+    #[test]
+    fn a_required_variable_kronn_reads_may_be_left_out() {
+        for (source, reference) in [
+            (PromptVariableSource::ProjectEnv, "<env.TOKEN>"),
+            (PromptVariableSource::KronnContext, "<project.id>"),
+        ] {
+            let mut declared = listed_declarations(true);
+            declared[1].source = Some(source);
+            declared[1].source_ref = Some(reference.into());
+            let values = values_of(
+                r#"{"kind":"workflow","target_id":"w","fields":"listed","values":[{"name":"pages","value":"","provenance":"user_input"}]}"#,
+                &declared,
+            );
+            assert!(values.unwrap()[1].unlisted, "{reference}");
+        }
     }
 
     #[test]

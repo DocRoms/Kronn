@@ -4272,6 +4272,8 @@ const zh: TranslationDict = {
   "disc.action.projectEnv": "项目变量 {0}，启动时解析",
   "disc.action.projectEnvOverridable": "项目变量 {0}，可覆盖（留空则自动解析）",
   "disc.action.kronnContext": "Kronn 上下文 {0}，启动时解析",
+  "disc.action.unlistedDefault": "默认值：{0}",
+  "disc.action.unlistedEmpty": "留空",
   "disc.action.kronnContextOverridable": "Kronn 上下文 {0}，可覆盖（留空则自动解析）",
   "disc.action.restoreSuggestion": "恢复建议",
   "disc.cancelQueuedQP": "取消排队的快速提示（点击）",

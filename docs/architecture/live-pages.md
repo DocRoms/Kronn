@@ -191,12 +191,12 @@ keep calling the originals.
 [src: file: backend/src/db/resource_identities.rs#import_copies]
 [src: file: backend/src/api/artifact_portability.rs#export_bundle_masked]
 [src: file: backend/src/api/artifact_portability/import.rs#remap_value_counted]
-[src: file: backend/src/api/artifact_portability/import.rs:1158-1161#identical]
+[src: file: backend/src/api/artifact_portability/import.rs:1169-1172#identical]
 [src: file: frontend/src/components/ExportCitedDialog.tsx#ExportCitedDialog]
 [src: file: frontend/src/hooks/useExportFile.tsx#rebuild]
 [src: file: backend/scripts/disc-introspection-mcp.py#call_workflow_clone]
 [src: file: backend/src/api/artifact_portability/import.rs:854-856#approved_quick_exec_ids]
-[src: file: backend/src/api/artifact_portability/import.rs:1355-1357#digest]
+[src: file: backend/src/api/artifact_portability/import.rs:1367-1369#digest]
 [src: file: frontend/src/components/ArtifactImportDialog.tsx:120#setApprovedExecIds]
 
 An export carries no dataset values. A file exported before #273 still does:
@@ -1052,7 +1052,7 @@ allow-listed key (`LIVE_PAGE_PREF_KEYS`, today `notice-dismissed`), a boolean
 value and the Artifact the frame shows; it stores it in the host's `localStorage`
 (`kronn:page-pref:<page id>:<key>`, errors swallowed) and never acts on it.
 `runtimeData` hands the stored flags back as `KronnPageData.prefs`.
-`[src: file: frontend/src/lib/live-page-sandbox.ts:716-719#KronnPagePref]`
+`[src: file: frontend/src/lib/live-page-sandbox.ts:715-718#KronnPagePref]`
 `[src: file: frontend/src/lib/live-page-sandbox.ts#LIVE_PAGE_PREF_KEYS]`
 
 `TaskBoard` (zero tokens) reads or changes the planning tasks carrying the
@@ -1300,6 +1300,17 @@ instead. Labels are display only: the host keeps only those of bindings the
 click carries, never sends them to the server, and they do not enter the trust
 fingerprint.
 
+Several buttons may share one workflow and each ask only for what it needs
+(KT-2307). `"fields": "listed"` on the block (default `"all"`, every declared
+variable) renders as fields only the variables named in `values`. A declared
+variable left out is told in the card's folded « resolved values », with its
+default or « left empty », and is refused if the launch supplies it. Leaving out
+a **required** typed variable makes the block `preflight_failed`, naming it: a
+button never hides an input the workflow needs. Labels and controls still come
+only from the declaration, and neither launch validation nor trust changes. A
+discussion's `kronn-action` fence takes the same key.
+`[src: file: backend/src/db/discussion_actions.rs#ActionFields]`
+
 `dynamic_binding` references may resolve `page.id`, `page.slug`, `page.title`,
 a snapshot field, or a collection row selected with `find(<field>)`. The click
 supplies only the selector; Kronn rereads the current dataset value server-side.
@@ -1451,8 +1462,8 @@ Agents learn this contract where they write Artifact HTML: the MCP manuals of
 block's reference must stay stable across revisions since it ties a button to
 its past launches, and the `workflow-architect` skill carries the same rules.
 `[src: file: backend/scripts/disc-introspection-mcp.py:11937-11988#_PAGE_HTML_CONTRACT]`
-`[src: file: backend/scripts/disc-introspection-mcp.py:12597#page_update_html]`
-`[src: file: backend/src/skills/workflow-architect.md:410-417#data-kronn-action-state]`
+`[src: file: backend/scripts/disc-introspection-mcp.py:12599#page_update_html]`
+`[src: file: backend/src/skills/workflow-architect.md:413-420#data-kronn-action-state]`
 Active and terminal execution rendering delegates to the common
 `RunStatusCard` contract used by Discussions. A Quick Prompt result records
 both the action's result-discussion anchor and the existing Page-to-discussion

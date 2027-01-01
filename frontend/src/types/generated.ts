@@ -5050,7 +5050,11 @@ export type DiscussionActionValue = { name: string, label: string, placeholder: 
  * declaration: whether a `project_env`/`kronn_context` value may be
  * optionally overridden at launch instead of always being read-only.
  */
-allow_manual_override: boolean, provenance: DiscussionActionValueProvenance, value?: string, source_ref?: string, suggested_by?: string, suggested_value?: string, };
+allow_manual_override: boolean, provenance: DiscussionActionValueProvenance, value?: string, source_ref?: string, suggested_by?: string, suggested_value?: string,
+/**
+ * KT-2307 — the button does not ask for it: shown with its default, never a field.
+ */
+unlisted?: boolean, };
 
 export type DiscussionActionValueProvenance = "user_input" | "agent_suggestion" | "kronn_context" | "project_env" | "dynamic_binding";
 
