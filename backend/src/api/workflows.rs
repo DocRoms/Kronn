@@ -7720,9 +7720,16 @@ pub async fn import_workflow_preview(
                         .map(|known| (known.name, copy, dropped))
                 }
             };
+            let other_runtime = arrival.bundle[crate::core::page_outside::OTHER_RUNTIME] == true;
             let empty = crate::db::data_import::without_values(&arrival.bundle)?;
             let empty = crate::db::data_import::still_empty(conn, empty, &pages)?;
-            Ok((rebind, connections, envelope, copy, (data, empty)))
+            Ok((
+                rebind,
+                connections,
+                envelope,
+                copy,
+                (data, empty, other_runtime),
+            ))
         })
         .await
     {
@@ -7734,7 +7741,8 @@ pub async fn import_workflow_preview(
             ))
         }
     };
-    let (repository, connections, envelope, copy, (data, empty_data)) = repository;
+    let (repository, connections, envelope, copy, data) = repository;
+    let (data, empty_data, page_runtime_left_out) = data;
     let existing_copy = copy.map(|(name, copy, dropped)| crate::models::ImportCopy {
         status: copy.status(),
         to_confirm: copy.to_confirm(),
@@ -7774,6 +7782,7 @@ pub async fn import_workflow_preview(
         existing_copy,
         data,
         empty_data,
+        page_runtime_left_out,
     }))
 }
 
@@ -8480,6 +8489,7 @@ async fn import_workflow_written(
     let qes = qes_to_insert;
     let announced = qes.clone();
     let imported_pages = pages_to_insert;
+    let asset_limits = state.config.read().await.asset_limits.unwrap_or_default();
     let rebind_project = req.project_id.clone();
     let root_id_for_return = root_new_id;
     let revisions_kept = state.config.read().await.server.page_revisions_kept;
@@ -8667,11 +8677,19 @@ async fn import_workflow_written(
                     root_out = Some(w);
                 }
             }
+            let bundle: serde_json::Value = serde_json::from_str(&content)?;
+            let shared = crate::db::shared_files::arrive(
+                conn,
+                &bundle,
+                rebind_project.as_deref(),
+                asset_limits,
+            )?;
             // Last: storing a page reads the targets of its buttons.
             let mut revised = Vec::new();
-            for (((mut page, mut revision, datasets), files), values) in
+            for (((mut page, mut revision, datasets), mut files), values) in
                 imported_pages.into_iter().zip(page_files).zip(page_values)
             {
+                crate::db::shared_files::settle(&mut revision.html, &mut files, &shared)?;
                 let values: Vec<_> = values
                     .iter()
                     .map(|(values, choice)| (values.clone(), choice.as_ref()))

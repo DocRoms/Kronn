@@ -157,6 +157,11 @@ pub fn carry(
             return refuse("the files of this Artifact cannot be written here");
         };
         let path = rules::clean_path(&change.path).map_err(PageFileRefusal)?;
+        if !change.delete && crate::core::page_outside::reserved(&path) {
+            return refuse(format!(
+                "'{path}': js/kronn/ is kept for what Kronn gives an exported page. window.kronn is there without it"
+            ));
+        }
         let at = files.iter().position(|file| file.path == path);
         let file = match asked(change)? {
             Asked::Delete => match at {
@@ -198,6 +203,7 @@ pub fn carry(
         files.retain(|known| known.path != file.path);
         files.push(file);
     }
+    files.retain(|file| !crate::core::page_outside::reserved(&file.path));
     check_whole(&files, store.map(|store| store.limits))?;
     files.sort_by(|a, b| a.path.cmp(&b.path));
     name_all(tx, revision_id, &files)?;
@@ -234,6 +240,7 @@ pub fn exported_bytes(files: &[LivePageFile]) -> u64 {
 fn decoded(files: &[ArtifactBundleFile]) -> Result<Vec<(String, Vec<u8>)>> {
     files
         .iter()
+        .filter(|file| !crate::core::page_outside::reserved(&file.path))
         .map(|file| {
             let bytes = base64::engine::general_purpose::STANDARD
                 .decode(&file.base64)

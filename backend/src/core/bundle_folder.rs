@@ -15,6 +15,7 @@ use serde_json::{json, Map, Value};
 use super::bundle_readme::{self, Carried, Kept};
 use super::data_format;
 use super::page_files::{clean_path_within, path_key, INDEX};
+use super::page_outside;
 use super::workflow_folder::{self, file_stem, script_argument};
 
 /// Path to bytes.
@@ -166,8 +167,12 @@ pub fn pack_with_readme(mut bundle: Value, kept: &Kept) -> Result<(String, Files
     let envelope = bundle.as_object_mut().context("an export is an object")?;
     envelope.remove(bundle_readme::FIELD);
     envelope.insert(LANGUAGE_FIELD.into(), json!(kept.language));
+    page_outside::leave(&mut bundle);
     let field = root_field(&bundle).context("This is no export of Kronn")?;
     let readme = bundle_readme::write(field, &bundle, &kept.language, &kept.around);
+    if let Some(envelope) = bundle.as_object_mut() {
+        envelope.remove(page_outside::ONLY_HERE);
+    }
     let (root, mut files) = pack(bundle)?;
     files.insert(
         format!("{root}/{}", bundle_readme::FILE),
@@ -711,6 +716,7 @@ pub fn unpack_named(files: &Files, path: &str) -> Result<(Value, BTreeSet<String
         }
     }
     envelope.insert("exported_at".into(), default_of("created_at"));
+    page_outside::come_back(&mut bundle);
     Ok((bundle, reader.named.into_inner().paths))
 }
 

@@ -88,9 +88,10 @@ pub async fn pack(State(state): State<AppState>, body: Bytes) -> Response {
         let beside =
             crate::db::bundle_children::exported(&bundle, &first, &beside.unwrap_or_default());
         let kept = crate::db::export_readmes::of(conn, field, &id, &language)?;
-        Ok((bundle, first, kept, beside))
+        let shared = crate::db::shared_files::wanted(conn, &mut bundle)?;
+        Ok((bundle, first, kept, beside, shared))
     });
-    let (bundle, first, kept, beside) = match prepared.await {
+    let (mut bundle, first, kept, beside, shared) = match prepared.await {
         Ok(read) => read,
         Err(error) => return refused::<()>(error).into_response(),
     };
@@ -99,7 +100,13 @@ pub async fn pack(State(state): State<AppState>, body: Bytes) -> Response {
         "workflow" => Some(ProjectRepositoryResourceKind::Workflow),
         _ => None,
     };
-    let packing = tokio::task::spawn_blocking(move || packed(bundle, field, &first, &kept));
+    let room = MAX_BUNDLE_BYTES.saturating_sub(body.len());
+    let packing = tokio::task::spawn_blocking(move || {
+        match crate::db::shared_files::bring(&mut bundle, &shared, room) {
+            Ok(()) => packed(bundle, field, &first, &kept),
+            Err(error) => (refused::<()>(error).into_response(), None),
+        }
+    });
     let (answer, hash) = match packing.await {
         Ok(packed) => packed,
         Err(error) => return refused::<()>(error).into_response(),

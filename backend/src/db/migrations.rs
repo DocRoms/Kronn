@@ -1353,6 +1353,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "367_repository_values",
         include_str!("sql/367_repository_values.sql"),
     ),
+    (
+        "368_page_state_version",
+        include_str!("sql/368_page_state_version.sql"),
+    ),
 ];
 
 /// Copy `config.toml` to `config.toml.backup.enc` (owner-only), encrypted whole

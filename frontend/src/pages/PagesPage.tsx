@@ -55,6 +55,7 @@ import { LivePageEmbedOverlay } from '../components/LivePageEmbedOverlay';
 import { LivePageFileNotice } from '../components/LivePageFileNotice';
 import { useLivePageDocument } from '../hooks/useLivePageDocument';
 import { LivePageGateConfirm } from '../components/LivePageGateConfirm';
+import { LivePageRefreshConfirm } from '../components/LivePageRefreshConfirm';
 import type { RunStatusCardModel } from '../lib/runStatusCardModel';
 import { CollectionSidebarFooter } from '../components/CollectionSidebarFooter';
 import { DetailSidePanel } from '../components/detailPanels';
@@ -81,8 +82,10 @@ import {
 } from '../hooks/useLivePageActions';
 import { useLivePageDataPush } from '../hooks/useLivePageDataPush';
 import { usePollWhileVisible } from '../hooks/usePollWhileVisible';
+import { useLivePageRefresh } from '../hooks/useLivePageRefresh';
 import { useLivePageRuns } from '../hooks/useLivePageRuns';
 import type { LivePageGateRequest } from '../lib/live-page-runs';
+import type { LivePageRefreshRequest } from '../lib/live-page-sandbox';
 import { createRequestSequence, refreshLivePageDetail, replacesShown } from '../lib/live-page-refresh';
 import { refusalWithFallback, userError } from '../lib/userError';
 import { ApiRequestError } from '../lib/apiRequestError';
@@ -1286,6 +1289,7 @@ export function PagesPage({
   useEffect(() => { shownPageIdRef.current = detail?.id ?? null; }, [detail]);
   // Filled once the run feed below exists; the relay is created before it.
   const decideGateRef = useRef<(request: LivePageGateRequest) => void>(() => {});
+  const refreshDataRef = useRef<(request: LivePageRefreshRequest) => void>(() => {});
   useEffect(() => {
     const relay = createLivePageOpenLinkRelay(bridgeChannel, {
       pageId: () => shownPageIdRef.current,
@@ -1297,6 +1301,7 @@ export function PagesPage({
       onHeight: height => setFrameSize({ doc: frameDocRef.current, height }),
       onEmbeds: embeds => setEmbedsReport({ doc: frameDocRef.current, embeds }),
       onGate: request => decideGateRef.current(request),
+      onRefresh: request => refreshDataRef.current(request),
     });
     linkRelayRef.current = relay;
     return () => {
@@ -1310,6 +1315,8 @@ export function PagesPage({
   // A Page that declares <meta name="kronn-runs"> follows its project's runs and Gates live.
   const { onFrameLoad, decideGate, gateConfirm } = useLivePageRuns(iframeRef, bridgeChannel, detail, publishAllToFrame);
   useLayoutEffect(() => { decideGateRef.current = decideGate; }, [decideGate]);
+  const { refreshData, refreshConfirm, forgetRefresh } = useLivePageRefresh(iframeRef, bridgeChannel, detail);
+  useLayoutEffect(() => { refreshDataRef.current = refreshData; }, [refreshData]);
   // The Page keeps a collapse of exactly this height open under the row.
   const [actionCardHeight, setActionCardHeight] = useState<number | null>(null);
   useLivePageActionSlot(iframeRef, bridgeChannel, pageActiveAction, actionCardHeight);
@@ -1785,12 +1792,13 @@ export function PagesPage({
                   title={detail.title}
                   sandbox="allow-scripts"
                   srcDoc={document}
-                  onLoad={onFrameLoad}
+                  onLoad={() => { forgetRefresh(); onFrameLoad(); }}
                   data-testid="live-page-frame"
                 />
                 <LivePageFileNotice page={pageDocument} />
                 <LivePageEmbedOverlay frameRef={iframeRef} embeds={pageEmbeds} />
                 <LivePageGateConfirm {...gateConfirm} />
+                <LivePageRefreshConfirm {...refreshConfirm} />
                 <LivePageActionOverlay
                   active={pageActiveAction}
                   action={pageSelectedAction}

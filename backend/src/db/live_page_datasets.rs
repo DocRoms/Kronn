@@ -105,6 +105,7 @@ fn usage_of(
             .steps
             .iter()
             .chain(&workflow.on_failure)
+            .filter(|step| step.step_type == crate::models::StepType::PublishPageData)
             .filter_map(|step| step.page_publish.as_ref())
             .filter(|publish| targets_page(&publish.page_id, page, &aliases))
             .flat_map(|publish| publish.writes.iter().map(|write| write.dataset.trim()))
@@ -157,6 +158,56 @@ fn usage_of(
             }
         })
         .collect())
+}
+
+/// The enabled workflows within reach of the Page that fill `dataset`, each once (KT-2523).
+/// `None` when the Page has no such dataset.
+pub fn producers(
+    conn: &Connection,
+    page_id: &str,
+    dataset: &str,
+) -> Result<Option<(LivePage, Vec<crate::models::Workflow>)>> {
+    let Some(page) = get_live_page_summary(conn, page_id)? else {
+        return Ok(None);
+    };
+    let held = conn
+        .prepare_cached("SELECT 1 FROM live_page_datasets WHERE page_id = ?1 AND name = ?2")?
+        .exists([&page.id, dataset])?;
+    if !held {
+        return Ok(None);
+    }
+    let aliases = list_live_page_slug_aliases(conn, &page.id)?
+        .into_iter()
+        .collect();
+    let mut found = Vec::new();
+    for workflow in crate::db::workflows::list_workflows(conn)? {
+        let foreign = workflow.project_id.is_some() && workflow.project_id != page.project_id;
+        // The rollback chain publishes too, but it does not fill anything.
+        let writes = |step: &crate::models::WorkflowStep| {
+            let fills = |publish: &crate::models::PublishPageDataConfig| {
+                targets_page(&publish.page_id, &page, &aliases)
+                    && publish.writes.iter().any(|w| w.dataset.trim() == dataset)
+            };
+            // Settings left from another type of step publish nothing.
+            step.step_type == crate::models::StepType::PublishPageData
+                && step.page_publish.as_ref().is_some_and(fills)
+        };
+        if foreign || !workflow.enabled || !workflow.steps.iter().any(|s| s.page_publish.is_some())
+        {
+            continue;
+        }
+        let mut resolved = workflow.clone();
+        let project = page.project_id.as_deref();
+        crate::core::resource_refs::resolve_run_structured_references(
+            conn,
+            &mut resolved,
+            project,
+        )?;
+        if resolved.steps.iter().any(writes) {
+            found.push(workflow);
+        }
+    }
+    Ok(Some((page, found)))
 }
 
 /// What reads or writes each dataset of a Page; `None` for an unknown Page.

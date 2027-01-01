@@ -8724,8 +8724,8 @@ class LivePageToolTests(unittest.TestCase):
     def test_shared_save_in_both_page_manuals(self):
         for tool in ("page_create", "page_update_html"):
             manual = self.mod.TOOL_MANUALS[tool]
-            for operation in ("load()", "save(value)", "clear()"):
-                self.assertIn("kronn.state." + operation, manual)
+            for operation in ("get()", "set(value, {ifVersion", "clear()"):
+                self.assertIn("kronn.save." + operation, manual)
             self.assertIn("1 MB of UTF-8 JSON", manual)
             self.assertIn("do not overwrite", manual)
 

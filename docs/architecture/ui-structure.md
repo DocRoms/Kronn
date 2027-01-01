@@ -97,7 +97,7 @@ entry is an arrival like any other.
   relay resolves any same-origin address of the app (a legacy hash included)
   to its canonical path and follows it in the current tab, and opens anything
   else in a new one. `[src: file: frontend/src/lib/live-page-sandbox.ts#internalKronnLinkPath]`
-  `[src: file: frontend/src/lib/live-page-sandbox.ts:966-974#navigateInternal]`
+  `[src: file: frontend/src/lib/live-page-sandbox.ts:992-1000#navigateInternal]`
 - **Arrival intents** — what a navigation asks the page to do once it lands
   (run the agent, focus a batch group, open a discussion's Git panel on a
   workspace, flash a just-improved Quick Prompt, point Configuration at the
@@ -768,7 +768,7 @@ is about, never a secret. `GET /api/workflows/{id}/runs?state_key=ticketKey&stat
 returns the newest run carrying that entry, whether it was seeded or written by
 a step, without reading any step output.
 `[src: file: backend/src/api/workflows.rs#validate_initial_run_state]`
-`[src: file: backend/src/api/workflows.rs:10135-10149#list_runs_by_state_visible]`
+`[src: file: backend/src/api/workflows.rs:10153-10167#list_runs_by_state_visible]`
 `[src: file: backend/src/db/workflows.rs#list_runs_by_state_visible]`
 
 **6. Rollback / `on_failure`.** `Workflow.on_failure: Vec<WorkflowStep>` — a separate step list that fires **only** when the run terminates with `RunStatus::Failed`. Skipped on `Cancelled`, `StoppedByGuard`, and Gate `reject`. Templates `{{failed_step.name}}` and `{{failed_step.output}}` are exposed inside on_failure prompts. Migration `041_workflow_on_failure.sql`. The wizard rejects `Gate` inside the rollback list (Notify + Agent + ApiCall accepted).

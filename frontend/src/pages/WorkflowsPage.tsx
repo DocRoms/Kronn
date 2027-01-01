@@ -5746,6 +5746,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
                           disabled={importingSubmit}
                         />
                       )}
+                      {importSkills?.page_runtime_left_out && <p className="conn-import-hint" role="note">{t('imp.runtimeLeftOut')}</p>}
                       {importSkills && (
                         <SkillImportDecisions
                           decisions={importSkills.skills}

@@ -208,7 +208,7 @@ When an Artifact uses such a dataset for a personal default, recollect using the
 recipient's configured connection and reopen the Artifact before checking that
 default; do not infer the viewer from an imported identity snapshot.
 [src: file: backend/src/api/artifact_portability.rs:132-136#has_current]
-[src: file: backend/src/api/artifact_portability/import.rs:1609#initial]
+[src: file: backend/src/api/artifact_portability/import.rs:1615#initial]
 [src: file: frontend/src/lib/live-page-sandbox.ts#runtimeData]
 
 Configured connections, their stored credentials, agent-library entries and
@@ -266,7 +266,7 @@ datasets, points, origin mappings and the library activation commit in one
 SQLite transaction; an error rolls everything back. Origin mappings identify
 earlier imported copies without overwriting their source or local definitions.
 [src: file: backend/src/lib.rs:1364-1373#artifact_portability]
-[src: file: backend/src/api/artifact_portability/import.rs:2129-2140#preview_digest]
+[src: file: backend/src/api/artifact_portability/import.rs:2153-2164#preview_digest]
 [src: file: backend/src/db/sql/188_artifact_import_origins.sql:4-9#artifact_import_origins]
 
 ## Status
@@ -337,7 +337,7 @@ single standalone Artifact, so combining reports does not merge their HTML, CSS 
 JavaScript contexts. Each tile names its Artifact in a one-line caption above
 the frame (KT-1990); before, the title was only the frame's `title` attribute,
 which a reader does not see.
-[src: file: frontend/src/pages/StandaloneLivePageMosaic.tsx:145#standalone-live-page-mosaic-caption]
+[src: file: frontend/src/pages/StandaloneLivePageMosaic.tsx:152#standalone-live-page-mosaic-caption]
 
 An Artifact may also be linked to one or more Discussions. `created_from` records
 the room where an agent authored the Artifact; `attached` is an explicit later
@@ -397,7 +397,7 @@ shown, and while the library search holds a query, as the project groups do),
 its « … » menu offers **Open in mosaic** and **Delete the folder**. Its
 count is the rows it lists (search applied, archived Artifacts left out).
 [src: file: frontend/src/lib/stepArtifacts.ts#visibleRunFolders]
-[src: file: frontend/src/pages/PagesPage.tsx:1177-1203#runSections@use]
+[src: file: frontend/src/pages/PagesPage.tsx:1180-1206#runSections@use]
 
 **Lifetime.** Deleting one Artifact drops its link (foreign key `ON DELETE
 CASCADE`), and the run view offers the button again. Deleting a run, all the
@@ -462,15 +462,14 @@ The frame has no network, so the host reads each file and hands over its bytes:
   at the end; `url()` and `@import` are relative to the style that holds them.
   What styles embed is limited to 8 MiB for a page;
 - pictures arrive when they come near the screen;
-- `kronn.file(path)` answers `{url, blob}`, or fails with `code` `not_found` or
-  `unreadable`. The path starts at the root of the page; `kronn-asset:<id>` names
+- `kronn.files.get(path)` answers `{url, blob}`, or `not_found` or `unreadable`. The path starts at the root of the page; `kronn-asset:<id>` names
   a file of the library. `fetch('data/level.json')`, `new Image().src` and
   `createImageBitmap` work too; any other address stays refused.
 [src: file: frontend/src/lib/live-page-files.ts#assemblePage]
 [src: file: frontend/src/lib/live-page-files-runtime.ts#pageFilesRuntime]
 
 Not covered: modules that import one another, a `<script src>` added while the
-page runs, and `url(path)` in a style set by a script (use `kronn.file`). The
+page runs, and `url(path)` in a style set by a script (use `kronn.files.get`). The
 `load` event does not wait for the pictures.
 
 A PDF or DOCX is refused while a declared file cannot be read, and names a file
@@ -486,10 +485,59 @@ header shows it. Asking to keep `media` out of a later revision closes it again.
 page changed in between (or its data, when it moves). Styles and
 scripts of 4 KiB or more, and pictures in base64, become files; the same content
 is one file. What a script carries in base64 stays there and is counted: only its
-author can make it call `kronn.file`. The files its datasets hold as `data:` go to
+author can make it call `kronn.files.get`. The files its datasets hold as `data:` go to
 the library only when asked, because data has no revision to come back to.
 [src: file: backend/src/core/page_split.rs#split]
 [src: file: backend/src/db/page_split.rs#split_page]
+
+### One interface, in Kronn and outside (KT-2523)
+
+`window.kronn` is the one interface of a page with Kronn. Its contract, with every
+result and every code, is `core.d.ts`. An operation never throws: it resolves to
+`{ok: true, value}` or `{ok: false, error: {code, message}}`.
+[src: file: backend/src/core/page_runtime/core.d.ts:1-146]
+
+| | |
+|---|---|
+| `available`, `version` | `false` outside Kronn; the version of the contract |
+| `data.current`, `data.get(name)` | what the workflows publish |
+| `data.refresh(name)` | runs the workflow that fills it |
+| `runs.current`, `runs.list()` | the unfinished runs, for a page that declares `kronn-runs` |
+| `gates.decide(runId, decision, comment)` | a person confirms it in Kronn |
+| `prefs`, `links.open(url)`, `files.get(path)` | see the sections below |
+| `save.get()`, `save.set(value, {ifVersion})`, `save.clear()` | the shared save |
+| `on('data' \| 'runs' \| 'theme', fn)` | what is known now, then each change; returns the function that stops it |
+
+The names of before (`KronnPageData`, `KronnRuns`, `KronnDecideGate`, `KronnPagePref`,
+`kronn.file`, `kronn.state`, the `kronn:page-*` events) keep working as they did.
+[src: file: frontend/src/lib/live-page-api-runtime.ts#pageApiRuntime]
+
+**A gesture asks for one thing.** `data.refresh` and `gates.decide` need a click, a key
+or a touch the browser vouches for, and use it up. The host checks the activation again
+on its side, and the server checks the rights: a forged message changes nothing.
+
+**`data.refresh(name)`** looks for the one enabled workflow whose steps publish this
+dataset. None, or several, is a refusal, and so is a workflow that needs values nobody
+gave. When the person already approved a button of this page that runs this workflow, it
+starts; otherwise Kronn's own card names the workflow and waits. What the card showed is checked
+again when it is confirmed. Only a person's browser can ask.
+[src: file: backend/src/api/page_refresh.rs#refresh]
+[src: file: frontend/src/hooks/useLivePageRefresh.ts#useLivePageRefresh]
+
+**Outside Kronn**, an export brings `page/js/kronn/core.js`, loaded before anything of the
+page: the same object, where `available` is `false` and every operation answers
+`kronn_unavailable`. It writes one console warning, disables the buttons of Kronn, and
+reaches no address. The files of the library a page shows go to
+`page/assets/shared/<hash>-<name>`, and its HTML, styles and scripts name them there.
+The manifest keeps what was added, and the import takes it away: the page comes back as it
+was, and its files join the library of the project, unless the same content is already
+there. Kronn finds no name a script puts together, and changes no data: the README of
+the export lists the files that only show in Kronn.
+`js/kronn/` is never stored in a page, and Kronn always uses its own runtime. An import
+says when the one it holds is different.
+[src: file: backend/src/core/page_outside.rs#leave]
+[src: file: backend/src/core/page_outside.rs#come_back]
+[src: file: backend/src/db/shared_files.rs#arrive]
 
 ### HTML weight
 
@@ -785,7 +833,7 @@ longer shows any Artifact. In the Artifacts view a publication is followed only 
 the Artifact is shown, and a reload asked for an Artifact the user has since left is
 not made: the first load of the selected Artifact brings it with its panels.
 Whenever the Artifact shown changes, the title and HTML editors close.
-`[src: file: frontend/src/pages/PagesPage.tsx:467-492#loadDetail@use]`
+`[src: file: frontend/src/pages/PagesPage.tsx:470-495#loadDetail@use]`
 
 The HTML draft is taken from the Artifact when the editor opens and only the user
 changes it while the editor is open: a reload or a publication updates the
@@ -932,26 +980,34 @@ desktop mains). The install goes through the Artifact import machinery
 
 Each Artifact has one save shared by everyone who opens it. A revision can read
 the previous revision's save. Include a version in the value so the page can
-recognise old data. When two browsers save, the last write wins. Keep secrets out
+recognise old data. When two browsers save, the last write wins, unless they name the
+save they read (`ifVersion`). Keep secrets out
 of this shared value.
 [src: user: 2027-01-01: one shared save per Artifact]
 [src: file: backend/src/db/sql/361_page_state.sql:1-6]
 
 ```js
-const saved = await kronn.state.load()
-const progress = saved ?? { version: 1, step: 0 }
+const saved = await kronn.save.get()
+if (!saved.ok) return showError(saved.error.message)
+const progress = saved.value ?? { version: 1, step: 0 }
 // After a change, wait for the host to commit before leaving.
-await kronn.state.save({ ...progress, step: progress.step + 1 })
+const next = { ...progress, step: progress.step + 1 }
+const done = await kronn.save.set(next, { ifVersion: saved.version })
+if (!done.ok && done.error.code === 'conflict') { /* somebody saved meanwhile: read again */ }
 // Only when the reader chooses to start over.
-await kronn.state.clear()
+await kronn.save.clear()
 ```
 
-A missing save loads as `null`. If loading rejects, offer a retry and leave the
-saved value alone. A save accepts 1 MB of UTF-8 JSON unless a person
+A missing save has the value `null`. If reading is refused, offer a retry and leave the
+saved value alone. `version` names the save that is there, and changes at each write
+and each clear: a write with `ifVersion` is refused with `conflict` when another came
+before it. Such a write goes alone, in its turn. A property worth `undefined` is left
+out; elsewhere the refusal names its place (`tile.sites[0].who`).
+[src: file: backend/src/db/page_state.rs:46-85] A save accepts 1 MB of UTF-8 JSON unless a person
 set another limit (1 to 32 MB) in Settings › System › Disk. A lower limit refuses
 the next save and keeps the one already there. Invalid values
-and oversized saves reject with `invalid_json` and `too_large`. Read and storage
-failures reject with `unreadable` or `unavailable`. In a burst, the host commits
+and oversized saves are refused with `invalid_json` and `too_large`, read and storage
+failures with `unreadable` or `unavailable`. In a burst, the host commits
 the latest value and acknowledges the waiting saves together. Clearing cancels
 pending writes with `cleared` and follows any write already sent to the server.
 One request per Artifact runs at a time and at most two values wait behind it,
@@ -996,7 +1052,7 @@ allow-listed key (`LIVE_PAGE_PREF_KEYS`, today `notice-dismissed`), a boolean
 value and the Artifact the frame shows; it stores it in the host's `localStorage`
 (`kronn:page-pref:<page id>:<key>`, errors swallowed) and never acts on it.
 `runtimeData` hands the stored flags back as `KronnPageData.prefs`.
-`[src: file: frontend/src/lib/live-page-sandbox.ts:682-685#KronnPagePref]`
+`[src: file: frontend/src/lib/live-page-sandbox.ts:716-719#KronnPagePref]`
 `[src: file: frontend/src/lib/live-page-sandbox.ts#LIVE_PAGE_PREF_KEYS]`
 
 `TaskBoard` (zero tokens) reads or changes the planning tasks carrying the
@@ -1189,8 +1245,8 @@ Preserve the query and fragment. For a section in this Artifact, use
 `<a href="#details">Details</a>` and `id="details"` without a target. The frame
 handles the jump locally because resolving a fragment against the host URL
 would reload the app inside the frame. Missing sections leave the view intact.
-[src: file: frontend/src/lib/live-page-sandbox.ts:652-677#scrollIntoView]
-[src: file: frontend/src/lib/live-page-sandbox.ts:1062-1070#navigateInternal]
+[src: file: frontend/src/lib/live-page-sandbox.ts:682-707#scrollIntoView]
+[src: file: frontend/src/lib/live-page-sandbox.ts:1098-1106#navigateInternal]
 
 Images load only from `data:` and `blob:` URIs, or from the files of the Artifact
 (see [Files of an Artifact](#files-of-an-artifact)). An image behind authentication,
@@ -1367,7 +1423,7 @@ longer offered, and its old id refuses a launch.
 The visible Artifacts list checks for new and renamed pages every 10 seconds
 and on return to the tab. It waits during HTML edits or an outstanding refresh.
 The open page and its panels keep their separate 30-second fallback (KT-2574).
-[src: file: frontend/src/pages/PagesPage.tsx:543-545#usePollWhileVisible]
+[src: file: frontend/src/pages/PagesPage.tsx:546-548#usePollWhileVisible]
 
 The periodic refresh of an Artifact (every 30 s, in the Artifacts view and in its own
 tab) keeps an open card, and what was typed in it, while the Artifact still offers
@@ -1434,7 +1490,7 @@ Quick APIs, Quick Execs, root and child workflows. A late validation or SQL
 failure rolls everything back and preserves existing resources. The Artifact
 creation helper accepts the caller's transaction; starting and committing a
 separate Artifact transaction inside an import would break this guarantee.
-[src: file: backend/src/api/workflows.rs:8698-8700#create_live_page_in_transaction]
+[src: file: backend/src/api/workflows.rs:8716-8718#create_live_page_in_transaction]
 [src: file: backend/src/db/live_pages.rs#create_live_page_in_transaction]
 
 Kronn-bundled declarative charts are the default. Custom JavaScript and D3 are
@@ -1633,7 +1689,7 @@ never crowd out allowed ones. A fresh port always receives the full list,
 even empty. The message needs no user activation: it only positions
 host-owned content.
 [src: file: frontend/src/lib/live-page-sandbox.ts#sendEmbeds]
-[src: file: frontend/src/lib/live-page-sandbox.ts:751-760#queueEmbeds@use]
+[src: file: frontend/src/lib/live-page-sandbox.ts:767-776#queueEmbeds@use]
 
 Host. The relay checks the list structurally (bounded, finite rectangles, key
 grammar, URL length; a malformed clip becomes an empty one, never none)
@@ -1696,9 +1752,9 @@ sites in `not_allowed_embed_origins` with `embed_origins_error`, and the dialog
 says so before opening the Artifact.
 [src: file: frontend/src/components/ArtifactImportDialog.tsx:299#embed_origins]
 [src: file: backend/src/api/artifact_portability/import.rs#origins_to_allow]
-[src: file: backend/src/api/artifact_portability/import.rs:2201-2206#apply_changes]
+[src: file: backend/src/api/artifact_portability/import.rs:2225-2230#apply_changes]
 [src: file: backend/src/core/embed_origins.rs:217-218#MAX_EMBED_ORIGINS@use]
-[src: file: backend/src/api/artifact_portability/import.rs:2222-2226#not_allowed_embed_origins]
+[src: file: backend/src/api/artifact_portability/import.rs:2246-2250#not_allowed_embed_origins]
 
 Security reasoning, in short: the destination Kronn alone decides which sites
 may be framed, and checks every URL at render time, including ones added by

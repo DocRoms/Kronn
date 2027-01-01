@@ -148,7 +148,7 @@ pub fn written_base64(script: &[u8]) -> usize {
         .sum()
 }
 
-fn extension_of(bytes: &[u8], declared: &str) -> Option<&'static str> {
+pub(super) fn extension_of(bytes: &[u8], declared: &str) -> Option<&'static str> {
     let head = &bytes[..bytes.len().min(64)];
     Some(match super::asset_store::recognise(head) {
         Some("image/png") => "png",
@@ -188,14 +188,14 @@ fn find(text: &str, what: &str) -> Option<usize> {
 }
 
 /// One attribute: its lower-case name, its value and where the value is in the tag.
-struct Attribute<'a> {
-    name: String,
-    value: &'a str,
+pub(super) struct Attribute<'a> {
+    pub(super) name: String,
+    pub(super) value: &'a str,
     span: std::ops::Range<usize>,
 }
 
 /// The tag `text` starts with: its lower-case name, its attributes, its length.
-fn tag(text: &str) -> Option<(String, Vec<Attribute<'_>>, usize)> {
+pub(super) fn tag(text: &str) -> Option<(String, Vec<Attribute<'_>>, usize)> {
     let bytes = text.as_bytes();
     let name_end = bytes
         .iter()

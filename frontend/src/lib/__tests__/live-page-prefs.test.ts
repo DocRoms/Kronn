@@ -8,6 +8,9 @@ import {
   readLivePagePrefs,
 } from '../live-page-sandbox';
 
+/** What the page's own script sees as the window that holds it. */
+const hostOf = (frame: unknown): never => (frame as { eval: (code: string) => never }).eval('parent');
+
 // KT-1030 — the opaque sandbox has no storage: a Page asks the host, through
 // its private port, to remember one display flag; the host hands it back.
 const BOARD = readFileSync(
@@ -21,6 +24,7 @@ async function openFrame(relayPageId: string, channel = 'channel-1') {
   const frame: HappyWindow = new Window();
   // As in `sandbox="allow-scripts"`: any storage access throws.
   Object.defineProperty(frame, 'localStorage', { configurable: true, get: () => { throw new Error('SecurityError'); } });
+  Object.defineProperty(frame.navigator, 'userActivation', { configurable: true, value: { isActive: true } });
   // happy-dom's own MessagePort cannot post on the host's transferred port; a
   // browser can. Give the frame's prototype the host behaviour before the bridge captures it.
   const hostPort = Object.getPrototypeOf(new MessageChannel().port1) as MessagePort;
@@ -35,10 +39,10 @@ async function openFrame(relayPageId: string, channel = 'channel-1') {
   const relay = createLivePageOpenLinkRelay(channel, { pageId: () => relayPageId });
   relay.connect({
     postMessage: (data: unknown, _origin: string, ports: MessagePort[]) => {
-      frame.dispatchEvent(new frame.MessageEvent('message', { data, ports } as never));
+      frame.dispatchEvent(new frame.MessageEvent('message', { source: hostOf(frame), data, ports } as never));
     },
   } as unknown as Window);
-  const publish = (pageId: string) => frame.dispatchEvent(new frame.MessageEvent('message', { data: {
+  const publish = (pageId: string) => frame.dispatchEvent(new frame.MessageEvent('message', { source: hostOf(frame), data: {
     type: 'kronn:page-data', version: 1, channel_id: channel,
     data: { version: 1, page: { id: pageId, slug: 'todo', title: 'Todo', data_revision: 1 }, datasets: { todo: { kind: 'snapshot', current: [], points: [] } }, prefs: readLivePagePrefs(pageId) },
   } }));

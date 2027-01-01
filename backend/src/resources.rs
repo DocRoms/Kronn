@@ -48,6 +48,7 @@ pub mod core {
     pub mod instruction_save;
     pub mod native_files;
     pub mod page_files;
+    pub mod page_outside;
     pub mod page_split;
     pub mod profiles;
     pub mod repository_layout;
@@ -81,6 +82,7 @@ pub mod db {
     pub mod quick_execs;
     pub mod quick_prompts;
     pub mod resource_identities;
+    pub mod shared_files;
     pub mod shared_runs;
     pub mod trust;
     pub mod workflow_edits;

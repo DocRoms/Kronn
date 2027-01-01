@@ -84,11 +84,16 @@ impl Kronn {
         self.run(|conn| {
             let read = |table: &str| -> anyhow::Result<Vec<String>> {
                 let mut statement = conn.prepare(&format!("SELECT * FROM {table}"))?;
-                let columns = statement.column_count();
+                let names: Vec<_> = statement.column_names().collect();
+                // A page put back holds another save than the one a browser last read.
+                let columns: Vec<usize> = (0..names.len())
+                    .filter(|at| names[*at] != "state_version")
+                    .collect();
                 let mut rows = statement
                     .query_map([], |row| {
-                        (0..columns)
-                            .map(|at| row.get::<_, rusqlite::types::Value>(at))
+                        columns
+                            .iter()
+                            .map(|at| row.get::<_, rusqlite::types::Value>(*at))
                             .collect::<rusqlite::Result<Vec<_>>>()
                             .map(|row| format!("{row:?}"))
                     })?

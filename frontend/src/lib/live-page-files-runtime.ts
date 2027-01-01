@@ -37,6 +37,12 @@ export const pageFilesRuntime = (media: boolean) => `const pageFiles=(()=>{
       answer.catch(()=>asked.delete(name));
       return answer;
     };
+    /** Kronn did not answer: whoever still waits for this file is told, and it can be asked again. */
+    const giveUp=path=>{
+      const name=String(path).trim();
+      asked.delete(name);
+      Array.from(waits).forEach(([id,wait])=>{if(wait.name===name){waits.delete(id);wait.reject(refusal('unreadable',name));}});
+    };
     addEventListener('message',event=>{
       const message=event.data;
       if(event.source!==parent||!message||message.type!=='kronn:page-file'||message.version!==1||message.channel_id!==channel)return;
@@ -189,9 +195,10 @@ export const pageFilesRuntime = (media: boolean) => `const pageFiles=(()=>{
       if(blobs.has(name))return Promise.resolve(answer(blobs.get(name)));
       return file(name).then(got=>answer(got.blob),error=>{if(error.code==='not_found')return new Response('',{status:404});throw new TypeError(error.message);});
     };
-    Object.defineProperty(window,'kronn',{configurable:true,writable:true,enumerable:true,value:Object.freeze({file,state:pageState})});
     const asData=blob=>new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=()=>reject(reader.error);reader.readAsDataURL(blob);});
     return {
+      giveUp,
+      file,
       missing:()=>Array.from(missing),
       /** Every picture still waiting, on screen or not; a video gives its poster only. */
       all(){

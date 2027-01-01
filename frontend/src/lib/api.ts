@@ -298,6 +298,7 @@ import type {
   CreateLivePageRequest,
   LivePage,
   LivePageDataDelta,
+  LivePageDatasetRefresh,
   LivePageDetail,
   LivePageDiscussionLink,
   LivePagePublication,
@@ -3654,8 +3655,11 @@ export const pages = {
     `/pages${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ''}`,
   ),
   get: (id: string) => api<LivePageDetail>('GET', `/pages/${encodeURIComponent(id)}`),
-  state: (id: string, projectId: string | null, action: { op: 'load' | 'clear' } | { op: 'save'; json: string }) =>
-    api<{ json: string | null; limit: number }>('POST', `/pages/${encodeURIComponent(id)}/state`, { project_id: projectId ?? '', ...action }),
+  state: (id: string, projectId: string | null, action: { op: 'load' } | { op: 'clear'; if_version?: string } | { op: 'save'; json: string; if_version?: string }) =>
+    api<{ json: string | null; version: string; limit: number }>('POST', `/pages/${encodeURIComponent(id)}/state`, { project_id: projectId ?? '', ...action }),
+  /** KT-2523 — runs the workflow that fills this data, or says who has to agree. */
+  refreshDataset: (id: string, dataset: string, confirmed?: string) => api<LivePageDatasetRefresh>(
+    'POST', `/pages/${encodeURIComponent(id)}/datasets/${encodeURIComponent(dataset)}/refresh`, confirmed ? { confirmed } : {}),
   /** What changed since data revision `since` for a view showing HTML revision `revisionId`. */
   data: (id: string, since: number, revisionId: string) => api<LivePageDataDelta>(
     'GET',

@@ -48,6 +48,7 @@ pub mod api {
     pub mod openapi;
     pub mod page_archive;
     pub mod page_history;
+    pub mod page_refresh;
     pub mod page_state;
     pub mod page_transfer;
     pub mod profiles;
@@ -1488,6 +1489,10 @@ pub fn build_router_with_auth(state: AppState, enable_auth: bool) -> Router {
         .route(
             "/api/pages/{id}/datasets/{name}",
             delete(api::live_pages::delete_dataset).patch(api::live_pages::update_dataset),
+        )
+        .route(
+            "/api/pages/{id}/datasets/{name}/refresh",
+            post(api::page_refresh::refresh),
         )
         .route(
             "/api/pages/{id}/dataset-usage",
@@ -4997,7 +5002,7 @@ mod uptests {
     #[cfg(all(test, feature = "full-tests"))]
     mod db__external_api_connections__tests;
     #[cfg(all(test, feature = "full-tests"))]
-    mod db__live_page_action_trusts__tests;
+    pub(crate) mod db__live_page_action_trusts__tests;
     #[cfg(all(test, feature = "full-tests"))]
     mod db__live_page_actions__tests;
     #[cfg(all(test, feature = "full-tests"))]

@@ -108,9 +108,10 @@ async fn published(
         let first = crate::db::resource_identities::first_ids(conn, &ids)?;
         let kept = crate::db::export_readmes::of(conn, field, &target, &language)?;
         let beside = crate::db::bundle_children::exported(&bundle, &first, &beside);
-        Ok((bundle, first, kept, beside))
+        let shared = crate::db::shared_files::wanted(conn, &mut bundle)?;
+        Ok((bundle, first, kept, beside, shared))
     });
-    let (bundle, first, kept, beside) = prepared.await?;
+    let (mut bundle, first, kept, beside, shared) = prepared.await?;
     let (path, replace) = (request.path.clone(), request.replace);
     let (known, last) = (copy.bundle_oid, copy.published);
     let (placed, hash) = tokio::task::spawn_blocking(move || {
@@ -122,6 +123,9 @@ async fn published(
             Found::Ours(kept, _) => kept.clone(),
             _ => kept,
         };
+        let size = serde_json::to_vec(&bundle)?.len();
+        let room = repository_bundles::MAX_BUNDLE_BYTES.saturating_sub(size);
+        crate::db::shared_files::bring(&mut bundle, &shared, room)?;
         let (_, files, hash) = super::export_folder::folder_of(bundle, field, &first, &kept)?;
         let files = files
             .into_iter()

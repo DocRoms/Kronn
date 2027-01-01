@@ -8983,7 +8983,10 @@ async fn page_state_is_shared_across_revisions_and_scoped_to_the_artifact() {
     let load = json!({"op":"load", "project_id":""});
     let save = |value: &str| json!({"op":"save","project_id":"","json":value});
     let (_, empty) = post_json(app.clone(), &route, load.clone()).await;
-    assert_eq!(empty["data"], json!({"json":null, "limit":1_000_000}));
+    assert_eq!(
+        empty["data"],
+        json!({"json":null, "version":"0", "limit":1_000_000})
+    );
     let value = format!("\"{}\"", "é".repeat(499_999));
     let (_, stored) = post_json(app.clone(), &route, save(&value)).await;
     assert_eq!(stored["success"], true, "{stored}");
@@ -9026,6 +9029,14 @@ async fn page_state_is_shared_across_revisions_and_scoped_to_the_artifact() {
         kept["data"]["json"] == largest.as_str(),
         "the save was lost"
     );
+    // Written by another tab since: neither its save nor its clear goes over it.
+    for late in [
+        json!({"op":"save","project_id":"","json":"1","if_version":"0"}),
+        json!({"op":"clear","project_id":"","if_version":"0"}),
+    ] {
+        let (_, refused) = post_json(app.clone(), &route, late).await;
+        assert_eq!(refused["error_code"], "conflict", "{refused}");
+    }
     let (_, clear) = post_json(app.clone(), &route, json!({"op":"clear","project_id":""})).await;
     assert_eq!(clear["success"], true);
     let (_, empty) = post_json(app.clone(), &route, load.clone()).await;

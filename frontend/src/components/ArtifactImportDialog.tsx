@@ -327,6 +327,7 @@ export function ArtifactImportDialog({ onClose, onImported, initialProjectId, in
         <ImportScriptFiles content={content} projectId={projectId} />
         {preview.warnings.length > 0 && <div className="artifact-import-warning"><strong>{t('pages.import.configureLater')}</strong>
           <ul>{preview.warnings.map(warning => <li key={`${warning.kind}:${warning.id}`}>{t(`pages.import.warning.${warning.kind}`, warning.id)}</li>)}</ul></div>}
+        {preview.page_runtime_left_out && <p className="artifact-import-note" role="note">{t('imp.runtimeLeftOut')}</p>}
         <p className="artifact-import-note">{t('pages.import.boundaries')}</p>
       </>}
       {error && <p className="artifact-import-error" role="alert">{error}</p>}

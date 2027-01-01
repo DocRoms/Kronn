@@ -292,6 +292,10 @@ pub struct ArtifactImportPreview {
     /// KT-1820 — the data with values on both sides.
     pub data: Vec<ImportedData>,
     pub empty_data: Vec<EmptyImportedData>,
+    /// KT-2523 — its `js/kronn/core.js` is not the one of this Kronn: it is not kept.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional, as = "Option<bool>")]
+    pub page_runtime_left_out: bool,
 }
 
 #[derive(Debug, Clone, Serialize, TS)]

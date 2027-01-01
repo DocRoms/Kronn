@@ -643,6 +643,9 @@ pub fn exported_state(
 
 /// The definition an export holds in `field`, without what each Kronn decides.
 pub fn definition_hash(bundle: &serde_json::Value, field: &str) -> Result<String> {
+    // Each Kronn numbers the files of its library: what they hold is the same everywhere.
+    let by_content = crate::core::page_outside::by_content(bundle);
+    let bundle = by_content.as_ref().unwrap_or(bundle);
     let root = resource_hash(&bundle[field])?;
     let mut beside = crate::db::bundle_children::carried(bundle)
         .map(|(_, item)| {

@@ -892,7 +892,17 @@ fn prepare_plan(conn: &Connection, request: &ArtifactImportRequest) -> Result<Im
         None => (None, None),
     };
     let empty_data = crate::db::data_import::without_values(&bundle)?;
+    let brought = crate::db::shared_files::contents(&bundle)?;
     drop(bundle);
+    // A page is the same when its files of the library hold the same, whatever their ids.
+    // One id may hold something else here than in the export: each side reads its own.
+    let with_files = |mut value: Value, kind: ResourceKind, files: &[(String, String)]| {
+        if kind == ResourceKind::Artifact {
+            crate::db::shared_files::by_content(conn, &mut value, files)?;
+        }
+        Ok::<_, anyhow::Error>(value)
+    };
+    let by_content = |value: Value, kind: ResourceKind| with_files(value, kind, &brought);
     if request.update_copy.is_some() && update.is_none() {
         bail!("No copy of this export is left in this project: import it as a new one first");
     }
@@ -1143,7 +1153,9 @@ fn prepare_plan(conn: &Connection, request: &ArtifactImportRequest) -> Result<Im
                     request.project_id.as_deref(),
                     pasted,
                 )
-                .map(|(value, _)| canonical(value, item.source.kind))
+                .and_then(|(value, _)| {
+                    by_content(canonical(value, item.source.kind), item.source.kind)
+                })
             };
             let remapped = remap(&keep_pasted)?;
             // KT-2206 — what an earlier import of this file wrote is the
@@ -1152,6 +1164,7 @@ fn prepare_plan(conn: &Connection, request: &ArtifactImportRequest) -> Result<Im
             let (identical, rewired) = match &item.candidate {
                 Some(candidate) if item.explicit.is_none() || item.updates => {
                     let candidate = canonical(candidate.clone(), item.source.kind);
+                    let candidate = with_files(candidate, item.source.kind, &[])?;
                     let identical =
                         candidate == remapped || candidate == remap(&|id| index.get(id).cloned())?;
                     let rewired =
@@ -1191,7 +1204,8 @@ fn prepare_plan(conn: &Connection, request: &ArtifactImportRequest) -> Result<Im
             if item.source.kind != ResourceKind::Artifact {
                 source_scoped["project_id"] = json!(request.project_id);
             }
-            if remapped != canonical(source_scoped, item.source.kind) {
+            let source_scoped = canonical(source_scoped, item.source.kind);
+            if remapped != by_content(source_scoped, item.source.kind)? {
                 if item.explicit == Some(ArtifactImportAction::Reuse) {
                     issues.push(format!(
                         "{} must be copied because its dependency destination changes",
@@ -1372,6 +1386,12 @@ fn prepare_plan(conn: &Connection, request: &ArtifactImportRequest) -> Result<Im
         }
     };
     let preview = ArtifactImportPreview {
+        page_runtime_left_out: request
+            .content
+            .contains(crate::core::page_outside::OTHER_RUNTIME)
+            && serde_json::from_str::<Value>(&request.content)?
+                [crate::core::page_outside::OTHER_RUNTIME]
+                == true,
         data,
         empty_data: crate::db::data_import::still_empty(conn, empty_data, &copies)?,
         title: planned[0].source.name.clone(),
@@ -1711,11 +1731,21 @@ fn update_imported_page(
 
 fn commit_plan(
     tx: &rusqlite::Transaction<'_>,
-    plan: ImportPlan,
+    mut plan: ImportPlan,
     request: &ArtifactImportRequest,
     by_agent: bool,
     imported_execs: &mut Vec<QuickExec>,
+    limits: crate::models::AssetLimits,
 ) -> Result<ArtifactImportResult> {
+    let bundle: Value = serde_json::from_str(&request.content)?;
+    let project = request.project_id.as_deref();
+    let shared = crate::db::shared_files::arrive(tx, &bundle, project, limits)?;
+    for item in &mut plan.resources {
+        let page = item.source.kind == ResourceKind::Artifact && !shared.is_empty();
+        if let Some(page) = item.source.value.as_object_mut().filter(|_| page) {
+            crate::core::page_outside::with_local_ids(page, &shared);
+        }
+    }
     let map = remap_for(&plan.resources);
     let index = remap_index(&map);
     let now = Utc::now();
@@ -2078,7 +2108,14 @@ pub fn import_shipped_in_transaction(
         );
     }
     // Kronn ships it: no agent wrote it.
-    commit_plan(tx, plan, &request, false, &mut Vec::new())
+    commit_plan(
+        tx,
+        plan,
+        &request,
+        false,
+        &mut Vec::new(),
+        Default::default(),
+    )
 }
 
 pub async fn import(
@@ -2097,6 +2134,7 @@ pub async fn import(
         ));
     }
     let revisions_kept = state.config.read().await.server.page_revisions_kept;
+    let limits = state.config.read().await.asset_limits.unwrap_or_default();
     // Sites to allow are checked against a snapshot of the configuration
     // before anything is written. The configuration is NOT locked while the
     // import is planned and written: only the final update takes the lock.
@@ -2149,7 +2187,7 @@ pub async fn import(
                 },
             )?;
             let mut execs = Vec::new();
-            let mut result = commit_plan(&tx, plan, &request, by_agent, &mut execs)?;
+            let mut result = commit_plan(&tx, plan, &request, by_agent, &mut execs, limits)?;
             if let (Some(origin), Some(oid)) = (&request.bundle_origin, &bundle_oid) {
                 crate::db::repository_bundles::record_origin(
                     &tx,

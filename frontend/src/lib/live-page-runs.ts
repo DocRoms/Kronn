@@ -83,6 +83,9 @@ export const LIVE_PAGE_GATE_DECISIONS = ['approve', 'request_changes', 'reject']
 export type LivePageGateDecision = typeof LIVE_PAGE_GATE_DECISIONS[number];
 export const MAX_LIVE_PAGE_GATE_COMMENT = 8000;
 
+/** Why a decision was not taken, as `kronn.gates.decide` says it. */
+export type LivePageGateRefusal = 'not_declared' | 'invalid_request' | 'busy' | 'not_delegated' | 'refused' | 'outcome_unknown';
+
 /** A Gate decision the Page asked for, after a live click. */
 export interface LivePageGateRequest {
   requestId: string;
@@ -110,7 +113,7 @@ export function pageDecidesGates(html: string): boolean {
 export function postLivePageGateResult(
   target: Window,
   channelId: string,
-  result: { request_id: string; run_id: string; ok: boolean; status?: RunStatus; error?: string },
+  result: { request_id: string; run_id: string; ok: boolean; status?: RunStatus; error?: string; code?: LivePageGateRefusal },
 ): void {
   target.postMessage({ type: 'kronn:page-gate-result', version: 1, channel_id: channelId, ...result }, '*');
 }

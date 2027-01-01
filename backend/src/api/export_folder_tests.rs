@@ -1065,3 +1065,193 @@ async fn a_second_update_joins_the_review_of_the_first() {
         .unwrap();
     assert!(!forgotten);
 }
+
+/// KT-2523 — a page leaves with the file of the library it shows, opens without Kronn, and
+/// another Kronn keeps the file in its own library.
+#[tokio::test]
+#[serial_test::serial]
+async fn a_page_travels_with_the_files_of_the_library_it_shows() {
+    use crate::core::asset_store::{self, Received};
+    use crate::db::assets::{self, NewAsset, Origin};
+    let (here, there) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let repo = tempfile::tempdir().unwrap();
+    crate::core::child_env::set_var("KRONN_DATA_DIR", here.path());
+    let state = kronn(repo.path()).await;
+    let add = |project: Option<&str>, bytes: &'static [u8]| {
+        let project_id = project.map(str::to_owned);
+        move |conn: &rusqlite::Connection| {
+            let limits = Default::default();
+            let received = Received::from_reader(&asset_store::root()?, limits, &mut &bytes[..])?;
+            let new = NewAsset {
+                project_id,
+                name: "Wall.svg".into(),
+                declared_type: Some("image/svg+xml".into()),
+                tags: Vec::new(),
+                creator: "user".into(),
+                origin: Origin::new(crate::models::AssetSourceKind::Upload, ""),
+            };
+            Ok(assets::add(conn, &received, &new, chrono::Utc::now())?
+                .asset
+                .id)
+        }
+    };
+    let image = b"<svg xmlns='http://www.w3.org/2000/svg'><path id='a'/></svg>";
+    let shown = state.db.with_conn(add(Some(PROJECT), image)).await.unwrap();
+    // One of another project is never in the export, whatever the page names.
+    let sql = "INSERT INTO projects (id, name, path, created_at, updated_at)
+        VALUES ('p-other', 'O', '/o', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')";
+    let insert = move |conn: &rusqlite::Connection| Ok(conn.execute(sql, [])?);
+    state.db.with_conn(insert).await.unwrap();
+    let hidden = add(Some("p-other"), b"<svg><!-- not yours --></svg>");
+    let hidden = state.db.with_conn(hidden).await.unwrap();
+    let text = format!(
+        "<img src='kronn-asset:{shown}'><img src='kronn-asset:{hidden}'><script>kronn.on('data',()=>{{}})</script>"
+    );
+    let first = artifact_export(&text, "print(1)", false);
+    let page = artifact(&state, &first, None).await.unwrap().1.artifact;
+
+    let export = |state: AppState, id: String| async move {
+        let (path, query) = (axum::extract::Path(id), Default::default());
+        let query = axum::extract::Query(query);
+        let sent = crate::api::artifact_portability::export(State(state.clone()), path, query);
+        let sent = axum::body::to_bytes(sent.await.into_body(), usize::MAX);
+        let sent: serde_json::Value = serde_json::from_slice(&sent.await.unwrap()).unwrap();
+        let sent = serde_json::to_vec(&sent["data"]).unwrap();
+        let answer = pack(State(state), sent.into()).await;
+        assert!(answer.status().is_success());
+        let zip = axum::body::to_bytes(answer.into_body(), usize::MAX);
+        unzipped(&zip.await.unwrap()).unwrap()
+    };
+    let files = export(state.clone(), page.id.clone()).await;
+    let read = texts(&files);
+    let html = &read["board/page/index.html"];
+    assert!(html.contains("<script src=\"js/kronn/core.js\" data-kronn-export></script>"));
+    assert!(!html.contains(&shown) && html.contains(&hidden), "{html}");
+    let carried: Vec<_> = read
+        .keys()
+        .filter(|path| path.contains("/shared/"))
+        .collect();
+    assert_eq!(carried.len(), 1, "{carried:?}");
+    assert!(!read.values().any(|text| text.contains("not yours")));
+    assert!(
+        read["board/README.md"].contains(&hidden),
+        "{}",
+        read["board/README.md"]
+    );
+
+    // Here the folder and the library give one id two contents: the edited picture is the folder's.
+    let picture = |files: &std::collections::BTreeMap<String, Vec<u8>>| {
+        let found = files.keys().find(|path| path.contains("/shared/"));
+        found.unwrap().clone()
+    };
+    let shown_now = |conn: &rusqlite::Connection| {
+        let sql = "SELECT count(*), (SELECT html FROM live_page_revisions
+            ORDER BY revision DESC LIMIT 1) FROM live_page_revisions";
+        let row = |row: &rusqlite::Row<'_>| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?));
+        Ok(conn.query_row(sql, [], row)?)
+    };
+    let at_home = kronn(repo.path()).await;
+    let image_here = at_home
+        .db
+        .with_conn(add(Some(PROJECT), image))
+        .await
+        .unwrap();
+    let text = format!("<img src='kronn-asset:{image_here}'>");
+    let made = artifact_export(&text, "print(1)", false);
+    let made = artifact(&at_home, &made, None).await.unwrap().1.artifact;
+    let mut home = export(at_home.clone(), made.id).await;
+    home.insert(picture(&home), b"<svg><path id='home'/></svg>".to_vec());
+    let update = Some(crate::models::BundleCopyUpdate::IfUnchanged);
+    artifact(&at_home, &opened(&home).unwrap(), update)
+        .await
+        .unwrap();
+    let (count, html) = at_home.db.with_conn(shown_now).await.unwrap();
+    assert!(count == 2 && !html.contains(&image_here), "{html}");
+
+    crate::core::child_env::set_var("KRONN_DATA_DIR", there.path());
+    let other = kronn(repo.path()).await;
+    let content = opened(&files).unwrap();
+    let (preview, done) = artifact(&other, &content, None).await.unwrap();
+    assert!(!preview.page_runtime_left_out);
+    let id = done.artifact.id.clone();
+    let kept = move |conn: &rusqlite::Connection| {
+        let sql = "SELECT r.html, (SELECT group_concat(id) FROM assets WHERE project_id = ?2),
+            (SELECT count(*) FROM live_page_revision_files)
+            FROM live_page_revisions r WHERE r.page_id = ?1";
+        let row = |row: &rusqlite::Row<'_>| Ok((row.get(0)?, row.get(1)?, row.get(2)?));
+        Ok(conn.query_row(sql, [&id, PROJECT], row)?)
+    };
+    let (html, local, own): (String, String, i64) = other.db.with_conn(kept).await.unwrap();
+    assert!(html.contains(&format!("kronn-asset:{local}")), "{html}");
+    assert!(!html.contains("js/kronn") && own == 0, "{html}");
+
+    // Nothing was changed there: what comes back is what left, under other numbers.
+    let back = export(other, done.artifact.id).await;
+    crate::core::child_env::set_var("KRONN_DATA_DIR", here.path());
+    let content = opened(&back).unwrap();
+    let hash = |content: &str| {
+        let bundle: serde_json::Value = serde_json::from_str(content).unwrap();
+        crate::db::repository_bundles::definition_hash(&bundle, "artifact").unwrap()
+    };
+    assert_eq!(hash(&content), hash(&opened(&files).unwrap()));
+    let revisions = |conn: &rusqlite::Connection| {
+        let sql = "SELECT count(*) FROM live_page_revisions";
+        Ok(conn.query_row(sql, [], |row| row.get::<_, i64>(0))?)
+    };
+    let update = || Some(crate::models::BundleCopyUpdate::IfUnchanged);
+    artifact(&state, &content, update()).await.unwrap();
+    let same = state.db.with_conn(revisions).await.unwrap();
+    assert_eq!(same, 1, "the same file under another id is no change");
+    // Only the picture is edited, in the folder.
+    let picture = back
+        .keys()
+        .find(|path| path.contains("/shared/"))
+        .unwrap()
+        .clone();
+    let mut redrawn = back.clone();
+    redrawn.insert(picture, b"<svg><path id='redrawn'/></svg>".to_vec());
+    artifact(&state, &opened(&redrawn).unwrap(), update())
+        .await
+        .unwrap();
+    let html = |conn: &rusqlite::Connection| {
+        let sql = "SELECT html FROM live_page_revisions ORDER BY revision DESC LIMIT 1";
+        Ok(conn.query_row(sql, [], |row| row.get::<_, String>(0))?)
+    };
+    let now = state.db.with_conn(html).await.unwrap();
+    assert!(
+        !now.contains(&shown) && now.contains("kronn-asset:"),
+        "{now}"
+    );
+    assert_eq!(state.db.with_conn(revisions).await.unwrap(), 2);
+
+    // An export someone wrote by hand gets nothing the page kept here does not name.
+    let secret = add(Some(PROJECT), b"<svg><!-- not on the page --></svg>");
+    let secret = state.db.with_conn(secret).await.unwrap();
+    let forged = serde_json::json!({ "artifact": {
+        "id": page.id, "title": "Board", "slug": "board", "datasets": [],
+        "html": format!("<img src='kronn-asset:{secret}'>"),
+    } });
+    let wanted = state.db.with_conn(move |conn| {
+        let mut forged = forged;
+        Ok(crate::db::shared_files::wanted(conn, &mut forged)?.len())
+    });
+    assert_eq!(wanted.await.unwrap(), 0);
+
+    let mut changed = back.clone();
+    changed.insert("board/page/js/kronn/core.js".into(), b"mine()".to_vec());
+    let update = Some(crate::models::BundleCopyUpdate::Overwrite);
+    let (preview, done) = artifact(&state, &opened(&changed).unwrap(), update)
+        .await
+        .unwrap();
+    assert!(preview.page_runtime_left_out);
+    assert_eq!(done.artifact.id, page.id);
+    let all = |conn: &rusqlite::Connection| {
+        let html = "SELECT html FROM live_page_revisions ORDER BY revision DESC LIMIT 1";
+        let html: String = conn.query_row(html, [], |row| row.get(0))?;
+        let count = conn.query_row("SELECT count(*) FROM assets", [], |row| row.get(0))?;
+        Ok((html, count))
+    };
+    let (html, count): (String, i64) = state.db.with_conn(all).await.unwrap();
+    assert!(html.contains(&format!("kronn-asset:{shown}")), "{html}");
+    assert_eq!(count, 4);
+}

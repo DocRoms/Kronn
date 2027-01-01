@@ -4,6 +4,7 @@ import { legacyHashToPath } from './legacyRoutes';
 import { navigateAppTab } from './live-page-navigation';
 import { LIVE_PAGE_GATE_DECISIONS, MAX_LIVE_PAGE_GATE_COMMENT, type LivePageGateRequest } from './live-page-runs';
 import { pageStateRuntime } from './live-page-state-runtime';
+import { pageApiRuntime } from './live-page-api-runtime';
 import { pageFilesRuntime } from './live-page-files-runtime';
 import { isAppPath } from './routes';
 
@@ -122,6 +123,17 @@ interface LivePageGateMessage {
   run_id: string;
   decision: string;
   comment?: unknown;
+}
+
+/** Data of the page to fill again, asked from a click (KT-2523). */
+export interface LivePageRefreshRequest { requestId: string; dataset: string }
+
+interface LivePageRefreshMessage {
+  type: 'kronn:page-refresh';
+  version: 1;
+  channel_id: string;
+  request_id: unknown;
+  dataset: unknown;
 }
 
 interface LivePageOpenLinkRequest {
@@ -419,6 +431,9 @@ export const LIVE_PAGE_STORAGE_SHIM = `<script>(()=>{
   }
 })();</script>`;
 
+/** What an exported page loads to have `window.kronn` without Kronn. Here the bridge is it. */
+const KRONN_RUNTIME_TAG = /<script\b[^>]*\ssrc\s*=\s*["']?(?:\.?\/)?js\/kronn\/core\.js["']?(?:\s[^>]*)?>\s*<\/script\s*>/gi;
+
 /**
  * Inject the security policy before Page-authored markup and a tiny, local
  * data bridge. The iframe itself must still use `sandbox="allow-scripts"`
@@ -457,7 +472,28 @@ export function buildSandboxDocument(
     const objectEntries=Object.entries;
     let latest=null;
     let runs=[];
+    let runsTold=false;
     let linkPort=null;
+    // One gesture asks Kronn for one thing: what a click started, its next handler cannot use.
+    let press=0;
+    let spent=0;
+    let pressAt=-Infinity;
+    let clickOwed=false;
+    const now=()=>performance.now();
+    const pressed=event=>{if(event.isTrusted&&!event.repeat){press+=1;pressAt=now();clickOwed=true;}};
+    addEventListener('pointerdown',pressed,true);
+    addEventListener('keydown',pressed,true);
+    addEventListener('click',event=>{
+      if(!event.isTrusted)return;
+      // A click no press came before, as assistive tools make, is one of its own.
+      if(now()-pressAt>(clickOwed?5000:500)){press+=1;pressAt=now();}
+      clickOwed=false;
+    },true);
+    const spendGesture=()=>{
+      if(!userActivation||!userActivation.isActive||press===spent)return false;
+      spent=press;
+      return true;
+    };
     let actionStates=new Map();
     // The CTA that opened a card, so its anchor can be re-sent while this
     // document scrolls: the host draws the card in a layer that does NOT
@@ -629,23 +665,16 @@ export function buildSandboxDocument(
       const totalHeight=Math.max(1,Math.ceil(document.documentElement.scrollHeight,document.body?document.body.scrollHeight:0,innerHeight));
       return {html:'<!doctype html>'+root.outerHTML,viewport_width:width,content_height:totalHeight,missing:pageFiles.missing()};
     };
-    const relayOpenLink=url=>{
-      if(url==null||String(url).trim()==='')return null;
-      if(!linkPort||(userActivation&&!userActivation.isActive))return null;
-      let resolved;
-      try{resolved=new URL(String(url),document.baseURI).href;}catch(_error){return null;}
-      portPost.call(linkPort,{type:'kronn:page-open-link',version:1,channel_id:channel,url:resolved});
-      return null;
-    };
+    const relayOpenLink=url=>{if(url!=null&&String(url).trim()!=='')pageApi.openLink(url);return null;};
     addEventListener('click',event=>{
       if(event.defaultPrevented||event.button!==0)return;
       const element=event.target instanceof Element?event.target:event.target&&event.target.parentElement;
       const action=element?closest.call(element,'[data-kronn-action]'):null;
       if(action){
         event.preventDefault();
-        if(!linkPort||(userActivation&&!userActivation.isActive))return;
         const actionRef=(getAttribute.call(action,'data-kronn-action')||'').trim();
         if(!/^[A-Za-z0-9._~-]{1,256}$/.test(actionRef))return;
+        if(!linkPort||!spendGesture())return;
         const bindings=readBindings(action);
         anchored=action;
         anchoredAt={ref:actionRef,key:bindingKey(bindings)};
@@ -678,32 +707,18 @@ export function buildSandboxDocument(
         window.scrollTo(0,0);
       }
     });
-    // A display preference for this Page, remembered by the host: one
-    // allow-listed key, a boolean, after a live click.
     const prefKeys=${JSON.stringify(LIVE_PAGE_PREF_KEYS)};
-    try{
-      Object.defineProperty(window,'KronnPagePref',{configurable:false,writable:false,value:(key,value)=>{
-        if(!linkPort||(userActivation&&!userActivation.isActive))return false;
-        if(prefKeys.indexOf(key)<0||typeof value!=='boolean'||!latest||!latest.page||typeof latest.page.id!=='string')return false;
-        portPost.call(linkPort,{type:'kronn:page-pref',version:1,channel_id:channel,page_id:latest.page.id,key,value});
-        return true;
-      }});
-    }catch(_error){}
-    // A Gate decision, after a live click; the host checks the Page opted in
-    // (<meta name="kronn-runs" content="decide">) and that the run waits.
-    const gateWaits=new Map();
-    let gateSeq=0;
     const gateDecisions=${JSON.stringify(LIVE_PAGE_GATE_DECISIONS)};
+    ${pageApiRuntime(MAX_LIVE_PAGE_GATE_COMMENT, MAX_LIVE_PAGE_LINK_CHARS)}
+    // The names pages used before window.kronn, which answer as they always did.
     try{
-      Object.defineProperty(window,'KronnDecideGate',{configurable:false,writable:false,value:(runId,decision,comment)=>new Promise(resolve=>{
-        if(!linkPort||(userActivation&&!userActivation.isActive)){resolve({ok:false,error:'A Gate is decided from a click.'});return;}
-        if(typeof runId!=='string'||runId.length>128||gateDecisions.indexOf(decision)<0){resolve({ok:false,error:'Unknown run or decision.'});return;}
-        const note=typeof comment==='string'?comment.slice(0,${MAX_LIVE_PAGE_GATE_COMMENT}):null;
-        gateSeq+=1;
-        const id='gate-'+gateSeq;
-        gateWaits.set(id,resolve);
-        portPost.call(linkPort,{type:'kronn:page-gate',version:1,channel_id:channel,request_id:id,run_id:runId,decision,comment:note});
-      })});
+      Object.defineProperty(window,'KronnPagePref',{configurable:false,writable:false,value:(key,value)=>pageApi.setPref(key,value).ok});
+    }catch(_error){}
+    try{
+      Object.defineProperty(window,'KronnDecideGate',{configurable:false,writable:false,value:async(runId,decision,comment)=>{
+        const done=await pageApi.decide(runId,decision,comment);
+        return done.ok?{ok:true,run_id:done.value.run_id,status:done.value.status,error:null}:{ok:false,run_id:runId,status:null,error:done.error.message};
+      }});
     }catch(_error){}
     try{
       Object.defineProperty(window,'open',{configurable:false,writable:false,value:url=>relayOpenLink(url)});
@@ -832,7 +847,7 @@ export function buildSandboxDocument(
     }
     addEventListener('message',event=>{
       const message=event.data;
-      if(!message||message.version!==1||message.channel_id!==channel)return;
+      if(event.source!==parent||!message||message.version!==1||message.channel_id!==channel)return;
       if(message.type==='kronn:page-link-port'){
         if(event.ports.length!==1)return;
         stopImmediate.call(event);
@@ -847,20 +862,28 @@ export function buildSandboxDocument(
       if(message.type==='kronn:page-data'){
         latest=message.data;
         dispatchEvent(new CustomEvent('kronn:page-data',{detail:latest}));
+        pageApi.tell('data');
         return;
       }
       if(message.type==='kronn:page-runs'){
         if(!Array.isArray(message.runs))return;
         runs=message.runs.slice();
+        runsTold=true;
         const changed=message.changed&&typeof message.changed==='object'?message.changed:null;
         dispatchEvent(new CustomEvent('kronn:page-runs',{detail:{runs:runs.slice(),changed}}));
+        pageApi.tell('runs');
         return;
       }
       if(message.type==='kronn:page-gate-result'){
-        const done=gateWaits.get(message.request_id);
-        if(!done)return;
-        gateWaits.delete(message.request_id);
-        done({ok:message.ok===true,run_id:message.run_id,status:typeof message.status==='string'?message.status:null,error:typeof message.error==='string'?message.error:null});
+        pageApi.answered(message.request_id,message.ok===true
+          ?pageApi.ok({run_id:message.run_id,status:typeof message.status==='string'?message.status:null})
+          :pageApi.no(typeof message.code==='string'?message.code:'refused',typeof message.error==='string'?message.error:'The decision was refused.'));
+        return;
+      }
+      if(message.type==='kronn:page-refresh-result'){
+        pageApi.answered(message.request_id,message.ok===true
+          ?pageApi.ok({run_id:message.run_id})
+          :pageApi.no(typeof message.code==='string'?message.code:'failed',typeof message.error==='string'?message.error:'The data was not refreshed.'));
         return;
       }
       if(message.type==='kronn:page-theme'){
@@ -875,6 +898,7 @@ export function buildSandboxDocument(
           }
         }
         dispatchEvent(new CustomEvent('kronn:page-theme',{detail:t}));
+        pageApi.tell('theme');
         return;
       }
       if(message.type==='kronn:page-action-slot'){
@@ -909,6 +933,7 @@ export function buildSandboxDocument(
     });
   })();</script>`;
   const injection = `${head}${bridge}`;
+  html = html.replace(KRONN_RUNTIME_TAG, '');
   const match = /<head(?:\s[^>]*)?>/i.exec(html);
   if (match?.index != null) {
     const offset = match.index + match[0].length;
@@ -973,6 +998,8 @@ export interface LivePageOpenLinkRelayOptions {
   onEmbeds?: (embeds: LivePageEmbedPlacement[]) => void;
   /** A Gate decision the Page asked for after a live click. */
   onGate?: (request: LivePageGateRequest) => void;
+  /** Data the Page asked to fill again after a live click. */
+  onRefresh?: (request: LivePageRefreshRequest) => void;
   /** The Page the frame shows now: a preference is stored only for it. */
   pageId?: () => string | null | undefined;
 }
@@ -987,6 +1014,7 @@ export function createLivePageOpenLinkRelay(
     navigateInternal = navigateAppTab,
     onEmbeds,
     onGate,
+    onRefresh,
     pageId,
   }: LivePageOpenLinkRelayOptions = {},
 ): LivePageOpenLinkRelay {
@@ -994,7 +1022,7 @@ export function createLivePageOpenLinkRelay(
   const validAnchor = (anchor: LivePageActionAnchor | undefined): anchor is LivePageActionAnchor => (
     Boolean(anchor) && [anchor?.left, anchor?.top, anchor?.width, anchor?.height].every(Number.isFinite)
   );
-  const onMessage = (message: LivePageOpenLinkRequest | LivePageActionRequest | LivePageActionAnchorRequest | LivePageEmbedsRequest | LivePagePrefRequest | LivePageGateMessage) => {
+  const onMessage = (message: LivePageOpenLinkRequest | LivePageActionRequest | LivePageActionAnchorRequest | LivePageEmbedsRequest | LivePagePrefRequest | LivePageGateMessage | LivePageRefreshMessage) => {
     if (
       !message
       || message.version !== 1
@@ -1041,6 +1069,13 @@ export function createLivePageOpenLinkRelay(
       ) return;
       const comment = typeof message.comment === 'string' ? message.comment.slice(0, MAX_LIVE_PAGE_GATE_COMMENT) : null;
       onGate?.({ requestId: message.request_id, runId: message.run_id, decision, comment });
+      return;
+    }
+    if (message.type === 'kronn:page-refresh') {
+      if (navigator.userActivation?.isActive !== true) return;
+      const { request_id: requestId, dataset } = message;
+      if (typeof requestId !== 'string' || requestId.length > 64 || typeof dataset !== 'string' || !dataset || dataset.length > 80) return;
+      onRefresh?.({ requestId, dataset });
       return;
     }
     if (message.type === 'kronn:page-action') {

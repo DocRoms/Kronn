@@ -597,6 +597,47 @@ pub struct UpdateLivePageDatasetResult {
     pub data_revision: u64,
 }
 
+/// `POST /api/pages/{id}/datasets/{name}/refresh`: what a page asked with
+/// `kronn.data.refresh(name)` (KT-2523).
+#[derive(Debug, Clone, Default, Deserialize, TS)]
+#[ts(export)]
+pub struct RefreshLivePageDatasetRequest {
+    /// The `seen` of the card a person has just confirmed.
+    #[serde(default)]
+    #[ts(optional)]
+    pub confirmed: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "state", rename_all = "snake_case")]
+#[ts(export)]
+pub enum LivePageDatasetRefresh {
+    Launched {
+        run_id: String,
+    },
+    /// Nothing ran: a person confirms this very workflow first.
+    Confirm {
+        workflow_name: String,
+        seen: String,
+    },
+    Refused {
+        reason: DatasetRefreshRefusal,
+        message: String,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum DatasetRefreshRefusal {
+    NotFound,
+    NoProducer,
+    MultipleProducers,
+    MissingVariables,
+    Busy,
+    Failed,
+}
+
 /// A workflow whose `PublishPageData` step writes one dataset.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]

@@ -1,7 +1,8 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider } from '../../lib/I18nContext';
-import { GATE_CONFIRM_ARM_MS, LivePageGateConfirm } from '../LivePageGateConfirm';
+import { CONFIRM_ARM_MS } from '../../hooks/useArmedConfirm';
+import { LivePageGateConfirm } from '../LivePageGateConfirm';
 import type { LivePageRun } from '../../lib/live-page-runs';
 
 const run = { run_id: 'run-1', workflow_id: 'wf-1', workflow_name: 'to-test', current_step: 'deploy' } as LivePageRun;
@@ -33,7 +34,7 @@ describe('LivePageGateConfirm', () => {
     // The second click of the double-click that opened the card decides nothing.
     fireEvent.click(button);
     expect(confirm).not.toHaveBeenCalled();
-    vi.advanceTimersByTime(GATE_CONFIRM_ARM_MS);
+    vi.advanceTimersByTime(CONFIRM_ARM_MS);
     fireEvent.click(button);
     expect(confirm).toHaveBeenCalledTimes(1);
     expect(cancel).not.toHaveBeenCalled();

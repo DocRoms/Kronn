@@ -3706,6 +3706,10 @@ pub struct WorkflowImportPreview {
     pub data: Vec<super::ImportedData>,
     #[serde(default)]
     pub empty_data: Vec<super::EmptyImportedData>,
+    /// KT-2523 — the `js/kronn/core.js` of a page is not the one of this Kronn: it is not kept.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional, as = "Option<bool>")]
+    pub page_runtime_left_out: bool,
 }
 
 /// A copy its export no longer holds. An update disables it; only a person deletes it.

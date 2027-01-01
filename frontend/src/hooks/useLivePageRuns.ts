@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { workflows as workflowsApi } from '../lib/api';
+import { ApiRequestError } from '../lib/apiRequestError';
 import {
   isFinishedRunStatus,
   liveRunFromSummary,
@@ -8,6 +9,7 @@ import {
   postLivePageGateResult,
   postLivePageRuns,
   runLink,
+  type LivePageGateRefusal,
   type LivePageGateRequest,
   type LivePageRun,
 } from '../lib/live-page-runs';
@@ -24,6 +26,8 @@ export interface LivePagePendingGate {
   request: LivePageGateRequest;
   run: LivePageRun;
 }
+
+type GateResult = { ok: boolean; status?: RunStatus; error?: string; code?: LivePageGateRefusal };
 
 /** The host card's side: the decision on hold, and its two answers. */
 export interface LivePageGateConfirm {
@@ -180,15 +184,15 @@ export function useLivePageRuns(
   );
   const pendingGate = held?.pageId === pageId ? held.gate : null;
 
-  const replyTo = useCallback((request: LivePageGateRequest, result: { ok: boolean; status?: RunStatus; error?: string }) => {
+  const replyTo = useCallback((request: LivePageGateRequest, result: GateResult) => {
     const target = iframeRef.current?.contentWindow ?? null;
     if (target) postLivePageGateResult(target, channelId, { request_id: request.requestId, run_id: request.runId, ...result });
   }, [channelId, iframeRef]);
 
   const decideGate = useCallback((request: LivePageGateRequest) => {
-    const reply = (result: { ok: boolean; status?: RunStatus; error?: string }) => replyTo(request, result);
+    const reply = (result: GateResult) => replyTo(request, result);
     if (!decides) {
-      reply({ ok: false, error: 'This Artifact does not decide Gates: it needs <meta name="kronn-runs" content="decide">.' });
+      reply({ ok: false, error: 'This Artifact does not decide Gates: it needs <meta name="kronn-runs" content="decide">.', code: 'not_declared' });
       return;
     }
     const run = runsRef.current.get(request.runId);
@@ -203,11 +207,11 @@ export function useLivePageRuns(
     }
     const comment = request.comment?.trim() || null;
     if (request.decision === 'request_changes' && !comment) {
-      reply({ ok: false, error: 'Requesting changes needs a comment.' });
+      reply({ ok: false, error: 'Requesting changes needs a comment.', code: 'invalid_request' });
       return;
     }
     if (heldGate()) {
-      reply({ ok: false, error: 'Another Gate decision is waiting for confirmation in Kronn.' });
+      reply({ ok: false, error: 'Another Gate decision is waiting for confirmation in Kronn.', code: 'busy' });
       return;
     }
     hold({ request: { ...request, comment }, run });
@@ -218,7 +222,7 @@ export function useLivePageRuns(
     if (!pending) return;
     hold(null);
     const { request, run: shown } = pending;
-    const reply = (result: { ok: boolean; status?: RunStatus; error?: string }) => replyTo(request, result);
+    const reply = (result: GateResult) => replyTo(request, result);
     const run = runsRef.current.get(request.runId);
     // The card named a Gate: if the run has moved since, that Gate is gone.
     if (!run || !run.awaits_decision || run.current_step !== shown.current_step) {
@@ -232,7 +236,12 @@ export function useLivePageRuns(
       gate_step: shown.current_step,
     }).then(
       response => reply({ ok: true, status: response.new_status }),
-      (error: unknown) => reply({ ok: false, error: error instanceof Error ? error.message : String(error) }),
+      (error: unknown) => reply({
+        ok: false,
+        error: error instanceof Error ? error.message : String(error),
+        // The server never answered: the decision may be taken.
+        ...(error instanceof ApiRequestError ? {} : { code: 'outcome_unknown' as const }),
+      }),
     );
   }, [hold, heldGate, replyTo]);
 
@@ -240,7 +249,7 @@ export function useLivePageRuns(
     const pending = heldGate();
     if (!pending) return;
     hold(null);
-    replyTo(pending.request, { ok: false, error: 'The decision was cancelled in Kronn.' });
+    replyTo(pending.request, { ok: false, error: 'The decision was cancelled in Kronn.', code: 'not_delegated' });
   }, [hold, heldGate, replyTo]);
 
   return { onFrameLoad, decideGate, gateConfirm: { pending: pendingGate, confirm, cancel } };

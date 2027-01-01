@@ -1261,7 +1261,11 @@ existing_copy?: ImportCopy,
 /**
  * KT-1820 — the data with values on both sides.
  */
-data: Array<ImportedData>, empty_data: Array<EmptyImportedData>, };
+data: Array<ImportedData>, empty_data: Array<EmptyImportedData>,
+/**
+ * KT-2523 — its `js/kronn/core.js` is not the one of this Kronn: it is not kept.
+ */
+page_runtime_left_out?: boolean, };
 
 export type ArtifactImportRequest = { content: string, project_id?: string | null, choices?: Array<ArtifactImportChoice>,
 /**
@@ -4175,6 +4179,8 @@ largest_workflows: Array<WorkflowStorage>,
  * Uncompacted runs by what keeps their outputs, heaviest first.
  */
 holds: Array<RetentionHold>, retention: RunRetentionView, progress: RetentionProgress, };
+
+export type DatasetRefreshRefusal = "not_found" | "no_producer" | "multiple_producers" | "missing_variables" | "busy" | "failed";
 
 /**
  * Result of a `POST /api/db/backup` call. The frontend surfaces the
@@ -8040,6 +8046,8 @@ export type LivePageDatasetKind = "snapshot" | "time_series" | "collection";
 
 export type LivePageDatasetPoint = { id: string, dataset_id: string, observed_at: string, payload: any, workflow_run_id: string | null, };
 
+export type LivePageDatasetRefresh = { "state": "launched", run_id: string, } | { "state": "confirm", workflow_name: string, seen: string, } | { "state": "refused", reason: DatasetRefreshRefusal, message: string, };
+
 export type LivePageDatasetSplit = { name: string,
 /**
  * Files moved to the library; the data names each `kronn-asset:<id>`.
@@ -11863,6 +11871,16 @@ restored_from_files: number,
  * never approved, to be corrected in their configuration.
  */
 invalid_env: Array<string>, };
+
+/**
+ * `POST /api/pages/{id}/datasets/{name}/refresh`: what a page asked with
+ * `kronn.data.refresh(name)` (KT-2523).
+ */
+export type RefreshLivePageDatasetRequest = {
+/**
+ * The `seen` of the card a person has just confirmed.
+ */
+confirmed?: string, };
 
 export type RefreshModelCatalogRequest = { runtime_target_id: string, agent_type: AgentType, force?: boolean, };
 
@@ -17352,7 +17370,11 @@ existing_copy?: ImportCopy,
 /**
  * KT-1820 — the data with values on both sides.
  */
-data: Array<ImportedData>, empty_data: Array<EmptyImportedData>, };
+data: Array<ImportedData>, empty_data: Array<EmptyImportedData>,
+/**
+ * KT-2523 — the `js/kronn/core.js` of a page is not the one of this Kronn: it is not kept.
+ */
+page_runtime_left_out?: boolean, };
 
 /**
  * Which projects a multi-project workflow serves (KT-851).
