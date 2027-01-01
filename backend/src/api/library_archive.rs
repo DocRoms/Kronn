@@ -27,6 +27,7 @@ struct Manifest {
 #[derive(Default)]
 pub struct LibraryExport {
     assets: Vec<Asset>,
+    held: HashSet<String>,
     /// Rows left out: their bytes are missing or damaged on this disk.
     pub missing: usize,
 }
@@ -35,30 +36,18 @@ impl LibraryExport {
     pub fn new(root: &Path, assets: Vec<Asset>) -> Self {
         let all = assets.len();
         // Read whole: one damaged file would make the import refuse the archive.
-        let mut whole: HashMap<String, bool> = HashMap::new();
+        let mut intact: HashMap<String, bool> = HashMap::new();
         let assets: Vec<Asset> = assets
             .into_iter()
             .filter(|asset| {
-                *whole.entry(asset.sha256.clone()).or_insert_with(|| {
-                    let read = || {
-                        let path = asset_store::path_of(root, &asset.sha256)?;
-                        let mut file = std::fs::File::open(path)?;
-                        let same_size = file.metadata()?.len() == asset.size;
-                        anyhow::Ok(
-                            same_size
-                                && asset_store::copy_checked(
-                                    &mut file,
-                                    &mut std::io::sink(),
-                                    &asset.sha256,
-                                )?,
-                        )
-                    };
-                    read().unwrap_or(false)
-                })
+                *intact
+                    .entry(asset.sha256.clone())
+                    .or_insert_with(|| whole(root, &asset.sha256, asset.size))
             })
             .collect();
         Self {
             missing: all - assets.len(),
+            held: assets.iter().map(|asset| asset.sha256.clone()).collect(),
             assets,
         }
     }
@@ -70,6 +59,11 @@ impl LibraryExport {
             .filter(|asset| seen.insert(asset.sha256.as_str()))
             .map(|asset| (asset.sha256.as_str(), asset.size))
             .collect()
+    }
+
+    /// Whether the archive holds this content for the library.
+    pub fn holds(&self, sha256: &str) -> bool {
+        self.held.contains(sha256)
     }
 
     /// What it adds to the archive.
@@ -98,22 +92,70 @@ impl LibraryExport {
         )
         .map_err(|e| failed(&e))?;
         for (sha256, size) in self.contents() {
-            let path = asset_store::path_of(root, sha256).map_err(|e| failed(&e))?;
-            let mut file = std::fs::File::open(path).map_err(|e| failed(&e))?;
-            // Pictures and videos are compressed already.
-            zip.start_file(
-                format!("{PREFIX}{sha256}"),
-                options
-                    .compression_method(zip::CompressionMethod::Stored)
-                    .large_file(size >= u64::from(u32::MAX)),
-            )
-            .map_err(|e| failed(&e))?;
-            if !asset_store::copy_checked(&mut file, zip, sha256).map_err(|e| failed(&e))? {
-                return Err(format!("library: {sha256} changed while it was read"));
-            }
+            write_content(root, zip, sha256, size)?;
         }
         Ok(())
     }
+}
+
+/// Whether the store holds this content as its name says.
+pub fn whole(root: &Path, sha256: &str, size: u64) -> bool {
+    asset_store::path_of(root, sha256)
+        .ok()
+        .and_then(|path| asset_store::hash_of(&path, size).ok()?)
+        .is_some_and(|found| found == sha256)
+}
+
+pub fn write_content<W: Write + Seek>(
+    root: &Path,
+    zip: &mut zip::ZipWriter<W>,
+    sha256: &str,
+    size: u64,
+) -> Result<(), String> {
+    let failed = |e: &dyn std::fmt::Display| format!("library: {e}");
+    let path = asset_store::path_of(root, sha256).map_err(|e| failed(&e))?;
+    let mut file = std::fs::File::open(path).map_err(|e| failed(&e))?;
+    // Pictures and videos are compressed already.
+    let options = zip::write::SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Stored)
+        .large_file(size >= u64::from(u32::MAX));
+    zip.start_file(format!("{PREFIX}{sha256}"), options)
+        .map_err(|e| failed(&e))?;
+    if !asset_store::copy_checked(&mut file, zip, sha256).map_err(|e| failed(&e))? {
+        return Err(format!("library: {sha256} changed while it was read"));
+    }
+    Ok(())
+}
+
+/// One's own files come back whatever the limits of the library: only the disk decides.
+pub fn only_the_disk(limits: AssetLimits) -> AssetLimits {
+    AssetLimits {
+        file_mb: u32::MAX,
+        scope_mb: u32::MAX,
+        ..limits
+    }
+}
+
+/// One content of the archive, checked against its name and the size announced for it.
+pub fn receive<R: Read + Seek>(
+    archive: &mut zip::ZipArchive<R>,
+    root: &Path,
+    limits: AssetLimits,
+    sha256: &str,
+    size: u64,
+) -> Result<Received, String> {
+    let entry = archive
+        .by_name(&format!("{PREFIX}{sha256}"))
+        .map_err(|e| format!("The archive lacks a file of its library ({sha256}): {e}"))?;
+    // One byte more than announced is enough to refuse.
+    let received = Received::from_reader(root, limits, &mut entry.take(size.saturating_add(1)))
+        .map_err(|e| format!("Library file {sha256}: {e}"))?;
+    if received.size != size || received.sha256 != sha256 {
+        return Err(format!(
+            "Library file {sha256} is damaged in this archive. Nothing was changed"
+        ));
+    }
+    Ok(received)
 }
 
 /// The library of an archive, its files received and checked, nothing changed yet.
@@ -156,28 +198,14 @@ pub fn read<R: Read + Seek>(
         }
     }
     // One's own files come back whatever this library's limits: only the disk decides.
-    let limits = AssetLimits {
-        file_mb: u32::MAX,
-        scope_mb: u32::MAX,
-        ..limits
-    };
+    let limits = only_the_disk(limits);
     let total = sizes
         .values()
         .fold(0u64, |sum, size| sum.saturating_add(*size));
     asset_store::check_space(root, total, limits).map_err(|e| e.to_string())?;
     let mut files = HashMap::new();
     for (sha256, size) in sizes {
-        let entry = archive
-            .by_name(&format!("{PREFIX}{sha256}"))
-            .map_err(|e| format!("The archive lacks a file of its library ({sha256}): {e}"))?;
-        // One byte more than announced is enough to refuse.
-        let received = Received::from_reader(root, limits, &mut entry.take(size.saturating_add(1)))
-            .map_err(|e| format!("Library file {sha256}: {e}"))?;
-        if received.size != size || received.sha256 != sha256 {
-            return Err(format!(
-                "Library file {sha256} is damaged in this archive. Nothing was changed"
-            ));
-        }
+        let received = receive(archive, root, limits, sha256, size)?;
         files.insert(sha256.to_string(), received);
     }
     Ok(LibraryImport {

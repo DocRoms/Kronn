@@ -1117,6 +1117,12 @@ export type ApproveProjectRepositoryResourceRequest = { kind: ProjectRepositoryR
  */
 export type ApproveWorkflowLinesRequest = { lines: Array<ShownApprovalLine>, ids?: Array<string>, };
 
+export type ArchivedWorkflowRevision = { id: string, workflow_id: string, revision: number, place: string, author_kind: WorkflowAuthorKind, author?: string, restored_from?: number, created_at: string,
+/**
+ * Path to the hash of its text.
+ */
+files: { [key in string]: string }, };
+
 export type ArtifactBundle = { kind: string, version: number, exported_at: string, artifact: ArtifactBundlePage, referenced_artifacts: Array<ArtifactBundlePage>, referenced_workflows: Array<Workflow>, referenced_quick_prompts: Array<QuickPrompt>, referenced_quick_apis: Array<QuickApi>, referenced_quick_execs: Array<QuickExec>,
 /**
  * KT-1446 — custom skills the bundled workflows and Quick Prompts name.
@@ -4166,7 +4172,12 @@ context_files: Array<ContextFileRecord>,
  * KT-2729 — ComfyUI workflows a person saved. Added to those already here, never
  * replaced, and approved again before they run.
  */
-media_workflows?: Array<ExportedGraph>, };
+media_workflows?: Array<ExportedGraph>,
+/**
+ * v9 (KT-2202) — the revisions of the workflows. An older archive has none: the
+ * history here stays.
+ */
+workflow_history?: WorkflowHistory, };
 
 export type DbInfo = { size_bytes: number, project_count: number, discussion_count: number, message_count: number, mcp_count: number, workflow_count: number, workflow_run_count: number, custom_skill_count: number, custom_profile_count: number, custom_directive_count: number,
 /**
@@ -6965,7 +6976,15 @@ export type ImportQuickExecRequest = { content: string, project_id?: string | nu
  */
 export type ImportQuickPromptRequest = { content: string, project_id?: string | null, };
 
-export type ImportResult = { warnings: Array<string>, invalid_paths: Array<string>, };
+export type ImportResult = { warnings: Array<string>, invalid_paths: Array<string>,
+/**
+ * Artifacts the archive added.
+ */
+artifacts_added: number,
+/**
+ * Titles of those already here, left as they are.
+ */
+artifacts_kept: Array<string>, };
 
 /**
  * 0.7.0 UX pass — payload for `POST /api/workflows/import`.
@@ -11112,9 +11131,9 @@ overwrite_repository_changes?: boolean, };
  */
 export type PublishRepositoryBundleRequest = { path: string,
 /**
- * The person confirmed: what the repository changed since is replaced.
+ * The `repository_fingerprint` a person was shown and agreed to replace.
  */
-overwrite?: boolean, };
+replace?: string, };
 
 export type PublishRequest = { repositories: Array<PublishTarget>,
 /**
@@ -17040,6 +17059,16 @@ max_llm_calls?: number | null,
  * Defaults to 10. Triggers `RunStatus::StoppedByGuard`.
  */
 loop_detection_max_revisits?: number | null, };
+
+export type WorkflowHistory = {
+/**
+ * Each text once, by its hash.
+ */
+texts: { [key in string]: string }, revisions: Array<ArchivedWorkflowRevision>,
+/**
+ * As `trust_seal`, over this history: without it, its lines are an agent's.
+ */
+seal?: string, };
 
 /**
  * The workflow of this Kronn an import is of (KT-2202).

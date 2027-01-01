@@ -1532,6 +1532,12 @@ export function SettingsPage({
                         toast(w, 'info');
                       }
                     }
+                    if (result.artifacts_added > 0) {
+                      toast(tp('config.importArtifactsAdded', result.artifacts_added), 'info');
+                    }
+                    if (result.artifacts_kept.length > 0) {
+                      toast(tp('config.importArtifactsKept', result.artifacts_kept.length, result.artifacts_kept.join(', ')), 'info');
+                    }
                     if (result.invalid_paths.length > 0) {
                       toast(tp('config.importPathWarning', result.invalid_paths.length), 'info');
                     }

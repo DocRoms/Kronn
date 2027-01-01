@@ -11,6 +11,7 @@ const WARNINGS: Record<string, string> = {
   'recovery-not-bundled': 'config.exportRecoveryWarning',
   'locked-secrets-not-exported': 'config.exportLockedSecretsWarning',
   'library-files-missing': 'config.exportLibraryWarning',
+  'artifact-files-missing': 'config.exportArtifactsWarning',
 };
 
 export async function exportAndDownload(

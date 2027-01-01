@@ -224,7 +224,7 @@ impl Received {
     /// Move the bytes to their place. They replace what is there: their hash was just
     /// computed, and a copy damaged on the disk keeps its size. Asked again for another
     /// space, there is nothing left to move.
-    pub(crate) fn place(&self) -> Result<()> {
+    pub fn place(&self) -> Result<()> {
         let target = path_of(&self.root, &self.sha256)?;
         if let Some(parent) = target.parent() {
             std::fs::create_dir_all(parent)?;
