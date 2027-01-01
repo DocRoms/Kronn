@@ -1,5 +1,6 @@
 import type { TransferSide } from './repositoryResourceLinks';
 import { isExecutable, type ResourceRow } from './repositoryResourceRows';
+import type { RepositoryReadmeNote } from '../types/generated';
 
 export type TransferKind =
   | 'publish'
@@ -72,6 +73,18 @@ function skillLines(plan: TransferPlan, writes: boolean): EffectLine[] {
   return [counted('loss', base, named.length, named.join(', '))];
 }
 
+/** What becomes of a README people wrote in, or that Kronn cannot rewrite. */
+function readmeLines(plan: TransferPlan, writes: boolean): EffectLine[] {
+  const rows = [...(plan.linked ?? []), ...plan.rows];
+  const named = (note: RepositoryReadmeNote) => rows.filter(row => row.readme === note).map(row => row.name).join(', ');
+  const own = named('own_text');
+  const left = writes ? named('left_alone') : '';
+  return [
+    ...(own ? [line('write', writes ? 'readmeKept' : 'readmeTaken', own)] : []),
+    ...(left ? [line('write', 'readmeLeft', left)] : []),
+  ];
+}
+
 /** The sentence(s) shown before a transfer: what is written and where,
  *  whether a commit is left to do, what runs, and what gets replaced. */
 export function describeTransfer(plan: TransferPlan, context: EffectContext): EffectLine[] {
@@ -80,7 +93,7 @@ export function describeTransfer(plan: TransferPlan, context: EffectContext): Ef
   const linkedLine = linked.length > 0 ? [counted('write', 'linkedIncluded', linked.length)] : [];
   if (writesToRepository(plan.kind)) {
     const lines = [line('write', 'write', writtenPaths([...linked, ...plan.rows]).join(', '))];
-    lines.push(...linkedLine);
+    lines.push(...linkedLine, ...readmeLines(plan, true));
     if (!context.kronnExists) lines.push(line('write', 'createsFolder'));
     lines.push(line('commit', 'commitTodo'), line('activation', 'publishNoActivation'));
     const skills = skillLines(plan, true);
@@ -97,6 +110,7 @@ export function describeTransfer(plan: TransferPlan, context: EffectContext): Ef
       line('write', 'repositoryUntouched'),
       line('write', plan.kind === 'import' ? 'kronnCreates' : 'kronnReplaces', row.name, path),
       ...linkedLine,
+      ...readmeLines(plan, false),
       line('commit', 'commitNone'),
       line('activation', isExecutable(row.kind) ? 'needsApproval' : 'noExecution'),
       ...skills,

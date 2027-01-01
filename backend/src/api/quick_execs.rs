@@ -426,7 +426,7 @@ pub async fn store_quick_exec(
     insert: bool,
     pending: Option<PendingGrant>,
 ) -> Result<(), String> {
-    store_quick_exec_by(state, item, insert, pending, None, None).await
+    store_quick_exec_by(state, item, insert, pending, None, None, None).await
 }
 
 /// Why an update was refused: the row changed between its read and its write.
@@ -465,6 +465,7 @@ pub async fn store_quick_exec_by(
     pending: Option<PendingGrant>,
     edited_by: Option<String>,
     read: Option<QuickExec>,
+    imported: Option<String>,
 ) -> Result<(), String> {
     let saved = item.clone();
     // An update that only retains an earlier approval re-reads it inside the
@@ -500,6 +501,17 @@ pub async fn store_quick_exec_by(
                     crate::db::quick_execs::insert_quick_exec(conn, &saved)?;
                 } else {
                     crate::db::quick_execs::update_quick_exec(conn, &saved)?;
+                }
+                if let Some(content) = &imported {
+                    crate::db::export_readmes::keep(conn, "quick_exec", &saved.id, content)?;
+                    crate::db::resource_identities::record_copy_of(
+                        conn,
+                        saved.project_id.as_deref(),
+                        crate::db::resource_identities::CopyKind::QuickExec,
+                        content,
+                        "quick_exec",
+                        &saved.id,
+                    )?;
                 }
                 if let Some(agent) = edited_by.as_deref() {
                     use crate::core::repository_resources::ascii_slug;
@@ -706,7 +718,7 @@ async fn create_from(
         created_at: now,
         updated_at: now,
     };
-    match store_quick_exec_by(&state, &item, true, pending, editor, None).await {
+    match store_quick_exec_by(&state, &item, true, pending, editor, None, None).await {
         Ok(()) => {
             // The line as stored: a refusal a human recorded meanwhile saves
             // it waiting, whatever the level read first (round 7, D7).
@@ -1073,7 +1085,17 @@ pub async fn update_from_read(
         created_at: existing.created_at,
         updated_at: Utc::now(),
     };
-    match store_quick_exec_by(&state, &updated, false, pending, edited_by, Some(read)).await {
+    match store_quick_exec_by(
+        &state,
+        &updated,
+        false,
+        pending,
+        edited_by,
+        Some(read),
+        None,
+    )
+    .await
+    {
         Ok(()) => {
             // Answer with the line as stored: a retained approval the level
             // took back meanwhile is not reported as still given.
@@ -1754,7 +1776,17 @@ pub async fn import(
     } else {
         None
     };
-    let response = match store_quick_exec_by(&state, &item, true, pending, editor, None).await {
+    let response = match store_quick_exec_by(
+        &state,
+        &item,
+        true,
+        pending,
+        editor,
+        None,
+        Some(request.content),
+    )
+    .await
+    {
         Ok(()) => {
             let item = stored_or(&state, item).await;
             let notice = awaiting_approval_notice(&item);

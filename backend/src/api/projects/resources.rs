@@ -11,6 +11,7 @@ use uuid::Uuid;
 use super::resource_links::{
     definition_references, link_resources, ResourceKey, ResourceReferences,
 };
+use crate::core::connection_names::{for_repository, keep_from_repository, Names};
 #[cfg(any(all(test, feature = "full-tests"), feature = "test-support"))]
 use crate::core::repository_skills::MAX_CONTENT_BYTES;
 pub(super) use crate::core::repository_skills::{read_repository_file, side_text};
@@ -18,9 +19,10 @@ use crate::models::{
     ApiErrorCode, ApiResponse, ApproveProjectRepositoryResourceRequest, ArtifactBundlePage,
     CreateLivePageDataset, ImportProjectRepositoryResourceRequest, LivePage, LivePageRevision,
     ProjectRepositoryResource, ProjectRepositoryResourceKind, ProjectRepositoryResourceMutation,
-    ProjectRepositoryResourceStatus, ProjectRepositoryResources, ProjectRepositorySkill,
-    ProjectRepositorySkillProvenance, PublishProjectRepositoryResourceRequest, QuickApi, QuickExec,
-    QuickPrompt, RepositoryNativeSkillRequest, RepositoryResourceComparison,
+    ProjectRepositoryResourceStatus, ProjectRepositoryResources, ProjectRepositorySettings,
+    ProjectRepositorySkill, ProjectRepositorySkillProvenance,
+    PublishProjectRepositoryResourceRequest, QuickApi, QuickExec, QuickPrompt,
+    RepositoryNativeSkillRequest, RepositoryReadmeNote, RepositoryResourceComparison,
     RepositoryResourceFileContent, RepositoryResourceFileDiff, RepositoryResourceSkill,
     ResourceAdrLevel, Skill, UpdateLivePageRequest, Workflow,
 };
@@ -62,9 +64,31 @@ pub(super) enum LoadedResource {
         page: ArtifactBundlePage,
         updated_at: DateTime<Utc>,
     },
+    /// A resource whose file names its connections, with what runs here (KT-2202).
+    Named {
+        portable: Box<LoadedResource>,
+        local: Box<LoadedResource>,
+    },
 }
 
 impl LoadedResource {
+    /// This resource, its connections named as its file does.
+    fn named(self, names: &Names<'_>) -> anyhow::Result<Self> {
+        let portable = match &self {
+            Self::Workflow(item) => names.portable("workflow", item)?.map(Self::Workflow),
+            Self::QuickPrompt(item) => names.portable("quick_prompt", item)?.map(Self::QuickPrompt),
+            Self::QuickApi(item) => names.portable("quick_api", item)?.map(Self::QuickApi),
+            _ => None,
+        };
+        Ok(match portable {
+            Some(portable) => Self::Named {
+                portable: Box::new(portable),
+                local: Box::new(self),
+            },
+            None => self,
+        })
+    }
+
     /// The resource as Kronn would write it under `slug`. A skill carries no
     /// date of its own: `skill_updated_at` stands in for one.
     pub(super) fn render(
@@ -82,6 +106,10 @@ impl LoadedResource {
             Self::QuickApi(api) => render::render_quick_api(api, slug),
             Self::QuickExec(exec) => render::render_quick_exec(exec, slug),
             Self::Artifact { page, updated_at } => render::render_artifact(page, *updated_at, slug),
+            Self::Named { portable, local } => {
+                let local = local.render(slug, skill_updated_at)?;
+                return Ok(portable.render(slug, skill_updated_at)?.running_as(&local));
+            }
         }
         .map_err(anyhow::Error::msg)
     }
@@ -139,6 +167,11 @@ impl ResourceSeed {
         }
     }
 
+    fn named(mut self, names: &Names<'_>) -> anyhow::Result<Self> {
+        self.loaded = self.loaded.named(names)?;
+        Ok(self)
+    }
+
     /// The seed of a page: its bundle is read here, the heaviest read of the
     /// five kinds (the revision and every dataset with its points).
     pub(super) fn artifact(conn: &rusqlite::Connection, page: LivePage) -> anyhow::Result<Self> {
@@ -162,20 +195,17 @@ pub(super) fn typed_seeds(
     conn: &rusqlite::Connection,
     project_id: &str,
 ) -> anyhow::Result<Vec<ResourceSeed>> {
+    let names = Names::new(conn);
     let mut seeds = Vec::new();
     for workflow in crate::db::workflows::list_workflows_for_project(conn, project_id)? {
-        seeds.push(ResourceSeed::workflow(portable_workflow(conn, workflow)?));
+        seeds.push(ResourceSeed::workflow(portable_workflow(conn, workflow)?).named(&names)?);
     }
-    seeds.extend(
-        crate::db::quick_prompts::list_quick_prompts_for_project(conn, project_id)?
-            .into_iter()
-            .map(ResourceSeed::quick_prompt),
-    );
-    seeds.extend(
-        crate::db::quick_apis::list_quick_apis_for_project(conn, project_id)?
-            .into_iter()
-            .map(ResourceSeed::quick_api),
-    );
+    for item in crate::db::quick_prompts::list_quick_prompts_for_project(conn, project_id)? {
+        seeds.push(ResourceSeed::quick_prompt(item).named(&names)?);
+    }
+    for item in crate::db::quick_apis::list_quick_apis_for_project(conn, project_id)? {
+        seeds.push(ResourceSeed::quick_api(item).named(&names)?);
+    }
     seeds.extend(
         crate::db::quick_execs::list_quick_execs_for_project(conn, project_id)?
             .into_iter()
@@ -268,7 +298,7 @@ pub(super) fn load_database_resource(
     kind: ProjectRepositoryResourceKind,
     id: &str,
 ) -> anyhow::Result<LoadedResource> {
-    Ok(match kind {
+    let loaded = match kind {
         ProjectRepositoryResourceKind::Skill => LoadedResource::Skill(
             crate::core::skills::get_skill(id)
                 .ok_or_else(|| anyhow::anyhow!("Skill not found: {id}"))?,
@@ -300,7 +330,8 @@ pub(super) fn load_database_resource(
                 updated_at: page.updated_at,
             }
         }
-    })
+    };
+    loaded.named(&Names::new(conn))
 }
 
 pub(super) fn render_database_resource(
@@ -458,18 +489,14 @@ fn resource_file_contents(
 fn resource_file_diffs(
     root: &Path,
     entry: &crate::core::repository_resources::RepositoryLockResource,
-    rendered: &crate::core::repository_resources::RenderedRepositoryResource,
+    kronn_files: &BTreeMap<String, Vec<u8>>,
 ) -> Vec<RepositoryResourceFileDiff> {
-    let paths: BTreeSet<&String> = entry.paths.iter().chain(rendered.files.keys()).collect();
+    let paths: BTreeSet<&String> = entry.paths.iter().chain(kronn_files.keys()).collect();
     paths
         .into_iter()
         .filter_map(|path| {
             let repository_bytes = read_repository_file(root, path).unwrap_or_default();
-            let kronn_bytes = rendered
-                .files
-                .get(path)
-                .map(Vec::as_slice)
-                .unwrap_or_default();
+            let kronn_bytes = kronn_files.get(path).map(Vec::as_slice).unwrap_or_default();
             let diff = crate::core::repository_resources::unified_diff(
                 crate::core::repository_resources::masked_text(&repository_bytes).as_bytes(),
                 crate::core::repository_resources::masked_text(kronn_bytes).as_bytes(),
@@ -482,22 +509,8 @@ fn resource_file_diffs(
         .collect()
 }
 
-/// The path a one-file diff should target: an artifact's rendered HTML
-/// rather than its `artifact.yaml` metadata sidecar, else the resource's
-/// (single) definition file.
-fn primary_diff_path(
-    entry: &crate::core::repository_resources::RepositoryLockResource,
-) -> Option<&String> {
-    if entry.kind == ProjectRepositoryResourceKind::Artifact {
-        entry
-            .paths
-            .iter()
-            .find(|path| path.ends_with("/index.html"))
-            .or_else(|| entry.paths.first())
-    } else {
-        entry.paths.first()
-    }
-}
+use crate::core::repository_layout::main_path as primary_diff_path;
+use crate::core::repository_readme::{self, Found};
 
 /// Both sides of one resource: the text of every file on each side and, when
 /// the two differ, a unified diff per file and, for the kinds that have one, a
@@ -510,12 +523,10 @@ fn resource_comparison(
     rendered: &crate::core::repository_resources::RenderedRepositoryResource,
     sync_status: ProjectRepositoryResourceStatus,
 ) -> RepositoryResourceComparison {
-    let files = resource_file_contents(
-        root,
-        &entry.paths,
-        &rendered.files,
-        primary_diff_path(entry),
-    );
+    // In the form the repository has: a change of form is no difference.
+    let kronn_files = crate::core::repository_layout::files_as(rendered, entry)
+        .unwrap_or_else(|_| BTreeMap::clone(&rendered.files));
+    let files = resource_file_contents(root, &entry.paths, &kronn_files, primary_diff_path(entry));
     let needs_diff = matches!(
         sync_status,
         ProjectRepositoryResourceStatus::RepositoryNewer
@@ -528,7 +539,7 @@ fn resource_comparison(
             ..RepositoryResourceComparison::default()
         };
     }
-    let file_diffs = resource_file_diffs(root, entry, rendered);
+    let file_diffs = resource_file_diffs(root, entry, &kronn_files);
     let diff = primary_diff_path(entry)
         .and_then(|path| file_diffs.iter().find(|item| &item.path == path))
         .or_else(|| file_diffs.first())
@@ -657,12 +668,12 @@ fn alignment_view(
         // two versions for a human to choose between.
         None => match repository_hash {
             None => ProjectRepositoryResourceStatus::KronnOnly,
-            Some(hash) if hash == rendered.hash => ProjectRepositoryResourceStatus::UpToDate,
+            Some(hash) if rendered.is(hash) => ProjectRepositoryResourceStatus::UpToDate,
             Some(_) => ProjectRepositoryResourceStatus::Conflict,
         },
         Some(alignment) => {
             let repository_changed = repository_hash != Some(alignment.repository_hash.as_str());
-            let database_changed = rendered.hash != alignment.database_hash;
+            let database_changed = !rendered.is(&alignment.database_hash);
             match (repository_changed, database_changed) {
                 (false, false) => ProjectRepositoryResourceStatus::UpToDate,
                 (true, false) => ProjectRepositoryResourceStatus::RepositoryNewer,
@@ -678,7 +689,7 @@ fn alignment_view(
                 &alignment.project_key,
                 &alignment.kind,
                 &alignment.slug,
-                &crate::core::repository_resources::approval_hash(&rendered.document),
+                &rendered.approval_hash(),
             )?
         }
         Some(_) => true,
@@ -1194,6 +1205,8 @@ pub(super) fn skill_sync_status(
 /// baseline of its last alignment.
 struct ResolvedResource {
     slug: String,
+    /// Where publishing it writes.
+    written: Vec<String>,
     rendered: crate::core::repository_resources::RenderedRepositoryResource,
     alignment: Option<crate::db::repository_resources::ResourceAlignment>,
     entry: crate::core::repository_resources::RepositoryLockResource,
@@ -1232,6 +1245,8 @@ fn resolve_resource(
     conn: &rusqlite::Connection,
     project_key: &str,
     lock: Option<&crate::core::repository_resources::RepositoryLock>,
+    root: &Path,
+    base: &str,
     seed: &ResourceSeed,
 ) -> anyhow::Result<ResolvedResource> {
     let slug = resource_slug(conn, project_key, seed)?;
@@ -1243,8 +1258,31 @@ fn resolve_resource(
         seed.kind.identity_kind(),
         &slug,
     )?;
-    let entry = lock_entry(lock, seed.kind, &slug, &seed.name, &repository_paths);
+    let mut entry = lock_entry(lock, seed.kind, &slug, &seed.name, &repository_paths);
+    let there = crate::core::repository_layout::base_of(&entry).unwrap_or_default();
+    let listed = !entry.sha256.is_empty();
+    // Every file publishing it writes or takes away. The same content is the same files.
+    let same = crate::core::repository_layout::is_folder(&entry) && entry.sha256 == rendered.hash;
+    let written: Vec<String> = if same {
+        entry.paths.clone()
+    } else {
+        let base = if listed { there } else { base };
+        let files = crate::core::repository_layout::files(&rendered, base)
+            .map_err(anyhow::Error::msg)?
+            .into_keys();
+        let old = entry.paths.iter().filter(|_| listed).cloned();
+        files
+            .chain(old)
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect()
+    };
+    // Never published: shown where it would go, unless a file of before is there.
+    if !listed && !entry.paths.iter().any(|path| root.join(path).is_file()) {
+        entry.paths = written.clone();
+    }
     Ok(ResolvedResource {
+        written,
         slug,
         rendered,
         alignment,
@@ -1273,7 +1311,14 @@ async fn committed_bundles(
     let Some(root) = project_root(state, project_id).await else {
         return Vec::new();
     };
-    tokio::task::spawn_blocking(move || crate::core::repository_bundles::discover(&root))
+    let project = project_id.to_string();
+    let published = state
+        .db
+        .with_read_conn(move |conn| crate::db::repository_bundles::published(conn, &project))
+        .await
+        .unwrap_or_default();
+    let discover = move || crate::core::repository_bundles::discover(&root, &published);
+    tokio::task::spawn_blocking(discover)
         .await
         .unwrap_or_default()
 }
@@ -1407,15 +1452,24 @@ pub async fn repository_resources(
                     },
                 );
             }
+            let settings = crate::db::repository_resources::settings(conn, &project_id)?;
             let mut link_sources: HashMap<ResourceKey, ResourceReferences> = HashMap::new();
             let mut resources = Vec::with_capacity(seeds.len());
             for seed in seeds {
                 let ResolvedResource {
                     slug,
+                    written,
                     rendered,
                     alignment,
                     entry,
-                } = resolve_resource(conn, &project_key, lock.as_ref(), &seed)?;
+                } = resolve_resource(
+                    conn,
+                    &project_key,
+                    lock.as_ref(),
+                    &root,
+                    &settings.base(),
+                    &seed,
+                )?;
                 let mut link_source = repository_side
                     .get(&(seed.kind.identity_kind(), slug.clone()))
                     .cloned()
@@ -1453,7 +1507,18 @@ pub async fn repository_resources(
                 let (repository_updated_at, repository_updated_by) = primary_diff_path(&entry)
                     .map(|path| dates.updated_at(path))
                     .unwrap_or((None, None));
-                let write_preview = write_preview_paths(&side_effects, &entry.paths);
+                // A resource of before, in one file, becomes a folder when published.
+                let as_written = crate::core::repository_resources::RepositoryLockResource {
+                    paths: written,
+                    ..entry.clone()
+                };
+                let readme = readme_note(&root, &as_written);
+                let mut written = as_written.paths.clone();
+                if readme != Some(RepositoryReadmeNote::LeftAlone) {
+                    let path = crate::core::repository_layout::readme(&as_written);
+                    written.extend(path.map(|(_, path)| path));
+                }
+                let write_preview = write_preview_paths(&side_effects, &written);
                 let (skills_not_carried, skills_unresolved) =
                     if seed.kind == ProjectRepositoryResourceKind::Workflow {
                         (
@@ -1466,7 +1531,13 @@ pub async fn repository_resources(
                     } else {
                         (Vec::new(), Vec::new())
                     };
+                let publish_on_save_error = (settings.publish_on_save
+                    && view.status == ProjectRepositoryResourceStatus::KronnNewer)
+                    .then(|| super::resource_republish::refusal(&project_id, seed.kind, &seed.id))
+                    .flatten();
                 resources.push(ProjectRepositoryResource {
+                    publish_on_save_error,
+                    readme,
                     id: seed.id,
                     name: seed.name,
                     slug,
@@ -1522,6 +1593,8 @@ pub async fn repository_resources(
                             .unwrap_or_default(),
                     );
                     resources.push(ProjectRepositoryResource {
+                        publish_on_save_error: None,
+                        readme: readme_note(&root, entry),
                         id,
                         name: entry.name.clone(),
                         slug: entry.slug.clone(),
@@ -1598,6 +1671,7 @@ pub async fn repository_resources(
                 can_write_repository_reason,
                 uncommitted_managed_paths,
                 bundles,
+                settings,
             }))
         })
         .await;
@@ -1636,7 +1710,7 @@ pub async fn repository_bundle_content(
         let bytes = tokio::task::spawn_blocking(move || {
             crate::core::repository_bundles::read_bundle(&root, &path)
         })
-        .await?;
+        .await??;
         let Some(bytes) = bytes else {
             return Ok(None);
         };
@@ -1654,10 +1728,20 @@ pub async fn repository_bundle_content(
             ApiErrorCode::NotFound,
             "Project or bundle not found",
         )),
-        Err(error) => Json(ApiResponse::err_coded(
-            ApiErrorCode::Internal,
-            format!("Unable to read the bundle: {error}"),
-        )),
+        Err(error) => {
+            let needed = error.downcast_ref::<crate::core::bundle_folder::NeedsKronn>();
+            let code = match needed {
+                Some(_) => ApiErrorCode::ExportNeedsKronn,
+                None => ApiErrorCode::Internal,
+            };
+            let mut answer =
+                ApiResponse::err_coded(code, format!("Unable to read the bundle: {error:#}"));
+            if let Some(needed) = needed {
+                let version = needed.0.clone();
+                answer.error_params.insert("version".into(), version);
+            }
+            Json(answer)
+        }
     }
 }
 
@@ -1678,7 +1762,7 @@ fn seed_of(
     id: &str,
 ) -> anyhow::Result<Option<ResourceSeed>> {
     let ours = |owner: Option<&str>| owner == Some(project_id);
-    Ok(match kind {
+    let seed = match kind {
         ProjectRepositoryResourceKind::Skill => None,
         ProjectRepositoryResourceKind::Workflow => {
             match crate::db::workflows::get_workflow(conn, id)?
@@ -1709,7 +1793,135 @@ fn seed_of(
                 None => None,
             }
         }
-    })
+    };
+    seed.map(|seed| seed.named(&Names::new(conn))).transpose()
+}
+
+/// A project's repository as one read of it found it.
+pub(super) struct PublishedProject {
+    root: std::path::PathBuf,
+    id: String,
+    key: String,
+    settings: ProjectRepositorySettings,
+    lock: Option<crate::core::repository_resources::RepositoryLock>,
+}
+
+impl PublishedProject {
+    pub(super) fn read(conn: &rusqlite::Connection, project_id: &str) -> anyhow::Result<Self> {
+        let project = crate::db::projects::get_project(conn, project_id)?
+            .ok_or_else(|| anyhow::anyhow!("Project not found"))?;
+        let root = crate::core::scanner::resolve_host_path(&project.path);
+        Ok(Self {
+            id: project_id.to_string(),
+            key: crate::db::resource_identities::project_key(conn, Some(project_id))?,
+            settings: crate::db::repository_resources::settings(conn, project_id)?,
+            lock: crate::core::repository_resources::load_lock(&root)
+                .map_err(anyhow::Error::msg)?,
+            root,
+        })
+    }
+
+    /// The published resources that changed in Kronn since. One that cannot be read is told
+    /// in the log and leaves the others alone.
+    pub(super) fn changed(
+        &self,
+        conn: &rusqlite::Connection,
+    ) -> Vec<(ProjectRepositoryResourceKind, String)> {
+        let mut changed = Vec::new();
+        for entry in self.lock.iter().flat_map(|lock| &lock.resources) {
+            let found = crate::db::repository_resources::find_alignment(
+                conn,
+                &self.key,
+                entry.kind.identity_kind(),
+                &entry.slug,
+            )
+            .and_then(|alignment| {
+                let Some(id) = alignment.map(|alignment| alignment.target_id) else {
+                    return Ok(None);
+                };
+                Ok(self.to_publish(conn, entry.kind, &id)?.map(|_| id))
+            });
+            match found {
+                Ok(Some(id)) => changed.push((entry.kind, id)),
+                Ok(None) => {}
+                Err(error) => {
+                    tracing::warn!(
+                        "Publishing {:?} {} on save: {error}",
+                        entry.kind,
+                        entry.slug
+                    )
+                }
+            }
+        }
+        changed
+    }
+
+    /// The entry of a resource whose Kronn copy alone changed since it was published, with
+    /// nothing for a person to decide. New data of an Artifact is not a save: it goes with
+    /// the next one.
+    pub(super) fn to_publish(
+        &self,
+        conn: &rusqlite::Connection,
+        kind: ProjectRepositoryResourceKind,
+        id: &str,
+    ) -> anyhow::Result<Option<crate::core::repository_resources::RepositoryLockResource>> {
+        let Some(seed) = seed_of(conn, &self.id, kind, id)? else {
+            return Ok(None);
+        };
+        let resolved = resolve_resource(
+            conn,
+            &self.key,
+            self.lock.as_ref(),
+            &self.root,
+            &self.settings.base(),
+            &seed,
+        )?;
+        // Another resource may have taken the name of the one that was published.
+        let same = resolved
+            .alignment
+            .as_ref()
+            .map(|item| item.target_id.as_str())
+            == Some(id);
+        if !self.settings.publish_on_save || !same || resolved.entry.sha256.is_empty() {
+            return Ok(None);
+        }
+        let Ok((published, hash)) =
+            crate::core::repository_resources::read_resource(&self.root, &resolved.entry)
+        else {
+            return Ok(None);
+        };
+        let view = alignment_view(
+            conn,
+            &resolved.entry,
+            &resolved.rendered,
+            resolved.alignment.as_ref(),
+            Some(&hash),
+        )?;
+        let saved = view.status == ProjectRepositoryResourceStatus::KronnNewer
+            && (kind != ProjectRepositoryResourceKind::Artifact
+                || without_data(&published.resource)
+                    != without_data(&resolved.rendered.document.resource));
+        Ok(saved.then_some(resolved.entry))
+    }
+}
+
+/// An Artifact without the values of its data, its datasets still described.
+fn without_data(page: &serde_json::Value) -> serde_json::Value {
+    let mut page = page.clone();
+    let datasets = page
+        .get_mut("datasets")
+        .and_then(serde_json::Value::as_array_mut);
+    for dataset in datasets.into_iter().flatten() {
+        if let Some(fields) = dataset.as_object_mut() {
+            fields.retain(|name, _| {
+                !matches!(
+                    name.as_str(),
+                    "current" | "has_current" | "points" | "updated_at"
+                )
+            });
+        }
+    }
+    page
 }
 
 /// The files a resource has in the repository only, each with its text.
@@ -1881,7 +2093,9 @@ pub async fn repository_resource_comparison(
                     }),
                 ));
             };
-            let resolved = resolve_resource(conn, &project_key, lock.as_ref(), &seed)?;
+            let base = crate::db::repository_resources::settings(conn, &project_id)?.base();
+            let resolved =
+                resolve_resource(conn, &project_key, lock.as_ref(), &root, &base, &seed)?;
             let view = alignment_status(
                 conn,
                 &root,
@@ -1919,7 +2133,7 @@ fn imported_artifact(
 ) -> anyhow::Result<String> {
     let exported: ArtifactBundlePage = serde::Deserialize::deserialize(&document.resource)?;
     crate::api::live_pages::validate_page_html(&exported.html).map_err(anyhow::Error::msg)?;
-    let files = crate::api::artifact_portability::receive_files(&exported.files)?;
+    let files = crate::db::page_files::receive_exported(&exported.files)?;
     let page_id = existing_id
         .map(str::to_string)
         .unwrap_or_else(|| Uuid::new_v4().to_string());
@@ -2060,8 +2274,8 @@ fn kronn_changes_would_be_lost(
         return Ok(false);
     };
     Ok(match alignment {
-        Some(alignment) => rendered.hash != alignment.database_hash,
-        None => rendered.hash != repository_hash,
+        Some(alignment) => !rendered.is(&alignment.database_hash),
+        None => !rendered.is(repository_hash),
     })
 }
 
@@ -2075,6 +2289,19 @@ fn import_document(
     let existing_id =
         crate::db::resource_identities::lookup(conn, project_key, kind, &document.slug)?;
     let now = document.updated_at;
+    // The file names its connections: the ones of this Kronn take their place (KT-2202).
+    let connections = connection_kind(document.kind)
+        .map(|field| {
+            for_repository(
+                conn,
+                field,
+                &document.resource,
+                existing_id.as_deref(),
+                project_id,
+            )
+            .map(|(chosen, plugins)| (field, chosen, plugins))
+        })
+        .transpose()?;
     let target_id = match document.kind {
         ProjectRepositoryResourceKind::Skill => {
             let skill: Skill = serde::Deserialize::deserialize(&document.resource)?;
@@ -2184,6 +2411,9 @@ fn import_document(
                 &rebind.ids,
                 &Default::default(),
             );
+            if let Some((_, chosen, plugins)) = &connections {
+                chosen.apply_to_workflow(&mut resource, plugins);
+            }
             crate::api::workflows::rebind_api_configs(conn, &mut resource.steps, Some(project_id));
             crate::api::workflows::rebind_api_configs(
                 conn,
@@ -2260,6 +2490,11 @@ fn import_document(
                 .unwrap_or_else(|| Uuid::new_v4().to_string());
             resource.project_id = Some(project_id.to_string());
             resource.updated_at = now;
+            if let Some((_, chosen, _)) = &connections {
+                chosen.apply_to_quick_prompt(&mut resource);
+            }
+            // One this Kronn lacks is told by [`import_notes`]; the database refuses its id.
+            crate::core::connection_import::clear_unusable_prompt_connection(conn, &mut resource)?;
             if existing_id.is_some() {
                 crate::db::quick_prompts::update_quick_prompt(conn, &resource)?;
             } else {
@@ -2275,6 +2510,9 @@ fn import_document(
                 .unwrap_or_else(|| Uuid::new_v4().to_string());
             resource.project_id = Some(project_id.to_string());
             resource.updated_at = now;
+            if let Some((_, chosen, _)) = &connections {
+                chosen.apply_to_quick_api(&mut resource);
+            }
             crate::api::workflows::rebind_quick_api_config(conn, &mut resource, Some(project_id));
             if existing_id.is_some() {
                 crate::db::quick_apis::update_quick_api(conn, &resource)?;
@@ -2368,6 +2606,9 @@ fn import_document(
             imported_artifact(conn, document, project_id, existing_id.as_deref())?
         }
     };
+    if let Some((field, chosen, _)) = &connections {
+        keep_from_repository(conn, field, &document.resource, &target_id, chosen)?;
+    }
     crate::db::resource_identities::upsert_at(
         conn,
         project_key,
@@ -2379,10 +2620,135 @@ fn import_document(
     Ok(target_id)
 }
 
-fn publish_one(
+/// The field an export holds a kind that names connections in.
+fn connection_kind(kind: ProjectRepositoryResourceKind) -> Option<&'static str> {
+    match kind {
+        ProjectRepositoryResourceKind::Workflow => Some("workflow"),
+        ProjectRepositoryResourceKind::QuickPrompt => Some("quick_prompt"),
+        ProjectRepositoryResourceKind::QuickApi => Some("quick_api"),
+        _ => None,
+    }
+}
+
+/// The connections the imported resource `id` is left to be given.
+fn import_notes(
+    conn: &rusqlite::Connection,
+    document: &crate::core::repository_resources::RepositoryDocument,
+    id: &str,
+) -> anyhow::Result<Vec<crate::models::ConnectionImportNote>> {
+    use crate::core::connection_import as notes;
+    Ok(match document.kind {
+        ProjectRepositoryResourceKind::Workflow => {
+            match crate::db::workflows::get_workflow(conn, id)? {
+                Some(item) => {
+                    let mut left = notes::workflow_plugin_notes(conn, &item, &Default::default())?;
+                    left.extend(crate::workflows::connection_pairs::import_notes(
+                        conn,
+                        &item,
+                        &Default::default(),
+                    )?);
+                    left
+                }
+                None => Vec::new(),
+            }
+        }
+        ProjectRepositoryResourceKind::QuickApi => {
+            match crate::db::quick_apis::get_quick_api(conn, id)? {
+                Some(item) => notes::quick_api_note(conn, &item)?.into_iter().collect(),
+                None => Vec::new(),
+            }
+        }
+        ProjectRepositoryResourceKind::QuickPrompt => {
+            match crate::db::quick_prompts::get_quick_prompt(conn, id)? {
+                Some(mut item) if item.connection_id.is_none() => {
+                    let asked = document.resource["connection_id"].as_str();
+                    item.connection_id = asked.map(str::to_string);
+                    notes::clear_unusable_prompt_connection(conn, &mut item)?
+                        .into_iter()
+                        .collect()
+                }
+                _ => Vec::new(),
+            }
+        }
+        _ => Vec::new(),
+    })
+}
+
+/// What the panel says of the README of `entry`.
+fn readme_note(
+    root: &Path,
+    entry: &crate::core::repository_resources::RepositoryLockResource,
+) -> Option<RepositoryReadmeNote> {
+    let (_, path) = crate::core::repository_layout::readme(entry)?;
+    match repository_readme::find(root, &path) {
+        Found::Absent => None,
+        Found::Left => Some(RepositoryReadmeNote::LeftAlone),
+        Found::Ours(kept, _) => {
+            (kept.around != Default::default()).then_some(RepositoryReadmeNote::OwnText)
+        }
+    }
+}
+
+/// Writes the README of a resource just published, around what people wrote in it. Their
+/// text stays in that file: kept here, it would follow the object to another branch. The
+/// resource is there already: a README that cannot be written does not undo it.
+fn publish_readme(
+    conn: &rusqlite::Connection,
+    root: &Path,
+    entry: &crate::core::repository_resources::RepositoryLockResource,
+    id: &str,
+    resource: &serde_json::Value,
+) -> anyhow::Result<()> {
+    let Some((field, path)) = crate::core::repository_layout::readme(entry) else {
+        return Ok(());
+    };
+    let (kept, read) = match repository_readme::find(root, &path) {
+        Found::Left => return Ok(()),
+        Found::Ours(kept, read) => (kept, Some(read)),
+        Found::Absent => {
+            let language = crate::core::config::saved_ui_language();
+            let kept = crate::core::bundle_readme::Kept {
+                language: crate::db::export_readmes::of(conn, field, id, &language)?.language,
+                around: Default::default(),
+            };
+            (kept, None)
+        }
+    };
+    repository_readme::write(root, &path, field, resource, &kept, read.as_deref())
+        .map_err(anyhow::Error::msg)
+}
+
+/// The names a published file gives the connections of the resource stay its own.
+fn settle_names(
+    conn: &rusqlite::Connection,
+    kind: ProjectRepositoryResourceKind,
+    id: &str,
+) -> anyhow::Result<()> {
+    use crate::core::connection_names::remember;
+    match kind {
+        ProjectRepositoryResourceKind::Workflow => remember(
+            conn,
+            "workflow",
+            &crate::db::workflows::get_workflow(conn, id)?,
+        ),
+        ProjectRepositoryResourceKind::QuickPrompt => {
+            let prompt = crate::db::quick_prompts::get_quick_prompt(conn, id)?;
+            remember(conn, "quick_prompt", &prompt)
+        }
+        ProjectRepositoryResourceKind::QuickApi => remember(
+            conn,
+            "quick_api",
+            &crate::db::quick_apis::get_quick_api(conn, id)?,
+        ),
+        _ => Ok(()),
+    }
+}
+
+pub(super) fn publish_one(
     conn: &rusqlite::Connection,
     project_id: &str,
     request: PublishProjectRepositoryResourceRequest,
+    expected: Option<&crate::core::repository_resources::RepositoryLockResource>,
 ) -> anyhow::Result<ProjectRepositoryResourceMutation> {
     let project = crate::db::projects::get_project(conn, project_id)?
         .ok_or_else(|| anyhow::anyhow!("Project not found"))?;
@@ -2451,17 +2817,29 @@ fn publish_one(
         }
     });
     let skill_updated_at = (request.kind == ProjectRepositoryResourceKind::Skill).then(Utc::now);
+    settle_names(conn, request.kind, &request.id)?;
     let rendered =
         render_database_resource(conn, request.kind, &request.id, &slug, skill_updated_at)?;
-    let entry = crate::core::repository_resources::publish(
+    let entry = crate::core::repository_resources::publish_over(
         &root,
         &project_key,
         rendered,
+        &crate::db::repository_resources::settings(conn, project_id)?.base(),
         request.overwrite_repository_changes,
+        expected,
     )
     .map_err(anyhow::Error::msg)?;
     let rendered =
         render_database_resource(conn, request.kind, &request.id, &slug, skill_updated_at)?;
+    if let Err(error) = publish_readme(
+        conn,
+        &root,
+        &entry,
+        &request.id,
+        &rendered.document.resource,
+    ) {
+        tracing::warn!("The README of {slug} was not written: {error:#}");
+    }
     crate::db::resource_identities::upsert_at(
         conn,
         &project_key,
@@ -2494,7 +2872,7 @@ fn publish_one(
             &project_key,
             request.kind.identity_kind(),
             &slug,
-            &crate::core::repository_resources::approval_hash(&rendered.document),
+            &rendered.approval_hash(),
         )?;
     Ok(ProjectRepositoryResourceMutation {
         kind: request.kind,
@@ -2519,13 +2897,51 @@ pub async fn publish_repository_resource(
 ) -> Json<ApiResponse<ProjectRepositoryResourceMutation>> {
     match state
         .db
-        .with_conn(move |conn| publish_one(conn, &project_id, request))
+        .with_conn(move |conn| publish_one(conn, &project_id, request, None))
         .await
     {
         Ok(result) => Json(ApiResponse::ok(result)),
         Err(error) => Json(ApiResponse::err_coded(
             ApiErrorCode::ResourcePublish,
             format!("Unable to publish resource: {error}"),
+        )),
+    }
+}
+
+/// PUT /api/projects/:id/repository-resources/settings: where this project publishes its
+/// resources (KT-2202). What is published already stays where it is.
+pub async fn save_repository_settings(
+    State(state): State<AppState>,
+    AxumPath(project_id): AxumPath<String>,
+    Json(asked): Json<ProjectRepositorySettings>,
+) -> Json<ApiResponse<ProjectRepositorySettings>> {
+    let base_folder = match ProjectRepositorySettings::clean_folder(&asked.base_folder) {
+        Ok(folder) => folder,
+        Err(error) => return Json(ApiResponse::err_coded(ApiErrorCode::Validation, error)),
+    };
+    let settings = ProjectRepositorySettings {
+        base_folder,
+        ..asked
+    };
+    let saved = state
+        .db
+        .with_conn(move |conn| {
+            if crate::db::projects::get_project(conn, &project_id)?.is_none() {
+                return Ok(None);
+            }
+            crate::db::repository_resources::save_settings(conn, &project_id, &settings)?;
+            Ok(Some(settings))
+        })
+        .await;
+    match saved {
+        Ok(Some(settings)) => Json(ApiResponse::ok(settings)),
+        Ok(None) => Json(ApiResponse::err_coded(
+            ApiErrorCode::NotFound,
+            "Project not found",
+        )),
+        Err(error) => Json(ApiResponse::err_coded(
+            ApiErrorCode::Internal,
+            format!("Unable to save the repository settings: {error}"),
         )),
     }
 }
@@ -2585,6 +3001,11 @@ pub async fn import_repository_resource(
                 );
             }
             let target_id = import_document(conn, &project_id, &project_key, &document)?;
+            if let Some((field, path)) = crate::core::repository_layout::readme(entry) {
+                if let Found::Ours(kept, _) = repository_readme::find(root, &path) {
+                    crate::db::export_readmes::set(conn, field, &target_id, &kept)?;
+                }
+            }
             let rendered = render_database_resource(
                 conn,
                 request.kind,
@@ -2603,7 +3024,8 @@ pub async fn import_repository_resource(
                 &document.updated_at.to_rfc3339(),
                 true,
             )?;
-            Ok(ProjectRepositoryResourceMutation {
+            let notes = import_notes(conn, &document, &target_id)?;
+            let imported = ProjectRepositoryResourceMutation {
                 kind: request.kind,
                 id: target_id,
                 skills_unresolved: if request.kind == ProjectRepositoryResourceKind::Workflow {
@@ -2615,11 +3037,12 @@ pub async fn import_repository_resource(
                 status: ProjectRepositoryResourceStatus::UpToDate,
                 approved: false,
                 skills_not_carried: Vec::new(),
-            })
+            };
+            Ok((imported, notes))
         })
         .await;
     match result {
-        Ok(result) => Json(ApiResponse::ok(result)),
+        Ok((result, notes)) => Json(ApiResponse::ok(result).with_connection_notes(notes)),
         Err(error) => Json(ApiResponse::err_coded(
             ApiErrorCode::ResourceImport,
             format!("Unable to import resource: {error}"),
@@ -2668,7 +3091,7 @@ pub async fn approve_repository_resource(
                 &project_key,
                 request.kind.identity_kind(),
                 &alignment.slug,
-                &crate::core::repository_resources::approval_hash(&rendered.document),
+                &rendered.approval_hash(),
             )?;
             Ok(ProjectRepositoryResourceMutation {
                 kind: request.kind,
@@ -3110,6 +3533,7 @@ mod tests {
             root.path(),
             "repo",
             rendered.clone(),
+            "kronn/",
             false,
         )
         .unwrap();
@@ -3217,6 +3641,7 @@ mod tests {
             root.path(),
             "repo",
             rendered.clone(),
+            "kronn/",
             false,
         )
         .unwrap();
@@ -3336,6 +3761,7 @@ mod tests {
             root.path(),
             "repo",
             rendered.clone(),
+            "kronn/",
             false,
         )
         .unwrap();
@@ -3389,6 +3815,7 @@ mod tests {
             root.path(),
             "repo",
             rendered.clone(),
+            "kronn/",
             false,
         )
         .unwrap();
@@ -3462,7 +3889,7 @@ mod tests {
             required_secrets: Vec::new(),
         };
 
-        let diffs = resource_file_diffs(root.path(), &entry, &rendered);
+        let diffs = resource_file_diffs(root.path(), &entry, &rendered.files);
         assert_eq!(diffs.len(), 1, "the unchanged file has no diff: {diffs:?}");
         assert_eq!(diffs[0].path, "kronn/artifacts/health/index.html");
         assert!(diffs[0].diff.contains("-<p>old</p>"));
@@ -3628,6 +4055,7 @@ mod tests {
                         id: "any".into(),
                         overwrite_repository_changes: false,
                     },
+                    None,
                 )
                 .map(|_| ())
                 .map_err(|error| error.to_string()))
@@ -4783,8 +5211,14 @@ mod tests {
             crate::core::repository_resources::render_workflow(&workflow, "nightly-triage")
                 .unwrap(),
         ] {
-            crate::core::repository_resources::publish(root.path(), "repo", rendered, false)
-                .unwrap();
+            crate::core::repository_resources::publish(
+                root.path(),
+                "repo",
+                rendered,
+                "kronn/",
+                false,
+            )
+            .unwrap();
         }
         let project_id = "project-1".to_string();
         seed_project(&state, mk_project(&project_id, root.path())).await;
@@ -4848,10 +5282,13 @@ mod tests {
         assert_eq!(before.adr_level, ResourceAdrLevel::N1);
         assert_eq!(
             before.repository_paths,
-            vec!["kronn/quick-execs/lint.yaml".to_string()]
+            [
+                "kronn/quick-execs/lint/exec.json",
+                "kronn/quick-execs/lint/resource.json"
+            ]
         );
         for path in [
-            "kronn/quick-execs/lint.yaml",
+            "kronn/quick-execs/lint/exec.json",
             "kronn/INDEX.md",
             "kronn/kronn.toml",
             ".agents/skills/kronn/SKILL.md",
@@ -4895,7 +5332,7 @@ mod tests {
         assert!(
             listing
                 .uncommitted_managed_paths
-                .contains(&"kronn/quick-execs/lint.yaml".to_string()),
+                .contains(&"kronn/quick-execs/lint/exec.json".to_string()),
             "{:?}",
             listing.uncommitted_managed_paths
         );
@@ -4908,7 +5345,8 @@ mod tests {
         let rendered =
             crate::core::repository_resources::render_quick_exec(&sample_exec("project-1"), "lint")
                 .unwrap();
-        crate::core::repository_resources::publish(root.path(), "repo", rendered, false).unwrap();
+        crate::core::repository_resources::publish(root.path(), "repo", rendered, "kronn/", false)
+            .unwrap();
         let lock_path = root
             .path()
             .join(crate::core::repository_resources::LOCK_PATH);
@@ -5204,7 +5642,7 @@ mod tests {
         assert_eq!(aligned.status, ProjectRepositoryResourceStatus::UpToDate);
         assert_eq!(aligned.repository_fingerprint, aligned.kronn_fingerprint);
 
-        let path = root.path().join("kronn/quick-execs/lint.yaml");
+        let path = root.path().join("kronn/quick-execs/lint/exec.json");
         let edited = std::fs::read_to_string(&path)
             .unwrap()
             .replace("check", "build");
@@ -5239,7 +5677,10 @@ mod tests {
         assert_eq!(listing.resources[0].slug, "plan-de-correction-jeu-reduit");
         assert_eq!(
             listing.resources[0].repository_paths,
-            vec!["kronn/quick-execs/plan-de-correction-jeu-reduit.yaml".to_string()]
+            [
+                "kronn/quick-execs/plan-de-correction-jeu-reduit/exec.json",
+                "kronn/quick-execs/plan-de-correction-jeu-reduit/resource.json"
+            ]
         );
 
         // Once published the slug is recorded: renaming the resource later
@@ -5562,8 +6003,9 @@ files: Vec::new(), media: false, };
     #[tokio::test]
     async fn the_listing_of_one_resource_of_each_kind_is_byte_for_byte_what_it_was() {
         // Captured from the code before KT-915, on the same content; KT-917
-        // changed only the workflow's fingerprint (references written by slug).
-        const GOLDEN: &str = "15d19b43075a2401f4dfe47b659e6bb59bdebcf52ccfd48b6f53329c147f9418";
+        // changed only the fingerprint of the workflow (references written by slug), and KT-2202 that
+        // of the Quick API (its file names its connection).
+        const GOLDEN: &str = "166c9403086e08f1a7636ddf27791828313ff29cbcf2c4c2df66ef185c7d8494";
         let state = test_state();
         let root = tempfile::tempdir().unwrap();
         seed_project(&state, mk_project("project-1", root.path())).await;
@@ -5647,6 +6089,7 @@ files: Vec::new(), media: false, };
                 *updated_at,
                 &json(page),
             ),
+            LoadedResource::Named { portable, .. } => is_memoized(portable, slug),
             LoadedResource::Skill(_) => unreachable!("skills are not warmed"),
         }
     }
@@ -5717,6 +6160,7 @@ files: Vec::new(), media: false, };
             debounce: std::time::Duration::from_millis(500),
             max_debounce: std::time::Duration::from_secs(5),
             breath: std::time::Duration::ZERO,
+            retry: std::time::Duration::from_millis(100),
         }
     }
 
@@ -6116,7 +6560,7 @@ files: Vec::new(), media: false, };
         assert!(nothing.diff.is_none() && nothing.file_diffs.is_empty());
 
         // The repository moves on both resources, Kronn on the exec only.
-        let exec_path = root.path().join("kronn/quick-execs/lint.yaml");
+        let exec_path = root.path().join("kronn/quick-execs/lint/exec.json");
         let edited = std::fs::read_to_string(&exec_path)
             .unwrap()
             .replace("\"timeout_secs\": 30", "\"timeout_secs\": 45");
@@ -6421,7 +6865,7 @@ files: Vec::new(), media: false, };
             ".agents/skills/rust/SKILL.md",
             format!("\nLog in with the key {TYPED_KEY}.\n"),
         );
-        let exec_path = root.path().join("kronn/quick-execs/lint.yaml");
+        let exec_path = root.path().join("kronn/quick-execs/lint/exec.json");
         let edited = std::fs::read_to_string(&exec_path).unwrap().replace(
             "\"description\": \"\"",
             &format!("\"description\": \"run with api_key={TYPED_PASSWORD}\""),
@@ -6443,7 +6887,7 @@ files: Vec::new(), media: false, };
             (
                 ProjectRepositoryResourceKind::QuickExec,
                 "qe-1",
-                "kronn/quick-execs/lint.yaml",
+                "kronn/quick-execs/lint/exec.json",
             ),
         ];
         for (kind, id, path) in cases {
@@ -7659,6 +8103,944 @@ files: Vec::new(), media: false, };
         published.0.data.expect("published").slug
     }
 
+    /// The folder a project chose holds what it publishes next, never what is there already.
+    #[tokio::test]
+    async fn a_project_publishes_below_the_folder_it_chose() {
+        let kind = ProjectRepositoryResourceKind::QuickExec;
+        let root = tempfile::tempdir().unwrap();
+        git(root.path(), &["init", "-q"]);
+        let state = test_state();
+        seed_project(&state, mk_project("project-1", root.path())).await;
+        state
+            .db
+            .with_conn(|conn| {
+                let exec = sample_exec("project-1");
+                crate::db::quick_execs::insert_quick_exec(conn, &exec)?;
+                let later = QuickExec {
+                    id: "qe-2".into(),
+                    name: "Later".into(),
+                    ..exec
+                };
+                crate::db::quick_execs::insert_quick_exec(conn, &later)
+            })
+            .await
+            .unwrap();
+        let save = |folder: &str| {
+            save_repository_settings(
+                State(state.clone()),
+                AxumPath("project-1".into()),
+                Json(ProjectRepositorySettings {
+                    base_folder: folder.into(),
+                    publish_on_save: false,
+                }),
+            )
+        };
+        publish_kind(&state, "project-1", kind, "qe-1").await;
+        for refused in ["../out", "/etc", "a/.git", "C:\\x", "a/./b"] {
+            assert!(save(refused).await.0.data.is_none(), "{refused}");
+        }
+        let saved = save(" team\\shared/ ").await.0.data.unwrap();
+        assert_eq!(saved.base_folder, "team/shared");
+
+        let listing = list_resources(&state, "project-1").await;
+        assert_eq!(listing.settings, saved);
+        let of = |id: &str| listing.resources.iter().find(|item| item.id == id).unwrap();
+        assert_eq!(of("qe-1").status, ProjectRepositoryResourceStatus::UpToDate);
+        let there = "team/shared/quick-execs/later/exec.json".to_string();
+        assert!(of("qe-2").write_preview.contains(&there));
+        publish_kind(&state, "project-1", kind, "qe-2").await;
+        publish_kind(&state, "project-1", kind, "qe-1").await;
+        assert!(root.path().join(there).is_file());
+        assert!(root
+            .path()
+            .join("kronn/quick-execs/lint/exec.json")
+            .is_file());
+        let index = std::fs::read_to_string(root.path().join("kronn/INDEX.md")).unwrap();
+        assert!(
+            index.contains("`team/shared/quick-execs/later/exec.json`"),
+            "{index}"
+        );
+    }
+
+    async fn publish_saved(state: &crate::AppState) {
+        super::super::resource_republish::republish_saved(&state.db, &CancellationToken::new())
+            .await;
+    }
+
+    async fn set_command(state: &crate::AppState, id: &str, command: &str) {
+        let (id, command) = (id.to_string(), command.to_string());
+        state
+            .db
+            .with_conn(move |conn| {
+                let mut exec = crate::db::quick_execs::get_quick_exec(conn, &id)?.unwrap();
+                exec.command = command;
+                crate::db::quick_execs::update_quick_exec(conn, &exec)
+            })
+            .await
+            .unwrap();
+    }
+
+    /// On save, only what the repository holds as Kronn left it is written again.
+    #[tokio::test]
+    async fn a_save_publishes_again_only_what_nobody_else_changed() {
+        let kind = ProjectRepositoryResourceKind::QuickExec;
+        let root = tempfile::tempdir().unwrap();
+        git(root.path(), &["init", "-q"]);
+        let state = test_state();
+        seed_project(&state, mk_project("project-1", root.path())).await;
+        let never = QuickExec {
+            id: "qe-2".into(),
+            name: "Later".into(),
+            ..sample_exec("project-1")
+        };
+        state
+            .db
+            .with_conn(move |conn| {
+                crate::db::quick_execs::insert_quick_exec(conn, &sample_exec("project-1"))?;
+                crate::db::quick_execs::insert_quick_exec(conn, &never)
+            })
+            .await
+            .unwrap();
+        publish_kind(&state, "project-1", kind, "qe-1").await;
+        let file = root.path().join("kronn/quick-execs/lint/exec.json");
+        let text = || std::fs::read_to_string(&file).unwrap();
+        let first = text();
+
+        // Off, as it starts: nothing is written.
+        set_command(&state, "qe-1", "eslint-one").await;
+        publish_saved(&state).await;
+        assert_eq!(text(), first);
+
+        let raised = state.db.resource_changes().raised();
+        let _ = save_repository_settings(
+            State(state.clone()),
+            AxumPath("project-1".into()),
+            Json(ProjectRepositorySettings {
+                publish_on_save: true,
+                ..Default::default()
+            }),
+        )
+        .await;
+        assert!(state.db.resource_changes().raised() > raised);
+        let row = |listing: ProjectRepositoryResources| {
+            let mut rows = listing.resources.into_iter();
+            rows.find(|item| item.id == "qe-1").unwrap()
+        };
+
+        // A merge in progress owns the files.
+        let merging = root.path().join(".git/MERGE_HEAD");
+        std::fs::write(&merging, "").unwrap();
+        publish_saved(&state).await;
+        assert_eq!(text(), first);
+        std::fs::remove_file(merging).unwrap();
+
+        // A file they share was edited by hand: nothing is written, and the panel says why.
+        let index = root.path().join("kronn/INDEX.md");
+        let kept = std::fs::read(&index).unwrap();
+        std::fs::write(&index, "mine").unwrap();
+        publish_saved(&state).await;
+        assert_eq!(text(), first);
+        let refused = row(list_resources(&state, "project-1").await);
+        assert_eq!(refused.status, ProjectRepositoryResourceStatus::KronnNewer);
+        let why = refused.publish_on_save_error.unwrap();
+        assert!(why.contains("INDEX.md"), "{why}");
+        std::fs::write(&index, kept).unwrap();
+
+        publish_saved(&state).await;
+        assert!(text().contains("eslint-one"), "{}", text());
+        let done = row(list_resources(&state, "project-1").await);
+        assert_eq!(done.publish_on_save_error, None);
+        assert!(!root.path().join("kronn/quick-execs/later").exists());
+        let raised = state.db.resource_changes().raised();
+        publish_saved(&state).await;
+        assert_eq!(state.db.resource_changes().raised(), raised, "it settles");
+
+        // Both sides changed: the file stays, and the panel asks the person.
+        let by_hand = text().replace("eslint-one", "by-hand");
+        std::fs::write(&file, &by_hand).unwrap();
+        set_command(&state, "qe-1", "eslint-two").await;
+        publish_saved(&state).await;
+        assert_eq!(text(), by_hand);
+        let both = row(list_resources(&state, "project-1").await);
+        assert_eq!(both.status, ProjectRepositoryResourceStatus::Conflict);
+
+        // The branch no longer holds it: that would be a first publication.
+        std::fs::remove_dir_all(root.path().join("kronn")).unwrap();
+        publish_saved(&state).await;
+        assert!(!root.path().join("kronn").exists());
+    }
+
+    /// A merge that ends writes nothing in the database: the running task looks again.
+    #[tokio::test]
+    async fn a_save_held_back_by_a_merge_is_published_once_it_ends() {
+        let kind = ProjectRepositoryResourceKind::QuickExec;
+        let root = tempfile::tempdir().unwrap();
+        git(root.path(), &["init", "-q"]);
+        let state = test_state();
+        seed_project(&state, mk_project("project-1", root.path())).await;
+        state
+            .db
+            .with_conn(|conn| {
+                let settings = ProjectRepositorySettings {
+                    publish_on_save: true,
+                    ..Default::default()
+                };
+                crate::db::repository_resources::save_settings(conn, "project-1", &settings)?;
+                crate::db::quick_execs::insert_quick_exec(conn, &sample_exec("project-1"))
+            })
+            .await
+            .unwrap();
+        publish_kind(&state, "project-1", kind, "qe-1").await;
+        set_command(&state, "qe-1", "eslint-one").await;
+        let merging = root.path().join(".git/MERGE_HEAD");
+        std::fs::write(&merging, "").unwrap();
+        let lock = root.path().join("kronn/kronn.lock");
+        let whole = std::fs::read(&lock).unwrap();
+        std::fs::write(&lock, "<<<<<<< HEAD").unwrap();
+
+        let shutdown = CancellationToken::new();
+        let progress = std::sync::Arc::new(Progress::default());
+        let task = resource_prewarm::spawn_with(
+            state.db.clone(),
+            shutdown.clone(),
+            fast_timings(),
+            progress.clone(),
+        );
+        wait_until("the first run", || {
+            progress.passes.load(std::sync::atomic::Ordering::Acquire) >= 1
+        })
+        .await;
+        let file = root.path().join("kronn/quick-execs/lint/exec.json");
+        let written = || {
+            std::fs::read_to_string(&file)
+                .unwrap()
+                .contains("eslint-one")
+        };
+        assert!(!written());
+        std::fs::write(&lock, whole).unwrap();
+        std::fs::remove_file(merging).unwrap();
+        wait_until("the held back save", written).await;
+        shutdown.cancel();
+        task.await.unwrap();
+    }
+
+    /// The lock a publication writes from is the one that decides, whatever was read before.
+    #[test]
+    fn a_publication_over_an_entry_that_left_writes_nothing() {
+        use crate::core::repository_resources as repository;
+        let root = tempfile::tempdir().unwrap();
+        let mut exec = sample_exec("project-1");
+        let rendered = repository::render_quick_exec(&exec, "lint").unwrap();
+        let entry = repository::publish(root.path(), "key", rendered, "kronn/", false).unwrap();
+        exec.command = "other".into();
+        let again = || {
+            let rendered = repository::render_quick_exec(&exec, "lint").unwrap();
+            repository::publish_over(root.path(), "key", rendered, "kronn/", false, Some(&entry))
+        };
+        std::fs::remove_dir_all(root.path().join("kronn")).unwrap();
+        assert!(again().is_err());
+        assert!(!root.path().join("kronn").exists());
+    }
+
+    /// An Artifact's new data waits for its next save; its page does not.
+    #[tokio::test]
+    async fn an_artifact_is_published_again_for_its_page_not_for_its_data() {
+        let kind = ProjectRepositoryResourceKind::Artifact;
+        let root = tempfile::tempdir().unwrap();
+        git(root.path(), &["init", "-q"]);
+        let state = test_state();
+        seed_project(&state, mk_project("project-1", root.path())).await;
+        let id = state
+            .db
+            .with_conn(move |conn| {
+                let settings = ProjectRepositorySettings {
+                    publish_on_save: true,
+                    ..Default::default()
+                };
+                crate::db::repository_resources::save_settings(conn, "project-1", &settings)?;
+                let key = crate::db::resource_identities::project_key(conn, Some("project-1"))?;
+                let document = crate::core::repository_resources::RepositoryDocument {
+                    schema_version: 1,
+                    kind,
+                    slug: "sales".into(),
+                    updated_at: Utc::now(),
+                    requires: vec![],
+                    resource: serde_json::json!({
+                        "id": "foreign-page", "title": "Sales", "slug": "sales",
+                        "html": "<p>one</p>", "created_by_agent": null, "datasets": []
+                    }),
+                    redacted_fields: vec![],
+                };
+                let id = import_document(conn, "project-1", &key, &document)?;
+                let dataset =
+                    serde_json::json!({"name": "total", "kind": "snapshot", "initial": 1});
+                crate::db::live_pages::add_live_page_dataset(
+                    conn,
+                    &id,
+                    &serde_json::from_value(dataset)?,
+                )?;
+                Ok(id)
+            })
+            .await
+            .unwrap();
+        publish_kind(&state, "project-1", kind, &id).await;
+        let lock = || std::fs::read(root.path().join("kronn/kronn.lock")).unwrap();
+        let first = lock();
+
+        let page = id.clone();
+        state
+            .db
+            .with_conn(move |conn| {
+                let request = serde_json::json!({
+                    "writes": [{"dataset": "total", "operation": "replace", "value": 2}]
+                });
+                crate::db::live_pages::publish_live_page(
+                    conn,
+                    &page,
+                    &serde_json::from_value(request)?,
+                )
+            })
+            .await
+            .unwrap();
+        publish_saved(&state).await;
+        assert_eq!(lock(), first);
+
+        state
+            .db
+            .with_conn(move |conn| {
+                crate::db::live_pages::update_live_page_html(conn, &id, "<p>two</p>", None)
+            })
+            .await
+            .unwrap();
+        publish_saved(&state).await;
+        let html = root.path().join("kronn/artifacts/sales/page/index.html");
+        assert_eq!(std::fs::read_to_string(html).unwrap(), "<p>two</p>");
+    }
+
+    #[test]
+    fn new_data_alone_is_not_a_save_of_an_artifact() {
+        let page = |html: &str, value: i32| {
+            without_data(&serde_json::json!({"html": html, "datasets": [
+                {"name": "sales", "schema": null, "has_current": true, "current": value,
+                 "points": [value], "updated_at": value}
+            ]}))
+        };
+        assert_eq!(page("a", 1), page("a", 2));
+        assert_ne!(page("a", 1), page("b", 1));
+        assert_eq!(page("a", 1)["datasets"][0]["name"], "sales");
+    }
+
+    /// The preview names the files a changed resource leaves as well as its new ones.
+    #[tokio::test]
+    async fn the_preview_of_a_changed_resource_names_what_it_adds_and_removes() {
+        let kind = ProjectRepositoryResourceKind::QuickExec;
+        let root = tempfile::tempdir().unwrap();
+        git(root.path(), &["init", "-q"]);
+        let state = test_state();
+        seed_project(&state, mk_project("project-1", root.path())).await;
+        let mut exec = sample_exec("project-1");
+        (exec.command, exec.args) = ("sh".into(), vec!["-c".into(), "date".into()]);
+        let mut changed = exec.clone();
+        (changed.command, changed.args) = ("python3".into(), vec!["-c".into(), "1".into()]);
+        state
+            .db
+            .with_conn(move |conn| crate::db::quick_execs::insert_quick_exec(conn, &exec))
+            .await
+            .unwrap();
+        publish_kind(&state, "project-1", kind, "qe-1").await;
+        state
+            .db
+            .with_conn(move |conn| crate::db::quick_execs::update_quick_exec(conn, &changed))
+            .await
+            .unwrap();
+        let item = list_resources(&state, "project-1")
+            .await
+            .resources
+            .remove(0);
+        for file in ["script.sh", "script.py", "exec.json"] {
+            let path = format!("kronn/quick-execs/lint/{file}");
+            assert!(
+                item.write_preview.contains(&path),
+                "{path}: {:?}",
+                item.write_preview
+            );
+        }
+    }
+
+    /// Puts `rendered` in one file, where the folder of `slug` is; gives its path.
+    fn as_an_older_kronn_left_it(
+        root: &std::path::Path,
+        slug: &str,
+        rendered: &crate::core::repository_resources::RenderedRepositoryResource,
+    ) -> String {
+        use crate::core::repository_resources as repository;
+        let mut lock = repository::load_lock(root).unwrap().unwrap();
+        let mut all = lock.resources.iter_mut();
+        let entry = all.find(|entry| entry.slug == slug).unwrap();
+        for path in std::mem::take(&mut entry.paths) {
+            std::fs::remove_file(root.join(&path)).unwrap();
+            lock.files.remove(&path);
+        }
+        let (old, bytes) = rendered.files.iter().next().unwrap();
+        std::fs::write(root.join(old), bytes).unwrap();
+        lock.files.insert(old.clone(), repository::sha256(bytes));
+        entry.paths = vec![old.clone()];
+        std::fs::write(
+            root.join(repository::LOCK_PATH),
+            serde_json::to_vec_pretty(&lock).unwrap(),
+        )
+        .unwrap();
+        old.clone()
+    }
+
+    /// A parent an older Kronn wrote in one file, a child renamed and published in the new
+    /// shape since: both are found, and moving the parent to a folder approves nothing.
+    #[tokio::test]
+    async fn an_old_workflow_finds_its_renamed_child_and_still_asks_for_approval() {
+        let kind = ProjectRepositoryResourceKind::Workflow;
+        let root = tempfile::tempdir().unwrap();
+        git(root.path(), &["init", "-q"]);
+        let origin = test_state();
+        seed_project(&origin, mk_project("project-1", root.path())).await;
+        let work = serde_json::json!([{"name": "work", "step_type": {"type": "Agent"},
+            "prompt_template": "Work"}]);
+        let parent = serde_json::json!([
+            {"name": "chain", "step_type": {"type": "TriggerWorkflow"},
+             "sub_workflow_id": "ref:workflow:child-target"},
+            {"name": "say", "step_type": {"type": "Agent"},
+             "prompt_template": "See {{ref:workflow:child-target}}"}]);
+        let parent = sample_workflow_json("wf-parent", "Parent", "project-1", parent);
+        let mut child = sample_workflow_json("wf-child", "Child Target", "project-1", work);
+        let (one, two) = (parent.clone(), child.clone());
+        origin
+            .db
+            .with_conn(move |conn| {
+                crate::db::workflows::insert_workflow(conn, &two)?;
+                crate::db::workflows::insert_workflow(conn, &one)
+            })
+            .await
+            .unwrap();
+        let child_slug = publish_kind(&origin, "project-1", kind, "wf-child").await;
+        let parent_slug = publish_kind(&origin, "project-1", kind, "wf-parent").await;
+        child.name = "Renamed".into();
+        origin
+            .db
+            .with_conn(move |conn| crate::db::workflows::update_workflow(conn, &child))
+            .await
+            .unwrap();
+        assert_eq!(
+            publish_kind(&origin, "project-1", kind, "wf-child").await,
+            child_slug
+        );
+        let rendered =
+            crate::core::repository_resources::render_workflow(&parent, &parent_slug).unwrap();
+        let old = as_an_older_kronn_left_it(root.path(), &parent_slug, &rendered);
+
+        let blank = test_state();
+        seed_project(&blank, mk_project("project-2", root.path())).await;
+        let child_id = import_kind(&blank, "project-2", kind, &child_slug)
+            .await
+            .unwrap();
+        let parent_id = import_kind(&blank, "project-2", kind, &parent_slug)
+            .await
+            .unwrap();
+        let read = |id: String| {
+            let read = move |conn: &_| crate::db::workflows::get_workflow(conn, &id);
+            blank.db.with_conn(read)
+        };
+        let imported = read(parent_id.clone()).await.unwrap().unwrap();
+        assert_eq!(
+            imported.steps[0].sub_workflow_id.as_deref(),
+            Some(child_id.as_str())
+        );
+        let (run, project) = (imported.clone(), "project-2");
+        let named = blank.db.with_conn(move |conn| {
+            crate::core::resource_refs::resolve_template_references(conn, &run, Some(project))
+        });
+        let named = named.await.unwrap();
+        assert!(named.values().any(|id| *id == child_id), "{named:?}");
+        assert_eq!(read(child_id).await.unwrap().unwrap().name, "Renamed");
+
+        let row = || async {
+            let listed = list_resources(&blank, "project-2").await.resources;
+            listed.into_iter().find(|row| row.id == parent_id).unwrap()
+        };
+        assert!(row().await.approval_required);
+        let runs = || {
+            let workflow = imported.clone();
+            blank.db.with_conn(move |conn| {
+                crate::core::repository_resources::ensure_workflow_execution_approved(
+                    conn, &workflow,
+                )
+                .map_err(anyhow::Error::msg)
+            })
+        };
+        publish_kind(&blank, "project-2", kind, &parent_id).await;
+        assert!(!root.path().join(old).exists());
+        let moved = row().await;
+        assert!(moved.repository_paths[0].contains("/parent/"));
+        assert!(moved.approval_required && !moved.approved);
+        assert!(runs().await.is_err());
+        let approved = approve_repository_resource(
+            State(blank.clone()),
+            AxumPath("project-2".to_string()),
+            None,
+            None,
+            Json(crate::models::ApproveProjectRepositoryResourceRequest {
+                kind,
+                id: parent_id.clone(),
+            }),
+        )
+        .await;
+        assert!(approved.0.data.is_some(), "{:?}", approved.0.error);
+        assert!(!row().await.approval_required);
+        runs().await.expect("approved for execution");
+    }
+
+    /// One resource that cannot be published on save does not hold the others back.
+    #[tokio::test]
+    async fn a_save_that_is_refused_stops_no_other() {
+        let kind = ProjectRepositoryResourceKind::QuickExec;
+        let root = tempfile::tempdir().unwrap();
+        git(root.path(), &["init", "-q"]);
+        let state = test_state();
+        seed_project(&state, mk_project("project-1", root.path())).await;
+        state
+            .db
+            .with_conn(|conn| {
+                let settings = ProjectRepositorySettings {
+                    publish_on_save: true,
+                    ..Default::default()
+                };
+                crate::db::repository_resources::save_settings(conn, "project-1", &settings)?;
+                for (id, name) in [("qe-1", "Lint"), ("qe-2", "Later")] {
+                    let exec = QuickExec {
+                        id: id.into(),
+                        name: name.into(),
+                        ..sample_exec("project-1")
+                    };
+                    crate::db::quick_execs::insert_quick_exec(conn, &exec)?;
+                }
+                Ok(())
+            })
+            .await
+            .unwrap();
+        publish_kind(&state, "project-1", kind, "qe-1").await;
+        publish_kind(&state, "project-1", kind, "qe-2").await;
+        // It gets a script whose name someone else's file holds.
+        let theirs = root.path().join("kronn/quick-execs/lint/script.py");
+        std::fs::write(&theirs, "mine").unwrap();
+        state
+            .db
+            .with_conn(|conn| {
+                let mut exec = crate::db::quick_execs::get_quick_exec(conn, "qe-1")?.unwrap();
+                exec.command = "python3".into();
+                exec.args = vec!["-c".into(), "print(1)".into()];
+                crate::db::quick_execs::update_quick_exec(conn, &exec)
+            })
+            .await
+            .unwrap();
+        set_command(&state, "qe-2", "eslint-two").await;
+        publish_saved(&state).await;
+        let listed = list_resources(&state, "project-1").await.resources;
+        let of = |id: &str| listed.iter().find(|row| row.id == id).unwrap();
+        assert_eq!(of("qe-2").status, ProjectRepositoryResourceStatus::UpToDate);
+        assert_eq!(of("qe-2").publish_on_save_error, None);
+        let refused = of("qe-1");
+        assert_eq!(refused.status, ProjectRepositoryResourceStatus::KronnNewer);
+        let why = refused.publish_on_save_error.as_deref().unwrap();
+        assert!(why.contains("script.py"), "{why}");
+        assert_eq!(std::fs::read_to_string(theirs).unwrap(), "mine");
+    }
+
+    /// Two Kronns on one repository: the first publishes again what an older Kronn wrote in
+    /// one file, the second neither sees a conflict nor loses its approval.
+    #[tokio::test]
+    async fn a_resource_moved_to_a_folder_changes_nothing_for_the_other_kronn() {
+        use crate::core::repository_resources as repository;
+        let kind = ProjectRepositoryResourceKind::QuickExec;
+        let root = tempfile::tempdir().unwrap();
+        git(root.path(), &["init", "-q"]);
+        let first = test_state();
+        seed_project(&first, mk_project("project-1", root.path())).await;
+        let exec = sample_exec("project-1");
+        let rendered = repository::render_quick_exec(&exec, "lint").unwrap();
+        first
+            .db
+            .with_conn(move |conn| crate::db::quick_execs::insert_quick_exec(conn, &exec))
+            .await
+            .unwrap();
+        let slug = publish_kind(&first, "project-1", kind, "qe-1").await;
+
+        let old = &as_an_older_kronn_left_it(root.path(), "lint", &rendered);
+
+        let second = test_state();
+        seed_project(&second, mk_project("project-2", root.path())).await;
+        let id = import_kind(&second, "project-2", kind, &slug)
+            .await
+            .unwrap();
+        let approved = approve_repository_resource(
+            State(second.clone()),
+            AxumPath("project-2".to_string()),
+            None,
+            None,
+            Json(crate::models::ApproveProjectRepositoryResourceRequest {
+                kind,
+                id: id.clone(),
+            }),
+        )
+        .await;
+        assert!(approved.0.data.is_some(), "{:?}", approved.0.error);
+        let before = list_resources(&second, "project-2")
+            .await
+            .resources
+            .remove(0);
+        assert_eq!(before.repository_paths, std::slice::from_ref(old));
+        assert!(before.approved && !before.approval_required);
+        let first_side = list_resources(&first, "project-1")
+            .await
+            .resources
+            .remove(0);
+        for path in [old.as_str(), "kronn/quick-execs/lint/exec.json"] {
+            assert!(
+                first_side.write_preview.contains(&path.to_string()),
+                "{path}"
+            );
+        }
+
+        publish_kind(&first, "project-1", kind, "qe-1").await;
+        assert!(!root.path().join(old).exists());
+        let after = list_resources(&second, "project-2")
+            .await
+            .resources
+            .remove(0);
+        assert_eq!(after.id, id);
+        assert!(after.repository_paths[0].ends_with("lint/exec.json"));
+        assert_eq!(after.status, before.status);
+        assert!(after.approved && !after.approval_required);
+        assert_eq!(after.repository_fingerprint, before.repository_fingerprint);
+        assert_eq!(after.kronn_fingerprint, before.kronn_fingerprint);
+    }
+
+    async fn add_connections(state: &crate::AppState, labels: &'static [(&str, &str)]) {
+        state
+            .db
+            .with_conn(move |conn| {
+                conn.execute(
+                    "INSERT OR IGNORE INTO mcp_servers (id, name, transport, source)
+                     VALUES ('mcp-github', 'GitHub', '\"ApiOnly\"', '\"Manual\"')",
+                    [],
+                )?;
+                for (id, label) in labels {
+                    let config: crate::models::McpConfig =
+                        serde_json::from_value(serde_json::json!({
+                            "id": id, "server_id": "mcp-github", "label": label, "env_keys": [],
+                            "env_encrypted": "", "args_override": null, "is_global": true,
+                            "include_general": true, "project_ids": []}))?;
+                    crate::db::mcps::insert_config(conn, &config)?;
+                }
+                Ok(())
+            })
+            .await
+            .unwrap();
+    }
+
+    /// Two Kronns, two accounts of one plugin each: the file says their names, each Kronn
+    /// runs on its own, and an approval follows the account that runs.
+    #[tokio::test]
+    async fn a_published_workflow_names_its_connections_and_each_kronn_keeps_its_own() {
+        let kind = ProjectRepositoryResourceKind::Workflow;
+        let root = tempfile::tempdir().unwrap();
+        git(root.path(), &["init", "-q"]);
+        let call = |name: &str, config: &str| {
+            serde_json::json!({"id": format!("step-{name}"), "name": name,
+                "step_type": {"type": "ApiCall"}, "agent": "ClaudeCode", "prompt_template": "",
+                "mode": {"type": "Normal"}, "api_plugin_slug": "mcp-github",
+                "api_config_id": config, "api_endpoint_path": "/user", "api_method": "GET"})
+        };
+        let steps = serde_json::json!([call("read", "a-read"), call("write", "a-write")]);
+        let first = test_state();
+        seed_project(&first, mk_project("project-1", root.path())).await;
+        add_connections(&first, &[("a-read", "read"), ("a-write", "write")]).await;
+        let workflow = sample_workflow_json("wf-1", "Reviews", "project-1", steps);
+        first
+            .db
+            .with_conn(move |conn| crate::db::workflows::insert_workflow(conn, &workflow))
+            .await
+            .unwrap();
+        let slug = publish_kind(&first, "project-1", kind, "wf-1").await;
+        let text = || {
+            let lock = crate::core::repository_resources::load_lock(root.path());
+            let paths = lock.unwrap().unwrap().resources.remove(0).paths;
+            let read = |path: &String| std::fs::read_to_string(root.path().join(path)).unwrap();
+            paths.iter().map(read).collect::<String>()
+        };
+        assert!(text().contains("mcp-github/read") && text().contains("mcp-github/write"));
+        assert!(!text().contains("a-read"));
+
+        let second = test_state();
+        seed_project(&second, mk_project("project-2", root.path())).await;
+        add_connections(&second, &[("b-read", "read"), ("b-other", "other")]).await;
+        let id = import_kind(&second, "project-2", kind, &slug)
+            .await
+            .unwrap();
+        let configs = |state: crate::AppState, id: String| async move {
+            let read = state
+                .db
+                .with_conn(move |conn| crate::db::workflows::get_workflow(conn, &id));
+            let steps = read.await.unwrap().unwrap().steps;
+            steps
+                .into_iter()
+                .map(|step| step.api_config_id.unwrap())
+                .collect::<Vec<_>>()
+        };
+        // « write » is not « other »: it stays to choose.
+        assert_eq!(
+            configs(second.clone(), id.clone()).await,
+            ["b-read", "mcp-github/write"]
+        );
+        let set = |config: &'static str| {
+            let (state, id) = (second.clone(), id.clone());
+            async move {
+                state
+                    .db
+                    .with_conn(move |conn| {
+                        let mut item = crate::db::workflows::get_workflow(conn, &id)?.unwrap();
+                        item.steps[1].api_config_id = Some(config.into());
+                        crate::db::workflows::update_workflow(conn, &item)
+                    })
+                    .await
+                    .unwrap();
+            }
+        };
+        let row = || async {
+            let mut listed = list_resources(&second, "project-2").await;
+            listed.resources.remove(0)
+        };
+        let approve = || async {
+            let request = crate::models::ApproveProjectRepositoryResourceRequest {
+                kind,
+                id: id.clone(),
+            };
+            let project = AxumPath("project-2".to_string());
+            let state = State(second.clone());
+            let done = approve_repository_resource(state, project, None, None, Json(request));
+            assert!(done.await.0.data.is_some());
+        };
+        set("b-other").await;
+        approve().await;
+        assert!(row().await.approved);
+
+        // Another name for the same account changes nothing; another account does.
+        second
+            .db
+            .with_conn(|conn| {
+                let sql = "UPDATE mcp_configs SET label = 'renamed' WHERE id = 'b-other'";
+                Ok(conn.execute(sql, [])?)
+            })
+            .await
+            .unwrap();
+        assert!(row().await.approved);
+        let before = text();
+        publish_kind(&second, "project-2", kind, &id).await;
+        let same = |text: &str| text.matches("mcp-github/write").count();
+        assert_eq!(
+            same(&text()),
+            same(&before),
+            "the file keeps the name it gave"
+        );
+        set("b-read").await;
+        assert!(row().await.approval_required);
+        set("b-other").await;
+        assert!(row().await.approved);
+
+        // An update from the repository keeps the account of this Kronn.
+        first
+            .db
+            .with_conn(|conn| {
+                let mut item = crate::db::workflows::get_workflow(conn, "wf-1")?.unwrap();
+                item.steps[1].api_endpoint_path = Some("/orgs".into());
+                crate::db::workflows::update_workflow(conn, &item)
+            })
+            .await
+            .unwrap();
+        let published = publish_repository_resource(
+            State(first.clone()),
+            AxumPath("project-1".to_string()),
+            Json(PublishProjectRepositoryResourceRequest {
+                kind,
+                id: "wf-1".into(),
+                overwrite_repository_changes: true,
+            }),
+        );
+        assert!(published.await.0.data.is_some());
+        import_kind(&second, "project-2", kind, &slug)
+            .await
+            .unwrap();
+        assert_eq!(
+            configs(second.clone(), id.clone()).await,
+            ["b-read", "b-other"]
+        );
+    }
+
+    /// A repository written before files named connections: neither side is said to have
+    /// changed, and the next publish names them.
+    #[tokio::test]
+    async fn a_file_that_holds_an_id_of_before_is_up_to_date_until_it_is_published_again() {
+        use crate::core::repository_resources as repository;
+        let kind = ProjectRepositoryResourceKind::QuickApi;
+        let root = tempfile::tempdir().unwrap();
+        git(root.path(), &["init", "-q"]);
+        let state = test_state();
+        seed_project(&state, mk_project("project-1", root.path())).await;
+        add_connections(&state, &[("a-read", "read")]).await;
+        let api: QuickApi = serde_json::from_value(serde_json::json!({
+            "id": "qa-1", "name": "Issues", "icon": "x", "description": "", "variables": [],
+            "api_plugin_slug": "mcp-github", "api_config_id": "a-read",
+            "api_endpoint_path": "/issues", "api_method": "GET", "project_id": "project-1",
+            "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z"}))
+        .unwrap();
+        let old = repository::render_quick_api(&api, "issues").unwrap();
+        let hash = old.hash.clone();
+        state
+            .db
+            .with_conn(move |conn| {
+                crate::db::quick_apis::insert_quick_api(conn, &api)?;
+                let key = crate::db::resource_identities::project_key(conn, Some("project-1"))?;
+                let kind = kind.identity_kind();
+                let at = "2026-01-01T00:00:00+00:00";
+                crate::db::resource_identities::upsert_at(conn, &key, kind, "issues", "qa-1", at)?;
+                crate::db::repository_resources::upsert_alignment(
+                    conn, &key, kind, "issues", "qa-1", &hash, &hash, at, false,
+                )?;
+                repository::publish(root_of(conn)?.as_path(), &key, old, "kronn/", false)
+                    .map_err(anyhow::Error::msg)?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let row = list_resources(&state, "project-1")
+            .await
+            .resources
+            .remove(0);
+        assert_eq!(row.status, ProjectRepositoryResourceStatus::UpToDate);
+        publish_kind(&state, "project-1", kind, "qa-1").await;
+        let row = list_resources(&state, "project-1")
+            .await
+            .resources
+            .remove(0);
+        assert_eq!(row.status, ProjectRepositoryResourceStatus::UpToDate);
+        let read = |path: &String| std::fs::read_to_string(root.path().join(path)).unwrap();
+        let text: String = row.repository_paths.iter().map(read).collect();
+        assert!(
+            text.contains("mcp-github/read") && !text.contains("a-read"),
+            "{text}"
+        );
+    }
+
+    fn root_of(conn: &rusqlite::Connection) -> anyhow::Result<std::path::PathBuf> {
+        let project = crate::db::projects::get_project(conn, "project-1")?.unwrap();
+        Ok(crate::core::scanner::resolve_host_path(&project.path))
+    }
+
+    /// The README of a published folder keeps the text and the language people gave it, from a
+    /// Kronn to another, and is no part of the resource.
+    #[tokio::test]
+    async fn the_readme_of_a_published_folder_keeps_what_people_wrote() {
+        const README: &str = "kronn/quick-execs/lint/README.md";
+        let kind = ProjectRepositoryResourceKind::QuickExec;
+        let root = tempfile::tempdir().unwrap();
+        git(root.path(), &["init", "-q"]);
+        let first = test_state();
+        seed_project(&first, mk_project("project-1", root.path())).await;
+        let exec = sample_exec("project-1");
+        first
+            .db
+            .with_conn(move |conn| {
+                crate::db::quick_execs::insert_quick_exec(conn, &exec)?;
+                let kept = crate::core::bundle_readme::Kept {
+                    language: "fr".into(),
+                    around: Default::default(),
+                };
+                crate::db::export_readmes::set(conn, "quick_exec", "qe-1", &kept)
+            })
+            .await
+            .unwrap();
+        let only = |state: crate::AppState, project: &'static str| async move {
+            list_resources(&state, project).await.resources.remove(0)
+        };
+        let before = only(first.clone(), "project-1").await;
+        assert!(before.write_preview.contains(&README.to_string()));
+        assert_eq!(before.readme, None);
+        let slug = publish_kind(&first, "project-1", kind, "qe-1").await;
+        let readme = root.path().join(README);
+        let read = || std::fs::read_to_string(&readme).unwrap();
+        let generated = read();
+        assert!(generated.contains("## Importer"), "{generated}");
+        let lock = crate::core::repository_resources::load_lock(root.path())
+            .unwrap()
+            .unwrap();
+        assert!(!lock.files.contains_key(README));
+        assert!(!lock.resources[0].paths.contains(&README.to_string()));
+
+        let edited = format!("# Ours\r\n\n{generated}\nAsk the team.");
+        std::fs::write(&readme, &edited).unwrap();
+        let listed = list_resources(&first, "project-1").await;
+        assert!(listed
+            .uncommitted_managed_paths
+            .contains(&README.to_string()));
+        let now = &listed.resources[0];
+        assert_eq!(now.status, ProjectRepositoryResourceStatus::UpToDate);
+        assert_eq!(now.readme, Some(RepositoryReadmeNote::OwnText));
+
+        // Another Kronn, in another language, takes it and publishes it again.
+        let second = test_state();
+        seed_project(&second, mk_project("project-2", root.path())).await;
+        let id = import_kind(&second, "project-2", kind, &slug)
+            .await
+            .unwrap();
+        publish_kind(&second, "project-2", kind, &id).await;
+        assert_eq!(read(), edited);
+        // A publish takes nothing from the file for the exports of this Kronn, and a branch
+        // without the file gets the block alone, in the same language.
+        let other = edited.replace("# Ours", "# Of this branch");
+        std::fs::write(&readme, &other).unwrap();
+        publish_kind(&second, "project-2", kind, &id).await;
+        assert_eq!(read(), other);
+        let kept = second
+            .db
+            .with_conn({
+                let id = id.clone();
+                move |conn| crate::db::export_readmes::of(conn, "quick_exec", &id, "en")
+            })
+            .await
+            .unwrap();
+        assert_eq!(kept.around.before, "# Ours\r\n\n");
+        std::fs::remove_file(&readme).unwrap();
+        publish_kind(&second, "project-2", kind, &id).await;
+        assert_eq!(read(), generated);
+
+        // One Kronn cannot read without a doubt is left, and the panel says so.
+        for left in ["Ours alone", "<!-- kronn:begin -->\nbroken"] {
+            std::fs::write(&readme, left).unwrap();
+            let now = only(second.clone(), "project-2").await;
+            assert_eq!(now.readme, Some(RepositoryReadmeNote::LeftAlone));
+            assert!(!now.write_preview.contains(&README.to_string()));
+            publish_kind(&second, "project-2", kind, &id).await;
+            assert_eq!(read(), left);
+        }
+        #[cfg(unix)]
+        {
+            let outside = tempfile::tempdir().unwrap();
+            let target = outside.path().join("target.md");
+            std::fs::write(&target, &edited).unwrap();
+            std::fs::remove_file(&readme).unwrap();
+            std::os::unix::fs::symlink(&target, &readme).unwrap();
+            publish_kind(&second, "project-2", kind, &id).await;
+            assert_eq!(std::fs::read_to_string(&target).unwrap(), edited);
+        }
+    }
+
     async fn import_kind(
         state: &crate::AppState,
         project_id: &str,
@@ -7745,7 +9127,7 @@ files: Vec::new(), media: false, };
         .await;
         let file = std::fs::read_to_string(
             root.path()
-                .join(format!("kronn/workflows/{parent_slug}.yaml")),
+                .join(format!("kronn/workflows/{parent_slug}/workflow.json")),
         )
         .unwrap();
         assert!(file.contains("ref:workflow:child-target"), "{file}");
@@ -8079,6 +9461,104 @@ files: Vec::new(), media: false, };
         }
     }
 
+    /// The folder of an export is a bundle too: it is read whole, and any of its files,
+    /// but no other, makes it newer. Moved, it is still the same one.
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn an_exported_folder_is_a_bundle_known_by_all_its_files() {
+        let _data_dir = isolate_config_dir();
+        let state = test_state();
+        let root = bundle_repository();
+        seed_project(&state, mk_project("p-bundles", root.path())).await;
+        let mut export = serde_json::json!({
+            "kind": "kronn.workflow", "version": 4, "exported_at": "2026-12-01T00:00:00Z",
+            "workflow": sample_workflow_json("wf-source", "Relève du soir", "elsewhere", serde_json::json!([
+                {"name": "lire", "step_type": {"type": "Exec"}, "exec_command": "sh", "exec_args": ["-c", "date"]}
+            ])),
+        });
+        export["workflow"]["exec_allowlist"] = serde_json::json!(["sh"]);
+        let commit = || {
+            git(root.path(), &["add", "-A"]);
+            git(root.path(), &["commit", "-q", "-m", "x"]);
+        };
+        let (folder, files) = crate::core::bundle_folder::pack(export).unwrap();
+        for (path, bytes) in &files {
+            write(
+                root.path(),
+                &format!("team/{path}"),
+                std::str::from_utf8(bytes).unwrap(),
+            );
+        }
+        write(
+            root.path(),
+            "artifacts/board/export.json",
+            r#"{"rows": []}"#,
+        );
+        commit();
+        let path = format!("team/{folder}/kronn-workflow.json");
+        let row = || async {
+            let listed = list_resources(&state, "p-bundles").await;
+            assert!(!listed.bundles.iter().any(|b| b.path.contains("board")));
+            listed.bundles.into_iter().find(|b| b.path == path).unwrap()
+        };
+        let found = row().await;
+        assert_eq!(found.name, "Relève du soir");
+        assert_eq!(
+            found.status,
+            ProjectRepositoryResourceStatus::RepositoryOnly
+        );
+
+        let content = bundle_content(&state, "p-bundles", &path).await;
+        let content = content.data.unwrap().content;
+        let read: serde_json::Value = serde_json::from_str(&content).unwrap();
+        assert_eq!(read["workflow"]["steps"][0]["exec_args"][1], "date");
+        let axum::Json(imported) = crate::api::workflows::import_workflow(
+            State(state.clone()),
+            None,
+            None,
+            axum::Json(crate::models::ImportWorkflowRequest {
+                update_copy: None,
+                update_seen: None,
+                content,
+                project_id: Some("p-bundles".into()),
+                skill_choices: vec![],
+                connection_choices: vec![],
+                keep_pasted: None,
+                bundle_origin: Some(crate::models::RepositoryBundleOrigin {
+                    project_id: "p-bundles".into(),
+                    path: path.clone(),
+                }),
+            }),
+        )
+        .await;
+        assert!(imported.success, "{:?}", imported.error);
+        write(root.path(), "team/README.md", "about");
+        commit();
+        assert_eq!(
+            row().await.status,
+            ProjectRepositoryResourceStatus::UpToDate
+        );
+
+        write(
+            root.path(),
+            &format!("team/{folder}/scripts/lire.sh"),
+            "date -u",
+        );
+        commit();
+        assert_eq!(
+            row().await.status,
+            ProjectRepositoryResourceStatus::RepositoryNewer
+        );
+        let content = bundle_content(&state, "p-bundles", &path).await;
+        assert!(content.data.unwrap().content.contains("date -u"));
+
+        std::fs::remove_file(root.path().join(format!("team/{folder}/scripts/lire.sh"))).unwrap();
+        commit();
+        let broken = bundle_content(&state, "p-bundles", &path).await;
+        let error = broken.error.unwrap();
+        assert!(error.contains("scripts/lire.sh"), "{error}");
+    }
+
     /// An import from the panel remembers its bundle: the row then names its
     /// copy, and each side's later change shows, until the copy is deleted.
     #[tokio::test]
@@ -8100,6 +9580,7 @@ files: Vec::new(), media: false, };
             None,
             axum::Json(crate::models::ImportWorkflowRequest {
                 update_copy: None,
+                update_seen: None,
                 content,
                 project_id: Some("p-bundles".into()),
                 skill_choices: vec![],
@@ -8197,22 +9678,33 @@ files: Vec::new(), media: false, };
             .data
             .unwrap()
             .content;
+        let mut request = crate::models::ImportWorkflowRequest {
+            update_copy,
+            update_seen: None,
+            content,
+            project_id: Some("p-bundles".into()),
+            skill_choices: vec![],
+            connection_choices: vec![],
+            keep_pasted: None,
+            bundle_origin: Some(crate::models::RepositoryBundleOrigin {
+                project_id: "p-bundles".into(),
+                path: NIGHTLY.into(),
+            }),
+        };
+        if update_copy.is_some() {
+            // As the dialog does: what it updates is what it was shown.
+            let preview = crate::api::workflows::import_workflow_preview(
+                State(state.clone()),
+                axum::Json(request.clone()),
+            );
+            let preview = preview.await.0.data.unwrap();
+            request.update_seen = preview.existing_copy.map(|copy| copy.seen);
+        }
         crate::api::workflows::import_workflow(
             State(state.clone()),
             None,
             marker,
-            axum::Json(crate::models::ImportWorkflowRequest {
-                update_copy,
-                content,
-                project_id: Some("p-bundles".into()),
-                skill_choices: vec![],
-                connection_choices: vec![],
-                keep_pasted: None,
-                bundle_origin: Some(crate::models::RepositoryBundleOrigin {
-                    project_id: "p-bundles".into(),
-                    path: NIGHTLY.into(),
-                }),
-            }),
+            axum::Json(request),
         )
         .await
         .0
@@ -8236,6 +9728,19 @@ files: Vec::new(), media: false, };
             .unwrap()
     }
 
+    fn nightly_bundle() -> serde_json::Value {
+        serde_json::from_str(&workflow_bundle("Nightly triage", 2)).unwrap()
+    }
+
+    fn nightly_arrival(bundle: &serde_json::Value) -> crate::db::repository_bundles::Arrival<'_> {
+        crate::db::repository_bundles::Arrival {
+            kind: ProjectRepositoryResourceKind::Workflow,
+            project_id: Some("p-bundles"),
+            path: Some(NIGHTLY),
+            bundle,
+        }
+    }
+
     /// Two updates of one copy: what the first checked no longer holds once the
     /// second has rewritten the copy, although the copy keeps its id. The
     /// import's transaction compares that whole state, so the first is refused.
@@ -8252,15 +9757,10 @@ files: Vec::new(), media: false, };
             state
                 .db
                 .with_read_conn(|conn| {
-                    crate::db::repository_bundles::copy_to_update(
-                        conn,
-                        &crate::models::RepositoryBundleOrigin {
-                            project_id: "p-bundles".into(),
-                            path: NIGHTLY.into(),
-                        },
-                        ProjectRepositoryResourceKind::Workflow,
-                        false,
-                    )
+                    let bundle = nightly_bundle();
+                    let known =
+                        crate::db::repository_bundles::known_copy(conn, &nightly_arrival(&bundle))?;
+                    Ok(known.unwrap())
                 })
                 .await
                 .unwrap()
@@ -8275,16 +9775,11 @@ files: Vec::new(), media: false, };
         let again = check(state.clone()).await;
         assert_eq!(again.target_id, copy.id);
         assert_eq!(first.target_id, again.target_id);
-        let recheck = |checked: crate::db::repository_bundles::CopyToUpdate| {
+        let recheck = |checked: crate::db::repository_bundles::KnownCopy| {
             state.db.with_read_conn(move |conn| {
                 crate::db::repository_bundles::recheck(
                     conn,
-                    &crate::models::RepositoryBundleOrigin {
-                        project_id: "p-bundles".into(),
-                        path: NIGHTLY.into(),
-                    },
-                    ProjectRepositoryResourceKind::Workflow,
-                    false,
+                    &nightly_arrival(&nightly_bundle()),
                     &checked,
                 )
             })
@@ -8297,6 +9792,47 @@ files: Vec::new(), media: false, };
         recheck(again)
             .await
             .expect("the state checked now still holds");
+    }
+
+    /// The path holds another workflow now. Confirmed, the copy becomes that one: it is known,
+    /// and leaves, under that identity only.
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn a_path_that_holds_another_workflow_takes_the_copy_over_once_confirmed() {
+        use crate::models::BundleCopyUpdate::{IfUnchanged, Overwrite};
+        let _data_dir = isolate_config_dir();
+        let state = test_state();
+        let root = bundle_repository();
+        seed_project(&state, mk_project("p-bundles", root.path())).await;
+        let copy = import_nightly(&state, None, None).await.data.unwrap();
+        let other = workflow_bundle("Nightly triage", 5).replace("wf-source", "wf-another");
+        write(root.path(), NIGHTLY, &other);
+        git(root.path(), &["commit", "-q", "-am", "another one"]);
+        let refused = import_nightly(&state, Some(IfUnchanged), None).await;
+        assert!(refused.error.unwrap().contains("another object"));
+        let taken = import_nightly(&state, Some(Overwrite), None).await;
+        assert!(taken.success, "{:?}", taken.error);
+        assert_eq!(taken.data.unwrap().id, copy.id);
+        let id = copy.id.clone();
+        let read = state.db.with_read_conn(move |conn| {
+            let first = crate::db::resource_identities::first_ids(
+                conn,
+                &std::collections::BTreeSet::from([id]),
+            )?;
+            let bundle: serde_json::Value = serde_json::from_str(&other)?;
+            let known = crate::db::repository_bundles::known_copy(conn, &nightly_arrival(&bundle))?;
+            // A file of the one before finds nothing.
+            let before = nightly_bundle();
+            let before = crate::db::repository_bundles::Arrival {
+                path: None,
+                ..nightly_arrival(&before)
+            };
+            assert!(crate::db::repository_bundles::known_copy(conn, &before)?.is_none());
+            Ok((first, known.unwrap()))
+        });
+        let (first, known) = read.await.unwrap();
+        assert_eq!(first[&copy.id], "wf-another");
+        assert!(!known.to_confirm(), "{known:?}");
     }
 
     /// A copy moved out of the bundle's project left it: the row offers a new
@@ -8328,7 +9864,7 @@ files: Vec::new(), media: false, };
         assert_eq!(row.status, ProjectRepositoryResourceStatus::RepositoryOnly);
         assert_eq!(row.target_id, None);
         let refused = import_nightly(&state, Some(Overwrite), None).await;
-        assert!(refused.error.unwrap().contains("no longer exists"));
+        assert!(refused.error.unwrap().contains("import it as a new one"));
         let moved = workflow_now(&state, &copy.id).await;
         assert_eq!(moved.project_id, None);
         assert_eq!(
@@ -8384,7 +9920,7 @@ files: Vec::new(), media: false, };
         // Never imported: nothing to update.
         let never = import_nightly(&state, Some(IfUnchanged), None).await;
         assert!(!never.success);
-        assert!(never.error.unwrap().contains("never imported"));
+        assert!(never.error.unwrap().contains("import it as a new one"));
 
         let copy = import_nightly(&state, None, None).await.data.unwrap();
         let id = copy.id.clone();
@@ -8531,6 +10067,7 @@ files: Vec::new(), media: false, };
             None,
             axum::Json(crate::models::ImportWorkflowRequest {
                 update_copy: None,
+                update_seen: None,
                 content: workflow_bundle("Nightly triage", 1),
                 project_id: Some("p-bundles".into()),
                 skill_choices: vec![],
@@ -8578,6 +10115,7 @@ files: Vec::new(), media: false, };
                 None,
                 axum::Json(crate::models::ImportWorkflowRequest {
                     update_copy: None,
+                    update_seen: None,
                     content,
                     project_id: Some(project.into()),
                     skill_choices: vec![],

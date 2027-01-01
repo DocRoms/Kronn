@@ -561,6 +561,8 @@ describe('localizedRefusal (KT-2270)', () => {
     ['workflow_mask_failed', 'Server detail', {}, null],
     ['workflow_run_delete', 'Server detail', {}, null],
     ['workflow_import_file', 'Server detail', {}, null],
+    ['export_folder', 'Server detail', {}, null],
+    ['export_needs_kronn', 'Server detail', { version: '99.0.0' }, '99.0.0'],
     ['workflow_import_version', 'Server detail', { max: '4' }, '4'],
     ['workflow_import_artifact', 'Server detail', {}, null],
     ['workflow_import_origin', 'Server detail', {}, null],

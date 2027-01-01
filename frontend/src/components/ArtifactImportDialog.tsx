@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AlertTriangle, Check, Globe, Loader2, Upload, X } from 'lucide-react';
+import { ImportReadmeNote } from './ImportReadmeNote';
+import { ImportScriptFiles } from './ImportScriptFiles';
+import { AlertTriangle, Check, FolderOpen, Globe, Loader2, Upload, X } from 'lucide-react';
+import { EXPORT_ACCEPT, givenName, pickedFiles, readExport, type GivenFile } from '../lib/exportFiles';
 import { pages, projects as projectsApi } from '../lib/api';
 import { useT } from '../lib/I18nContext';
 import { refusalWithFallback, userError } from '../lib/userError';
@@ -44,6 +47,7 @@ export function ArtifactImportDialog({ onClose, onImported, initialProjectId, in
   // KT-2202 — the repository bundle the content came from, until another file replaces it.
   const [bundleOrigin, setBundleOrigin] = useState<RepositoryBundleOrigin | null>(initialBundle?.origin ?? null);
   const fileInput = useRef<HTMLInputElement>(null);
+  const folderInput = useRef<HTMLInputElement>(null);
   const chooseFile = useRef<HTMLButtonElement>(null);
   const [projectId, setProjectId] = useState(initialProjectId ?? '');
   const [projects, setProjects] = useState<Project[]>([]);
@@ -99,17 +103,17 @@ export function ArtifactImportDialog({ onClose, onImported, initialProjectId, in
     return () => { window.removeEventListener('keydown', keydown); previous?.focus(); };
   }, []);
 
-  const readFile = async (file?: File) => {
-    if (!file || inFlight.current) return;
+  const readFile = async (given: GivenFile[]) => {
+    if (given.length === 0 || inFlight.current) return;
     inFlight.current = true; setBusy(true); setError(null); setPreview(null); setContent(''); setChoices([]); setSkillChoices([]);
     setConnectionPicks({}); setApprovedExecIds([]); setEmbedDecisions({}); setBundleOrigin(null); setNames({});
     try {
-      if (file.size > MAX_BYTES) throw new Error(t('pages.import.tooLarge'));
-      const text = await file.text();
+      if (given.reduce((total, { file }) => total + file.size, 0) > MAX_BYTES) throw new Error(t('pages.import.tooLarge'));
+      const text = await readExport(given);
       const bundle = JSON.parse(text) as { kind?: unknown; version?: unknown };
       if (bundle?.kind !== 'kronn.artifact' || !BUNDLE_VERSIONS.includes(bundle.version as number)) throw new Error(t('pages.import.invalidFile'));
-      setContent(text); setFilename(file.name); setDirty(true);
-    } catch (cause) { setError(userError(cause)); }
+      setContent(text); setFilename(givenName(given)); setDirty(true);
+    } catch (cause) { setError(refusalWithFallback(cause, t, userError(cause))); }
     finally { inFlight.current = false; setBusy(false); }
   };
 
@@ -182,12 +186,18 @@ export function ArtifactImportDialog({ onClose, onImported, initialProjectId, in
       <div className="artifact-import-file">
         <span>{t('pages.import.file')}</span>
         {/* The native input is hidden: the browser draws its own English « Choose File / No file chosen ». */}
-        <input ref={fileInput} type="file" hidden accept="application/json,.json" disabled={busy}
+        <input ref={fileInput} type="file" hidden accept={EXPORT_ACCEPT} disabled={busy}
           aria-label={t('pages.import.file')}
-          onChange={event => { void readFile(event.target.files?.[0]); event.target.value = ''; }} />
+          onChange={event => { void readFile(pickedFiles(event.target.files)); event.target.value = ''; }} />
+        <input ref={folderInput} type="file" hidden webkitdirectory="" disabled={busy}
+          aria-label={t('imp.pickFolder')}
+          onChange={event => { void readFile(pickedFiles(event.target.files)); event.target.value = ''; }} />
         <div className="artifact-import-file-row">
           <button ref={chooseFile} type="button" disabled={busy} onClick={() => fileInput.current?.click()}>
             <Upload size={14} /> {t('pages.import.chooseFile')}
+          </button>
+          <button type="button" disabled={busy} onClick={() => folderInput.current?.click()}>
+            <FolderOpen size={14} /> {t('imp.pickFolder')}
           </button>
           <small>{filename || t('pages.import.noFile')}</small>
         </div>
@@ -248,6 +258,7 @@ export function ArtifactImportDialog({ onClose, onImported, initialProjectId, in
         </div>
         <SkillImportDecisions decisions={preview.skills} bindings={preview.bindings} choices={skillChoices} disabled={busy} t={t}
           onChoose={next => { setSkillChoices(next); setDirty(true); }} />
+        <ImportReadmeNote content={content} className="artifact-import-note" />
         {(preview.pasted_ids_replaced ?? 0) > 0 && <p className="artifact-import-note" data-testid="import-pasted-ids">
           {tp('imp.pastedIds', preview.pasted_ids_replaced)}</p>}
         {preview.entries.some(entry => entry.quick_exec && !entry.quick_exec.approved)
@@ -280,6 +291,7 @@ export function ArtifactImportDialog({ onClose, onImported, initialProjectId, in
             <ul>{masked.map(field => <li key={`${field.kind}:${field.resource_id}:${field.field}:${field.line ?? ''}`} title={field.field}>{describeRedacted(field, t)}</li>)}</ul></div>;
         })()}
         <ConnectionImportRows needs={preview.connections ?? []} picks={connectionPicks} onPick={setConnectionPicks} disabled={busy} t={t} />
+        <ImportScriptFiles content={content} projectId={projectId} />
         {preview.warnings.length > 0 && <div className="artifact-import-warning"><strong>{t('pages.import.configureLater')}</strong>
           <ul>{preview.warnings.map(warning => <li key={`${warning.kind}:${warning.id}`}>{t(`pages.import.warning.${warning.kind}`, warning.id)}</li>)}</ul></div>}
         <p className="artifact-import-note">{t('pages.import.boundaries')}</p>

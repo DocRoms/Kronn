@@ -15,8 +15,8 @@ use anyhow::{bail, Result};
 use rusqlite::Connection;
 
 use crate::models::{
-    AgentType, ConnectionImportCandidate, ConnectionImportChoice, ConnectionImportNeed,
-    ConnectionImportNote, ConnectionImportUsage, ExternalApiConnection,
+    AgentType, ConnectionImportCandidate, ConnectionImportChange, ConnectionImportChoice,
+    ConnectionImportNeed, ConnectionImportNote, ConnectionImportUsage, ExternalApiConnection,
     ExternalApiConnectionPreset, QuickApi, QuickPrompt, ShadowAgent, StepType, Workflow,
     WorkflowStep, WorkflowTrigger,
 };
@@ -285,7 +285,7 @@ pub fn plugins_of(conn: &Connection, ids: BTreeSet<String>) -> Result<BTreeMap<S
 
 /// Each plugin's name on this Kronn: the installed ones, else the built-in
 /// registry's for a plugin this Kronn never installed.
-fn plugin_names(conn: &Connection) -> Result<HashMap<String, String>> {
+pub(super) fn plugin_names(conn: &Connection) -> Result<HashMap<String, String>> {
     let mut servers: HashMap<String, String> = crate::core::registry::builtin_registry()
         .into_iter()
         .map(|definition| (definition.id, definition.name))
@@ -305,7 +305,12 @@ pub struct Imported<'a> {
     pub quick_apis: Vec<&'a QuickApi>,
     /// The file's `connection_plugins`.
     pub plugins: &'a BTreeMap<String, String>,
+    /// The connections an earlier import chose: by their name in the file.
+    pub kept: &'a BTreeMap<String, super::connection_names::Kept>,
 }
+
+/// For [`Imported::kept`], where there was no earlier import.
+pub static NONE_KEPT: BTreeMap<String, super::connection_names::Kept> = BTreeMap::new();
 
 /// Who uses a connection, and where.
 struct Owner<'o> {
@@ -369,6 +374,8 @@ pub fn needs(
                 usages: Vec::new(),
                 candidates: Vec::new(),
                 preselected: None,
+                kept: false,
+                changed: None,
                 local_label: None,
                 local_misfit: Vec::new(),
                 for_agents: Vec::new(),
@@ -485,8 +492,8 @@ pub fn needs(
                 })
                 .collect();
             need.plugin_name = need.plugin.as_deref().map(server_name);
-            if need.plugin.is_some() && need.candidates.len() == 1 {
-                need.preselected = Some(need.candidates[0].id.clone());
+            if need.plugin.is_some() {
+                need.preselected = preselected(&need);
             }
         } else {
             // Only a connection every use can run on: the agent it pairs
@@ -496,7 +503,8 @@ pub fn needs(
             // workflow saved before KT-2032, a preset changed since), it is a
             // row too, bound like a missing one.
             if let Some(local) = models.iter().find(|model| model.id == need.id) {
-                if rules.iter().all(|rule| rule.allows(local)) {
+                let fits = rules.iter().all(|rule| rule.allows(local));
+                if fits {
                     continue;
                 }
                 need.local_label = Some(local.display_name.clone());
@@ -533,8 +541,28 @@ pub fn needs(
                     label: model.display_name.clone(),
                 })
                 .collect();
-            if need.candidates.len() == 1 {
-                need.preselected = Some(need.candidates[0].id.clone());
+            need.preselected = preselected(&need);
+        }
+        let label = |id: &str| {
+            let found = need.candidates.iter().find(|one| one.id == id);
+            found.map(|one| one.label.clone())
+        };
+        if let Some(kept) = imported.kept.get(&need.id) {
+            match (label(&kept.connection), kept.now.as_deref().and_then(label)) {
+                (Some(_), None) => {
+                    need.kept = true;
+                    need.preselected = Some(kept.connection.clone());
+                }
+                // Two answers for one name: the importer says which.
+                (Some(label), Some(now)) => {
+                    need.preselected = None;
+                    need.changed = Some(ConnectionImportChange {
+                        id: kept.connection.clone(),
+                        label,
+                        now,
+                    });
+                }
+                (None, _) => {}
             }
         }
         needs.push(need);
@@ -542,8 +570,21 @@ pub fn needs(
     Ok(needs)
 }
 
+/// The one candidate of the name the file gives (KT-2202), else the only one there is.
+fn preselected(need: &ConnectionImportNeed) -> Option<String> {
+    let name = super::connection_names::own_name(&need.id, need.plugin.as_deref());
+    let mut same = need
+        .candidates
+        .iter()
+        .filter(|candidate| Some(candidate.label.as_str()) == name);
+    match (same.next(), same.next(), need.candidates.as_slice()) {
+        (Some(one), None, _) | (None, _, [one]) => Some(one.id.clone()),
+        _ => None,
+    }
+}
+
 /// The importer's choices, checked against what the import needs now.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct ConnectionRemap {
     /// (kind, foreign id) → the local id that replaces it.
     chosen: HashMap<(String, String), String>,
@@ -611,12 +652,62 @@ impl ConnectionRemap {
                 None => {}
             }
         }
+        // What was chosen before stays when the request says nothing of it.
+        for need in needs.iter().filter(|need| need.kept) {
+            if !seen.contains(&(&need.kind, &need.id)) {
+                let key = (need.kind.clone(), need.id.clone());
+                remap
+                    .chosen
+                    .extend(need.preselected.clone().map(|id| (key, id)));
+            }
+        }
         Ok(remap)
     }
 
-    /// The importer chose to configure this plugin config later.
+    /// What an import without a screen to choose on takes: the connection of the name the
+    /// file gives, never the only one there is, which may be for something else.
+    pub fn same_name(needs: &[ConnectionImportNeed]) -> Self {
+        let chosen = needs.iter().filter_map(|need| {
+            if let Some(changed) = &need.changed {
+                return Some(((need.kind.clone(), need.id.clone()), changed.id.clone()));
+            }
+            let target = need.preselected.clone()?;
+            let key = (need.kind.clone(), need.id.clone());
+            if need.kept {
+                return Some((key, target));
+            }
+            let label = need.candidates.iter().find(|one| one.id == target)?;
+            let name = super::connection_names::own_name(&need.id, need.plugin.as_deref())?;
+            (label.label == name).then_some((key, target))
+        });
+        Self {
+            chosen: chosen.collect(),
+            deferred: BTreeSet::new(),
+        }
+    }
+
+    /// A connection someone changed here since the last import, that an update would put
+    /// back without the importer having said which one to use.
+    pub fn undecided<'n>(
+        &self,
+        needs: &'n [ConnectionImportNeed],
+    ) -> Option<&'n ConnectionImportNeed> {
+        needs.iter().find(|need| {
+            need.changed.is_some() && self.target(need.kind == PLUGIN, &need.id).is_none()
+        })
+    }
+
+    /// The importer chose to configure this plugin config later, or chose nothing for one
+    /// the file names: no other is put in its place without a word.
     pub fn is_deferred(&self, id: &str) -> bool {
-        self.deferred.contains(id)
+        self.deferred.contains(id) || super::connection_names::is_name(id)
+    }
+
+    /// What `id` was replaced with.
+    pub(super) fn target(&self, plugin: bool, id: &str) -> Option<&str> {
+        let kind = if plugin { PLUGIN } else { MODEL };
+        let target = self.chosen.get(&(kind.to_owned(), id.to_owned()));
+        target.map(String::as_str)
     }
 
     fn replace(&self, slot: Slot, id: &mut String) {

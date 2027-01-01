@@ -100,6 +100,40 @@ pub struct RenderedRepositoryResource {
     pub files: Arc<BTreeMap<String, Vec<u8>>>,
     pub hash: String,
     pub required_secrets: Vec<String>,
+    /// The definition as it runs here, when the file names its connections otherwise.
+    pub local: Option<LocalForm>,
+}
+
+#[derive(Debug, Clone)]
+pub struct LocalForm {
+    hash: String,
+    approval: String,
+}
+
+impl RenderedRepositoryResource {
+    /// This rendering, for the resource that runs here as `local` renders it.
+    pub fn running_as(mut self, local: &Self) -> Self {
+        self.local = Some(LocalForm {
+            hash: local.hash.clone(),
+            approval: local.approval_hash(),
+        });
+        self
+    }
+
+    /// What a human approves: the definition that runs here, never the names of a file,
+    /// which another connection may take.
+    pub fn approval_hash(&self) -> String {
+        match &self.local {
+            Some(local) => local.approval.clone(),
+            None => approval_hash(&self.document),
+        }
+    }
+
+    /// Whether `hash` is this content, as files name its connections now or with the ids
+    /// they held before (KT-2202).
+    pub fn is(&self, hash: &str) -> bool {
+        self.hash == hash || self.local.as_ref().is_some_and(|local| local.hash == hash)
+    }
 }
 
 /// The ASCII letters an accented Latin letter stands for, `None` when it has
@@ -332,11 +366,36 @@ fn document(
     )
 }
 
-fn json_file(document: &RepositoryDocument) -> Result<Vec<u8>, String> {
+pub(super) fn json_file(document: &RepositoryDocument) -> Result<Vec<u8>, String> {
     let mut bytes = serde_json::to_vec_pretty(document)
         .map_err(|error| format!("cannot serialize repository resource: {error}"))?;
     bytes.push(b'\n');
     Ok(bytes)
+}
+
+/// The one-file form of a definition; its bytes are what the resource is compared by.
+fn definition_files(document: &RepositoryDocument) -> Result<BTreeMap<String, Vec<u8>>, String> {
+    let slug = &document.slug;
+    let bytes = json_file(document)?;
+    Ok(match document.kind {
+        ProjectRepositoryResourceKind::Workflow => {
+            BTreeMap::from([(format!("kronn/workflows/{slug}.yaml"), bytes)])
+        }
+        ProjectRepositoryResourceKind::QuickExec => {
+            BTreeMap::from([(format!("kronn/quick-execs/{slug}.yaml"), bytes)])
+        }
+        ProjectRepositoryResourceKind::Artifact => {
+            let html = document.resource.get("html").and_then(Value::as_str);
+            BTreeMap::from([
+                (format!("kronn/artifacts/{slug}/artifact.yaml"), bytes),
+                (
+                    format!("kronn/artifacts/{slug}/index.html"),
+                    html.unwrap_or_default().as_bytes().to_vec(),
+                ),
+            ])
+        }
+        other => return Err(format!("{other:?} is written in a file of its own form")),
+    })
 }
 
 fn markdown_file(
@@ -369,6 +428,7 @@ fn rendered(
         files: Arc::new(files),
         hash,
         required_secrets,
+        local: None,
     }
 }
 
@@ -635,10 +695,7 @@ pub fn render_workflow(
                 serde_json::to_value(exported).map_err(|error| error.to_string())?,
                 redacted,
             );
-            let files = BTreeMap::from([(
-                format!("kronn/workflows/{slug}.yaml"),
-                json_file(&document)?,
-            )]);
+            let files = definition_files(&document)?;
             Ok(rendered(document, workflow.name.clone(), files, secrets))
         },
     )
@@ -744,10 +801,7 @@ pub fn render_quick_exec(
                 serde_json::to_value(exported).map_err(|error| error.to_string())?,
                 redacted,
             );
-            let files = BTreeMap::from([(
-                format!("kronn/quick-execs/{slug}.yaml"),
-                json_file(&document)?,
-            )]);
+            let files = definition_files(&document)?;
             Ok(rendered(document, exec.name.clone(), files, secrets))
         },
     )
@@ -772,21 +826,7 @@ pub fn render_artifact(
                 source,
                 Vec::new(),
             );
-            let html = document
-                .resource
-                .get("html")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-            let files = BTreeMap::from([
-                (
-                    format!("kronn/artifacts/{slug}/artifact.yaml"),
-                    json_file(&document)?,
-                ),
-                (
-                    format!("kronn/artifacts/{slug}/index.html"),
-                    html.as_bytes().to_vec(),
-                ),
-            ]);
+            let files = definition_files(&document)?;
             Ok(rendered(document, artifact.title.clone(), files, secrets))
         },
     )
@@ -1012,6 +1052,16 @@ pub fn read_resource(
             .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
         files.insert(relative.clone(), bytes);
     }
+    if let Some(document) = super::repository_layout::read(entry, &files)? {
+        if document.schema_version != SCHEMA_VERSION
+            || document.kind != entry.kind
+            || document.slug != entry.slug
+        {
+            return Err(format!("resource metadata does not match {}", entry.slug));
+        }
+        let hash = resource_hash(&definition_files(&document)?);
+        return Ok((document, hash));
+    }
     let first = entry
         .paths
         .first()
@@ -1082,9 +1132,14 @@ pub fn read_resource(
         if let Some(resource) = document.resource.as_object_mut() {
             resource.insert("html".into(), Value::String(html));
         }
-        return Ok((document, resource_hash(&files)));
+        return Ok((document, one_file_hash(entry, files)));
     }
-    Ok((document, resource_hash(&files)))
+    Ok((document, one_file_hash(entry, files)))
+}
+
+/// The hash of a resource still in its one-file form, wherever its folder is.
+fn one_file_hash(entry: &RepositoryLockResource, files: BTreeMap<String, Vec<u8>>) -> String {
+    resource_hash(&super::repository_layout::at_default_base(entry, files))
 }
 
 /// A skill Kronn wrote in its former format (`kronn/skills/<slug>/SKILL.md`,
@@ -1212,10 +1267,16 @@ fn may_replace(
     };
     let current =
         std::fs::read(&path).map_err(|error| format!("cannot read {}: {error}", path.display()))?;
-    if !allow_changed_owned && sha256(&current) != *expected {
+    if !allow_changed_owned && !still_written(relative, current, expected) {
         return Err(format!("{relative} changed since the last alignment"));
     }
     Ok(())
+}
+
+/// Whether a file holds what Kronn wrote, line ends aside: Git may check it out with CRLF.
+fn still_written(relative: &str, current: Vec<u8>, expected: &str) -> bool {
+    sha256(&current) == expected
+        || sha256(&super::bundle_folder::with_lf(relative, current)) == expected
 }
 
 /// Whether a file Kronn wrote earlier may be deleted: it is gone already, or it
@@ -1244,7 +1305,7 @@ fn may_remove(
     };
     let current =
         std::fs::read(&path).map_err(|error| format!("cannot read {}: {error}", path.display()))?;
-    if !allow_changed_owned && sha256(&current) != *expected {
+    if !allow_changed_owned && !still_written(relative, current, expected) {
         return Err(format!("{relative} changed since the last alignment"));
     }
     Ok(())
@@ -1267,7 +1328,7 @@ fn remove_owned_file(root: &Path, relative: &str, previous: &RepositoryLock) -> 
 
 /// Removes `path`'s parent folders while they are empty, never `root` itself
 /// nor the top-level folder under it (`kronn/`, `.agents/`).
-pub(crate) fn remove_empty_parents(root: &Path, path: &Path) {
+pub fn remove_empty_parents(root: &Path, path: &Path) {
     let mut current = path.parent();
     while let Some(directory) = current {
         let depth = directory
@@ -1297,8 +1358,13 @@ fn index_markdown(lock: &RepositoryLock) -> Vec<u8> {
             } else {
                 format!("; secrets: {}", resource.required_secrets.join(", "))
             };
+            let place = super::repository_layout::base_of(resource)
+                .filter(|base| *base != super::repository_layout::DEFAULT_BASE)
+                .and_then(|_| super::repository_layout::main_path(resource))
+                .map(|path| format!("; `{path}`"))
+                .unwrap_or_default();
             output.push_str(&format!(
-                "- **{}** (`{:?}:{}`) — {}{}\n",
+                "- **{}** (`{:?}:{}`) — {}{}{place}\n",
                 resource.name, resource.kind, resource.slug, resource.level, requirements
             ));
         }
@@ -1333,7 +1399,7 @@ fn config_toml(project_key: &str, lock: &RepositoryLock) -> Result<Vec<u8>, Stri
 /// changes so a repository can tell which model wrote its copy; publication
 /// regenerates the file every time, and refuses to replace a copy a human
 /// edited (`may_replace`) like any other managed file.
-const ROUTER_SKILL_VERSION: u32 = 2;
+const ROUTER_SKILL_VERSION: u32 = 3;
 
 /// Where a human reads about Kronn and installs it. Both are taken from the
 /// project README (a test keeps them there), never invented here.
@@ -1346,14 +1412,14 @@ const ROUTER_SKILL_BODY: &str = "# Kronn resources
 
 `kronn/` holds the AI resources this team shares through Git that have no native home: prompts, automations and artifacts. Skills are real Agent Skills in `.agents/skills/`, where every agent looks for them. Kronn is a desktop/web app that orchestrates coding agents and writes these files; most of them are plain files any agent can use without it.
 
-Read `kronn/INDEX.md` first (one line per resource, with its level), then open only what the task needs. `kronn/kronn.lock` records what Kronn wrote: never edit it.
+Read `kronn/INDEX.md` first (one line per resource, with its level and its file when the team keeps it outside `kronn/`), then open only what the task needs. `kronn/kronn.lock` records what Kronn wrote: never edit it.
 
 Levels: **N0** readable by anyone, **N1** runnable with the CLIs on this machine, **N2** needs Kronn.
 
 ## Without Kronn
 
 - **Quick Prompt** (`kronn/prompts/*.md`): a prompt template. Ask the human for each `{{variable}}` it declares, fill them in, then carry out the prompt yourself.
-- **Quick Exec** (`kronn/quick-execs/*.yaml`, JSON content): one deterministic command (`resource.command` + `resource.args`). Run it as written from the repository root, filling `{{variable}}` from the human. Each `secret://NAME` is a secret: pass it by name through the environment variable `NAME` (`\"$NAME\"` in the command). If it is unset, ask the human to set it. Never write a secret value in a file, a command you print or your answer.
+- **Quick Exec** (`kronn/quick-execs/*/exec.json`): one deterministic command (`command` + `args`); an argument `{\"file\": \"script.sh\"}` stands for the text of that file beside it. One still in `kronn/quick-execs/*.yaml` holds the same under `resource`, as JSON. Run it as written from the repository root, filling `{{variable}}` from the human. Each `secret://NAME` is a secret: pass it by name through the environment variable `NAME` (`\"$NAME\"` in the command). If it is unset, ask the human to set it. Never write a secret value in a file, a command you print or your answer.
 - **Skills** (`.agents/skills/*/SKILL.md`): plain Agent Skills, read them like any SKILL.md.
 
 ## Needs Kronn
@@ -1468,7 +1534,14 @@ pub fn uncommitted_managed_paths(root: &Path, lock: &RepositoryLock) -> Vec<Stri
     if lock.files.is_empty() && !root.join(SKILLS_ROOT).is_dir() {
         return Vec::new();
     }
+    let readmes: Vec<String> = lock
+        .resources
+        .iter()
+        .filter_map(super::repository_layout::readme)
+        .map(|(_, path)| path)
+        .collect();
     let mut pathspecs: Vec<&str> = lock.files.keys().map(String::as_str).collect();
+    pathspecs.extend(readmes.iter().map(String::as_str));
     pathspecs.push(SKILLS_ROOT);
     pathspecs.extend(crate::core::skill_migration::SOURCE_ROOTS.iter().copied());
     let output = crate::core::cmd::git_cmd()
@@ -1712,27 +1785,56 @@ fn adr_level_str(level: crate::models::ResourceAdrLevel) -> &'static str {
     }
 }
 
+/// Writes `resource` where the repository already has it, else below `base` (a folder and
+/// its `/`, or nothing for the root of the repository).
 pub fn publish(
     root: &Path,
     project_key: &str,
     resource: RenderedRepositoryResource,
+    base: &str,
     allow_changed_owned: bool,
+) -> Result<RepositoryLockResource, String> {
+    publish_over(root, project_key, resource, base, allow_changed_owned, None)
+}
+
+/// [`publish`], only over `expected`: the lock it writes from must still hold that entry, so
+/// a branch changed meanwhile never turns this into a first publication.
+pub fn publish_over(
+    root: &Path,
+    project_key: &str,
+    resource: RenderedRepositoryResource,
+    base: &str,
+    allow_changed_owned: bool,
+    expected: Option<&RepositoryLockResource>,
 ) -> Result<RepositoryLockResource, String> {
     ensure_kronn_dir_available(root)?;
     let previous = load_lock(root)?.unwrap_or_default();
+    if expected.is_some_and(|entry| !previous.resources.contains(entry)) {
+        return Err("the repository changed meanwhile".into());
+    }
     let mut next = previous.clone();
     next.updated_at = Utc::now();
     next.resources
         .retain(|item| item.kind != resource.document.kind || item.slug != resource.document.slug);
-    let entry = RepositoryLockResource {
+    let there = previous
+        .resources
+        .iter()
+        .find(|item| item.kind == resource.document.kind && item.slug == resource.document.slug)
+        .and_then(super::repository_layout::base_of);
+    let files = super::repository_layout::files(&resource, there.unwrap_or(base))?;
+    let mut entry = RepositoryLockResource {
         kind: resource.document.kind,
         slug: resource.document.slug.clone(),
         name: resource.name,
         level: adr_level_str(resource_adr_level(&resource.document)).to_string(),
-        paths: resource.files.keys().cloned().collect(),
+        paths: files.keys().cloned().collect(),
         sha256: resource.hash,
         required_secrets: resource.required_secrets,
     };
+    // What a later read finds: a file is written with LF, a text here may not be.
+    if let Some(document) = super::repository_layout::read(&entry, &files)? {
+        entry.sha256 = resource_hash(&definition_files(&document)?);
+    }
     next.resources.push(entry.clone());
     next.resources
         .sort_by_key(|item| (format!("{:?}", item.kind), item.slug.clone()));
@@ -1740,7 +1842,7 @@ pub fn publish(
     let index = index_markdown(&next);
     let config = config_toml(project_key, &next)?;
     let router = router_skill();
-    let mut writes = BTreeMap::clone(&resource.files);
+    let mut writes = files;
     writes.insert(INDEX_PATH.into(), index);
     writes.insert(CONFIG_PATH.into(), config);
     writes.insert(ROUTER_PATH.into(), router);
@@ -2667,7 +2769,7 @@ mod tests {
         let root = tempfile::TempDir::new().unwrap();
         let skill = skill_with("Review Diffs", "Review \"carefully\".", "Read the diff.");
         let rendered = render_skill(&skill, Utc::now(), "review").unwrap();
-        let entry = publish(root.path(), "repo", rendered.clone(), false).unwrap();
+        let entry = publish(root.path(), "repo", rendered.clone(), "kronn/", false).unwrap();
         assert_eq!(entry.paths, vec![".agents/skills/review/SKILL.md"]);
         assert!(!root.path().join("kronn/skills").exists());
         let (document, hash) = read_resource(root.path(), &entry).unwrap();
@@ -2721,8 +2823,11 @@ mod tests {
         std::fs::write(root.path().join(AGENTS_PATH), "# Instructions\n").unwrap();
         assert!(!root.path().join("kronn").exists());
         let rendered = render_quick_exec(&sample_exec("literal-token"), "deploy").unwrap();
-        publish(root.path(), "repo", rendered, false).unwrap();
-        assert!(root.path().join("kronn/quick-execs/deploy.yaml").is_file());
+        publish(root.path(), "repo", rendered, "kronn/", false).unwrap();
+        assert!(root
+            .path()
+            .join("kronn/quick-execs/deploy/exec.json")
+            .is_file());
         assert!(root.path().join(LOCK_PATH).is_file());
         assert!(root.path().join(CONFIG_PATH).is_file());
         assert!(root.path().join(INDEX_PATH).is_file());
@@ -2740,7 +2845,7 @@ mod tests {
     fn the_router_skill_explains_kronn_and_how_to_use_a_resource_without_it() {
         let root = tempfile::TempDir::new().unwrap();
         let rendered = render_quick_exec(&sample_exec("literal-token"), "deploy").unwrap();
-        publish(root.path(), "repo", rendered, false).unwrap();
+        publish(root.path(), "repo", rendered, "kronn/", false).unwrap();
         let text = published_router(root.path());
 
         let (frontmatter, body) = text
@@ -2772,7 +2877,7 @@ mod tests {
             // Without Kronn.
             "`kronn/prompts/*.md`",
             "`{{variable}}`",
-            "`kronn/quick-execs/*.yaml`",
+            "`kronn/quick-execs/*/exec.json`",
             "from the repository root",
             "`secret://NAME`",
             "environment variable `NAME`",
@@ -2819,7 +2924,7 @@ mod tests {
     fn the_router_skill_carries_its_model_version_and_is_regenerated_on_each_publication() {
         let root = tempfile::TempDir::new().unwrap();
         let rendered = render_quick_exec(&sample_exec("literal-token"), "deploy").unwrap();
-        publish(root.path(), "repo", rendered, false).unwrap();
+        publish(root.path(), "repo", rendered, "kronn/", false).unwrap();
         let text = published_router(root.path());
         assert!(
             text.contains(&format!(
@@ -2844,7 +2949,7 @@ mod tests {
         .unwrap();
 
         let rendered = render_quick_exec(&sample_exec("literal-token"), "deploy").unwrap();
-        publish(root.path(), "repo", rendered, false).unwrap();
+        publish(root.path(), "repo", rendered, "kronn/", false).unwrap();
         assert_eq!(published_router(root.path()).as_bytes(), router_skill());
         let lock = load_lock(root.path()).unwrap().unwrap();
         assert_eq!(lock.files[ROUTER_PATH], sha256(&router_skill()));
@@ -2854,7 +2959,7 @@ mod tests {
     fn a_human_edit_of_the_router_skill_is_never_overwritten_silently() {
         let root = tempfile::TempDir::new().unwrap();
         let rendered = render_quick_exec(&sample_exec("literal-token"), "deploy").unwrap();
-        publish(root.path(), "repo", rendered, false).unwrap();
+        publish(root.path(), "repo", rendered, "kronn/", false).unwrap();
         let edited = format!(
             "{}\nOur team rule: ask before deploying.\n",
             published_router(root.path())
@@ -2862,7 +2967,7 @@ mod tests {
         std::fs::write(root.path().join(ROUTER_PATH), &edited).unwrap();
 
         let rendered = render_quick_exec(&sample_exec("literal-token"), "deploy").unwrap();
-        let error = publish(root.path(), "repo", rendered, false).unwrap_err();
+        let error = publish(root.path(), "repo", rendered, "kronn/", false).unwrap_err();
         assert!(
             error.contains("changed since the last alignment"),
             "{error}"
@@ -2872,24 +2977,25 @@ mod tests {
 
         // Only an explicit overwrite replaces the human edit.
         let rendered = render_quick_exec(&sample_exec("literal-token"), "deploy").unwrap();
-        publish(root.path(), "repo", rendered, true).unwrap();
+        publish(root.path(), "repo", rendered, "kronn/", true).unwrap();
         assert_eq!(published_router(root.path()).as_bytes(), router_skill());
     }
 
     #[test]
     fn publication_refuses_an_existing_foreign_resource_file() {
         let root = tempfile::TempDir::new().unwrap();
-        std::fs::create_dir_all(root.path().join("kronn/quick-execs")).unwrap();
+        std::fs::create_dir_all(root.path().join("kronn/quick-execs/deploy")).unwrap();
         std::fs::write(
-            root.path().join("kronn/quick-execs/deploy.yaml"),
+            root.path().join("kronn/quick-execs/deploy/exec.json"),
             "human content",
         )
         .unwrap();
         let rendered = render_quick_exec(&sample_exec("literal-token"), "deploy").unwrap();
-        let error = publish(root.path(), "repo", rendered, false).unwrap_err();
+        let error = publish(root.path(), "repo", rendered, "kronn/", false).unwrap_err();
         assert!(error.contains("not written by Kronn"), "{error}");
         assert_eq!(
-            std::fs::read_to_string(root.path().join("kronn/quick-execs/deploy.yaml")).unwrap(),
+            std::fs::read_to_string(root.path().join("kronn/quick-execs/deploy/exec.json"))
+                .unwrap(),
             "human content"
         );
     }
@@ -2900,7 +3006,7 @@ mod tests {
         std::fs::write(root.path().join("kronn"), "#!/bin/sh\n").unwrap();
         assert!(load_lock(root.path()).unwrap().is_none());
         let rendered = render_quick_prompt(&sample_prompt("body"), "deploy-prompt").unwrap();
-        let error = publish(root.path(), "repo", rendered, false).unwrap_err();
+        let error = publish(root.path(), "repo", rendered, "kronn/", false).unwrap_err();
         assert!(error.contains("is not a directory"), "{error}");
         assert!(
             root.path().join("kronn").is_file(),
@@ -2954,12 +3060,12 @@ mod tests {
             .status()
             .unwrap();
         let rendered = render_quick_exec(&sample_exec("literal-token"), "deploy").unwrap();
-        publish(root.path(), "repo", rendered, false).unwrap();
+        publish(root.path(), "repo", rendered, "kronn/", false).unwrap();
         let lock = load_lock(root.path()).unwrap().unwrap();
         // Freshly written, nothing committed yet: every managed path is dirty
         // (git reports untracked files the same as modified ones here).
         let dirty = uncommitted_managed_paths(root.path(), &lock);
-        assert!(dirty.contains(&"kronn/quick-execs/deploy.yaml".to_string()));
+        assert!(dirty.contains(&"kronn/quick-execs/deploy/exec.json".to_string()));
 
         crate::core::cmd::git_cmd()
             .arg("-C")

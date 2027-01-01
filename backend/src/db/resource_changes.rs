@@ -27,6 +27,8 @@ const RENDERED_FROM: &[&str] = &[
     "live_page_datasets",
     "live_page_dataset_points",
     "resource_identities",
+    // Turned on, publishing on save catches up with what was edited before.
+    "project_repository_settings",
 ];
 
 #[derive(Default)]

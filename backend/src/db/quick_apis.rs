@@ -312,10 +312,35 @@ pub fn insert_quick_api_invalidating(
     agent: Option<&str>,
 ) -> Result<usize> {
     let tx = conn.unchecked_transaction()?;
-    insert_quick_api(&tx, item)?;
-    let disabled = match agent {
+    let disabled = insert_quick_api_invalidating_in(&tx, item, agent)?;
+    tx.commit()?;
+    Ok(disabled)
+}
+
+/// Writes the imported `item` with the README its export `content` carries, or neither.
+pub fn import_quick_api(conn: &Connection, item: &QuickApi, content: &str) -> Result<()> {
+    insert_quick_api_invalidating_in(conn, item, Some("import"))?;
+    super::export_readmes::keep(conn, "quick_api", &item.id, content)?;
+    super::resource_identities::record_copy_of(
+        conn,
+        item.project_id.as_deref(),
+        super::resource_identities::CopyKind::QuickApi,
+        content,
+        "quick_api",
+        &item.id,
+    )?;
+    Ok(())
+}
+
+fn insert_quick_api_invalidating_in(
+    tx: &Connection,
+    item: &QuickApi,
+    agent: Option<&str>,
+) -> Result<usize> {
+    insert_quick_api(tx, item)?;
+    Ok(match agent {
         Some(agent) => crate::core::resource_refs::disable_workflows_naming(
-            &tx,
+            tx,
             "qa",
             &item.id,
             &[crate::core::repository_resources::ascii_slug(&item.name)],
@@ -331,9 +356,7 @@ pub fn insert_quick_api_invalidating(
             ),
         )?,
         None => 0,
-    };
-    tx.commit()?;
-    Ok(disabled)
+    })
 }
 
 /// Saves `item`; when an `agent` made the edit, also disables and records,

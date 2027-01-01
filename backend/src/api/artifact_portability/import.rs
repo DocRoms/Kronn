@@ -283,37 +283,18 @@ fn validate_page(page: &ArtifactBundlePage) -> Result<()> {
     }
     action_dependencies(&page.html)?;
     // Nothing is written yet: a preview says the same as the import.
-    crate::db::page_files::check_named(&decoded(&page.files)?)?;
+    crate::db::page_files::check_exported(&page.files)?;
     Ok(())
 }
 
-/// The files of an exported page, checked, then put in the store.
-pub fn receive_files(files: &[ArtifactBundleFile]) -> Result<Vec<crate::models::LivePageFile>> {
-    if files.is_empty() {
-        return Ok(Vec::new());
-    }
-    crate::db::page_files::receive(&crate::core::asset_store::root()?, &decoded(files)?)
-}
-
-fn decoded(files: &[ArtifactBundleFile]) -> Result<Vec<(String, Vec<u8>)>> {
-    use base64::Engine as _;
-    files
-        .iter()
-        .map(|file| {
-            let bytes = base64::engine::general_purpose::STANDARD
-                .decode(&file.base64)
-                .with_context(|| format!("The file '{}' is not valid base64", file.path))?;
-            Ok((file.path.clone(), bytes))
-        })
-        .collect()
-}
-
-fn parse_resources(request: &ArtifactImportRequest) -> Result<(Vec<Resource>, BundledFiles)> {
+fn parse_resources(
+    request: &ArtifactImportRequest,
+    content: &str,
+) -> Result<(Vec<Resource>, BundledFiles)> {
     if request.content.len() > MAX_BUNDLE_BYTES {
         bail!("Artifact bundle exceeds 64 MiB");
     }
-    let bundle: ArtifactBundle =
-        serde_json::from_str(&request.content).context("Invalid Artifact JSON")?;
+    let bundle: ArtifactBundle = serde_json::from_str(content).context("Invalid Artifact JSON")?;
     if bundle.kind != BUNDLE_KIND
         || !(MIN_BUNDLE_VERSION..=BUNDLE_VERSION).contains(&bundle.version)
     {
@@ -779,6 +760,7 @@ fn created_connection_needs(
     conn: &Connection,
     planned: &[PlannedResource],
     plugins: &BTreeMap<String, String>,
+    kept: &BTreeMap<String, crate::core::connection_names::Kept>,
     project_id: Option<&str>,
 ) -> Result<Vec<ConnectionImportNeed>> {
     let created = |kind: ResourceKind| {
@@ -802,13 +784,16 @@ fn created_connection_needs(
             quick_prompts: quick_prompts.iter().collect(),
             quick_apis: quick_apis.iter().collect(),
             plugins,
+            kept,
         },
         project_id,
     )
 }
 
 fn prepare_plan(conn: &Connection, request: &ArtifactImportRequest) -> Result<ImportPlan> {
-    let (resources, files) = parse_resources(request)?;
+    let kept =
+        crate::core::connection_names::kept(conn, &request.content, request.project_id.as_deref())?;
+    let (resources, files) = parse_resources(request, &request.content)?;
     let BundledFiles {
         skills: bundled_skills,
         directives: bundled_directives,
@@ -1237,6 +1222,7 @@ fn prepare_plan(conn: &Connection, request: &ArtifactImportRequest) -> Result<Im
         conn,
         &planned,
         &connection_plugins,
+        &kept,
         request.project_id.as_deref(),
     )?;
     // The connections to bind are part of what was reviewed; the choices
@@ -1439,7 +1425,7 @@ fn create_imported_page(
         html: exported.html,
         created_by_agent: exported.created_by_agent,
         created_at: now,
-        files: receive_files(&exported.files)?,
+        files: crate::db::page_files::receive_exported(&exported.files)?,
         media: exported.media,
     };
     let datasets: Vec<_> = exported
@@ -1700,6 +1686,12 @@ fn commit_plan(
     }
     // KT-2206 — the next imports of this file know what this one wired each
     // object it carries to, copied or reused.
+    let copies = plan
+        .resources
+        .iter()
+        .map(|item| (item.source.id.clone(), item.target_id.clone()))
+        .collect();
+    crate::core::connection_names::keep(tx, &request.content, &copies, &connections)?;
     for item in &plan.resources {
         crate::db::resource_identities::record_import_copy(
             tx,
@@ -1727,6 +1719,7 @@ fn commit_plan(
         )?;
         record_origin(tx, &project_key, item)?;
         if index == 0 {
+            crate::db::export_readmes::keep(tx, "artifact", &page.id, &request.content)?;
             root = Some(page);
         }
     }
@@ -1768,7 +1761,7 @@ pub fn import_shipped_in_transaction(
         bundle_origin: None,
         names: vec![],
     };
-    request.choices = parse_resources(&request)?
+    request.choices = parse_resources(&request, &request.content)?
         .0
         .into_iter()
         .skip(1)
@@ -1853,6 +1846,14 @@ pub async fn import(
                     oid,
                 )?;
             }
+            let origin = request.bundle_origin.as_ref();
+            crate::db::repository_bundles::record_import(
+                &tx,
+                crate::models::ProjectRepositoryResourceKind::Artifact,
+                &result.artifact.id,
+                origin.map(|origin| origin.path.as_str()),
+                &serde_json::from_str(&request.content)?,
+            )?;
             tx.commit()?;
             result.allowed_embed_origins = allow;
             Ok((result, execs))
@@ -1993,7 +1994,7 @@ mod model_id_guard_tests {
             bundle_origin: None,
             names: vec![],
         };
-        parse_resources(&request).expect("a plain id is accepted");
+        parse_resources(&request, &request.content).expect("a plain id is accepted");
     }
 }
 

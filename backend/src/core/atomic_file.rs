@@ -108,7 +108,7 @@ pub fn atomic_write_if_unchanged(
 #[cfg(any(windows, any(test, feature = "test-support")))] // the unix `fs_guard` replaces through a held directory instead
 pub fn atomic_write_if_unchanged_preserving_permissions(
     target: &Path,
-    content: &str,
+    content: impl AsRef<[u8]>,
     observed: &[u8],
 ) -> Result<(), String> {
     let metadata = std::fs::symlink_metadata(target).map_err(|e| {
@@ -130,7 +130,7 @@ pub fn atomic_write_if_unchanged_preserving_permissions(
         ));
     }
     let permissions = metadata.permissions();
-    let tmp = write_atomic_temp(target, content.as_bytes())?;
+    let tmp = write_atomic_temp(target, content.as_ref())?;
     if let Err(e) = std::fs::set_permissions(&tmp, permissions) {
         let _ = std::fs::remove_file(&tmp);
         return Err(format!(

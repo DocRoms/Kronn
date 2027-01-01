@@ -69,6 +69,19 @@ describe('transfer effects', () => {
     expect(load.at(-1)?.key).toBe('projects.repositoryResources.effect.lossNoneElse');
   });
 
+  it.each([
+    ['publish', 'own_text', 'readmeKept'],
+    ['publish', 'left_alone', 'readmeLeft'],
+    ['import', 'own_text', 'readmeTaken'],
+    ['import', 'left_alone', undefined],
+    ['publish', undefined, undefined],
+  ] as const)('%s with a README %s says %s', (kind, readme, said) => {
+    const data = listing({
+      resources: [resource({ id: 'w', name: 'W', kind: 'workflow', status: 'repository_newer', ...(readme ? { readme } : {}) })],
+    });
+    expect(keysOf(kind, data).filter(key => key?.startsWith('readme'))).toEqual(said ? [said] : []);
+  });
+
   it('updating Kronn says which Kronn version is replaced', () => {
     const data = listing({
       resources: [resource({ id: 'a', name: 'A', kind: 'workflow', status: 'repository_newer', kronn_updated_at: '2026-09-02T08:00:00Z' })],

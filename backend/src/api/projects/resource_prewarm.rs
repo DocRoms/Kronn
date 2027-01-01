@@ -21,6 +21,8 @@
 //!   nor evicts what it has just computed;
 //! - it stops at shutdown, between two resources.
 //!
+//! Each run ends with `resource_republish`: the same signal tells what to publish on save.
+//!
 //! Skills are not warmed: their rendering is pinned to a date that comes from
 //! each project's alignment records and its repository files.
 
@@ -48,6 +50,8 @@ pub struct Timings {
     /// Pause after each resource, so a request never queues behind a run of
     /// them.
     pub breath: Duration,
+    /// When to look again at what waits for a Git operation to end.
+    pub retry: Duration,
 }
 
 impl Default for Timings {
@@ -57,6 +61,7 @@ impl Default for Timings {
             debounce: Duration::from_millis(1500),
             max_debounce: Duration::from_secs(15),
             breath: Duration::from_millis(2),
+            retry: Duration::from_secs(30),
         }
     }
 }
@@ -138,11 +143,17 @@ async fn run(
     let _ = tokio::time::timeout(Duration::ZERO, changes.changed()).await;
     loop {
         warm_all(&db, &shutdown, timings.breath, &progress).await;
+        let mut waiting = super::resource_republish::republish_saved(&db, &shutdown).await;
         progress.passes.fetch_add(1, Ordering::Release);
 
-        tokio::select! {
-            _ = shutdown.cancelled() => return,
-            _ = changes.changed() => {}
+        loop {
+            tokio::select! {
+                _ = shutdown.cancelled() => return,
+                _ = changes.changed() => break,
+                _ = tokio::time::sleep(timings.retry), if waiting => {
+                    waiting = super::resource_republish::republish_saved(&db, &shutdown).await;
+                }
+            }
         }
         // The resources changed: wait for the edits to stop, within reason.
         let first_edit = Instant::now();

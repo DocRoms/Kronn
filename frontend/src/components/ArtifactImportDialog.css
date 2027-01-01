@@ -23,7 +23,7 @@
 .artifact-import-warning { margin-top: 16px; padding: 12px; border: 1px solid var(--kr-border); border-radius: 8px; }
 .artifact-import-warning li, .artifact-import-error { overflow-wrap: anywhere; }
 .artifact-import-warning ul { margin: var(--kr-sp-1) 0 0; padding-left: var(--kr-sp-4); }
-.artifact-import-error { color: var(--kr-danger, #e76f6f); }
+.artifact-import-error { color: var(--kr-danger, #e76f6f); white-space: pre-line; }
 .artifact-import-note { font-size: 12px; opacity: .75; }
 /* KT-2324 — the confirm button stays in view however long the review is. */
 .artifact-import-dialog footer { position: sticky; bottom: -24px; z-index: 1; justify-content: flex-end; flex-wrap: wrap; margin: 20px -24px -24px; padding: 12px 24px 24px; border-top: 1px solid var(--kr-border); background: var(--kr-bg-raised); }

@@ -78,8 +78,11 @@ import { DetailSidePanel } from '../components/detailPanels';
 import { useDetailPanel } from '../components/useDetailPanel';
 import QPCardMetricsChip from '../components/QPCardMetricsChip';
 import { parseBatchQAItems } from '../components/workflows/parseBatchQAItems';
+import { ImportCopyChoice } from '../components/ImportCopyChoice';
+import { ImportReadmeNote } from '../components/ImportReadmeNote';
+import { ImportScriptFiles } from '../components/ImportScriptFiles';
 import { ImportDropzone } from '../components/workflows/ImportDropzone';
-import { triggerDownload } from '../lib/downloadBlob';
+import { downloadExport } from '../lib/exportFiles';
 import { mergeDeclaredAndDetected } from '../lib/workflowVariables';
 import { detectAutomationImport, type AutomationImportKind } from '../lib/automationImport';
 import { directiveText, profileText } from '../lib/builtinInstructions';
@@ -926,6 +929,9 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
     // the import rewrites the copy that bundle was loaded as.
     bundleOrigin?: RepositoryBundleOrigin;
     updateCopy?: BundleCopyUpdate;
+    /** What to do with the copy of this workflow already here: update it unless told otherwise. */
+    addCopy?: boolean;
+    replaceConfirmed?: boolean;
     // KT-2329 — the name typed for a workflow or a quick resource whose name is already taken.
     importName?: string;
     failure?: { cause: unknown };
@@ -983,6 +989,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
   }, [pendingBundleImport]);
   const importWorkflowContent = importing?.kind === 'workflow' ? importing.content : '';
   const importTargetProject = importing?.targetProjectId ?? '';
+  const importOrigin = importing?.bundleOrigin;
   // A preview answers one file for one project: an older one is never shown.
   const importSkillKey = `${importTargetProject}\n${importWorkflowContent}`;
   const currentPreview = importSkillPreview?.key === importSkillKey ? importSkillPreview : null;
@@ -993,19 +1000,28 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
     if (!importWorkflowContent) return;
     let active = true;
     const key = `${importTargetProject}\n${importWorkflowContent}`;
-    workflowsApi.previewImport({ content: importWorkflowContent, project_id: importTargetProject || null })
+    workflowsApi.previewImport({
+      content: importWorkflowContent, project_id: importTargetProject || null,
+      ...(importOrigin?.project_id === importTargetProject ? { bundle_origin: importOrigin } : {}),
+    })
       .then(preview => { if (active) setImportSkillPreview({ key, preview }); })
       .catch(cause => {
         if (!active) return;
         if (!isLocalizedRefusal(cause)) {
           console.warn('Workflow import preview failed:', cause);
+          setImportSkillPreview({ key });
           return;
         }
         setImportSkillPreview({ key, failure: { cause } });
       });
     return () => { active = false; };
-  }, [importWorkflowContent, importTargetProject, importPreviewRound]);
+  }, [importWorkflowContent, importTargetProject, importPreviewRound, importOrigin]);
   const importConnections = importSkills?.connections ?? [];
+  // KT-2202 — the same workflow already here is updated, unless another copy is asked for.
+  const importCopy = importSkills?.existing_copy;
+  const importUpdates = !!importing?.updateCopy || (!!importCopy?.updatable && !importing?.addCopy);
+  const importToConfirm = importUpdates && !!importCopy?.to_confirm && importing?.updateCopy !== 'overwrite';
+  const importMode: BundleCopyUpdate = importing?.updateCopy === 'overwrite' || importToConfirm ? 'overwrite' : 'if_unchanged';
   // Not once the import is done: the drawer then only lists what it left.
   const importAwaitsConnection = !importing?.done && importConnections.some(need => need.candidates.length === 0);
   useEffect(() => {
@@ -1057,8 +1073,8 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
     kind: ExportedKind, id: string, done: string, build: (excluded: string[], added: string[]) => Promise<ExportedFile>,
   ) => {
     try {
-      await startExport({ kind, id, build, finish: async ({ filename, blob }) => {
-        triggerDownload(filename, blob);
+      await startExport({ kind, id, build, finish: async ({ blob }) => {
+        await downloadExport(blob);
         toastProp?.(done, 'success');
         const notice = await exportRedactionNotice(blob, t, tp);
         if (notice) toastProp?.(notice, 'info');
@@ -1382,7 +1398,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
       : importing?.kind === 'qa' ? quickApiList
         : importing?.kind === 'qe' ? quickExecList : null)?.map(item => item.name) ?? [];
   const importNameTaken = !!importing?.kind
-    && !(importing.updateCopy && importing.bundleOrigin?.project_id === importing.targetProjectId)
+    && !importUpdates
     && importTakenNames.includes(importing.preview.name);
   const suggestedImportName = importNameTaken
     ? distinctName(importing.preview.name, importTakenNames) : '';
@@ -1407,16 +1423,17 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
         return JSON.stringify({ ...envelope, [field]: { ...(envelope[field] as object), name: quickName } });
       };
       const quickDone = quickName || current.preview.name;
+      let left: ConnectionImportNote[] = [];
       if (current.kind === 'workflow') {
         const { workflow: imported, connection_notes: notes } = await workflowsApi.importWorkflow({
           content: current.content, project_id: projectId, skill_choices: importSkillChoices,
           connection_choices: connectionChoices(importConnections, importConnectionPicks),
           // A bundle is tracked in its own project only: imported elsewhere it is a plain copy.
           ...(tracked ? { bundle_origin: current.bundleOrigin } : {}),
-          ...(tracked && current.updateCopy ? { update_copy: current.updateCopy } : {}),
+          ...(importUpdates ? { update_copy: importMode, ...(importCopy ? { update_seen: importCopy.seen } : {}) } : {}),
         });
         // An update in place keeps the workflow it updates, name included (KT-2202).
-        const updated = tracked && !!current.updateCopy;
+        const updated = importUpdates;
         // KT-2329 — the import takes the file's name: a taken one is replaced by the name the drawer offered.
         // A failed rename leaves the import done, so it is reported apart and never retried as a new import.
         let name = current.preview.name;
@@ -1442,13 +1459,13 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
           return;
         }
       } else if (current.kind === 'qp') {
-        const imported = await quickPromptsApi.importQp({ content: named('quick_prompt'), project_id: projectId });
+        const imported = await quickPromptsApi.importQp({ content: named('quick_prompt'), project_id: projectId }, got => { left = got; });
         if (toastProp) toastProp(t('imp.qpDone').replace('{name}', quickDone), 'success');
         refetchQP();
         setTab('quickPrompts');
         setSelectedQuickPromptId(imported.id);
       } else if (current.kind === 'qa') {
-        const imported = await quickApisApi.importQa({ content: named('quick_api'), project_id: projectId });
+        const imported = await quickApisApi.importQa({ content: named('quick_api'), project_id: projectId }, got => { left = got; });
         if (toastProp) toastProp(t('imp.qaDone').replace('{name}', quickDone), 'success');
         refetchQA();
         setTab('quickApis');
@@ -1460,7 +1477,8 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
         setTab('quickExecs');
         setSelectedQuickExecId(imported.id);
       }
-      setImporting(null);
+      // The connection it is left without, said where the import was made.
+      setImporting(left.length > 0 ? { ...current, done: left } : null);
     } catch (e) {
       if (isStrongDeclined(e)) return;
       if (current.kind === 'workflow' && isLocalizedRefusal(e)) {
@@ -5680,6 +5698,18 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
                           )}
                         </div>
                       )}
+                      {importCopy && (
+                        <ImportCopyChoice
+                          copy={importCopy}
+                          chosen={!importing.updateCopy}
+                          update={importUpdates}
+                          onUpdate={update => setImporting({ ...importing, addCopy: !update, replaceConfirmed: false })}
+                          confirm={importToConfirm}
+                          confirmed={!!importing.replaceConfirmed}
+                          onConfirm={replaceConfirmed => setImporting({ ...importing, replaceConfirmed })}
+                          disabled={importingSubmit}
+                        />
+                      )}
                       {importSkills && (
                         <SkillImportDecisions
                           decisions={importSkills.skills}
@@ -5698,13 +5728,14 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
                         disabled={importingSubmit}
                         t={t}
                       />
+                      <ImportScriptFiles content={importing.content} projectId={importTargetProject} />
                       {(importSkills?.pasted_ids_replaced ?? 0) > 0 && (
                         <p className="text-sm text-muted mt-4" role="note" data-testid="import-pasted-ids">
                           {tp('imp.pastedIds', importSkills?.pasted_ids_replaced ?? 0)}
                         </p>
                       )}
                       <p className="text-sm text-muted mt-4" role="note" data-testid="import-disabled-note">
-                        {t(importing.updateCopy ? 'imp.workflowUpdateNote' : 'imp.workflowDisabledNote')}
+                        {t(importUpdates ? 'imp.workflowUpdateNote' : 'imp.workflowDisabledNote')}
                       </p>
                     </>
                   )}
@@ -5747,7 +5778,8 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
                       aria-label={t('imp.targetProject')}
                       className="wf-select text-sm"
                       value={importing.targetProjectId}
-                      onChange={(e) => setImporting(withOptionalField({ ...importing, targetProjectId: e.target.value }, 'failure', undefined))}
+                      onChange={(e) => setImporting(withOptionalField(
+                        { ...importing, targetProjectId: e.target.value, addCopy: false, replaceConfirmed: false }, 'failure', undefined))}
                       disabled={importingSubmit}
                     >
                       <option value="">— {t('imp.noProject')} —</option>
@@ -5758,6 +5790,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
                   </>
                 )}
 
+                <ImportReadmeNote content={importing.content} className="wf-field-hint mt-4" />
                 {importFailure && (
                   <div className="mt-4">
                     <SaveError failure={importFailure} />
@@ -5783,13 +5816,14 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
                   </button>
                   <button
                     className="wf-small-btn wf-small-btn-accent"
-                    disabled={importingSubmit || typedImportNameTaken}
+                    disabled={importingSubmit || typedImportNameTaken || (importing.kind === 'workflow' && !currentPreview)
+                      || (importToConfirm && !importing.replaceConfirmed)}
                     onClick={() => { void confirmImport(); }}
                   >
                     {importingSubmit ? <Loader2 size={10} className="spin" /> : <Upload size={10} />}
                     {t(importing.kind === 'workflow' && connectionsPending(importConnections, importConnectionPicks)
                       ? 'pages.import.confirmWithSetup'
-                      : importing.updateCopy ? 'imp.updateCopy' : 'imp.confirm')}
+                      : importUpdates ? 'imp.updateCopy' : 'imp.confirm')}
                   </button>
                 </div>
               </>

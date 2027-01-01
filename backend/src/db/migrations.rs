@@ -1324,7 +1324,23 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "359_workflow_revisions",
         include_str!("sql/359_workflow_revisions.sql"),
     ),
+    (
+        "360_project_repository_settings",
+        include_str!("sql/360_project_repository_settings.sql"),
+    ),
     ("361_page_state", include_str!("sql/361_page_state.sql")),
+    (
+        "362_export_readmes",
+        include_str!("sql/362_export_readmes.sql"),
+    ),
+    (
+        "363_export_connections",
+        include_str!("sql/363_export_connections.sql"),
+    ),
+    (
+        "364_exchanged_copies",
+        include_str!("sql/364_exchanged_copies.sql"),
+    ),
 ];
 
 /// Copy `config.toml` to `config.toml.backup.enc` (owner-only), encrypted whole

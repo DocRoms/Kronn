@@ -221,6 +221,7 @@ async fn model_id_guard_workflow_import_refuses_step_and_bundled_prompt_models()
                 None,
                 Json(ImportWorkflowRequest {
                     update_copy: None,
+                    update_seen: None,
                     skill_choices: vec![],
                     keep_pasted: None,
                     content,

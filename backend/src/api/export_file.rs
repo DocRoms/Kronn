@@ -67,6 +67,15 @@ fn coded(status: StatusCode, code: ApiErrorCode, message: &str) -> Response {
     (status, body).into_response()
 }
 
+/// An export that cannot hold all its object needs.
+pub fn too_heavy(message: &str) -> Response {
+    coded(
+        StatusCode::PAYLOAD_TOO_LARGE,
+        ApiErrorCode::ArtifactExport,
+        message,
+    )
+}
+
 /// Keeping a value is its owner's act, made on the export screen.
 pub fn keep_forbidden() -> Response {
     coded(

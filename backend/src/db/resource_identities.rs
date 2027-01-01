@@ -164,6 +164,34 @@ pub fn record_import_copy(
     upsert(conn, project_key, kind.row_kind(), &slug, copy)
 }
 
+/// `copy` is no longer one of what it was imported from.
+pub fn forget_copy(conn: &Connection, kind: CopyKind, copy: &str) -> Result<()> {
+    conn.execute(
+        "DELETE FROM resource_identities WHERE kind = ?1 AND target_id = ?2",
+        [kind.row_kind(), copy],
+    )?;
+    Ok(())
+}
+
+/// Records the local `copy` of the one object the import `content` holds in `field`.
+pub fn record_copy_of(
+    conn: &Connection,
+    project_id: Option<&str>,
+    kind: CopyKind,
+    content: &str,
+    field: &str,
+    copy: &str,
+) -> Result<()> {
+    let export: serde_json::Value = serde_json::from_str(content)?;
+    match export[field]["id"].as_str().filter(|id| !id.is_empty()) {
+        Some(source) => {
+            let key = project_key(conn, project_id)?;
+            record_import_copy(conn, &key, kind, source, copy)
+        }
+        None => Ok(()),
+    }
+}
+
 /// Every `(source, copy)` pair, both lowercase, an import into `project_key`
 /// recorded for one of `sources` whose copy still exists and belongs to
 /// `project_id` ([`copy_is_live`]). The slug must be exactly
@@ -206,6 +234,58 @@ pub fn import_copies<'a>(
         }
     }
     Ok(copies)
+}
+
+/// The live copies an import into `project_key` made of `source`, the latest first.
+pub fn copies_of(
+    conn: &Connection,
+    project_key: &str,
+    project_id: Option<&str>,
+    kind: CopyKind,
+    source: &str,
+) -> Result<Vec<String>> {
+    let mut statement = conn.prepare(
+        "SELECT target_id FROM resource_identities
+          WHERE project_key = ?1 AND kind = ?2 AND slug = ?3 || '>' || lower(target_id)
+          ORDER BY updated_at DESC, rowid DESC",
+    )?;
+    let source = source.to_ascii_lowercase();
+    let rows = statement.query_map(
+        rusqlite::params![project_key, kind.row_kind(), source],
+        |row| row.get::<_, String>(0),
+    )?;
+    let mut copies = Vec::new();
+    for copy in rows {
+        let copy = copy?;
+        if copy_is_live(conn, kind, &copy, project_id)? {
+            copies.push(copy);
+        }
+    }
+    Ok(copies)
+}
+
+/// KT-2202 — for each of `ids` an import made, the id its object had where it was first
+/// exported: an export gives that one, so an object keeps one identity from Kronn to Kronn.
+pub fn first_ids(
+    conn: &Connection,
+    ids: &std::collections::BTreeSet<String>,
+) -> Result<std::collections::BTreeMap<String, String>> {
+    let mut statement = conn.prepare(
+        "SELECT target_id, slug FROM resource_identities
+          WHERE substr(kind, 1, 12) = 'import_copy:' ORDER BY rowid",
+    )?;
+    let rows = statement.query_map([], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+    })?;
+    let mut first = std::collections::BTreeMap::new();
+    for row in rows {
+        let (copy, slug) = row?;
+        let source = slug.strip_suffix(&format!(">{}", copy.to_ascii_lowercase()));
+        if let Some(source) = source.filter(|_| ids.contains(&copy)) {
+            first.entry(copy).or_insert_with(|| source.to_string());
+        }
+    }
+    Ok(first)
 }
 
 /// The local id `(project_key, kind, slug)` currently maps to, if any.

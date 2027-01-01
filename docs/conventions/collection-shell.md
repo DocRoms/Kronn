@@ -182,8 +182,8 @@ The project tab's Automation sub-tab (`ProjectRepositoryResourcesPanel`) is
 unchanged: it keeps the fold and the tab's own `rr-chip` for a type filter, All
 / QP / QA / QE / Workflow, that stacks with the location filter and the search.
 [src: file: frontend/src/lib/repositoryResourceRows.ts#AutomationTypeFilter]
-[src: file: frontend/src/components/ProjectRepositoryResourcesPanel.tsx:438#matchesAutomationType]
-[src: file: frontend/src/components/ProjectRepositoryResourcesPanel.tsx:630-663#FilterFold]
+[src: file: frontend/src/components/ProjectRepositoryResourcesPanel.tsx:466#matchesAutomationType]
+[src: file: frontend/src/components/ProjectRepositoryResourcesPanel.tsx:664-697#FilterFold]
 
 ## Favorite storage rule
 

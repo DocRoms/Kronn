@@ -1,6 +1,51 @@
 use anyhow::Result;
 use rusqlite::{Connection, OptionalExtension};
 
+use crate::models::ProjectRepositorySettings;
+
+/// How a project publishes its resources; what it never set is the default.
+pub fn settings(conn: &Connection, project_id: &str) -> Result<ProjectRepositorySettings> {
+    Ok(conn
+        .query_row(
+            "SELECT base_folder, publish_on_save FROM project_repository_settings
+              WHERE project_id = ?1",
+            [project_id],
+            |row| {
+                Ok(ProjectRepositorySettings {
+                    base_folder: row.get(0)?,
+                    publish_on_save: row.get(1)?,
+                })
+            },
+        )
+        .optional()?
+        .unwrap_or_default())
+}
+
+/// The projects that publish again what is saved in Kronn.
+pub fn published_on_save(conn: &Connection) -> Result<Vec<String>> {
+    let mut statement = conn.prepare(
+        "SELECT project_id FROM project_repository_settings WHERE publish_on_save = 1
+          ORDER BY project_id",
+    )?;
+    let ids = statement.query_map([], |row| row.get(0))?;
+    Ok(ids.collect::<rusqlite::Result<_>>()?)
+}
+
+pub fn save_settings(
+    conn: &Connection,
+    project_id: &str,
+    settings: &ProjectRepositorySettings,
+) -> Result<()> {
+    conn.execute(
+        "INSERT INTO project_repository_settings (project_id, base_folder, publish_on_save)
+         VALUES (?1, ?2, ?3)
+         ON CONFLICT (project_id) DO UPDATE SET
+             base_folder = excluded.base_folder, publish_on_save = excluded.publish_on_save",
+        rusqlite::params![project_id, settings.base_folder, settings.publish_on_save],
+    )?;
+    Ok(())
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResourceAlignment {
     pub project_key: String,

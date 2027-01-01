@@ -2177,27 +2177,64 @@ pub async fn verified_bundle_oid(
     .map_err(|error| error.to_string())
 }
 
-/// KT-2202 — the workflow an update from a repository bundle rewrites. Only
-/// a person updates, and only a bundle holding the workflow alone: one that
-/// carries other resources has no record of their copies yet (#953).
-async fn bundle_copy_to_update(
-    state: &AppState,
-    envelope: &WorkflowExportEnvelope,
-    origin: Option<&crate::models::RepositoryBundleOrigin>,
-    mode: crate::models::BundleCopyUpdate,
-    by_agent: bool,
-) -> Result<crate::db::repository_bundles::CopyToUpdate, String> {
-    if by_agent {
-        return Err("Updating a copy from the repository is a human action".into());
-    }
-    let origin = origin
-        .cloned()
-        .ok_or("Only a copy imported from a repository bundle can be updated in place")?;
-    let others = envelope.referenced_workflows.len()
+/// How many resources an export carries beside its workflow: their copies are not updated in
+/// place (#953).
+fn carried_beside(envelope: &WorkflowExportEnvelope) -> usize {
+    envelope.referenced_workflows.len()
         + envelope.referenced_quick_prompts.len()
         + envelope.referenced_quick_apis.len()
         + envelope.referenced_quick_execs.len()
-        + envelope.referenced_pages.len();
+        + envelope.referenced_pages.len()
+}
+
+/// KT-2202 — what `req` brings, as its JSON reads.
+struct WorkflowArrival {
+    project_id: Option<String>,
+    path: Option<String>,
+    bundle: serde_json::Value,
+}
+
+impl WorkflowArrival {
+    fn of(req: &ImportWorkflowRequest) -> Self {
+        let project_id = req.project_id.clone();
+        // A bundle is tracked in its own project only.
+        let here = |origin: &&crate::models::RepositoryBundleOrigin| {
+            Some(&origin.project_id) == project_id.as_ref()
+        };
+        Self {
+            path: req
+                .bundle_origin
+                .as_ref()
+                .filter(here)
+                .map(|o| o.path.clone()),
+            project_id,
+            bundle: serde_json::from_str(&req.content).unwrap_or_default(),
+        }
+    }
+
+    fn read(&self) -> crate::db::repository_bundles::Arrival<'_> {
+        crate::db::repository_bundles::Arrival {
+            kind: crate::models::ProjectRepositoryResourceKind::Workflow,
+            project_id: self.project_id.as_deref(),
+            path: self.path.as_deref(),
+            bundle: &self.bundle,
+        }
+    }
+}
+
+/// KT-2202 — the workflow an import rewrites instead of adding one. Only a person updates, and
+/// only from an export of the workflow alone ([`carried_beside`]).
+async fn copy_to_update(
+    state: &AppState,
+    envelope: &WorkflowExportEnvelope,
+    arrival: &std::sync::Arc<WorkflowArrival>,
+    (mode, seen): (crate::models::BundleCopyUpdate, Option<String>),
+    by_agent: bool,
+) -> Result<crate::db::repository_bundles::KnownCopy, String> {
+    if by_agent {
+        return Err("Updating a copy from an export is a human action".into());
+    }
+    let others = carried_beside(envelope);
     if others > 0 {
         return Err(format!(
             "This export also carries {others} sub-workflow(s), Quick Prompt(s), Quick API(s), \
@@ -2205,19 +2242,35 @@ async fn bundle_copy_to_update(
              Import it as a new copy instead."
         ));
     }
-    let overwrite = mode == crate::models::BundleCopyUpdate::Overwrite;
+    let confirmed = mode == crate::models::BundleCopyUpdate::Overwrite;
+    let arrival = arrival.clone();
     state
         .db
         .with_read_conn(move |conn| {
             crate::db::repository_bundles::copy_to_update(
                 conn,
-                &origin,
-                crate::models::ProjectRepositoryResourceKind::Workflow,
-                overwrite,
+                &arrival.read(),
+                confirmed,
+                seen.as_deref(),
             )
         })
         .await
         .map_err(|error| error.to_string())
+}
+
+/// An approval a person gave stays with a step whose command lines and scripts an update does
+/// not touch.
+fn keep_approvals(steps: &mut [WorkflowStep], current: &[WorkflowStep]) {
+    for step in steps {
+        let Some(before) = current.iter().find(|known| known.name == step.name) else {
+            continue;
+        };
+        if before.exec_approved_by_trust.is_none()
+            && line_identities(before) == line_identities(step)
+        {
+            step.exec_unmodelled_args_approved = before.exec_unmodelled_args_approved;
+        }
+    }
 }
 
 /// The checkout of the repository carrying a workflow's approved scripts: its
@@ -6288,7 +6341,10 @@ pub async fn delete(
 /// 0.7.0 UX pass — current export envelope schema version. Bumped on
 /// incompatible changes; the importer reads this to decide whether to
 /// run a migration or refuse the file.
-const EXPORT_VERSION: u32 = 4;
+/// 5 adds the files of a page and its right to play media, and is written only when there
+/// are some: an older Kronn would drop them without a word.
+const EXPORT_VERSION: u32 = 5;
+const EXPORT_VERSION_WITHOUT_FILES: u32 = 4;
 const WORKFLOW_EXPORT_KIND: &str = "kronn.workflow";
 
 /// GET /api/workflows/:id/export
@@ -6456,7 +6512,8 @@ enum ExportItem {
     QuickPrompt(QuickPrompt),
     QuickApi(QuickApi),
     QuickExec(QuickExec),
-    Page(WorkflowExportPage),
+    /// Its files are read once the export is known to hold them.
+    Page(WorkflowExportPage, Vec<LivePageFile>),
     /// A custom skill, directive or profile: its name and text.
     Text(String, String),
 }
@@ -6534,6 +6591,20 @@ pub const EXPORT_LIMITS: crate::core::export_graph::Limits = crate::core::export
     bound_roots: false,
 };
 
+/// The pages a workflow fills do not fit in one export with their files.
+#[derive(Debug)]
+struct PagesTooHeavy;
+
+impl std::fmt::Display for PagesTooHeavy {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.write_str(
+            "The Artifacts this workflow fills exceed the 64 MiB an export holds: export them apart",
+        )
+    }
+}
+
+impl std::error::Error for PagesTooHeavy {}
+
 /// KT-2206 — whether a bridge token (`scope`) would get `value` cut from a
 /// workflow file that carries it in `list`; never for a human.
 fn export_hidden<T: serde::Serialize>(
@@ -6599,6 +6670,7 @@ pub async fn workflow_export_file(
     // excluded ones), with what it uses; one that cannot be read is left out
     // with the reason.
     let follow_cited = query.follows_cited();
+    let exported_at = Utc::now();
     let (
         mut exported,
         referenced_workflows,
@@ -6624,6 +6696,12 @@ pub async fn workflow_export_file(
             let Some(mut root) = crate::db::workflows::get_workflow(conn, &id)? else {
                 return Ok(None);
             };
+            crate::db::repository_bundles::remember_exported(
+                conn,
+                crate::models::ProjectRepositoryResourceKind::Workflow,
+                &root.id,
+                exported_at,
+            )?;
             canonicalize_exported_page_refs(conn, std::slice::from_mut(&mut root))?;
             let known = crate::core::export_report::KnownIds::load(conn)?;
             let all = crate::db::workflows::list_workflows(conn)?;
@@ -6724,7 +6802,9 @@ pub async fn workflow_export_file(
                                     .datasets
                                     .iter()
                                     .map(|view| json_size(&view.dataset.schema))
-                                    .sum::<usize>();
+                                    .sum::<usize>()
+                                + crate::db::page_files::exported_bytes(&page.revision.files)
+                                    as usize;
                             let exported = WorkflowExportPage {
                                 id: page.page.id,
                                 slug: page.page.slug,
@@ -6742,6 +6822,8 @@ pub async fn workflow_export_file(
                                         max_age_days: view.dataset.max_age_days,
                                     })
                                     .collect(),
+                                files: Vec::new(),
+                                media: page.revision.media,
                             };
                             Some(Loaded {
                                 ids,
@@ -6756,7 +6838,7 @@ pub async fn workflow_export_file(
                                     "referenced_pages",
                                     &exported,
                                 )?,
-                                value: ExportItem::Page(exported),
+                                value: ExportItem::Page(exported, page.revision.files),
                             })
                         }
                         None => None,
@@ -6820,7 +6902,7 @@ pub async fn workflow_export_file(
                     ExportItem::QuickPrompt(prompt) => qps.push(prompt),
                     ExportItem::QuickApi(api) => qas.push(api),
                     ExportItem::QuickExec(exec) => qes.push(exec),
-                    ExportItem::Page(page) => pages.push(page),
+                    ExportItem::Page(page, files) => pages.push((page, files)),
                     ExportItem::Text(name, text) => {
                         if node.kind == "skill" {
                             skills.insert(node.id);
@@ -6832,6 +6914,26 @@ pub async fn workflow_export_file(
             qps.sort_by(|a, b| a.id.cmp(&b.id));
             qas.sort_by(|a, b| a.id.cmp(&b.id));
             qes.sort_by(|a, b| a.id.cmp(&b.id));
+            // A page the workflow fills is never left out: too heavy, the export is refused.
+            let weight: u64 = pages
+                .iter()
+                .filter(|(_, files)| !files.is_empty())
+                .map(|(page, files)| {
+                    page.html.len() as u64 + crate::db::page_files::exported_bytes(files)
+                })
+                .sum();
+            if weight > limits.bytes as u64 {
+                return Err(PagesTooHeavy.into());
+            }
+            let mut pages = pages
+                .into_iter()
+                .map(|(page, files)| {
+                    Ok(WorkflowExportPage {
+                        files: crate::db::page_files::exported(&files)?,
+                        ..page
+                    })
+                })
+                .collect::<anyhow::Result<Vec<_>>>()?;
             pages.sort_by(|a, b| a.id.cmp(&b.id));
             // KT-2203 — the plugin of each config the steps name travels too.
             let configs = crate::core::connection_import::plugin_config_ids(
@@ -6847,6 +6949,9 @@ pub async fn workflow_export_file(
     {
         Ok(Some(t)) => t,
         Ok(None) => return Err((StatusCode::NOT_FOUND, "Workflow not found").into_response()),
+        Err(e) if e.is::<PagesTooHeavy>() => {
+            return Err(crate::api::export_file::too_heavy(&e.to_string()))
+        }
         Err(e) => return Err(failed(format!("DB error: {e}"))),
     };
 
@@ -6934,8 +7039,14 @@ pub async fn workflow_export_file(
     }
     let envelope = WorkflowExportEnvelope {
         kind: WORKFLOW_EXPORT_KIND.to_string(),
-        version: EXPORT_VERSION,
-        exported_at: Utc::now(),
+        version: match referenced_pages
+            .iter()
+            .any(|page| page.media || !page.files.is_empty())
+        {
+            true => EXPORT_VERSION,
+            false => EXPORT_VERSION_WITHOUT_FILES,
+        },
+        exported_at,
         workflow: exported,
         referenced_quick_prompts,
         referenced_quick_apis,
@@ -6951,6 +7062,9 @@ pub async fn workflow_export_file(
         cited: report.cited,
     };
 
+    if let Ok(made) = serde_json::to_value(&envelope) {
+        crate::db::repository_bundles::exported_as(&made, "workflow");
+    }
     ExportFile::of(&name, "kronn-workflow.json", &envelope, originals)
 }
 
@@ -7477,6 +7591,12 @@ fn parse_import_envelope(content: &str) -> Result<WorkflowExportEnvelope, Workfl
                 format!("Artifact `{}`: {message}", page.slug),
             )
         })?;
+        crate::db::page_files::check_exported(&page.files).map_err(|error| {
+            WorkflowRefusal::new(
+                ApiErrorCode::WorkflowImportArtifact,
+                format!("Artifact `{}`: {error}", page.slug),
+            )
+        })?;
     }
     Ok(envelope)
 }
@@ -7527,7 +7647,9 @@ pub async fn import_workflow_preview(
         &envelope.referenced_quick_prompts,
         &bundled,
     );
+    let arrival = WorkflowArrival::of(&req);
     let project_id = req.project_id.clone();
+    let content = req.content.clone();
     let repository = match state
         .db
         .with_conn(move |conn| {
@@ -7537,12 +7659,19 @@ pub async fn import_workflow_preview(
                 &envelope.referenced_quick_prompts,
                 project_id.as_deref(),
             )?;
+            let kept = crate::core::connection_names::kept(conn, &content, project_id.as_deref())?;
             let connections = crate::core::connection_import::needs(
                 conn,
-                &workflow_import_content(&envelope),
+                &workflow_import_content(&envelope, &kept),
                 project_id.as_deref(),
             )?;
-            Ok((rebind, connections, envelope))
+            let copy = crate::db::repository_bundles::known_copy(conn, &arrival.read())?;
+            let copy = match copy {
+                None => None,
+                Some(copy) => crate::db::workflows::get_workflow(conn, &copy.target_id)?
+                    .map(|known| (known.name, copy)),
+            };
+            Ok((rebind, connections, envelope, copy))
         })
         .await
     {
@@ -7554,7 +7683,17 @@ pub async fn import_workflow_preview(
             ))
         }
     };
-    let (repository, connections, envelope) = repository;
+    let (repository, connections, envelope, copy) = repository;
+    let existing_copy = copy.map(|(name, copy)| crate::models::WorkflowImportCopy {
+        status: copy.status(),
+        to_confirm: copy.to_confirm(),
+        seen: copy.seen(),
+        id: copy.target_id,
+        name,
+        other_origin: copy.other_origin,
+        other_identity: copy.other_identity,
+        updatable: carried_beside(&envelope) == 0,
+    });
     missing_skills.extend(repository.missing);
     let bindings = match crate::core::binding_bundle::plan_pasted(
         &envelope.referenced_directives,
@@ -7580,13 +7719,15 @@ pub async fn import_workflow_preview(
         missing_skills,
         connections,
         pasted_ids_replaced,
+        existing_copy,
     }))
 }
 
 /// What a workflow import creates, for the connections it names (KT-2203).
-fn workflow_import_content(
-    envelope: &WorkflowExportEnvelope,
-) -> crate::core::connection_import::Imported<'_> {
+fn workflow_import_content<'a>(
+    envelope: &'a WorkflowExportEnvelope,
+    kept: &'a std::collections::BTreeMap<String, crate::core::connection_names::Kept>,
+) -> crate::core::connection_import::Imported<'a> {
     crate::core::connection_import::Imported {
         workflows: std::iter::once(&envelope.workflow)
             .chain(&envelope.referenced_workflows)
@@ -7594,6 +7735,7 @@ fn workflow_import_content(
         quick_prompts: envelope.referenced_quick_prompts.iter().collect(),
         quick_apis: envelope.referenced_quick_apis.iter().collect(),
         plugins: &envelope.connection_plugins,
+        kept,
     }
 }
 
@@ -7608,6 +7750,7 @@ async fn import_workflow_written(
         Err(error) => return Json(error.response()),
     };
     let source_version = envelope.version;
+    let arrival = std::sync::Arc::new(WorkflowArrival::of(&req));
     // KT-2202 — the committed bundle this content is, checked before anything
     // (a skill file, a directive) is written, and recorded with the copy.
     let bundle_origin = match req.bundle_origin.clone() {
@@ -7632,11 +7775,11 @@ async fn import_workflow_written(
     };
     let update_target = match req.update_copy {
         None => None,
-        Some(mode) => match bundle_copy_to_update(
+        Some(mode) => match copy_to_update(
             &state,
             &envelope,
-            bundle_origin.as_ref().map(|(origin, _, _)| origin),
-            mode,
+            &arrival,
+            (mode, req.update_seen.clone()),
             crate::core::bridge_token::agent_authored(&bridge, &marker),
         )
         .await
@@ -7653,19 +7796,29 @@ async fn import_workflow_written(
     // KT-2203 — the local connection chosen for each one the file names that
     // this Kronn lacks, checked before anything is written.
     let choices = req.connection_choices.clone();
+    let updates = req.update_copy.is_some();
+    let content = req.content.clone();
     let project_id = req.project_id.clone();
     let (connections, envelope) = match state
         .db
         .with_conn(move |conn| {
+            let kept = crate::core::connection_names::kept(conn, &content, project_id.as_deref())?;
             let needs = crate::core::connection_import::needs(
                 conn,
-                &workflow_import_content(&envelope),
+                &workflow_import_content(&envelope, &kept),
                 project_id.as_deref(),
             )?;
-            Ok((
-                crate::core::connection_import::ConnectionRemap::new(conn, &needs, &choices),
-                envelope,
-            ))
+            let remap =
+                crate::core::connection_import::ConnectionRemap::new(conn, &needs, &choices);
+            // An update would put back what someone changed here since.
+            let remap = remap.and_then(|remap| match remap.undecided(&needs) {
+                Some(need) if updates => anyhow::bail!(
+                    "The connection for {} was changed here since the last import: choose the one to use",
+                    need.id
+                ),
+                _ => Ok(remap),
+            });
+            Ok((remap, envelope))
         })
         .await
     {
@@ -7867,6 +8020,7 @@ async fn import_workflow_written(
     // The ids, not the slugs, `page_id_remap` also maps.
     let mut page_source_ids = Vec::with_capacity(envelope.referenced_pages.len());
     let mut pages_to_insert = Vec::with_capacity(envelope.referenced_pages.len());
+    let mut page_files = Vec::with_capacity(envelope.referenced_pages.len());
     for exported_page in envelope.referenced_pages {
         let old_id = exported_page.id.clone();
         let old_slug = exported_page.slug.clone();
@@ -7909,8 +8063,9 @@ async fn import_workflow_written(
             created_by_agent: exported_page.created_by_agent,
             created_at: now,
             files: Vec::new(),
-            media: false,
+            media: exported_page.media,
         };
+        page_files.push(exported_page.files);
         pages_to_insert.push((page, revision, datasets));
     }
 
@@ -8246,8 +8401,8 @@ async fn import_workflow_written(
     let announced = qes.clone();
     let imported_pages = pages_to_insert;
     let rebind_project = req.project_id.clone();
-    let update_mode = req.update_copy;
     let root_id_for_return = root_new_id;
+    let content = req.content.clone();
     // KT-2206 — the next imports of this file know every copy this one made
     // (none for a clone, which keeps calling the originals). A page is
     // recorded by its id, never by the slug `page_id_remap` also maps.
@@ -8273,11 +8428,19 @@ async fn import_workflow_written(
             }))
             .collect()
     };
+    let written_copies = [&wf_id_remap, &qp_id_remap, &qa_id_remap]
+        .into_iter()
+        .flatten()
+        .map(|(source, copy)| (source.clone(), copy.clone()))
+        .collect();
     match state
         .db
         .with_conn(move |connection| {
             let tx = connection.unchecked_transaction()?;
             let conn = &tx;
+            if let Some(target) = &update_target {
+                crate::db::repository_bundles::recheck(conn, &arrival.read(), target)?;
+            }
             let copy_scope =
                 crate::db::resource_identities::project_key(conn, rebind_project.as_deref())?;
             for (kind, source, copy) in &made_copies {
@@ -8351,22 +8514,6 @@ async fn import_workflow_written(
                     ),
                 )?;
             }
-            // The copy checked before the import must still be the one to
-            // rewrite, in the same state: not rewritten by another update since.
-            if let Some(target) = &update_target {
-                let Some((origin, _, _)) = &bundle_origin else {
-                    anyhow::bail!(
-                        "Only a copy imported from a repository bundle can be updated in place"
-                    );
-                };
-                crate::db::repository_bundles::recheck(
-                    conn,
-                    origin,
-                    crate::models::ProjectRepositoryResourceKind::Workflow,
-                    update_mode == Some(crate::models::BundleCopyUpdate::Overwrite),
-                    target,
-                )?;
-            }
             let mut root_out: Option<Workflow> = None;
             let bundle_name = prepared
                 .iter()
@@ -8402,6 +8549,8 @@ async fn import_workflow_written(
                     w.created_at = current.created_at;
                     w.pinned = current.pinned;
                     w.retention = current.retention;
+                    keep_approvals(&mut w.steps, &current.steps);
+                    keep_approvals(&mut w.on_failure, &current.on_failure);
                     if !crate::db::workflows::update_workflow_by(
                         conn,
                         &w,
@@ -8432,7 +8581,10 @@ async fn import_workflow_written(
                 }
             }
             // Last: storing a page reads the targets of its buttons.
-            for (mut page, revision, datasets) in imported_pages {
+            for ((mut page, mut revision, datasets), files) in
+                imported_pages.into_iter().zip(page_files)
+            {
+                revision.files = crate::db::page_files::receive_exported(&files)?;
                 if crate::db::live_pages::get_live_page(conn, &page.slug)?.is_some() {
                     page.slug = format!("{}-{}", page.slug, &page.id[..8]);
                 }
@@ -8443,6 +8595,8 @@ async fn import_workflow_written(
             let root_out = root_out.ok_or_else(|| {
                 anyhow::anyhow!("The root workflow could not be found after import.")
             })?;
+            crate::db::export_readmes::keep(conn, "workflow", &root_out.id, &content)?;
+            crate::core::connection_names::keep(conn, &content, &written_copies, &connections)?;
             if let Some((origin, import_project_id, oid)) = &bundle_origin {
                 crate::db::repository_bundles::record_origin(
                     conn,
@@ -8453,6 +8607,13 @@ async fn import_workflow_written(
                     oid,
                 )?;
             }
+            crate::db::repository_bundles::record_import(
+                conn,
+                crate::models::ProjectRepositoryResourceKind::Workflow,
+                &root_out.id,
+                arrival.path.as_deref(),
+                &arrival.bundle,
+            )?;
             tx.commit()?;
             Ok((root_out, connection_notes))
         })
@@ -15810,7 +15971,7 @@ mod tests {
         };
         let json = serde_json::to_string(&env).unwrap();
         assert!(json.contains("\"kind\":\"kronn.workflow\""));
-        assert!(json.contains("\"version\":4"));
+        assert!(json.contains("\"version\":5"));
         // Roundtrip: parse back, fields preserved.
         let parsed: WorkflowExportEnvelope = serde_json::from_str(&json).unwrap();
         assert_eq!(parsed.kind, WORKFLOW_EXPORT_KIND);
@@ -16771,6 +16932,7 @@ mod tests {
             None,
             Json(ImportWorkflowRequest {
                 update_copy: None,
+                update_seen: None,
                 skill_choices: vec![],
                 keep_pasted: None,
                 content,
@@ -16900,6 +17062,7 @@ mod tests {
         .unwrap();
         let request = |target: Option<&str>| ImportWorkflowRequest {
             update_copy: None,
+            update_seen: None,
             skill_choices: vec![],
             content: content.clone(),
             project_id: None,
@@ -17150,6 +17313,7 @@ mod tests {
     ) -> ImportWorkflowRequest {
         ImportWorkflowRequest {
             update_copy: None,
+            update_seen: None,
             skill_choices: vec![],
             content: content.to_owned(),
             project_id: None,
@@ -17980,6 +18144,7 @@ mod tests {
             None,
             Json(ImportWorkflowRequest {
                 update_copy: None,
+                update_seen: None,
                 skill_choices: vec![],
                 keep_pasted: None,
                 content,
@@ -18075,6 +18240,7 @@ mod tests {
                     None,
                     Json(ImportWorkflowRequest {
                         update_copy: None,
+                        update_seen: None,
                         skill_choices: vec![],
                         keep_pasted: None,
                         content,
@@ -18210,6 +18376,7 @@ mod tests {
                     None,
                     Json(ImportWorkflowRequest {
                         update_copy: None,
+                        update_seen: None,
                         skill_choices: vec![],
                         content,
                         project_id: None,

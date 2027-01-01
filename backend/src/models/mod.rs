@@ -680,6 +680,10 @@ pub enum ApiErrorCode {
     /// KT-2377 — the workflow import preview and confirmation. Version carries
     /// `max`. Rejected prompts, commands and parent workflows carry `name`.
     WorkflowImportFile,
+    /// A folder or a zip that is no export of Kronn, or an export that is no folder.
+    ExportFolder,
+    /// The export asks for a later Kronn: `error_params.version` names it.
+    ExportNeedsKronn,
     WorkflowImportVersion,
     WorkflowImportArtifact,
     WorkflowImportOrigin,
@@ -1503,6 +1507,8 @@ impl ApiErrorCode {
             ApiErrorCode::WorkflowMaskFailed => "workflow_mask_failed",
             ApiErrorCode::WorkflowRunDelete => "workflow_run_delete",
             ApiErrorCode::WorkflowImportFile => "workflow_import_file",
+            ApiErrorCode::ExportFolder => "export_folder",
+            ApiErrorCode::ExportNeedsKronn => "export_needs_kronn",
             ApiErrorCode::WorkflowImportVersion => "workflow_import_version",
             ApiErrorCode::WorkflowImportArtifact => "workflow_import_artifact",
             ApiErrorCode::WorkflowImportOrigin => "workflow_import_origin",

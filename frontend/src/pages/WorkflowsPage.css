@@ -3328,22 +3328,16 @@
   margin-bottom: var(--kr-sp-4);
 }
 
-.wf-import-dropzone-pick-btn {
-  padding: 5px 14px;
-  font-size: var(--kr-fs-xs);
-  font-weight: 600;
-  color: var(--kr-accent);
-  background: rgba(var(--kr-accent-rgb), 0.1);
-  border: 1px solid rgba(var(--kr-accent-rgb), 0.3);
-  border-radius: var(--kr-r-sm);
-  cursor: pointer;
-}
-
-.wf-import-dropzone-pick-btn:hover {
-  background: rgba(var(--kr-accent-rgb), 0.18);
+.wf-import-dropzone-picks {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--kr-sp-2);
 }
 
 .wf-import-dropzone-error {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
   margin-top: var(--kr-sp-3);
   font-size: var(--kr-fs-xs);
   color: var(--kr-error);

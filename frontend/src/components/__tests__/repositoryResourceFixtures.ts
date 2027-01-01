@@ -64,5 +64,6 @@ export const listing = (overrides: Partial<ProjectRepositoryResources> = {}): Pr
   can_write_repository: true,
   uncommitted_managed_paths: [],
   bundles: [],
+  settings: { base_folder: 'kronn', publish_on_save: false },
   ...overrides,
 });

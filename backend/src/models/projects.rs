@@ -369,6 +369,8 @@ pub struct ProjectRepositoryResources {
     /// KT-2202 — export bundles committed anywhere in the repository.
     #[serde(default)]
     pub bundles: Vec<RepositoryBundle>,
+    #[serde(default)]
+    pub settings: ProjectRepositorySettings,
 }
 
 /// KT-2202 — an export bundle the repository tracks, in a folder named like it
@@ -395,6 +397,29 @@ pub struct RepositoryBundle {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub imported_at: Option<DateTime<Utc>>,
+    /// The working copy holds the version of this Kronn, which HEAD does not yet.
+    pub uncommitted: bool,
+}
+
+/// `POST /api/projects/{id}/repository-bundles/publish`: writes the version of this Kronn
+/// over the bundle at `path`, where it sits.
+#[derive(Debug, Clone, Deserialize, TS)]
+#[ts(export)]
+pub struct PublishRepositoryBundleRequest {
+    pub path: String,
+    /// The `repository_fingerprint` a person was shown and agreed to replace.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub replace: Option<String>,
+}
+
+/// What [`PublishRepositoryBundleRequest`] wrote.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct PublishedRepositoryBundle {
+    pub path: String,
+    /// How many values the file leaves out, as an export does.
+    pub masked: u32,
 }
 
 /// KT-2202 — the bundle an import reads from the project's repository, so the
@@ -585,6 +610,25 @@ pub struct ProjectRepositoryResource {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(optional, as = "Option<Vec<String>>")]
     pub skills_unresolved: Vec<String>,
+    /// Why publishing on save left this resource alone, until it goes through.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub publish_on_save_error: Option<String>,
+    /// The README beside it, when a transfer should say something of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub readme: Option<RepositoryReadmeNote>,
+}
+
+/// KT-2202 — what a transfer does with the README of a published resource.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum RepositoryReadmeNote {
+    /// People wrote in it: their text stays at a publish and comes with an import.
+    OwnText,
+    /// Kronn cannot tell its part from theirs: the file is left as it is.
+    LeftAlone,
 }
 
 /// A catalog skill a repository workflow depends on.
@@ -2925,6 +2969,56 @@ impl ProjectRepositoryResourceKind {
                 format!("kronn/artifacts/{slug}/artifact.yaml"),
                 format!("kronn/artifacts/{slug}/index.html"),
             ],
+        }
+    }
+}
+
+/// KT-2202 — how a project publishes its resources in its repository.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ProjectRepositorySettings {
+    /// The folder they go to, `/`-separated; empty for the root of the repository.
+    pub base_folder: String,
+    /// Saving a workflow or an Artifact already in the repository writes it there again.
+    pub publish_on_save: bool,
+}
+
+impl Default for ProjectRepositorySettings {
+    fn default() -> Self {
+        Self {
+            base_folder: "kronn".into(),
+            publish_on_save: false,
+        }
+    }
+}
+
+impl ProjectRepositorySettings {
+    /// The folder as it is kept: `/`-separated, without one at either end.
+    /// Refused when it leaves the repository or hides what is written there.
+    pub fn clean_folder(asked: &str) -> Result<String, String> {
+        let asked = asked.trim().replace('\\', "/");
+        if asked.starts_with('/') || asked.contains(':') || asked.chars().any(char::is_control) {
+            return Err("The folder must be inside the repository".into());
+        }
+        let parts: Vec<&str> = asked.split('/').filter(|part| !part.is_empty()).collect();
+        if let Some(part) = parts
+            .iter()
+            .find(|part| part.starts_with('.') || part.trim() != **part || part.ends_with('.'))
+        {
+            return Err(format!("'{part}' cannot be part of the folder"));
+        }
+        let folder = parts.join("/");
+        if folder.len() > 200 {
+            return Err("The folder's path is over 200 bytes".into());
+        }
+        Ok(folder)
+    }
+
+    /// What comes before the folder of a kind in a path.
+    pub fn base(&self) -> String {
+        match self.base_folder.as_str() {
+            "" => String::new(),
+            folder => format!("{folder}/"),
         }
     }
 }

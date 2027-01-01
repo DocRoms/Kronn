@@ -18,16 +18,29 @@ const RESERVED: [&str; 22] = [
     "com9", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9",
 ];
 
-/// A relative path that names the same file on every system, or why it is refused.
+/// The path of a file beside `index.html`, or why it is refused.
 pub fn clean_path(asked: &str) -> Result<String, String> {
+    let path = clean_path_within(asked, MAX_PATH_BYTES)?;
+    let lower = path.to_lowercase();
+    if lower.ends_with(".html") || lower.ends_with(".htm") || lower.ends_with(".xhtml") {
+        return Err(format!(
+            "'{path}': index.html is the only HTML file, sent as `html`"
+        ));
+    }
+    Ok(path)
+}
+
+/// A relative path of at most `longest` bytes that names the same file on every system,
+/// or why it is refused.
+pub fn clean_path_within(asked: &str, longest: usize) -> Result<String, String> {
     let refuse = |why: &str| Err(format!("'{}': {why}", asked.escape_debug()));
     let path: String = asked.trim().nfc().collect();
     let path = path.strip_prefix("./").unwrap_or(&path);
     if path.is_empty() {
         return Err("a file needs a path".into());
     }
-    if path.len() > MAX_PATH_BYTES {
-        return refuse("the path is longer than 200 bytes");
+    if path.len() > longest {
+        return refuse(&format!("the path is longer than {longest} bytes"));
     }
     if path.starts_with('/') {
         return refuse("the path must be relative");
@@ -52,10 +65,6 @@ pub fn clean_path(asked: &str) -> Result<String, String> {
         if RESERVED.contains(&stem.trim_end()) {
             return refuse("this name is reserved on Windows");
         }
-    }
-    let lower = path.to_lowercase();
-    if lower.ends_with(".html") || lower.ends_with(".htm") || lower.ends_with(".xhtml") {
-        return refuse("index.html is the only HTML file, sent as `html`");
     }
     Ok(path.to_string())
 }

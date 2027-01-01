@@ -35,7 +35,7 @@ import { extractActionSkin } from '../lib/live-page-action-skin';
 import { formatRelativeTime } from '../lib/relativeTime';
 import { ArtifactImportDialog } from '../components/ArtifactImportDialog';
 import type { WorkflowSummary } from '../types/generated';
-import { triggerDownload } from '../lib/downloadBlob';
+import { downloadExport } from '../lib/exportFiles';
 import { exportRedactionNotice } from '../lib/redactedFields';
 import { useExportFile } from '../hooks/useExportFile';
 import { standaloneDiscussionMessageUrl } from '../lib/live-page-navigation';
@@ -328,8 +328,8 @@ export function PagesPage({
           filename: `${slug}.kronn-artifact.json`,
           blob: new Blob([JSON.stringify(await pagesApi.exportArtifact(pageId, excluded))], { type: 'application/json' }),
         }),
-        finish: async ({ filename, blob }) => {
-          triggerDownload(filename, blob);
+        finish: async ({ blob }) => {
+          await downloadExport(blob);
           // KT-2324 — the download says it happened, as a workflow export does.
           toast(t('pages.exportDone', title), 'success');
           const notice = await exportRedactionNotice(blob, t, tp);

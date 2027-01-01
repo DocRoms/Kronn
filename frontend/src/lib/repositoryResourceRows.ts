@@ -5,6 +5,7 @@ import type {
   ProjectRepositoryResources,
   ProjectRepositorySkill,
   RepositoryBundle,
+  RepositoryReadmeNote,
   RepositoryResourceLink,
   RequiredSecretStatus,
 } from '../types/generated';
@@ -76,10 +77,14 @@ export interface ResourceRow {
   approved: boolean;
   requiredSecrets: RequiredSecretStatus[];
   writePreview: string[];
+  /** What a transfer should say of the README beside the resource. */
+  readme?: RepositoryReadmeNote;
   /** Custom catalog skills a workflow names that a publish leaves out. */
   skillsNotCarried: Array<{ id: string; name: string }>;
   /** Skill ids the repository copy names that this Kronn cannot resolve. */
   skillsUnresolved: string[];
+  /** Why publishing on save left it alone. */
+  publishOnSaveError?: string;
   repositoryUpdatedAt?: string;
   repositoryUpdatedBy?: string;
   kronnUpdatedAt?: string;
@@ -206,6 +211,8 @@ function resourceRow(resource: ProjectRepositoryResource): ResourceRow {
     writePreview: resource.write_preview ?? [],
     skillsNotCarried: resource.skills_not_carried ?? [],
     skillsUnresolved: resource.skills_unresolved ?? [],
+    ...(resource.readme ? { readme: resource.readme } : {}),
+    ...(resource.publish_on_save_error ? { publishOnSaveError: resource.publish_on_save_error } : {}),
     ...rowHistory(resource),
     level: resource.level,
     uses: (resource.uses ?? []).map(rowLink),

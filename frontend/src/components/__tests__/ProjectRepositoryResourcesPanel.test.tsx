@@ -23,6 +23,8 @@ const setDefaultSkills = vi.hoisted(() => vi.fn());
 const quickExecsList = vi.hoisted(() => vi.fn());
 const quickExecsDelete = vi.hoisted(() => vi.fn());
 const repositoryBundleContent = vi.hoisted(() => vi.fn());
+const publishRepositoryBundle = vi.hoisted(() => vi.fn());
+const saveRepositorySettings = vi.hoisted(() => vi.fn());
 
 vi.mock('../../lib/api', () => ({
   projects: {
@@ -35,6 +37,8 @@ vi.mock('../../lib/api', () => ({
     copyNativeSkill,
     setDefaultSkills,
     repositoryBundleContent,
+    publishRepositoryBundle,
+    saveRepositorySettings,
   },
   quickExecs: { list: quickExecsList, delete: quickExecsDelete },
   quickApis: { list: vi.fn(), delete: vi.fn() },
@@ -57,6 +61,7 @@ vi.mock('../ArtifactImportDialog', () => ({
 }));
 
 import { ProjectRepositoryResourcesPanel } from '../ProjectRepositoryResourcesPanel';
+import { ApiRequestError } from '../../lib/apiRequestError';
 
 const R = 'projects.repositoryResources.';
 const rowOf = (name: string) => screen.getByRole('button', { name }).closest('[role="row"]') as HTMLElement;
@@ -394,6 +399,26 @@ describe('ProjectRepositoryResourcesPanel', () => {
       expect(importRepositoryResource).not.toHaveBeenCalled();
     });
 
+    it('says which connections a resource loaded from the repository still needs', async () => {
+      repositoryResources.mockResolvedValue(listing({
+        resources: [resource({ id: 'repository:quick_api:issues', name: 'Issues', slug: 'issues', kind: 'quick_api', status: 'repository_only' })],
+      }));
+      importRepositoryResource.mockImplementation(async (_id, _request, onNotes) => {
+        onNotes?.([{
+          reason: 'missing', kind: 'plugin_connection', owner_kind: 'quick_api', owner_id: 'qa-1', owner: 'Issues',
+          step: null, part: null, shadow_id: null, connection_id: 'mcp-github/write', connection_label: null, plugin_name: 'GitHub',
+          agent: null, expected_agent: null, decision_model: null, message: 'English sentence',
+        }]);
+        return {};
+      });
+      render(<ProjectRepositoryResourcesPanel projectId="project-1" />);
+      await screen.findByRole('tablist');
+      openTab('automation');
+      fireEvent.click(actionIn(rowOf('Issues'), 'import'));
+      fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: `${R}action.import` }));
+      expect(await screen.findByTestId('import-connection-followups')).toHaveTextContent('mcp-github/write');
+    });
+
     it('loads a repository definition into Kronn, then asks for its approval as a separate step', async () => {
       const imported = listing({
         resources: [resource({ id: 'repository:quick_exec:lint', name: 'Lint', slug: 'lint', kind: 'quick_exec', status: 'repository_only' })],
@@ -420,7 +445,7 @@ describe('ProjectRepositoryResourcesPanel', () => {
       fireEvent.click(within(dialog).getByRole('button', { name: `${R}action.import` }));
       await waitFor(() => expect(importRepositoryResource).toHaveBeenCalledWith('project-1', {
         kind: 'quick_exec', slug: 'lint', overwrite_kronn_changes: false,
-      }));
+      }, expect.any(Function)));
 
       await waitFor(() => expect(within(screen.getByTestId('repository-attention'))
         .getByRole('button', { name: `${R}action.approve` })).toBeInTheDocument());
@@ -556,7 +581,7 @@ describe('ProjectRepositoryResourcesPanel', () => {
 
       await waitFor(() => expect(importRepositoryResource).toHaveBeenCalledWith('project-1', {
         kind: 'workflow', slug: 'nightly', overwrite_kronn_changes: true,
-      }));
+      }, expect.any(Function)));
       expect(publishRepositoryResource).not.toHaveBeenCalled();
     });
 
@@ -689,7 +714,7 @@ describe('ProjectRepositoryResourcesPanel', () => {
       fireEvent.click(dialog.getByRole('button', { name: `${R}align.confirm:1` }));
 
       await waitFor(() => expect(importRepositoryResource).toHaveBeenCalledTimes(1));
-      expect(importRepositoryResource).toHaveBeenCalledWith('project-1', { kind: 'workflow', slug: 'charlie', overwrite_kronn_changes: false });
+      expect(importRepositoryResource).toHaveBeenCalledWith('project-1', { kind: 'workflow', slug: 'charlie', overwrite_kronn_changes: false }, expect.any(Function));
       expect(publishRepositoryResource).not.toHaveBeenCalled();
     });
 
@@ -702,7 +727,7 @@ describe('ProjectRepositoryResourcesPanel', () => {
 
       await waitFor(() => expect(publishRepositoryResource).toHaveBeenCalledTimes(1));
       expect(publishRepositoryResource).toHaveBeenCalledWith('project-1', { kind: 'workflow', id: 'd', overwrite_repository_changes: false });
-      expect(importRepositoryResource).toHaveBeenCalledWith('project-1', { kind: 'workflow', slug: 'charlie', overwrite_kronn_changes: false });
+      expect(importRepositoryResource).toHaveBeenCalledWith('project-1', { kind: 'workflow', slug: 'charlie', overwrite_kronn_changes: false }, expect.any(Function));
     });
 
     it('is not shown at all when nothing is behind, so it never reads as a global state', async () => {
@@ -2082,7 +2107,7 @@ describe('ProjectRepositoryResourcesPanel', () => {
         expect(dialog.getByTestId('align-link-note')).toHaveTextContent(`${R}links.added:1`);
         fireEvent.click(dialog.getByRole('button', { name: `${R}align.confirm:3` }));
         await waitFor(() => expect(publishRepositoryResource).toHaveBeenCalledTimes(2));
-        expect(importRepositoryResource).toHaveBeenCalledWith('project-1', { kind: 'quick_prompt', slug: 'remote', overwrite_kronn_changes: false });
+        expect(importRepositoryResource).toHaveBeenCalledWith('project-1', { kind: 'quick_prompt', slug: 'remote', overwrite_kronn_changes: false }, expect.any(Function));
         expect(publishRepositoryResource.mock.calls.map(([, request]) => request.id).sort()).toEqual(['q', 'w']);
       });
 
@@ -2173,6 +2198,7 @@ describe('KT-2202 — bundles committed in the repository', () => {
     slug: overrides.path.split('/').slice(-2)[0],
     status: 'repository_only',
     repository_fingerprint: 'sha:1',
+    uncommitted: false,
     ...overrides,
   });
   const nightly = bundle({ path: 'automations/nightly/nightly.kronn-workflow.json', kind: 'workflow', name: 'Nightly' });
@@ -2181,6 +2207,7 @@ describe('KT-2202 — bundles committed in the repository', () => {
 
   beforeEach(() => {
     repositoryBundleContent.mockReset();
+    publishRepositoryBundle.mockReset();
     localStorage.removeItem('kronn:projectRepositoryResourcesTab');
   });
 
@@ -2254,6 +2281,32 @@ describe('KT-2202 — bundles committed in the repository', () => {
     expect(onImportWorkflowBundle).toHaveBeenLastCalledWith({ project_id: 'project-1', path: both.path, update_copy: 'overwrite' });
   });
 
+  it('writes what changed in Kronn over the bundle, and says what was masked and what is left to commit', async () => {
+    const ours = { ...board, status: 'kronn_newer' as const, target_id: 'page-1' };
+    const both = { ...board, path: 'x/both/kronn-artifact.json', name: 'Both', status: 'conflict' as const, target_id: 'page-2' };
+    const written = { ...board, path: 'x/done/kronn-artifact.json', name: 'Done', status: 'up_to_date' as const, target_id: 'page-3', uncommitted: true };
+    publishRepositoryBundle.mockResolvedValue({ path: ours.path, masked: 2 });
+    await show(listing({ bundles: [ours, both, written] }));
+    openTab('artifacts');
+    expect(within(bundleRow('Done')).getByText(`${R}bundles.uncommitted`)).toBeInTheDocument();
+    expect(within(bundleRow('Done')).queryByRole('button', { name: /publishNamed/ })).not.toBeInTheDocument();
+    fireEvent.click(within(bundleRow('Board')).getByRole('button', { name: `${R}bundles.publishNamed:Board` }));
+    await waitFor(() => expect(publishRepositoryBundle).toHaveBeenCalledWith('project-1', { path: ours.path }));
+    expect(await screen.findByText(new RegExp(`${R}bundles.masked`))).toBeInTheDocument();
+
+    fireEvent.click(within(bundleRow('Both')).getByRole('button', { name: `${R}bundles.publishNamed:Both` }));
+    expect(publishRepositoryBundle).toHaveBeenCalledTimes(1);
+    expect(within(bundleRow('Both')).getByText(`${R}bundles.publishQuestion`)).toBeInTheDocument();
+    fireEvent.click(within(bundleRow('Both')).getByRole('button', { name: `${R}bundles.overwrite` }));
+    await waitFor(() => expect(publishRepositoryBundle).toHaveBeenLastCalledWith('project-1', { path: both.path, replace: both.repository_fingerprint }));
+  });
+
+  it('offers no writing where Kronn may not write', async () => {
+    await show(listing({ bundles: [{ ...board, status: 'kronn_newer' as const, target_id: 'page-1' }], can_write_repository: false }));
+    openTab('artifacts');
+    expect(screen.queryByRole('button', { name: /publishNamed/ })).not.toBeInTheDocument();
+  });
+
   it('offers no update for an Artifact copy: its workflows and prompts are not tracked yet', async () => {
     const newer = { ...board, status: 'repository_newer' as const, target_id: 'page-1' };
     await show(listing({ bundles: [newer] }), { onImportWorkflowBundle: vi.fn() });
@@ -2276,5 +2329,62 @@ describe('KT-2202 — bundles committed in the repository', () => {
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'board' } });
     expect(screen.getByText('Board')).toBeInTheDocument();
     expect(screen.queryByText('Loaded')).not.toBeInTheDocument();
+  });
+});
+
+describe('the publication settings', () => {
+  it('saves the folder, then shows a refused one on the field', async () => {
+    repositoryResources.mockResolvedValue(listing());
+    saveRepositorySettings.mockReset().mockResolvedValueOnce({ base_folder: 'kronn', publish_on_save: false }).mockRejectedValueOnce(new ApiRequestError('no', 'validation'));
+    render(<ProjectRepositoryResourcesPanel projectId="p1" />);
+    const field = await screen.findByLabelText('projects.repositoryResources.settings.folder');
+    const save = screen.getByRole('button', { name: 'common.save', hidden: true });
+    expect(save).toBeDisabled();
+    fireEvent.change(field, { target: { value: 'team' } });
+    fireEvent.click(save);
+    await waitFor(() => expect(saveRepositorySettings).toHaveBeenCalledWith('p1', { base_folder: 'team', publish_on_save: false }));
+    await waitFor(() => expect(save).toBeEnabled());
+    fireEvent.click(save);
+    expect(await screen.findByText('projects.repositoryResources.settings.folderRefused')).toBeInTheDocument();
+  });
+
+  it('turns publishing on save on and says why a resource was left alone', async () => {
+    const settings = { base_folder: 'kronn', publish_on_save: false };
+    repositoryResources.mockResolvedValue(listing({
+      settings,
+      resources: [resource({ id: 'w1', kind: 'workflow', name: 'Deploy', status: 'kronn_newer', publish_on_save_error: 'INDEX.md was edited' })],
+    }));
+    saveRepositorySettings.mockReset().mockImplementation((_id, saved) => Promise.resolve(saved));
+    render(<ProjectRepositoryResourcesPanel projectId="p1" />);
+    fireEvent.click(await screen.findByRole('switch', { hidden: true }));
+    await waitFor(() => expect(saveRepositorySettings).toHaveBeenCalledWith('p1', { ...settings, publish_on_save: true }));
+    fireEvent.click(screen.getByRole('tab', { name: /tab.automation/ }));
+    expect(await screen.findByText(/onSaveFailed:INDEX.md was edited/)).toBeInTheDocument();
+  });
+
+  it('follows what it publishes and keeps what is ticked', async () => {
+    const waiting = resource({ id: 'w1', kind: 'workflow', name: 'Deploy', status: 'kronn_newer' });
+    const local = resource({ id: 'w2', kind: 'workflow', name: 'Local', status: 'kronn_only' });
+    repositoryResources.mockResolvedValue(listing({ resources: [waiting, local] }));
+    saveRepositorySettings.mockReset().mockImplementation((_id, saved) => Promise.resolve(saved));
+    render(<ProjectRepositoryResourcesPanel projectId="p1" />);
+    fireEvent.click(await screen.findByRole('tab', { name: /tab.automation/ }));
+    const box = screen.getAllByRole('checkbox').find(item => !(item as HTMLInputElement).checked && !(item as HTMLInputElement).disabled)!;
+    fireEvent.click(box);
+    expect(screen.getByText(/attention.kronnNewer/)).toBeInTheDocument();
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      fireEvent.click(screen.getByRole('switch', { hidden: true }));
+      await waitFor(() => expect(repositoryResources).toHaveBeenCalledTimes(2));
+      repositoryResources.mockResolvedValue(listing({ resources: [{ ...waiting, status: 'up_to_date' }, local] }));
+      await act(() => vi.advanceTimersByTimeAsync(3100));
+      await waitFor(() => expect(screen.queryByText(/attention.kronnNewer/)).toBeNull());
+      const calls = repositoryResources.mock.calls.length;
+      await act(() => vi.advanceTimersByTimeAsync(10_000));
+      expect(repositoryResources).toHaveBeenCalledTimes(calls);
+      expect(screen.getByText(/publishSelected:1/)).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

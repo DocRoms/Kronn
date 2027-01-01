@@ -3487,7 +3487,14 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
   it('offers AI-assisted creation and global JSON import from the Quick APIs tab', async () => {
     const onNavigateDiscussion = vi.fn();
     vi.mocked(discussionsApi.create).mockResolvedValueOnce({ id: 'disc-qa-architect' } as never);
-    vi.mocked(quickApisApi.importQa).mockResolvedValueOnce({ id: 'qa-imported' } as never);
+    vi.mocked(quickApisApi.importQa).mockImplementationOnce(async (_payload, onNotes) => {
+      onNotes?.([{
+        reason: 'missing', kind: 'plugin_connection', owner_kind: 'quick_api', owner_id: 'qa-imported', owner: 'Imported QA',
+        step: null, part: null, shadow_id: null, connection_id: 'mcp-github/test', connection_label: null, plugin_name: 'GitHub',
+        agent: null, expected_agent: null, decision_model: null, message: 'English sentence',
+      }]);
+      return { id: 'qa-imported' } as never;
+    });
 
     await wrap(
       <WorkflowsPage
@@ -3523,7 +3530,7 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
     const modal = globalModalTitle.closest('[role="dialog"]');
     expect(modal).not.toBeNull();
     expect(globalModalTitle).toBeInTheDocument();
-    expect(screen.getByText(/\.kronn-qa\.json/)).toBeInTheDocument();
+    expect(screen.getByText(/\.zip/)).toBeInTheDocument();
 
     const content = JSON.stringify({
       kind: 'kronn.quick_api',
@@ -3549,7 +3556,8 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
     await waitFor(() => expect(quickApisApi.importQa).toHaveBeenCalledWith({
       content,
       project_id: null,
-    }));
+    }, expect.any(Function)));
+    expect(await screen.findByTestId('import-connection-followups')).toHaveTextContent('mcp-github/test');
   });
 
   it('keeps the global importer available while an Automation resource is selected', async () => {
@@ -3610,7 +3618,7 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
     await waitFor(() => expect(quickPromptsApi.importQp).toHaveBeenCalledWith({
       content: qpContent,
       project_id: null,
-    }));
+    }, expect.any(Function)));
 
     const qeContent = JSON.stringify({
       kind: 'kronn.quick_exec', quick_exec: { name: 'Imported exec', variables: [] },
@@ -3891,6 +3899,7 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
     expect(drawer.getByText(preview)).not.toBeVisible();
     fireEvent.change(drawer.getByRole('combobox'), { target: { value: '' } });
     expect(drawer.queryByRole('alert')).toBeNull();
+    await waitFor(() => expect(drawer.getByRole('button', { name: 'Importer' })).toBeEnabled());
     await act(async () => { fireEvent.click(drawer.getByRole('button', { name: 'Importer' })); });
     expect(drawer.getByRole('alert')).toHaveTextContent('Ajoutez au moins une étape au workflow.');
     expect(drawer.getByText(detail)).not.toBeVisible();
@@ -3987,6 +3996,53 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
     }));
   });
 
+  describe('KT-2202 — a workflow already here', () => {
+    const copy = { id: 'wf-here', name: 'Ours', status: 'conflict', to_confirm: true, other_origin: '', other_identity: false, updatable: true, seen: 'as-shown' };
+    const content = JSON.stringify({ kind: 'kronn.workflow', version: 4, workflow: { name: 'Nightly', steps: [] } });
+    const sent = { content, project_id: null, skill_choices: [], connection_choices: [] };
+    const openFile = async (existing_copy: object) => {
+      mockWorkflowsApi.previewImport.mockResolvedValue({ skills: [], missing_skills: [], existing_copy });
+      mockWorkflowsApi.importWorkflow.mockResolvedValueOnce({ workflow: { id: 'wf-here' }, connection_notes: [] });
+      await wrap(<WorkflowsPage projects={[]} installedAgentTypes={[]} agentAccess={fullConfig} />);
+      chooseAutomationAction('Importer');
+      const file = new File([content], 'workflow.json', { type: 'application/json' });
+      Object.defineProperty(file, 'text', { value: vi.fn().mockResolvedValue(content) });
+      await act(async () => {
+        fireEvent.change(document.querySelector<HTMLInputElement>('input[type="file"]')!, { target: { files: [file] } });
+      });
+      return screen.findByTestId('import-existing-copy');
+    };
+    afterEach(() => { mockWorkflowsApi.previewImport.mockResolvedValue({ skills: [], missing_skills: [] }); });
+
+    it('is updated only once the person confirms what it replaces', async () => {
+      const block = await openFile(copy);
+      expect(block).toHaveTextContent('Ours');
+      expect(block).toHaveTextContent('vient d’un fichier');
+      const update = screen.getByRole('button', { name: 'Mettre à jour la copie' });
+      expect(update).toBeDisabled();
+      fireEvent.click(within(block).getByRole('checkbox'));
+      await act(async () => { fireEvent.click(update); });
+      await waitFor(() => expect(mockWorkflowsApi.importWorkflow).toHaveBeenCalledWith({ ...sent, update_copy: 'overwrite', update_seen: 'as-shown' }));
+    });
+
+    it('needs no confirmation when nothing changed here, and another copy can be added', async () => {
+      const block = await openFile({ ...copy, status: 'repository_newer', to_confirm: false, other_origin: undefined });
+      expect(within(block).queryByRole('checkbox')).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Mettre à jour la copie' })).toBeEnabled();
+      fireEvent.click(within(block).getByRole('radio', { name: 'Ajouter une autre copie' }));
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Importer' })); });
+      await waitFor(() => expect(mockWorkflowsApi.importWorkflow).toHaveBeenCalledWith(sent));
+    });
+
+    it('gets a new copy when the export carries other resources', async () => {
+      const block = await openFile({ ...copy, updatable: false });
+      expect(within(block).queryByRole('radio')).not.toBeInTheDocument();
+      expect(block).toHaveTextContent('nouvelle copie');
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Importer' })); });
+      await waitFor(() => expect(mockWorkflowsApi.importWorkflow).toHaveBeenCalledWith(sent));
+    });
+  });
+
   it('KT-2202 — the imported workflow stays open while the list that holds it is still on its way', async () => {
     const content = JSON.stringify({ kind: 'kronn.workflow', version: 4, workflow: { name: 'Nightly', steps: [] } });
     const origin = { project_id: 'p-alpha', path: 'automations/nightly/nightly.kronn-workflow.json' };
@@ -4030,6 +4086,7 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
     const modal = (await screen.findByRole('heading', { name: 'Importer un workflow' })).closest('[role="dialog"]') as HTMLElement;
     expect(within(modal).getByText('?')).toBeInTheDocument();
     fireEvent.change(within(modal).getByRole('combobox'), { target: { value: 'p-beta' } });
+    await waitFor(() => expect(within(modal).getByRole('button', { name: 'Importer' })).toBeEnabled());
     await act(async () => {
       fireEvent.click(within(modal).getByRole('button', { name: 'Importer' }));
     });
