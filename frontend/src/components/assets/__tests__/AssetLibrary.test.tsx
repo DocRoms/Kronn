@@ -50,7 +50,7 @@ describe('AssetLibrary', () => {
     vi.mocked(api.tags).mockResolvedValue([{ tag: 'stone', files: 4 }]);
     sessionStorage.clear();
     vi.mocked(api.usage).mockResolvedValue({
-      project_id: 'p1', files: 1, bytes: 2_000, limits: { file_mb: 1, scope_mb: 5, min_free_mb: 1, page_file_mb: 50, page_mb: 200 },
+      project_id: 'p1', files: 1, bytes: 2_000, limits: { file_mb: 1, scope_mb: 5, min_free_mb: 1, page_file_mb: 50, page_mb: 200, page_state_mb: 1 },
     });
     vi.mocked(api.older).mockResolvedValue({ files: 0, bytes: 0, missing: 0 });
     vi.mocked(api.details).mockResolvedValue(details());

@@ -45,6 +45,7 @@ pub mod api {
     pub mod maintenance;
     pub mod model_catalog;
     pub mod openapi;
+    pub mod page_state;
     pub mod page_transfer;
     pub mod profiles;
     pub mod resource_refs;
@@ -99,6 +100,7 @@ pub mod db {
     #[cfg(all(test, feature = "full-tests"))]
     pub mod large_db_measure;
     pub mod learnings;
+    pub mod page_state;
     pub mod quick_exec_runs;
     #[cfg(all(test, feature = "full-tests"))]
     pub mod release_gate_tests;
@@ -1400,6 +1402,7 @@ pub fn build_router_with_auth(state: AppState, enable_auth: bool) -> Router {
             api::page_transfer::page_reads(get(api::live_pages::revision), &state),
         )
         .route("/api/pages/{id}/files", get(api::page_files::content))
+        .route("/api/pages/{id}/state", post(api::page_state::access))
         .route("/api/pages/{id}/split", post(api::live_pages::split))
         .route("/api/pages/{id}/workflows", get(api::live_pages::workflows))
         .route("/api/pages/{id}/resources", get(api::live_pages::resources))

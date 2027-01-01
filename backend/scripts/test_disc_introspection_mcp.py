@@ -8721,6 +8721,14 @@ class LivePageToolTests(unittest.TestCase):
     def _env(data):
         return {"success": True, "data": data}
 
+    def test_shared_save_in_both_page_manuals(self):
+        for tool in ("page_create", "page_update_html"):
+            manual = self.mod.TOOL_MANUALS[tool]
+            for operation in ("load()", "save(value)", "clear()"):
+                self.assertIn("kronn.state." + operation, manual)
+            self.assertIn("1 MB of UTF-8 JSON", manual)
+            self.assertIn("do not overwrite", manual)
+
     def test_page_tools_are_registered_and_advertised(self):
         names = [tool["name"] for tool in self.mod.TOOLS]
         for name in [

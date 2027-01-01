@@ -8885,6 +8885,88 @@ async fn get_json(app: Router, uri: &str) -> (StatusCode, Value) {
     (status, json)
 }
 
+#[tokio::test]
+async fn page_state_is_shared_across_revisions_and_scoped_to_the_artifact() {
+    use serde_json::json;
+    isolate_config_dir();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("kronn.db");
+    let start = || {
+        let db = Arc::new(kronn::db::Database::open_path(&path).unwrap());
+        let config = Arc::new(RwLock::new(kronn::core::config::default_config()));
+        let state = AppState::new_defaults(config, db, DEFAULT_MAX_CONCURRENT_AGENTS);
+        build_router_with_auth(state, false)
+    };
+    let app = start();
+    let (_, page) = post_json(
+        app.clone(),
+        "/api/pages",
+        json!({
+            "title":"One shared save", "html":"<p>First</p>"
+        }),
+    )
+    .await;
+    let id = page["data"]["id"].as_str().unwrap();
+    let route = format!("/api/pages/{id}/state");
+    let load = json!({"op":"load", "project_id":""});
+    let save = |value: &str| json!({"op":"save","project_id":"","json":value});
+    let (_, empty) = post_json(app.clone(), &route, load.clone()).await;
+    assert_eq!(empty["data"], json!({"json":null, "limit":1_000_000}));
+    let value = format!("\"{}\"", "é".repeat(499_999));
+    let (_, stored) = post_json(app.clone(), &route, save(&value)).await;
+    assert_eq!(stored["success"], true, "{stored}");
+    for bad in [
+        save(&format!("{value} ")),
+        save("NaN"),
+        json!({"op":"save","json":"false","project_id":"elsewhere"}),
+        json!({"op":"clear","project_id":"elsewhere"}),
+        json!({"op":"load","project_id":"elsewhere"}),
+    ] {
+        let (_, refused) = post_json(app.clone(), &route, bad).await;
+        assert_eq!(refused["success"], false, "{refused}");
+    }
+    let (_, changed) = put_json_root(
+        app.clone(),
+        &format!("/api/pages/{id}/html"),
+        json!({"html":"<p>Next</p>"}),
+    )
+    .await;
+    assert_eq!(changed["success"], true, "{changed}");
+    drop(app);
+    let app = start();
+    let (_, reloaded) = post_json(app.clone(), &route, load.clone()).await;
+    assert_eq!(reloaded["data"]["json"], value);
+    let limits = |save: u32| json!({"file_mb":1,"scope_mb":1,"min_free_mb":0,"page_state_mb":save});
+    for (asked, accepted) in [(0, false), (33, false), (32, true)] {
+        let (_, set) = put_json_root(app.clone(), "/api/assets/limits", limits(asked)).await;
+        assert_eq!(set["success"], accepted, "{set}");
+    }
+    // The largest save allowed, made of what its envelope escapes most.
+    let largest = format!("[{}0]", "\"\",".repeat(10_666_665));
+    let (_, stored) = post_json(app.clone(), &route, save(&largest)).await;
+    assert_eq!(stored["success"], true, "{stored}");
+    put_json_root(app.clone(), "/api/assets/limits", limits(1)).await;
+    let (_, refused) = post_json(app.clone(), &route, save(&largest)).await;
+    assert_eq!(refused["error_code"], "asset_too_large", "{refused}");
+    assert_eq!(refused["error_params"]["limit"], "1");
+    let (_, kept) = post_json(app.clone(), &route, load.clone()).await;
+    assert!(
+        kept["data"]["json"] == largest.as_str(),
+        "the save was lost"
+    );
+    let (_, clear) = post_json(app.clone(), &route, json!({"op":"clear","project_id":""})).await;
+    assert_eq!(clear["success"], true);
+    let (_, empty) = post_json(app.clone(), &route, load.clone()).await;
+    assert_eq!(empty["data"]["json"], Value::Null);
+    // No room left on the disk refuses a save, never a read.
+    let full = json!({"file_mb":1,"scope_mb":1,"min_free_mb":u32::MAX,"page_state_mb":1});
+    put_json_root(app.clone(), "/api/assets/limits", full).await;
+    let (_, refused) = post_json(app.clone(), &route, save("1")).await;
+    assert_eq!(refused["error_code"], "asset_disk_full", "{refused}");
+    let (_, read) = post_json(app, &route, load).await;
+    assert_eq!(read["success"], true, "{read}");
+}
+
 /// Send a POST request with a JSON body and return (status, parsed JSON body).
 async fn post_json(app: Router, uri: &str, body: Value) -> (StatusCode, Value) {
     let req = Request::builder()

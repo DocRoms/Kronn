@@ -1378,6 +1378,12 @@ pub async fn set_limits(
             "a file must fit in an Artifact: its limit is at least 1 MB and at most the Artifact's",
         ));
     }
+    if !(1..=AssetLimits::MAX_PAGE_STATE_MB).contains(&asked.page_state_mb) {
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::AssetInvalid,
+            "the save of an Artifact takes 1 to 32 MB",
+        ));
+    }
     let mut config = state.config.write().await;
     let mut next = config.clone();
     next.asset_limits = Some(asked);
