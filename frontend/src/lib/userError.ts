@@ -108,6 +108,7 @@ interface CodedSentence { key: string; params: readonly string[]; count?: string
 const CODED_REFUSALS: Readonly<Record<string, readonly CodedSentence[]>> = {
   batch_child_running: [{ key: 'refusal.batchChildRunning', params: ['child'] }],
   batch_changed: [{ key: 'refusal.batchChanged', params: [] }],
+  revisions_changed: [{ key: 'refusal.revisionsChanged', params: [] }],
   batch_child_worktree_in_use: [{ key: 'refusal.batchChildWorktreeInUse', params: ['child'] }],
   batch_child_unsaved_work: [{ key: 'refusal.batchChildUnsavedWork', params: ['child'] }],
   batch_child_worktree_unreadable: [{ key: 'refusal.batchChildWorktreeUnreadable', params: ['child'] }],

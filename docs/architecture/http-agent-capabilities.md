@@ -634,7 +634,7 @@ Cron and Tracker drafts default to concurrency 1. The existing workflow HTTP
 handlers validate steps, references, allowlists and stored command bindings.
 [src: file: backend/src/api/agent_workflow_tools.rs#draft_patch]
 [src: file: backend/src/api/agent_workflow_tools.rs:298-300#enabled]
-[src: file: backend/src/api/workflows.rs:4576-4643#validate_step_references]
+[src: file: backend/src/api/workflows.rs:4643-4710#validate_step_references]
 
 The canonical schema lives in `workflow_step_schema.json`. MCP reads the complete
 contract from `GET /api/workflows/step-schema`; native agents receive the same

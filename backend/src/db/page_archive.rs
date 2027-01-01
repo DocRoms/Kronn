@@ -18,6 +18,9 @@ pub struct ArchivedPage {
     pub page: LivePage,
     #[serde(default)]
     pub embed_origins: Vec<String>,
+    /// Its own limit of revisions (KT-2772).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revisions_kept: Option<u32>,
     #[serde(default)]
     pub aliases: Vec<String>,
     /// Oldest first.
@@ -200,12 +203,13 @@ pub fn read(conn: &Connection, page_id: &str) -> Result<ArchivedPage> {
             })
         })?
         .collect::<rusqlite::Result<_>>()?;
-    let origins: String = conn.query_row(
-        "SELECT declared_embed_origins FROM live_pages WHERE id = ?1",
+    let (origins, revisions_kept): (String, Option<u32>) = conn.query_row(
+        "SELECT declared_embed_origins, revisions_kept FROM live_pages WHERE id = ?1",
         [page_id],
-        |row| row.get(0),
+        |row| Ok((row.get(0)?, row.get(1)?)),
     )?;
     Ok(ArchivedPage {
+        revisions_kept,
         aliases: live_pages::list_live_page_slug_aliases(conn, page_id)?,
         embed_origins: serde_json::from_str(&origins).unwrap_or_default(),
         page,
@@ -334,8 +338,9 @@ pub fn add(
     let slug = free_slug(tx, slug)?;
     tx.execute(
         "INSERT INTO live_pages (id, project_id, title, slug, current_revision_id, data_revision,
-             created_at, updated_at, last_published_at, pinned, archived, declared_embed_origins)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+             created_at, updated_at, last_published_at, pinned, archived, declared_embed_origins,
+             revisions_kept)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
         params![
             page.id,
             project,
@@ -351,6 +356,7 @@ pub fn add(
             serde_json::to_string(&crate::core::embed_origins::normalize_declared(
                 &archived.embed_origins
             ))?,
+            archived.revisions_kept,
         ],
     )?;
     let mut current = String::new();

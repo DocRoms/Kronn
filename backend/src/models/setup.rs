@@ -1139,6 +1139,9 @@ pub struct ServerConfig {
     /// KT-2522 - revisions each workflow keeps, besides those a kept run executed (`0` = all).
     #[serde(default = "default_workflow_revisions_kept")]
     pub workflow_revisions_kept: u32,
+    /// KT-2772 - revisions each Artifact keeps, unless it has a limit of its own (`0` = all).
+    #[serde(default)]
+    pub page_revisions_kept: u32,
     /// KT-2142 — compact the outputs of scheduled runs finished more than N
     /// days ago, whichever of this and the count rule comes first. `0` = off.
     #[serde(default = "default_run_payload_scheduled_days")]

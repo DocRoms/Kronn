@@ -8804,17 +8804,20 @@ class LivePageToolTests(unittest.TestCase):
             self._env({"id": "page/one", "revision": {"html": "<h1>A</h1>"}}),
             self._env([{"id": "wf-1", "step_names": ["publish"]}]),
             self._env([{"discussion_id": "disc-1", "relation": "created_from"}]),
+            self._env({"revisions": 12, "bytes": 3400, "kept": 5, "removable": {"revisions": 7}}),
         ]
         with mock.patch.object(self.mod, "_http", side_effect=responses) as http:
             result = self.mod.call_page_get({"page_id": "page/one"})
         self.assertEqual(result["workflows"][0]["id"], "wf-1")
         self.assertEqual(result["discussions"][0]["discussion_id"], "disc-1")
+        self.assertEqual(result["history"], {"revisions": 12, "bytes": 3400})
         self.assertEqual(
             http.call_args_list,
             [
                 mock.call("GET", "/api/pages/page%2Fone"),
                 mock.call("GET", "/api/pages/page%2Fone/workflows"),
                 mock.call("GET", "/api/pages/page%2Fone/discussions"),
+                mock.call("GET", "/api/pages/page%2Fone/history"),
             ],
         )
 

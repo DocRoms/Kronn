@@ -69,6 +69,7 @@ vi.mock('../../lib/api', () => ({
     actions: vi.fn(), actionLaunches: vi.fn(() => Promise.resolve([])), getAction: vi.fn(), cancelAction: vi.fn(), launchAction: vi.fn(),
     actionTrusts: vi.fn(() => Promise.resolve([])),
     update: vi.fn(), delete: vi.fn(), updateHtml: vi.fn(), split: vi.fn(),
+    history: vi.fn(() => Promise.resolve({ revisions: 1, bytes: 10, kept: null, default_kept: 0, removable: { revisions: 0, bytes: 0, before: 0 } })),
     datasetUsage: vi.fn(() => Promise.resolve([])), resources: vi.fn(() => Promise.resolve([])), deleteDataset: vi.fn(), updateDataset: vi.fn(), publish: vi.fn(),
     exportArtifact: vi.fn(), previewImport: vi.fn(), importArtifact: vi.fn(),
     defaultTodo: vi.fn(() => Promise.resolve({ state: 'installed', page_id: null, workflow_ids: [], own_page_id: null, update_available: false })),

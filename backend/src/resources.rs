@@ -71,6 +71,7 @@ pub mod db {
     pub mod export_readmes;
     pub mod live_pages;
     pub mod page_files;
+    pub mod page_history;
     pub mod page_split;
     pub mod project_skill_references;
     pub mod quick_apis;

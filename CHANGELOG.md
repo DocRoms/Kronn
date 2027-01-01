@@ -35,6 +35,7 @@ Release notes for 0.9.3 and earlier are available in the
 - Artifacts: an Artifact can be made of files: styles, scripts, data, pictures, fonts, sounds, 3D models. Each revision keeps its own, an unchanged file is stored once, and restoring or exporting an Artifact brings them along. Agents change one file or one passage without sending the whole page, and a change made on an outdated revision is refused. The limits are in Settings › System › Disk. (KT-2521)
 - Artifacts: a page names its files as any site does (`<img src>`, `<link>`, `<script>`, `fetch`) or with `kronn.file(path)`, still without any network access. Pictures load when they come near the screen, and the page says which file is missing or unreadable. (KT-2075)
 - Artifacts can keep one shared save across reloads, browsers and revisions. Use `kronn.state.load()`, `kronn.state.save(value)` and `kronn.state.clear()` for up to 1 MB of JSON, a limit you can change in Settings › System › Disk. (KT-2177, #773)
+- Artifacts: an Artifact says how many revisions it has and what they weigh. Keep them all, as today, or only the last ones: for every Artifact in Settings › System › Disk, or for one in its details, where older ones can also be removed once. Kronn says first how many go and the space it frees; the current revision and those an action used always stay. (KT-2772, #1499)
 - Artifacts: a page can play video and sound when its author allows it, revision by revision; its header says so. (KT-2062)
 - Artifacts: « Split into files » in the menu of an old, heavy page shows what would move, then makes a new revision that looks the same. Agents have it too. (KT-2076)
 - Artifacts: data written with more than 1 MB of files in base64 is accepted, with a notice that says to put them in the library. (#893)
@@ -43,6 +44,7 @@ Release notes for 0.9.3 and earlier are available in the
 - Exports: a workflow that comes back updates the one you already have, whatever its name or its folder became. Kronn asks before replacing a change of yours, and an unchanged script keeps its approval. (KT-2202, #799)
 - Exports name connections by plugin and name. Each Kronn keeps the connection it chose for each name, and the import lists the repository scripts it needs. (KT-2202, #799)
 - Repository: resources are published as folders of readable files, in the folder you choose, by hand or at each save. An export already in the repository is written again where it sits; a change nobody committed is never replaced. (KT-2202, #799)
+- Backup: the full export carries the Artifacts, with their revisions, files, data and shared save, and the history of workflows. An import adds the Artifacts that are missing and leaves those already here as they are. Runs, launched actions, and the log of publications are not part of it. (#1495)
 
 ### Changed
 

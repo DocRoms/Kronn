@@ -105,6 +105,64 @@ pub struct LivePageRevisionSummary {
     pub created_at: DateTime<Utc>,
 }
 
+/// The revisions of one Artifact, and what a limit would remove.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct LivePageHistory {
+    pub revisions: u32,
+    /// Their HTML and their files, each content once.
+    pub bytes: u64,
+    /// Its own limit; `null` follows `default_kept`. Zero keeps them all.
+    pub kept: Option<u32>,
+    pub default_kept: u32,
+    /// What the limit asked about, else the one in force, would remove now.
+    pub removable: RemovableRevisions,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct RemovableRevisions {
+    pub revisions: u32,
+    pub bytes: u64,
+    /// Those older than this revision, except what an action refers to.
+    pub before: u64,
+    /// Names these very revisions: sent back with the yes. Empty when nothing goes.
+    pub seen: String,
+}
+
+/// The revisions of every Artifact together.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct LivePagesHistory {
+    pub pages: u32,
+    pub revisions: u32,
+    pub bytes: u64,
+    /// The limit of those without one of their own; zero keeps them all.
+    pub kept: u32,
+    /// How many of those without a limit of their own lose some, and what.
+    pub removable_pages: u32,
+    pub removable: RemovableRevisions,
+}
+
+#[derive(Debug, Clone, Deserialize, TS)]
+#[ts(export)]
+pub struct KeepRevisionsRequest {
+    /// Zero keeps them all. `null`, for one Artifact, follows the setting.
+    pub kept: Option<u32>,
+    /// `removable.seen`, as it was shown: refused when something else would go.
+    #[serde(default)]
+    pub seen: String,
+}
+
+#[derive(Debug, Clone, Deserialize, TS)]
+#[ts(export)]
+pub struct RemoveRevisionsRequest {
+    /// `removable.before` and `removable.seen`, as they were shown.
+    pub before: u64,
+    #[serde(default)]
+    pub seen: String,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 #[serde(rename_all = "snake_case")]

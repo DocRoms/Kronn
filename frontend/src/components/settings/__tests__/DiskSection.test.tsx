@@ -10,7 +10,7 @@ const { diskApi, configApi } = vi.hoisted(() => ({
   configApi: { setServerConfig: vi.fn() },
 }));
 
-vi.mock('../../../lib/api', () => ({ diskApi, config: configApi, assets: { limits: () => new Promise(() => {}) } }));
+vi.mock('../../../lib/api', () => ({ diskApi, config: configApi, assets: { limits: () => new Promise(() => {}) }, pages: { allHistory: () => new Promise(() => {}) } }));
 
 import { DiskSection } from '../DiskSection';
 

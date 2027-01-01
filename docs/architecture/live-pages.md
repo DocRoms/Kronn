@@ -166,13 +166,13 @@ keep calling the originals.
 [src: file: backend/src/db/resource_identities.rs#import_copies]
 [src: file: backend/src/api/artifact_portability.rs#export_bundle_masked]
 [src: file: backend/src/api/artifact_portability/import.rs#remap_value_counted]
-[src: file: backend/src/api/artifact_portability/import.rs:1082-1085#identical]
+[src: file: backend/src/api/artifact_portability/import.rs:1067-1070#identical]
 [src: file: frontend/src/components/ExportCitedDialog.tsx#ExportCitedDialog]
 [src: file: frontend/src/hooks/useExportFile.tsx#rebuild]
 [src: file: backend/scripts/disc-introspection-mcp.py#call_workflow_clone]
-[src: file: backend/src/api/artifact_portability/import.rs:825-827#approved_quick_exec_ids]
-[src: file: backend/src/api/artifact_portability/import.rs:1243-1245#digest]
-[src: file: frontend/src/components/ArtifactImportDialog.tsx:107#setApprovedExecIds]
+[src: file: backend/src/api/artifact_portability/import.rs:810-812#approved_quick_exec_ids]
+[src: file: backend/src/api/artifact_portability/import.rs:1229-1231#digest]
+[src: file: frontend/src/components/ArtifactImportDialog.tsx:109#setApprovedExecIds]
 
 An export carries no dataset values. A file exported before #273 still does:
 its imported snapshots retain the publisher's values, including any identity a
@@ -183,7 +183,7 @@ When an Artifact uses such a dataset for a personal default, recollect using the
 recipient's configured connection and reopen the Artifact before checking that
 default; do not infer the viewer from an imported identity snapshot.
 [src: file: backend/src/api/artifact_portability.rs:154-158#has_current]
-[src: file: backend/src/api/artifact_portability/import.rs:1451#initial]
+[src: file: backend/src/api/artifact_portability/import.rs:1437#initial]
 [src: file: frontend/src/lib/live-page-sandbox.ts#runtimeData]
 
 Configured connections, their stored credentials, agent-library entries and
@@ -241,7 +241,7 @@ datasets, points, origin mappings and the library activation commit in one
 SQLite transaction; an error rolls everything back. Origin mappings identify
 earlier imported copies without overwriting their source or local definitions.
 [src: file: backend/src/lib.rs:1364-1373#artifact_portability]
-[src: file: backend/src/api/artifact_portability/import.rs:1830-1832#preview_digest]
+[src: file: backend/src/api/artifact_portability/import.rs:1823-1825#preview_digest]
 [src: file: backend/src/db/sql/188_artifact_import_origins.sql:4-9#artifact_import_origins]
 
 ## Status
@@ -372,7 +372,7 @@ shown, and while the library search holds a query, as the project groups do),
 its « … » menu offers **Open in mosaic** and **Delete the folder**. Its
 count is the rows it lists (search applied, archived Artifacts left out).
 [src: file: frontend/src/lib/stepArtifacts.ts#visibleRunFolders]
-[src: file: frontend/src/pages/PagesPage.tsx:1174-1200#runSections@use]
+[src: file: frontend/src/pages/PagesPage.tsx:1177-1203#runSections@use]
 
 **Lifetime.** Deleting one Artifact drops its link (foreign key `ON DELETE
 CASCADE`), and the run view offers the button again. Deleting a run, all the
@@ -761,7 +761,7 @@ longer shows any Artifact. In the Artifacts view a publication is followed only 
 the Artifact is shown, and a reload asked for an Artifact the user has since left is
 not made: the first load of the selected Artifact brings it with its panels.
 Whenever the Artifact shown changes, the title and HTML editors close.
-`[src: file: frontend/src/pages/PagesPage.tsx:464-489#loadDetail@use]`
+`[src: file: frontend/src/pages/PagesPage.tsx:467-492#loadDetail@use]`
 
 The HTML draft is taken from the Artifact when the editor opens and only the user
 changes it while the editor is open: a reload or a publication updates the
@@ -943,8 +943,24 @@ and the project it opened. Each reply travels on its own message port.
 project within the database transaction. A save leaves the HTML and datasets
 unchanged. Deleting the Artifact also removes its save.
 [src: file: frontend/src/lib/live-page-state.ts#servePageState]
-[src: file: backend/src/api/page_state.rs#access]
-[src: file: backend/src/db/page_state.rs#access]
+
+### Revisions kept (KT-2772)
+
+Every change makes a revision, and all are kept until a person chooses a limit:
+`server.page_revisions_kept` for every Artifact (`0` keeps them all), or
+`live_pages.revisions_kept` for one (`NULL` follows the setting). A limit applies
+when it is set, after each save and in the daily maintenance. Older revisions can
+also be removed once, without a limit: the request names the first revision kept.
+Every request that removes carries `removable.seen`, which names the very
+revisions the person was shown: when others would go, it is refused
+(`revisions_changed`) and nothing is removed.
+The current revision stays, and so does one an action or a launch refers to.
+A file leaves the disk when neither a revision nor the library holds it.
+An agent reads the count and the weight with `page_get`; only a person changes a limit or
+removes revisions.
+[src: file: backend/src/db/page_history.rs#remove_before]
+[src: file: backend/src/api/page_history.rs#keep_on_page]
+[src: file: backend/src/db/page_history.rs#set_limit]
 
 ### Artifact preferences
 
@@ -1327,7 +1343,7 @@ longer offered, and its old id refuses a launch.
 The visible Artifacts list checks for new and renamed pages every 10 seconds
 and on return to the tab. It waits during HTML edits or an outstanding refresh.
 The open page and its panels keep their separate 30-second fallback (KT-2574).
-[src: file: frontend/src/pages/PagesPage.tsx:540-542#usePollWhileVisible]
+[src: file: frontend/src/pages/PagesPage.tsx:543-545#usePollWhileVisible]
 
 The periodic refresh of an Artifact (every 30 s, in the Artifacts view and in its own
 tab) keeps an open card, and what was typed in it, while the Artifact still offers
@@ -1354,9 +1370,9 @@ Agents learn this contract where they write Artifact HTML: the MCP manuals of
 `data-kronn-action-state`, what the card shows), `page_update_html` adds that a
 block's reference must stay stable across revisions since it ties a button to
 its past launches, and the `workflow-architect` skill carries the same rules.
-`[src: file: backend/scripts/disc-introspection-mcp.py:11935-11986#_PAGE_HTML_CONTRACT]`
-`[src: file: backend/scripts/disc-introspection-mcp.py:12595#page_update_html]`
-`[src: file: backend/src/skills/workflow-architect.md:406-413#data-kronn-action-state]`
+`[src: file: backend/scripts/disc-introspection-mcp.py:11937-11988#_PAGE_HTML_CONTRACT]`
+`[src: file: backend/scripts/disc-introspection-mcp.py:12597#page_update_html]`
+`[src: file: backend/src/skills/workflow-architect.md:410-417#data-kronn-action-state]`
 Active and terminal execution rendering delegates to the common
 `RunStatusCard` contract used by Discussions. A Quick Prompt result records
 both the action's result-discussion anchor and the existing Page-to-discussion
@@ -1394,7 +1410,7 @@ Quick APIs, Quick Execs, root and child workflows. A late validation or SQL
 failure rolls everything back and preserves existing resources. The Artifact
 creation helper accepts the caller's transaction; starting and committing a
 separate Artifact transaction inside an import would break this guarantee.
-[src: file: backend/src/api/workflows.rs:8439-8441#create_live_page_in_transaction]
+[src: file: backend/src/api/workflows.rs:8591-8593#create_live_page_in_transaction]
 [src: file: backend/src/db/live_pages.rs#create_live_page_in_transaction]
 
 Kronn-bundled declarative charts are the default. Custom JavaScript and D3 are
@@ -1654,11 +1670,11 @@ for the final update. If that update fails once the import committed (the list
 changed meanwhile, the configuration cannot be saved), the result lists those
 sites in `not_allowed_embed_origins` with `embed_origins_error`, and the dialog
 says so before opening the Artifact.
-[src: file: frontend/src/components/ArtifactImportDialog.tsx:263#embed_origins]
+[src: file: frontend/src/components/ArtifactImportDialog.tsx:266#embed_origins]
 [src: file: backend/src/api/artifact_portability/import.rs#origins_to_allow]
-[src: file: backend/src/api/artifact_portability/import.rs:1876-1881#apply_changes]
+[src: file: backend/src/api/artifact_portability/import.rs:1877-1882#apply_changes]
 [src: file: backend/src/core/embed_origins.rs:217-218#MAX_EMBED_ORIGINS@use]
-[src: file: backend/src/api/artifact_portability/import.rs:1897-1901#not_allowed_embed_origins]
+[src: file: backend/src/api/artifact_portability/import.rs:1898-1902#not_allowed_embed_origins]
 
 Security reasoning, in short: the destination Kronn alone decides which sites
 may be framed, and checks every URL at render time, including ones added by
@@ -1717,7 +1733,7 @@ the full run even when the compact list already contains its id.
 [src: file: backend/src/workflows/collect_api_data_step.rs:683-704#source_id]
 [src: file: backend/src/workflows/collect_api_data_step.rs#missing_required_api_keeps_its_alias_id_and_cause]
 [src: file: frontend/src/components/workflows/LoadedRunDetail.tsx#needsDetail]
-[src: file: frontend/src/pages/WorkflowsPage.tsx:1349-1359#focusedRun]
+[src: file: frontend/src/pages/WorkflowsPage.tsx:1365-1375#focusedRun]
 
 Rolling windows use the common run-anchored time grammar in source variables,
 for example

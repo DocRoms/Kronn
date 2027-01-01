@@ -510,7 +510,13 @@ async fn save_html(
     if let Some(Err(message)) = request.html.as_deref().map(validate_page_html) {
         return refused(message);
     }
-    let limits = state.config.read().await.asset_limits.unwrap_or_default();
+    let (limits, kept) = {
+        let config = state.config.read().await;
+        (
+            config.asset_limits.unwrap_or_default(),
+            config.server.page_revisions_kept,
+        )
+    };
     match state
         .db
         .with_conn(move |conn| {
@@ -532,6 +538,7 @@ async fn save_html(
             let tx = conn.unchecked_transaction()?;
             let saved = crate::db::live_pages::save_revision_in(&tx, &id, &edit, Some(store))?;
             tx.commit()?;
+            crate::db::page_history::after_save(conn, &root, &saved.page_id, kept);
             Ok(saved)
         })
         .await
@@ -570,13 +577,20 @@ pub async fn split(
     Path(id): Path<String>,
     Json(request): Json<crate::models::SplitLivePageRequest>,
 ) -> Json<ApiResponse<crate::models::LivePageSplit>> {
-    let limits = state.config.read().await.asset_limits.unwrap_or_default();
+    let (limits, kept) = {
+        let config = state.config.read().await;
+        (
+            config.asset_limits.unwrap_or_default(),
+            config.server.page_revisions_kept,
+        )
+    };
     let done = state
         .db
         .with_conn(move |conn| {
+            let root = crate::core::asset_store::root()?;
             let split = crate::db::page_split::split_page(
                 conn,
-                &crate::core::asset_store::root()?,
+                &root,
                 limits,
                 &id,
                 request.seen.as_deref(),
@@ -586,6 +600,9 @@ pub async fn split(
                     data: request.data.unwrap_or(false),
                 },
             )?;
+            if split.revision.is_some() {
+                crate::db::page_history::after_save(conn, &root, &id, kept);
+            }
             let page = crate::db::live_pages::get_live_page_summary(conn, &id)?;
             Ok((split, page))
         })

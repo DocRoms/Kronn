@@ -214,6 +214,7 @@ describe('localizedRefusal (KT-2270)', () => {
   const child = { child: 'Fiche mug' };
   const batchRefusals: [string, string, Record<string, string>][] = [
     ['batch_child_running', 'its agent or one of its commands is still running.', child],
+    ['revisions_changed', 'The revisions that would go are no longer those shown: nothing was removed. Look again', {}],
     ['batch_changed', 'This batch changed while its delete was being checked: nothing was deleted. Retry.', {}],
     ['batch_child_worktree_in_use', 'workflow run r-1 is still working in /repo/.kronn/worktrees/p--a-1a2b3c4d', child],
     ['batch_child_unsaved_work', 'the worktree /repo/.kronn/worktrees/p--a-1a2b3c4d holds uncommitted work', child],
