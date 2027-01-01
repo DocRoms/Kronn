@@ -176,7 +176,7 @@ as a message that says it is not a decision, and the question stays pending.
 card silently (see above).
 In the card, a checked option can be clicked again to take it back.
 Discussion list items expose `pending_question_count`, including pagination.
-`[src: file: backend/src/lib.rs:3103-3118#decline]`
+`[src: file: backend/src/lib.rs:3136-3151#decline]`
 `[src: file: backend/src/db/discussion_questions.rs#publish_human_resolution]`
 `[src: file: backend/src/db/discussion_questions.rs:215-246#pending_question_count]`
 `[src: file: backend/src/api/discussions/crud.rs:22-88#with_pending_counts]`

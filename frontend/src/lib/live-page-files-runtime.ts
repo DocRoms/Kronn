@@ -189,7 +189,7 @@ export const pageFilesRuntime = (media: boolean) => `const pageFiles=(()=>{
       if(blobs.has(name))return Promise.resolve(answer(blobs.get(name)));
       return file(name).then(got=>answer(got.blob),error=>{if(error.code==='not_found')return new Response('',{status:404});throw new TypeError(error.message);});
     };
-    Object.defineProperty(window,'kronn',{configurable:true,writable:true,enumerable:true,value:Object.freeze({file})});
+    Object.defineProperty(window,'kronn',{configurable:true,writable:true,enumerable:true,value:Object.freeze({file,state:pageState})});
     const asData=blob=>new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=()=>reject(reader.error);reader.readAsDataURL(blob);});
     return {
       missing:()=>Array.from(missing),

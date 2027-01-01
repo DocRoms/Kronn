@@ -218,6 +218,13 @@ pub struct AssetLimits {
     /// Everything one revision of an Artifact may hold, in MB.
     #[serde(default = "default_page_mb")]
     pub page_mb: u32,
+    /// The shared save of an Artifact (`kronn.state`), in MB.
+    #[serde(default = "default_page_state_mb")]
+    pub page_state_mb: u32,
+}
+
+fn default_page_state_mb() -> u32 {
+    AssetLimits::default().page_state_mb
 }
 
 fn default_page_file_mb() -> u32 {
@@ -236,18 +243,24 @@ impl Default for AssetLimits {
             min_free_mb: 2_000,
             page_file_mb: 50,
             page_mb: 200,
+            page_state_mb: 1,
         }
     }
 }
 
 impl AssetLimits {
     pub const MB: u64 = 1_000_000;
+    /// A save is sent and written whole each time. Same number in `live-page-state-runtime.ts`.
+    pub const MAX_PAGE_STATE_MB: u32 = 32;
 
     pub fn file_bytes(self) -> u64 {
         u64::from(self.file_mb) * Self::MB
     }
     pub fn page_bytes(self) -> u64 {
         u64::from(self.page_mb) * Self::MB
+    }
+    pub fn page_state_bytes(self) -> u64 {
+        u64::from(self.page_state_mb.min(Self::MAX_PAGE_STATE_MB)) * Self::MB
     }
     pub fn scope_bytes(self) -> u64 {
         u64::from(self.scope_mb) * Self::MB

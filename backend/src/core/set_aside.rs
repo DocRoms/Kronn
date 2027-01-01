@@ -309,7 +309,7 @@ fn non_secret_shape(path: &[&str]) -> Option<Shape> {
         }
         ["media_allowed_models", "[]", "connection_id" | "modality" | "model"] => Text,
         ["media_local_limit"] => Number,
-        ["asset_limits", "file_mb" | "scope_mb" | "min_free_mb" | "page_file_mb" | "page_mb"] => {
+        ["asset_limits", "file_mb" | "scope_mb" | "min_free_mb" | "page_file_mb" | "page_mb" | "page_state_mb"] => {
             Number
         }
         ["media_reference_limits", "[]", "endpoint"] => Url,

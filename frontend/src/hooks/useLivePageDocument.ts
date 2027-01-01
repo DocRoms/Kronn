@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useState } from 'react';
+import { servePageState } from '../lib/live-page-state';
 import { pages as pagesApi } from '../lib/api';
 import { assemblePage, pageFilePath, PageFiles, usesPageFiles, type PageFileProblem } from '../lib/live-page-files';
 import { buildSandboxDocument, hostTheme, hostThemeTokens } from '../lib/live-page-sandbox';
@@ -62,6 +63,18 @@ export function useLivePageDocument(
   // The object is new at each refresh of the data: the revision of a key never changes.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const revision = useMemo(() => shown, [key]);
+  // A reused WindowProxy must never route a late save to another Artifact.
+  const projectId = detail?.project_id ?? null;
+  const stateChannel = useMemo(
+    () => (key ? crypto.getRandomValues(new Uint32Array(4)).join('.') : ''),
+    // A move changes the project the host checked even if the revision is unchanged.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [key, projectId],
+  );
+  useLayoutEffect(
+    () => (revision ? servePageState(() => iframeRef.current?.contentWindow, stateChannel, revision.page_id, projectId) : undefined),
+    [iframeRef, stateChannel, revision, projectId],
+  );
   const files = Boolean(revision && usesPageFiles(revision.html, revision.files));
   const [assembled, setAssembled] = useState<{ key: string; html: string; problems: readonly PageFileProblem[] } | null>(null);
 
@@ -83,8 +96,8 @@ export function useLivePageDocument(
   const media = revision?.media === true;
   const html = files ? ready?.html : revision?.html;
   const document = useMemo(
-    () => (html ? buildSandboxDocument(html, channelId, hostTheme(), hostThemeTokens(), media) : ''),
-    [channelId, html, media],
+    () => (html ? buildSandboxDocument(html, channelId, hostTheme(), hostThemeTokens(), media, stateChannel) : ''),
+    [channelId, html, media, stateChannel],
   );
   return { document, loading: files && !ready, problems: (files && ready?.problems) || NO_PROBLEMS };
 }

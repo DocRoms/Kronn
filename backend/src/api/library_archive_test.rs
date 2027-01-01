@@ -10,6 +10,7 @@ const LIMITS: AssetLimits = AssetLimits {
     min_free_mb: 0,
     page_file_mb: 50,
     page_mb: 200,
+    page_state_mb: 1,
 };
 
 /// A library with one picture in a project and in General, and another in General.

@@ -544,6 +544,7 @@ impl KronnToolExecutor {
 macro_rules! artifact_manual {
     ($body:literal) => {
         concat!(
+            "Interactive Artifacts share one save across viewers and revisions. At startup await kronn.state.load() (null if empty). If it rejects, show the error and do not overwrite the save. Include your own version in the JSON. Await kronn.state.save(value) before leaving (1 MB of UTF-8 JSON unless Settings › System › Disk says otherwise, bursts save the latest value). Await kronn.state.clear() to start over. Catch errors by code (invalid_json, too_large, unavailable, unreadable, cleared). Never store secrets here.\n\n",
             r##"For initial and dynamic HTTP(S) links, Kronn's relay requires `target="_blank"`. Prefer `rel="noopener noreferrer"`. Preserve query parameters and fragments. Example: `<a href="https://example.org/report?lang=en#page=12" target="_blank" rel="noopener noreferrer">View report</a>`. Recognized same-origin Kronn routes may open in the current tab. Keep local buttons and section links inside the Artifact. Use `<a href="#details">Details</a>` for a section with `id="details"`, without `target`."##,
             "\n\n",
             $body

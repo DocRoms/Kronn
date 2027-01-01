@@ -311,7 +311,7 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionDef[] = [
   },
   {
     id: 'settings-disk', page: 'system', title: 'settings.disk.title',
-    fields: ['settings.disk.launchMin', 'settings.disk.idleHours', 'settings.disk.stalledDays', 'settings.library.file', 'settings.library.space', 'settings.library.pageFile', 'settings.library.page', 'settings.library.free'],
+    fields: ['settings.disk.launchMin', 'settings.disk.idleHours', 'settings.disk.stalledDays', 'settings.library.file', 'settings.library.space', 'settings.library.pageFile', 'settings.library.page', 'settings.library.pageState', 'settings.library.free'],
   },
   {
     id: 'settings-api-audit', page: 'system', title: 'apiCallLogs.title', folded: true, requiresConfiguredApi: true,

@@ -172,7 +172,7 @@ keep calling the originals.
 [src: file: backend/scripts/disc-introspection-mcp.py#call_workflow_clone]
 [src: file: backend/src/api/artifact_portability/import.rs:825-827#approved_quick_exec_ids]
 [src: file: backend/src/api/artifact_portability/import.rs:1243-1245#digest]
-[src: file: frontend/src/components/ArtifactImportDialog.tsx:105#setApprovedExecIds]
+[src: file: frontend/src/components/ArtifactImportDialog.tsx:107#setApprovedExecIds]
 
 An export carries no dataset values. A file exported before #273 still does:
 its imported snapshots retain the publisher's values, including any identity a
@@ -240,7 +240,7 @@ definitions and import identities, and refuses stale decisions. All resources,
 datasets, points, origin mappings and the library activation commit in one
 SQLite transaction; an error rolls everything back. Origin mappings identify
 earlier imported copies without overwriting their source or local definitions.
-[src: file: backend/src/lib.rs:1343-1363#artifact_portability]
+[src: file: backend/src/lib.rs:1364-1373#artifact_portability]
 [src: file: backend/src/api/artifact_portability/import.rs:1830-1832#preview_digest]
 [src: file: backend/src/db/sql/188_artifact_import_origins.sql:4-9#artifact_import_origins]
 
@@ -904,6 +904,48 @@ desktop mains). The install goes through the Artifact import machinery
   (headings, lists, emphasis, code, http(s) links only). The text is escaped
   before any tag is built; opening it launches nothing.
 
+### Shared Artifact save (KT-2177)
+
+Each Artifact has one save shared by everyone who opens it. A revision can read
+the previous revision's save. Include a version in the value so the page can
+recognise old data. When two browsers save, the last write wins. Keep secrets out
+of this shared value.
+[src: user: 2027-01-01: one shared save per Artifact]
+[src: file: backend/src/db/sql/361_page_state.sql:1-6]
+
+```js
+const saved = await kronn.state.load()
+const progress = saved ?? { version: 1, step: 0 }
+// After a change, wait for the host to commit before leaving.
+await kronn.state.save({ ...progress, step: progress.step + 1 })
+// Only when the reader chooses to start over.
+await kronn.state.clear()
+```
+
+A missing save loads as `null`. If loading rejects, offer a retry and leave the
+saved value alone. A save accepts 1 MB of UTF-8 JSON unless a person
+set another limit (1 to 32 MB) in Settings › System › Disk. A lower limit refuses
+the next save and keeps the one already there. Invalid values
+and oversized saves reject with `invalid_json` and `too_large`. Read and storage
+failures reject with `unreadable` or `unavailable`. In a burst, the host commits
+the latest value and acknowledges the waiting saves together. Clearing cancels
+pending writes with `cleared` and follows any write already sent to the server.
+One request per Artifact runs at a time and at most two values wait behind it,
+the second only after a read. The
+server holds two requests in memory at once, and refuses a save that would leave less
+than the free disk space set in Settings; reading and clearing stay possible.
+[src: file: frontend/src/lib/live-page-state-runtime.ts#pageStateRuntime]
+[src: file: frontend/src/lib/live-page-state.ts#enqueue]
+
+The host binds the request to the frame, its document channel, the Artifact id
+and the project it opened. Each reply travels on its own message port.
+`POST /api/pages/{id}/state` validates the JSON on save and checks the current
+project within the database transaction. A save leaves the HTML and datasets
+unchanged. Deleting the Artifact also removes its save.
+[src: file: frontend/src/lib/live-page-state.ts#servePageState]
+[src: file: backend/src/api/page_state.rs#access]
+[src: file: backend/src/db/page_state.rs#access]
+
 ### Artifact preferences
 
 The opaque sandbox (`allow-scripts`, no `allow-same-origin`) has no storage.
@@ -1551,7 +1593,7 @@ never crowd out allowed ones. A fresh port always receives the full list,
 even empty. The message needs no user activation: it only positions
 host-owned content.
 [src: file: frontend/src/lib/live-page-sandbox.ts#sendEmbeds]
-[src: file: frontend/src/lib/live-page-sandbox.ts:748-757#queueEmbeds@use]
+[src: file: frontend/src/lib/live-page-sandbox.ts:751-760#queueEmbeds@use]
 
 Host. The relay checks the list structurally (bounded, finite rectangles, key
 grammar, URL length; a malformed clip becomes an empty one, never none)
@@ -1612,7 +1654,7 @@ for the final update. If that update fails once the import committed (the list
 changed meanwhile, the configuration cannot be saved), the result lists those
 sites in `not_allowed_embed_origins` with `embed_origins_error`, and the dialog
 says so before opening the Artifact.
-[src: file: frontend/src/components/ArtifactImportDialog.tsx:255#embed_origins]
+[src: file: frontend/src/components/ArtifactImportDialog.tsx:263#embed_origins]
 [src: file: backend/src/api/artifact_portability/import.rs#origins_to_allow]
 [src: file: backend/src/api/artifact_portability/import.rs:1876-1881#apply_changes]
 [src: file: backend/src/core/embed_origins.rs:217-218#MAX_EMBED_ORIGINS@use]

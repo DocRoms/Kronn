@@ -1410,7 +1410,11 @@ page_file_mb: number,
 /**
  * Everything one revision of an Artifact may hold, in MB.
  */
-page_mb: number, };
+page_mb: number,
+/**
+ * The shared save of an Artifact (`kronn.state`), in MB.
+ */
+page_state_mb: number, };
 
 export type AssetNotDeleted = { id: string, name: string, reason: string, };
 

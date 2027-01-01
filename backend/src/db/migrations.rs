@@ -1324,6 +1324,7 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "359_workflow_revisions",
         include_str!("sql/359_workflow_revisions.sql"),
     ),
+    ("361_page_state", include_str!("sql/361_page_state.sql")),
 ];
 
 /// Copy `config.toml` to `config.toml.backup.enc` (owner-only), encrypted whole

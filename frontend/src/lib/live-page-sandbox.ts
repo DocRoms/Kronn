@@ -3,6 +3,7 @@ import { MAX_LIVE_PAGE_EMBED_REPORTS, MAX_LIVE_PAGE_EMBED_URL_CHARS } from './li
 import { legacyHashToPath } from './legacyRoutes';
 import { navigateAppTab } from './live-page-navigation';
 import { LIVE_PAGE_GATE_DECISIONS, MAX_LIVE_PAGE_GATE_COMMENT, type LivePageGateRequest } from './live-page-runs';
+import { pageStateRuntime } from './live-page-state-runtime';
 import { pageFilesRuntime } from './live-page-files-runtime';
 import { isAppPath } from './routes';
 
@@ -429,6 +430,7 @@ export function buildSandboxDocument(
   initialTheme?: string | null,
   initialTokens?: Record<string, string> | null,
   media = false,
+  stateChannel = channelId,
 ): string {
   const safeChannel = JSON.stringify(channelId).replaceAll('<', '\\u003c');
   // Set before the Page's own markup parses, so it never paints in the wrong
@@ -586,6 +588,7 @@ export function buildSandboxDocument(
     };
     // Pages render their rows from data, often after this runs: re-mark
     // whenever rows appear or change their binding, never on our own marks.
+    ${pageStateRuntime(stateChannel)}
     ${pageFilesRuntime(media)}
     new MutationObserver(()=>{
       if(actionStates.size)markActions();

@@ -3610,6 +3610,8 @@ export const pages = {
     `/pages${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ''}`,
   ),
   get: (id: string) => api<LivePageDetail>('GET', `/pages/${encodeURIComponent(id)}`),
+  state: (id: string, projectId: string | null, action: { op: 'load' | 'clear' } | { op: 'save'; json: string }) =>
+    api<{ json: string | null; limit: number }>('POST', `/pages/${encodeURIComponent(id)}/state`, { project_id: projectId ?? '', ...action }),
   /** What changed since data revision `since` for a view showing HTML revision `revisionId`. */
   data: (id: string, since: number, revisionId: string) => api<LivePageDataDelta>(
     'GET',
