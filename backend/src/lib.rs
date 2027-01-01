@@ -1393,6 +1393,10 @@ pub fn build_router_with_auth(state: AppState, enable_auth: bool) -> Router {
         )
         // KT-2580 — what an export can keep in clear, and the file that does.
         .route("/api/exports/preview", post(api::export_keep::preview))
+        .route(
+            "/api/exports/formats",
+            post(api::export_keep::accept_formats),
+        )
         // KT-2202 — the same export as a folder of files to review, and back.
         .route(
             "/api/exports/folder",

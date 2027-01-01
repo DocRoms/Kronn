@@ -187,6 +187,9 @@ struct Words {
     days: &'static str,
     fields: &'static str,
     filled: &'static str,
+    unfilled: &'static str,
+    values: &'static str,
+    by_key: &'static str,
     repository: &'static str,
     repository_hint: &'static str,
     connections: &'static str,
@@ -233,6 +236,9 @@ const EN: Words = Words {
     days: "{} days kept",
     fields: "fields",
     filled: "filled by",
+    unfilled: "by the page itself, an agent or you: no workflow here does",
+    values: "with its values",
+    by_key: "a map, by key",
     repository: "Files the repository must hold",
     repository_hint: "These files stay in the repository of the project: they are not in this folder.",
     connections: "Connections",
@@ -279,6 +285,9 @@ const FR: Words = Words {
     days: "{} jours gardés",
     fields: "champs",
     filled: "rempli par",
+    unfilled: "par la page elle-même, un agent ou vous : aucun workflow d’ici ne le fait",
+    values: "avec ses valeurs",
+    by_key: "une table, par clé",
     repository: "Fichiers attendus dans le dépôt",
     repository_hint: "Ces fichiers restent dans le dépôt du projet : ils ne sont pas dans ce dossier.",
     connections: "Connexions",
@@ -325,6 +334,9 @@ const ES: Words = Words {
     days: "{} días conservados",
     fields: "campos",
     filled: "rellenado por",
+    unfilled: "por la propia página, un agente o usted: ningún workflow de aquí lo hace",
+    values: "con sus valores",
+    by_key: "una tabla, por clave",
     repository: "Archivos que debe tener el repositorio",
     repository_hint: "Estos archivos siguen en el repositorio del proyecto: no están en esta carpeta.",
     connections: "Conexiones",
@@ -371,6 +383,9 @@ const ZH: Words = Words {
     days: "保留 {} 天",
     fields: "字段",
     filled: "写入者",
+    unfilled: "由页面本身、代理或您写入：此处没有工作流写入",
+    values: "包含其值",
+    by_key: "按键的映射",
     repository: "仓库中必须存在的文件",
     repository_hint: "这些文件保留在项目仓库中，不在此文件夹内。",
     connections: "连接",
@@ -684,33 +699,72 @@ fn expected(page: &Value, dataset: &Value, workflows: &[&Value], words: &Words) 
         }
     }
     let schema = &dataset["schema"];
-    let fields = [&schema["properties"], &schema["items"]["properties"]]
-        .into_iter()
-        .find_map(Value::as_object);
+    let map = &schema["additionalProperties"];
+    if map.is_object() {
+        let _ = write!(line, ", {}", words.by_key);
+    }
+    let fields = [
+        &schema["properties"],
+        &schema["items"]["properties"],
+        &map["properties"],
+    ]
+    .into_iter()
+    .find_map(Value::as_object);
     if let Some(fields) = fields.filter(|fields| !fields.is_empty()) {
         let fields: Vec<String> = fields.keys().map(|field| code(field)).collect();
         let _ = write!(line, ", {} {}", words.fields, fields.join(", "));
     }
-    let writes = |workflow: &&&Value| {
-        steps(workflow).any(|step| {
-            let publish = &step["page_publish"];
-            let target = text(publish, &["page_id"]);
-            !target.is_empty()
-                && [&page["id"], &page["slug"]].contains(&&publish["page_id"])
-                && list(publish, "writes")
-                    .iter()
-                    .any(|write| write["dataset"] == own)
-        })
-    };
-    let by: Vec<String> = workflows
-        .iter()
-        .filter(writes)
-        .map(|workflow| format!("**{}**", name(workflow)))
-        .collect();
-    if !by.is_empty() {
-        let _ = write!(line, ", {} {}", words.filled, by.join(", "));
+    let has_points = !list(dataset, "points").is_empty();
+    if dataset["has_current"] == true || has_points {
+        let _ = write!(line, ", {}", words.values);
     }
+    let by: Vec<String> = fillers(page, own, workflows)
+        .map(|(workflow, step)| {
+            format!("**{}** ({})", name(workflow), plain(text(step, &["name"])))
+        })
+        .collect();
+    let _ = match by.is_empty() {
+        true => write!(line, ", {}", words.unfilled),
+        false => write!(line, ", {} {}", words.filled, by.join(", ")),
+    };
     line
+}
+
+/// The steps that write into the dataset `own` of `page`, each with its workflow.
+fn fillers<'a>(
+    page: &'a Value,
+    own: &'a str,
+    workflows: &'a [&'a Value],
+) -> impl Iterator<Item = (&'a Value, &'a Value)> {
+    workflows.iter().flat_map(move |workflow| {
+        steps(workflow)
+            .filter(move |step| fills(step, page, own))
+            .map(move |step| (*workflow, step))
+    })
+}
+
+/// The workflow and the step of `bundle` that fill the dataset `own` of `page`.
+pub fn filled_by(bundle: &Value, page: &Value, own: &str) -> Vec<crate::models::DataFiller> {
+    let field = match bundle["workflow"].is_object() {
+        true => "workflow",
+        false => "artifact",
+    };
+    fillers(page, own, &all(field, "workflow", bundle))
+        .map(|(workflow, step)| crate::models::DataFiller {
+            workflow: text(workflow, &["name"]).to_owned(),
+            step: text(step, &["name"]).to_owned(),
+        })
+        .collect()
+}
+
+/// Whether `step` publishes into the dataset `own` of `page`.
+fn fills(step: &Value, page: &Value, own: &str) -> bool {
+    let publish = &step["page_publish"];
+    !text(publish, &["page_id"]).is_empty()
+        && [&page["id"], &page["slug"]].contains(&&publish["page_id"])
+        && list(publish, "writes")
+            .iter()
+            .any(|write| write["dataset"] == own)
 }
 
 fn trigger(trigger: &Value, words: &Words) -> String {

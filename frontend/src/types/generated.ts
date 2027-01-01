@@ -26,6 +26,13 @@ export type AcceptAuditStepResponse = { step: number, accepted_by: string, accep
 remaining_failed: Array<number>, };
 
 /**
+ * The formats a person accepted with the file they downloaded.
+ */
+export type AcceptDataFormats = { formats: Array<AcceptedDataFormat>, };
+
+export type AcceptedDataFormat = { choice: ExportDataChoice, seen: string, };
+
+/**
  * `POST /api/projects/:id/citation-drift/acknowledge` body: the doc whose
  * citations were checked by hand and still hold.
  */
@@ -1250,7 +1257,11 @@ pasted_ids_replaced: number,
 /**
  * KT-2313 — the copy of this Artifact already here.
  */
-existing_copy?: ImportCopy, };
+existing_copy?: ImportCopy,
+/**
+ * KT-1820 — the data with values on both sides.
+ */
+data: Array<ImportedData>, empty_data: Array<EmptyImportedData>, };
 
 export type ArtifactImportRequest = { content: string, project_id?: string | null, choices?: Array<ArtifactImportChoice>,
 /**
@@ -1282,7 +1293,7 @@ connection_choices?: Array<ConnectionImportChoice>,
 bundle_origin?: RepositoryBundleOrigin,
 /**
  * KT-2324 — the names the created Artifact and workflows take; a created
- * resource left out keeps the file's name.
+ * resource left out keeps the file's name, or the preview's `suggested_name`.
  */
 names?: Array<ArtifactImportName>,
 /**
@@ -1290,6 +1301,10 @@ names?: Array<ArtifactImportName>,
  * import made beside it, instead of adding new ones.
  */
 update_copy?: BundleCopyUpdate,
+/**
+ * KT-1820 — with `update_copy`: the values already here stay without a choice.
+ */
+data_choices?: Array<DataImportChoice>,
 /**
  * With `update_copy`, to import: `existing_copy.seen` of the preview.
  */
@@ -4104,6 +4119,38 @@ test_endpoint?: string, };
 
 export type DailyUsage = { date: string, tokens: number, cost: CostAggregate, anthropic: number, openai: number, google: number, mistral: number, amazon: number, github: number, };
 
+export type DataFiller = { workflow: string, step: string, };
+
+/**
+ * What becomes of the values an Artifact already has when a file brings others (KT-1820).
+ */
+export type DataImportAction = "keep" | "merge" | "replace";
+
+export type DataImportChoice = {
+/**
+ * The page as the file names it.
+ */
+page_id: string, dataset: string, action: DataImportAction,
+/**
+ * The field that names each record of a merged list.
+ */
+key?: string,
+/**
+ * The values here the person was shown (`ImportedData.seen`). Needed to merge or replace:
+ * those published since are never lost unseen.
+ */
+seen?: string, };
+
+export type DataMerge = {
+/**
+ * For a list, the field that names each record.
+ */
+key?: string, added: number, replaced: number,
+/**
+ * Points past what the dataset keeps, gone once both are together.
+ */
+dropped: number, };
+
 /**
  * KT-2142 — the database section of the disk report.
  */
@@ -5985,6 +6032,15 @@ explicit: boolean, };
 export type EmbedOriginsChange = { add: Array<string>, remove: Array<string>, };
 
 /**
+ * A dataset that has no value once the file is imported, and what fills it.
+ */
+export type EmptyImportedData = { page_id: string, page_title: string, dataset: string,
+/**
+ * None: the page itself, an agent or a person.
+ */
+filled_by: Array<DataFiller>, };
+
+/**
  * One endpoint that keeps failing the same way, for the plugin's spec health.
  */
 export type EndpointDrift = { plugin_slug: string, endpoint_path: string,
@@ -6202,6 +6258,19 @@ quality?: number | null,
 seamless?: boolean | null, };
 
 /**
+ * What an export carries of one dataset (KT-1820).
+ */
+export type ExportDataChoice = { page_id: string, dataset: string,
+/**
+ * Its values leave with the file.
+ */
+values: boolean,
+/**
+ * The objects of its format whose keys are data: the file names none of them.
+ */
+maps: Array<string>, };
+
+/**
  * One masked value of an export, by its place: never the value.
  */
 export type ExportKeepChoice = {
@@ -6277,7 +6346,11 @@ filename: string, content: string,
 /**
  * Keeping a value takes the code of an authenticator.
  */
-enrolled: boolean, choices: Array<ExportKeepChoice>,
+enrolled: boolean,
+/**
+ * KT-1820 — the datasets of the file, for the person to choose which leave with values.
+ */
+data: Array<ExportedData>, choices: Array<ExportKeepChoice>,
 /**
  * The texts a choice opens, every value in them masked.
  */
@@ -6311,7 +6384,7 @@ include?: Array<string>,
 /**
  * The entries of `ExportKeepOffer::choices` to keep.
  */
-keep?: Array<string>, };
+keep?: Array<string>, data?: Array<ExportDataChoice>, };
 
 /**
  * One value a configuration-only export withheld.
@@ -6341,6 +6414,29 @@ export type ExportPluginBundleRequest = { config_ids: Array<string>, include_val
  * The JSON type of a withheld value, so the typed value goes back as one.
  */
 export type ExportValueType = "text" | "number" | "boolean";
+
+/**
+ * A dataset of an export, as the file carries it.
+ */
+export type ExportedData = { page_id: string, page_title: string, dataset: string, kind: LivePageDatasetKind,
+/**
+ * Its format was declared; else Kronn read it from the values.
+ */
+declared: boolean, fields: Array<ExportedDataField>,
+/**
+ * Names the format shown.
+ */
+seen: string, filled: boolean, points: number, bytes: number,
+/**
+ * The file carries its values.
+ */
+values: boolean, };
+
+export type ExportedDataField = {
+/**
+ * Its names joined by `/`, `*` for an item of a list or of a map; empty for the whole.
+ */
+path: string, types: Array<string>, map: boolean, };
 
 export type ExportedGraph = { id: string, version: SavedGraph,
 /**
@@ -7086,6 +7182,10 @@ bundle_origin?: RepositoryBundleOrigin,
  */
 update_copy?: BundleCopyUpdate,
 /**
+ * KT-1820 — with `update_copy`: the values already here stay without a choice.
+ */
+data_choices?: Array<DataImportChoice>,
+/**
  * With `update_copy`: `existing_copy.seen` of the preview, so what is replaced is what was
  * shown.
  */
@@ -7185,6 +7285,19 @@ dedup_key: string, title: string,
  * The one line that must survive being read at a glance.
  */
 highlight: string, context?: string | null, impact: string, action_required: ImportantAction, references: ImportantReferences, };
+
+/**
+ * A dataset with values both here and in the file.
+ */
+export type ImportedData = { page_id: string, page_title: string, dataset: string, kind: LivePageDatasetKind,
+/**
+ * The ways to merge both; none when nothing tells their records apart.
+ */
+merges: Array<DataMerge>,
+/**
+ * Names the values here.
+ */
+seen: string, };
 
 export type ImportedPluginConfig = { config_id: string, server_id: string, label: string, server_name: string,
 /**
@@ -10704,6 +10817,10 @@ skills_unresolved?: Array<string>,
  */
 publish_on_save_error?: string,
 /**
+ * KT-1820 — its files hold values of its data, and nobody said whether they should.
+ */
+values_to_choose?: boolean,
+/**
  * The README beside it, when a transfer should say something of it.
  */
 readme?: RepositoryReadmeNote, };
@@ -11229,7 +11346,12 @@ export type PublishProjectRepositoryResourceRequest = { kind: ProjectRepositoryR
 /**
  * Required when the repository side also moved since the baseline.
  */
-overwrite_repository_changes?: boolean, };
+overwrite_repository_changes?: boolean,
+/**
+ * KT-1820 — whether the files keep the values of the data they already hold
+ * (`values_to_choose`). Without an answer, such an Artifact is not published.
+ */
+carry_values?: boolean, };
 
 /**
  * `POST /api/projects/{id}/repository-bundles/publish`: writes the version of this Kronn
@@ -17142,7 +17264,11 @@ files?: Array<ArtifactBundleFile>,
  */
 media?: boolean, };
 
-export type WorkflowExportPageDataset = { name: string, kind: LivePageDatasetKind, schema: any, max_points: number, max_age_days: number | null, };
+export type WorkflowExportPageDataset = { name: string, kind: LivePageDatasetKind, schema: any, max_points: number, max_age_days: number | null,
+/**
+ * KT-1820 — its values, only when the person who exported it asked for them.
+ */
+has_current?: boolean, current?: any, points?: Array<ArtifactBundlePoint>, };
 
 export type WorkflowFieldChange = { field: string,
 /**
@@ -17222,7 +17348,11 @@ pasted_ids_replaced: number,
 /**
  * KT-2202 — the copy of this workflow already here.
  */
-existing_copy?: ImportCopy, };
+existing_copy?: ImportCopy,
+/**
+ * KT-1820 — the data with values on both sides.
+ */
+data: Array<ImportedData>, empty_data: Array<EmptyImportedData>, };
 
 /**
  * Which projects a multi-project workflow serves (KT-851).

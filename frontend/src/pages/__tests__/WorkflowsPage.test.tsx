@@ -54,7 +54,7 @@ const applyWorkflowsApiDefaults = vi.hoisted(() => () => {
   mockWorkflowsApi.cancelRun.mockResolvedValue({ run_cancelled: true, child_discs_cancelled: 0 });
   mockWorkflowsApi.resumeRun.mockResolvedValue({ run_id: 'run-paused', new_status: 'Running' });
   mockWorkflowsApi.activeRuns.mockResolvedValue([]);
-  mockWorkflowsApi.previewImport.mockResolvedValue({ skills: [], missing_skills: [] });
+  mockWorkflowsApi.previewImport.mockResolvedValue({ data: [], empty_data: [], skills: [], missing_skills: [] });
   mockWorkflowsApi.autoDisabled.mockResolvedValue([]);
   mockWorkflowsApi.reenable.mockResolvedValue([]);
   mockWorkflowsApi.stepShadows.mockResolvedValue([]);
@@ -3992,7 +3992,7 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
       fireEvent.click(within(modal).getByRole('button', { name: 'Mettre à jour la copie' }));
     });
     await waitFor(() => expect(mockWorkflowsApi.importWorkflow).toHaveBeenCalledWith({
-      content, project_id: 'p-alpha', skill_choices: [], connection_choices: [], bundle_origin: origin, update_copy: 'overwrite',
+      content, project_id: 'p-alpha', skill_choices: [], connection_choices: [], bundle_origin: origin, update_copy: 'overwrite', data_choices: [],
     }));
   });
 
@@ -4000,10 +4000,10 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
     const copy = { id: 'wf-here', name: 'Ours', status: 'conflict', to_confirm: true, other_origin: '', other_identity: false, changed_children: [], dropped: [], seen: 'as-shown' };
     const content = JSON.stringify({ kind: 'kronn.workflow', version: 4, workflow: { name: 'Nightly', steps: [] } });
     const sent = { content, project_id: null, skill_choices: [], connection_choices: [] };
-    const openFile = async (existing_copy: object) => {
-      mockWorkflowsApi.previewImport.mockResolvedValue({ skills: [], missing_skills: [], existing_copy });
+    const openFile = async (existing_copy: object, data: object[] = [], projects: string[] = []) => {
+      mockWorkflowsApi.previewImport.mockResolvedValue({ data, empty_data: [], skills: [], missing_skills: [], existing_copy });
       mockWorkflowsApi.importWorkflow.mockResolvedValueOnce({ workflow: { id: 'wf-here' }, connection_notes: [] });
-      await wrap(<WorkflowsPage projects={[]} installedAgentTypes={[]} agentAccess={fullConfig} />);
+      await wrap(<WorkflowsPage projects={projects.map(id => ({ id, name: id }) as never)} installedAgentTypes={[]} agentAccess={fullConfig} />);
       chooseAutomationAction('Importer');
       const file = new File([content], 'workflow.json', { type: 'application/json' });
       Object.defineProperty(file, 'text', { value: vi.fn().mockResolvedValue(content) });
@@ -4012,7 +4012,7 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
       });
       return screen.findByTestId('import-existing-copy');
     };
-    afterEach(() => { mockWorkflowsApi.previewImport.mockResolvedValue({ skills: [], missing_skills: [] }); });
+    afterEach(() => { mockWorkflowsApi.previewImport.mockResolvedValue({ data: [], empty_data: [], skills: [], missing_skills: [] }); });
 
     it('is updated only once the person confirms what it replaces', async () => {
       const block = await openFile(copy);
@@ -4022,7 +4022,28 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
       expect(update).toBeDisabled();
       fireEvent.click(within(block).getByRole('checkbox'));
       await act(async () => { fireEvent.click(update); });
-      await waitFor(() => expect(mockWorkflowsApi.importWorkflow).toHaveBeenCalledWith({ ...sent, update_copy: 'overwrite', update_seen: 'as-shown' }));
+      await waitFor(() => expect(mockWorkflowsApi.importWorkflow).toHaveBeenCalledWith({ ...sent, update_copy: 'overwrite', data_choices: [], update_seen: 'as-shown' }));
+    });
+
+    it('keeps the data already here, and replaces it only once confirmed (KT-1820)', async () => {
+      const data = [{ page_id: 'p', page_title: 'Board', dataset: 'sales', kind: 'snapshot', merges: [], seen: 'here' }];
+      await openFile({ ...copy, status: 'repository_newer', to_confirm: false, other_origin: undefined }, data);
+      const update = screen.getByRole('button', { name: 'Mettre à jour la copie' });
+      expect(screen.getByRole('radio', { name: 'Garder celles d’ici' })).toBeChecked();
+      fireEvent.click(screen.getByRole('radio', { name: 'Remplacer par celles du fichier' }));
+      expect(update).toBeDisabled();
+      fireEvent.click(screen.getByRole('checkbox', { name: /seront perdues/ }));
+      await act(async () => { fireEvent.click(update); });
+      await waitFor(() => expect(mockWorkflowsApi.importWorkflow).toHaveBeenCalledWith(expect.objectContaining({
+        update_copy: 'if_unchanged', data_choices: [{ page_id: 'p', dataset: 'sales', action: 'replace', seen: 'here' }] })));
+    });
+
+    it('asks again for the data of another project, even when it holds the same (KT-1820)', async () => {
+      const data = [{ page_id: 'p', page_title: 'Board', dataset: 'sales', kind: 'snapshot', merges: [], seen: 'here' }];
+      await openFile({ ...copy, status: 'repository_newer', to_confirm: false, other_origin: undefined }, data, ['p-a', 'p-b']);
+      fireEvent.click(screen.getByRole('radio', { name: 'Remplacer par celles du fichier' }));
+      await act(async () => { fireEvent.change(screen.getByLabelText('Attacher au projet (optionnel)'), { target: { value: 'p-b' } }); });
+      expect(await screen.findByRole('radio', { name: 'Garder celles d’ici' })).toBeChecked();
     });
 
     it('needs no confirmation when nothing changed here, and another copy can be added', async () => {
@@ -4097,7 +4118,7 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
   });
 
   it('shows the file\'s custom skills and imports with the conflict choice', async () => {
-    mockWorkflowsApi.previewImport.mockResolvedValue({
+    mockWorkflowsApi.previewImport.mockResolvedValue({ data: [], empty_data: [],
       skills: [
         { source_id: 'custom-review', name: 'Review', action: 'conflict', existing_id: 'custom-review', resolution: 'create_copy' },
         { source_id: 'custom-style', name: 'Style', action: 'create', existing_id: null },
@@ -4147,12 +4168,12 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
       skill_choices: [{ source_id: 'custom-review', resolution: 'use_existing' }],
       connection_choices: [],
     }));
-    mockWorkflowsApi.previewImport.mockResolvedValue({ skills: [], missing_skills: [] });
+    mockWorkflowsApi.previewImport.mockResolvedValue({ data: [], empty_data: [], skills: [], missing_skills: [] });
   });
 
   // KT-2203 — a connection the file names and this Kronn lacks is bound on import.
   it('lists the missing connections and imports with the chosen local one', async () => {
-    mockWorkflowsApi.previewImport.mockResolvedValue({
+    mockWorkflowsApi.previewImport.mockResolvedValue({ data: [], empty_data: [],
       skills: [], bindings: [], missing_skills: [],
       connections: [
         {
@@ -4203,7 +4224,7 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
     }));
     // No note from the server: the drawer closes, as before.
     await waitFor(() => expect(screen.queryByRole('heading', { name: 'Importer un workflow' })).not.toBeInTheDocument());
-    mockWorkflowsApi.previewImport.mockResolvedValue({ skills: [], missing_skills: [] });
+    mockWorkflowsApi.previewImport.mockResolvedValue({ data: [], empty_data: [], skills: [], missing_skills: [] });
   });
 
   // KT-2203 round 2 — a Quick Prompt left without its connection says what it
@@ -4211,7 +4232,7 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
   // import left stays in the drawer, on the real toast stack (at most 3
   // transient toasts): four notes, four rows, none evicted.
   it('says a Quick Prompt left without its connection runs on the default endpoint', async () => {
-    mockWorkflowsApi.previewImport.mockResolvedValue({
+    mockWorkflowsApi.previewImport.mockResolvedValue({ data: [], empty_data: [],
       skills: [], bindings: [], missing_skills: [],
       connections: [{
         kind: 'model_connection', id: 'src-nvidia', plugin: null, plugin_name: null,
@@ -4285,7 +4306,7 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
     // The header « × » is named « Fermer » too (KT-2329): the footer one is the last.
     await act(async () => { fireEvent.click(within(modal).getAllByRole('button', { name: 'Fermer' }).at(-1)!); });
     expect(screen.queryByTestId('import-connection-followups')).not.toBeInTheDocument();
-    mockWorkflowsApi.previewImport.mockResolvedValue({ skills: [], missing_skills: [] });
+    mockWorkflowsApi.previewImport.mockResolvedValue({ data: [], empty_data: [], skills: [], missing_skills: [] });
   });
 
   it('imports once when Confirm is clicked twice in the same task', async () => {

@@ -94,6 +94,7 @@ async fn republish_project(
                 let request = PublishProjectRepositoryResourceRequest {
                     kind,
                     id: resource,
+                    carry_values: None,
                     overwrite_repository_changes: false,
                 };
                 publish_one(conn, &project, request, Some(&entry)).map(|_| ())

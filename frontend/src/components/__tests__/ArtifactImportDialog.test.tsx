@@ -33,7 +33,7 @@ const preview: ArtifactImportPreview = {
     { kind: 'quick_api', source_id: 'qa', name: 'Metrics', disposition: 'reuse', existing_id: 'qa', reason: 'identical' },
   ], issues: [], warnings: [], digest: 'digest-1', can_import: true, embed_origins: [], skills: [], bindings: [],
   connections: [],
-  pasted_ids_replaced: 0,
+  pasted_ids_replaced: 0, data: [], empty_data: [],
 };
 const result: ArtifactImportResult = { artifact: {
   id: 'new-a', title: 'Équipe 🦀', slug: 'new-a', project_id: null, current_revision_id: 'new-r', data_revision: 0,
@@ -353,7 +353,7 @@ describe('ArtifactImportDialog', () => {
     act(() => { button.click(); button.click(); });
     await waitFor(() => expect(imported).toHaveBeenCalledWith(result.artifact));
     expect(mocks.commit).toHaveBeenCalledTimes(1);
-    expect(mocks.commit).toHaveBeenCalledWith({ content, project_id: null, choices: [], approved_quick_exec_ids: [], preview_digest: 'digest-1', allow_embed_origins: [], skill_choices: [], connection_choices: [], names: [] });
+    expect(mocks.commit).toHaveBeenCalledWith({ content, project_id: null, choices: [], approved_quick_exec_ids: [], preview_digest: 'digest-1', allow_embed_origins: [], skill_choices: [], data_choices: [], connection_choices: [], names: [] });
   });
 
   it('requires a new preview after changing a dependency choice', async () => {

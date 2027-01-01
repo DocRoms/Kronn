@@ -2834,7 +2834,11 @@ async fn a_workflow_carries_the_files_of_its_page() {
     assert_eq!(files[&file], b"body { color: red }\n");
     let manifest = format!("{root}/kronn-workflow.json");
     let opened = kronn::core::bundle_folder::unpack(&files, &manifest).unwrap();
-    assert_eq!(&opened["referenced_pages"][0], page);
+    let read = |page: &Value| {
+        let page: kronn::models::WorkflowExportPage = serde_json::from_value(page.clone()).unwrap();
+        serde_json::to_value(page).unwrap()
+    };
+    assert_eq!(read(&opened["referenced_pages"][0]), read(page));
 }
 
 #[tokio::test]
@@ -3220,7 +3224,7 @@ async fn workflow_import_rolls_back_first_page_when_later_dataset_is_invalid() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["success"], false, "{body}");
     assert!(
-        body["error"].as_str().unwrap().contains("Dataset"),
+        body["error"].as_str().unwrap().contains("dataset"),
         "{body}"
     );
     assert_eq!(
@@ -39884,8 +39888,9 @@ mod kt2206_pasted_ids {
                 .filter(|w| !before.contains(&w.id))
                 .collect();
             let copy = |name: &str| {
+                // A name already taken here gets a number.
                 made.iter()
-                    .find(|w| w.name == name)
+                    .find(|w| w.name == name || w.name == format!("{name} ({import})"))
                     .unwrap_or_else(|| panic!("import {import} made no {name}"))
             };
             let publisher = copy("Publisher");

@@ -614,6 +614,10 @@ pub struct ProjectRepositoryResource {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub publish_on_save_error: Option<String>,
+    /// KT-1820 — its files hold values of its data, and nobody said whether they should.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub values_to_choose: bool,
     /// The README beside it, when a transfer should say something of it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -757,6 +761,11 @@ pub struct PublishProjectRepositoryResourceRequest {
     /// Required when the repository side also moved since the baseline.
     #[serde(default)]
     pub overwrite_repository_changes: bool,
+    /// KT-1820 — whether the files keep the values of the data they already hold
+    /// (`values_to_choose`). Without an answer, such an Artifact is not published.
+    #[serde(default)]
+    #[ts(optional)]
+    pub carry_values: Option<bool>,
 }
 
 #[derive(Debug, Clone, Deserialize, TS)]

@@ -116,6 +116,59 @@ fn without_local(value: &mut serde_json::Value) {
     }
 }
 
+/// KT-1820 — the values an export carries, and their date, are not what the Artifact is.
+fn without_values(page: &mut serde_json::Value) {
+    let datasets = page
+        .get_mut("datasets")
+        .and_then(serde_json::Value::as_array_mut);
+    for dataset in datasets.into_iter().flatten() {
+        if let Some(fields) = dataset.as_object_mut() {
+            for value in ["has_current", "current", "points", "updated_at"] {
+                fields.remove(value);
+            }
+        }
+    }
+}
+
+/// `work` declares what the data of an Artifact already was: no copy counts as changed by it.
+pub fn restating<T>(
+    conn: &Connection,
+    page_id: &str,
+    work: impl FnOnce() -> Result<T>,
+) -> Result<T> {
+    let page = ProjectRepositoryResourceKind::Artifact;
+    let before = target_fingerprint(conn, page, page_id)?;
+    let done = work()?;
+    let after = target_fingerprint(conn, page, page_id)?;
+    let (Some(before), Some(after)) = (before, after) else {
+        return Ok(done);
+    };
+    for sql in [
+        "UPDATE repository_bundle_imports SET target_fingerprint = ?3
+          WHERE target_id = ?1 AND target_fingerprint = ?2",
+        "UPDATE repository_bundle_imports SET published_fingerprint = ?3
+          WHERE target_id = ?1 AND published_fingerprint = ?2",
+        "UPDATE exchanged_copies SET target_fingerprint = ?3
+          WHERE target_id = ?1 AND target_fingerprint = ?2",
+        "UPDATE bundle_children SET fingerprint = ?3
+          WHERE target_id = ?1 AND fingerprint = ?2",
+    ] {
+        conn.execute(sql, [page_id, &before, &after])?;
+    }
+    let mut exported = EXPORTED.lock().unwrap_or_else(|error| error.into_inner());
+    for made in exported.iter_mut() {
+        if made.of == page_id && made.state == before {
+            made.state.clone_from(&after);
+        }
+        for (_, id, was) in &mut made.beside {
+            if id == page_id && *was == before {
+                was.clone_from(&after);
+            }
+        }
+    }
+    Ok(done)
+}
+
 fn copy_kind(
     kind: ProjectRepositoryResourceKind,
 ) -> Option<crate::db::resource_identities::CopyKind> {
@@ -610,6 +663,7 @@ pub fn resource_hash(resource: &serde_json::Value) -> Result<String> {
     let mut value = resource.clone();
     without_local(&mut value);
     without_step_approvals(&mut value);
+    without_values(&mut value);
     // Each Kronn gives its own.
     each_step(&mut value, |step| {
         step.remove("id");

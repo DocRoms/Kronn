@@ -596,6 +596,20 @@ describe('ProjectRepositoryResourcesPanel', () => {
       }));
     });
 
+    it('asks whether the files keep the values they hold before writing them (KT-1820)', async () => {
+      const held = resource({ id: 'page-1', name: 'Board', kind: 'artifact', status: 'kronn_newer', values_to_choose: true });
+      await show(listing({ resources: [held] }));
+      openTab('artifact');
+      fireEvent.click((await screen.findAllByRole('button', { name: `${R}action.update_repository` }))[0]!);
+      const dialog = within(await screen.findByRole('dialog'));
+      expect(dialog.getByText('refusal.resourceValuesToChoose')).toBeInTheDocument();
+      expect(publishRepositoryResource).not.toHaveBeenCalled();
+      fireEvent.click(dialog.getByRole('button', { name: `${R}values.remove` }));
+      await waitFor(() => expect(publishRepositoryResource).toHaveBeenCalledWith('project-1', {
+        kind: 'artifact', id: 'page-1', overwrite_repository_changes: false, carry_values: false,
+      }));
+    });
+
     it('merging by hand changes nothing and refreshes on demand', async () => {
       const dialog = await openCompare();
 

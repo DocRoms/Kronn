@@ -6657,6 +6657,7 @@ pub async fn workflow_export_file(
     // excluded ones), with what it uses; one that cannot be read is left out
     // with the reason.
     let follow_cited = query.follows_cited();
+    let data = query.data.clone();
     let exported_at = Utc::now();
     let (
         mut exported,
@@ -6801,6 +6802,9 @@ pub async fn workflow_export_file(
                                         schema: view.dataset.schema,
                                         max_points: view.dataset.max_points,
                                         max_age_days: view.dataset.max_age_days,
+                                        has_current: false,
+                                        current: serde_json::Value::Null,
+                                        points: Vec::new(),
                                     })
                                     .collect(),
                                 files: Vec::new(),
@@ -6916,6 +6920,24 @@ pub async fn workflow_export_file(
                 })
                 .collect::<anyhow::Result<Vec<_>>>()?;
             pages.sort_by(|a, b| a.id.cmp(&b.id));
+            let mut weight = weight;
+            for page in &mut pages {
+                for dataset in &mut page.datasets {
+                    let choices = data.as_deref();
+                    let read =
+                        crate::db::data_export::read(conn, &page.id, &dataset.name, choices)?;
+                    dataset.schema = read.schema;
+                    dataset.has_current = read.current.is_some();
+                    dataset.current = read.current.unwrap_or_default();
+                    dataset.points = read.points;
+                    if dataset.has_current || !dataset.points.is_empty() {
+                        weight += json_size(&dataset) as u64;
+                    }
+                }
+            }
+            if weight > limits.bytes as u64 {
+                return Err(PagesTooHeavy.into());
+            }
             {
                 use crate::db::resource_identities::CopyKind;
                 let held = bundled.iter().map(|w| (CopyKind::Workflow, w.id.clone()));
@@ -7588,6 +7610,12 @@ fn parse_import_envelope(content: &str) -> Result<WorkflowExportEnvelope, Workfl
                 format!("Artifact `{}`: {message}", page.slug),
             )
         })?;
+        crate::db::data_import::check(&page.datasets).map_err(|error| {
+            WorkflowRefusal::new(
+                ApiErrorCode::WorkflowImportArtifact,
+                format!("Artifact `{}`: {error}", page.slug),
+            )
+        })?;
         crate::db::page_files::check_exported(&page.files).map_err(|error| {
             WorkflowRefusal::new(
                 ApiErrorCode::WorkflowImportArtifact,
@@ -7663,9 +7691,25 @@ pub async fn import_workflow_preview(
                 project_id.as_deref(),
             )?;
             let copy = crate::db::repository_bundles::known_copy(conn, &arrival.read())?;
+            let mut data = Vec::new();
+            let mut pages = std::collections::BTreeMap::new();
             let copy = match copy {
                 None => None,
                 Some(copy) => {
+                    let targets = crate::db::bundle_children::targets(
+                        conn,
+                        &copy.target_id,
+                        &arrival.bundle,
+                        arrival.project_id.as_deref(),
+                    )?;
+                    pages = targets
+                        .into_iter()
+                        .filter(|((kind, _), _)| {
+                            *kind == crate::db::resource_identities::CopyKind::Page
+                        })
+                        .map(|((_, source), target)| (source, target.id))
+                        .collect();
+                    data = crate::db::data_import::offered(conn, &arrival.bundle, &pages)?;
                     let dropped = crate::db::bundle_children::dropped(
                         conn,
                         &copy.target_id,
@@ -7676,7 +7720,9 @@ pub async fn import_workflow_preview(
                         .map(|known| (known.name, copy, dropped))
                 }
             };
-            Ok((rebind, connections, envelope, copy))
+            let empty = crate::db::data_import::without_values(&arrival.bundle)?;
+            let empty = crate::db::data_import::still_empty(conn, empty, &pages)?;
+            Ok((rebind, connections, envelope, copy, (data, empty)))
         })
         .await
     {
@@ -7688,7 +7734,7 @@ pub async fn import_workflow_preview(
             ))
         }
     };
-    let (repository, connections, envelope, copy) = repository;
+    let (repository, connections, envelope, copy, (data, empty_data)) = repository;
     let existing_copy = copy.map(|(name, copy, dropped)| crate::models::ImportCopy {
         status: copy.status(),
         to_confirm: copy.to_confirm(),
@@ -7726,6 +7772,8 @@ pub async fn import_workflow_preview(
         connections,
         pasted_ids_replaced,
         existing_copy,
+        data,
+        empty_data,
     }))
 }
 
@@ -8034,6 +8082,7 @@ async fn import_workflow_written(
     let mut page_source_ids = Vec::with_capacity(envelope.referenced_pages.len());
     let mut pages_to_insert = Vec::with_capacity(envelope.referenced_pages.len());
     let mut page_files = Vec::with_capacity(envelope.referenced_pages.len());
+    let mut page_values = Vec::with_capacity(envelope.referenced_pages.len());
     for exported_page in envelope.referenced_pages {
         let old_id = exported_page.id.clone();
         let old_slug = exported_page.slug.clone();
@@ -8041,6 +8090,24 @@ async fn import_workflow_written(
         let revision_id = Uuid::new_v4().to_string();
         page_id_remap.insert(old_id.clone(), page_id.clone());
         page_id_remap.insert(old_slug.clone(), page_id.clone());
+        let chosen = |name: &str| {
+            let choice = |choice: &&crate::models::DataImportChoice| {
+                choice.page_id == old_id && choice.dataset == name
+            };
+            req.data_choices.iter().find(choice).cloned()
+        };
+        let values: Vec<_> = exported_page
+            .datasets
+            .iter()
+            .map(|dataset| {
+                let values = crate::db::data_import::Values {
+                    current: dataset.has_current.then(|| dataset.current.clone()),
+                    points: dataset.points.clone(),
+                };
+                (values, chosen(&dataset.name))
+            })
+            .collect();
+        page_values.push(values);
         page_source_ids.push(old_id);
         let datasets = exported_page
             .datasets
@@ -8602,9 +8669,13 @@ async fn import_workflow_written(
             }
             // Last: storing a page reads the targets of its buttons.
             let mut revised = Vec::new();
-            for ((mut page, mut revision, datasets), files) in
-                imported_pages.into_iter().zip(page_files)
+            for (((mut page, mut revision, datasets), files), values) in
+                imported_pages.into_iter().zip(page_files).zip(page_values)
             {
+                let values: Vec<_> = values
+                    .iter()
+                    .map(|(values, choice)| (values.clone(), choice.as_ref()))
+                    .collect();
                 if rewritten.contains(page.id.as_str()) {
                     let rewrite = crate::api::copy_update::PageUpdate {
                         title: &page.title,
@@ -8613,6 +8684,7 @@ async fn import_workflow_written(
                         media: revision.media,
                         agent: revision.created_by_agent.as_deref(),
                         datasets: &datasets,
+                        values: &values,
                         embed_origins: None,
                     };
                     crate::api::copy_update::update_page(conn, &page.id, &rewrite)?;
@@ -8626,6 +8698,9 @@ async fn import_workflow_written(
                 crate::db::live_pages::create_live_page_in_transaction(
                     conn, &page, &revision, &datasets, None,
                 )?;
+                for (dataset, (values, _)) in datasets.iter().zip(&values) {
+                    crate::db::data_import::write(conn, &page.id, &dataset.name, values, None)?;
+                }
             }
             let mut root_out = root_out.ok_or_else(|| {
                 anyhow::anyhow!("The root workflow could not be found after import.")
@@ -16986,6 +17061,7 @@ mod tests {
             None,
             None,
             Json(ImportWorkflowRequest {
+                data_choices: Vec::new(),
                 update_copy: None,
                 update_seen: None,
                 skill_choices: vec![],
@@ -17116,6 +17192,7 @@ mod tests {
         })
         .unwrap();
         let request = |target: Option<&str>| ImportWorkflowRequest {
+            data_choices: Vec::new(),
             update_copy: None,
             update_seen: None,
             skill_choices: vec![],
@@ -17367,6 +17444,7 @@ mod tests {
         choices: Vec<ConnectionImportChoice>,
     ) -> ImportWorkflowRequest {
         ImportWorkflowRequest {
+            data_choices: Vec::new(),
             update_copy: None,
             update_seen: None,
             skill_choices: vec![],
@@ -18198,6 +18276,7 @@ mod tests {
             None,
             None,
             Json(ImportWorkflowRequest {
+                data_choices: Vec::new(),
                 update_copy: None,
                 update_seen: None,
                 skill_choices: vec![],
@@ -18294,6 +18373,7 @@ mod tests {
                     bridge,
                     None,
                     Json(ImportWorkflowRequest {
+                        data_choices: Vec::new(),
                         update_copy: None,
                         update_seen: None,
                         skill_choices: vec![],
@@ -18430,6 +18510,7 @@ mod tests {
                     bridge,
                     None,
                     Json(ImportWorkflowRequest {
+                        data_choices: Vec::new(),
                         update_copy: None,
                         update_seen: None,
                         skill_choices: vec![],

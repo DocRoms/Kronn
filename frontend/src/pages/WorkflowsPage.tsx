@@ -79,6 +79,8 @@ import { useDetailPanel } from '../components/useDetailPanel';
 import QPCardMetricsChip from '../components/QPCardMetricsChip';
 import { parseBatchQAItems } from '../components/workflows/parseBatchQAItems';
 import { ImportCopyChoice } from '../components/ImportCopyChoice';
+import { dataChoices, dataPending, type DataPicks } from '../lib/importData';
+import { ImportDataChoices } from '../components/ImportDataChoices';
 import { ImportDropped } from '../components/ImportDropped';
 import { ImportReadmeNote } from '../components/ImportReadmeNote';
 import { ImportScriptFiles } from '../components/ImportScriptFiles';
@@ -940,6 +942,8 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
     /** What to do with the copy of this workflow already here: update it unless told otherwise. */
     addCopy?: boolean;
     replaceConfirmed?: boolean;
+    /** KT-1820 — what becomes of the data already here. */
+    dataPicks?: DataPicks;
     // KT-2329 — the name typed for a workflow or a quick resource whose name is already taken.
     importName?: string;
     failure?: { cause: unknown };
@@ -1438,7 +1442,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
           connection_choices: connectionChoices(importConnections, importConnectionPicks),
           // A bundle is tracked in its own project only: imported elsewhere it is a plain copy.
           ...(tracked ? { bundle_origin: current.bundleOrigin } : {}),
-          ...(importUpdates ? { update_copy: importMode, ...(importCopy ? { update_seen: importCopy.seen } : {}) } : {}),
+          ...(importUpdates ? { update_copy: importMode, data_choices: dataChoices(importSkills?.data ?? [], current.dataPicks ?? {}), ...(importCopy ? { update_seen: importCopy.seen } : {}) } : {}),
         });
         // An update in place keeps the workflow it updates, name included (KT-2202).
         const updated = importUpdates;
@@ -1492,6 +1496,8 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
       if (isStrongDeclined(e)) return;
       if (current.kind === 'workflow' && isLocalizedRefusal(e)) {
         setImporting({ ...current, failure: { cause: e } });
+        // The data here may have changed since they were shown: the next try starts from them as they are.
+        if (current.dataPicks) setImportPreviewRound(round => round + 1);
       } else {
         toastProp?.(localizedRefusal(e, t, tp, locale), 'error');
       }
@@ -5732,6 +5738,15 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
                         />
                       )}
                       {importSkills && (
+                        <ImportDataChoices
+                          data={importUpdates ? importSkills.data : []}
+                          empty={importSkills.empty_data}
+                          picks={importing.dataPicks ?? {}}
+                          onPick={dataPicks => setImporting({ ...importing, dataPicks })}
+                          disabled={importingSubmit}
+                        />
+                      )}
+                      {importSkills && (
                         <SkillImportDecisions
                           decisions={importSkills.skills}
                           bindings={importSkills.bindings}
@@ -5800,7 +5815,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
                       className="wf-select text-sm"
                       value={importing.targetProjectId}
                       onChange={(e) => setImporting(withOptionalField(
-                        { ...importing, targetProjectId: e.target.value, addCopy: false, replaceConfirmed: false }, 'failure', undefined))}
+                        { ...importing, targetProjectId: e.target.value, addCopy: false, replaceConfirmed: false, dataPicks: {} }, 'failure', undefined))}
                       disabled={importingSubmit}
                     >
                       <option value="">— {t('imp.noProject')} —</option>
@@ -5838,7 +5853,8 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
                   <button
                     className="wf-small-btn wf-small-btn-accent"
                     disabled={importingSubmit || typedImportNameTaken || (importing.kind === 'workflow' && !currentPreview)
-                      || (importToConfirm && !importing.replaceConfirmed)}
+                      || (importToConfirm && !importing.replaceConfirmed)
+                      || (importUpdates && dataPending(importSkills?.data ?? [], importing.dataPicks ?? {}))}
                     onClick={() => { void confirmImport(); }}
                   >
                     {importingSubmit ? <Loader2 size={10} className="spin" /> : <Upload size={10} />}

@@ -256,6 +256,7 @@ mod tests {
         ProjectRepositoryResource {
             readme: None,
             publish_on_save_error: None,
+            values_to_choose: false,
             id: id.to_string(),
             name: name.to_string(),
             slug: name.to_lowercase().replace(' ', "-"),

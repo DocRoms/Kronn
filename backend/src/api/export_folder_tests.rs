@@ -772,6 +772,38 @@ async fn an_artifact_export_updates_the_copies_it_made() {
     assert_eq!(count(&state).await, 2);
 }
 
+/// KT-1820 — imported beside one of the same name, a copy takes the free name the preview gives,
+/// and an update of it keeps that name.
+#[tokio::test]
+#[serial_test::serial]
+async fn a_second_copy_takes_a_free_name_and_keeps_it() {
+    use crate::models::BundleCopyUpdate::IfUnchanged;
+    let data = tempfile::tempdir().unwrap();
+    crate::core::child_env::set_var("KRONN_DATA_DIR", data.path());
+    let repo = tempfile::tempdir().unwrap();
+    let state = kronn(repo.path()).await;
+    let first = artifact_export("One", "print(1)", false);
+    let one = artifact(&state, &first, None).await.unwrap().1.artifact;
+    let (shown, done) = artifact(&state, &first, None).await.unwrap();
+    assert_eq!(
+        shown.entries[0].suggested_name.as_deref(),
+        Some("Board (2)")
+    );
+    assert_eq!(
+        (one.title.as_str(), done.artifact.title.as_str()),
+        ("Board", "Board (2)")
+    );
+
+    let second = artifact_export("Two", "print(1)", false);
+    let (shown, updated) = artifact(&state, &second, Some(IfUnchanged)).await.unwrap();
+    let copy = shown.existing_copy.unwrap();
+    assert!(!copy.to_confirm, "{copy:?}");
+    assert_eq!(
+        (&updated.artifact.id, updated.artifact.title),
+        (&copy.id, copy.name)
+    );
+}
+
 /// A definition of the data is part of the Artifact; a value it holds is not.
 #[tokio::test]
 #[serial_test::serial]
@@ -824,6 +856,74 @@ async fn an_artifact_whose_data_is_declared_otherwise_has_changed() {
         Ok(crate::api::copy_update::check_data(conn, &bundle, &targets).is_err())
     };
     assert!(state.db.with_conn(check).await.unwrap());
+}
+
+/// KT-1820 — replacing is about the values the person was shown: those published since stay.
+#[tokio::test]
+#[serial_test::serial]
+async fn a_replacement_never_takes_values_nobody_saw() {
+    let data = tempfile::tempdir().unwrap();
+    crate::core::child_env::set_var("KRONN_DATA_DIR", data.path());
+    let repo = tempfile::tempdir().unwrap();
+    let state = kronn(repo.path()).await;
+    let first = artifact_export("One", "print(1)", false);
+    artifact(&state, &first, None).await.unwrap();
+    let set = |value: &'static str| {
+        let sql = "UPDATE live_page_datasets SET current_json = ?1";
+        let set = move |conn: &rusqlite::Connection| Ok(conn.execute(sql, [value])?);
+        state.db.with_conn(set)
+    };
+    let mut file: serde_json::Value = serde_json::from_str(&first).unwrap();
+    let dataset = &mut file["artifact"]["datasets"][0];
+    dataset["has_current"] = true.into();
+    dataset["current"] = 7.into();
+    let name = dataset["name"].as_str().unwrap().to_owned();
+    let page = file["artifact"]["id"].as_str().unwrap().to_owned();
+    let bundle = file.clone();
+    let write = |seen: Option<String>| {
+        let choice = crate::models::DataImportChoice {
+            page_id: page.clone(),
+            dataset: name.clone(),
+            action: crate::models::DataImportAction::Replace,
+            key: None,
+            seen,
+        };
+        let values = crate::db::data_import::Values {
+            current: Some(7.into()),
+            points: Vec::new(),
+        };
+        let write = move |conn: &rusqlite::Connection| {
+            let id: String = conn.query_row("SELECT id FROM live_pages", [], |row| row.get(0))?;
+            crate::db::data_import::write(conn, &id, &choice.dataset, &values, Some(&choice))
+        };
+        state.db.with_conn(write)
+    };
+    set("1").await.unwrap();
+    let offered = move |conn: &rusqlite::Connection| {
+        let id: String = conn.query_row("SELECT id FROM live_pages", [], |row| row.get(0))?;
+        let source = bundle["artifact"]["id"].as_str().unwrap_or_default();
+        let targets = [(source.to_owned(), id)].into();
+        crate::db::data_import::offered(conn, &bundle, &targets)
+    };
+    let seen = state.db.with_conn(offered).await.unwrap().remove(0).seen;
+    set("2").await.unwrap();
+    for refused in [Some(seen.clone()), None] {
+        let error = write(refused).await.unwrap_err().to_string();
+        assert!(error.contains("changed since the review"), "{error}");
+    }
+    // Emptied since: still not what was shown.
+    let empty = |conn: &rusqlite::Connection| {
+        Ok(conn.execute("UPDATE live_page_datasets SET current_json = NULL", [])?)
+    };
+    state.db.with_conn(empty).await.unwrap();
+    assert!(write(Some(seen.clone())).await.is_err());
+    set("1").await.unwrap();
+    write(Some(seen)).await.unwrap();
+    let held = |conn: &rusqlite::Connection| {
+        let sql = "SELECT current_json FROM live_page_datasets";
+        Ok(conn.query_row(sql, [], |row| row.get::<_, String>(0))?)
+    };
+    assert_eq!(state.db.with_conn(held).await.unwrap(), "7");
 }
 
 /// A resource that was already here is another Artifact's too: no update goes through it.

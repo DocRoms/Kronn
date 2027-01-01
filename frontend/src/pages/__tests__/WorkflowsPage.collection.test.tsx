@@ -92,7 +92,7 @@ beforeEach(() => {
   mockWorkflowsApi.listRuns.mockResolvedValue([]);
   mockWorkflowsApi.countRuns.mockResolvedValue(0);
   mockWorkflowsApi.activeRuns.mockResolvedValue([]);
-  mockWorkflowsApi.previewImport.mockResolvedValue({ skills: [], missing_skills: [] });
+  mockWorkflowsApi.previewImport.mockResolvedValue({ data: [], empty_data: [], skills: [], missing_skills: [] });
   mockWorkflowsApi.autoDisabled.mockResolvedValue([]);
   mockQuickPromptsApi.list.mockResolvedValue([]);
   mockQuickPromptsApi.metrics.mockResolvedValue([]);

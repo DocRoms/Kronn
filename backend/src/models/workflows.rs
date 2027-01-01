@@ -3632,6 +3632,10 @@ pub struct ImportWorkflowRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub update_copy: Option<BundleCopyUpdate>,
+    /// KT-1820 — with `update_copy`: the values already here stay without a choice.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<super::DataImportChoice>>")]
+    pub data_choices: Vec<super::DataImportChoice>,
     /// With `update_copy`: `existing_copy.seen` of the preview, so what is replaced is what was
     /// shown.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -3697,6 +3701,11 @@ pub struct WorkflowImportPreview {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub existing_copy: Option<ImportCopy>,
+    /// KT-1820 — the data with values on both sides.
+    #[serde(default)]
+    pub data: Vec<super::ImportedData>,
+    #[serde(default)]
+    pub empty_data: Vec<super::EmptyImportedData>,
 }
 
 /// A copy its export no longer holds. An update disables it; only a person deletes it.
@@ -3857,6 +3866,16 @@ pub struct WorkflowExportPageDataset {
     pub schema: Option<serde_json::Value>,
     pub max_points: u32,
     pub max_age_days: Option<u32>,
+    /// KT-1820 — its values, only when the person who exported it asked for them.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub has_current: bool,
+    #[serde(default, skip_serializing_if = "serde_json::Value::is_null")]
+    #[ts(type = "any")]
+    pub current: serde_json::Value,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<crate::models::ArtifactBundlePoint>>")]
+    pub points: Vec<crate::models::ArtifactBundlePoint>,
 }
 
 #[derive(Deserialize, TS)]

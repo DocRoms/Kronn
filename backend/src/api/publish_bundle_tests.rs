@@ -89,6 +89,7 @@ async fn imported_and_changed(state: &crate::AppState, path: &str) -> String {
         None,
         None,
         Json(crate::models::ImportWorkflowRequest {
+            data_choices: Vec::new(),
             update_copy: None,
             update_seen: None,
             content: content.data.unwrap().content,

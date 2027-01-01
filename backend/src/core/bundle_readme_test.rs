@@ -37,8 +37,8 @@ fn a_text_of_the_export_is_never_a_marker_html_or_an_image() {
         "- Workflow: **Collect**, weekdays, at :50, from 7:50 to 21:50 (Europe/Paris)",
         "1. **read**: Reads the sales",
         "- `team`: Team (required) (default `core`)",
-        "- `daily`: values over time, 500 points kept, 30 days kept, fields `amount`, filled by **Collect**",
-        "- `summary`: one value, replaced each time",
+        "- `daily`: values over time, 500 points kept, 30 days kept, fields `amount`, filled by **Collect** (publish)",
+        "- `summary`: one value, replaced each time, by the page itself, an agent or you: no workflow here does",
         "- `tools/read.py` (sha256 `abc`)",
         "- `shop`",
     ] {
@@ -137,7 +137,7 @@ fn a_failure_path_a_watched_plugin_and_the_page_of_a_workflow_are_told_apart() {
         "- `mail`\n- `prices`: main\n",
         "- `.agents/skills/review`\n",
         "- Page: **Board**\n",
-        "- `rows`: a list of records\n",
+        "- `rows`: a list of records, by the page itself, an agent or you: no workflow here does\n",
     ] {
         assert!(text.contains(line), "{line}\n---\n{text}");
     }

@@ -208,7 +208,7 @@ describe('ExportCitedDialog (KT-2206)', () => {
 describe('ExportCitedDialog — masked values (KT-2580)', () => {
   const choice = { kind: 'workflow_step', resource_id: 'wf-1', name: 'Nightly › ping', field: 'notify_config.url',
     step: 1, rollback: true, before: '', after: '', id: 'one' };
-  const offer = { choices: [choice], opened: [] as string[], not_listed: 0, kept: [] as string[], approval: 'a', enrolled: true, filename: 'nightly.json', content: '{}' };
+  const offer = { choices: [choice], opened: [] as string[], not_listed: 0, kept: [] as string[], approval: 'a', enrolled: true, filename: 'nightly.json', content: '{}', data: [] };
   const show = (over: object, onKeep = vi.fn()) => {
     render(<ExportCitedDialog cited={[]} excluded={[]} onChange={vi.fn()} onDownload={vi.fn()} onCancel={vi.fn()}
       offer={{ ...offer, ...over }} onKeep={onKeep} />);

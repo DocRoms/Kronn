@@ -590,7 +590,8 @@ export function buildApiMock(overrides: PartialDeep<DefaultMock> = {}): DefaultM
     },
 
     exportsApi: {
-      preview: resolve({ choices: [], opened: [], not_listed: 0, kept: [], approval: '', enrolled: false, filename: 'export.json', content: '{}' }),
+      preview: resolve({ choices: [], opened: [], not_listed: 0, kept: [], approval: '', enrolled: false, filename: 'export.json', content: '{}', data: [] }),
+      acceptFormats: resolve(0),
       kept: resolve({ filename: 'export.json', blob: new Blob([]) }),
     },
 

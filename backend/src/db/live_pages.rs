@@ -1268,6 +1268,23 @@ pub fn publish_live_page(
     })
 }
 
+/// The points of a dataset past what it declares it keeps are removed.
+pub(in crate::db) fn keep_within_limits(
+    conn: &Connection,
+    page_id: &str,
+    name: &str,
+) -> Result<()> {
+    let dataset = conn.query_row(
+        "SELECT id, page_id, name, kind, current_json, schema_json,
+                max_points, max_age_days, updated_at
+           FROM live_page_datasets WHERE page_id = ?1 AND name = ?2",
+        params![page_id, name],
+        map_dataset,
+    )?;
+    enforce_retention(conn, &dataset)?;
+    Ok(())
+}
+
 fn enforce_retention(conn: &Connection, dataset: &LivePageDataset) -> Result<usize> {
     let mut removed = 0;
     if let Some(days) = dataset.max_age_days {

@@ -24,7 +24,7 @@ use crate::models::{
     PublishProjectRepositoryResourceRequest, QuickApi, QuickExec, QuickPrompt,
     RepositoryNativeSkillRequest, RepositoryReadmeNote, RepositoryResourceComparison,
     RepositoryResourceFileContent, RepositoryResourceFileDiff, RepositoryResourceSkill,
-    ResourceAdrLevel, Skill, UpdateLivePageRequest, Workflow,
+    ResourceAdrLevel, Skill, Workflow,
 };
 use crate::AppState;
 
@@ -175,7 +175,7 @@ impl ResourceSeed {
     /// The seed of a page: its bundle is read here, the heaviest read of the
     /// five kinds (the revision and every dataset with its points).
     pub(super) fn artifact(conn: &rusqlite::Connection, page: LivePage) -> anyhow::Result<Self> {
-        let bundle = crate::api::artifact_portability::export_page(conn, &page.id)?;
+        let bundle = repository_page(conn, &page.id)?;
         Ok(Self {
             id: page.id,
             name: page.title,
@@ -326,7 +326,7 @@ pub(super) fn load_database_resource(
             let page = crate::db::live_pages::get_live_page_summary(conn, id)?
                 .ok_or_else(|| anyhow::anyhow!("Artifact not found: {id}"))?;
             LoadedResource::Artifact {
-                page: crate::api::artifact_portability::export_page(conn, id)?,
+                page: repository_page(conn, id)?,
                 updated_at: page.updated_at,
             }
         }
@@ -429,6 +429,8 @@ struct RepositoryRead {
     hash: String,
     adr_level: ResourceAdrLevel,
     skills_unresolved: Vec<String>,
+    /// The data it holds the values of (KT-1820).
+    values: BTreeSet<String>,
 }
 
 /// Kinds Kronn can execute: the only ones an imported definition must be
@@ -1431,6 +1433,7 @@ pub async fn repository_resources(
                 };
                 repository_reads.push(Some(RepositoryRead {
                     hash,
+                    values: carried_values(&document.resource),
                     adr_level: crate::core::repository_resources::resource_adr_level(&document),
                     skills_unresolved: if entry.kind == ProjectRepositoryResourceKind::Workflow {
                         skills_unresolved(&document.resource)
@@ -1531,12 +1534,21 @@ pub async fn repository_resources(
                     } else {
                         (Vec::new(), Vec::new())
                     };
+                let values_to_choose = seed.kind == ProjectRepositoryResourceKind::Artifact
+                    && waits_for_a_choice(
+                        conn,
+                        &seed.id,
+                        listed_at
+                            .and_then(|index| repository_reads[index].as_ref())
+                            .map(|read| &read.values),
+                    )?;
                 let publish_on_save_error = (settings.publish_on_save
                     && view.status == ProjectRepositoryResourceStatus::KronnNewer)
                     .then(|| super::resource_republish::refusal(&project_id, seed.kind, &seed.id))
                     .flatten();
                 resources.push(ProjectRepositoryResource {
                     publish_on_save_error,
+                    values_to_choose,
                     readme,
                     id: seed.id,
                     name: seed.name,
@@ -1594,6 +1606,7 @@ pub async fn repository_resources(
                     );
                     resources.push(ProjectRepositoryResource {
                         publish_on_save_error: None,
+                        values_to_choose: false,
                         readme: readme_note(&root, entry),
                         id,
                         name: entry.name.clone(),
@@ -1905,6 +1918,134 @@ impl PublishedProject {
     }
 }
 
+/// An Artifact as the files of a repository hold it: what its data is declared to be, and its
+/// values only where a person asked for them (KT-1820).
+fn repository_page(conn: &rusqlite::Connection, id: &str) -> anyhow::Result<ArtifactBundlePage> {
+    use crate::db::live_pages::datasets::{repository_values, RepositoryValues};
+    let mut page = crate::api::artifact_portability::export_bare_page(conn, id)?;
+    let carried = repository_values(conn, &page.id)?;
+    let out = |name: &str| carried.get(name) == Some(&RepositoryValues::LeftOut);
+    let named: Vec<_> = page.datasets.iter().map(|dataset| &dataset.name).collect();
+    crate::db::data_export::ensure_fits(conn, &page.id, named.into_iter().filter(|n| !out(n)))?;
+    for dataset in &mut page.datasets {
+        if out(&dataset.name) {
+            dataset.schema = dataset.schema.as_ref().map(crate::core::data_format::bare);
+            // Never written, the same in every Kronn: new data changes no file.
+            dataset.updated_at = chrono::DateTime::UNIX_EPOCH;
+            continue;
+        }
+        let (values, written) = crate::db::data_export::values(conn, &page.id, &dataset.name)?;
+        dataset.has_current = values.current.is_some();
+        dataset.current = values.current.unwrap_or_default();
+        dataset.points = values.points;
+        dataset.updated_at = written;
+    }
+    Ok(page)
+}
+
+/// The values the files of a repository hold for a page, by dataset.
+fn carried_values(resource: &serde_json::Value) -> BTreeSet<String> {
+    let datasets = resource["datasets"].as_array();
+    datasets
+        .into_iter()
+        .flatten()
+        .filter(|dataset| {
+            dataset["has_current"] == true
+                || dataset["points"].as_array().is_some_and(|p| !p.is_empty())
+        })
+        .filter_map(|dataset| dataset["name"].as_str().map(str::to_owned))
+        .collect()
+}
+
+fn waits_for_a_choice(
+    conn: &rusqlite::Connection,
+    page_id: &str,
+    held: Option<&BTreeSet<String>>,
+) -> anyhow::Result<bool> {
+    use crate::db::live_pages::datasets::{repository_values, RepositoryValues};
+    let Some(held) = held.filter(|held| !held.is_empty()) else {
+        return Ok(false);
+    };
+    let values = repository_values(conn, page_id)?;
+    Ok(values
+        .iter()
+        .any(|(name, values)| *values == RepositoryValues::ToChoose && held.contains(name)))
+}
+
+#[derive(Debug)]
+struct ValuesToChoose;
+
+impl std::error::Error for ValuesToChoose {}
+
+impl std::fmt::Display for ValuesToChoose {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.write_str("the repository holds the values of its data: choose whether to keep them")
+    }
+}
+
+/// What the files of its repository hold of a resource; `None` when none of them is there.
+fn published_resource(
+    root: &Path,
+    kind: ProjectRepositoryResourceKind,
+    slug: &str,
+) -> anyhow::Result<Option<serde_json::Value>> {
+    use crate::core::repository_resources::{load_lock, read_resource};
+    let lock = load_lock(root).map_err(anyhow::Error::msg)?;
+    let entry = lock.as_ref().and_then(|lock| {
+        let mut entries = lock.resources.iter();
+        entries.find(|entry| entry.kind == kind && entry.slug == slug)
+    });
+    let Some(entry) = entry.filter(|entry| entry.paths.iter().any(|path| root.join(path).exists()))
+    else {
+        return Ok(None);
+    };
+    let (document, _) = read_resource(root, entry).map_err(anyhow::Error::msg)?;
+    Ok(Some(document.resource))
+}
+
+/// What becomes of the data its repository may already hold the values of. Kept is what it holds,
+/// never more; refused until the person chooses, for the file to stay as it is.
+fn choose_values(
+    conn: &rusqlite::Connection,
+    page_id: &str,
+    published: impl FnOnce() -> anyhow::Result<Option<serde_json::Value>>,
+    choice: Option<bool>,
+) -> anyhow::Result<Vec<String>> {
+    use crate::db::live_pages::datasets::{
+        repository_values, set_repository_values, RepositoryValues,
+    };
+    let mut waiting = repository_values(conn, page_id)?;
+    waiting.retain(|_, values| *values == RepositoryValues::ToChoose);
+    if waiting.is_empty() {
+        return Ok(Vec::new());
+    }
+    let held = published()?
+        .as_ref()
+        .map(carried_values)
+        .unwrap_or_default();
+    if choice.is_none() && waiting.keys().any(|name| held.contains(name)) {
+        return Err(ValuesToChoose.into());
+    }
+    for name in waiting.keys() {
+        let chosen = match choice == Some(true) && held.contains(name) {
+            true => RepositoryValues::Carried,
+            false => RepositoryValues::LeftOut,
+        };
+        set_repository_values(conn, page_id, name, chosen)?;
+    }
+    Ok(waiting.into_keys().collect())
+}
+
+/// Nothing was published: the choice is made again with the next try.
+fn unchoose_values(conn: &rusqlite::Connection, page_id: &str, chosen: &[String]) {
+    use crate::db::live_pages::datasets::{set_repository_values, RepositoryValues};
+    for name in chosen {
+        if let Err(error) = set_repository_values(conn, page_id, name, RepositoryValues::ToChoose) {
+            tracing::warn!("The choice for the values of {name} stays: {error:#}");
+        }
+    }
+}
+
 /// An Artifact without the values of its data, its datasets still described.
 fn without_data(page: &serde_json::Value) -> serde_json::Value {
     let mut page = page.clone();
@@ -2143,33 +2284,18 @@ fn imported_artifact(
         .map(|dataset| CreateLivePageDataset {
             name: dataset.name.clone(),
             kind: dataset.kind,
-            initial: if dataset.kind == crate::models::LivePageDatasetKind::TimeSeries {
-                Some(serde_json::Value::Array(
-                    dataset
-                        .points
-                        .iter()
-                        .map(|point| point.payload.clone())
-                        .collect(),
-                ))
-            } else {
-                dataset.has_current.then(|| dataset.current.clone())
-            },
+            initial: None,
             schema: dataset.schema.clone(),
             max_points: Some(dataset.max_points),
             max_age_days: dataset.max_age_days,
         })
         .collect::<Vec<_>>();
+    crate::db::data_import::check(&exported.datasets).map_err(anyhow::Error::msg)?;
+    // The page, its files and its data come together, or the page stays as it is.
+    let tx = conn.unchecked_transaction()?;
+    let conn = &tx;
     if existing_id.is_some() {
-        crate::db::live_pages::update_live_page(
-            conn,
-            &page_id,
-            &UpdateLivePageRequest {
-                title: Some(exported.title.clone()),
-                slug: None,
-                pinned: None,
-                archived: Some(false),
-            },
-        )?;
+        crate::db::live_pages::datasets::declare_datasets(conn, &page_id, &datasets)?;
         let edit = crate::db::live_pages::RevisionEdit {
             html: Some(&exported.html),
             whole: Some(files),
@@ -2178,20 +2304,22 @@ fn imported_artifact(
             ..Default::default()
         };
         crate::db::live_pages::save_revision_in(conn, &page_id, &edit, None)?;
-        crate::db::live_pages::clear_live_page_datasets(conn, &page_id)?;
-        for dataset in &datasets {
-            crate::db::live_pages::add_live_page_dataset(conn, &page_id, dataset)?;
-        }
         conn.execute(
-            "UPDATE live_pages SET project_id = ?1, updated_at = ?2 WHERE id = ?3",
-            rusqlite::params![project_id, document.updated_at.to_rfc3339(), page_id],
+            "UPDATE live_pages SET project_id = ?1, updated_at = ?2, title = ?4, archived = 0
+              WHERE id = ?3",
+            rusqlite::params![
+                project_id,
+                document.updated_at.to_rfc3339(),
+                page_id,
+                exported.title
+            ],
         )?;
     } else {
         let revision_id = Uuid::new_v4().to_string();
         let page = LivePage {
             id: page_id.clone(),
             project_id: Some(project_id.to_string()),
-            title: exported.title,
+            title: exported.title.clone(),
             slug: free_page_slug(conn, &document.slug)?,
             current_revision_id: revision_id.clone(),
             data_revision: 0,
@@ -2206,14 +2334,31 @@ fn imported_artifact(
             id: revision_id,
             page_id: page_id.clone(),
             revision: 1,
-            html: exported.html,
-            created_by_agent: exported.created_by_agent,
+            html: exported.html.clone(),
+            created_by_agent: exported.created_by_agent.clone(),
             created_at: document.updated_at,
             files,
             media: exported.media,
         };
-        crate::db::live_pages::create_live_page(conn, &page, &revision, &datasets, None)?;
+        crate::db::live_pages::create_live_page_in_transaction(
+            conn, &page, &revision, &datasets, None,
+        )?;
     }
+    let held = carried_values(&document.resource);
+    for dataset in &exported.datasets {
+        use crate::db::live_pages::datasets::{set_repository_values, RepositoryValues};
+        let values = crate::db::data_import::Values {
+            current: dataset.has_current.then(|| dataset.current.clone()),
+            points: dataset.points.clone(),
+        };
+        crate::db::data_import::write(conn, &page_id, &dataset.name, &values, None)?;
+        let carried = match held.contains(&dataset.name) {
+            true => RepositoryValues::ToChoose,
+            false => RepositoryValues::LeftOut,
+        };
+        set_repository_values(conn, &page_id, &dataset.name, carried)?;
+    }
+    tx.commit()?;
     Ok(page_id)
 }
 
@@ -2818,17 +2963,27 @@ pub(super) fn publish_one(
     });
     let skill_updated_at = (request.kind == ProjectRepositoryResourceKind::Skill).then(Utc::now);
     settle_names(conn, request.kind, &request.id)?;
-    let rendered =
-        render_database_resource(conn, request.kind, &request.id, &slug, skill_updated_at)?;
-    let entry = crate::core::repository_resources::publish_over(
-        &root,
-        &project_key,
-        rendered,
-        &crate::db::repository_resources::settings(conn, project_id)?.base(),
-        request.overwrite_repository_changes,
-        expected,
-    )
-    .map_err(anyhow::Error::msg)?;
+    let chosen = match request.kind {
+        ProjectRepositoryResourceKind::Artifact => {
+            let published = || published_resource(&root, request.kind, &slug);
+            choose_values(conn, &request.id, published, request.carry_values)?
+        }
+        _ => Vec::new(),
+    };
+    let publish = || {
+        let rendered =
+            render_database_resource(conn, request.kind, &request.id, &slug, skill_updated_at)?;
+        crate::core::repository_resources::publish_over(
+            &root,
+            &project_key,
+            rendered,
+            &crate::db::repository_resources::settings(conn, project_id)?.base(),
+            request.overwrite_repository_changes,
+            expected,
+        )
+        .map_err(anyhow::Error::msg)
+    };
+    let entry = publish().inspect_err(|_| unchoose_values(conn, &request.id, &chosen))?;
     let rendered =
         render_database_resource(conn, request.kind, &request.id, &slug, skill_updated_at)?;
     if let Err(error) = publish_readme(
@@ -2902,7 +3057,10 @@ pub async fn publish_repository_resource(
     {
         Ok(result) => Json(ApiResponse::ok(result)),
         Err(error) => Json(ApiResponse::err_coded(
-            ApiErrorCode::ResourcePublish,
+            match error.is::<ValuesToChoose>() {
+                true => ApiErrorCode::ResourceValuesToChoose,
+                false => ApiErrorCode::ResourcePublish,
+            },
             format!("Unable to publish resource: {error}"),
         )),
     }
@@ -4053,6 +4211,7 @@ mod tests {
                     PublishProjectRepositoryResourceRequest {
                         kind: ProjectRepositoryResourceKind::Workflow,
                         id: "any".into(),
+                        carry_values: None,
                         overwrite_repository_changes: false,
                     },
                     None,
@@ -4410,7 +4569,7 @@ mod tests {
         );
     }
 
-    /// KT-1819 — a re-import replaces every dataset of a Page: a reader that
+    /// KT-1819 — a re-import declares the datasets of a Page again: a reader that
     /// only asks what changed since its revision gets the whole Page, with or
     /// without the HTML revision it shows.
     #[tokio::test]
@@ -4476,22 +4635,22 @@ mod tests {
             "nothing moved yet"
         );
 
-        // Same dataset name, another value.
+        // Same dataset name, another value: the one already here stays (KT-1820).
         assert_eq!(import(page_doc(summary(2))).await, page_id);
         let changed = read(page_id.clone(), open).await;
-        let full = changed.full.expect("the datasets were replaced");
+        let full = changed.full.expect("the datasets were declared again");
         assert_eq!(
             full.datasets[0].dataset.current,
-            Some(serde_json::json!({"count": 2}))
+            Some(serde_json::json!({"count": 1}))
         );
 
-        // No dataset left: nothing is declared again, the Page moves anyway.
+        // The file names no dataset: the one already here stays, the Page moves anyway.
         let open = changed.page.data_revision;
         assert_eq!(import(page_doc(serde_json::json!([]))).await, page_id);
         let emptied = read(page_id.clone(), open).await;
         assert!(emptied.page.data_revision > open);
-        let full = emptied.full.expect("the datasets were removed");
-        assert!(full.datasets.is_empty());
+        let full = emptied.full.expect("the page was rewritten");
+        assert_eq!(full.datasets.len(), 1);
     }
 
     /// KT-1017 — a `kronn/` import refuses an unsafe inline line in a
@@ -5310,6 +5469,7 @@ mod tests {
             Json(PublishProjectRepositoryResourceRequest {
                 kind: ProjectRepositoryResourceKind::QuickExec,
                 id: "qe-1".into(),
+                carry_values: None,
                 overwrite_repository_changes: false,
             }),
         )
@@ -5529,6 +5689,7 @@ mod tests {
             Json(PublishProjectRepositoryResourceRequest {
                 kind: ProjectRepositoryResourceKind::Skill,
                 id: mine.clone(),
+                carry_values: None,
                 overwrite_repository_changes: false,
             }),
         )
@@ -5631,6 +5792,7 @@ mod tests {
             Json(PublishProjectRepositoryResourceRequest {
                 kind: ProjectRepositoryResourceKind::QuickExec,
                 id: "qe-1".into(),
+                carry_values: None,
                 overwrite_repository_changes: false,
             }),
         )
@@ -5691,6 +5853,7 @@ mod tests {
             Json(PublishProjectRepositoryResourceRequest {
                 kind: ProjectRepositoryResourceKind::QuickExec,
                 id: "qe-1".into(),
+                carry_values: None,
                 overwrite_repository_changes: false,
             }),
         )
@@ -5834,6 +5997,7 @@ mod tests {
                 State(state.clone()),
                 AxumPath(project_id.clone()),
                 Json(PublishProjectRepositoryResourceRequest {
+                    carry_values: None,
                     kind: ProjectRepositoryResourceKind::QuickExec,
                     id: format!("qe-{index}"),
                     overwrite_repository_changes: false,
@@ -6534,6 +6698,7 @@ files: Vec::new(), media: false, };
                 Json(PublishProjectRepositoryResourceRequest {
                     kind,
                     id: id.into(),
+                    carry_values: None,
                     overwrite_repository_changes: false,
                 }),
             )
@@ -6743,6 +6908,7 @@ files: Vec::new(), media: false, };
             Json(PublishProjectRepositoryResourceRequest {
                 kind: ProjectRepositoryResourceKind::QuickPrompt,
                 id: "qp-1".into(),
+                carry_values: None,
                 overwrite_repository_changes: false,
             }),
         )
@@ -6843,6 +7009,7 @@ files: Vec::new(), media: false, };
                 Json(PublishProjectRepositoryResourceRequest {
                     kind,
                     id: id.into(),
+                    carry_values: None,
                     overwrite_repository_changes: false,
                 }),
             )
@@ -7333,6 +7500,7 @@ files: Vec::new(), media: false, };
                     State(state.clone()),
                     AxumPath(project_id.clone()),
                     Json(PublishProjectRepositoryResourceRequest {
+                        carry_values: None,
                         kind,
                         id: format!("{prefix}-{index}"),
                         overwrite_repository_changes: false,
@@ -7405,6 +7573,7 @@ files: Vec::new(), media: false, };
         Json(PublishProjectRepositoryResourceRequest {
             kind: ProjectRepositoryResourceKind::Skill,
             id: id.into(),
+            carry_values: None,
             overwrite_repository_changes: false,
         })
     }
@@ -8096,6 +8265,7 @@ files: Vec::new(), media: false, };
             Json(PublishProjectRepositoryResourceRequest {
                 kind,
                 id: id.into(),
+                carry_values: None,
                 overwrite_repository_changes: false,
             }),
         )
@@ -8340,6 +8510,205 @@ files: Vec::new(), media: false, };
         std::fs::remove_dir_all(root.path().join("kronn")).unwrap();
         assert!(again().is_err());
         assert!(!root.path().join("kronn").exists());
+    }
+
+    /// KT-1820 — the files say what the data is, never its values unless asked, and what is
+    /// already here outlives a re-import.
+    #[tokio::test]
+    async fn the_values_of_an_artifact_stay_out_of_its_files_and_outlive_a_reimport() {
+        use crate::db::live_pages::datasets::{set_repository_values, RepositoryValues};
+        let kind = ProjectRepositoryResourceKind::Artifact;
+        let root = tempfile::tempdir().unwrap();
+        git(root.path(), &["init", "-q"]);
+        let state = test_state();
+        seed_project(&state, mk_project("project-1", root.path())).await;
+        let document = |points: serde_json::Value| {
+            serde_json::from_value::<crate::core::repository_resources::RepositoryDocument>(
+                serde_json::json!({
+                    "schema_version": 1, "kind": "artifact", "slug": "sales",
+                    "updated_at": "2026-12-01T00:00:00Z", "requires": [], "redacted_fields": [],
+                    "resource": {"id": "foreign", "title": "Sales", "slug": "sales",
+                        "html": "<p>one</p>", "created_by_agent": null, "datasets": [{
+                            "name": "days", "kind": "time_series", "has_current": false,
+                            "current": null, "schema": null, "max_points": 100,
+                            "max_age_days": null, "updated_at": "2026-12-01T00:00:00Z",
+                            "points": points}]}
+                }),
+            )
+            .unwrap()
+        };
+        let import = |document: crate::core::repository_resources::RepositoryDocument| {
+            let work = move |conn: &rusqlite::Connection| {
+                let key = crate::db::resource_identities::project_key(conn, Some("project-1"))?;
+                import_document(conn, "project-1", &key, &document)
+            };
+            state.db.with_conn(work)
+        };
+        let point = |day: &str, n: u32| {
+            serde_json::json!({"observed_at": format!("2026-11-{day}T08:00:00Z"),
+                "payload": {"n": n}, "dedupe_key": null})
+        };
+        let id = import(document(serde_json::json!([
+            point("01", 1),
+            point("02", 2)
+        ])))
+        .await
+        .unwrap();
+        let points = |id: &str| {
+            let id = id.to_string();
+            state.db.with_conn(move |conn| {
+                let page = crate::api::artifact_portability::export_page(conn, &id)?;
+                let of = |point: &crate::models::ArtifactBundlePoint| {
+                    format!("{} {}", point.observed_at.format("%d"), point.payload["n"])
+                };
+                Ok(page.datasets[0].points.iter().map(of).collect::<Vec<_>>())
+            })
+        };
+        assert_eq!(points(&id).await.unwrap(), ["01 1", "02 2"]);
+        // A new page whose data is refused is not left behind without it.
+        let mut heavy = document(serde_json::json!([]));
+        heavy.slug = "heavy".into();
+        heavy.resource["id"] = "heavy".into();
+        let days = &mut heavy.resource["datasets"][0];
+        (days["kind"], days["has_current"]) = ("snapshot".into(), true.into());
+        days["current"] = "a".repeat(9_000_000).into();
+        import(heavy).await.unwrap_err();
+        let pages = |conn: &rusqlite::Connection| {
+            let sql = "SELECT COUNT(*) FROM live_pages";
+            Ok(conn.query_row(sql, [], |row| row.get::<_, i64>(0))?)
+        };
+        assert_eq!(state.db.with_conn(pages).await.unwrap(), 1);
+        // Another version of the page, with or without values: these stay, with their dates.
+        for other in [serde_json::json!([]), serde_json::json!([point("09", 9)])] {
+            assert_eq!(import(document(other)).await.unwrap(), id);
+            assert_eq!(points(&id).await.unwrap(), ["01 1", "02 2"]);
+        }
+
+        let publish = |carry: Option<bool>| {
+            let request = PublishProjectRepositoryResourceRequest {
+                carry_values: carry,
+                overwrite_repository_changes: false,
+                kind,
+                id: id.clone(),
+            };
+            state
+                .db
+                .with_conn(move |conn| publish_one(conn, "project-1", request, None).map(|_| ()))
+        };
+        // Every file of the Artifact: its data may have one of its own.
+        let folder = root.path().join("kronn/artifacts/sales");
+        let files = || {
+            let mut left = vec![folder.clone()];
+            let mut all = BTreeMap::new();
+            while let Some(path) = left.pop() {
+                if path.is_dir() {
+                    left.extend(std::fs::read_dir(&path).unwrap().map(|e| e.unwrap().path()));
+                } else {
+                    let text = std::fs::read_to_string(&path).unwrap();
+                    all.insert(path, text);
+                }
+            }
+            all
+        };
+        let holds = |text: &str| files().values().any(|file| file.contains(text));
+        // Nothing published yet: the values stay here, and new ones change no file.
+        publish(None).await.unwrap();
+        assert!(!holds("2026-11-01"));
+        let page = id.clone();
+        let write = move |conn: &rusqlite::Connection| {
+            let writes = serde_json::json!({"writes": [{"dataset": "days", "operation": "append", "value": {"n": 3}}]});
+            let writes = serde_json::from_value(writes)?;
+            crate::db::live_pages::publish_live_page(conn, &page, &writes)
+        };
+        state.db.with_conn(write).await.unwrap();
+        publish(None).await.unwrap();
+        assert!(!files().values().any(|file| file.contains("\"n\"")));
+
+        // Files that already hold them, before anybody chose: untouched until someone does.
+        let set = |values| {
+            let page = id.clone();
+            let set = move |conn: &rusqlite::Connection| {
+                set_repository_values(conn, &page, "days", values)
+            };
+            state.db.with_conn(set)
+        };
+        set(RepositoryValues::Carried).await.unwrap();
+        publish(None).await.unwrap();
+        assert!(holds("2026-11-01"));
+        set(RepositoryValues::ToChoose).await.unwrap();
+        let before = files();
+        let refused = publish(None).await.unwrap_err().to_string();
+        assert!(refused.contains("choose whether to keep them"), "{refused}");
+        assert_eq!(files(), before);
+
+        // Kept is what the files hold: a dataset they never had the values of stays out of them.
+        let page = id.clone();
+        let add = move |conn: &rusqlite::Connection| {
+            let local = serde_json::json!({"name": "local", "kind": "snapshot", "initial": "only-here",
+                "schema": {"type": "string", "default": "cited"}});
+            let local = serde_json::from_value(local)?;
+            crate::db::live_pages::add_live_page_dataset(conn, &page, &local)?;
+            set_repository_values(conn, &page, "local", RepositoryValues::ToChoose)
+        };
+        state.db.with_conn(add).await.unwrap();
+        let values = || {
+            let page = id.clone();
+            let read = move |conn: &rusqlite::Connection| {
+                crate::db::live_pages::datasets::repository_values(conn, &page)
+            };
+            state.db.with_conn(read)
+        };
+        // A refused publication keeps the question open; unreadable files are not empty ones.
+        let definition = before
+            .keys()
+            .find(|path| path.file_name().is_some_and(|name| name == "artifact.json"))
+            .unwrap();
+        for broken in ["{", &before[definition].replace("Sales", "Sold")] {
+            std::fs::write(definition, broken).unwrap();
+            publish(Some(true)).await.unwrap_err();
+            let waiting = values().await.unwrap();
+            assert!(waiting.values().all(|v| *v == RepositoryValues::ToChoose));
+        }
+        std::fs::write(definition, &before[definition]).unwrap();
+        publish(Some(true)).await.unwrap();
+        assert!(holds("2026-11-01") && !holds("only-here") && !holds("cited"));
+
+        // A version that no longer has a dataset leaves it here; one of another kind is refused
+        // before anything of the page changes.
+        let mut other = document(serde_json::json!([]));
+        other.resource["datasets"] = serde_json::json!([]);
+        import(other).await.unwrap();
+        assert_eq!(points(&id).await.unwrap().len(), 3);
+        let mut other = document(serde_json::json!([]));
+        other.resource["html"] = "<p>two</p>".into();
+        other.resource["datasets"][0]["kind"] = "collection".into();
+        // Another dataset, read first, does not change either.
+        let mut first = other.resource["datasets"][0].clone();
+        (first["name"], first["kind"]) = ("local".into(), "snapshot".into());
+        (first["points"], first["max_points"]) = (serde_json::json!([]), 7.into());
+        let all = other.resource["datasets"].as_array_mut().unwrap();
+        all.insert(0, first);
+        let refused = import(other).await.unwrap_err().to_string();
+        assert!(refused.contains("of another kind here"), "{refused}");
+        let changed = |conn: &rusqlite::Connection| {
+            let sql = "SELECT COUNT(*) FROM live_page_datasets WHERE max_points = 7";
+            Ok(conn.query_row(sql, [], |row| row.get::<_, i64>(0))?)
+        };
+        assert_eq!(state.db.with_conn(changed).await.unwrap(), 0);
+        let page = id.clone();
+        let html = state
+            .db
+            .with_conn(move |conn| crate::db::live_pages::get_live_page(conn, &page))
+            .await
+            .unwrap()
+            .unwrap()
+            .revision
+            .html;
+        assert_eq!(html, "<p>one</p>");
+
+        set(RepositoryValues::ToChoose).await.unwrap();
+        publish(Some(false)).await.unwrap();
+        assert!(!holds("2026-11-01"));
     }
 
     /// An Artifact's new data waits for its next save; its page does not.
@@ -8870,6 +9239,7 @@ files: Vec::new(), media: false, };
             Json(PublishProjectRepositoryResourceRequest {
                 kind,
                 id: "wf-1".into(),
+                carry_values: None,
                 overwrite_repository_changes: true,
             }),
         );
@@ -9280,6 +9650,7 @@ files: Vec::new(), media: false, };
             Json(PublishProjectRepositoryResourceRequest {
                 kind: ProjectRepositoryResourceKind::Workflow,
                 id: "wf-skills".into(),
+                carry_values: None,
                 overwrite_repository_changes: false,
             }),
         )
@@ -9517,6 +9888,7 @@ files: Vec::new(), media: false, };
             None,
             None,
             axum::Json(crate::models::ImportWorkflowRequest {
+                data_choices: Vec::new(),
                 update_copy: None,
                 update_seen: None,
                 content,
@@ -9579,6 +9951,7 @@ files: Vec::new(), media: false, };
             None,
             None,
             axum::Json(crate::models::ImportWorkflowRequest {
+                data_choices: Vec::new(),
                 update_copy: None,
                 update_seen: None,
                 content,
@@ -9679,6 +10052,7 @@ files: Vec::new(), media: false, };
             .unwrap()
             .content;
         let mut request = crate::models::ImportWorkflowRequest {
+            data_choices: Vec::new(),
             update_copy,
             update_seen: None,
             content,
@@ -10064,6 +10438,7 @@ files: Vec::new(), media: false, };
             None,
             None,
             axum::Json(crate::models::ImportWorkflowRequest {
+                data_choices: Vec::new(),
                 update_copy: None,
                 update_seen: None,
                 content: workflow_bundle("Nightly triage", 1),
@@ -10112,6 +10487,7 @@ files: Vec::new(), media: false, };
                 None,
                 None,
                 axum::Json(crate::models::ImportWorkflowRequest {
+                    data_choices: Vec::new(),
                     update_copy: None,
                     update_seen: None,
                     content,

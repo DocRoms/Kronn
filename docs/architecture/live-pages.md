@@ -16,13 +16,38 @@ label does not migrate or duplicate it. Code identifiers keep
 The Artifact export action downloads a `kronn.artifact` version-2 JSON bundle
 (version 1, without bundled skills, still imports).
 It contains the current HTML and each dataset's definition: name, kind,
-schema and retention settings. It carries no dataset value: every snapshot
-is exported unpopulated and every time series without points, so the file
-never shares what the page published (#273). A bundle written before still
-imports with its values (including JSON `null` distinct from an unpopulated
-snapshot, and time-series points with their observation time and
-deduplication key). Project repository resources, which read the same page
-export, still carry the values.
+schema and retention settings. It carries no dataset value unless the person
+includes it, dataset by dataset, in the export dialog (#273, #1068).
+
+What each dataset expects always travels. A declared schema is used as it is.
+Otherwise Kronn reads names and types from the values, never a value, and the
+dialog lists every one of them: a name that is itself data (a client, a city)
+is taken out by reading its object as a table. An export nobody saw in a dialog,
+such as an agent's, carries no format read from the values. The one shown is
+kept as the dataset's own once the file left.
+[src: file: backend/src/core/data_format.rs#bare]
+[src: file: backend/src/db/data_export.rs#read]
+[src: file: backend/src/db/data_export.rs#accept]
+[src: file: frontend/src/components/ExportDataChoices.tsx#ExportDataChoices]
+
+An import says which datasets arrive empty and which step of which workflow
+fills them. An update keeps the values already here. Where both sides have
+values, the person can merge them or, once confirmed, replace them. A merge is
+offered only when it cannot make duplicates: points already here are
+recognized, an object is merged by name, a list by a field that identifies each
+of its records on both sides.
+The preview says how many points the limits of the dataset will drop, and names
+the values it compared (`seen`): a choice made for others is refused, so nothing
+published meanwhile is lost unseen.
+[src: file: backend/src/db/data_import.rs#offered]
+[src: file: backend/src/db/data_import.rs#without_values]
+[src: file: backend/src/db/data_import.rs#write]
+[src: file: frontend/src/components/ImportDataChoices.tsx#ImportDataChoices]
+
+An imported Artifact or workflow whose name is taken gets the free one the
+preview gives (`suggested_name`), unless the request names it. The import asks
+for the strong confirmation, its preview does not.
+[src: file: backend/src/api/artifact_portability/import.rs#distinct_name]
 It follows parsed action targets and workflow dependencies transitively,
 including saved workflows that publish into the root Artifact, their failure
 steps, sub-workflows, Quick Prompts, Quick APIs, Quick Execs and secondary
@@ -166,13 +191,13 @@ keep calling the originals.
 [src: file: backend/src/db/resource_identities.rs#import_copies]
 [src: file: backend/src/api/artifact_portability.rs#export_bundle_masked]
 [src: file: backend/src/api/artifact_portability/import.rs#remap_value_counted]
-[src: file: backend/src/api/artifact_portability/import.rs:1176-1179#identical]
+[src: file: backend/src/api/artifact_portability/import.rs:1158-1161#identical]
 [src: file: frontend/src/components/ExportCitedDialog.tsx#ExportCitedDialog]
 [src: file: frontend/src/hooks/useExportFile.tsx#rebuild]
 [src: file: backend/scripts/disc-introspection-mcp.py#call_workflow_clone]
-[src: file: backend/src/api/artifact_portability/import.rs:887-889#approved_quick_exec_ids]
-[src: file: backend/src/api/artifact_portability/import.rs:1369-1371#digest]
-[src: file: frontend/src/components/ArtifactImportDialog.tsx:116#setApprovedExecIds]
+[src: file: backend/src/api/artifact_portability/import.rs:854-856#approved_quick_exec_ids]
+[src: file: backend/src/api/artifact_portability/import.rs:1355-1357#digest]
+[src: file: frontend/src/components/ArtifactImportDialog.tsx:120#setApprovedExecIds]
 
 An export carries no dataset values. A file exported before #273 still does:
 its imported snapshots retain the publisher's values, including any identity a
@@ -182,8 +207,8 @@ and the runtime delivers those stored datasets without resolving a viewer.
 When an Artifact uses such a dataset for a personal default, recollect using the
 recipient's configured connection and reopen the Artifact before checking that
 default; do not infer the viewer from an imported identity snapshot.
-[src: file: backend/src/api/artifact_portability.rs:154-158#has_current]
-[src: file: backend/src/api/artifact_portability/import.rs:1599#initial]
+[src: file: backend/src/api/artifact_portability.rs:132-136#has_current]
+[src: file: backend/src/api/artifact_portability/import.rs:1609#initial]
 [src: file: frontend/src/lib/live-page-sandbox.ts#runtimeData]
 
 Configured connections, their stored credentials, agent-library entries and
@@ -241,7 +266,7 @@ datasets, points, origin mappings and the library activation commit in one
 SQLite transaction; an error rolls everything back. Origin mappings identify
 earlier imported copies without overwriting their source or local definitions.
 [src: file: backend/src/lib.rs:1364-1373#artifact_portability]
-[src: file: backend/src/api/artifact_portability/import.rs:2088-2099#preview_digest]
+[src: file: backend/src/api/artifact_portability/import.rs:2129-2140#preview_digest]
 [src: file: backend/src/db/sql/188_artifact_import_origins.sql:4-9#artifact_import_origins]
 
 ## Status
@@ -712,12 +737,11 @@ costs. The route answers with the **full state** in `full`, and an empty
 
 Adding a dataset therefore moves the Artifact to a new data revision and tells
 open views, like deleting one; declaring an existing dataset again changes
-nothing and tells nobody. A repository re-import that replaces the datasets
-of a stored Artifact always moves the revision, even when the file declares no
-dataset, so a reader that sends no `revision` still gets the full state.
+nothing and tells nobody. A repository re-import of a stored
+Artifact always moves the revision, even when the file declares no dataset, so a reader that sends no `revision` still gets the full state.
 `[src: file: backend/src/db/live_pages.rs#add_live_page_dataset]`
 `[src: file: backend/src/api/live_pages.rs#add_dataset]`
-`[src: file: backend/src/db/live_page_datasets.rs#clear_live_page_datasets]`
+`[src: file: backend/src/db/live_page_datasets.rs#declare_datasets]`
 
 Two things can be up to one full read late in an open view, because neither
 moves the data revision nor reaches the delta: the dataset limits (new limits
@@ -1410,7 +1434,7 @@ Quick APIs, Quick Execs, root and child workflows. A late validation or SQL
 failure rolls everything back and preserves existing resources. The Artifact
 creation helper accepts the caller's transaction; starting and committing a
 separate Artifact transaction inside an import would break this guarantee.
-[src: file: backend/src/api/workflows.rs:8621-8623#create_live_page_in_transaction]
+[src: file: backend/src/api/workflows.rs:8698-8700#create_live_page_in_transaction]
 [src: file: backend/src/db/live_pages.rs#create_live_page_in_transaction]
 
 Kronn-bundled declarative charts are the default. Custom JavaScript and D3 are
@@ -1656,7 +1680,7 @@ it was itself imported with. That last part is stored with the Artifact
 declaration through a chain of imports. It is information for the importer,
 never an authorization, and the creator's allowed sites are not exported.
 [src: file: backend/src/core/embed_origins.rs#declared_origins]
-[src: file: backend/src/api/artifact_portability.rs:171#export_embed_origins@use]
+[src: file: backend/src/api/artifact_portability.rs:149#export_embed_origins@use]
 The import preview lists one row per distinct origin (from the HTML and the
 declaration): already allowed ("in the Artifact and already in your
 configuration"), or Add / Refuse. Answers are not part of the reviewed digest
@@ -1670,11 +1694,11 @@ for the final update. If that update fails once the import committed (the list
 changed meanwhile, the configuration cannot be saved), the result lists those
 sites in `not_allowed_embed_origins` with `embed_origins_error`, and the dialog
 says so before opening the Artifact.
-[src: file: frontend/src/components/ArtifactImportDialog.tsx:292#embed_origins]
+[src: file: frontend/src/components/ArtifactImportDialog.tsx:299#embed_origins]
 [src: file: backend/src/api/artifact_portability/import.rs#origins_to_allow]
-[src: file: backend/src/api/artifact_portability/import.rs:2160-2165#apply_changes]
+[src: file: backend/src/api/artifact_portability/import.rs:2201-2206#apply_changes]
 [src: file: backend/src/core/embed_origins.rs:217-218#MAX_EMBED_ORIGINS@use]
-[src: file: backend/src/api/artifact_portability/import.rs:2181-2185#not_allowed_embed_origins]
+[src: file: backend/src/api/artifact_portability/import.rs:2222-2226#not_allowed_embed_origins]
 
 Security reasoning, in short: the destination Kronn alone decides which sites
 may be framed, and checks every URL at render time, including ones added by
@@ -1733,7 +1757,7 @@ the full run even when the compact list already contains its id.
 [src: file: backend/src/workflows/collect_api_data_step.rs:683-704#source_id]
 [src: file: backend/src/workflows/collect_api_data_step.rs#missing_required_api_keeps_its_alias_id_and_cause]
 [src: file: frontend/src/components/workflows/LoadedRunDetail.tsx#needsDetail]
-[src: file: frontend/src/pages/WorkflowsPage.tsx:1365-1375#focusedRun]
+[src: file: frontend/src/pages/WorkflowsPage.tsx:1376-1386#focusedRun]
 
 Rolling windows use the common run-anchored time grammar in source variables,
 for example

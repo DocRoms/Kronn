@@ -1,4 +1,5 @@
 use super::*;
+use crate::db::data_import::Values;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
@@ -323,41 +324,7 @@ fn validate_page(page: &ArtifactBundlePage) -> Result<()> {
     {
         bail!("Invalid Artifact slug");
     }
-    let mut names = BTreeSet::new();
-    for dataset in &page.datasets {
-        if dataset.name.is_empty()
-            || dataset.name.len() > 80
-            || !dataset
-                .name
-                .bytes()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
-            || !names.insert(&dataset.name)
-        {
-            bail!("Invalid or duplicate dataset name: {}", dataset.name);
-        }
-        if dataset.max_points == 0 || dataset.max_age_days == Some(0) {
-            bail!("Invalid dataset retention: {}", dataset.name);
-        }
-        if dataset.kind == LivePageDatasetKind::TimeSeries && dataset.has_current {
-            bail!("Time-series datasets store points, not a snapshot");
-        }
-        if !dataset.has_current && !dataset.current.is_null() {
-            bail!("A dataset without a snapshot must use a null current value");
-        }
-        if dataset.kind != LivePageDatasetKind::TimeSeries && !dataset.points.is_empty() {
-            bail!("Only time-series datasets can contain points");
-        }
-        let mut keys = BTreeSet::new();
-        for point in &dataset.points {
-            // Each point is one write, held to the limit an appended point meets.
-            crate::db::live_pages::ensure_dataset_write_fits(&dataset.name, &point.payload)?;
-            if let Some(key) = &point.dedupe_key {
-                if !keys.insert(key) {
-                    bail!("Duplicate dataset point key");
-                }
-            }
-        }
-    }
+    crate::db::data_import::check(&page.datasets)?;
     action_dependencies(&page.html)?;
     // Nothing is written yet: a preview says the same as the import.
     crate::db::page_files::check_exported(&page.files)?;
@@ -924,6 +891,7 @@ fn prepare_plan(conn: &Connection, request: &ArtifactImportRequest) -> Result<Im
         Some((copy, update)) => (Some(copy), request.update_copy.map(|_| update)),
         None => (None, None),
     };
+    let empty_data = crate::db::data_import::without_values(&bundle)?;
     drop(bundle);
     if request.update_copy.is_some() && update.is_none() {
         bail!("No copy of this export is left in this project: import it as a new one first");
@@ -1006,7 +974,21 @@ fn prepare_plan(conn: &Connection, request: &ArtifactImportRequest) -> Result<Im
         candidate_ids.extend(over.map(|over| over.id.clone()));
         let mut candidates = Vec::new();
         for id in candidate_ids {
-            if let Some(value) = load_existing(conn, source.kind, &id)? {
+            if let Some(mut value) = load_existing(conn, source.kind, &id)? {
+                // The number an import gave the name of its copy is no change of its definition,
+                // and an update keeps it.
+                let field = match source.kind {
+                    ResourceKind::Artifact => "title",
+                    _ => "name",
+                };
+                if let Some(name) = numbered(value[field].as_str(), &source.name) {
+                    if over.is_some_and(|over| over.id == id) {
+                        names
+                            .entry((source.kind, source.id.clone()))
+                            .or_insert(name);
+                    }
+                    value[field] = json!(source.name);
+                }
                 candidates.push((id, value));
             }
         }
@@ -1339,6 +1321,10 @@ fn prepare_plan(conn: &Connection, request: &ArtifactImportRequest) -> Result<Im
         if taken.contains(&item.entry.name) {
             let free = distinct_name(&item.entry.name, taken);
             taken.insert(free.clone());
+            // An import that gives no name of its own takes the free one.
+            names
+                .entry((item.source.kind, item.source.id.clone()))
+                .or_insert_with(|| free.clone());
             item.entry.suggested_name = Some(free);
         } else {
             taken.insert(item.entry.name.clone());
@@ -1373,7 +1359,21 @@ fn prepare_plan(conn: &Connection, request: &ArtifactImportRequest) -> Result<Im
     }))?).iter().fold(String::with_capacity(64), |mut result, byte| {
         write!(&mut result, "{byte:02x}").expect("writing to String"); result
     });
+    let copies = planned
+        .iter()
+        .filter(|item| item.updates && item.source.kind == ResourceKind::Artifact)
+        .map(|item| (item.source.id.clone(), item.target_id.clone()))
+        .collect::<BTreeMap<_, _>>();
+    let data = match copies.is_empty() {
+        true => Vec::new(),
+        false => {
+            let bundle = serde_json::from_str(&request.content)?;
+            crate::db::data_import::offered(conn, &bundle, &copies)?
+        }
+    };
     let preview = ArtifactImportPreview {
+        data,
+        empty_data: crate::db::data_import::still_empty(conn, empty_data, &copies)?,
         title: planned[0].source.name.clone(),
         entries: planned.iter().map(|r| r.entry.clone()).collect(),
         can_import: issues.is_empty()
@@ -1426,6 +1426,16 @@ fn data_of_another_kind(item: &PlannedResource) -> Vec<String> {
             )
         })
         .collect()
+}
+
+/// `name`, when it is `source` with the number [`distinct_name`] adds to a taken one.
+fn numbered(name: Option<&str>, source: &str) -> Option<String> {
+    let name = name?;
+    let number = name
+        .strip_prefix(source)?
+        .strip_prefix(" (")?
+        .strip_suffix(')')?;
+    number.parse::<u32>().ok().map(|_| name.to_owned())
 }
 
 fn local_names(conn: &Connection, sql: &str) -> Result<BTreeSet<String>> {
@@ -1645,11 +1655,27 @@ fn update_imported_page(
     map: &Remap,
     skills: &SkillRemap<'_>,
     project_id: Option<&str>,
+    choices: &[crate::models::DataImportChoice],
+    title: Option<&str>,
 ) -> Result<LivePage> {
     let id = item.target_id.as_str();
+    let exported: ArtifactBundlePage =
+        serde_json::from_value(remap_value(&item.source, map, skills, project_id)?)?;
+    let values: Vec<_> = exported
+        .datasets
+        .iter()
+        .map(|dataset| {
+            let values = Values {
+                current: dataset.has_current.then(|| dataset.current.clone()),
+                points: dataset.points.clone(),
+            };
+            let chosen = choices
+                .iter()
+                .find(|choice| choice.page_id == item.source.id && choice.dataset == dataset.name);
+            (values, chosen)
+        })
+        .collect();
     if item.entry.disposition == ArtifactImportDisposition::Update {
-        let exported: ArtifactBundlePage =
-            serde_json::from_value(remap_value(&item.source, map, skills, project_id)?)?;
         let datasets: Vec<CreateLivePageDataset> = exported
             .datasets
             .iter()
@@ -1663,15 +1689,21 @@ fn update_imported_page(
             })
             .collect();
         let update = crate::api::copy_update::PageUpdate {
-            title: &exported.title,
+            title: title.unwrap_or(&exported.title),
             html: &exported.html,
             files: &exported.files,
             media: exported.media,
             agent: exported.created_by_agent.as_deref(),
             datasets: &datasets,
+            values: &values,
             embed_origins: Some(&exported.embed_origins),
         };
         crate::api::copy_update::update_page(tx, id, &update)?;
+    } else {
+        // The same Artifact, other data.
+        for (dataset, (values, choice)) in exported.datasets.iter().zip(&values) {
+            crate::db::data_import::write(tx, id, &dataset.name, values, *choice)?;
+        }
     }
     crate::db::live_pages::get_live_page_summary(tx, id)?
         .context("The Artifact to update no longer exists")
@@ -1940,11 +1972,19 @@ fn commit_plan(
             continue;
         }
         let project_id = request.project_id.as_deref();
+        let title = plan.names.get(&(item.source.kind, item.source.id.clone()));
+        let title = title.map(String::as_str);
         let page = if item.updates {
-            update_imported_page(tx, item, &map, &skill_remap, project_id)?
+            update_imported_page(
+                tx,
+                item,
+                &map,
+                &skill_remap,
+                project_id,
+                &request.data_choices,
+                title,
+            )?
         } else {
-            let title = plan.names.get(&(item.source.kind, item.source.id.clone()));
-            let title = title.map(String::as_str);
             create_imported_page(tx, item, &map, &skill_remap, project_id, title)?
         };
         record_origin(tx, &project_key, item)?;
@@ -2015,6 +2055,7 @@ pub fn import_shipped_in_transaction(
         connection_choices: Vec::new(),
         bundle_origin: None,
         names: vec![],
+        data_choices: Vec::new(),
         update_copy: None,
         update_seen: None,
     };
@@ -2247,6 +2288,7 @@ mod model_id_guard_tests {
                     connection_choices: vec![],
                     bundle_origin: None,
                     names: vec![],
+                    data_choices: Vec::new(),
                     update_copy: None,
                     update_seen: None,
                 }),
@@ -2278,6 +2320,7 @@ mod model_id_guard_tests {
             connection_choices: vec![],
             bundle_origin: None,
             names: vec![],
+            data_choices: Vec::new(),
             update_copy: None,
             update_seen: None,
         };

@@ -46,6 +46,7 @@ async fn docs_example_workflows_import() {
             None,
             None,
             Json(ImportWorkflowRequest {
+                data_choices: Vec::new(),
                 update_copy: None,
                 update_seen: None,
                 skill_choices: vec![],

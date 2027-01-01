@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ImportCopyChoice } from './ImportCopyChoice';
+import { dataChoices, dataPending, type DataPicks } from '../lib/importData';
+import { ImportDataChoices } from './ImportDataChoices';
 import { ImportDropped } from './ImportDropped';
 import { ImportReadmeNote } from './ImportReadmeNote';
 import { ImportScriptFiles } from './ImportScriptFiles';
@@ -64,6 +66,8 @@ export function ArtifactImportDialog({ onClose, onImported, initialProjectId, in
   const [names, setNames] = useState<Record<string, string>>({});
   // KT-2313 — update the Artifact already here, or add another; unset until one is found.
   const [updates, setUpdates] = useState<boolean | null>(initialBundle?.update_copy ? true : null);
+  // KT-1820 — what becomes of the data already here, by dataset.
+  const [dataPicks, setDataPicks] = useState<DataPicks>({});
   const [replaces, setReplaces] = useState(initialBundle?.update_copy === 'overwrite');
   // Imported, but some chosen sites could not be allowed: said before closing.
   const [partial, setPartial] = useState<ArtifactImportResult | null>(null);
@@ -114,7 +118,7 @@ export function ArtifactImportDialog({ onClose, onImported, initialProjectId, in
     if (given.length === 0 || inFlight.current) return;
     inFlight.current = true; setBusy(true); setError(null); setPreview(null); setContent(''); setChoices([]); setSkillChoices([]);
     setConnectionPicks({}); setApprovedExecIds([]); setEmbedDecisions({}); setBundleOrigin(null); setNames({});
-    setUpdates(null); setReplaces(false);
+    setUpdates(null); setReplaces(false); setDataPicks({});
     try {
       if (given.reduce((total, { file }) => total + file.size, 0) > MAX_BYTES) throw new Error(t('pages.import.tooLarge'));
       const text = await readExport(given);
@@ -144,6 +148,7 @@ export function ArtifactImportDialog({ onClose, onImported, initialProjectId, in
     names: (preview?.entries ?? []).flatMap(entry => entry.suggested_name
       ? [{ kind: entry.kind, source_id: entry.source_id, name: names[entryKey(entry)]?.trim() || entry.suggested_name }]
       : []),
+    data_choices: update ? dataChoices(preview?.data ?? [], dataPicks) : [],
     ...(update ? { update_copy: replaces ? 'overwrite' : 'if_unchanged', ...(copy ? { update_seen: copy.seen } : {}) } : {}),
   });
   const takenNames = preview?.entries.filter(entry => entry.suggested_name).length ?? 0;
@@ -223,7 +228,7 @@ export function ArtifactImportDialog({ onClose, onImported, initialProjectId, in
         </div>
       </div>
       <label>{t('pages.import.project')}<select value={projectId} disabled={busy} onChange={event => {
-        setProjectId(event.target.value); setUpdates(null); setReplaces(false); setDirty(true);
+        setProjectId(event.target.value); setUpdates(null); setReplaces(false); setDataPicks({}); setDirty(true);
       }}><option value="">{t('pages.import.noProject')}</option>
         {projects.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}
       </select></label>
@@ -232,6 +237,8 @@ export function ArtifactImportDialog({ onClose, onImported, initialProjectId, in
         {copy && <ImportCopyChoice copy={copy} chosen update={!!updates} disabled={busy}
           onUpdate={next => { setUpdates(next); setReplaces(false); setChoices([]); setDirty(true); }}
           confirm={toConfirm} confirmed={replaces} onConfirm={setReplaces} />}
+        <ImportDataChoices data={updates ? preview.data : []} empty={preview.empty_data} picks={dataPicks} disabled={busy}
+          onPick={setDataPicks} />
         {takenNames > 0 && <p className="artifact-import-warning artifact-import-taken" role="note" data-testid="import-names-taken">
           <AlertTriangle size={14} aria-hidden="true" />{tp('pages.import.namesTaken', takenNames)}</p>}
         {preview.entries.some(entry => entry.reason !== 'root') && <p className="artifact-import-note" data-testid="import-choice-hint">
@@ -342,7 +349,7 @@ export function ArtifactImportDialog({ onClose, onImported, initialProjectId, in
         {/* KT-2324 — one solid action: the check until a fresh preview, then the import. */}
         <Button variant={reviewed ? 'neutral' : 'primary'} onClick={() => void inspect()} disabled={busy || !content}
           icon={busy ? <Loader2 size={14} className="spin" /> : undefined}>{t('pages.import.preview')}</Button>
-        {preview && <Button variant={reviewed ? 'primary' : 'neutral'} onClick={() => void commit()} disabled={busy || !reviewed || !preview.can_import || (toConfirm && !replaces)}
+        {preview && <Button variant={reviewed ? 'primary' : 'neutral'} onClick={() => void commit()} disabled={busy || !reviewed || !preview.can_import || (toConfirm && !replaces) || (!!updates && dataPending(preview.data, dataPicks))}
           icon={<Upload size={14} />}>{t(preview.warnings.length || connectionsPending(preview.connections ?? [], connectionPicks)
             ? 'pages.import.confirmWithSetup' : updates ? 'imp.updateCopy' : 'pages.import.confirm')}</Button>}
       </footer>}

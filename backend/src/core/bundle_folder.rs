@@ -13,6 +13,7 @@ use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use serde_json::{json, Map, Value};
 
 use super::bundle_readme::{self, Carried, Kept};
+use super::data_format;
 use super::page_files::{clean_path_within, path_key, INDEX};
 use super::workflow_folder::{self, file_stem, script_argument};
 
@@ -271,21 +272,32 @@ impl Folder {
             .flatten()
         {
             let stem = self.free(&file_stem(dataset["name"].as_str().unwrap_or_default()));
-            let filled = dataset["has_current"] == true;
+            // KT-1820 — what it expects is always there, and a file to fill when its values are not.
+            if dataset["schema"].is_null() {
+                dataset["schema"] = data_format::unknown();
+            }
+            let series = dataset["kind"] == "time_series";
+            let empty = data_format::empty(&dataset["kind"]);
+            let points = dataset["points"].as_array().is_some_and(|p| !p.is_empty());
+            if dataset["has_current"] != true {
+                dataset["current"] = empty.clone();
+            }
+            if !points {
+                dataset["points"] = empty;
+            }
             for (field, suffix, kept) in [
-                ("schema", ".schema", !dataset["schema"].is_null()),
-                ("current", "", filled),
-                (
-                    "points",
-                    ".points",
-                    dataset["points"]
-                        .as_array()
-                        .is_some_and(|points| !points.is_empty()),
-                ),
+                ("schema", ".schema", true),
+                ("current", "", !series),
+                ("points", ".points", series || points),
             ] {
                 if kept {
                     let bytes = json_bytes(&dataset[field])?;
                     dataset[field] = self.put(&format!("data/{stem}{suffix}.json"), bytes);
+                } else {
+                    dataset[field] = data_format::empty(&Value::from(match field {
+                        "points" => "collection",
+                        _ => "snapshot",
+                    }));
                 }
             }
         }
@@ -542,11 +554,20 @@ impl Reader<'_> {
         let list = page.get_mut("datasets").and_then(Value::as_array_mut);
         for dataset in list.into_iter().flatten() {
             for field in ["schema", "current", "points"] {
-                let filled = field != "current" || dataset["has_current"] == true;
-                let path = name_of(&dataset[field]).filter(|_| filled);
-                if let Some(path) = path.map(|path| format!("{own}{path}")) {
+                if let Some(path) = name_of(&dataset[field]).map(|path| format!("{own}{path}")) {
                     dataset[field] = self.json(by, &path)?;
                 }
+            }
+            if dataset["schema"] == data_format::unknown() {
+                dataset["schema"] = Value::Null;
+            }
+            // A value written by hand in the empty file counts as one.
+            let current = std::mem::take(&mut dataset["current"]);
+            let filled = dataset["has_current"] == true
+                || ![Value::Null, data_format::empty(&dataset["kind"])].contains(&current);
+            if filled {
+                dataset["has_current"] = true.into();
+                dataset["current"] = current;
             }
         }
         Ok(())

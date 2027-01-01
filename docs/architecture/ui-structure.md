@@ -456,9 +456,9 @@ Automation has no additional page-title band: the selected workflow, Quick
 Prompt, Quick API or Quick Exec header, drawn by `DetailHeader`, is the single
 visible content header.
 `[src: file: frontend/src/components/workflows/WorkflowDetail.tsx:2034#DetailHeader]`
-`[src: file: frontend/src/pages/WorkflowsPage.tsx:4154#DetailHeader]`
-`[src: file: frontend/src/pages/WorkflowsPage.tsx:4666#DetailHeader]`
-`[src: file: frontend/src/pages/WorkflowsPage.tsx:5100#DetailHeader]`
+`[src: file: frontend/src/pages/WorkflowsPage.tsx:4160#DetailHeader]`
+`[src: file: frontend/src/pages/WorkflowsPage.tsx:4672#DetailHeader]`
+`[src: file: frontend/src/pages/WorkflowsPage.tsx:5106#DetailHeader]`
 
 The Projects initial loading state keeps the complete master/detail shell
 mounted. The page passes `loadState` to the list shell, which shows its loader
@@ -768,7 +768,7 @@ is about, never a secret. `GET /api/workflows/{id}/runs?state_key=ticketKey&stat
 returns the newest run carrying that entry, whether it was seeded or written by
 a step, without reading any step output.
 `[src: file: backend/src/api/workflows.rs#validate_initial_run_state]`
-`[src: file: backend/src/api/workflows.rs:10066-10080#list_runs_by_state_visible]`
+`[src: file: backend/src/api/workflows.rs:10135-10149#list_runs_by_state_visible]`
 `[src: file: backend/src/db/workflows.rs#list_runs_by_state_visible]`
 
 **6. Rollback / `on_failure`.** `Workflow.on_failure: Vec<WorkflowStep>` — a separate step list that fires **only** when the run terminates with `RunStatus::Failed`. Skipped on `Cancelled`, `StoppedByGuard`, and Gate `reject`. Templates `{{failed_step.name}}` and `{{failed_step.output}}` are exposed inside on_failure prompts. Migration `041_workflow_on_failure.sql`. The wizard rejects `Gate` inside the rollback list (Notify + Agent + ApiCall accepted).

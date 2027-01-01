@@ -29,7 +29,7 @@ vi.mock('../../lib/api', () => ({
     list: vi.fn().mockResolvedValue([]), get: vi.fn(), create: vi.fn(), update: vi.fn(), delete: vi.fn(), trigger: vi.fn(),
     listRuns: vi.fn().mockResolvedValue([]), countRuns: vi.fn().mockResolvedValue(0), getRun: vi.fn(), deleteRun: vi.fn(),
     deleteAllRuns: vi.fn(), cancelRun: vi.fn(), triggerStream: vi.fn(), exportWorkflow: vi.fn(), importWorkflow: vi.fn(),
-    previewImport: vi.fn().mockResolvedValue({ skills: [], missing_skills: [] }),
+    previewImport: vi.fn().mockResolvedValue({ data: [], empty_data: [], skills: [], missing_skills: [] }),
     autoDisabled: vi.fn().mockResolvedValue([]), reenable: vi.fn().mockResolvedValue([]),
   },
   skills: mockSkillsApi,

@@ -378,7 +378,7 @@ sections.
   no agent and writes no doc. It is a human action only: the route is not on
   the bridge list, and the handler refuses any bridge caller. It takes the
   audit lease.
-  [src: file: backend/src/lib.rs:2025-2028#acknowledge_drift] [src: file: backend/src/api/audit/drift.rs:114-124#bridge] [src: file: backend/src/api/audit/drift.rs:126-130#DocsWriteLease] [src: file: backend/src/core/docs_write.rs:25-29#try_acquire_lease] [src: file: backend/src/core/checksums.rs#acknowledge_sections]
+  [src: file: backend/src/lib.rs:2029-2032#acknowledge_drift] [src: file: backend/src/api/audit/drift.rs:114-124#bridge] [src: file: backend/src/api/audit/drift.rs:126-130#DocsWriteLease] [src: file: backend/src/core/docs_write.rs:25-29#try_acquire_lease] [src: file: backend/src/core/checksums.rs#acknowledge_sections]
 
 ## The action offered in each state
 

@@ -5,11 +5,12 @@ use crate::api::workflows::line_identities;
 use crate::core::baseline::export_secrets::REDACTED;
 use crate::core::resource_refs;
 use crate::db::bundle_children::Target;
+use crate::db::data_import::Values;
 use crate::db::resource_identities::CopyKind;
 use crate::db::workflow_edits::{self, WORKFLOW};
 use crate::models::{
-    ArtifactBundleFile, AutoDisableReason, CreateLivePageDataset, ImportDropped, QuickApi,
-    QuickExec, QuickPrompt, Workflow, WorkflowStep,
+    ArtifactBundleFile, AutoDisableReason, CreateLivePageDataset, DataImportChoice, ImportDropped,
+    QuickApi, QuickExec, QuickPrompt, Workflow, WorkflowStep,
 };
 use anyhow::{Context, Result};
 use rusqlite::Connection;
@@ -538,27 +539,10 @@ pub struct PageUpdate<'a> {
     pub media: bool,
     pub agent: Option<&'a str>,
     pub datasets: &'a [CreateLivePageDataset],
+    /// The values the file carries, by dataset, and what the person chose for each.
+    pub values: &'a [(Values, Option<&'a DataImportChoice>)],
     /// `None`: the file does not say.
     pub embed_origins: Option<&'a [String]>,
-}
-
-/// The kind of the dataset `name` of a page, when it has one.
-fn kind_here(conn: &Connection, page_id: &str, name: &str) -> Result<Option<String>> {
-    Ok(conn
-        .query_row(
-            "SELECT kind FROM live_page_datasets WHERE page_id = ?1 AND name = ?2",
-            [page_id, name],
-            |row| row.get(0),
-        )
-        .optional()?)
-}
-
-fn same_kind(name: &str, here: &str, file: Option<&str>) -> Result<()> {
-    anyhow::ensure!(
-        Some(here) == file,
-        "The dataset « {name} » is of another kind here: import the Artifact as a new copy"
-    );
-    Ok(())
 }
 
 /// Before anything is written: the data of each page an update rewrites stays of its kind.
@@ -567,6 +551,7 @@ pub fn check_data(
     bundle: &Value,
     targets: &crate::db::bundle_children::Targets,
 ) -> Result<()> {
+    use crate::db::live_pages::datasets::{kind_here, same_kind};
     for (kind, page) in crate::db::bundle_children::carried(bundle) {
         let source = page["id"].as_str().unwrap_or_default();
         let Some(target) = targets
@@ -601,30 +586,13 @@ pub fn pages_saved(conn: &Connection, pages: &[String], kept: u32) {
     }
 }
 
-/// The file's definition becomes a new revision of the Artifact `id`. Its address, its settings
-/// and the values of its data stay.
+/// The file's definition becomes a new revision of the Artifact `id`. Its address and its
+/// settings stay, and the values of its data unless the person chose otherwise.
 pub fn update_page(conn: &Connection, id: &str, page: &PageUpdate) -> Result<()> {
     use crate::db::live_pages;
-    for dataset in page.datasets {
-        let kind = serde_json::to_value(dataset.kind)?;
-        let Some(here) = kind_here(conn, id, &dataset.name)? else {
-            live_pages::add_live_page_dataset_in(conn, id, dataset)?;
-            continue;
-        };
-        same_kind(&dataset.name, &here, kind.as_str())?;
-        let schema = dataset.schema.as_ref().map(serde_json::to_string);
-        conn.execute(
-            "UPDATE live_page_datasets
-                SET schema_json = ?3, max_points = coalesce(?4, max_points), max_age_days = ?5
-              WHERE page_id = ?1 AND name = ?2",
-            rusqlite::params![
-                id,
-                dataset.name,
-                schema.transpose()?,
-                dataset.max_points,
-                dataset.max_age_days
-            ],
-        )?;
+    live_pages::datasets::declare_datasets(conn, id, page.datasets)?;
+    for (dataset, (values, choice)) in page.datasets.iter().zip(page.values) {
+        crate::db::data_import::write(conn, id, &dataset.name, values, *choice)?;
     }
     let edit = live_pages::RevisionEdit {
         html: Some(page.html),

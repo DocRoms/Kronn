@@ -743,6 +743,7 @@ const CODED_REFUSALS: Readonly<Record<string, readonly CodedSentence[]>> = {
   dependency_save: [{ key: 'refusal.dependencySave', params: [] }],
   docs_migrate: [{ key: 'refusal.docsMigrate', params: [] }],
   resource_publish: [{ key: 'refusal.resourcePublish', params: [] }],
+  resource_values_to_choose: [{ key: 'refusal.resourceValuesToChoose', params: [] }],
   resource_align_human: [{ key: 'refusal.resourceAlignHuman', params: [] }],
   resource_import: [{ key: 'refusal.resourceImport', params: [] }],
   resource_approve: [{ key: 'refusal.resourceApprove', params: [] }],

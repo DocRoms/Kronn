@@ -70,7 +70,9 @@ fn an_export_becomes_files_and_comes_back() {
             "suivi/artifact.json",
             "suivi/artifacts/suivi/artifact.json",
             "suivi/artifacts/suivi/page/index.html",
+            "suivi/data/etat-2.json",
             "suivi/data/etat-2.points.json",
+            "suivi/data/etat-2.schema.json",
             "suivi/data/etat.json",
             "suivi/data/etat.schema.json",
             "suivi/kronn-artifact.json",
@@ -195,4 +197,32 @@ fn what_an_export_holds_is_not_another_export() {
     assert_eq!(found, [paths[0], paths[2], paths[4]]);
     let flat = ["kronn-workflow.json", "scripts/kronn-workflow.json"];
     assert_eq!(outermost(flat.into_iter()), ["kronn-workflow.json"]);
+}
+
+/// KT-1820 — without values, a folder still says what to fill, and filling it by hand works.
+#[test]
+fn a_dataset_without_values_leaves_an_empty_file_to_fill() {
+    let mut export = artifact();
+    export["artifact"]["datasets"] = json!([
+        {"name": "rows", "kind": "collection", "has_current": false, "current": null, "schema": null, "points": []},
+        {"name": "days", "kind": "time_series", "has_current": false, "current": null, "schema": null, "points": []},
+        {"name": "total", "kind": "snapshot", "has_current": true, "current": null, "schema": null, "points": []}]);
+    let (_, mut files) = pack(export.clone()).unwrap();
+    let text = |files: &Files, path: &str| {
+        String::from_utf8_lossy(&files[&format!("suivi/data/{path}")])
+            .trim()
+            .to_owned()
+    };
+    assert_eq!(text(&files, "rows.json"), "[]");
+    assert_eq!(text(&files, "days.points.json"), "[]");
+    assert_eq!(text(&files, "total.json"), "null");
+    assert!(text(&files, "rows.schema.json").contains("$comment"));
+    let back = unpack(&files, SUIVI).unwrap();
+    assert_eq!(back["artifact"]["datasets"], export["artifact"]["datasets"]);
+    files.insert("suivi/data/rows.json".into(), b"[{\"id\": 1}]".to_vec());
+    let rows = unpack(&files, SUIVI).unwrap()["artifact"]["datasets"][0].clone();
+    assert_eq!(
+        (&rows["has_current"], &rows["current"]),
+        (&json!(true), &json!([{"id": 1}]))
+    );
 }

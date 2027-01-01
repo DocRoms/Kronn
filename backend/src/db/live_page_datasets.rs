@@ -199,14 +199,109 @@ pub(in crate::db) fn bump_data_revision(conn: &Connection, page_id: &str) -> Res
     u64::try_from(revision).context("Negative Artifact data revision")
 }
 
-/// Removes every dataset of a Page, for a caller that declares them again.
-/// The revision moves even when none comes back, so no reader keeps them.
-pub fn clear_live_page_datasets(conn: &Connection, page_id: &str) -> Result<u64> {
+/// Whether the files of a repository carry the values of a dataset (KT-1820).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RepositoryValues {
+    LeftOut,
+    Carried,
+    /// Published with them before there was a choice: a person makes it.
+    ToChoose,
+}
+
+/// What a repository carries of each dataset of a page, by name.
+pub fn repository_values(
+    conn: &Connection,
+    page_id: &str,
+) -> Result<std::collections::BTreeMap<String, RepositoryValues>> {
+    let mut statement =
+        conn.prepare("SELECT name, repository_values FROM live_page_datasets WHERE page_id = ?1")?;
+    let rows = statement.query_map([page_id], |row| {
+        let carried = match row.get::<_, i64>(1)? {
+            0 => RepositoryValues::LeftOut,
+            1 => RepositoryValues::Carried,
+            _ => RepositoryValues::ToChoose,
+        };
+        Ok((row.get(0)?, carried))
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+pub fn set_repository_values(
+    conn: &Connection,
+    page_id: &str,
+    name: &str,
+    values: RepositoryValues,
+) -> Result<()> {
     conn.execute(
-        "DELETE FROM live_page_datasets WHERE page_id = ?1",
-        [page_id],
+        "UPDATE live_page_datasets SET repository_values = ?3 WHERE page_id = ?1 AND name = ?2",
+        params![page_id, name, values as i64],
     )?;
-    bump_data_revision(conn, page_id)
+    Ok(())
+}
+
+/// The kind of the dataset `name` of a page, when it has one.
+pub fn kind_here(conn: &Connection, page_id: &str, name: &str) -> Result<Option<String>> {
+    Ok(conn
+        .query_row(
+            "SELECT kind FROM live_page_datasets WHERE page_id = ?1 AND name = ?2",
+            [page_id, name],
+            |row| row.get(0),
+        )
+        .optional()?)
+}
+
+/// A dataset keeps its values when its page takes the definition of a file: never of another kind.
+pub fn same_kind(name: &str, here: &str, file: Option<&str>) -> Result<()> {
+    anyhow::ensure!(
+        Some(here) == file,
+        "The dataset « {name} » is of another kind here: import the Artifact as a new copy"
+    );
+    Ok(())
+}
+
+/// The datasets a file declares, on a page that may have them: their values stay, and so does a
+/// dataset the file does not name.
+pub fn declare_datasets(
+    conn: &Connection,
+    page_id: &str,
+    declared: &[crate::models::CreateLivePageDataset],
+) -> Result<()> {
+    for dataset in declared {
+        let Some(here) = kind_here(conn, page_id, &dataset.name)? else {
+            add_live_page_dataset_in(conn, page_id, dataset)?;
+            continue;
+        };
+        let kind = serde_json::to_value(dataset.kind)?;
+        same_kind(&dataset.name, &here, kind.as_str())?;
+        // The file never says the values a schema cites: this one says more of the same.
+        let own: Option<String> = conn.query_row(
+            "SELECT schema_json FROM live_page_datasets WHERE page_id = ?1 AND name = ?2",
+            [page_id, &dataset.name],
+            |row| row.get(0),
+        )?;
+        let own: Option<serde_json::Value> =
+            own.map(|text| serde_json::from_str(&text)).transpose()?;
+        let same = |own: &serde_json::Value| {
+            let bare = crate::core::data_format::bare(own);
+            dataset.schema.as_ref().is_none_or(|file| *file == bare)
+        };
+        let schema = own.filter(same).or_else(|| dataset.schema.clone());
+        let schema = schema.as_ref().map(serde_json::to_string);
+        conn.execute(
+            "UPDATE live_page_datasets
+                SET schema_json = ?3, max_points = coalesce(?4, max_points), max_age_days = ?5
+              WHERE page_id = ?1 AND name = ?2",
+            params![
+                page_id,
+                dataset.name,
+                schema.transpose()?,
+                dataset.max_points,
+                dataset.max_age_days
+            ],
+        )?;
+    }
+    bump_data_revision(conn, page_id)?;
+    Ok(())
 }
 
 /// Deletes a dataset and its points. Refused with [`DatasetReferenced`] while

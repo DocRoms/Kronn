@@ -1,4 +1,4 @@
-import type { AcceptAuditStepResponse, ActivateQuickExecBatchLine, ApproveWorkflowLinesRequest, ActivateQuickExecRequest, ArtifactBundle, AuditLatest, ArtifactImportRequest, ArtifactImportPreview, ArtifactImportResult, AuditRunCost, AuditStepInfo, AuditRecentActivity, AuditTokenBreakdown, EmbedOriginsChange, LiftQuickExecBinaryBlockRequest, QuickExecBinaryBlock, QuickExecPendingApproval } from '../types/generated';
+import type { AcceptDataFormats, AcceptAuditStepResponse, ActivateQuickExecBatchLine, ApproveWorkflowLinesRequest, ActivateQuickExecRequest, ArtifactBundle, AuditLatest, ArtifactImportRequest, ArtifactImportPreview, ArtifactImportResult, AuditRunCost, AuditStepInfo, AuditRecentActivity, AuditTokenBreakdown, EmbedOriginsChange, LiftQuickExecBinaryBlockRequest, QuickExecBinaryBlock, QuickExecPendingApproval } from '../types/generated';
 import type { BriefingDetectedDoc, BriefingDocsAnswers, BriefingProjectAnswers, BriefingProjectRules, CrossAuditEstimate, LinkedRepoDocStatus, SavedBriefing } from '../types/generated';
 import type { ActivityOverview, WorkerConnectivity, WorkersConfig } from '../types/generated';
 import type { PublishRequest, PublishResult, RoomPublication } from '../types/generated';
@@ -3189,6 +3189,8 @@ const exportQuery = (exclude: string[], include: string[] = []) => {
 /** KT-2580 — the masked values of an export, by place, and the file that keeps some. */
 export const exportsApi = {
   preview: (request: ExportKeepRequest) => api<ExportKeepPreview>('POST', '/exports/preview', request),
+  /** KT-1820 — the file left: the formats shown with it become those of their datasets. */
+  acceptFormats: (request: AcceptDataFormats) => api<number>('POST', '/exports/formats', request),
   /** The strong confirmation is always asked: the path stands for the content and the choices shown. */
   kept: async (request: ExportKeepRequest, approval: string, fallback: string): Promise<{ filename: string; blob: Blob }> => {
     const path = `/api/exports/${encodeURIComponent(approval)}/kept`;

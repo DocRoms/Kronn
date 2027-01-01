@@ -185,7 +185,7 @@ pub struct ArtifactImportRequest {
     #[ts(optional)]
     pub bundle_origin: Option<super::RepositoryBundleOrigin>,
     /// KT-2324 — the names the created Artifact and workflows take; a created
-    /// resource left out keeps the file's name.
+    /// resource left out keeps the file's name, or the preview's `suggested_name`.
     #[serde(default)]
     #[ts(optional, as = "Option<Vec<ArtifactImportName>>")]
     pub names: Vec<ArtifactImportName>,
@@ -194,6 +194,10 @@ pub struct ArtifactImportRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub update_copy: Option<super::BundleCopyUpdate>,
+    /// KT-1820 — with `update_copy`: the values already here stay without a choice.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<DataImportChoice>>")]
+    pub data_choices: Vec<DataImportChoice>,
     /// With `update_copy`, to import: `existing_copy.seen` of the preview.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -285,6 +289,9 @@ pub struct ArtifactImportPreview {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub existing_copy: Option<super::ImportCopy>,
+    /// KT-1820 — the data with values on both sides.
+    pub data: Vec<ImportedData>,
+    pub empty_data: Vec<EmptyImportedData>,
 }
 
 #[derive(Debug, Clone, Serialize, TS)]
@@ -563,6 +570,144 @@ pub struct ExportQuery {
     pub follow_cited: Option<bool>,
     #[serde(default)]
     pub keep: String,
+    /// KT-1820 — the data the person chose, on the screen that shows it. Never read from an
+    /// address: without the screen, an export carries no value.
+    #[serde(skip)]
+    pub data: Option<Vec<ExportDataChoice>>,
+}
+
+/// What an export carries of one dataset (KT-1820).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ExportDataChoice {
+    pub page_id: String,
+    pub dataset: String,
+    /// Its values leave with the file.
+    #[serde(default)]
+    pub values: bool,
+    /// The objects of its format whose keys are data: the file names none of them.
+    #[serde(default)]
+    pub maps: Vec<String>,
+}
+
+/// A dataset of an export, as the file carries it.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ExportedData {
+    pub page_id: String,
+    pub page_title: String,
+    pub dataset: String,
+    pub kind: super::LivePageDatasetKind,
+    /// Its format was declared; else Kronn read it from the values.
+    pub declared: bool,
+    pub fields: Vec<ExportedDataField>,
+    /// Names the format shown.
+    pub seen: String,
+    pub filled: bool,
+    pub points: u32,
+    #[ts(type = "number")]
+    pub bytes: u64,
+    /// The file carries its values.
+    pub values: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ExportedDataField {
+    /// Its names joined by `/`, `*` for an item of a list or of a map; empty for the whole.
+    pub path: String,
+    pub types: Vec<String>,
+    pub map: bool,
+}
+
+/// What becomes of the values an Artifact already has when a file brings others (KT-1820).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum DataImportAction {
+    /// Those already here stay.
+    Keep,
+    /// Both together; the file wins where both speak.
+    Merge,
+    /// Only those of the file.
+    Replace,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct DataImportChoice {
+    /// The page as the file names it.
+    pub page_id: String,
+    pub dataset: String,
+    pub action: DataImportAction,
+    /// The field that names each record of a merged list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub key: Option<String>,
+    /// The values here the person was shown (`ImportedData.seen`). Needed to merge or replace:
+    /// those published since are never lost unseen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub seen: Option<String>,
+}
+
+/// A dataset with values both here and in the file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ImportedData {
+    pub page_id: String,
+    pub page_title: String,
+    pub dataset: String,
+    pub kind: super::LivePageDatasetKind,
+    /// The ways to merge both; none when nothing tells their records apart.
+    pub merges: Vec<DataMerge>,
+    /// Names the values here.
+    pub seen: String,
+}
+
+/// A dataset that has no value once the file is imported, and what fills it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct EmptyImportedData {
+    pub page_id: String,
+    pub page_title: String,
+    pub dataset: String,
+    /// None: the page itself, an agent or a person.
+    pub filled_by: Vec<DataFiller>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct DataFiller {
+    pub workflow: String,
+    pub step: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct DataMerge {
+    /// For a list, the field that names each record.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub key: Option<String>,
+    pub added: u32,
+    pub replaced: u32,
+    /// Points past what the dataset keeps, gone once both are together.
+    pub dropped: u32,
+}
+
+/// The formats a person accepted with the file they downloaded.
+#[derive(Debug, Clone, Deserialize, TS)]
+#[ts(export)]
+pub struct AcceptDataFormats {
+    pub formats: Vec<AcceptedDataFormat>,
+}
+
+#[derive(Debug, Clone, Deserialize, TS)]
+#[ts(export)]
+pub struct AcceptedDataFormat {
+    pub choice: ExportDataChoice,
+    pub seen: String,
 }
 
 impl ExportQuery {
@@ -608,6 +753,9 @@ pub struct ExportKeepRequest {
     /// The entries of `ExportKeepOffer::choices` to keep.
     #[serde(default)]
     pub keep: Vec<String>,
+    #[serde(default)]
+    #[ts(optional, as = "Option<Vec<ExportDataChoice>>")]
+    pub data: Vec<ExportDataChoice>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -632,4 +780,7 @@ pub struct ExportKeepPreview {
     pub content: String,
     /// Keeping a value takes the code of an authenticator.
     pub enrolled: bool,
+    /// KT-1820 — the datasets of the file, for the person to choose which leave with values.
+    #[serde(default)]
+    pub data: Vec<ExportedData>,
 }
