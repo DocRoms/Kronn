@@ -718,7 +718,10 @@ pub fn bundle_row(found: FoundBundle, imported: Option<ImportedCopy>) -> Reposit
                 }
             }
             let repository_moved = then.0 != now;
-            let kronn_moved = copy.current_fingerprint.as_ref() != Some(then.1);
+            let kronn_moved = copy
+                .current_fingerprint
+                .as_ref()
+                .is_none_or(|now| crate::db::repository_bundles::moved(then.1, now));
             match (repository_moved, kronn_moved) {
                 (false, false) => ProjectRepositoryResourceStatus::UpToDate,
                 (true, false) => ProjectRepositoryResourceStatus::RepositoryNewer,

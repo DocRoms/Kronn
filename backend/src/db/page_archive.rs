@@ -420,6 +420,11 @@ pub fn add(
             params![page.id, state.value_json, state.saved_at.to_rfc3339()],
         )?;
     }
+    // A tab left open on the Artifact before it was deleted does not write over this one.
+    tx.execute(
+        "UPDATE live_pages SET state_version = ?2 WHERE id = ?1",
+        params![page.id, uuid::Uuid::new_v4().to_string()],
+    )?;
     for alias in &archived.aliases {
         if !live_pages::slug_is_taken(tx, alias)? {
             tx.execute(

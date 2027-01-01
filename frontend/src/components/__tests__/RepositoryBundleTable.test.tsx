@@ -44,4 +44,11 @@ describe('RepositoryBundleTable — the overwrite confirmation', () => {
     expect(overwrite()).not.toBeInTheDocument();
     expect(onUpdate).not.toHaveBeenCalledWith(expect.anything(), 'overwrite');
   });
+
+  it('updates an Artifact as it does a workflow (#953)', () => {
+    const onUpdate = vi.fn();
+    render(table({ ...nightly, kind: 'artifact', status: 'repository_newer' }, onUpdate));
+    fireEvent.click(screen.getByRole('button', { name: /bundles\.updateNamed/ }));
+    expect(onUpdate).toHaveBeenCalledWith(expect.objectContaining({ kind: 'artifact' }), 'if_unchanged');
+  });
 });

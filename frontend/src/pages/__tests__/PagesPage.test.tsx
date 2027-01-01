@@ -58,7 +58,7 @@ vi.mock('../../lib/api', () => ({
     preview: vi.fn(async () => ({ choices: [], opened: [], not_listed: 1, kept: [], approval: '', enrolled: true,
       filename: 'adobe-signals.kronn-artifact.json', content: JSON.stringify({ redacted_fields: [
         { kind: 'quick_api', resource_id: 'qa', name: 'Metrics', field: 'api_headers.Authorization' },
-      ] }) })), kept: vi.fn(),
+      ] }), data: [] })), kept: vi.fn(), acceptFormats: vi.fn(async () => 1),
     folder: vi.fn(async (blob: Blob) => ({ filename: 'adobe-signals.zip', blob })),
   },
   projects: { list: vi.fn().mockResolvedValue([]) },
@@ -366,6 +366,32 @@ describe('PagesPage', () => {
     expect(await screen.findByTestId('artifact-export-redacted')).toHaveTextContent('imp.exportRedacted');
   });
 
+  // KT-1820 — the values leave only when ticked, and the format shown is kept once the file left.
+  it('asks what leaves of the data, then keeps the format that was shown', async () => {
+    vi.mocked(triggerDownload).mockClear();
+    vi.mocked(exportsApi.acceptFormats).mockClear();
+    const bundle = { kind: 'kronn.artifact', version: 1, artifact: { datasets: [{ name: 'sales' }] } };
+    const sales = { page_id: 'page-1', page_title: 'Board', dataset: 'sales', kind: 'snapshot' as const, declared: false, seen: 'seen-1',
+      filled: true, points: 0, bytes: 20, values: false, fields: [{ path: 'total', types: ['integer'], map: false }] };
+    vi.mocked(pagesApi.exportArtifact).mockResolvedValue(bundle as never);
+    vi.mocked(exportsApi.preview).mockImplementation(async request => ({ choices: [], opened: [], not_listed: 0, kept: [], approval: '',
+      enrolled: true, filename: 'board.json', content: JSON.stringify({ ...bundle, values: request.data?.[0]?.values ?? false }),
+      data: [{ ...sales, values: request.data?.[0]?.values ?? false }] }));
+    onTestFinished(() => { vi.mocked(pagesApi.exportArtifact).mockReset(); });
+    render(<PagesPage />);
+    await screen.findByTestId('live-page-frame');
+    fireEvent.click(screen.getByText('pages.export'));
+    fireEvent.click(screen.getByRole('button', { name: 'pages.exportArtifact' }));
+    expect(await screen.findByTestId('export-data-values')).not.toBeChecked();
+    await act(async () => { fireEvent.click(screen.getByTestId('export-data-values')); });
+    expect(screen.getByTestId('export-data-values')).toBeChecked();
+    expect(exportsApi.acceptFormats).not.toHaveBeenCalled();
+    await act(async () => { fireEvent.click(screen.getByTestId('export-cited-download')); });
+    expect(await (vi.mocked(triggerDownload).mock.calls[0]?.[1] as Blob).text()).toContain('"values":true');
+    expect(exportsApi.acceptFormats).toHaveBeenCalledWith({ formats: [
+      { seen: 'seen-1', choice: { page_id: 'page-1', dataset: 'sales', values: true, maps: [] } }] });
+  });
+
   it('sums up what the bundle carries for its citations before it downloads (KT-2206)', async () => {
     vi.mocked(triggerDownload).mockClear();
     const cited = [{ kind: 'workflow', id: '4339ea95-0000-4000-8000-000000000001', name: 'Jira read', included: true,
@@ -416,7 +442,7 @@ describe('PagesPage', () => {
     const offer = { choices: [{ id: 'one', kind: 'workflow_step', resource_id: 'wf-alert', name: 'Alerter › ping',
       field: 'notify_config.url', step: 1, rollback: false, before: '', after: '' }],
     opened: [], not_listed: 0, kept: [] as string[], approval: 'none', enrolled: true,
-    filename: 'adobe-signals.kronn-artifact.json', content: JSON.stringify(masked) };
+    filename: 'adobe-signals.kronn-artifact.json', content: JSON.stringify(masked), data: [] };
     vi.mocked(pagesApi.exportArtifact).mockResolvedValue(masked as never);
     vi.mocked(exportsApi.preview).mockImplementation(async request => (
       { ...offer, kept: request.keep ?? [], approval: `for:${(request.keep ?? []).join()}` }));
@@ -432,7 +458,7 @@ describe('PagesPage', () => {
     expect(screen.getByTestId('export-cited')).toHaveTextContent('exp.keep.dialogTitleKept:1');
     await act(async () => { fireEvent.click(screen.getByTestId('export-cited-download')); });
     expect(exportsApi.kept).toHaveBeenCalledWith(
-      { kind: 'page', id: page.id, exclude: [], include: [], keep: ['one'] }, 'for:one', kept.filename);
+      { kind: 'page', id: page.id, exclude: [], include: [], keep: ['one'], data: [] }, 'for:one', kept.filename);
     expect(vi.mocked(triggerDownload).mock.calls).toEqual([['adobe-signals.zip', kept.blob]]);
   });
 

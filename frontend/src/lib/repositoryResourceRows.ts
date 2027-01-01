@@ -85,6 +85,8 @@ export interface ResourceRow {
   skillsUnresolved: string[];
   /** Why publishing on save left it alone. */
   publishOnSaveError?: string;
+  /** KT-1820 — its files hold values of its data, and nobody said whether they should. */
+  valuesToChoose?: boolean;
   repositoryUpdatedAt?: string;
   repositoryUpdatedBy?: string;
   kronnUpdatedAt?: string;
@@ -213,6 +215,7 @@ function resourceRow(resource: ProjectRepositoryResource): ResourceRow {
     skillsUnresolved: resource.skills_unresolved ?? [],
     ...(resource.readme ? { readme: resource.readme } : {}),
     ...(resource.publish_on_save_error ? { publishOnSaveError: resource.publish_on_save_error } : {}),
+    ...(resource.values_to_choose ? { valuesToChoose: true } : {}),
     ...rowHistory(resource),
     level: resource.level,
     uses: (resource.uses ?? []).map(rowLink),

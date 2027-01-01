@@ -437,7 +437,7 @@ the user, outside the vault sandbox, with its output returned to the model.
     It applies to a Quick Exec command on create, update and every import
     [src: file: backend/src/core/quick_exec_rules.rs#quick_exec_command_refusal],
     including the repository import, which now runs the whole create
-    validation [src: file: backend/src/api/projects/resources.rs:2572#validate_saved],
+    validation [src: file: backend/src/api/projects/resources.rs:2717#validate_saved],
     and a backup restore, which leaves out and names a line a create refuses
     [src: file: backend/src/api/setup.rs:3454#validate_saved],
     and to a workflow's Exec command, setup command, allowlist entries and
@@ -615,7 +615,7 @@ the user, outside the vault sandbox, with its output returned to the model.
     a read never returns, so the human's approval replaces the level's mark
     and a later revoke leaves it alone, as `/activate` does for a Quick Exec;
     a save that echoes or omits the mark keeps it the level's
-    [src: file: backend/src/api/workflows.rs:3233#human_replaces]. Since round
+    [src: file: backend/src/api/workflows.rs:3216#human_replaces]. Since round
     17 every human approval of a step asks for the strong proof `/activate`
     asks, as any human approval of a Quick Exec does (KT-1496), whoever wrote
     its lines, since a token-less caller on this machine counts as a human: a
@@ -644,7 +644,7 @@ the user, outside the vault sandbox, with its output returned to the model.
     (sandboxed, withdrawn with the level), and a human's unproved save that would write back an
     approval withdrawn since its read (a revoke landing in between) is refused
     as a change since the read; one that sends no such approval is written
-    [src: file: backend/src/api/workflows.rs:5996#unproved_human]. The routes
+    [src: file: backend/src/api/workflows.rs:5983#unproved_human]. The routes
     answer a refusal for want of the proof as a 403
     `strong_confirmation_required`, the answer
     `Strong::require` gives [src: file: backend/src/api/workflows.rs#as_proof_refusal].
@@ -847,9 +847,9 @@ the user, outside the vault sandbox, with its output returned to the model.
     skips a step whose command, setup command or inline CollectApiData source
     runs a binary blocked in the workflow's project: the step waits for a human
     [src: file: backend/src/db/quick_execs.rs#step_commands]
-    [src: file: backend/src/api/workflows.rs:3402#step_block]. The level never
+    [src: file: backend/src/api/workflows.rs:3385#step_block]. The level never
     approves a step of a workflow with no project, as it never approves a
-    global line [src: file: backend/src/api/workflows.rs:3391#is_none_or].
+    global line [src: file: backend/src/api/workflows.rs:3374#is_none_or].
     Recording a block also takes back the level's approval of such steps in
     the project's workflows [src: file: backend/src/db/quick_execs.rs:293#list_workflows],
     and the run checks the block again for a step or an inline source only a
@@ -929,7 +929,7 @@ the user, outside the vault sandbox, with its output returned to the model.
   stored row with the same execution) is judged again, so a human's static line
   re-imported as one handing run values to a program Kronn does not model
   becomes the agent's (round 7)
-  [src: file: backend/src/api/projects/resources.rs:2554#imported_mark].
+  [src: file: backend/src/api/projects/resources.rs:2699#imported_mark].
 - Use an in-process save to approve. `create_as_by` and `update_as_by` carry no
   channel for the human's strong proof, so a save there never approves a line;
   the test-only `create_as_in` stands for an HTTP save that took the proof.

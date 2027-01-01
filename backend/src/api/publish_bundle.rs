@@ -96,7 +96,7 @@ async fn published(
         &bundle,
         bundle_folder::root_field(&bundle).unwrap_or_default(),
     );
-    let as_read =
+    let (as_read, beside) =
         as_read.ok_or_else(|| anyhow::anyhow!("The export could not be followed: try again"))?;
     let masked = bundle["redacted_fields"].as_array().map_or(0, Vec::len);
     let ids = bundle_folder::ids(&bundle);
@@ -107,9 +107,11 @@ async fn published(
         crate::core::connection_names::name(conn, &mut bundle)?;
         let first = crate::db::resource_identities::first_ids(conn, &ids)?;
         let kept = crate::db::export_readmes::of(conn, field, &target, &language)?;
-        Ok((bundle, first, kept))
+        let beside = crate::db::bundle_children::exported(&bundle, &first, &beside);
+        let shared = crate::db::shared_files::wanted(conn, &mut bundle)?;
+        Ok((bundle, first, kept, beside, shared))
     });
-    let (bundle, first, kept) = prepared.await?;
+    let (mut bundle, first, kept, beside, shared) = prepared.await?;
     let (path, replace) = (request.path.clone(), request.replace);
     let (known, last) = (copy.bundle_oid, copy.published);
     let (placed, hash) = tokio::task::spawn_blocking(move || {
@@ -121,6 +123,9 @@ async fn published(
             Found::Ours(kept, _) => kept.clone(),
             _ => kept,
         };
+        let size = serde_json::to_vec(&bundle)?.len();
+        let room = repository_bundles::MAX_BUNDLE_BYTES.saturating_sub(size);
+        crate::db::shared_files::bring(&mut bundle, &shared, room)?;
         let (_, files, hash) = super::export_folder::folder_of(bundle, field, &first, &kept)?;
         let files = files
             .into_iter()
@@ -144,6 +149,7 @@ async fn published(
         let tx = conn.unchecked_transaction()?;
         let (id, from, to) = (&copy.target_id, &request.path, &placed.path);
         records::record_exchange(&tx, kind, id, Some(to), &hash, &as_read)?;
+        crate::db::bundle_children::record_export(&tx, id, &beside)?;
         let written = records::Published {
             oid: placed.oid,
             paths: placed.paths,

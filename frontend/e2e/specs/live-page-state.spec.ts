@@ -18,16 +18,19 @@ test('one shared save per Artifact survives a new document and an independent br
   const url = '/standalone/pages/' + id;
   await page.goto(url);
   expect(await load(page)).toBeNull();
+  // As JSON.stringify does: a key left undefined is left out.
+  await inside(page).evaluate(() => (window as unknown as Frame).kronn.state.save({ v: 0, missing: undefined }));
+  expect(await load(page)).toEqual({ v: 0 });
   const value = { v: 1, selection: 'é 🌕', progress: [0, false, null], text: 'a'.repeat(41556) };
   await inside(page).evaluate((_, data) => (window as unknown as Frame).kronn.state.save(data), value);
   const refused = await inside(page).evaluate(async () => {
     const { state } = (window as unknown as Frame).kronn;
     const circular: { self?: unknown } = {};
     circular.self = circular;
-    const values = ['é'.repeat(500_000), Infinity, { missing: undefined }, circular, new Date(), 1n];
+    const values = ['é'.repeat(500_000), Infinity, circular, new Date(), 1n];
     return Promise.all(values.map(bad => state.save(bad).then(() => 'accepted', error => error.code)));
   });
-  expect(refused).toEqual(['too_large', 'invalid_json', 'invalid_json', 'invalid_json', 'invalid_json', 'invalid_json']);
+  expect(refused).toEqual(['too_large', 'invalid_json', 'invalid_json', 'invalid_json', 'invalid_json']);
   await page.reload();
   expect(await load(page)).toEqual(value);
   const updated = await page.request.put('/api/pages/' + id + '/html', { data: { html: '<h1>Two</h1>' } });

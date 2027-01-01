@@ -1,4 +1,4 @@
-import type { AcceptAuditStepResponse, ActivateQuickExecBatchLine, ApproveWorkflowLinesRequest, ActivateQuickExecRequest, ArtifactBundle, AuditLatest, ArtifactImportRequest, ArtifactImportPreview, ArtifactImportResult, AuditRunCost, AuditStepInfo, AuditRecentActivity, AuditTokenBreakdown, EmbedOriginsChange, LiftQuickExecBinaryBlockRequest, QuickExecBinaryBlock, QuickExecPendingApproval } from '../types/generated';
+import type { AcceptDataFormats, AcceptAuditStepResponse, ActivateQuickExecBatchLine, ApproveWorkflowLinesRequest, ActivateQuickExecRequest, ArtifactBundle, AuditLatest, ArtifactImportRequest, ArtifactImportPreview, ArtifactImportResult, AuditRunCost, AuditStepInfo, AuditRecentActivity, AuditTokenBreakdown, EmbedOriginsChange, LiftQuickExecBinaryBlockRequest, QuickExecBinaryBlock, QuickExecPendingApproval } from '../types/generated';
 import type { BriefingDetectedDoc, BriefingDocsAnswers, BriefingProjectAnswers, BriefingProjectRules, CrossAuditEstimate, LinkedRepoDocStatus, SavedBriefing } from '../types/generated';
 import type { ActivityOverview, WorkerConnectivity, WorkersConfig } from '../types/generated';
 import type { PublishRequest, PublishResult, RoomPublication } from '../types/generated';
@@ -298,6 +298,10 @@ import type {
   CreateLivePageRequest,
   LivePage,
   LivePageDataDelta,
+  LivePageDatasetRefresh,
+  DecidePageGateRequest,
+  LivePageApproval,
+  PageGateDecision,
   LivePageDetail,
   LivePageDiscussionLink,
   LivePagePublication,
@@ -3189,6 +3193,8 @@ const exportQuery = (exclude: string[], include: string[] = []) => {
 /** KT-2580 — the masked values of an export, by place, and the file that keeps some. */
 export const exportsApi = {
   preview: (request: ExportKeepRequest) => api<ExportKeepPreview>('POST', '/exports/preview', request),
+  /** KT-1820 — the file left: the formats shown with it become those of their datasets. */
+  acceptFormats: (request: AcceptDataFormats) => api<number>('POST', '/exports/formats', request),
   /** The strong confirmation is always asked: the path stands for the content and the choices shown. */
   kept: async (request: ExportKeepRequest, approval: string, fallback: string): Promise<{ filename: string; blob: Blob }> => {
     const path = `/api/exports/${encodeURIComponent(approval)}/kept`;
@@ -3652,8 +3658,18 @@ export const pages = {
     `/pages${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ''}`,
   ),
   get: (id: string) => api<LivePageDetail>('GET', `/pages/${encodeURIComponent(id)}`),
-  state: (id: string, projectId: string | null, action: { op: 'load' | 'clear' } | { op: 'save'; json: string }) =>
-    api<{ json: string | null; limit: number }>('POST', `/pages/${encodeURIComponent(id)}/state`, { project_id: projectId ?? '', ...action }),
+  state: (id: string, projectId: string | null, action: { op: 'load' } | { op: 'clear'; if_version?: string } | { op: 'save'; json: string; if_version?: string }) =>
+    api<{ json: string | null; version: string; limit: number }>('POST', `/pages/${encodeURIComponent(id)}/state`, { project_id: projectId ?? '', ...action }),
+  /** KT-2523 — runs the workflow that fills this data, or says who has to agree. */
+  refreshDataset: (id: string, dataset: string, confirmed?: string, remember = false) => api<LivePageDatasetRefresh>(
+    'POST', `/pages/${encodeURIComponent(id)}/datasets/${encodeURIComponent(dataset)}/refresh`,
+    confirmed ? { confirmed, remember } : {}),
+  /** KT-2774 — what the page asked of a Gate: decided when a person agreed to it before, or for the card. */
+  decideGate: (id: string, request: DecidePageGateRequest) => api<PageGateDecision>(
+    'POST', `/pages/${encodeURIComponent(id)}/gate-decisions`, request),
+  approvals: (id: string) => api<LivePageApproval[]>('GET', `/pages/${encodeURIComponent(id)}/approvals`),
+  revokeApproval: (id: string, approvalId: string) => api<boolean>(
+    'DELETE', `/pages/${encodeURIComponent(id)}/approvals/${encodeURIComponent(approvalId)}`),
   /** What changed since data revision `since` for a view showing HTML revision `revisionId`. */
   data: (id: string, since: number, revisionId: string) => api<LivePageDataDelta>(
     'GET',

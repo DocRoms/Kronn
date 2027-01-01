@@ -559,14 +559,48 @@ pub fn remember_dependency_before(
     before: &impl serde::Serialize,
     by: &str,
 ) -> anyhow::Result<()> {
-    let project = project_id.filter(|project| !project.is_empty());
+    let slugs = all_slugs(conn, kind, id, slugs)?;
+    remember_for(conn, kind, id, before, by, |workflow| {
+        names_where_it_runs(workflow, kind, id, &slugs, project_id)
+    })
+}
+
+fn all_slugs(
+    conn: &Connection,
+    kind: &str,
+    id: &str,
+    slugs: &[String],
+) -> anyhow::Result<Vec<String>> {
     let mut slugs: Vec<String> = slugs.iter().filter(|s| !s.is_empty()).cloned().collect();
     slugs.extend(identity_slugs(conn, kind, id)?);
-    remember_for(conn, kind, id, before, by, |workflow| {
-        workflow_names(workflow, kind, id, &[])
-            || (project.is_none_or(|project| workflow_can_run_in(workflow, project))
-                && workflow_names(workflow, kind, id, &slugs))
-    })
+    Ok(slugs)
+}
+
+/// By its id, or by a slug in a project where the resource answers to it.
+fn names_where_it_runs(
+    workflow: &Workflow,
+    kind: &str,
+    id: &str,
+    slugs: &[String],
+    project_id: Option<&str>,
+) -> bool {
+    let project = project_id.filter(|project| !project.is_empty());
+    workflow_names(workflow, kind, id, &[])
+        || (project.is_none_or(|project| workflow_can_run_in(workflow, project))
+            && workflow_names(workflow, kind, id, slugs))
+}
+
+/// Whether `workflow` runs or sends `kind`/`id`, by its id or by a reference.
+pub fn runs_resource(
+    conn: &Connection,
+    workflow: &Workflow,
+    kind: &str,
+    id: &str,
+    slugs: &[String],
+    project_id: Option<&str>,
+) -> anyhow::Result<bool> {
+    let slugs = all_slugs(conn, kind, id, slugs)?;
+    Ok(names_where_it_runs(workflow, kind, id, &slugs, project_id))
 }
 
 /// [`remember_dependency_before`] for a skill, loaded by a step or through a

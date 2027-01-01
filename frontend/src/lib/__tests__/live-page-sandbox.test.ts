@@ -11,6 +11,10 @@ import {
 } from '../live-page-sandbox';
 import type { LivePageDetail } from '../../types/generated';
 
+/** What the page's own script sees as the window that holds it. */
+const realClick = () => Object.defineProperty(new MouseEvent('click', { bubbles: true, button: 0 }), 'isTrusted', { value: true });
+const hostOf = (frame: unknown): never => (frame as { eval: (code: string) => never }).eval('parent');
+
 const detail = {
   id: 'page-1', project_id: null, title: 'Adobe', slug: 'adobe',
   current_revision_id: 'rev-1', data_revision: 4,
@@ -110,7 +114,7 @@ describe('Live Page sandbox', () => {
     expect(output).toContain("kronn:page-theme");
     expect(output).toContain("document.documentElement.setAttribute('data-theme',t)");
     expect(output).toContain("anchor.target.toLowerCase()!=='_blank'");
-    expect(output).toContain('userActivation&&!userActivation.isActive');
+    expect(output).toContain('!userActivation||!userActivation.isActive');
     expect(output).toContain("Object.defineProperty(window,'open'");
     const script = bridgeScript(output);
     expect(script).toBeDefined();
@@ -338,6 +342,7 @@ describe('Live Page sandbox', () => {
   });
 
   it('sends the clicked element\'s binding labels with its bindings', async () => {
+    Object.defineProperty(navigator, 'userActivation', { configurable: true, value: { isActive: true } });
     const script = bridgeScript(buildSandboxDocument('<main></main>', 'chan-labels'));
     const channel = new MessageChannel();
     // The bridge captures `MessagePort.prototype.postMessage` at load: give it
@@ -345,7 +350,7 @@ describe('Live Page sandbox', () => {
     const domPort = globalThis.MessagePort;
     globalThis.MessagePort = channel.port2.constructor as typeof MessagePort;
     try { new Function('window', script!)({}); } finally { globalThis.MessagePort = domPort; }
-    window.dispatchEvent(new MessageEvent('message', {
+    window.dispatchEvent(new MessageEvent('message', { source: window,
       data: { type: 'kronn:page-link-port', version: 1, channel_id: 'chan-labels' },
       ports: [channel.port2],
     }));
@@ -354,7 +359,7 @@ describe('Live Page sandbox', () => {
     document.body.innerHTML = `<button data-kronn-action="todo-move"
       data-kronn-bindings='{"task":"t-1","column":"__col_done__"}'
       data-kronn-binding-labels='{"task":"Ship it","column":"Done","extra":"dropped"}'>go</button>`;
-    document.querySelector('button')!.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0 }));
+    document.querySelector('button')!.dispatchEvent(realClick());
     await vi.waitFor(() => expect(received.some(message => (message as { type?: string }).type === 'kronn:page-action')).toBe(true));
     const message = received.find(entry => (entry as { type?: string }).type === 'kronn:page-action') as Record<string, unknown>;
     expect(message['bindings']).toEqual({ task: 't-1', column: '__col_done__' });
@@ -363,6 +368,7 @@ describe('Live Page sandbox', () => {
   });
 
   it('sends a Gate decision through the port and resolves it with the host\'s answer', async () => {
+    Object.defineProperty(navigator, 'userActivation', { configurable: true, value: { isActive: true } });
     const script = bridgeScript(buildSandboxDocument('<main></main>', 'chan-gate'));
     const channel = new MessageChannel();
     const domPort = globalThis.MessagePort;
@@ -371,18 +377,19 @@ describe('Live Page sandbox', () => {
     try { new Function('window', script!)(page); } finally { globalThis.MessagePort = domPort; }
     // No port yet: nothing can leave the frame.
     await expect(page.KronnDecideGate!('run-1', 'approve')).resolves.toMatchObject({ ok: false });
-    window.dispatchEvent(new MessageEvent('message', {
+    window.dispatchEvent(new MessageEvent('message', { source: window,
       data: { type: 'kronn:page-link-port', version: 1, channel_id: 'chan-gate' },
       ports: [channel.port2],
     }));
     const received: Array<Record<string, unknown>> = [];
     channel.port1.onmessage = event => { received.push(event.data); };
     await expect(page.KronnDecideGate!('run-1', 'merge')).resolves.toMatchObject({ ok: false });
+    document.body.dispatchEvent(realClick());
     const pending = page.KronnDecideGate!('run-1', 'request_changes', 'Fix the title');
     await vi.waitFor(() => expect(received.some(message => message['type'] === 'kronn:page-gate')).toBe(true));
     const request = received.find(message => message['type'] === 'kronn:page-gate')!;
     expect(request).toMatchObject({ run_id: 'run-1', decision: 'request_changes', comment: 'Fix the title' });
-    window.dispatchEvent(new MessageEvent('message', { data: {
+    window.dispatchEvent(new MessageEvent('message', { source: window, data: {
       type: 'kronn:page-gate-result', version: 1, channel_id: 'chan-gate',
       request_id: request['request_id'], run_id: 'run-1', ok: true, status: 'Running',
     } }));
@@ -486,7 +493,7 @@ describe('Live Page sandbox', () => {
     for (const script of Array.from(frame.document.querySelectorAll('script:not([type])'))) {
       (frame as unknown as { eval: (code: string) => void }).eval(script.textContent ?? '');
     }
-    frame.dispatchEvent(new frame.MessageEvent('message', { data: {
+    frame.dispatchEvent(new frame.MessageEvent('message', { source: hostOf(frame), data: {
       type: 'kronn:page-theme', version: 1, channel_id: 'channel-1', theme: 'dark',
       tokens: { 'bg-surface': '#1f1140', 'bg-base': 'url(x)', 'not-a-token': '#000' },
     } }));
@@ -508,7 +515,7 @@ describe('Live Page sandbox', () => {
     const seen: unknown[] = [];
     frame.addEventListener('kronn:page-runs', event => seen.push((event as unknown as CustomEvent).detail));
     const run = { run_id: 'r1', status: 'WaitingApproval', awaits_decision: true };
-    const post = (data: unknown) => frame.dispatchEvent(new frame.MessageEvent('message', { data }));
+    const post = (data: unknown) => frame.dispatchEvent(new frame.MessageEvent('message', { source: hostOf(frame), data }));
     post({ type: 'kronn:page-runs', version: 1, channel_id: 'other', runs: [run], changed: null });
     post({ type: 'kronn:page-runs', version: 1, channel_id: 'channel-1', runs: 'nope' });
     post({ type: 'kronn:page-runs', version: 1, channel_id: 'channel-1', runs: [run], changed: run });
@@ -534,7 +541,7 @@ describe('Live Page sandbox', () => {
     for (const script of Array.from(frame.document.querySelectorAll('script:not([type])'))) {
       (frame as unknown as { eval: (code: string) => void }).eval(script.textContent ?? '');
     }
-    frame.dispatchEvent(new frame.MessageEvent('message', { data: {
+    frame.dispatchEvent(new frame.MessageEvent('message', { source: hostOf(frame), data: {
       type: 'kronn:page-action-slot', version: 1, channel_id: 'channel-1',
       slot: { action_ref: 'autocode-ticket', binding_key: liveActionBindingKey({ ticketKey: 'EW-1' }), height: 120 },
     } }));
@@ -555,7 +562,7 @@ describe('Live Page sandbox', () => {
     for (const script of Array.from(frame.document.querySelectorAll('script:not([type])'))) {
       (frame as unknown as { eval: (code: string) => void }).eval(script.textContent ?? '');
     }
-    frame.dispatchEvent(new frame.MessageEvent('message', { data: {
+    frame.dispatchEvent(new frame.MessageEvent('message', { source: hostOf(frame), data: {
       type: 'kronn:page-action-slot', version: 1, channel_id: 'channel-1',
       slot: { action_ref: 'frame', binding_key: liveActionBindingKey({ ticketKey: 'EW-2' }), height: 80 },
     } }));
@@ -568,7 +575,7 @@ describe('Live Page sandbox', () => {
     expect((slots[0].firstElementChild as unknown as HTMLElement).style.height).toBe('80px');
 
     // Once the host closes the card, a redraw no longer brings it back.
-    frame.dispatchEvent(new frame.MessageEvent('message', { data: {
+    frame.dispatchEvent(new frame.MessageEvent('message', { source: hostOf(frame), data: {
       type: 'kronn:page-action-slot', version: 1, channel_id: 'channel-1', slot: null,
     } }));
     frame.document.querySelector('#rows')!.innerHTML = rows('EW-2');
@@ -588,7 +595,7 @@ describe('Live Page sandbox', () => {
     for (const script of Array.from(frame.document.querySelectorAll('script:not([type])'))) {
       (frame as unknown as { eval: (code: string) => void }).eval(script.textContent ?? '');
     }
-    frame.dispatchEvent(new frame.MessageEvent('message', { data: {
+    frame.dispatchEvent(new frame.MessageEvent('message', { source: hostOf(frame), data: {
       type: 'kronn:page-action-slot', version: 1, channel_id: 'channel-1',
       slot: { action_ref: 'autocode-implem', binding_key: liveActionBindingKey({ ticketKey: 'EW-1' }), height: 90 },
     } }));
@@ -617,7 +624,7 @@ describe('Live Page sandbox', () => {
     for (const script of Array.from(frame.document.querySelectorAll('script:not([type])'))) {
       (frame as unknown as { eval: (code: string) => void }).eval(script.textContent ?? '');
     }
-    frame.dispatchEvent(new frame.MessageEvent('message', {
+    frame.dispatchEvent(new frame.MessageEvent('message', { source: hostOf(frame),
       data: { type: 'kronn:page-link-port', version: 1, channel_id: 'channel-1' },
       ports: [{} as never],
     }));
@@ -824,7 +831,7 @@ describe('Live Page sandbox', () => {
       <button data-kronn-action="frame" data-kronn-bindings='{"ticket":"EW-1"}'>EW-1</button>
       <button data-kronn-action="frame" data-kronn-bindings='{"ticket":"EW-2"}'>EW-2</button>
       <button data-kronn-action="frame" data-kronn-bindings='{"ticket":"EW-3"}'>EW-3</button>`;
-    const post = (channel: string, states: unknown[]) => window.dispatchEvent(new MessageEvent('message', {
+    const post = (channel: string, states: unknown[]) => window.dispatchEvent(new MessageEvent('message', { source: window,
       data: { type: 'kronn:page-action-states', version: 1, channel_id: channel, states },
     }));
     const button = (ticket: string) => document.querySelector(`[data-kronn-bindings*="${ticket}"]`)!;

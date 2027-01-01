@@ -1,11 +1,11 @@
-// KT-2202 — the workflow of an import is already here, known by the identity its export carries:
+// KT-2202 — the workflow or the Artifact of an import is already here, known by the identity its export carries:
 // update it or add another copy, and confirm before replacing what this Kronn changed.
 import { useT } from '../lib/I18nContext';
-import type { WorkflowImportCopy } from '../types/generated';
+import type { ImportCopy } from '../types/generated';
 import './ConnectionImportRows.css';
 
 export function ImportCopyChoice({ copy, chosen, update, onUpdate, confirm, confirmed, onConfirm, disabled }: {
-  copy: WorkflowImportCopy;
+  copy: ImportCopy;
   /** `false` when what to do was already chosen, from the repository panel. */
   chosen: boolean;
   update: boolean;
@@ -23,8 +23,11 @@ export function ImportCopyChoice({ copy, chosen, update, onUpdate, confirm, conf
     {from !== undefined && from !== null && <p className="conn-import-hint">
       {from ? t('imp.copy.fromPath', from) : t('imp.copy.fromFile')}</p>}
     {copy.other_identity && <p className="conn-import-hint">{t('imp.copy.otherIdentity')}</p>}
-    {!copy.updatable && <p className="conn-import-hint">{t('imp.copy.notUpdatable')}</p>}
-    {chosen && copy.updatable && <fieldset disabled={disabled} aria-label={t('imp.copy.title', copy.name)}>
+    {update && copy.changed_children.length > 0 && <p className="conn-import-hint">
+      {t('imp.copy.changedBeside', copy.changed_children.join(', '))}</p>}
+    {update && copy.dropped.length > 0 && <p className="conn-import-hint" data-testid="import-copy-dropped">
+      {t('imp.copy.dropped', copy.dropped.map(item => item.name).join(', '))}</p>}
+    {chosen && <fieldset disabled={disabled} aria-label={t('imp.copy.title', copy.name)}>
       <label><input type="radio" name="import-copy" checked={update} onChange={() => onUpdate(true)} />{t('imp.copy.update')}</label>
       <label><input type="radio" name="import-copy" checked={!update} onChange={() => onUpdate(false)} />{t('imp.copy.add')}</label>
     </fieldset>}

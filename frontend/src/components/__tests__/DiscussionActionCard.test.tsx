@@ -422,6 +422,34 @@ describe('DiscussionActionCard', () => {
     expect(resolved).toHaveTextContent('disc.action.kronnContext:git.branch');
   });
 
+  // KT-2307 — a button asks only for its own fields; the rest is told, never typed or sent.
+  it('shows what a button does not ask for as resolved, and does not send it', () => {
+    render(
+      <DiscussionActionCard
+        action={action({ values: [
+          variable({ value: 'fr' }),
+          variable({ name: 'images', label: 'Images', required: false, unlisted: true }),
+          variable({
+            name: 'soft', label: 'Soft purge', required: false, unlisted: true, value: 'yes',
+            control: { type: 'select', options: [{ value: 'yes', label: 'Yes, softly', enabled: true }] },
+          }),
+          variable({ name: 'region', label: 'Region', provenance: 'kronn_context', source_ref: 'git.branch', allow_manual_override: true, unlisted: true }),
+        ] })}
+        onChanged={vi.fn()}
+        onOpenDiscussion={vi.fn()}
+      />,
+    );
+    expand();
+    expect(screen.getAllByRole('textbox')).toHaveLength(1);
+    expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
+    const resolved = screen.getByTestId('action-card-resolved');
+    expect(resolved).toHaveTextContent('Imagesdisc.action.unlistedEmpty');
+    expect(resolved).toHaveTextContent('disc.action.unlistedDefault:Yes, softly');
+    expect(resolved).toHaveTextContent('disc.action.kronnContext:git.branch');
+    fireEvent.click(screen.getByTestId('action-card-launch'));
+    expect(mocks.launch).toHaveBeenCalledWith('action:msg-1:0', { variables: { language: 'fr' } });
+  });
+
   it('shows no resolved line when every value is editable', () => {
     render(<DiscussionActionCard action={action()} onChanged={vi.fn()} onOpenDiscussion={vi.fn()} />);
     expand();

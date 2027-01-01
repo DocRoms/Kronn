@@ -47,7 +47,9 @@ pub mod api {
     pub mod model_catalog;
     pub mod openapi;
     pub mod page_archive;
+    pub mod page_gate;
     pub mod page_history;
+    pub mod page_refresh;
     pub mod page_state;
     pub mod page_transfer;
     pub mod profiles;
@@ -158,6 +160,7 @@ pub fn missing_uplinks() -> Vec<&'static str> {
         name::<uplink_state::WorkflowRoomTools>(),
         name::<uplink_state::WorkflowTestTools>(),
         name::<uplink_state::StepRoomAppend>(),
+        name::<crate::workflows::trigger_workflow_step::TriggeredRunAdmission>(),
         name::<uplink_state::HttpCatalogRefresh>(),
         name::<crate::db::BootStep>(),
     ]
@@ -1393,6 +1396,10 @@ pub fn build_router_with_auth(state: AppState, enable_auth: bool) -> Router {
         )
         // KT-2580 — what an export can keep in clear, and the file that does.
         .route("/api/exports/preview", post(api::export_keep::preview))
+        .route(
+            "/api/exports/formats",
+            post(api::export_keep::accept_formats),
+        )
         // KT-2202 — the same export as a folder of files to review, and back.
         .route(
             "/api/exports/folder",
@@ -1484,6 +1491,19 @@ pub fn build_router_with_auth(state: AppState, enable_auth: bool) -> Router {
         .route(
             "/api/pages/{id}/datasets/{name}",
             delete(api::live_pages::delete_dataset).patch(api::live_pages::update_dataset),
+        )
+        .route(
+            "/api/pages/{id}/datasets/{name}/refresh",
+            post(api::page_refresh::refresh),
+        )
+        .route(
+            "/api/pages/{id}/gate-decisions",
+            post(api::page_gate::decide),
+        )
+        .route("/api/pages/{id}/approvals", get(api::page_gate::list))
+        .route(
+            "/api/pages/{id}/approvals/{approval}",
+            delete(api::page_gate::revoke),
         )
         .route(
             "/api/pages/{id}/dataset-usage",
@@ -4993,7 +5013,7 @@ mod uptests {
     #[cfg(all(test, feature = "full-tests"))]
     mod db__external_api_connections__tests;
     #[cfg(all(test, feature = "full-tests"))]
-    mod db__live_page_action_trusts__tests;
+    pub(crate) mod db__live_page_action_trusts__tests;
     #[cfg(all(test, feature = "full-tests"))]
     mod db__live_page_actions__tests;
     #[cfg(all(test, feature = "full-tests"))]

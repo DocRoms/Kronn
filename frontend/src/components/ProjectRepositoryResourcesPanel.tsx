@@ -43,6 +43,7 @@ import { migratableSkillCount, SKILLS_TARGET_ROOT } from '../lib/skillMigration'
 import { groupSkills, resourceRowSkillTraits, skillGroupLabelKey } from '../lib/skillGroups';
 import { isLocalizedRefusal, storedLocaleRefusal, userError } from '../lib/userError';
 import type {
+  BundleCopyUpdate,
   ConnectionImportNote,
   ProjectRepositoryResourceKind,
   ProjectRepositoryResourceStatus,
@@ -62,6 +63,8 @@ import { RepositoryResourceRow, type RowMenuAction } from './RepositoryResourceR
 import { RepositoryResourceTransfer, type TransferChoice } from './RepositoryResourceTransfer';
 import { RepositoryPublishSettings } from './RepositoryPublishSettings';
 import { RepositorySkillMigration } from './RepositorySkillMigration';
+import { Button } from './ui/Button';
+import { Dialog } from './ui/Dialog';
 import './ProjectRepositoryResourcesPanel.css';
 import { isStrongDeclined } from '../lib/strongConfirm';
 
@@ -234,6 +237,7 @@ export function ProjectRepositoryResourcesPanel({ projectId, onAttentionChange, 
     }
   });
 
+  const [valuesOf, setValuesOf] = useState<{ row: ResourceRow; overwrite: boolean } | null>(null);
   const [readsLeft, setReadsLeft] = useState(0);
   const catchingUp = readsLeft > 0 && Boolean(data?.resources.some(item => item.status === 'kronn_newer' && !item.publish_on_save_error));
   useEffect(() => {
@@ -272,17 +276,18 @@ export function ProjectRepositoryResourcesPanel({ projectId, onAttentionChange, 
 
   // KT-2202 — the bundle is read from the repository, then the same import as
   // a chosen file: an Artifact in its dialog, a workflow in Automation's drawer.
-  const importBundle = useAsyncGuard(async (bundle: RepositoryBundle) => {
+  const importBundle = useAsyncGuard(async (bundle: RepositoryBundle, mode?: BundleCopyUpdate) => {
     const origin = { project_id: projectId, path: bundle.path };
+    const update = mode === undefined ? {} : { update_copy: mode };
     if (bundle.kind === 'workflow') {
-      onImportWorkflowBundle?.(origin);
+      onImportWorkflowBundle?.({ ...origin, ...update });
       return;
     }
     setBundleBusy(bundle.path);
     setActionError(null);
     try {
       const { content } = await projectsApi.repositoryBundleContent(projectId, bundle.path);
-      setArtifactBundle({ content, filename: bundleName(bundle.path), origin });
+      setArtifactBundle({ content, filename: bundleName(bundle.path), origin, ...update });
     } catch (reason) {
       setActionError(isLocalizedRefusal(reason) ? storedLocaleRefusal(reason) : userError(reason));
     } finally {
@@ -388,6 +393,8 @@ export function ProjectRepositoryResourcesPanel({ projectId, onAttentionChange, 
       setSheet({ type: row.primary, key: row.key });
     } else if (row.primary === 'view') {
       setSheet({ type: 'compare', key: row.key });
+    } else if (row.valuesToChoose && writesRepository(row.primary)) {
+      setValuesOf({ row, overwrite: false });
     } else {
       setTransfer({ kind: row.primary as TransferKind, rows: [row] });
     }
@@ -398,7 +405,24 @@ export function ProjectRepositoryResourcesPanel({ projectId, onAttentionChange, 
     else setSheet({ type: 'compare', key: row.key });
   };
 
+  /** KT-1820 — publishes it once it is said whether its files keep the values they hold. */
+  const publishValues = async (carry: boolean) => {
+    if (!valuesOf) return;
+    const { row, overwrite } = valuesOf;
+    const done = await runTask(projectId, `values:${row.key}`, async () => {
+      await projectsApi.publishRepositoryResource(projectId, {
+        kind: row.kind, id: row.id, overwrite_repository_changes: overwrite, carry_values: carry,
+      });
+    });
+    setValuesOf(null);
+    if (done) setSheet(null);
+  };
+
   const keepSide = async (row: ResourceRow, side: 'repository' | 'kronn') => {
+    if (side === 'kronn' && row.valuesToChoose) {
+      setValuesOf({ row, overwrite: true });
+      return;
+    }
     const done = await runTask(projectId, `keep:${row.key}`, async () => {
       if (side === 'repository') {
         await projectsApi.importRepositoryResource(projectId, {
@@ -623,7 +647,8 @@ export function ProjectRepositoryResourcesPanel({ projectId, onAttentionChange, 
               <li key={row.key} data-reason={reason}>
                 <span>
                   {t(`projects.repositoryResources.attention.${ATTENTION_SENTENCE[row.state]}`, row.name)}
-                  {row.publishOnSaveError && ` ${t('projects.repositoryResources.settings.onSaveFailed', row.publishOnSaveError)}`}
+                  {row.valuesToChoose ? ` ${t('refusal.resourceValuesToChoose')}`
+                    : row.publishOnSaveError && ` ${t('projects.repositoryResources.settings.onSaveFailed', row.publishOnSaveError)}`}
                 </span>
                 <button
                   type="button"
@@ -841,7 +866,7 @@ export function ProjectRepositoryResourcesPanel({ projectId, onAttentionChange, 
               bundles={shownBundles}
               busyPath={bundleBusy ?? (busyKey?.startsWith('bundle:') ? busyKey.slice('bundle:'.length) : null)}
               onImport={bundle => { void importBundle(bundle); }}
-              onUpdate={(bundle, mode) => onImportWorkflowBundle?.({ project_id: projectId, path: bundle.path, update_copy: mode })}
+              onUpdate={(bundle, mode) => { void importBundle(bundle, mode); }}
               {...(canWrite ? { onPublish: (bundle: RepositoryBundle, overwrite: boolean) => { void publishBundle(bundle, overwrite); } } : {})}
               onOpenCopy={bundle => onOpenBundleCopy?.(bundle)}
             />
@@ -923,6 +948,16 @@ export function ProjectRepositoryResourcesPanel({ projectId, onAttentionChange, 
           {...(onAddKey === undefined ? {} : { onAddKey })}
           onClose={() => setSheet(null)}
         />
+      )}
+      {valuesOf && (
+        <Dialog open onClose={() => setValuesOf(null)} title={valuesOf.row.name} size="sm" data-testid="repository-values"
+          footer={<>
+            <Button disabled={busyKey !== null} onClick={() => setValuesOf(null)}>{t('common.cancel')}</Button>
+            <Button disabled={busyKey !== null} onClick={() => { void publishValues(true); }}>{t('projects.repositoryResources.values.keep')}</Button>
+            <Button variant="primary" disabled={busyKey !== null} onClick={() => { void publishValues(false); }}>{t('projects.repositoryResources.values.remove')}</Button>
+          </>}>
+          <p>{t('refusal.resourceValuesToChoose')}</p>
+        </Dialog>
       )}
       {migrationOpen && (
         <RepositorySkillMigration

@@ -928,8 +928,20 @@ pub fn add_live_page_dataset(
         ensure_dataset_write_fits(&dataset.name, initial)?;
     }
     let tx = conn.unchecked_transaction()?;
+    let added = add_live_page_dataset_in(&tx, page_id, dataset)?;
+    tx.commit()?;
+    Ok(added)
+}
+
+/// [`add_live_page_dataset`] inside the caller's transaction, once it is checked.
+pub fn add_live_page_dataset_in(
+    tx: &Connection,
+    page_id: &str,
+    dataset: &CreateLivePageDataset,
+) -> Result<LivePageDataset> {
+    let max_points = dataset.max_points.unwrap_or(50_000);
     let canonical_page_id =
-        resolve_live_page_id(&tx, page_id)?.ok_or_else(|| anyhow!("Artifact not found"))?;
+        resolve_live_page_id(tx, page_id)?.ok_or_else(|| anyhow!("Artifact not found"))?;
 
     let existing = tx
         .query_row(
@@ -1006,8 +1018,7 @@ pub fn add_live_page_dataset(
         }
     }
     // No journal row describes an added dataset: readers take the full state.
-    datasets::bump_data_revision(&tx, &canonical_page_id)?;
-    tx.commit()?;
+    datasets::bump_data_revision(tx, &canonical_page_id)?;
 
     Ok(LivePageDataset {
         id: dataset_id,
@@ -1255,6 +1266,23 @@ pub fn publish_live_page(
         points_removed,
         published_at,
     })
+}
+
+/// The points of a dataset past what it declares it keeps are removed.
+pub(in crate::db) fn keep_within_limits(
+    conn: &Connection,
+    page_id: &str,
+    name: &str,
+) -> Result<()> {
+    let dataset = conn.query_row(
+        "SELECT id, page_id, name, kind, current_json, schema_json,
+                max_points, max_age_days, updated_at
+           FROM live_page_datasets WHERE page_id = ?1 AND name = ?2",
+        params![page_id, name],
+        map_dataset,
+    )?;
+    enforce_retention(conn, &dataset)?;
+    Ok(())
 }
 
 fn enforce_retention(conn: &Connection, dataset: &LivePageDataset) -> Result<usize> {

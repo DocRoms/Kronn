@@ -76,7 +76,7 @@ pub fn export_page(conn: &Connection, id: &str) -> Result<ArtifactBundlePage> {
 /// The page as an Artifact file carries it: its datasets keep their name,
 /// kind, schema and limits, never their snapshot or points. Those are the
 /// data the page published (API answers, names, links), not its definition.
-pub(crate) fn export_bare_page(conn: &Connection, id: &str) -> Result<ArtifactBundlePage> {
+pub fn export_bare_page(conn: &Connection, id: &str) -> Result<ArtifactBundlePage> {
     read_page(conn, id, false)
 }
 
@@ -122,29 +122,7 @@ fn read_page(conn: &Connection, id: &str, with_data: bool) -> Result<ArtifactBun
     let mut datasets = Vec::with_capacity(definitions.len());
     for dataset in definitions {
         let points = if with_data && dataset.kind == LivePageDatasetKind::TimeSeries {
-            let mut statement = conn.prepare(
-                "SELECT observed_at, payload_json, dedupe_key FROM live_page_dataset_points
-                 WHERE dataset_id = ?1 ORDER BY observed_at, rowid",
-            )?;
-            let rows = statement
-                .query_map([&dataset.id], |row| {
-                    Ok((
-                        row.get::<_, String>(0)?,
-                        row.get::<_, String>(1)?,
-                        row.get::<_, Option<String>>(2)?,
-                    ))
-                })?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            rows.into_iter()
-                .map(|(observed_at, payload, dedupe_key)| {
-                    Ok(ArtifactBundlePoint {
-                        observed_at: chrono::DateTime::parse_from_rfc3339(&observed_at)?
-                            .with_timezone(&Utc),
-                        payload: serde_json::from_str(&payload)?,
-                        dedupe_key,
-                    })
-                })
-                .collect::<Result<Vec<_>>>()?
+            crate::db::data_export::points(conn, &dataset.id)?
         } else {
             Vec::new()
         };
@@ -231,7 +209,7 @@ pub fn export_bundle_within(
     follow_cited: bool,
     limits: crate::core::export_graph::Limits,
 ) -> Result<ArtifactBundle> {
-    export_bundle_masked(conn, id, excluded, follow_cited, limits).map(|(bundle, _)| bundle)
+    export_bundle_masked(conn, id, excluded, follow_cited, limits, None).map(|(bundle, _)| bundle)
 }
 
 /// [`export_bundle_within`], with what its masks took out (KT-2580).
@@ -241,6 +219,7 @@ pub(crate) fn export_bundle_masked(
     excluded: &BTreeSet<String>,
     follow_cited: bool,
     limits: crate::core::export_graph::Limits,
+    data: Option<&[crate::models::ExportDataChoice]>,
 ) -> Result<(ArtifactBundle, crate::core::export_keep::Originals)> {
     use crate::core::export_graph::{admit_all, walk, Key, Loaded, Walk};
     use crate::core::export_report as report;
@@ -416,7 +395,17 @@ pub(crate) fn export_bundle_masked(
             }
         }
     }
-    let artifact = artifact.ok_or_else(|| anyhow!("Artifact not found: {id}"))?;
+    let mut artifact = artifact.ok_or_else(|| anyhow!("Artifact not found: {id}"))?;
+    for page in std::iter::once(&mut artifact).chain(pages.values_mut()) {
+        for dataset in &mut page.datasets {
+            let read = crate::db::data_export::read(conn, &page.id, &dataset.name, data)?;
+            dataset.schema = read.schema;
+            dataset.has_current = read.current.is_some();
+            dataset.current = read.current.unwrap_or_default();
+            dataset.points = read.points;
+            dataset.updated_at = read.updated_at.unwrap_or(dataset.updated_at);
+        }
+    }
     let mut redacted_fields = Vec::new();
     let mut workflows: Vec<_> = workflows.into_values().collect();
     let mut quick_apis: Vec<_> = quick_apis.into_values().collect();
@@ -478,6 +467,30 @@ pub(crate) fn export_bundle_masked(
         conn,
         crate::models::ProjectRepositoryResourceKind::Artifact,
         &root_id,
+        &{
+            use crate::db::resource_identities::CopyKind;
+            let pages = referenced_artifacts
+                .iter()
+                .map(|p| (CopyKind::Page, p.id.clone()));
+            pages
+                .chain(workflows.iter().map(|w| (CopyKind::Workflow, w.id.clone())))
+                .chain(
+                    quick_prompts
+                        .iter()
+                        .map(|q| (CopyKind::QuickPrompt, q.id.clone())),
+                )
+                .chain(
+                    quick_apis
+                        .iter()
+                        .map(|q| (CopyKind::QuickApi, q.id.clone())),
+                )
+                .chain(
+                    quick_execs
+                        .iter()
+                        .map(|q| (CopyKind::QuickExec, q.id.clone())),
+                )
+                .collect::<Vec<_>>()
+        },
         exported_at,
     )?;
     let bundle = ArtifactBundle {
@@ -537,11 +550,19 @@ pub(crate) async fn masked_bundle(
 ) -> Result<(ArtifactBundle, crate::core::export_keep::Originals)> {
     let excluded = query.excluded();
     let follow_cited = query.follows_cited();
+    let data = query.data.clone();
     state
         .db
         .with_dedicated_read_conn(move |conn| {
             let tx = conn.unchecked_transaction()?;
-            let made = export_bundle_masked(&tx, &id, &excluded, follow_cited, ARTIFACT_LIMITS)?;
+            let made = export_bundle_masked(
+                &tx,
+                &id,
+                &excluded,
+                follow_cited,
+                ARTIFACT_LIMITS,
+                data.as_deref(),
+            )?;
             crate::db::repository_bundles::exported_as(&serde_json::to_value(&made.0)?, "artifact");
             Ok(made)
         })
@@ -777,6 +798,9 @@ files: Vec::new(), media: false, };
                 connection_choices: choices,
                 bundle_origin: None,
                 names: vec![],
+                data_choices: Vec::new(),
+                update_copy: None,
+                update_seen: None,
             };
         let axum::Json(preview) = import::preview(
             axum::extract::State(target.clone()),
@@ -920,6 +944,9 @@ files: Vec::new(), media: false, };
             connection_choices: choices,
             bundle_origin: None,
             names: vec![],
+            data_choices: Vec::new(),
+            update_copy: None,
+            update_seen: None,
         }
     }
 
@@ -1500,6 +1527,9 @@ files: Vec::new(), media: false, };
             connection_choices: vec![],
             bundle_origin: None,
             names: vec![],
+            data_choices: Vec::new(),
+            update_copy: None,
+            update_seen: None,
         };
         let axum::Json(preview) = import::preview(
             axum::extract::State(target.clone()),
@@ -1640,6 +1670,9 @@ files: Vec::new(), media: false, };
             connection_choices: vec![],
             bundle_origin: None,
             names: vec![],
+            data_choices: Vec::new(),
+            update_copy: None,
+            update_seen: None,
         };
         let axum::Json(preview) = import::preview(
             axum::extract::State(target.clone()),

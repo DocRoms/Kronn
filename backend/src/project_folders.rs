@@ -36,6 +36,7 @@ pub mod core {
 pub mod db {
     pub use kronn_artifacts::db::{
         discussion_actions, kronn_action_engine, live_page_action_trusts, live_page_actions,
+        live_page_approvals,
     };
     pub use kronn_documents::db::audit_validation;
     pub use kronn_l2::db::*;

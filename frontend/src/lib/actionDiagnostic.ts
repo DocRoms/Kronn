@@ -1,3 +1,4 @@
+import type { LivePageActionTrustRefusal } from '../types/generated';
 import { ApiRequestError } from './apiRequestError';
 
 type T = (key: string, ...args: (string | number)[]) => string;
@@ -27,4 +28,12 @@ export type ActionDiagnosticCode = typeof DIAGNOSTIC_CODES[number];
 export function actionDiagnosticCode(diagnostic: string | null | undefined): ActionDiagnosticCode | null {
   const code = diagnostic?.split(':', 1)[0].trim() ?? '';
   return (DIAGNOSTIC_CODES as readonly string[]).includes(code) ? code as ActionDiagnosticCode : null;
+}
+
+const TRUST_REFUSAL = /trusted launch refused: ([a-z_]+)/;
+
+/** Why the server did not launch without a card; `null` for any other error. */
+export function trustRefusal(cause: unknown): LivePageActionTrustRefusal | null {
+  const code = TRUST_REFUSAL.exec(cause instanceof Error ? cause.message : String(cause))?.[1];
+  return (code ?? null) as LivePageActionTrustRefusal | null;
 }

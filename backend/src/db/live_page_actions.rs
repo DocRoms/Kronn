@@ -124,9 +124,14 @@ pub struct LaunchLivePageActionRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub trusted: Option<bool>,
+    /// The approval this launch is under, when its card has just given it: another one,
+    /// given meanwhile, is not what the person agreed to (KT-2774).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub approval_id: Option<String>,
 }
 
-crate::debug_without_secrets!(LaunchLivePageActionRequest { bindings, step_agents, trusted; masked: variables });
+crate::debug_without_secrets!(LaunchLivePageActionRequest { bindings, step_agents, trusted, approval_id; masked: variables });
 
 pub enum LivePageActionClaimOutcome {
     Claimed {
@@ -221,6 +226,7 @@ pub fn ingest_page_actions(
                 let values = match discussion_actions::resolved_values(
                     &contract.variables,
                     fence.values,
+                    fence.fields,
                     true,
                 ) {
                     Ok(values) => values,

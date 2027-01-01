@@ -26,6 +26,13 @@ export type AcceptAuditStepResponse = { step: number, accepted_by: string, accep
 remaining_failed: Array<number>, };
 
 /**
+ * The formats a person accepted with the file they downloaded.
+ */
+export type AcceptDataFormats = { formats: Array<AcceptedDataFormat>, };
+
+export type AcceptedDataFormat = { choice: ExportDataChoice, seen: string, };
+
+/**
  * `POST /api/projects/:id/citation-drift/acknowledge` body: the doc whose
  * citations were checked by hand and still hold.
  */
@@ -139,7 +146,11 @@ last_activity_at?: string,
  * decision taken from this row pins it (`gate_step`), so a later Gate is
  * never decided in its place.
  */
-waiting_step?: string, };
+waiting_step?: string,
+/**
+ * Which wait that is: the same Gate reached again is another one (KT-2774).
+ */
+wait_id?: string, };
 
 export type ActiveWorkflowStep = { agent_type: AgentType, started_at: string,
 /**
@@ -1191,7 +1202,7 @@ export type ArtifactImportApiReview = { method: string | null, endpoint: string,
 
 export type ArtifactImportChoice = { kind: ArtifactResourceKind, source_id: string, action: ArtifactImportAction, target_id: string | null, };
 
-export type ArtifactImportDisposition = "create" | "reuse" | "conflict";
+export type ArtifactImportDisposition = "create" | "reuse" | "update" | "conflict";
 
 export type ArtifactImportEmbedOrigin = { origin: string,
 /**
@@ -1201,7 +1212,7 @@ already_allowed: boolean, };
 
 export type ArtifactImportEntry = { kind: ArtifactResourceKind, source_id: string, name: string, disposition: ArtifactImportDisposition, existing_id: string | null,
 /**
- * UI translation key suffix: missing, identical, changed, retargeted, chosen.
+ * UI translation key suffix: missing, identical, changed, retargeted, chosen, update.
  */
 reason: string, quick_exec?: ArtifactImportExecReview, quick_api?: ArtifactImportApiReview,
 /**
@@ -1210,7 +1221,13 @@ reason: string, quick_exec?: ArtifactImportExecReview, quick_api?: ArtifactImpor
  */
 suggested_name?: string, };
 
-export type ArtifactImportExecReview = { command: string, args: Array<string>, approved: boolean, };
+export type ArtifactImportExecLine = { command: string, args: Array<string>, };
+
+export type ArtifactImportExecReview = { command: string, args: Array<string>, approved: boolean,
+/**
+ * The line an update replaces.
+ */
+previous?: ArtifactImportExecLine, };
 
 /**
  * KT-2324 — the name a created Artifact or workflow takes instead of the
@@ -1240,7 +1257,19 @@ connections: Array<ConnectionImportNeed>,
  * KT-2206 — ids of bundled objects pasted in a step's text (a script,
  * a prompt, a JsonData payload) that the import rewrites to the copies.
  */
-pasted_ids_replaced: number, };
+pasted_ids_replaced: number,
+/**
+ * KT-2313 — the copy of this Artifact already here.
+ */
+existing_copy?: ImportCopy,
+/**
+ * KT-1820 — the data with values on both sides.
+ */
+data: Array<ImportedData>, empty_data: Array<EmptyImportedData>,
+/**
+ * KT-2523 — its `js/kronn/core.js` is not the one of this Kronn: it is not kept.
+ */
+page_runtime_left_out?: boolean, };
 
 export type ArtifactImportRequest = { content: string, project_id?: string | null, choices?: Array<ArtifactImportChoice>,
 /**
@@ -1272,9 +1301,22 @@ connection_choices?: Array<ConnectionImportChoice>,
 bundle_origin?: RepositoryBundleOrigin,
 /**
  * KT-2324 — the names the created Artifact and workflows take; a created
- * resource left out keeps the file's name.
+ * resource left out keeps the file's name, or the preview's `suggested_name`.
  */
-names?: Array<ArtifactImportName>, };
+names?: Array<ArtifactImportName>,
+/**
+ * KT-2313 — rewrites the copy this Kronn already has of the Artifact, and those the
+ * import made beside it, instead of adding new ones.
+ */
+update_copy?: BundleCopyUpdate,
+/**
+ * KT-1820 — with `update_copy`: the values already here stay without a choice.
+ */
+data_choices?: Array<DataImportChoice>,
+/**
+ * With `update_copy`, to import: `existing_copy.seen` of the preview.
+ */
+update_seen?: string, };
 
 export type ArtifactImportResult = { artifact: LivePage, entries: Array<ArtifactImportEntry>, skills: Array<SkillImportDecision>,
 /**
@@ -1302,7 +1344,15 @@ connection_notes: Array<ConnectionImportNote>,
  * an id a text names that a directive and a profile received apart
  * (KT-1843).
  */
-warnings: Array<ArtifactImportWarning>, };
+warnings: Array<ArtifactImportWarning>,
+/**
+ * The workflows this update disabled: a person reviews what changed (KT-2313).
+ */
+disabled: Array<string>,
+/**
+ * What the export no longer holds, disabled and left to delete.
+ */
+dropped: Array<ImportDropped>, };
 
 export type ArtifactImportWarning = { kind: string, id: string, };
 
@@ -2119,7 +2169,11 @@ sub_workflow_ids: Array<string>,
  * KT-2339 — for a schedule Kronn paused, the disabled sub-workflow its
  * runs stop on, read at the listing.
  */
-disabled_sub_workflow?: DisabledSubWorkflow, };
+disabled_sub_workflow?: DisabledSubWorkflow,
+/**
+ * The version a person last had is kept: the review shows what changed since.
+ */
+kept_version?: boolean, };
 
 /**
  * Auto-trigger regex buckets declared in a skill's frontmatter YAML.
@@ -4073,6 +4127,38 @@ test_endpoint?: string, };
 
 export type DailyUsage = { date: string, tokens: number, cost: CostAggregate, anthropic: number, openai: number, google: number, mistral: number, amazon: number, github: number, };
 
+export type DataFiller = { workflow: string, step: string, };
+
+/**
+ * What becomes of the values an Artifact already has when a file brings others (KT-1820).
+ */
+export type DataImportAction = "keep" | "merge" | "replace";
+
+export type DataImportChoice = {
+/**
+ * The page as the file names it.
+ */
+page_id: string, dataset: string, action: DataImportAction,
+/**
+ * The field that names each record of a merged list.
+ */
+key?: string,
+/**
+ * The values here the person was shown (`ImportedData.seen`). Needed to merge or replace:
+ * those published since are never lost unseen.
+ */
+seen?: string, };
+
+export type DataMerge = {
+/**
+ * For a list, the field that names each record.
+ */
+key?: string, added: number, replaced: number,
+/**
+ * Points past what the dataset keeps, gone once both are together.
+ */
+dropped: number, };
+
 /**
  * KT-2142 — the database section of the disk report.
  */
@@ -4097,6 +4183,8 @@ largest_workflows: Array<WorkflowStorage>,
  * Uncompacted runs by what keeps their outputs, heaviest first.
  */
 holds: Array<RetentionHold>, retention: RunRetentionView, progress: RetentionProgress, };
+
+export type DatasetRefreshRefusal = "not_found" | "no_producer" | "multiple_producers" | "missing_variables" | "busy" | "failed";
 
 /**
  * Result of a `POST /api/db/backup` call. The frontend surfaces the
@@ -4265,6 +4353,31 @@ model?: string,
 connection_id?: string, };
 
 export type DecideKind = "noul" | "choice" | "score";
+
+/**
+ * `POST /api/pages/{id}/gate-decisions`: what a page asked with `kronn.gates.decide`.
+ */
+export type DecidePageGateRequest = { run_id: string,
+/**
+ * The Gate the page showed as waiting.
+ */
+gate_step: string,
+/**
+ * The revision of the page that asks.
+ */
+page_revision_id: string,
+/**
+ * The `wait_id` of the run as the page saw it. Without it a person confirms.
+ */
+wait_id?: string, decision: string, comment?: string,
+/**
+ * The `seen` of the card a person has just confirmed.
+ */
+confirmed?: string,
+/**
+ * With `confirmed`: this answer to this Gate needs no card from now on.
+ */
+remember?: boolean, };
 
 /**
  * One typed question. Its answer becomes the signal `<id>_<answer>`.
@@ -4966,7 +5079,11 @@ export type DiscussionActionValue = { name: string, label: string, placeholder: 
  * declaration: whether a `project_env`/`kronn_context` value may be
  * optionally overridden at launch instead of always being read-only.
  */
-allow_manual_override: boolean, provenance: DiscussionActionValueProvenance, value?: string, source_ref?: string, suggested_by?: string, suggested_value?: string, };
+allow_manual_override: boolean, provenance: DiscussionActionValueProvenance, value?: string, source_ref?: string, suggested_by?: string, suggested_value?: string,
+/**
+ * KT-2307 — the button does not ask for it: shown with its default, never a field.
+ */
+unlisted?: boolean, };
 
 export type DiscussionActionValueProvenance = "user_input" | "agent_suggestion" | "kronn_context" | "project_env" | "dynamic_binding";
 
@@ -5954,6 +6071,15 @@ explicit: boolean, };
 export type EmbedOriginsChange = { add: Array<string>, remove: Array<string>, };
 
 /**
+ * A dataset that has no value once the file is imported, and what fills it.
+ */
+export type EmptyImportedData = { page_id: string, page_title: string, dataset: string,
+/**
+ * None: the page itself, an agent or a person.
+ */
+filled_by: Array<DataFiller>, };
+
+/**
  * One endpoint that keeps failing the same way, for the plugin's spec health.
  */
 export type EndpointDrift = { plugin_slug: string, endpoint_path: string,
@@ -6171,6 +6297,19 @@ quality?: number | null,
 seamless?: boolean | null, };
 
 /**
+ * What an export carries of one dataset (KT-1820).
+ */
+export type ExportDataChoice = { page_id: string, dataset: string,
+/**
+ * Its values leave with the file.
+ */
+values: boolean,
+/**
+ * The objects of its format whose keys are data: the file names none of them.
+ */
+maps: Array<string>, };
+
+/**
  * One masked value of an export, by its place: never the value.
  */
 export type ExportKeepChoice = {
@@ -6246,7 +6385,11 @@ filename: string, content: string,
 /**
  * Keeping a value takes the code of an authenticator.
  */
-enrolled: boolean, choices: Array<ExportKeepChoice>,
+enrolled: boolean,
+/**
+ * KT-1820 — the datasets of the file, for the person to choose which leave with values.
+ */
+data: Array<ExportedData>, choices: Array<ExportKeepChoice>,
 /**
  * The texts a choice opens, every value in them masked.
  */
@@ -6280,7 +6423,7 @@ include?: Array<string>,
 /**
  * The entries of `ExportKeepOffer::choices` to keep.
  */
-keep?: Array<string>, };
+keep?: Array<string>, data?: Array<ExportDataChoice>, };
 
 /**
  * One value a configuration-only export withheld.
@@ -6310,6 +6453,29 @@ export type ExportPluginBundleRequest = { config_ids: Array<string>, include_val
  * The JSON type of a withheld value, so the typed value goes back as one.
  */
 export type ExportValueType = "text" | "number" | "boolean";
+
+/**
+ * A dataset of an export, as the file carries it.
+ */
+export type ExportedData = { page_id: string, page_title: string, dataset: string, kind: LivePageDatasetKind,
+/**
+ * Its format was declared; else Kronn read it from the values.
+ */
+declared: boolean, fields: Array<ExportedDataField>,
+/**
+ * Names the format shown.
+ */
+seen: string, filled: boolean, points: number, bytes: number,
+/**
+ * The file carries its values.
+ */
+values: boolean, };
+
+export type ExportedDataField = {
+/**
+ * Its names joined by `/`, `*` for an item of a list or of a map; empty for the whole.
+ */
+path: string, types: Array<string>, map: boolean, };
 
 export type ExportedGraph = { id: string, version: SavedGraph,
 /**
@@ -6908,9 +7074,44 @@ export type ImportBundlePreview = { bundle_id: string, already_imported: boolean
  */
 legacy: boolean, plugins: Array<ImportPreviewPlugin>, };
 
+/**
+ * The workflow or the Artifact of this Kronn an import is of (KT-2202).
+ */
+export type ImportCopy = { id: string, name: string, status: ProjectRepositoryResourceStatus,
+/**
+ * Updating it replaces something: the person confirms first.
+ */
+to_confirm: boolean,
+/**
+ * Sent back to update it: void once it, or the one an import finds, is another.
+ */
+seen: string,
+/**
+ * Where the copy comes from when it is not where this export does: the path of a
+ * repository bundle, empty for a file.
+ */
+other_origin?: string,
+/**
+ * The export at this path is now of another one.
+ */
+other_identity: boolean,
+/**
+ * The copies made beside it that changed here: an update replaces them too.
+ */
+changed_children: Array<string>,
+/**
+ * What an import made beside it and the export no longer holds (#953).
+ */
+dropped: Array<ImportDropped>, };
+
 export type ImportDiscussionReport = { discussion_id: string, source_discussion_id: string, already_imported: boolean, imported_messages: number, imported_attachments: number, imported_revision_events: number, imported_tasks: number, imported_task_events: number, warnings: Array<string>, conflicts: Array<string>, };
 
 export type ImportDiscussionRequest = { content: string, project_id?: string | null, };
+
+/**
+ * A copy its export no longer holds. An update disables it; only a person deletes it.
+ */
+export type ImportDropped = { kind: ArtifactResourceKind, id: string, name: string, };
 
 export type ImportPluginBundleReport = { bundle_id: string, already_imported: boolean, imported_config_ids: Array<string>,
 /**
@@ -7020,6 +7221,10 @@ bundle_origin?: RepositoryBundleOrigin,
  */
 update_copy?: BundleCopyUpdate,
 /**
+ * KT-1820 — with `update_copy`: the values already here stay without a choice.
+ */
+data_choices?: Array<DataImportChoice>,
+/**
  * With `update_copy`: `existing_copy.seen` of the preview, so what is replaced is what was
  * shown.
  */
@@ -7119,6 +7324,19 @@ dedup_key: string, title: string,
  * The one line that must survive being read at a glance.
  */
 highlight: string, context?: string | null, impact: string, action_required: ImportantAction, references: ImportantReferences, };
+
+/**
+ * A dataset with values both here and in the file.
+ */
+export type ImportedData = { page_id: string, page_title: string, dataset: string, kind: LivePageDatasetKind,
+/**
+ * The ways to merge both; none when nothing tells their records apart.
+ */
+merges: Array<DataMerge>,
+/**
+ * Names the values here.
+ */
+seen: string, };
 
 export type ImportedPluginConfig = { config_id: string, server_id: string, label: string, server_name: string,
 /**
@@ -7524,7 +7742,12 @@ step_agents?: { [key in string]: StepAgentOverride },
  * Launch without a card, under the action's human approval (KT-1029).
  * Refused unless that approval matches the action as it stands.
  */
-trusted?: boolean, };
+trusted?: boolean,
+/**
+ * The approval this launch is under, when its card has just given it: another one,
+ * given meanwhile, is not what the person agreed to (KT-2774).
+ */
+approval_id?: string, };
 
 /**
  * The versioned, backward-compatible wire response for a single-task launch —
@@ -7832,12 +8055,16 @@ approval_id: string, approved_at: string, invalidated_at: string | null, invalid
  * Why an action cannot be (or no longer is) trusted. Serialized as a stable
  * code the UI translates.
  */
-export type LivePageActionTrustRefusal = "not_workflow" | "not_launchable" | "stale_source" | "target_missing" | "workflow_disabled" | "agent_step" | "agent_context" | "unpinned_dependency" | "user_input" | "secret_value" | "cross_project" | "changed" | "not_trusted" | "rate_limited";
+export type LivePageActionTrustRefusal = "not_workflow" | "not_launchable" | "stale_source" | "target_missing" | "workflow_disabled" | "agent_step" | "workflow_chain" | "computed_target" | "agent_context" | "unpinned_dependency" | "user_input" | "secret_value" | "cross_project" | "changed" | "not_trusted" | "rate_limited";
 
 /**
  * One current offer of a Page, as the trust panel and the click path read it.
  */
 export type LivePageActionTrustState = { action_id: string, action_ref: string, target_name: string,
+/**
+ * The other workflows a click also runs, by name (KT-2308).
+ */
+also_runs: Array<string>,
 /**
  * What a human approves now; `None` when the action is not eligible.
  */
@@ -7846,6 +8073,25 @@ fingerprint: string | null, refusal: LivePageActionTrustRefusal | null, trust: L
  * True only when a valid approval matches the current fingerprint.
  */
 active: boolean, };
+
+export type LivePageApproval = { id: string, kind: LivePageApprovalKind,
+/**
+ * The data of a refresh, the step of a Gate.
+ */
+subject: string,
+/**
+ * The answer of a Gate; empty for a refresh.
+ */
+decision: string, workflow_id: string, workflow_name: string, approved_at: string,
+/**
+ * The project whose runs a Gate's approval covers.
+ */
+project_name?: string, };
+
+/**
+ * What a person let a page do again without its card (KT-2774).
+ */
+export type LivePageApprovalKind = "refresh" | "gate";
 
 /**
  * `GET /api/pages/{id}/data`: what an open view needs to catch up with the
@@ -7860,6 +8106,20 @@ export type LivePageDataset = { id: string, page_id: string, name: string, kind:
 export type LivePageDatasetKind = "snapshot" | "time_series" | "collection";
 
 export type LivePageDatasetPoint = { id: string, dataset_id: string, observed_at: string, payload: any, workflow_run_id: string | null, };
+
+export type LivePageDatasetRefresh = { "state": "launched", run_id: string, } | { "state": "confirm", workflow_name: string, seen: string,
+/**
+ * The other workflows it runs, by name.
+ */
+also_runs: Array<string>,
+/**
+ * Whether the card may offer not to ask again (KT-2774).
+ */
+can_remember: boolean,
+/**
+ * Why it may not: a reason of the buttons' approvals.
+ */
+always_asks?: string, } | { "state": "refused", reason: DatasetRefreshRefusal, message: string, };
 
 export type LivePageDatasetSplit = { name: string,
 /**
@@ -9647,6 +9907,16 @@ export type PacingRegime = "hot" | "cold";
 
 export type PacingState = { regime: PacingRegime, next_delay_seconds: number, attention_until?: string, };
 
+export type PageGateDecision = { "state": "decided", new_status: RunStatus, } | { "state": "confirm", workflow_name: string,
+/**
+ * The project of the run, for a page that decides in all of them.
+ */
+project_name?: string, seen: string,
+/**
+ * Whether the card may offer not to ask again.
+ */
+can_remember: boolean, };
+
 /**
  * Pagination strategy for an `ApiCall` step. `Auto` covers the three most
  * common REST patterns; explicit variants let advanced users hardcode the
@@ -10638,6 +10908,10 @@ skills_unresolved?: Array<string>,
  */
 publish_on_save_error?: string,
 /**
+ * KT-1820 — its files hold values of its data, and nobody said whether they should.
+ */
+values_to_choose?: boolean,
+/**
  * The README beside it, when a transfer should say something of it.
  */
 readme?: RepositoryReadmeNote, };
@@ -11163,7 +11437,12 @@ export type PublishProjectRepositoryResourceRequest = { kind: ProjectRepositoryR
 /**
  * Required when the repository side also moved since the baseline.
  */
-overwrite_repository_changes?: boolean, };
+overwrite_repository_changes?: boolean,
+/**
+ * KT-1820 — whether the files keep the values of the data they already hold
+ * (`values_to_choose`). Without an answer, such an Artifact is not published.
+ */
+carry_values?: boolean, };
 
 /**
  * `POST /api/projects/{id}/repository-bundles/publish`: writes the version of this Kronn
@@ -11675,6 +11954,20 @@ restored_from_files: number,
  * never approved, to be corrected in their configuration.
  */
 invalid_env: Array<string>, };
+
+/**
+ * `POST /api/pages/{id}/datasets/{name}/refresh`: what a page asked with
+ * `kronn.data.refresh(name)` (KT-2523).
+ */
+export type RefreshLivePageDatasetRequest = {
+/**
+ * The `seen` of the card a person has just confirmed.
+ */
+confirmed?: string,
+/**
+ * KT-2774 — with `confirmed`: the next one needs no card.
+ */
+remember?: boolean, };
 
 export type RefreshModelCatalogRequest = { runtime_target_id: string, agent_type: AgentType, force?: boolean, };
 
@@ -17076,7 +17369,11 @@ files?: Array<ArtifactBundleFile>,
  */
 media?: boolean, };
 
-export type WorkflowExportPageDataset = { name: string, kind: LivePageDatasetKind, schema: any, max_points: number, max_age_days: number | null, };
+export type WorkflowExportPageDataset = { name: string, kind: LivePageDatasetKind, schema: any, max_points: number, max_age_days: number | null,
+/**
+ * KT-1820 — its values, only when the person who exported it asked for them.
+ */
+has_current?: boolean, current?: any, points?: Array<ArtifactBundlePoint>, };
 
 export type WorkflowFieldChange = { field: string,
 /**
@@ -17131,32 +17428,6 @@ texts: { [key in string]: string }, revisions: Array<ArchivedWorkflowRevision>,
 seal?: string, };
 
 /**
- * The workflow of this Kronn an import is of (KT-2202).
- */
-export type WorkflowImportCopy = { id: string, name: string, status: ProjectRepositoryResourceStatus,
-/**
- * Updating it replaces something: the person confirms first.
- */
-to_confirm: boolean,
-/**
- * Sent back to update it: void once it, or the one an import finds, is another.
- */
-seen: string,
-/**
- * Where the copy comes from when it is not where this export does: the path of a
- * repository bundle, empty for a file.
- */
-other_origin?: string,
-/**
- * The export at this path is now of another workflow.
- */
-other_identity: boolean,
-/**
- * `false` when the export carries other resources: only a new copy then (#953).
- */
-updatable: boolean, };
-
-/**
  * What `POST /api/workflows/import` would do with the file's skills
  * (KT-1446), for the import dialog.
  */
@@ -17182,7 +17453,15 @@ pasted_ids_replaced: number,
 /**
  * KT-2202 — the copy of this workflow already here.
  */
-existing_copy?: WorkflowImportCopy, };
+existing_copy?: ImportCopy,
+/**
+ * KT-1820 — the data with values on both sides.
+ */
+data: Array<ImportedData>, empty_data: Array<EmptyImportedData>,
+/**
+ * KT-2523 — the `js/kronn/core.js` of a page is not the one of this Kronn: it is not kept.
+ */
+page_runtime_left_out?: boolean, };
 
 /**
  * Which projects a multi-project workflow serves (KT-851).

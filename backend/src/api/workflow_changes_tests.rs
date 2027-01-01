@@ -311,3 +311,17 @@ fn an_added_a_moved_and_a_renamed_step_are_told_apart() {
         ]
     );
 }
+
+#[test]
+fn a_script_is_compared_line_by_line() {
+    let args = |limit: u8| {
+        text(&serde_json::json!([
+            "-c",
+            format!("import json\nLIMIT = {limit}\n")
+        ]))
+    };
+    let (before, after) = (args(10).unwrap(), args(50).unwrap());
+    let differ = before.lines().zip(after.lines()).filter(|(a, b)| a != b);
+    assert_eq!(differ.collect::<Vec<_>>(), [("LIMIT = 10", "LIMIT = 50")]);
+    assert_eq!(text(&serde_json::json!(["-l"])).unwrap(), "[\n  \"-l\"\n]");
+}

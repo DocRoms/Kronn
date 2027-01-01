@@ -57,6 +57,9 @@ pub const CONFIRM_HEADER: &str = "x-kronn-confirm";
 /// Largest JSON body read to look for a `kronn_confirm` field.
 const PEEK_LIMIT: usize = 1024 * 1024;
 
+/// The most [`read_out`] reads of a refused body.
+const READ_OUT_LIMIT: usize = 512 * 1024 * 1024;
+
 /// Set by the bridge gate on a bridge-token request that reached a protected
 /// route outside the bridge list because it carries a code or a grant.
 #[derive(Debug, Clone, Copy)]
@@ -451,6 +454,23 @@ pub async fn close_code_window(headers: HeaderMap) -> Json<ApiResponse<bool>> {
     Json(ApiResponse::ok(true))
 }
 
+/// Reads a refused body to its end, keeping nothing: closed in the middle of it, the connection
+/// breaks on the caller before the refusal is read (an Artifact of several MB, KT-1820).
+async fn read_out(body: axum::body::Body) {
+    use futures::StreamExt;
+    let mut left = READ_OUT_LIMIT;
+    let mut frames = body.into_data_stream();
+    let read = async {
+        while let Some(Ok(frame)) = frames.next().await {
+            left = left.saturating_sub(frame.len());
+            if left == 0 {
+                break;
+            }
+        }
+    };
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(20), read).await;
+}
+
 /// The gate. A protected route of an instance with no enrolment is untouched.
 pub async fn strong_gate(State(state): State<AppState>, request: Request, next: Next) -> Response {
     let method = request.method().as_str().to_owned();
@@ -521,6 +541,9 @@ pub async fn strong_gate(State(state): State<AppState>, request: Request, next: 
     let target = strong::target_of(&method, &path);
     let trusted = may_present_proof(&parts.extensions);
     if let Err(refused) = spend(&state, &presented, binding, &target, trusted).await {
+        if trusted {
+            read_out(body).await;
+        }
         return refused;
     }
     parts.extensions.insert(presented);

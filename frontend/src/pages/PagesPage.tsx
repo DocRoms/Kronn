@@ -45,6 +45,7 @@ import { LivePageSlugEditor } from '../components/LivePageSlugEditor';
 import { LivePageDatasetControls, LivePageDatasetUsageLine } from '../components/LivePageDatasetControls';
 import { RunStatusCard } from '../components/RunStatusCard';
 import { LivePageActionOverlay } from '../components/LivePageActionOverlay';
+import { useLivePageApprovals } from '../hooks/useLivePageApprovals';
 import { LivePageTrustedActions } from '../components/LivePageTrustedActions';
 import { DisabledWorkflowsReview } from '../components/workflows/DisabledWorkflowsReview';
 import { LivePageHistory, LivePageHistoryBadge } from '../components/LivePageHistory';
@@ -55,6 +56,7 @@ import { LivePageEmbedOverlay } from '../components/LivePageEmbedOverlay';
 import { LivePageFileNotice } from '../components/LivePageFileNotice';
 import { useLivePageDocument } from '../hooks/useLivePageDocument';
 import { LivePageGateConfirm } from '../components/LivePageGateConfirm';
+import { LivePageRefreshConfirm } from '../components/LivePageRefreshConfirm';
 import type { RunStatusCardModel } from '../lib/runStatusCardModel';
 import { CollectionSidebarFooter } from '../components/CollectionSidebarFooter';
 import { DetailSidePanel } from '../components/detailPanels';
@@ -81,8 +83,10 @@ import {
 } from '../hooks/useLivePageActions';
 import { useLivePageDataPush } from '../hooks/useLivePageDataPush';
 import { usePollWhileVisible } from '../hooks/usePollWhileVisible';
+import { useLivePageRefresh } from '../hooks/useLivePageRefresh';
 import { useLivePageRuns } from '../hooks/useLivePageRuns';
 import type { LivePageGateRequest } from '../lib/live-page-runs';
+import type { LivePageRefreshRequest } from '../lib/live-page-sandbox';
 import { createRequestSequence, refreshLivePageDetail, replacesShown } from '../lib/live-page-refresh';
 import { refusalWithFallback, userError } from '../lib/userError';
 import { ApiRequestError } from '../lib/apiRequestError';
@@ -353,6 +357,7 @@ export function PagesPage({
     activeAction: pageActiveAction,
     selectedAction: pageSelectedAction,
     selectedOffer: pageSelectedOffer,
+    selectedTrust: pageSelectedTrust,
     launches: pageLaunches,
     trusts: pageActionTrusts,
     reloadTrusts: reloadPageActionTrusts,
@@ -1286,6 +1291,7 @@ export function PagesPage({
   useEffect(() => { shownPageIdRef.current = detail?.id ?? null; }, [detail]);
   // Filled once the run feed below exists; the relay is created before it.
   const decideGateRef = useRef<(request: LivePageGateRequest) => void>(() => {});
+  const refreshDataRef = useRef<(request: LivePageRefreshRequest) => void>(() => {});
   useEffect(() => {
     const relay = createLivePageOpenLinkRelay(bridgeChannel, {
       pageId: () => shownPageIdRef.current,
@@ -1297,6 +1303,7 @@ export function PagesPage({
       onHeight: height => setFrameSize({ doc: frameDocRef.current, height }),
       onEmbeds: embeds => setEmbedsReport({ doc: frameDocRef.current, embeds }),
       onGate: request => decideGateRef.current(request),
+      onRefresh: request => refreshDataRef.current(request),
     });
     linkRelayRef.current = relay;
     return () => {
@@ -1308,8 +1315,11 @@ export function PagesPage({
   // Each button shows how its row's last run went, and keeps up while it runs.
   const publishAllToFrame = useActionStatesInFrame(iframeRef, bridgeChannel, pageLaunches, publishToFrame);
   // A Page that declares <meta name="kronn-runs"> follows its project's runs and Gates live.
-  const { onFrameLoad, decideGate, gateConfirm } = useLivePageRuns(iframeRef, bridgeChannel, detail, publishAllToFrame);
+  const { approvals: pageApprovals, reloadApprovals } = useLivePageApprovals(detail?.id ?? null);
+  const { onFrameLoad, decideGate, gateConfirm } = useLivePageRuns(iframeRef, bridgeChannel, detail, publishAllToFrame, reloadApprovals);
   useLayoutEffect(() => { decideGateRef.current = decideGate; }, [decideGate]);
+  const { refreshData, refreshConfirm, forgetRefresh } = useLivePageRefresh(iframeRef, bridgeChannel, detail, reloadApprovals);
+  useLayoutEffect(() => { refreshDataRef.current = refreshData; }, [refreshData]);
   // The Page keeps a collapse of exactly this height open under the row.
   const [actionCardHeight, setActionCardHeight] = useState<number | null>(null);
   useLivePageActionSlot(iframeRef, bridgeChannel, pageActiveAction, actionCardHeight);
@@ -1631,7 +1641,12 @@ export function PagesPage({
                 banner={count => tp('pages.disabledWorkflows.banner', count)}
                 onEnabled={() => refreshPageWorkflows(detail.id)}
               />
-              <LivePageTrustedActions trusts={pageActionTrusts} onChanged={reloadPageActionTrusts} />
+              <LivePageTrustedActions
+                pageId={detail.id}
+                trusts={pageActionTrusts}
+                approvals={pageApprovals}
+                onChanged={() => { reloadApprovals(); return reloadPageActionTrusts(); }}
+              />
               <LivePageResources pageId={detail.id} {...(onNavigateWorkflow ? { onNavigateWorkflow } : {})} />
               {linkedDiscussions.length > 0 && (
                 <div className="live-pages-workflows">
@@ -1785,16 +1800,19 @@ export function PagesPage({
                   title={detail.title}
                   sandbox="allow-scripts"
                   srcDoc={document}
-                  onLoad={onFrameLoad}
+                  onLoad={() => { forgetRefresh(); onFrameLoad(); }}
                   data-testid="live-page-frame"
                 />
                 <LivePageFileNotice page={pageDocument} />
                 <LivePageEmbedOverlay frameRef={iframeRef} embeds={pageEmbeds} />
                 <LivePageGateConfirm {...gateConfirm} />
+                <LivePageRefreshConfirm {...refreshConfirm} />
                 <LivePageActionOverlay
                   active={pageActiveAction}
                   action={pageSelectedAction}
                   offer={pageSelectedOffer}
+                  trust={pageSelectedTrust}
+                  onTrusted={reloadPageActionTrusts}
                   skin={actionSkin}
                   onClose={closePageAction}
                   onChanged={handlePageActionChanged}

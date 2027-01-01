@@ -37,6 +37,7 @@ pub mod db {
     pub mod kronn_action_engine;
     pub mod live_page_action_trusts;
     pub mod live_page_actions;
+    pub mod live_page_approvals;
 }
 
 pub use crate::db::Database;

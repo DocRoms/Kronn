@@ -16,7 +16,9 @@ use crate::api::export_file::{
 };
 use crate::api::strong_confirm::{is_enrolled, Strong};
 use crate::core::export_keep::{keep, offer};
-use crate::models::{ApiResponse, ExportKeepPreview, ExportKeepRequest, ExportQuery, ExportedKind};
+use crate::models::{
+    AcceptDataFormats, ApiResponse, ExportKeepPreview, ExportKeepRequest, ExportQuery, ExportedKind,
+};
 use crate::AppState;
 
 /// POST /api/exports/preview — a masked export and its masked values, by place,
@@ -38,12 +40,43 @@ pub async fn preview(
         BTreeSet::new()
     };
     let offer = offer(&content, &file.originals, &asked);
+    let data = state
+        .db
+        .with_dedicated_read_conn(move |conn| crate::db::data_export::offered(conn, &content))
+        .await
+        .map_err(failed)?;
     Ok(Json(ApiResponse::ok(ExportKeepPreview {
         offer,
         filename: file.filename,
         content: file.body,
         enrolled,
+        data,
     })))
+}
+
+/// POST /api/exports/formats — the file left: the formats Kronn read from the values, shown with
+/// it, become those of their datasets (KT-1820).
+pub async fn accept_formats(
+    State(state): State<AppState>,
+    strong: Strong,
+    headers: HeaderMap,
+    Json(request): Json<AcceptDataFormats>,
+) -> Result<Json<ApiResponse<u32>>, Response> {
+    only_the_screen(&strong, &headers)?;
+    let accepted = state.db.with_conn(move |conn| {
+        let tx = conn.unchecked_transaction()?;
+        let mut accepted = 0;
+        for format in &request.formats {
+            let page = &format.choice.page_id;
+            let kept = crate::db::repository_bundles::restating(&tx, page, || {
+                crate::db::data_export::accept(&tx, &format.choice, &format.seen)
+            })?;
+            accepted += u32::from(kept);
+        }
+        tx.commit()?;
+        Ok(accepted)
+    });
+    Ok(Json(ApiResponse::ok(accepted.await.map_err(failed)?)))
 }
 
 /// POST /api/exports/{approval}/kept — the file, the chosen values in clear.
@@ -104,6 +137,7 @@ async fn export_file(
     let query = ExportQuery {
         exclude: request.exclude.join(","),
         include: request.include.join(","),
+        data: Some(request.data.clone()),
         ..Default::default()
     };
     match request.kind {

@@ -17,6 +17,69 @@ use super::template::TemplateContext;
 /// spending tokens forever.
 pub const MAX_TRIGGER_CHAIN: usize = 20;
 
+/// Where a trusted run keeps the launch that started it. An object, so no
+/// template reads it; `__`, so a relaunch by a person does not inherit it.
+const TRUSTED_LAUNCH: &str = "__trusted_launch";
+
+/// What a trusted run is inserted with, for the runs it will start in turn.
+pub fn trusted_launch_field(launch_id: &str) -> (String, serde_json::Value) {
+    (
+        TRUSTED_LAUNCH.into(),
+        serde_json::json!({ "id": launch_id }),
+    )
+}
+
+/// The trusted launch behind `run_id`, or `None` when a person, a schedule or
+/// anything else started it. A run started by another carries the launch itself:
+/// only a sub-workflow looks at its parent, which outlives it. A parent that is
+/// gone, a loop of parents or a mark nothing can read is an error, never a `None`:
+/// that is what an ordinary run answers.
+pub fn trusted_launch_behind(
+    conn: &rusqlite::Connection,
+    run_id: &str,
+) -> anyhow::Result<Option<String>> {
+    use rusqlite::OptionalExtension;
+    let mut seen = std::collections::BTreeSet::new();
+    let mut next = Some(run_id.to_string());
+    while let Some(id) = next.take() {
+        anyhow::ensure!(seen.insert(id.clone()), "run {id} is its own ancestor");
+        let (context, parent): (Option<String>, Option<String>) = conn
+            .query_row(
+                "SELECT trigger_context, parent_run_id FROM workflow_runs WHERE id = ?1",
+                [&id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?
+            .ok_or_else(|| anyhow::anyhow!("run {id} is gone"))?;
+        let context: serde_json::Value = match context {
+            Some(context) => serde_json::from_str(&context)?,
+            None => serde_json::Value::Null,
+        };
+        if let Some(mark) = context.get(TRUSTED_LAUNCH) {
+            let launch = mark["id"].as_str().filter(|launch| !launch.is_empty());
+            let launch =
+                launch.ok_or_else(|| anyhow::anyhow!("run {id} has an unreadable launch"))?;
+            return Ok(Some(launch.to_string()));
+        }
+        next = parent.filter(|parent| !parent.is_empty());
+    }
+    Ok(None)
+}
+
+/// Whether the approval behind a trusted launch covers a run its own run starts:
+/// (transaction, launch, workflow as read, repository profiles it will pin).
+/// Approvals belong to the Artifacts, a layer above this one.
+#[allow(clippy::type_complexity)]
+pub struct TriggeredRunAdmission(
+    pub  fn(
+        &rusqlite::Connection,
+        &str,
+        &Workflow,
+        &crate::core::project_profile::ProfileSnapshots,
+    ) -> anyhow::Result<Result<(), String>>,
+);
+inventory::collect!(TriggeredRunAdmission);
+
 pub(crate) async fn execute_trigger_workflow_step(
     state: &crate::AppState,
     workflow: &Workflow,
@@ -96,19 +159,45 @@ pub(crate) async fn execute_trigger_workflow_step(
         }
     }
 
+    let above = run_id.to_string();
+    let trusted = match state
+        .db
+        .with_conn(move |conn| trusted_launch_behind(conn, &above))
+        .await
+    {
+        Ok(trusted) => trusted,
+        Err(error) => {
+            let reason = format!("Cannot read what started this run: {error}");
+            return refused(step, start, Some(target), reason);
+        }
+    };
+    let trigger_fields = trusted.iter().map(|id| trusted_launch_field(id)).collect();
+    // A click without a card started the chain: its approval must cover this run too.
+    let admission = trusted.map(|launch_id| -> crate::api::workflows::RunAdmission {
+        Box::new(move |conn, snapshot, profiles| {
+            match crate::core::uplink::required::<TriggeredRunAdmission>() {
+                Ok(covers) => (covers.0)(conn, &launch_id, snapshot, profiles),
+                Err(missing) => Ok(Err(missing.to_string())),
+            }
+        })
+    });
+
     let launch = crate::core::launch_context::LaunchContext {
         project_id: workflow.project_id.clone(),
         triggered_by_run_id: Some(run_id.to_string()),
+        trigger_fields,
         ..Default::default()
     };
     let mut names: Vec<String> = variables.keys().cloned().collect();
     names.sort();
-    let (child_wf, child_run) = match crate::api::workflows::create_manual_run(
+    let (child_wf, child_run) = match crate::api::workflows::create_manual_run_admitted(
         state,
         target,
         variables,
         std::collections::HashMap::new(),
         launch,
+        uuid::Uuid::new_v4().to_string(),
+        admission,
     )
     .await
     {

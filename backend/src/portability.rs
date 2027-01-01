@@ -33,6 +33,7 @@ pub mod core {
 }
 pub mod db {
     pub use kronn_resources::db::*;
+    pub mod bundle_children;
     pub mod repository_bundles;
 }
 

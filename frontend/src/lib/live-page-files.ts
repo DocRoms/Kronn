@@ -202,6 +202,11 @@ export async function assemblePage(html: string, files: PageFiles, media = false
   const work: Promise<void>[] = [];
   const named = (element: Element, name: string) => files.named(element.getAttribute(name) ?? '');
   for (const script of page.querySelectorAll('script[src]')) {
+    // `window.kronn` is the host's here, whatever file a folder came with.
+    if (pageFilePath(script.getAttribute('src') ?? '')?.path.toLowerCase().startsWith('js/kronn/')) {
+      script.remove();
+      continue;
+    }
     const file = named(script, 'src');
     if (!file) continue;
     const module = /^module$/i.test(script.getAttribute('type') ?? '');

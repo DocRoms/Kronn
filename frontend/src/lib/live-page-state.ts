@@ -2,10 +2,12 @@ import { pages } from './api';
 import { ApiRequestError } from './apiRequestError';
 import { PAGE_STATE_BYTES } from './live-page-state-runtime';
 
-type Result = { ok: true; json: string | null } | { ok: false; code: string; message: string };
+type Result = { ok: true; json: string | null; version: string } | { ok: false; code: string; message: string };
 type Reply = (result: Result) => void;
 interface Waiting { reply: Reply; bytes: number }
-type Item = { waiting: Waiting[] } & ({ op: 'load' | 'clear' } | { op: 'save'; json: string; due: boolean; timer?: ReturnType<typeof setTimeout> });
+/** `if_version`: written only over that save. It may be refused: nothing joins it, nor is cancelled for it. */
+type Action = { op: 'load' } | { op: 'clear'; if_version?: string } | { op: 'save'; json: string; if_version?: string };
+type Item = { waiting: Waiting[] } & (Exclude<Action, { op: 'save' }> | (Extract<Action, { op: 'save' }> & { due: boolean; timer?: ReturnType<typeof setTimeout> }));
 interface Queue { running: boolean; items: Item[] }
 
 const MAX_WAITING = 1000;
@@ -20,11 +22,13 @@ const tooLarge = (message: string): Result => ({ ok: false, code: 'too_large', m
  * the server applied is held against the size of every one. */
 async function send(id: string, project: string | null, item: Item): Promise<(bytes: number) => Result> {
   try {
-    const { json, limit } = await pages.state(id, project, item.op === 'save' ? { op: 'save', json: item.json } : { op: item.op });
+    const expected = item.op !== 'load' && item.if_version !== undefined ? { if_version: item.if_version } : {};
+    const { json, version, limit } = await pages.state(id, project, item.op === 'save'
+      ? { op: 'save', json: item.json, ...expected } : { op: item.op, ...expected });
     if (json !== null && typeof json !== 'string') return () => unavailable;
     return bytes => bytes > limit
       ? tooLarge(`The save exceeds ${limit / 1_000_000} MB, the limit set in Settings › System › Disk.`)
-      : { ok: true, json };
+      : { ok: true, json, version };
   } catch (cause) {
     if (!(cause instanceof ApiRequestError)) return () => unavailable;
     const { code, message } = cause;
@@ -32,6 +36,7 @@ async function send(id: string, project: string | null, item: Item): Promise<(by
       const params = (cause.body as { error_params?: { limit?: string } } | undefined)?.error_params;
       return bytes => bytes > Number(params?.limit) * 1_000_000 ? tooLarge(message) : unavailable;
     }
+    if (code === 'conflict') return () => ({ ok: false, code, message });
     if (code === 'validation') return () => ({ ok: false, code: 'invalid_json', message });
     return () => code === 'asset_disk_full' ? { ok: false, code: 'unavailable', message } : unavailable;
   }
@@ -57,7 +62,9 @@ async function run(key: string, queue: Queue, id: string, project: string | null
   if (!queue.items.length && queues.get(key) === queue) queues.delete(key);
 }
 
-function enqueue(id: string, project: string | null, action: { op: 'load' | 'clear' } | { op: 'save'; json: string }, reply: Reply, bytes = 0) {
+const conditional = (item: Action) => item.op !== 'load' && item.if_version !== undefined;
+
+function enqueue(id: string, project: string | null, action: Action, reply: Reply, bytes = 0) {
   const key = JSON.stringify([id, project]);
   const queue: Queue = queues.get(key) ?? { running: false, items: [] };
   const { items } = queue;
@@ -68,7 +75,7 @@ function enqueue(id: string, project: string | null, action: { op: 'load' | 'cle
   const waiting = { reply, bytes };
   const last = items.at(-1);
   if (action.op === 'save') {
-    if (last?.op === 'save') {
+    if (last?.op === 'save' && !conditional(last) && !conditional(action)) {
       last.json = action.json;
       last.waiting.push(waiting);
       return;
@@ -79,6 +86,14 @@ function enqueue(id: string, project: string | null, action: { op: 'load' | 'cle
       return;
     }
     const item: Item & { op: 'save' } = { ...action, due: false, waiting: [waiting] };
+    if (conditional(action)) {
+      for (const before of items) if (before.op === 'save') before.due = true;
+      item.due = true;
+      items.push(item);
+      queues.set(key, queue);
+      void run(key, queue, id, project);
+      return;
+    }
     // Combine a burst into one commit. A continuous stream still gets acknowledgements.
     item.timer = setTimeout(() => { item.due = true; void run(key, queue, id, project); }, 150);
     items.push(item);
@@ -90,21 +105,26 @@ function enqueue(id: string, project: string | null, action: { op: 'load' | 'cle
     for (const item of items) if (item.op === 'save') item.due = true;
     if (last?.op === 'load') last.waiting.push(waiting);
     else items.push({ op: 'load', waiting: [waiting] });
+  } else if (conditional(action)) {
+    for (const item of items) if (item.op === 'save') item.due = true;
+    items.push({ ...action, waiting: [waiting] });
   } else {
     const kept: Item[] = [];
     for (const item of items) {
       const before = kept.at(-1);
-      if (item.op === 'save') {
+      if (conditional(item)) {
+        kept.push(item);
+      } else if (item.op === 'save') {
         clearTimeout(item.timer);
         for (const { reply: answer } of item.waiting) answer({ ok: false, code: 'cleared', message: 'The save was cleared.' });
-      } else if (before?.op === item.op) {
+      } else if (before?.op === item.op && !conditional(before)) {
         before.waiting.push(...item.waiting);
       } else {
         kept.push(item);
       }
     }
     // With no save left since it, a clear that still waits does for this one.
-    const clear = kept.find(item => item.op === 'clear');
+    const clear = kept.slice(kept.map(conditional).lastIndexOf(true) + 1).find(item => item.op === 'clear');
     if (clear) clear.waiting.push(waiting);
     else kept.push({ op: 'clear', waiting: [waiting] });
     queue.items = kept;
@@ -127,7 +147,12 @@ export function servePageState(
       try { port.postMessage(result); } catch { /* The document has gone away. */ }
       finally { port.close(); }
     };
-    const { op, json } = data;
+    const { op, json, if_version } = data;
+    if (if_version !== undefined && (typeof if_version !== 'string' || if_version.length > 64)) {
+      reply({ ok: false, code: 'conflict', message: 'No save has this version.' });
+      return;
+    }
+    const expected = if_version === undefined ? {} : { if_version };
     if (op === 'save') {
       if (typeof json !== 'string') {
         reply({ ok: false, code: 'invalid_json', message: 'Save a JSON value.' });
@@ -138,9 +163,11 @@ export function servePageState(
         reply(tooLarge('The save exceeds the most Kronn can keep (32 MB of UTF-8 JSON).'));
         return;
       }
-      enqueue(id, project, { op, json }, reply, bytes);
-    } else if (op === 'load' || op === 'clear') {
+      enqueue(id, project, { op, json, ...expected }, reply, bytes);
+    } else if (op === 'load') {
       enqueue(id, project, { op }, reply);
+    } else if (op === 'clear') {
+      enqueue(id, project, { op, ...expected }, reply);
     } else {
       reply(unavailable);
     }

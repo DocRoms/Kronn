@@ -43,10 +43,12 @@ pub mod core {
     #[cfg(test)]
     mod bundle_folder_test;
     pub mod bundle_readme;
+    pub mod data_format;
     pub mod directives;
     pub mod instruction_save;
     pub mod native_files;
     pub mod page_files;
+    pub mod page_outside;
     pub mod page_split;
     pub mod profiles;
     pub mod repository_layout;
@@ -67,6 +69,8 @@ pub mod core {
 pub mod db {
     pub use kronn_conversation_store::db::*;
     pub mod assets;
+    pub mod data_export;
+    pub mod data_import;
     pub mod discussion_scope_grants;
     pub mod export_readmes;
     pub mod live_pages;
@@ -78,6 +82,7 @@ pub mod db {
     pub mod quick_execs;
     pub mod quick_prompts;
     pub mod resource_identities;
+    pub mod shared_files;
     pub mod shared_runs;
     pub mod trust;
     pub mod workflow_edits;

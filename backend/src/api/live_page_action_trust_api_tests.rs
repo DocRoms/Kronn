@@ -116,6 +116,7 @@ async fn a_trusted_launch_takes_no_typed_value_nor_agent_choice() {
             bindings: HashMap::from([("ticket".into(), "T-1".into())]),
             step_agents: None,
             trusted: Some(true),
+            approval_id: None,
         }),
     )
     .await;
@@ -537,6 +538,7 @@ async fn an_action_on_a_disabled_workflow_ends_on_the_stable_code() {
             bindings: HashMap::from([("ticket".into(), "T-1".into())]),
             step_agents: None,
             trusted: None,
+            approval_id: None,
         }),
     )
     .await;
@@ -555,6 +557,37 @@ async fn an_action_on_a_disabled_workflow_ends_on_the_stable_code() {
     let code = format!("{}:", crate::api::workflows::WORKFLOW_DISABLED_CODE);
     assert!(diagnostic.starts_with(&code), "{diagnostic}");
     assert_eq!(run_count(&state).await, 0, "nothing ran");
+}
+
+/// KT-2774 — the click that gave an approval never runs under one given after it.
+#[tokio::test]
+async fn a_launch_under_one_approval_refuses_the_next_one() {
+    let (state, fingerprint) = seeded().await;
+    let approve = || async {
+        let request = Json(TrustLivePageActionRequest {
+            fingerprint: fingerprint.clone(),
+        });
+        let path = Path(ACTION.into());
+        let Json(approved) = trust(State(state.clone()), None, None, path, request).await;
+        approved.data.expect("approved").approval_id
+    };
+    let (first, second) = (approve().await, approve().await);
+    assert_ne!(first, second);
+    let run = |approval: String| {
+        let request = LaunchLivePageActionRequest {
+            variables: HashMap::new(),
+            bindings: HashMap::from([("ticket".into(), "T-1".into())]),
+            step_agents: None,
+            trusted: Some(true),
+            approval_id: Some(approval),
+        };
+        launch(State(state.clone()), Path(ACTION.into()), Json(request))
+    };
+    let Json(refused) = run(first).await;
+    let error = refused.error.unwrap_or_default();
+    assert!(error.contains("trusted launch refused: changed"), "{error}");
+    let Json(taken) = run(second).await;
+    assert!(taken.success, "{:?}", taken.error);
 }
 
 // ─── KT-1516 — a launch refused for its concurrency limit says so at once ───
@@ -590,6 +623,7 @@ async fn click(state: &AppState, action_id: &str, row: &str, trusted: bool) -> L
             bindings: HashMap::from([("ticket".into(), row.into())]),
             step_agents: None,
             trusted: trusted.then_some(true),
+            approval_id: None,
         }),
     )
     .await;
@@ -737,6 +771,7 @@ async fn a_launch_whose_result_is_lost_answers_unknown_and_is_not_retried() {
             bindings: HashMap::from([("ticket".into(), "T-1".into())]),
             step_agents: None,
             trusted: None,
+            approval_id: None,
         }),
     )
     .await;
@@ -786,4 +821,162 @@ fn a_launch_read_back_as_failed_unknown_or_still_launching_is_no_success() {
     let answer = workflow_launch_answer(&claimed, Ok(Some(running)));
     assert!(answer.success);
     assert_eq!(answer.data.unwrap().state, DiscussionActionState::Running);
+}
+
+/// The runs of `workflow_id`, once there is one that ended.
+async fn ended_run(state: &AppState, workflow_id: &'static str) -> crate::models::WorkflowRun {
+    for _ in 0..200 {
+        let runs = state
+            .db
+            .with_conn(move |conn| crate::db::workflows::list_runs(conn, workflow_id))
+            .await
+            .unwrap();
+        if let Some(run) = runs.into_iter().find(|run| run.finished_at.is_some()) {
+            // The list leaves the outputs out.
+            let whole =
+                move |conn: &rusqlite::Connection| crate::db::workflows::get_run(conn, &run.id);
+            return state.db.with_conn(whole).await.unwrap().unwrap();
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    panic!("no run of {workflow_id} ended");
+}
+
+async fn seeded_trigger() -> AppState {
+    use crate::uptests::db__live_page_action_trusts__tests::tests::calling;
+    let state = state();
+    state
+        .db
+        .with_conn(|conn| {
+            crate::db::workflows::insert_workflow(conn, &calling("wf-child", None))?;
+            let mut root = workflow();
+            root.steps = calling(
+                "x",
+                Some((crate::models::StepType::TriggerWorkflow, "wf-child")),
+            )
+            .steps;
+            setup(conn, &root, None, &block("todo-move", BOUND));
+            Ok(())
+        })
+        .await
+        .unwrap();
+    approve_listed(&state).await;
+    state
+}
+
+async fn one_click(state: &AppState) {
+    let Json(launched) = launch(
+        State(state.clone()),
+        Path(ACTION.into()),
+        Json(LaunchLivePageActionRequest {
+            variables: HashMap::new(),
+            bindings: HashMap::from([("ticket".into(), "T-1".into())]),
+            step_agents: None,
+            trusted: Some(true),
+            approval_id: None,
+        }),
+    )
+    .await;
+    assert!(launched.success, "{:?}", launched.error);
+}
+
+/// KT-2308: one click, and the workflow it starts runs too, without a card.
+#[tokio::test]
+async fn one_click_also_runs_the_workflow_it_starts() {
+    let state = seeded_trigger().await;
+    one_click(&state).await;
+    let parent = ended_run(&state, "wf-move").await;
+    let child = ended_run(&state, "wf-child").await;
+    let done = crate::models::RunStatus::Success;
+    assert_eq!(child.status, done, "{:?}", child.step_results);
+    assert_eq!(child.triggered_by_run_id.as_deref(), Some(&*parent.id));
+}
+
+/// The click runs wf-move, which holds wf-sub, which starts wf-child, which starts wf-last.
+#[tokio::test]
+async fn one_click_reaches_what_a_started_workflow_starts() {
+    use crate::models::StepType::{SubWorkflow, TriggerWorkflow};
+    use crate::uptests::db__live_page_action_trusts__tests::tests::calling;
+    let state = state();
+    state
+        .db
+        .with_conn(|conn| {
+            for workflow in [
+                calling("wf-last", None),
+                calling("wf-child", Some((TriggerWorkflow, "wf-last"))),
+                calling("wf-sub", Some((TriggerWorkflow, "wf-child"))),
+            ] {
+                crate::db::workflows::insert_workflow(conn, &workflow)?;
+            }
+            let mut root = workflow();
+            root.steps = calling("x", Some((SubWorkflow, "wf-sub"))).steps;
+            setup(conn, &root, None, &block("todo-move", BOUND));
+            Ok(())
+        })
+        .await
+        .unwrap();
+    approve_listed(&state).await;
+    one_click(&state).await;
+    let last = ended_run(&state, "wf-last").await;
+    assert_eq!(last.status, crate::models::RunStatus::Success);
+
+    // The runs above are purged: what is left still says which click it comes from.
+    let child = ended_run(&state, "wf-child").await;
+    let (purged, kept, orphan) = state
+        .db
+        .with_conn(move |conn| {
+            let behind = crate::workflows::trigger_workflow_step::trusted_launch_behind;
+            conn.execute_batch("PRAGMA foreign_keys = OFF")?;
+            conn.execute("DELETE FROM workflow_runs WHERE id != ?1", [&child.id])?;
+            let purged: i64 =
+                conn.query_row("SELECT count(*) FROM workflow_runs", [], |row| row.get(0))?;
+            let kept = behind(conn, &child.id)?;
+            conn.execute(
+                "UPDATE workflow_runs SET trigger_context = NULL, parent_run_id = 'gone'",
+                [],
+            )?;
+            Ok((purged, kept, behind(conn, &child.id).is_err()))
+        })
+        .await
+        .unwrap();
+    assert_eq!(purged, 1);
+    assert!(kept.is_some() && orphan);
+}
+
+/// Withdrawn between the click and the step, given again or not: the run starts nothing.
+#[tokio::test]
+async fn a_withdrawn_approval_stops_the_workflow_a_run_was_to_start() {
+    for again in [false, true] {
+        let state = seeded_trigger().await;
+        let launch = claim_without_approving(&state).await.unwrap();
+        let mut context = crate::core::launch_context::LaunchContext::from_live_page(None);
+        context
+            .trigger_fields
+            .extend([crate::workflows::trigger_workflow_step::trusted_launch_field(&launch)]);
+        let (workflow, run) = crate::api::workflows::create_manual_run(
+            &state,
+            "wf-move",
+            HashMap::from([("ticket".to_string(), "T-1".to_string())]),
+            Default::default(),
+            context,
+        )
+        .await
+        .unwrap();
+        let Json(revoked) =
+            revoke_trust(State(state.clone()), None, None, Path(ACTION.into())).await;
+        assert_eq!(revoked.data, Some(true));
+        if again {
+            approve_listed(&state).await;
+        }
+        crate::api::workflows::spawn_manual_run(&state, workflow, run, None, false);
+        let parent = ended_run(&state, "wf-move").await;
+        let output = &parent.step_results[0].output;
+        assert!(output.contains("TRIGGER_REFUSED"), "{again} {output}");
+        let runs = state
+            .db
+            .with_conn(|conn| crate::db::workflows::list_runs(conn, "wf-child"))
+            .await
+            .unwrap();
+        assert!(runs.is_empty());
+    }
 }

@@ -597,6 +597,133 @@ pub struct UpdateLivePageDatasetResult {
     pub data_revision: u64,
 }
 
+/// `POST /api/pages/{id}/datasets/{name}/refresh`: what a page asked with
+/// `kronn.data.refresh(name)` (KT-2523).
+#[derive(Debug, Clone, Default, Deserialize, TS)]
+#[ts(export)]
+pub struct RefreshLivePageDatasetRequest {
+    /// The `seen` of the card a person has just confirmed.
+    #[serde(default)]
+    #[ts(optional)]
+    pub confirmed: Option<String>,
+    /// KT-2774 — with `confirmed`: the next one needs no card.
+    #[serde(default)]
+    #[ts(optional, as = "Option<bool>")]
+    pub remember: bool,
+}
+
+/// What a person let a page do again without its card (KT-2774).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum LivePageApprovalKind {
+    Refresh,
+    Gate,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct LivePageApproval {
+    pub id: String,
+    pub kind: LivePageApprovalKind,
+    /// The data of a refresh, the step of a Gate.
+    pub subject: String,
+    /// The answer of a Gate; empty for a refresh.
+    pub decision: String,
+    pub workflow_id: String,
+    pub workflow_name: String,
+    pub approved_at: String,
+    /// The project whose runs a Gate's approval covers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub project_name: Option<String>,
+}
+
+/// `POST /api/pages/{id}/gate-decisions`: what a page asked with `kronn.gates.decide`.
+#[derive(Debug, Clone, Deserialize, TS)]
+#[ts(export)]
+pub struct DecidePageGateRequest {
+    pub run_id: String,
+    /// The Gate the page showed as waiting.
+    pub gate_step: String,
+    /// The revision of the page that asks.
+    pub page_revision_id: String,
+    /// The `wait_id` of the run as the page saw it. Without it a person confirms.
+    #[serde(default)]
+    #[ts(optional)]
+    pub wait_id: Option<String>,
+    pub decision: String,
+    #[serde(default)]
+    #[ts(optional)]
+    pub comment: Option<String>,
+    /// The `seen` of the card a person has just confirmed.
+    #[serde(default)]
+    #[ts(optional)]
+    pub confirmed: Option<String>,
+    /// With `confirmed`: this answer to this Gate needs no card from now on.
+    #[serde(default)]
+    #[ts(optional, as = "Option<bool>")]
+    pub remember: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(tag = "state", rename_all = "snake_case")]
+#[ts(export)]
+pub enum PageGateDecision {
+    Decided {
+        new_status: super::RunStatus,
+    },
+    /// Nothing is decided: a person confirms this very wait first.
+    Confirm {
+        workflow_name: String,
+        /// The project of the run, for a page that decides in all of them.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        project_name: Option<String>,
+        seen: String,
+        /// Whether the card may offer not to ask again.
+        can_remember: bool,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "state", rename_all = "snake_case")]
+#[ts(export)]
+pub enum LivePageDatasetRefresh {
+    Launched {
+        run_id: String,
+    },
+    /// Nothing ran: a person confirms this very workflow first.
+    Confirm {
+        workflow_name: String,
+        seen: String,
+        /// The other workflows it runs, by name.
+        also_runs: Vec<String>,
+        /// Whether the card may offer not to ask again (KT-2774).
+        can_remember: bool,
+        /// Why it may not: a reason of the buttons' approvals.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        always_asks: Option<String>,
+    },
+    Refused {
+        reason: DatasetRefreshRefusal,
+        message: String,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum DatasetRefreshRefusal {
+    NotFound,
+    NoProducer,
+    MultipleProducers,
+    MissingVariables,
+    Busy,
+    Failed,
+}
+
 /// A workflow whose `PublishPageData` step writes one dataset.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]

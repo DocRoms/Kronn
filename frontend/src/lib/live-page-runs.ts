@@ -17,6 +17,8 @@ export interface LivePageRun {
   total_steps: number | null;
   current_step: string | null;
   awaits_decision: boolean;
+  /** Which wait that is, as the list said it; a push does not say it. */
+  wait_id?: string;
   link: string;
 }
 
@@ -56,6 +58,7 @@ export function liveRunFromSummary(summary: ActiveRunSummary): LivePageRun {
     // A waiting run names its Gate: a decision taken from it is pinned to that step.
     current_step: summary.waiting_step ?? null,
     awaits_decision: summary.status === 'WaitingApproval',
+    ...(summary.wait_id === undefined ? {} : { wait_id: summary.wait_id }),
     link: runLink(summary.workflow_id, summary.run_id),
   };
 }
@@ -82,6 +85,9 @@ export function postLivePageRuns(
 export const LIVE_PAGE_GATE_DECISIONS = ['approve', 'request_changes', 'reject'] as const;
 export type LivePageGateDecision = typeof LIVE_PAGE_GATE_DECISIONS[number];
 export const MAX_LIVE_PAGE_GATE_COMMENT = 8000;
+
+/** Why a decision was not taken, as `kronn.gates.decide` says it. */
+export type LivePageGateRefusal = 'not_declared' | 'invalid_request' | 'busy' | 'not_delegated' | 'refused' | 'outcome_unknown';
 
 /** A Gate decision the Page asked for, after a live click. */
 export interface LivePageGateRequest {
@@ -110,7 +116,7 @@ export function pageDecidesGates(html: string): boolean {
 export function postLivePageGateResult(
   target: Window,
   channelId: string,
-  result: { request_id: string; run_id: string; ok: boolean; status?: RunStatus; error?: string },
+  result: { request_id: string; run_id: string; ok: boolean; status?: RunStatus; error?: string; code?: LivePageGateRefusal },
 ): void {
   target.postMessage({ type: 'kronn:page-gate-result', version: 1, channel_id: channelId, ...result }, '*');
 }

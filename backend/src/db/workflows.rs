@@ -230,6 +230,7 @@ pub fn list_auto_disabled(conn: &Connection) -> Result<Vec<AutoDisabledWorkflow>
             unlisted_approvals: 0,
             sub_workflow_ids: Vec::new(),
             disabled_sub_workflow: None,
+            kept_version: false,
         });
     }
     Ok(out)
@@ -2693,6 +2694,22 @@ pub fn waiting_gate_step(run: &WorkflowRun) -> Option<&str> {
         .map(|step| step.step_name.as_str())
 }
 
+/// Which wait a `WaitingApproval` run is at: a Gate reached twice waits twice.
+pub fn gate_wait(run: &WorkflowRun) -> Option<(usize, &str, Option<DateTime<Utc>>)> {
+    let step = waiting_gate_step(run)?;
+    let last = run.step_results.last()?;
+    Some((run.step_results.len(), step, last.started_at))
+}
+
+/// [`gate_wait`] as one text, for a screen to send back.
+pub fn gate_wait_id(run: &WorkflowRun) -> Option<String> {
+    let (results, _, since) = gate_wait(run)?;
+    Some(format!(
+        "{results}:{}",
+        since.map(|at| at.to_rfc3339()).unwrap_or_default()
+    ))
+}
+
 /// A run's row on the active board; `workflow_name` falls back to the id.
 pub(crate) fn active_run_summary(
     run: &WorkflowRun,
@@ -2719,6 +2736,7 @@ pub(crate) fn active_run_summary(
         quota,
         last_activity_at: Some(last_run_activity(run)),
         waiting_step: waiting_gate_step(run).map(str::to_owned),
+        wait_id: gate_wait_id(run),
     }
 }
 

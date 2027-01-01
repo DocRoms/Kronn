@@ -7,10 +7,10 @@ vi.mock('../api', () => ({ pages: { state: vi.fn() } }));
 const state = vi.mocked(pages.state);
 let stop: () => void;
 
-function send(op: string, json?: string, channel = 'doc', source: Window | null = window) {
+function send(op: string, json?: string, channel = 'doc', source: Window | null = window, if_version?: string) {
   const receive = vi.fn();
   const event = new MessageEvent('message', {
-    data: { type: 'kronn:page-state', version: 1, channel_id: channel, op, json, page_id: 'other', project_id: 'other' },
+    data: { type: 'kronn:page-state', version: 1, channel_id: channel, op, json, if_version, page_id: 'other', project_id: 'other' },
     source,
   });
   Object.defineProperty(event, 'ports', { value: [{ postMessage: receive, close: vi.fn() }] });
@@ -21,7 +21,7 @@ function send(op: string, json?: string, channel = 'doc', source: Window | null 
 describe('the shared Artifact save', () => {
   beforeEach(() => {
     vi.useFakeTimers();
-    state.mockReset().mockResolvedValue({ json: null, limit: 1_000_000 });
+    state.mockReset().mockResolvedValue({ json: null, version: 'v', limit: 1_000_000 });
     stop = servePageState(() => window, 'doc', 'page', 'project');
   });
   afterEach(() => {
@@ -36,12 +36,12 @@ describe('the shared Artifact save', () => {
     await vi.runAllTimersAsync();
     expect(state).toHaveBeenCalledTimes(1);
     expect(state).toHaveBeenCalledWith('page', 'project', { op: 'load' });
-    expect(answer).toHaveBeenCalledWith({ ok: true, json: null });
+    expect(answer).toHaveBeenCalledWith({ ok: true, json: null, version: 'v' });
   });
 
   it('acknowledges a burst only after the last value is committed', async () => {
     let finish!: () => void;
-    state.mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve({ json: null, limit: 1_000_000 }); }));
+    state.mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve({ json: null, version: 'v', limit: 1_000_000 }); }));
     const first = send('save', '1');
     const second = send('save', '2');
     expect(state).not.toHaveBeenCalled();
@@ -51,8 +51,8 @@ describe('the shared Artifact save', () => {
     expect(second).not.toHaveBeenCalled();
     finish();
     await vi.runAllTimersAsync();
-    expect(first).toHaveBeenCalledWith({ ok: true, json: null });
-    expect(second).toHaveBeenCalledWith({ ok: true, json: null });
+    expect(first).toHaveBeenCalledWith({ ok: true, json: null, version: 'v' });
+    expect(second).toHaveBeenCalledWith({ ok: true, json: null, version: 'v' });
   });
 
   it('clear cancels a pending save and is ordered before the next load', async () => {
@@ -65,7 +65,7 @@ describe('the shared Artifact save', () => {
   });
 
   it('a new document reads after an earlier save and distinguishes a read failure from empty', async () => {
-    state.mockResolvedValueOnce({ json: null, limit: 1_000_000 }).mockRejectedValueOnce(new Error('offline'));
+    state.mockResolvedValueOnce({ json: null, version: 'v', limit: 1_000_000 }).mockRejectedValueOnce(new Error('offline'));
     send('save', '42');
     stop();
     stop = servePageState(() => window, 'new', 'page', 'project');
@@ -84,7 +84,7 @@ describe('the shared Artifact save', () => {
 
   it('never piles saves up behind a slow disk, and a clear cancels the one that waits', async () => {
     let finish!: () => void;
-    state.mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve({ json: null, limit: 1_000_000 }); }));
+    state.mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve({ json: null, version: 'v', limit: 1_000_000 }); }));
     const replies = [];
     for (let value = 1; value <= 10; value++) {
       replies.push(send('save', String(value)));
@@ -95,14 +95,14 @@ describe('the shared Artifact save', () => {
     finish();
     await vi.runAllTimersAsync();
     expect(state.mock.calls.map(call => call[2])).toEqual([{ op: 'save', json: '1' }, { op: 'clear' }]);
-    expect(replies[0]).toHaveBeenCalledWith({ ok: true, json: null });
+    expect(replies[0]).toHaveBeenCalledWith({ ok: true, json: null, version: 'v' });
     for (const reply of replies.slice(1)) expect(reply).toHaveBeenCalledWith(expect.objectContaining({ code: 'cleared' }));
-    expect(cleared).toHaveBeenCalledWith({ ok: true, json: null });
+    expect(cleared).toHaveBeenCalledWith({ ok: true, json: null, version: 'v' });
   });
 
   it('writes only the last value that waited, and keeps a read behind it', async () => {
     let finish!: () => void;
-    state.mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve({ json: null, limit: 1_000_000 }); }));
+    state.mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve({ json: null, version: 'v', limit: 1_000_000 }); }));
     for (const value of ['1', '2', '3']) {
       send('save', value);
       await vi.advanceTimersByTimeAsync(200);
@@ -118,7 +118,7 @@ describe('the shared Artifact save', () => {
     const small = send('save', '1');
     await vi.runAllTimersAsync();
     expect(large).toHaveBeenCalledWith(expect.objectContaining({ ok: false, code: 'too_large' }));
-    expect(small).toHaveBeenCalledWith({ ok: true, json: null });
+    expect(small).toHaveBeenCalledWith({ ok: true, json: null, version: 'v' });
   });
 
   it('tells every value over the limit, and only those, that they are too large', async () => {
@@ -146,7 +146,7 @@ describe('the shared Artifact save', () => {
 
   it('a read keeps the value asked before it, and a third value is refused meanwhile', async () => {
     let finish!: () => void;
-    state.mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve({ json: null, limit: 1_000_000 }); }));
+    state.mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve({ json: null, version: 'v', limit: 1_000_000 }); }));
     send('save', '1');
     await vi.advanceTimersByTimeAsync(200);
     for (const value of ['2', '3']) {
@@ -161,7 +161,7 @@ describe('the shared Artifact save', () => {
 
   it('does not copy a large save to every caller', async () => {
     const json = JSON.stringify('a'.repeat(30_000_000));
-    state.mockResolvedValue({ json, limit: 32_000_000 });
+    state.mockResolvedValue({ json, version: 'v', limit: 32_000_000 });
     send('save', '1');
     const replies = Array.from({ length: 10 }, () => send('load'));
     await vi.runAllTimersAsync();
@@ -188,5 +188,28 @@ describe('the shared Artifact save', () => {
   it('counts bytes before queueing', () => {
     expect(send('save', JSON.stringify('é'.repeat(16_000_000)))).toHaveBeenCalledWith(expect.objectContaining({ code: 'too_large' }));
     expect(state).not.toHaveBeenCalled();
+  });
+
+  it('sends a write over a named save alone, in its turn, and nothing cancels it', async () => {
+    state.mockImplementation(async (_id, _project, action) => {
+      if (action.op === 'save' && action.if_version === 'old') throw new ApiRequestError('It changed', 'conflict');
+      return { json: null, version: 'v', limit: 1_000_000 };
+    });
+    const over = (op: string, version: string, json?: string) => send(op, json, 'doc', window, version);
+    const first = send('save', '1');
+    const second = over('save', 'v1', '2');
+    const third = send('save', '3');
+    const late = over('clear', 'v2');
+    send('clear');
+    await vi.runAllTimersAsync();
+    expect(state.mock.calls.map(call => call[2])).toEqual([
+      { op: 'save', json: '1' }, { op: 'save', json: '2', if_version: 'v1' },
+      { op: 'clear', if_version: 'v2' }, { op: 'clear' },
+    ]);
+    for (const reply of [first, second, late]) expect(reply).toHaveBeenCalledWith({ ok: true, json: null, version: 'v' });
+    expect(third).toHaveBeenCalledWith(expect.objectContaining({ code: 'cleared' }));
+    const refused = over('save', 'old', '4');
+    await vi.runAllTimersAsync();
+    expect(refused).toHaveBeenCalledWith({ ok: false, code: 'conflict', message: 'It changed' });
   });
 });

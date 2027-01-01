@@ -4,7 +4,8 @@ import { Dialog } from './ui/Dialog';
 import { Button } from './ui/Button';
 import { useT } from '../lib/I18nContext';
 import { citationCounts, placeLabel } from '../lib/exportReport';
-import type { CitedObject, ExportKeepPreview } from '../types/generated';
+import type { CitedObject, ExportDataChoice, ExportedData, ExportKeepPreview } from '../types/generated';
+import { ExportDataChoices } from './ExportDataChoices';
 import { ExportKeepChoices } from './ExportKeepChoices';
 import './ExportCitedDialog.css';
 
@@ -31,6 +32,10 @@ export interface ExportCitedDialogProps {
   offer?: ExportKeepPreview | null;
   /** Builds the file again keeping these entries. */
   onKeep?: (kept: string[]) => void;
+  /** KT-1820 — the datasets of the file, whose values leave only when asked. */
+  data?: ExportedData[];
+  dataChoices?: ExportDataChoice[];
+  onData?: (choices: ExportDataChoice[]) => void;
 }
 
 const NONE: string[] = [];
@@ -47,7 +52,7 @@ const KINDS = ['skill', 'directive', 'profile', 'page', 'workflow', 'quick_promp
  * KT-2673 — what the buttons of a carried Artifact run is listed apart: left out
  * unless the user adds it.
  */
-export function ExportCitedDialog({ cited, excluded, added = NONE, onChange, onDownload, onCancel, busy = false, error = null, notice = null, offer = null, onKeep }: ExportCitedDialogProps) {
+export function ExportCitedDialog({ cited, excluded, added = NONE, onChange, onDownload, onCancel, busy = false, error = null, notice = null, offer = null, onKeep, data = [], dataChoices = [], onData }: ExportCitedDialogProps) {
   const { t, tp } = useT();
   const baseId = useId();
   const available = cited.filter(object => !object.missing);
@@ -68,7 +73,7 @@ export function ExportCitedDialog({ cited, excluded, added = NONE, onChange, onD
   const keepTitle = masked > 0 ? tp('exp.keep.dialogTitle', masked)
     : kept > 0 ? tp('exp.keep.dialogTitleKept', kept) : t('exp.keep.title');
   const title = cited.length === 0
-    ? keepTitle
+    ? offer || data.length === 0 ? keepTitle : t('exp.data.title')
     : followed.length === 0
       ? offered.length > 0
         ? tp('exp.offered.title', offered.length)
@@ -169,8 +174,11 @@ export function ExportCitedDialog({ cited, excluded, added = NONE, onChange, onD
       {notice && (
         <p className="export-cited-warning" role="alert" data-testid="export-cited-notice">{notice}</p>
       )}
+      {data.length > 0 && onData && (
+        <ExportDataChoices data={data} choices={dataChoices} onChange={onData} busy={busy} titled={cited.length > 0 || !!offer} />
+      )}
       {offer && onKeep && (
-        <ExportKeepChoices offer={offer} onKeep={onKeep} busy={busy} titled={cited.length > 0} />
+        <ExportKeepChoices offer={offer} onKeep={onKeep} busy={busy} titled={cited.length > 0 || data.length > 0} />
       )}
       {followed.length > 0 && <>
         <p className="export-cited-intro" data-testid="export-cited-why">{t('exp.cited.why')}</p>

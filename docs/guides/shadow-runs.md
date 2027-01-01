@@ -72,7 +72,7 @@ A comparison means something only if the step loads a known version.
 - **Quick Prompts.** An Agent step linked to a Quick Prompt has a version
   picker next to it (`quick_prompt_version`); unset, the step follows the
   latest version.
-  [src: file: backend/src/models/workflows.rs:1054#quick_prompt_version]
+  [src: file: backend/src/models/workflows.rs:1058#quick_prompt_version]
 
 ## Set up the shadows of a step
 
@@ -104,7 +104,7 @@ usage. Kronn checks the token and cost budgets when the shadow ends.
 Mark every step that posts, sends or writes outside Kronn (a message, a ticket,
 an API call) with **Acts outside Kronn**, under the step's advanced settings.
 That is the step's `external_effect` flag.
-[src: file: backend/src/models/workflows.rs:961#external_effect]
+[src: file: backend/src/models/workflows.rs:965#external_effect]
 
 Kronn rejects shadows on these steps and on Gates when you save. If a workflow
 bypasses validation, an Agent step marked `external_effect` records its shadows
@@ -238,7 +238,7 @@ not tool calling.
   mosaic: the main execution first, then the shadows in the order they started.
   Each tile names its Artifact above the page.
   [src: file: backend/src/api/step_artifacts.rs#mosaic]
-  [src: file: frontend/src/pages/StandaloneLivePageMosaic.tsx:145#standalone-live-page-mosaic-caption]
+  [src: file: frontend/src/pages/StandaloneLivePageMosaic.tsx:154#standalone-live-page-mosaic-caption]
 - **One Artifact per execution.** The link Artifact ↔ (run, step result,
   execution) is stored in `step_execution_artifacts` (migration 302), unique per
   execution: after a reload the button opens the Artifact already made, never a

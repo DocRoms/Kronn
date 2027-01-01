@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import { cleanup, render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import type { AutoDisabledWorkflow, PendingApprovalLine } from '../../../types/generated';
@@ -185,6 +185,16 @@ describe('AutoDisabledReview', () => {
       fireEvent.click(screen.getByText('wf.autoDisabled.details'));
       return handlers;
     }
+
+    it('opens the changes of a workflow an update turned off (#953)', () => {
+      const updated = { ...reviewed, enabled: false, reason: 'imported' as const, pending_lines: [] };
+      setup([{ ...updated, kept_version: true, summary: 'updated from the file of « Board »' }]);
+      expect(screen.getByTestId('auto-disabled-changes')).toBeInTheDocument();
+      expect(screen.getByTestId('auto-disabled-summary')).toHaveTextContent('Board');
+      cleanup();
+      setup([{ ...updated, summary: 'imported from the file of « Board »' }]);
+      expect(screen.queryByTestId('auto-disabled-changes')).toBeNull();
+    });
 
     it('lists every pending line with its step, phase and line, sub-workflows named', () => {
       setup([reviewed]);

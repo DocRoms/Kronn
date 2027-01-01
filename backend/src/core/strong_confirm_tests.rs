@@ -351,6 +351,7 @@ const OPEN_ON_PURPOSE: &[(&str, &str)] = &[
     ("DELETE", "/api/discussions/{id}/messages/{message_id}"),
     ("DELETE", "/api/lite-llm/model-failures"),
     ("DELETE", "/api/live-page-actions/{id}/trust"),
+    ("DELETE", "/api/pages/{id}/approvals/{approval}"),
     ("DELETE", "/api/pages/{id}"),
     ("DELETE", "/api/pages/{id}/datasets/{name}"),
     ("DELETE", "/api/pages/{id}/discussions/{discussion_id}"),

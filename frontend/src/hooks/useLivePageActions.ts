@@ -13,7 +13,7 @@ import {
   type LivePageActionAnchor,
   type LivePageActionIntent,
 } from '../lib/live-page-sandbox';
-import { isLaunchOutcomeUnknown } from '../lib/actionDiagnostic';
+import { isLaunchOutcomeUnknown, trustRefusal } from '../lib/actionDiagnostic';
 
 export interface LivePageActiveActionState {
   activation: number;
@@ -46,6 +46,8 @@ export interface UseLivePageActionsResult {
   selectedAction: LivePageAction | null;
   /** The offer behind the open card, even once that card shows a launch. */
   selectedOffer: LivePageAction | null;
+  /** That offer's approval to run without its card. */
+  selectedTrust: LivePageActionTrustState | null;
   handleIntent: (intent: LivePageActionIntent) => void;
   /** Keeps the open card glued to its row while the Page scrolls. */
   moveAnchor: (anchor: LivePageActiveActionState['anchor']) => void;
@@ -60,13 +62,6 @@ const NOT_A_RUN = new Set<LivePageAction['state']>(['proposed', 'cancelled']);
 const LAUNCH_REFRESH_MS = 3_000;
 // A launch that ended at once: its card shows why, since no card was open.
 const ENDED_AT_ONCE = new Set<LivePageAction['state']>(['failed', 'preflight_failed']);
-const TRUST_REFUSAL = /trusted launch refused: ([a-z_]+)/;
-
-function trustRefusal(cause: unknown): LivePageActionTrustRefusal {
-  const code = TRUST_REFUSAL.exec(cause instanceof Error ? cause.message : String(cause))?.[1];
-  return (code ?? 'not_trusted') as LivePageActionTrustRefusal;
-}
-
 /** An editable field the Page fills from its own data for the clicked row. */
 function prefillsFromPage(action: LivePageAction): boolean {
   return action.values.some(value =>
@@ -276,7 +271,7 @@ export function useLivePageActions(onUnavailable: () => void): UseLivePageAction
             openCard(undefined, undefined, true);
             return;
           }
-          const refusal = trustRefusal(cause);
+          const refusal = trustRefusal(cause) ?? 'not_trusted';
           // A double gesture on one row is dropped, not turned into a card.
           if (refusal === 'rate_limited') return;
           openCard(undefined, refusal);
@@ -305,10 +300,11 @@ export function useLivePageActions(onUnavailable: () => void): UseLivePageAction
   const selectedOffer = activeAction
     ? actions.find(action => action.action_ref === activeAction.actionRef) ?? null
     : null;
+  const selectedTrust = trusts.find(state => state.action_ref === activeAction?.actionRef) ?? null;
   const selectedAction = activeAction ? activeAction.card ?? selectedOffer : null;
 
   return {
-    actions, launches, trusts, reloadTrusts, activeAction, selectedAction, selectedOffer,
+    actions, launches, trusts, reloadTrusts, activeAction, selectedAction, selectedOffer, selectedTrust,
     handleIntent, handleChanged, close, reload, moveAnchor,
   };
 }

@@ -839,6 +839,7 @@ describe('localizedRefusal (KT-2270)', () => {
     ['dependency_save', 'Server detail', {}, null],
     ['docs_migrate', 'Server detail', {}, null],
     ['resource_publish', 'Server detail', {}, null],
+    ['resource_values_to_choose', 'Server detail', {}, null],
     ['resource_align_human', 'Server detail', {}, null],
     ['resource_import', 'Server detail', {}, null],
     ['resource_approve', 'Server detail', {}, null],

@@ -402,7 +402,7 @@ pub fn claim_launch(
                     | DiscussionActionValueProvenance::AgentSuggestion
                     | DiscussionActionValueProvenance::DynamicBinding
             );
-        if !overridable {
+        if !overridable || value.unlisted {
             anyhow::bail!("action variable `{name}` is resolved by Kronn and is read-only");
         }
         value.value = Some(supplied_value.clone());

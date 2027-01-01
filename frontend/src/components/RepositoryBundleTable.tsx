@@ -11,16 +11,15 @@ interface Props {
   busyPath: string | null;
   onImport: (bundle: RepositoryBundle) => void;
   onOpenCopy: (bundle: RepositoryBundle) => void;
-  /** Rewrites the copy of a workflow bundle that moved since its import. */
+  /** Rewrites the copy of a bundle that moved since its import. */
   onUpdate?: (bundle: RepositoryBundle, mode: BundleCopyUpdate) => void;
   /** Writes the version of this Kronn over the bundle, where it sits. Absent when Kronn may not write there. */
   onPublish?: (bundle: RepositoryBundle, overwrite: boolean) => void;
 }
 
-/** A workflow copy whose bundle moved can be rewritten from it; an Artifact's
- *  copy cannot yet, its children are not tracked (#953). */
+/** A copy whose bundle moved can be rewritten from it. */
 function updatable(bundle: RepositoryBundle): boolean {
-  return bundle.kind === 'workflow' && !!bundle.target_id
+  return !!bundle.target_id
     && (bundle.status === 'repository_newer' || bundle.status === 'conflict');
 }
 

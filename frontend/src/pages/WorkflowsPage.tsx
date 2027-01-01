@@ -36,7 +36,7 @@ import {
   writeInstructionFavorites,
   type InstructionKind,
 } from '../lib/agentInstructions';
-import type { BundleCopyUpdate, ConnectionImportNote, ExportedKind, RepositoryBundleOrigin, SkillImportChoice, WorkflowImportPreview } from '../types/generated';
+import type { BundleCopyUpdate, ConnectionImportNote, ExportedKind, ImportDropped as ImportDroppedItem, RepositoryBundleOrigin, SkillImportChoice, WorkflowImportPreview } from '../types/generated';
 import { SkillImportDecisions } from '../components/SkillImportDecisions';
 import { ConnectionImportFollowUps, ConnectionImportRows } from '../components/ConnectionImportRows';
 import { connectionChoices, connectionsPending, type ConnectionPicks } from '../lib/connectionImport';
@@ -79,6 +79,9 @@ import { useDetailPanel } from '../components/useDetailPanel';
 import QPCardMetricsChip from '../components/QPCardMetricsChip';
 import { parseBatchQAItems } from '../components/workflows/parseBatchQAItems';
 import { ImportCopyChoice } from '../components/ImportCopyChoice';
+import { dataChoices, dataPending, type DataPicks } from '../lib/importData';
+import { ImportDataChoices } from '../components/ImportDataChoices';
+import { ImportDropped } from '../components/ImportDropped';
 import { ImportReadmeNote } from '../components/ImportReadmeNote';
 import { ImportScriptFiles } from '../components/ImportScriptFiles';
 import { ImportDropzone } from '../components/workflows/ImportDropzone';
@@ -335,6 +338,8 @@ interface WorkflowsPageProps {
 
 const RUN_FETCH_PAGE_SIZE = 10;
 const RUN_FETCH_MAX_PAGE_SIZE = 500;
+
+const NO_API_PLUGINS: ApiPluginOption[] = [];
 
 function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAccess, configLanguage, onNavigateDiscussion, onBatchLaunched, selection, onSelectionChange, addressToken, onNavigateToBatch, toast: toastProp, pendingPreset, onPendingPresetConsumed, pendingBundleImport, onPendingBundleImportConsumed, highlightQuickPromptId = null, onHighlightConsumed, onNavigatePage, onNavigateMcp, onNavigateSettings, onNavigateSettingsAnchor }: WorkflowsPageProps) {
   const { t, tp, locale } = useT();
@@ -825,7 +830,10 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
   // Available API plugins (with `api_spec != null` and a configured
   // backend) — needed by `ApiCallStepCard` inside `QuickApiForm`. Loaded
   // lazily on tab open since not every user wires API plugins.
-  const [availableApiPlugins, setAvailableApiPlugins] = useState<ApiPluginOption[]>([]);
+  // `null` until read: a list still loading does not say there is none.
+  const [apiPlugins, setApiPlugins] = useState<ApiPluginOption[] | null>(null);
+  const availableApiPlugins = apiPlugins ?? NO_API_PLUGINS;
+  const noApiPlugin = apiPlugins?.length === 0;
   const quickPromptAgents = useMemo(
     () => Array.from(new Set((quickPromptList ?? []).map(qp => qp.agent)))
       .sort((a, b) => (AGENT_LABELS[a] ?? a).localeCompare(AGENT_LABELS[b] ?? b)),
@@ -925,6 +933,8 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
     // KT-2203 — set once a workflow import left connections to configure: the
     // drawer stays open on them (a toast per note would evict the others).
     done?: ConnectionImportNote[];
+    /** What the updated file no longer holds (KT-2313). */
+    dropped?: ImportDroppedItem[];
     // KT-2202 — the repository bundle the content was read from, and whether
     // the import rewrites the copy that bundle was loaded as.
     bundleOrigin?: RepositoryBundleOrigin;
@@ -932,6 +942,8 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
     /** What to do with the copy of this workflow already here: update it unless told otherwise. */
     addCopy?: boolean;
     replaceConfirmed?: boolean;
+    /** KT-1820 — what becomes of the data already here. */
+    dataPicks?: DataPicks;
     // KT-2329 — the name typed for a workflow or a quick resource whose name is already taken.
     importName?: string;
     failure?: { cause: unknown };
@@ -1019,7 +1031,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
   const importConnections = importSkills?.connections ?? [];
   // KT-2202 — the same workflow already here is updated, unless another copy is asked for.
   const importCopy = importSkills?.existing_copy;
-  const importUpdates = !!importing?.updateCopy || (!!importCopy?.updatable && !importing?.addCopy);
+  const importUpdates = !!importing?.updateCopy || (!!importCopy && !importing?.addCopy);
   const importToConfirm = importUpdates && !!importCopy?.to_confirm && importing?.updateCopy !== 'overwrite';
   const importMode: BundleCopyUpdate = importing?.updateCopy === 'overwrite' || importToConfirm ? 'overwrite' : 'if_unchanged';
   // Not once the import is done: the drawer then only lists what it left.
@@ -1430,7 +1442,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
           connection_choices: connectionChoices(importConnections, importConnectionPicks),
           // A bundle is tracked in its own project only: imported elsewhere it is a plain copy.
           ...(tracked ? { bundle_origin: current.bundleOrigin } : {}),
-          ...(importUpdates ? { update_copy: importMode, ...(importCopy ? { update_seen: importCopy.seen } : {}) } : {}),
+          ...(importUpdates ? { update_copy: importMode, data_choices: dataChoices(importSkills?.data ?? [], current.dataPicks ?? {}), ...(importCopy ? { update_seen: importCopy.seen } : {}) } : {}),
         });
         // An update in place keeps the workflow it updates, name included (KT-2202).
         const updated = importUpdates;
@@ -1454,8 +1466,9 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
         void openDetail(imported.id);
         // KT-2203 — what the server stored and left to configure, from its
         // notes alone: the drawer stays open on them, as the Artifact dialog.
-        if (notes && notes.length > 0) {
-          setImporting({ ...current, done: notes });
+        const dropped = updated ? importCopy?.dropped ?? [] : [];
+        if ((notes && notes.length > 0) || dropped.length > 0) {
+          setImporting({ ...current, done: notes ?? [], dropped });
           return;
         }
       } else if (current.kind === 'qp') {
@@ -1483,6 +1496,8 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
       if (isStrongDeclined(e)) return;
       if (current.kind === 'workflow' && isLocalizedRefusal(e)) {
         setImporting({ ...current, failure: { cause: e } });
+        // The data here may have changed since they were shown: the next try starts from them as they are.
+        if (current.dataPicks) setImportPreviewRound(round => round + 1);
       } else {
         toastProp?.(localizedRefusal(e, t, tp, locale), 'error');
       }
@@ -2409,9 +2424,9 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
 
   // Lazy-load API plugins when the Quick APIs tab or the creation chooser
   // needs to know whether that resource can be created.
-  useEffect(() => {
-    if ((tab !== 'quickApis' && !showAutomationActions) || availableApiPlugins.length > 0) return;
-    mcpsApi.overview()
+  const apiPluginsRead = useRef<Promise<ApiPluginOption[]> | null>(null);
+  const readApiPlugins = () => {
+    apiPluginsRead.current ??= mcpsApi.overview()
       .then(overview => {
         const options: ApiPluginOption[] = [];
         for (const config of overview.configs) {
@@ -2419,9 +2434,16 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
           if (!server || !server.api_spec) continue;
           options.push({ server, config });
         }
-        setAvailableApiPlugins(options);
+        setApiPlugins(options);
+        return options;
       })
-      .catch(e => console.warn('Failed to load API plugins:', e));
+      .catch(e => { console.warn('Failed to load API plugins:', e); return NO_API_PLUGINS; })
+      .finally(() => { apiPluginsRead.current = null; });
+    return apiPluginsRead.current;
+  };
+  useEffect(() => {
+    if ((tab !== 'quickApis' && !showAutomationActions) || availableApiPlugins.length > 0) return;
+    void readApiPlugins();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showAutomationActions, tab]);
 
@@ -2910,6 +2932,10 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
       openAutomationCreation(kind);
       return;
     }
+    // A click while the plugins load waits for them.
+    if (!noApiPlugin) {
+      void readApiPlugins().then(plugins => { if (plugins.length > 0) openAutomationCreation(kind); });
+    }
     clearAutomationEditors();
     setShowAutomationActions(false);
     setTab('quickApis');
@@ -3304,7 +3330,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
   // KT-2326 — an empty kind's own empty state, in place of « nothing open »; an empty
   // library keeps the one « Create or import », as its list does.
   const emptyKind = automationResources.length > 0 && isEmptyableKind(tab) && kindIsEmpty(tab) ? tab : null;
-  const qaNeedsPlugin = emptyKind === 'quickApis' && availableApiPlugins.length === 0;
+  const qaNeedsPlugin = emptyKind === 'quickApis' && noApiPlugin;
   const emptyKindState = !emptyKind ? null : qaNeedsPlugin && !onNavigateMcp ? (
     <EmptyState kind="nothingSelected" title={t(EMPTY_KIND_TEXT[emptyKind].title)} description={t('qa.noPluginsWarning')} />
   ) : (
@@ -3548,7 +3574,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
                 onClick={() => createAutomation('quickApis')}
               >
                 <PlugZap size={18} />
-                <span><strong>{t('qa.new')}</strong><small>{t(availableApiPlugins.length > 0 ? 'qa.emptyHint' : 'qa.needsPlugin')}</small></span>
+                <span><strong>{t('qa.new')}</strong><small>{t(noApiPlugin ? 'qa.needsPlugin' : 'qa.emptyHint')}</small></span>
               </button>
               <button
                 type="button"
@@ -4534,7 +4560,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
                   sur Workflows + Quick Prompts). On garde ici uniquement
                   la warning prerequisite quand aucun plugin API n'est
                   câblé — le bouton du header est masqué dans ce cas. */}
-              {availableApiPlugins.length === 0 && (quickApiList?.length ?? 0) > 0 && (
+              {noApiPlugin && (quickApiList?.length ?? 0) > 0 && (
                 <div className="wf-restricted-warning mb-4">
                   <AlertTriangle size={12} />
                   <span className="flex-1">{t('qa.noPluginsWarning')}</span>
@@ -5635,7 +5661,8 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
               />
             ) : importing.done ? (
               <>
-                <ConnectionImportFollowUps notes={importing.done} t={t} />
+                {importing.done.length > 0 && <ConnectionImportFollowUps notes={importing.done} t={t} />}
+                <ImportDropped items={importing.dropped ?? []} />
                 <div className="flex-row gap-3 mt-6">
                   <span className="flex-1" />
                   <button className="wf-small-btn wf-small-btn-accent" onClick={() => setImporting(null)}>
@@ -5711,6 +5738,16 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
                         />
                       )}
                       {importSkills && (
+                        <ImportDataChoices
+                          data={importUpdates ? importSkills.data : []}
+                          empty={importSkills.empty_data}
+                          picks={importing.dataPicks ?? {}}
+                          onPick={dataPicks => setImporting({ ...importing, dataPicks })}
+                          disabled={importingSubmit}
+                        />
+                      )}
+                      {importSkills?.page_runtime_left_out && <p className="conn-import-hint" role="note">{t('imp.runtimeLeftOut')}</p>}
+                      {importSkills && (
                         <SkillImportDecisions
                           decisions={importSkills.skills}
                           bindings={importSkills.bindings}
@@ -5779,7 +5816,7 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
                       className="wf-select text-sm"
                       value={importing.targetProjectId}
                       onChange={(e) => setImporting(withOptionalField(
-                        { ...importing, targetProjectId: e.target.value, addCopy: false, replaceConfirmed: false }, 'failure', undefined))}
+                        { ...importing, targetProjectId: e.target.value, addCopy: false, replaceConfirmed: false, dataPicks: {} }, 'failure', undefined))}
                       disabled={importingSubmit}
                     >
                       <option value="">— {t('imp.noProject')} —</option>
@@ -5817,7 +5854,8 @@ function WorkflowsPageView({ projects, installedAgentTypes, agentStates, agentAc
                   <button
                     className="wf-small-btn wf-small-btn-accent"
                     disabled={importingSubmit || typedImportNameTaken || (importing.kind === 'workflow' && !currentPreview)
-                      || (importToConfirm && !importing.replaceConfirmed)}
+                      || (importToConfirm && !importing.replaceConfirmed)
+                      || (importUpdates && dataPending(importSkills?.data ?? [], importing.dataPicks ?? {}))}
                     onClick={() => { void confirmImport(); }}
                   >
                     {importingSubmit ? <Loader2 size={10} className="spin" /> : <Upload size={10} />}

@@ -7106,3 +7106,34 @@ async fn playwright_install_requires_the_enrolled_operators_proof() {
         .await;
     assert!(asks(status, &refused), "{status} {refused}");
 }
+
+/// KT-1820 — an import of several MB reads its refusal: the gate takes the whole body first, so
+/// the connection is not closed under the caller.
+#[tokio::test]
+async fn a_large_body_is_read_out_before_the_refusal() {
+    if crate::own_process::delegated(
+        module_path!(),
+        "a_large_body_is_read_out_before_the_refusal",
+    ) {
+        return;
+    }
+    let harness = Harness::new(true).await;
+    let read = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let seen = read.clone();
+    let chunks = futures::stream::iter((0..8).map(move |_| {
+        seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok::<_, std::io::Error>(vec![b' '; 1024 * 1024])
+    }));
+    let mut request = Request::builder()
+        .method("POST")
+        .uri("/api/pages/import")
+        .header("content-type", "application/json")
+        .body(Body::from_stream(chunks))
+        .unwrap();
+    request
+        .extensions_mut()
+        .insert(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 40404))));
+    let response = harness.app.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status().as_u16(), 403);
+    assert_eq!(read.load(std::sync::atomic::Ordering::SeqCst), 8);
+}

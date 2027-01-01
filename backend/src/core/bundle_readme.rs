@@ -187,9 +187,14 @@ struct Words {
     days: &'static str,
     fields: &'static str,
     filled: &'static str,
+    unfilled: &'static str,
+    values: &'static str,
+    by_key: &'static str,
     repository: &'static str,
     repository_hint: &'static str,
     connections: &'static str,
+    only_here: &'static str,
+    only_here_hint: &'static str,
     import: &'static str,
     import_hint: &'static str,
     manual: &'static str,
@@ -233,9 +238,14 @@ const EN: Words = Words {
     days: "{} days kept",
     fields: "fields",
     filled: "filled by",
+    unfilled: "by the page itself, an agent or you: no workflow here does",
+    values: "with its values",
+    by_key: "a map, by key",
     repository: "Files the repository must hold",
     repository_hint: "These files stay in the repository of the project: they are not in this folder.",
     connections: "Connections",
+    only_here: "Only in Kronn",
+    only_here_hint: "`page/index.html` opens in a browser without Kronn. These files of the library are named in a way the export could not follow: they show in Kronn only.",
     import: "Import",
     import_hint: "In Kronn, open the import of the page that lists this kind of object, then choose this folder or its zip. Workflows arrive turned off, and Kronn shows the code to approve before anything runs.",
     manual: "started by hand",
@@ -279,9 +289,14 @@ const FR: Words = Words {
     days: "{} jours gardés",
     fields: "champs",
     filled: "rempli par",
+    unfilled: "par la page elle-même, un agent ou vous : aucun workflow d’ici ne le fait",
+    values: "avec ses valeurs",
+    by_key: "une table, par clé",
     repository: "Fichiers attendus dans le dépôt",
     repository_hint: "Ces fichiers restent dans le dépôt du projet : ils ne sont pas dans ce dossier.",
     connections: "Connexions",
+    only_here: "Seulement dans Kronn",
+    only_here_hint: "`page/index.html` s’ouvre dans un navigateur sans Kronn. Ces fichiers de la bibliothèque sont nommés d’une façon que l’export n’a pas pu suivre : ils ne s’affichent que dans Kronn.",
     import: "Importer",
     import_hint: "Dans Kronn, ouvrez l’import de la page qui liste ce type d’objet, puis choisissez ce dossier ou son zip. Les workflows arrivent désactivés, et Kronn montre le code à approuver avant toute exécution.",
     manual: "lancé à la main",
@@ -325,9 +340,14 @@ const ES: Words = Words {
     days: "{} días conservados",
     fields: "campos",
     filled: "rellenado por",
+    unfilled: "por la propia página, un agente o usted: ningún workflow de aquí lo hace",
+    values: "con sus valores",
+    by_key: "una tabla, por clave",
     repository: "Archivos que debe tener el repositorio",
     repository_hint: "Estos archivos siguen en el repositorio del proyecto: no están en esta carpeta.",
     connections: "Conexiones",
+    only_here: "Solo en Kronn",
+    only_here_hint: "`page/index.html` se abre en un navegador sin Kronn. Estos archivos de la biblioteca están nombrados de una forma que la exportación no pudo seguir: solo se ven en Kronn.",
     import: "Importar",
     import_hint: "En Kronn, abra la importación de la página que lista este tipo de objeto y elija esta carpeta o su zip. Los workflows llegan desactivados, y Kronn muestra el código que hay que aprobar antes de ejecutar nada.",
     manual: "iniciado a mano",
@@ -371,9 +391,14 @@ const ZH: Words = Words {
     days: "保留 {} 天",
     fields: "字段",
     filled: "写入者",
+    unfilled: "由页面本身、代理或您写入：此处没有工作流写入",
+    values: "包含其值",
+    by_key: "按键的映射",
     repository: "仓库中必须存在的文件",
     repository_hint: "这些文件保留在项目仓库中，不在此文件夹内。",
     connections: "连接",
+    only_here: "仅在 Kronn 中可用",
+    only_here_hint: "`page/index.html` 无需 Kronn 即可在浏览器中打开。导出无法处理这些资源库文件的引用方式，因此它们只在 Kronn 中显示。",
     import: "导入",
     import_hint: "在 Kronn 中，打开列出此类对象的页面的导入功能，然后选择此文件夹或其 zip。导入的工作流处于停用状态；运行之前，Kronn 会显示需要批准的代码。",
     manual: "手动启动",
@@ -643,6 +668,22 @@ fn block(field: &str, bundle: &Value, asked: &str) -> String {
             )
             .collect(),
     );
+    let here: Vec<String> = list(bundle, super::page_outside::ONLY_HERE)
+        .iter()
+        .map(|one| {
+            format!(
+                "- {}{colon}{} ({})",
+                plain(text(one, &["page"])),
+                code(text(one, &["file"])),
+                code(text(one, &["id"]))
+            )
+        })
+        .collect();
+    if !here.is_empty() {
+        let mut lines = vec![words.only_here_hint.to_string(), String::new()];
+        lines.extend(here);
+        section(words.only_here, lines);
+    }
     section(words.import, vec![words.import_hint.to_string()]);
     out
 }
@@ -684,33 +725,72 @@ fn expected(page: &Value, dataset: &Value, workflows: &[&Value], words: &Words) 
         }
     }
     let schema = &dataset["schema"];
-    let fields = [&schema["properties"], &schema["items"]["properties"]]
-        .into_iter()
-        .find_map(Value::as_object);
+    let map = &schema["additionalProperties"];
+    if map.is_object() {
+        let _ = write!(line, ", {}", words.by_key);
+    }
+    let fields = [
+        &schema["properties"],
+        &schema["items"]["properties"],
+        &map["properties"],
+    ]
+    .into_iter()
+    .find_map(Value::as_object);
     if let Some(fields) = fields.filter(|fields| !fields.is_empty()) {
         let fields: Vec<String> = fields.keys().map(|field| code(field)).collect();
         let _ = write!(line, ", {} {}", words.fields, fields.join(", "));
     }
-    let writes = |workflow: &&&Value| {
-        steps(workflow).any(|step| {
-            let publish = &step["page_publish"];
-            let target = text(publish, &["page_id"]);
-            !target.is_empty()
-                && [&page["id"], &page["slug"]].contains(&&publish["page_id"])
-                && list(publish, "writes")
-                    .iter()
-                    .any(|write| write["dataset"] == own)
-        })
-    };
-    let by: Vec<String> = workflows
-        .iter()
-        .filter(writes)
-        .map(|workflow| format!("**{}**", name(workflow)))
-        .collect();
-    if !by.is_empty() {
-        let _ = write!(line, ", {} {}", words.filled, by.join(", "));
+    let has_points = !list(dataset, "points").is_empty();
+    if dataset["has_current"] == true || has_points {
+        let _ = write!(line, ", {}", words.values);
     }
+    let by: Vec<String> = fillers(page, own, workflows)
+        .map(|(workflow, step)| {
+            format!("**{}** ({})", name(workflow), plain(text(step, &["name"])))
+        })
+        .collect();
+    let _ = match by.is_empty() {
+        true => write!(line, ", {}", words.unfilled),
+        false => write!(line, ", {} {}", words.filled, by.join(", ")),
+    };
     line
+}
+
+/// The steps that write into the dataset `own` of `page`, each with its workflow.
+fn fillers<'a>(
+    page: &'a Value,
+    own: &'a str,
+    workflows: &'a [&'a Value],
+) -> impl Iterator<Item = (&'a Value, &'a Value)> {
+    workflows.iter().flat_map(move |workflow| {
+        steps(workflow)
+            .filter(move |step| fills(step, page, own))
+            .map(move |step| (*workflow, step))
+    })
+}
+
+/// The workflow and the step of `bundle` that fill the dataset `own` of `page`.
+pub fn filled_by(bundle: &Value, page: &Value, own: &str) -> Vec<crate::models::DataFiller> {
+    let field = match bundle["workflow"].is_object() {
+        true => "workflow",
+        false => "artifact",
+    };
+    fillers(page, own, &all(field, "workflow", bundle))
+        .map(|(workflow, step)| crate::models::DataFiller {
+            workflow: text(workflow, &["name"]).to_owned(),
+            step: text(step, &["name"]).to_owned(),
+        })
+        .collect()
+}
+
+/// Whether `step` publishes into the dataset `own` of `page`.
+fn fills(step: &Value, page: &Value, own: &str) -> bool {
+    let publish = &step["page_publish"];
+    !text(publish, &["page_id"]).is_empty()
+        && [&page["id"], &page["slug"]].contains(&&publish["page_id"])
+        && list(publish, "writes")
+            .iter()
+            .any(|write| write["dataset"] == own)
 }
 
 fn trigger(trigger: &Value, words: &Words) -> String {

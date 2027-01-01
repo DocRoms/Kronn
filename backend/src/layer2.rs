@@ -38,8 +38,8 @@ pub mod api {
     };
     pub use kronn_workflow_steps::api::{live_pages, step_artifacts};
     pub use kronn_workflows::api::{
-        activity, agent_api, export_file, mcp_remote, quick_apis, quick_execs, quick_prompts,
-        run_relaunch, workflow_changes, workflow_revisions, workflows,
+        activity, agent_api, copy_update, export_file, mcp_remote, quick_apis, quick_execs,
+        quick_prompts, run_relaunch, workflow_changes, workflow_revisions, workflows,
     };
     pub mod assistant_conversations;
     pub mod contact_grants;
@@ -74,7 +74,7 @@ pub mod db {
     pub use kronn_audit::db::{audit_cross, audit_run_cost};
     pub use kronn_l1::db::*;
     pub use kronn_orchestration::db::run_retention;
-    pub use kronn_portability::db::repository_bundles;
+    pub use kronn_portability::db::{bundle_children, repository_bundles};
     pub use kronn_task_journal::db::{
         cli_worker_bindings, discussion_ceiling_requests, discussion_scope, orchestration,
         worker_offers, worker_processes,

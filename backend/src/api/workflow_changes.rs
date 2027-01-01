@@ -31,10 +31,25 @@ const IGNORED: &[&str] = &[
     "exec_unmodelled_args_approved",
 ];
 
+fn multiline(value: &Value) -> bool {
+    value.as_str().is_some_and(|text| text.contains('\n'))
+}
+
+/// A list holding a script, as `exec_args` does: each line of the script on its own, for the
+/// comparison to show the lines that changed.
+fn by_line(items: &[Value]) -> String {
+    let shown = items.iter().map(|item| match item.as_str() {
+        Some(script) if multiline(item) => format!("\"\"\"\n{script}\n\"\"\""),
+        _ => serde_json::to_string_pretty(item).unwrap_or_default(),
+    });
+    shown.collect::<Vec<_>>().join("\n")
+}
+
 fn text(value: &Value) -> Option<String> {
     match value {
         Value::Null => None,
         Value::String(text) => Some(text.clone()),
+        Value::Array(items) if items.iter().any(multiline) => Some(by_line(items)),
         other => Some(serde_json::to_string_pretty(other).unwrap_or_default()),
     }
 }
@@ -173,7 +188,7 @@ fn current(
 
 /// The changes of a listed workflow and of the sub-workflows it is reviewed
 /// with; `None` when Kronn did not turn it off.
-pub(crate) fn changes_of(conn: &Connection, id: &str) -> Result<Option<WorkflowChanges>> {
+pub fn changes_of(conn: &Connection, id: &str) -> Result<Option<WorkflowChanges>> {
     let items = super::workflows::approval_review(conn)?;
     let Some(item) = items.iter().find(|item| item.id == id && !item.enabled) else {
         return Ok(None);

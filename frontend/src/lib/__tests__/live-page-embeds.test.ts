@@ -13,6 +13,9 @@ import {
   type LivePageEmbedPlacement,
 } from '../live-page-sandbox';
 
+/** What the page's own script sees as the window that holds it. */
+const hostOf = (frame: unknown): never => (frame as { eval: (code: string) => never }).eval('parent');
+
 const SUNO = 'https://suno.com/embed/08fca036-317a-4cd5-9860-166c62c0180f';
 
 function placement(over: Partial<LivePageEmbedPlacement> = {}): LivePageEmbedPlacement {
@@ -213,7 +216,7 @@ describe('embed bridge', () => {
     for (const script of Array.from(frame.document.querySelectorAll('script:not([type])'))) {
       (frame as unknown as { eval: (code: string) => void }).eval(script.textContent ?? '');
     }
-    frame.dispatchEvent(new frame.MessageEvent('message', {
+    frame.dispatchEvent(new frame.MessageEvent('message', { source: hostOf(frame),
       data: { type: 'kronn:page-link-port', version: 1, channel_id: 'channel-1' },
       ports: [{} as never],
     }));

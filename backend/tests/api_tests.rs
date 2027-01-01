@@ -2834,7 +2834,11 @@ async fn a_workflow_carries_the_files_of_its_page() {
     assert_eq!(files[&file], b"body { color: red }\n");
     let manifest = format!("{root}/kronn-workflow.json");
     let opened = kronn::core::bundle_folder::unpack(&files, &manifest).unwrap();
-    assert_eq!(&opened["referenced_pages"][0], page);
+    let read = |page: &Value| {
+        let page: kronn::models::WorkflowExportPage = serde_json::from_value(page.clone()).unwrap();
+        serde_json::to_value(page).unwrap()
+    };
+    assert_eq!(read(&opened["referenced_pages"][0]), read(page));
 }
 
 #[tokio::test]
@@ -3220,7 +3224,7 @@ async fn workflow_import_rolls_back_first_page_when_later_dataset_is_invalid() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["success"], false, "{body}");
     assert!(
-        body["error"].as_str().unwrap().contains("Dataset"),
+        body["error"].as_str().unwrap().contains("dataset"),
         "{body}"
     );
     assert_eq!(
@@ -8979,7 +8983,10 @@ async fn page_state_is_shared_across_revisions_and_scoped_to_the_artifact() {
     let load = json!({"op":"load", "project_id":""});
     let save = |value: &str| json!({"op":"save","project_id":"","json":value});
     let (_, empty) = post_json(app.clone(), &route, load.clone()).await;
-    assert_eq!(empty["data"], json!({"json":null, "limit":1_000_000}));
+    assert_eq!(
+        empty["data"],
+        json!({"json":null, "version":"0", "limit":1_000_000})
+    );
     let value = format!("\"{}\"", "é".repeat(499_999));
     let (_, stored) = post_json(app.clone(), &route, save(&value)).await;
     assert_eq!(stored["success"], true, "{stored}");
@@ -9022,6 +9029,14 @@ async fn page_state_is_shared_across_revisions_and_scoped_to_the_artifact() {
         kept["data"]["json"] == largest.as_str(),
         "the save was lost"
     );
+    // Written by another tab since: neither its save nor its clear goes over it.
+    for late in [
+        json!({"op":"save","project_id":"","json":"1","if_version":"0"}),
+        json!({"op":"clear","project_id":"","if_version":"0"}),
+    ] {
+        let (_, refused) = post_json(app.clone(), &route, late).await;
+        assert_eq!(refused["error_code"], "conflict", "{refused}");
+    }
     let (_, clear) = post_json(app.clone(), &route, json!({"op":"clear","project_id":""})).await;
     assert_eq!(clear["success"], true);
     let (_, empty) = post_json(app.clone(), &route, load.clone()).await;
@@ -39884,8 +39899,9 @@ mod kt2206_pasted_ids {
                 .filter(|w| !before.contains(&w.id))
                 .collect();
             let copy = |name: &str| {
+                // A name already taken here gets a number.
                 made.iter()
-                    .find(|w| w.name == name)
+                    .find(|w| w.name == name || w.name == format!("{name} ({import})"))
                     .unwrap_or_else(|| panic!("import {import} made no {name}"))
             };
             let publisher = copy("Publisher");

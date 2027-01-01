@@ -4,6 +4,8 @@
 .artifact-import-dialog header { justify-content: space-between; }
 .artifact-import-dialog h2 { font-size: 20px; margin: 0; }
 .artifact-import-dialog label { display: flex; flex-direction: column; gap: 8px; margin: 16px 0; }
+.artifact-import-dialog .import-copy label { flex-direction: row; margin: 0; }
+.artifact-import-dialog .import-copy > label { margin-top: 8px; }
 .artifact-import-file { display: flex; flex-direction: column; gap: 8px; margin: 16px 0; }
 .artifact-import-file-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .artifact-import-file-row small { overflow-wrap: anywhere; opacity: .75; }

@@ -131,7 +131,7 @@ model (KT-1994).
 [src: file: frontend/src/lib/modelCatalogSelection.ts#catalogModelProvenance]
 [src: file: frontend/src/components/ChatHeader.tsx:367#customModel]
 [src: file: frontend/src/pages/WorkflowsPage.tsx#changeQuickPromptAgent]
-[src: file: frontend/src/pages/WorkflowsPage.tsx:4111-4112#currentModel]
+[src: file: frontend/src/pages/WorkflowsPage.tsx:4136-4137#currentModel]
 
 KT-627 separately removed the HTTP runner's embedded fallback and qualified
 production-library resolution/preflight. The final migration and cross-surface

@@ -11986,7 +11986,7 @@ ROOM_WORK_PROTOCOL = (
 # The link and inline button contracts, shared by both HTML tools so
 # their manuals cannot drift apart.
 _PAGE_HTML_CONTRACT = (
-    "Interactive Artifacts share one save across viewers and revisions. At startup await kronn.state.load() (null if empty). If it rejects, show the error and do not overwrite the save. Include your own version in the JSON. Await kronn.state.save(value) before leaving (1 MB of UTF-8 JSON unless Settings › System › Disk says otherwise, bursts save the latest value). Await kronn.state.clear() to start over. Catch errors by code (invalid_json, too_large, unavailable, unreadable, cleared). Never store secrets here.\n\nFor initial and dynamic HTTP(S) links, Kronn's relay requires `target=\"_blank\"`. Prefer "
+    "Interactive Artifacts share one save across viewers and revisions. At startup await kronn.save.get(): {ok:true, value, version}, value null if empty. If ok is false, show error.message and do not overwrite the save. Include your own version in the JSON. Await kronn.save.set(value, {ifVersion: version}) before leaving (1 MB of UTF-8 JSON unless Settings › System › Disk says otherwise): conflict means somebody saved meanwhile, read again. Without ifVersion the last write wins. kronn.save.clear() starts over. Never store secrets here.\n\nwindow.kronn is there before the page's first script. Every call resolves to {ok:true, value} or {ok:false, error:{code, message}} and never rejects: kronn.on('data', fn) for the datasets, now and at each change; from a click, kronn.data.refresh(name) runs the workflow that fills one; kronn.gates.decide(runId, decision, comment) decides a Gate. Kronn asks the person first; they can tick « Do not ask again » on its card, for workflows that run no agent, those they call included. An edit asks again. Only a person gives or withdraws it. An exported page opens outside Kronn with kronn.available false and every call refused with kronn_unavailable: show what it can without Kronn.\n\nFor initial and dynamic HTTP(S) links, Kronn's relay requires `target=\"_blank\"`. Prefer "
     "`rel=\"noopener noreferrer\"`. Preserve query parameters and fragments. Example: `<a "
     "href=\"https://example.org/report?lang=en#page=12\" target=\"_blank\" rel=\"noopener "
     "noreferrer\">View report</a>`. Recognized same-origin Kronn routes may open in the current "
@@ -11997,9 +11997,11 @@ _PAGE_HTML_CONTRACT = (
     "`data-kronn-action=\"stable-ref\"` with an inert "
     "`<script type=\"application/kronn-action\" data-action-id=\"stable-ref\">` "
     "JSON block. The shared reference is 1–256 URL-safe characters "
-    "(`[A-Za-z0-9._~-]`). Its shape is `{kind,target_id,project_id?,values?}` and kind is "
+    "(`[A-Za-z0-9._~-]`). Its shape is `{kind,target_id,project_id?,fields?,values?}` and kind is "
     "quick_prompt, quick_api, quick_exec or workflow; discover and use a real "
-    "target id. A Page-only value may use provenance `dynamic_binding` plus a "
+    "target id. Several buttons may share one workflow: `\"fields\":\"listed\"` asks only "
+    "for the variables named in `values`; an optional one left out keeps its default and is "
+    "told on the card, a required typed one left out makes the block invalid. A Page-only value may use provenance `dynamic_binding` plus a "
     "source_ref such as `<page.title>`, `<page.dataset.summary.owner>` or "
     "`<page.dataset.tickets.find(key).id>`. For the last form, "
     "`data-kronn-bindings` carries only a JSON selector map keyed by variable name. "

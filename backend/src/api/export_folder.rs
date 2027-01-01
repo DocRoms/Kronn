@@ -80,16 +80,18 @@ pub async fn pack(State(state): State<AppState>, body: Bytes) -> Response {
     let id = bundle[field]["id"].as_str().unwrap_or_default().to_string();
     let exported = id.clone();
     let as_read = crate::db::repository_bundles::exported_state(&bundle, field);
+    let (as_read, beside) = as_read.unzip();
     let language = state.config.read().await.ui_language.clone();
     let prepared = state.db.with_conn(move |conn| {
         crate::core::connection_names::name(conn, &mut bundle)?;
-        Ok((
-            bundle,
-            crate::db::resource_identities::first_ids(conn, &ids)?,
-            crate::db::export_readmes::of(conn, field, &id, &language)?,
-        ))
+        let first = crate::db::resource_identities::first_ids(conn, &ids)?;
+        let beside =
+            crate::db::bundle_children::exported(&bundle, &first, &beside.unwrap_or_default());
+        let kept = crate::db::export_readmes::of(conn, field, &id, &language)?;
+        let shared = crate::db::shared_files::wanted(conn, &mut bundle)?;
+        Ok((bundle, first, kept, beside, shared))
     });
-    let (bundle, first, kept) = match prepared.await {
+    let (mut bundle, first, kept, beside, shared) = match prepared.await {
         Ok(read) => read,
         Err(error) => return refused::<()>(error).into_response(),
     };
@@ -98,7 +100,13 @@ pub async fn pack(State(state): State<AppState>, body: Bytes) -> Response {
         "workflow" => Some(ProjectRepositoryResourceKind::Workflow),
         _ => None,
     };
-    let packing = tokio::task::spawn_blocking(move || packed(bundle, field, &first, &kept));
+    let room = MAX_BUNDLE_BYTES.saturating_sub(body.len());
+    let packing = tokio::task::spawn_blocking(move || {
+        match crate::db::shared_files::bring(&mut bundle, &shared, room) {
+            Ok(()) => packed(bundle, field, &first, &kept),
+            Err(error) => (refused::<()>(error).into_response(), None),
+        }
+    });
     let (answer, hash) = match packing.await {
         Ok(packed) => packed,
         Err(error) => return refused::<()>(error).into_response(),
@@ -107,7 +115,10 @@ pub async fn pack(State(state): State<AppState>, body: Bytes) -> Response {
     if let (Some(kind), Some(as_read), Some(hash)) = (kind, as_read, hash) {
         let recorded = state.db.with_conn(move |conn| {
             use crate::db::repository_bundles::record_exchange;
-            record_exchange(conn, kind, &exported, None, &hash, &as_read)
+            let tx = conn.unchecked_transaction()?;
+            record_exchange(&tx, kind, &exported, None, &hash, &as_read)?;
+            crate::db::bundle_children::record_export(&tx, &exported, &beside)?;
+            Ok(tx.commit()?)
         });
         if let Err(error) = recorded.await {
             tracing::warn!("The export left without being recorded: {error}");
