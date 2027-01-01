@@ -11,7 +11,10 @@ use serde_json::Value;
 
 use super::parse_dt;
 use crate::core::workflow_folder::{pack, unpack, Files};
-use crate::models::{Workflow, WorkflowAuthor, WorkflowAuthorKind, WorkflowRevisionSummary};
+use crate::models::{
+    ArchivedWorkflowRevision, Workflow, WorkflowAuthor, WorkflowAuthorKind, WorkflowHistory,
+    WorkflowProjectScope, WorkflowRevisionSummary,
+};
 
 const LOCAL: [&str; 8] = [
     "id",
@@ -118,22 +121,43 @@ pub fn record(
         Some((_, revision, _)) => revision + 1,
         None => 1,
     };
-    let id = uuid::Uuid::new_v4().to_string();
+    let revision = ArchivedWorkflowRevision {
+        id: uuid::Uuid::new_v4().to_string(),
+        workflow_id: workflow.id.clone(),
+        revision: next,
+        place,
+        author_kind: author.kind,
+        author: author.name.clone(),
+        restored_from: author.restored_from,
+        created_at: at,
+        files: BTreeMap::new(),
+    };
+    write(conn, &revision, definition, &digest)?;
+    Ok(revision.id)
+}
+
+/// Writes `revision` with `definition` as its files.
+fn write(
+    conn: &Connection,
+    revision: &ArchivedWorkflowRevision,
+    definition: Value,
+    digest: &str,
+) -> Result<()> {
     whole(conn, || {
         conn.execute(
             "INSERT INTO workflow_revisions (id, workflow_id, revision, digest, author_kind,
             author, restored_from, created_at, place)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
             params![
-                id,
-                workflow.id,
-                next,
+                revision.id,
+                revision.workflow_id,
+                revision.revision,
                 digest,
-                serde_json::to_value(author.kind)?.as_str(),
-                author.name,
-                author.restored_from,
-                at.to_rfc3339(),
-                place,
+                serde_json::to_value(revision.author_kind)?.as_str(),
+                revision.author,
+                revision.restored_from,
+                revision.created_at.to_rfc3339(),
+                revision.place,
             ],
         )?;
         for (path, content) in pack(definition)? {
@@ -145,12 +169,125 @@ pub fn record(
             conn.execute(
                 "INSERT INTO workflow_revision_files (revision_id, path, sha256)
              VALUES (?1, ?2, ?3)",
-                params![id, path, sha],
+                params![revision.id, path, sha],
             )?;
         }
         Ok(())
-    })?;
-    Ok(id)
+    })
+}
+
+/// The history of every workflow here, for an archive of the whole Kronn.
+pub fn exported(conn: &Connection) -> Result<WorkflowHistory> {
+    let revisions = conn
+        .prepare(
+            "SELECT r.id, r.workflow_id, r.revision, r.place, r.author_kind, r.author,
+                    r.restored_from, r.created_at
+               FROM workflow_revisions r JOIN workflows w ON w.id = r.workflow_id
+              ORDER BY r.workflow_id, r.revision",
+        )?
+        .query_map([], |row| {
+            let kind: String = row.get(4)?;
+            Ok(ArchivedWorkflowRevision {
+                id: row.get(0)?,
+                workflow_id: row.get(1)?,
+                revision: row.get(2)?,
+                place: row.get(3)?,
+                author_kind: serde_json::from_value(Value::String(kind))
+                    .unwrap_or(WorkflowAuthorKind::Unknown),
+                author: row.get(5)?,
+                restored_from: row.get(6)?,
+                created_at: parse_dt(row.get(7)?),
+                files: BTreeMap::new(),
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut history = WorkflowHistory {
+        revisions,
+        ..Default::default()
+    };
+    let mut text = conn.prepare("SELECT content FROM workflow_revision_blobs WHERE sha256 = ?1")?;
+    for revision in &mut history.revisions {
+        revision.files = hashes(conn, &revision.id)?;
+        for sha in revision.files.values() {
+            if !history.texts.contains_key(sha) {
+                let content = text.query_row([sha], |row| row.get(0))?;
+                history.texts.insert(sha.clone(), content);
+            }
+        }
+    }
+    Ok(history)
+}
+
+/// A revision of an archive, with what it held read as a workflow.
+pub struct Returning {
+    pub revision: ArchivedWorkflowRevision,
+    pub workflow: Workflow,
+}
+
+/// The revisions of `current` in an archive, oldest first, and how many cannot be read.
+pub fn returning(history: &WorkflowHistory, current: &Workflow) -> Result<(Vec<Returning>, usize)> {
+    let (mut read, mut unreadable) = (Vec::new(), 0);
+    let mut numbers = std::collections::HashSet::new();
+    let own = history.revisions.iter();
+    for revision in own.filter(|revision| revision.workflow_id == current.id) {
+        let (project, scope): (Option<String>, Option<WorkflowProjectScope>) =
+            serde_json::from_str(&revision.place)
+                .context("a revision does not say where its workflow was")?;
+        anyhow::ensure!(
+            revision.revision > 0 && numbers.insert(revision.revision),
+            "revision {} of « {} » is there twice",
+            revision.revision,
+            current.name
+        );
+        let mut files = Files::new();
+        for (path, sha) in &revision.files {
+            let text = history.texts.get(sha).filter(|text| sha256(text) == *sha);
+            let text = text.with_context(|| {
+                format!(
+                    "« {path} » of revision {} of « {} » is missing or damaged",
+                    revision.revision, current.name
+                )
+            })?;
+            files.insert(path.clone(), text.clone());
+        }
+        match put_back(current, &files) {
+            Ok(workflow) => read.push(Returning {
+                revision: ArchivedWorkflowRevision {
+                    place: serde_json::to_string(&(project, scope))?,
+                    ..revision.clone()
+                },
+                workflow,
+            }),
+            Err(_) => unreadable += 1,
+        }
+    }
+    read.sort_by_key(|returning| returning.revision.revision);
+    Ok((read, unreadable))
+}
+
+/// Gives a workflow its history back. One that has revisions the archive does not know
+/// keeps its own, and answers `false`.
+pub fn restore(conn: &Connection, workflow_id: &str, returning: &[Returning]) -> Result<bool> {
+    let here: Vec<String> = conn
+        .prepare("SELECT id FROM workflow_revisions WHERE workflow_id = ?1")?
+        .query_map([workflow_id], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    let known: std::collections::HashSet<&str> =
+        returning.iter().map(|r| r.revision.id.as_str()).collect();
+    if here.iter().any(|id| !known.contains(id.as_str())) {
+        return Ok(returning.is_empty());
+    }
+    let mut taken = conn.prepare("SELECT 1 FROM workflow_revisions WHERE id = ?1")?;
+    for one in returning {
+        if taken.exists([&one.revision.id])? {
+            continue;
+        }
+        // Approvals are no part of a definition: none comes back this way.
+        let definition = definition(&one.workflow)?;
+        let digest = digest(&definition)?;
+        write(conn, &one.revision, definition, &digest)?;
+    }
+    Ok(true)
 }
 
 /// The revision that holds the stored definition, made when the workflow is older than its

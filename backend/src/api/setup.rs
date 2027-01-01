@@ -2613,13 +2613,15 @@ pub(crate) async fn build_export(state: &AppState) -> Result<DbExport, String> {
         .filter(|p| !p.is_builtin)
         .collect();
 
-    let trust_seal = state
-        .config
-        .read()
+    let mut workflow_history = state
+        .db
+        .with_read_conn(crate::db::workflow_revisions::exported)
         .await
-        .encryption_secret
-        .as_deref()
-        .map(|secret| approvals_seal(secret, &workflows, &quick_execs));
+        .map_err(|e| format!("DB error: {}", e))?;
+    let secret = state.config.read().await.encryption_secret.clone();
+    let secret = secret.as_deref();
+    workflow_history.seal = secret.map(|secret| history_seal(secret, &workflow_history));
+    let trust_seal = secret.map(|secret| approvals_seal(secret, &workflows, &quick_execs));
     Ok(DbExport {
         version: crate::models::db::CURRENT_EXPORT_VERSION,
         exported_at: Utc::now(),
@@ -2643,6 +2645,7 @@ pub(crate) async fn build_export(state: &AppState) -> Result<DbExport, String> {
         api_access_policies: Some(api_access_policies),
         context_files,
         media_workflows,
+        workflow_history: Some(workflow_history),
     })
 }
 
@@ -2723,10 +2726,28 @@ pub(crate) fn approvals_seal(
     workflows: &[Workflow],
     quick_execs: &[QuickExec],
 ) -> String {
-    let canonical = serde_json::to_value((workflows, quick_execs))
+    seal(
+        b"kronn-export-approvals",
+        secret,
+        serde_json::to_value((workflows, quick_execs)),
+    )
+}
+
+/// The same over the history of the workflows, which says who wrote each line.
+fn history_seal(secret: &str, history: &crate::models::WorkflowHistory) -> String {
+    let sealed = (&history.texts, &history.revisions);
+    seal(
+        b"kronn-export-workflow-history",
+        secret,
+        serde_json::to_value(sealed),
+    )
+}
+
+fn seal(purpose: &[u8], secret: &str, value: serde_json::Result<serde_json::Value>) -> String {
+    let canonical = value
         .and_then(|value| serde_json::to_vec(&value))
         .unwrap_or_default();
-    let key = hmac_sha256(b"kronn-export-approvals", secret.as_bytes());
+    let key = hmac_sha256(purpose, secret.as_bytes());
     hmac_sha256(&key, &canonical)
         .iter()
         .map(|byte| format!("{byte:02x}"))
@@ -2744,6 +2765,55 @@ fn seal_matches(seal: &str, expected: &str) -> bool {
             == 0
 }
 
+fn distrust_workflow(workflow: &mut Workflow) {
+    for chain in [&mut workflow.steps, &mut workflow.on_failure] {
+        crate::api::workflows::clear_human_approvals(chain);
+        crate::api::workflows::blank_unpinned_hashes(chain, &[]);
+        crate::api::workflows::mark_line_writers(
+            chain,
+            &[],
+            crate::api::workflows::WorkflowWriter::Agent,
+        );
+    }
+}
+
+/// The history an archive gives back to each of its workflows, distrusted like them when
+/// this instance did not seal it.
+async fn returning_history(
+    state: &AppState,
+    data: &DbExport,
+    warnings: &mut Vec<String>,
+) -> Result<std::collections::HashMap<String, Vec<crate::db::workflow_revisions::Returning>>, String>
+{
+    let mut all = std::collections::HashMap::new();
+    let Some(history) = &data.workflow_history else {
+        return Ok(all);
+    };
+    let secret = state.config.read().await.encryption_secret.clone();
+    let sealed = matches!(
+        (&secret, &history.seal),
+        (Some(secret), Some(seal)) if seal_matches(seal, &history_seal(secret, history))
+    );
+    for workflow in &data.workflows {
+        let (mut revisions, unreadable) =
+            crate::db::workflow_revisions::returning(history, workflow)
+                .map_err(|e| format!("Import aborted, nothing was changed: {e:#}"))?;
+        if unreadable > 0 {
+            warnings.push(format!(
+                "{unreadable} past version(s) of workflow « {} » cannot be read by this Kronn and \
+                 were left out",
+                workflow.name
+            ));
+        }
+        if !sealed {
+            let past = revisions.iter_mut().map(|past| &mut past.workflow);
+            past.for_each(distrust_workflow);
+        }
+        all.insert(workflow.id.clone(), revisions);
+    }
+    Ok(all)
+}
+
 /// A restore from an archive this instance did not seal drops every approval
 /// and marks each line with run values as an agent's (KT-1017).
 async fn distrust_foreign_approvals(
@@ -2759,17 +2829,7 @@ async fn distrust_foreign_approvals(
     let mut workflows = data.workflows.clone();
     let mut quick_execs = data.quick_execs.clone();
     if !sealed {
-        for workflow in &mut workflows {
-            for chain in [&mut workflow.steps, &mut workflow.on_failure] {
-                crate::api::workflows::clear_human_approvals(chain);
-                crate::api::workflows::blank_unpinned_hashes(chain, &[]);
-                crate::api::workflows::mark_line_writers(
-                    chain,
-                    &[],
-                    crate::api::workflows::WorkflowWriter::Agent,
-                );
-            }
-        }
+        workflows.iter_mut().for_each(distrust_workflow);
         for item in &mut quick_execs {
             item.unmodelled_args_approved = None;
             item.approved_by_trust = None;
@@ -2925,27 +2985,24 @@ pub(crate) async fn export_data(State(state): State<AppState>) -> Response {
         .collect();
     // The blobs are read from disk: off the async workers.
     let limits = crate::api::assets::limits(&state).await;
-    let assets = match state.db.with_read_conn(crate::db::assets::all).await {
-        Ok(assets) => assets,
-        Err(e) => {
-            return (StatusCode::INTERNAL_SERVER_ERROR, format!("DB error: {e}")).into_response()
-        }
-    };
-    let zipped = tokio::task::spawn_blocking(move || {
-        export_to_disk(
-            &data_json,
-            &config_toml,
-            recovery_code.as_deref(),
-            &blobs,
-            assets,
-            limits,
-        )
-    })
-    .await
-    .unwrap_or_else(|e| Err(format!("ZIP task failed: {e}")));
-    let (archive, size, missing_files) = match zipped {
+    // A connection of its own: the pages are read one by one while the archive is written.
+    let zipped = state
+        .db
+        .with_dedicated_read_conn(move |conn| {
+            export_to_disk(
+                &data_json,
+                &config_toml,
+                recovery_code.as_deref(),
+                &blobs,
+                conn,
+                limits,
+            )
+            .map_err(anyhow::Error::msg)
+        })
+        .await;
+    let (archive, size, missing) = match zipped {
         Ok(done) => done,
-        Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, e).into_response(),
+        Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}")).into_response(),
     };
     let mut response = Response::builder()
         .status(StatusCode::OK)
@@ -2963,7 +3020,8 @@ pub(crate) async fn export_data(State(state): State<AppState>) -> Response {
     let warnings: Vec<&str> = export_warning
         .into_iter()
         .chain((locked_rows > 0).then_some("locked-secrets-not-exported"))
-        .chain((missing_files > 0).then_some("library-files-missing"))
+        .chain((missing.library > 0).then_some("library-files-missing"))
+        .chain((missing.artifacts > 0).then_some("artifact-files-missing"))
         .collect();
     if !warnings.is_empty() {
         response = response.header("X-Kronn-Export-Warning", warnings.join(","));
@@ -2999,6 +3057,12 @@ fn export_recovery_code(
     }
 }
 
+/// Files an export left out: their bytes are missing or damaged on this disk.
+struct MissingFiles {
+    library: usize,
+    artifacts: usize,
+}
+
 /// The archive, written to a private file and streamed from it: a library of several GB
 /// never sits in memory. The file goes with the response.
 fn export_to_disk(
@@ -3006,12 +3070,16 @@ fn export_to_disk(
     config_toml: &str,
     recovery_code: Option<&str>,
     context_blobs: &[(String, String)],
-    assets: Vec<crate::models::Asset>,
+    conn: &rusqlite::Connection,
     limits: crate::models::AssetLimits,
-) -> Result<(Body, u64, usize), String> {
+) -> Result<(Body, u64, MissingFiles), String> {
     use crate::core::asset_store;
     let failed = |e: &dyn std::fmt::Display| format!("Export failed: {e}");
     let root = asset_store::root().map_err(|e| failed(&e))?;
+    // One view of the database, whatever is saved meanwhile.
+    let view = conn.unchecked_transaction().map_err(|e| failed(&e))?;
+    let assets = crate::db::assets::all(&view).map_err(|e| failed(&e))?;
+    let pages = crate::db::page_archive::html_bytes(&view).map_err(|e| failed(&e))?;
     let library = crate::api::library_archive::LibraryExport::new(&root, assets);
     let attached: u64 = context_blobs
         .iter()
@@ -3020,18 +3088,18 @@ fn export_to_disk(
         .sum();
     asset_store::check_space(
         &root,
-        library.bytes() + attached + data_json.len() as u64,
+        library.bytes() + attached + pages + data_json.len() as u64,
         limits,
     )
     .map_err(|e| failed(&e))?;
     let (waiting, file) = asset_store::WaitingFile::create(&root).map_err(|e| failed(&e))?;
-    write_export_zip(
+    let artifacts = write_export_zip(
         std::io::BufWriter::new(&file),
         data_json,
         config_toml,
         recovery_code,
         context_blobs,
-        Some((&root, &library)),
+        Some((&root, &library, &view)),
     )?;
     let size = file.metadata().map_err(|e| failed(&e))?.len();
     let reader = waiting.reader().map_err(|e| failed(&e))?;
@@ -3043,7 +3111,11 @@ fn export_to_disk(
             chunk
         },
     );
-    Ok((Body::from_stream(chunks), size, library.missing))
+    let missing = MissingFiles {
+        library: library.missing,
+        artifacts,
+    };
+    Ok((Body::from_stream(chunks), size, missing))
 }
 
 /// [`write_export_zip`] in memory, without a library.
@@ -3068,7 +3140,8 @@ fn build_export_zip(
 
 /// Assemble the export ZIP: data.json + config.toml (+ recovery.key when the
 /// user configured a recovery passphrase, + one `context-files/<id>` entry per
-/// `(id, disk path)` of `context_blobs`, + the library). Factored out of the handler so the
+/// `(id, disk path)` of `context_blobs`, + the library and the Artifacts). Gives how many files
+/// of Artifacts were left out. Factored out of the handler so the
 /// archive layout is unit-testable.
 fn write_export_zip<W: std::io::Write + std::io::Seek>(
     out: W,
@@ -3079,8 +3152,10 @@ fn write_export_zip<W: std::io::Write + std::io::Seek>(
     library: Option<(
         &std::path::Path,
         &crate::api::library_archive::LibraryExport,
+        &rusqlite::Connection,
     )>,
-) -> Result<(), String> {
+) -> Result<usize, String> {
+    let mut missing = 0;
     {
         let mut zip = zip::ZipWriter::new(out);
         let options = zip::write::SimpleFileOptions::default()
@@ -3119,8 +3194,9 @@ fn write_export_zip<W: std::io::Write + std::io::Seek>(
             .map_err(|e| format!("ZIP write error: {}", e))?;
         }
 
-        if let Some((root, library)) = library {
+        if let Some((root, library, conn)) = library {
             library.write(root, &mut zip)?;
+            missing = crate::api::page_archive::write(conn, root, library, &mut zip)?;
         }
 
         let mut out = zip
@@ -3128,7 +3204,7 @@ fn write_export_zip<W: std::io::Write + std::io::Seek>(
             .map_err(|e| format!("ZIP finish error: {}", e))?;
         std::io::Write::flush(&mut out).map_err(|e| format!("ZIP write error: {}", e))?;
     }
-    Ok(())
+    Ok(missing)
 }
 
 /// Keep a recovery blob carried by an imported backup: it wraps the SOURCE
@@ -3349,6 +3425,7 @@ pub async fn do_import_db(
                 .to_string(),
         );
     }
+    let history = returning_history(state, data, &mut warnings).await?;
     // The validation reason of each workflow the restore turned off, recorded
     // with it for the review panel (KT-1037).
     let mut workflows = Vec::new();
@@ -3484,7 +3561,7 @@ pub async fn do_import_db(
     let approve_launches = !crate::api::strong_confirm::is_enrolled()
         .await
         .unwrap_or(true);
-    let (pruned, dropped_github) = state
+    let (pruned, dropped_github, own_history) = state
         .db
         .with_conn(move |conn| {
             let tx = conn.unchecked_transaction()?;
@@ -3493,6 +3570,7 @@ pub async fn do_import_db(
             // its files.
             let coming_back: Vec<String> = projects.iter().map(|p| p.id.clone()).collect();
             let library = crate::db::assets::set_aside(&tx, &coming_back)?;
+            crate::db::page_archive::remember_ties(&tx)?;
             if !stmts.is_empty() {
                 tx.execute_batch(&format!("{};", stmts.join("; ")))?;
             }
@@ -3560,8 +3638,15 @@ pub async fn do_import_db(
                         .map_err(|e| fail("API access policy", e))?;
                 }
             }
+            let mut own_history = Vec::new();
             for (w, disabled_because) in &workflows {
                 let author = crate::models::WorkflowAuthor::import();
+                // Before the workflow: its definition is then the newest revision already.
+                if let Some(past) = history.get(&w.id) {
+                    if !crate::db::workflow_revisions::restore(&tx, &w.id, past)? {
+                        own_history.push(w.name.clone());
+                    }
+                }
                 if let Err(e) = crate::db::workflows::insert_workflow_by(&tx, w, &author) {
                     tracing::warn!("Import workflow error: {e}");
                     continue;
@@ -3631,8 +3716,9 @@ pub async fn do_import_db(
             if !stmts.is_empty() {
                 crate::db::trust::withdraw(&tx, "Kronn (imported rooms and workflows)")?;
             }
+            crate::db::page_archive::tie_again(&tx)?;
             tx.commit()?;
-            Ok((pruned, dropped_github))
+            Ok((pruned, dropped_github, own_history))
         })
         .await
         .map_err(|e| format!("{e:#}"))?;
@@ -3653,6 +3739,12 @@ pub async fn do_import_db(
              before launching a worker."
                 .to_string(),
         );
+    }
+    if !own_history.is_empty() {
+        warnings.push(format!(
+            "These workflows keep the history they have here, the archive's is another one: {}",
+            own_history.join(", ")
+        ));
     }
     if pruned > 0 {
         warnings.push(format!(
@@ -3732,6 +3824,8 @@ pub async fn do_import_db(
     Ok(ImportResult {
         warnings,
         invalid_paths,
+        artifacts_added: 0,
+        artifacts_kept: Vec::new(),
     })
 }
 
@@ -3924,7 +4018,11 @@ async fn receive_upload(
     incoming.finish()
 }
 
-type FullArchive = (ExtractedArchive, crate::api::library_archive::LibraryImport);
+type FullArchive = (
+    ExtractedArchive,
+    crate::api::library_archive::LibraryImport,
+    Vec<String>,
+);
 
 /// Everything is read and checked here, before anything changes.
 fn open_archive(
@@ -3938,8 +4036,9 @@ fn open_archive(
         .map_err(|e| format!("Invalid ZIP: {e}"))?;
     let extracted = extract_archive(&mut archive)?;
     let root = crate::core::asset_store::root().map_err(|e| e.to_string())?;
-    let library = crate::api::library_archive::read(&mut archive, &root, limits)?;
-    Ok((extracted, library))
+    let mut library = crate::api::library_archive::read(&mut archive, &root, limits)?;
+    let pages = crate::api::page_archive::read(&mut archive, &root, limits, &mut library.files)?;
+    Ok((extracted, library, pages))
 }
 
 /// POST /api/config/import — accepts ZIP (multipart) or JSON (legacy)
@@ -3982,10 +4081,12 @@ pub(crate) async fn import_data(
         && head == *b"PK\x03\x04";
 
     if is_zip {
-        let opened = tokio::task::spawn_blocking(move || open_archive(&upload, limits))
+        let upload = std::sync::Arc::new(upload);
+        let reading = upload.clone();
+        let opened = tokio::task::spawn_blocking(move || open_archive(&reading, limits))
             .await
             .unwrap_or_else(|e| Err(format!("Import aborted, nothing was changed: {e}")));
-        let ((data, imported_config, recovery_code, context_blobs), library) = match opened {
+        let ((data, imported_config, recovery_code, context_blobs), library, pages) = match opened {
             Ok(r) => r,
             Err(e) => return Json(ApiResponse::err_coded(ApiErrorCode::SetupArchive, e)),
         };
@@ -3997,12 +4098,12 @@ pub(crate) async fn import_data(
         };
 
         // After the projects it belongs to.
+        let files = std::sync::Arc::new(library.files);
         if !library.assets.is_empty() {
+            let (assets, files) = (library.assets, files.clone());
             let restored = state
                 .db
-                .with_conn(move |conn| {
-                    crate::db::assets::restore(conn, &library.assets, &library.files)
-                })
+                .with_conn(move |conn| crate::db::assets::restore(conn, &assets, &files))
                 .await;
             if let Err(e) = restored {
                 result.warnings.push(format!(
@@ -4010,6 +4111,12 @@ pub(crate) async fn import_data(
                 ));
             }
         }
+
+        // After the projects, discussions and workflows they name.
+        let pages = crate::api::page_archive::restore(&state.db, upload, pages, files).await;
+        result.artifacts_added = pages.added;
+        result.artifacts_kept = pages.kept;
+        result.warnings.extend(pages.warnings);
 
         // Merge config if present
         if let Some(cfg) = imported_config {
@@ -6247,6 +6354,7 @@ mod tests {
             trust_seal: None,
             context_files: vec![],
             media_workflows: vec![],
+            workflow_history: None,
         }
     }
 
@@ -6597,6 +6705,7 @@ mod tests {
             learnings: vec![],
             context_files: vec![],
             media_workflows: vec![],
+            workflow_history: None,
         };
         let data_json = serde_json::to_string(&data).unwrap();
 
@@ -7597,6 +7706,7 @@ mod tests {
             learnings: vec![],
             context_files: vec![],
             media_workflows: vec![],
+            workflow_history: None,
         };
         let data_json = serde_json::to_string(&data).unwrap();
 

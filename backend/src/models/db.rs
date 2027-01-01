@@ -80,7 +80,7 @@ pub struct DbCompaction {
 /// Current export schema version. Bump when a new table/field is added to
 /// `DbExport` so import can WARN when restoring an older backup (whose missing
 /// tables must NOT wipe newer data — see `do_import_db`'s selective clear).
-pub const CURRENT_EXPORT_VERSION: u32 = 8;
+pub const CURRENT_EXPORT_VERSION: u32 = 9;
 
 #[derive(Debug, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -148,6 +148,42 @@ pub struct DbExport {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(optional, as = "Option<Vec<ExportedGraph>>")]
     pub media_workflows: Vec<ExportedGraph>,
+    /// v9 (KT-2202) — the revisions of the workflows. An older archive has none: the
+    /// history here stays.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub workflow_history: Option<WorkflowHistory>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct WorkflowHistory {
+    /// Each text once, by its hash.
+    pub texts: std::collections::BTreeMap<String, String>,
+    pub revisions: Vec<ArchivedWorkflowRevision>,
+    /// As `trust_seal`, over this history: without it, its lines are an agent's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub seal: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ArchivedWorkflowRevision {
+    pub id: String,
+    pub workflow_id: String,
+    pub revision: u32,
+    pub place: String,
+    pub author_kind: crate::models::WorkflowAuthorKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub author: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub restored_from: Option<u32>,
+    pub created_at: DateTime<Utc>,
+    /// Path to the hash of its text.
+    pub files: std::collections::BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -194,6 +230,10 @@ pub struct ContextFileRecord {
 pub struct ImportResult {
     pub warnings: Vec<String>,
     pub invalid_paths: Vec<String>,
+    /// Artifacts the archive added.
+    pub artifacts_added: u32,
+    /// Titles of those already here, left as they are.
+    pub artifacts_kept: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]

@@ -369,7 +369,7 @@ pub fn slug_is_taken(conn: &Connection, slug: &str) -> Result<bool> {
 }
 
 /// The slugs a page answered to before it was renamed.
-pub(crate) fn list_live_page_slug_aliases(conn: &Connection, page_id: &str) -> Result<Vec<String>> {
+pub fn list_live_page_slug_aliases(conn: &Connection, page_id: &str) -> Result<Vec<String>> {
     let mut stmt = conn.prepare(
         "SELECT slug FROM live_page_slug_aliases WHERE page_id = ?1 ORDER BY created_at, slug",
     )?;
@@ -1443,7 +1443,7 @@ pub fn ensure_dataset_write_fits(dataset: &str, value: &serde_json::Value) -> Re
     Ok(())
 }
 
-fn validate_dataset_name(name: &str) -> Result<()> {
+pub fn validate_dataset_name(name: &str) -> Result<()> {
     if name.is_empty()
         || name.len() > 80
         || !name
@@ -2591,7 +2591,7 @@ pub fn list_live_page_resources(
 
 /// The actions a revision's HTML declares, stored with it by the crate that
 /// knows them.
-fn ingest_page_actions(
+pub fn ingest_page_actions(
     conn: &Connection,
     page_id: &str,
     revision_id: &str,

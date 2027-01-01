@@ -300,7 +300,7 @@ pub fn receive(root: &Path, files: &[(String, Vec<u8>)]) -> Result<Vec<LivePageF
 }
 
 /// Write the names; their bytes are in place already.
-pub(super) fn name_all(tx: &Connection, revision_id: &str, files: &[LivePageFile]) -> Result<()> {
+pub fn name_all(tx: &Connection, revision_id: &str, files: &[LivePageFile]) -> Result<()> {
     let mut insert = tx.prepare_cached(
         "INSERT INTO live_page_revision_files (revision_id, path, sha256, size_bytes, media_type)
          VALUES (?1, ?2, ?3, ?4, ?5)",
@@ -315,6 +315,22 @@ pub(super) fn name_all(tx: &Connection, revision_id: &str, files: &[LivePageFile
         ])?;
     }
     Ok(())
+}
+
+/// The names of the files of a revision, as another Kronn gives them.
+pub fn check_names(files: &[LivePageFile]) -> Result<()> {
+    for file in files {
+        if rules::clean_path(&file.path).map_err(PageFileRefusal)? != file.path {
+            return refuse(format!("'{}' is not written as Kronn does", file.path));
+        }
+    }
+    if files.len() > rules::MAX_FILES {
+        return refuse(format!(
+            "an Artifact holds at most {} files",
+            rules::MAX_FILES
+        ));
+    }
+    check_whole(files, None)
 }
 
 /// What no single file shows: two names one system confuses, and the whole weight.
@@ -367,7 +383,8 @@ fn too_large(path: &str, limits: AssetLimits) -> PageFileRefusal {
 }
 
 /// Its type, from its name and its bytes.
-fn typed(path: &str, bytes: &[u8]) -> Result<String> {
+/// The type a file is served with, from its name and its whole content.
+pub fn typed(path: &str, bytes: &[u8]) -> Result<String> {
     if bytes.is_empty() {
         return refuse(format!("'{path}' is empty"));
     }

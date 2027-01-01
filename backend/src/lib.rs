@@ -46,6 +46,7 @@ pub mod api {
     pub mod maintenance;
     pub mod model_catalog;
     pub mod openapi;
+    pub mod page_archive;
     pub mod page_state;
     pub mod page_transfer;
     pub mod profiles;
@@ -102,6 +103,7 @@ pub mod db {
     #[cfg(all(test, feature = "full-tests"))]
     pub mod large_db_measure;
     pub mod learnings;
+    pub mod page_archive;
     pub mod page_state;
     pub mod quick_exec_runs;
     #[cfg(all(test, feature = "full-tests"))]
