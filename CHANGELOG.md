@@ -49,6 +49,7 @@ Release notes for 0.9.3 and earlier are available in the
 - Artifacts: `kronn.save.set(value, {ifVersion})` refuses to write over a save made meanwhile from another window. (KT-2523, #1238)
 - Exports: the page of an Artifact opens in a browser without Kronn. It brings the pictures and files of the library it shows, and its Kronn buttons say they need Kronn. An import puts these files back in the library, or reuses those already there. (KT-2523, #1238)
 - Artifacts and discussions: several buttons can launch one workflow, each asking only for its own fields. `"fields": "listed"` in the action block does it; what the button leaves out is told on the card, and a required variable can never be hidden. (KT-2307, #943)
+- Artifacts: a button whose workflow runs other workflows can now be approved to run without its card. Kronn checks each of them, names them in the Artifact's details, and withdraws the approval when one changes. (KT-2308, #944)
 - Imports: a second copy takes the free name the preview gives, for agents and scripts too, and the request for a confirmation is readable even when the file is large. (KT-1820, #1068)
 - Exports name connections by plugin and name. Each Kronn keeps the connection it chose for each name, and the import lists the repository scripts it needs. (KT-2202, #799)
 - Repository: resources are published as folders of readable files, in the folder you choose, by hand or at each save. An export already in the repository is written again where it sits; a change nobody committed is never replaced. (KT-2202, #799)

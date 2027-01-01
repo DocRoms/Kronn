@@ -184,6 +184,26 @@ fn without_an_approval_the_card_is_required() {
     );
 }
 
+/// KT-2307 — what the button does not ask for cannot be slipped into its launch.
+#[test]
+fn a_launch_cannot_fill_a_variable_the_button_left_out() {
+    let conn = connection();
+    let mut target = workflow();
+    let mut extra = target.variables[0].clone();
+    extra.name = "extra".into();
+    extra.required = false;
+    target.variables.push(extra);
+    let html = block("todo-move", BOUND).replace(r#""values""#, r#""fields":"listed","values""#);
+    setup(&conn, &target, None, &html);
+    let supplied = HashMap::from([("extra".to_string(), "mine".to_string())]);
+    let refused = claim_launch(&conn, ACTION, &supplied, &row("T-1"));
+    let Err(refused) = refused else {
+        panic!("the launch took a value for a variable left out");
+    };
+    assert!(refused.to_string().contains("extra"), "{refused}");
+    claimed(claim_launch(&conn, ACTION, &HashMap::new(), &row("T-1")));
+}
+
 #[test]
 fn an_approval_covers_only_its_own_action() {
     let conn = connection();
@@ -652,8 +672,6 @@ fn only_agentless_workflows_without_typed_values_are_eligible() {
     );
 
     for (step_type, indirect) in [
-        (StepType::SubWorkflow, None),
-        (StepType::TriggerWorkflow, None),
         (StepType::BatchQuickPrompt, None),
         (StepType::JsonData, Some("qp-hidden")),
     ] {
@@ -919,12 +937,7 @@ fn step_types_are_refused_unless_known_to_run_no_agent() {
     for unknown in ["DelegateSubtasks", "SomeFutureStep", ""] {
         assert!(!agentless_step_type(unknown), "{unknown}");
     }
-    let refused = [
-        StepType::Agent,
-        StepType::BatchQuickPrompt,
-        StepType::SubWorkflow,
-        StepType::TriggerWorkflow,
-    ];
+    let refused = [StepType::Agent, StepType::BatchQuickPrompt];
     for step_type in refused {
         let mut step = workflow().steps[0].clone();
         step.step_type = step_type.clone();
@@ -938,6 +951,157 @@ fn step_types_are_refused_unless_known_to_run_no_agent() {
         step.quick_prompt_id = None;
         assert!(!step_needs_agent(&step), "{name}");
     }
+}
+
+// ─── KT-2308 — the workflows a workflow calls ────────────────────────────
+
+/// A workflow of one step: it calls `target`, or writes JSON.
+pub fn calling(id: &str, calls: Option<(StepType, &str)>) -> Workflow {
+    let mut workflow = crate::db::tests::sample_workflow(id);
+    workflow.name = format!("Name of {id}");
+    workflow.enabled = true;
+    workflow.steps[0].step_type = StepType::JsonData;
+    workflow.steps[0].json_data_payload = Some(serde_json::json!({"id": id}));
+    if let Some((step_type, target)) = calls {
+        workflow.steps[0].step_type = step_type;
+        workflow.steps[0].sub_workflow_id = Some(target.into());
+    }
+    workflow
+}
+
+fn store(conn: &Connection, workflow: &Workflow) {
+    if crate::db::workflows::get_workflow(conn, &workflow.id)
+        .unwrap()
+        .is_some()
+    {
+        crate::db::workflows::update_workflow(conn, workflow).unwrap();
+    } else {
+        crate::db::workflows::insert_workflow(conn, workflow).unwrap();
+    }
+}
+
+/// The button's workflow calls wf-child, which calls wf-deep.
+fn setup_calls(conn: &Connection, step_type: StepType) {
+    store(conn, &calling("wf-deep", None));
+    store(
+        conn,
+        &calling("wf-child", Some((StepType::SubWorkflow, "wf-deep"))),
+    );
+    let mut root = workflow();
+    root.steps = calling("x", Some((step_type, "wf-child"))).steps;
+    setup(conn, &root, None, &block("todo-move", BOUND));
+}
+
+#[test]
+fn an_approval_follows_the_workflows_a_workflow_calls() {
+    use LivePageActionTrustRefusal as Refusal;
+    for step_type in [StepType::SubWorkflow, StepType::TriggerWorkflow] {
+        let conn = connection();
+        setup_calls(&conn, step_type.clone());
+        let listed = state(&conn, ACTION);
+        assert_eq!(listed.refusal, None, "{step_type:?}");
+        assert_eq!(
+            listed.also_runs,
+            ["Name of wf-child", "Name of wf-deep"],
+            "{step_type:?}"
+        );
+        approve_current(&conn, ACTION);
+        claimed(claim_trusted_launch(&conn, ACTION, &row("T-1")));
+
+        // Two levels down, an edit withdraws it.
+        let mut deep = calling("wf-deep", None);
+        deep.steps[0].json_data_payload = Some(serde_json::json!({"edited": true}));
+        store(&conn, &deep);
+        assert_eq!(
+            refusal(claim_trusted_launch(&conn, ACTION, &row("T-2"))),
+            Refusal::Changed,
+            "{step_type:?}"
+        );
+
+        let mut agent = calling("wf-deep", None);
+        agent.steps[0].step_type = StepType::Agent;
+        let mut off = calling("wf-deep", None);
+        off.enabled = false;
+        let mut secret = calling("wf-deep", None);
+        secret.variables = workflow().variables;
+        secret.variables[0].source = Some(crate::models::PromptVariableSource::ProjectEnv);
+        insert_project(&conn, "proj-b");
+        let mut elsewhere = calling("wf-deep", None);
+        elsewhere.project_id = Some("proj-b".into());
+        let looping = calling("wf-deep", Some((StepType::TriggerWorkflow, "wf-move")));
+        let missing = calling("wf-deep", Some((StepType::SubWorkflow, "wf-none")));
+        for (deep, expected) in [
+            (agent, Refusal::AgentStep),
+            (off, Refusal::WorkflowDisabled),
+            (secret, Refusal::SecretValue),
+            (elsewhere, Refusal::CrossProject),
+            (looping, Refusal::WorkflowChain),
+            (missing, Refusal::TargetMissing),
+        ] {
+            store(&conn, &deep);
+            assert_eq!(eligibility(&conn), Some(expected), "{step_type:?}");
+        }
+    }
+}
+
+#[test]
+fn an_approval_follows_a_bounded_number_of_workflows() {
+    let conn = connection();
+    setup_calls(&conn, StepType::SubWorkflow);
+    for level in 0..MAX_FOLLOWED_LEVELS {
+        let next = format!("wf-{}", level + 1);
+        let call = (level + 1 < MAX_FOLLOWED_LEVELS).then_some((StepType::SubWorkflow, &*next));
+        store(&conn, &calling(&format!("wf-{level}"), call));
+    }
+    store(
+        &conn,
+        &calling("wf-child", Some((StepType::SubWorkflow, "wf-1"))),
+    );
+    assert_eq!(eligibility(&conn), None);
+    store(
+        &conn,
+        &calling("wf-child", Some((StepType::SubWorkflow, "wf-0"))),
+    );
+    assert_eq!(
+        eligibility(&conn),
+        Some(LivePageActionTrustRefusal::WorkflowChain)
+    );
+
+    let mut wide = calling("wf-child", Some((StepType::SubWorkflow, "wf-deep")));
+    wide.steps = vec![wide.steps[0].clone(); MAX_FOLLOWED_CALLS];
+    store(&conn, &wide);
+    assert_eq!(
+        eligibility(&conn),
+        Some(LivePageActionTrustRefusal::WorkflowChain)
+    );
+}
+
+/// The run of the click does not pin a run it starts: that one is checked when it starts.
+#[test]
+fn a_started_workflow_runs_only_under_the_approval_of_the_click() {
+    use LivePageActionTrustRefusal as Refusal;
+    let conn = connection();
+    setup_calls(&conn, StepType::TriggerWorkflow);
+    approve_current(&conn, ACTION);
+    let launch = claimed(claim_trusted_launch(&conn, ACTION, &row("T-1"))).id;
+    let admit = |launch: &str, snapshot: &Workflow| {
+        admit_triggered_run(&conn, launch, snapshot, &Default::default()).unwrap()
+    };
+    let child = stored_workflow(&conn, "wf-child");
+    assert_eq!(admit(&launch, &child), Ok(()));
+    let mut other = child.clone();
+    other.steps[0].name = "read-before-an-edit".into();
+    assert_eq!(admit(&launch, &other), Err(Refusal::Changed));
+    store(&conn, &calling("wf-stranger", None));
+    let stranger = stored_workflow(&conn, "wf-stranger");
+    assert_eq!(admit(&launch, &stranger), Err(Refusal::Changed));
+    assert_eq!(admit("no-launch", &child), Err(Refusal::NotTrusted));
+
+    // Approved again since: not the approval of that click.
+    revoke(&conn, ACTION).unwrap();
+    assert_eq!(admit(&launch, &child), Err(Refusal::NotTrusted));
+    approve_current(&conn, ACTION);
+    assert_eq!(admit(&launch, &child), Err(Refusal::NotTrusted));
 }
 
 // ─── KT-920 — the repository profile is part of what was approved ────────

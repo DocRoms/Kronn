@@ -8021,12 +8021,16 @@ approval_id: string, approved_at: string, invalidated_at: string | null, invalid
  * Why an action cannot be (or no longer is) trusted. Serialized as a stable
  * code the UI translates.
  */
-export type LivePageActionTrustRefusal = "not_workflow" | "not_launchable" | "stale_source" | "target_missing" | "workflow_disabled" | "agent_step" | "agent_context" | "unpinned_dependency" | "user_input" | "secret_value" | "cross_project" | "changed" | "not_trusted" | "rate_limited";
+export type LivePageActionTrustRefusal = "not_workflow" | "not_launchable" | "stale_source" | "target_missing" | "workflow_disabled" | "agent_step" | "workflow_chain" | "agent_context" | "unpinned_dependency" | "user_input" | "secret_value" | "cross_project" | "changed" | "not_trusted" | "rate_limited";
 
 /**
  * One current offer of a Page, as the trust panel and the click path read it.
  */
 export type LivePageActionTrustState = { action_id: string, action_ref: string, target_name: string,
+/**
+ * The other workflows a click also runs, by name (KT-2308).
+ */
+also_runs: Array<string>,
 /**
  * What a human approves now; `None` when the action is not eligible.
  */

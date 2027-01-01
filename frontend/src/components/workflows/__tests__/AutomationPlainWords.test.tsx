@@ -100,7 +100,7 @@ describe.each<UILocale>(['fr', 'zh'])('the trusted actions of a Page in %s', loc
   it('names an action by its workflow, never by the internal id of its button', () => {
     const state: LivePageActionTrustState = {
       action_id: 'page-action:p:todo-move', action_ref: 'todo-move', target_name: 'Déplacer la carte',
-      fingerprint: 'fp-1', refusal: null, trust: null, active: false,
+      also_runs: [], fingerprint: 'fp-1', refusal: null, trust: null, active: false,
     };
     render(<LivePageTrustedActions trusts={[state]} onChanged={vi.fn()} />);
     fireEvent.click(screen.getByTestId('page-trusted-actions-toggle'));

@@ -1306,7 +1306,8 @@ variable) renders as fields only the variables named in `values`. A declared
 variable left out is told in the card's folded « resolved values », with its
 default or « left empty », and is refused if the launch supplies it. Leaving out
 a **required** typed variable makes the block `preflight_failed`, naming it: a
-button never hides an input the workflow needs. Labels and controls still come
+button never hides an input the workflow needs. A required variable Kronn reads
+from the project environment or its own context may be left out: nobody types it. Labels and controls still come
 only from the declaration, and neither launch validation nor trust changes. A
 discussion's `kronn-action` fence takes the same key.
 `[src: file: backend/src/db/discussion_actions.rs#ActionFields]`
@@ -1525,12 +1526,25 @@ bridge-token list and the handlers refuse a bridge caller.
 - **Eligibility.** Workflow targets only; every step must be of a type known
   to run no agent (ApiCall, Notify, Gate, Exec, BatchApiCall, JsonData,
   CollectApiData, TransformData, PublishPageData, TaskBoard): any other type, including
-  a future one, is refused by default, as is any Quick Prompt or sub-workflow
-  reference; no skill, profile or directive; no
+  a future one, is refused by default, as is any Quick Prompt reference; no skill, profile or directive; no
   CollectApiData Quick Exec source (a run does not pin it); no `user_input`,
   `project_env` or overridable value; target, block and Artifact in one project;
   workflow enabled.
   [src: file: backend/src/db/live_page_action_trusts.rs#AGENTLESS_STEP_TYPES]
+- **Workflows it calls (KT-2308).** A `SubWorkflow` or `TriggerWorkflow` step is
+  followed, and each workflow reached is held to the same rules, in the
+  Artifact's project, with no variable read from the project environment. A loop,
+  more than 5 levels or more than 32 calls is refused (`workflow_chain`). The
+  details name them (`also_runs`), and an edit to any of them withdraws the
+  approval. A sub-workflow is pinned with the run of the click. A triggered one
+  is a run of its own: it is checked in the transaction that inserts it, against
+  the approval that click was made under. Withdrawn or changed since, the step
+  ends with `TRIGGER_REFUSED` and starts nothing. Each triggered run carries the
+  launch it comes from, so a purged parent never frees its children. A run started from a card, a
+  schedule or by hand is not concerned.
+  [src: file: backend/src/db/live_page_action_trusts.rs#follow_call]
+  [src: file: backend/src/db/live_page_action_trusts.rs#admit_triggered_run]
+  [src: file: backend/src/workflows/trigger_workflow_step.rs#trusted_launch_behind]
 - **Invalidation.** Any fingerprint difference or lost eligibility marks the
   approval invalidated with a reason, for good. SQLite triggers on `workflows`
   and `quick_apis` invalidate at write time through

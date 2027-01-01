@@ -282,9 +282,13 @@ async fn start_trusted_run(
     state: &AppState,
     action: &LivePageAction,
     variables: HashMap<String, String>,
-    launch: LaunchContext,
+    mut launch: LaunchContext,
 ) -> Result<crate::models::WorkflowRun, String> {
     let launch_id = action.id.clone();
+    // From its insertion: a run it starts is checked against the same approval (KT-2308).
+    launch
+        .trigger_fields
+        .extend([crate::workflows::trigger_workflow_step::trusted_launch_field(&launch_id)]);
     let admission: crate::api::workflows::RunAdmission =
         Box::new(move |conn, snapshot, profiles| {
             Ok(

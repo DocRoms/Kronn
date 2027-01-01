@@ -12,7 +12,7 @@ import { LivePageTrustedActions, TRUSTED_ACTIONS_EXPANDED_KEY } from '../LivePag
 
 function state(overrides: Partial<LivePageActionTrustState> = {}): LivePageActionTrustState {
   return {
-    action_id: 'page-action:p:todo-move', action_ref: 'todo-move', target_name: 'Move card',
+    action_id: 'page-action:p:todo-move', action_ref: 'todo-move', target_name: 'Move card', also_runs: [],
     fingerprint: 'fp-1', refusal: null, trust: null, active: false, ...overrides,
   };
 }
@@ -37,6 +37,12 @@ describe('LivePageTrustedActions', () => {
   it('renders nothing for a Page without actions', () => {
     const { container } = render(<LivePageTrustedActions trusts={[]} onChanged={vi.fn()} />);
     expect(container).toBeEmptyDOMElement();
+  });
+
+  it('names the other workflows a click also runs', () => {
+    render(<LivePageTrustedActions trusts={[state({ also_runs: ['Publish', 'Notify'] })]} onChanged={vi.fn()} />);
+    expand();
+    expect(screen.getByText('pages.trust.alsoRuns|Publish, Notify')).toBeInTheDocument();
   });
 
   it('starts as one collapsed summary line with the right counts', () => {

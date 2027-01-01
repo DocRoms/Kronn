@@ -35,7 +35,7 @@ beforeEach(() => {
 
 function trustState(overrides: Partial<LivePageActionTrustState> = {}): LivePageActionTrustState {
   return {
-    action_id: 'page-action:page-1:refresh', action_ref: 'refresh', target_name: 'Refresh report',
+    action_id: 'page-action:page-1:refresh', action_ref: 'refresh', target_name: 'Refresh report', also_runs: [],
     fingerprint: 'fp-1', refusal: null, active: true,
     trust: {
       action_id: 'page-action:page-1:refresh', live_page_id: 'page-1', action_ref: 'refresh',

@@ -100,6 +100,7 @@ export function LivePageTrustedActions({ trusts, onChanged }: LivePageTrustedAct
         <span className="live-page-trusted-actions__name">
           {state.target_name}
         </span>
+        {state.also_runs.length > 0 && <small>{t('pages.trust.alsoRuns', state.also_runs.join(', '))}</small>}
         {state.active ? (
           <>
             <span className="live-page-trusted-actions__badge">{t('pages.trust.active')}</span>

@@ -159,6 +159,7 @@ pub fn missing_uplinks() -> Vec<&'static str> {
         name::<uplink_state::WorkflowRoomTools>(),
         name::<uplink_state::WorkflowTestTools>(),
         name::<uplink_state::StepRoomAppend>(),
+        name::<crate::workflows::trigger_workflow_step::TriggeredRunAdmission>(),
         name::<uplink_state::HttpCatalogRefresh>(),
         name::<crate::db::BootStep>(),
     ]
