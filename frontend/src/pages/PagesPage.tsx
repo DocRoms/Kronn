@@ -47,6 +47,8 @@ import { RunStatusCard } from '../components/RunStatusCard';
 import { LivePageActionOverlay } from '../components/LivePageActionOverlay';
 import { LivePageTrustedActions } from '../components/LivePageTrustedActions';
 import { DisabledWorkflowsReview } from '../components/workflows/DisabledWorkflowsReview';
+import { LivePageHistory, LivePageHistoryBadge } from '../components/LivePageHistory';
+import { useLivePageHistory } from '../hooks/useLivePageHistory';
 import { LivePageResources } from '../components/LivePageResources';
 import { DefaultTodoOffer } from '../components/DefaultTodoOffer';
 import { LivePageEmbedOverlay } from '../components/LivePageEmbedOverlay';
@@ -300,6 +302,7 @@ export function PagesPage({
   const sidePanelRef = useRef<HTMLElement | null>(null);
   const syncTriggerRef = useRef<HTMLButtonElement>(null);
   const detailsTriggerRef = useRef<HTMLButtonElement>(null);
+  const pageHistory = useLivePageHistory(detail?.id, detail?.revision.id);
   const toggleSidePanel = useCallback((tab: ArtifactPanelTab) => {
     setSidePanel(current => (current === tab ? null : tab));
   }, []);
@@ -1557,6 +1560,7 @@ export function PagesPage({
                     <HtmlWeightBadge bytes={detail.html_size_bytes} variant="header" />
                   )}
                   <DatasetWeightBadge bytes={totalDatasetSize} variant="header" />
+                  <LivePageHistoryBadge history={pageHistory.history} onOpen={() => setSidePanel('details')} />
                 </>
               )}
               primaryAction={syncByHand ? syncAction : openAction}
@@ -1844,6 +1848,15 @@ export function PagesPage({
                     patchDetail(updated);
                   }}
                 />
+                {pageHistory.history && (
+                  <LivePageHistory
+                    key={`history-${detail.id}`}
+                    pageId={detail.id}
+                    history={pageHistory.history}
+                    onChange={pageHistory.change}
+                    onRemoved={() => loadDetail(detail.id)}
+                  />
+                )}
               </section>
             </div>
               ),

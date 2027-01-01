@@ -303,7 +303,9 @@ import type {
   LivePagePublication,
   LivePageSplit, SplitLivePageRequest,
   LivePageRevision,
+  LivePageHistory,
   LivePageRevisionSummary,
+  LivePagesHistory,
   LivePageWorkflowLink, LivePageResource, PromoteShadowRequest, StepShadowComparison,
   StepArtifactCount, StepArtifactFolder, StepArtifactMade, StepArtifactMosaic,
   LivePagesCapability,
@@ -3657,6 +3659,16 @@ export const pages = {
     'GET',
     `/pages/${encodeURIComponent(id)}/data?since=${since}&revision=${encodeURIComponent(revisionId)}`,
   ),
+  /** KT-2772 — the revisions it keeps, and what keeping only `keep` would remove. */
+  history: (id: string, keep?: number | 'follow') => {
+    const asked = keep === 'follow' ? '?follow=true' : keep === undefined ? '' : `?keep=${keep}`;
+    return api<LivePageHistory>('GET', `/pages/${encodeURIComponent(id)}/history${asked}`);
+  },
+  /** `null` follows the setting, 0 keeps them all. Applied at once, when what goes is what `seen` names. */
+  keepRevisions: (id: string, kept: number | null, seen: string) => api<LivePageHistory>('PUT', `/pages/${encodeURIComponent(id)}/history`, { kept, seen }),
+  removeRevisions: (id: string, before: number, seen: string) => api<LivePageHistory>('POST', `/pages/${encodeURIComponent(id)}/history/remove`, { before, seen }),
+  allHistory: (keep?: number) => api<LivePagesHistory>('GET', `/page-history${keep === undefined ? '' : `?keep=${keep}`}`),
+  keepAllRevisions: (kept: number, seen: string) => api<LivePagesHistory>('PUT', '/page-history', { kept, seen }),
   revisions: (id: string) => api<LivePageRevisionSummary[]>('GET', `/pages/${encodeURIComponent(id)}/revisions`),
   revision: (id: string, revisionId: string) =>
     api<LivePageRevision>('GET', `/pages/${encodeURIComponent(id)}/revisions/${encodeURIComponent(revisionId)}`),

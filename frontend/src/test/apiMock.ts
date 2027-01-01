@@ -641,6 +641,8 @@ export function buildApiMock(overrides: PartialDeep<DefaultMock> = {}): DefaultM
 
     pages: {
       resources: resolve([]),
+      history: resolve({ revisions: 1, bytes: 10, kept: null, default_kept: 0, removable: { revisions: 0, bytes: 0, before: 0 } }),
+      allHistory: resolve({ pages: 2, revisions: 7, bytes: 1000, kept: 0, removable_pages: 0, removable: { revisions: 0, bytes: 0, before: 0, seen: '' } }),
       runFolders: resolve([]),
       defaultTodo: resolve(null),
       deleteRunFolder: resolve({ count: 0 }),

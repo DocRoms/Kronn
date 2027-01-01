@@ -314,7 +314,7 @@ fn missing<T: serde::Serialize>() -> Refused<T> {
     ApiResponse::err_coded(ApiErrorCode::AssetMissing, "no such file in the library")
 }
 
-fn person_only<T: serde::Serialize>(what: &str) -> Refused<T> {
+pub fn person_only<T: serde::Serialize>(what: &str) -> Refused<T> {
     ApiResponse::err_coded(
         ApiErrorCode::AssetPersonOnly,
         format!("only a person {what}"),

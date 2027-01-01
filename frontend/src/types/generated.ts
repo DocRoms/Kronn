@@ -7276,6 +7276,16 @@ resume_token: string, };
 
 export type JsonValue = number | string | boolean | Array<JsonValue> | { [key in string]: JsonValue } | null;
 
+export type KeepRevisionsRequest = {
+/**
+ * Zero keeps them all. `null`, for one Artifact, follows the setting.
+ */
+kept?: number | null,
+/**
+ * `removable.seen`, as it was shown: refused when something else would go.
+ */
+seen?: string, };
+
 /**
  * A value the file holds in clear because its owner kept it, by its place.
  */
@@ -7939,6 +7949,23 @@ asset_id?: string,
 base64?: string, delete?: boolean, };
 
 /**
+ * The revisions of one Artifact, and what a limit would remove.
+ */
+export type LivePageHistory = { revisions: number,
+/**
+ * Their HTML and their files, each content once.
+ */
+bytes: number,
+/**
+ * Its own limit; `null` follows `default_kept`. Zero keeps them all.
+ */
+kept: number | null, default_kept: number,
+/**
+ * What the limit asked about, else the one in force, would remove now.
+ */
+removable: RemovableRevisions, };
+
+/**
  * One data refresh that changed a dataset, recorded in the Page publication
  * ledger; a refresh that changed nothing is not recorded.
  * Workflow fields remain optional because Pages may also be published
@@ -8043,6 +8070,19 @@ value: any, observed_at: string | null, dedupe_key: string | null, key_field: st
 export type LivePageWriteOperation = "replace" | "append" | "upsert" | "clear";
 
 export type LivePagesCapability = { activated: boolean, activated_at: string | null, };
+
+/**
+ * The revisions of every Artifact together.
+ */
+export type LivePagesHistory = { pages: number, revisions: number, bytes: number,
+/**
+ * The limit of those without one of their own; zero keeps them all.
+ */
+kept: number,
+/**
+ * How many of those without a limit of their own lose some, and what.
+ */
+removable_pages: number, removable: RemovableRevisions, };
 
 /**
  * A per-DoD coverage claim. `dod_id` references the task's DoD item; the schema
@@ -11757,7 +11797,23 @@ unanchored_docs: Array<string>, };
 
 export type RemoteRepo = { name: string, full_name: string, clone_url: string, ssh_url: string, description: string | null, language: string | null, stargazers_count: number, updated_at: string, source: string, already_cloned: boolean, };
 
+export type RemovableRevisions = { revisions: number, bytes: number,
+/**
+ * Those older than this revision, except what an action refers to.
+ */
+before: number,
+/**
+ * Names these very revisions: sent back with the yes. Empty when nothing goes.
+ */
+seen: string, };
+
 export type RemovePlanningBlockerRequest = { actor?: PlanningActor, };
+
+export type RemoveRevisionsRequest = {
+/**
+ * `removable.before` and `removable.seen`, as they were shown.
+ */
+before: number, seen?: string, };
 
 /**
  * KT-1775 — a function, test or public item a delivery removed.
@@ -12930,6 +12986,10 @@ run_payload_keep_last_runs: number,
  * KT-2522 - revisions each workflow keeps, besides those a kept run executed (`0` = all).
  */
 workflow_revisions_kept: number,
+/**
+ * KT-2772 - revisions each Artifact keeps, unless it has a limit of its own (`0` = all).
+ */
+page_revisions_kept: number,
 /**
  * KT-2142 — compact the outputs of scheduled runs finished more than N
  * days ago, whichever of this and the count rule comes first. `0` = off.

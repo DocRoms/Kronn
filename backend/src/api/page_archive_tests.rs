@@ -148,10 +148,10 @@ async fn with_a_page() -> Kronn {
                  INSERT INTO discussions (id, title, project_id, created_at, updated_at)
                      VALUES ('room', 'Room', 'p1', '2026-12-01T00:00:00+00:00', '2026-12-01T00:00:00+00:00');
                  INSERT INTO live_pages (id, project_id, title, slug, data_revision, created_at,
-                         updated_at, last_published_at, pinned, declared_embed_origins)
+                         updated_at, last_published_at, pinned, declared_embed_origins, revisions_kept)
                      VALUES ('{PAGE}', 'p1', 'Board', 'board', 7, '2026-12-02T00:00:00+00:00',
                          '2026-12-02T00:00:00+00:00', '2026-12-03T00:00:00+00:00', 1,
-                         '[\"https://example.com\"]');
+                         '[\"https://example.com\"]', 30);
                  INSERT INTO live_page_slug_aliases VALUES ('old-board', '{PAGE}', '2026-12-02T00:00:00+00:00');
                  INSERT INTO live_page_discussion_links (page_id, discussion_id, relation, created_at)
                      VALUES ('{PAGE}', 'room', 'created_from', '2026-12-02T00:00:00+00:00');

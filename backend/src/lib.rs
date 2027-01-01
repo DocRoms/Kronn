@@ -47,6 +47,7 @@ pub mod api {
     pub mod model_catalog;
     pub mod openapi;
     pub mod page_archive;
+    pub mod page_history;
     pub mod page_state;
     pub mod page_transfer;
     pub mod profiles;
@@ -1417,6 +1418,18 @@ pub fn build_router_with_auth(state: AppState, enable_auth: bool) -> Router {
             api::page_transfer::page_reads(get(api::live_pages::revision), &state),
         )
         .route("/api/pages/{id}/files", get(api::page_files::content))
+        .route(
+            "/api/pages/{id}/history",
+            get(api::page_history::of_page).put(api::page_history::keep_on_page),
+        )
+        .route(
+            "/api/pages/{id}/history/remove",
+            post(api::page_history::remove),
+        )
+        .route(
+            "/api/page-history",
+            get(api::page_history::of_all).put(api::page_history::keep_on_all),
+        )
         .route("/api/pages/{id}/state", post(api::page_state::access))
         .route("/api/pages/{id}/split", post(api::live_pages::split))
         .route("/api/pages/{id}/workflows", get(api::live_pages::workflows))

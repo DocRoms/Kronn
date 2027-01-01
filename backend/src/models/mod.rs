@@ -224,6 +224,8 @@ pub enum ApiErrorCode {
     /// KT-2270 — the batch delete's other refusals, each a conflict (→ 409)
     /// whose `error_params` name the child. The batch changed during the checks.
     BatchChanged,
+    /// The revisions that would go are no longer those a person was shown (KT-2772).
+    RevisionsChanged,
     /// A workflow run works in a child's worktree.
     BatchChildWorktreeInUse,
     /// A child's worktree holds work its removal would lose.
@@ -1137,6 +1139,7 @@ impl ApiErrorCode {
             ApiErrorCode::AccessChanged => "access_changed",
             ApiErrorCode::BatchChildRunning => "batch_child_running",
             ApiErrorCode::BatchChanged => "batch_changed",
+            ApiErrorCode::RevisionsChanged => "revisions_changed",
             ApiErrorCode::BatchChildWorktreeInUse => "batch_child_worktree_in_use",
             ApiErrorCode::BatchChildUnsavedWork => "batch_child_unsaved_work",
             ApiErrorCode::BatchChildWorktreeUnreadable => "batch_child_worktree_unreadable",

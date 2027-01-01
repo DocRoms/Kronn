@@ -8966,16 +8966,18 @@ def _page_selector(args, tool_name):
 
 
 def call_page_get(args):
-    """Full Page definition plus its workflow and discussion links."""
+    """Full Page definition plus its links, and what its history weighs."""
     encoded = _page_selector(args, "page_get")
     if args.get("path") is not None:
         return _page_file(encoded, args["path"])
     detail = _unwrap(_http("GET", f"/api/pages/{encoded}"))
     workflows = _unwrap(_http("GET", f"/api/pages/{encoded}/workflows")) or []
     discussions = _unwrap(_http("GET", f"/api/pages/{encoded}/discussions")) or []
+    history = _unwrap(_http("GET", f"/api/pages/{encoded}/history")) or {}
     result = dict(detail or {})
     result["workflows"] = workflows
     result["discussions"] = discussions
+    result["history"] = {key: history.get(key) for key in ("revisions", "bytes")}
     return result
 
 

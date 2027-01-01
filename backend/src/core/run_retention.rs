@@ -58,6 +58,8 @@ pub struct RetentionDays {
     pub interrupted_ttl_days: u32,
     /// Revisions each workflow keeps (`0` = all).
     pub revisions_kept: u32,
+    /// Revisions each Artifact without a limit of its own keeps (`0` = all).
+    pub page_revisions_kept: u32,
 }
 
 impl RetentionDays {
@@ -70,6 +72,7 @@ impl RetentionDays {
         scheduled_days: 0,
         interrupted_ttl_days: 0,
         revisions_kept: 0,
+        page_revisions_kept: 0,
     };
 
     pub fn from_config(server: &ServerConfig) -> Self {
@@ -81,6 +84,7 @@ impl RetentionDays {
             scheduled_days: server.run_payload_scheduled_days,
             interrupted_ttl_days: server.interrupted_worktree_ttl_days,
             revisions_kept: server.workflow_revisions_kept,
+            page_revisions_kept: server.page_revisions_kept,
         }
     }
 }
@@ -327,7 +331,27 @@ pub async fn run_pass(
         db.with_conn(move |conn| crate::db::workflow_revisions::prune(conn, days.revisions_kept))
             .await?;
     }
+    // An Artifact may have a limit when the setting has none.
+    if let Err(error) = prune_page_revisions(db, days.page_revisions_kept).await {
+        tracing::warn!("Older revisions of Artifacts were not removed: {error:#}");
+    }
     Ok(report)
+}
+
+/// KT-2772. Applies to every Artifact its own limit, else `default`. One transaction each.
+pub async fn prune_page_revisions(db: &Database, default: u32) -> anyhow::Result<usize> {
+    use crate::db::page_history;
+    let pages = db.with_read_conn(page_history::own_limits).await?;
+    let mut gone = 0;
+    for (id, own) in pages {
+        if own.unwrap_or(default) == 0 {
+            continue;
+        }
+        let root = crate::core::asset_store::root()?;
+        let apply = move |conn: &_| page_history::apply(conn, &root, &id, default);
+        gone += db.with_conn(apply).await?;
+    }
+    Ok(gone)
 }
 
 async fn drain_class(
