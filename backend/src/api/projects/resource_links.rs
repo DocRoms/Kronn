@@ -254,6 +254,8 @@ mod tests {
         name: &str,
     ) -> ProjectRepositoryResource {
         ProjectRepositoryResource {
+            readme: None,
+            publish_on_save_error: None,
             id: id.to_string(),
             name: name.to_string(),
             slug: name.to_lowercase().replace(' ', "-"),

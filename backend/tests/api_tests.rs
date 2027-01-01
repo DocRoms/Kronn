@@ -2778,6 +2778,65 @@ async fn a_workflow_bundle_brings_a_heavy_page_back_within_the_guard() {
     );
 }
 
+/// KT-2202 — the Artifact a workflow carries comes with its files and its right to play
+/// media, in the JSON and in the zip; without any, the export is as before.
+#[tokio::test]
+async fn a_workflow_carries_the_files_of_its_page() {
+    use base64::Engine as _;
+    let (state, mut exported) = workflow_portability_fixture().await;
+    let css = base64::engine::general_purpose::STANDARD.encode("body { color: red }\n");
+    let html = "<link rel=\"stylesheet\" href=\"css/a.css\"><main></main>";
+    exported["version"] = serde_json::json!(5);
+    let page = &mut exported["referenced_pages"][0];
+    page["html"] = serde_json::json!(html);
+    page["media"] = serde_json::json!(true);
+    page["files"] = serde_json::json!([{"path": "css/a.css", "base64": css}]);
+    let carried = page.clone();
+    let app = build_router_with_auth(state.clone(), false);
+    let request =
+        |bundle: &Value| serde_json::json!({"content": bundle.to_string(), "project_id": null});
+
+    let mut wrong = exported.clone();
+    wrong["referenced_pages"][0]["files"][0]["path"] = serde_json::json!("../a.css");
+    for route in ["/api/workflows/import/preview", "/api/workflows/import"] {
+        let (_, refused) = post_json(app.clone(), route, request(&wrong)).await;
+        assert_eq!(refused["success"], false, "{route}: {refused}");
+    }
+
+    let (_, imported) = post_json(app.clone(), "/api/workflows/import", request(&exported)).await;
+    assert_eq!(imported["success"], true, "{imported}");
+    let id = imported["data"]["id"].as_str().unwrap();
+    let (_, again) = get_json(app.clone(), &format!("/api/workflows/{id}/export")).await;
+    assert_eq!(again["version"], 5);
+    let page = &again["referenced_pages"][0];
+    for field in ["html", "media", "files"] {
+        assert_eq!(page[field], carried[field], "{field}");
+    }
+
+    // Too heavy to carry whole, the page is refused: never an export without its files.
+    let refused = kronn::api::workflows::export_workflow_within(
+        axum::extract::State(state.clone()),
+        axum::extract::Path(id.to_string()),
+        None,
+        None,
+        axum::extract::Query(Default::default()),
+        kronn::core::export_graph::Limits {
+            bytes: html.len() + css.len() - 1,
+            ..kronn::api::workflows::EXPORT_LIMITS
+        },
+    )
+    .await;
+    assert_eq!(refused.status(), StatusCode::PAYLOAD_TOO_LARGE);
+
+    let (root, files) = kronn::core::bundle_folder::pack(again.clone()).unwrap();
+    let slug = page["slug"].as_str().unwrap();
+    let file = format!("{root}/artifacts/{slug}/page/css/a.css");
+    assert_eq!(files[&file], b"body { color: red }\n");
+    let manifest = format!("{root}/kronn-workflow.json");
+    let opened = kronn::core::bundle_folder::unpack(&files, &manifest).unwrap();
+    assert_eq!(&opened["referenced_pages"][0], page);
+}
+
 #[tokio::test]
 async fn workflow_export_import_bundles_quick_prompt_quick_api_and_page() {
     let (state, exported) = workflow_portability_fixture().await;
@@ -3062,10 +3121,8 @@ async fn workflow_import_preview_and_confirmation_code_invalid_files_and_preserv
             assert_eq!(answer["error_code"], code, "{route}: {answer}");
             assert!(answer["error"].as_str().is_some_and(|s| !s.is_empty()));
             if code == "workflow_import_version" {
-                assert_eq!(
-                    answer["error_params"]["max"],
-                    exported["version"].to_string()
-                );
+                // The latest shape it reads, newer than the one of an export without page files.
+                assert_eq!(answer["error_params"]["max"], "5");
             }
         }
     }
@@ -5323,8 +5380,9 @@ async fn project_repository_resources_lists_project_artifacts_without_publishing
     assert_eq!(
         resources[0]["repository_paths"],
         serde_json::json!([
-            "kronn/artifacts/project-health/artifact.yaml",
-            "kronn/artifacts/project-health/index.html",
+            "kronn/artifacts/project-health/artifact.json",
+            "kronn/artifacts/project-health/page/index.html",
+            "kronn/artifacts/project-health/resource.json",
         ]),
     );
 }
@@ -5478,7 +5536,7 @@ async fn repository_resource_publish_align_import_and_hash_approval_round_trip()
     assert_eq!(published["success"], true, "{published}");
     let resource_path = project_directory
         .path()
-        .join("kronn/quick-execs/deploy.yaml");
+        .join("kronn/quick-execs/deploy/exec.json");
     let published_text = std::fs::read_to_string(&resource_path).unwrap();
     assert!(!published_text.contains("literal-secret-value"));
     assert!(published_text.contains("secret://KRONN_QUICKEXEC_DEPLOY_RESOURCE_ARGS_1"));
@@ -5506,7 +5564,17 @@ async fn repository_resource_publish_align_import_and_hash_approval_round_trip()
     .await;
     assert_eq!(aligned["data"]["resources"][0]["status"], "up_to_date");
 
+    // A blank line changes nothing: the resource is compared, not its bytes.
     std::fs::write(&resource_path, format!("{published_text}\n")).unwrap();
+    let (_, same) = get_json(
+        app.clone(),
+        "/api/projects/portable-project/repository-resources",
+    )
+    .await;
+    assert_eq!(same["data"]["resources"][0]["status"], "up_to_date");
+    let edited_text = published_text.replace("\"timeout_secs\": 30", "\"timeout_secs\": 31");
+    assert_ne!(edited_text, published_text);
+    std::fs::write(&resource_path, &edited_text).unwrap();
     let (_, repository_changed) = get_json(
         app.clone(),
         "/api/projects/portable-project/repository-resources",
@@ -5553,7 +5621,7 @@ async fn repository_resource_publish_align_import_and_hash_approval_round_trip()
         .unwrap()
         .contains("--- repository"));
     let files = comparison["data"]["files"].as_array().unwrap();
-    assert_eq!(files.len(), 1, "{comparison}");
+    assert_eq!(files.len(), 2, "{comparison}");
     assert!(files[0]["repository"].is_string() && files[0]["kronn"].is_string());
     assert_ne!(files[0]["repository"], files[0]["kronn"]);
     assert!(files[0]["kronn"].as_str().unwrap().contains("Kronn edit"));
@@ -5587,7 +5655,7 @@ async fn repository_resource_publish_align_import_and_hash_approval_round_trip()
         .unwrap()
         .contains("api_key=***REDACTED***"));
     // The rest of the flow starts again from the file as it was.
-    std::fs::write(&resource_path, format!("{published_text}\n")).unwrap();
+    std::fs::write(&resource_path, &edited_text).unwrap();
 
     let (_, refused) = post_json(
         app.clone(),
@@ -37517,8 +37585,12 @@ async fn a_published_workflow_binds_its_repository_skill_to_the_importing_projec
     )
     .await;
     assert_eq!(published["success"], true, "{published}");
-    let file =
-        std::fs::read_to_string(source_root.path().join("kronn/workflows/reviewed.yaml")).unwrap();
+    let file = std::fs::read_to_string(
+        source_root
+            .path()
+            .join("kronn/workflows/reviewed/workflow.json"),
+    )
+    .unwrap();
     assert!(file.contains("ref:skill:review"), "{file}");
     assert!(!file.contains("source-project:review"), "{file}");
 
@@ -37943,6 +38015,270 @@ mod kt2206_pasted_ids {
             ]
         );
         assert_eq!(exporter_ids_left(&target_state).await, Vec::<String>::new());
+    }
+
+    async fn send(app: &Router, uri: &str, kind: &str, body: Vec<u8>) -> Vec<u8> {
+        let mut request = Request::builder()
+            .method("POST")
+            .uri(uri)
+            .header("content-type", kind)
+            .body(Body::from(body))
+            .unwrap();
+        request
+            .extensions_mut()
+            .insert(axum::extract::ConnectInfo(std::net::SocketAddr::from((
+                [127, 0, 0, 1],
+                45678,
+            ))));
+        let answer = app.clone().oneshot(request).await.unwrap();
+        assert_eq!(answer.status(), StatusCode::OK);
+        answer
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes()
+            .to_vec()
+    }
+
+    async fn zip_of(app: &Router, export: &Value) -> Vec<u8> {
+        let body = export.to_string().into_bytes();
+        let zip = send(app, "/api/exports/folder", "application/json", body).await;
+        assert!(zip.starts_with(b"PK"), "{}", String::from_utf8_lossy(&zip));
+        zip
+    }
+
+    async fn opened(app: &Router, zip: &[u8]) -> String {
+        let mut body =
+            b"--b\r\nContent-Disposition: form-data; name=\"zip\"; filename=\"a.zip\"\r\n\r\n"
+                .to_vec();
+        body.extend_from_slice(zip);
+        body.extend_from_slice(b"\r\n--b--\r\n");
+        let answer = send(
+            app,
+            "/api/exports/open",
+            "multipart/form-data; boundary=b",
+            body,
+        )
+        .await;
+        let answer: Value = serde_json::from_slice(&answer).unwrap();
+        answer["data"]["content"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{answer}"))
+            .to_string()
+    }
+
+    /// KT-2202 — what goes from Kronn to Kronn keeps its identity: the folder is the same
+    /// to the byte, so a repository shows no change where nobody changed anything.
+    #[tokio::test]
+    async fn a_folder_imported_elsewhere_exports_the_same_bytes() {
+        let (state, _project_dir) = source().await;
+        state.config.write().await.ui_language = "fr".into();
+        let first = build_router_with_auth(state, false);
+        let (_, workflow) = get_json(first.clone(), &format!("/api/workflows/{ROOT}/export")).await;
+        let (_, page) = get_json(first.clone(), &format!("/api/pages/{PAGE}/export")).await;
+        let (workflow, page) = (
+            zip_of(&first, &workflow).await,
+            zip_of(&first, &page["data"]).await,
+        );
+        // What people write in the README travels too, and so does its language.
+        let (workflow, page) = (with_own_text(&workflow), with_own_text(&page));
+        let in_language = |language: &'static str| async move {
+            let state = test_state();
+            state.config.write().await.ui_language = language.into();
+            build_router_with_auth(state, false)
+        };
+        let mut from = first;
+        for language in ["en", "zh", "fr"] {
+            let other = in_language(language).await;
+            let content = opened(&from, &workflow).await;
+            let (_, imported) = post_json(
+                other.clone(),
+                "/api/workflows/import",
+                serde_json::json!({"content": content, "project_id": null}),
+            )
+            .await;
+            let id = imported["data"]["id"]
+                .as_str()
+                .or(imported["data"]["workflow"]["id"].as_str());
+            let id = id.unwrap_or_else(|| panic!("{imported}"));
+            assert_ne!(id, ROOT);
+            let (_, again) = get_json(other.clone(), &format!("/api/workflows/{id}/export")).await;
+            let zip = zip_of(&other, &again).await;
+            assert_same(&zip, &workflow);
+
+            let other = in_language(language).await;
+            let mut request = serde_json::json!({"content": opened(&from, &page).await});
+            let (_, preview) =
+                post_json(other.clone(), "/api/pages/import/preview", request.clone()).await;
+            request["preview_digest"] = preview["data"]["digest"].clone();
+            let (_, imported) = post_json(other.clone(), "/api/pages/import", request).await;
+            let id = imported["data"]["artifact"]["id"]
+                .as_str()
+                .unwrap_or_else(|| panic!("{imported}"));
+            let (_, again) = get_json(other.clone(), &format!("/api/pages/{id}/export")).await;
+            assert_same(&zip_of(&other, &again["data"]).await, &page);
+            from = other;
+        }
+    }
+
+    /// The export with a text around the block of its README, which is in French.
+    fn with_own_text(zip: &[u8]) -> Vec<u8> {
+        let mut archive = zip::ZipArchive::new(std::io::Cursor::new(zip.to_vec())).unwrap();
+        let mut out = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated)
+            .last_modified_time(zip::DateTime::default());
+        for at in 0..archive.len() {
+            let mut file = archive.by_index(at).unwrap();
+            let name = file.name().unwrap().into_owned();
+            let mut bytes = Vec::new();
+            std::io::Read::read_to_end(&mut file, &mut bytes).unwrap();
+            if name.ends_with("/README.md") {
+                let text = String::from_utf8(bytes).unwrap();
+                assert!(text.contains("## Importer"), "{text}");
+                bytes = format!("# Ours\r\n\n{text}\nthe end").into_bytes();
+            }
+            out.start_file(name, options).unwrap();
+            std::io::Write::write_all(&mut out, &bytes).unwrap();
+        }
+        out.finish().unwrap().into_inner()
+    }
+
+    /// KT-2202 — a quick action and the README of its export are written together: when the
+    /// README cannot be, nothing was imported and no workflow was turned off.
+    #[tokio::test]
+    async fn a_quick_action_whose_readme_cannot_be_kept_is_not_imported() {
+        const AT: &str = "2026-01-01T00:00:00Z";
+        let state = test_state();
+        let app = build_router_with_auth(state.clone(), false);
+        let readme = serde_json::json!({"language": "fr", "before": "Ours\n", "after": ""});
+        let item = |more: Value| {
+            let mut item = serde_json::json!({"id": "x", "name": "Weather", "icon": "x",
+                "description": "", "project_id": null, "variables": [], "created_at": AT,
+                "updated_at": AT});
+            for (field, value) in more.as_object().unwrap() {
+                item[field] = value.clone();
+            }
+            item
+        };
+        let actions = [
+            (
+                "quick_prompt",
+                item(serde_json::json!({"prompt_template": "Hi", "agent": "ClaudeCode"})),
+            ),
+            (
+                "quick_api",
+                item(
+                    serde_json::json!({"api_plugin_slug": "p", "api_config_id": "c",
+                    "api_endpoint_path": "/now"}),
+                ),
+            ),
+            (
+                "quick_exec",
+                item(
+                    serde_json::json!({"command": "echo", "args": ["a"], "timeout_secs": 10,
+                    "output_format": "text"}),
+                ),
+            ),
+        ];
+        let steps = serde_json::json!([{"name": "s", "step_type": {"type": "Exec"},
+            "exec_command": "echo", "exec_args":
+            ["{{ref:prompt:weather}} {{ref:qa:weather}} {{ref:qe:weather}}"]}]);
+        state
+            .db
+            .with_conn(move |conn| {
+                conn.execute(
+                    "INSERT INTO workflows (id, name, trigger_json, steps_json, enabled, created_at, updated_at)
+                     VALUES ('user', 'User', '{\"type\":\"Manual\"}', ?1, 1, ?2, ?2)",
+                    [steps.to_string(), AT.to_string()],
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        // Rows of the action, READMEs kept, and whether the workflow is still on.
+        let seen = |kind: &'static str| {
+            let db = state.db.clone();
+            async move {
+                db.with_conn(move |conn| {
+                    let sql = format!(
+                        "SELECT (SELECT COUNT(*) FROM {kind}s), (SELECT COUNT(*) FROM export_readmes
+                           WHERE kind = '{kind}' AND text_before = 'Ours\n'),
+                           (SELECT enabled FROM workflows WHERE id = 'user')"
+                    );
+                    Ok(conn.query_row(&sql, [], |row| {
+                        Ok((
+                            row.get::<_, i64>(0)?,
+                            row.get::<_, i64>(1)?,
+                            row.get::<_, i64>(2)?,
+                        ))
+                    })?)
+                })
+                .await
+                .unwrap()
+            }
+        };
+        let run = |sql: &'static str| {
+            let db = state.db.clone();
+            async move {
+                db.with_conn(move |conn| Ok(conn.execute_batch(sql)?))
+                    .await
+                    .unwrap()
+            }
+        };
+        for (kind, item) in actions {
+            let mut content = serde_json::json!({"kind": format!("kronn.{kind}"), "version": 1,
+                "exported_at": AT, "readme": readme});
+            content[kind] = item;
+            let request = serde_json::json!({"content": content.to_string(), "project_id": null});
+            let uri = format!("/api/{}s/import", kind.replace('_', "-"));
+            run("CREATE TRIGGER full BEFORE INSERT ON export_readmes
+                 BEGIN SELECT RAISE(ABORT, 'disk full'); END;")
+            .await;
+            let (_, refused) = post_json(app.clone(), &uri, request.clone()).await;
+            assert_eq!(
+                refused["error_code"], "quick_save_failed",
+                "{kind}: {refused}"
+            );
+            assert_eq!(seen(kind).await, (0, 0, 1), "{kind}");
+            run("DROP TRIGGER full").await;
+            let (_, imported) = post_json(app.clone(), &uri, request).await;
+            assert_eq!(imported["success"], true, "{kind}: {imported}");
+            let (rows, readmes, enabled) = seen(kind).await;
+            assert_eq!((rows, readmes), (1, 1), "{kind}");
+            // The case above proves something only if the import does turn it off.
+            if kind != "quick_exec" {
+                assert_eq!(enabled, 0, "{kind}");
+            }
+            run("UPDATE workflows SET enabled = 1").await;
+        }
+    }
+
+    fn assert_same(zip: &[u8], expected: &[u8]) {
+        let read = |bytes: &[u8]| {
+            let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes.to_vec())).unwrap();
+            (0..archive.len())
+                .map(|at| {
+                    let mut file = archive.by_index(at).unwrap();
+                    let mut text = String::new();
+                    std::io::Read::read_to_string(&mut file, &mut text).unwrap();
+                    (file.name().unwrap().into_owned(), text)
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_files(&read(zip), &read(expected));
+        assert!(zip == expected, "the same files in other bytes");
+    }
+
+    fn assert_files(read: &[(String, String)], expected: &[(String, String)]) {
+        let names = |list: &[(String, String)]| -> Vec<String> {
+            list.iter().map(|(name, _)| name.clone()).collect()
+        };
+        assert_eq!(names(read), names(expected));
+        for ((name, text), (_, wanted)) in read.iter().zip(expected) {
+            assert!(text == wanted, "{name}\n{text}\n--- expected\n{wanted}");
+        }
     }
 
     const ROOT2: &str = "9b2d1f63-3b4d-4e5f-8a9b-000000000011";

@@ -1249,6 +1249,7 @@ fn programs_named_at_run_time_and_shell_scripts_are_counted() {
 /// checks, so a new one moves this list (KT-2100).
 const EXPLAINED_GIT_ALLOWED: &[(&str, usize)] = &[
     ("agents/read_only_repos.rs", 1),
+    ("api/projects/resource_republish.rs", 1),
     ("api/workflows.rs", 1),
     ("core/commit_hooks.rs", 2),
     ("core/docs_write_filter.rs", 1),
@@ -1256,7 +1257,7 @@ const EXPLAINED_GIT_ALLOWED: &[(&str, usize)] = &[
     ("core/integration_seed.rs", 2),
     ("core/lane_git.rs", 8),
     ("core/lane_git_snapshot.rs", 3),
-    ("core/repository_bundles.rs", 2),
+    ("core/repository_bundles.rs", 6),
     ("core/upstream_mirror.rs", 1),
     ("core/worktree.rs", 3),
     ("workflows/gate_checkpoint.rs", 1),

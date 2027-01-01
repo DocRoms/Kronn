@@ -1,7 +1,7 @@
 //! Artifact portability: a bounded, versioned graph of content and automation
 //! definitions. Export and preview are read-only; import never starts a run.
 mod import;
-pub use import::{import, preview, receive_files};
+pub use import::{import, preview};
 pub use import::{import_shipped_in_transaction, remap_shipped_workflow_actions};
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -177,28 +177,9 @@ fn read_page(conn: &Connection, id: &str, with_data: bool) -> Result<ArtifactBun
         html: revision.html,
         created_by_agent: revision.created_by_agent,
         datasets,
-        files: read_files(&revision.files)?,
+        files: crate::db::page_files::exported(&revision.files)?,
         media: revision.media,
     })
-}
-
-fn read_files(files: &[LivePageFile]) -> Result<Vec<ArtifactBundleFile>> {
-    use base64::Engine as _;
-    if files.is_empty() {
-        return Ok(Vec::new());
-    }
-    let root = crate::core::asset_store::root()?;
-    files
-        .iter()
-        .map(|file| {
-            let bytes = std::fs::read(crate::core::asset_store::path_of(&root, &file.sha256)?)
-                .with_context(|| format!("The file '{}' is missing on disk", file.path))?;
-            Ok(ArtifactBundleFile {
-                path: file.path.clone(),
-                base64: base64::engine::general_purpose::STANDARD.encode(bytes),
-            })
-        })
-        .collect()
 }
 
 #[cfg(all(test, feature = "full-tests"))]
@@ -492,6 +473,13 @@ pub(crate) fn export_bundle_masked(
     let needs_latest = std::iter::once(&artifact)
         .chain(&referenced_artifacts)
         .any(|page| page.media || !page.files.is_empty());
+    let exported_at = Utc::now();
+    crate::db::repository_bundles::remember_exported(
+        conn,
+        crate::models::ProjectRepositoryResourceKind::Artifact,
+        &root_id,
+        exported_at,
+    )?;
     let bundle = ArtifactBundle {
         kind: BUNDLE_KIND.into(),
         version: if needs_latest {
@@ -499,7 +487,7 @@ pub(crate) fn export_bundle_masked(
         } else {
             VERSION_WITHOUT_FILES
         },
-        exported_at: Utc::now(),
+        exported_at,
         artifact,
         referenced_artifacts,
         referenced_workflows: workflows,
@@ -553,7 +541,9 @@ pub(crate) async fn masked_bundle(
         .db
         .with_dedicated_read_conn(move |conn| {
             let tx = conn.unchecked_transaction()?;
-            export_bundle_masked(&tx, &id, &excluded, follow_cited, ARTIFACT_LIMITS)
+            let made = export_bundle_masked(&tx, &id, &excluded, follow_cited, ARTIFACT_LIMITS)?;
+            crate::db::repository_bundles::exported_as(&serde_json::to_value(&made.0)?, "artifact");
+            Ok(made)
         })
         .await
 }

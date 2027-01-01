@@ -22,6 +22,7 @@ pub mod lane_seeds;
 pub mod migrate;
 pub mod resource_links;
 pub mod resource_prewarm;
+mod resource_republish;
 pub mod resources;
 pub mod skill_migration;
 mod stop_work;

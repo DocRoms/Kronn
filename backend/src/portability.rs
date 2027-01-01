@@ -24,6 +24,7 @@ pub mod core {
     pub use kronn_resources::core::*;
     pub mod binding_bundle;
     pub mod connection_import;
+    pub mod connection_names;
     pub mod export_graph;
     pub mod export_report;
     pub mod page_actions;

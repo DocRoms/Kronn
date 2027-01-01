@@ -14,8 +14,12 @@
 //     similar UIs).
 
 import { useState, useRef } from 'react';
-import { Upload, FileJson, X } from 'lucide-react';
+import { Upload, FileArchive, FolderOpen, X } from 'lucide-react';
 import { useT } from '../../lib/I18nContext';
+import { EXPORT_ACCEPT, droppedFiles, pickedFiles, readExport, type GivenFile } from '../../lib/exportFiles';
+import { ApiRequestError } from '../../lib/apiRequestError';
+import { refusalWithFallback, userError } from '../../lib/userError';
+import { Button } from '../ui/Button';
 
 export interface ImportDropzoneProps {
   /** Optional discriminator the file must contain (`"kronn.workflow"` or
@@ -47,18 +51,21 @@ export function ImportDropzone({
   const [error, setError] = useState<string | null>(null);
   const [dragOver, setDragOver] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const folderInputRef = useRef<HTMLInputElement>(null);
 
-  const handleFile = async (file: File) => {
+  const handleFiles = async (given: GivenFile[]) => {
+    if (given.length === 0) return;
     setError(null);
-    if (!file.name.endsWith('.json')) {
+    const [only] = given;
+    if (given.length === 1 && only && !only.path.includes('/') && !/\.(json|zip)$/i.test(only.path)) {
       setError(t('imp.errorNotJson'));
       return;
     }
     let text: string;
     try {
-      text = await file.text();
-    } catch {
-      setError(t('imp.errorReadFailed'));
+      text = await readExport(given);
+    } catch (cause) {
+      setError(refusalWithFallback(cause, t, cause instanceof ApiRequestError ? userError(cause) : t('imp.errorReadFailed')));
       return;
     }
     let parsed: unknown;
@@ -97,8 +104,7 @@ export function ImportDropzone({
       onDrop={(e) => {
         e.preventDefault();
         setDragOver(false);
-        const file = e.dataTransfer.files?.[0];
-        if (file) void handleFile(file);
+        void droppedFiles(e.dataTransfer).then(handleFiles, () => setError(t('imp.errorReadFailed')));
       }}
     >
       {!embedded && onCancel && (
@@ -111,21 +117,32 @@ export function ImportDropzone({
       <Upload size={28} className="wf-import-dropzone-icon" />
       <div className="wf-import-dropzone-title">{t('imp.dropOrPick')}</div>
       <div className="wf-import-dropzone-hint">
-        <FileJson size={11} />
+        <FileArchive size={11} />
         <span>{t('imp.fileHint')}</span>
       </div>
-      <button className="wf-import-dropzone-pick-btn" onClick={onPickFile}>
-        {t('imp.pickFile')}
-      </button>
+      <div className="wf-import-dropzone-picks">
+        <Button icon={<Upload size={14} />} onClick={onPickFile}>{t('imp.pickFile')}</Button>
+        <Button icon={<FolderOpen size={14} />} onClick={() => folderInputRef.current?.click()}>{t('imp.pickFolder')}</Button>
+      </div>
       <input
         ref={fileInputRef}
         type="file"
-        accept=".json,application/json"
+        accept={EXPORT_ACCEPT}
         style={{ display: 'none' }}
         onChange={(e) => {
-          const file = e.target.files?.[0];
-          if (file) void handleFile(file);
+          void handleFiles(pickedFiles(e.target.files));
           // Reset so picking the same file again retriggers the change event.
+          e.target.value = '';
+        }}
+      />
+      <input
+        ref={folderInputRef}
+        type="file"
+        webkitdirectory=""
+        aria-label={t('imp.pickFolder')}
+        style={{ display: 'none' }}
+        onChange={(e) => {
+          void handleFiles(pickedFiles(e.target.files));
           e.target.value = '';
         }}
       />

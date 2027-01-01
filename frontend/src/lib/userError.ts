@@ -493,6 +493,8 @@ const CODED_REFUSALS: Readonly<Record<string, readonly CodedSentence[]>> = {
   workflow_mask_failed: [{ key: 'refusal.workflowMaskFailed', params: [] }],
   workflow_run_delete: [{ key: 'refusal.workflowRunDelete', params: [] }],
   workflow_import_file: [{ key: 'refusal.workflowImportFile', params: [] }],
+  export_folder: [{ key: 'refusal.exportFolder', params: [] }],
+  export_needs_kronn: [{ key: 'refusal.exportNeedsKronn', params: ['version'] }],
   workflow_import_version: [{ key: 'refusal.workflowImportVersion', params: ['max'] }],
   workflow_import_artifact: [{ key: 'refusal.workflowImportArtifact', params: [] }],
   workflow_import_origin: [{ key: 'refusal.workflowImportOrigin', params: [] }],
@@ -989,7 +991,7 @@ export function localizedRefusal(
 /** Keep the diagnostic visible when it identifies a particular step,
  *  command, skill version, Git operation or file problem. */
 const REFUSALS_WITH_DETAIL = new Set([
-  'audit_cancel_files', 'provenance_confirm', 'revalidation_plan', 'audit_validate_docs', 'fallback_chain', 'template_install', 'template_plan', 'template_reinstall', 'workflow_step_fields', 'artifact_preview', 'artifact_origin', 'artifact_import', 'briefing_document', 'agent_files_cleanup', 'artifact_export', 'skill_migration', 'template_merge',
+  'audit_cancel_files', 'provenance_confirm', 'revalidation_plan', 'audit_validate_docs', 'fallback_chain', 'template_install', 'template_plan', 'template_reinstall', 'workflow_step_fields', 'artifact_preview', 'artifact_origin', 'artifact_import', 'export_folder', 'briefing_document', 'agent_files_cleanup', 'artifact_export', 'skill_migration', 'template_merge',
   'compare_create', 'compare_score', 'compare_connection', 'seed_paths', 'seed_check', 'seed_candidates', 'audit_docs_root', 'comfy_list', 'comfy_slot', 'comfy_denoise', 'comfy_steps', 'comfy_guidance', 'comfy_family', 'catalog_refresh', 'briefing_rules', 'discussion_action_agents', 'discussion_action_launch', 'docs_migrate', 'resource_publish', 'resource_import', 'resource_approve', 'resource_skill_use', 'resource_skill_copy',
   'audit_disputes', 'audit_repository', 'audit_validation', 'audit_bootstrap', 'audit_attest', 'audit_restore', 'audit_checkout', 'docker_services', 'docker_logs', 'docker_socket', 'docker_action',
   'bundle_model', 'bundle_id', 'bundle_duplicate', 'bundle_api_name', 'bundle_base_url', 'bundle_api', 'bundle_structure', 'bundle_reference', 'bundle_definition',

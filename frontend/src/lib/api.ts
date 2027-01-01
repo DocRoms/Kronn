@@ -39,6 +39,9 @@ import type {
   ProjectRepositoryResourceKind,
   ProjectRepositoryResourceMutation,
   ProjectRepositoryResources,
+  ProjectRepositorySettings,
+  PublishedRepositoryBundle,
+  PublishRepositoryBundleRequest,
   RepositoryBundleContent,
   ProjectSkillFile,
   ProjectUsedSkill,
@@ -60,6 +63,7 @@ import type {
   ApiAccessPolicy,
   ExportKeepPreview,
   ExportKeepRequest,
+  OpenedExport,
   McpConfigDisplay,
   McpProbeResponse,
   McpRescanReport,
@@ -1328,9 +1332,15 @@ export const projects = {
     api<ProjectDocsLocation>('PUT', `/projects/${encodeURIComponent(id)}/docs-location`, { dir }),
   repositoryResources: (id: string) =>
     api<ProjectRepositoryResources>('GET', `/projects/${encodeURIComponent(id)}/repository-resources`),
+  /** KT-2202 — where the project publishes, and whether a save publishes again. */
+  saveRepositorySettings: (id: string, settings: ProjectRepositorySettings) =>
+    api<ProjectRepositorySettings>('PUT', `/projects/${encodeURIComponent(id)}/repository-resources/settings`, settings),
   /** KT-2202 — the text of a bundle the repository tracks, to import it. */
   repositoryBundleContent: (id: string, path: string) =>
     api<RepositoryBundleContent>('GET', `/projects/${encodeURIComponent(id)}/repository-bundles/content?path=${encodeURIComponent(path)}`),
+  /** Writes the version of this Kronn over a bundle the repository tracks, where it sits. */
+  publishRepositoryBundle: (id: string, request: PublishRepositoryBundleRequest) =>
+    api<PublishedRepositoryBundle>('POST', `/projects/${encodeURIComponent(id)}/repository-bundles/publish`, request),
   /** The diffs behind one listed resource, built when its Compare sheet opens:
    *  the listing itself only says that the two sides differ. */
   repositoryResourceComparison: (id: string, kind: ProjectRepositoryResourceKind, resourceId: string) =>
@@ -1340,8 +1350,13 @@ export const projects = {
     ),
   publishRepositoryResource: (id: string, request: PublishProjectRepositoryResourceRequest) =>
     api<ProjectRepositoryResourceMutation>('POST', `/projects/${encodeURIComponent(id)}/repository-resources/publish`, request),
-  importRepositoryResource: (id: string, request: ImportProjectRepositoryResourceRequest) =>
-    api<ProjectRepositoryResourceMutation>('POST', `/projects/${encodeURIComponent(id)}/repository-resources/import`, request),
+  /** `onNotes`: the connections the imported resource is left to be given. */
+  importRepositoryResource: (
+    id: string, request: ImportProjectRepositoryResourceRequest, onNotes?: (notes: ConnectionImportNote[]) => void,
+  ) => api<ProjectRepositoryResourceMutation>(
+    'POST', `/projects/${encodeURIComponent(id)}/repository-resources/import`, request, undefined,
+    json => onNotes?.(json.connection_notes ?? []),
+  ),
   approveRepositoryResource: (id: string, request: ApproveProjectRepositoryResourceRequest) =>
     api<ProjectRepositoryResourceMutation>('POST', `/projects/${encodeURIComponent(id)}/repository-resources/approve`, request),
   /** Every project's used skills that `default_skill_ids` do not tell — the
@@ -3187,6 +3202,31 @@ export const exportsApi = {
       blob: await response.blob(),
     };
   },
+  /** KT-2202 — the same export as a zip of files a person can review. */
+  folder: async (exported: Blob): Promise<{ filename: string; blob: Blob }> => {
+    const response = await fetch(`${_apiBase}/api/exports/folder`, {
+      method: 'POST',
+      headers: { ...authHeaders(), 'Content-Type': 'application/json' },
+      body: exported,
+    });
+    if (!response.ok || !response.headers.get('content-type')?.includes('zip')) throw await exportRefusal(response);
+    return {
+      filename: dispositionFilename(response.headers.get('content-disposition'), 'export.zip'),
+      blob: await response.blob(),
+    };
+  },
+  /** A zip (`zip`), or the files of a folder by path, as the JSON the imports read. */
+  open: async (files: { path: string; file: File }[]): Promise<string> => {
+    const form = new FormData();
+    for (const { path, file } of files) form.append(path, file);
+    const response = await fetch(`${_apiBase}/api/exports/open`, { method: 'POST', headers: { ...authHeaders() }, body: form });
+    const json = await response.json().catch(() => /* not JSON: the status is reported below */ null) as ApiResponse<OpenedExport> | null;
+    if (!json?.data) {
+      if (json?.error) throw new ApiRequestError(json.error, json.error_code, json);
+      throw new Error(`Import failed (${response.status})`);
+    }
+    return json.data.content;
+  },
 };
 
 /** Why an export was refused: a coded refusal, which the dialog words, or its status. */
@@ -3773,8 +3813,8 @@ export const quickPrompts = {
     const filename = dispositionFilename(r.headers.get('content-disposition'), `quick-prompt-${id}.kronn-qp.json`);
     return { filename, blob: await r.blob() };
   },
-  importQp: (payload: ImportQuickPromptRequest) =>
-    api<QuickPrompt>('POST', '/quick-prompts/import', payload),
+  importQp: (payload: ImportQuickPromptRequest, onNotes?: (notes: ConnectionImportNote[]) => void) =>
+    api<QuickPrompt>('POST', '/quick-prompts/import', payload, undefined, json => onNotes?.(json.connection_notes ?? [])),
   /** 0.8.5 — full version history, newest first. Empty array for legacy
    *  QPs that pre-date 0.8.5 (no snapshot was seeded). */
   history: (id: string) => api<QuickPromptVersion[]>('GET', `/quick-prompts/${id}/history`),
@@ -3813,8 +3853,8 @@ export const quickApis = {
     const filename = dispositionFilename(r.headers.get('content-disposition'), `quick-api-${id}.kronn-qa.json`);
     return { filename, blob: await r.blob() };
   },
-  importQa: (payload: ImportQuickApiRequest) =>
-    api<QuickApi>('POST', '/quick-apis/import', payload),
+  importQa: (payload: ImportQuickApiRequest, onNotes?: (notes: ConnectionImportNote[]) => void) =>
+    api<QuickApi>('POST', '/quick-apis/import', payload, undefined, json => onNotes?.(json.connection_notes ?? [])),
 };
 
 // ─── Quick Execs (0.10.0) ───────────────────────────────────────────────────

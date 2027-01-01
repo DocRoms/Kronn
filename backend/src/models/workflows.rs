@@ -3599,7 +3599,7 @@ pub struct WorkflowSuggestion {
 /// from the dropped file and pass it through). `project_id` is the
 /// importer's project to attach the workflow to — `None` keeps it
 /// unattached (the user picks a project later via the wizard).
-#[derive(Debug, Deserialize, TS)]
+#[derive(Clone, Debug, Deserialize, TS)]
 #[ts(export)]
 pub struct ImportWorkflowRequest {
     pub content: String,
@@ -3623,11 +3623,16 @@ pub struct ImportWorkflowRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub bundle_origin: Option<super::RepositoryBundleOrigin>,
-    /// KT-2202 — rewrites the copy an earlier import of `bundle_origin` made,
-    /// under its id, instead of adding a new one.
+    /// KT-2202 — rewrites the copy this Kronn already has of the workflow, known by
+    /// the identity its export carries, under its id, instead of adding a new one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub update_copy: Option<BundleCopyUpdate>,
+    /// With `update_copy`: `existing_copy.seen` of the preview, so what is replaced is what was
+    /// shown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub update_seen: Option<String>,
 }
 
 /// How an update from a repository bundle treats its copy (KT-2202).
@@ -3635,10 +3640,32 @@ pub struct ImportWorkflowRequest {
 #[serde(rename_all = "snake_case")]
 #[ts(export)]
 pub enum BundleCopyUpdate {
-    /// Refused when the copy was changed in Kronn since its import.
+    /// Refused when the copy was changed in Kronn since, or comes from elsewhere.
     IfUnchanged,
-    /// Replaces the copy even if it was changed in Kronn: the person confirmed.
+    /// Replaces the copy all the same: the person confirmed.
     Overwrite,
+}
+
+/// The workflow of this Kronn an import is of (KT-2202).
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct WorkflowImportCopy {
+    pub id: String,
+    pub name: String,
+    pub status: super::ProjectRepositoryResourceStatus,
+    /// Updating it replaces something: the person confirms first.
+    pub to_confirm: bool,
+    /// Sent back to update it: void once it, or the one an import finds, is another.
+    pub seen: String,
+    /// Where the copy comes from when it is not where this export does: the path of a
+    /// repository bundle, empty for a file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub other_origin: Option<String>,
+    /// The export at this path is now of another workflow.
+    pub other_identity: bool,
+    /// `false` when the export carries other resources: only a new copy then (#953).
+    pub updatable: bool,
 }
 
 /// What `POST /api/workflows/import` would do with the file's skills
@@ -3660,6 +3687,10 @@ pub struct WorkflowImportPreview {
     /// a prompt, a JsonData payload) that the import rewrites to the copies.
     #[serde(default)]
     pub pasted_ids_replaced: u32,
+    /// KT-2202 — the copy of this workflow already here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub existing_copy: Option<WorkflowImportCopy>,
 }
 
 /// 0.6.0 UX pass — optional payload for `POST /api/workflows/:id/trigger`.
@@ -3792,6 +3823,14 @@ pub struct WorkflowExportPage {
     pub html: String,
     pub created_by_agent: Option<String>,
     pub datasets: Vec<WorkflowExportPageDataset>,
+    /// The files beside the HTML. Omitted when empty: an export without them is as before.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<crate::models::ArtifactBundleFile>>")]
+    pub files: Vec<crate::models::ArtifactBundleFile>,
+    /// It may play video and sound. Omitted when it may not.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub media: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]

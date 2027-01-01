@@ -10,6 +10,7 @@ const nightly: RepositoryBundle = {
   name: 'Nightly',
   status: 'conflict',
   repository_fingerprint: 'sha:1',
+  uncommitted: false,
   target_id: 'wf-1',
 };
 

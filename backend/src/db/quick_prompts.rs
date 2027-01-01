@@ -488,10 +488,35 @@ pub fn insert_quick_prompt_invalidating(
     agent: Option<&str>,
 ) -> Result<usize> {
     let tx = conn.unchecked_transaction()?;
-    insert_quick_prompt(&tx, item)?;
-    let disabled = match agent {
+    let disabled = insert_quick_prompt_invalidating_in(&tx, item, agent)?;
+    tx.commit()?;
+    Ok(disabled)
+}
+
+/// Writes the imported `item` with the README its export `content` carries, or neither.
+pub fn import_quick_prompt(conn: &Connection, item: &QuickPrompt, content: &str) -> Result<()> {
+    insert_quick_prompt_invalidating_in(conn, item, Some("import"))?;
+    super::export_readmes::keep(conn, "quick_prompt", &item.id, content)?;
+    super::resource_identities::record_copy_of(
+        conn,
+        item.project_id.as_deref(),
+        super::resource_identities::CopyKind::QuickPrompt,
+        content,
+        "quick_prompt",
+        &item.id,
+    )?;
+    Ok(())
+}
+
+fn insert_quick_prompt_invalidating_in(
+    tx: &Connection,
+    item: &QuickPrompt,
+    agent: Option<&str>,
+) -> Result<usize> {
+    insert_quick_prompt(tx, item)?;
+    Ok(match agent {
         Some(agent) => crate::core::resource_refs::disable_workflows_naming(
-            &tx,
+            tx,
             "prompt",
             &item.id,
             &[crate::core::repository_resources::ascii_slug(&item.name)],
@@ -507,9 +532,7 @@ pub fn insert_quick_prompt_invalidating(
             ),
         )?,
         None => 0,
-    };
-    tx.commit()?;
-    Ok(disabled)
+    })
 }
 
 /// Saves `item`; when an `agent` made the edit, also disables and records,

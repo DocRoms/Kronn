@@ -14,6 +14,8 @@
 .rr-share > summary:hover { color: var(--kr-text-primary); }
 .rr-share-body { display: flex; flex-direction: column; gap: var(--kr-sp-2); padding: var(--kr-sp-2) 0 var(--kr-sp-1) 18px; }
 .rr-share-body p { margin: 0; color: var(--kr-text-muted); font-size: var(--kr-fs-sm); }
+.rr-settings-folder { display: flex; flex-direction: column; align-items: flex-start; gap: var(--kr-sp-2); max-width: 32rem; }
+.rr-settings-folder .ui-field { width: 100%; }
 .project-repository-skill-roots { display: flex; flex-direction: column; gap: var(--kr-sp-2); margin-bottom: var(--kr-sp-3); padding: var(--kr-sp-3); border: 1px solid var(--kr-border); border-radius: var(--kr-radius-md); background: var(--kr-bg-raised); font-size: var(--kr-fs-sm); }
 .project-repository-skill-roots ul { display: flex; flex-direction: column; gap: var(--kr-sp-1); margin: 0; padding: 0; list-style: none; }
 .project-repository-skill-roots li { display: flex; align-items: center; justify-content: space-between; gap: var(--kr-sp-2); color: var(--kr-text-muted); }

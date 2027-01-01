@@ -469,6 +469,30 @@ describe('ArtifactImportDialog', () => {
       })));
     });
 
+    it('shows the connection an earlier import chose, under its name in the file, and lets it change', async () => {
+      const candidates = [{ id: 'cfg-gh', label: 'GitHub perso' }, { id: 'cfg-gh2', label: 'GitHub équipe' }];
+      await open([{ ...github, id: 'mcp-github/main', kept: true, candidates, preselected: 'cfg-gh' }]);
+      const item = row('mcp-github/main');
+      expect(within(item).getByText('mcp-github/main').tagName).toBe('CODE');
+      expect(within(item).getByTestId('import-connection-kept')).toHaveTextContent('imp.connections.kept');
+      const select = within(item).getByRole('combobox');
+      expect(within(select).getAllByRole('option').map(option => option.textContent)).toEqual(['GitHub perso', 'GitHub équipe', 'imp.connections.later']);
+      fireEvent.change(select, { target: { value: 'cfg-gh2' } });
+      expect(within(item).queryByTestId('import-connection-kept')).toBeNull();
+    });
+
+    it('asks which connection to keep when one was changed here since the last import', async () => {
+      const candidates = [{ id: 'cfg-gh', label: 'GitHub perso' }, { id: 'cfg-gh2', label: 'GitHub équipe' }];
+      await open([{
+        ...github, id: 'mcp-github/main', candidates, preselected: null,
+        changed: { id: 'cfg-gh', label: 'GitHub perso', now: 'GitHub équipe' },
+      }]);
+      const item = row('mcp-github/main');
+      expect(within(item).getByTestId('import-connection-changed'))
+        .toHaveTextContent('imp.connections.changed:GitHub perso,GitHub équipe');
+      expect(within(item).getByRole('combobox')).toHaveDisplayValue('imp.connections.choose');
+    });
+
     it('leaves the steps on the file id when the row says configure later', async () => {
       await open([github]);
       fireEvent.change(within(row('d37e78d6-github')).getByRole('combobox'), { target: { value: '__later' } });

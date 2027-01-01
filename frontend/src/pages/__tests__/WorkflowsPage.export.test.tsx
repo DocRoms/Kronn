@@ -40,7 +40,8 @@ const mockWorkflowsApi = vi.hoisted(() => ({
   autoDisabled: vi.fn().mockResolvedValue([]),
   reenable: vi.fn().mockResolvedValue([]),
 }));
-const mockExportsApi = vi.hoisted(() => ({ preview: vi.fn(), kept: vi.fn() }));
+const mockExportsApi = vi.hoisted(() => ({ preview: vi.fn(), kept: vi.fn(),
+  folder: async (blob: Blob) => ({ filename: 'pr-review.zip', blob }) }));
 const mockQuickPromptsApi = vi.hoisted(() => ({
   list: vi.fn(),
   create: vi.fn(),
@@ -160,7 +161,7 @@ describe('WorkflowsPage — export report (KT-1843)', () => {
     await act(async () => { fireEvent.click(within(dialog).getByTestId('export-cited-download')); });
     await waitFor(() => expect(triggerDownload).toHaveBeenCalledTimes(1));
     expect(mockWorkflowsApi.exportWorkflow).toHaveBeenCalledTimes(1);
-    expect(vi.mocked(triggerDownload).mock.calls[0][0]).toBe('pr-review.kronn-workflow.json');
+    expect(vi.mocked(triggerDownload).mock.calls[0][0]).toBe('pr-review.zip');
     expect(screen.queryByTestId('export-cited')).toBeNull();
     expect(toast).toHaveBeenCalledWith(expect.stringContaining('PR review'), 'success');
   });

@@ -450,17 +450,21 @@ pub async fn import_qa(
     qa.created_at = now;
     qa.updated_at = now;
 
-    let q = qa.clone();
+    let content = req.content;
     match state
         .db
         .with_conn(move |conn| {
             // An imported resource can shadow a shared `ref:` too.
-            crate::db::quick_apis::insert_quick_api_invalidating(conn, &q, Some("import"))?;
-            Ok(())
+            let note = crate::core::connection_names::import_quick_api(conn, &mut qa, &content)?;
+            Ok((qa, note))
         })
         .await
     {
-        Ok(()) => Json(ApiResponse::ok(qa)),
+        Ok((qa, note)) => Json(
+            ApiResponse::ok(qa)
+                .with_notice(note.as_ref().map(|note| note.message.clone()))
+                .with_connection_notes(note.into_iter().collect()),
+        ),
         Err(e) => Json(ApiResponse::err_coded(
             ApiErrorCode::QuickSaveFailed,
             format!("DB error: {}", e),

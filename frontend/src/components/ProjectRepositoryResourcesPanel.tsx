@@ -43,13 +43,16 @@ import { migratableSkillCount, SKILLS_TARGET_ROOT } from '../lib/skillMigration'
 import { groupSkills, resourceRowSkillTraits, skillGroupLabelKey } from '../lib/skillGroups';
 import { isLocalizedRefusal, storedLocaleRefusal, userError } from '../lib/userError';
 import type {
+  ConnectionImportNote,
   ProjectRepositoryResourceKind,
   ProjectRepositoryResourceStatus,
   ProjectRepositoryResources,
+  ProjectRepositorySettings,
   RepositoryBundle,
 } from '../types/generated';
 import type { BundleImportIntent } from '../lib/routes';
 import { ArtifactImportDialog, type ArtifactImportBundle } from './ArtifactImportDialog';
+import { ConnectionImportFollowUps } from './ConnectionImportRows';
 import { FilterFold } from './FilterFold';
 import { RepositoryBundleTable } from './RepositoryBundleTable';
 import { RepositoryResourceAlign } from './RepositoryResourceAlign';
@@ -57,6 +60,7 @@ import { RepositoryResourceApprove } from './RepositoryResourceApprove';
 import { RepositoryResourceCompare } from './RepositoryResourceCompare';
 import { RepositoryResourceRow, type RowMenuAction } from './RepositoryResourceRow';
 import { RepositoryResourceTransfer, type TransferChoice } from './RepositoryResourceTransfer';
+import { RepositoryPublishSettings } from './RepositoryPublishSettings';
 import { RepositorySkillMigration } from './RepositorySkillMigration';
 import './ProjectRepositoryResourcesPanel.css';
 import { isStrongDeclined } from '../lib/strongConfirm';
@@ -84,6 +88,10 @@ const AUTOMATION_KINDS: ProjectRepositoryResourceKind[] = [
 const TAB_ICON = { skills: Zap, automation: Workflow, artifacts: Package } as const;
 const FILTERS: PresenceFilter[] = ['all', 'repository', 'kronn', 'both'];
 const ATTENTION_VISIBLE = 5;
+
+/** Turned on, publishing on save writes what was waiting: the list follows it for a while. */
+const CATCH_UP_MS = 3000;
+const CATCH_UP_READS = 8;
 
 const STATUS_MARKER: Record<ProjectRepositoryResourceStatus, string> = {
   kronn_only: '+',
@@ -118,6 +126,12 @@ type Sheet = { type: 'compare' | 'approve'; key: string };
 /** Rows a person can tick: the ones that exist only in Kronn and can be written. */
 const canTick = (row?: ResourceRow): boolean => row?.state === 'kronn_only' && !row.suggested;
 
+/** What a person calls an export: its folder, or its file when it is a single one. */
+function bundleName(path: string): string {
+  const [file = path, folder] = path.split('/').reverse();
+  return file.startsWith('kronn-') && folder ? folder : file;
+}
+
 export function ProjectRepositoryResourcesPanel({ projectId, onAttentionChange, onOpenGit, onAddKey, onImportWorkflowBundle, onOpenBundleCopy }: Props) {
   const { t, tp } = useT();
   const [data, setData] = useState<ProjectRepositoryResources | null>(null);
@@ -128,6 +142,8 @@ export function ProjectRepositoryResourcesPanel({ projectId, onAttentionChange, 
   const [loadError, setLoadError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [busyKey, setBusyKey] = useState<string | null>(null);
+  // What the last imports left to connect, until the next action.
+  const [left, setLeft] = useState<{ projectId: string; notes: ConnectionImportNote[] } | null>(null);
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<PresenceFilter>('all');
   const [typeFilter, setTypeFilter] = useState<AutomationTypeFilter>('all');
@@ -138,6 +154,8 @@ export function ProjectRepositoryResourcesPanel({ projectId, onAttentionChange, 
   const [migrationOpen, setMigrationOpen] = useState(false);
   const [linkNote, setLinkNote] = useState<LinkNote | null>(null);
   const [bundleBusy, setBundleBusy] = useState<string | null>(null);
+  // What the last bundle written left out, for the person who commits it.
+  const [bundleMasked, setBundleMasked] = useState<{ projectId: string; name: string; count: number } | null>(null);
   const [artifactBundle, setArtifactBundle] = useState<ArtifactImportBundle | null>(null);
   // Folded by default, and remembered per project once someone opens it.
   const [catalogOpenByProject, setCatalogOpenByProject] = useState<Record<string, boolean>>({});
@@ -189,6 +207,7 @@ export function ProjectRepositoryResourcesPanel({ projectId, onAttentionChange, 
   ) => {
     setBusyKey(busy);
     setActionError(null);
+    setLeft(null);
     try {
       await task();
       applyResult(await projectsApi.repositoryResources(targetProjectId));
@@ -214,6 +233,28 @@ export function ProjectRepositoryResourcesPanel({ projectId, onAttentionChange, 
       setActionError(isLocalizedRefusal(reason) ? storedLocaleRefusal(reason) : userError(reason));
     }
   });
+
+  const [readsLeft, setReadsLeft] = useState(0);
+  const catchingUp = readsLeft > 0 && Boolean(data?.resources.some(item => item.status === 'kronn_newer' && !item.publish_on_save_error));
+  useEffect(() => {
+    if (!catchingUp) return;
+    let active = true;
+    // What is ticked stays ticked: only the list is read again.
+    const timer = setTimeout(() => {
+      projectsApi.repositoryResources(projectId).then(result => {
+        if (active) setData(result);
+      }).catch(() => {
+        // The list stays as it was: the refresh button says what is wrong.
+      }).finally(() => { if (active) setReadsLeft(left => left - 1); });
+    }, CATCH_UP_MS);
+    return () => { active = false; clearTimeout(timer); };
+  }, [catchingUp, readsLeft, projectId]);
+  const saveSettings = async (next: ProjectRepositorySettings) => {
+    const saved = await projectsApi.saveRepositorySettings(projectId, next);
+    setData(current => current && { ...current, settings: saved });
+    setReadsLeft(saved.publish_on_save ? CATCH_UP_READS : 0);
+    setData(await projectsApi.repositoryResources(projectId));
+  };
 
   // The suggestions come from the files found in the repository each time the
   // listing is read, so reading it again is what runs the detection again.
@@ -241,7 +282,7 @@ export function ProjectRepositoryResourcesPanel({ projectId, onAttentionChange, 
     setActionError(null);
     try {
       const { content } = await projectsApi.repositoryBundleContent(projectId, bundle.path);
-      setArtifactBundle({ content, filename: bundle.path.split('/').pop() ?? bundle.path, origin });
+      setArtifactBundle({ content, filename: bundleName(bundle.path), origin });
     } catch (reason) {
       setActionError(isLocalizedRefusal(reason) ? storedLocaleRefusal(reason) : userError(reason));
     } finally {
@@ -291,6 +332,7 @@ export function ProjectRepositoryResourcesPanel({ projectId, onAttentionChange, 
   if (loadError) return <div className="project-repository-resources-error"><AlertTriangle size={15} /> {t('projects.repositoryResources.error')}: {loadError}</div>;
   if (!data || !rows) return <div className="project-repository-resources-loading"><Loader2 size={15} className="animate-spin" /> {t('projects.repositoryResources.loading')}</div>;
 
+  const addNotes = (notes: ConnectionImportNote[]) => setLeft(current => ({ projectId, notes: [...(current?.notes ?? []), ...notes] }));
   const transferTask = (plan: TransferPlan, nativePath?: string) => async () => {
     const [row] = plan.rows;
     switch (plan.kind) {
@@ -308,7 +350,7 @@ export function ProjectRepositoryResourcesPanel({ projectId, onAttentionChange, 
         for (const item of [...(plan.linked ?? []), row]) {
           await projectsApi.importRepositoryResource(projectId, {
             kind: item.kind, slug: item.slug, overwrite_kronn_changes: false,
-          });
+          }, addNotes);
         }
         break;
       case 'use_native':
@@ -361,7 +403,7 @@ export function ProjectRepositoryResourcesPanel({ projectId, onAttentionChange, 
       if (side === 'repository') {
         await projectsApi.importRepositoryResource(projectId, {
           kind: row.kind, slug: row.slug, overwrite_kronn_changes: true,
-        });
+        }, addNotes);
       } else {
         await projectsApi.publishRepositoryResource(projectId, {
           kind: row.kind, id: row.id, overwrite_repository_changes: true,
@@ -369,6 +411,16 @@ export function ProjectRepositoryResourcesPanel({ projectId, onAttentionChange, 
       }
     });
     if (done) setSheet(null);
+  };
+
+  const publishBundle = async (bundle: RepositoryBundle, overwrite: boolean) => {
+    setBundleMasked(null);
+    await runTask(projectId, `bundle:${bundle.path}`, async () => {
+      const { masked } = await projectsApi.publishRepositoryBundle(projectId, {
+        path: bundle.path, ...(overwrite ? { replace: bundle.repository_fingerprint } : {}),
+      });
+      if (masked > 0) setBundleMasked({ projectId, name: bundle.name, count: masked });
+    });
   };
 
   const approve = async (row: ResourceRow) => {
@@ -389,7 +441,7 @@ export function ProjectRepositoryResourcesPanel({ projectId, onAttentionChange, 
         if (direction === 'to_kronn') {
           await projectsApi.importRepositoryResource(projectId, {
             kind: row.kind, slug: row.slug, overwrite_kronn_changes: false,
-          });
+          }, addNotes);
         } else {
           await projectsApi.publishRepositoryResource(projectId, {
             kind: row.kind, id: row.id, overwrite_repository_changes: false,
@@ -519,6 +571,12 @@ export function ProjectRepositoryResourcesPanel({ projectId, onAttentionChange, 
           </div>
         </details>
       )}
+      <ConnectionImportFollowUps notes={left?.projectId === projectId ? left.notes : []} t={t} />
+      <RepositoryPublishSettings
+        key={`${projectId}:${data.settings.base_folder}`}
+        settings={data.settings}
+        onSave={saveSettings}
+      />
       {!canWrite && (
         <div className="project-repository-resources-banner" data-tone="secondary" role="status" data-banner="write-disabled">
           <Lock size={14} aria-hidden="true" />
@@ -542,6 +600,12 @@ export function ProjectRepositoryResourcesPanel({ projectId, onAttentionChange, 
           )}
         </div>
       )}
+      {bundleMasked?.projectId === projectId && (
+        <div className="project-repository-resources-banner" role="status" data-banner="masked">
+          <AlertTriangle size={16} aria-hidden="true" />
+          <span>{tp('projects.repositoryResources.bundles.masked', bundleMasked.count, bundleMasked.name)}</span>
+        </div>
+      )}
       {actionError && (
         <div className="project-repository-resources-banner" data-tone="error" role="alert">
           <AlertTriangle size={16} aria-hidden="true" />
@@ -559,6 +623,7 @@ export function ProjectRepositoryResourcesPanel({ projectId, onAttentionChange, 
               <li key={row.key} data-reason={reason}>
                 <span>
                   {t(`projects.repositoryResources.attention.${ATTENTION_SENTENCE[row.state]}`, row.name)}
+                  {row.publishOnSaveError && ` ${t('projects.repositoryResources.settings.onSaveFailed', row.publishOnSaveError)}`}
                 </span>
                 <button
                   type="button"
@@ -774,9 +839,10 @@ export function ProjectRepositoryResourcesPanel({ projectId, onAttentionChange, 
           {shownBundles.length > 0 && (
             <RepositoryBundleTable
               bundles={shownBundles}
-              busyPath={bundleBusy}
+              busyPath={bundleBusy ?? (busyKey?.startsWith('bundle:') ? busyKey.slice('bundle:'.length) : null)}
               onImport={bundle => { void importBundle(bundle); }}
               onUpdate={(bundle, mode) => onImportWorkflowBundle?.({ project_id: projectId, path: bundle.path, update_copy: mode })}
+              {...(canWrite ? { onPublish: (bundle: RepositoryBundle, overwrite: boolean) => { void publishBundle(bundle, overwrite); } } : {})}
               onOpenCopy={bundle => onOpenBundleCopy?.(bundle)}
             />
           )}

@@ -1573,7 +1573,7 @@ redirects included.
 [src: file: backend/src/api/live_pages.rs#document_frame_policy]
 [src: file: frontend/vite-frame-policy.ts#framePolicyMiddleware]
 [src: file: frontend/src/lib/served-frame-policy.ts#parseServedFrameSources]
-[src: file: .docker/nginx.conf:224-225#auth_request]
+[src: file: .docker/nginx.conf:257-258#auth_request]
 
 Bridge. The injected script finds every `[data-kronn-embed]` (including ones
 page scripts render or change later, via a MutationObserver), and posts one

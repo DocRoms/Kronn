@@ -271,6 +271,7 @@ export function buildApiMock(overrides: PartialDeep<DefaultMock> = {}): DefaultM
       delete: resolve(undefined),
       repositoryResources: resolve({
         kronn_exists: false,
+        settings: { base_folder: 'kronn', publish_on_save: false },
         skill_roots: [],
         skills_present: [],
         skills_available: [],

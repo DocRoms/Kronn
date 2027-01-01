@@ -48,7 +48,7 @@ export function ConnectionImportRows({ needs, picks, onPick, disabled, t }: {
           const key = keyOf(need);
           const several = need.candidates.length > 1;
           const value = target ?? (several && !(key in picks) ? CHOOSE : LATER);
-          const only = need.candidates.length === 1 && target === need.preselected && target !== null;
+          const only = !need.kept && need.candidates.length === 1 && target === need.preselected && target !== null;
           // A model connection narrowed to the ones its use runs on: the
           // sentences say « compatible », others may exist here.
           const requirement = model ? connectionRequirement(need, t) : '';
@@ -91,6 +91,14 @@ export function ConnectionImportRows({ needs, picks, onPick, disabled, t }: {
                       {t(misfit === 'decision' ? 'imp.connections.mismatchDecision' : 'imp.connections.mismatch', need.local_label ?? '')}
                     </small>
                   ))}
+                  {need.kept && target === need.preselected && (
+                    <small className="conn-import-hint" data-testid="import-connection-kept">{t('imp.connections.kept')}</small>
+                  )}
+                  {need.changed && (
+                    <small className="conn-import-hint" data-testid="import-connection-changed">
+                      {t('imp.connections.changed', need.changed.label, need.changed.now)}
+                    </small>
+                  )}
                   {only && <small className="conn-import-hint">
                     {requirement ? t('imp.connections.onlyCompatible', requirement) : t(`imp.connections.only${variant}`, name)}
                   </small>}

@@ -1253,6 +1253,7 @@ async fn an_update_computed_from_a_stale_row_is_refused() {
         None,
         Some("agent".into()),
         Some(read),
+        None,
     )
     .await;
     assert_eq!(

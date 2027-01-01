@@ -1144,7 +1144,7 @@ mod imp {
     pub fn guarded_replace_if_unchanged_keeping_mode(
         root: &Path,
         path: &Path,
-        content: &str,
+        content: impl AsRef<[u8]>,
         observed: &[u8],
     ) -> Result<(), String> {
         guarded_replace_if_unchanged_hooked(root, path, content, observed, || {})
@@ -1155,7 +1155,7 @@ mod imp {
     pub(super) fn guarded_replace_if_unchanged_hooked(
         root: &Path,
         path: &Path,
-        content: &str,
+        content: impl AsRef<[u8]>,
         observed: &[u8],
         before_check: impl FnOnce(),
     ) -> Result<(), String> {
@@ -1176,7 +1176,7 @@ mod imp {
             name,
             0o600,
             |tmp| {
-                tmp.write_all(content.as_bytes())
+                tmp.write_all(content.as_ref())
                     .map_err(|e| format!("write {}: {e}", path.display()))?;
                 tmp.set_permissions(permissions)
                     .map_err(|e| format!("keep permissions of {}: {e}", path.display()))
@@ -1529,7 +1529,7 @@ mod imp {
     pub fn guarded_replace_if_unchanged_keeping_mode(
         _: &Path,
         _: &Path,
-        _: &str,
+        _: impl AsRef<[u8]>,
         _: &[u8],
     ) -> Result<(), String> {
         refused()
@@ -1829,7 +1829,7 @@ mod imp {
     pub fn guarded_replace_if_unchanged_keeping_mode(
         root: &Path,
         path: &Path,
-        content: &str,
+        content: impl AsRef<[u8]>,
         observed: &[u8],
     ) -> Result<(), String> {
         assert_contained_no_symlink(root, path)?;

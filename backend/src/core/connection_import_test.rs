@@ -109,6 +109,7 @@ async fn needs_of(
                 quick_prompts: Vec::new(),
                 quick_apis: Vec::new(),
                 plugins: &plugins,
+                kept: &NONE_KEPT,
             },
             None,
         )
@@ -242,6 +243,8 @@ fn need(kind: &str, id: &str, candidates: &[&str]) -> ConnectionImportNeed {
             })
             .collect(),
         preselected: None,
+        kept: false,
+        changed: None,
         local_label: None,
         local_misfit: Vec::new(),
         for_agents: Vec::new(),
@@ -599,6 +602,7 @@ async fn a_quick_prompt_and_a_quick_api_are_remapped() {
                     quick_prompts: vec![&imported.0, &imported.1],
                     quick_apis: vec![&imported.2],
                     plugins: &plugins,
+                    kept: &NONE_KEPT,
                 },
                 None,
             )
@@ -684,6 +688,7 @@ async fn two_workflows_of_the_same_name_keep_their_usages_apart() {
                     quick_prompts: Vec::new(),
                     quick_apis: Vec::new(),
                     plugins: &plugins,
+                    kept: &NONE_KEPT,
                 },
                 None,
             )
@@ -724,6 +729,7 @@ async fn prompt_needs(db: &crate::db::Database, prompt: QuickPrompt) -> Vec<Conn
                 quick_prompts: vec![&prompt],
                 quick_apis: Vec::new(),
                 plugins: &plugins,
+                kept: &NONE_KEPT,
             },
             None,
         )
@@ -1028,6 +1034,7 @@ async fn a_blank_plugin_config_id_is_neither_a_row_nor_a_note() {
                     quick_prompts: Vec::new(),
                     quick_apis: vec![&api],
                     plugins: &plugins,
+                    kept: &NONE_KEPT,
                 },
                 None,
             )?;

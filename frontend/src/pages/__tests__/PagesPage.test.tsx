@@ -59,6 +59,7 @@ vi.mock('../../lib/api', () => ({
       filename: 'adobe-signals.kronn-artifact.json', content: JSON.stringify({ redacted_fields: [
         { kind: 'quick_api', resource_id: 'qa', name: 'Metrics', field: 'api_headers.Authorization' },
       ] }) })), kept: vi.fn(),
+    folder: vi.fn(async (blob: Blob) => ({ filename: 'adobe-signals.zip', blob })),
   },
   projects: { list: vi.fn().mockResolvedValue([]) },
   discussionActions: { get: vi.fn(), cancel: vi.fn(), launch: vi.fn() },
@@ -181,7 +182,7 @@ afterEach(() => {
 });
 
 describe('PagesPage', () => {
-  it('downloads the portable JSON bundle exactly once for synchronous clicks', async () => {
+  it('downloads the portable bundle exactly once for synchronous clicks', async () => {
     const bundle = { kind: 'kronn.artifact', version: 1, artifact: { html: '<h1>Équipe</h1>' } };
     vi.mocked(pagesApi.exportArtifact).mockResolvedValue(bundle as never);
     render(<PagesPage />);
@@ -193,7 +194,7 @@ describe('PagesPage', () => {
     expect(pagesApi.exportArtifact).toHaveBeenCalledTimes(1);
     expect(pagesApi.exportArtifact).toHaveBeenCalledWith(page.id, []);
     const [filename, blob] = vi.mocked(triggerDownload).mock.calls.at(-1)!;
-    expect(filename).toBe('adobe-signals.kronn-artifact.json');
+    expect(filename).toBe('adobe-signals.zip');
     expect(JSON.parse(await blob.text())).toEqual(bundle);
   });
 
@@ -385,7 +386,7 @@ describe('PagesPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'pages.exportArtifact' }));
     fireEvent.click(await screen.findByTestId('export-cited-download'));
     await waitFor(() => expect(triggerDownload).toHaveBeenCalledTimes(1));
-    expect(vi.mocked(triggerDownload).mock.calls[0][0]).toBe('adobe-signals.kronn-artifact.json');
+    expect(vi.mocked(triggerDownload).mock.calls[0][0]).toBe('adobe-signals.zip');
     expect(screen.queryByTestId('export-cited')).toBeNull();
 
     // A removed row: the bundle is built again without it, the summary shows
@@ -431,7 +432,7 @@ describe('PagesPage', () => {
     await act(async () => { fireEvent.click(screen.getByTestId('export-cited-download')); });
     expect(exportsApi.kept).toHaveBeenCalledWith(
       { kind: 'page', id: page.id, exclude: [], include: [], keep: ['one'] }, 'for:one', kept.filename);
-    expect(vi.mocked(triggerDownload).mock.calls).toEqual([[kept.filename, kept.blob]]);
+    expect(vi.mocked(triggerDownload).mock.calls).toEqual([['adobe-signals.zip', kept.blob]]);
   });
 
   it('drops a rebuild that lands after Cancel, and shows a failed one in the summary (KT-2206)', async () => {

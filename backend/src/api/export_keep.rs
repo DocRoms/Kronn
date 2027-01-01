@@ -70,6 +70,9 @@ pub async fn export_kept(
         &approval,
     )
     .map_err(keep_refused)?;
+    if let Some(field) = crate::core::bundle_folder::root_field(&content) {
+        crate::db::repository_bundles::exported_as(&content, field);
+    }
     file.body = serde_json::to_string_pretty(&content).map_err(failed)?;
     let mut response = file.into_response();
     response

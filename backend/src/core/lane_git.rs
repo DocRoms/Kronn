@@ -1012,7 +1012,7 @@ pub fn make_back_reference_absolute(
     crate::core::fs_guard::guarded_replace_if_unchanged_keeping_mode(
         common,
         &gitdir,
-        &format!("{dot_git}\n"),
+        format!("{dot_git}\n"),
         &observed,
     )
     .map(|()| true)

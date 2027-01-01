@@ -39,12 +39,20 @@ pub mod core {
     pub use kronn_runtime::core::rtk_state;
     pub use kronn_runtime::core::run_eta;
     pub use kronn_runtime::core::versions;
+    pub mod bundle_folder;
+    #[cfg(test)]
+    mod bundle_folder_test;
+    pub mod bundle_readme;
     pub mod directives;
     pub mod instruction_save;
     pub mod native_files;
     pub mod page_files;
     pub mod page_split;
     pub mod profiles;
+    pub mod repository_layout;
+    #[cfg(test)]
+    mod repository_layout_test;
+    pub mod repository_readme;
     pub mod repository_resources;
     pub mod repository_skills;
     pub mod resource_refs;
@@ -60,6 +68,7 @@ pub mod db {
     pub use kronn_conversation_store::db::*;
     pub mod assets;
     pub mod discussion_scope_grants;
+    pub mod export_readmes;
     pub mod live_pages;
     pub mod page_files;
     pub mod page_split;

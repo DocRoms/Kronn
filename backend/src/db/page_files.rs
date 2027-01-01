@@ -5,13 +5,15 @@
 
 use std::path::Path;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use base64::Engine as _;
 use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::core::asset_store::{self, Received};
 use crate::core::page_files::{self as rules, INDEX};
-use crate::models::{AssetLimits, LivePageFile, LivePageFileChange, TextReplacement};
+use crate::models::{
+    ArtifactBundleFile, AssetLimits, LivePageFile, LivePageFileChange, TextReplacement,
+};
 
 /// Why a change is refused, in words for the one who asked.
 #[derive(Debug)]
@@ -200,6 +202,58 @@ pub fn carry(
     files.sort_by(|a, b| a.path.cmp(&b.path));
     name_all(tx, revision_id, &files)?;
     Ok(files)
+}
+
+/// The files of a page as an export carries them.
+pub fn exported(files: &[LivePageFile]) -> Result<Vec<ArtifactBundleFile>> {
+    if files.is_empty() {
+        return Ok(Vec::new());
+    }
+    let root = asset_store::root()?;
+    files
+        .iter()
+        .map(|file| {
+            let bytes = std::fs::read(asset_store::path_of(&root, &file.sha256)?)
+                .with_context(|| format!("The file '{}' is missing on disk", file.path))?;
+            Ok(ArtifactBundleFile {
+                path: file.path.clone(),
+                base64: base64::engine::general_purpose::STANDARD.encode(bytes),
+            })
+        })
+        .collect()
+}
+
+/// What `files` weigh in an export, before any is read.
+pub fn exported_bytes(files: &[LivePageFile]) -> u64 {
+    files
+        .iter()
+        .map(|file| file.size_bytes.div_ceil(3) * 4)
+        .sum()
+}
+
+fn decoded(files: &[ArtifactBundleFile]) -> Result<Vec<(String, Vec<u8>)>> {
+    files
+        .iter()
+        .map(|file| {
+            let bytes = base64::engine::general_purpose::STANDARD
+                .decode(&file.base64)
+                .with_context(|| format!("The file '{}' is not valid base64", file.path))?;
+            Ok((file.path.clone(), bytes))
+        })
+        .collect()
+}
+
+/// [`check_named`] on the files of an export.
+pub fn check_exported(files: &[ArtifactBundleFile]) -> Result<()> {
+    check_named(&decoded(files)?).map(|_| ())
+}
+
+/// [`receive`] on the files of an export.
+pub fn receive_exported(files: &[ArtifactBundleFile]) -> Result<Vec<LivePageFile>> {
+    if files.is_empty() {
+        return Ok(Vec::new());
+    }
+    receive(&asset_store::root()?, &decoded(files)?)
 }
 
 /// The files of an exported page, named and typed as a save would, before anything is

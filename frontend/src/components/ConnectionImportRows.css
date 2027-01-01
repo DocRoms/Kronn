@@ -21,3 +21,7 @@
 .conn-import-followups { margin-top: 16px; padding: 12px; border: 1px solid var(--kr-border); border-radius: var(--kr-radius-surface); }
 .conn-import-followups ul { margin: 6px 0 0; padding-left: 20px; font-size: var(--kr-type-sm); }
 .conn-import-followups li { overflow-wrap: anywhere; }
+/* KT-2202 — what to do with the copy already here. */
+.import-copy fieldset { display: flex; flex-direction: column; gap: 6px; margin: 8px 0 0; padding: 0; border: 0; }
+.import-copy label { display: flex; align-items: flex-start; gap: 8px; font-size: var(--kr-type-sm); }
+.import-copy > label { margin-top: 8px; }

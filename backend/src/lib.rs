@@ -36,6 +36,7 @@ pub mod api {
     pub mod discussion_weight;
     pub mod docs;
     pub mod execution_variables;
+    pub mod export_folder;
     pub mod github_connection;
     pub mod human_credentials;
     pub mod id_resolver;
@@ -48,6 +49,7 @@ pub mod api {
     pub mod page_state;
     pub mod page_transfer;
     pub mod profiles;
+    pub mod publish_bundle;
     pub mod resource_refs;
     pub mod rtk;
     pub mod rtk_state;
@@ -1388,6 +1390,17 @@ pub fn build_router_with_auth(state: AppState, enable_auth: bool) -> Router {
         )
         // KT-2580 — what an export can keep in clear, and the file that does.
         .route("/api/exports/preview", post(api::export_keep::preview))
+        // KT-2202 — the same export as a folder of files to review, and back.
+        .route(
+            "/api/exports/folder",
+            post(api::export_folder::pack)
+                .layer(axum::extract::DefaultBodyLimit::max(160 * 1024 * 1024)),
+        )
+        .route(
+            "/api/exports/open",
+            post(api::export_folder::open)
+                .layer(axum::extract::DefaultBodyLimit::max(160 * 1024 * 1024)),
+        )
         .route(
             "/api/exports/{approval}/kept",
             post(api::export_keep::export_kept),
@@ -1888,8 +1901,16 @@ pub fn build_router_with_auth(state: AppState, enable_auth: bool) -> Router {
             get(api::projects::repository_bundle_content),
         )
         .route(
+            "/api/projects/{id}/repository-bundles/publish",
+            post(api::publish_bundle::publish),
+        )
+        .route(
             "/api/projects/{id}/repository-resources/comparison",
             get(api::projects::repository_resource_comparison),
+        )
+        .route(
+            "/api/projects/{id}/repository-resources/settings",
+            put(api::projects::save_repository_settings),
         )
         .route(
             "/api/projects/{id}/repository-resources/publish",

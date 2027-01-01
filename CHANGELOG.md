@@ -39,6 +39,10 @@ Release notes for 0.9.3 and earlier are available in the
 - Artifacts: « Split into files » in the menu of an old, heavy page shows what would move, then makes a new revision that looks the same. Agents have it too. (KT-2076)
 - Artifacts: data written with more than 1 MB of files in base64 is accepted, with a notice that says to put them in the library. (#893)
 - Workflows: every save is kept as a version, with who made it. The Versions panel of a workflow compares one with the version before it or with the present one, script by script, and puts it back; a run says which version it executed, sub-workflows included. Approvals withdrawn since never come back with an old version. Agents read them with `workflow_get({revision})`. How many are kept is in Settings › System › Database. (KT-2522, #1237)
+- Exports: a workflow, an Artifact, a Quick Prompt, a Quick API or a Quick Exec is exported as a ZIP of readable files: each script, prompt and page file on its own, and a README that explains it, where your own text is kept. An import takes the ZIP, its folder, or the single file of before. (KT-2202, #799)
+- Exports: a workflow that comes back updates the one you already have, whatever its name or its folder became. Kronn asks before replacing a change of yours, and an unchanged script keeps its approval. (KT-2202, #799)
+- Exports name connections by plugin and name. Each Kronn keeps the connection it chose for each name, and the import lists the repository scripts it needs. (KT-2202, #799)
+- Repository: resources are published as folders of readable files, in the folder you choose, by hand or at each save. An export already in the repository is written again where it sits; a change nobody committed is never replaced. (KT-2202, #799)
 
 ### Changed
 

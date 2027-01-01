@@ -366,6 +366,14 @@ pub struct ConnectionImportNeed {
     /// The candidate chosen when the user says nothing: the only one there is,
     /// for a known plugin or a model connection.
     pub preselected: Option<String>,
+    /// `preselected` is what an earlier import of the same object chose here.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional, as = "Option<bool>")]
+    pub kept: bool,
+    /// Someone chose another connection here since that import: nothing is preselected.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub changed: Option<ConnectionImportChange>,
     /// A model connection this Kronn has under that id, but that cannot run
     /// where the file uses it (another agent, or not a Decide step's decision
     /// model): its name. `None` when the id is not here at all.
@@ -382,6 +390,15 @@ pub struct ConnectionImportNeed {
     /// The decision models a model connection must serve (a Decide step's).
     #[serde(default)]
     pub for_decision_models: Vec<String>,
+}
+
+/// What an earlier import chose for a connection, and what a step uses now.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ConnectionImportChange {
+    pub id: String,
+    pub label: String,
+    pub now: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -538,6 +555,13 @@ fn ids_of(list: &str) -> std::collections::BTreeSet<String> {
         .map(|id| id.trim().to_ascii_lowercase())
         .filter(|id| !id.is_empty())
         .collect()
+}
+
+/// KT-2202 — the export a zip or a folder holds, as the JSON the imports read.
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export)]
+pub struct OpenedExport {
+    pub content: String,
 }
 
 /// KT-2580 — the export a human reads before keeping some of its masked values.

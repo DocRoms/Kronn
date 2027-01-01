@@ -47,6 +47,7 @@ async fn docs_example_workflows_import() {
             None,
             Json(ImportWorkflowRequest {
                 update_copy: None,
+                update_seen: None,
                 skill_choices: vec![],
                 keep_pasted: None,
                 content: (*content).to_string(),

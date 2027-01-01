@@ -3421,6 +3421,11 @@ export type ConnectionFallbackTarget = { connection: string, model?: string | nu
 export type ConnectionImportCandidate = { id: string, label: string, };
 
 /**
+ * What an earlier import chose for a connection, and what a step uses now.
+ */
+export type ConnectionImportChange = { id: string, label: string, now: string, };
+
+/**
  * The importer's answer for one [`ConnectionImportNeed`]: a local connection,
  * or `None` to configure it later (the steps keep the file's id).
  */
@@ -3464,6 +3469,14 @@ candidates: Array<ConnectionImportCandidate>,
  * for a known plugin or a model connection.
  */
 preselected: string | null,
+/**
+ * `preselected` is what an earlier import of the same object chose here.
+ */
+kept?: boolean,
+/**
+ * Someone chose another connection here since that import: nothing is preselected.
+ */
+changed?: ConnectionImportChange,
 /**
  * A model connection this Kronn has under that id, but that cannot run
  * where the file uses it (another agent, or not a Decide step's decision
@@ -6983,10 +6996,15 @@ keep_pasted?: boolean,
  */
 bundle_origin?: RepositoryBundleOrigin,
 /**
- * KT-2202 — rewrites the copy an earlier import of `bundle_origin` made,
- * under its id, instead of adding a new one.
+ * KT-2202 — rewrites the copy this Kronn already has of the workflow, known by
+ * the identity its export carries, under its id, instead of adding a new one.
  */
-update_copy?: BundleCopyUpdate, };
+update_copy?: BundleCopyUpdate,
+/**
+ * With `update_copy`: `existing_copy.seen` of the preview, so what is replaced is what was
+ * shown.
+ */
+update_seen?: string, };
 
 /**
  * `required: false` is the explicit "none" the contract asks for, so an
@@ -9491,6 +9509,11 @@ export type OllamaUpdateStatus = "up_to_date" | "update_available" | "unknown";
 export type OnInvalid = "Continue" | "Fail";
 
 /**
+ * KT-2202 — the export a zip or a folder holds, as the JSON the imports read.
+ */
+export type OpenedExport = { content: string, };
+
+/**
  * Operator-visible campaign state (KT-321). Kept distinct from the original
  * coarse lifecycle status so existing migration-127 databases remain readable:
  * `Paused` and `AwaitingHuman` are durable holds, not terminal outcomes.
@@ -10550,7 +10573,15 @@ skills_not_carried?: Array<RepositoryResourceSkill>,
  * Skill ids the repository copy of this workflow names that this Kronn
  * cannot resolve: an import keeps them and loads nothing.
  */
-skills_unresolved?: Array<string>, };
+skills_unresolved?: Array<string>,
+/**
+ * Why publishing on save left this resource alone, until it goes through.
+ */
+publish_on_save_error?: string,
+/**
+ * The README beside it, when a transfer should say something of it.
+ */
+readme?: RepositoryReadmeNote, };
 
 export type ProjectRepositoryResourceKind = "skill" | "workflow" | "quick_prompt" | "quick_api" | "quick_exec" | "artifact";
 
@@ -10596,7 +10627,20 @@ uncommitted_managed_paths: Array<string>,
 /**
  * KT-2202 — export bundles committed anywhere in the repository.
  */
-bundles: Array<RepositoryBundle>, };
+bundles: Array<RepositoryBundle>, settings: ProjectRepositorySettings, };
+
+/**
+ * KT-2202 — how a project publishes its resources in its repository.
+ */
+export type ProjectRepositorySettings = {
+/**
+ * The folder they go to, `/`-separated; empty for the root of the repository.
+ */
+base_folder: string,
+/**
+ * Saving a workflow or an Artifact already in the repository writes it there again.
+ */
+publish_on_save: boolean, };
 
 export type ProjectRepositorySkill = { id: string, name: string, slug: string, description: string, provenance: ProjectRepositorySkillProvenance, is_builtin?: boolean | null,
 /**
@@ -11062,6 +11106,16 @@ export type PublishProjectRepositoryResourceRequest = { kind: ProjectRepositoryR
  */
 overwrite_repository_changes?: boolean, };
 
+/**
+ * `POST /api/projects/{id}/repository-bundles/publish`: writes the version of this Kronn
+ * over the bundle at `path`, where it sits.
+ */
+export type PublishRepositoryBundleRequest = { path: string,
+/**
+ * The person confirmed: what the repository changed since is replaced.
+ */
+overwrite?: boolean, };
+
 export type PublishRequest = { repositories: Array<PublishTarget>,
 /**
  * Open the requests as drafts.
@@ -11090,6 +11144,15 @@ export type PublishTarget = { project_id: string, branch: string,
  * The tip the human read on the card; a branch that moved since is refused.
  */
 tip: string, };
+
+/**
+ * What [`PublishRepositoryBundleRequest`] wrote.
+ */
+export type PublishedRepositoryBundle = { path: string,
+/**
+ * How many values the file leaves out, as an export does.
+ */
+masked: number, };
 
 export type PullComfyUiModelRequest = { suggestion: string, };
 
@@ -11812,7 +11875,11 @@ status: ProjectRepositoryResourceStatus, repository_fingerprint: string,
 /**
  * The Artifact or workflow its import made, while it exists.
  */
-target_id?: string, imported_at?: string, };
+target_id?: string, imported_at?: string,
+/**
+ * The working copy holds the version of this Kronn, which HEAD does not yet.
+ */
+uncommitted: boolean, };
 
 /**
  * `GET /api/projects/{id}/repository-bundles/content?path=` — a bundle's text,
@@ -11836,6 +11903,11 @@ export type RepositoryNativeSkillRequest = { relative_path: string,
  * from the repository file. Without it, that copy is never overwritten.
  */
 overwrite_kronn_changes?: boolean, };
+
+/**
+ * KT-2202 — what a transfer does with the README of a published resource.
+ */
+export type RepositoryReadmeNote = "own_text" | "left_alone";
 
 /**
  * What the repository and Kronn hold for one resource, and what differs,
@@ -16915,7 +16987,15 @@ connection_plugins?: { [key in string]: string },
  */
 cited?: Array<CitedObject>, };
 
-export type WorkflowExportPage = { id: string, slug: string, title: string, html: string, created_by_agent: string | null, datasets: Array<WorkflowExportPageDataset>, };
+export type WorkflowExportPage = { id: string, slug: string, title: string, html: string, created_by_agent: string | null, datasets: Array<WorkflowExportPageDataset>,
+/**
+ * The files beside the HTML. Omitted when empty: an export without them is as before.
+ */
+files?: Array<ArtifactBundleFile>,
+/**
+ * It may play video and sound. Omitted when it may not.
+ */
+media?: boolean, };
 
 export type WorkflowExportPageDataset = { name: string, kind: LivePageDatasetKind, schema: any, max_points: number, max_age_days: number | null, };
 
@@ -16962,6 +17042,32 @@ max_llm_calls?: number | null,
 loop_detection_max_revisits?: number | null, };
 
 /**
+ * The workflow of this Kronn an import is of (KT-2202).
+ */
+export type WorkflowImportCopy = { id: string, name: string, status: ProjectRepositoryResourceStatus,
+/**
+ * Updating it replaces something: the person confirms first.
+ */
+to_confirm: boolean,
+/**
+ * Sent back to update it: void once it, or the one an import finds, is another.
+ */
+seen: string,
+/**
+ * Where the copy comes from when it is not where this export does: the path of a
+ * repository bundle, empty for a file.
+ */
+other_origin?: string,
+/**
+ * The export at this path is now of another workflow.
+ */
+other_identity: boolean,
+/**
+ * `false` when the export carries other resources: only a new copy then (#953).
+ */
+updatable: boolean, };
+
+/**
  * What `POST /api/workflows/import` would do with the file's skills
  * (KT-1446), for the import dialog.
  */
@@ -16983,7 +17089,11 @@ connections: Array<ConnectionImportNeed>,
  * KT-2206 — ids of bundled objects pasted in a step's text (a script,
  * a prompt, a JsonData payload) that the import rewrites to the copies.
  */
-pasted_ids_replaced: number, };
+pasted_ids_replaced: number,
+/**
+ * KT-2202 — the copy of this workflow already here.
+ */
+existing_copy?: WorkflowImportCopy, };
 
 /**
  * Which projects a multi-project workflow serves (KT-851).

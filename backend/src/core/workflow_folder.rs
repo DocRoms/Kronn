@@ -36,7 +36,7 @@ fn interpreter(program: &str) -> Option<(&'static str, &'static [char], &'static
 
 /// The argument after the option that announces code: `python3 -u -c <code>`,
 /// `bash -euo pipefail -c <code>`, `node --eval <code>`.
-fn script_argument(program: &str, arguments: &[Value]) -> Option<(usize, &'static str)> {
+pub fn script_argument(program: &str, arguments: &[Value]) -> Option<(usize, &'static str)> {
     let (extension, letters, valued) = interpreter(program)?;
     let mut found = None;
     let mut takes_value = false;
@@ -66,6 +66,18 @@ fn script_argument(program: &str, arguments: &[Value]) -> Option<(usize, &'stati
     Some((at + 1, extension))
 }
 
+/// `label` as the name of a file or a folder on any system.
+pub fn file_stem(label: &str) -> String {
+    let mut name = ascii_slug(label);
+    name.truncate(60);
+    let name = name.trim_end_matches('-');
+    if clean_path(name).is_ok() {
+        return name.to_string();
+    }
+    // No letter left, or a name Windows keeps for itself.
+    format!("step-{name}").trim_end_matches('-').to_string()
+}
+
 struct Packed {
     files: Files,
     taken: BTreeSet<String>,
@@ -88,13 +100,7 @@ impl Packed {
 
     fn step(&mut self, step: &mut Map<String, Value>) {
         let label = step.get("name").and_then(Value::as_str).unwrap_or_default();
-        let mut name = ascii_slug(label);
-        name.truncate(60);
-        let mut name = name.trim_end_matches('-').to_string();
-        if clean_path(&name).is_err() {
-            // No letter left, or a name Windows keeps for itself.
-            name = format!("step-{name}").trim_end_matches('-').to_string();
-        }
+        let name = file_stem(label);
         for (command, arguments, suffix) in [
             ("exec_command", "exec_args", ""),
             ("exec_setup_command", "exec_setup_args", "-setup"),
@@ -147,8 +153,29 @@ pub fn pack(mut definition: Value) -> Result<Files> {
     Ok(packed.files)
 }
 
+/// Three times the largest import: each file is read, copied and put back once.
+const MOST_READ: usize = 192 * 1024 * 1024;
+
+/// The files an export names, and how much was read from them: a small export that names one
+/// large file many times would fill the memory.
+#[derive(Default)]
+pub struct Named {
+    pub paths: BTreeSet<String>,
+    bytes: usize,
+}
+
+impl Named {
+    pub fn read(&mut self, bytes: usize) -> Result<()> {
+        self.bytes = self.bytes.saturating_add(bytes);
+        if self.bytes > MOST_READ {
+            bail!("This export names the same files too many times");
+        }
+        Ok(())
+    }
+}
+
 /// Puts back the text a `{"file": path}` stands for.
-fn restore(value: &mut Value, files: &Files) -> Result<()> {
+fn restore(value: &mut Value, files: &Files, named: &mut Named) -> Result<()> {
     let Some(fields) = value.as_object() else {
         return Ok(());
     };
@@ -162,12 +189,19 @@ fn restore(value: &mut Value, files: &Files) -> Result<()> {
     let text = files
         .get(path)
         .ok_or_else(|| anyhow!("{DEFINITION} names '{path}', which is not in the folder"))?;
+    named.read(text.len())?;
+    named.paths.insert(path.to_string());
     *value = Value::String(text.clone());
     Ok(())
 }
 
 /// The definition [`pack`] was given. A file `workflow.json` does not name is ignored.
 pub fn unpack(files: &Files) -> Result<Value> {
+    unpack_named(files, &mut Named::default())
+}
+
+/// [`unpack`]; the files `workflow.json` names join `named`.
+pub fn unpack_named(files: &Files, named: &mut Named) -> Result<Value> {
     let text = files
         .get(DEFINITION)
         .ok_or_else(|| anyhow!("{DEFINITION} is missing"))?;
@@ -180,12 +214,12 @@ pub fn unpack(files: &Files) -> Result<Value> {
         for arguments in ["exec_args", "exec_setup_args"] {
             if let Some(Value::Array(arguments)) = step.get_mut(arguments) {
                 for argument in arguments {
-                    restore(argument, files)?;
+                    restore(argument, files, named)?;
                 }
             }
         }
         if let Some(prompt) = step.get_mut("prompt_template") {
-            restore(prompt, files)?;
+            restore(prompt, files, named)?;
         }
     }
     Ok(definition)
