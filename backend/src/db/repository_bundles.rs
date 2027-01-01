@@ -130,8 +130,33 @@ fn copy_kind(
     }
 }
 
-/// What the copy is made of now, `None` once it is gone. An Artifact is its
-/// HTML revision and its title, so publishing its data does not count as a change; a
+/// What an Artifact is beside its HTML: what its data is declared to be, never a value, and the
+/// sites it shows.
+fn page_definition(conn: &Connection, page_id: &str) -> Result<String> {
+    let mut statement = conn.prepare(
+        "SELECT json_array(name, kind, schema_json, max_points, max_age_days)
+           FROM live_page_datasets WHERE page_id = ?1 ORDER BY name",
+    )?;
+    let datasets = statement
+        .query_map([page_id], |row| row.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let origins: String = conn.query_row(
+        "SELECT declared_embed_origins FROM live_pages WHERE id = ?1",
+        [page_id],
+        |row| row.get(0),
+    )?;
+    let all = format!("{origins}\n{}", datasets.join("\n"));
+    Ok(crate::core::repository_resources::sha256(all.as_bytes()))
+}
+
+/// Whether a copy that was `then` is something else `now`. A record made before the definition
+/// of the data counted says nothing of it.
+pub fn moved(then: &str, now: &str) -> bool {
+    then != now && now.split_once('+').is_none_or(|(html, _)| html != then)
+}
+
+/// What the copy is made of now, `None` once it is gone. An Artifact is its HTML revision, its
+/// title and what its data is declared to be: publishing its data does not count as a change. A
 /// workflow is its definition, without what this Kronn alone decides
 /// (enabled, pinned, retention, its project, its dates).
 pub fn target_fingerprint(
@@ -148,8 +173,11 @@ pub fn target_fingerprint(
             )
             .optional()?
             .map(|(revision, title)| {
-                crate::core::repository_resources::sha256(format!("{revision}\n{title}").as_bytes())
-            })),
+                let html = format!("{revision}\n{title}");
+                let html = crate::core::repository_resources::sha256(html.as_bytes());
+                anyhow::Ok(format!("{html}+{}", page_definition(conn, target_id)?))
+            })
+            .transpose()?),
         ProjectRepositoryResourceKind::Workflow => {
             let Some(workflow) = crate::db::workflows::get_workflow(conn, target_id)? else {
                 return Ok(None);
@@ -375,8 +403,12 @@ pub struct Arrival<'a> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KnownCopy {
     pub target_id: String,
-    /// Changed in Kronn since, or nobody knows.
+    /// Changed in Kronn since, or nobody knows: it, or a copy made beside it.
     pub changed_here: bool,
+    /// The names of the copies beside it that changed here.
+    pub changed_children: Vec<String>,
+    /// The copies an update rewrites or leaves beside it, and what each is made of.
+    children: Vec<(String, String)>,
     pub file_changed: bool,
     /// Where the copy was exchanged, when it is not where this export comes from: the path of
     /// a bundle, empty for a file.
@@ -488,6 +520,7 @@ struct Exported {
     of: String,
     at: chrono::DateTime<chrono::Utc>,
     state: String,
+    beside: crate::db::bundle_children::AsRead,
     /// The definition the file holds, once it is made.
     content: Option<String>,
 }
@@ -496,14 +529,16 @@ static EXPORTED: std::sync::Mutex<ExportedStates> =
     std::sync::Mutex::new(std::collections::VecDeque::new());
 const MAX_EXPORTED: usize = 256;
 
-/// Keeps what `target_id` is in the snapshot its export of `exported_at` is read from. It may
+/// Keeps what `target_id`, and the `held` beside it, are in the snapshot its export of `exported_at` is read from. It may
 /// change before the file is made, and is then not what the file holds.
 pub fn remember_exported(
     conn: &Connection,
     kind: ProjectRepositoryResourceKind,
     target_id: &str,
+    held: &[(crate::db::resource_identities::CopyKind, String)],
     exported_at: chrono::DateTime<chrono::Utc>,
 ) -> Result<()> {
+    let beside = crate::db::bundle_children::as_read(conn, held)?;
     if let Some(state) = target_fingerprint_or_none(conn, kind, target_id) {
         let mut exported = EXPORTED.lock().unwrap_or_else(|error| error.into_inner());
         if exported.len() == MAX_EXPORTED {
@@ -513,6 +548,7 @@ pub fn remember_exported(
             of: target_id.to_string(),
             at: exported_at,
             state,
+            beside,
             content: None,
         });
     }
@@ -540,24 +576,62 @@ fn with_exported<T>(
 
 /// What the object of the export `bundle` was when it was read; `None` for one this Kronn did
 /// not just make, or that was changed since.
-pub fn exported_state(bundle: &serde_json::Value, field: &str) -> Option<String> {
+pub fn exported_state(
+    bundle: &serde_json::Value,
+    field: &str,
+) -> Option<(String, crate::db::bundle_children::AsRead)> {
     let content = definition_hash(bundle, field).ok()?;
     let same = |exported: &mut Exported| {
         let same = exported.content.as_ref() == Some(&content);
-        same.then(|| exported.state.clone())
+        same.then(|| (exported.state.clone(), exported.beside.clone()))
     };
     with_exported(bundle, field, same)?
 }
 
 /// The definition an export holds in `field`, without what each Kronn decides.
 pub fn definition_hash(bundle: &serde_json::Value, field: &str) -> Result<String> {
-    let mut value = bundle[field].clone();
+    let root = resource_hash(&bundle[field])?;
+    let mut beside = crate::db::bundle_children::carried(bundle)
+        .map(|(_, item)| {
+            let id = item["id"].as_str().unwrap_or_default();
+            Ok(format!("{id} {}", resource_hash(item)?))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    if beside.is_empty() {
+        return Ok(root);
+    }
+    beside.sort();
+    let all = format!("{root}\n{}", beside.join("\n"));
+    Ok(crate::core::repository_resources::sha256(all.as_bytes()))
+}
+
+/// What one resource of an export, or of this Kronn, is made of.
+pub fn resource_hash(resource: &serde_json::Value) -> Result<String> {
+    let mut value = resource.clone();
     without_local(&mut value);
     without_step_approvals(&mut value);
     // Each Kronn gives its own.
     each_step(&mut value, |step| {
         step.remove("id");
     });
+    if let Some(quick) = value.as_object_mut() {
+        for local in [
+            "unmodelled_args_approved",
+            "approved_by_trust",
+            "agent_written",
+        ] {
+            quick.remove(local);
+        }
+    }
+    // The values of its data are not what an Artifact is.
+    let datasets = value.get_mut("datasets").and_then(|d| d.as_array_mut());
+    for dataset in datasets.into_iter().flatten() {
+        if let Some(dataset) = dataset.as_object_mut() {
+            for data in ["current", "has_current", "points", "updated_at"] {
+                dataset.remove(data);
+            }
+        }
+    }
     let bytes = serde_json::to_vec(&canonical(value))?;
     Ok(crate::core::repository_resources::sha256(&bytes))
 }
@@ -659,10 +733,26 @@ pub fn known_copy(conn: &Connection, arrival: &Arrival) -> Result<Option<KnownCo
         Some(copy) => Some(copy.target_fingerprint.clone()),
         None => exchange.as_ref().map(|e| e.fingerprint.clone()),
     };
+    let beside =
+        crate::db::bundle_children::targets(conn, &target_id, arrival.bundle, arrival.project_id)?;
+    let changed_children: Vec<String> = beside
+        .values()
+        .filter(|child| child.changed_here)
+        .map(|child| child.name.clone())
+        .collect();
+    let mut children: Vec<_> = beside
+        .into_values()
+        .map(|child| (child.id, child.now))
+        .collect();
+    let gone =
+        crate::db::bundle_children::dropped(conn, &target_id, arrival.bundle, arrival.project_id)?;
+    children.extend(gone.into_iter().map(|(_, child)| (child.id, child.now)));
     let here = arrival.path.unwrap_or_default();
     let content = definition_hash(arrival.bundle, field)?;
     Ok(Some(KnownCopy {
-        changed_here: then.as_ref() != Some(&now),
+        changed_here: then.is_none_or(|then| moved(&then, &now)) || !changed_children.is_empty(),
+        changed_children,
+        children,
         file_changed: exchange.as_ref().is_none_or(|e| e.content != content),
         other_origin: exchange
             .as_ref()

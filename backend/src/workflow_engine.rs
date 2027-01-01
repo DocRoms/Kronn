@@ -36,6 +36,7 @@ pub mod api {
     pub use kronn_workflow_steps::api::{live_pages, step_artifacts};
     pub mod activity;
     pub mod agent_api;
+    pub mod copy_update;
     pub mod export_file;
     pub mod mcp_remote;
     pub mod quick_apis;
@@ -70,7 +71,7 @@ pub mod db {
     pub use kronn_audit::db::{audit_cross, audit_run_cost};
     pub use kronn_l1::db::*;
     pub use kronn_orchestration::db::run_retention;
-    pub use kronn_portability::db::repository_bundles;
+    pub use kronn_portability::db::{bundle_children, repository_bundles};
     pub use kronn_task_journal::db::{
         cli_worker_bindings, discussion_ceiling_requests, discussion_scope, orchestration,
         worker_offers, worker_processes,

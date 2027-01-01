@@ -189,6 +189,15 @@ pub struct ArtifactImportRequest {
     #[serde(default)]
     #[ts(optional, as = "Option<Vec<ArtifactImportName>>")]
     pub names: Vec<ArtifactImportName>,
+    /// KT-2313 — rewrites the copy this Kronn already has of the Artifact, and those the
+    /// import made beside it, instead of adding new ones.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub update_copy: Option<super::BundleCopyUpdate>,
+    /// With `update_copy`, to import: `existing_copy.seen` of the preview.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub update_seen: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
@@ -197,6 +206,7 @@ pub struct ArtifactImportRequest {
 pub enum ArtifactImportDisposition {
     Create,
     Reuse,
+    Update,
     Conflict,
 }
 
@@ -206,6 +216,17 @@ pub struct ArtifactImportExecReview {
     pub command: String,
     pub args: Vec<String>,
     pub approved: bool,
+    /// The line an update replaces.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub previous: Option<ArtifactImportExecLine>,
+}
+
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export)]
+pub struct ArtifactImportExecLine {
+    pub command: String,
+    pub args: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, TS)]
@@ -224,7 +245,7 @@ pub struct ArtifactImportEntry {
     pub name: String,
     pub disposition: ArtifactImportDisposition,
     pub existing_id: Option<String>,
-    /// UI translation key suffix: missing, identical, changed, retargeted, chosen.
+    /// UI translation key suffix: missing, identical, changed, retargeted, chosen, update.
     pub reason: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -260,6 +281,10 @@ pub struct ArtifactImportPreview {
     /// KT-2206 — ids of bundled objects pasted in a step's text (a script,
     /// a prompt, a JsonData payload) that the import rewrites to the copies.
     pub pasted_ids_replaced: u32,
+    /// KT-2313 — the copy of this Artifact already here.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub existing_copy: Option<super::ImportCopy>,
 }
 
 #[derive(Debug, Clone, Serialize, TS)]
@@ -293,6 +318,10 @@ pub struct ArtifactImportResult {
     /// an id a text names that a directive and a profile received apart
     /// (KT-1843).
     pub warnings: Vec<ArtifactImportWarning>,
+    /// The workflows this update disabled: a person reviews what changed (KT-2313).
+    pub disabled: Vec<String>,
+    /// What the export no longer holds, disabled and left to delete.
+    pub dropped: Vec<super::ImportDropped>,
 }
 
 /// KT-2203 — one connection an import left to configure, where it is used.

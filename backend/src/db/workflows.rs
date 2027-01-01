@@ -230,6 +230,7 @@ pub fn list_auto_disabled(conn: &Connection) -> Result<Vec<AutoDisabledWorkflow>
             unlisted_approvals: 0,
             sub_workflow_ids: Vec::new(),
             disabled_sub_workflow: None,
+            kept_version: false,
         });
     }
     Ok(out)

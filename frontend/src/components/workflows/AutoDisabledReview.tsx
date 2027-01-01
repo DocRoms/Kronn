@@ -3,7 +3,7 @@ import { ShieldAlert } from 'lucide-react';
 import { useT } from '../../lib/I18nContext';
 import { useAsyncGuard } from '../../hooks/useAsyncGuard';
 import type { AutoDisabledWorkflow, DisabledSubWorkflow, PendingApprovalLine } from '../../types/generated';
-import { autoDisableReasonKey, localizeAutoDisableAuthor, localizeAutoDisableSummary, pauseCause } from '../../lib/autoDisableReason';
+import { autoDisableReasonKey, hasKeptVersion, localizeAutoDisableAuthor, localizeAutoDisableSummary, pauseCause } from '../../lib/autoDisableReason';
 import { useConfirm } from '../ui/useConfirm';
 import { WorkflowChangesReview } from './WorkflowChangesReview';
 import './AutoDisabledReview.css';
@@ -21,9 +21,6 @@ const isShortLine = (line: PendingApprovalLine) => line.line.length <= SHORT_LIN
  *  again there, whatever cause its summary names first. */
 const childToEnable = (item: AutoDisabledWorkflow) =>
   !item.enabled ? item.disabled_sub_workflow ?? null : null;
-
-/** KT-2089 — the reasons for which a human's earlier version was kept. */
-const EDITED: ReadonlySet<string> = new Set(['agent_edit', 'dependency_edited_by_agent']);
 
 interface Props {
   items: AutoDisabledWorkflow[];
@@ -370,7 +367,7 @@ export function AutoDisabledReview({ items, onReenable, onApprove, onOpen, onEdi
                     <span className="wf-pending-count">{tp('wf.autoDisabled.lines', item.pending_lines.length)}</span>
                   )}
                 </div>
-                {!item.enabled && EDITED.has(item.reason) && (
+                {!item.enabled && hasKeptVersion(item) && (
                   <>
                     <button
                       type="button"

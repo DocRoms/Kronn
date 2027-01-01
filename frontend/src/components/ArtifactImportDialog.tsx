@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { ImportCopyChoice } from './ImportCopyChoice';
+import { ImportDropped } from './ImportDropped';
 import { ImportReadmeNote } from './ImportReadmeNote';
 import { ImportScriptFiles } from './ImportScriptFiles';
 import { AlertTriangle, Check, FolderOpen, Globe, Loader2, Upload, X } from 'lucide-react';
@@ -13,7 +15,7 @@ import { Button } from './ui/Button';
 import { SkillImportDecisions } from './SkillImportDecisions';
 import { ConnectionImportFollowUps, ConnectionImportRows } from './ConnectionImportRows';
 import { connectionChoices, connectionsPending, type ConnectionPicks } from '../lib/connectionImport';
-import type { ArtifactImportChoice, ArtifactImportEntry, ArtifactImportPreview, ArtifactImportRequest, ArtifactImportResult, ConnectionImportNote, LivePage, Project, RepositoryBundleOrigin, SkillImportChoice } from '../types/generated';
+import type { ArtifactImportChoice, ArtifactImportEntry, ArtifactImportPreview, ArtifactImportRequest, ArtifactImportResult, BundleCopyUpdate, ConnectionImportNote, LivePage, Project, RepositoryBundleOrigin, SkillImportChoice } from '../types/generated';
 import './ArtifactImportDialog.css';
 import { isStrongDeclined } from '../lib/strongConfirm';
 
@@ -33,6 +35,8 @@ export interface ArtifactImportBundle {
   content: string;
   filename: string;
   origin: RepositoryBundleOrigin;
+  /** Rewrites the copy it was loaded as; `overwrite` once its changes here may be lost. */
+  update_copy?: BundleCopyUpdate;
 }
 
 export function ArtifactImportDialog({ onClose, onImported, initialProjectId, initialBundle }: {
@@ -58,6 +62,9 @@ export function ArtifactImportDialog({ onClose, onImported, initialProjectId, in
   const [embedDecisions, setEmbedDecisions] = useState<Record<string, EmbedDecision>>({});
   // KT-2324 — the names typed for created resources a local one already bears.
   const [names, setNames] = useState<Record<string, string>>({});
+  // KT-2313 — update the Artifact already here, or add another; unset until one is found.
+  const [updates, setUpdates] = useState<boolean | null>(initialBundle?.update_copy ? true : null);
+  const [replaces, setReplaces] = useState(initialBundle?.update_copy === 'overwrite');
   // Imported, but some chosen sites could not be allowed: said before closing.
   const [partial, setPartial] = useState<ArtifactImportResult | null>(null);
   // KT-2203 — the Quick Prompts this import stored without a connection.
@@ -107,6 +114,7 @@ export function ArtifactImportDialog({ onClose, onImported, initialProjectId, in
     if (given.length === 0 || inFlight.current) return;
     inFlight.current = true; setBusy(true); setError(null); setPreview(null); setContent(''); setChoices([]); setSkillChoices([]);
     setConnectionPicks({}); setApprovedExecIds([]); setEmbedDecisions({}); setBundleOrigin(null); setNames({});
+    setUpdates(null); setReplaces(false);
     try {
       if (given.reduce((total, { file }) => total + file.size, 0) > MAX_BYTES) throw new Error(t('pages.import.tooLarge'));
       const text = await readExport(given);
@@ -122,7 +130,9 @@ export function ArtifactImportDialog({ onClose, onImported, initialProjectId, in
   const allowEmbedOrigins = (preview?.embed_origins ?? [])
     .filter(item => !item.already_allowed && embedDecisions[item.origin] === 'add')
     .map(item => item.origin);
-  const request = (): ArtifactImportRequest => ({
+  const copy = preview?.existing_copy;
+  const toConfirm = !!updates && !!copy?.to_confirm;
+  const request = (update = updates): ArtifactImportRequest => ({
     content, project_id: projectId || null, choices, approved_quick_exec_ids: approvedExecIds,
     preview_digest: preview?.digest ?? null, allow_embed_origins: allowEmbedOrigins,
     skill_choices: skillChoices,
@@ -134,13 +144,22 @@ export function ArtifactImportDialog({ onClose, onImported, initialProjectId, in
     names: (preview?.entries ?? []).flatMap(entry => entry.suggested_name
       ? [{ kind: entry.kind, source_id: entry.source_id, name: names[entryKey(entry)]?.trim() || entry.suggested_name }]
       : []),
+    ...(update ? { update_copy: replaces ? 'overwrite' : 'if_unchanged', ...(copy ? { update_seen: copy.seen } : {}) } : {}),
   });
   const takenNames = preview?.entries.filter(entry => entry.suggested_name).length ?? 0;
   const reviewed = !!preview && !dirty;
   const inspect = async () => {
     if (!content || inFlight.current) return;
     inFlight.current = true; setBusy(true); setError(null);
-    try { setPreview(await pages.previewImport(request())); setDirty(false); }
+    try {
+      let next = await pages.previewImport(request());
+      // Already here: it is updated, unless another copy is asked for.
+      if (next.existing_copy && updates === null) {
+        next = await pages.previewImport(request(true));
+        setUpdates(true);
+      } else if (!next.existing_copy) setUpdates(null);
+      setPreview(next); setDirty(false);
+    }
     catch (cause) { setError(refusalWithFallback(cause, undefined, userError(cause))); setDirty(true); }
     finally { inFlight.current = false; setBusy(false); }
   };
@@ -166,7 +185,8 @@ export function ArtifactImportDialog({ onClose, onImported, initialProjectId, in
       if (result.allowed_embed_origins.length > 0) void invalidateEmbedAllowedOrigins();
       window.dispatchEvent(new Event('kronn:pages-activated'));
       // Something is left to do: the dialog says what before it opens it.
-      if (result.not_allowed_embed_origins.length > 0 || left.length > 0 || (result.warnings ?? []).length > 0) {
+      if (result.not_allowed_embed_origins.length > 0 || left.length > 0 || (result.warnings ?? []).length > 0
+        || (result.disabled ?? []).length > 0 || (result.dropped ?? []).length > 0) {
         setFollowUps(left);
         // Set with the state: an Escape before the next effect must open the Artifact.
         partialRef.current = result;
@@ -203,12 +223,15 @@ export function ArtifactImportDialog({ onClose, onImported, initialProjectId, in
         </div>
       </div>
       <label>{t('pages.import.project')}<select value={projectId} disabled={busy} onChange={event => {
-        setProjectId(event.target.value); setDirty(true);
+        setProjectId(event.target.value); setUpdates(null); setReplaces(false); setDirty(true);
       }}><option value="">{t('pages.import.noProject')}</option>
         {projects.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}
       </select></label>
       {preview && <>
         <h3>{preview.title}</h3>
+        {copy && <ImportCopyChoice copy={copy} chosen update={!!updates} disabled={busy}
+          onUpdate={next => { setUpdates(next); setReplaces(false); setChoices([]); setDirty(true); }}
+          confirm={toConfirm} confirmed={replaces} onConfirm={setReplaces} />}
         {takenNames > 0 && <p className="artifact-import-warning artifact-import-taken" role="note" data-testid="import-names-taken">
           <AlertTriangle size={14} aria-hidden="true" />{tp('pages.import.namesTaken', takenNames)}</p>}
         {preview.entries.some(entry => entry.reason !== 'root') && <p className="artifact-import-note" data-testid="import-choice-hint">
@@ -219,7 +242,8 @@ export function ArtifactImportDialog({ onClose, onImported, initialProjectId, in
             const key = entryKey(entry);
             return <div className="artifact-import-entry" key={key}>
               <div><strong>{entry.name}</strong><small>{t(`pages.import.kind.${entry.kind}`)} · {t(`pages.import.status.${entry.disposition}`)}</small>
-                <small>{t(`pages.import.reason.${entry.reason}`)}</small>
+                <small>{t(`pages.import.reason.${entry.reason !== 'root' || entry.disposition === 'create' ? entry.reason
+                  : entry.disposition === 'update' ? 'rootUpdate' : 'identical'}`)}</small>
                 {entry.suggested_name && <div className="artifact-import-rename" data-testid="import-rename">
                   <small className="artifact-import-taken"><AlertTriangle size={12} aria-hidden="true" />{t(`pages.import.nameTaken.${entry.kind}`)}</small>
                   <label>{t('pages.import.importAs')}
@@ -228,6 +252,8 @@ export function ArtifactImportDialog({ onClose, onImported, initialProjectId, in
                   </label>
                 </div>}
                 {entry.quick_exec && <div className="artifact-import-exec">
+                  {entry.quick_exec.previous && <><strong>{t('pages.import.commandReplaced')}</strong>
+                    <pre>{JSON.stringify(entry.quick_exec.previous, null, 2)}</pre></>}
                   <strong>{t('pages.import.commandAndArgs')}</strong>
                   <pre>{JSON.stringify({ command: entry.quick_exec.command, args: entry.quick_exec.args }, null, 2)}</pre>
                   <label className="artifact-import-approval"><input type="checkbox" disabled={busy}
@@ -298,6 +324,9 @@ export function ArtifactImportDialog({ onClose, onImported, initialProjectId, in
       </>}
       {error && <p className="artifact-import-error" role="alert">{error}</p>}
       {partial && <ConnectionImportFollowUps notes={followUps} t={t} />}
+      {partial && partial.disabled.length > 0 && <p className="artifact-import-warning" role="note" data-testid="import-disabled-workflows">
+        {t('pages.import.result.disabled', partial.disabled.join(', '))}</p>}
+      {partial && <ImportDropped items={partial.dropped} />}
       {partial && (partial.warnings ?? []).length > 0 && <div className="artifact-import-warning" role="note" data-testid="import-result-warnings">
         <strong>{t('pages.import.result.warningsTitle')}</strong>
         <ul>{partial.warnings.map(warning => <li key={`${warning.kind}:${warning.id}`}>{t(`pages.import.warning.${warning.kind}`, warning.id)}</li>)}</ul></div>}
@@ -313,9 +342,9 @@ export function ArtifactImportDialog({ onClose, onImported, initialProjectId, in
         {/* KT-2324 — one solid action: the check until a fresh preview, then the import. */}
         <Button variant={reviewed ? 'neutral' : 'primary'} onClick={() => void inspect()} disabled={busy || !content}
           icon={busy ? <Loader2 size={14} className="spin" /> : undefined}>{t('pages.import.preview')}</Button>
-        {preview && <Button variant={reviewed ? 'primary' : 'neutral'} onClick={() => void commit()} disabled={busy || !reviewed || !preview.can_import}
+        {preview && <Button variant={reviewed ? 'primary' : 'neutral'} onClick={() => void commit()} disabled={busy || !reviewed || !preview.can_import || (toConfirm && !replaces)}
           icon={<Upload size={14} />}>{t(preview.warnings.length || connectionsPending(preview.connections ?? [], connectionPicks)
-            ? 'pages.import.confirmWithSetup' : 'pages.import.confirm')}</Button>}
+            ? 'pages.import.confirmWithSetup' : updates ? 'imp.updateCopy' : 'pages.import.confirm')}</Button>}
       </footer>}
     </section>
   </div>;

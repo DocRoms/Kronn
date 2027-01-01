@@ -478,6 +478,30 @@ pub(crate) fn export_bundle_masked(
         conn,
         crate::models::ProjectRepositoryResourceKind::Artifact,
         &root_id,
+        &{
+            use crate::db::resource_identities::CopyKind;
+            let pages = referenced_artifacts
+                .iter()
+                .map(|p| (CopyKind::Page, p.id.clone()));
+            pages
+                .chain(workflows.iter().map(|w| (CopyKind::Workflow, w.id.clone())))
+                .chain(
+                    quick_prompts
+                        .iter()
+                        .map(|q| (CopyKind::QuickPrompt, q.id.clone())),
+                )
+                .chain(
+                    quick_apis
+                        .iter()
+                        .map(|q| (CopyKind::QuickApi, q.id.clone())),
+                )
+                .chain(
+                    quick_execs
+                        .iter()
+                        .map(|q| (CopyKind::QuickExec, q.id.clone())),
+                )
+                .collect::<Vec<_>>()
+        },
         exported_at,
     )?;
     let bundle = ArtifactBundle {
@@ -777,6 +801,8 @@ files: Vec::new(), media: false, };
                 connection_choices: choices,
                 bundle_origin: None,
                 names: vec![],
+                update_copy: None,
+                update_seen: None,
             };
         let axum::Json(preview) = import::preview(
             axum::extract::State(target.clone()),
@@ -920,6 +946,8 @@ files: Vec::new(), media: false, };
             connection_choices: choices,
             bundle_origin: None,
             names: vec![],
+            update_copy: None,
+            update_seen: None,
         }
     }
 
@@ -1500,6 +1528,8 @@ files: Vec::new(), media: false, };
             connection_choices: vec![],
             bundle_origin: None,
             names: vec![],
+            update_copy: None,
+            update_seen: None,
         };
         let axum::Json(preview) = import::preview(
             axum::extract::State(target.clone()),
@@ -1640,6 +1670,8 @@ files: Vec::new(), media: false, };
             connection_choices: vec![],
             bundle_origin: None,
             names: vec![],
+            update_copy: None,
+            update_seen: None,
         };
         let axum::Json(preview) = import::preview(
             axum::extract::State(target.clone()),

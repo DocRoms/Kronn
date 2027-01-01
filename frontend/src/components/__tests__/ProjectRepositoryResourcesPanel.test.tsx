@@ -54,8 +54,8 @@ vi.mock('../../lib/I18nContext', () => ({
 
 // The dialog has its own tests: here, what the panel opens it with.
 vi.mock('../ArtifactImportDialog', () => ({
-  ArtifactImportDialog: ({ initialBundle, initialProjectId }: { initialBundle?: { content: string; filename: string; origin: unknown }; initialProjectId?: string }) => (
-    <div role="dialog" data-testid="artifact-import" data-project={initialProjectId} data-file={initialBundle?.filename}
+  ArtifactImportDialog: ({ initialBundle, initialProjectId }: { initialBundle?: { content: string; filename: string; origin: unknown; update_copy?: string }; initialProjectId?: string }) => (
+    <div role="dialog" data-testid="artifact-import" data-project={initialProjectId} data-update={initialBundle?.update_copy} data-file={initialBundle?.filename}
       data-origin={JSON.stringify(initialBundle?.origin)}>{initialBundle?.content}</div>
   ),
 }));
@@ -2266,7 +2266,7 @@ describe('KT-2202 — bundles committed in the repository', () => {
     openTab('automation');
 
     expect(within(bundleRow('Same')).queryByRole('button', { name: /updateNamed/ })).not.toBeInTheDocument();
-    fireEvent.click(within(bundleRow('Nightly')).getByRole('button', { name: `${R}bundles.updateNamed:Nightly` }));
+    await act(async () => { fireEvent.click(within(bundleRow('Nightly')).getByRole('button', { name: `${R}bundles.updateNamed:Nightly` })); });
     expect(onImportWorkflowBundle).toHaveBeenLastCalledWith({ project_id: 'project-1', path: nightly.path, update_copy: 'if_unchanged' });
 
     const row = bundleRow('Both');
@@ -2307,13 +2307,13 @@ describe('KT-2202 — bundles committed in the repository', () => {
     expect(screen.queryByRole('button', { name: /publishNamed/ })).not.toBeInTheDocument();
   });
 
-  it('offers no update for an Artifact copy: its workflows and prompts are not tracked yet', async () => {
-    const newer = { ...board, status: 'repository_newer' as const, target_id: 'page-1' };
-    await show(listing({ bundles: [newer] }), { onImportWorkflowBundle: vi.fn() });
+  it('opens the update of an Artifact in its dialog (#953)', async () => {
+    repositoryBundleContent.mockResolvedValueOnce({ path: board.path, content: '{}' });
+    await show(listing({ bundles: [{ ...board, status: 'repository_newer' as const, target_id: 'page-1' }] }));
     openTab('artifacts');
-    const row = bundleRow('Board');
-    expect(within(row).queryByRole('button', { name: /updateNamed/ })).not.toBeInTheDocument();
-    expect(within(row).getByRole('button', { name: `${R}bundles.open` })).toBeInTheDocument();
+    fireEvent.click(within(bundleRow('Board')).getByRole('button', { name: `${R}bundles.updateNamed:Board` }));
+    expect(await screen.findByTestId('artifact-import')).toHaveAttribute('data-update', 'if_unchanged');
+    expect(repositoryBundleContent).toHaveBeenCalledWith('project-1', board.path);
   });
 
   it('narrows bundles with the search and the location chips', async () => {

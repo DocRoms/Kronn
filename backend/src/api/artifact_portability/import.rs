@@ -52,6 +52,82 @@ struct PlannedResource {
     entry: ArtifactImportEntry,
     candidate: Option<Value>,
     explicit: Option<ArtifactImportAction>,
+    /// It rewrites the local copy `target_id`, or leaves it when nothing changed.
+    updates: bool,
+}
+
+impl PlannedResource {
+    /// The import writes it, as a new copy or over the one already here.
+    fn is_written(&self) -> bool {
+        matches!(
+            self.entry.disposition,
+            ArtifactImportDisposition::Create | ArtifactImportDisposition::Update
+        )
+    }
+}
+
+/// KT-2313 — the copies an update rewrites, and those the export dropped.
+struct Update {
+    copy: crate::db::repository_bundles::KnownCopy,
+    targets: crate::db::bundle_children::Targets,
+    dropped: Vec<(
+        crate::db::resource_identities::CopyKind,
+        crate::db::bundle_children::Target,
+    )>,
+}
+
+/// What `request` brings, for the copy it is of.
+fn arrival<'a>(
+    request: &'a ArtifactImportRequest,
+    bundle: &'a Value,
+) -> crate::db::repository_bundles::Arrival<'a> {
+    let here = |origin: &&crate::models::RepositoryBundleOrigin| {
+        Some(&origin.project_id) == request.project_id.as_ref()
+    };
+    let origin = request.bundle_origin.as_ref().filter(here);
+    crate::db::repository_bundles::Arrival {
+        kind: crate::models::ProjectRepositoryResourceKind::Artifact,
+        project_id: request.project_id.as_deref(),
+        path: origin.map(|origin| origin.path.as_str()),
+        bundle,
+    }
+}
+
+/// The copy an import is of, as its preview shows it.
+fn existing_copy(
+    conn: &Connection,
+    request: &ArtifactImportRequest,
+    bundle: &Value,
+) -> Result<Option<(crate::models::ImportCopy, Update)>> {
+    use crate::db::{bundle_children, repository_bundles};
+    let Some(copy) = repository_bundles::known_copy(conn, &arrival(request, bundle))? else {
+        return Ok(None);
+    };
+    let Some(page) = crate::db::live_pages::get_live_page_summary(conn, &copy.target_id)? else {
+        return Ok(None);
+    };
+    let project = request.project_id.as_deref();
+    let dropped = bundle_children::dropped(conn, &copy.target_id, bundle, project)?;
+    let shown = crate::models::ImportCopy {
+        id: copy.target_id.clone(),
+        name: page.title,
+        status: copy.status(),
+        to_confirm: copy.to_confirm(),
+        seen: copy.seen(),
+        other_origin: copy.other_origin.clone(),
+        other_identity: copy.other_identity,
+        changed_children: copy.changed_children.clone(),
+        dropped: crate::api::copy_update::shown(&dropped),
+    };
+    let targets = bundle_children::targets(conn, &copy.target_id, bundle, project)?;
+    Ok(Some((
+        shown,
+        Update {
+            copy,
+            targets,
+            dropped,
+        },
+    )))
 }
 
 struct ImportPlan {
@@ -72,6 +148,7 @@ struct ImportPlan {
     embed_origins: Vec<String>,
     /// KT-2324 — the names chosen for created Artifacts and workflows.
     names: BTreeMap<(ResourceKind, String), String>,
+    update: Option<Update>,
 }
 
 /// The origins every Page of the bundle embeds from: what its HTML writes,
@@ -689,7 +766,7 @@ fn execution_requirements(
         } else {
             &item.source.value
         };
-        let connections = item.entry.disposition != ArtifactImportDisposition::Create;
+        let connections = !item.is_written();
         if item.source.kind == ResourceKind::Workflow {
             for group in ["steps", "on_failure"] {
                 for step in value[group].as_array().into_iter().flatten() {
@@ -764,9 +841,9 @@ fn created_connection_needs(
     project_id: Option<&str>,
 ) -> Result<Vec<ConnectionImportNeed>> {
     let created = |kind: ResourceKind| {
-        planned.iter().filter(move |item| {
-            item.source.kind == kind && item.entry.disposition == ArtifactImportDisposition::Create
-        })
+        planned
+            .iter()
+            .filter(move |item| item.source.kind == kind && item.is_written())
     };
     let workflows: Vec<Workflow> = created(ResourceKind::Workflow)
         .map(|item| serde_json::from_value(item.source.value.clone()))
@@ -842,6 +919,15 @@ fn prepare_plan(conn: &Connection, request: &ArtifactImportRequest) -> Result<Im
     {
         bail!("The imported root Artifact must be a new resource");
     }
+    let bundle: Value = serde_json::from_str(&request.content)?;
+    let (existing_copy, update) = match existing_copy(conn, request, &bundle)? {
+        Some((copy, update)) => (Some(copy), request.update_copy.map(|_| update)),
+        None => (None, None),
+    };
+    drop(bundle);
+    if request.update_copy.is_some() && update.is_none() {
+        bail!("No copy of this export is left in this project: import it as a new one first");
+    }
     let project_key =
         crate::db::resource_identities::project_key(conn, request.project_id.as_deref())?;
     let mut planned = Vec::new();
@@ -870,25 +956,43 @@ fn prepare_plan(conn: &Connection, request: &ArtifactImportRequest) -> Result<Im
             }
             observations
                 .push(json!({"kind":source.kind,"id":source.id,"prior_identity":prior_identity}));
+            let over = update.as_ref().map(|update| update.copy.target_id.clone());
+            let candidate = match &over {
+                Some(id) => load_existing(conn, source.kind, id)?,
+                None => None,
+            };
+            if let Some(id) = &over {
+                earlier_copies.insert(source.id.to_ascii_lowercase(), id.clone());
+            }
             planned.push(PlannedResource {
-                target_id: Uuid::new_v4().to_string(),
+                target_id: over.clone().unwrap_or_else(|| Uuid::new_v4().to_string()),
+                updates: over.is_some(),
                 entry: ArtifactImportEntry {
                     kind: source.kind,
                     source_id: source.id.clone(),
                     name: source.name.clone(),
-                    disposition: ArtifactImportDisposition::Create,
-                    existing_id: None,
+                    disposition: match over {
+                        Some(_) => ArtifactImportDisposition::Update,
+                        None => ArtifactImportDisposition::Create,
+                    },
+                    existing_id: over,
                     reason: "root".into(),
                     quick_exec: None,
                     quick_api: None,
                     suggested_name: None,
                 },
                 source,
-                candidate: None,
+                candidate,
                 explicit: choice.map(|c| c.action),
             });
             continue;
         }
+        let over = update.as_ref().and_then(|update| {
+            update
+                .targets
+                .get(&(copy_kind(source.kind), source.id.clone()))
+        });
+        let over = over.filter(|_| choice.is_none());
         let mut candidate_ids = BTreeSet::from([source.id.clone()]);
         candidate_ids.extend(crate::db::resource_identities::lookup_scoped(
             conn,
@@ -899,6 +1003,7 @@ fn prepare_plan(conn: &Connection, request: &ArtifactImportRequest) -> Result<Im
         if let Some(id) = choice.and_then(|choice| choice.target_id.as_ref()) {
             candidate_ids.insert(id.clone());
         }
+        candidate_ids.extend(over.map(|over| over.id.clone()));
         let mut candidates = Vec::new();
         for id in candidate_ids {
             if let Some(value) = load_existing(conn, source.kind, &id)? {
@@ -911,44 +1016,47 @@ fn prepare_plan(conn: &Connection, request: &ArtifactImportRequest) -> Result<Im
             expected["project_id"] = json!(request.project_id);
         }
         let canonical_expected = canonical(expected, source.kind);
-        let candidate =
-            if let Some(choice) = choice.filter(|c| c.action == ArtifactImportAction::Reuse) {
-                let id = choice
-                    .target_id
-                    .as_ref()
-                    .context("A reuse choice requires a target identity")?;
-                Some(
-                    candidates
-                        .iter()
-                        .find(|(candidate, _)| candidate == id)
-                        .ok_or_else(|| anyhow!("Reuse target no longer exists: {id}"))?
-                        .clone(),
-                )
-            } else {
+        let candidate = if let Some(over) = over {
+            candidates.iter().find(|(id, _)| id == &over.id).cloned()
+        } else if let Some(choice) = choice.filter(|c| c.action == ArtifactImportAction::Reuse) {
+            let id = choice
+                .target_id
+                .as_ref()
+                .context("A reuse choice requires a target identity")?;
+            Some(
                 candidates
                     .iter()
-                    .find(|(_, value)| canonical(value.clone(), source.kind) == canonical_expected)
-                    .or_else(|| candidates.iter().find(|(id, _)| id == &source.id))
-                    .or_else(|| candidates.first())
-                    .cloned()
-            };
-        let (disposition, reason) =
-            if is_root || choice.is_some_and(|c| c.action == ArtifactImportAction::Create) {
-                (
-                    ArtifactImportDisposition::Create,
-                    if is_root { "root" } else { "chosen" },
-                )
-            } else if choice.is_some_and(|c| c.action == ArtifactImportAction::Reuse) {
-                (ArtifactImportDisposition::Reuse, "chosen")
-            } else if let Some((_, value)) = &candidate {
-                if canonical(value.clone(), source.kind) == canonical_expected {
-                    (ArtifactImportDisposition::Reuse, "identical")
-                } else {
-                    (ArtifactImportDisposition::Conflict, "changed")
-                }
+                    .find(|(candidate, _)| candidate == id)
+                    .ok_or_else(|| anyhow!("Reuse target no longer exists: {id}"))?
+                    .clone(),
+            )
+        } else {
+            candidates
+                .iter()
+                .find(|(_, value)| canonical(value.clone(), source.kind) == canonical_expected)
+                .or_else(|| candidates.iter().find(|(id, _)| id == &source.id))
+                .or_else(|| candidates.first())
+                .cloned()
+        };
+        let updates = over.is_some();
+        let (disposition, reason) = if updates {
+            (ArtifactImportDisposition::Update, "update")
+        } else if is_root || choice.is_some_and(|c| c.action == ArtifactImportAction::Create) {
+            (
+                ArtifactImportDisposition::Create,
+                if is_root { "root" } else { "chosen" },
+            )
+        } else if choice.is_some_and(|c| c.action == ArtifactImportAction::Reuse) {
+            (ArtifactImportDisposition::Reuse, "chosen")
+        } else if let Some((_, value)) = &candidate {
+            if canonical(value.clone(), source.kind) == canonical_expected {
+                (ArtifactImportDisposition::Reuse, "identical")
             } else {
-                (ArtifactImportDisposition::Create, "missing")
-            };
+                (ArtifactImportDisposition::Conflict, "changed")
+            }
+        } else {
+            (ArtifactImportDisposition::Create, "missing")
+        };
         let existing_id = candidate.as_ref().map(|(id, _)| id.clone());
         if let Some(id) = &existing_id {
             earlier_copies.insert(source.id.to_ascii_lowercase(), id.clone());
@@ -975,6 +1083,7 @@ fn prepare_plan(conn: &Connection, request: &ArtifactImportRequest) -> Result<Im
             entry,
             candidate: candidate.map(|(_, value)| value),
             explicit: choice.map(|c| c.action),
+            updates,
         });
     }
     // KT-2206 — a skill, directive or profile an earlier import of this file
@@ -1002,7 +1111,7 @@ fn prepare_plan(conn: &Connection, request: &ArtifactImportRequest) -> Result<Im
     // does not reuse, does not count.
     let reused: HashMap<String, &str> = planned
         .iter()
-        .filter(|item| item.entry.disposition == ArtifactImportDisposition::Reuse)
+        .filter(|item| item.updates || item.entry.disposition == ArtifactImportDisposition::Reuse)
         .map(|item| (item.source.id.to_ascii_lowercase(), item.target_id.as_str()))
         .collect();
     let copy_of = |file: &str, local: &str| {
@@ -1059,7 +1168,7 @@ fn prepare_plan(conn: &Connection, request: &ArtifactImportRequest) -> Result<Im
             // file with its pasted ids rewritten to that import's copies. It
             // is reused only when they are this import's copies too.
             let (identical, rewired) = match &item.candidate {
-                Some(candidate) if item.explicit.is_none() => {
+                Some(candidate) if item.explicit.is_none() || item.updates => {
                     let candidate = canonical(candidate.clone(), item.source.kind);
                     let identical =
                         candidate == remapped || candidate == remap(&|id| index.get(id).cloned())?;
@@ -1069,6 +1178,17 @@ fn prepare_plan(conn: &Connection, request: &ArtifactImportRequest) -> Result<Im
                 }
                 _ => (false, false),
             };
+            if item.updates {
+                let (disposition, reason) = match (identical, item.entry.reason.as_str()) {
+                    (true, "root") => (ArtifactImportDisposition::Reuse, "root"),
+                    (true, _) => (ArtifactImportDisposition::Reuse, "identical"),
+                    (false, "root") => (ArtifactImportDisposition::Update, "root"),
+                    (false, _) => (ArtifactImportDisposition::Update, "update"),
+                };
+                item.entry.disposition = disposition;
+                item.entry.reason = reason.into();
+                continue;
+            }
             if identical {
                 item.entry.disposition = ArtifactImportDisposition::Reuse;
                 item.entry.reason = "identical".into();
@@ -1107,6 +1227,9 @@ fn prepare_plan(conn: &Connection, request: &ArtifactImportRequest) -> Result<Im
             break;
         }
     }
+    for item in planned.iter().filter(|item| item.updates) {
+        issues.extend(data_of_another_kind(item));
+    }
     issues.sort();
     issues.dedup();
     let map = remap_for(&planned);
@@ -1120,7 +1243,7 @@ fn prepare_plan(conn: &Connection, request: &ArtifactImportRequest) -> Result<Im
     let possible = crate::core::binding_bundle::possibly_apart(&bindings);
     let (mut ambiguous_names, mut possible_names) = (BTreeSet::new(), BTreeSet::new());
     for item in &planned {
-        if item.entry.disposition == ArtifactImportDisposition::Create {
+        if item.is_written() {
             let (_, count) = remap_value_counted(
                 &item.source,
                 &map,
@@ -1154,16 +1277,33 @@ fn prepare_plan(conn: &Connection, request: &ArtifactImportRequest) -> Result<Im
         &pasted,
     );
     for item in &mut planned {
-        if item.entry.disposition != ArtifactImportDisposition::Create {
+        if !item.is_written() {
             continue;
         }
         match item.source.kind {
             ResourceKind::QuickExec => {
                 let exec: QuickExec = serde_json::from_value(item.source.value.clone())?;
+                let before = item.candidate.as_ref().filter(|_| item.updates);
+                let before: Option<QuickExec> = before
+                    .map(|value| serde_json::from_value(value.clone()))
+                    .transpose()?;
+                // It runs what a person here already accepted.
+                if before.as_ref().is_some_and(|before| {
+                    let mut file = exec.clone();
+                    file.project_id.clone_from(&before.project_id);
+                    crate::api::quick_execs::execution_digest(before)
+                        == crate::api::quick_execs::execution_digest(&file)
+                }) {
+                    continue;
+                }
                 item.entry.quick_exec = Some(ArtifactImportExecReview {
                     command: exec.command,
                     args: exec.args,
                     approved: approved_execs.contains(&item.source.id),
+                    previous: before.map(|before| ArtifactImportExecLine {
+                        command: before.command,
+                        args: before.args,
+                    }),
                 });
             }
             ResourceKind::QuickApi => {
@@ -1229,7 +1369,7 @@ fn prepare_plan(conn: &Connection, request: &ArtifactImportRequest) -> Result<Im
     // made for them are checked against this Kronn when the import commits.
     let connection_keys: Vec<_> = connections.iter().map(|n| (&n.kind, &n.id)).collect();
     let digest = Sha256::digest(serde_json::to_vec(&json!({
-        "content":request.content,"project_id":request.project_id,"choices":request.choices,"approved_quick_exec_ids":approved_execs,"observations":observations,"warnings":warnings,"skills":skills,"connections":connection_keys
+        "content":request.content,"project_id":request.project_id,"choices":request.choices,"approved_quick_exec_ids":approved_execs,"observations":observations,"warnings":warnings,"skills":skills,"connections":connection_keys,"update":request.update_copy.and(existing_copy.as_ref())
     }))?).iter().fold(String::with_capacity(64), |mut result, byte| {
         write!(&mut result, "{byte:02x}").expect("writing to String"); result
     });
@@ -1250,6 +1390,7 @@ fn prepare_plan(conn: &Connection, request: &ArtifactImportRequest) -> Result<Im
         bindings: bindings.clone(),
         connections: connections.clone(),
         pasted_ids_replaced: u32::try_from(pasted_ids_replaced).unwrap_or(u32::MAX),
+        existing_copy,
     };
     Ok(ImportPlan {
         resources: planned,
@@ -1263,7 +1404,28 @@ fn prepare_plan(conn: &Connection, request: &ArtifactImportRequest) -> Result<Im
         preview,
         embed_origins,
         names,
+        update,
     })
+}
+
+/// A dataset keeps its values through an update, so it cannot become of another kind.
+fn data_of_another_kind(item: &PlannedResource) -> Vec<String> {
+    let datasets = |value: &Value| value["datasets"].as_array().cloned().unwrap_or_default();
+    let here = item.candidate.as_ref().map(datasets).unwrap_or_default();
+    datasets(&item.source.value)
+        .iter()
+        .filter(|file| {
+            here.iter()
+                .any(|known| known["name"] == file["name"] && known["kind"] != file["kind"])
+        })
+        .map(|file| {
+            let name = file["name"].as_str().unwrap_or_default();
+            format!(
+                "The dataset « {name} » of {} is of another kind here: import the Artifact as a new copy",
+                item.source.name
+            )
+        })
+        .collect()
 }
 
 fn local_names(conn: &Connection, sql: &str) -> Result<BTreeSet<String>> {
@@ -1475,6 +1637,46 @@ fn create_imported_page(
     Ok(page)
 }
 
+/// KT-2313 — the definition of the export becomes a new revision of the Artifact already here.
+/// Its address, its settings and the values of its data stay.
+fn update_imported_page(
+    tx: &rusqlite::Transaction<'_>,
+    item: &PlannedResource,
+    map: &Remap,
+    skills: &SkillRemap<'_>,
+    project_id: Option<&str>,
+) -> Result<LivePage> {
+    let id = item.target_id.as_str();
+    if item.entry.disposition == ArtifactImportDisposition::Update {
+        let exported: ArtifactBundlePage =
+            serde_json::from_value(remap_value(&item.source, map, skills, project_id)?)?;
+        let datasets: Vec<CreateLivePageDataset> = exported
+            .datasets
+            .iter()
+            .map(|dataset| CreateLivePageDataset {
+                name: dataset.name.clone(),
+                kind: dataset.kind,
+                initial: None,
+                schema: dataset.schema.clone(),
+                max_points: Some(dataset.max_points),
+                max_age_days: dataset.max_age_days,
+            })
+            .collect();
+        let update = crate::api::copy_update::PageUpdate {
+            title: &exported.title,
+            html: &exported.html,
+            files: &exported.files,
+            media: exported.media,
+            agent: exported.created_by_agent.as_deref(),
+            datasets: &datasets,
+            embed_origins: Some(&exported.embed_origins),
+        };
+        crate::api::copy_update::update_page(tx, id, &update)?;
+    }
+    crate::db::live_pages::get_live_page_summary(tx, id)?
+        .context("The Artifact to update no longer exists")
+}
+
 fn commit_plan(
     tx: &rusqlite::Transaction<'_>,
     plan: ImportPlan,
@@ -1495,8 +1697,19 @@ fn commit_plan(
         &plan.connections,
         &request.connection_choices,
     )?;
+    // An update would put back what someone changed here since.
+    if let Some(need) = connections
+        .undecided(&plan.connections)
+        .filter(|_| plan.update.is_some())
+    {
+        bail!(
+            "The connection for {} was changed here since the last import: choose the one to use",
+            need.id
+        );
+    }
     let mut connection_notes = Vec::new();
     let mut confirmed = BTreeSet::new();
+    let mut written = crate::api::copy_update::Written::default();
     // KT-2206 — the skills, directives and profiles it creates name the
     // copies the file brings, as the scripts do.
     let (mut bundled_skills, mut bundled_directives, mut bundled_profiles) = (
@@ -1564,10 +1777,11 @@ fn commit_plan(
         );
     // Create action targets first, so Page action ingestion can resolve all of
     // them. Workflows contain JSON references and remain disabled throughout.
-    for item in plan.resources.iter().filter(|item| {
-        item.source.kind != ResourceKind::Artifact
-            && item.entry.disposition == ArtifactImportDisposition::Create
-    }) {
+    for item in plan
+        .resources
+        .iter()
+        .filter(|item| item.source.kind != ResourceKind::Artifact && item.is_written())
+    {
         let mut value = remap_value(
             &item.source,
             &map,
@@ -1582,6 +1796,7 @@ fn commit_plan(
         value["created_at"] = json!(now);
         value["updated_at"] = json!(now);
         value["pinned"] = json!(false);
+        let updates = item.updates;
         // An imported Prompt/API may shadow a shared `ref:` an enabled
         // workflow uses: those workflows are disabled once its alias is in.
         let mut shadowing: Option<(&str, &str, String)> = None;
@@ -1595,8 +1810,12 @@ fn commit_plan(
                         &mut prompt,
                     )?,
                 );
-                crate::db::quick_prompts::insert_quick_prompt(tx, &prompt)?;
-                shadowing = Some(("prompt", "Quick Prompt", prompt.name));
+                if updates {
+                    crate::api::copy_update::update_quick_prompt(tx, prompt, &mut written)?;
+                } else {
+                    crate::db::quick_prompts::insert_quick_prompt(tx, &prompt)?;
+                    shadowing = Some(("prompt", "Quick Prompt", prompt.name));
+                }
             }
             ResourceKind::QuickApi => {
                 // Retarget to a local API config for the same plugin, reusing
@@ -1610,8 +1829,12 @@ fn commit_plan(
                     &connections,
                 );
                 connection_notes.extend(crate::core::connection_import::quick_api_note(tx, &api)?);
-                crate::db::quick_apis::insert_quick_api(tx, &api)?;
-                shadowing = Some(("qa", "Quick API", api.name));
+                if updates {
+                    crate::api::copy_update::update_quick_api(tx, api, &mut written)?;
+                } else {
+                    crate::db::quick_apis::insert_quick_api(tx, &api)?;
+                    shadowing = Some(("qa", "Quick API", api.name));
+                }
             }
             ResourceKind::QuickExec => {
                 // KT-2212 — never the file's approvals, and the writer is the
@@ -1623,9 +1846,14 @@ fn commit_plan(
                 exec.agent_written =
                     crate::api::quick_execs::imported_mark(by_agent, exec.agent_written);
                 exec.command = exec.command.trim().to_string();
-                crate::db::quick_execs::insert_quick_exec(tx, &exec)?;
-                imported_execs.push(exec.clone());
-                shadowing = Some(("qe", "Quick Exec", exec.name));
+                if updates {
+                    crate::api::copy_update::update_quick_exec(tx, exec, true, &mut written)?;
+                } else {
+                    crate::db::quick_execs::insert_quick_exec(tx, &exec)?;
+                    written.added_quick_exec(&exec);
+                    imported_execs.push(exec.clone());
+                    shadowing = Some(("qe", "Quick Exec", exec.name));
+                }
             }
             ResourceKind::Workflow => {
                 let mut workflow: Workflow = serde_json::from_value(value)?;
@@ -1656,18 +1884,23 @@ fn commit_plan(
                     &workflow,
                     &plan.connection_plugins,
                 )?);
-                crate::db::workflows::insert_workflow_by(
-                    tx,
-                    &workflow,
-                    &crate::models::WorkflowAuthor::import(),
-                )?;
-                crate::db::workflows::mark_auto_disabled(
-                    tx,
-                    &workflow.id,
-                    crate::models::AutoDisableReason::Imported,
-                    "import",
-                    &disabled_summary,
-                )?;
+                if updates {
+                    crate::api::copy_update::update_workflow(tx, workflow, &mut written)?;
+                } else {
+                    written.added_workflow(&workflow);
+                    crate::db::workflows::insert_workflow_by(
+                        tx,
+                        &workflow,
+                        &crate::models::WorkflowAuthor::import(),
+                    )?;
+                    crate::db::workflows::mark_auto_disabled(
+                        tx,
+                        &workflow.id,
+                        crate::models::AutoDisableReason::Imported,
+                        "import",
+                        &disabled_summary,
+                    )?;
+                }
             }
             ResourceKind::Artifact => unreachable!("filtered above"),
         }
@@ -1703,28 +1936,50 @@ fn commit_plan(
     }
     let mut root = None;
     for (index, item) in plan.resources.iter().enumerate() {
-        if item.source.kind != ResourceKind::Artifact
-            || item.entry.disposition != ArtifactImportDisposition::Create
-        {
+        if item.source.kind != ResourceKind::Artifact || !(item.updates || item.is_written()) {
             continue;
         }
-        let title = plan.names.get(&(item.source.kind, item.source.id.clone()));
-        let page = create_imported_page(
-            tx,
-            item,
-            &map,
-            &skill_remap,
-            request.project_id.as_deref(),
-            title.map(String::as_str),
-        )?;
+        let project_id = request.project_id.as_deref();
+        let page = if item.updates {
+            update_imported_page(tx, item, &map, &skill_remap, project_id)?
+        } else {
+            let title = plan.names.get(&(item.source.kind, item.source.id.clone()));
+            let title = title.map(String::as_str);
+            create_imported_page(tx, item, &map, &skill_remap, project_id, title)?
+        };
         record_origin(tx, &project_key, item)?;
         if index == 0 {
             crate::db::export_readmes::keep(tx, "artifact", &page.id, &request.content)?;
             root = Some(page);
         }
     }
+    let root = root.context("Imported root Artifact missing")?;
+    for item in plan.resources.iter().skip(1) {
+        // A resource the import only reused is not its own.
+        if item.updates || item.is_written() {
+            crate::db::bundle_children::record(
+                tx,
+                &root.id,
+                copy_kind(item.source.kind),
+                &item.source.id,
+                &item.target_id,
+                item.entry.disposition == ArtifactImportDisposition::Create,
+            )?;
+        }
+    }
+    let (disabled, dropped) = match &plan.update {
+        Some(update) => {
+            use crate::api::copy_update::{set_aside, settle};
+            let mut disabled = set_aside(tx, &root.id, &update.dropped, &root.title)?;
+            disabled.extend(settle(tx, written, &root.title)?);
+            (disabled, crate::api::copy_update::shown(&update.dropped))
+        }
+        None => Default::default(),
+    };
     Ok(ArtifactImportResult {
-        artifact: root.context("Imported root Artifact missing")?,
+        artifact: root,
+        disabled,
+        dropped,
         entries: plan.preview.entries,
         skills: plan.skills,
         bindings: plan.bindings,
@@ -1760,6 +2015,8 @@ pub fn import_shipped_in_transaction(
         connection_choices: Vec::new(),
         bundle_origin: None,
         names: vec![],
+        update_copy: None,
+        update_seen: None,
     };
     request.choices = parse_resources(&request, &request.content)?
         .0
@@ -1792,6 +2049,13 @@ pub async fn import(
     // KT-2212 — the Quick Execs an agent imports are its lines (as through
     // `/api/quick-execs/import`): they wait for a human's activation.
     let by_agent = crate::core::bridge_token::agent_authored(&bridge, &marker);
+    if by_agent && request.update_copy.is_some() {
+        return Json(ApiResponse::err_coded(
+            ApiErrorCode::ArtifactImport,
+            "Updating a copy from an export is a human action",
+        ));
+    }
+    let revisions_kept = state.config.read().await.server.page_revisions_kept;
     // Sites to allow are checked against a snapshot of the configuration
     // before anything is written. The configuration is NOT locked while the
     // import is planned and written: only the final update takes the lock.
@@ -1821,6 +2085,15 @@ pub async fn import(
         .db
         .with_conn(move |conn| {
             let tx = conn.unchecked_transaction()?;
+            let bundle: Value = serde_json::from_str(&request.content)?;
+            if let Some(mode) = request.update_copy {
+                use crate::db::repository_bundles::{copy_to_update, recheck};
+                let confirmed = mode == crate::models::BundleCopyUpdate::Overwrite;
+                let seen = request.update_seen.as_deref();
+                let arrival = arrival(&request, &bundle);
+                let copy = copy_to_update(&tx, &arrival, confirmed, seen)?;
+                recheck(&tx, &arrival, &copy)?;
+            }
             let plan = prepare_plan(&tx, &request)?;
             if request.preview_digest.as_deref() != Some(plan.preview.digest.as_str()) {
                 bail!("Artifact import preview is stale; review the import again");
@@ -1852,9 +2125,19 @@ pub async fn import(
                 crate::models::ProjectRepositoryResourceKind::Artifact,
                 &result.artifact.id,
                 origin.map(|origin| origin.path.as_str()),
-                &serde_json::from_str(&request.content)?,
+                &bundle,
             )?;
             tx.commit()?;
+            if request.update_copy.is_some() {
+                let revised = result.entries.iter().filter(|entry| {
+                    entry.kind == ResourceKind::Artifact
+                        && entry.disposition == ArtifactImportDisposition::Update
+                });
+                let revised: Vec<String> = revised
+                    .filter_map(|entry| entry.existing_id.clone())
+                    .collect();
+                crate::api::copy_update::pages_saved(conn, &revised, revisions_kept);
+            }
             result.allowed_embed_origins = allow;
             Ok((result, execs))
         })
@@ -1964,6 +2247,8 @@ mod model_id_guard_tests {
                     connection_choices: vec![],
                     bundle_origin: None,
                     names: vec![],
+                    update_copy: None,
+                    update_seen: None,
                 }),
             )
             .await;
@@ -1993,6 +2278,8 @@ mod model_id_guard_tests {
             connection_choices: vec![],
             bundle_origin: None,
             names: vec![],
+            update_copy: None,
+            update_seen: None,
         };
         parse_resources(&request, &request.content).expect("a plain id is accepted");
     }

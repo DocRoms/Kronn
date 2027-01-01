@@ -43,6 +43,7 @@ import { migratableSkillCount, SKILLS_TARGET_ROOT } from '../lib/skillMigration'
 import { groupSkills, resourceRowSkillTraits, skillGroupLabelKey } from '../lib/skillGroups';
 import { isLocalizedRefusal, storedLocaleRefusal, userError } from '../lib/userError';
 import type {
+  BundleCopyUpdate,
   ConnectionImportNote,
   ProjectRepositoryResourceKind,
   ProjectRepositoryResourceStatus,
@@ -272,17 +273,18 @@ export function ProjectRepositoryResourcesPanel({ projectId, onAttentionChange, 
 
   // KT-2202 — the bundle is read from the repository, then the same import as
   // a chosen file: an Artifact in its dialog, a workflow in Automation's drawer.
-  const importBundle = useAsyncGuard(async (bundle: RepositoryBundle) => {
+  const importBundle = useAsyncGuard(async (bundle: RepositoryBundle, mode?: BundleCopyUpdate) => {
     const origin = { project_id: projectId, path: bundle.path };
+    const update = mode === undefined ? {} : { update_copy: mode };
     if (bundle.kind === 'workflow') {
-      onImportWorkflowBundle?.(origin);
+      onImportWorkflowBundle?.({ ...origin, ...update });
       return;
     }
     setBundleBusy(bundle.path);
     setActionError(null);
     try {
       const { content } = await projectsApi.repositoryBundleContent(projectId, bundle.path);
-      setArtifactBundle({ content, filename: bundleName(bundle.path), origin });
+      setArtifactBundle({ content, filename: bundleName(bundle.path), origin, ...update });
     } catch (reason) {
       setActionError(isLocalizedRefusal(reason) ? storedLocaleRefusal(reason) : userError(reason));
     } finally {
@@ -841,7 +843,7 @@ export function ProjectRepositoryResourcesPanel({ projectId, onAttentionChange, 
               bundles={shownBundles}
               busyPath={bundleBusy ?? (busyKey?.startsWith('bundle:') ? busyKey.slice('bundle:'.length) : null)}
               onImport={bundle => { void importBundle(bundle); }}
-              onUpdate={(bundle, mode) => onImportWorkflowBundle?.({ project_id: projectId, path: bundle.path, update_copy: mode })}
+              onUpdate={(bundle, mode) => { void importBundle(bundle, mode); }}
               {...(canWrite ? { onPublish: (bundle: RepositoryBundle, overwrite: boolean) => { void publishBundle(bundle, overwrite); } } : {})}
               onOpenCopy={bundle => onOpenBundleCopy?.(bundle)}
             />

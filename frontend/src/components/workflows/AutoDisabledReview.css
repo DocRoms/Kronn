@@ -121,6 +121,12 @@
   gap: var(--kr-sp-1);
 }
 
+/* Under the line, whose buttons stay beside its name. */
+.wf-auto-disabled-row > .wf-changes {
+  flex: 1 1 100%;
+  order: 1;
+}
+
 .wf-pending-group-title {
   font-size: var(--kr-fs-2xs);
   color: var(--kr-text-muted);

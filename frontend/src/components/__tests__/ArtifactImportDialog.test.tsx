@@ -13,9 +13,10 @@ function StoreProbe() {
   return <output data-testid="store-probe">{origins ? [...origins].join(',') : 'unknown'}</output>;
 }
 
-const mocks = vi.hoisted(() => ({ preview: vi.fn(), commit: vi.fn(), projects: vi.fn(), origins: vi.fn(), changeOrigins: vi.fn() }));
+const mocks = vi.hoisted(() => ({ removeExec: vi.fn(), preview: vi.fn(), commit: vi.fn(), projects: vi.fn(), origins: vi.fn(), changeOrigins: vi.fn() }));
 vi.mock('../../lib/api', () => ({
   pages: { previewImport: mocks.preview, importArtifact: mocks.commit },
+  quickExecs: { delete: mocks.removeExec },
   projects: { list: mocks.projects },
   config: { getEmbedOrigins: mocks.origins, changeEmbedOrigins: mocks.changeOrigins },
 }));
@@ -37,7 +38,7 @@ const preview: ArtifactImportPreview = {
 const result: ArtifactImportResult = { artifact: {
   id: 'new-a', title: 'Équipe 🦀', slug: 'new-a', project_id: null, current_revision_id: 'new-r', data_revision: 0,
   created_at: '2026-09-23T00:00:00Z', updated_at: '2026-09-23T00:00:00Z', last_published_at: null, pinned: false, archived: false, html_size_bytes: 0,
-}, entries: preview.entries, skills: [], bindings: [], allowed_embed_origins: [], not_allowed_embed_origins: [], embed_origins_error: null, connection_notes: [], warnings: [] };
+}, entries: preview.entries, skills: [], bindings: [], allowed_embed_origins: [], not_allowed_embed_origins: [], embed_origins_error: null, connection_notes: [], warnings: [], disabled: [], dropped: [] };
 const content = JSON.stringify({ kind: 'kronn.artifact', version: 1 });
 const chooseFile = async (text = content, size?: number) => {
   const file = new File([text], 'team.kronn-artifact.json', { type: 'application/json' });
@@ -58,6 +59,49 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe('ArtifactImportDialog', () => {
+  describe('an Artifact already here (#953)', () => {
+    const copy = { id: 'a', name: 'Team', status: 'conflict' as const, to_confirm: true, seen: 'as-shown', other_identity: false,
+      changed_children: ['Refresh'], dropped: [{ kind: 'quick_exec' as const, id: 'qe', name: 'Disk' }] };
+    const here: ArtifactImportPreview = { ...preview, existing_copy: copy };
+    const checked = async () => {
+      mocks.preview.mockResolvedValue(here);
+      await chooseFile();
+      fireEvent.click(screen.getByRole('button', { name: 'pages.import.preview' }));
+      return screen.findByTestId('import-existing-copy');
+    };
+
+    it('is updated in place once what it replaces is confirmed, then says what the file dropped', async () => {
+      mocks.commit.mockResolvedValue({ ...result, disabled: ['Refresh'], dropped: copy.dropped });
+      mocks.removeExec.mockResolvedValue(undefined);
+      render(<ArtifactImportDialog onClose={vi.fn()} onImported={vi.fn()} />);
+      const block = await checked();
+      expect(block).toHaveTextContent('imp.copy.changedBeside:Refresh');
+      expect(block).toHaveTextContent('imp.copy.dropped:Disk');
+      const update = await screen.findByRole('button', { name: 'imp.updateCopy' });
+      expect(update).toBeDisabled();
+      fireEvent.click(within(block).getByRole('checkbox'));
+      fireEvent.click(update);
+      await waitFor(() => expect(mocks.commit).toHaveBeenCalledWith(expect.objectContaining({ update_copy: 'overwrite', update_seen: 'as-shown' })));
+      expect(await screen.findByTestId('import-disabled-workflows')).toHaveTextContent('Refresh');
+      fireEvent.click(screen.getByRole('button', { name: 'imp.dropped.delete:Disk' }));
+      fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'imp.dropped.delete:Disk' }));
+      await waitFor(() => expect(mocks.removeExec).toHaveBeenCalledWith('qe'));
+      expect(await screen.findByText('imp.dropped.deleted')).toBeInTheDocument();
+    });
+
+    it('can be added as another copy', async () => {
+      render(<ArtifactImportDialog onClose={vi.fn()} onImported={vi.fn()} />);
+      const block = await checked();
+      fireEvent.click(within(block).getByRole('radio', { name: 'imp.copy.add' }));
+      fireEvent.click(screen.getByRole('button', { name: 'pages.import.preview' }));
+      const add = await screen.findByRole('button', { name: 'pages.import.confirm' });
+      await waitFor(() => expect(add).toBeEnabled());
+      fireEvent.click(add);
+      await waitFor(() => expect(mocks.commit).toHaveBeenCalled());
+      expect(mocks.commit.mock.calls[0]?.[0]).not.toHaveProperty('update_copy');
+    });
+  });
+
   describe('file picker (KT-1914)', () => {
     it('shows a labelled button over a hidden input, not the browser\'s English file control', () => {
       render(<ArtifactImportDialog onClose={vi.fn()} onImported={vi.fn()} />);

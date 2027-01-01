@@ -85,6 +85,15 @@ pub fn forget(conn: &Connection, workflow_id: &str) -> Result<()> {
     Ok(())
 }
 
+/// Whether there is a version to compare the workflow with.
+pub fn kept(conn: &Connection, workflow_id: &str) -> Result<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM workflow_edits_before WHERE workflow_id = ?1)",
+        [workflow_id],
+        |row| row.get(0),
+    )?)
+}
+
 /// The workflow's own definition first, then the resources in edit order.
 pub fn list(conn: &Connection, workflow_id: &str) -> Result<Vec<EditBefore>> {
     let mut stmt = conn.prepare(

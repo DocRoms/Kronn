@@ -322,7 +322,7 @@ async fn import(
     answer.data.ok_or(answer.error.unwrap_or_default())
 }
 
-async fn known(state: &AppState, files: &Files) -> Option<crate::models::WorkflowImportCopy> {
+async fn known(state: &AppState, files: &Files) -> Option<crate::models::ImportCopy> {
     let request = Json(arriving(files, None));
     let preview = crate::api::workflows::import_workflow_preview(State(state.clone()), request);
     preview.await.0.data.unwrap().existing_copy
@@ -396,7 +396,7 @@ async fn a_workflow_that_travels_updates_the_same_copy_on_both_sides() {
     let found = known(&a, &back).await.unwrap();
     assert_eq!(found.id, "wf-origin");
     assert_eq!(found.status, Status::RepositoryNewer);
-    assert!(found.updatable && !found.to_confirm);
+    assert!(!found.to_confirm);
     change(&a, "wf-origin", |workflow| {
         workflow.steps[0].exec_unmodelled_args_approved = Some(true);
         workflow.steps[1].exec_unmodelled_args_approved = Some(true);
@@ -594,4 +594,374 @@ async fn an_export_drops_approvals_and_no_data() {
     .await;
     let found = known(&a, &sent).await.unwrap();
     assert!(!found.to_confirm, "approving is no change: {found:?}");
+}
+
+/// An Artifact with a button, the workflow it runs, and a Quick Exec that workflow reads.
+fn artifact_export(text: &str, command: &str, with_exec: bool) -> String {
+    let dates = ("2026-01-01T00:00:00Z", "2026-01-01T00:00:00Z");
+    let mut steps = vec![serde_json::json!({
+        "name": "run", "step_type": {"type": "Exec"}, "agent": "ClaudeCode", "prompt_template": "",
+        "mode": {"type": "Normal"}, "exec_command": "python3", "exec_args": ["-c", command]})];
+    let mut execs = Vec::new();
+    if with_exec {
+        steps.push(serde_json::json!({
+            "name": "collect", "step_type": {"type": "CollectApiData"}, "agent": "ClaudeCode",
+            "prompt_template": "", "mode": {"type": "Normal"},
+            "collect_api_data": {"sources": [{"alias": "disk", "quick_exec_id": "qe-origin"}]}}));
+        execs.push(serde_json::json!({
+            "id": "qe-origin", "name": "Disk", "icon": "💽", "description": "", "command": "df",
+            "args": ["-h"], "timeout_secs": 30, "output_format": "text", "variables": [],
+            "project_id": null, "pinned": false, "created_at": dates.0, "updated_at": dates.1}));
+    }
+    serde_json::json!({
+        "kind": "kronn.artifact", "version": 3, "exported_at": dates.0,
+        "artifact": {"id": "page-origin", "title": "Board", "slug": "board",
+            "html": format!("<!doctype html><html><body><h1>{text}</h1></body></html>"),
+            "created_by_agent": null, "datasets": [{"name": "score", "kind": "snapshot",
+                "has_current": false, "current": null, "schema": null, "max_points": 100,
+                "max_age_days": null, "updated_at": dates.0, "points": []}]},
+        "referenced_workflows": [{
+            "id": "wf-beside", "name": "Refresh", "project_id": null, "trigger": {"type": "Manual"},
+            "actions": [], "safety": {}, "workspace_config": null, "concurrency_limit": null,
+            "enabled": false, "exec_allowlist": ["python3", "df"], "steps": steps,
+            "created_at": dates.0, "updated_at": dates.1}],
+        "referenced_quick_execs": execs})
+    .to_string()
+}
+
+async fn artifact(
+    state: &AppState,
+    content: &str,
+    update: Option<crate::models::BundleCopyUpdate>,
+) -> Result<
+    (
+        crate::models::ArtifactImportPreview,
+        crate::models::ArtifactImportResult,
+    ),
+    String,
+> {
+    use crate::api::artifact_portability::{import, preview};
+    let mut request: crate::models::ArtifactImportRequest = serde_json::from_value(
+        serde_json::json!({"content": content, "project_id": PROJECT, "update_copy": update,
+            "approved_quick_exec_ids": content.contains("qe-origin").then_some("qe-origin").iter().collect::<Vec<_>>()}),
+    )
+    .unwrap();
+    let shown = preview(State(state.clone()), Json(request.clone())).await;
+    let shown = shown.0.data.ok_or(shown.0.error.unwrap_or_default())?;
+    request.preview_digest = Some(shown.digest.clone());
+    request.update_seen = shown.existing_copy.as_ref().map(|copy| copy.seen.clone());
+    let done = import(State(state.clone()), None, None, Json(request)).await;
+    let done = done.0.data.ok_or(done.0.error.unwrap_or_default())?;
+    Ok((shown, done))
+}
+
+/// #953 — the page, its workflow and its Quick Exec are rewritten where they are.
+#[tokio::test]
+#[serial_test::serial]
+async fn an_artifact_export_updates_the_copies_it_made() {
+    use crate::models::BundleCopyUpdate::{IfUnchanged, Overwrite};
+    let data = tempfile::tempdir().unwrap();
+    crate::core::child_env::set_var("KRONN_DATA_DIR", data.path());
+    let repo = tempfile::tempdir().unwrap();
+    let state = kronn(repo.path()).await;
+    let first = artifact_export("One", "print(1)", true);
+    let page = artifact(&state, &first, None).await.unwrap().1.artifact;
+    let list = |conn: &rusqlite::Connection| crate::db::workflows::list_workflows(conn);
+    let beside = state.db.with_conn(list).await.unwrap().remove(0);
+    let exec = beside.steps[1].collect_api_data.as_ref().unwrap().sources[0]
+        .quick_exec_id
+        .clone();
+    let (workflow, quick, board) = (beside.id.clone(), exec.clone(), page.id.clone());
+    let reviewed = move |conn: &rusqlite::Connection| {
+        let mut saved = crate::db::workflows::get_workflow(conn, &workflow)?.expect("workflow");
+        saved.enabled = true;
+        saved.pinned = true;
+        saved.steps[0].exec_unmodelled_args_approved = Some(true);
+        crate::db::workflows::update_workflow(conn, &saved)?;
+        let mut exec = crate::db::quick_execs::get_quick_exec(conn, &quick)?.expect("quick exec");
+        exec.unmodelled_args_approved = Some(true);
+        crate::db::quick_execs::update_quick_exec(conn, &exec)?;
+        let sql = "UPDATE live_page_datasets SET current_json = '7' WHERE page_id = ?1";
+        Ok(conn.execute(sql, [&board])?)
+    };
+    assert_eq!(state.db.with_conn(reviewed).await.unwrap(), 1);
+
+    // Only the page moved: everything else stays as it was, enabled and approved.
+    let second = artifact_export("Two", "print(1)", true);
+    let (shown, done) = artifact(&state, &second, Some(IfUnchanged)).await.unwrap();
+    let copy = shown.existing_copy.unwrap();
+    assert!(!copy.to_confirm && copy.dropped.is_empty(), "{copy:?}");
+    assert_eq!(done.artifact.id, page.id);
+    assert_ne!(done.artifact.current_revision_id, page.current_revision_id);
+    assert!(done.disabled.is_empty(), "{:?}", done.disabled);
+    let board = page.id.clone();
+    let value = move |conn: &rusqlite::Connection| {
+        let sql = "SELECT current_json FROM live_page_datasets WHERE page_id = ?1";
+        Ok(conn.query_row(sql, [&board], |row| row.get::<_, String>(0))?)
+    };
+    assert_eq!(state.db.with_conn(value).await.unwrap(), "7");
+    let now = state.db.with_conn(list).await.unwrap();
+    assert_eq!((now.len(), &now[0].id), (1, &beside.id));
+    assert!(now[0].enabled && now[0].pinned);
+    assert_eq!(now[0].steps[0].exec_unmodelled_args_approved, Some(true));
+
+    // A changed script waits for a person; the Quick Exec the export drops stays.
+    // So does a workflow of this Kronn that still runs what the file drops.
+    let (mut ours, called) = (now[0].clone(), exec.clone());
+    (ours.id, ours.name) = ("wf-ours".into(), "Ours too".into());
+    ours.steps.remove(0);
+    let ours = move |conn: &rusqlite::Connection| {
+        assert!(
+            ours.steps[0]
+                .collect_api_data
+                .as_ref()
+                .expect("a source")
+                .sources[0]
+                .quick_exec_id
+                == called
+        );
+        crate::db::workflows::insert_workflow(conn, &ours)
+    };
+    state.db.with_conn(ours).await.unwrap();
+    // Left out of a file by a choice, it is not dropped.
+    let partial = artifact_export("Two", "print(1)", false).replacen(
+        '{',
+        r#"{"cited": [{"id": "qe-origin", "included": false}],"#,
+        1,
+    );
+    let content = partial.clone();
+    let root = page.id.clone();
+    let gone = move |conn: &rusqlite::Connection| {
+        let bundle = serde_json::from_str(&content)?;
+        crate::db::bundle_children::dropped(conn, &root, &bundle, Some(PROJECT))
+    };
+    assert!(state.db.with_conn(gone).await.unwrap().is_empty());
+    let third = artifact_export("Two", "print(2)", false);
+    let (shown, done) = artifact(&state, &third, Some(IfUnchanged)).await.unwrap();
+    assert_eq!(shown.existing_copy.unwrap().dropped[0].id, exec);
+    assert_eq!(done.dropped[0].name, "Disk");
+    assert_eq!(done.disabled, ["Ours too", "Refresh"]);
+    let now = state.db.with_conn(list).await.unwrap();
+    let now = now.into_iter().find(|w| w.id == beside.id).unwrap();
+    assert!(!now.enabled);
+    assert_eq!(now.steps[0].exec_unmodelled_args_approved, None);
+
+    // The review compares with the version that ran.
+    let id = beside.id.clone();
+    let review =
+        move |conn: &rusqlite::Connection| crate::api::workflow_changes::changes_of(conn, &id);
+    let review = state.db.with_conn(review).await.unwrap().unwrap();
+    let steps = &review.resources[0].changes;
+    assert!(
+        steps.iter().any(|change| change
+            .before
+            .as_deref()
+            .is_some_and(|was| was.contains("print(1)"))),
+        "{steps:?}"
+    );
+
+    // Told once. Changed here since: nothing is replaced without a confirmation.
+    change(&state, &beside.id, |workflow| workflow.name = "Ours".into()).await;
+    let fourth = artifact_export("Three", "print(2)", false);
+    let refused = artifact(&state, &fourth, Some(IfUnchanged)).await;
+    assert!(refused.unwrap_err().contains("confirm to replace it"));
+    let (shown, _) = artifact(&state, &fourth, Some(Overwrite)).await.unwrap();
+    let copy = shown.existing_copy.unwrap();
+    assert!(copy.dropped.is_empty());
+    assert_eq!(copy.changed_children, ["Ours"]);
+    assert_eq!(count(&state).await, 2);
+}
+
+/// A definition of the data is part of the Artifact; a value it holds is not.
+#[tokio::test]
+#[serial_test::serial]
+async fn an_artifact_whose_data_is_declared_otherwise_has_changed() {
+    use crate::models::BundleCopyUpdate::{IfUnchanged, Overwrite};
+    let data = tempfile::tempdir().unwrap();
+    crate::core::child_env::set_var("KRONN_DATA_DIR", data.path());
+    let repo = tempfile::tempdir().unwrap();
+    let state = kronn(repo.path()).await;
+    let first = artifact_export("One", "print(1)", false);
+    artifact(&state, &first, None).await.unwrap();
+    let run = |sql: &'static str| {
+        let db = state.db.clone();
+        async move { db.with_conn(move |conn| Ok(conn.execute(sql, [])?)).await }
+    };
+    let second = artifact_export("Two", "print(1)", false);
+    run("UPDATE live_page_datasets SET current_json = '9'")
+        .await
+        .unwrap();
+    let (shown, _) = artifact(&state, &second, Some(IfUnchanged)).await.unwrap();
+    assert!(!shown.existing_copy.unwrap().to_confirm);
+
+    run("UPDATE live_page_datasets SET max_age_days = 3")
+        .await
+        .unwrap();
+    let third = artifact_export("Three", "print(1)", false);
+    let refused = artifact(&state, &third, Some(IfUnchanged)).await;
+    assert!(refused.unwrap_err().contains("confirm to replace it"));
+    artifact(&state, &third, Some(Overwrite)).await.unwrap();
+
+    // A record made before definitions counted stays one of the same copy.
+    use crate::db::repository_bundles::moved;
+    assert!(!moved("html", "html+data") && !moved("html+data", "html+data"));
+    assert!(moved("html+before", "html+data") && moved("other", "html+data"));
+
+    // A dataset of another kind: nothing at all is written.
+    run("UPDATE live_page_datasets SET kind = 'collection'")
+        .await
+        .unwrap();
+    let fourth = artifact_export("Four", "print(4)", false);
+    assert!(artifact(&state, &fourth, Some(Overwrite)).await.is_err());
+    let bundle: serde_json::Value = serde_json::from_str(&fourth).unwrap();
+    let bundle = serde_json::json!({"referenced_artifacts": [bundle["artifact"]]});
+    let check = move |conn: &rusqlite::Connection| {
+        use crate::db::{bundle_children, resource_identities::CopyKind};
+        let page: String = conn.query_row("SELECT id FROM live_pages", [], |row| row.get(0))?;
+        bundle_children::record(conn, "root", CopyKind::Page, "page-origin", &page, true)?;
+        let targets = bundle_children::targets(conn, "root", &bundle, Some(PROJECT))?;
+        assert_eq!(targets.len(), 1);
+        Ok(crate::api::copy_update::check_data(conn, &bundle, &targets).is_err())
+    };
+    assert!(state.db.with_conn(check).await.unwrap());
+}
+
+/// A resource that was already here is another Artifact's too: no update goes through it.
+#[tokio::test]
+#[serial_test::serial]
+async fn an_update_leaves_what_the_import_only_reused() {
+    let data = tempfile::tempdir().unwrap();
+    crate::core::child_env::set_var("KRONN_DATA_DIR", data.path());
+    let repo = tempfile::tempdir().unwrap();
+    let state = kronn(repo.path()).await;
+    let first = artifact_export("One", "print(1)", true);
+    artifact(&state, &first, None).await.unwrap();
+    let forget = |conn: &rusqlite::Connection| {
+        conn.execute("UPDATE quick_execs SET id = 'qe-origin'", [])?;
+        Ok(conn.execute("DELETE FROM bundle_children", [])?)
+    };
+    state.db.with_conn(forget).await.unwrap();
+    let second = artifact_export("Two", "print(1)", true).replace("\"-h\"", "\"-k\"");
+    let update = Some(crate::models::BundleCopyUpdate::Overwrite);
+    // Two resources under one id: the person says which one the page uses.
+    assert!(artifact(&state, &second, update).await.is_err());
+    let args = |conn: &rusqlite::Connection| {
+        Ok(crate::db::quick_execs::get_quick_exec(conn, "qe-origin")?.map(|exec| exec.args))
+    };
+    let args = state.db.with_conn(args).await.unwrap();
+    assert_eq!(args.unwrap(), ["-h"]);
+}
+
+/// What is recorded is what was read, and a resource left out of one file is still the root's.
+#[tokio::test]
+#[serial_test::serial]
+async fn an_export_records_what_it_read_and_keeps_what_it_left_out() {
+    use crate::db::{bundle_children as children, resource_identities::CopyKind};
+    let data = tempfile::tempdir().unwrap();
+    crate::core::child_env::set_var("KRONN_DATA_DIR", data.path());
+    let repo = tempfile::tempdir().unwrap();
+    let state = kronn(repo.path()).await;
+    let first = artifact_export("One", "print(1)", true);
+    let page = artifact(&state, &first, None).await.unwrap().1.artifact.id;
+    let check = move |conn: &rusqlite::Connection| {
+        let row = |kind: &str| {
+            let sql = "SELECT source_id, target_id, created, fingerprint FROM bundle_children
+                       WHERE root_id = ?1 AND kind = ?2";
+            conn.query_row(sql, [page.as_str(), kind], |row| {
+                let text = |at: usize| row.get::<_, String>(at);
+                Ok((text(0)?, text(1)?, row.get::<_, i64>(2)?, text(3)?))
+            })
+        };
+        let (source, workflow, ..) = row("workflow")?;
+        let (_, exec, made, _) = row("quick_exec")?;
+        let held = [(CopyKind::Workflow, workflow.clone())];
+        let read = children::as_read(conn, &held)?;
+        conn.execute("UPDATE workflows SET name = 'Later'", [])?;
+        let first = [(workflow.clone(), source)].into();
+        let mut bundle = serde_json::json!({
+            "referenced_workflows": [{"id": workflow}],
+            "cited": [{"id": exec, "included": false}]});
+        children::record_export(conn, &page, &children::exported(&bundle, &first, &read))?;
+        assert_eq!(row("workflow")?.3, read[0].2);
+        assert_ne!(children::as_read(conn, &held)?[0].2, read[0].2);
+        assert_eq!(row("quick_exec")?.2, made);
+        bundle["cited"] = serde_json::json!([]);
+        children::record_export(conn, &page, &children::exported(&bundle, &first, &read))?;
+        assert_ne!(row("quick_exec")?.2, made);
+        Ok(())
+    };
+    state.db.with_conn(check).await.unwrap();
+}
+
+/// Two updates before a person looks: the review shows both, and the fixed command that changed
+/// runs nowhere meanwhile.
+#[tokio::test]
+async fn a_second_update_joins_the_review_of_the_first() {
+    use crate::models::BundleCopyUpdate::IfUnchanged;
+    let repo = tempfile::tempdir().unwrap();
+    let (a, b) = (origin(repo.path()).await, kronn(repo.path()).await);
+    let exec: crate::models::QuickExec = serde_json::from_value(serde_json::json!({
+        "id": "qe-date", "name": "Date", "icon": "", "description": "", "command": "date", "args": ["-u"], "timeout_secs": 30, "output_format": "text",
+        "project_id": PROJECT,
+        "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z"}))
+    .unwrap();
+    a.db.with_conn(move |conn| crate::db::quick_execs::insert_quick_exec(conn, &exec))
+        .await
+        .unwrap();
+    change(&a, "wf-origin", |workflow| {
+        let step = serde_json::json!({"name": "day", "step_type": {"type": "CollectApiData"},
+            "agent": "ClaudeCode", "prompt_template": "", "mode": {"type": "Normal"},
+            "collect_api_data": {"sources": [{"alias": "day", "quick_exec_id": "qe-date"}]}});
+        workflow.steps.push(serde_json::from_value(step).unwrap());
+    })
+    .await;
+    let copy = import(&b, arriving(&export_of(&a, "wf-origin").await, None))
+        .await
+        .unwrap()
+        .id;
+    change(&b, &copy, |workflow| workflow.enabled = true).await;
+
+    change(&a, "wf-origin", |workflow| {
+        workflow.steps[1].exec_args = vec!["-c".into(), "uptime".into()];
+    })
+    .await;
+    let first = export_of(&a, "wf-origin").await;
+    import(&b, arriving(&first, Some(IfUnchanged)))
+        .await
+        .unwrap();
+    a.db.with_conn(|conn| {
+        let mut exec =
+            crate::db::quick_execs::get_quick_exec(conn, "qe-date")?.expect("the action");
+        exec.args = vec!["-R".into()];
+        crate::db::quick_execs::update_quick_exec(conn, &exec)
+    })
+    .await
+    .unwrap();
+    let second = export_of(&a, "wf-origin").await;
+    import(&b, arriving(&second, Some(IfUnchanged)))
+        .await
+        .unwrap();
+
+    let id = copy.clone();
+    let (kept, exec) =
+        b.db.with_conn(move |conn| {
+            let exec = crate::db::quick_execs::list_quick_execs(conn)?.remove(0);
+            Ok((crate::db::workflow_edits::list(conn, &id)?, exec))
+        })
+        .await
+        .unwrap();
+    let kinds: Vec<_> = kept.iter().map(|edit| edit.kind.as_str()).collect();
+    assert_eq!(kinds, ["workflow", "qe"]);
+    assert_eq!(kept[0].before["steps"][1]["exec_args"][1], "date");
+    assert_eq!(kept[1].before["args"], serde_json::json!(["-u"]));
+    assert_eq!(exec.args, ["-R"]);
+    assert!(crate::core::inline_code::saved_quick_exec_waiting(&exec).is_some());
+    let forgotten =
+        b.db.with_conn(move |conn| {
+            crate::db::workflows::clear_auto_disabled(conn, &copy)?;
+            crate::db::workflow_edits::kept(conn, &copy)
+        })
+        .await
+        .unwrap();
+    assert!(!forgotten);
 }

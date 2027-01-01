@@ -1345,6 +1345,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "365_page_revisions_kept",
         include_str!("sql/365_page_revisions_kept.sql"),
     ),
+    (
+        "366_bundle_children",
+        include_str!("sql/366_bundle_children.sql"),
+    ),
 ];
 
 /// Copy `config.toml` to `config.toml.backup.enc` (owner-only), encrypted whole

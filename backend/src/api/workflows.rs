@@ -2177,16 +2177,6 @@ pub async fn verified_bundle_oid(
     .map_err(|error| error.to_string())
 }
 
-/// How many resources an export carries beside its workflow: their copies are not updated in
-/// place (#953).
-fn carried_beside(envelope: &WorkflowExportEnvelope) -> usize {
-    envelope.referenced_workflows.len()
-        + envelope.referenced_quick_prompts.len()
-        + envelope.referenced_quick_apis.len()
-        + envelope.referenced_quick_execs.len()
-        + envelope.referenced_pages.len()
-}
-
 /// KT-2202 — what `req` brings, as its JSON reads.
 struct WorkflowArrival {
     project_id: Option<String>,
@@ -2222,55 +2212,48 @@ impl WorkflowArrival {
     }
 }
 
-/// KT-2202 — the workflow an import rewrites instead of adding one. Only a person updates, and
-/// only from an export of the workflow alone ([`carried_beside`]).
+/// KT-2313 — the workflow an import rewrites, the copies made beside it, and those its export
+/// no longer holds.
+type CopiesToUpdate = (
+    crate::db::repository_bundles::KnownCopy,
+    crate::db::bundle_children::Targets,
+    Vec<(
+        crate::db::resource_identities::CopyKind,
+        crate::db::bundle_children::Target,
+    )>,
+);
+
+/// KT-2202 — what an import rewrites instead of adding a copy. Only a person updates.
 async fn copy_to_update(
     state: &AppState,
-    envelope: &WorkflowExportEnvelope,
     arrival: &std::sync::Arc<WorkflowArrival>,
     (mode, seen): (crate::models::BundleCopyUpdate, Option<String>),
     by_agent: bool,
-) -> Result<crate::db::repository_bundles::KnownCopy, String> {
+) -> Result<CopiesToUpdate, String> {
     if by_agent {
         return Err("Updating a copy from an export is a human action".into());
-    }
-    let others = carried_beside(envelope);
-    if others > 0 {
-        return Err(format!(
-            "This export also carries {others} sub-workflow(s), Quick Prompt(s), Quick API(s), \
-             Quick Exec(s) or page(s): updating those in place is not supported yet (#953). \
-             Import it as a new copy instead."
-        ));
     }
     let confirmed = mode == crate::models::BundleCopyUpdate::Overwrite;
     let arrival = arrival.clone();
     state
         .db
         .with_read_conn(move |conn| {
-            crate::db::repository_bundles::copy_to_update(
+            use crate::db::{bundle_children, repository_bundles};
+            let copy = repository_bundles::copy_to_update(
                 conn,
                 &arrival.read(),
                 confirmed,
                 seen.as_deref(),
-            )
+            )?;
+            let (root, bundle) = (&copy.target_id, &arrival.bundle);
+            let project = arrival.project_id.as_deref();
+            let targets = bundle_children::targets(conn, root, bundle, project)?;
+            let dropped = bundle_children::dropped(conn, root, bundle, project)?;
+            crate::api::copy_update::check_data(conn, bundle, &targets)?;
+            Ok((copy, targets, dropped))
         })
         .await
         .map_err(|error| error.to_string())
-}
-
-/// An approval a person gave stays with a step whose command lines and scripts an update does
-/// not touch.
-fn keep_approvals(steps: &mut [WorkflowStep], current: &[WorkflowStep]) {
-    for step in steps {
-        let Some(before) = current.iter().find(|known| known.name == step.name) else {
-            continue;
-        };
-        if before.exec_approved_by_trust.is_none()
-            && line_identities(before) == line_identities(step)
-        {
-            step.exec_unmodelled_args_approved = before.exec_unmodelled_args_approved;
-        }
-    }
 }
 
 /// The checkout of the repository carrying a workflow's approved scripts: its
@@ -3689,7 +3672,11 @@ pub(crate) fn approval_review(
             unlisted_approvals: found.unlisted,
             sub_workflow_ids: found.subs,
             disabled_sub_workflow: None,
+            kept_version: false,
         });
+    }
+    for item in items.iter_mut().filter(|item| !item.enabled) {
+        item.kept_version = crate::db::workflow_edits::kept(conn, &item.id)?;
     }
     Ok(items)
 }
@@ -6696,12 +6683,6 @@ pub async fn workflow_export_file(
             let Some(mut root) = crate::db::workflows::get_workflow(conn, &id)? else {
                 return Ok(None);
             };
-            crate::db::repository_bundles::remember_exported(
-                conn,
-                crate::models::ProjectRepositoryResourceKind::Workflow,
-                &root.id,
-                exported_at,
-            )?;
             canonicalize_exported_page_refs(conn, std::slice::from_mut(&mut root))?;
             let known = crate::core::export_report::KnownIds::load(conn)?;
             let all = crate::db::workflows::list_workflows(conn)?;
@@ -6935,6 +6916,22 @@ pub async fn workflow_export_file(
                 })
                 .collect::<anyhow::Result<Vec<_>>>()?;
             pages.sort_by(|a, b| a.id.cmp(&b.id));
+            {
+                use crate::db::resource_identities::CopyKind;
+                let held = bundled.iter().map(|w| (CopyKind::Workflow, w.id.clone()));
+                let held = held
+                    .chain(pages.iter().map(|p| (CopyKind::Page, p.id.clone())))
+                    .chain(qps.iter().map(|q| (CopyKind::QuickPrompt, q.id.clone())))
+                    .chain(qas.iter().map(|q| (CopyKind::QuickApi, q.id.clone())))
+                    .chain(qes.iter().map(|q| (CopyKind::QuickExec, q.id.clone())));
+                crate::db::repository_bundles::remember_exported(
+                    conn,
+                    crate::models::ProjectRepositoryResourceKind::Workflow,
+                    &root.id,
+                    &held.collect::<Vec<_>>(),
+                    exported_at,
+                )?;
+            }
             // KT-2203 — the plugin of each config the steps name travels too.
             let configs = crate::core::connection_import::plugin_config_ids(
                 std::iter::once(&root).chain(&bundled),
@@ -7668,8 +7665,16 @@ pub async fn import_workflow_preview(
             let copy = crate::db::repository_bundles::known_copy(conn, &arrival.read())?;
             let copy = match copy {
                 None => None,
-                Some(copy) => crate::db::workflows::get_workflow(conn, &copy.target_id)?
-                    .map(|known| (known.name, copy)),
+                Some(copy) => {
+                    let dropped = crate::db::bundle_children::dropped(
+                        conn,
+                        &copy.target_id,
+                        &arrival.bundle,
+                        arrival.project_id.as_deref(),
+                    )?;
+                    crate::db::workflows::get_workflow(conn, &copy.target_id)?
+                        .map(|known| (known.name, copy, dropped))
+                }
             };
             Ok((rebind, connections, envelope, copy))
         })
@@ -7684,7 +7689,7 @@ pub async fn import_workflow_preview(
         }
     };
     let (repository, connections, envelope, copy) = repository;
-    let existing_copy = copy.map(|(name, copy)| crate::models::WorkflowImportCopy {
+    let existing_copy = copy.map(|(name, copy, dropped)| crate::models::ImportCopy {
         status: copy.status(),
         to_confirm: copy.to_confirm(),
         seen: copy.seen(),
@@ -7692,7 +7697,8 @@ pub async fn import_workflow_preview(
         name,
         other_origin: copy.other_origin,
         other_identity: copy.other_identity,
-        updatable: carried_beside(&envelope) == 0,
+        changed_children: copy.changed_children,
+        dropped: crate::api::copy_update::shown(&dropped),
     });
     missing_skills.extend(repository.missing);
     let bindings = match crate::core::binding_bundle::plan_pasted(
@@ -7749,6 +7755,7 @@ async fn import_workflow_written(
         Ok(envelope) => envelope,
         Err(error) => return Json(error.response()),
     };
+    use crate::db::resource_identities::CopyKind;
     let source_version = envelope.version;
     let arrival = std::sync::Arc::new(WorkflowArrival::of(&req));
     // KT-2202 — the committed bundle this content is, checked before anything
@@ -7773,11 +7780,10 @@ async fn import_workflow_written(
             }
         },
     };
-    let update_target = match req.update_copy {
+    let update = match req.update_copy {
         None => None,
         Some(mode) => match copy_to_update(
             &state,
-            &envelope,
             &arrival,
             (mode, req.update_seen.clone()),
             crate::core::bridge_token::agent_authored(&bridge, &marker),
@@ -7936,6 +7942,13 @@ async fn import_workflow_written(
     }
 
     let now = Utc::now();
+    // KT-2313 — an update gives each resource the id of its copy: links and runs stay.
+    let copy_id = |kind: CopyKind, source: &str| {
+        let known = update
+            .as_ref()
+            .and_then(|(_, targets, _)| targets.get(&(kind, source.to_owned())));
+        known.map_or_else(|| Uuid::new_v4().to_string(), |target| target.id.clone())
+    };
 
     // QP remap (source → fresh). The export bundles QPs referenced anywhere in
     // the graph (root + children), so a step pointing to an unbundled QP fails.
@@ -7954,7 +7967,7 @@ async fn import_workflow_written(
             );
         }
         let old_id = qp.id.clone();
-        let new_id = Uuid::new_v4().to_string();
+        let new_id = copy_id(CopyKind::QuickPrompt, &old_id);
         qp_id_remap.insert(old_id, new_id.clone());
         qp.id = new_id;
         qp.project_id = req.project_id.clone();
@@ -7967,7 +7980,7 @@ async fn import_workflow_written(
     let mut qas_to_insert: Vec<QuickApi> = Vec::with_capacity(envelope.referenced_quick_apis.len());
     for mut qa in envelope.referenced_quick_apis {
         let old_id = qa.id.clone();
-        let new_id = Uuid::new_v4().to_string();
+        let new_id = copy_id(CopyKind::QuickApi, &old_id);
         qa_id_remap.insert(old_id, new_id.clone());
         qa.id = new_id;
         qa.project_id = req.project_id.clone();
@@ -8007,7 +8020,7 @@ async fn import_workflow_written(
             );
         }
         let old_id = qe.id.clone();
-        let new_id = Uuid::new_v4().to_string();
+        let new_id = copy_id(CopyKind::QuickExec, &old_id);
         qe_id_remap.insert(old_id, new_id.clone());
         qe.id = new_id;
         qe.project_id = req.project_id.clone();
@@ -8024,7 +8037,7 @@ async fn import_workflow_written(
     for exported_page in envelope.referenced_pages {
         let old_id = exported_page.id.clone();
         let old_slug = exported_page.slug.clone();
-        let page_id = Uuid::new_v4().to_string();
+        let page_id = copy_id(CopyKind::Page, &old_id);
         let revision_id = Uuid::new_v4().to_string();
         page_id_remap.insert(old_id.clone(), page_id.clone());
         page_id_remap.insert(old_slug.clone(), page_id.clone());
@@ -8072,10 +8085,10 @@ async fn import_workflow_written(
     // Workflow id remap: a fresh id for every workflow in the bundle.
     let mut wf_id_remap: std::collections::HashMap<String, String> = Default::default();
     for w in &all_wfs {
-        wf_id_remap.insert(w.id.clone(), Uuid::new_v4().to_string());
+        wf_id_remap.insert(w.id.clone(), copy_id(CopyKind::Workflow, &w.id));
     }
     // KT-2202 — an update keeps the copy's id: its runs and links stay.
-    if let Some(target) = &update_target {
+    if let Some((target, _, _)) = &update {
         wf_id_remap.insert(all_wfs[0].id.clone(), target.target_id.clone());
     }
     let root_new_id = wf_id_remap[&all_wfs[0].id].clone();
@@ -8402,11 +8415,11 @@ async fn import_workflow_written(
     let imported_pages = pages_to_insert;
     let rebind_project = req.project_id.clone();
     let root_id_for_return = root_new_id;
+    let revisions_kept = state.config.read().await.server.page_revisions_kept;
     let content = req.content.clone();
     // KT-2206 — the next imports of this file know every copy this one made
     // (none for a clone, which keeps calling the originals). A page is
     // recorded by its id, never by the slug `page_id_remap` also maps.
-    use crate::db::resource_identities::CopyKind;
     let made_copies: Vec<(CopyKind, String, String)> = if req.keep_pasted == Some(true) {
         Vec::new()
     } else {
@@ -8438,7 +8451,16 @@ async fn import_workflow_written(
         .with_conn(move |connection| {
             let tx = connection.unchecked_transaction()?;
             let conn = &tx;
-            if let Some(target) = &update_target {
+            // The copies this update rewrites; every other resource is added.
+            let rewritten: std::collections::HashSet<&str> = update
+                .iter()
+                .flat_map(|(root, beside, _)| {
+                    let beside = beside.values().map(|target| target.id.as_str());
+                    beside.chain([root.target_id.as_str()])
+                })
+                .collect();
+            let mut written = crate::api::copy_update::Written::default();
+            if let Some((target, _, _)) = &update {
                 crate::db::repository_bundles::recheck(conn, &arrival.read(), target)?;
             }
             let copy_scope =
@@ -8462,6 +8484,10 @@ async fn import_workflow_written(
                         conn, &mut qp,
                     )?,
                 );
+                if rewritten.contains(qp.id.as_str()) {
+                    crate::api::copy_update::update_quick_prompt(conn, qp, &mut written)?;
+                    continue;
+                }
                 let qp = &qp;
                 crate::db::quick_prompts::insert_quick_prompt(conn, qp)?;
                 crate::core::resource_refs::disable_workflows_naming(
@@ -8485,6 +8511,10 @@ async fn import_workflow_written(
                     &connections,
                 );
                 connection_notes.extend(crate::core::connection_import::quick_api_note(conn, &qa)?);
+                if rewritten.contains(qa.id.as_str()) {
+                    crate::api::copy_update::update_quick_api(conn, qa, &mut written)?;
+                    continue;
+                }
                 crate::db::quick_apis::insert_quick_api(conn, &qa)?;
                 crate::core::resource_refs::disable_workflows_naming(
                     conn,
@@ -8500,6 +8530,16 @@ async fn import_workflow_written(
                 )?;
             }
             for qe in &qes {
+                if rewritten.contains(qe.id.as_str()) {
+                    crate::api::copy_update::update_quick_exec(
+                        conn,
+                        qe.clone(),
+                        false,
+                        &mut written,
+                    )?;
+                    continue;
+                }
+                written.added_quick_exec(qe);
                 crate::db::quick_execs::insert_quick_exec(conn, qe)?;
                 crate::core::resource_refs::disable_workflows_naming(
                     conn,
@@ -8539,51 +8579,46 @@ async fn import_workflow_written(
                     &w,
                     &connection_plugins,
                 )?);
-                let updated = update_target
-                    .as_ref()
-                    .is_some_and(|target| target.target_id == w.id);
-                if updated {
-                    // What this Kronn alone decides stays; the definition is the file's.
-                    let current = crate::db::workflows::get_workflow(conn, &w.id)?
-                        .ok_or_else(|| anyhow::anyhow!("The copy to update no longer exists"))?;
-                    w.created_at = current.created_at;
-                    w.pinned = current.pinned;
-                    w.retention = current.retention;
-                    keep_approvals(&mut w.steps, &current.steps);
-                    keep_approvals(&mut w.on_failure, &current.on_failure);
-                    if !crate::db::workflows::update_workflow_by(
-                        conn,
-                        &w,
-                        &crate::models::WorkflowAuthor::import(),
-                    )? {
-                        anyhow::bail!("The copy to update no longer exists");
-                    }
+                if rewritten.contains(w.id.as_str()) {
+                    w = crate::api::copy_update::update_workflow(conn, w, &mut written)?;
                 } else {
+                    written.added_workflow(&w);
                     crate::db::workflows::insert_workflow_by(
                         conn,
                         &w,
                         &crate::models::WorkflowAuthor::import(),
                     )?;
+                    crate::db::workflows::mark_auto_disabled(
+                        conn,
+                        &w.id,
+                        AutoDisableReason::Imported,
+                        "import",
+                        &format!("imported from the file of « {bundle_name} »"),
+                    )?;
                 }
-                crate::db::workflows::mark_auto_disabled(
-                    conn,
-                    &w.id,
-                    AutoDisableReason::Imported,
-                    "import",
-                    &if updated {
-                        format!("updated from the file of « {bundle_name} »")
-                    } else {
-                        format!("imported from the file of « {bundle_name} »")
-                    },
-                )?;
                 if w.id == root_id_for_return {
                     root_out = Some(w);
                 }
             }
             // Last: storing a page reads the targets of its buttons.
+            let mut revised = Vec::new();
             for ((mut page, mut revision, datasets), files) in
                 imported_pages.into_iter().zip(page_files)
             {
+                if rewritten.contains(page.id.as_str()) {
+                    let rewrite = crate::api::copy_update::PageUpdate {
+                        title: &page.title,
+                        html: &revision.html,
+                        files: &files,
+                        media: revision.media,
+                        agent: revision.created_by_agent.as_deref(),
+                        datasets: &datasets,
+                        embed_origins: None,
+                    };
+                    crate::api::copy_update::update_page(conn, &page.id, &rewrite)?;
+                    revised.push(page.id);
+                    continue;
+                }
                 revision.files = crate::db::page_files::receive_exported(&files)?;
                 if crate::db::live_pages::get_live_page(conn, &page.slug)?.is_some() {
                     page.slug = format!("{}-{}", page.slug, &page.id[..8]);
@@ -8592,9 +8627,27 @@ async fn import_workflow_written(
                     conn, &page, &revision, &datasets, None,
                 )?;
             }
-            let root_out = root_out.ok_or_else(|| {
+            let mut root_out = root_out.ok_or_else(|| {
                 anyhow::anyhow!("The root workflow could not be found after import.")
             })?;
+            for (kind, source, copy) in &made_copies {
+                if *copy == root_out.id {
+                    continue;
+                }
+                let created = !rewritten.contains(copy.as_str());
+                let root = &root_out.id;
+                crate::db::bundle_children::record(conn, root, *kind, source, copy, created)?;
+            }
+            let mut summary = None;
+            if let Some((_, _, dropped)) = &update {
+                use crate::api::copy_update;
+                let mut disabled =
+                    copy_update::set_aside(conn, &root_out.id, dropped, &bundle_name)?;
+                disabled.extend(copy_update::settle(conn, written, &bundle_name)?);
+                summary = copy_update::summary(&disabled, dropped);
+                root_out = crate::db::workflows::get_workflow(conn, &root_out.id)?
+                    .ok_or_else(|| anyhow::anyhow!("The copy to update no longer exists"))?;
+            }
             crate::db::export_readmes::keep(conn, "workflow", &root_out.id, &content)?;
             crate::core::connection_names::keep(conn, &content, &written_copies, &connections)?;
             if let Some((origin, import_project_id, oid)) = &bundle_origin {
@@ -8615,11 +8668,12 @@ async fn import_workflow_written(
                 &arrival.bundle,
             )?;
             tx.commit()?;
-            Ok((root_out, connection_notes))
+            crate::api::copy_update::pages_saved(connection, &revised, revisions_kept);
+            Ok((root_out, connection_notes, summary))
         })
         .await
     {
-        Ok((w, connection_notes)) => {
+        Ok((w, connection_notes, summary)) => {
             // KT-2212 — each bundled Quick Exec an agent imported waits for a
             // human: its activation card goes to the agent's room, as for a
             // Quick Exec the agent saves itself.
@@ -8634,6 +8688,7 @@ async fn import_workflow_written(
             }
             let notice = missing_notice
                 .into_iter()
+                .chain(summary)
                 .chain(connection_notes.iter().map(|note| note.message.clone()))
                 .collect::<Vec<_>>()
                 .join("\n");

@@ -1191,7 +1191,7 @@ export type ArtifactImportApiReview = { method: string | null, endpoint: string,
 
 export type ArtifactImportChoice = { kind: ArtifactResourceKind, source_id: string, action: ArtifactImportAction, target_id: string | null, };
 
-export type ArtifactImportDisposition = "create" | "reuse" | "conflict";
+export type ArtifactImportDisposition = "create" | "reuse" | "update" | "conflict";
 
 export type ArtifactImportEmbedOrigin = { origin: string,
 /**
@@ -1201,7 +1201,7 @@ already_allowed: boolean, };
 
 export type ArtifactImportEntry = { kind: ArtifactResourceKind, source_id: string, name: string, disposition: ArtifactImportDisposition, existing_id: string | null,
 /**
- * UI translation key suffix: missing, identical, changed, retargeted, chosen.
+ * UI translation key suffix: missing, identical, changed, retargeted, chosen, update.
  */
 reason: string, quick_exec?: ArtifactImportExecReview, quick_api?: ArtifactImportApiReview,
 /**
@@ -1210,7 +1210,13 @@ reason: string, quick_exec?: ArtifactImportExecReview, quick_api?: ArtifactImpor
  */
 suggested_name?: string, };
 
-export type ArtifactImportExecReview = { command: string, args: Array<string>, approved: boolean, };
+export type ArtifactImportExecLine = { command: string, args: Array<string>, };
+
+export type ArtifactImportExecReview = { command: string, args: Array<string>, approved: boolean,
+/**
+ * The line an update replaces.
+ */
+previous?: ArtifactImportExecLine, };
 
 /**
  * KT-2324 — the name a created Artifact or workflow takes instead of the
@@ -1240,7 +1246,11 @@ connections: Array<ConnectionImportNeed>,
  * KT-2206 — ids of bundled objects pasted in a step's text (a script,
  * a prompt, a JsonData payload) that the import rewrites to the copies.
  */
-pasted_ids_replaced: number, };
+pasted_ids_replaced: number,
+/**
+ * KT-2313 — the copy of this Artifact already here.
+ */
+existing_copy?: ImportCopy, };
 
 export type ArtifactImportRequest = { content: string, project_id?: string | null, choices?: Array<ArtifactImportChoice>,
 /**
@@ -1274,7 +1284,16 @@ bundle_origin?: RepositoryBundleOrigin,
  * KT-2324 — the names the created Artifact and workflows take; a created
  * resource left out keeps the file's name.
  */
-names?: Array<ArtifactImportName>, };
+names?: Array<ArtifactImportName>,
+/**
+ * KT-2313 — rewrites the copy this Kronn already has of the Artifact, and those the
+ * import made beside it, instead of adding new ones.
+ */
+update_copy?: BundleCopyUpdate,
+/**
+ * With `update_copy`, to import: `existing_copy.seen` of the preview.
+ */
+update_seen?: string, };
 
 export type ArtifactImportResult = { artifact: LivePage, entries: Array<ArtifactImportEntry>, skills: Array<SkillImportDecision>,
 /**
@@ -1302,7 +1321,15 @@ connection_notes: Array<ConnectionImportNote>,
  * an id a text names that a directive and a profile received apart
  * (KT-1843).
  */
-warnings: Array<ArtifactImportWarning>, };
+warnings: Array<ArtifactImportWarning>,
+/**
+ * The workflows this update disabled: a person reviews what changed (KT-2313).
+ */
+disabled: Array<string>,
+/**
+ * What the export no longer holds, disabled and left to delete.
+ */
+dropped: Array<ImportDropped>, };
 
 export type ArtifactImportWarning = { kind: string, id: string, };
 
@@ -2119,7 +2146,11 @@ sub_workflow_ids: Array<string>,
  * KT-2339 — for a schedule Kronn paused, the disabled sub-workflow its
  * runs stop on, read at the listing.
  */
-disabled_sub_workflow?: DisabledSubWorkflow, };
+disabled_sub_workflow?: DisabledSubWorkflow,
+/**
+ * The version a person last had is kept: the review shows what changed since.
+ */
+kept_version?: boolean, };
 
 /**
  * Auto-trigger regex buckets declared in a skill's frontmatter YAML.
@@ -6908,9 +6939,44 @@ export type ImportBundlePreview = { bundle_id: string, already_imported: boolean
  */
 legacy: boolean, plugins: Array<ImportPreviewPlugin>, };
 
+/**
+ * The workflow or the Artifact of this Kronn an import is of (KT-2202).
+ */
+export type ImportCopy = { id: string, name: string, status: ProjectRepositoryResourceStatus,
+/**
+ * Updating it replaces something: the person confirms first.
+ */
+to_confirm: boolean,
+/**
+ * Sent back to update it: void once it, or the one an import finds, is another.
+ */
+seen: string,
+/**
+ * Where the copy comes from when it is not where this export does: the path of a
+ * repository bundle, empty for a file.
+ */
+other_origin?: string,
+/**
+ * The export at this path is now of another one.
+ */
+other_identity: boolean,
+/**
+ * The copies made beside it that changed here: an update replaces them too.
+ */
+changed_children: Array<string>,
+/**
+ * What an import made beside it and the export no longer holds (#953).
+ */
+dropped: Array<ImportDropped>, };
+
 export type ImportDiscussionReport = { discussion_id: string, source_discussion_id: string, already_imported: boolean, imported_messages: number, imported_attachments: number, imported_revision_events: number, imported_tasks: number, imported_task_events: number, warnings: Array<string>, conflicts: Array<string>, };
 
 export type ImportDiscussionRequest = { content: string, project_id?: string | null, };
+
+/**
+ * A copy its export no longer holds. An update disables it; only a person deletes it.
+ */
+export type ImportDropped = { kind: ArtifactResourceKind, id: string, name: string, };
 
 export type ImportPluginBundleReport = { bundle_id: string, already_imported: boolean, imported_config_ids: Array<string>,
 /**
@@ -17131,32 +17197,6 @@ texts: { [key in string]: string }, revisions: Array<ArchivedWorkflowRevision>,
 seal?: string, };
 
 /**
- * The workflow of this Kronn an import is of (KT-2202).
- */
-export type WorkflowImportCopy = { id: string, name: string, status: ProjectRepositoryResourceStatus,
-/**
- * Updating it replaces something: the person confirms first.
- */
-to_confirm: boolean,
-/**
- * Sent back to update it: void once it, or the one an import finds, is another.
- */
-seen: string,
-/**
- * Where the copy comes from when it is not where this export does: the path of a
- * repository bundle, empty for a file.
- */
-other_origin?: string,
-/**
- * The export at this path is now of another workflow.
- */
-other_identity: boolean,
-/**
- * `false` when the export carries other resources: only a new copy then (#953).
- */
-updatable: boolean, };
-
-/**
  * What `POST /api/workflows/import` would do with the file's skills
  * (KT-1446), for the import dialog.
  */
@@ -17182,7 +17222,7 @@ pasted_ids_replaced: number,
 /**
  * KT-2202 — the copy of this workflow already here.
  */
-existing_copy?: WorkflowImportCopy, };
+existing_copy?: ImportCopy, };
 
 /**
  * Which projects a multi-project workflow serves (KT-851).

@@ -91,6 +91,10 @@ pub struct AutoDisabledWorkflow {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub disabled_sub_workflow: Option<DisabledSubWorkflow>,
+    /// The version a person last had is kept: the review shows what changed since.
+    #[serde(default)]
+    #[ts(optional, as = "Option<bool>")]
+    pub kept_version: bool,
 }
 
 /// A disabled workflow that a step runs as a sub-workflow (KT-2339).
@@ -3646,10 +3650,10 @@ pub enum BundleCopyUpdate {
     Overwrite,
 }
 
-/// The workflow of this Kronn an import is of (KT-2202).
+/// The workflow or the Artifact of this Kronn an import is of (KT-2202).
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[ts(export)]
-pub struct WorkflowImportCopy {
+pub struct ImportCopy {
     pub id: String,
     pub name: String,
     pub status: super::ProjectRepositoryResourceStatus,
@@ -3662,10 +3666,12 @@ pub struct WorkflowImportCopy {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub other_origin: Option<String>,
-    /// The export at this path is now of another workflow.
+    /// The export at this path is now of another one.
     pub other_identity: bool,
-    /// `false` when the export carries other resources: only a new copy then (#953).
-    pub updatable: bool,
+    /// The copies made beside it that changed here: an update replaces them too.
+    pub changed_children: Vec<String>,
+    /// What an import made beside it and the export no longer holds (#953).
+    pub dropped: Vec<ImportDropped>,
 }
 
 /// What `POST /api/workflows/import` would do with the file's skills
@@ -3690,7 +3696,16 @@ pub struct WorkflowImportPreview {
     /// KT-2202 — the copy of this workflow already here.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
-    pub existing_copy: Option<WorkflowImportCopy>,
+    pub existing_copy: Option<ImportCopy>,
+}
+
+/// A copy its export no longer holds. An update disables it; only a person deletes it.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ImportDropped {
+    pub kind: super::ArtifactResourceKind,
+    pub id: String,
+    pub name: String,
 }
 
 /// 0.6.0 UX pass — optional payload for `POST /api/workflows/:id/trigger`.

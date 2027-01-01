@@ -42,6 +42,7 @@ Release notes for 0.9.3 and earlier are available in the
 - Workflows: every save is kept as a version, with who made it. The Versions panel of a workflow compares one with the version before it or with the present one, script by script, and puts it back; a run says which version it executed, sub-workflows included. Approvals withdrawn since never come back with an old version. Agents read them with `workflow_get({revision})`. How many are kept is in Settings › System › Database. (KT-2522, #1237)
 - Exports: a workflow, an Artifact, a Quick Prompt, a Quick API or a Quick Exec is exported as a ZIP of readable files: each script, prompt and page file on its own, and a README that explains it, where your own text is kept. An import takes the ZIP, its folder, or the single file of before. (KT-2202, #799)
 - Exports: a workflow that comes back updates the one you already have, whatever its name or its folder became. Kronn asks before replacing a change of yours, and an unchanged script keeps its approval. (KT-2202, #799)
+- Exports: an Artifact updates from its file or from the repository too, where it is, with the workflows and Quick objects that came with it. Its data stays, and a workflow stays enabled unless one of its commands changed: the review then shows what changed since the version you had running. What the file no longer holds is listed, for you to delete. (KT-2313, #953)
 - Exports name connections by plugin and name. Each Kronn keeps the connection it chose for each name, and the import lists the repository scripts it needs. (KT-2202, #799)
 - Repository: resources are published as folders of readable files, in the folder you choose, by hand or at each save. An export already in the repository is written again where it sits; a change nobody committed is never replaced. (KT-2202, #799)
 - Backup: the full export carries the Artifacts, with their revisions, files, data and shared save, and the history of workflows. An import adds the Artifacts that are missing and leaves those already here as they are. Runs, launched actions, and the log of publications are not part of it. (#1495)
@@ -61,6 +62,7 @@ Release notes for 0.9.3 and earlier are available in the
 - Media: a command-line agent is told when what it asked for is done, with the exact count, and its request no longer reaches the joined agents as a message of the user. (KT-2760)
 - Two sentences no longer contradict the screen: the review of disabled workflows, and the discussion search when messages match. (KT-2759)
 - Media: in the model list of the generation form, the search icon no longer covers the name. (KT-2763)
+- Automation: « New API quick action », clicked while the plugins still load, opens the form once they are read. It used to answer that no API plugin existed.
 
 ## [0.15.5] - 2026-12-30
 

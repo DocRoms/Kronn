@@ -81,7 +81,7 @@ pub fn upsert_at(
 
 /// KT-2206 — the kind of a local object an import may record as the copy of
 /// an object its file carried, and the table that holds it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum CopyKind {
     Workflow,
     QuickPrompt,
@@ -112,7 +112,7 @@ impl CopyKind {
 
     /// The project of the live object `id`: `None` when it no longer exists,
     /// `Some(None)` for a global one.
-    fn project_of(self, conn: &Connection, id: &str) -> Result<Option<Option<String>>> {
+    pub fn project_of(self, conn: &Connection, id: &str) -> Result<Option<Option<String>>> {
         let sql = match self {
             CopyKind::Workflow => "SELECT project_id FROM workflows WHERE id = ?1",
             CopyKind::QuickPrompt => "SELECT project_id FROM quick_prompts WHERE id = ?1",

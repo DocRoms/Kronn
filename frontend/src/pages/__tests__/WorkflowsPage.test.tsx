@@ -3997,7 +3997,7 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
   });
 
   describe('KT-2202 — a workflow already here', () => {
-    const copy = { id: 'wf-here', name: 'Ours', status: 'conflict', to_confirm: true, other_origin: '', other_identity: false, updatable: true, seen: 'as-shown' };
+    const copy = { id: 'wf-here', name: 'Ours', status: 'conflict', to_confirm: true, other_origin: '', other_identity: false, changed_children: [], dropped: [], seen: 'as-shown' };
     const content = JSON.stringify({ kind: 'kronn.workflow', version: 4, workflow: { name: 'Nightly', steps: [] } });
     const sent = { content, project_id: null, skill_choices: [], connection_choices: [] };
     const openFile = async (existing_copy: object) => {
@@ -4034,12 +4034,12 @@ describe('workflow launch modal + disabled-state UX (0.8.11)', () => {
       await waitFor(() => expect(mockWorkflowsApi.importWorkflow).toHaveBeenCalledWith(sent));
     });
 
-    it('gets a new copy when the export carries other resources', async () => {
-      const block = await openFile({ ...copy, updatable: false });
-      expect(within(block).queryByRole('radio')).not.toBeInTheDocument();
-      expect(block).toHaveTextContent('nouvelle copie');
-      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Importer' })); });
-      await waitFor(() => expect(mockWorkflowsApi.importWorkflow).toHaveBeenCalledWith(sent));
+    it('says what the file no longer holds, and leaves deleting it to the person', async () => {
+      const dropped = [{ kind: 'quick_exec', id: 'qe-old', name: 'Disk' }];
+      const block = await openFile({ ...copy, status: 'repository_newer', to_confirm: false, dropped });
+      expect(block).toHaveTextContent('Disk');
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Mettre à jour la copie' })); });
+      expect(await screen.findByTestId('import-dropped')).toHaveTextContent('Disk');
     });
   });
 

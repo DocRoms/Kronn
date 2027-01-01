@@ -9966,8 +9966,8 @@ files: Vec::new(), media: false, };
             Some(serde_json::json!({"a": 2}))
         );
         assert!(
-            !now.enabled,
-            "an update disables the copy, as an import does"
+            now.enabled,
+            "an update that runs nothing new leaves the copy enabled"
         );
         assert!(now.pinned);
         assert_eq!(now.steps[0].exec_approved_by_trust, None);
@@ -10017,39 +10017,37 @@ files: Vec::new(), media: false, };
         );
     }
 
-    /// A bundle that also carries a Quick Prompt is never updated in place:
-    /// its copies are not recorded yet (#953).
+    /// #953 — what the repository adds beside the workflow is added here, then follows it.
     #[tokio::test]
     #[serial_test::serial]
-    async fn an_update_of_a_bundle_carrying_other_resources_is_refused() {
+    async fn an_update_adds_what_the_bundle_now_carries_then_rewrites_it() {
+        use crate::models::BundleCopyUpdate::IfUnchanged;
         let _data_dir = isolate_config_dir();
         let state = test_state();
         let root = bundle_repository();
         seed_project(&state, mk_project("p-bundles", root.path())).await;
-        let copy = import_nightly(&state, None, None).await.data.unwrap();
-        let mut bundle: serde_json::Value =
-            serde_json::from_str(&workflow_bundle("Nightly triage", 2)).unwrap();
-        bundle["referenced_quick_prompts"] = serde_json::json!([{
-            "id": "qp-source", "name": "Summarise", "icon": "📝", "prompt_template": "Summarise {{x}}",
-            "variables": [], "agent": "ClaudeCode", "project_id": null, "skill_ids": [],
-            "created_at": "2026-12-01T00:00:00Z", "updated_at": "2026-12-01T00:00:00Z"
-        }]);
-        write(root.path(), NIGHTLY, &bundle.to_string());
-        git(root.path(), &["commit", "-q", "-am", "with a prompt"]);
-
-        let refused = import_nightly(
-            &state,
-            Some(crate::models::BundleCopyUpdate::Overwrite),
-            None,
-        )
-        .await;
-        assert!(!refused.success);
-        let error = refused.error.unwrap();
-        assert!(error.contains("#953"), "{error}");
-        assert_eq!(
-            workflow_now(&state, &copy.id).await.steps[0].json_data_payload,
-            Some(serde_json::json!({"a": 1}))
-        );
+        import_nightly(&state, None, None).await.data.unwrap();
+        let mut ids = Vec::new();
+        for text in ["Summarise {{x}}", "Sum up {{x}}"] {
+            let mut bundle: serde_json::Value =
+                serde_json::from_str(&workflow_bundle("Nightly triage", 2)).unwrap();
+            bundle["referenced_quick_prompts"] = serde_json::json!([{
+                "id": "qp-source", "name": "Summarise", "icon": "📝", "prompt_template": text,
+                "variables": [], "agent": "ClaudeCode", "project_id": null, "skill_ids": [],
+                "created_at": "2026-12-01T00:00:00Z", "updated_at": "2026-12-01T00:00:00Z"
+            }]);
+            write(root.path(), NIGHTLY, &bundle.to_string());
+            git(root.path(), &["commit", "-q", "-am", text]);
+            let updated = import_nightly(&state, Some(IfUnchanged), None).await;
+            assert!(updated.success, "{:?}", updated.error);
+            let list =
+                |conn: &rusqlite::Connection| crate::db::quick_prompts::list_quick_prompts(conn);
+            let prompts = state.db.with_conn(list).await.unwrap();
+            assert_eq!(prompts.len(), 1);
+            assert_eq!(prompts[0].prompt_template, text);
+            ids.push(prompts[0].id.clone());
+        }
+        assert_eq!(ids[0], ids[1]);
     }
 
     /// An origin that names no bundle of that kind fails the import: nothing

@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { I18nProvider } from '../../lib/I18nContext';
 import { WorkflowsPage } from '../WorkflowsPage';
 import { expectOnePrimary } from '../../test/onePrimary';
-import { quickExecs as quickExecsApi } from '../../lib/api';
+import { mcps, quickExecs as quickExecsApi } from '../../lib/api';
 import type { QuickExec, QuickPrompt, Workflow, WorkflowSummary } from '../../types/generated';
 
 // KT-2326, KT-2329 — Automation behaves as the other collections: an empty type
@@ -127,8 +127,21 @@ describe('WorkflowsPage — empty types (KT-2326)', () => {
     const dialog = screen.getByRole('dialog', { name: 'Créer ou importer' });
     fireEvent.click(within(dialog).getByRole('button', { name: /Nouvelle action rapide API/ }));
     const viewer = document.querySelector('.automation-viewer') as HTMLElement;
-    fireEvent.click(within(viewer).getByRole('button', { name: 'Configurer un plugin →' }));
+    fireEvent.click(await within(viewer).findByRole('button', { name: 'Configurer un plugin →' }));
     expect(onNavigateMcp).toHaveBeenCalledOnce();
+  });
+
+  it('opens the Quick API form for a click made while the plugins load', async () => {
+    let answer: (overview: unknown) => void = () => {};
+    vi.mocked(mcps.overview).mockReturnValueOnce(new Promise(resolve => { answer = resolve; }) as never);
+    await renderPage();
+    fireEvent.click(within(document.querySelector('.collection-shell-titlebar') as HTMLElement).getByRole('button', { name: 'Créer ou importer' }));
+    const option = within(screen.getByRole('dialog', { name: 'Créer ou importer' })).getByRole('button', { name: /Nouvelle action rapide API/ });
+    expect(option).not.toHaveTextContent('Configurez');
+    fireEvent.click(option);
+    expect(document.querySelector('.qp-form')).toBeNull();
+    await act(async () => answer({ servers: [{ id: 'crm', name: 'CRM', api_spec: { endpoints: [] } }], configs: [{ id: 'cfg', server_id: 'crm' }] }));
+    expect(document.querySelector('.qp-form')).not.toBeNull();
   });
 });
 

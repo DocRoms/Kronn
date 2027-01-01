@@ -166,13 +166,13 @@ keep calling the originals.
 [src: file: backend/src/db/resource_identities.rs#import_copies]
 [src: file: backend/src/api/artifact_portability.rs#export_bundle_masked]
 [src: file: backend/src/api/artifact_portability/import.rs#remap_value_counted]
-[src: file: backend/src/api/artifact_portability/import.rs:1067-1070#identical]
+[src: file: backend/src/api/artifact_portability/import.rs:1176-1179#identical]
 [src: file: frontend/src/components/ExportCitedDialog.tsx#ExportCitedDialog]
 [src: file: frontend/src/hooks/useExportFile.tsx#rebuild]
 [src: file: backend/scripts/disc-introspection-mcp.py#call_workflow_clone]
-[src: file: backend/src/api/artifact_portability/import.rs:810-812#approved_quick_exec_ids]
-[src: file: backend/src/api/artifact_portability/import.rs:1229-1231#digest]
-[src: file: frontend/src/components/ArtifactImportDialog.tsx:109#setApprovedExecIds]
+[src: file: backend/src/api/artifact_portability/import.rs:887-889#approved_quick_exec_ids]
+[src: file: backend/src/api/artifact_portability/import.rs:1369-1371#digest]
+[src: file: frontend/src/components/ArtifactImportDialog.tsx:116#setApprovedExecIds]
 
 An export carries no dataset values. A file exported before #273 still does:
 its imported snapshots retain the publisher's values, including any identity a
@@ -183,7 +183,7 @@ When an Artifact uses such a dataset for a personal default, recollect using the
 recipient's configured connection and reopen the Artifact before checking that
 default; do not infer the viewer from an imported identity snapshot.
 [src: file: backend/src/api/artifact_portability.rs:154-158#has_current]
-[src: file: backend/src/api/artifact_portability/import.rs:1437#initial]
+[src: file: backend/src/api/artifact_portability/import.rs:1599#initial]
 [src: file: frontend/src/lib/live-page-sandbox.ts#runtimeData]
 
 Configured connections, their stored credentials, agent-library entries and
@@ -241,7 +241,7 @@ datasets, points, origin mappings and the library activation commit in one
 SQLite transaction; an error rolls everything back. Origin mappings identify
 earlier imported copies without overwriting their source or local definitions.
 [src: file: backend/src/lib.rs:1364-1373#artifact_portability]
-[src: file: backend/src/api/artifact_portability/import.rs:1823-1825#preview_digest]
+[src: file: backend/src/api/artifact_portability/import.rs:2088-2099#preview_digest]
 [src: file: backend/src/db/sql/188_artifact_import_origins.sql:4-9#artifact_import_origins]
 
 ## Status
@@ -1137,7 +1137,7 @@ revision with `content_changed: false`, updates `last_published_at`, and
 leaves the revision, the ledger and the datasets (their `updated_at`
 included) untouched: a dataset's "last write" is the last write that changed
 it.
-`[src: file: backend/src/db/live_pages.rs:1202-1213#data_revision]`
+`[src: file: backend/src/db/live_pages.rs:1213-1224#data_revision]`
 Dedupe keys make replayed append writes
 idempotent. Retention is enforced in the same transaction with `max_points`
 and optional `max_age_days`; the initial implementation deletes the oldest raw
@@ -1410,7 +1410,7 @@ Quick APIs, Quick Execs, root and child workflows. A late validation or SQL
 failure rolls everything back and preserves existing resources. The Artifact
 creation helper accepts the caller's transaction; starting and committing a
 separate Artifact transaction inside an import would break this guarantee.
-[src: file: backend/src/api/workflows.rs:8591-8593#create_live_page_in_transaction]
+[src: file: backend/src/api/workflows.rs:8621-8623#create_live_page_in_transaction]
 [src: file: backend/src/db/live_pages.rs#create_live_page_in_transaction]
 
 Kronn-bundled declarative charts are the default. Custom JavaScript and D3 are
@@ -1670,11 +1670,11 @@ for the final update. If that update fails once the import committed (the list
 changed meanwhile, the configuration cannot be saved), the result lists those
 sites in `not_allowed_embed_origins` with `embed_origins_error`, and the dialog
 says so before opening the Artifact.
-[src: file: frontend/src/components/ArtifactImportDialog.tsx:266#embed_origins]
+[src: file: frontend/src/components/ArtifactImportDialog.tsx:292#embed_origins]
 [src: file: backend/src/api/artifact_portability/import.rs#origins_to_allow]
-[src: file: backend/src/api/artifact_portability/import.rs:1877-1882#apply_changes]
+[src: file: backend/src/api/artifact_portability/import.rs:2160-2165#apply_changes]
 [src: file: backend/src/core/embed_origins.rs:217-218#MAX_EMBED_ORIGINS@use]
-[src: file: backend/src/api/artifact_portability/import.rs:1898-1902#not_allowed_embed_origins]
+[src: file: backend/src/api/artifact_portability/import.rs:2181-2185#not_allowed_embed_origins]
 
 Security reasoning, in short: the destination Kronn alone decides which sites
 may be framed, and checks every URL at render time, including ones added by

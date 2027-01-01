@@ -928,8 +928,20 @@ pub fn add_live_page_dataset(
         ensure_dataset_write_fits(&dataset.name, initial)?;
     }
     let tx = conn.unchecked_transaction()?;
+    let added = add_live_page_dataset_in(&tx, page_id, dataset)?;
+    tx.commit()?;
+    Ok(added)
+}
+
+/// [`add_live_page_dataset`] inside the caller's transaction, once it is checked.
+pub fn add_live_page_dataset_in(
+    tx: &Connection,
+    page_id: &str,
+    dataset: &CreateLivePageDataset,
+) -> Result<LivePageDataset> {
+    let max_points = dataset.max_points.unwrap_or(50_000);
     let canonical_page_id =
-        resolve_live_page_id(&tx, page_id)?.ok_or_else(|| anyhow!("Artifact not found"))?;
+        resolve_live_page_id(tx, page_id)?.ok_or_else(|| anyhow!("Artifact not found"))?;
 
     let existing = tx
         .query_row(
@@ -1006,8 +1018,7 @@ pub fn add_live_page_dataset(
         }
     }
     // No journal row describes an added dataset: readers take the full state.
-    datasets::bump_data_revision(&tx, &canonical_page_id)?;
-    tx.commit()?;
+    datasets::bump_data_revision(tx, &canonical_page_id)?;
 
     Ok(LivePageDataset {
         id: dataset_id,
